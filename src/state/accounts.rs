@@ -44,6 +44,12 @@ impl AccountRow<'_> {
     }
 }
 
+/// Ends when a session's teardown has finished: its engine stopped, its
+/// tasks drained, its saved tokens settled and its storage view retired
+/// (`Nokkvi::reset_session_state`). Resolves when the teardown's future ends
+/// or is dropped, whichever comes first.
+pub(crate) type TeardownDone = futures::future::Shared<futures::channel::oneshot::Receiver<()>>;
+
 /// The saved accounts and the one in use (`nokkvi_data::accounts` is the
 /// store). Server-independent: it stays through logout and session expiry,
 /// which only clear [`Self::active`].
@@ -60,6 +66,16 @@ pub struct AccountsState {
     /// ([`Self::refresh_clock`]) whenever a surface that shows the tags
     /// opens, the list reloads, or an account is picked.
     pub as_of: i64,
+    /// The teardown of the session before, while it may still be running.
+    /// Whatever starts the next session, or changes the saved accounts,
+    /// waits for it first ([`Self::teardown_finished`]): only a switch
+    /// straight to a resumable account marks the form busy, so after a
+    /// logout, Add account… or a switch to an account that needs its
+    /// password the user (or the CLI) can ask for the next session while the
+    /// old one is still stopping its engine and has not parked or retired
+    /// yet. A login that ran beside that had the old session's late saves
+    /// land under the new account's keys, and two engines playing.
+    pub teardown: Option<TeardownDone>,
     /// The account switcher (the hamburger's "Switch Account…"); `Some`
     /// while it is open. A root modal (`ActiveModal::AccountPicker`), so
     /// logout discards it with the others.
@@ -67,6 +83,21 @@ pub struct AccountsState {
 }
 
 impl AccountsState {
+    /// A future that ends once the session before has finished tearing down
+    /// (at once when none is). Awaited at the start of every login, resume
+    /// and account removal.
+    pub fn teardown_finished(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
+        let pending = self.teardown.clone();
+        async move {
+            if let Some(done) = pending {
+                // Sent or dropped, the teardown is over either way.
+                match done.await {
+                    Ok(()) | Err(futures::channel::oneshot::Canceled) => {}
+                }
+            }
+        }
+    }
+
     /// Re-read the clock the "password needed" tags are judged against.
     pub fn refresh_clock(&mut self) {
         self.as_of = unix_now();

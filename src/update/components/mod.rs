@@ -2001,6 +2001,11 @@ impl Nokkvi {
             let engine = shell.audio_engine();
             let storage = shell.storage().clone();
             let auth = shell.auth().clone();
+            // Whatever starts the next session waits for this teardown
+            // (`AccountsState::teardown_finished`). The sender lives exactly
+            // as long as the teardown's future.
+            let (teardown_done, teardown_finished) = futures::channel::oneshot::channel::<()>();
+            self.accounts.teardown = Some(futures::FutureExt::shared(teardown_finished));
             // A live rules-session draft gets a best-effort DELETE ahead of
             // the engine stop. On explicit logout auth is still valid; on
             // the 401 path this fails harmlessly and the next login's
@@ -2011,6 +2016,8 @@ impl Nokkvi {
                 .map(|id| (id, shell.clone()));
             Task::perform(
                 async move {
+                    // Dropped when this future ends, which releases the waiters.
+                    let _teardown_done = teardown_done;
                     if let Some((draft_id, shell)) = draft_cleanup {
                         if let Ok(api) = shell.playlists_api().await
                             && let Err(e) = api.delete_playlist(&draft_id).await
@@ -2198,11 +2205,11 @@ impl Nokkvi {
         self.visualizer = None;
         self.engine = crate::state::EngineState::default();
 
-        // Drop the static SSE connection registration so the event loop
-        // stops retrying against the prior server with stale credentials.
-        // Without this, post-logout SSE attempts 401 indefinitely (or hang
-        // against an unreachable host) until the next successful login
-        // overwrites the slot via `register()`.
+        // Drop the static SSE connection registration: the session's open
+        // event stream ends within a second (the slot's generation moved),
+        // and the loop stops reconnecting to the prior server. Without the
+        // first half an account switch left the old account's stream feeding
+        // its events to the new session, whose own stream was never opened.
         crate::services::navidrome_sse::clear();
 
         // Drop the per-process MPRIS art cache (the

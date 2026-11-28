@@ -383,3 +383,36 @@ fn rows_tag_each_account_once() {
         vec![None, Some(PASSWORD_NEEDED_TAG), Some(CURRENT_ACCOUNT_TAG)]
     );
 }
+
+/// Whatever starts the next session waits for the teardown of the one
+/// before. A logout, Add account… or a switch to an account that needs its
+/// password leaves the login form free at once, while the old session is
+/// still stopping its engine and has not parked or retired its storage: a
+/// login beside that would run two sessions at once.
+#[tokio::test]
+async fn the_next_session_waits_for_the_teardown_of_the_one_before() {
+    use futures::FutureExt as _;
+
+    let _guard = sse_slot_guard();
+    let (mut app, db_path) = super::library::test_app_with_shell().await;
+    app.screen = Screen::Home;
+    assert!(
+        app.accounts.teardown_finished().now_or_never().is_some(),
+        "nothing to wait for before any session ended"
+    );
+
+    let teardown = app.reset_session_state(SessionEnd::Ended);
+
+    assert_eq!(app.screen, Screen::Login, "the form is up and free");
+    assert!(!app.login_page.login_in_progress);
+    assert!(
+        app.accounts.teardown_finished().now_or_never().is_none(),
+        "a login started now holds until the old session is down"
+    );
+
+    // The teardown's future ends (here: dropped with its task).
+    drop(teardown);
+
+    assert!(app.accounts.teardown_finished().now_or_never().is_some());
+    let _ = std::fs::remove_file(db_path);
+}

@@ -700,6 +700,10 @@ impl Nokkvi {
                 // Two shells never use it at once: `login_in_progress` lets
                 // one attempt (or the resume) run at a time.
                 let cached = self.cached_storage.clone();
+                // A logout or Add account… leaves the form free at once, while
+                // the session before may still be stopping: this one starts
+                // after it has.
+                let teardown = self.accounts.teardown_finished();
                 // Chain the login task with the mapped task
                 Task::batch([
                     mapped_task,
@@ -709,6 +713,7 @@ impl Nokkvi {
                                 let mut progress = progress.clone();
                                 Box::pin(async move { progress.send(p).await })
                             };
+                            teardown.await;
                             let shell = match cached {
                                 Some(storage) => AppService::new_with_storage(storage).await,
                                 None => AppService::new().await,
@@ -769,6 +774,10 @@ impl Nokkvi {
         // Share the cached storage (the launch's handle, or a previous
         // session's); see the login attempt for why it is cloned, not taken.
         let cached = self.cached_storage.clone();
+        // A switch from the login screen can be clicked while the session
+        // before is still tearing down (after a logout, Add account…, or a
+        // switch that needed a password): the resume starts after it has.
+        let teardown = self.accounts.teardown_finished();
 
         Task::sip(
             iced::task::sipper(async move |progress| {
@@ -776,6 +785,7 @@ impl Nokkvi {
                     let mut progress = progress.clone();
                     Box::pin(async move { progress.send(p).await })
                 };
+                teardown.await;
                 let shell = match cached {
                     Some(storage) => AppService::new_with_storage(storage).await,
                     None => AppService::new().await,

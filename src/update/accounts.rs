@@ -165,8 +165,12 @@ impl Nokkvi {
             self.toast_warn("Couldn't update the saved accounts: nokkvi's database is not open");
             return Task::none();
         };
+        // After a teardown still running: it parks the session it ends, which
+        // would put an account removed under it back on the list.
+        let teardown = self.accounts.teardown_finished();
         Task::perform(
             async move {
+                teardown.await;
                 nokkvi_data::accounts::remove(&storage, &owner)?;
                 nokkvi_data::accounts::load(&storage)
             },
