@@ -1871,6 +1871,8 @@ pub enum Message {
     NoOp,
     /// Quit application (from hamburger menu or tray)
     QuitApp,
+    /// Close the window to the tray (the hamburger's "Close to Tray").
+    CloseToTray,
     /// Async shutdown sequence completed — proceed to iced::exit().
     ///
     /// Dispatched by the `WindowCloseRequested` handler after the bounded

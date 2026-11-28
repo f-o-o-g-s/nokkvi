@@ -215,6 +215,7 @@ fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
         widgets::NavBarMessage::About => {
             Message::AboutModal(crate::widgets::about_modal::AboutModalMessage::Open)
         }
+        widgets::NavBarMessage::CloseToTray => Message::CloseToTray,
         widgets::NavBarMessage::Quit => Message::QuitApp,
     }
 }
@@ -736,6 +737,7 @@ impl Nokkvi {
                 }),
             ),
             is_light_mode: crate::theme::is_light_mode(),
+            show_close_to_tray: self.settings.show_tray_icon,
             // For radio playback the station name lives on `radio_name` and
             // ICY values fill the title/artist slots — empty when no ICY has
             // arrived yet (vs. echoing the station name into slot 2). For
@@ -938,6 +940,7 @@ impl Nokkvi {
                     Some(crate::app_message::OpenMenu::Hamburger)
                 ),
                 is_light_mode: crate::theme::is_light_mode(),
+                show_close_to_tray: self.settings.show_tray_icon,
             };
             // Side-nav mode: sidebar runs the FULL window height; the
             // top-bar strip, content, and player bar all live in the
@@ -2277,6 +2280,7 @@ impl Nokkvi {
             bitrate_kbps: self.playback.bitrate,
             window_width: effective_width,
             is_light_mode: crate::theme::is_light_mode(),
+            show_close_to_tray: self.settings.show_tray_icon,
             settings_open,
             local_music_path: self.settings.local_music_path.clone(),
             is_current_starred: self.is_current_track_starred(),

@@ -834,6 +834,53 @@ fn window_close_requested_with_close_to_tray_on_destroys_window() {
     assert_eq!(app.main_window_id, None);
 }
 
+/// The hamburger's Close to Tray closes the window into the tray, whether or
+/// not the X button does (`close_to_tray`).
+#[test]
+fn hamburger_close_to_tray_destroys_the_window() {
+    for close_to_tray in [false, true] {
+        let mut app = home_app();
+        app.settings.show_tray_icon = true;
+        app.settings.close_to_tray = close_to_tray;
+        app.main_window_id = Some(iced::window::Id::unique());
+
+        let _ = app.handle_close_to_tray();
+
+        assert!(app.tray_window_hidden, "close_to_tray = {close_to_tray}");
+        assert_eq!(app.main_window_id, None, "close_to_tray = {close_to_tray}");
+    }
+}
+
+/// The player bar's hamburger (no nav bar) reaches the same close.
+#[test]
+fn player_bar_hamburger_close_to_tray_destroys_the_window() {
+    use crate::widgets::player_bar::PlayerBarMessage;
+
+    let mut app = home_app();
+    app.settings.show_tray_icon = true;
+    app.main_window_id = Some(iced::window::Id::unique());
+
+    let _ = app.handle_player_bar(PlayerBarMessage::CloseToTray);
+
+    assert!(app.tray_window_hidden);
+    assert_eq!(app.main_window_id, None);
+}
+
+/// With the tray icon off nothing could bring the window back, so Close to
+/// Tray leaves it open (the menu doesn't list the row then either).
+#[test]
+fn close_to_tray_without_the_tray_icon_keeps_the_window() {
+    let mut app = home_app();
+    app.settings.show_tray_icon = false;
+    let id = iced::window::Id::unique();
+    app.main_window_id = Some(id);
+
+    let _ = app.handle_close_to_tray();
+
+    assert!(!app.tray_window_hidden);
+    assert_eq!(app.main_window_id, Some(id));
+}
+
 #[test]
 fn tray_activate_toggles_window_hidden_flag() {
     use crate::services::tray::TrayEvent;

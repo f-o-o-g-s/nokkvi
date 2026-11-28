@@ -711,6 +711,7 @@ impl Nokkvi {
             // System Tray (StatusNotifierItem)
             // -----------------------------------------------------------------
             Message::Tray(event) => self.handle_tray(event),
+            Message::CloseToTray => self.handle_close_to_tray(),
             Message::WindowOpened(id) => self.handle_window_opened(id),
             Message::WindowCloseRequested(id) => self.handle_window_close_requested(id),
 

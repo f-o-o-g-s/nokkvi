@@ -811,6 +811,8 @@ pub(crate) struct PlayerBarViewData {
     pub window_width: f32,
     pub layout: PlayerBarLayout,
     pub is_light_mode: bool,
+    /// Whether the hamburger lists Close to Tray (the tray icon is on).
+    pub show_close_to_tray: bool,
     // Track metadata — consumed by the `MiniPlayer` left-of-transport
     // column. `track_title` / `track_artist` / `track_album` carry the
     // current queue song; `radio_name` is `Some` when a radio stream is
@@ -890,6 +892,8 @@ pub enum PlayerBarMessage {
     /// The hamburger's "Switch Account…": open the account switcher.
     SwitchAccount,
     About,
+    /// The hamburger's "Close to Tray": close the window to the tray.
+    CloseToTray,
     Quit,
 }
 
@@ -1546,6 +1550,7 @@ pub(crate) fn player_bar<'a>(
                 MenuAction::SwitchAccount => PlayerBarMessage::SwitchAccount,
                 MenuAction::OpenSettings => PlayerBarMessage::OpenSettings,
                 MenuAction::About => PlayerBarMessage::About,
+                MenuAction::CloseToTray => PlayerBarMessage::CloseToTray,
                 MenuAction::Quit => PlayerBarMessage::Quit,
             },
             |open| {
@@ -1556,6 +1561,7 @@ pub(crate) fn player_bar<'a>(
             hamburger_open,
             is_light,
         )
+        .close_to_tray(data.show_close_to_tray)
         .player_bar_style();
         mode_toggles_row = mode_toggles_row.push(Element::from(
             HoverOverlay::new(hamburger)
@@ -2624,6 +2630,7 @@ mod mode_descriptor_tests {
             window_width: 1200.0,
             layout: PlayerBarLayout::default(),
             is_light_mode: false,
+            show_close_to_tray: false,
             track_title: String::new(),
             track_artist: String::new(),
             track_album: String::new(),

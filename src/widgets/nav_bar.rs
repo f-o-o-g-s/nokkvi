@@ -146,6 +146,8 @@ pub(crate) struct NavBarViewData {
     pub window_width: f32,
     /// Current light mode state (for hamburger menu toggle label)
     pub is_light_mode: bool,
+    /// Whether the hamburger lists Close to Tray (the tray icon is on).
+    pub show_close_to_tray: bool,
     /// Whether the settings view is currently open (disables nav tab highlighting)
     pub settings_open: bool,
     /// Local music path for "Show in File Manager" (empty = not configured)
@@ -221,6 +223,8 @@ pub enum NavBarMessage {
     /// The hamburger's "Switch Account…": open the account switcher.
     SwitchAccount,
     About,
+    /// The hamburger's "Close to Tray": close the window to the tray.
+    CloseToTray,
     Quit,
 }
 
@@ -681,6 +685,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
                 MenuAction::SwitchAccount => NavBarMessage::SwitchAccount,
                 MenuAction::OpenSettings => NavBarMessage::OpenSettings,
                 MenuAction::About => NavBarMessage::About,
+                MenuAction::CloseToTray => NavBarMessage::CloseToTray,
                 MenuAction::Quit => NavBarMessage::Quit,
             },
             |open| {
@@ -689,6 +694,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
             data.hamburger_open,
             data.is_light_mode,
         )
+        .close_to_tray(data.show_close_to_tray)
         .chassis(NAV_PILL_HEIGHT, cluster_pill_h),
     )
     .border_radius(theme::ui_radius_pill())

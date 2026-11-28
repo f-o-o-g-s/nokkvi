@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 - The `nokkvi accounts` command lists the saved accounts and the one in use.
 - The `nokkvi switch-account user@server` command switches to a saved account.
 - `nokkvi status` reports the account in use.
+- The app menu has Close to Tray above Quit while the tray icon is on.
 
 ### Changed
 

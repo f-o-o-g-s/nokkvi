@@ -89,6 +89,7 @@ impl Nokkvi {
             PlayerBarMessage::About => Task::done(Message::AboutModal(
                 crate::widgets::about_modal::AboutModalMessage::Open,
             )),
+            PlayerBarMessage::CloseToTray => self.handle_close_to_tray(),
             PlayerBarMessage::Quit => Task::done(Message::QuitApp),
         }
     }

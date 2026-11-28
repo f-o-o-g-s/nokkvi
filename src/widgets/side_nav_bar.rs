@@ -120,6 +120,8 @@ pub(crate) struct SideNavBarData {
     pub library_rows: Vec<(i32, String, Option<u32>, bool)>,
     pub hamburger_open: bool,
     pub is_light_mode: bool,
+    /// Whether the hamburger lists Close to Tray (the tray icon is on).
+    pub show_close_to_tray: bool,
 }
 
 /// Canvas program that draws the side-nav tab's rotated label.
@@ -416,6 +418,9 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
                     NavBarMessage::OpenSettings
                 }
                 crate::widgets::hamburger_menu::MenuAction::About => NavBarMessage::About,
+                crate::widgets::hamburger_menu::MenuAction::CloseToTray => {
+                    NavBarMessage::CloseToTray
+                }
                 crate::widgets::hamburger_menu::MenuAction::Quit => NavBarMessage::Quit,
             },
             |open| {
@@ -424,6 +429,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
             data.hamburger_open,
             data.is_light_mode,
         )
+        .close_to_tray(data.show_close_to_tray)
         .chassis(cluster_cell_width, cluster_cell_height),
     )
     .border_radius(cluster_radius)

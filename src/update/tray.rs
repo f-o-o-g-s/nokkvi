@@ -95,6 +95,17 @@ impl Nokkvi {
         }
     }
 
+    /// The hamburger's "Close to Tray": close the window into the tray, the
+    /// way the tray's Show / Hide does.
+    /// With the tray icon off nothing could reopen the window, so it stays.
+    pub fn handle_close_to_tray(&mut self) -> Task<Message> {
+        if !self.settings.show_tray_icon {
+            debug!(" Close to Tray with the tray icon off — keeping the window");
+            return Task::none();
+        }
+        self.set_window_hidden(true)
+    }
+
     /// Window close (X button) interception. Destroys the window into the
     /// tray when `show_tray_icon && close_to_tray`, otherwise begins the
     /// bounded async shutdown sequence and then exits.
