@@ -4,7 +4,14 @@
 //! When a `refreshResource` event is received, emits `SseEvent::LibraryChanged`
 //! to trigger a transparent background UI refresh.
 
-use std::{collections::HashSet, sync::OnceLock, time::Duration};
+use std::{
+    collections::HashSet,
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use futures::StreamExt;
 use iced::task::{Never, Sipper, sipper};
@@ -29,23 +36,58 @@ pub(crate) struct SseConnectionInfo {
 /// `auth_gateway` + `server_url` in the slot after a logout (audit Finding 13).
 static SSE_CONNECTION_INFO: ParkingMutex<Option<SseConnectionInfo>> = ParkingMutex::new(None);
 
+/// Counts every change of the connection slot ([`register`], [`clear`]). The
+/// event loop notes it when it connects and gives the stream up once it has
+/// moved: the slot then names another session (an account switch, a login
+/// after a logout) or none.
+///
+/// The read loop used to end only when the stream itself died, so the
+/// session before kept its stream for as long as its server kept it alive
+/// (a keepAlive every 15 s: indefinitely). Its events reloaded the next
+/// session's lists with another server's ids, and the next session's own
+/// stream was never opened.
+static SSE_SLOT_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// How often an open stream looks at [`SSE_SLOT_GENERATION`] while the server
+/// is silent, so a session's stream ends within this of the session.
+const SSE_SLOT_POLL: Duration = Duration::from_secs(1);
+
+/// The slot's generation now.
+pub(crate) fn slot_generation() -> u64 {
+    SSE_SLOT_GENERATION.load(Ordering::Acquire)
+}
+
+/// Whether a stream connected under `generation` still belongs to the
+/// session the slot names.
+pub(crate) fn stream_is_current(generation: u64) -> bool {
+    slot_generation() == generation
+}
+
 /// Tracks SSE event names already logged at debug for this session. Navidrome emits
 /// recurring unknown events (e.g. `nowPlayingCount`); gating prevents log spam while
 /// still surfacing the first occurrence of any new event type as a useful diagnostic.
 static SEEN_UNKNOWN_SSE_EVENTS: OnceLock<ParkingMutex<HashSet<String>>> = OnceLock::new();
 
-/// Register connection details. Called once from handle_login_result.
+/// Register connection details. Called once from handle_login_result. A
+/// stream still open for another session ends ([`SSE_SLOT_GENERATION`]).
 pub(crate) fn register(info: SseConnectionInfo) {
     #[cfg(test)]
     if !TEST_OWNS_SLOT.get() {
         return;
     }
-    *SSE_CONNECTION_INFO.lock() = Some(info);
+    {
+        let mut slot = SSE_CONNECTION_INFO.lock();
+        *slot = Some(info);
+        // Under the lock, so the loop reads a slot and its generation together.
+        SSE_SLOT_GENERATION.fetch_add(1, Ordering::AcqRel);
+    }
     debug!(" [SSE] Connection info registered");
 }
 
-/// Drop registered connection info. Called from `reset_session_state` on
-/// logout / session-expired. Without this, the SSE event loop keeps reusing
+/// Drop registered connection info, which also ends the session's open
+/// stream ([`SSE_SLOT_GENERATION`]). Called from `reset_session_state` on
+/// logout, session expiry and an account switch. Without this, the SSE event
+/// loop keeps reusing
 /// the stale `auth_gateway` + `server_url` and retries forever against the
 /// old server (401 against a re-pointed server, indefinite reconnect against
 /// an unreachable one) until the next successful `register()` overwrites
@@ -55,7 +97,11 @@ pub(crate) fn clear() {
     if !TEST_OWNS_SLOT.get() {
         return;
     }
-    *SSE_CONNECTION_INFO.lock() = None;
+    {
+        let mut slot = SSE_CONNECTION_INFO.lock();
+        *slot = None;
+        SSE_SLOT_GENERATION.fetch_add(1, Ordering::AcqRel);
+    }
     debug!(" [SSE] Connection info cleared");
 }
 
@@ -295,7 +341,12 @@ pub(crate) fn run() -> impl Sipper<Never, SseEvent> {
             //    `.await`. `.cloned()` (not `.take()`): the loop re-reads the
             //    slot every iteration to pick up JWT refreshes across
             //    reconnects, so the slot must retain the info.
-            let info = SSE_CONNECTION_INFO.lock().as_ref().cloned();
+            //    The generation is read under the same guard: the stream
+            //    opened below belongs to exactly this slot.
+            let (info, generation) = {
+                let slot = SSE_CONNECTION_INFO.lock();
+                (slot.as_ref().cloned(), slot_generation())
+            };
             let Some(info) = info else {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
@@ -367,10 +418,35 @@ pub(crate) fn run() -> impl Sipper<Never, SseEvent> {
                     // Navidrome sends keepAlive every 15s. If we don't hear from the server for 45s,
                     // consider the connection dead.
                     let read_timeout = Duration::from_secs(45);
+                    let mut silent_for = Duration::ZERO;
+                    // The session this stream was opened for has ended (or
+                    // another took its place): drop the stream and go round
+                    // again at once, with no backoff.
+                    let mut session_changed = false;
 
                     loop {
+                        if !stream_is_current(generation) {
+                            debug!(" [SSE] The session changed: closing its event stream");
+                            session_changed = true;
+                            break;
+                        }
+                        // Wake at least every SSE_SLOT_POLL to look at the
+                        // slot again. `next()` keeps nothing of its own, so
+                        // dropping it at a timeout loses no bytes.
                         let chunk_future = stream.next();
-                        let result = tokio::time::timeout(read_timeout, chunk_future).await;
+                        let result = match tokio::time::timeout(SSE_SLOT_POLL, chunk_future).await {
+                            Ok(chunk) => {
+                                silent_for = Duration::ZERO;
+                                Ok(chunk)
+                            }
+                            Err(_) => {
+                                silent_for += SSE_SLOT_POLL;
+                                if silent_for < read_timeout {
+                                    continue;
+                                }
+                                Err(())
+                            }
+                        };
 
                         match result {
                             Ok(Some(Ok(bytes))) => {
@@ -426,9 +502,14 @@ pub(crate) fn run() -> impl Sipper<Never, SseEvent> {
                                                         change.genre_ids.len(),
                                                         change.library_ids.len(),
                                                     );
-                                                    output
-                                                        .send(SseEvent::LibraryChanged(change))
-                                                        .await;
+                                                    // Never hand the next
+                                                    // session an event of
+                                                    // the one before.
+                                                    if stream_is_current(generation) {
+                                                        output
+                                                            .send(SseEvent::LibraryChanged(change))
+                                                            .await;
+                                                    }
                                                 }
                                                 NavidromeEvent::ScanStatus { scanning, count } => {
                                                     debug!(
@@ -472,7 +553,7 @@ pub(crate) fn run() -> impl Sipper<Never, SseEvent> {
                                 warn!(" [SSE] Stream ended by server");
                                 break;
                             }
-                            Err(_) => {
+                            Err(()) => {
                                 warn!(
                                     " [SSE] Read timeout (no keepAlive for {}s), reconnecting...",
                                     read_timeout.as_secs()
@@ -482,11 +563,16 @@ pub(crate) fn run() -> impl Sipper<Never, SseEvent> {
                         }
                     }
 
-                    // The inner read loop only `break`s on a stream-died path
-                    // (read error / server-ended / read timeout). Throttle the
+                    // Past a session change, the inner read loop only `break`s
+                    // on a stream-died path (read error / server-ended / read
+                    // timeout). Throttle the
                     // reconnect: a healthy connection resets the floor and
                     // reconnects immediately; a flap escalates 2 → 4 → … → 30s
                     // so a proxy idle-timeout / restart loop can't spin.
+                    if session_changed {
+                        backoff = SSE_BACKOFF_FLOOR;
+                        continue;
+                    }
                     let (sleep, new_backoff) = next_backoff(backoff, connected_at.elapsed());
                     backoff = new_backoff;
                     if let Some(d) = sleep {

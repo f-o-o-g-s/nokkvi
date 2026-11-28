@@ -289,3 +289,36 @@ fn a_late_lockout_report_leaves_an_idle_form_alone() {
 
     assert!(!app.login_page.waiting_out_lockout);
 }
+
+/// A stream belongs to the session it was opened for: registering the next
+/// session, or clearing the slot at logout, retires it. The read loop used to
+/// notice neither, so after an account switch the previous account's stream
+/// stayed connected (and the new one's was never opened) until the old
+/// server dropped it.
+#[test]
+fn a_new_session_or_a_logout_retires_the_open_event_stream() {
+    use crate::services::navidrome_sse;
+
+    let _guard = sse_slot_guard();
+    navidrome_sse::clear();
+
+    navidrome_sse::register(test_sse_info());
+    let opened_under = navidrome_sse::slot_generation();
+    assert!(navidrome_sse::stream_is_current(opened_under));
+
+    // An account switch: the slot is cleared, then names the next session.
+    navidrome_sse::clear();
+    assert!(
+        !navidrome_sse::stream_is_current(opened_under),
+        "a logout ends the stream"
+    );
+    navidrome_sse::register(test_sse_info());
+    assert!(
+        !navidrome_sse::stream_is_current(opened_under),
+        "the next session does not inherit it"
+    );
+    let next = navidrome_sse::slot_generation();
+    assert!(navidrome_sse::stream_is_current(next));
+
+    navidrome_sse::clear();
+}
