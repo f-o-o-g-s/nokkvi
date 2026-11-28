@@ -218,6 +218,8 @@ pub enum NavBarMessage {
     /// A row in the library-filter popover was clicked — bubbled to root
     /// as `Message::Library(LibraryMessage::Toggle(i32))`.
     LibraryToggle(i32),
+    /// The hamburger's "Switch Account…": open the account switcher.
+    SwitchAccount,
     About,
     Quit,
 }
@@ -676,6 +678,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         HamburgerMenu::new(
             |action| match action {
                 MenuAction::ToggleLightMode => NavBarMessage::ToggleLightMode,
+                MenuAction::SwitchAccount => NavBarMessage::SwitchAccount,
                 MenuAction::OpenSettings => NavBarMessage::OpenSettings,
                 MenuAction::About => NavBarMessage::About,
                 MenuAction::Quit => NavBarMessage::Quit,

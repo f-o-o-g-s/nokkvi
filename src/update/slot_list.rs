@@ -96,6 +96,23 @@ impl Nokkvi {
                     _ => Task::none(),
                 }
             }
+            // The keys step the list, Enter chooses the centered account.
+            // Ctrl+Enter has no shuffle meaning here.
+            ActiveModal::AccountPicker => {
+                use crate::widgets::account_picker::AccountPickerMessage;
+                match msg {
+                    SlotListMessage::NavigateUp => {
+                        self.handle_account_picker(AccountPickerMessage::SlotListUp)
+                    }
+                    SlotListMessage::NavigateDown => {
+                        self.handle_account_picker(AccountPickerMessage::SlotListDown)
+                    }
+                    SlotListMessage::ActivateCenter | SlotListMessage::ActivateCenterShuffled => {
+                        self.handle_account_picker(AccountPickerMessage::ActivateCenter)
+                    }
+                    _ => Task::none(),
+                }
+            }
             // The keys step the list, Enter acts on the centered artist.
             ActiveModal::SimilarArtists => {
                 use crate::widgets::similar_artists_modal::SimilarArtistsModalMessage;

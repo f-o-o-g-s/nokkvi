@@ -209,6 +209,9 @@ fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
         widgets::NavBarMessage::LibraryToggle(id) => {
             Message::Library(crate::app_message::LibraryMessage::Toggle(id))
         }
+        widgets::NavBarMessage::SwitchAccount => {
+            Message::AccountPicker(crate::widgets::account_picker::AccountPickerMessage::Open)
+        }
         widgets::NavBarMessage::About => {
             Message::AboutModal(crate::widgets::about_modal::AboutModalMessage::Open)
         }
@@ -1457,6 +1460,15 @@ impl Nokkvi {
                     self.window.height,
                 )
                 .map(Message::SimilarArtistsModal)
+                .boxed()
+            }),
+            ActiveModal::AccountPicker => self.accounts.picker.as_ref().map(|picker_state| {
+                crate::widgets::account_picker::account_picker_overlay(
+                    picker_state,
+                    &self.accounts,
+                    self.window.height,
+                )
+                .map(Message::AccountPicker)
                 .boxed()
             }),
             ActiveModal::DefaultPlaylistPicker => {

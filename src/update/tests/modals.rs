@@ -31,6 +31,11 @@ pub(super) fn open_modal(app: &mut Nokkvi, modal: ActiveModal) {
                 ),
             );
         }
+        ActiveModal::AccountPicker => {
+            app.accounts.picker = Some(crate::widgets::account_picker::AccountPickerState::new(
+                &app.accounts,
+            ));
+        }
         ActiveModal::DefaultPlaylistPicker => {
             app.default_playlist_picker =
                 Some(crate::widgets::default_playlist_picker::DefaultPlaylistPickerState::new(&[]));
@@ -72,6 +77,7 @@ fn stack_order_is_pinned() {
             ActiveModal::About,
             ActiveModal::Info,
             ActiveModal::SimilarArtists,
+            ActiveModal::AccountPicker,
             ActiveModal::DefaultPlaylistPicker,
             ActiveModal::MilkdropPicker,
             ActiveModal::Trawl,
@@ -107,6 +113,7 @@ fn the_highest_open_modal_is_top() {
             ActiveModal::About => app.about_modal.visible = false,
             ActiveModal::Info => app.info_modal.visible = false,
             ActiveModal::SimilarArtists => app.similar_artists_modal = None,
+            ActiveModal::AccountPicker => app.accounts.picker = None,
             ActiveModal::DefaultPlaylistPicker => app.default_playlist_picker = None,
             ActiveModal::MilkdropPicker => app.milkdrop.picker = None,
             ActiveModal::Trawl => app.trawl.modal = None,

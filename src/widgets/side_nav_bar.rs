@@ -409,6 +409,9 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
                 crate::widgets::hamburger_menu::MenuAction::ToggleLightMode => {
                     NavBarMessage::ToggleLightMode
                 }
+                crate::widgets::hamburger_menu::MenuAction::SwitchAccount => {
+                    NavBarMessage::SwitchAccount
+                }
                 crate::widgets::hamburger_menu::MenuAction::OpenSettings => {
                     NavBarMessage::OpenSettings
                 }

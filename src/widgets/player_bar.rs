@@ -887,6 +887,8 @@ pub enum PlayerBarMessage {
     /// Hamburger / kebab menu open/close request — bubbled to root
     /// `Message::SetOpenMenu`.
     SetOpenMenu(Option<crate::app_message::OpenMenu>),
+    /// The hamburger's "Switch Account…": open the account switcher.
+    SwitchAccount,
     About,
     Quit,
 }
@@ -1541,6 +1543,7 @@ pub(crate) fn player_bar<'a>(
         let hamburger = HamburgerMenu::new(
             |action| match action {
                 MenuAction::ToggleLightMode => PlayerBarMessage::ToggleLightMode,
+                MenuAction::SwitchAccount => PlayerBarMessage::SwitchAccount,
                 MenuAction::OpenSettings => PlayerBarMessage::OpenSettings,
                 MenuAction::About => PlayerBarMessage::About,
                 MenuAction::Quit => PlayerBarMessage::Quit,

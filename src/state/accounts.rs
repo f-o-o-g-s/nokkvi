@@ -58,6 +58,10 @@ pub struct AccountsState {
     /// ([`Self::refresh_clock`]) whenever a surface that shows the tags
     /// opens, the list reloads, or an account is picked.
     pub as_of: i64,
+    /// The account switcher (the hamburger's "Switch Account…"); `Some`
+    /// while it is open. A root modal (`ActiveModal::AccountPicker`), so
+    /// logout discards it with the others.
+    pub picker: Option<crate::widgets::account_picker::AccountPickerState>,
 }
 
 impl AccountsState {

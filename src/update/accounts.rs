@@ -24,8 +24,11 @@ impl Nokkvi {
             AccountsMessage::Loaded(list) => {
                 self.accounts.list = list;
                 self.accounts.refresh_clock();
+                // The login screen's remove confirm and an open switcher
+                // follow the list (a removal from either, or from the CLI).
                 self.login_page
                     .forget_unsaved_remove_confirm(&self.accounts.list);
+                self.rebuild_account_picker();
                 Task::none()
             }
             AccountsMessage::Switch(owner) => self.handle_switch_account(&owner),

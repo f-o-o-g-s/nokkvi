@@ -588,6 +588,12 @@ impl Nokkvi {
                     "import rules onto existing playlist",
                 )
             }
+            // The account switcher stays open under the dialog; the reload
+            // the removal ends with takes the row out of it.
+            Some(TextInputDialogAction::RemoveAccount(owner)) => {
+                self.text_input_dialog.close();
+                self.handle_accounts(crate::app_message::AccountsMessage::Remove(owner))
+            }
             Some(TextInputDialogAction::CompleteLastfmAuth(token)) => {
                 self.text_input_dialog.close();
                 self.shell_task(

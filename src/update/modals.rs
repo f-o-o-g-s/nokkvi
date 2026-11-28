@@ -19,7 +19,7 @@ use crate::{
     Nokkvi,
     app_message::Message,
     widgets::{
-        EqModalMessage, about_modal::AboutModalMessage,
+        EqModalMessage, about_modal::AboutModalMessage, account_picker::AccountPickerMessage,
         default_playlist_picker::DefaultPlaylistPickerMessage, info_modal::InfoModalMessage,
         milkdrop_picker::MilkdropPickerMessage, similar_artists_modal::SimilarArtistsModalMessage,
         text_input_dialog::TextInputDialogMessage, trawl_modal::TrawlModalMessage,
@@ -38,6 +38,8 @@ pub(crate) enum ActiveModal {
     Info,
     /// Similar Artists (ListenBrainz) for a row's artist.
     SimilarArtists,
+    /// The account switcher (the hamburger's "Switch Account…").
+    AccountPicker,
     DefaultPlaylistPicker,
     MilkdropPicker,
     /// The Trawl mix builder.
@@ -54,12 +56,13 @@ impl ActiveModal {
     /// whatever the user opened meanwhile, and a future flow that opens a
     /// small surface from a big one (say, Get Info from inside Trawl) needs
     /// no reordering.
-    pub(crate) const STACK: [Self; 8] = [
+    pub(crate) const STACK: [Self; 9] = [
         Self::TextInputDialog,
         Self::Eq,
         Self::About,
         Self::Info,
         Self::SimilarArtists,
+        Self::AccountPicker,
         Self::DefaultPlaylistPicker,
         Self::MilkdropPicker,
         Self::Trawl,
@@ -93,7 +96,9 @@ impl ActiveModal {
             return true;
         }
         match self {
-            Self::MilkdropPicker | Self::DefaultPlaylistPicker => list_key || arrow_key,
+            Self::MilkdropPicker | Self::DefaultPlaylistPicker | Self::AccountPicker => {
+                list_key || arrow_key
+            }
             // Its own key closes it again, as Get Info's does.
             Self::SimilarArtists => list_key || arrow_key || action == HotkeyAction::SimilarArtists,
             Self::Trawl => {
@@ -152,6 +157,7 @@ impl Nokkvi {
             ActiveModal::About => self.about_modal.visible,
             ActiveModal::Info => self.info_modal.visible,
             ActiveModal::SimilarArtists => self.similar_artists_modal.is_some(),
+            ActiveModal::AccountPicker => self.accounts.picker.is_some(),
             ActiveModal::DefaultPlaylistPicker => self.default_playlist_picker.is_some(),
             ActiveModal::MilkdropPicker => self.milkdrop.picker.is_some(),
             ActiveModal::Trawl => self.trawl.modal.is_some(),
@@ -191,6 +197,7 @@ impl Nokkvi {
             ActiveModal::SimilarArtists => {
                 self.handle_similar_artists_modal(SimilarArtistsModalMessage::Close)
             }
+            ActiveModal::AccountPicker => self.handle_account_picker(AccountPickerMessage::Close),
             ActiveModal::DefaultPlaylistPicker => {
                 self.handle_default_playlist_picker(DefaultPlaylistPickerMessage::Close)
             }
@@ -222,6 +229,7 @@ impl Nokkvi {
                 self.info_modal = crate::widgets::info_modal::InfoModalState::default();
             }
             ActiveModal::SimilarArtists => self.similar_artists_modal = None,
+            ActiveModal::AccountPicker => self.accounts.picker = None,
             ActiveModal::DefaultPlaylistPicker => self.default_playlist_picker = None,
             ActiveModal::MilkdropPicker => self.milkdrop_picker_discard(),
             ActiveModal::Trawl => self.trawl.modal = None,

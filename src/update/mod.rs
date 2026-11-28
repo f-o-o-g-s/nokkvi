@@ -37,6 +37,7 @@ macro_rules! dispatch_view_with_seek {
 }
 
 mod about_modal;
+mod account_picker;
 mod accounts;
 mod albums;
 mod artists;
@@ -798,6 +799,11 @@ impl Nokkvi {
             // Default Playlist Picker (header chip → modal overlay)
             // -----------------------------------------------------------------
             Message::DefaultPlaylistPicker(msg) => self.handle_default_playlist_picker(msg),
+
+            // -----------------------------------------------------------------
+            // Account switcher (hamburger → modal overlay)
+            // -----------------------------------------------------------------
+            Message::AccountPicker(msg) => self.handle_account_picker(msg),
 
             // -----------------------------------------------------------------
             // Trawl Mix Builder (Harbour row → modal overlay)

@@ -35,12 +35,33 @@ use crate::{
 // ============================================================================
 
 /// Actions that the menu can emit
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MenuAction {
     ToggleLightMode,
+    /// Open the account switcher.
+    SwitchAccount,
     OpenSettings,
     About,
     Quit,
+}
+
+impl MenuAction {
+    /// The row's label. The light-mode row names the mode it switches to.
+    fn label(self, is_light_mode: bool) -> &'static str {
+        match self {
+            Self::ToggleLightMode => {
+                if is_light_mode {
+                    "Dark Mode"
+                } else {
+                    "Light Mode"
+                }
+            }
+            Self::SwitchAccount => "Switch Account…",
+            Self::OpenSettings => "Settings",
+            Self::About => "About",
+            Self::Quit => "Quit",
+        }
+    }
 }
 
 // ============================================================================
@@ -297,11 +318,12 @@ struct MenuOverlay<'a, Message> {
 // is hamburger-specific.
 const MENU_TEXT_PADDING_LEFT: f32 = 10.0;
 
-/// Click-dispatch order for hamburger menu items. Index is the visual
-/// position; `SEPARATOR_INDEX` is the position before which the divider
-/// is drawn. Reordering this slice is the only way to reorder the menu.
+/// The menu's rows, top to bottom: the draw order and the hit test both
+/// walk this slice, so reordering it is the only way to reorder the menu.
+/// `SEPARATOR_INDEX` is the row the divider is drawn above.
 const MENU_ITEMS: &[MenuAction] = &[
     MenuAction::ToggleLightMode,
+    MenuAction::SwitchAccount,
     MenuAction::OpenSettings,
     MenuAction::About,
     MenuAction::Quit,
@@ -309,17 +331,51 @@ const MENU_ITEMS: &[MenuAction] = &[
 
 /// Number of menu items
 const MENU_ITEM_COUNT: usize = MENU_ITEMS.len();
-const SEPARATOR_INDEX: usize = 3; // Separator drawn before this item
+/// The divider sits above Quit, the last row.
+const SEPARATOR_INDEX: usize = MENU_ITEM_COUNT - 1;
+/// The divider's height (px).
+const SEPARATOR_HEIGHT: f32 = 1.0;
 
-const _: () = assert!(SEPARATOR_INDEX < MENU_ITEM_COUNT);
-const _: () = assert!(matches!(MENU_ITEMS[MENU_ITEM_COUNT - 1], MenuAction::Quit));
+const _: () = assert!(matches!(MENU_ITEMS[SEPARATOR_INDEX], MenuAction::Quit));
+
+/// The menu's full height: every row, the padding above and below, and the
+/// divider.
+const MENU_HEIGHT: f32 =
+    MENU_ITEM_HEIGHT * MENU_ITEM_COUNT as f32 + MENU_PADDING * 2.0 + SEPARATOR_HEIGHT;
+
+/// The top edge of row `index` in a menu whose top edge is `menu_top`. Rows
+/// from the divider down sit one divider lower.
+fn item_top(menu_top: f32, index: usize) -> f32 {
+    let divider = if index >= SEPARATOR_INDEX {
+        SEPARATOR_HEIGHT
+    } else {
+        0.0
+    };
+    menu_top + MENU_PADDING + MENU_ITEM_HEIGHT * index as f32 + divider
+}
+
+/// The row under `point` in the menu drawn at `bounds`: the inverse of
+/// [`item_top`]. The divider line counts as the row above it; the padding
+/// above and below the rows is no row.
+fn item_at(bounds: Rectangle, point: Point) -> Option<MenuAction> {
+    if !bounds.contains(point) {
+        return None;
+    }
+    let mut relative_y = point.y - bounds.y - MENU_PADDING;
+    if relative_y < 0.0 {
+        return None;
+    }
+    if relative_y >= MENU_ITEM_HEIGHT * SEPARATOR_INDEX as f32 {
+        relative_y -= SEPARATOR_HEIGHT;
+    }
+    MENU_ITEMS
+        .get((relative_y / MENU_ITEM_HEIGHT) as usize)
+        .copied()
+}
 
 /// The visible menu rectangle: right-aligned under the trigger whose
 /// bottom-right corner is `position`, clamped into the `window`.
 fn menu_bounds(position: Point, window: Size) -> Rectangle {
-    // Extra 1px for separator line before Quit
-    let menu_height = MENU_ITEM_HEIGHT * MENU_ITEM_COUNT as f32 + MENU_PADDING * 2.0 + 1.0;
-
     // Right-align: position.x is the right edge of the icon button
     let mut x = position.x - MENU_WIDTH;
     let y = position.y;
@@ -332,13 +388,13 @@ fn menu_bounds(position: Point, window: Size) -> Rectangle {
         x = window.width - MENU_WIDTH;
     }
 
-    let clamped_y = if y + menu_height > window.height {
-        (window.height - menu_height).max(0.0)
+    let clamped_y = if y + MENU_HEIGHT > window.height {
+        (window.height - MENU_HEIGHT).max(0.0)
     } else {
         y
     };
 
-    Rectangle::new(Point::new(x, clamped_y), Size::new(MENU_WIDTH, menu_height))
+    Rectangle::new(Point::new(x, clamped_y), Size::new(MENU_WIDTH, MENU_HEIGHT))
 }
 
 impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOverlay<'_, Message> {
@@ -375,25 +431,8 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOv
                 let Some(cursor_pos) = cursor.position() else {
                     return;
                 };
-                // Defensive: outside presses already returned above.
-                if !bounds.contains(cursor_pos) {
-                    return;
-                }
-                // Account for 1px separator before SEPARATOR_INDEX
-                let mut relative_y = cursor_pos.y - bounds.y - MENU_PADDING;
-                if relative_y < 0.0 {
-                    return;
-                }
-                // Items after separator are shifted down by 1px
-                let sep_y = MENU_ITEM_HEIGHT * SEPARATOR_INDEX as f32;
-                if relative_y >= sep_y {
-                    relative_y -= 1.0; // subtract separator height
-                }
-                let item_index = (relative_y / MENU_ITEM_HEIGHT) as usize;
-
-                let action = MENU_ITEMS.get(item_index).copied();
-
-                if let Some(action) = action {
+                // Outside presses already returned above.
+                if let Some(action) = item_at(bounds, cursor_pos) {
                     shell.publish((self.on_action)(action));
                     shell.publish((self.on_open_change)(false));
                     shell.capture_event();
@@ -441,55 +480,28 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOv
                 super::menu_chrome::fill(),
             );
 
-            // Menu items
-            let items: [(&str, bool); MENU_ITEM_COUNT] = [
-                (
-                    if self.is_light_mode {
-                        "Dark Mode"
-                    } else {
-                        "Light Mode"
-                    },
-                    true,
-                ),
-                ("Settings", true),
-                ("About", true),
-                ("Quit", true),
-            ];
-            debug_assert_eq!(
-                items.len(),
-                MENU_ITEM_COUNT,
-                "labels array out of sync with MENU_ITEMS"
-            );
-
             let cursor_pos = cursor.position();
 
-            // Track extra offset for separator line
-            let mut separator_offset = 0.0;
-
-            for (i, (label, enabled)) in items.iter().enumerate() {
+            for (i, action) in MENU_ITEMS.iter().enumerate() {
                 // Draw separator line before Quit item — 1 px `theme::border()`
                 // rule matching the panel outline color so the row band reads
                 // as a continuation of the chrome.
                 if i == SEPARATOR_INDEX {
-                    let sep_y =
-                        bounds.y + MENU_PADDING + MENU_ITEM_HEIGHT * i as f32 + separator_offset;
                     renderer.fill_quad(
                         renderer::Quad {
                             bounds: Rectangle {
                                 x: bounds.x + 4.0,
-                                y: sep_y,
+                                y: item_top(bounds.y, i) - SEPARATOR_HEIGHT,
                                 width: bounds.width - 8.0,
-                                height: 1.0,
+                                height: SEPARATOR_HEIGHT,
                             },
                             ..Default::default()
                         },
                         theme::border(),
                     );
-                    separator_offset += 1.0;
                 }
 
-                let item_y =
-                    bounds.y + MENU_PADDING + MENU_ITEM_HEIGHT * i as f32 + separator_offset;
+                let item_y = item_top(bounds.y, i);
                 let inset = 1.0 + MENU_PADDING; // border + padding
                 let item_bounds = Rectangle {
                     x: bounds.x + inset,
@@ -504,7 +516,7 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOv
                 // Hover highlight — `bg2()` fill with `ui_radius_xs()` corners
                 // so the highlight nests neatly inside a `ui_radius_md()`
                 // panel without sharing the larger outer curve.
-                if is_hovered && *enabled {
+                if is_hovered {
                     renderer.fill_quad(
                         renderer::Quad {
                             bounds: item_bounds,
@@ -518,10 +530,7 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOv
                     );
                 }
 
-                // Text color
-                let text_color = if !enabled {
-                    theme::fg4() // grayed out for placeholder
-                } else if is_hovered {
+                let text_color = if is_hovered {
                     theme::fg0()
                 } else {
                     theme::fg1()
@@ -529,7 +538,7 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOv
 
                 renderer.fill_text(
                     Text {
-                        content: label.to_string(),
+                        content: action.label(self.is_light_mode).to_string(),
                         bounds: Size::new(item_bounds.width, item_bounds.height),
                         size: MENU_TEXT_SIZE.into(),
                         line_height: crate::theme::UI_LINE_HEIGHT,
@@ -562,5 +571,79 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOv
         } else {
             mouse::Interaction::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MENU: Rectangle = Rectangle {
+        x: 100.0,
+        y: 40.0,
+        width: MENU_WIDTH,
+        height: MENU_HEIGHT,
+    };
+
+    /// The point halfway down row `index`, as drawn.
+    fn row_middle(index: usize) -> Point {
+        Point::new(
+            MENU.x + MENU.width / 2.0,
+            item_top(MENU.y, index) + MENU_ITEM_HEIGHT / 2.0,
+        )
+    }
+
+    #[test]
+    fn switch_account_sits_right_above_settings() {
+        let switch = MENU_ITEMS
+            .iter()
+            .position(|&a| a == MenuAction::SwitchAccount)
+            .expect("the menu lists Switch Account");
+        assert_eq!(MENU_ITEMS[switch + 1], MenuAction::OpenSettings);
+        assert_eq!(MenuAction::SwitchAccount.label(false), "Switch Account…");
+    }
+
+    /// Every row the menu draws is the row a click there picks, on both sides
+    /// of the divider.
+    #[test]
+    fn a_click_on_a_drawn_row_picks_that_row() {
+        for (index, &action) in MENU_ITEMS.iter().enumerate() {
+            assert_eq!(
+                item_at(MENU, row_middle(index)),
+                Some(action),
+                "row {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_padding_and_the_outside_pick_nothing() {
+        let x = MENU.x + 10.0;
+        assert_eq!(
+            item_at(MENU, Point::new(x, MENU.y + 1.0)),
+            None,
+            "top padding"
+        );
+        assert_eq!(
+            item_at(MENU, Point::new(x, MENU.y + MENU.height - 1.0)),
+            None,
+            "bottom padding"
+        );
+        assert_eq!(
+            item_at(MENU, Point::new(MENU.x - 1.0, row_middle(0).y)),
+            None
+        );
+    }
+
+    /// The last row ends where the bottom padding starts: the height holds
+    /// every row and the divider.
+    #[test]
+    fn the_height_fits_every_row_and_the_divider() {
+        let last_bottom = item_top(MENU.y, MENU_ITEM_COUNT - 1) + MENU_ITEM_HEIGHT;
+        assert_eq!(last_bottom + MENU_PADDING, MENU.y + MENU.height);
+        assert_eq!(
+            menu_bounds(Point::new(400.0, 40.0), Size::new(800.0, 600.0)).height,
+            MENU_HEIGHT
+        );
     }
 }
