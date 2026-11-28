@@ -674,6 +674,20 @@ impl Nokkvi {
         // Handle the returned Action
         match action {
             views::LoginAction::None => mapped_task,
+            // Handed to the core in this update, so the switch's prefill (or
+            // its busy form) lands before the next frame draws the list.
+            views::LoginAction::SwitchAccount(owner) => Task::batch([
+                mapped_task,
+                self.handle_accounts(crate::app_message::AccountsMessage::Switch(owner)),
+            ]),
+            views::LoginAction::RemoveAccount(owner) => Task::batch([
+                mapped_task,
+                self.handle_accounts(crate::app_message::AccountsMessage::Remove(owner)),
+            ]),
+            views::LoginAction::Shown => {
+                self.accounts.refresh_clock();
+                mapped_task
+            }
             views::LoginAction::AttemptLogin {
                 server_url,
                 username,

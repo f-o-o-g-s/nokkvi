@@ -24,6 +24,8 @@ impl Nokkvi {
             AccountsMessage::Loaded(list) => {
                 self.accounts.list = list;
                 self.accounts.refresh_clock();
+                self.login_page
+                    .forget_unsaved_remove_confirm(&self.accounts.list);
                 Task::none()
             }
             AccountsMessage::Switch(owner) => self.handle_switch_account(&owner),

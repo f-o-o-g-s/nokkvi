@@ -651,7 +651,17 @@ impl Nokkvi {
 
     /// Login screen view - delegates to LoginPage component
     fn login_view(&self) -> Element<'_, Message> {
-        self.login_page.view().map(Message::Login).boxed()
+        self.login_page
+            .view(self.login_view_data())
+            .map(Message::Login)
+            .boxed()
+    }
+
+    /// What the login screen draws from root: the saved accounts.
+    pub(crate) fn login_view_data(&self) -> views::LoginViewData<'_> {
+        views::LoginViewData {
+            accounts: self.accounts.rows().collect(),
+        }
     }
 
     /// Home screen layout (nav bar + content + player bar)

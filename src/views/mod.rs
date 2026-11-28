@@ -29,7 +29,7 @@ pub(crate) use artists::{
 pub(crate) use browsing_panel::{BrowsingPanel, BrowsingPanelMessage, BrowsingView};
 pub(crate) use genres::{GenresAction, GenresMessage, GenresPage, GenresViewData};
 pub(crate) use harbour::{HarbourMessage, HarbourPage, HarbourViewData};
-pub(crate) use login::{LoginAction, LoginMessage, LoginPage};
+pub(crate) use login::{LoginAction, LoginMessage, LoginPage, LoginViewData};
 pub(crate) use playlist_editor::EditorViewData;
 pub(crate) use playlists::{PlaylistsAction, PlaylistsMessage, PlaylistsPage, PlaylistsViewData};
 pub(crate) use queue::{QueueAction, QueueMessage, QueuePage, QueueSortMode, QueueViewData};

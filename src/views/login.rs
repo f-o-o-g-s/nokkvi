@@ -10,18 +10,37 @@
 //! a `scrollable`, so a window that is too short to fit it scrolls instead of
 //! culling the Login button (important under tiling compositors like Hyprland,
 //! which force windows below any min-size the app requests).
+//!
+//! Above the form, the saved accounts (`AccountsState::rows()`, borrowed
+//! through [`LoginViewData`]) let someone with several accounts pick one
+//! instead of typing: a row switches to it (`AccountsMessage::Switch`), and
+//! its X opens an inline confirm before it is removed. The list takes no
+//! clicks while a login, resume or switch runs, and is mouse-only, so Tab
+//! still walks just the three fields.
 
 use iced::{
-    Alignment, Element, Length, Task, Widget as _,
+    Alignment, Color, Element, Length, Padding, Task, Widget as _,
     event::Event,
     keyboard,
     keyboard::key,
-    widget::{column, container, mouse_area, responsive, row, scrollable, text, text_input},
+    widget::{
+        Column, Space, column, container, mouse_area, responsive, row, scrollable, space, svg,
+        text, text_input,
+    },
 };
+use nokkvi_data::{accounts::SavedAccount, credentials::SessionOwner};
 
 use crate::{
+    embedded_svg,
+    state::{AccountRow, REMOVE_ACCOUNT_NOTE},
     theme,
-    widgets::{focus_adjacent_text_input, focus_text_input, text_field::text_field},
+    widgets::{
+        focus_adjacent_text_input, focus_text_input,
+        hover_overlay::HoverOverlay,
+        modal_button::modal_icon_button,
+        sizes::{MODAL_ICON_BUTTON_SIZE, MODAL_ICON_SIZE_SMALL},
+        text_field::text_field,
+    },
 };
 
 // ============================================================================
@@ -56,6 +75,29 @@ const LOGIN_PAGE_PAD: f32 = 24.0;
 /// centered (non-scrolling) card.
 const LOGIN_FIT_HEIGHT_SINGLE: f32 = 760.0;
 const LOGIN_FIT_HEIGHT_TWO_PANE: f32 = 520.0;
+
+/// Height of one saved-account row (username over server, one line each).
+const ACCOUNT_ROW_HEIGHT: f32 = 48.0;
+/// Gap between saved-account rows.
+const ACCOUNT_ROW_SPACING: f32 = 4.0;
+/// Rows the saved-account list shows before it scrolls inside a capped
+/// height, so a long list never pushes the form off the card.
+const ACCOUNT_ROWS_VISIBLE: usize = 4;
+/// The saved-account section's heading, divider and gaps, for the fit
+/// heights above (generous, like them).
+const ACCOUNT_SECTION_CHROME: f32 = 100.0;
+/// The remove confirm under the list, for the fit heights: its note wraps to
+/// six or so lines in the narrow form pane.
+const ACCOUNT_CONFIRM_HEIGHT: f32 = 200.0;
+/// Ink alpha of the rows that are not connecting while a login, resume or
+/// switch runs: they take no clicks then.
+const ACCOUNT_BUSY_ALPHA: f32 = 0.45;
+/// How strongly a row tag's outline shows next to its ink (as the slot
+/// list's title tags).
+const ACCOUNT_TAG_EDGE_ALPHA: f32 = 0.55;
+/// The tag on the saved account a login, resume or switch is connecting to.
+/// Login-screen only, beside the Login button's own "Connecting...".
+const CONNECTING_TAG: &str = "connecting";
 
 // ============================================================================
 // Login State
@@ -109,6 +151,9 @@ pub struct LoginPage {
     /// (`LoginProgress::WaitingOutLockout`); the form says so.
     pub waiting_out_lockout: bool,
     pub error: Option<LoginError>,
+    /// The saved account whose remove button was pressed: the list asks
+    /// before it forgets the account. `None` when no confirm is open.
+    pub remove_confirm: Option<SessionOwner>,
 }
 
 impl Default for LoginPage {
@@ -120,6 +165,7 @@ impl Default for LoginPage {
             login_in_progress: false,
             waiting_out_lockout: false,
             error: None,
+            remove_confirm: None,
         }
     }
 }
@@ -132,6 +178,7 @@ impl LoginPage {
         self.error = None;
         self.login_in_progress = false;
         self.waiting_out_lockout = false;
+        self.remove_confirm = None;
     }
 
     /// Initialize with pre-filled credentials (e.g., from saved auth)
@@ -143,6 +190,7 @@ impl LoginPage {
             login_in_progress: false,
             waiting_out_lockout: false,
             error: None,
+            remove_confirm: None,
         }
     }
 
@@ -153,6 +201,7 @@ impl LoginPage {
         username.clone_into(&mut self.username);
         self.password.clear();
         self.error = None;
+        self.remove_confirm = None;
     }
 
     /// An empty form, for an account that is not saved yet.
@@ -161,6 +210,19 @@ impl LoginPage {
         self.username.clear();
         self.password.clear();
         self.error = None;
+        self.remove_confirm = None;
+    }
+
+    /// Close the remove confirm when the account it asks about is no longer
+    /// saved (removed from the account switcher or the CLI meanwhile).
+    pub fn forget_unsaved_remove_confirm(&mut self, accounts: &[SavedAccount]) {
+        if self
+            .remove_confirm
+            .as_ref()
+            .is_some_and(|owner| !accounts.iter().any(|account| account.is(owner)))
+        {
+            self.remove_confirm = None;
+        }
     }
 
     /// The id of the first empty field, so the form can auto-focus on mount.
@@ -188,6 +250,14 @@ pub enum LoginMessage {
     LoginPressed,
     /// Focus the first empty field (dispatched when the login screen mounts).
     FocusFirstField,
+    /// A saved account's row was clicked: use that account.
+    AccountPressed(SessionOwner),
+    /// A saved account's remove button was pressed: ask first.
+    RemoveAccountPressed(SessionOwner),
+    /// The remove confirm's Remove button.
+    RemoveConfirmed,
+    /// The remove confirm's Cancel button (Escape too).
+    RemoveCancelled,
     Event(Event),
 }
 
@@ -204,7 +274,28 @@ pub enum LoginAction {
         username: String,
         password: String,
     },
+    /// Use this saved account (`AccountsMessage::Switch`): a ready one
+    /// resumes, one that needs its password fills the form in.
+    SwitchAccount(SessionOwner),
+    /// Forget this saved account (`AccountsMessage::Remove`), confirmed.
+    RemoveAccount(SessionOwner),
+    /// The login screen came up (a launch, a window opened, a session
+    /// ended): root re-reads the clock the saved accounts' tags are judged
+    /// against.
+    Shown,
     None,
+}
+
+// ============================================================================
+// View data
+// ============================================================================
+
+/// What the login screen borrows from root to draw.
+#[derive(Debug, Clone, Default)]
+pub struct LoginViewData<'a> {
+    /// The saved accounts, as `AccountsState::rows()` gives them. Empty: the
+    /// screen draws no list (a first run looks the way it always has).
+    pub accounts: Vec<AccountRow<'a>>,
 }
 
 // ============================================================================
@@ -276,7 +367,37 @@ impl LoginPage {
                 (Task::none(), LoginAction::None)
             }
             LoginMessage::FocusFirstField => {
-                (focus_text_input(self.first_focus_id()), LoginAction::None)
+                (focus_text_input(self.first_focus_id()), LoginAction::Shown)
+            }
+            // The saved-account list is inert while a login, resume or
+            // switch runs (the core ignores a switch then too).
+            LoginMessage::AccountPressed(_)
+            | LoginMessage::RemoveAccountPressed(_)
+            | LoginMessage::RemoveConfirmed
+                if self.login_in_progress =>
+            {
+                (Task::none(), LoginAction::None)
+            }
+            LoginMessage::AccountPressed(owner) => {
+                (Task::none(), LoginAction::SwitchAccount(owner))
+            }
+            LoginMessage::RemoveAccountPressed(owner) => {
+                self.remove_confirm = Some(owner);
+                (Task::none(), LoginAction::None)
+            }
+            LoginMessage::RemoveConfirmed => match self.remove_confirm.take() {
+                Some(owner) => (Task::none(), LoginAction::RemoveAccount(owner)),
+                None => (Task::none(), LoginAction::None),
+            },
+            // The confirm's Cancel button,
+            LoginMessage::RemoveCancelled
+            // and Escape (a focused field lets it through: it only unfocuses).
+            | LoginMessage::Event(Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(key::Named::Escape),
+                ..
+            })) => {
+                self.remove_confirm = None;
+                (Task::none(), LoginAction::None)
             }
             LoginMessage::LoginPressed => {
                 // Guard against double-submit: a second Enter/click while the
@@ -312,6 +433,7 @@ impl LoginPage {
 
                 self.login_in_progress = true;
                 self.error = None;
+                self.remove_confirm = None;
                 (
                     Task::none(),
                     LoginAction::AttemptLogin {
@@ -429,15 +551,17 @@ fn input_field<'a>(
 
 impl LoginPage {
     /// Build the login view
-    pub fn view(&self) -> Element<'_, LoginMessage> {
+    pub fn view<'a>(&'a self, data: LoginViewData<'a>) -> Element<'a, LoginMessage> {
+        let accounts_height =
+            accounts_section_height(data.accounts.len(), self.remove_confirm.is_some());
         responsive(move |size| {
             let two_pane = size.width >= LOGIN_TWO_PANE_MIN_WIDTH;
-            let card = self.card(two_pane, size.width);
+            let card = self.card(two_pane, size.width, &data);
 
             let fits = if two_pane {
-                size.height >= LOGIN_FIT_HEIGHT_TWO_PANE
+                size.height >= LOGIN_FIT_HEIGHT_TWO_PANE + accounts_height
             } else {
-                size.height >= LOGIN_FIT_HEIGHT_SINGLE
+                size.height >= LOGIN_FIT_HEIGHT_SINGLE + accounts_height
             };
 
             // When the card provably fits, dead-center it both axes. When the
@@ -516,6 +640,13 @@ impl LoginPage {
         ]
         .spacing(8)
         .align_x(Alignment::Center)
+    }
+
+    /// The form pane: the saved accounts (when there are any) above the
+    /// form. Always these two children, so the fields keep their place in
+    /// the widget tree (and their focus) when the list comes or goes.
+    fn form_pane<'a>(&'a self, data: &LoginViewData<'a>) -> Column<Element<'a, LoginMessage>> {
+        column![self.saved_accounts(data), self.form()].width(Length::Fill)
     }
 
     /// The form column: the three fields, error line, and Login button.
@@ -656,7 +787,12 @@ impl LoginPage {
     /// children resolve against a definite width. A `Shrink`-width flex would
     /// compress those children to ~0 intrinsic width (the form fields would
     /// collapse) — see iced's flex layout compression rules.
-    fn card(&self, two_pane: bool, avail_width: f32) -> Element<'_, LoginMessage> {
+    fn card<'a>(
+        &'a self,
+        two_pane: bool,
+        avail_width: f32,
+        data: &LoginViewData<'a>,
+    ) -> Element<'a, LoginMessage> {
         let (content, card_width): (Element<'_, LoginMessage>, f32) = if two_pane {
             // Branding pane (left): logo / wordmark / tagline / version,
             // vertically centered against the taller form via the row's
@@ -665,7 +801,7 @@ impl LoginPage {
                 .width(Length::FillPortion(4))
                 .spacing(18)
                 .align_x(Alignment::Center);
-            let form_pane = container(self.form()).width(Length::FillPortion(5));
+            let form_pane = container(self.form_pane(data)).width(Length::FillPortion(5));
 
             let card_w = (avail_width - 2.0 * LOGIN_PAGE_PAD).min(LOGIN_TWO_PANE_MAX_WIDTH);
             (
@@ -682,7 +818,7 @@ impl LoginPage {
             (
                 column![
                     Self::branding(80.0, 42.0),
-                    self.form(),
+                    self.form_pane(data),
                     Self::version_label()
                 ]
                 .width(Length::Fill)
@@ -712,6 +848,352 @@ impl LoginPage {
                 snap: false,
             })
             .boxed()
+    }
+}
+
+// ============================================================================
+// Saved accounts
+// ============================================================================
+
+/// How tall the saved-account list draws: every row up to
+/// [`ACCOUNT_ROWS_VISIBLE`], then a capped height that shows half of the
+/// next row, so it reads as one that scrolls.
+fn accounts_list_height(count: usize) -> f32 {
+    let shown = count.min(ACCOUNT_ROWS_VISIBLE) as f32;
+    if count > ACCOUNT_ROWS_VISIBLE {
+        shown * (ACCOUNT_ROW_HEIGHT + ACCOUNT_ROW_SPACING) + ACCOUNT_ROW_HEIGHT / 2.0
+    } else {
+        (shown * (ACCOUNT_ROW_HEIGHT + ACCOUNT_ROW_SPACING) - ACCOUNT_ROW_SPACING).max(0.0)
+    }
+}
+
+/// How much taller the saved-account section makes the card, for the fit
+/// heights. Nothing without saved accounts: a first run fits as before.
+fn accounts_section_height(count: usize, confirm_open: bool) -> f32 {
+    if count == 0 {
+        return 0.0;
+    }
+    let confirm = if confirm_open {
+        ACCOUNT_CONFIRM_HEIGHT
+    } else {
+        0.0
+    };
+    ACCOUNT_SECTION_CHROME + accounts_list_height(count) + confirm
+}
+
+/// `color` at the busy list's alpha when `dim`.
+fn dimmed(color: Color, dim: bool) -> Color {
+    if dim {
+        Color {
+            a: color.a * ACCOUNT_BUSY_ALPHA,
+            ..color
+        }
+    } else {
+        color
+    }
+}
+
+/// A row's tag as a small outlined chip, the slot list's title-tag look.
+fn account_tag<'a>(tag: &'static str, ink: Color) -> Element<'a, LoginMessage> {
+    let edge = Color {
+        a: ink.a * ACCOUNT_TAG_EDGE_ALPHA,
+        ..ink
+    };
+    container(
+        text(tag)
+            .size(11)
+            .font(theme::ui_font())
+            .color(ink)
+            .wrapping(text::Wrapping::None),
+    )
+    .padding(Padding::ZERO.left(5.0).right(5.0))
+    .style(move |_theme| container::Style {
+        border: iced::Border {
+            color: edge,
+            width: 1.0,
+            radius: theme::ui_radius_xs(),
+        },
+        ..Default::default()
+    })
+    .boxed()
+}
+
+/// A row's remove (X) button. Inert, it draws the same glyph with no press
+/// handler, so the row keeps its layout.
+fn remove_account_button<'a>(account: &SavedAccount, inert: bool) -> Element<'a, LoginMessage> {
+    if !inert {
+        return modal_icon_button(
+            "assets/icons/x.svg",
+            MODAL_ICON_SIZE_SMALL,
+            LoginMessage::RemoveAccountPressed(account.owner()),
+        );
+    }
+    container(
+        embedded_svg::svg_widget("assets/icons/x.svg")
+            .width(Length::Fixed(MODAL_ICON_SIZE_SMALL))
+            .height(Length::Fixed(MODAL_ICON_SIZE_SMALL))
+            .style(|_theme, _status| svg::Style {
+                color: Some(dimmed(theme::fg3(), true)),
+            }),
+    )
+    .center(Length::Fixed(MODAL_ICON_BUTTON_SIZE))
+    .boxed()
+}
+
+/// One of the remove confirm's two buttons: outlined text on the field
+/// fill, the `mouse_area(HoverOverlay(container))` chassis. Inert while a
+/// login runs.
+fn confirm_button<'a>(
+    label: &'static str,
+    ink: Color,
+    edge: Color,
+    on_press: LoginMessage,
+    inert: bool,
+) -> Element<'a, LoginMessage> {
+    let body = container(
+        text(label)
+            .size(13)
+            .font(theme::ui_font())
+            .color(dimmed(ink, inert)),
+    )
+    .padding([5, 14])
+    .style(move |_theme| container::Style {
+        background: Some(theme::bg0_hard().into()),
+        border: iced::Border {
+            color: dimmed(edge, inert),
+            width: 1.0,
+            radius: theme::ui_radius_sm(),
+        },
+        ..Default::default()
+    });
+    if inert {
+        return body.boxed();
+    }
+    mouse_area(HoverOverlay::new(body).border_radius(theme::ui_radius_sm()))
+        .on_press(on_press)
+        .interaction(iced::mouse::Interaction::Pointer)
+        .boxed()
+}
+
+/// A 1 px rule for the divider between the list and the form.
+fn divider_rule<'a>() -> Element<'a, LoginMessage> {
+    container(Space::new())
+        .width(Length::Fill)
+        .height(Length::Fixed(1.0))
+        .style(|_theme| container::Style {
+            background: Some(theme::border().into()),
+            ..Default::default()
+        })
+        .boxed()
+}
+
+impl LoginPage {
+    /// The saved accounts above the form: a heading, one row per account
+    /// (scrolling inside a capped height past [`ACCOUNT_ROWS_VISIBLE`]), the
+    /// remove confirm when one is open, and a divider into the form. Without
+    /// saved accounts it is an empty column, and the card looks the way it
+    /// always has.
+    fn saved_accounts<'a>(&'a self, data: &LoginViewData<'a>) -> Column<Element<'a, LoginMessage>> {
+        if data.accounts.is_empty() {
+            return Column::new();
+        }
+        let busy = self.login_in_progress;
+
+        let rows = Column::with_children(
+            data.accounts
+                .iter()
+                .map(|&entry| self.account_row(entry, busy)),
+        )
+        .spacing(ACCOUNT_ROW_SPACING)
+        .width(Length::Fill);
+        let list: Element<'a, LoginMessage> = if data.accounts.len() > ACCOUNT_ROWS_VISIBLE {
+            scrollable(rows)
+                .direction(scrollable::Direction::Vertical(
+                    scrollable::Scrollbar::new()
+                        .width(4.0)
+                        .scroller_width(4.0)
+                        .spacing(6.0),
+                ))
+                .width(Length::Fill)
+                .height(Length::Fixed(accounts_list_height(data.accounts.len())))
+                .style(theme::settings_scrollable_style)
+                .boxed()
+        } else {
+            rows.boxed()
+        };
+
+        let mut section = column![
+            text("Saved accounts")
+                .size(13)
+                .font(theme::ui_font())
+                .color(theme::fg1()),
+            list,
+        ]
+        .spacing(8)
+        .width(Length::Fill);
+
+        // The confirm draws only while its account is on the list (the
+        // root closes it once the account leaves).
+        if let Some(account) = self.remove_confirm.as_ref().and_then(|owner| {
+            data.accounts
+                .iter()
+                .map(|entry| entry.account)
+                .find(|account| account.is(owner))
+        }) {
+            section = section.push(Self::remove_confirm_panel(account, busy));
+        }
+
+        section
+            .push(
+                row![
+                    divider_rule(),
+                    text("or log in with a password")
+                        .size(12)
+                        .font(theme::ui_font())
+                        .color(theme::fg3()),
+                    divider_rule(),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center)
+                .width(Length::Fill)
+                .boxed(),
+            )
+            .padding(Padding::ZERO.bottom(16.0))
+    }
+
+    /// One saved account: username over server, its tag, a remove button.
+    /// Clicking it switches to the account. While a login runs the rows take
+    /// no clicks and dim, except the one being connected to, which says so.
+    fn account_row<'a>(&self, entry: AccountRow<'a>, busy: bool) -> Element<'a, LoginMessage> {
+        let account = entry.account;
+        // The form names the account a login, resume or switch is for.
+        let connecting = busy && account.owner().is(&self.server_url, &self.username);
+        let dim = busy && !connecting;
+        let confirming = self
+            .remove_confirm
+            .as_ref()
+            .is_some_and(|owner| account.is(owner));
+
+        let icon = embedded_svg::svg_widget("assets/icons/user-round.svg")
+            .width(Length::Fixed(16.0))
+            .height(Length::Fixed(16.0))
+            .style(move |_theme, _status| svg::Style {
+                color: Some(dimmed(theme::fg3(), dim)),
+            });
+        let names = container(
+            column![
+                text(account.username.as_str())
+                    .size(14)
+                    .font(theme::ui_font())
+                    .color(dimmed(theme::fg0(), dim))
+                    .wrapping(text::Wrapping::None)
+                    .ellipsis(text::Ellipsis::End),
+                text(account.host())
+                    .size(12)
+                    .font(theme::ui_font())
+                    .color(dimmed(theme::fg3(), dim))
+                    .wrapping(text::Wrapping::None)
+                    .ellipsis(text::Ellipsis::End),
+            ]
+            .spacing(2),
+        )
+        .width(Length::Fill)
+        .clip(true);
+
+        let mut cells = row![icon, names]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .width(Length::Fill);
+        if connecting {
+            cells = cells.push(account_tag(CONNECTING_TAG, theme::accent_bright()));
+        } else if let Some(tag) = entry.tag() {
+            cells = cells.push(account_tag(tag, dimmed(theme::fg3(), dim)));
+        }
+        cells = cells.push(remove_account_button(account, busy));
+
+        let edge = if confirming {
+            theme::danger()
+        } else if connecting {
+            theme::accent()
+        } else {
+            theme::border()
+        };
+        let card = container(cells)
+            .width(Length::Fill)
+            .height(Length::Fixed(ACCOUNT_ROW_HEIGHT))
+            .padding(Padding::ZERO.left(12.0).right(4.0))
+            .align_y(Alignment::Center)
+            .style(move |_theme| container::Style {
+                background: Some(theme::bg0_hard().into()),
+                border: iced::Border {
+                    color: dimmed(edge, dim),
+                    width: 1.0,
+                    radius: theme::ui_radius_sm(),
+                },
+                ..Default::default()
+            });
+        if busy {
+            return card.boxed();
+        }
+        mouse_area(HoverOverlay::new(card).border_radius(theme::ui_radius_sm()))
+            .on_press(LoginMessage::AccountPressed(account.owner()))
+            .interaction(iced::mouse::Interaction::Pointer)
+            .boxed()
+    }
+
+    /// The inline "remove this account?" under the list: what removing does
+    /// (`REMOVE_ACCOUNT_NOTE`, the wording every surface shows), then Cancel
+    /// and Remove.
+    fn remove_confirm_panel<'a>(account: &SavedAccount, busy: bool) -> Element<'a, LoginMessage> {
+        let buttons = row![
+            space::horizontal(),
+            confirm_button(
+                "Cancel",
+                theme::fg2(),
+                theme::border(),
+                LoginMessage::RemoveCancelled,
+                busy,
+            ),
+            confirm_button(
+                "Remove",
+                theme::danger_bright(),
+                theme::danger(),
+                LoginMessage::RemoveConfirmed,
+                busy,
+            ),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+
+        container(
+            column![
+                text(format!("Remove {}?", account.label()))
+                    .size(13)
+                    .font(theme::weighted_ui_font(iced::font::Weight::Bold))
+                    .color(theme::fg0())
+                    .width(Length::Fill),
+                text(REMOVE_ACCOUNT_NOTE)
+                    .size(12)
+                    .font(theme::ui_font())
+                    .color(theme::fg3())
+                    .width(Length::Fill),
+                buttons,
+            ]
+            .spacing(8),
+        )
+        .padding(12)
+        .width(Length::Fill)
+        .style(|_theme| container::Style {
+            background: Some(theme::bg0_hard().into()),
+            border: iced::Border {
+                color: theme::danger(),
+                width: 1.0,
+                radius: theme::ui_radius_sm(),
+            },
+            ..Default::default()
+        })
+        .boxed()
     }
 }
 
@@ -758,6 +1240,7 @@ mod tests {
             login_in_progress: true,
             waiting_out_lockout: false,
             error: None,
+            remove_confirm: None,
         };
         let (_task, action) = page.update(LoginMessage::LoginPressed);
         assert!(matches!(action, LoginAction::None));
@@ -772,10 +1255,37 @@ mod tests {
             login_in_progress: false,
             waiting_out_lockout: false,
             error: None,
+            remove_confirm: None,
         };
         let (_task, action) = page.update(LoginMessage::LoginPressed);
         assert!(matches!(action, LoginAction::AttemptLogin { .. }));
         assert!(page.login_in_progress);
+    }
+
+    /// A first run (no saved accounts) fits the window exactly as before the
+    /// list existed.
+    #[test]
+    fn no_saved_accounts_add_no_height() {
+        assert_eq!(accounts_section_height(0, false), 0.0);
+        assert_eq!(accounts_section_height(0, true), 0.0);
+    }
+
+    /// The list grows a row at a time up to the cap, then stays at the cap
+    /// (half a row past it, so it reads as one that scrolls).
+    #[test]
+    fn the_account_list_stops_growing_past_the_cap() {
+        assert_eq!(accounts_list_height(1), ACCOUNT_ROW_HEIGHT);
+        assert!(accounts_list_height(2) > accounts_list_height(1));
+        let capped = accounts_list_height(ACCOUNT_ROWS_VISIBLE + 1);
+        assert!(capped > accounts_list_height(ACCOUNT_ROWS_VISIBLE));
+        assert_eq!(accounts_list_height(ACCOUNT_ROWS_VISIBLE + 10), capped);
+    }
+
+    /// An open remove confirm makes the card taller, so the fit check
+    /// scrolls the card sooner rather than clip it.
+    #[test]
+    fn an_open_confirm_counts_toward_the_fit() {
+        assert!(accounts_section_height(2, true) > accounts_section_height(2, false));
     }
 
     #[test]
@@ -787,6 +1297,7 @@ mod tests {
             login_in_progress: false,
             waiting_out_lockout: false,
             error: None,
+            remove_confirm: None,
         };
         let (_task, _action) = page.update(LoginMessage::LoginPressed);
         assert_eq!(

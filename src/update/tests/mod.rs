@@ -39,6 +39,7 @@ mod hotkeys;
 mod ipc;
 mod library;
 mod library_refresh;
+mod login_accounts;
 mod lyrics;
 mod menus;
 mod milkdrop;

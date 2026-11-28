@@ -15,10 +15,6 @@ pub(crate) const CURRENT_ACCOUNT_TAG: &str = "current";
 
 /// Shown beside every "remove this account" action: what removing does and
 /// what it leaves behind on the server.
-#[expect(
-    dead_code,
-    reason = "drawn by the login screen's list and the account switcher's remove confirm"
-)]
 pub(crate) const REMOVE_ACCOUNT_NOTE: &str = "Removing forgets this account's saved login on this \
      computer. nokkvi's API key for it stays on the server: revoke it on Navidrome's Players \
      page, or log out of the account before removing it.";
