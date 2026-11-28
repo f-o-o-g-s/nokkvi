@@ -105,6 +105,9 @@ const CARD_BRANDING_SINGLE: f32 = 165.0;
 /// The saved-account section around its list (heading, divider, gaps), as
 /// measured: the tight twin of [`ACCOUNT_SECTION_CHROME`].
 const ACCOUNT_SECTION_TIGHT: f32 = 76.0;
+/// The remove confirm as measured (its note wraps to four lines beside the
+/// branding pane): the tight twin of [`ACCOUNT_CONFIRM_HEIGHT`].
+const ACCOUNT_CONFIRM_TIGHT: f32 = 110.0;
 /// Room for the lines the form only sometimes draws.
 const FORM_ERROR_ALLOWANCE: f32 = 44.0;
 const FORM_ADVISORY_ALLOWANCE: f32 = 20.0;
@@ -981,7 +984,7 @@ fn fit_card(
         };
     }
     let confirm = if confirm_open {
-        ACCOUNT_CONFIRM_HEIGHT
+        ACCOUNT_CONFIRM_TIGHT
     } else {
         0.0
     };
@@ -1471,7 +1474,7 @@ mod tests {
             CARD_BASE_SINGLE
         };
         let confirm = if confirm_open {
-            ACCOUNT_CONFIRM_HEIGHT
+            ACCOUNT_CONFIRM_TIGHT
         } else {
             0.0
         };
