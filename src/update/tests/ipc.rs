@@ -97,6 +97,7 @@ fn every_verb_carries_a_data_payload_so_success_is_never_silent() {
         "autoplay",
         "clear-queue",
         "show",
+        "accounts",
     ] {
         let resp = drive(verb);
         assert_eq!(resp.request_id, 7, "{verb}: request_id must echo");
@@ -468,6 +469,7 @@ fn status_returns_a_full_state_snapshot() {
         "origin",
         "seekable",
         "seek_kind",
+        "account",
     ] {
         assert!(
             data.get(key).is_some(),
@@ -937,6 +939,9 @@ fn known_commands_lists_the_documented_phase0_through_phase2_set() {
         "theater",
         // Visualizer
         "preset",
+        // Saved accounts
+        "accounts",
+        "switch-account",
     ]
     .into_iter()
     .collect();
@@ -974,6 +979,7 @@ fn cli_args_const_lists_every_arg_taking_verb() {
         ("switch-view", "view"),
         ("rate", "delta"),
         ("preset", "action"),
+        ("switch-account", "account"),
     ]
     .into_iter()
     .collect();
@@ -2021,4 +2027,454 @@ fn status_keeps_the_origin_through_a_pending_tick() {
     let data = drive_on(&mut app, "status").data.expect("data");
 
     assert_eq!(data.get("origin"), Some(&json!("transcode")));
+}
+
+// ----------------------------------------------------------------------------
+// accounts / switch-account — the saved accounts, and the same switch the
+// login screen and the account switcher send (`handle_accounts`)
+// ----------------------------------------------------------------------------
+
+const LOCAL: &str = "http://localhost:4533";
+const DEMO: &str = "https://demo.navidrome.org";
+
+fn saved_owner(server_url: &str, username: &str) -> nokkvi_data::credentials::SessionOwner {
+    nokkvi_data::credentials::SessionOwner {
+        server_url: server_url.to_owned(),
+        username: username.to_owned(),
+    }
+}
+
+fn saved_account(
+    server_url: &str,
+    username: &str,
+    session: nokkvi_data::accounts::SavedSessionState,
+) -> nokkvi_data::accounts::SavedAccount {
+    nokkvi_data::accounts::SavedAccount {
+        server_url: server_url.to_owned(),
+        username: username.to_owned(),
+        session,
+    }
+}
+
+/// The login screen with three saved accounts: `foogs` and `guest` on the
+/// local server with sessions good for years, and `demo` whose session is
+/// gone. The form shows `demo`, as after a launch that logged it out.
+fn app_with_saved_accounts() -> Nokkvi {
+    use nokkvi_data::accounts::SavedSessionState;
+    let mut app = test_app();
+    drop(
+        app.handle_accounts(crate::app_message::AccountsMessage::Loaded(vec![
+            saved_account(LOCAL, "foogs", SavedSessionState::Until(i64::MAX)),
+            saved_account(DEMO, "demo", SavedSessionState::None),
+            saved_account(LOCAL, "guest", SavedSessionState::Until(i64::MAX)),
+        ])),
+    );
+    app.login_page.server_url = DEMO.to_owned();
+    app.login_page.username = "demo".to_owned();
+    app
+}
+
+/// The same app on the home screen, logged in as `username` (no backend:
+/// the verbs only read the screen and the active account).
+fn logged_in_with_saved_accounts(server_url: &str, username: &str) -> Nokkvi {
+    let mut app = app_with_saved_accounts();
+    app.screen = crate::Screen::Home;
+    app.main_window_id = Some(iced::window::Id::unique());
+    app.accounts.active = Some(saved_owner(server_url, username));
+    app.login_page.server_url = server_url.to_owned();
+    app.login_page.username = username.to_owned();
+    app
+}
+
+fn switch_account(app: &mut Nokkvi, account: &str) -> IpcResponse {
+    drive_on_with_args(app, "switch-account", json!({ "account": account }))
+}
+
+/// What a refused `switch-account` must leave alone: the screen, the account
+/// in use and the login form.
+fn switch_state(app: &Nokkvi) -> (crate::Screen, bool, String, String, bool) {
+    (
+        app.screen,
+        app.accounts.active.is_some(),
+        app.login_page.server_url.clone(),
+        app.login_page.username.clone(),
+        app.login_page.login_in_progress,
+    )
+}
+
+#[test]
+fn accounts_on_a_fresh_app_lists_none() {
+    let resp = drive("accounts");
+
+    assert!(resp.error.is_none());
+    assert_eq!(
+        resp.data,
+        Some(json!({
+            "current": null,
+            "screen": "login",
+            "busy": false,
+            "accounts": [],
+        }))
+    );
+}
+
+/// The full record, so a key nobody meant to send (a token, a credential)
+/// fails it: the server URL and the username are all an account shows.
+#[test]
+fn accounts_lists_every_saved_account_in_order_with_the_one_in_use() {
+    let mut app = logged_in_with_saved_accounts(LOCAL, "guest");
+
+    let data = drive_on(&mut app, "accounts").data.expect("a record");
+
+    assert_eq!(
+        data,
+        json!({
+            "current": "guest@localhost:4533",
+            "screen": "home",
+            "busy": false,
+            "accounts": [
+                {
+                    "account": "foogs@localhost:4533",
+                    "username": "foogs",
+                    "server": LOCAL,
+                    "current": false,
+                    "password_needed": false,
+                },
+                {
+                    "account": "demo@demo.navidrome.org",
+                    "username": "demo",
+                    "server": DEMO,
+                    "current": false,
+                    "password_needed": true,
+                },
+                {
+                    "account": "guest@localhost:4533",
+                    "username": "guest",
+                    "server": LOCAL,
+                    "current": true,
+                    "password_needed": false,
+                },
+            ],
+        })
+    );
+}
+
+/// "password needed" is judged against now, not against whenever the list
+/// last loaded: a saved JWT can run out while the app sits there.
+#[test]
+fn accounts_judges_password_needed_against_now() {
+    use nokkvi_data::accounts::SavedSessionState;
+    let mut app = test_app();
+    drop(
+        app.handle_accounts(crate::app_message::AccountsMessage::Loaded(vec![
+            saved_account(LOCAL, "foogs", SavedSessionState::Until(1)),
+        ])),
+    );
+    // As of the epoch the JWT (out at 1 s) was still good.
+    app.accounts.as_of = 0;
+
+    let data = drive_on(&mut app, "accounts").data.expect("a record");
+
+    assert_eq!(
+        data["accounts"][0]["password_needed"],
+        json!(true),
+        "{data}"
+    );
+}
+
+#[test]
+fn accounts_reports_busy_while_a_login_runs() {
+    let mut app = app_with_saved_accounts();
+    app.login_page.login_in_progress = true;
+
+    let data = drive_on(&mut app, "accounts").data.expect("a record");
+
+    assert_eq!(data["busy"], json!(true), "{data}");
+    assert_eq!(data["screen"], json!("login"), "{data}");
+}
+
+/// A ready account from the login screen: the same resume a row click
+/// starts, so the form is busy and names that account.
+#[test]
+fn switch_account_on_the_login_screen_resumes_a_ready_account() {
+    let mut app = app_with_saved_accounts();
+
+    let resp = switch_account(&mut app, "foogs@localhost:4533");
+
+    assert!(resp.error.is_none(), "{:?}", resp.error);
+    assert_eq!(
+        resp.data,
+        Some(json!({ "account": "foogs@localhost:4533", "switch": "resuming" }))
+    );
+    assert_eq!(app.screen, crate::Screen::Login);
+    assert!(app.login_page.login_in_progress);
+    assert_eq!(app.login_page.server_url, LOCAL);
+    assert_eq!(app.login_page.username, "foogs");
+}
+
+/// An account whose session is gone lands on the form, filled in, for its
+/// password. Nothing is in flight.
+#[test]
+fn switch_account_to_one_that_needs_its_password_fills_the_form() {
+    let mut app = app_with_saved_accounts();
+    app.login_page.server_url = LOCAL.to_owned();
+    app.login_page.username = "foogs".to_owned();
+
+    let resp = switch_account(&mut app, "demo@demo.navidrome.org");
+
+    assert_eq!(
+        resp.data,
+        Some(json!({ "account": "demo@demo.navidrome.org", "switch": "password-needed" }))
+    );
+    assert!(!app.login_page.login_in_progress);
+    assert_eq!(app.login_page.server_url, DEMO);
+    assert_eq!(app.login_page.username, "demo");
+}
+
+/// The account in use is named however it is spelled, and the reply gives
+/// the label `accounts` lists.
+#[test]
+fn switch_account_to_the_account_in_use_changes_nothing() {
+    let mut app = logged_in_with_saved_accounts(LOCAL, "foogs");
+    let before = switch_state(&app);
+
+    let resp = switch_account(&mut app, "FOOGS@LocalHost:4533");
+
+    assert_eq!(
+        resp.data,
+        Some(json!({ "account": "foogs@localhost:4533", "switch": "current" }))
+    );
+    assert_eq!(switch_state(&app), before);
+    assert_eq!(app.screen, crate::Screen::Home);
+}
+
+#[test]
+fn switch_account_to_an_unknown_name_lists_the_saved_ones() {
+    let mut app = app_with_saved_accounts();
+    let before = switch_state(&app);
+
+    let resp = switch_account(&mut app, "nobody@localhost:4533");
+
+    assert!(resp.data.is_none());
+    let err = resp.error.expect("no such account");
+    assert_eq!(err.code, "not_found");
+    assert!(
+        err.message.contains("no saved account by that name"),
+        "{}",
+        err.message
+    );
+    for label in [
+        "foogs@localhost:4533",
+        "demo@demo.navidrome.org",
+        "guest@localhost:4533",
+    ] {
+        assert!(err.message.contains(label), "{label}: {}", err.message);
+    }
+    assert_eq!(switch_state(&app), before);
+    assert!(app.toast.toasts.is_empty(), "the reply says it");
+}
+
+#[test]
+fn switch_account_with_nothing_saved_says_so() {
+    let mut app = test_app();
+
+    let err = switch_account(&mut app, "foogs@localhost:4533")
+        .error
+        .expect("no such account");
+
+    assert_eq!(err.code, "not_found");
+    assert!(
+        err.message.contains("no accounts are saved"),
+        "{}",
+        err.message
+    );
+}
+
+#[test]
+fn switch_account_to_a_name_that_is_not_user_at_server_is_invalid() {
+    for raw in ["foogs", "@localhost:4533", "foogs@", ""] {
+        let mut app = app_with_saved_accounts();
+        let before = switch_state(&app);
+
+        let resp = switch_account(&mut app, raw);
+
+        let err = resp.error.expect("not an account name");
+        assert_eq!(err.code, "invalid_args", "{raw:?}");
+        assert!(
+            err.message.contains("user@server"),
+            "{raw:?}: {}",
+            err.message
+        );
+        assert_eq!(switch_state(&app), before, "{raw:?}");
+    }
+}
+
+#[test]
+fn switch_account_without_an_account_arg_is_invalid() {
+    let mut app = app_with_saved_accounts();
+
+    let err = drive_on_with_args(&mut app, "switch-account", json!({}))
+        .error
+        .expect("the arg is required");
+
+    assert_eq!(err.code, "invalid_args");
+}
+
+/// One host over http and https: the bare host names both, the full URL
+/// names one.
+#[test]
+fn switch_account_to_an_ambiguous_name_asks_for_the_full_url() {
+    use nokkvi_data::accounts::SavedSessionState;
+    let mut app = test_app();
+    drop(
+        app.handle_accounts(crate::app_message::AccountsMessage::Loaded(vec![
+            saved_account(LOCAL, "foogs", SavedSessionState::Until(i64::MAX)),
+            saved_account(
+                "https://localhost:4533",
+                "foogs",
+                SavedSessionState::Until(i64::MAX),
+            ),
+        ])),
+    );
+    let before = switch_state(&app);
+
+    let err = switch_account(&mut app, "foogs@localhost:4533")
+        .error
+        .expect("two accounts answer to it");
+
+    assert_eq!(err.code, "ambiguous");
+    assert!(err.message.contains("full URL"), "{}", err.message);
+    assert_eq!(switch_state(&app), before);
+
+    let resp = switch_account(&mut app, "foogs@https://localhost:4533");
+
+    assert_eq!(
+        resp.data,
+        Some(json!({ "account": "foogs@localhost:4533", "switch": "resuming" }))
+    );
+    assert_eq!(app.login_page.server_url, "https://localhost:4533");
+}
+
+/// One login, resume or switch at a time, as the login screen's rows.
+#[test]
+fn switch_account_while_a_login_runs_is_busy() {
+    let mut app = app_with_saved_accounts();
+    app.login_page.login_in_progress = true;
+    let before = switch_state(&app);
+
+    let err = switch_account(&mut app, "foogs@localhost:4533")
+        .error
+        .expect("a login is running");
+
+    assert_eq!(err.code, "busy");
+    assert_eq!(switch_state(&app), before, "the form is not touched");
+}
+
+/// A username can hold an `@`; a host cannot, so the name splits at the
+/// last one. The CLI forwards the positional untouched.
+#[test]
+fn switch_account_takes_a_username_that_holds_an_at() {
+    use nokkvi_data::accounts::SavedSessionState;
+    assert_eq!(
+        crate::build_ipc_cli_args("switch-account", Some("me@home@localhost:4533")),
+        json!({ "account": "me@home@localhost:4533" })
+    );
+    let mut app = test_app();
+    drop(
+        app.handle_accounts(crate::app_message::AccountsMessage::Loaded(vec![
+            saved_account(LOCAL, "me@home", SavedSessionState::Until(i64::MAX)),
+        ])),
+    );
+
+    let resp = switch_account(&mut app, "me@home@localhost:4533");
+
+    assert_eq!(
+        resp.data,
+        Some(json!({ "account": "me@home@localhost:4533", "switch": "resuming" }))
+    );
+    assert_eq!(app.login_page.username, "me@home");
+}
+
+/// From the home screen the switch ends the running session the way the
+/// switcher's does (the screen, the account in use, the session's late
+/// results) and starts the other account's resume.
+#[test]
+fn switch_account_from_the_home_screen_tears_the_session_down() {
+    // `reset_session_state` clears the static SSE slot.
+    let _sse = super::sse_slot_guard();
+    let mut app = logged_in_with_saved_accounts(DEMO, "demo");
+    let generation = app.session_generation.current();
+
+    let resp = switch_account(&mut app, "foogs@localhost:4533");
+
+    assert_eq!(
+        resp.data,
+        Some(json!({ "account": "foogs@localhost:4533", "switch": "resuming" }))
+    );
+    assert_eq!(app.screen, crate::Screen::Login);
+    assert_eq!(app.accounts.active, None);
+    assert!(app.login_page.login_in_progress);
+    assert_eq!(app.login_page.username, "foogs");
+    assert!(!app.session_generation.accepts(generation));
+}
+
+/// From the home screen to an account that needs its password: the session
+/// ends, and the handler's toast says why the login form is back.
+#[test]
+fn switch_account_from_the_home_screen_to_a_password_needed_one() {
+    let _sse = super::sse_slot_guard();
+    let mut app = logged_in_with_saved_accounts(LOCAL, "foogs");
+
+    let resp = switch_account(&mut app, "demo@demo.navidrome.org");
+
+    assert_eq!(
+        resp.data,
+        Some(json!({ "account": "demo@demo.navidrome.org", "switch": "password-needed" }))
+    );
+    assert_eq!(app.screen, crate::Screen::Login);
+    assert_eq!(app.accounts.active, None);
+    assert!(!app.login_page.login_in_progress);
+    assert_eq!(app.login_page.server_url, DEMO);
+    assert_eq!(app.toast.toasts.len(), 1);
+}
+
+/// After a switch the next `accounts` reads what it started.
+#[test]
+fn accounts_after_a_switch_reports_it_running() {
+    let _sse = super::sse_slot_guard();
+    let mut app = logged_in_with_saved_accounts(DEMO, "demo");
+    drop(switch_account(&mut app, "foogs@localhost:4533"));
+
+    let data = drive_on(&mut app, "accounts").data.expect("a record");
+
+    assert_eq!(data["current"], json!(null), "{data}");
+    assert_eq!(data["screen"], json!("login"), "{data}");
+    assert_eq!(data["busy"], json!(true), "{data}");
+}
+
+#[test]
+fn status_names_the_account_in_use() {
+    let data = drive("status").data.expect("data");
+    assert_eq!(data.get("account"), Some(&json!(null)), "logged out");
+
+    let mut app = logged_in_with_saved_accounts(LOCAL, "guest");
+    let data = drive_on(&mut app, "status").data.expect("data");
+    assert_eq!(data.get("account"), Some(&json!("guest@localhost:4533")));
+}
+
+/// A login reloads the saved list after it lands, so a brand-new account is
+/// in use a moment before it is listed. Its status names it all the same.
+#[test]
+fn status_names_an_account_in_use_before_the_list_has_it() {
+    let mut app = home_app();
+    app.accounts.active = Some(saved_owner("https://music.example.com/navidrome/", "new"));
+
+    let data = drive_on(&mut app, "status").data.expect("data");
+
+    assert_eq!(
+        data.get("account"),
+        Some(&json!("new@music.example.com/navidrome"))
+    );
+    let data = drive_on(&mut app, "accounts").data.expect("a record");
+    assert_eq!(data["current"], json!("new@music.example.com/navidrome"));
 }

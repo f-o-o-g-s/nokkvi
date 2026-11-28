@@ -98,14 +98,15 @@
 //! |               |           | `volume,random,repeat,consume,autoplay,`       |
 //! |               |           | `theater,`                                     |
 //! |               |           | `visualizer,preset,codec,bitrate,sample_rate,` |
-//! |               |           | `delivery,origin,seekable,seek_kind}` — pure   |
-//! |               |           | read. The last seven describe the stream that  |
+//! |               |           | `delivery,origin,seekable,seek_kind,account}`  |
+//! |               |           | — pure read. Seven describe the stream that    |
 //! |               |           | plays: decoded codec (null with nothing open), |
 //! |               |           | the decoder's live kbps (0 until a packet; a   |
 //! |               |           | reopen starts it over), `delivery` `sized` /   |
 //! |               |           | `unsized` / `live` (null), `origin` `file` /   |
 //! |               |           | `transcode` / `unknown`, `seek_kind` `range` / |
-//! |               |           | `reopen` / `none`.                             |
+//! |               |           | `reopen` / `none`. `account` is the account in |
+//! |               |           | use as `user@host`, null logged out.           |
 //! | `next`        | dispatch  | `{"ok":true}`; `NextTrack` (new track async).  |
 //! | `previous`    | dispatch  | `{"ok":true}`; `PrevTrack` (new track async).  |
 //! | `play`        | act       | `{"state":…}`; calls `handle_play`.            |
@@ -172,6 +173,23 @@
 //! |               |           | preset on screen, nothing eligible (next) or   |
 //! |               |           | no history (previous); bad word →              |
 //! |               |           | `invalid_args`.                                |
+//! | `accounts`    | act       | `{current:label\|null,screen:"login"\|"home",`  |
+//! |               |           | `busy,accounts:[{account,username,server,`     |
+//! |               |           | `current,password_needed}]}`: the saved        |
+//! |               |           | accounts in list order (`AccountsState::rows`, |
+//! |               |           | judged against now). `busy` while a login,     |
+//! |               |           | resume or switch runs. Never a token or a      |
+//! |               |           | password. Login screen too.                    |
+//! | `switch-account` | act_str | `{"account":label,"switch":"current"\|`       |
+//! |               |           | `"resuming"\|"password-needed"}`; arg `account` |
+//! |               |           | (`user@host` as `accounts` lists it, or        |
+//! |               |           | `user@` + the full URL; split at the last `@`).|
+//! |               |           | Sends `AccountsMessage::Switch` (the login     |
+//! |               |           | screen's and the switcher's handler); the      |
+//! |               |           | reply names what started, `accounts` reads     |
+//! |               |           | the outcome. `invalid_args` (not user@server), |
+//! |               |           | `not_found` (lists the saved ones),            |
+//! |               |           | `ambiguous`, `busy` while a login runs.        |
 //!
 //! ‡ **Theater Mode.** These five verbs aim at the focused list, which Theater
 //! Mode hides, so they follow their keys' `theater_key_policy` (all
@@ -186,13 +204,16 @@
 //! otherwise the queue pair replies with its null payload and theater stays.
 
 use iced::Task;
-use nokkvi_data::types::{ItemKind, hotkey_config::HotkeyAction};
+use nokkvi_data::{
+    accounts::{FindAccountError, SavedAccount, SavedSessionState},
+    types::{ItemKind, hotkey_config::HotkeyAction},
+};
 use nokkvi_ipc::IpcResponse;
 use serde_json::json;
 
 use crate::{
-    Nokkvi, View,
-    app_message::{Message, NavigationMessage, PlaybackMessage, SlotListMessage},
+    Nokkvi, Screen, View,
+    app_message::{AccountsMessage, Message, NavigationMessage, PlaybackMessage, SlotListMessage},
     services::ipc::IpcIncoming,
     update::{modals::ActiveModal, theater::TheaterKeyPolicy},
 };
@@ -454,7 +475,7 @@ define_commands! {
     "ping"        => respond  (json!("pong")), help ("", "Probe the running instance over the IPC socket");
     // Read-only snapshot of transport + now-playing + modes. Pure read of
     // resident state (never a prediction), so it always reports ground truth.
-    "status"      => act      (|app: &mut Nokkvi| Ok((Task::none(), status_json(app)))), help ("", "Print playback state, track, volume, modes, and Theater Mode (JSON)");
+    "status"      => act      (|app: &mut Nokkvi| Ok((Task::none(), status_json(app)))), help ("", "Print playback state, track, volume, modes, Theater Mode and account (JSON)");
     "next"        => dispatch (Message::Playback(PlaybackMessage::NextTrack)), help ("", "Skip to the next track in the queue");
     "previous"    => dispatch (Message::Playback(PlaybackMessage::PrevTrack)), help ("", "Return to the previous track in the queue");
     // Transport verbs call the real handler directly (the `PlaybackMessage`
@@ -719,6 +740,129 @@ define_commands! {
         })?;
         app.milkdrop_ipc_control(action)
     }), help ("<action>", "MilkDrop: next, previous, lock, unlock, favorite,\nunfavorite or hide (MilkDrop visualizer mode only)");
+    // Saved accounts, on the login screen and the home screen alike. The list
+    // is the login screen's and the account switcher's (`AccountsState::rows`),
+    // its "password needed" judged against now.
+    "accounts"    => act      (|app: &mut Nokkvi| {
+        app.accounts.refresh_clock();
+        Ok((Task::none(), accounts_json(app)))
+    }), help ("", "Print the saved accounts and the one in use (JSON)");
+    // The switch a row click sends, through the same handler, so the verb
+    // skips nothing the UI does. The reply names what was started; the
+    // outcome lands later (`accounts` reads it).
+    "switch-account" => act_str ("account", |app: &mut Nokkvi, raw: &str| switch_account(app, raw)), help ("<user@server>", "Switch to a saved account, named as `accounts` lists it");
+}
+
+/// The `switch-account` verb: name the account the way `accounts` lists it
+/// (`user@host`, or `user@` + the full URL when one host is saved over both
+/// http and https), then switch to it with `AccountsMessage::Switch`.
+///
+/// Replies `{"account": label, "switch": "current"}` for the account in use
+/// (nothing is sent), else `"resuming"` (its saved session is being resumed)
+/// or `"password-needed"` (the login form is filled in for it), decided from
+/// what its row shows before the handler runs. Refuses while a login, resume
+/// or switch runs (`busy`), which the handler would ignore without a word.
+fn switch_account(
+    app: &mut Nokkvi,
+    raw: &str,
+) -> Result<(Task<Message>, serde_json::Value), (&'static str, String)> {
+    // The clock the handler judges "password needed" by, read first so the
+    // reply names what the handler starts.
+    app.accounts.refresh_clock();
+    let account = nokkvi_data::accounts::find(&app.accounts.list, raw)
+        .map_err(|error| find_account_error(&app.accounts.list, &error))?;
+    let label = account.label();
+    if app.accounts.is_active(account) {
+        return Ok((
+            Task::none(),
+            json!({ "account": label, "switch": "current" }),
+        ));
+    }
+    if app.login_page.login_in_progress {
+        return Err(("busy", "a login or switch is already running".to_string()));
+    }
+    let started = if app.accounts.needs_password(account) {
+        "password-needed"
+    } else {
+        "resuming"
+    };
+    let owner = account.owner();
+    let task = app.handle_accounts(AccountsMessage::Switch(owner));
+    Ok((task, json!({ "account": label, "switch": started })))
+}
+
+/// The error a `switch-account` name that fits no single account answers
+/// with, in [`FindAccountError`]'s words; a name nobody has lists the ones
+/// that are saved.
+fn find_account_error(
+    accounts: &[SavedAccount],
+    error: &FindAccountError,
+) -> (&'static str, String) {
+    match error {
+        FindAccountError::Malformed => ("invalid_args", error.to_string()),
+        FindAccountError::NotFound => {
+            let saved = if accounts.is_empty() {
+                "no accounts are saved".to_owned()
+            } else {
+                let labels: Vec<String> = accounts.iter().map(SavedAccount::label).collect();
+                format!("saved: {}", labels.join(", "))
+            };
+            ("not_found", format!("{error} ({saved})"))
+        }
+        FindAccountError::Ambiguous => ("ambiguous", error.to_string()),
+    }
+}
+
+/// The `accounts` verb's record: the account in use, the screen, whether a
+/// login, resume or switch is running, and every saved account in list
+/// order. Server URL and username only: no token, credential or password.
+fn accounts_json(app: &Nokkvi) -> serde_json::Value {
+    let accounts: Vec<serde_json::Value> = app
+        .accounts
+        .rows()
+        .map(|row| {
+            json!({
+                "account": row.account.label(),
+                "username": row.account.username,
+                "server": row.account.server_url,
+                "current": row.current,
+                "password_needed": row.needs_password,
+            })
+        })
+        .collect();
+    json!({
+        "current": current_account_label(app),
+        "screen": screen_token(app.screen),
+        "busy": app.login_page.login_in_progress,
+        "accounts": accounts,
+    })
+}
+
+/// The account in use as `user@host` (`SavedAccount::label`), or `None`
+/// without a session. A login reloads the saved list only after it lands, so
+/// a brand-new account is in use a moment before it is listed: it is named
+/// from the session's owner until then.
+fn current_account_label(app: &Nokkvi) -> Option<String> {
+    let active = app.accounts.active.as_ref()?;
+    Some(app.accounts.find(active).map_or_else(
+        || {
+            SavedAccount {
+                server_url: active.server_url.clone(),
+                username: active.username.clone(),
+                session: SavedSessionState::None,
+            }
+            .label()
+        },
+        SavedAccount::label,
+    ))
+}
+
+/// `accounts`'s `screen`.
+fn screen_token(screen: Screen) -> &'static str {
+    match screen {
+        Screen::Login => "login",
+        Screen::Home => "home",
+    }
 }
 
 /// The key gate of `handle_raw_key_event`, applied to a verb whose keyboard
@@ -887,6 +1031,8 @@ fn status_json(app: &Nokkvi) -> serde_json::Value {
         "seekable": app.seek_available()
             && stream.seek_kind != nokkvi_data::audio::engine::SeekKind::None,
         "seek_kind": seek_kind_token(stream.seek_kind),
+        // Which account the status belongs to (`user@host`), null logged out.
+        "account": current_account_label(app),
     })
 }
 
