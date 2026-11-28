@@ -37,13 +37,16 @@ impl Nokkvi {
         }
     }
 
-    /// The open app.redb handle: the running session's, or the one cached
-    /// from launch.
+    /// The open app.redb handle for the saved accounts: the one cached from
+    /// launch, which belongs to no session. A running session's own handle is
+    /// the fallback (a launch that could not open the file), as a view of its
+    /// own so that the session ending does not retire it.
     fn account_storage(&self) -> Option<StateStorage> {
-        self.app_service
-            .as_ref()
-            .map(|shell| shell.storage().clone())
-            .or_else(|| self.cached_storage.clone())
+        self.cached_storage.clone().or_else(|| {
+            self.app_service
+                .as_ref()
+                .map(|shell| shell.storage().session_view())
+        })
     }
 
     /// Read the saved accounts again after storage changed. Not a

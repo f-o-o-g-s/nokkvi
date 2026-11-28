@@ -349,6 +349,31 @@ mod tests {
         );
     }
 
+    /// A session's queue outlives it in memory (an iced task still holding
+    /// the old backend). Once the teardown has retired that session's storage
+    /// view, its late save fails instead of putting the old account's rows
+    /// under the next account's keys.
+    #[test]
+    fn a_retired_sessions_late_queue_save_leaves_the_next_sessions_queue() {
+        let (root, _dir) = storage();
+        let old_view = root.session_view();
+        let mut old_queue = QueueManager::new(old_view.clone()).expect("queue manager");
+        let _ = old_queue.set_queue(vec![make_test_song("a1"), make_test_song("a2")], Some(0));
+        stamp(&root, &local());
+
+        // The switch: the old session is retired, the next one claims and
+        // fills its own queue.
+        old_view.retire();
+        let next_view = root.session_view();
+        claim(&next_view, &demo(), None, LegacyVerdict::Unknown).expect("claim");
+        save_live_queue(&next_view, &["b1"]);
+
+        // The old session's straggler lands now.
+        let _ = old_queue.set_queue(vec![make_test_song("a3")], Some(0));
+
+        assert_eq!(live_ids(&root), vec!["b1"]);
+    }
+
     /// The exact keys, since the waveform cache's directory names hash them:
     /// a change here orphans every cached envelope and parked queue.
     #[test]

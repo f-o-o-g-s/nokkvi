@@ -1984,14 +1984,18 @@ impl Nokkvi {
         // writers are owner-checked too (`nokkvi_data::accounts`), so one
         // that outlives the drain lands in this account's parked session or
         // nowhere, never in the session that comes next.
+        // Last (4), the session's storage handle is retired, which covers what
+        // the drain cannot reach: an iced task still holding this backend.
         // Mirrors AppService::request_shutdown's engine-first, drain-second
         // shape and shares its `TASK_DRAIN_BUDGET`.
         let stop_task = if let Some(ref shell) = self.app_service {
-            // Cache the storage Arc before `self.app_service = None` drops the
-            // shell. This is the same DB handle the async body clears — caching
-            // it early is harmless because the drain clears DB *contents*, not
-            // the handle.
-            self.cached_storage = Some(shell.storage().clone());
+            // Keep a handle on the database before `self.app_service = None`
+            // drops the shell, when the launch left none (redb's lock would
+            // refuse a second open). A view of its own: the session's handle
+            // is retired at the end of the teardown.
+            if self.cached_storage.is_none() {
+                self.cached_storage = Some(shell.storage().session_view());
+            }
 
             let task_manager = shell.task_manager();
             let engine = shell.audio_engine();
@@ -2055,7 +2059,14 @@ impl Nokkvi {
                     if let Err(e) = settled {
                         tracing::warn!(" [SESSION-RESET] Failed to settle the saved session: {e}");
                     }
-                    nokkvi_data::accounts::load(&storage)
+                    let accounts = nokkvi_data::accounts::load(&storage);
+                    // (4) Nothing this session left running may save from here
+                    // on: an iced task still holding its backend (a queue add
+                    // waiting on the server, a settings write) would otherwise
+                    // put this account's queue or settings under the next
+                    // account's keys.
+                    storage.retire();
+                    accounts
                 },
                 // The list as the teardown left it: this account's row now
                 // says whether it still has a session.

@@ -841,7 +841,7 @@ impl Nokkvi {
                 // The launch's handle when it had one; else this session's,
                 // for the account list and for the login after this one.
                 if self.cached_storage.is_none() {
-                    self.cached_storage = Some(shell.storage().clone());
+                    self.cached_storage = Some(shell.storage().session_view());
                 }
 
                 self.login_page.on_login_success();

@@ -182,6 +182,11 @@ impl AppService {
     pub async fn new_with_storage(
         storage: crate::services::state_storage::StateStorage,
     ) -> Result<Self> {
+        // This session's own view of the database: when the session ends, the
+        // teardown retires it, and nothing the session left running can save
+        // over the next account's queue or settings (`StateStorage::retire`).
+        let storage = storage.session_view();
+
         // Move any GUI-entered radio creds left in redb into config.toml (the
         // GUI write target) so existing values surface where they're now stored.
         Self::migrate_radio_creds_to_config(&storage);
@@ -369,7 +374,10 @@ impl AppService {
     pub fn revoke_api_key(&self) -> impl Future<Output = Result<(), String>> + Send + 'static {
         let held = crate::services::api_key::try_claim_key_writes();
         let auth = self.auth_gateway.clone();
-        let storage = self.storage.clone();
+        // Its own view: the revoke runs beside the logout's teardown, which
+        // retires the session's, and it only touches this owner's player
+        // record.
+        let storage = self.storage.session_view();
         async move {
             let revoke = async {
                 let _writes = match held {

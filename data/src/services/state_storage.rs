@@ -16,6 +16,11 @@ const STATE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("queue");
 #[derive(Clone)]
 pub struct StateStorage {
     db: Arc<Database>,
+    /// Set once the session this handle was made for has ended
+    /// ([`Self::retire`]): every write through it, and through its clones,
+    /// then fails. A fresh [`Self::session_view`] of the same database is
+    /// unaffected.
+    retired: Arc<std::sync::atomic::AtomicBool>,
     /// Test-only fault switch, shared by every clone: while set, every write
     /// fails before it starts.
     #[cfg(test)]
@@ -53,13 +58,46 @@ impl StateStorage {
 
         Ok(Self {
             db: Arc::new(db),
+            retired: Arc::default(),
             #[cfg(test)]
             fail_writes: Arc::default(),
         })
     }
 
+    /// A handle on the same database for ONE session: its own retire switch,
+    /// shared by its clones and by nothing else. `AppService` takes one, so
+    /// everything a session builds (queue, settings, its token writers)
+    /// stores through it, and ending the session ([`Self::retire`]) cuts all
+    /// of them off at once.
+    #[must_use]
+    pub fn session_view(&self) -> Self {
+        Self {
+            db: self.db.clone(),
+            retired: Arc::default(),
+            #[cfg(test)]
+            fail_writes: self.fail_writes.clone(),
+        }
+    }
+
+    /// The session this handle was made for is over: refuse every later
+    /// write through it and its clones. Reads still work.
+    ///
+    /// A session's tasks can outlive it (an iced task holding the backend
+    /// keeps running after a logout or an account switch). Their saves are
+    /// whole blobs under fixed keys (the queue, the settings), so one landing
+    /// after the next session started would put the old account's data under
+    /// the new account's keys. The teardown retires the old session's handle
+    /// as its last step, so such a save fails instead.
+    pub fn retire(&self) {
+        self.retired
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
     /// Every write starts here, so the test-only fault switch covers them all.
     fn begin_write(&self) -> Result<redb::WriteTransaction> {
+        if self.retired.load(std::sync::atomic::Ordering::Acquire) {
+            anyhow::bail!("not saved: the session this belongs to has ended");
+        }
         #[cfg(test)]
         if self.fail_writes.load(std::sync::atomic::Ordering::Relaxed) {
             anyhow::bail!("injected write failure");
@@ -361,6 +399,38 @@ mod tests {
         assert!(failed.is_err());
         assert_eq!(storage.load::<String>("a").unwrap().as_deref(), Some("one"));
         assert_eq!(storage.load::<String>("b").unwrap(), None);
+    }
+
+    /// A retired session's handle refuses writes, clones included, while the
+    /// database itself and the next session's handle carry on.
+    #[test]
+    fn a_retired_session_view_refuses_writes_and_only_it() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = StateStorage::new(dir.path().join("retire.redb")).unwrap();
+        let old_session = root.session_view();
+        let old_clone = old_session.clone();
+        old_session.save("queue", &"old account's queue").unwrap();
+
+        old_session.retire();
+        let next_session = root.session_view();
+        next_session.save("queue", &"new account's queue").unwrap();
+
+        assert!(old_session.save("queue", &"a late save").is_err());
+        assert!(old_clone.save_binary("queue", &1_u8).is_err());
+        assert!(old_clone.write_batch(&[("queue", b"x")], &[]).is_err());
+        assert!(old_clone.remove("queue").is_err());
+        assert!(old_clone.transact(|txn| txn.remove("queue")).is_err());
+        assert_eq!(
+            root.load::<String>("queue").unwrap().as_deref(),
+            Some("new account's queue"),
+            "the late save changed nothing"
+        );
+        assert_eq!(
+            old_session.load::<String>("queue").unwrap().as_deref(),
+            Some("new account's queue"),
+            "reads still work"
+        );
+        root.save("other", &1_u8).unwrap();
     }
 
     #[test]
