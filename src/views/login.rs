@@ -968,7 +968,8 @@ struct CardFit {
 ///
 /// The list gets what is left of the window after the card's own height, up
 /// to its cap. When a stacked card would leave it less than its minimum, the
-/// branding goes first. Only a window too short even for that scrolls the
+/// branding goes first; when an open remove confirm leaves it less than
+/// that, the rows are hidden until the confirm closes (`list_height` 0). Only a window too short even for that scrolls the
 /// whole card, as a window too short for the bare form always has.
 fn fit_card(
     avail_height: f32,
@@ -992,9 +993,21 @@ fn fit_card(
     let budget = |card_base: f32| avail_height - card_base - around_list;
     let smallest = accounts_list_height(count, 0.0);
 
+    // While a remove confirm is open on a window with no room for it and
+    // even the shortest list, the rows step aside (the confirm names its
+    // account): otherwise the two together push the Login button off the
+    // bottom of a 643 px window.
+    let list_height = |room: f32| {
+        if confirm_open && room < smallest {
+            0.0
+        } else {
+            accounts_list_height(count, room)
+        }
+    };
+
     if two_pane {
         return CardFit {
-            list_height: accounts_list_height(count, budget(CARD_BASE_TWO_PANE)),
+            list_height: list_height(budget(CARD_BASE_TWO_PANE)),
             compact: false,
         };
     }
@@ -1006,7 +1019,7 @@ fn fit_card(
         };
     }
     CardFit {
-        list_height: accounts_list_height(count, budget(CARD_BASE_SINGLE - CARD_BRANDING_SINGLE)),
+        list_height: list_height(budget(CARD_BASE_SINGLE - CARD_BRANDING_SINGLE)),
         compact: true,
     }
 }
@@ -1156,7 +1169,10 @@ impl LoginPage {
         .spacing(ACCOUNT_ROW_SPACING)
         .width(Length::Fill);
         let scrolls = accounts_full_height(data.accounts.len()) > list_height;
-        let list: Element<'a, LoginMessage> = if scrolls {
+        let list: Element<'a, LoginMessage> = if list_height <= 0.0 {
+            // No room beside an open remove confirm (`fit_card`).
+            Space::new().boxed()
+        } else if scrolls {
             scrollable(rows)
                 .direction(scrollable::Direction::Vertical(
                     scrollable::Scrollbar::new()
@@ -1538,6 +1554,26 @@ mod tests {
         assert!(short.compact, "700 px has no room for the logo and a list");
         assert!(card_height(false, short, false, 0.0) <= 700.0);
         assert!(short.list_height > accounts_scrolling_height(ACCOUNT_ROWS_MIN));
+    }
+
+    /// A remove confirm open on a window too short for it AND the shortest
+    /// list (the usual 1443x643 one): the rows step aside, so the Login
+    /// button is not pushed off the bottom. The confirm names its account.
+    #[test]
+    fn an_open_confirm_on_a_short_window_hides_the_rows_to_keep_the_form() {
+        let fit = fit_card(643.0, true, 9, true, 0.0);
+        assert_eq!(fit.list_height, 0.0);
+        assert!(card_height(true, fit, true, 0.0) <= 643.0);
+
+        // With room for both, the rows stay.
+        let roomy = fit_card(800.0, true, 9, true, 0.0);
+        assert!(roomy.list_height >= accounts_scrolling_height(ACCOUNT_ROWS_MIN));
+        // And without a confirm nothing is ever hidden.
+        assert!(fit_card(300.0, true, 9, false, 0.0).list_height > 0.0);
+        // A stacked card drops its branding first, then the rows.
+        let stacked = fit_card(700.0, false, 9, true, 0.0);
+        assert!(stacked.compact);
+        assert!(card_height(false, stacked, true, 0.0) <= 700.0);
     }
 
     /// An open remove confirm takes its room from the list, and still counts
