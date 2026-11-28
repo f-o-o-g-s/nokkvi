@@ -93,18 +93,20 @@ const ACCOUNT_CONFIRM_HEIGHT: f32 = 200.0;
 /// next, so it still reads as a list that scrolls.
 const ACCOUNT_ROWS_MIN: usize = 1;
 /// The card's own height with no saved accounts, no error line and no
-/// advisory, in the default font (measured; the card's padding included):
+/// advisory, in the default font (measured on a 1443x643 window on the real
+/// output, where the card with a 128 px list is 565 px tall: 363 + 74 + 128;
+/// the card's padding included):
 /// what a short window has left over goes to the saved-account list. Unlike
 /// the fit heights above these are not generous: an estimate that runs a
 /// little low only means the page scrolls a little.
-const CARD_BASE_TWO_PANE: f32 = 370.0;
+const CARD_BASE_TWO_PANE: f32 = 364.0;
 const CARD_BASE_SINGLE: f32 = 565.0;
 /// How much of [`CARD_BASE_SINGLE`] is the logo, wordmark and tagline, which
 /// a short stacked card drops before it lets the list push the form down.
 const CARD_BRANDING_SINGLE: f32 = 165.0;
 /// The saved-account section around its list (heading, divider, gaps), as
 /// measured: the tight twin of [`ACCOUNT_SECTION_CHROME`].
-const ACCOUNT_SECTION_TIGHT: f32 = 76.0;
+const ACCOUNT_SECTION_TIGHT: f32 = 74.0;
 /// The remove confirm as measured (its note wraps to four lines beside the
 /// branding pane): the tight twin of [`ACCOUNT_CONFIRM_HEIGHT`].
 const ACCOUNT_CONFIRM_TIGHT: f32 = 110.0;
@@ -1537,6 +1539,20 @@ mod tests {
             tall.list_height,
             accounts_scrolling_height(ACCOUNT_ROWS_VISIBLE)
         );
+    }
+
+    /// Three saved accounts in the usual 1443x643 window show whole: the
+    /// card with three rows is 589 px tall there (measured on the real
+    /// output), six short of the room it has. The first estimates ran nine
+    /// px high, so the third row was cut in half behind a scrollbar.
+    #[test]
+    fn three_accounts_show_whole_in_the_usual_window() {
+        let fit = fit_card(643.0, true, 3, false, 0.0);
+        assert_eq!(fit.list_height, accounts_full_height(3));
+        assert!(card_height(true, fit, false, 0.0) <= 643.0);
+        // A fourth does not fit there and scrolls.
+        let four = fit_card(643.0, true, 4, false, 0.0);
+        assert_eq!(four.list_height, accounts_scrolling_height(2));
     }
 
     /// A stacked (narrow) card drops its branding before the list squeezes
