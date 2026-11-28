@@ -1055,7 +1055,7 @@ impl Nokkvi {
         // `update/components.rs`. Logout is silent (user took the action,
         // no toast); the helper handles the engine-stop Task + redb
         // session clear + storage caching for re-login.
-        let teardown = self.reset_session_state();
+        let teardown = self.reset_session_state(crate::update::components::SessionEnd::Ended);
         Task::batch([revoke, teardown])
     }
 }

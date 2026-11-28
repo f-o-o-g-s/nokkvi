@@ -1813,7 +1813,7 @@ fn reset_session_state_preserves_harbour_generations() {
     app.harbour.search_generation = crate::state::StaleDropGen::at(7);
     app.harbour.recently_played = vec![make_recent_song("s1", "A", "Artist", "al1")];
 
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
 
     assert!(app.harbour.shelves_empty(), "logout drops all shelf data");
     assert_eq!(
@@ -4097,7 +4097,7 @@ fn reset_for_session_clears_the_seeds_and_the_busy_flag() {
     app.harbour.instant_mix_building = true;
     app.harbour.instant_mix_cover_seen = Some("sal0".to_string());
 
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
 
     assert!(app.harbour.instant_mix_seeds.is_empty());
     assert_eq!(app.harbour.instant_mix_pool, None);

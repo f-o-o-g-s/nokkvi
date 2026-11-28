@@ -38,6 +38,7 @@
 //! exists for the same reason — `#[derive(Default)]` cannot express
 //! `NonZeroUsize` capacities at compile time.
 
+mod accounts;
 mod album_info;
 mod artist_info;
 mod artist_recs;
@@ -71,6 +72,7 @@ mod trawl;
 mod waveform;
 mod window;
 
+pub(crate) use accounts::*;
 pub(crate) use album_info::*;
 pub(crate) use artist_info::*;
 pub(crate) use artist_recs::*;

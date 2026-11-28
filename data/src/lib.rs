@@ -33,6 +33,7 @@
 /// would be misleading.
 pub const USER_AGENT: &str = "nokkvi";
 
+pub mod accounts;
 pub mod audio;
 pub mod backend;
 pub mod credentials;

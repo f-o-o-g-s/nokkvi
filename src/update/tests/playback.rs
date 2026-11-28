@@ -1925,7 +1925,7 @@ fn reset_session_state_clears_an_outstanding_seek() {
     );
     let epoch = app.seek.epoch.current();
 
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
 
     assert!(!app.seek.in_flight());
     assert_eq!(app.seek.queued(), None);

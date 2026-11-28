@@ -17,9 +17,11 @@ use crate::services::{queue::slots::QueueOwner, state_storage::StateStorage};
 // Credential & Session Persistence
 // ================================================================================
 //
-// config.toml  → server_url, username (user-editable)
+// config.toml  → server_url, username (user-editable): the account in use
 // app.redb     → jwt_token, subsonic_credential (session tokens, auto-refreshed),
-//                session_owner (the server + user the tokens belong to)
+//                session_owner (the server + user the tokens belong to): the
+//                live session. The saved-account list, the other accounts'
+//                sessions and every session write are in `crate::accounts`.
 //
 // On startup, the stored JWT is used to resume the session without a password,
 // as long as config.toml still names the session's owner. The Subsonic
@@ -56,11 +58,11 @@ fn get_config_path() -> Result<PathBuf> {
     crate::utils::paths::get_config_path()
 }
 
-/// Open a standalone StateStorage handle for session read/write.
-///
-/// This is intentionally independent of `AppService` so sessions can
-/// be loaded before the full service stack is initialised (e.g. auto-login).
-fn open_session_storage() -> Result<crate::services::state_storage::StateStorage> {
+/// Open app.redb for the launch's session read, before the service stack
+/// exists. redb takes an exclusive lock on the file, so the caller keeps this
+/// one handle and hands it to every `AppService` it builds
+/// (`AppService::new_with_storage`) rather than opening the file again.
+pub fn open_session_storage() -> Result<crate::services::state_storage::StateStorage> {
     let db_path = crate::utils::paths::get_app_db_path()?;
     crate::services::state_storage::StateStorage::new(db_path)
 }
@@ -189,79 +191,10 @@ pub fn resume_identity(
     }
 }
 
-/// JSON-encode `value` the way [`StateStorage::save`] does, for a
-/// [`StateStorage::write_batch`] put.
-fn json<T: Serialize>(value: &T) -> Result<Vec<u8>> {
-    Ok(serde_json::to_vec(value)?)
-}
-
-/// Save the JWT, the Subsonic credential and their owner to redb, in one
-/// transaction.
-///
-/// Accepts an existing `StateStorage` handle to avoid opening a second
-/// exclusive lock on the redb file (AppService already holds the DB open).
-pub fn save_session(
-    storage: &StateStorage,
-    owner: &SessionOwner,
-    jwt_token: &str,
-    subsonic_credential: &str,
-) -> Result<()> {
-    storage.write_batch(
-        &[
-            (JWT_TOKEN_KEY, &json(&jwt_token)?),
-            (SUBSONIC_CREDENTIAL_KEY, &json(&subsonic_credential)?),
-            (SESSION_OWNER_KEY, &json(owner)?),
-        ],
-        &[],
-    )?;
-
-    debug!("Saved session tokens to app.redb");
-    Ok(())
-}
-
-/// Save the Subsonic credential and its owner, leaving the JWT alone: a
-/// session that moved to an API key mid-run (the JWT on disk is whatever the
-/// refresh policy last persisted, which must not be rolled back).
-pub fn save_subsonic_credential(
-    storage: &StateStorage,
-    owner: &SessionOwner,
-    subsonic_credential: &str,
-) -> Result<()> {
-    storage.write_batch(
-        &[
-            (SUBSONIC_CREDENTIAL_KEY, &json(&subsonic_credential)?),
-            (SESSION_OWNER_KEY, &json(owner)?),
-        ],
-        &[],
-    )?;
-    debug!("Saved the session's Subsonic credential to app.redb");
-    Ok(())
-}
-
-/// Save only the JWT token to redb (leaves subsonic credential untouched).
-///
-/// Called by the token refresh interceptor when a new JWT is received via
-/// the `X-ND-Authorization` response header.
-pub fn save_jwt_token(
-    storage: &crate::services::state_storage::StateStorage,
-    jwt_token: &str,
-) -> Result<()> {
-    storage.save(JWT_TOKEN_KEY, &jwt_token.to_string())?;
-    debug!("Persisted refreshed JWT to app.redb");
-    Ok(())
-}
-
-/// Load the stored session from redb.
-/// Opens its own storage handle (safe before AppService is initialised).
-/// Returns None if either token is missing.
-pub fn load_session() -> Option<LoadedSession> {
-    let storage = open_session_storage().ok()?;
-    let session = load_session_from(&storage)?;
-    info!("Loaded session tokens from app.redb");
-    Some(session)
-}
-
-fn load_session_from(storage: &StateStorage) -> Option<LoadedSession> {
+/// The live session in `storage` (the account in use, or the one a launch
+/// resumes): `None` when either token is missing. The saved sessions of the
+/// other accounts, and every write, live in [`crate::accounts`].
+pub(crate) fn load_session_from(storage: &StateStorage) -> Option<LoadedSession> {
     let jwt_token: String = storage.load(JWT_TOKEN_KEY).ok()??;
     let subsonic_credential: String = storage.load(SUBSONIC_CREDENTIAL_KEY).ok()??;
 
@@ -286,18 +219,6 @@ fn load_session_from(storage: &StateStorage) -> Option<LoadedSession> {
     })
 }
 
-/// Clear stored session tokens (and their owner) from redb.
-/// Used when JWT expires (401) to force re-login.
-pub fn clear_session(storage: &StateStorage) -> Result<()> {
-    let empty = json(&"")?;
-    storage.write_batch(
-        &[(JWT_TOKEN_KEY, &empty), (SUBSONIC_CREDENTIAL_KEY, &empty)],
-        &[SESSION_OWNER_KEY],
-    )?;
-    info!("Cleared session tokens from app.redb");
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,7 +233,7 @@ mod tests {
         let jwt = "eyJhbGciOiJIUzI1NiJ9.test.signature";
         let subsonic = "u=testuser&s=abc123&t=md5hash";
 
-        save_session(
+        crate::accounts::activate_session(
             &storage,
             &owner("https://music.example.com", "testuser"),
             jwt,
@@ -368,7 +289,8 @@ mod tests {
     fn an_unreadable_owner_refuses_the_resume() {
         let temp = tempfile::TempDir::new().unwrap();
         let storage = StateStorage::new(temp.path().join("session.redb")).unwrap();
-        save_session(&storage, &owner("https://m", "a"), "jwt", "u=a&s=b&t=c").unwrap();
+        crate::accounts::activate_session(&storage, &owner("https://m", "a"), "jwt", "u=a&s=b&t=c")
+            .unwrap();
         storage.save(SESSION_OWNER_KEY, &"not an owner").unwrap();
 
         assert!(load_session_from(&storage).is_none());
@@ -408,101 +330,6 @@ mod tests {
         assert!(!debug.contains("JWT_SECRET"));
         assert!(!debug.contains("HIDE"));
         assert!(debug.contains("alice"));
-    }
-
-    /// A credential change mid-session keeps the JWT the refresh policy
-    /// persisted.
-    #[test]
-    fn saving_the_credential_alone_keeps_the_jwt() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let storage = StateStorage::new(temp.path().join("session.redb")).unwrap();
-        let alice = owner("https://music.example.com", "alice");
-        save_session(&storage, &alice, "jwt-refreshed", "u=alice&s=b&t=c").unwrap();
-
-        let fresh = "apiKey=nds_new";
-        save_subsonic_credential(&storage, &alice, fresh).unwrap();
-
-        let loaded = load_session_from(&storage).expect("a stored session");
-        assert_eq!(loaded.jwt_token, "jwt-refreshed");
-        assert_eq!(loaded.subsonic_credential, fresh);
-        assert_eq!(loaded.owner, Some(alice));
-    }
-
-    #[test]
-    fn clear_session_removes_tokens() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let db_path = temp.path().join("session.redb");
-
-        let storage = crate::services::state_storage::StateStorage::new(db_path).unwrap();
-
-        save_session(&storage, &owner("https://m", "a"), "jwt", "subsonic").unwrap();
-        clear_session(&storage).unwrap();
-
-        // Verify tokens are emptied via the same storage handle
-        // (load_session() opens a new handle which may conflict)
-        let jwt: Option<String> = storage.load(JWT_TOKEN_KEY).unwrap();
-        assert!(jwt.unwrap().is_empty());
-        let stored_owner: Option<SessionOwner> = storage.load(SESSION_OWNER_KEY).unwrap();
-        assert_eq!(stored_owner, None, "the owner goes with the tokens");
-        assert!(load_session_from(&storage).is_none());
-    }
-
-    /// Pins the N3/N14 ordering invariant: when an in-flight credential writer
-    /// is drained to completion BEFORE `clear_session` runs, the clear is the
-    /// last write to win, so no non-empty session blob survives logout.
-    #[tokio::test(start_paused = true)]
-    async fn clear_session_after_drain_wins_over_in_flight_writer() {
-        use std::{
-            sync::{
-                Arc,
-                atomic::{AtomicBool, Ordering},
-            },
-            time::Duration,
-        };
-
-        use crate::services::task_manager::{TASK_DRAIN_BUDGET, TaskManager};
-
-        let temp = tempfile::TempDir::new().unwrap();
-        let db_path = temp.path().join("session.redb");
-        let storage = crate::services::state_storage::StateStorage::new(db_path).unwrap();
-
-        // Initial logged-in session.
-        let stale_owner = owner("https://m", "a");
-        save_session(&storage, &stale_owner, "jwt", "subsonic").unwrap();
-
-        // Straggler credential writer: re-materializes a non-empty session
-        // blob after a delay. It does not stop at the token, so it stands in
-        // for a save_session / save_jwt_token task that is past its last
-        // await when logout fires (a token-watching task would be cancelled
-        // before it wrote anything).
-        let tm = TaskManager::new();
-        let storage_clone = storage.clone();
-        let wrote = Arc::new(AtomicBool::new(false));
-        let wrote2 = wrote.clone();
-        tm.spawn_cancellable("straggler_save", move |_token| async move {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            save_session(&storage_clone, &stale_owner, "STALE_JWT", "STALE_SUB")
-                .expect("straggler write");
-            wrote2.store(true, Ordering::SeqCst);
-        });
-
-        // Drain first (writer finishes), THEN clear (clear wins last).
-        let _clean = tm.shutdown_all(TASK_DRAIN_BUDGET).await;
-        assert!(
-            wrote.load(Ordering::SeqCst),
-            "the drain must wait for the straggler's write"
-        );
-        clear_session(&storage).unwrap();
-
-        let jwt: Option<String> = storage.load(JWT_TOKEN_KEY).unwrap();
-        let sub: Option<String> = storage.load(SUBSONIC_CREDENTIAL_KEY).unwrap();
-        assert_eq!(
-            jwt.unwrap(),
-            String::new(),
-            "draining before clear means the straggler's write was completed \
-             during the drain and then cleared — no non-empty JWT survives"
-        );
-        assert_eq!(sub.unwrap(), String::new());
     }
 
     #[test]

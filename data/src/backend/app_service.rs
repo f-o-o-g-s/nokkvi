@@ -343,8 +343,10 @@ impl AppService {
                     username: self.auth_gateway.username().await,
                 };
                 let credential = self.auth_gateway.get_subsonic_credential().await;
+                // Owner-checked: this task can outlive a switch to another
+                // account, whose session it must not write into.
                 if let Err(e) =
-                    crate::credentials::save_subsonic_credential(&self.storage, &owner, &credential)
+                    crate::accounts::save_upgraded_credential(&self.storage, &owner, &credential)
                 {
                     warn!(" [API KEY] Couldn't save the session's API key: {e:#}");
                 }
@@ -3132,9 +3134,19 @@ mod tests {
             )
             .await
             .expect("resume");
-        app.storage()
-            .save(storage_keys::JWT_TOKEN, &"jwt-on-disk".to_string())
-            .expect("seed the stored JWT");
+        // The resume made this the live session before the upgrade started
+        // (`accounts::activate_session`), with whatever JWT the refresh
+        // policy last persisted.
+        crate::accounts::activate_session(
+            app.storage(),
+            &crate::credentials::SessionOwner {
+                server_url: server.base_url.clone(),
+                username: "alice".to_owned(),
+            },
+            "jwt-on-disk",
+            "u=alice&t=x&s=y",
+        )
+        .expect("seed the live session");
 
         app.upgrade_resumed_session_to_api_key().await;
 

@@ -173,7 +173,7 @@ fn decode_jwt_payload(jwt: &str) -> Result<serde_json::Value> {
 
 /// Decode a JWT's `exp` claim (RFC 7519, registered claim). Returns the
 /// unix-seconds timestamp as i64.
-fn decode_jwt_exp(jwt: &str) -> Result<i64> {
+pub(crate) fn decode_jwt_exp(jwt: &str) -> Result<i64> {
     decode_jwt_payload(jwt)?
         .get("exp")
         .and_then(|x| x.as_i64())
@@ -270,7 +270,7 @@ fn mime_for_image_filename(filename: &str) -> &'static str {
 
 /// Current wall-clock time as unix seconds. Saturates to 0 on a time-travel
 /// system clock (pre-epoch) — same fallback as redb / serde defaults.
-fn unix_now() -> i64 {
+pub(crate) fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)

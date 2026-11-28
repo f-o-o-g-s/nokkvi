@@ -27,7 +27,7 @@ fn reset_session_state_clears_stranded_within_list_drag() {
     app.queue_page.drag_edge = EdgeZone::Bottom;
     app.queue_page.drag_cursor = Some(iced::Point::new(1.0, 2.0));
 
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
 
     assert!(app.queue_page.drag_source.is_none());
     assert_eq!(app.queue_page.drag_edge, EdgeZone::None);
@@ -52,7 +52,7 @@ fn reset_session_state_clears_artwork_cache() {
         Some("seed-album-id"),
     );
 
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
 
     assert!(
         app.artwork.loading_large_artwork.is_none(),
@@ -208,7 +208,7 @@ fn reset_session_state_releases_the_scrobble_latches() {
         "latched while the submit is in flight"
     );
 
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
 
     assert_eq!(app.scrobble.current_song_id.as_deref(), Some("s1"));
     assert!(

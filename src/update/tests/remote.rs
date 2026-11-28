@@ -363,7 +363,7 @@ mod nav_focus {
         with_layout(NavLayout::Top, || {
             let mut app = home_app(View::Albums);
             menu(&mut app);
-            let _ = app.reset_session_state();
+            let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
             assert_eq!(app.nav_focus, None);
             assert!(!app.nav_press_held);
         });

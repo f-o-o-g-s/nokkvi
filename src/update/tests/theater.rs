@@ -853,7 +853,7 @@ mod r1 {
         let _guard = super::super::sse_slot_guard();
         let mut app = home_app();
         let _ = app.enter_theater();
-        let _ = app.reset_session_state();
+        let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
         assert!(!app.theater.active);
     }
 

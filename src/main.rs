@@ -176,8 +176,12 @@ pub struct Nokkvi {
     // -------------------------------------------------------------------------
     pub app_service: Option<AppService>,
     pub sfx_engine: nokkvi_data::audio::SfxEngine,
-    /// Cached StateStorage handle for reuse after logout (avoids redb exclusive lock conflict)
+    /// The one open handle on app.redb, from launch (redb locks the file, so
+    /// every `AppService` and every saved-account change reuses it). `None`
+    /// only when the launch could not open the file, and in tests.
     pub cached_storage: Option<nokkvi_data::services::state_storage::StateStorage>,
+    /// The saved accounts and the one in use (`update/accounts.rs`).
+    pub accounts: crate::state::AccountsState,
 
     // -------------------------------------------------------------------------
     // Screen/Navigation State
@@ -449,31 +453,52 @@ impl Default for Nokkvi {
         // Load server_url + username from config.toml
         let config = nokkvi_data::credentials::load_credentials();
 
-        // Try to load stored session (JWT + subsonic credential) from redb. It
-        // resumes only as the server and user it belongs to: a config.toml
-        // edited to name another one gets the login screen instead, so the
-        // session's tokens never go there (`resume_identity`).
-        let loaded = nokkvi_data::credentials::load_session();
-        let resume_as = loaded.as_ref().and_then(|session| {
-            nokkvi_data::credentials::resume_identity(config.as_ref(), session.owner.as_ref())
-        });
-        if loaded.is_some() && resume_as.is_none() {
+        // Open app.redb once and read what the launch needs from it: the
+        // saved accounts, and the session to resume (JWT + subsonic
+        // credential). A session resumes only as the server and user it
+        // belongs to: a config.toml edited to name another one gets that
+        // account's own saved session, or the login screen, so a session's
+        // tokens never go anywhere else (`accounts::startup`).
+        let storage = match nokkvi_data::credentials::open_session_storage() {
+            Ok(storage) => Some(storage),
+            Err(e) => {
+                tracing::warn!("Could not open app.redb at launch: {e:#}");
+                None
+            }
+        };
+        let startup = storage
+            .as_ref()
+            .map(|storage| nokkvi_data::accounts::startup(storage, config.as_ref()))
+            .unwrap_or_default();
+        let resume_as = startup
+            .resume
+            .as_ref()
+            .map(|(owner, _)| (owner.server_url.clone(), owner.username.clone()));
+        if resume_as.is_none() && config.is_some() {
             tracing::info!(
                 target: "nokkvi::auth",
-                "Stored session not resumed: config.toml names another server or user"
+                "No saved session to resume for the account config.toml names"
             );
         }
-        let stored_session =
-            loaded
-                .zip(resume_as.clone())
-                .map(
-                    |(session, (server_url, username))| crate::state::StoredSession {
-                        server_url,
-                        username,
-                        jwt_token: session.jwt_token,
-                        subsonic_credential: session.subsonic_credential,
-                    },
-                );
+        let stored_session = startup
+            .resume
+            .map(|(owner, session)| crate::state::StoredSession {
+                server_url: owner.server_url,
+                username: owner.username,
+                jwt_token: session.jwt_token,
+                subsonic_credential: session.subsonic_credential,
+            });
+        let mut accounts = crate::state::AccountsState {
+            list: startup.accounts,
+            ..Default::default()
+        };
+        accounts.refresh_clock();
+        // The handle stays open for the whole run: redb locks the file, so
+        // every `AppService` and every account change reuses this one
+        // (`cached_storage`). A test build drops it instead: its tests share
+        // one database path, and whichever test opened it first would hold
+        // it against all the others.
+        let cached_storage = if cfg!(test) { None } else { storage };
         let should_auto_login = stored_session.is_some();
 
         debug!(
@@ -501,7 +526,8 @@ impl Default for Nokkvi {
             similar_page: views::SimilarPage::new(),
             harbour_page: views::HarbourPage::new(),
             app_service: None,
-            cached_storage: None,
+            cached_storage,
+            accounts,
             sfx_engine: nokkvi_data::audio::SfxEngine::default(),
             screen: Screen::Login,
             current_view: View::Queue,

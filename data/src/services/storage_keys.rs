@@ -24,6 +24,13 @@ pub(crate) const SUBSONIC_CREDENTIAL: &str = "subsonic_credential";
 /// a JSON `credentials::SessionOwner` (resolved server URL + username).
 /// Absent on a session saved before owners were stored.
 pub(crate) const SESSION_OWNER: &str = "session_owner";
+/// Every account nokkvi has logged in as, in the order they were added: a
+/// JSON list of `{ server_url, username }`. See `crate::accounts`.
+pub(crate) const SAVED_ACCOUNTS: &str = "saved_accounts";
+/// Prefix of the saved sessions of the accounts that are not the live one:
+/// `account_session` + separator + owner key (`QueueOwner`), each a JSON
+/// `{ jwt_token, subsonic_credential }`. See `crate::accounts`.
+pub(crate) const ACCOUNT_SESSION_PREFIX: &str = "account_session";
 /// nokkvi's API-key player on each server, per user: a JSON map of session
 /// owner key (`QueueOwner`) to player id. See `services::api_key`.
 pub(crate) const API_KEY_PLAYERS: &str = "api_key_players";
@@ -85,6 +92,8 @@ mod tests {
         assert_eq!(JWT_TOKEN, "jwt_token");
         assert_eq!(SUBSONIC_CREDENTIAL, "subsonic_credential");
         assert_eq!(SESSION_OWNER, "session_owner");
+        assert_eq!(SAVED_ACCOUNTS, "saved_accounts");
+        assert_eq!(ACCOUNT_SESSION_PREFIX, "account_session");
         assert_eq!(API_KEY_PLAYERS, "api_key_players");
         assert_eq!(QUEUE_ORDER, "queue_order");
         assert_eq!(QUEUE_SONGS, "queue_songs");

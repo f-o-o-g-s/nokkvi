@@ -180,7 +180,7 @@ fn a_result_from_before_logout_is_dropped() {
     settle(&mut app, &first);
     assert!(app.artist_info.is_pending(&first));
 
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
     assert!(
         !app.artist_info.is_pending(&first),
         "logout forgets the ask"

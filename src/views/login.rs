@@ -146,6 +146,23 @@ impl LoginPage {
         }
     }
 
+    /// Fill the form in for a saved account: its server and username, no
+    /// password and no stale error, so the first empty field is the password.
+    pub fn prefill_for_account(&mut self, server_url: &str, username: &str) {
+        server_url.clone_into(&mut self.server_url);
+        username.clone_into(&mut self.username);
+        self.password.clear();
+        self.error = None;
+    }
+
+    /// An empty form, for an account that is not saved yet.
+    pub fn clear_for_new_account(&mut self) {
+        self.server_url.clear();
+        self.username.clear();
+        self.password.clear();
+        self.error = None;
+    }
+
     /// The id of the first empty field, so the form can auto-focus on mount.
     fn first_focus_id(&self) -> &'static str {
         if self.server_url.trim().is_empty() {

@@ -1213,7 +1213,7 @@ fn logout_clears_the_cover() {
         result: Some(std::sync::Arc::new(cover)),
     }));
     let _lock = super::sse_slot_guard();
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
     assert!(app.milkdrop.shared.cover.lock().is_none());
     assert_eq!(app.milkdrop.cover_sent, None);
 }

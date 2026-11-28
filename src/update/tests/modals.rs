@@ -337,7 +337,7 @@ fn logout_closes_every_modal() {
     let _sse = super::sse_slot_guard();
     let mut app = app_with_every_modal_open();
 
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
 
     for modal in ActiveModal::STACK {
         assert!(!app.modal_is_open(modal), "{modal:?} closed at logout");

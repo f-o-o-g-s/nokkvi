@@ -107,8 +107,36 @@ pub enum LoginFailure {
     /// The attempt failed; the form shows the text.
     Failed(String),
     /// The server no longer takes the saved session a resume tried, which
-    /// is already cleared from storage.
+    /// is already cleared from storage (that account's only).
     SessionEnded,
+    /// A switch to a saved account found no session saved for it (it ended
+    /// or was removed since the list was read): the form takes its password.
+    PasswordNeeded,
+}
+
+/// Saved accounts and switching between them (`update/accounts.rs`; the
+/// store is `nokkvi_data::accounts`). Not session-scoped: the list outlives
+/// every session, and a switch crosses from one to the next.
+#[derive(Debug, Clone)]
+pub enum AccountsMessage {
+    /// The saved accounts as storage holds them now, read after a login, a
+    /// switch, a logout or a removal changed them.
+    Loaded(Vec<nokkvi_data::accounts::SavedAccount>),
+    /// Use this saved account. From the session of another account this
+    /// parks that session first; an account whose saved session is gone or
+    /// past its lifetime lands on the login form, filled in, for its
+    /// password.
+    Switch(nokkvi_data::credentials::SessionOwner),
+    /// The teardown a switch started has parked the old session: resume the
+    /// saved one. Sent only by that switch.
+    ResumeSaved(nokkvi_data::credentials::SessionOwner),
+    /// Park the session in use and show an empty login form for an account
+    /// that is not saved yet.
+    AddAccount,
+    /// Forget a saved account and its saved session. Never the one in use.
+    Remove(nokkvi_data::credentials::SessionOwner),
+    /// A change to the saved accounts could not be written.
+    Failed(String),
 }
 
 impl From<anyhow::Error> for LoginFailure {
@@ -1704,6 +1732,8 @@ pub enum Message {
     LoginProgress(LoginProgress),
     /// Resume session from stored JWT (no password needed)
     ResumeSession,
+    /// Saved accounts: the list, switching, adding and removing.
+    Accounts(AccountsMessage),
     /// Response from pinging the server to fetch its native application version
     ServerVersionFetched(Option<String>),
     /// What nokkvi's own player row on the server forces on its streams

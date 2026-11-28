@@ -1,0 +1,385 @@
+//! Tests for saved accounts: switching, adding and removing
+//! (`update/accounts.rs`). They assert the state a handler leaves behind;
+//! the storage half is tested in `nokkvi_data::accounts`.
+
+use nokkvi_data::{
+    accounts::{SavedAccount, SavedSessionState},
+    credentials::SessionOwner,
+};
+
+use super::sse_slot_guard;
+use crate::{
+    Screen,
+    app_message::{AccountsMessage, LoginFailure, Message},
+    test_helpers::*,
+    update::components::SessionEnd,
+};
+
+const LOCAL: &str = "http://localhost:4533";
+const DEMO: &str = "https://demo.navidrome.org";
+
+fn owner(server_url: &str, username: &str) -> SessionOwner {
+    SessionOwner {
+        server_url: server_url.to_owned(),
+        username: username.to_owned(),
+    }
+}
+
+fn account(server_url: &str, username: &str, session: SavedSessionState) -> SavedAccount {
+    SavedAccount {
+        server_url: server_url.to_owned(),
+        username: username.to_owned(),
+        session,
+    }
+}
+
+/// An app with two saved accounts: `foogs` on the local server with a
+/// session good for years, and `demo` whose session is gone.
+fn app_with_accounts() -> crate::Nokkvi {
+    let mut app = test_app();
+    let _ = app.handle_accounts(AccountsMessage::Loaded(vec![
+        account(LOCAL, "foogs", SavedSessionState::Until(i64::MAX)),
+        account(DEMO, "demo", SavedSessionState::None),
+    ]));
+    app
+}
+
+/// The same app, logged in as `who` (no backend: the handlers under test
+/// only read the screen and the active account).
+fn logged_in_as(who: &SessionOwner) -> crate::Nokkvi {
+    let mut app = app_with_accounts();
+    app.screen = Screen::Home;
+    app.accounts.active = Some(who.clone());
+    app.login_page.server_url.clone_from(&who.server_url);
+    app.login_page.username.clone_from(&who.username);
+    app
+}
+
+#[test]
+fn loaded_replaces_the_list_and_reads_the_clock() {
+    let mut app = test_app();
+    app.accounts.as_of = 0;
+
+    let _ = app.handle_accounts(AccountsMessage::Loaded(vec![account(
+        LOCAL,
+        "foogs",
+        SavedSessionState::None,
+    )]));
+
+    assert_eq!(app.accounts.list.len(), 1);
+    assert!(app.accounts.as_of > 0, "the tags are judged against now");
+}
+
+/// From the login screen, an account with a saved session starts resuming:
+/// the form names it and is busy, so nothing else can be submitted.
+#[test]
+fn switching_on_the_login_screen_starts_a_resume() {
+    let mut app = app_with_accounts();
+    app.login_page.server_url = DEMO.to_owned();
+    app.login_page.username = "demo".to_owned();
+    app.login_page.password = "half-typed".to_owned();
+
+    let _ = app.handle_accounts(AccountsMessage::Switch(owner(LOCAL, "foogs")));
+
+    assert_eq!(app.screen, Screen::Login);
+    assert!(app.login_page.login_in_progress);
+    assert_eq!(app.login_page.server_url, LOCAL);
+    assert_eq!(app.login_page.username, "foogs");
+    assert!(app.login_page.password.is_empty());
+}
+
+/// An account without a saved session lands on the form, filled in, for its
+/// password. Nothing is in flight.
+#[test]
+fn switching_to_an_account_without_a_session_asks_for_its_password() {
+    let mut app = app_with_accounts();
+    app.login_page.password = "someone else's".to_owned();
+
+    let _ = app.handle_accounts(AccountsMessage::Switch(owner(DEMO, "demo")));
+
+    assert!(!app.login_page.login_in_progress);
+    assert_eq!(app.login_page.server_url, DEMO);
+    assert_eq!(app.login_page.username, "demo");
+    assert!(app.login_page.password.is_empty());
+    assert!(
+        app.toast.toasts.is_empty(),
+        "the row already said so on the login screen"
+    );
+}
+
+/// A saved JWT past its own expiry is the same as no session: asking the
+/// server would only be refused.
+#[test]
+fn an_expired_saved_session_asks_for_the_password_up_front() {
+    let mut app = test_app();
+    let _ = app.handle_accounts(AccountsMessage::Loaded(vec![account(
+        LOCAL,
+        "foogs",
+        SavedSessionState::Until(1),
+    )]));
+
+    let _ = app.handle_accounts(AccountsMessage::Switch(owner(LOCAL, "foogs")));
+
+    assert!(!app.login_page.login_in_progress);
+    assert_eq!(app.login_page.username, "foogs");
+}
+
+/// The account is named the way storage keys it: URL normalized, username
+/// case-insensitive.
+#[test]
+fn a_switch_finds_the_account_however_it_is_spelled() {
+    let mut app = app_with_accounts();
+
+    let _ = app.handle_accounts(AccountsMessage::Switch(owner(
+        "HTTP://LocalHost:4533/",
+        "Foogs",
+    )));
+
+    assert!(app.login_page.login_in_progress);
+    assert_eq!(app.login_page.server_url, LOCAL, "as the list spells it");
+}
+
+/// Switching from a running session ends it (the screen, the active account)
+/// and leaves the form busy with the resume of the account switched to.
+#[test]
+fn switching_from_a_session_tears_it_down_and_resumes_the_other() {
+    let _guard = sse_slot_guard();
+    let mut app = logged_in_as(&owner(DEMO, "demo"));
+    let generation = app.session_generation.current();
+
+    let _ = app.handle_accounts(AccountsMessage::Switch(owner(LOCAL, "foogs")));
+
+    assert_eq!(app.screen, Screen::Login);
+    assert_eq!(app.accounts.active, None);
+    assert!(app.login_page.login_in_progress);
+    assert_eq!(app.login_page.server_url, LOCAL);
+    assert_eq!(app.login_page.username, "foogs");
+    assert!(
+        !app.session_generation.accepts(generation),
+        "results from the session left behind are dropped"
+    );
+    assert_eq!(app.accounts.list.len(), 2, "the saved list stays");
+}
+
+/// From a session, an account that needs its password: the home screen gives
+/// way to the form, and a toast says why.
+#[test]
+fn switching_from_a_session_to_an_account_without_one_says_why() {
+    let _guard = sse_slot_guard();
+    let mut app = logged_in_as(&owner(LOCAL, "foogs"));
+
+    let _ = app.handle_accounts(AccountsMessage::Switch(owner(DEMO, "demo")));
+
+    assert_eq!(app.screen, Screen::Login);
+    assert!(!app.login_page.login_in_progress);
+    assert_eq!(app.login_page.server_url, DEMO);
+    assert_eq!(app.login_page.username, "demo");
+    assert_eq!(app.toast.toasts.len(), 1);
+    assert!(
+        app.toast.toasts[0]
+            .message
+            .contains("demo@demo.navidrome.org")
+    );
+}
+
+#[test]
+fn switching_to_the_account_in_use_does_nothing() {
+    let mut app = logged_in_as(&owner(LOCAL, "foogs"));
+
+    let _ = app.handle_accounts(AccountsMessage::Switch(owner(LOCAL, "FOOGS")));
+
+    assert_eq!(app.screen, Screen::Home);
+    assert!(app.accounts.active.is_some());
+    assert!(!app.login_page.login_in_progress);
+}
+
+/// One login, resume or switch at a time.
+#[test]
+fn a_switch_while_a_login_runs_is_ignored() {
+    let mut app = app_with_accounts();
+    app.login_page.server_url = DEMO.to_owned();
+    app.login_page.username = "demo".to_owned();
+    app.login_page.login_in_progress = true;
+
+    let _ = app.handle_accounts(AccountsMessage::Switch(owner(LOCAL, "foogs")));
+
+    assert_eq!(app.login_page.server_url, DEMO, "the form is not touched");
+    assert_eq!(app.login_page.username, "demo");
+}
+
+#[test]
+fn switching_to_an_account_that_is_not_saved_warns() {
+    let mut app = app_with_accounts();
+
+    let _ = app.handle_accounts(AccountsMessage::Switch(owner(LOCAL, "nobody")));
+
+    assert!(!app.login_page.login_in_progress);
+    assert_eq!(app.toast.toasts.len(), 1);
+}
+
+/// The resume a switch chains behind its teardown only starts from the login
+/// screen: a stray one must not start a second session under a running one.
+#[test]
+fn a_resume_under_a_running_session_is_ignored() {
+    let mut app = logged_in_as(&owner(LOCAL, "foogs"));
+
+    let _ = app.handle_accounts(AccountsMessage::ResumeSaved(owner(DEMO, "demo")));
+
+    assert_eq!(app.screen, Screen::Home);
+    assert!(!app.login_page.login_in_progress);
+    assert_eq!(app.login_page.server_url, LOCAL);
+}
+
+#[test]
+fn the_chained_resume_marks_the_form_busy_for_its_account() {
+    let mut app = app_with_accounts();
+
+    let _ = app.handle_accounts(AccountsMessage::ResumeSaved(owner(LOCAL, "foogs")));
+
+    assert!(app.login_page.login_in_progress);
+    assert_eq!(app.login_page.username, "foogs");
+}
+
+/// Add account from a session: the session ends (parked by the teardown) and
+/// the form is empty, with nothing in flight.
+#[test]
+fn add_account_leaves_the_session_for_an_empty_form() {
+    let _guard = sse_slot_guard();
+    let mut app = logged_in_as(&owner(LOCAL, "foogs"));
+
+    let _ = app.handle_accounts(AccountsMessage::AddAccount);
+
+    assert_eq!(app.screen, Screen::Login);
+    assert_eq!(app.accounts.active, None);
+    assert!(app.login_page.server_url.is_empty());
+    assert!(app.login_page.username.is_empty());
+    assert!(app.login_page.password.is_empty());
+    assert!(!app.login_page.login_in_progress);
+}
+
+#[test]
+fn add_account_on_the_login_screen_empties_the_form() {
+    let mut app = app_with_accounts();
+    app.login_page.username = "foogs".to_owned();
+    app.login_page.password = "typed".to_owned();
+
+    let _ = app.handle_accounts(AccountsMessage::AddAccount);
+
+    assert!(app.login_page.server_url.is_empty());
+    assert!(app.login_page.username.is_empty());
+    assert!(app.login_page.password.is_empty());
+}
+
+/// The account in use is never removed from under its session.
+#[test]
+fn removing_the_account_in_use_is_refused() {
+    let mut app = logged_in_as(&owner(LOCAL, "foogs"));
+
+    let _ = app.handle_accounts(AccountsMessage::Remove(owner(LOCAL, "foogs")));
+
+    assert_eq!(app.accounts.list.len(), 2);
+    assert_eq!(app.toast.toasts.len(), 1);
+    assert_eq!(app.screen, Screen::Home);
+}
+
+#[test]
+fn a_failed_account_write_is_toasted() {
+    let mut app = app_with_accounts();
+
+    let _ = app.handle_accounts(AccountsMessage::Failed("disk full".to_owned()));
+
+    assert_eq!(app.toast.toasts.len(), 1);
+    assert!(app.toast.toasts[0].message.contains("disk full"));
+}
+
+/// Logout and session expiry clear which account is in use and keep the
+/// saved list: it is not one server's.
+#[test]
+fn a_session_teardown_keeps_the_saved_accounts() {
+    for end in [SessionEnd::Ended, SessionEnd::Parked] {
+        let _guard = sse_slot_guard();
+        let mut app = logged_in_as(&owner(LOCAL, "foogs"));
+
+        let _ = app.reset_session_state(end);
+
+        assert_eq!(app.accounts.active, None);
+        assert_eq!(app.accounts.list.len(), 2);
+    }
+}
+
+/// The account in use never reads "password needed", whatever its stored
+/// JWT says: the session is running.
+#[test]
+fn the_account_in_use_never_needs_its_password() {
+    let mut app = test_app();
+    let _ = app.handle_accounts(AccountsMessage::Loaded(vec![account(
+        LOCAL,
+        "foogs",
+        SavedSessionState::Until(1),
+    )]));
+    let foogs = app.accounts.list[0].clone();
+    assert!(app.accounts.needs_password(&foogs));
+
+    app.accounts.active = Some(owner(LOCAL, "foogs"));
+
+    assert!(app.accounts.is_active(&foogs));
+    assert!(!app.accounts.needs_password(&foogs));
+}
+
+/// A switch whose account had no session left by the time the resume read
+/// storage: the form takes the password, no longer busy.
+#[test]
+fn a_resume_that_finds_no_session_frees_the_form() {
+    let mut app = app_with_accounts();
+    let _ = app.handle_accounts(AccountsMessage::Switch(owner(LOCAL, "foogs")));
+    assert!(app.login_page.login_in_progress);
+
+    let _ = app.update(Message::LoginResult(Box::new(Err(
+        LoginFailure::PasswordNeeded,
+    ))));
+
+    assert!(!app.login_page.login_in_progress);
+    assert_eq!(app.login_page.username, "foogs", "still filled in");
+    assert_eq!(app.screen, Screen::Login);
+}
+
+/// A switch whose saved session the server refused: the same form, and the
+/// account the user came from is untouched in the list.
+#[test]
+fn a_refused_switch_lands_on_the_form_for_that_account() {
+    let _guard = sse_slot_guard();
+    let mut app = logged_in_as(&owner(DEMO, "demo"));
+    let _ = app.handle_accounts(AccountsMessage::Switch(owner(LOCAL, "foogs")));
+
+    let _ = app.update(Message::LoginResult(Box::new(Err(
+        LoginFailure::SessionEnded,
+    ))));
+
+    assert_eq!(app.screen, Screen::Login);
+    assert!(!app.login_page.login_in_progress);
+    assert_eq!(app.login_page.server_url, LOCAL);
+    assert_eq!(app.login_page.username, "foogs");
+    assert_eq!(app.accounts.list.len(), 2);
+}
+
+/// What every surface draws: the account in use is tagged current, one
+/// without a usable session "password needed", a ready one nothing.
+#[test]
+fn rows_tag_each_account_once() {
+    use crate::state::{CURRENT_ACCOUNT_TAG, PASSWORD_NEEDED_TAG};
+
+    let mut app = test_app();
+    let _ = app.handle_accounts(AccountsMessage::Loaded(vec![
+        account(LOCAL, "foogs", SavedSessionState::Until(i64::MAX)),
+        account(DEMO, "demo", SavedSessionState::None),
+        account(LOCAL, "guest", SavedSessionState::Until(i64::MAX)),
+    ]));
+    app.accounts.active = Some(owner(LOCAL, "guest"));
+
+    let tags: Vec<_> = app.accounts.rows().map(|row| row.tag()).collect();
+
+    assert_eq!(
+        tags,
+        vec![None, Some(PASSWORD_NEEDED_TAG), Some(CURRENT_ACCOUNT_TAG)]
+    );
+}

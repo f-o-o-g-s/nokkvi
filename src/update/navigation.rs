@@ -121,6 +121,15 @@ enum LoginKind {
     Resume,
 }
 
+/// Where a resume gets its session from.
+pub(crate) enum ResumeSource {
+    /// The session the launch read from storage, tokens in hand.
+    Stored(crate::state::StoredSession),
+    /// A saved account's session, read from storage when the resume runs
+    /// (`nokkvi_data::accounts::saved_session`).
+    Saved(nokkvi_data::credentials::SessionOwner),
+}
+
 /// How a login in flight reports to its form: each call sends one
 /// [`LoginProgress`] through the login task's progress channel.
 type ProgressReport =
@@ -138,23 +147,43 @@ async fn finish_login(
         check_resumed_session(&shell).await?;
     }
 
-    // Persist every refreshed JWT, so the next launch resumes with it.
-    let storage = shell.storage().clone();
-    shell
-        .auth()
-        .set_token_refresh_callback(std::sync::Arc::new(move |new_token: &str| {
-            if let Err(e) = nokkvi_data::credentials::save_jwt_token(&storage, new_token) {
-                tracing::warn!("Failed to persist refreshed JWT: {e}");
-            }
-        }))
-        .await;
-
     if kind == LoginKind::Password {
         shell.establish_api_key().await?;
         // After the key step: a fresh key is never under an old
         // credential's lockout.
         check_new_session(&shell, report).await?;
     }
+
+    // The session stands: make it the live one, with the tokens it holds
+    // right now (a JWT the checks above refreshed included). Before this
+    // nothing of it is on disk; another account's session still in the live
+    // keys is parked, not overwritten (`accounts::activate_session`).
+    let owner = nokkvi_data::credentials::SessionOwner {
+        server_url: shell.auth().get_server_url().await,
+        username: shell.auth().username().await,
+    };
+    if let Err(e) = nokkvi_data::accounts::activate_session(
+        shell.storage(),
+        &owner,
+        &shell.auth().get_token().await,
+        &shell.auth().get_subsonic_credential().await,
+    ) {
+        warn!(target: "nokkvi::auth", "Failed to save the session: {e:#}");
+    }
+
+    // Persist every refreshed JWT from here on, so the next launch resumes
+    // with it. The write names this session's owner: an answer still on its
+    // way when the user switches accounts goes to this account's parked
+    // session, never into the session that replaced it.
+    let storage = shell.storage().clone();
+    shell
+        .auth()
+        .set_token_refresh_callback(std::sync::Arc::new(move |new_token: &str| {
+            if let Err(e) = nokkvi_data::accounts::save_refreshed_jwt(&storage, &owner, new_token) {
+                tracing::warn!("Failed to persist refreshed JWT: {e}");
+            }
+        }))
+        .await;
 
     // Load this session's own queue before anything reads it: a login to
     // another server must not show the previous server's queue.
@@ -193,7 +222,8 @@ async fn finish_login(
 /// token past its lifetime ends there at no failed login. Then one ping
 /// with the saved `/rest` credential, also when the keepalive answered with
 /// neither verdict (a proxy's or the server's error page), since one ping
-/// costs at most one failed login. A refusal clears the saved session. No
+/// costs at most one failed login. A refusal clears that account's saved
+/// session. No
 /// answer at all (`SessionCheck::Unreachable`: no network yet at autostart, a
 /// server down) resumes as before, unchecked, without a ping that would wait
 /// out a second timeout on the same dead address; so does a ping without a
@@ -211,7 +241,13 @@ async fn check_resumed_session(shell: &AppService) -> Result<(), LoginFailure> {
     match verdict {
         SessionCheck::Accepted => Ok(()),
         SessionCheck::Refused { .. } => {
-            if let Err(e) = nokkvi_data::credentials::clear_session(shell.storage()) {
+            // Only the account being resumed: after a switch, the account
+            // the user came from stays parked and one click away.
+            let owner = nokkvi_data::credentials::SessionOwner {
+                server_url: shell.auth().get_server_url().await,
+                username: shell.auth().username().await,
+            };
+            if let Err(e) = nokkvi_data::accounts::end_session(shell.storage(), &owner) {
                 warn!(target: "nokkvi::auth", "Failed to clear the refused session: {e}");
             }
             Err(LoginFailure::SessionEnded)
@@ -333,7 +369,7 @@ impl Nokkvi {
         // `update/components.rs`. Session-expired surfaces a user-facing
         // toast (the user didn't take this action, so they need to know
         // why they're back at the Login screen).
-        let stop_task = self.reset_session_state();
+        let stop_task = self.reset_session_state(crate::update::components::SessionEnd::Ended);
         self.toast_info("Session expired. Please log in again.");
         stop_task
     }
@@ -679,35 +715,45 @@ impl Nokkvi {
     /// Creates an AppService and uses resume_session() instead of login().
     /// If the JWT is expired, the first API call will fail with 401.
     pub(crate) fn handle_resume_session(&mut self) -> Task<Message> {
-        let session = self.stored_session.take();
-
-        let Some(crate::state::StoredSession {
-            server_url,
-            username,
-            jwt_token,
-            subsonic_credential,
-        }) = session
-        else {
+        let Some(session) = self.stored_session.take() else {
             warn!("Resume session called but no stored session found");
             return Task::none();
         };
+        self.start_resume(ResumeSource::Stored(session))
+    }
 
-        info!(target: "nokkvi::auth", "Resuming session for {username}@{server_url}");
+    /// Start a resume: the launch's stored session, or a saved account's
+    /// (a switch). Both run the same session check, key upgrade and queue
+    /// claim (`finish_login`), so a switch is as safe against the server's
+    /// failed-login lockout as a launch.
+    pub(crate) fn start_resume(&mut self, source: ResumeSource) -> Task<Message> {
+        match &source {
+            ResumeSource::Stored(session) => {
+                info!(target: "nokkvi::auth", "Resuming session for {}@{}", session.username, session.server_url);
+                // Show the session's username: config.toml's, or the stored
+                // owner's (`resume_identity` hands over no session without
+                // one). Never read it out of the credential, which an API
+                // key credential doesn't hold.
+                self.login_page.username.clone_from(&session.username);
+            }
+            ResumeSource::Saved(owner) => {
+                info!(target: "nokkvi::auth", "Resuming the saved session of {}@{}", owner.username, owner.server_url);
+                // The form names where the switch is going, so a refused
+                // session lands on it ready for that account's password.
+                self.login_page
+                    .prefill_for_account(&owner.server_url, &owner.username);
+            }
+        }
 
         // Mark the form busy for the duration of the resume so a manual
         // login attempt during the brief auto-login window is blocked by the
-        // double-submit guard (two concurrent AppService::new() opens would
-        // collide on redb's exclusive lock). Cleared by on_login_success /
+        // double-submit guard (two shells at once would both drive the
+        // audio engine and the saved session). Cleared by on_login_success /
         // on_login_error via handle_login_result.
         self.login_page.login_in_progress = true;
 
-        // Show the session's username: config.toml's, or the stored owner's
-        // (`resume_identity` hands over no session without one). Never read
-        // it out of the credential, which an API key credential doesn't hold.
-        self.login_page.username.clone_from(&username);
-
-        // Share the cached storage from a previous logout (if any); see the
-        // login attempt for why it is cloned, not taken.
+        // Share the cached storage (the launch's handle, or a previous
+        // session's); see the login attempt for why it is cloned, not taken.
         let cached = self.cached_storage.clone();
 
         Task::sip(
@@ -720,6 +766,28 @@ impl Nokkvi {
                     Some(storage) => AppService::new_with_storage(storage).await,
                     None => AppService::new().await,
                 }?;
+                let (server_url, username, jwt_token, subsonic_credential) = match source {
+                    ResumeSource::Stored(session) => (
+                        session.server_url,
+                        session.username,
+                        session.jwt_token,
+                        session.subsonic_credential,
+                    ),
+                    // Read here, not when the switch was clicked: the old
+                    // session was parked in between, and this account's own
+                    // session may have ended since the list was drawn.
+                    ResumeSource::Saved(owner) => {
+                        let session =
+                            nokkvi_data::accounts::saved_session(shell.storage(), &owner)?
+                                .ok_or(LoginFailure::PasswordNeeded)?;
+                        (
+                            owner.server_url,
+                            owner.username,
+                            session.jwt_token,
+                            session.subsonic_credential,
+                        )
+                    }
+                };
                 shell
                     .auth()
                     .resume_session(server_url, username, jwt_token, subsonic_credential)
@@ -764,30 +832,17 @@ impl Nokkvi {
                     self.toast_warn(format!("Couldn't save login to config.toml: {e}"));
                 }
 
-                // Save session tokens (JWT + subsonic credential) to redb,
-                // stamped with the server and user they belong to
-                let shell_for_session = shell.clone();
-                shell
-                    .task_manager()
-                    .spawn("save_session", move || async move {
-                        let auth = shell_for_session.auth();
-                        let owner = nokkvi_data::credentials::SessionOwner {
-                            server_url: auth.get_server_url().await,
-                            username: auth.username().await,
-                        };
-                        let token = auth.get_token().await;
-                        let subsonic = auth.get_subsonic_credential().await;
-                        if let Err(e) = nokkvi_data::credentials::save_session(
-                            shell_for_session.storage(),
-                            &owner,
-                            &token,
-                            &subsonic,
-                        ) {
-                            warn!(" Failed to save session: {}", e);
-                        } else {
-                            debug!(" Session tokens saved for auto-login");
-                        }
-                    });
+                // The session's tokens are already saved, stamped with their
+                // owner (`finish_login`): this is the account in use now.
+                self.accounts.active = Some(nokkvi_data::credentials::SessionOwner {
+                    server_url: self.login_page.server_url.clone(),
+                    username: self.login_page.username.clone(),
+                });
+                // The launch's handle when it had one; else this session's,
+                // for the account list and for the login after this one.
+                if self.cached_storage.is_none() {
+                    self.cached_storage = Some(shell.storage().clone());
+                }
 
                 self.login_page.on_login_success();
 
@@ -956,6 +1011,9 @@ impl Nokkvi {
                     // auth — including the re-login after a 401, the exact
                     // moment the own-pid orphan arm exists for.
                     self.orphan_sweep_task(shell),
+                    // The login may have added this account or brought its
+                    // session back: show the list as storage has it now.
+                    self.reload_accounts_task(),
                 ]);
             }
             Err(LoginFailure::Failed(e)) => {
@@ -969,8 +1027,17 @@ impl Nokkvi {
                 self.login_page.on_session_ended();
                 self.toast_info("Session expired. Please log in again.");
             }
+            // A switch found nothing saved for the account: same form, no
+            // session was tried.
+            Err(LoginFailure::PasswordNeeded) => {
+                info!(target: "nokkvi::auth", "No saved session for that account");
+                self.login_page.on_session_ended();
+                self.toast_info("Enter the password for this account.");
+            }
         }
-        Task::none()
+        // A refused resume cleared that account's saved session: its row
+        // reads "password needed" now.
+        self.reload_accounts_task()
     }
 
     /// Handles clicking an inline link (like Artist or Album) from a slot text column.

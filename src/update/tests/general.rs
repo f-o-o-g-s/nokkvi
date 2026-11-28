@@ -912,7 +912,7 @@ fn reset_session_state_clears_all_session_bound_fields() {
     assert!(!app.library.albums.is_empty());
     assert!(app.open_menu.is_some());
 
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
 
     // Core session identity
     assert!(app.app_service.is_none());
@@ -1074,7 +1074,7 @@ fn reset_session_state_preserves_non_session_fields() {
     app.toast_info("pre-reset toast");
     let pre_reset_toast_count = app.toast.toasts.len();
 
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
 
     assert_eq!(app.current_view, View::Albums, "current_view retained");
     assert_eq!(

@@ -254,7 +254,7 @@ fn logout_drops_the_envelopes() {
     app.waveform.follow(Some("a"));
     app.waveform.place("a", wf());
     app.waveform.scans_off = true;
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
     assert!(app.waveform.shown.is_none());
     assert!(app.waveform.current.is_none());
     assert!(!app.waveform.scans_off, "the next session scans again");

@@ -562,7 +562,7 @@ fn logout_forgets_the_station_left_for_play() {
     let _ = app.play_batch_task(nokkvi_data::types::batch::BatchPayload::new(), false);
     let attempt = app.playback.play_attempt.current();
 
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
     station_failure(&mut app, attempt);
 
     assert!(app.playback.station_left_for_play.is_none());
@@ -864,7 +864,7 @@ fn logout_stops_a_running_songs_load() {
     let (mut app, chain) = app_with_running_songs_load();
     let task_copy = app.library.progressive_queue_generation.clone();
 
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
 
     assert!(!task_copy.is_current(chain));
     let next_chain = app.library.progressive_queue_generation.bump();

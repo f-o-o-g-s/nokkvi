@@ -20,7 +20,7 @@ use tracing::warn;
 use super::{KEY_QUEUE_ORDER, KEY_QUEUE_SONGS};
 use crate::{
     services::{
-        state_storage::StateStorage,
+        state_storage::{StateStorage, StorageTxn},
         storage_keys::{ACTIVE_LIBRARY_IDS, QUEUE_OWNER, QUEUE_SLOT_PREFIX},
     },
     types::{active_playlist::ActivePlaylistRecord, queue::Queue},
@@ -30,7 +30,7 @@ use crate::{
 /// never appears in a URL or a Navidrome username, so `server + user` pairs
 /// cannot collide the way a `/` join of `http://x/a` + `b` and `http://x` +
 /// `a/b` would.
-const SEP: char = '\u{1f}';
+pub(crate) const SEP: char = '\u{1f}';
 
 /// The form of a server URL that keys per-server storage: the session's queue
 /// owner and the waveform cache directory. Scheme and host are lowercased by
@@ -267,6 +267,34 @@ pub fn claim(
     storage.write_batch(&puts, &removes)?;
 
     Ok(QueueClaim::Replaced { playlist, restored })
+}
+
+/// The `(server URL, username)` pairs that have a queue in storage: the live
+/// queue's owner first, then every parked queue's, in key order. Both halves
+/// are in their key form (the URL normalized, the username lowercased). The
+/// saved-account list starts from these the first time it is read
+/// (`crate::accounts`).
+pub(crate) fn known_owners(txn: &StorageTxn<'_, '_>) -> Result<Vec<(String, String)>> {
+    let mut owners: Vec<(String, String)> = Vec::new();
+    let mut note = |owner_key: &str| {
+        if let Some((server, user)) = owner_key.split_once(SEP)
+            && !server.is_empty()
+            && !user.is_empty()
+            && !owners.iter().any(|(s, u)| s == server && u == user)
+        {
+            owners.push((server.to_owned(), user.to_owned()));
+        }
+    };
+    if let Some(live) = txn.get_json::<String>(QUEUE_OWNER)? {
+        note(&live);
+    }
+    let prefix = format!("{QUEUE_SLOT_PREFIX}{SEP}");
+    for key in txn.keys_with_prefix(&prefix)? {
+        if let Some((owner_key, _part)) = key[prefix.len()..].rsplit_once(SEP) {
+            note(owner_key);
+        }
+    }
+    Ok(owners)
 }
 
 /// The owner key stamped on the live queue, if any.

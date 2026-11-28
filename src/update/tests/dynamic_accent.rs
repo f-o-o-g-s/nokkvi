@@ -331,7 +331,7 @@ fn logout_clears_the_accent_and_its_cache() {
     let _sse = sse_slot_guard();
     let _guard = THEME_MODE_LOCK.lock();
     let (mut app, _id) = shown_app();
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
     assert!(!app.dynamic_accent.applied);
     assert_eq!(app.dynamic_accent.shown, None);
     assert!(app.dynamic_accent.seeds.is_empty());

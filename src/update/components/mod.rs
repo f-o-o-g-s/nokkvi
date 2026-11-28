@@ -1793,16 +1793,18 @@ impl Nokkvi {
     }
 
     // -----------------------------------------------------------------
-    // Session teardown (logout + session-expired share this)
+    // Session teardown (logout, session-expired and account switch share this)
     // -----------------------------------------------------------------
 
     /// Tear down all session-bound state and return the engine-stop Task.
     ///
-    /// Both `handle_settings_logout` (user-initiated) and
-    /// `handle_session_expired` (401 from API) end the active Navidrome
-    /// session and must leave `Nokkvi` in an identical post-teardown shape
-    /// before re-arriving at the Login screen. This helper is the single
-    /// source of truth for that shape.
+    /// `handle_settings_logout` (user-initiated), `handle_session_expired`
+    /// (401 from API) and an account switch (`update/accounts.rs`) all end
+    /// the active Navidrome session and must leave `Nokkvi` in an identical
+    /// post-teardown shape before re-arriving at the Login screen. This
+    /// helper is the single source of truth for that shape; [`SessionEnd`]
+    /// names the one thing that differs, what becomes of the session's
+    /// saved tokens.
     ///
     /// What happens to each field is recorded once, in the exhaustive
     /// `Nokkvi` pattern at the top of the body: adding a field fails to
@@ -1820,7 +1822,7 @@ impl Nokkvi {
     /// Caller-specific concerns (toast, log prefix) stay at the call
     /// site; this helper logs a single `debug!` line summarizing the
     /// reset for forensic traces.
-    pub(crate) fn reset_session_state(&mut self) -> Task<Message> {
+    pub(crate) fn reset_session_state(&mut self, end: SessionEnd) -> Task<Message> {
         // Every `Nokkvi` field, sorted by what logout does to it. Exhaustive
         // on purpose: a new field fails to compile here until it is placed
         // in one list (and, when session-bound, reset below). Binds nothing.
@@ -1898,6 +1900,9 @@ impl Nokkvi {
             visualizer: _,
             // The gapless prep latch; the engine it latched for is stopped.
             engine: _,
+            // The account in use; the saved list stays (it is not one
+            // server's).
+            accounts: _,
             // ---- Kept: independent of the server ----
             // The view pages keep sort, search, scroll and columns. Cleared:
             // expanded rows, multi-selections, toolbar reveal locks,
@@ -1972,8 +1977,13 @@ impl Nokkvi {
         // outlives the budget, and only THEN (3) clears the redb session. Sequencing
         // clear_session AFTER the awaited drain gives the happens-before edge a
         // straggler queue/credential writer would otherwise race past (N3/N14):
-        // an in-flight save_session / save_jwt_token / queue-save task can no
-        // longer re-materialize a stale or non-empty blob after the clear.
+        // an in-flight credential or queue-save task can no longer
+        // re-materialize a stale or non-empty blob after the clear. A switch
+        // (`SessionEnd::Parked`) parks the session at that same point instead.
+        // Either way only THIS session's owner is written: its own late
+        // writers are owner-checked too (`nokkvi_data::accounts`), so one
+        // that outlives the drain lands in this account's parked session or
+        // nowhere, never in the session that comes next.
         // Mirrors AppService::request_shutdown's engine-first, drain-second
         // shape and shares its `TASK_DRAIN_BUDGET`.
         let stop_task = if let Some(ref shell) = self.app_service {
@@ -1986,6 +1996,7 @@ impl Nokkvi {
             let task_manager = shell.task_manager();
             let engine = shell.audio_engine();
             let storage = shell.storage().clone();
+            let auth = shell.auth().clone();
             // A live rules-session draft gets a best-effort DELETE ahead of
             // the engine stop. On explicit logout auth is still valid; on
             // the 401 path this fails harmlessly and the next login's
@@ -2024,14 +2035,41 @@ impl Nokkvi {
                     tracing::debug!(" [SESSION-RESET] task manager drained ({clean} clean)");
 
                     // (3) Now that no tracked credential/persistence writer can
-                    // run after this point, clear the redb session last so it
-                    // wins. Belt-and-braces for N14: even an untracked refresh
-                    // that snuck a write in during the drain is overwritten.
-                    if let Err(e) = nokkvi_data::credentials::clear_session(&storage) {
-                        tracing::warn!(" [SESSION-RESET] Failed to clear session: {e}");
+                    // run after this point, settle the session's saved tokens
+                    // last so this write wins: cleared for a logout or an
+                    // expiry, parked for a switch (with the tokens the session
+                    // holds in memory, the freshest).
+                    let owner = nokkvi_data::credentials::SessionOwner {
+                        server_url: auth.get_server_url().await,
+                        username: auth.username().await,
+                    };
+                    let settled = match end {
+                        SessionEnd::Ended => nokkvi_data::accounts::end_session(&storage, &owner),
+                        SessionEnd::Parked => nokkvi_data::accounts::park_session(
+                            &storage,
+                            &owner,
+                            &auth.get_token().await,
+                            &auth.get_subsonic_credential().await,
+                        ),
+                    };
+                    if let Err(e) = settled {
+                        tracing::warn!(" [SESSION-RESET] Failed to settle the saved session: {e}");
+                    }
+                    nokkvi_data::accounts::load(&storage)
+                },
+                // The list as the teardown left it: this account's row now
+                // says whether it still has a session.
+                |accounts| match accounts {
+                    Ok(list) => {
+                        Message::Accounts(crate::app_message::AccountsMessage::Loaded(list))
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            " [SESSION-RESET] Could not re-read the saved accounts: {e:#}"
+                        );
+                        Message::NoOp
                     }
                 },
-                |()| Message::NoOp,
             )
         } else {
             Task::none()
@@ -2044,6 +2082,7 @@ impl Nokkvi {
         //
         // Session identity
         self.app_service = None;
+        self.accounts.active = None;
         self.stored_session = None;
         self.should_auto_login = false;
         self.session_user_id.clear();
@@ -2173,6 +2212,20 @@ impl Nokkvi {
 
         Task::batch([exit_theater, stop_task, mpris_art_clear_task, focus_task])
     }
+}
+
+/// What becomes of a session's saved tokens when
+/// [`Nokkvi::reset_session_state`] tears it down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionEnd {
+    /// A logout, or a session the server stopped taking: the tokens are
+    /// cleared (this account's only). The account stays on the saved list
+    /// and needs its password next time.
+    Ended,
+    /// A switch to another account: the tokens are parked, so switching back
+    /// needs no password while the session is still good. The API key stays
+    /// on the server.
+    Parked,
 }
 
 /// Desktop opener binary name (`open` on macOS, `xdg-open` on Linux and

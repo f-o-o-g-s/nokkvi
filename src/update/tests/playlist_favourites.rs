@@ -283,7 +283,7 @@ fn a_064_server_keeps_a_favorited_sort() {
 #[test]
 fn logout_forgets_the_last_servers_answer() {
     let mut app = playlists_app(3, true);
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
     assert!(!app.playlists_page.annotations);
 }
 

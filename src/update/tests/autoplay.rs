@@ -610,7 +610,7 @@ fn the_pending_resume_clears_when_the_mode_goes_off_or_the_session_resets() {
     assert!(!app.autoplay.resume_pending, "mode off");
 
     let mut app = ran_out_app();
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
     assert_eq!(app.autoplay, AutoplayState::default(), "session reset");
 }
 

@@ -37,6 +37,7 @@ macro_rules! dispatch_view_with_seek {
 }
 
 mod about_modal;
+mod accounts;
 mod albums;
 mod artists;
 mod artwork;
@@ -220,6 +221,7 @@ impl Nokkvi {
                 Task::none()
             }
             Message::ResumeSession => self.handle_resume_session(),
+            Message::Accounts(msg) => self.handle_accounts(msg),
             Message::SessionExpired => self.handle_session_expired(),
             Message::SessionScoped {
                 generation,

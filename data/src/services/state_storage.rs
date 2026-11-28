@@ -1,7 +1,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Result;
-use redb::{Database, ReadableDatabase, TableDefinition};
+use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 
 const STATE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("queue");
@@ -168,6 +168,22 @@ impl StateStorage {
         Ok(())
     }
 
+    /// Run `f` inside ONE redb write transaction: it reads and writes through
+    /// the [`StorageTxn`] it is handed, and everything it wrote commits
+    /// together when it returns `Ok`. An `Err` writes nothing. redb runs one
+    /// write transaction at a time, so a read here cannot go stale before
+    /// the write that depends on it: the check-then-write shape the saved
+    /// sessions need (`crate::accounts`).
+    pub fn transact<T>(&self, f: impl FnOnce(&mut StorageTxn<'_, '_>) -> Result<T>) -> Result<T> {
+        let write_txn = self.begin_write()?;
+        let out = {
+            let mut table = write_txn.open_table(STATE_TABLE)?;
+            f(&mut StorageTxn { table: &mut table })?
+        };
+        write_txn.commit()?;
+        Ok(out)
+    }
+
     /// The raw bytes stored under `key`, undecoded.
     pub fn load_raw(&self, key: &str) -> Result<Option<Vec<u8>>> {
         let read_txn = self.db.begin_read()?;
@@ -212,6 +228,61 @@ impl StateStorage {
         }
         write_txn.commit()?;
         Ok(())
+    }
+}
+
+/// The open write transaction [`StateStorage::transact`] hands its closure.
+pub struct StorageTxn<'a, 'txn> {
+    table: &'a mut redb::Table<'txn, &'static str, &'static [u8]>,
+}
+
+impl StorageTxn<'_, '_> {
+    /// The raw bytes stored under `key`, as this transaction sees them.
+    pub fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self.table.get(key)?.map(|value| value.value().to_vec()))
+    }
+
+    /// The JSON value stored under `key`.
+    pub fn get_json<T: for<'de> Deserialize<'de>>(&self, key: &str) -> Result<Option<T>> {
+        match self.get(key)? {
+            Some(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Whether anything is stored under `key`.
+    pub fn contains(&self, key: &str) -> Result<bool> {
+        Ok(self.table.get(key)?.is_some())
+    }
+
+    /// Store `bytes` under `key` as given.
+    pub fn put(&mut self, key: &str, bytes: &[u8]) -> Result<()> {
+        self.table.insert(key, bytes)?;
+        Ok(())
+    }
+
+    /// Store `value` under `key` as JSON, the way [`StateStorage::save`] does.
+    pub fn put_json<T: Serialize>(&mut self, key: &str, value: &T) -> Result<()> {
+        self.put(key, &serde_json::to_vec(value)?)
+    }
+
+    /// Remove `key`; nothing happens when it is absent.
+    pub fn remove(&mut self, key: &str) -> Result<()> {
+        self.table.remove(key)?;
+        Ok(())
+    }
+
+    /// Every key that starts with `prefix`, in key order.
+    pub fn keys_with_prefix(&self, prefix: &str) -> Result<Vec<String>> {
+        let mut keys = Vec::new();
+        for entry in self.table.range::<&str>(prefix..)? {
+            let (key, _) = entry?;
+            if !key.value().starts_with(prefix) {
+                break;
+            }
+            keys.push(key.value().to_owned());
+        }
+        Ok(keys)
     }
 }
 
@@ -262,6 +333,47 @@ mod tests {
 
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "app.redb must be created 0600, got {mode:o}");
+    }
+
+    /// A transaction's reads see its own writes, everything commits
+    /// together, and an `Err` leaves the store as it was.
+    #[test]
+    fn transact_commits_together_or_not_at_all() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let storage = StateStorage::new(dir.path().join("txn.redb")).unwrap();
+        storage.save("kept", &1_u32).unwrap();
+
+        let seen = storage
+            .transact(|txn| {
+                txn.put_json("a", &"one")?;
+                txn.remove("kept")?;
+                txn.get_json::<String>("a")
+            })
+            .unwrap();
+        assert_eq!(seen.as_deref(), Some("one"));
+        assert_eq!(storage.load::<u32>("kept").unwrap(), None);
+
+        let failed: Result<()> = storage.transact(|txn| {
+            txn.put_json("b", &"two")?;
+            txn.remove("a")?;
+            anyhow::bail!("changed my mind")
+        });
+        assert!(failed.is_err());
+        assert_eq!(storage.load::<String>("a").unwrap().as_deref(), Some("one"));
+        assert_eq!(storage.load::<String>("b").unwrap(), None);
+    }
+
+    #[test]
+    fn keys_with_prefix_stops_at_the_prefix() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let storage = StateStorage::new(dir.path().join("prefix.redb")).unwrap();
+        for key in ["slot\u{1f}a", "slot\u{1f}b", "slots", "other", "sloz"] {
+            storage.save(key, &0_u8).unwrap();
+        }
+        let keys = storage
+            .transact(|txn| txn.keys_with_prefix("slot\u{1f}"))
+            .unwrap();
+        assert_eq!(keys, vec!["slot\u{1f}a", "slot\u{1f}b"]);
     }
 
     #[test]

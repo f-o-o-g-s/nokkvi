@@ -496,7 +496,7 @@ fn status_reports_stopped_after_a_forced_logout() {
     app.playback.position = 42;
     app.playback.title = "Frozen".to_string();
 
-    drop(app.reset_session_state());
+    drop(app.reset_session_state(crate::update::components::SessionEnd::Ended));
 
     let data = drive_on(&mut app, "status")
         .data

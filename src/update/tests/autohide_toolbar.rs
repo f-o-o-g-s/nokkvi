@@ -552,7 +552,7 @@ fn session_reset_clears_stranded_reveal_locks() {
     app.songs_page.common.set_toolbar_dropdown_open(true);
     app.albums_page.common.set_toolbar_hovered(true);
 
-    let _ = app.reset_session_state();
+    let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
 
     assert!(!app.songs_page.common.toolbar_dropdown_open);
     assert!(!app.albums_page.common.toolbar_hovered);
