@@ -11,6 +11,7 @@ Adding a new slot-list **view**? Follow [new-view.md](new-view.md) (ordered wiri
 - [ ] API endpoints in `data/src/services/api/`
 - [ ] Service methods in `data/src/backend/`
 - [ ] Persistence: redb (structured state) or TOML (user-editable config)
+- [ ] **Saved state that belongs to one account** (several accounts are saved, and switching between them is one click): put it in the queue slot (`data/src/services/queue/slots.rs`) or give it an owner-checked writer beside the session's (`data/src/accounts.rs`); a new session-bound `Nokkvi` field is placed in `reset_session_state`'s pattern. State under a fixed key with no owner shows up in the next account
 - [ ] Batch-aware actions: `BatchPayload` / `BatchItem` from `data/src/types/batch.rs`
 
 ## UI Layer

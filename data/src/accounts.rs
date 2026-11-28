@@ -301,7 +301,8 @@ fn list_or_seed(txn: &mut StorageTxn<'_, '_>) -> Result<Vec<AccountRecord>> {
 }
 
 /// The accounts storage already knows before the list exists (the first
-/// launch of a build that has one): the live session's owner, then every
+/// launch of a build that has one, or a list that could not be read): the
+/// live session's owner, every account with a parked session, then every
 /// owner with a saved queue. So the account in use shows up on its own, and
 /// so do the other servers whose queues are parked. The queue owners are
 /// stored in key form, so their usernames come back lowercased.
@@ -316,7 +317,21 @@ fn seed(txn: &StorageTxn<'_, '_>) -> Result<Vec<AccountRecord>> {
             username: owner.username,
         });
     }
-    for (server_url, username) in slots::known_owners(txn)? {
+    // Every account with a parked session, then every owner of a queue. The
+    // first only exist once a list has (they matter when the list itself was
+    // lost: a session nothing lists could be neither used nor removed).
+    let parked_prefix = format!("{ACCOUNT_SESSION_PREFIX}{SEP}");
+    let parked_owners = txn
+        .keys_with_prefix(&parked_prefix)?
+        .into_iter()
+        .filter_map(|key| {
+            let (server_url, username) = key[parked_prefix.len()..].split_once(SEP)?;
+            Some((server_url.to_owned(), username.to_owned()))
+        });
+    for (server_url, username) in parked_owners.chain(slots::known_owners(txn)?) {
+        if server_url.is_empty() || username.is_empty() {
+            continue;
+        }
         let record = AccountRecord {
             server_url,
             username,
@@ -1067,6 +1082,29 @@ mod tests {
         // Seeded once: a removed account does not come back from its queue.
         remove(&storage, &owner("https://demo.navidrome.org", "demo")).unwrap();
         assert_eq!(labels(&storage), vec!["foogs@localhost:4533"]);
+    }
+
+    /// A list that can no longer be read is started again from what storage
+    /// holds, the parked sessions included: one that nothing lists could be
+    /// neither switched to nor removed, its tokens left on disk.
+    #[test]
+    fn an_unreadable_list_is_rebuilt_with_every_saved_session() {
+        let (storage, _dir) = storage();
+        activate_session(&storage, &alice(), &jwt(100), "cred-a").unwrap();
+        park_session(&storage, &alice(), &jwt(100), "cred-a").unwrap();
+        activate_session(&storage, &bob(), &jwt(200), "cred-b").unwrap();
+        storage.save(SAVED_ACCOUNTS, &"not a list").unwrap();
+
+        let accounts = load(&storage).unwrap();
+
+        let names: Vec<String> = accounts.iter().map(SavedAccount::label).collect();
+        assert_eq!(names, vec!["bob@localhost:4533", "alice@music.example.com"]);
+        assert!(
+            accounts.iter().all(|account| !account.needs_password(0)),
+            "both sessions are still usable"
+        );
+        remove(&storage, &alice()).unwrap();
+        assert!(saved_session(&storage, &alice()).unwrap().is_none());
     }
 
     #[test]
