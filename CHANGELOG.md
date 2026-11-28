@@ -14,6 +14,15 @@ All notable changes to this project will be documented in this file.
 - The Parametric view has an AutoEq search that finds your headphones and loads their profile.
 - The AutoEq headphone list is downloaded from GitHub only when you open that search.
 - An imported profile file or an AutoEq headphone is added to the saved profiles under its own name.
+- Every server and user you log in to is saved as an account, without its password.
+- Switch Account in the app menu moves to another saved account with no password while its session is still good.
+- Shift+U opens the account switcher.
+- The login screen lists your saved accounts, and clicking one logs in to it.
+- A saved account whose session has ended is marked password needed and opens the login form filled in.
+- Saved accounts can be removed from the login screen and from the account switcher.
+- The `nokkvi accounts` command lists the saved accounts and the one in use.
+- The `nokkvi switch-account user@server` command switches to a saved account.
+- `nokkvi status` reports the account in use.
 
 ### Changed
 

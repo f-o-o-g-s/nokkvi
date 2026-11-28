@@ -149,6 +149,9 @@ pub(crate) fn action_to_message(action: HotkeyAction) -> Message {
         | HotkeyAction::GoHome => Message::Navigation(NavigationMessage::SwitchView(View::Harbour)),
         HotkeyAction::SwitchToSettings => Message::ToggleSettings,
         HotkeyAction::ToggleTheater => Message::Theater(crate::app_message::TheaterMessage::Toggle),
+        HotkeyAction::SwitchAccount => Message::AccountPicker(
+            crate::widgets::account_picker::AccountPickerMessage::Open,
+        ),
         // Playback
         HotkeyAction::TogglePlay
         // The media keys' play/pause, fixed beside the configurable key.

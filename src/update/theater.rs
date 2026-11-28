@@ -164,6 +164,8 @@ pub(crate) fn theater_key_policy(action: HotkeyAction) -> TheaterKeyPolicy {
         | A::SeekBackward
         | A::SeekForward
         | A::ToggleTheater
+        // The switcher is a modal over the panel, like the EQ.
+        | A::SwitchAccount
         | A::Escape
         | A::MediaPlayPause
         | A::MediaPause

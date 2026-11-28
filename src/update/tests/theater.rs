@@ -215,6 +215,7 @@ fn policy_table_is_pinned() {
         A::MediaStop,
         A::MediaNextTrack,
         A::MediaPreviousTrack,
+        A::SwitchAccount,
     ];
     let exit_then_perform = [
         A::SwitchToQueue,

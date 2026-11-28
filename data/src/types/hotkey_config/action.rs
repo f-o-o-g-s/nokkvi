@@ -205,6 +205,14 @@ define_hotkey_actions! {
             settings_key: "hotkey.toggle_theater",
             default: KeyCombo::key(KeyCode::F11),
         },
+        SwitchAccount {
+            display: "Switch Account",
+            description: "Open the account switcher: your saved servers and users",
+            category: "Views",
+            toml_key: "switch_account",
+            settings_key: "hotkey.switch_account",
+            default: KeyCombo::shift(KeyCode::Char('u')),
+        },
 
         // --- Playback ---
         TogglePlay {

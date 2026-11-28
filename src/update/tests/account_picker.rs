@@ -446,3 +446,29 @@ fn logout_discards_the_switcher() {
         assert!(app.accounts.picker.is_none(), "{end:?}");
     }
 }
+
+/// The Switch Account key (Shift+U by default) opens the switcher the way
+/// the hamburger entry does, and passes through Theater Mode like the other
+/// modal keys.
+#[test]
+fn the_switch_account_key_opens_the_switcher() {
+    use nokkvi_data::types::hotkey_config::{HotkeyAction, HotkeyConfig, KeyCode};
+
+    use crate::update::theater::{TheaterKeyPolicy, theater_key_policy};
+
+    assert_eq!(
+        HotkeyConfig::default().lookup(&KeyCode::Char('u'), true, false, false),
+        Some(HotkeyAction::SwitchAccount)
+    );
+    assert_eq!(
+        theater_key_policy(HotkeyAction::SwitchAccount),
+        TheaterKeyPolicy::Passthrough
+    );
+
+    let mut app = app();
+    let _ = app.update(crate::hotkeys::action_to_message(
+        HotkeyAction::SwitchAccount,
+    ));
+
+    assert!(app.accounts.picker.is_some());
+}

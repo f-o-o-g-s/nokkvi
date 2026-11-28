@@ -125,6 +125,9 @@ keyword_table! {
         "hotkey.choose_preset" => &["milkdrop", "preset", "picker", "list", "select", "browse"],
         "hotkey.lock_preset" => &["milkdrop", "preset", "hold", "pin", "freeze"],
         "hotkey.toggle_eq_modal" => &["eq", "bands", "tone", "treble", "bass"],
+        "hotkey.switch_account" => &[
+            "server", "user", "login", "profile", "accounts", "switcher", "saved",
+        ],
         "hotkey.open_trawl" => &["mix", "trawl", "crate", "builder", "blend", "anchor"],
         "hotkey.toggle_crossfade" => &["fade", "blend", "gapless"],
         "hotkey.toggle_lyrics" => &[
