@@ -89,6 +89,26 @@ const ACCOUNT_SECTION_CHROME: f32 = 100.0;
 /// The remove confirm under the list, for the fit heights: its note wraps to
 /// six or so lines in the narrow form pane.
 const ACCOUNT_CONFIRM_HEIGHT: f32 = 200.0;
+/// The shortest the list gets on a short window: one row and half of the
+/// next, so it still reads as a list that scrolls.
+const ACCOUNT_ROWS_MIN: usize = 1;
+/// The card's own height with no saved accounts, no error line and no
+/// advisory, in the default font (measured; the card's padding included):
+/// what a short window has left over goes to the saved-account list. Unlike
+/// the fit heights above these are not generous: an estimate that runs a
+/// little low only means the page scrolls a little.
+const CARD_BASE_TWO_PANE: f32 = 370.0;
+const CARD_BASE_SINGLE: f32 = 565.0;
+/// How much of [`CARD_BASE_SINGLE`] is the logo, wordmark and tagline, which
+/// a short stacked card drops before it lets the list push the form down.
+const CARD_BRANDING_SINGLE: f32 = 165.0;
+/// The saved-account section around its list (heading, divider, gaps), as
+/// measured: the tight twin of [`ACCOUNT_SECTION_CHROME`].
+const ACCOUNT_SECTION_TIGHT: f32 = 76.0;
+/// Room for the lines the form only sometimes draws.
+const FORM_ERROR_ALLOWANCE: f32 = 44.0;
+const FORM_ADVISORY_ALLOWANCE: f32 = 20.0;
+const FORM_LOCKOUT_ALLOWANCE: f32 = 64.0;
 /// Ink alpha of the rows that are not connecting while a login, resume or
 /// switch runs: they take no clicks then.
 const ACCOUNT_BUSY_ALPHA: f32 = 0.45;
@@ -552,16 +572,27 @@ fn input_field<'a>(
 impl LoginPage {
     /// Build the login view
     pub fn view<'a>(&'a self, data: LoginViewData<'a>) -> Element<'a, LoginMessage> {
-        let accounts_height =
-            accounts_section_height(data.accounts.len(), self.remove_confirm.is_some());
+        let count = data.accounts.len();
+        let confirm_open = self.remove_confirm.is_some();
+        let form_extras = self.form_extras_height();
         responsive(move |size| {
             let two_pane = size.width >= LOGIN_TWO_PANE_MIN_WIDTH;
-            let card = self.card(two_pane, size.width, &data);
+            // The saved-account list gives way before the form does: it takes
+            // what the window has left over, and a short stacked card drops
+            // its branding first.
+            let fit = fit_card(size.height, two_pane, count, confirm_open, form_extras);
+            let card = self.card(two_pane, size.width, &data, fit);
 
+            let accounts_height = accounts_section_height(count, fit.list_height, confirm_open);
             let fits = if two_pane {
                 size.height >= LOGIN_FIT_HEIGHT_TWO_PANE + accounts_height
             } else {
-                size.height >= LOGIN_FIT_HEIGHT_SINGLE + accounts_height
+                let branding = if fit.compact {
+                    CARD_BRANDING_SINGLE
+                } else {
+                    0.0
+                };
+                size.height >= LOGIN_FIT_HEIGHT_SINGLE - branding + accounts_height
             };
 
             // When the card provably fits, dead-center it both axes. When the
@@ -645,8 +676,29 @@ impl LoginPage {
     /// The form pane: the saved accounts (when there are any) above the
     /// form. Always these two children, so the fields keep their place in
     /// the widget tree (and their focus) when the list comes or goes.
-    fn form_pane<'a>(&'a self, data: &LoginViewData<'a>) -> Column<Element<'a, LoginMessage>> {
-        column![self.saved_accounts(data), self.form()].width(Length::Fill)
+    fn form_pane<'a>(
+        &'a self,
+        data: &LoginViewData<'a>,
+        list_height: f32,
+    ) -> Column<Element<'a, LoginMessage>> {
+        column![self.saved_accounts(data, list_height), self.form()].width(Length::Fill)
+    }
+
+    /// The height of the lines the form draws only sometimes (the error, the
+    /// cleartext advisory, the lockout note), which the saved-account list
+    /// leaves room for.
+    fn form_extras_height(&self) -> f32 {
+        let mut extras = 0.0;
+        if self.error.is_some() {
+            extras += FORM_ERROR_ALLOWANCE;
+        }
+        if nokkvi_data::utils::server_url::is_cleartext_http_url(&self.server_url) {
+            extras += FORM_ADVISORY_ALLOWANCE;
+        }
+        if self.login_in_progress && self.waiting_out_lockout {
+            extras += FORM_LOCKOUT_ALLOWANCE;
+        }
+        extras
     }
 
     /// The form column: the three fields, error line, and Login button.
@@ -792,6 +844,7 @@ impl LoginPage {
         two_pane: bool,
         avail_width: f32,
         data: &LoginViewData<'a>,
+        fit: CardFit,
     ) -> Element<'a, LoginMessage> {
         let (content, card_width): (Element<'_, LoginMessage>, f32) = if two_pane {
             // Branding pane (left): logo / wordmark / tagline / version,
@@ -801,7 +854,8 @@ impl LoginPage {
                 .width(Length::FillPortion(4))
                 .spacing(18)
                 .align_x(Alignment::Center);
-            let form_pane = container(self.form_pane(data)).width(Length::FillPortion(5));
+            let form_pane =
+                container(self.form_pane(data, fit.list_height)).width(Length::FillPortion(5));
 
             let card_w = (avail_width - 2.0 * LOGIN_PAGE_PAD).min(LOGIN_TWO_PANE_MAX_WIDTH);
             (
@@ -815,10 +869,18 @@ impl LoginPage {
         } else {
             let card_w = (avail_width - 2.0 * LOGIN_PAGE_PAD)
                 .clamp(LOGIN_CARD_MIN_WIDTH, LOGIN_CARD_MAX_WIDTH);
+            // A short window with saved accounts drops the branding (an empty
+            // column in its place, so the form keeps its slot in the widget
+            // tree and its focus) rather than push the form off screen.
+            let branding = if fit.compact {
+                Column::new()
+            } else {
+                Self::branding(80.0, 42.0)
+            };
             (
                 column![
-                    Self::branding(80.0, 42.0),
-                    self.form_pane(data),
+                    branding,
+                    self.form_pane(data, fit.list_height),
                     Self::version_label()
                 ]
                 .width(Length::Fill)
@@ -855,21 +917,100 @@ impl LoginPage {
 // Saved accounts
 // ============================================================================
 
-/// How tall the saved-account list draws: every row up to
-/// [`ACCOUNT_ROWS_VISIBLE`], then a capped height that shows half of the
-/// next row, so it reads as one that scrolls.
-fn accounts_list_height(count: usize) -> f32 {
-    let shown = count.min(ACCOUNT_ROWS_VISIBLE) as f32;
-    if count > ACCOUNT_ROWS_VISIBLE {
-        shown * (ACCOUNT_ROW_HEIGHT + ACCOUNT_ROW_SPACING) + ACCOUNT_ROW_HEIGHT / 2.0
+/// The distance from one saved-account row's top to the next.
+const ACCOUNT_ROW_PITCH: f32 = ACCOUNT_ROW_HEIGHT + ACCOUNT_ROW_SPACING;
+
+/// The height `count` rows take with nothing cut off.
+fn accounts_full_height(count: usize) -> f32 {
+    (count as f32 * ACCOUNT_ROW_PITCH - ACCOUNT_ROW_SPACING).max(0.0)
+}
+
+/// A list of `rows` whole rows and half of the next, the half row saying
+/// there is more to scroll to.
+fn accounts_scrolling_height(rows: usize) -> f32 {
+    rows as f32 * ACCOUNT_ROW_PITCH + ACCOUNT_ROW_HEIGHT / 2.0
+}
+
+/// How tall the saved-account list draws given `budget`, the height the
+/// window has left for it. Every row when they fit in the budget and under
+/// the cap of [`ACCOUNT_ROWS_VISIBLE`]; else as many whole rows as fit, plus
+/// half of the next, never fewer than [`ACCOUNT_ROWS_MIN`]. So a long list on
+/// a short window scrolls inside itself instead of pushing the password
+/// field and the Login button off screen.
+fn accounts_list_height(count: usize, budget: f32) -> f32 {
+    let full = accounts_full_height(count);
+    if count <= ACCOUNT_ROWS_VISIBLE && full <= budget {
+        return full;
+    }
+    let cap = accounts_scrolling_height(ACCOUNT_ROWS_VISIBLE).min(budget);
+    let rows = ((cap - ACCOUNT_ROW_HEIGHT / 2.0) / ACCOUNT_ROW_PITCH).floor();
+    let rows = (rows.max(0.0) as usize).clamp(ACCOUNT_ROWS_MIN, ACCOUNT_ROWS_VISIBLE);
+    // A list this short would already show every row: no half row to hint at.
+    accounts_scrolling_height(rows).min(full)
+}
+
+/// How the card makes room for the saved accounts in a window of a given
+/// height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CardFit {
+    /// The height the saved-account list draws at (it scrolls inside it).
+    list_height: f32,
+    /// The stacked card leaves its logo, wordmark and tagline out.
+    compact: bool,
+}
+
+/// Size the saved-account list (and decide on the branding) so the form
+/// stays on screen: `avail_height` is the window's, `form_extras` the height
+/// of the form's sometimes-drawn lines ([`LoginPage::form_extras_height`]).
+///
+/// The list gets what is left of the window after the card's own height, up
+/// to its cap. When a stacked card would leave it less than its minimum, the
+/// branding goes first. Only a window too short even for that scrolls the
+/// whole card, as a window too short for the bare form always has.
+fn fit_card(
+    avail_height: f32,
+    two_pane: bool,
+    count: usize,
+    confirm_open: bool,
+    form_extras: f32,
+) -> CardFit {
+    if count == 0 {
+        return CardFit {
+            list_height: 0.0,
+            compact: false,
+        };
+    }
+    let confirm = if confirm_open {
+        ACCOUNT_CONFIRM_HEIGHT
     } else {
-        (shown * (ACCOUNT_ROW_HEIGHT + ACCOUNT_ROW_SPACING) - ACCOUNT_ROW_SPACING).max(0.0)
+        0.0
+    };
+    let around_list = 2.0 * LOGIN_PAGE_PAD + ACCOUNT_SECTION_TIGHT + confirm + form_extras;
+    let budget = |card_base: f32| avail_height - card_base - around_list;
+    let smallest = accounts_list_height(count, 0.0);
+
+    if two_pane {
+        return CardFit {
+            list_height: accounts_list_height(count, budget(CARD_BASE_TWO_PANE)),
+            compact: false,
+        };
+    }
+    let roomy = budget(CARD_BASE_SINGLE);
+    if roomy >= smallest {
+        return CardFit {
+            list_height: accounts_list_height(count, roomy),
+            compact: false,
+        };
+    }
+    CardFit {
+        list_height: accounts_list_height(count, budget(CARD_BASE_SINGLE - CARD_BRANDING_SINGLE)),
+        compact: true,
     }
 }
 
 /// How much taller the saved-account section makes the card, for the fit
 /// heights. Nothing without saved accounts: a first run fits as before.
-fn accounts_section_height(count: usize, confirm_open: bool) -> f32 {
+fn accounts_section_height(count: usize, list_height: f32, confirm_open: bool) -> f32 {
     if count == 0 {
         return 0.0;
     }
@@ -878,7 +1019,7 @@ fn accounts_section_height(count: usize, confirm_open: bool) -> f32 {
     } else {
         0.0
     };
-    ACCOUNT_SECTION_CHROME + accounts_list_height(count) + confirm
+    ACCOUNT_SECTION_CHROME + list_height + confirm
 }
 
 /// `color` at the busy list's alpha when `dim`.
@@ -989,11 +1130,16 @@ fn divider_rule<'a>() -> Element<'a, LoginMessage> {
 
 impl LoginPage {
     /// The saved accounts above the form: a heading, one row per account
-    /// (scrolling inside a capped height past [`ACCOUNT_ROWS_VISIBLE`]), the
+    /// (scrolling inside `list_height`, which [`fit_card`] sizes to the
+    /// window, whenever the rows are taller than it), the
     /// remove confirm when one is open, and a divider into the form. Without
     /// saved accounts it is an empty column, and the card looks the way it
     /// always has.
-    fn saved_accounts<'a>(&'a self, data: &LoginViewData<'a>) -> Column<Element<'a, LoginMessage>> {
+    fn saved_accounts<'a>(
+        &'a self,
+        data: &LoginViewData<'a>,
+        list_height: f32,
+    ) -> Column<Element<'a, LoginMessage>> {
         if data.accounts.is_empty() {
             return Column::new();
         }
@@ -1006,7 +1152,8 @@ impl LoginPage {
         )
         .spacing(ACCOUNT_ROW_SPACING)
         .width(Length::Fill);
-        let list: Element<'a, LoginMessage> = if data.accounts.len() > ACCOUNT_ROWS_VISIBLE {
+        let scrolls = accounts_full_height(data.accounts.len()) > list_height;
+        let list: Element<'a, LoginMessage> = if scrolls {
             scrollable(rows)
                 .direction(scrollable::Direction::Vertical(
                     scrollable::Scrollbar::new()
@@ -1015,7 +1162,7 @@ impl LoginPage {
                         .spacing(6.0),
                 ))
                 .width(Length::Fill)
-                .height(Length::Fixed(accounts_list_height(data.accounts.len())))
+                .height(Length::Fixed(list_height))
                 .style(theme::settings_scrollable_style)
                 .boxed()
         } else {
@@ -1056,6 +1203,8 @@ impl LoginPage {
                 .spacing(10)
                 .align_y(Alignment::Center)
                 .width(Length::Fill)
+                // Clear of a list that ends on a cut-off row.
+                .padding(Padding::ZERO.top(4.0))
                 .boxed(),
             )
             .padding(Padding::ZERO.bottom(16.0))
@@ -1266,26 +1415,136 @@ mod tests {
     /// list existed.
     #[test]
     fn no_saved_accounts_add_no_height() {
-        assert_eq!(accounts_section_height(0, false), 0.0);
-        assert_eq!(accounts_section_height(0, true), 0.0);
+        assert_eq!(accounts_section_height(0, 0.0, false), 0.0);
+        assert_eq!(accounts_section_height(0, 0.0, true), 0.0);
+        for two_pane in [true, false] {
+            let fit = fit_card(300.0, two_pane, 0, false, 0.0);
+            assert_eq!(fit.list_height, 0.0);
+            assert!(!fit.compact, "a first run keeps its branding");
+        }
     }
 
-    /// The list grows a row at a time up to the cap, then stays at the cap
-    /// (half a row past it, so it reads as one that scrolls).
+    /// With room to spare the list grows a row at a time up to the cap, then
+    /// stays at the cap (half a row past it, so it reads as one that
+    /// scrolls).
     #[test]
     fn the_account_list_stops_growing_past_the_cap() {
-        assert_eq!(accounts_list_height(1), ACCOUNT_ROW_HEIGHT);
-        assert!(accounts_list_height(2) > accounts_list_height(1));
-        let capped = accounts_list_height(ACCOUNT_ROWS_VISIBLE + 1);
-        assert!(capped > accounts_list_height(ACCOUNT_ROWS_VISIBLE));
-        assert_eq!(accounts_list_height(ACCOUNT_ROWS_VISIBLE + 10), capped);
+        let roomy = 10_000.0;
+        assert_eq!(accounts_list_height(1, roomy), ACCOUNT_ROW_HEIGHT);
+        assert!(accounts_list_height(2, roomy) > accounts_list_height(1, roomy));
+        let capped = accounts_list_height(ACCOUNT_ROWS_VISIBLE + 1, roomy);
+        assert!(capped > accounts_list_height(ACCOUNT_ROWS_VISIBLE, roomy));
+        assert_eq!(
+            accounts_list_height(ACCOUNT_ROWS_VISIBLE + 10, roomy),
+            capped
+        );
     }
 
-    /// An open remove confirm makes the card taller, so the fit check
-    /// scrolls the card sooner rather than clip it.
+    /// A short window: the list gives up rows, down to one and a half, and
+    /// never takes more than the room it is given while that is possible.
+    #[test]
+    fn the_account_list_shrinks_to_the_room_it_has() {
+        let three_rows = accounts_full_height(3);
+        // Room for exactly three rows: three accounts show whole.
+        assert_eq!(accounts_list_height(3, three_rows), three_rows);
+        // Four accounts in that room: two and a half rows, scrolling.
+        let squeezed = accounts_list_height(4, three_rows);
+        assert_eq!(squeezed, accounts_scrolling_height(2));
+        assert!(squeezed <= three_rows);
+        // No room at all: one and a half rows, never nothing.
+        assert_eq!(accounts_list_height(9, 0.0), accounts_scrolling_height(1));
+        assert_eq!(
+            accounts_list_height(9, -500.0),
+            accounts_scrolling_height(1)
+        );
+        // One account never scrolls, however little room.
+        assert_eq!(accounts_list_height(1, 0.0), ACCOUNT_ROW_HEIGHT);
+    }
+
+    /// The whole card as [`fit_card`] sizes it, by the same estimates.
+    fn card_height(two_pane: bool, fit: CardFit, confirm_open: bool, extras: f32) -> f32 {
+        let base = if two_pane {
+            CARD_BASE_TWO_PANE
+        } else if fit.compact {
+            CARD_BASE_SINGLE - CARD_BRANDING_SINGLE
+        } else {
+            CARD_BASE_SINGLE
+        };
+        let confirm = if confirm_open {
+            ACCOUNT_CONFIRM_HEIGHT
+        } else {
+            0.0
+        };
+        2.0 * LOGIN_PAGE_PAD + base + ACCOUNT_SECTION_TIGHT + fit.list_height + confirm + extras
+    }
+
+    /// Ten saved accounts never push the password field and the Login button
+    /// off screen: on every window tall enough for the card with the
+    /// shortest list, the card fits the window, in both layouts, with the
+    /// error line and the advisory showing too.
+    #[test]
+    fn many_accounts_never_push_the_form_off_a_window_it_could_fit() {
+        let extras = FORM_ERROR_ALLOWANCE + FORM_ADVISORY_ALLOWANCE;
+        for two_pane in [true, false] {
+            let smallest = CardFit {
+                list_height: accounts_scrolling_height(ACCOUNT_ROWS_MIN),
+                compact: !two_pane,
+            };
+            let least = card_height(two_pane, smallest, false, extras).ceil() as u32;
+            for height in (least..1600).step_by(7) {
+                let fit = fit_card(height as f32, two_pane, 10, false, extras);
+                let card = card_height(two_pane, fit, false, extras);
+                assert!(
+                    card <= height as f32,
+                    "two_pane={two_pane}: a {height} px window got a {card} px card ({fit:?})"
+                );
+                assert!(fit.list_height >= accounts_scrolling_height(ACCOUNT_ROWS_MIN));
+                assert!(fit.list_height <= accounts_scrolling_height(ACCOUNT_ROWS_VISIBLE));
+            }
+        }
+    }
+
+    /// The owner's usual window (1443x643, two panes): nine accounts show two
+    /// and a half rows and the card fits. Before, the list stood at four and
+    /// a half rows and the Login button was cut off.
+    #[test]
+    fn a_short_two_pane_window_gets_a_shorter_list() {
+        let fit = fit_card(643.0, true, 9, false, 0.0);
+        assert_eq!(fit.list_height, accounts_scrolling_height(2));
+        assert!(card_height(true, fit, false, 0.0) <= 643.0);
+        // A tall window keeps the full cap.
+        let tall = fit_card(1080.0, true, 9, false, 0.0);
+        assert_eq!(
+            tall.list_height,
+            accounts_scrolling_height(ACCOUNT_ROWS_VISIBLE)
+        );
+    }
+
+    /// A stacked (narrow) card drops its branding before the list squeezes
+    /// the form out, and keeps it while there is room for both.
+    #[test]
+    fn a_short_stacked_card_drops_its_branding_first() {
+        let tall = fit_card(1000.0, false, 9, false, 0.0);
+        assert!(!tall.compact);
+        assert_eq!(
+            tall.list_height,
+            accounts_scrolling_height(ACCOUNT_ROWS_VISIBLE)
+        );
+
+        let short = fit_card(700.0, false, 9, false, 0.0);
+        assert!(short.compact, "700 px has no room for the logo and a list");
+        assert!(card_height(false, short, false, 0.0) <= 700.0);
+        assert!(short.list_height > accounts_scrolling_height(ACCOUNT_ROWS_MIN));
+    }
+
+    /// An open remove confirm takes its room from the list, and still counts
+    /// toward the fit, so the card scrolls sooner rather than clip.
     #[test]
     fn an_open_confirm_counts_toward_the_fit() {
-        assert!(accounts_section_height(2, true) > accounts_section_height(2, false));
+        assert!(accounts_section_height(2, 100.0, true) > accounts_section_height(2, 100.0, false));
+        let without = fit_card(800.0, true, 9, false, 0.0);
+        let with = fit_card(800.0, true, 9, true, 0.0);
+        assert!(with.list_height < without.list_height);
     }
 
     #[test]

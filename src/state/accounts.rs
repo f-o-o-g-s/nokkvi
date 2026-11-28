@@ -13,11 +13,13 @@ pub(crate) const PASSWORD_NEEDED_TAG: &str = "password needed";
 /// The tag of the account in use.
 pub(crate) const CURRENT_ACCOUNT_TAG: &str = "current";
 
-/// Shown beside every "remove this account" action: what removing does and
-/// what it leaves behind on the server.
+/// Shown beside every "remove this account" action: what removing does, and
+/// how to take nokkvi's API key off the server too. Worded as advice, since
+/// storage cannot tell an account that was logged out (its key is already
+/// revoked) from one whose session ran out (its key is still there).
 pub(crate) const REMOVE_ACCOUNT_NOTE: &str = "Removing forgets this account's saved login on this \
-     computer. nokkvi's API key for it stays on the server: revoke it on Navidrome's Players \
-     page, or log out of the account before removing it.";
+     computer. To take nokkvi's API key off the server as well, log out of the account first, \
+     or revoke the key on Navidrome's Players page.";
 
 /// One saved account as a surface draws it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
