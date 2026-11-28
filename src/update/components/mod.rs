@@ -1815,9 +1815,10 @@ impl Nokkvi {
     /// The async Task returned must be awaited by the caller (returned
     /// from the handler) so PipeWire streams, the decode loop, and the
     /// render thread are torn down cleanly — preventing orphaned audio
-    /// after logout. `StateStorage` is cached on `self.cached_storage`
-    /// (the redb exclusive lock would block a fresh open on re-login —
-    /// see CLAUDE.md "Database lock on re-login").
+    /// after logout. The launch's `StateStorage` handle stays on
+    /// `self.cached_storage` for the next session (redb's exclusive lock
+    /// would block a second open: see CLAUDE.md "One open handle on
+    /// app.redb per run"); the session's own view of it is retired.
     ///
     /// Caller-specific concerns (toast, log prefix) stay at the call
     /// site; this helper logs a single `debug!` line summarizing the
