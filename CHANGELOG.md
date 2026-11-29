@@ -6,6 +6,16 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+### Changed
+
+### Fixed
+
+### Removed
+
+## v0.33.0 — 2026-11-28
+
+### Added
+
 - The equalizer has a Parametric view beside the ten sliders: up to 32 bands of peak, shelf and pass filters.
 - Parametric bands are points on a response curve that can be dragged, with the wheel setting a band's width.
 - Every parametric band value can be typed, with Tab and Shift+Tab moving between the fields.
@@ -17,21 +27,25 @@ All notable changes to this project will be documented in this file.
 - Every server and user you log in to is saved as an account, without its password.
 - Switch Account in the app menu moves to another saved account with no password while its session is still good.
 - Shift+U opens the account switcher.
-- The login screen lists your saved accounts, and clicking one logs in to it.
-- A saved account whose session has ended is marked password needed and opens the login form filled in.
+- The login screen lists your saved accounts.
+- Clicking a saved account on the login screen logs in to it while its session is still good.
+- A saved account whose session has ended is marked password needed.
+- Picking an account marked password needed opens the login form with its server and username filled in.
 - Saved accounts can be removed from the login screen and from the account switcher.
 - The `nokkvi accounts` command lists the saved accounts and the one in use.
 - The `nokkvi switch-account user@server` command switches to a saved account.
 - `nokkvi status` reports the account in use.
 - The app menu has Close to Tray above Quit while the tray icon is on.
-- Drag a tab along the top bar or sidebar to move it, and the order is kept across restarts.
+- Drag a tab along the top bar or sidebar to move it.
+- The tab order is kept across restarts.
 - Escape while dragging a tab puts it back where it was.
 - Settings → Interface → Reset Tab Order puts the tabs back in their original order.
 
 ### Changed
 
 - A paused or stopped visualizer now holds still once its bars have fallen, so an idle nokkvi uses almost no CPU.
-- The Harbour sea pauses while nothing plays and the window is unfocused or untouched for a minute, and resumes where it stopped.
+- The Harbour sea pauses while nothing plays and the window is unfocused or untouched for a minute.
+- A paused Harbour sea resumes where it stopped.
 - While paused, long now-playing titles rest at their start instead of scrolling.
 - Hovering a resting now-playing title scrolls it.
 - Playing music now uses a fraction of the CPU it did.
@@ -53,49 +67,13 @@ All notable changes to this project will be documented in this file.
 - Logging in to another server now follows that server's library updates instead of the previous server's.
 - Quit in the app menu and the tray now waits briefly for unfinished background work, as the window's X does.
 - With the nav bar hidden, the app menu opens above its button, so clicking the button again closes it.
-- A wrongly typed value in config.toml no longer makes nokkvi ignore and delete the settings beside it at startup.
-- A wrongly typed value in config.toml keeps its current value, and a reload's warning names it.
-
-### Removed
-
-## v0.32.1 — 2026-11-23
-
-### Changed
-
-- With Rounded Corners on, list rows are rounded cards with a small gap between them, in the Queue, library views, Harbour and the playlist editor.
-
-## v0.32.0 — 2026-11-22
-
-### Added
-
-- Hotkeys can use Super: press it while rebinding in Settings → Hotkeys, or write `Super + J` in config.toml.
-- Settings → Playback → Discord Status shows what you're listening to on your Discord profile, in the Discord app or Vesktop / Equibop.
-- The Discord status shows the album cover when your Navidrome is reachable from the internet, else nokkvi's icon.
-- With a server reachable from the internet, the cover's link shows your server's address to anyone who can see your Discord status.
-- Discord App ID, in the same section, shows the status under your own Discord application's name and icon instead of nokkvi's.
-
-### Changed
-
-- On French AZERTY, the 6 key switches to Playlists instead of lowering the rating.
-- On French AZERTY, numpad minus still lowers the rating.
-- Hotkeys you rebound on AZERTY, Czech or a non-Latin layout may sit on a different key: check them in Settings → Hotkeys.
-
-### Fixed
-
-- nokkvi builds on Rust 1.95, the oldest version it supports.
-- With Accent From Album Art on, a black, white or grey cover keeps the active lyric line on the theme's accent in every shipped theme.
-- With the visualizer off, seeking while paused moves the lyrics to the new line instead of waiting until playback resumes.
-- When its config and state folders are the same folder, nokkvi keeps its log file instead of deleting it at every launch.
-- A Super chord no hotkey uses no longer fires the plain key's hotkey: Super+X used to toggle Random.
-- Letter hotkeys work on non-Latin keyboard layouts such as Russian, Greek, Hebrew, Arabic or Thai: each key fires its US position's hotkey.
-- On French AZERTY, Czech and other layouts whose number row types symbols, the number keys switch views.
-- With Bit-Perfect Output on, a song at a different sample rate plays at your volume instead of full volume.
-- When a radio station sends an empty track title, desktop media controls show the station's name instead of a blank title.
-- While a radio station plays, desktop media controls and `nokkvi status` no longer report the length of the queue's current song.
-- Opening a link or folder no longer leaves a defunct `xdg-open` process behind until nokkvi quits.
+- A wrongly typed value under `[settings]` in config.toml no longer makes nokkvi ignore and delete the settings beside it at startup.
+- A wrongly typed value under `[settings]`, `[hotkeys]` or `[views]` in config.toml keeps the value already in use.
+- When config.toml reloads, a warning names any value under those three sections that couldn't be read.
 
 ## Older releases
 
+- **v0.32.x** (2026-11-22 → 2026-11-23, v0.32.0–v0.32.1): [CHANGELOG-0.32.md](./changelog-archive/CHANGELOG-0.32.md)
 - **v0.31.x** (2026-11-18, v0.31.0): [CHANGELOG-0.31.md](./changelog-archive/CHANGELOG-0.31.md)
 - **v0.30.x** (2026-11-12 → 2026-11-13, v0.30.0–v0.30.1): [CHANGELOG-0.30.md](./changelog-archive/CHANGELOG-0.30.md)
 - **v0.29.x** (2026-11-10, v0.29.0): [CHANGELOG-0.29.md](./changelog-archive/CHANGELOG-0.29.md)

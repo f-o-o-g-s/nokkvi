@@ -28,7 +28,7 @@ Full guides, config reference, keyboard shortcuts, theming, and visualizer detai
 
 ## Highlights
 
-- Native **PipeWire** engine: gapless playback, crossfade, a 10-band EQ, ReplayGain, and opt-in **bit-perfect** output with a badge that checks the real hardware clock.
+- Native **PipeWire** engine: gapless playback, crossfade, a graphic and parametric EQ with AutoEq headphone profiles, ReplayGain, and opt-in **bit-perfect** output with a badge that checks the real hardware clock.
 - GPU visualizer (`bars`, `lines`, `scope`) with beat glow, bloom, reflection, and CRT effects, plus a **MilkDrop** mode with a live-preview preset picker and nokkvi's own theme-colored presets.
 - **Theater Mode** (F11): the playing track's cover, visualizer, and lyrics fill the window.
 - **Smart playlists** (Navidrome 0.61+) built in-app with a rules editor and server-evaluated previews; also imports `.nsp`.
@@ -36,7 +36,7 @@ Full guides, config reference, keyboard shortcuts, theming, and visualizer detai
 - Scriptable from the shell: `nokkvi <verb>` controls the running player (playback, volume, ratings, queue).
 - **23 built-in themes** (default **Svalbard**), custom `.toml` themes that hot-reload, and optional accent and visualizer colors taken from the playing album cover.
 - Built for tiling WMs: a width-adaptive player bar and a **slot-paginated list** that fits a whole number of rows to the window.
-- Plus the essentials: browse albums (with notes from the server), artists (discographies grouped by release type), songs, genres, playlists, and radio; a **Harbour** home screen with a one-press Instant Mix (songs like what's playing, or like a few of your recent plays); Autoplay, which tops up a low queue with similar songs; persistent queue with drag-and-drop; star ratings; lyrics synced by line or by word; similar songs, plus similar artists from ListenBrainz and Deezer; five seek bar styles (one draws the waveform); server queue sync; scrobbling; MPRIS; an optional Discord status; an optional tray icon; and full keyboard control, plus media keys and TV remotes.
+- Plus the essentials: browse albums (with notes from the server), artists (discographies grouped by release type), songs, genres, playlists, and radio; a **Harbour** home screen with a one-press Instant Mix (songs like what's playing, or like a few of your recent plays); Autoplay, which tops up a low queue with similar songs; persistent queue with drag-and-drop; saved accounts to switch between; star ratings; lyrics synced by line or by word; similar songs, plus similar artists from ListenBrainz and Deezer; five seek bar styles (one draws the waveform); server queue sync; scrobbling; MPRIS; an optional Discord status; an optional tray icon; and full keyboard control, plus media keys and TV remotes.
 
 ### Non-Goals
 
