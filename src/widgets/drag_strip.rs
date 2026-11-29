@@ -437,6 +437,17 @@ where
                 },
             ) => {
                 if (self.axis.main(position) - self.axis.main(origin)).abs() >= DRAG_THRESHOLD {
+                    // The press is over for the children: a lifted child is
+                    // drawn hovered, not pressed (`draw`), and the pressed
+                    // wash sits under an opaque child's own fill.
+                    let released = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+                    self.children
+                        .iter_mut()
+                        .zip(layout.iter_mut(&mut tree.children))
+                        .for_each(|(child, (layout, tree))| {
+                            child
+                                .update(tree, &released, layout, cursor, renderer, shell, viewport);
+                        });
                     shell.publish((self.on_drag)(true));
                     shell.capture_event();
                     shell.request_redraw();
@@ -585,7 +596,9 @@ where
         }
 
         // The grabbed child follows the cursor, kept inside the strip, in its
-        // own layer so it draws over its neighbours.
+        // own layer so it draws over its neighbours. It gets the point it was
+        // grabbed at as its cursor, so it keeps its hovered look (an idle pill
+        // has no fill of its own to be seen by).
         let (strip_start, strip_len) = axis.span(strip);
         let delta = (axis.main(drag_cursor) - axis.main(origin)).clamp(
             strip_start - grabbed_start,
@@ -602,7 +615,7 @@ where
                         theme,
                         style,
                         child_layout,
-                        mouse::Cursor::Unavailable,
+                        mouse::Cursor::Available(origin),
                         viewport,
                     );
                 });
