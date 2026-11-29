@@ -1,0 +1,132 @@
+//! Number keys that follow the nav tabs' order (the "Number Keys Follow Tab
+//! Order" setting): a plain `1` to `7` opens the tab in that place, like a
+//! desktop's workspace keys, instead of a fixed view.
+
+use nokkvi_data::types::hotkey_config::{HotkeyAction, KeyCode, KeyCombo};
+
+use crate::widgets::nav_bar::{NavTabOrder, NavView};
+
+/// The tab a plain number key opens by its place in `order`: `1` the first.
+/// `None` for a chord, a number past the tabs, or any other key.
+pub(crate) fn numbered_tab(combo: &KeyCombo, order: &NavTabOrder) -> Option<NavView> {
+    let place = (1..)
+        .zip(order.views())
+        .find(|(number, _)| *combo == number_key(*number));
+    place.map(|(_, view)| *view)
+}
+
+/// The plain number key `number` (a single digit).
+pub(crate) fn number_key(number: u32) -> KeyCombo {
+    KeyCombo::key(KeyCode::Char(
+        char::from_digit(number, 10).unwrap_or_default(),
+    ))
+}
+
+/// `action` (what `combo` is bound to, if anything) with the tab order
+/// applied: a plain number that is free or opens a tab opens the tab in that
+/// place. A number given to any other action keeps it, and a tab on any other
+/// key keeps its view. Bindings themselves never change.
+///
+/// Swaps the ACTION, ahead of everything that reads it (the modal gate,
+/// theater's key policy, the rules editor), so each of them sees a view switch.
+pub(crate) fn by_tab_order(
+    combo: &KeyCombo,
+    action: Option<HotkeyAction>,
+    order: &NavTabOrder,
+) -> Option<HotkeyAction> {
+    let follows = action.is_none_or(|a| NavView::from_hotkey_action(a).is_some());
+    match numbered_tab(combo, order) {
+        Some(tab) if follows => Some(tab.hotkey_action()),
+        Some(_) | None => action,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Radios first, Queue third: radio, albums, queue, artists, ...
+    fn dragged() -> NavTabOrder {
+        NavTabOrder::from_keys(&["radio", "albums", "queue"].map(str::to_string))
+    }
+
+    fn bare(c: char) -> KeyCombo {
+        KeyCombo::key(KeyCode::Char(c))
+    }
+
+    #[test]
+    fn a_plain_number_names_the_tab_in_that_place() {
+        let order = dragged();
+        let tabs: Vec<_> = "1234567"
+            .chars()
+            .map(|c| numbered_tab(&bare(c), &order))
+            .collect();
+        assert_eq!(tabs, order.views().map(Some).to_vec());
+    }
+
+    #[test]
+    fn numbers_past_the_tabs_other_keys_and_chords_name_none() {
+        let order = dragged();
+        for c in ['0', '8', '9', 'a', '`'] {
+            assert_eq!(numbered_tab(&bare(c), &order), None, "{c}");
+        }
+        assert_eq!(numbered_tab(&KeyCombo::key(KeyCode::Enter), &order), None);
+        for chord in [
+            KeyCombo {
+                shift: true,
+                ..bare('3')
+            },
+            KeyCombo {
+                ctrl: true,
+                ..bare('3')
+            },
+            KeyCombo {
+                alt: true,
+                ..bare('3')
+            },
+            KeyCombo {
+                logo: true,
+                ..bare('3')
+            },
+        ] {
+            assert_eq!(numbered_tab(&chord, &order), None, "{chord}");
+        }
+    }
+
+    #[test]
+    fn a_number_that_is_free_or_on_a_tab_follows_the_order() {
+        let order = dragged();
+        let queue = Some(HotkeyAction::SwitchToQueue);
+        assert_eq!(by_tab_order(&bare('3'), None, &order), queue);
+        for view in NavView::ALL {
+            let bound = Some(view.hotkey_action());
+            assert_eq!(by_tab_order(&bare('3'), bound, &order), queue, "{view:?}");
+        }
+    }
+
+    #[test]
+    fn a_number_given_to_anything_else_keeps_it() {
+        let order = dragged();
+        for action in HotkeyAction::ALL.iter().chain(HotkeyAction::RESERVED) {
+            if NavView::ALL.iter().any(|v| v.hotkey_action() == *action) {
+                continue;
+            }
+            let bound = Some(*action);
+            assert_eq!(by_tab_order(&bare('3'), bound, &order), bound);
+        }
+    }
+
+    #[test]
+    fn a_tab_on_any_other_key_keeps_its_view() {
+        let order = dragged();
+        let albums = Some(HotkeyAction::SwitchToAlbums);
+        let shift_a = KeyCombo {
+            shift: true,
+            ..bare('a')
+        };
+        for combo in [shift_a, bare('9'), bare('8'), KeyCombo::key(KeyCode::Enter)] {
+            assert_eq!(by_tab_order(&combo, albums, &order), albums, "{combo}");
+            assert_eq!(by_tab_order(&combo, None, &order), None, "{combo}");
+        }
+    }
+}

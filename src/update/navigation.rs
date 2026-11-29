@@ -304,6 +304,14 @@ impl Nokkvi {
         NavTabOrder::from_keys(&self.settings.nav_tab_order)
     }
 
+    /// The order the number keys follow, `None` while each keeps its view
+    /// ("Number Keys Follow Tab Order", off by default).
+    pub(crate) fn tab_numbers(&self) -> Option<NavTabOrder> {
+        self.settings
+            .number_keys_follow_tab_order
+            .then(|| self.nav_tab_order())
+    }
+
     /// Move a dragged nav tab to index `to` and persist the new order.
     fn handle_move_nav_tab(&mut self, tab: widgets::NavView, to: usize) {
         let current = self.nav_tab_order();
@@ -343,6 +351,9 @@ impl Nokkvi {
             order.keys()
         };
         self.settings.nav_tab_order.clone_from(&keys);
+        // The Hotkeys rows name the tabs the number keys open.
+        self.settings_page.config_dirty = true;
+        self.refresh_settings_entries_if_dirty();
         self.shell_spawn("persist_nav_tab_order", move |shell| async move {
             shell.settings().set_nav_tab_order(keys).await
         });

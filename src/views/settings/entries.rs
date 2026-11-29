@@ -105,7 +105,9 @@ impl SettingsPage {
             SettingsTab::General => items::build_general_items(&data.general),
             SettingsTab::Interface => items::build_interface_items(&data.interface),
             SettingsTab::Playback => items::build_playback_items(&data.playback),
-            SettingsTab::Hotkeys => items::build_hotkeys_items(&data.hotkey_config),
+            SettingsTab::Hotkeys => {
+                items::build_hotkeys_items(&data.hotkey_config, data.tab_numbers.as_ref())
+            }
         }
     }
 

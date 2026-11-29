@@ -75,6 +75,7 @@ mod slot_list;
 mod split_view;
 mod star_rating;
 mod state;
+mod tab_numbers;
 mod theater;
 mod track_artwork;
 mod trawl_menu;

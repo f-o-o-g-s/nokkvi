@@ -421,6 +421,7 @@ fn every_interface_field_is_applied_on_settings_load() {
         seekbar_style: SeekbarStyle::Waveform,
         mini_player_seekbar_style: SeekbarStyle::Cells,
         slot_text_links: !shipped.slot_text_links,
+        number_keys_follow_tab_order: !shipped.number_keys_follow_tab_order,
         scrollbar_visibility: ScrollbarVisibility::Hidden,
         icon_set: IconSet::Lucide,
         strip_show_title: !shipped.strip_show_title,

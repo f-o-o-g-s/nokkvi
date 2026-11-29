@@ -79,6 +79,24 @@ define_settings! {
                 read_field: |d| d.nav_display_mode.as_ref(),
             },
         },
+        NumberKeysFollowTabOrder {
+            key: "general.number_keys_follow_tab_order",
+            value_type: Bool,
+            setter: |mgr, v: bool| mgr.set_number_keys_follow_tab_order(v),
+            toml_apply: |ts, p| p.number_keys_follow_tab_order = ts.number_keys_follow_tab_order,
+            read: |src, out| out.number_keys_follow_tab_order = src.number_keys_follow_tab_order,
+            write: |ps, ts| ts.number_keys_follow_tab_order = ps.number_keys_follow_tab_order,
+            ui_meta: {
+                label: "Number Keys Follow Tab Order",
+                category: "Layout",
+                subtitle: Some(
+                    "On: 1 to 7 open the first to seventh tab, wherever you dragged them. Off: each \
+                     number keeps its view. Keys you rebound to anything else never change.",
+                ),
+                default: false,
+                read_field: |d| d.number_keys_follow_tab_order,
+            },
+        },
         TrackInfoDisplaySetting {
             key: "general.track_info_display",
             value_type: Enum,
@@ -659,6 +677,7 @@ mod tests {
             seekbar_style: "Classic".into(),
             mini_player_seekbar_style: "Capsule".into(),
             slot_text_links: true,
+            number_keys_follow_tab_order: true,
             scrollbar_visibility: "Always".into(),
             icon_set: "Phosphor".into(),
             font_family: "".into(),
@@ -693,10 +712,10 @@ mod tests {
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_twenty_four_rows() {
+    fn build_interface_tab_settings_items_emits_twenty_five_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 24);
+        assert_eq!(entries.len(), 25);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -931,7 +950,8 @@ mod tests {
         assert!(keys.contains(&"general.seekbar_style"));
         assert!(keys.contains(&"general.mini_player_seekbar_style"));
         assert!(keys.contains(&"general.mini_player_show_artwork"));
-        assert_eq!(keys.len(), 36);
+        assert!(keys.contains(&"general.number_keys_follow_tab_order"));
+        assert_eq!(keys.len(), 37);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated

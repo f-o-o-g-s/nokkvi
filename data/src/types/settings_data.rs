@@ -97,6 +97,7 @@ pub struct InterfaceSettingsData {
     /// Seek bar style label for the mini player.
     pub mini_player_seekbar_style: Cow<'static, str>,
     pub slot_text_links: bool,
+    pub number_keys_follow_tab_order: bool,
     /// Scrollbar visibility label (On hover / Always / Hidden).
     pub scrollbar_visibility: Cow<'static, str>,
     /// Icon set label (Lucide / Phosphor).
@@ -152,6 +153,7 @@ impl InterfaceSettingsData {
             seekbar_style: live.seekbar_style.as_label().into(),
             mini_player_seekbar_style: live.mini_player_seekbar_style.as_label().into(),
             slot_text_links: live.slot_text_links,
+            number_keys_follow_tab_order: live.number_keys_follow_tab_order,
             scrollbar_visibility: live.scrollbar_visibility.as_label().into(),
             icon_set: live.icon_set.as_label().into(),
             font_family: live.font_family.clone().into(),
@@ -196,6 +198,7 @@ impl Default for InterfaceSettingsData {
             seekbar_style: Cow::Borrowed("test-default"),
             mini_player_seekbar_style: Cow::Borrowed("test-default"),
             slot_text_links: false,
+            number_keys_follow_tab_order: false,
             scrollbar_visibility: Cow::Borrowed("test-default"),
             icon_set: Cow::Borrowed("test-default"),
             font_family: Cow::Borrowed("test-default"),
@@ -679,6 +682,7 @@ mod tests {
         assert_eq!(data.artwork_vertical_height_pct, 0.0);
         assert!(!data.horizontal_volume);
         assert!(!data.slot_text_links);
+        assert!(!data.number_keys_follow_tab_order);
     }
 
     #[test]

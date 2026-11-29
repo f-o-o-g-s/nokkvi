@@ -761,6 +761,11 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_number_keys_follow_tab_order(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.number_keys_follow_tab_order = enabled;
+        self.save()
+    }
+
     pub fn set_nav_tab_order(&mut self, order: Vec<String>) -> Result<()> {
         self.settings.player.nav_tab_order = order;
         self.save()
@@ -1710,6 +1715,7 @@ mod sentinel_roundtrip_tests {
             scrollbar_visibility: crate::types::player_settings::ScrollbarVisibility::Hidden, // default Always
             icon_set: crate::types::player_settings::IconSet::Lucide, // default Phosphor
             nav_tab_order: vec!["radio".to_string(), "queue".to_string()], // default empty
+            number_keys_follow_tab_order: true,                       // default false
 
             // Playback / crossfade
             crossfade_enabled: true,                          // default false
@@ -1980,6 +1986,10 @@ mod sentinel_roundtrip_tests {
         assert_eq!(ui_ps1.dynamic_accent, ui_ps2.dynamic_accent);
         assert_eq!(ui_ps1.dynamic_visualizer, ui_ps2.dynamic_visualizer);
         assert_eq!(ui_ps1.slot_text_links, ui_ps2.slot_text_links);
+        assert_eq!(
+            ui_ps1.number_keys_follow_tab_order,
+            ui_ps2.number_keys_follow_tab_order
+        );
         assert_eq!(ui_ps1.scrollbar_visibility, ui_ps2.scrollbar_visibility);
         assert_eq!(ui_ps1.icon_set, ui_ps2.icon_set);
 

@@ -1,8 +1,8 @@
 //! Interface tab setting entries — navigation, lists, player bar, font, and
 //! metadata strip.
 //!
-//! 24 rows come from `define_settings!` via `build_interface_tab_settings_items`
-//! (2 Navigation + 7 Slot List + 3 Player Bar + 1 Font & Icons (`icon_set`) +
+//! 25 rows come from `define_settings!` via `build_interface_tab_settings_items`
+//! (3 Navigation + 7 Slot List + 3 Player Bar + 1 Font & Icons (`icon_set`) +
 //! 5 Metadata Strip + 4 Artwork Column: mode dropdown, `artwork_cover`
 //! dropdown, `artwork_auto_max_pct` slider, `artwork_vertical_height_pct`
 //! slider + 2 Theater: `theater_controls` dropdown,
@@ -69,6 +69,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         },
         macro_rows.take("general.nav_layout"),
         macro_rows.take("general.nav_display_mode"),
+        macro_rows.take("general.number_keys_follow_tab_order"),
         SettingItem::text(
             SettingMeta::new(
                 SentinelKind::ResetTabOrder.to_key(),
@@ -77,7 +78,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
             )
             .with_subtitle(
                 "Puts the tabs back in their original order. Drag a tab along the top bar or \
-                 sidebar to move it; number keys keep their views.",
+                 sidebar to move it.",
             ),
             "Press Enter",
             "Press Enter",

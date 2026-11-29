@@ -134,6 +134,10 @@ crate::player_settings_schema! {
     /// unknown keys and appends any tab the list misses.
     #[serde(default, deserialize_with = "deserialize_string_list_lenient")]
     same nav_tab_order: Vec<String> = Vec::new(),
+    /// Whether the plain number keys open the tab in that place of the order
+    /// shown, like workspace keys, instead of a fixed view (default: false).
+    #[serde(default)]
+    same number_keys_follow_tab_order: bool = false,
     /// Whether crossfade between tracks is enabled (default: true)
     #[serde(default = "default_true")]
     same crossfade_enabled: bool = true,

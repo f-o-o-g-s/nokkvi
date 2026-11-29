@@ -34,6 +34,7 @@ fn view_data(interface: InterfaceSettingsData, playback: PlaybackSettingsData) -
         theme_file: ThemeFile::default(),
         active_theme_stem: "svalbard".to_string(),
         hotkey_config: HotkeyConfig::default(),
+        tab_numbers: None,
         is_light_mode: false,
         rounded_mode: nokkvi_data::types::player_settings::RoundedMode::default(),
         opacity_gradient: false,

@@ -139,6 +139,8 @@ pub struct TomlSettings {
     /// The nav tabs' order (tab keys); empty = the built-in order.
     #[serde(deserialize_with = "deserialize_string_list_lenient")]
     pub nav_tab_order: Vec<String>,
+    /// Whether 1 to 7 open the tab in that place instead of a fixed view.
+    pub number_keys_follow_tab_order: bool,
     pub horizontal_volume: bool,
     /// Whether the view-header toolbar auto-hides to a thin line until hovered
     /// or a sort/search shortcut is used (default true). Missing keys fill from
@@ -440,6 +442,7 @@ impl Default for TomlSettings {
             scrollbar_visibility: ScrollbarVisibility::default(),
             icon_set: IconSet::default(),
             nav_tab_order: Vec::new(),
+            number_keys_follow_tab_order: false,
             horizontal_volume: false,
             autohide_toolbar: true,
             autohide_toolbar_height: 4,

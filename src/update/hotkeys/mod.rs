@@ -10,7 +10,7 @@ mod queue;
 mod star_rating;
 
 use iced::Task;
-use nokkvi_data::types::info_modal::InfoModalItem;
+use nokkvi_data::types::{hotkey_config::HotkeyAction, info_modal::InfoModalItem};
 pub(in crate::update) use star_rating::CenterItem;
 use tracing::{debug, trace};
 
@@ -836,8 +836,7 @@ impl Nokkvi {
 
         // Look up the key event against the user's hotkey config once — reused
         // by the modal-open guard below and the final dispatch.
-        let resolved_action =
-            crate::hotkeys::resolve_action(&key, unnamed, modifiers, &self.hotkey_config);
+        let resolved_action = self.resolve_hotkey(&key, unnamed, modifiers);
         let resolved = resolved_action.map(crate::hotkeys::action_to_message);
 
         // The modal on top owns the keyboard (`ActiveModal::STACK`). One
@@ -974,6 +973,25 @@ impl Nokkvi {
             Some(msg) => self.update(msg),
             None => Task::none(),
         }
+    }
+
+    /// The action a key press fires: its binding, then the tab order while
+    /// Number Keys Follow Tab Order is on.
+    fn resolve_hotkey(
+        &self,
+        key: &iced::keyboard::Key,
+        unnamed: Option<u32>,
+        modifiers: iced::keyboard::Modifiers,
+    ) -> Option<HotkeyAction> {
+        let bound = crate::hotkeys::resolve_action(key, unnamed, modifiers, &self.hotkey_config);
+        let Some(order) = self.tab_numbers() else {
+            return bound;
+        };
+        let combo = crate::hotkeys::key_combo(
+            crate::hotkeys::key_press_to_keycode(key, unnamed)?,
+            modifiers,
+        );
+        crate::hotkeys::by_tab_order(&combo, bound, &order)
     }
 
     /// Settings sidebar category motion: forward = next category, backward =

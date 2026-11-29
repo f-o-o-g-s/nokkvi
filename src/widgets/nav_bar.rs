@@ -10,7 +10,7 @@ use iced::{
     font::Weight,
     widget::{Space, column, container, mouse_area, row, text, text::Wrapping},
 };
-use nokkvi_data::types::player_settings::NavDisplayMode;
+use nokkvi_data::types::{hotkey_config::HotkeyAction, player_settings::NavDisplayMode};
 
 use crate::{
     theme,
@@ -76,6 +76,26 @@ impl NavView {
         Self::ALL
             .into_iter()
             .find(|view| view.key().eq_ignore_ascii_case(key))
+    }
+
+    /// The hotkey action that opens this tab's view.
+    pub(crate) const fn hotkey_action(self) -> HotkeyAction {
+        match self {
+            Self::Queue => HotkeyAction::SwitchToQueue,
+            Self::Albums => HotkeyAction::SwitchToAlbums,
+            Self::Artists => HotkeyAction::SwitchToArtists,
+            Self::Songs => HotkeyAction::SwitchToSongs,
+            Self::Genres => HotkeyAction::SwitchToGenres,
+            Self::Playlists => HotkeyAction::SwitchToPlaylists,
+            Self::Radios => HotkeyAction::SwitchToRadios,
+        }
+    }
+
+    /// The tab whose view `action` opens, `None` for every other action.
+    pub(crate) fn from_hotkey_action(action: HotkeyAction) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|view| view.hotkey_action() == action)
     }
 
     /// This tab's `(label, icon_path)` from [`NAV_TABS`].

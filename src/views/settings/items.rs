@@ -624,6 +624,7 @@ mod tests {
             vec![
                 "general.nav_layout",
                 "general.nav_display_mode",
+                "general.number_keys_follow_tab_order",
                 "__reset_tab_order",
                 "general.slot_row_height",
                 "general.slot_text_links",
@@ -1247,7 +1248,7 @@ mod tests {
             .extend(crate::views::settings::items_interface::build_interface_items(&interface));
         all_entries.extend(crate::views::settings::items_playback::build_playback_items(&playback));
         all_entries.extend(crate::views::settings::items_hotkeys::build_hotkeys_items(
-            &hotkeys,
+            &hotkeys, None,
         ));
         all_entries.extend(crate::views::settings::items_theme::build_theme_items(
             &theme,
