@@ -20,7 +20,8 @@
 //! settings) is hand-inserted beneath the mini Seekbar Style row only when
 //! `TrackInfoDisplay::MiniPlayer` is the active strip mode. Section headers, the
 //! three ToggleSet rows (`__toggle_artwork_overlays`, `__toggle_strip_fields`,
-//! `__toggle_mini_player_controls`), the theme-routed `font_family` text row, and
+//! `__toggle_mini_player_controls`), the Reset Tab Order action row, the
+//! theme-routed `font_family` text row, and
 //! the conditional `general.artwork_column_stretch_fit` knob (shown when
 //! `ArtworkColumnMode::is_stretched()` — i.e. either horizontal or vertical
 //! stretched mode) stay hand-written.
@@ -32,7 +33,10 @@ use nokkvi_data::{
     types::player_settings::{ArtworkColumnMode, ArtworkStretchFit, TrackInfoDisplay},
 };
 
-use super::items::{ActivateKind, MacroRows, SettingItem, SettingMeta, SettingsEntry};
+use super::{
+    items::{ActivateKind, MacroRows, SettingItem, SettingMeta, SettingsEntry},
+    sentinel::SentinelKind,
+};
 
 /// Build settings entries for the Interface tab.
 pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<SettingsEntry> {
@@ -65,6 +69,19 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         },
         macro_rows.take("general.nav_layout"),
         macro_rows.take("general.nav_display_mode"),
+        SettingItem::text(
+            SettingMeta::new(
+                SentinelKind::ResetTabOrder.to_key(),
+                "⟲ Reset Tab Order",
+                "Navigation",
+            )
+            .with_subtitle(
+                "Drag a tab along the top bar or sidebar to move it. This puts them back: \
+                 Queue, Albums, Artists, Songs, Genres, Playlists, Radio.",
+            ),
+            "Press Enter",
+            "Press Enter",
+        ),
         // --- Slot List ---
         SettingsEntry::Header {
             label: "Slot List",

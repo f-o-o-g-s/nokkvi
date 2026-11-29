@@ -82,7 +82,7 @@ impl NavView {
 }
 
 /// The order the nav tabs show in, both bars: the user's, set by dragging a
-/// tab (`general.nav_tab_order`), always a permutation of [`NavView::ALL`].
+/// tab (`nav_tab_order`), always a permutation of [`NavView::ALL`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NavTabOrder([NavView; 7]);
 
@@ -126,15 +126,14 @@ impl NavTabOrder {
         &self.0
     }
 
-    /// The tab at `from` moved to index `to` of the new order (a `DragStrip`
-    /// drop). Out-of-range indices change nothing.
-    pub(crate) fn moved(self, from: usize, to: usize) -> Self {
-        let len = self.0.len();
-        if from >= len || to >= len {
+    /// `view` moved to index `to` of the new order (a `DragStrip` drop). An
+    /// out-of-range index changes nothing.
+    pub(crate) fn moved(self, view: NavView, to: usize) -> Self {
+        if to >= self.0.len() {
             return self;
         }
         let mut views = self.0.to_vec();
-        let view = views.remove(from);
+        views.retain(|v| *v != view);
         views.insert(to, view);
         let mut order = self.0;
         order.copy_from_slice(&views);
@@ -203,7 +202,7 @@ pub(crate) fn nav_tab_colors(
 #[derive(Debug, Clone)]
 pub(crate) struct NavBarViewData {
     pub current_view: NavView,
-    /// The tabs' order (`general.nav_tab_order`); dragging a tab changes it.
+    /// The tabs' order (`nav_tab_order`); dragging a tab changes it.
     pub tab_order: NavTabOrder,
     /// The keyboard-highlighted item (Focus Navigation), drawn as an inverted
     /// chip (`nav_tab_colors`).
@@ -284,12 +283,14 @@ pub(crate) struct NavBarViewData {
 #[derive(Debug, Clone)]
 pub enum NavBarMessage {
     SwitchView(NavView),
-    /// A tab was dragged from index `from` to index `to` of the shown order
-    /// (`DragStrip`); bubbled to root, which persists the new order.
-    ReorderTabs {
-        from: usize,
+    /// A tab was dragged to index `to` of the new order (`DragStrip`); bubbled
+    /// to root, which persists the order.
+    MoveTab {
+        tab: NavView,
         to: usize,
     },
+    /// A tab drag began, or ended some way other than Escape.
+    TabDrag(bool),
     /// Navigate to the contextual playlist-editor view (the "Editing" pill).
     /// Carries no `NavView` — the editor has no permanent tab.
     SwitchToEditor,
@@ -638,6 +639,19 @@ pub(crate) fn harbour_nav_button(
     .boxed()
 }
 
+/// The empty strip both bars push their tabs into: a click opens the tab, a
+/// drag moves it.
+pub(crate) fn tab_strip(
+    axis: super::drag_strip::StripAxis,
+) -> super::drag_strip::DragStrip<'static, NavView, NavBarMessage> {
+    super::drag_strip::DragStrip::new(
+        axis,
+        NavBarMessage::SwitchView,
+        |tab, to| NavBarMessage::MoveTab { tab, to },
+        NavBarMessage::TabDrag,
+    )
+}
+
 /// Build the Waybar-style navigation bar
 ///
 /// Three-section layout:
@@ -678,13 +692,14 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
     // Shared tab builder — used for regular nav tabs, the settings indicator,
     // AND the contextual editor pill. `is_active` and `on_press` are supplied
     // by the caller so the builder stays message-agnostic (the editor pill
-    // emits `SwitchToEditor`, not `SwitchView`).
+    // emits `SwitchToEditor`). The regular tabs pass `None`: their `DragStrip`
+    // owns the click.
     let nav_focus = data.nav_focus;
     let nav_tab = |label: &'static str,
                    icon_path: &'static str,
                    is_active: bool,
                    is_focused: bool,
-                   on_press: NavBarMessage| {
+                   on_press: Option<NavBarMessage>| {
         let is_rounded = theme::is_rounded_mode();
         let display_mode = theme::nav_display_mode();
 
@@ -708,7 +723,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
             let tab_style = rounded_pill_tab_style(is_active, is_focused);
             let (_, text_color) = nav_tab_colors(is_active, is_focused, None, theme::fg2());
 
-            let elem: Element<'_, NavBarMessage> = mouse_area(
+            let tab = mouse_area(
                 super::hover_overlay::HoverOverlay::new(
                     container(tab_content(
                         label,
@@ -727,10 +742,11 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
                 .border_radius(theme::ui_radius_pill())
                 .on_accent_surface(is_active),
             )
-            .on_press(on_press)
-            .interaction(iced::mouse::Interaction::Pointer)
-            .boxed();
-            elem
+            .interaction(iced::mouse::Interaction::Pointer);
+            match on_press {
+                Some(message) => tab.on_press(message).boxed(),
+                None => tab.boxed(),
+            }
         } else {
             // Flat mode: full-height accent block when active, `bg0_hard()`
             // cell otherwise. Sided 1 px `theme::border()` rules between
@@ -739,7 +755,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
             let (_, text_color) =
                 nav_tab_colors(is_active, is_focused, Some(theme::bg0_hard()), theme::fg0());
 
-            let elem: Element<'_, NavBarMessage> = mouse_area(
+            let tab = mouse_area(
                 super::hover_overlay::HoverOverlay::new(
                     container(tab_content(
                         label,
@@ -757,10 +773,11 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
                 .border_radius(0.0.into())
                 .on_accent_surface(is_active),
             )
-            .on_press(on_press)
-            .interaction(iced::mouse::Interaction::Pointer)
-            .boxed();
-            elem
+            .interaction(iced::mouse::Interaction::Pointer);
+            match on_press {
+                Some(message) => tab.on_press(message).boxed(),
+                None => tab.boxed(),
+            }
         }
     };
 
@@ -905,19 +922,19 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         Length::Shrink
     };
     // The tabs ride in a `DragStrip`: press and drag one along the bar to
-    // move it (`ReorderTabs`), a plain press still switches the view.
+    // move it (`MoveTab`), a click (press and release) switches the view.
     // Flat mode → each tab carries its trailing 1 px `border()` rule, so the
     //   rule travels with the tab and the strip needs no spacing.
     // Rounded mode → the pills float `NAV_TRAY_GAP` apart with the old
     //   invisible 1 px rule's width between them, keeping the pre-drag
     //   spacing; only the closing divider after the strip is visible.
-    let tab_strip = {
+    let tabs_strip = {
         let strip_spacing = if is_rounded {
             2.0 * NAV_TRAY_GAP + 1.0
         } else {
             0.0
         };
-        let mut strip = super::drag_strip::DragStrip::new(super::drag_strip::StripAxis::Horizontal)
+        let mut strip = tab_strip(super::drag_strip::StripAxis::Horizontal)
             .spacing(strip_spacing)
             .height(Length::Fill)
             // Expanding, the strip holds one `FillPortion(1)` share per tab,
@@ -928,8 +945,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
             } else {
                 Length::Shrink
             })
-            .align(Alignment::Center)
-            .on_reorder(|from, to| NavBarMessage::ReorderTabs { from, to });
+            .align(Alignment::Center);
         for &view in data.tab_order.views() {
             let (label, icon_path) = view.tab();
             // No regular tab is active while editing (current_view falls back
@@ -941,7 +957,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
                 icon_path,
                 is_active,
                 nav_focus == Some(NavFocus::Tab(view)),
-                NavBarMessage::SwitchView(view),
+                None,
             );
             let cell: Element<'static, NavBarMessage> = if is_rounded {
                 tab
@@ -956,7 +972,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
                     .align_y(Alignment::Center)
                     .boxed()
             };
-            strip = strip.push(cell);
+            strip = strip.push(view, cell);
         }
         strip
     };
@@ -965,7 +981,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
             hamburger,
             library_trigger_slot,
             tab_separator(true),
-            tab_strip.boxed()
+            tabs_strip.boxed()
         ]
         .spacing(tab_spacing)
         .height(Length::Fill)
@@ -987,7 +1003,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
             "assets/icons/settings.svg",
             true,
             false,
-            NavBarMessage::CloseSettings,
+            Some(NavBarMessage::CloseSettings),
         ));
         left_section = left_section.push(tab_separator(true));
     }
@@ -1002,7 +1018,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
             "assets/icons/pencil.svg",
             editor_active,
             false,
-            NavBarMessage::SwitchToEditor,
+            Some(NavBarMessage::SwitchToEditor),
         ));
         left_section = left_section.push(tab_separator(true));
     }

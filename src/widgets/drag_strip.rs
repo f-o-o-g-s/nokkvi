@@ -9,10 +9,11 @@
 //! child's index in the new order; a drop back where it started publishes
 //! nothing.
 //!
-//! A press below [`DRAG_THRESHOLD`] stays a click: the press already reached
-//! the children (a tab's `on_press` switches the view), and so does the
-//! release. While a drag is live the children get no events, so nothing under
-//! the moving tab is hovered or pressed.
+//! The strip owns its children's clicks, because a press can't tell a click
+//! from a drag yet: a press and release on one child publishes `on_select`, so
+//! dragging a tab never opens it. Children stay passive (hover, pressed look).
+//! While a drag is live they get no pointer events, so nothing under the moving
+//! tab hovers. Escape or losing the window drops the child back where it was.
 
 use iced::{
     Element, Length, Padding, Pixels, Point, Rectangle, Size, Theme, Vector,
@@ -24,7 +25,7 @@ use iced::{
     },
     alignment::Alignment,
     event::Event,
-    mouse,
+    keyboard, mouse, touch, window,
 };
 
 /// Movement (px) along the strip's axis before a press becomes a drag. The
@@ -62,15 +63,71 @@ impl StripAxis {
     }
 }
 
+/// What holds a child: the left mouse button or one finger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pointer {
+    Mouse,
+    Finger(touch::Finger),
+}
+
+/// What a pointer event does to a gesture.
+#[derive(Debug, Clone, Copy)]
+enum Phase {
+    Press,
+    Move(Point),
+    Release,
+    /// The system took the touch away: never a click, never a drop.
+    Lost,
+}
+
+/// The pointer and phase of a mouse or touch event the strip acts on.
+fn pointer_event(event: &Event) -> Option<(Pointer, Phase)> {
+    let (pointer, phase) = match event {
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+            (Pointer::Mouse, Phase::Press)
+        }
+        Event::Mouse(mouse::Event::CursorMoved { position, .. }) => {
+            (Pointer::Mouse, Phase::Move(*position))
+        }
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+            (Pointer::Mouse, Phase::Release)
+        }
+        Event::Touch(touch::Event::FingerPressed { id, .. }) => {
+            (Pointer::Finger(*id), Phase::Press)
+        }
+        Event::Touch(touch::Event::FingerMoved { id, position }) => {
+            (Pointer::Finger(*id), Phase::Move(*position))
+        }
+        Event::Touch(touch::Event::FingerLifted { id, .. }) => {
+            (Pointer::Finger(*id), Phase::Release)
+        }
+        Event::Touch(touch::Event::FingerLost { id, .. }) => (Pointer::Finger(*id), Phase::Lost),
+        _ => return None,
+    };
+    Some((pointer, phase))
+}
+
+fn is_escape(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Escape),
+            ..
+        })
+    )
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 enum Drag {
     #[default]
     Idle,
     Picking {
+        pointer: Pointer,
         index: usize,
         origin: Point,
     },
     Dragging {
+        pointer: Pointer,
         index: usize,
         origin: Point,
         cursor: Point,
@@ -106,29 +163,47 @@ pub(crate) fn step_aside(i: usize, from: usize, to: usize) -> i8 {
     }
 }
 
-pub(crate) struct DragStrip<'a, Message, Renderer = iced::Renderer> {
+/// `K` names a child: `on_select` and `on_reorder` say which one by its key, so
+/// a handler never has to guess which order an index was read in.
+pub(crate) struct DragStrip<'a, K, Message, Renderer = iced::Renderer> {
     axis: StripAxis,
     spacing: f32,
     width: Length,
     height: Length,
     align: Alignment,
+    keys: Vec<K>,
     children: Vec<Element<'a, Message, Theme, Renderer>>,
-    on_reorder: Option<Box<dyn Fn(usize, usize) -> Message + 'a>>,
+    on_select: Box<dyn Fn(K) -> Message + 'a>,
+    on_reorder: Box<dyn Fn(K, usize) -> Message + 'a>,
+    on_drag: Box<dyn Fn(bool) -> Message + 'a>,
 }
 
-impl<'a, Message, Renderer> DragStrip<'a, Message, Renderer>
+impl<'a, K, Message, Renderer> DragStrip<'a, K, Message, Renderer>
 where
+    K: Copy,
     Renderer: renderer::Renderer,
 {
-    pub(crate) fn new(axis: StripAxis) -> Self {
+    /// `on_select(key)`: the child was clicked. `on_reorder(key, to)`: a drag
+    /// dropped it somewhere new, `to` being its index in the new order.
+    /// `on_drag(live)`: a drag began (`true`) or ended some way other than
+    /// Escape (`false`, before the reorder); Escape ends it without a word.
+    pub(crate) fn new(
+        axis: StripAxis,
+        on_select: impl Fn(K) -> Message + 'a,
+        on_reorder: impl Fn(K, usize) -> Message + 'a,
+        on_drag: impl Fn(bool) -> Message + 'a,
+    ) -> Self {
         Self {
             axis,
             spacing: 0.0,
             width: Length::Shrink,
             height: Length::Shrink,
             align: Alignment::Start,
+            keys: Vec::new(),
             children: Vec::new(),
-            on_reorder: None,
+            on_select: Box::new(on_select),
+            on_reorder: Box::new(on_reorder),
+            on_drag: Box::new(on_drag),
         }
     }
 
@@ -153,16 +228,17 @@ where
         self
     }
 
-    pub(crate) fn push(mut self, child: Element<'a, Message, Theme, Renderer>) -> Self {
+    pub(crate) fn push(mut self, key: K, child: Element<'a, Message, Theme, Renderer>) -> Self {
+        self.keys.push(key);
         self.children.push(child);
         self
     }
 
-    /// `(from, to)` once a drag drops a child somewhere new. Without it the
-    /// strip is a plain row / column.
-    pub(crate) fn on_reorder(mut self, f: impl Fn(usize, usize) -> Message + 'a) -> Self {
-        self.on_reorder = Some(Box::new(f));
-        self
+    /// The child under `position`.
+    fn child_at(layout: Layout, tree: &Tree, position: Point) -> Option<usize> {
+        layout
+            .iter(&tree.children)
+            .position(|(child, _)| child.bounds().contains(position))
     }
 
     /// Where the grabbed child would land with the cursor at `cursor`.
@@ -191,10 +267,11 @@ where
     }
 }
 
-impl<Message, Renderer> iced::advanced::widget::Meta for DragStrip<'_, Message, Renderer> {}
+impl<K, Message, Renderer> iced::advanced::widget::Meta for DragStrip<'_, K, Message, Renderer> {}
 
-impl<Message, Renderer> Widget<Message, Theme, Renderer> for DragStrip<'_, Message, Renderer>
+impl<K, Message, Renderer> Widget<Message, Theme, Renderer> for DragStrip<'_, K, Message, Renderer>
 where
+    K: Copy,
     Renderer: renderer::Renderer,
 {
     fn tag(&self) -> tree::Tag {
@@ -266,81 +343,164 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        if self.on_reorder.is_some() {
-            let drag = tree.state.downcast_ref::<State>().drag;
-            let next = match (event, drag) {
-                (Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), _) => cursor
-                    .position_over(layout.bounds())
-                    .and_then(|origin| {
-                        layout
-                            .iter(&tree.children)
-                            .position(|(child, _)| child.bounds().contains(origin))
-                            .map(|index| Drag::Picking { index, origin })
-                    })
-                    .unwrap_or(Drag::Idle),
-                (
-                    Event::Mouse(mouse::Event::CursorMoved { position, .. }),
-                    Drag::Picking { index, origin },
-                ) => {
-                    let axis = self.axis;
-                    if (axis.main(*position) - axis.main(origin)).abs() >= DRAG_THRESHOLD {
-                        shell.request_redraw();
-                        Drag::Dragging {
-                            index,
-                            origin,
-                            cursor: *position,
-                        }
-                    } else {
-                        drag
-                    }
-                }
-                (
-                    Event::Mouse(mouse::Event::CursorMoved { position, .. }),
-                    Drag::Dragging { index, origin, .. },
-                ) => {
-                    shell.request_redraw();
-                    Drag::Dragging {
-                        index,
-                        origin,
-                        cursor: *position,
-                    }
-                }
-                (
-                    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
-                    Drag::Dragging {
-                        index,
-                        origin,
-                        cursor,
-                    },
-                ) => {
-                    let to = self.landing(layout, tree, index, origin, cursor);
-                    if to != index
-                        && let Some(on_reorder) = &self.on_reorder
-                    {
-                        shell.publish(on_reorder(index, to));
-                    }
-                    shell.request_redraw();
-                    Drag::Idle
-                }
-                (Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)), _) => Drag::Idle,
-                _ => drag,
-            };
-            tree.state.downcast_mut::<State>().drag = next;
+        let drag = tree.state.downcast_ref::<State>().drag;
+        let dragging = matches!(drag, Drag::Dragging { .. });
+        let pointer = pointer_event(event);
 
-            // A live drag keeps every event from the children, so nothing
-            // under the moving tab hovers or clicks.
-            if matches!(next, Drag::Dragging { .. }) {
-                shell.capture_event();
-                return;
-            }
+        // What ends a gesture without a click or a drop.
+        let escaped = dragging && is_escape(event);
+        let interrupted = matches!(event, Event::Window(window::Event::Unfocused))
+            || matches!(
+                (drag, pointer),
+                (
+                    Drag::Picking { pointer: held, .. } | Drag::Dragging { pointer: held, .. },
+                    Some((by, Phase::Lost)),
+                ) if by == held
+            );
+
+        // A live drag keeps the pointer from the children; everything else
+        // (redraws, keys, the release that ends their pressed look) reaches
+        // them.
+        let is_pointer = matches!(event, Event::Mouse(_) | Event::Touch(_));
+        let released = matches!(pointer, Some((_, Phase::Release | Phase::Lost)));
+        if !dragging || !is_pointer || released {
+            self.children
+                .iter_mut()
+                .zip(layout.iter_mut(&mut tree.children))
+                .for_each(|(child, (layout, tree))| {
+                    child.update(tree, event, layout, cursor, renderer, shell, viewport);
+                });
         }
 
-        self.children
-            .iter_mut()
-            .zip(layout.iter_mut(&mut tree.children))
-            .for_each(|(child, (layout, tree))| {
-                child.update(tree, event, layout, cursor, renderer, shell, viewport);
-            });
+        if escaped || interrupted {
+            if dragging {
+                if escaped {
+                    shell.capture_event();
+                } else {
+                    shell.publish((self.on_drag)(false));
+                }
+                shell.request_redraw();
+            }
+            tree.state.downcast_mut::<State>().drag = Drag::Idle;
+            return;
+        }
+
+        let Some((by, phase)) = pointer else {
+            if dragging && is_pointer {
+                shell.capture_event();
+            }
+            return;
+        };
+
+        let next = match (phase, drag) {
+            // A second pointer never takes over a gesture in progress.
+            (_, Drag::Picking { pointer: held, .. } | Drag::Dragging { pointer: held, .. })
+                if held != by =>
+            {
+                if dragging {
+                    shell.capture_event();
+                }
+                drag
+            }
+            // A press while the same pointer holds a child means its release
+            // never came: start over.
+            (Phase::Press, _) => {
+                if dragging {
+                    shell.publish((self.on_drag)(false));
+                    shell.request_redraw();
+                }
+                let pressed = if shell.is_event_captured() {
+                    None
+                } else {
+                    cursor
+                        .position_over(layout.bounds())
+                        .and_then(|origin| Some((Self::child_at(layout, tree, origin)?, origin)))
+                };
+                match pressed {
+                    Some((index, origin)) => {
+                        shell.capture_event();
+                        Drag::Picking {
+                            pointer: by,
+                            index,
+                            origin,
+                        }
+                    }
+                    None => Drag::Idle,
+                }
+            }
+            (
+                Phase::Move(position),
+                Drag::Picking {
+                    pointer,
+                    index,
+                    origin,
+                },
+            ) => {
+                if (self.axis.main(position) - self.axis.main(origin)).abs() >= DRAG_THRESHOLD {
+                    shell.publish((self.on_drag)(true));
+                    shell.capture_event();
+                    shell.request_redraw();
+                    Drag::Dragging {
+                        pointer,
+                        index,
+                        origin,
+                        cursor: position,
+                    }
+                } else {
+                    drag
+                }
+            }
+            (
+                Phase::Move(position),
+                Drag::Dragging {
+                    pointer,
+                    index,
+                    origin,
+                    ..
+                },
+            ) => {
+                shell.capture_event();
+                shell.request_redraw();
+                Drag::Dragging {
+                    pointer,
+                    index,
+                    origin,
+                    cursor: position,
+                }
+            }
+            (Phase::Release, Drag::Picking { index, .. }) => {
+                if let Some(position) = cursor.position_over(layout.bounds())
+                    && Self::child_at(layout, tree, position) == Some(index)
+                    && let Some(key) = self.keys.get(index)
+                {
+                    shell.publish((self.on_select)(*key));
+                }
+                Drag::Idle
+            }
+            (
+                Phase::Release,
+                Drag::Dragging {
+                    index,
+                    origin,
+                    cursor,
+                    ..
+                },
+            ) => {
+                shell.publish((self.on_drag)(false));
+                let to = self.landing(layout, tree, index, origin, cursor);
+                if to != index
+                    && let Some(key) = self.keys.get(index)
+                {
+                    shell.publish((self.on_reorder)(*key, to));
+                }
+                shell.request_redraw();
+                Drag::Idle
+            }
+            // `Lost` was handled above; with nothing held there is nothing to
+            // move or release.
+            (Phase::Lost, _) | (_, Drag::Idle) => drag,
+        };
+        tree.state.downcast_mut::<State>().drag = next;
     }
 
     fn mouse_interaction(
@@ -381,6 +541,7 @@ where
             index,
             origin,
             cursor: drag_cursor,
+            ..
         } = tree.state.downcast_ref::<State>().drag
         else {
             for (child, (layout, state)) in self.children.iter().zip(layout.iter(&tree.children)) {
@@ -472,7 +633,251 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{landing_index, step_aside};
+    use iced::{
+        Widget as _,
+        advanced::graphics::core::shell::{Bus, Waker},
+        widget::Space,
+    };
+
+    use super::*;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Out {
+        Select(char),
+        Reorder(char, usize),
+        Drag(bool),
+    }
+
+    const KEYS: [char; 4] = ['a', 'b', 'c', 'd'];
+
+    /// A mounted strip of four 100 px children along `axis`.
+    struct Mounted {
+        axis: StripAxis,
+        tree: Tree,
+        cursor: Point,
+    }
+
+    impl Mounted {
+        fn new(axis: StripAxis) -> Self {
+            let mut strip = Self::strip(axis);
+            let mut tree = Tree {
+                tag: Widget::<Out, Theme, ()>::tag(&strip),
+                state: Widget::<Out, Theme, ()>::state(&strip),
+                translation: Vector::ZERO,
+                size: Size::ZERO,
+                children: Vec::new(),
+            };
+            strip.diff(&mut tree);
+            strip.layout(
+                &mut tree,
+                &(),
+                &layout::Limits::new(Size::ZERO, Size::new(1000.0, 1000.0)),
+            );
+            Self {
+                axis,
+                tree,
+                cursor: Point::ORIGIN,
+            }
+        }
+
+        fn strip(axis: StripAxis) -> DragStrip<'static, char, Out, ()> {
+            let mut strip = DragStrip::new(axis, Out::Select, Out::Reorder, Out::Drag);
+            for key in KEYS {
+                strip = strip.push(
+                    key,
+                    Space::new()
+                        .width(Length::Fixed(100.0))
+                        .height(Length::Fixed(100.0))
+                        .boxed(),
+                );
+            }
+            strip
+        }
+
+        /// A point `along` px down the strip, 50 px across it.
+        fn at(&self, along: f32) -> Point {
+            match self.axis {
+                StripAxis::Horizontal => Point::new(along, 50.0),
+                StripAxis::Vertical => Point::new(50.0, along),
+            }
+        }
+
+        /// Send `event`: what it published, and whether the strip captured it.
+        fn send(&mut self, event: &Event) -> (Vec<Out>, bool) {
+            static WINDOW: window::Headless = window::Headless;
+            let mut bus = Bus::new();
+            let mut shell = Shell::new(&WINDOW, Waker::noop(), &mut bus);
+            let mut strip = Self::strip(self.axis);
+            let size = self.tree.size;
+            strip.update(
+                &mut self.tree,
+                event,
+                Layout::new(size),
+                mouse::Cursor::Available(self.cursor),
+                &(),
+                &mut shell,
+                &Rectangle::with_size(Size::new(1000.0, 1000.0)),
+            );
+            let captured = shell.is_event_captured();
+            (bus.drain().map(|(out, _)| out).collect(), captured)
+        }
+
+        fn press(&mut self, along: f32) -> (Vec<Out>, bool) {
+            self.cursor = self.at(along);
+            self.send(&Event::Mouse(mouse::Event::ButtonPressed(
+                mouse::Button::Left,
+            )))
+        }
+
+        fn move_to(&mut self, along: f32) -> (Vec<Out>, bool) {
+            self.cursor = self.at(along);
+            let position = self.cursor;
+            self.send(&Event::Mouse(mouse::Event::CursorMoved { position }))
+        }
+
+        fn release(&mut self) -> Vec<Out> {
+            self.send(&Event::Mouse(mouse::Event::ButtonReleased(
+                mouse::Button::Left,
+            )))
+            .0
+        }
+
+        fn escape(&mut self) -> (Vec<Out>, bool) {
+            self.send(&Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                modified_key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Escape),
+                location: keyboard::Location::Standard,
+                modifiers: keyboard::Modifiers::default(),
+                text: None,
+                repeat: false,
+            }))
+        }
+    }
+
+    const BOTH: [StripAxis; 2] = [StripAxis::Horizontal, StripAxis::Vertical];
+
+    #[test]
+    fn a_click_selects_on_release() {
+        for axis in BOTH {
+            let mut strip = Mounted::new(axis);
+            assert_eq!(strip.press(150.0), (vec![], true), "{axis:?}");
+            // A shaky click, under the threshold.
+            assert_eq!(strip.move_to(153.0).0, vec![]);
+            assert_eq!(strip.release(), vec![Out::Select('b')]);
+        }
+    }
+
+    #[test]
+    fn a_drag_moves_the_child_and_never_selects_it() {
+        for axis in BOTH {
+            let mut strip = Mounted::new(axis);
+            strip.press(350.0);
+            assert_eq!(strip.move_to(300.0), (vec![Out::Drag(true)], true));
+            assert_eq!(strip.move_to(20.0), (vec![], true));
+            assert_eq!(
+                strip.release(),
+                vec![Out::Drag(false), Out::Reorder('d', 0)],
+                "{axis:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_drop_back_in_place_publishes_no_reorder() {
+        let mut strip = Mounted::new(StripAxis::Horizontal);
+        strip.press(150.0);
+        strip.move_to(260.0);
+        strip.move_to(155.0);
+        assert_eq!(strip.release(), vec![Out::Drag(false)]);
+    }
+
+    #[test]
+    fn a_release_off_the_pressed_child_selects_nothing() {
+        let mut strip = Mounted::new(StripAxis::Horizontal);
+        strip.press(150.0);
+        strip.cursor = Point::new(150.0, 400.0);
+        assert_eq!(strip.release(), vec![]);
+        // A press that began elsewhere and ends on a child is no click.
+        strip.cursor = strip.at(150.0);
+        assert_eq!(strip.release(), vec![]);
+    }
+
+    #[test]
+    fn escape_drops_the_child_back() {
+        let mut strip = Mounted::new(StripAxis::Horizontal);
+        strip.press(350.0);
+        strip.move_to(20.0);
+        assert_eq!(strip.escape(), (vec![], true));
+        assert_eq!(strip.release(), vec![]);
+        // With no drag live the key is not the strip's.
+        assert_eq!(strip.escape(), (vec![], false));
+    }
+
+    #[test]
+    fn losing_the_window_ends_the_drag() {
+        let mut strip = Mounted::new(StripAxis::Horizontal);
+        strip.press(350.0);
+        strip.move_to(20.0);
+        assert_eq!(
+            strip.send(&Event::Window(window::Event::Unfocused)).0,
+            vec![Out::Drag(false)]
+        );
+        assert_eq!(strip.release(), vec![]);
+    }
+
+    #[test]
+    fn a_finger_taps_and_drags() {
+        let id = touch::Finger(1);
+        let mut strip = Mounted::new(StripAxis::Horizontal);
+        strip.cursor = strip.at(50.0);
+        let position = strip.cursor;
+        strip.send(&Event::Touch(touch::Event::FingerPressed { id, position }));
+        assert_eq!(
+            strip
+                .send(&Event::Touch(touch::Event::FingerLifted { id, position }))
+                .0,
+            vec![Out::Select('a')]
+        );
+
+        strip.send(&Event::Touch(touch::Event::FingerPressed { id, position }));
+        strip.cursor = strip.at(260.0);
+        let position = strip.cursor;
+        strip.send(&Event::Touch(touch::Event::FingerMoved { id, position }));
+        assert_eq!(
+            strip
+                .send(&Event::Touch(touch::Event::FingerLifted { id, position }))
+                .0,
+            vec![Out::Drag(false), Out::Reorder('a', 2)]
+        );
+    }
+
+    #[test]
+    fn a_second_finger_never_takes_over() {
+        let (first, second) = (touch::Finger(1), touch::Finger(2));
+        let mut strip = Mounted::new(StripAxis::Horizontal);
+        strip.cursor = strip.at(50.0);
+        let position = strip.cursor;
+        strip.send(&Event::Touch(touch::Event::FingerPressed {
+            id: first,
+            position,
+        }));
+        strip.cursor = strip.at(150.0);
+        let other = strip.cursor;
+        strip.send(&Event::Touch(touch::Event::FingerPressed {
+            id: second,
+            position: other,
+        }));
+        assert_eq!(
+            strip
+                .send(&Event::Touch(touch::Event::FingerLifted {
+                    id: second,
+                    position: other,
+                }))
+                .0,
+            vec![]
+        );
+    }
 
     #[test]
     fn landing_counts_the_midpoints_passed() {

@@ -26,8 +26,11 @@ for_each_expandable_entity!(find_chain_scenarios);
 // ============================================================================
 
 mod nav_tab_order {
+    use iced::keyboard::{Key, Modifiers, key::Named};
+
     use crate::{
-        app_message::{Message, NavigationMessage},
+        Nokkvi, Screen,
+        app_message::{CrossPaneDragMessage, Message, NavigationMessage},
         test_helpers::test_app,
         widgets::nav_bar::{NavTabOrder, NavView},
     };
@@ -36,14 +39,24 @@ mod nav_tab_order {
         views.iter().map(|v| (*v).to_string()).collect()
     }
 
+    fn move_tab(app: &mut Nokkvi, tab: NavView, to: usize) {
+        let _ = app.update(Message::Navigation(NavigationMessage::MoveTab { tab, to }));
+    }
+
+    fn escape(app: &mut Nokkvi) {
+        let _ = app.update(Message::RawKeyEvent(
+            Key::Named(Named::Escape),
+            None,
+            Modifiers::default(),
+            iced::event::Status::Ignored,
+            false,
+        ));
+    }
+
     #[test]
     fn a_dragged_tab_moves_and_the_order_is_kept_in_settings() {
         let mut app = test_app();
-        // Radio (last) dragged to the front.
-        let _ = app.update(Message::Navigation(NavigationMessage::ReorderTabs {
-            from: 6,
-            to: 0,
-        }));
+        move_tab(&mut app, NavView::Radios, 0);
         assert_eq!(
             app.settings.nav_tab_order,
             keys(&[
@@ -63,8 +76,7 @@ mod nav_tab_order {
     fn a_second_drag_moves_within_the_order_already_dragged() {
         let mut app = test_app();
         app.settings.nav_tab_order = keys(&["radio", "queue"]);
-        // Shown: Radio, Queue, Albums, …; Queue (1) dragged to the end.
-        let _ = app.handle_reorder_nav_tabs(1, 6);
+        move_tab(&mut app, NavView::Queue, 6);
         assert_eq!(
             app.settings.nav_tab_order,
             keys(&[
@@ -82,11 +94,50 @@ mod nav_tab_order {
     #[test]
     fn a_drop_in_place_or_out_of_range_changes_nothing() {
         let mut app = test_app();
-        let _ = app.handle_reorder_nav_tabs(2, 2);
-        let _ = app.handle_reorder_nav_tabs(7, 0);
-        let _ = app.handle_reorder_nav_tabs(0, 9);
+        move_tab(&mut app, NavView::Artists, 2);
+        move_tab(&mut app, NavView::Queue, 9);
         assert!(app.settings.nav_tab_order.is_empty());
         assert_eq!(app.nav_tab_order(), NavTabOrder::default());
+    }
+
+    #[test]
+    fn dragging_back_to_the_built_in_order_saves_no_order() {
+        let mut app = test_app();
+        move_tab(&mut app, NavView::Radios, 0);
+        move_tab(&mut app, NavView::Radios, 6);
+        assert!(app.settings.nav_tab_order.is_empty());
+    }
+
+    #[test]
+    fn reset_puts_the_built_in_order_back() {
+        let mut app = test_app();
+        move_tab(&mut app, NavView::Songs, 0);
+        let _ = app.update(Message::Navigation(NavigationMessage::ResetTabOrder));
+        assert!(app.settings.nav_tab_order.is_empty());
+        assert_eq!(app.nav_tab_order(), NavTabOrder::default());
+    }
+
+    #[test]
+    fn escape_in_a_drag_only_cancels_the_drag() {
+        let mut app = test_app();
+        app.screen = Screen::Home;
+        // Theater's own Escape, the one whose effect lands in this update.
+        app.theater.active = true;
+        let _ = app.update(Message::Navigation(NavigationMessage::TabDrag(true)));
+        escape(&mut app);
+        assert!(!app.nav_tab_drag);
+        assert!(app.theater.active);
+        // The next one is an ordinary Escape again.
+        escape(&mut app);
+        assert!(!app.theater.active);
+    }
+
+    #[test]
+    fn a_press_clears_a_drag_that_never_reported_its_end() {
+        let mut app = test_app();
+        let _ = app.update(Message::Navigation(NavigationMessage::TabDrag(true)));
+        let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Pressed));
+        assert!(!app.nav_tab_drag);
     }
 
     #[test]

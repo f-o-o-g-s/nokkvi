@@ -185,8 +185,11 @@ fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
         widgets::NavBarMessage::SwitchView(nav_view) => {
             Message::Navigation(NavigationMessage::SwitchView(nav_view.into()))
         }
-        widgets::NavBarMessage::ReorderTabs { from, to } => {
-            Message::Navigation(NavigationMessage::ReorderTabs { from, to })
+        widgets::NavBarMessage::MoveTab { tab, to } => {
+            Message::Navigation(NavigationMessage::MoveTab { tab, to })
+        }
+        widgets::NavBarMessage::TabDrag(live) => {
+            Message::Navigation(NavigationMessage::TabDrag(live))
         }
         widgets::NavBarMessage::SwitchToEditor => {
             Message::Navigation(NavigationMessage::SwitchView(View::PlaylistEditor))

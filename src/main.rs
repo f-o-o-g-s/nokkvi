@@ -442,6 +442,9 @@ pub struct Nokkvi {
     /// The key press now held down touched the tab highlight (it was up, or
     /// the press raised it), so its repeats are dropped.
     pub(crate) nav_press_held: bool,
+    /// A nav tab is being dragged, so the next Escape only drops it back
+    /// (`take_tab_drag_escape`).
+    pub(crate) nav_tab_drag: bool,
 }
 
 // ============================================================================
@@ -632,6 +635,7 @@ impl Default for Nokkvi {
             roulette: None,
             nav_focus: None,
             nav_press_held: false,
+            nav_tab_drag: false,
         }
     }
 }

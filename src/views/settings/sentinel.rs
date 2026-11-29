@@ -11,6 +11,8 @@ pub(crate) enum SentinelKind {
     Logout,
     RestoreVisualizer,
     RestoreAllHotkeys,
+    /// Put the nav tabs back in the built-in order.
+    ResetTabOrder,
     /// Open the masked dialog to set/clear the ListenBrainz scrobble token.
     SetListenBrainzToken,
     /// Validate the currently-configured ListenBrainz token.
@@ -32,6 +34,7 @@ impl SentinelKind {
             "__action_logout" => Some(Self::Logout),
             "__restore_visualizer" => Some(Self::RestoreVisualizer),
             "__restore_all_hotkeys" => Some(Self::RestoreAllHotkeys),
+            "__reset_tab_order" => Some(Self::ResetTabOrder),
             "__set_listenbrainz_token" => Some(Self::SetListenBrainzToken),
             "__verify_listenbrainz" => Some(Self::VerifyListenBrainz),
             "__set_lastfm_credentials" => Some(Self::SetLastfmCredentials),
@@ -48,6 +51,7 @@ impl SentinelKind {
             Self::Logout => "__action_logout".to_string(),
             Self::RestoreVisualizer => "__restore_visualizer".to_string(),
             Self::RestoreAllHotkeys => "__restore_all_hotkeys".to_string(),
+            Self::ResetTabOrder => "__reset_tab_order".to_string(),
             Self::SetListenBrainzToken => "__set_listenbrainz_token".to_string(),
             Self::VerifyListenBrainz => "__verify_listenbrainz".to_string(),
             Self::SetLastfmCredentials => "__set_lastfm_credentials".to_string(),
@@ -67,6 +71,7 @@ mod tests {
             SentinelKind::Logout,
             SentinelKind::RestoreVisualizer,
             SentinelKind::RestoreAllHotkeys,
+            SentinelKind::ResetTabOrder,
             SentinelKind::SetListenBrainzToken,
             SentinelKind::VerifyListenBrainz,
             SentinelKind::SetLastfmCredentials,

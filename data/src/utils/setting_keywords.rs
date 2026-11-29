@@ -223,6 +223,7 @@ keyword_table! {
         // ── Interface · Navigation / Slot List / Player Bar / Font ───────────
         "general.nav_layout" => &["sidebar", "menu position", "tabs"],
         "general.nav_display_mode" => &["labels", "glyphs", "tab style"],
+        "__reset_tab_order" => &["rearrange", "reorder", "move tabs", "sort tabs", "default order"],
         "general.slot_row_height" => &["compact", "spacing", "list density"],
         "general.horizontal_volume" => &["volume layout", "slider orientation"],
         "general.seekbar_style" | "general.mini_player_seekbar_style" => &[

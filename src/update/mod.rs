@@ -727,7 +727,9 @@ impl Nokkvi {
             // Raw Keyboard Events → HotkeyConfig dispatch (see hotkeys/mod.rs)
             // -----------------------------------------------------------------
             Message::RawKeyEvent(key, unnamed, modifiers, status, repeat) => {
-                if self.is_repeated_theater_toggle(&key, unnamed, modifiers, repeat) {
+                if self.is_repeated_theater_toggle(&key, unnamed, modifiers, repeat)
+                    || self.take_tab_drag_escape(&key)
+                {
                     return Task::none();
                 }
                 // A remote's press that releases late (a slow frame on a TV box)

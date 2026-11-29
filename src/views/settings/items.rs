@@ -624,6 +624,7 @@ mod tests {
             vec![
                 "general.nav_layout",
                 "general.nav_display_mode",
+                "__reset_tab_order",
                 "general.slot_row_height",
                 "general.slot_text_links",
                 "general.scrollbar_visibility",

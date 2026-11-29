@@ -475,7 +475,7 @@ mod nav_focus {
     #[test]
     fn the_highlight_walks_the_tabs_in_their_dragged_order() {
         // Radio dragged to the front: Radio, Queue, Albums, …, Playlists.
-        let order = NavTabOrder::default().moved(6, 0);
+        let order = NavTabOrder::default().moved(NavView::Radios, 0);
         assert_eq!(
             NavFocus::Tab(NavView::Radios).step(true, &order),
             NavFocus::Tab(NavView::Queue)

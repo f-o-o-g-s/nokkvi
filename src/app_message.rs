@@ -855,9 +855,16 @@ pub enum RouletteMessage {
 pub enum NavigationMessage {
     /// Switch the top pane to a new view.
     SwitchView(crate::View),
-    /// A nav tab was dragged from index `from` to index `to` of the shown
-    /// order (either bar); persists `nav_tab_order`.
-    ReorderTabs { from: usize, to: usize },
+    /// A nav tab was dragged to index `to` of the new order (either bar);
+    /// persists `nav_tab_order`.
+    MoveTab {
+        tab: crate::widgets::NavView,
+        to: usize,
+    },
+    /// A tab drag began, or ended some way other than Escape.
+    TabDrag(bool),
+    /// Put the nav tabs back in the built-in order.
+    ResetTabOrder,
     /// Navigate to a view and populate its active filter. `for_browsing_pane`
     /// routes the change into the browsing panel's internal tab instead of
     /// the top pane (Queue stays put in split-view).

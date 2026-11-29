@@ -1889,6 +1889,7 @@ impl Nokkvi {
             open_menu: _,
             nav_focus: _,
             nav_press_held: _,
+            nav_tab_drag: _,
             browsing_panel: _,
             pane_focus: _,
             cross_pane_drag: _,
@@ -2166,6 +2167,7 @@ impl Nokkvi {
         self.open_menu = None;
         self.nav_focus = None;
         self.nav_press_held = false;
+        self.nav_tab_drag = false;
         self.browsing_panel = None;
         // With the panel gone, focus goes back to the queue pane, as at every
         // other place the panel closes.

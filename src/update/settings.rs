@@ -420,6 +420,9 @@ impl Nokkvi {
                 self.text_input_dialog.open_reset_hotkeys_confirmation();
                 Task::none()
             }
+            crate::views::SettingsAction::ResetTabOrder => Task::done(Message::Navigation(
+                crate::app_message::NavigationMessage::ResetTabOrder,
+            )),
             crate::views::SettingsAction::OpenDefaultPlaylistPicker => {
                 Task::done(Message::DefaultPlaylistPicker(
                     crate::widgets::default_playlist_picker::DefaultPlaylistPickerMessage::Open,

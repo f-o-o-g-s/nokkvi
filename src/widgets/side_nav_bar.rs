@@ -93,7 +93,7 @@ fn side_nav_tab_width() -> f32 {
 /// Data passed to the side nav bar for rendering
 pub(crate) struct SideNavBarData {
     pub current_view: NavView,
-    /// The tabs' order (`general.nav_tab_order`); dragging a tab changes it.
+    /// The tabs' order (`nav_tab_order`); dragging a tab changes it.
     pub tab_order: NavTabOrder,
     /// The keyboard-highlighted item (Focus Navigation), drawn as an inverted
     /// chip (`nav_tab_colors`).
@@ -249,7 +249,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
                    icon_path: &'static str,
                    is_active: bool,
                    is_focused: bool,
-                   on_press: NavBarMessage|
+                   on_press: Option<NavBarMessage>|
      -> Element<'_, NavBarMessage> {
         let display_mode = theme::nav_display_mode();
 
@@ -272,7 +272,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
         // of leaving a trailing dead zone below the last cell. `align_y` keeps
         // the centered glyph (icon / rotated label / stacked pair) anchored in
         // the middle of the now-taller cell.
-        mouse_area(
+        let tab = mouse_area(
             super::hover_overlay::HoverOverlay::new(
                 container(content)
                     .padding(0)
@@ -300,9 +300,12 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
             .border_radius(card_radius)
             .on_accent_surface(is_active),
         )
-        .on_press(on_press)
-        .interaction(iced::mouse::Interaction::Pointer)
-        .boxed()
+        .interaction(iced::mouse::Interaction::Pointer);
+        // The regular tabs pass `None`: their `DragStrip` owns the click.
+        match on_press {
+            Some(message) => tab.on_press(message).boxed(),
+            None => tab.boxed(),
+        }
     };
 
     // Separator line between tabs (horizontal rule in the vertical layout).
@@ -530,16 +533,15 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
         .width(Length::Fixed(nav_width))
         .height(Length::Fill);
     // The tabs ride in a vertical `DragStrip`: press and drag one up or down
-    // to move it (`ReorderTabs`). Each cell carries its trailing rule, and
+    // to move it (`MoveTab`). Each cell carries its trailing rule, and
     // the cell's inner spacing matches the strip's, so the gaps are the ones
     // the tabs had as direct children of this column. The strip takes one
     // `FillPortion(1)` share per tab, as the tabs did beside the Settings /
     // Editing cells.
-    let mut strip = super::drag_strip::DragStrip::new(super::drag_strip::StripAxis::Vertical)
+    let mut strip = super::nav_bar::tab_strip(super::drag_strip::StripAxis::Vertical)
         .spacing(stack_spacing)
         .width(Length::Fixed(nav_width))
-        .height(Length::FillPortion(super::nav_bar::TAB_COUNT_PORTION))
-        .on_reorder(|from, to| NavBarMessage::ReorderTabs { from, to });
+        .height(Length::FillPortion(super::nav_bar::TAB_COUNT_PORTION));
     for &view in data.tab_order.views() {
         let (label, icon_path) = view.tab();
         // No regular tab is active while editing — the editor cell carries the
@@ -552,7 +554,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
                     icon_path,
                     is_active,
                     nav_focus == Some(NavFocus::Tab(view)),
-                    NavBarMessage::SwitchView(view),
+                    None,
                 ),
                 is_rounded,
                 nav_width,
@@ -562,7 +564,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
         .spacing(stack_spacing)
         .width(Length::Fixed(nav_width))
         .height(Length::FillPortion(1));
-        strip = strip.push(cell.boxed());
+        strip = strip.push(view, cell.boxed());
     }
     tabs = tabs.push(strip.boxed());
 
@@ -581,7 +583,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
                     "assets/icons/pencil.svg",
                     editor_active,
                     false,
-                    NavBarMessage::SwitchToEditor,
+                    Some(NavBarMessage::SwitchToEditor),
                 ),
                 is_rounded,
                 nav_width,

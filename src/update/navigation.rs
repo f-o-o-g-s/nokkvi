@@ -304,21 +304,44 @@ impl Nokkvi {
         NavTabOrder::from_keys(&self.settings.nav_tab_order)
     }
 
-    /// Move a dragged nav tab and persist the new order. `from` / `to` index
-    /// the order as shown when the drop happened.
-    pub(crate) fn handle_reorder_nav_tabs(&mut self, from: usize, to: usize) -> Task<Message> {
+    /// Move a dragged nav tab to index `to` and persist the new order.
+    fn handle_move_nav_tab(&mut self, tab: widgets::NavView, to: usize) -> Task<Message> {
         let current = self.nav_tab_order();
-        let order = current.moved(from, to);
-        if order == current {
-            return Task::none();
+        let order = current.moved(tab, to);
+        if order != current {
+            debug!(" [NAV] {tab:?} moved to {to}: {:?}", order.views());
+            self.save_nav_tab_order(order);
         }
-        debug!(" [NAV] Tab moved {from} -> {to}: {:?}", order.views());
-        let keys = order.keys();
-        self.settings.nav_tab_order = keys.clone();
+        Task::none()
+    }
+
+    /// Whether `key` is the Escape that cancels a tab drag: the strip drops the
+    /// tab back itself, and the key does nothing else (it would clear the
+    /// search or leave Settings too, since a captured Escape still acts).
+    pub(crate) fn take_tab_drag_escape(&mut self, key: &iced::keyboard::Key) -> bool {
+        use iced::keyboard::{Key, key::Named};
+        matches!(key, Key::Named(Named::Escape)) && std::mem::take(&mut self.nav_tab_drag)
+    }
+
+    /// Put the nav tabs back in the built-in order (Settings > Interface).
+    fn handle_reset_nav_tab_order(&mut self) -> Task<Message> {
+        self.save_nav_tab_order(NavTabOrder::default());
+        self.toast_success("Tab order reset");
+        Task::none()
+    }
+
+    /// Show `order` and persist it. The built-in order is saved as an empty
+    /// list, so config.toml holds no line for it.
+    fn save_nav_tab_order(&mut self, order: NavTabOrder) {
+        let keys = if order == NavTabOrder::default() {
+            Vec::new()
+        } else {
+            order.keys()
+        };
+        self.settings.nav_tab_order.clone_from(&keys);
         self.shell_spawn("persist_nav_tab_order", move |shell| async move {
             shell.settings().set_nav_tab_order(keys).await
         });
-        Task::none()
     }
 
     /// Dispatch `NavigationMessage` variants to the per-variant handlers below.
@@ -332,7 +355,12 @@ impl Nokkvi {
         use crate::state::PendingExpand;
         match msg {
             NavigationMessage::SwitchView(view) => self.handle_switch_view(view),
-            NavigationMessage::ReorderTabs { from, to } => self.handle_reorder_nav_tabs(from, to),
+            NavigationMessage::MoveTab { tab, to } => self.handle_move_nav_tab(tab, to),
+            NavigationMessage::TabDrag(live) => {
+                self.nav_tab_drag = live;
+                Task::none()
+            }
+            NavigationMessage::ResetTabOrder => self.handle_reset_nav_tab_order(),
             NavigationMessage::NavigateAndFilter {
                 view,
                 filter,
