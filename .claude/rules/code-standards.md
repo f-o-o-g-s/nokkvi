@@ -29,19 +29,7 @@
 - One view per file, one service per file.
 - Complex views/services/handlers use directory modules (e.g., `views/settings/mod.rs`, `services/queue/mod.rs`, `update/hotkeys/mod.rs`).
 - Handler files in `update/` correspond 1:1 to views, plus specialized handlers for cross-cutting concerns. `ls src/update/` to see them.
-- `shell_task` / `shell_spawn` are methods on `Nokkvi` (`src/main.rs`) — they bridge UI handlers to async `AppService` work.
 - Shared action/entity/artwork-prefetch helpers live in `update/components/` — `ls` it rather than trusting a list here. For auth/session work: `session_expired_message(&anyhow::Error) -> Option<Message>` collapses the prior inline 401 downcasts, and `Nokkvi::reset_session_state(&mut self, SessionEnd) -> Task<Message>` is the single source for the full logout, session-expired and account-switch teardown (engine, task manager, session-bound state, modals; its exhaustive pattern lists what stays). `SessionEnd` is the one difference between them: `Ended` clears this account's saved tokens, `Parked` keeps them for the switch back.
-
-### File placement & naming
-
-| Convention | Example |
-|------------|---------|
-| View pages | `{Name}Page`, `{Name}Message`, `{Name}Action`, `{Name}ViewData` |
-| Update handlers | `update/{name}.rs` |
-| Backend services | `data/src/backend/{name}.rs` |
-| API endpoints | `data/src/services/api/{name}.rs` |
-| Domain types | `data/src/types/{name}.rs` |
-| Slot list widgets | `widgets/slot_list.rs` (rendering + `SlotListRowMetrics`), `slot_list_view.rs` (scroll), `slot_list_page.rs` (page state) |
 
 ## Core Requirements
 
@@ -52,13 +40,7 @@ Engine lock discipline, root-widget stability, immediate search, FFT `try_lock()
 
 ## Dependencies
 
-Discuss before adding new crates. The authoritative dependency list is the three Cargo.tomls (workspace root, data/, nokkvi-ipc/). nokkvi-ipc must stay iced-free — the client path links it before iced exists. `particle-milkdrop` + `particle-audio` (git, pinned; MilkDrop engine + analysis) are root-crate only: data/ and nokkvi-ipc/ stay free of both, and `cargo tree -i naga` / `cargo tree -i wgpu` must each show ONE version (the engine shares iced's wgpu). rfd is pinned to the xdg-portal backend only.
-
-**Nix flake**: `flake.nix` is community-contributed (PR #11) and nobody on the project runs Nix, so keep it in step by hand. A crate that links a system library or needs a native build tool (a `-sys` crate, `pkg-config`, `cmake`) also goes into `flake.nix`: libraries in `runtimeLibs`, tools in `nativeBuildInputs`. Add it there alongside the pacman line in CLAUDE.md and the AUR `PKGBUILD`. Dependencies and version come from `Cargo.lock`/`Cargo.toml` automatically. Code that needs a newer Rust than the nixpkgs pinned in `flake.lock` calls for a `nix flake update`. Verify flake changes in the `nixos/nix` Docker image: `git archive HEAD` into a scratch dir, mount it, enable `nix-command flakes`, and run `nix build path:/src#default`. Always mount the archive rather than the live tree, which would copy `target/` into the store.
-
-## Formatting
-
-- **All code must pass `cargo +nightly fmt --all`**. Config in `rustfmt.toml` (100-char max, crate-level import merging, std/external/crate import grouping). Nightly is required because of the unstable settings.
+Discuss before adding new crates. What each crate may link, the one-wgpu check and the `flake.nix` upkeep are in `dependencies.md`, which loads with a Cargo manifest or `flake.nix`.
 
 ## Testing & Verification
 
@@ -75,9 +57,7 @@ Config/persistence routing (config.toml vs theme files vs redb, ConfigKey varian
 ## Release & Versioning
 
 - **`Cargo.toml` version bumps go through `/package` only.** Editing the `version = ` line directly and committing skips the changelog generation, README freshness check, annotated-tag policy, and (on minor/major bumps) the prior-minor archive step. The full procedure lives at `.claude/skills/package/SKILL.md`; defer to it for any version-bump commit.
-- **Pre-commit scans for secrets.** nokkvi is a public repo, so `.githooks/pre-commit` runs `gitleaks git --pre-commit --staged --redact` over the staged changes and refuses the commit on a hit. `gitleaks` is an optional dev tool (`pacman -S gitleaks`) and the hook skips the scan when it is absent, so it is a convenience net per machine, not an enforced gate. Never route around a hit with `--no-verify` — clear the credential instead.
-- **Pre-commit enforces the archive step.** When a staged `Cargo.toml` shows a minor or major bump, `.githooks/pre-commit` refuses the commit if the previous minor's release blocks still live in `CHANGELOG.md` — they belong in `changelog-archive/CHANGELOG-X.Y.md`. The hook only runs when `core.hooksPath` points at `.githooks`; `/package` step 0 sets that idempotently, so a fresh clone gets the gate once the agent reaches step 0 (worktrees share the main checkout's git config and already have it).
-- **CI is the backstop, not the primary gate.** `.github/workflows/release.yml` re-runs the same archive check on tag push, but it fails late (after the tag is on origin). Rely on the pre-commit hook for early-catch; the CI gate is what catches `--no-verify` or out-of-`/package` bump paths.
+- **Never route around a `gitleaks` pre-commit hit with `--no-verify`**: clear the credential instead.
 
 ## Rule Maintenance
 
