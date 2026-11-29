@@ -54,6 +54,17 @@ pub(crate) const MENU_ITEM_HEIGHT: f32 = 28.0;
 /// Vertical padding applied above and below the menu's outermost border (px).
 pub(crate) const MENU_PADDING: f32 = 4.0;
 
+/// Thickness of the divider line between a menu's row groups (px).
+pub(crate) const MENU_SEPARATOR_HEIGHT: f32 = 1.0;
+
+/// Space kept above and below a divider line (px).
+pub(crate) const MENU_SEPARATOR_VPAD: f32 = 4.0;
+
+/// Total vertical space a divider takes: the line and the space around it.
+/// The hand-drawn menus (`hamburger_menu`, `player_modes_menu`) share it; a
+/// press there picks no row.
+pub(crate) const MENU_SEPARATOR_ROW_HEIGHT: f32 = MENU_SEPARATOR_HEIGHT + MENU_SEPARATOR_VPAD * 2.0;
+
 /// Drop-shadow elevation applied to every dropdown / kebab / right-click /
 /// popover menu surface — `context_menu`, `checkbox_dropdown` (incl. the
 /// library-selector popover), `hamburger_menu`, and `player_modes_menu`.

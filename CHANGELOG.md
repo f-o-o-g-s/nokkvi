@@ -35,6 +35,7 @@ All notable changes to this project will be documented in this file.
 - The Harbour scene animates at 60 fps on high-refresh displays, which cuts its CPU use while music plays.
 - A boosting equalizer curve now lowers the overall level by its largest boost, so presets like Bass Boost play about 5 dB quieter.
 - Changing the equalizer while music plays now fades to the new curve over 20 ms instead of switching at once.
+- The app menu keeps Settings and About in a group of their own, between dividers.
 
 ### Fixed
 

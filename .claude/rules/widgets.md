@@ -91,7 +91,7 @@ Custom `iced::advanced` seekable widget drawn in one of five `SeekbarStyle`s (`s
 | Visualizer | `visualizer/` | Pipeline + shader + wgsl modules (see `visualizer.md`) |
 | Drag Column | `drag_column.rs` | In-queue drag-and-drop reorder (multi-selection batch aware) |
 | Format Info | `format_info.rs` | Codec / bitrate split-string helper |
-| Hamburger Menu | `hamburger_menu.rs` | App menu (`MenuAction` is canonical: its `label()`, the row lists `ROWS` / `ROWS_WITH_TRAY` (Close to Tray, only while the tray icon is on, via `.close_to_tray(show)`) and one row-geometry fn feed the drawing, the height and the hit test, so a new entry is one variant plus its place in each list; the divider sits above the first window row, Close to Tray or Quit) |
+| Hamburger Menu | `hamburger_menu.rs` | App menu (`MenuAction` is canonical for `label()`; `GROUPS` / `GROUPS_WITH_TRAY` hold the order and the dividers, Close to Tray only while the tray icon is on, via `.close_to_tray(show)`. `rows()` / `dividers()` feed the drawing, the height and the hit test, so a new entry is one variant plus its place in each list. Dividers use `MENU_SEPARATOR_*` (`menu_constants.rs`, shared with the kebab) and, like the padding, capture a press and pick nothing. Opens below its trigger, or above it when there is no room below (the player bar), never over it unless the window is too short for either) |
 | Player Modes Menu | `player_modes_menu.rs` | Kebab-menu dropdown for culled mode toggles |
 | Search Bar | `search_bar.rs` | Centralized search input with integrated clear (a `text_field`: the clear button replaces the value from outside) |
 | Link Text | `link_text.rs` | Hover-underlined clickable text (tight hitbox, accent on hover) |

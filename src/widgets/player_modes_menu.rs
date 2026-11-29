@@ -35,7 +35,8 @@ use crate::{
     theme,
     widgets::{
         menu_constants::{
-            MENU_ITEM_HEIGHT, MENU_PADDING, MENU_PLAYER_MODES_WIDTH as MENU_WIDTH, MENU_SHADOW,
+            MENU_ITEM_HEIGHT, MENU_PADDING, MENU_PLAYER_MODES_WIDTH as MENU_WIDTH,
+            MENU_SEPARATOR_HEIGHT, MENU_SEPARATOR_ROW_HEIGHT, MENU_SEPARATOR_VPAD, MENU_SHADOW,
             MENU_TEXT_SIZE, menu_layer_bounds,
         },
         menu_dismiss,
@@ -63,11 +64,6 @@ const MENU_CHECK_GAP: f32 = 8.0;
 // overlay hand-draws via low-level `renderer.fill_quad` + `draw_svg`, so it
 // uses the imperative `draw` adapter rather than the `Element`-returning one
 // that `checkbox_dropdown` consumes.
-
-/// Total vertical space taken by a separator row (1px line + padding above/below).
-const SEPARATOR_HEIGHT: f32 = 1.0;
-const SEPARATOR_VPAD: f32 = 4.0;
-const SEPARATOR_ROW_HEIGHT: f32 = SEPARATOR_HEIGHT + SEPARATOR_VPAD * 2.0;
 
 // ============================================================================
 // Public API
@@ -167,7 +163,7 @@ impl<Message: Clone + 'static> PlayerModesMenu<Message> {
         for row in &self.rows {
             h += match row {
                 ModeMenuRow::Item(_) => MENU_ITEM_HEIGHT,
-                ModeMenuRow::Separator => SEPARATOR_ROW_HEIGHT,
+                ModeMenuRow::Separator => MENU_SEPARATOR_ROW_HEIGHT,
             };
         }
         h
@@ -351,7 +347,7 @@ impl<Message: Clone> MenuOverlay<'_, Message> {
             offsets.push(y);
             y += match row {
                 ModeMenuRow::Item(_) => MENU_ITEM_HEIGHT,
-                ModeMenuRow::Separator => SEPARATOR_ROW_HEIGHT,
+                ModeMenuRow::Separator => MENU_SEPARATOR_ROW_HEIGHT,
             };
         }
         offsets
@@ -500,14 +496,14 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOv
                 let row_y = bounds.y + offsets[i];
                 match row {
                     ModeMenuRow::Separator => {
-                        let sep_y = row_y + SEPARATOR_VPAD;
+                        let sep_y = row_y + MENU_SEPARATOR_VPAD;
                         renderer.fill_quad(
                             renderer::Quad {
                                 bounds: Rectangle {
                                     x: bounds.x + MENU_ROW_INSET,
                                     y: sep_y,
                                     width: bounds.width - MENU_ROW_INSET * 2.0,
-                                    height: SEPARATOR_HEIGHT,
+                                    height: MENU_SEPARATOR_HEIGHT,
                                 },
                                 ..Default::default()
                             },
@@ -661,7 +657,7 @@ mod tests {
             mode_menu_separator(),
             make_item("c", false),
         ]);
-        let expected = MENU_ITEM_HEIGHT * 3.0 + SEPARATOR_ROW_HEIGHT;
+        let expected = MENU_ITEM_HEIGHT * 3.0 + MENU_SEPARATOR_ROW_HEIGHT;
         assert_eq!(menu.menu_inner_height(), expected);
     }
 
@@ -703,7 +699,7 @@ mod tests {
 
         let a_top = MENU_PADDING;
         let separator_top = a_top + MENU_ITEM_HEIGHT;
-        let b_top = separator_top + SEPARATOR_ROW_HEIGHT;
+        let b_top = separator_top + MENU_SEPARATOR_ROW_HEIGHT;
         let c_top = b_top + MENU_ITEM_HEIGHT;
         let middle = MENU_ITEM_HEIGHT / 2.0;
 
