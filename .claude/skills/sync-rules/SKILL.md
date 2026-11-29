@@ -67,7 +67,7 @@ Hard rule: **do not expand CLAUDE.md.** New detail goes in a rule file; CLAUDE.m
 ## 7. Commit
 
 ```bash
-git add .claude/rules .claude/skills CLAUDE.md && git commit -m "chore(rules): sync agent rules and skills with current codebase"
+git add <each rule, skill or CLAUDE.md file this run rewrote> && git commit -m "chore(rules): sync agent rules and skills with current codebase"
 ```
 
-Stage only the audited paths — never `git add .claude/` wholesale (it would catch the tracked `.claude/settings.json`). Omit untouched paths from the `git add`. End the commit message at the subject. If nothing changed, skip the commit and say so.
+Stage each file this run rewrote by name: parallel sessions share this tree, so a directory-level `git add .claude/rules` takes their edits with it, and `git add .claude/` also catches the tracked `.claude/settings.json`. End the commit message at the subject. If nothing changed, skip the commit and say so.
