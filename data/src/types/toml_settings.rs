@@ -135,6 +135,8 @@ pub struct TomlSettings {
     /// Which icon family the UI renders (default `Phosphor`). Missing keys fill
     /// from the container `#[serde(default)]` -> `TomlSettings::default()`.
     pub icon_set: IconSet,
+    /// The nav tabs' order (tab keys); empty = the built-in order.
+    pub nav_tab_order: Vec<String>,
     pub horizontal_volume: bool,
     /// Whether the view-header toolbar auto-hides to a thin line until hovered
     /// or a sort/search shortcut is used (default true). Missing keys fill from
@@ -435,6 +437,7 @@ impl Default for TomlSettings {
             dynamic_visualizer: false,
             scrollbar_visibility: ScrollbarVisibility::default(),
             icon_set: IconSet::default(),
+            nav_tab_order: Vec::new(),
             horizontal_volume: false,
             autohide_toolbar: true,
             autohide_toolbar_height: 4,

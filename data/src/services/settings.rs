@@ -744,6 +744,11 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_nav_tab_order(&mut self, order: Vec<String>) -> Result<()> {
+        self.settings.player.nav_tab_order = order;
+        self.save()
+    }
+
     pub fn set_mini_player_show_volume(&mut self, enabled: bool) -> Result<()> {
         self.settings.player.mini_player_show_volume = enabled;
         self.save()
@@ -1687,6 +1692,7 @@ mod sentinel_roundtrip_tests {
             slot_text_links: true,                 // default false
             scrollbar_visibility: crate::types::player_settings::ScrollbarVisibility::Hidden, // default Always
             icon_set: crate::types::player_settings::IconSet::Lucide, // default Phosphor
+            nav_tab_order: vec!["radio".to_string(), "queue".to_string()], // default empty
 
             // Playback / crossfade
             crossfade_enabled: true,                          // default false
@@ -3151,6 +3157,7 @@ q = 2
         const RESIDUAL_KEYS: &[&str] = &[
             "interface.font_family",
             "interface.artwork_column_width_pct",
+            "interface.nav_tab_order",
             "playback.visualization_mode",
             "playback.sound_effects_enabled",
             "playback.sfx_volume",
@@ -3223,6 +3230,11 @@ q = 2
             "artwork_column_width_pct residual: {} vs {}",
             out.artwork_column_width_pct,
             src.artwork_column_width_pct
+        );
+        // nav_tab_order (Vec<String>, Interface).
+        assert_eq!(
+            out.nav_tab_order, src.nav_tab_order,
+            "nav_tab_order residual"
         );
         // 3. visualization_mode (Copy enum, Playback).
         assert_eq!(

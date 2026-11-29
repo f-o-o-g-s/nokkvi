@@ -27,6 +27,7 @@
   "slot_text_links": false,
   "scrollbar_visibility": "always",
   "icon_set": "phosphor",
+  "nav_tab_order": [],
   "crossfade_enabled": true,
   "lyrics_enabled": false,
   "lyrics_fetch_online": true,

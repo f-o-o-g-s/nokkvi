@@ -27,6 +27,10 @@
   "slot_text_links": true,
   "scrollbar_visibility": "hidden",
   "icon_set": "lucide",
+  "nav_tab_order": [
+    "radio",
+    "queue"
+  ],
   "crossfade_enabled": true,
   "lyrics_enabled": true,
   "lyrics_fetch_online": false,

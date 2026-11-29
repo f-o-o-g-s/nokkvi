@@ -185,6 +185,9 @@ fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
         widgets::NavBarMessage::SwitchView(nav_view) => {
             Message::Navigation(NavigationMessage::SwitchView(nav_view.into()))
         }
+        widgets::NavBarMessage::ReorderTabs { from, to } => {
+            Message::Navigation(NavigationMessage::ReorderTabs { from, to })
+        }
         widgets::NavBarMessage::SwitchToEditor => {
             Message::Navigation(NavigationMessage::SwitchView(View::PlaylistEditor))
         }
@@ -925,6 +928,7 @@ impl Nokkvi {
             let lib = self.library_filter_view_data();
             let side_data = widgets::SideNavBarData {
                 current_view: side_nav_view,
+                tab_order: self.nav_tab_order(),
                 nav_focus: self.nav_focus,
                 settings_open: self.current_view == View::Settings,
                 editor_session_active: self.playlist_editor.is_some(),
@@ -2265,6 +2269,7 @@ impl Nokkvi {
 
         let nav_bar_data = widgets::NavBarViewData {
             current_view: current_nav_view,
+            tab_order: self.nav_tab_order(),
             nav_focus: self.nav_focus,
             editor_session_active: self.playlist_editor.is_some(),
             editor_active: matches!(self.current_view, View::PlaylistEditor),

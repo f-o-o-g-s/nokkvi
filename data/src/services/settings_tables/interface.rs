@@ -609,6 +609,14 @@ define_settings! {
             read: |src, out| out.artwork_column_width_pct = src.artwork_column_width_pct,
             write: |ps, ts| ts.artwork_column_width_pct = ps.artwork_column_width_pct,
         },
+        // `nav_tab_order` persists from dragging a nav tab (the root
+        // `ReorderTabs` handler) — no UI row, like the width above.
+        NavTabOrder {
+            key: "interface.nav_tab_order",
+            toml_apply: |ts, p| p.nav_tab_order = ts.nav_tab_order.clone(),
+            read: |src, out| out.nav_tab_order = src.nav_tab_order.clone(),
+            write: |ps, ts| ts.nav_tab_order = ps.nav_tab_order.clone(),
+        },
     ]
 }
 

@@ -129,6 +129,11 @@ crate::player_settings_schema! {
     /// Phosphor on upgrade; pick `Lucide` to keep the original outline set.
     #[serde(default)]
     same icon_set: IconSet = IconSet::default(),
+    /// The nav tabs' order, as the tabs' keys (`queue`, `albums`, …), set by
+    /// dragging a tab along the bar. Empty = the built-in order; the UI drops
+    /// unknown keys and appends any tab the list misses.
+    #[serde(default)]
+    same nav_tab_order: Vec<String> = Vec::new(),
     /// Whether crossfade between tracks is enabled (default: true)
     #[serde(default = "default_true")]
     same crossfade_enabled: bool = true,

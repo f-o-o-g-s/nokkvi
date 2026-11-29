@@ -278,7 +278,7 @@ impl Nokkvi {
         debug!(" [NAV] {key:?} on the highlighted {focus:?}: {action:?}");
         match action {
             NavFocusKey::Move(forward) => {
-                let next = focus.step(forward);
+                let next = focus.step(forward, &self.nav_tab_order());
                 if next != focus {
                     self.sfx_engine.play(audio::SfxType::Tab);
                 }
