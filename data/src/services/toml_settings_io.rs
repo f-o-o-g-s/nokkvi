@@ -41,9 +41,16 @@ fn read_section<T: serde::de::DeserializeOwned>(section: &str) -> Result<Option<
 }
 
 /// Read the `[settings]` section from config.toml.
-/// Returns `None` if the file or section doesn't exist.
+/// Returns `None` if the file or section doesn't exist. A value that can't be
+/// read is its default ([`section_leniently`]): one typo must not turn light
+/// mode off with it.
 pub fn read_toml_settings() -> Result<Option<TomlSettings>> {
-    read_section::<TomlSettings>("settings")
+    let Some(value) = read_section::<toml::Value>("settings")? else {
+        return Ok(None);
+    };
+    let (settings, _) = section_leniently(TomlSection::Settings, &value, &TomlSettings::default())
+        .context("Failed to deserialize [settings] section")?;
+    Ok(Some(settings))
 }
 
 /// Read the `[visualizer]` section from config.toml, validated (range-clamped
@@ -104,69 +111,140 @@ pub struct TomlSections {
     pub views: Option<TomlViewPreferences>,
     /// Validated (range-clamped), same contract as [`read_toml_visualizer`].
     pub visualizer: Option<VisualizerConfig>,
-    /// Sections that are present but failed to deserialize (each already
+    /// Sections that are present but could not be read at all (each already
     /// warn-logged with its error). Their field above is `None`, which on its
     /// own would read the same as an absent section.
     pub malformed: Vec<TomlSection>,
+    /// Single values that could not be read, as `[section] key` (each already
+    /// warn-logged). They keep the current value; the rest of their section
+    /// loaded.
+    pub rejected: Vec<String>,
+}
+
+impl TomlSections {
+    /// What the user is told could not be loaded: whole sections, then values.
+    pub fn problems(&self) -> Vec<String> {
+        self.malformed
+            .iter()
+            .map(ToString::to_string)
+            .chain(self.rejected.iter().cloned())
+            .collect()
+    }
+}
+
+/// The values in effect, which a value that can't be read falls back to.
+#[derive(Debug, Default)]
+pub struct CurrentSections {
+    pub settings: TomlSettings,
+    pub hotkeys: std::collections::BTreeMap<String, String>,
+    pub views: TomlViewPreferences,
+}
+
+/// Deserialize a section, value by value when it fails as a whole: one wrongly
+/// typed value must cost that value only. The section is written back whole on
+/// the next save, so dropping it would take every other hand edit with it.
+/// A rejected key takes its value from `current`. Returns the rejected keys, or
+/// `Err` when nothing in it can be used.
+fn section_leniently<T>(
+    section: TomlSection,
+    value: &toml::Value,
+    current: &T,
+) -> std::result::Result<(T, Vec<String>), toml::de::Error>
+where
+    T: serde::de::DeserializeOwned + serde::Serialize,
+{
+    let whole = match value.clone().try_into::<T>() {
+        Ok(read) => return Ok((read, Vec::new())),
+        Err(e) => e,
+    };
+    let Some(table) = value.as_table() else {
+        return Err(whole);
+    };
+    let current = toml::Value::try_from(current).ok();
+    let mut usable = toml::Table::new();
+    let mut rejected = Vec::new();
+    for (key, value) in table {
+        let alone = toml::Table::from_iter([(key.clone(), value.clone())]);
+        match toml::Value::Table(alone).try_into::<T>() {
+            Ok(_) => {
+                usable.insert(key.clone(), value.clone());
+            }
+            Err(e) => {
+                tracing::warn!("Ignoring {section} {key} in config.toml: {e}");
+                rejected.push(format!("{section} {key}"));
+                if let Some(value) = current.as_ref().and_then(|c| c.get(key)) {
+                    usable.insert(key.clone(), value.clone());
+                }
+            }
+        }
+    }
+    if rejected.is_empty() {
+        return Err(whole);
+    }
+    Ok((toml::Value::Table(usable).try_into::<T>()?, rejected))
 }
 
 /// Read config.toml once and extract all four sections. Returns all-`None`
 /// sections when the file doesn't exist; errors only on a read failure or a
 /// file-level parse failure (which would have failed every per-section
 /// reader identically).
-pub fn read_all_toml_sections() -> Result<TomlSections> {
+pub fn read_all_toml_sections(current: &CurrentSections) -> Result<TomlSections> {
     let config_path = get_config_path().context("Failed to get config path")?;
     if !config_path.exists() {
         return Ok(TomlSections::default());
     }
     let content = std::fs::read_to_string(&config_path).context("Failed to read config.toml")?;
     let doc: toml::Value = toml::from_str(&content).context("Failed to parse config.toml")?;
-    Ok(sections_from_value(&doc))
+    Ok(sections_from_value(&doc, current))
 }
 
-/// Pure section extraction from an already-parsed document. A malformed
-/// SECTION degrades to `None` with a warn (matching how the manager treated
-/// a failed per-section reader) without poisoning its siblings.
-fn sections_from_value(doc: &toml::Value) -> TomlSections {
-    fn extract<T: serde::de::DeserializeOwned>(
+/// Pure section extraction from an already-parsed document. A value that can't
+/// be read keeps its `current` one ([`section_leniently`]); a SECTION that can't
+/// degrades to `None`. Both warn, and neither poisons anything else.
+/// `[visualizer]` is read whole: its writers edit single keys, so what it holds
+/// is never written over.
+fn sections_from_value(doc: &toml::Value, current: &CurrentSections) -> TomlSections {
+    fn extract<T: serde::de::DeserializeOwned + serde::Serialize>(
         doc: &toml::Value,
         section: TomlSection,
-        malformed: &mut Vec<TomlSection>,
+        current: &T,
+        into: &mut TomlSections,
     ) -> Option<T> {
-        let value = doc.get(section.table_name())?;
-        match value.clone().try_into() {
-            Ok(v) => Some(v),
+        match section_leniently(section, doc.get(section.table_name())?, current) {
+            Ok((read, rejected)) => {
+                into.rejected.extend(rejected);
+                Some(read)
+            }
             Err(e) => {
                 tracing::warn!("Error deserializing {section} from config.toml: {e}");
-                malformed.push(section);
+                into.malformed.push(section);
                 None
             }
         }
     }
 
-    let mut malformed = Vec::new();
-    let settings = extract::<TomlSettings>(doc, TomlSection::Settings, &mut malformed);
-    let hotkeys = extract::<std::collections::BTreeMap<String, String>>(
-        doc,
-        TomlSection::Hotkeys,
-        &mut malformed,
-    )
-    .map(|map| HotkeyConfig::from_toml_map_reporting(&map));
-    let hotkeys_normalized = hotkeys.as_ref().is_some_and(|(_, changed)| *changed);
-    let views = extract::<TomlViewPreferences>(doc, TomlSection::Views, &mut malformed);
-    let visualizer =
-        extract::<VisualizerConfig>(doc, TomlSection::Visualizer, &mut malformed).map(|mut v| {
-            v.validate();
-            v
-        });
-    TomlSections {
-        settings,
-        hotkeys: hotkeys.map(|(config, _)| config),
-        hotkeys_normalized,
-        views,
-        visualizer,
-        malformed,
+    let mut sections = TomlSections::default();
+    sections.settings = extract(doc, TomlSection::Settings, &current.settings, &mut sections);
+    if let Some(map) = extract(doc, TomlSection::Hotkeys, &current.hotkeys, &mut sections) {
+        let (config, normalized) = HotkeyConfig::from_toml_map_reporting(&map);
+        sections.hotkeys = Some(config);
+        sections.hotkeys_normalized = normalized;
     }
+    sections.views = extract(doc, TomlSection::Views, &current.views, &mut sections);
+    if let Some(value) = doc.get(TomlSection::Visualizer.table_name()) {
+        match value.clone().try_into::<VisualizerConfig>() {
+            Ok(mut visualizer) => {
+                visualizer.validate();
+                sections.visualizer = Some(visualizer);
+            }
+            Err(e) => {
+                let section = TomlSection::Visualizer;
+                tracing::warn!("Error deserializing {section} from config.toml: {e}");
+                sections.malformed.push(section);
+            }
+        }
+    }
+    sections
 }
 
 // =============================================================================
@@ -407,7 +485,7 @@ mod tests {
             "[settings]\nstart_view = \"Albums\"\n\n[hotkeys]\nswitch_to_settings = \"F1\"\n\n[views]\nqueue_sort = \"rating\"\n\n[visualizer]\nnoise_reduction = 0.42\n",
         )
         .unwrap();
-        let sections = super::sections_from_value(&doc);
+        let sections = super::sections_from_value(&doc, &Default::default());
         assert_eq!(sections.settings.expect("settings").start_view, "Albums");
         assert!(sections.hotkeys.is_some());
         assert_eq!(sections.views.expect("views").queue_sort, "rating");
@@ -423,7 +501,7 @@ mod tests {
     #[test]
     fn sections_from_value_tolerates_missing_and_malformed_sections() {
         let doc: toml::Value = toml::from_str("[settings]\nstart_view = \"Queue\"\n").unwrap();
-        let sections = super::sections_from_value(&doc);
+        let sections = super::sections_from_value(&doc, &Default::default());
         assert!(sections.settings.is_some());
         assert!(sections.hotkeys.is_none());
         assert!(sections.views.is_none());
@@ -432,7 +510,7 @@ mod tests {
         // settings malformed (wrong type), visualizer fine.
         let doc: toml::Value =
             toml::from_str("settings = 5\n\n[visualizer]\nopacity = 0.5\n").unwrap();
-        let sections = super::sections_from_value(&doc);
+        let sections = super::sections_from_value(&doc, &Default::default());
         assert!(
             sections.settings.is_none(),
             "malformed [settings] degrades to None"
@@ -446,17 +524,62 @@ mod tests {
     #[test]
     fn sections_from_value_reports_malformed_sections_only() {
         let absent: toml::Value = toml::from_str("[settings]\nstart_view = \"Queue\"\n").unwrap();
-        assert!(super::sections_from_value(&absent).malformed.is_empty());
+        assert!(
+            super::sections_from_value(&absent, &Default::default())
+                .malformed
+                .is_empty()
+        );
 
-        let broken: toml::Value = toml::from_str(
-            "[visualizer]\nopacity = \"loud\"\n\n[views]\nalbums_ascending = \"yes\"\n",
-        )
-        .unwrap();
-        let sections = super::sections_from_value(&broken);
+        let broken: toml::Value =
+            toml::from_str("views = 5\n\n[visualizer]\nopacity = \"loud\"\n").unwrap();
+        let sections = super::sections_from_value(&broken, &Default::default());
         assert!(sections.visualizer.is_none());
         assert_eq!(
             sections.malformed,
             vec![super::TomlSection::Views, super::TomlSection::Visualizer]
+        );
+    }
+
+    /// The reproduced bug: one wrongly typed value failed all of `[settings]`,
+    /// which startup then read as missing and wrote over.
+    #[test]
+    fn a_value_that_cant_be_read_costs_that_value_only() {
+        use crate::types::toml_settings::TomlSettings;
+
+        let doc: toml::Value = toml::from_str(
+            "[settings]\ncrossfade_duration_secs = 11\nseek_step_secs = \"ten\"\n\
+             start_view = \"Albums\"\n\n\
+             [hotkeys]\nswitch_to_settings = \"F1\"\nswitch_to_queue = 3\n\n\
+             [views]\nalbums_ascending = \"yes\"\nqueue_sort = \"rating\"\n",
+        )
+        .unwrap();
+        let current = super::CurrentSections {
+            settings: TomlSettings {
+                seek_step_secs: 42,
+                crossfade_duration_secs: 3,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let sections = super::sections_from_value(&doc, &current);
+
+        let settings = sections.settings.as_ref().expect("[settings]");
+        assert_eq!(settings.crossfade_duration_secs, 11);
+        assert_eq!(settings.start_view, "Albums");
+        assert_eq!(settings.seek_step_secs, 42, "keeps the current value");
+        assert_eq!(
+            sections.views.as_ref().expect("[views]").queue_sort,
+            "rating"
+        );
+        assert!(sections.hotkeys.is_some());
+        assert!(sections.malformed.is_empty());
+        assert_eq!(
+            sections.problems(),
+            vec![
+                "[settings] seek_step_secs",
+                "[hotkeys] switch_to_queue",
+                "[views] albums_ascending"
+            ]
         );
     }
 
@@ -657,7 +780,7 @@ volume_normalization = true
         assert!(text.contains("kind = \"high_shelf\""), "{text}");
 
         let parsed: toml::Value = toml::from_str(&text).expect("parse file");
-        let sections = super::sections_from_value(&parsed);
+        let sections = super::sections_from_value(&parsed, &Default::default());
         assert!(sections.malformed.is_empty());
         let back = sections.settings.expect("[settings] read");
         assert_eq!(back.eq_mode, s.eq_mode);
@@ -747,7 +870,7 @@ volume_normalization = true
         assert!(text.contains("name = \"HD 650\""), "{text}");
 
         let parsed: toml::Value = toml::from_str(&text).expect("parse file");
-        let sections = super::sections_from_value(&parsed);
+        let sections = super::sections_from_value(&parsed, &Default::default());
         assert!(sections.malformed.is_empty());
         let back = sections.settings.expect("[settings] read");
         assert_eq!(back.eq_profiles, s.eq_profiles);

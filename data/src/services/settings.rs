@@ -60,30 +60,18 @@ impl std::fmt::Debug for SettingsManager {
     }
 }
 
+/// Whether startup exports the redb settings to config.toml: the file parsed
+/// and simply has no `[settings]`. One that couldn't be read is the user's to
+/// fix, never ours to write over.
+fn needs_migration(sections: &Result<crate::services::toml_settings_io::TomlSections>) -> bool {
+    sections
+        .as_ref()
+        .is_ok_and(|s| s.settings.is_none() && s.malformed.is_empty() && s.rejected.is_empty())
+}
+
 impl SettingsManager {
     pub fn new(storage: StateStorage) -> Result<Self> {
-        // Phase 1: Try to read from config.toml (new source of truth) —
-        // one file read + one parse for all four sections (review #10).
-        let sections =
-            crate::services::toml_settings_io::read_all_toml_sections().unwrap_or_else(|e| {
-                tracing::warn!("Error reading config.toml: {e}");
-                Default::default()
-            });
-        let toml_settings = sections.settings;
-        let toml_hotkeys = sections.hotkeys;
-        let hotkeys_normalized = sections.hotkeys_normalized;
-        let toml_views = sections.views;
-        let toml_visualizer = sections.visualizer;
-
-        let has_toml = toml_settings.is_some();
-        tracing::debug!(
-            "⚙️ [SETTINGS] TOML sections: [settings]={}, [hotkeys]={}, [views]={}",
-            toml_settings.is_some(),
-            toml_hotkeys.is_some(),
-            toml_views.is_some()
-        );
-
-        // Phase 2: Load from redb (always needed for volume, playlist IDs, etc.)
+        // Phase 1: redb (always needed for volume, playlist IDs, etc.)
         let redb_settings =
             match storage.load::<UserSettings>(crate::services::storage_keys::USER_SETTINGS) {
                 Ok(Some(s)) => s,
@@ -99,49 +87,61 @@ impl SettingsManager {
                     defaults
                 }
             };
+        let mut manager = Self {
+            settings: redb_settings,
+            visualizer: crate::types::visualizer_config::VisualizerConfig::default(),
+            storage,
+            skip_toml_writes: false,
+        };
 
-        // Phase 3: Merge — TOML overrides redb for user-facing settings,
-        // redb retains volume, playlist IDs, and other runtime state.
-        let mut settings = redb_settings;
-
-        if let Some(ts) = toml_settings {
-            apply_toml_settings_to_internal(&ts, &mut settings.player);
+        // Phase 2: config.toml, the source of truth for user-facing settings
+        // (redb retains volume, playlist IDs and other runtime state). One file
+        // read + one parse for all four sections (review #10).
+        let sections = manager.read_sections();
+        if let Err(e) = &sections {
+            tracing::warn!("Error reading config.toml: {e}");
         }
-        if let Some(hk) = toml_hotkeys {
-            settings.hotkeys = hk;
+        let migrate = needs_migration(&sections);
+        let sections = sections.unwrap_or_default();
+        tracing::debug!(
+            "⚙️ [SETTINGS] TOML sections: [settings]={}, [hotkeys]={}, [views]={}",
+            sections.settings.is_some(),
+            sections.hotkeys.is_some(),
+            sections.views.is_some()
+        );
+        if let Some(ts) = sections.settings {
+            apply_toml_settings_to_internal(&ts, &mut manager.settings.player);
+        }
+        if let Some(hk) = sections.hotkeys {
+            manager.settings.hotkeys = hk;
         } else {
             // No `[hotkeys]` table: the redb copy is authoritative, and a
             // pre-upgrade blob has no key at all for an action added since it
             // was written. Bring it up to date in memory — the next settings
             // write persists it. Deliberately NOT written here: creating the
             // table would undo a user who deleted it on purpose.
-            settings.hotkeys.normalize();
+            manager.settings.hotkeys.normalize();
         }
-        if let Some(tv) = toml_views {
-            settings.views = tv.to_all_view_prefs().into();
+        if let Some(tv) = sections.views {
+            manager.settings.views = tv.to_all_view_prefs().into();
         }
+        manager.visualizer = sections.visualizer.unwrap_or_default();
 
-        let manager = Self {
-            settings,
-            visualizer: toml_visualizer.unwrap_or_default(),
-            storage,
-            skip_toml_writes: false,
-        };
-
-        // Phase 4a: the `[hotkeys]` table still names a default that has moved
+        // Phase 3a: the `[hotkeys]` table still names a default that has moved
         // (every `verbose_config = "on"` file written before the move does).
         // `normalize` already fixed it in memory; rewrite the section ONCE so
         // the file stops claiming something untrue. `write_atomic` registers
-        // the write, so the config watcher recognises it as ours.
-        if hotkeys_normalized {
+        // the write, so the config watcher recognises it as ours. A table with
+        // a value that can't be read is the user's to fix first.
+        if sections.hotkeys_normalized && sections.rejected.is_empty() {
             tracing::info!("[hotkeys] in config.toml named a moved default — rewriting it once");
             if let Err(e) = manager.write_hotkeys_toml() {
                 tracing::warn!("Failed to rewrite [hotkeys] after normalizing: {e}");
             }
         }
 
-        // Phase 4: Migration — if config.toml had no [settings], export redb values
-        if !has_toml {
+        // Phase 3b: Migration — if config.toml had no [settings], export redb values
+        if migrate {
             tracing::info!("No [settings] section in config.toml — migrating from redb");
             if let Err(e) = manager.write_all_toml() {
                 tracing::error!("Failed to migrate settings to config.toml: {e}");
@@ -149,6 +149,20 @@ impl SettingsManager {
         }
 
         Ok(manager)
+    }
+
+    /// Read config.toml over the settings now in effect.
+    fn read_sections(&self) -> Result<crate::services::toml_settings_io::TomlSections> {
+        crate::services::toml_settings_io::read_all_toml_sections(
+            &crate::services::toml_settings_io::CurrentSections {
+                settings: TomlSettings::from_player_settings_with_existing(
+                    &self.get_player_settings(),
+                    None,
+                ),
+                hotkeys: self.settings.hotkeys.to_toml_map(true),
+                views: TomlViewPreferences::from_all_view_prefs(&self.get_view_preferences()),
+            },
+        )
     }
 
     /// Test-only constructor — uses defaults for `UserSettings`, an
@@ -272,14 +286,16 @@ impl SettingsManager {
     /// A file that can't be read or parsed (e.g. saved mid-edit with a typo)
     /// returns `Err` and changes nothing: the current in-memory settings stay
     /// until the next save of a valid file triggers another reload. `Ok`
-    /// carries the sections that were present but malformed, which also kept
-    /// their current values. The caller reports both to the user.
-    pub fn reload_from_toml(
-        &mut self,
-    ) -> Result<Vec<crate::services::toml_settings_io::TomlSection>> {
+    /// carries the sections and single values that couldn't be read
+    /// ([`TomlSections::problems`]), which also kept their current values.
+    ///
+    /// [`TomlSections::problems`]: crate::services::toml_settings_io::TomlSections::problems
+    /// The caller reports both to the user.
+    pub fn reload_from_toml(&mut self) -> Result<Vec<String>> {
         // One file read + one parse for all four sections (the per-section
         // readers each re-parse the whole file).
-        self.apply_reloaded_sections(crate::services::toml_settings_io::read_all_toml_sections())
+        let sections = self.read_sections();
+        self.apply_reloaded_sections(sections)
     }
 
     /// The in-memory half of [`Self::reload_from_toml`], split out so tests
@@ -287,8 +303,9 @@ impl SettingsManager {
     fn apply_reloaded_sections(
         &mut self,
         sections: Result<crate::services::toml_settings_io::TomlSections>,
-    ) -> Result<Vec<crate::services::toml_settings_io::TomlSection>> {
+    ) -> Result<Vec<String>> {
         let sections = sections?;
+        let problems = sections.problems();
         if let Some(ts) = sections.settings {
             apply_toml_settings_to_internal(&ts, &mut self.settings.player);
         }
@@ -310,7 +327,7 @@ impl SettingsManager {
             self.visualizer = sections.visualizer.unwrap_or_default();
         }
         tracing::debug!(" [SETTINGS] Manager state hot-reloaded from config.toml");
-        Ok(sections.malformed)
+        Ok(problems)
     }
 
     // -------------------------------------------------------------------------
@@ -3968,9 +3985,29 @@ mod reload_tests {
         assert_eq!(*mgr.visualizer(), visualizer_before);
         assert_eq!(
             skipped,
-            vec![crate::services::toml_settings_io::TomlSection::Visualizer],
+            vec!["[visualizer]"],
             "the caller is told which section kept its values"
         );
+    }
+
+    #[test]
+    fn only_a_readable_file_without_settings_is_migrated() {
+        use crate::services::toml_settings_io::TomlSection;
+
+        assert!(super::needs_migration(&Ok(TomlSections::default())));
+        assert!(!super::needs_migration(&Ok(TomlSections {
+            settings: Some(crate::types::toml_settings::TomlSettings::default()),
+            ..TomlSections::default()
+        })));
+        assert!(!super::needs_migration(&Ok(TomlSections {
+            malformed: vec![TomlSection::Settings],
+            ..TomlSections::default()
+        })));
+        assert!(!super::needs_migration(&Ok(TomlSections {
+            rejected: vec!["[views] albums_ascending".into()],
+            ..TomlSections::default()
+        })));
+        assert!(!super::needs_migration(&Err(anyhow::anyhow!("syntax"))));
     }
 
     /// The counterpart that stays: a file that parses but has no

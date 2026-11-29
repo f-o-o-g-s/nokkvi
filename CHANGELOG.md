@@ -53,6 +53,8 @@ All notable changes to this project will be documented in this file.
 - Logging in to another server now follows that server's library updates instead of the previous server's.
 - Quit in the app menu and the tray now waits briefly for unfinished background work, as the window's X does.
 - With the nav bar hidden, the app menu opens above its button, so clicking the button again closes it.
+- A wrongly typed value in config.toml no longer makes nokkvi ignore and delete the settings beside it at startup.
+- A wrongly typed value in config.toml keeps its current value, and a reload's warning names it.
 
 ### Removed
 

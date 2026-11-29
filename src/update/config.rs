@@ -145,8 +145,9 @@ pub(crate) struct ReloadedSettings {
     pub(crate) vp: nokkvi_data::types::view_preferences::AllViewPreferences,
     pub(crate) hotkeys: nokkvi_data::types::hotkey_config::HotkeyConfig,
     pub(crate) settings: nokkvi_data::types::player_settings::LivePlayerSettings,
-    /// Sections present in config.toml but malformed; they kept their values.
-    pub(crate) skipped: Vec<nokkvi_data::services::toml_settings_io::TomlSection>,
+    /// Sections and single values config.toml holds that couldn't be read; they
+    /// kept their values.
+    pub(crate) skipped: Vec<String>,
 }
 
 /// Map a hot-reload result to its follow-up message. Whatever config.toml
@@ -167,16 +168,11 @@ pub(crate) fn settings_reload_message(result: anyhow::Result<ReloadedSettings>) 
             if reloaded.skipped.is_empty() {
                 return loaded;
             }
-            // Each section's deserialize error is already in the log.
-            let sections = reloaded
-                .skipped
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
+            // Each one's deserialize error is already in the log.
+            let skipped = reloaded.skipped.join(", ");
             Message::Toast(ToastMessage::PushThen(
                 Toast::new(
-                    format!("Couldn't load {sections} from config.toml, kept the current values"),
+                    format!("Couldn't load {skipped} from config.toml, kept the current values"),
                     ToastLevel::Warning,
                 ),
                 Box::new(loaded),

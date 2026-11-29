@@ -1294,9 +1294,7 @@ fn light_mode_write_rebuilds_cached_entries_against_new_atomic() {
 // A hand edit that config.toml can't apply keeps the current values; the
 // toast is how the user learns their edit didn't take.
 
-fn reloaded_settings(
-    skipped: Vec<nokkvi_data::services::toml_settings_io::TomlSection>,
-) -> crate::update::config::ReloadedSettings {
+fn reloaded_settings(skipped: Vec<String>) -> crate::update::config::ReloadedSettings {
     crate::update::config::ReloadedSettings {
         vp: nokkvi_data::types::toml_views::TomlViewPreferences::default().to_all_view_prefs(),
         hotkeys: nokkvi_data::types::hotkey_config::HotkeyConfig::default(),
@@ -1332,13 +1330,11 @@ fn hot_reload_parse_error_toasts_where_the_error_is() {
 
 #[test]
 fn hot_reload_with_malformed_sections_toasts_then_applies_the_rest() {
-    use nokkvi_data::services::toml_settings_io::TomlSection;
-
     use crate::app_message::{Message, ToastMessage};
 
     let msg = crate::update::config::settings_reload_message(Ok(reloaded_settings(vec![
-        TomlSection::Settings,
-        TomlSection::Visualizer,
+        "[settings] start_view".into(),
+        "[visualizer]".into(),
     ])));
 
     let Message::Toast(ToastMessage::PushThen(toast, next)) = msg else {
@@ -1346,8 +1342,8 @@ fn hot_reload_with_malformed_sections_toasts_then_applies_the_rest() {
     };
     assert_eq!(toast.level, ToastLevel::Warning);
     assert!(
-        toast.message.contains("[settings]") && toast.message.contains("[visualizer]"),
-        "the toast names each skipped section: {}",
+        toast.message.contains("[settings] start_view") && toast.message.contains("[visualizer]"),
+        "the toast names each skipped section and value: {}",
         toast.message
     );
     assert!(matches!(*next, Message::SettingsReloadDataLoaded(..)));

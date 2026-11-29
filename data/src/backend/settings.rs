@@ -88,9 +88,7 @@ impl SettingsService {
 
     /// Reload settings from config.toml. See
     /// [`SettingsManager::reload_from_toml`] for the `Ok` / `Err` contract.
-    pub async fn reload_from_toml(
-        &self,
-    ) -> anyhow::Result<Vec<crate::services::toml_settings_io::TomlSection>> {
+    pub async fn reload_from_toml(&self) -> anyhow::Result<Vec<String>> {
         let mut sm = self.settings_manager.lock().await;
         sm.reload_from_toml()
     }
