@@ -76,8 +76,8 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
                 "Navigation",
             )
             .with_subtitle(
-                "Drag a tab along the top bar or sidebar to move it. This puts them back: \
-                 Queue, Albums, Artists, Songs, Genres, Playlists, Radio.",
+                "Puts the tabs back in their original order. Drag a tab along the top bar or \
+                 sidebar to move it; number keys keep their views.",
             ),
             "Press Enter",
             "Press Enter",

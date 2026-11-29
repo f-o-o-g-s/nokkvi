@@ -24,6 +24,9 @@ All notable changes to this project will be documented in this file.
 - The `nokkvi switch-account user@server` command switches to a saved account.
 - `nokkvi status` reports the account in use.
 - The app menu has Close to Tray above Quit while the tray icon is on.
+- Drag a tab along the top bar or sidebar to move it, and the order is kept across restarts.
+- Escape while dragging a tab puts it back where it was.
+- Settings → Interface → Reset Tab Order puts the tabs back in their original order.
 
 ### Changed
 
@@ -36,6 +39,7 @@ All notable changes to this project will be documented in this file.
 - A boosting equalizer curve now lowers the overall level by its largest boost, so presets like Bass Boost play about 5 dB quieter.
 - Changing the equalizer while music plays now fades to the new curve over 20 ms instead of switching at once.
 - The app menu keeps Settings and About in a group of their own, between dividers.
+- A tab in the top bar or sidebar opens when the mouse button is released instead of when it is pressed.
 
 ### Fixed
 

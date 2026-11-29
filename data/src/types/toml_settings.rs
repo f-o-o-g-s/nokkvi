@@ -17,7 +17,8 @@ use crate::{
             ScrollbarVisibility, SeekbarStyle, SlotRowHeight, StreamFormat, StreamMaxBitrate,
             StripClickAction, TheaterControls, TrackArtwork, TrackInfoDisplay, VerboseConfig,
             VisualizationMode, VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
-            deserialize_rounded_mode_with_bool_compat, deserialize_verbose_config_with_bool_compat,
+            deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
+            deserialize_verbose_config_with_bool_compat,
         },
         view_columns::ViewColumns,
     },
@@ -136,6 +137,7 @@ pub struct TomlSettings {
     /// from the container `#[serde(default)]` -> `TomlSettings::default()`.
     pub icon_set: IconSet,
     /// The nav tabs' order (tab keys); empty = the built-in order.
+    #[serde(deserialize_with = "deserialize_string_list_lenient")]
     pub nav_tab_order: Vec<String>,
     pub horizontal_volume: bool,
     /// Whether the view-header toolbar auto-hides to a thin line until hovered
@@ -588,6 +590,24 @@ mod tests {
     /// `Default` impl, this fails — that field would silently drift when the
     /// sparse writer omits it. (This guard caught `strip_separator` flipping
     /// Slash → Dot.)
+    /// A hand-written `nav_tab_order` of the wrong type must not fail the
+    /// section it sits in.
+    #[test]
+    fn a_wrongly_typed_tab_order_keeps_the_rest_of_the_section() {
+        for (written, read) in [
+            ("\"radio, queue\"", vec![]),
+            ("7", vec![]),
+            ("[1, 2]", vec![]),
+            ("[\"radio\", 3]", vec!["radio"]),
+            ("[\"radio\", \"queue\"]", vec!["radio", "queue"]),
+        ] {
+            let text = format!("crossfade_duration_secs = 11\nnav_tab_order = {written}\n");
+            let parsed: TomlSettings = toml::from_str(&text).expect(written);
+            assert_eq!(parsed.nav_tab_order, read, "{written}");
+            assert_eq!(parsed.crossfade_duration_secs, 11, "{written}");
+        }
+    }
+
     #[test]
     fn empty_table_deserializes_to_struct_default() {
         let empty: TomlSettings = toml::from_str("").expect("deserialize empty [settings]");

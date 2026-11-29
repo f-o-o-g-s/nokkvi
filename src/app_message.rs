@@ -861,10 +861,8 @@ pub enum NavigationMessage {
         tab: crate::widgets::NavView,
         to: usize,
     },
-    /// A tab drag began, or ended some way other than Escape.
-    TabDrag(bool),
-    /// Put the nav tabs back in the built-in order.
-    ResetTabOrder,
+    /// The Escape being pressed dropped a dragged tab back.
+    TabDragCancelled,
     /// Navigate to a view and populate its active filter. `for_browsing_pane`
     /// routes the change into the browsing panel's internal tab instead of
     /// the top pane (Queue stays put in split-view).

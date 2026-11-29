@@ -85,9 +85,6 @@ impl Nokkvi {
                 // Any left click ends keyboard focus on the nav bar (a click on
                 // a tab switches the view, which clears it too).
                 self.nav_focus = None;
-                // A tab drag whose bar went away mid-drag (theater, the layout)
-                // never reports its end; a new press means it is over.
-                self.nav_tab_drag = false;
                 self.handle_cross_pane_drag_pressed()
             }
             CrossPaneDragMessage::Moved(pos) => self.handle_cross_pane_drag_moved(pos),

@@ -13,7 +13,7 @@ use crate::{
             StripClickAction, StripSeparator, TheaterControls, TrackArtwork, TrackInfoDisplay,
             VerboseConfig, VisualizationMode, VolumeNormalizationMode,
             deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
-            deserialize_verbose_config_with_bool_compat,
+            deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
         },
         queue::{QueueSortPreferences, SortPreferences},
         queue_sort_mode::QueueSortMode,
@@ -132,7 +132,7 @@ crate::player_settings_schema! {
     /// The nav tabs' order, as the tabs' keys (`queue`, `albums`, …), set by
     /// dragging a tab along the bar. Empty = the built-in order; the UI drops
     /// unknown keys and appends any tab the list misses.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_string_list_lenient")]
     same nav_tab_order: Vec<String> = Vec::new(),
     /// Whether crossfade between tracks is enabled (default: true)
     #[serde(default = "default_true")]

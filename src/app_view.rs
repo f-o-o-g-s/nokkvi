@@ -188,8 +188,8 @@ fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
         widgets::NavBarMessage::MoveTab { tab, to } => {
             Message::Navigation(NavigationMessage::MoveTab { tab, to })
         }
-        widgets::NavBarMessage::TabDrag(live) => {
-            Message::Navigation(NavigationMessage::TabDrag(live))
+        widgets::NavBarMessage::TabDragCancelled => {
+            Message::Navigation(NavigationMessage::TabDragCancelled)
         }
         widgets::NavBarMessage::SwitchToEditor => {
             Message::Navigation(NavigationMessage::SwitchView(View::PlaylistEditor))
@@ -2800,7 +2800,7 @@ mod tests {
     /// 7 overlapping variants.
     #[test]
     fn nav_view_to_view_round_trips() {
-        for &nav in widgets::NavView::ALL {
+        for nav in widgets::NavView::ALL {
             let v: View = nav.into();
             let back: Option<widgets::NavView> = v.into();
             assert_eq!(back, Some(nav), "round-trip failed for {nav:?}");

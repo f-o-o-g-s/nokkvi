@@ -112,32 +112,48 @@ mod nav_tab_order {
     fn reset_puts_the_built_in_order_back() {
         let mut app = test_app();
         move_tab(&mut app, NavView::Songs, 0);
-        let _ = app.update(Message::Navigation(NavigationMessage::ResetTabOrder));
+        app.handle_reset_nav_tab_order();
         assert!(app.settings.nav_tab_order.is_empty());
         assert_eq!(app.nav_tab_order(), NavTabOrder::default());
     }
 
+    /// The row acts on one click, and people will click it to read it.
     #[test]
-    fn escape_in_a_drag_only_cancels_the_drag() {
+    fn reset_with_nothing_to_reset_says_so() {
+        let mut app = test_app();
+        app.handle_reset_nav_tab_order();
+        let toast = app.toast.toasts.back().map(|t| t.message.clone());
+        assert_eq!(
+            toast.as_deref(),
+            Some("The tabs are already in their original order")
+        );
+    }
+
+    #[test]
+    fn loaded_settings_bring_the_order() {
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let mut app = test_app();
+        let _ = app.handle_player_settings_loaded(crate::app_message::LivePlayerSettings {
+            nav_tab_order: keys(&["songs"]),
+            ..Default::default()
+        });
+        assert_eq!(app.nav_tab_order().views()[0], NavView::Songs);
+    }
+
+    #[test]
+    fn the_escape_that_cancelled_a_drag_does_nothing_else() {
         let mut app = test_app();
         app.screen = Screen::Home;
         // Theater's own Escape, the one whose effect lands in this update.
         app.theater.active = true;
-        let _ = app.update(Message::Navigation(NavigationMessage::TabDrag(true)));
+        let _ = app.update(Message::Navigation(NavigationMessage::TabDragCancelled));
+        // iced hands the button press of the same batch over in between.
+        let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Pressed));
         escape(&mut app);
-        assert!(!app.nav_tab_drag);
         assert!(app.theater.active);
         // The next one is an ordinary Escape again.
         escape(&mut app);
         assert!(!app.theater.active);
-    }
-
-    #[test]
-    fn a_press_clears_a_drag_that_never_reported_its_end() {
-        let mut app = test_app();
-        let _ = app.update(Message::Navigation(NavigationMessage::TabDrag(true)));
-        let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Pressed));
-        assert!(!app.nav_tab_drag);
     }
 
     #[test]
@@ -158,10 +174,16 @@ mod nav_tab_order {
     }
 
     #[test]
+    fn a_hand_edited_key_takes_any_case_and_the_clis_name() {
+        let order = NavTabOrder::from_keys(&keys(&[" Radios", "SONGS"]));
+        assert_eq!(order.views()[..2], [NavView::Radios, NavView::Songs]);
+    }
+
+    #[test]
     fn every_tab_key_round_trips() {
         for view in NavView::ALL {
             let order = NavTabOrder::from_keys(&[view.key().to_string()]);
-            assert_eq!(order.views()[0], *view, "{}", view.key());
+            assert_eq!(order.views()[0], view, "{}", view.key());
         }
         assert_eq!(
             NavTabOrder::from_keys(&NavTabOrder::default().keys()),

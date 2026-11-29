@@ -101,6 +101,37 @@ impl SeekbarStyle {
     }
 }
 
+/// Field-level shim for a list of names a user may write by hand: what isn't a
+/// string is dropped and what isn't a list reads as empty, because one wrongly
+/// typed value fails the whole `[settings]` section.
+pub fn deserialize_string_list_lenient<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Item {
+        Text(String),
+        Other(serde::de::IgnoredAny),
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Repr {
+        List(Vec<Item>),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Repr::deserialize(deserializer)? {
+        Repr::List(items) => items
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Text(text) => Some(text),
+                Item::Other(_) => None,
+            })
+            .collect(),
+        Repr::Other(_) => Vec::new(),
+    })
+}
+
 /// Field-level shim used by `#[serde(deserialize_with = ...)]` on the
 /// `rounded_mode` fields of [`PersistedPlayerSettings`] and [`TomlSettings`].
 ///
