@@ -298,15 +298,11 @@ impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for Hambur
         }
 
         let bounds = layout.bounds();
-        // Position the menu below the icon, right-aligned
-        let position = Point::new(
-            bounds.x + bounds.width + translation.x,
-            bounds.y + bounds.height + translation.y,
-        );
+        let trigger = bounds + translation;
 
         let rows = menu_rows(self.close_to_tray);
         vec![overlay::Element::new(Box::new(MenuOverlay {
-            bounds: menu_bounds(position, window, rows),
+            bounds: menu_bounds(trigger, window, rows),
             rows,
             on_action: &self.on_action,
             on_open_change: &self.on_open_change,
@@ -406,29 +402,30 @@ fn item_at(bounds: Rectangle, rows: &[MenuAction], point: Point) -> Option<MenuA
     rows.get((relative_y / MENU_ITEM_HEIGHT) as usize).copied()
 }
 
+/// The gap (px) kept to the trigger when the menu opens above it, the same as
+/// the player bar's kebab menu keeps.
+const ABOVE_GAP: f32 = 4.0;
+
 /// The visible rectangle of the menu of `rows`: right-aligned under the
-/// trigger whose bottom-right corner is `position`, clamped into the `window`.
-fn menu_bounds(position: Point, window: Size, rows: &[MenuAction]) -> Rectangle {
+/// `trigger`, held inside the `window`. Without room below (the player bar's
+/// button) it opens above the trigger instead: pushed up over the trigger, it
+/// would take the click meant to close it. Only a window too short for either
+/// side makes the two overlap.
+fn menu_bounds(trigger: Rectangle, window: Size, rows: &[MenuAction]) -> Rectangle {
     let height = menu_height(rows);
-    // Right-align: position.x is the right edge of the icon button
-    let mut x = position.x - MENU_WIDTH;
-    let y = position.y;
-
-    // Clamp to viewport
-    if x < 0.0 {
-        x = 0.0;
-    }
-    if x + MENU_WIDTH > window.width {
-        x = window.width - MENU_WIDTH;
-    }
-
-    let clamped_y = if y + height > window.height {
-        (window.height - height).max(0.0)
+    let x = (trigger.x + trigger.width - MENU_WIDTH)
+        .min(window.width - MENU_WIDTH)
+        .max(0.0);
+    let below = trigger.y + trigger.height;
+    let above = trigger.y - ABOVE_GAP - height;
+    let y = if below + height <= window.height {
+        below
+    } else if above >= 0.0 {
+        above
     } else {
-        y
+        (window.height - height).max(0.0)
     };
-
-    Rectangle::new(Point::new(x, clamped_y), Size::new(MENU_WIDTH, height))
+    Rectangle::new(Point::new(x, y), Size::new(MENU_WIDTH, height))
 }
 
 impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOverlay<'_, Message> {
@@ -613,6 +610,63 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOv
 mod tests {
     use super::*;
 
+    const WINDOW: Size = Size::new(1280.0, 720.0);
+
+    /// The button at the head of the top nav bar.
+    const TOP_TRIGGER: Rectangle = Rectangle {
+        x: 4.0,
+        y: 4.0,
+        width: 32.0,
+        height: 28.0,
+    };
+
+    /// The button in the player bar, along the window's bottom edge.
+    const PLAYER_BAR_TRIGGER: Rectangle = Rectangle {
+        x: 1220.0,
+        y: 662.0,
+        width: 44.0,
+        height: 44.0,
+    };
+
+    /// In the player bar there is no room below the button. The menu used to
+    /// be pushed up over it, so the click meant to close the menu picked the
+    /// row under the pointer (Close to Tray, or Quit on the lower half).
+    #[test]
+    fn a_trigger_at_the_bottom_opens_the_menu_above_itself() {
+        for rows in [menu_rows(false), menu_rows(true)] {
+            let menu = menu_bounds(PLAYER_BAR_TRIGGER, WINDOW, rows);
+            assert_eq!(menu.y + menu.height, PLAYER_BAR_TRIGGER.y - 4.0);
+            assert_eq!(
+                menu.x + menu.width,
+                PLAYER_BAR_TRIGGER.x + PLAYER_BAR_TRIGGER.width
+            );
+            assert!(menu.intersection(&PLAYER_BAR_TRIGGER).is_none());
+        }
+    }
+
+    #[test]
+    fn a_trigger_at_the_top_drops_the_menu_below_itself() {
+        for rows in [menu_rows(false), menu_rows(true)] {
+            let menu = menu_bounds(TOP_TRIGGER, WINDOW, rows);
+            assert_eq!(menu.y, TOP_TRIGGER.y + TOP_TRIGGER.height);
+            assert_eq!(menu.x, 0.0, "held inside the window's left edge");
+        }
+    }
+
+    /// Too short to hold the menu on either side of the button: it stays
+    /// inside the window rather than running off an edge.
+    #[test]
+    fn a_window_too_short_for_either_side_still_holds_the_menu() {
+        let rows = menu_rows(true);
+        let window = Size::new(1280.0, menu_height(rows) + 20.0);
+        let trigger = Rectangle {
+            y: window.height - 58.0,
+            ..PLAYER_BAR_TRIGGER
+        };
+        let menu = menu_bounds(trigger, window, rows);
+        assert!(menu.y >= 0.0 && menu.y + menu.height <= window.height);
+    }
+
     /// The menu of `rows` drawn at a fixed place.
     fn menu(rows: &[MenuAction]) -> Rectangle {
         Rectangle {
@@ -713,10 +767,7 @@ mod tests {
             let menu = menu(rows);
             let last_bottom = item_top(menu.y, rows, rows.len() - 1) + MENU_ITEM_HEIGHT;
             assert_eq!(last_bottom + MENU_PADDING, menu.y + menu.height);
-            assert_eq!(
-                menu_bounds(Point::new(400.0, 40.0), Size::new(800.0, 600.0), rows).height,
-                menu.height
-            );
+            assert_eq!(menu_bounds(TOP_TRIGGER, WINDOW, rows).height, menu.height);
         }
     }
 }
