@@ -2399,3 +2399,37 @@ fn add_group_is_refused_while_the_form_is_locked() {
     );
     assert_eq!(s.rules.max_depth(), 2, "depth unchanged");
 }
+
+/// A number the tab order opens is a view key to the rules editor, bound or
+/// free: it does what the same number does with the setting off.
+#[test]
+fn a_number_by_tab_order_is_a_view_key_here_too() {
+    use nokkvi_data::types::hotkey_config::{HotkeyAction, KeyCode, KeyCombo};
+
+    let press_two = |follow: bool| {
+        let mut app = capable_app();
+        open_edit(&mut app);
+        if follow {
+            app.settings.number_keys_follow_tab_order = true;
+            app.hotkey_config.set_binding(
+                HotkeyAction::SwitchToAlbums,
+                KeyCombo {
+                    shift: true,
+                    ..KeyCombo::key(KeyCode::Char('y'))
+                },
+            );
+        }
+        let before = app.current_view;
+        let _ = app.handle_raw_key_event(
+            iced::keyboard::Key::Character("2".into()),
+            None,
+            iced::keyboard::Modifiers::default(),
+            iced::event::Status::Ignored,
+        );
+        (before, app.current_view, app.playlist_editor.is_some())
+    };
+
+    let off = press_two(false);
+    assert_ne!(off.0, off.1, "a view key acts in a rules session");
+    assert_eq!(press_two(true), off);
+}

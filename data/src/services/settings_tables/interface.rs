@@ -91,7 +91,7 @@ define_settings! {
                 category: "Layout",
                 subtitle: Some(
                     "On: 1 to 7 open the first to seventh tab, wherever you dragged them. Off: each \
-                     number keeps its view. Keys you rebound to anything else never change.",
+                     number keeps its view. A number bound to anything but a tab keeps it.",
                 ),
                 default: false,
                 read_field: |d| d.number_keys_follow_tab_order,

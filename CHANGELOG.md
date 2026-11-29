@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 
 - Settings → Interface → Number Keys Follow Tab Order makes 1 to 7 open the first to seventh tab, wherever you dragged them.
 - With number keys following the tab order, a tab on any other key keeps its view.
-- With number keys following the tab order, a number you bound to another action keeps it.
+- With number keys following the tab order, a number bound to something other than a tab keeps it.
 
 ### Changed
 

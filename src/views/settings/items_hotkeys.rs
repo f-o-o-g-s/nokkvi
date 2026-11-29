@@ -24,10 +24,11 @@ pub(crate) fn key_to_hotkey_action(key: &str) -> Option<HotkeyAction> {
 /// The keys a hotkey row takes, in every row's subtitle but a shadowed one's.
 const REBIND_KEYS: &str = "Enter to rebind · Esc cancel · Del reset";
 
-/// What a view row's number opens while the number keys follow the tab order,
-/// and the view's own number when it is a different one. `None` for a row on
-/// any other key, and for a number another action took (the shadowed line
-/// covers that row).
+/// The numbers a view row is about while the number keys follow the tab order:
+/// what the number it is bound to opens, and the number that opens the view
+/// itself, its tab's place (named for a row on any other key too, since a free
+/// number works with no row of its own). `None` when there is neither: not a
+/// tab's row, or another action holds the numbers.
 fn tab_number_note(
     config: &HotkeyConfig,
     action: HotkeyAction,
@@ -36,24 +37,33 @@ fn tab_number_note(
     let opens = |combo: &KeyCombo| by_tab_order(combo, config.lookup_combo(combo), order);
     let view = NavView::from_hotkey_action(action)?;
     let bound = config.get_binding(&action);
-    let tab = numbered_tab(&bound, order)?;
-    if opens(&bound) != Some(tab.hotkey_action()) {
-        return None;
-    }
-    let mut note = format!(
-        "Number keys follow the tab order: {} opens {}",
-        bound.display(),
-        tab.tab().0
-    );
     let own = (1..)
         .zip(order.views())
         .find(|(_, v)| **v == view)
         .map(|(number, _)| number_key(number))?;
-    if own != bound && opens(&own) == Some(action) {
-        note.push_str(&format!(", {} opens {}", own.display(), view.tab().0));
+
+    let on_number = numbered_tab(&bound, order).map(NavView::hotkey_action);
+    if on_number.is_some() && opens(&bound) != on_number {
+        return None;
     }
-    note.push('.');
-    Some(note)
+    let mut parts = Vec::new();
+    if let Some(opened) = on_number {
+        parts.push((bound.clone(), opened));
+    }
+    if own != bound && opens(&own) == Some(action) {
+        parts.push((own, action));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = parts
+        .iter()
+        .map(|(key, opened)| format!("{} opens {}", key.display(), opened.display_name()))
+        .collect();
+    Some(format!(
+        "Number keys follow the tab order: {}.",
+        parts.join(", ")
+    ))
 }
 
 /// The subtitle for one hotkey row.
@@ -62,6 +72,9 @@ fn tab_number_note(
 /// with no marker at all, and the only notice was a `warn!` in the log. When
 /// that is the case the line leads with it, because the usual rebind hint is
 /// advice the user cannot act on until the collision is settled.
+///
+/// `tab_numbers` is the tab order while the number keys follow it: a tab's row
+/// then leads with what its numbers open ([`tab_number_note`]).
 ///
 /// "Rebind one of the two" names both rows deliberately. On the canonical
 /// shadowed row — one sitting on its own newly-shipped default, which is the
@@ -77,13 +90,16 @@ fn hotkey_subtitle(
     tab_numbers: Option<&NavTabOrder>,
 ) -> String {
     if let Some(note) = tab_numbers.and_then(|order| tab_number_note(config, *action, order)) {
-        return format!("{note} {REBIND_KEYS}");
+        return format!("{note} {REBIND_KEYS} — {}", action.description());
     }
     match config.shadowed_by(action) {
         Some(winner) => format!(
             "Does nothing right now: {} fires {}. Rebind one of the two.",
             config.get_binding(action).display(),
-            winner.display_name()
+            tab_numbers
+                .and_then(|order| by_tab_order(&config.get_binding(action), Some(winner), order))
+                .unwrap_or(winner)
+                .display_name()
         ),
         None => format!("{REBIND_KEYS} — {}", action.description()),
     }
@@ -258,7 +274,7 @@ mod tests {
     fn a_tab_row_on_a_number_says_what_the_number_opens() {
         let config = HotkeyConfig::default();
         let subtitle = hotkey_subtitle(&config, &HotkeyAction::SwitchToQueue, Some(&dragged()));
-        assert!(subtitle.contains("1 opens Radio"), "got {subtitle:?}");
+        assert!(subtitle.contains("1 opens Radios"), "got {subtitle:?}");
         assert!(subtitle.contains("Enter to rebind"), "got {subtitle:?}");
         // Queue is third, so its own number is named too.
         assert!(subtitle.contains("3 opens Queue"), "got {subtitle:?}");
@@ -282,24 +298,59 @@ mod tests {
         config.set_binding(HotkeyAction::SwitchToArtists, "Shift + Y".parse().unwrap());
         config.set_binding(HotkeyAction::TogglePlay, three);
         let subtitle = hotkey_subtitle(&config, &HotkeyAction::SwitchToQueue, Some(&dragged()));
-        assert!(subtitle.contains("1 opens Radio"), "got {subtitle:?}");
+        assert!(subtitle.contains("1 opens Radios"), "got {subtitle:?}");
         assert!(!subtitle.contains("3 opens"), "got {subtitle:?}");
     }
 
     #[test]
-    fn rows_off_the_numbers_keep_the_rebind_hint() {
+    fn a_tab_on_another_key_names_the_number_of_its_place() {
         let mut config = HotkeyConfig::default();
         config.set_binding(HotkeyAction::SwitchToQueue, "Shift + Y".parse().unwrap());
-        for action in [
-            HotkeyAction::SwitchToQueue,
-            HotkeyAction::SwitchToHarbour,
-            HotkeyAction::TogglePlay,
-        ] {
-            assert_eq!(
-                hotkey_subtitle(&config, &action, Some(&dragged())),
-                hotkey_subtitle(&config, &action, None),
-            );
+        let subtitle = hotkey_subtitle(&config, &HotkeyAction::SwitchToQueue, Some(&dragged()));
+        assert!(
+            subtitle.contains("order: 3 opens Queue."),
+            "got {subtitle:?}"
+        );
+        // The freed 1 is named on the row of the tab it opens.
+        let radios = hotkey_subtitle(&config, &HotkeyAction::SwitchToRadios, Some(&dragged()));
+        assert!(radios.contains("1 opens Radios"), "got {radios:?}");
+    }
+
+    #[test]
+    fn rows_that_are_no_tab_keep_the_rebind_hint() {
+        let config = HotkeyConfig::default();
+        for action in HotkeyAction::ALL {
+            if NavView::from_hotkey_action(*action).is_none() {
+                assert_eq!(
+                    hotkey_subtitle(&config, action, Some(&dragged())),
+                    hotkey_subtitle(&config, action, None),
+                );
+            }
         }
+    }
+
+    /// Settings search reads the subtitle, so the note keeps the description.
+    #[test]
+    fn the_note_keeps_the_description() {
+        let config = HotkeyConfig::default();
+        for view in NavView::ALL {
+            let action = view.hotkey_action();
+            let subtitle = hotkey_subtitle(&config, &action, Some(&dragged()));
+            assert!(subtitle.ends_with(action.description()), "got {subtitle:?}");
+        }
+    }
+
+    /// A hand-edited config: Radios and Toggle Play both on 1. Radios wins the
+    /// key, and the tab order makes it open the first tab.
+    #[test]
+    fn a_row_shadowed_by_a_tab_names_the_tab_that_opens() {
+        let mut config = HotkeyConfig::default();
+        config.set_binding(HotkeyAction::SwitchToRadios, "1".parse().unwrap());
+        config.set_binding(HotkeyAction::TogglePlay, "1".parse().unwrap());
+        config.set_binding(HotkeyAction::SwitchToQueue, "Shift + Y".parse().unwrap());
+        let order = NavTabOrder::default();
+        let subtitle = hotkey_subtitle(&config, &HotkeyAction::TogglePlay, Some(&order));
+        assert!(subtitle.contains("1 fires Queue"), "got {subtitle:?}");
     }
 
     #[test]

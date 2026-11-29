@@ -44,6 +44,18 @@ fn press(app: &mut Nokkvi, c: &str) {
     press_with(app, c, Modifiers::default(), Status::Ignored);
 }
 
+/// [`app`] with Queue on Shift+A, so `1` is bound to nothing.
+fn app_with_one_free() -> Nokkvi {
+    let mut app = app(true);
+    let shift_a = KeyCombo {
+        shift: true,
+        ..bare('a')
+    };
+    app.hotkey_config
+        .set_binding(HotkeyAction::SwitchToQueue, shift_a);
+    app
+}
+
 fn bare(c: char) -> KeyCombo {
     KeyCombo::key(KeyCode::Char(c))
 }
@@ -121,7 +133,7 @@ fn a_chord_on_a_number_is_not_the_number() {
         Modifiers::ALT,
         Modifiers::LOGO,
     ] {
-        let mut app = app(true);
+        let mut app = app_with_one_free();
         press_with(&mut app, "1", modifiers, Status::Ignored);
         assert_eq!(app.current_view, View::Harbour, "{modifiers:?}");
     }
@@ -129,14 +141,14 @@ fn a_chord_on_a_number_is_not_the_number() {
 
 #[test]
 fn a_number_typed_into_a_text_field_stays_there() {
-    let mut app = app(true);
+    let mut app = app_with_one_free();
     press_with(&mut app, "1", Modifiers::default(), Status::Captured);
     assert_eq!(app.current_view, View::Harbour);
 }
 
 #[test]
 fn a_modal_holds_the_numbers() {
-    let mut app = app(true);
+    let mut app = app_with_one_free();
     app.eq_modal.open = true;
     press(&mut app, "1");
     assert_eq!(app.current_view, View::Harbour);
@@ -200,11 +212,20 @@ fn a_drag_refreshes_the_hotkey_notes_on_screen() {
             })
             .expect("the Queue row")
     };
-    assert!(note(&app).contains("1 opens Radio"), "{}", note(&app));
+    assert!(note(&app).contains("1 opens Radios"), "{}", note(&app));
 
     let _ = app.update(Message::Navigation(NavigationMessage::MoveTab {
         tab: NavView::Genres,
         to: 0,
     }));
     assert!(note(&app).contains("1 opens Genres"), "{}", note(&app));
+}
+
+#[test]
+fn two_tabs_on_one_number_open_the_place() {
+    let mut app = app(true);
+    app.hotkey_config
+        .set_binding(HotkeyAction::SwitchToGenres, bare('1'));
+    press(&mut app, "1");
+    assert_eq!(app.current_view, View::Radios);
 }
