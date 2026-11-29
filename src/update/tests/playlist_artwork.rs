@@ -611,7 +611,7 @@ fn playlist_custom_reset_applied_clears_version_records() {
 
 /// A fetch still in flight when the cover is replaced or reset is for the old
 /// cover, so both completions forget its claims with the caches
-/// (gotchas/artwork.md: a cache cleared for a re-warm drops its claim).
+/// (gotchas/artwork-panel.md: a cache cleared for a re-warm drops its claim).
 #[test]
 fn playlist_custom_set_and_reset_forget_in_flight_claims() {
     let claim_old = |app: &mut crate::Nokkvi| {

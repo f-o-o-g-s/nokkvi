@@ -78,8 +78,8 @@ const PLACEHOLDER_CACHE_CAPACITY: NonZeroUsize =
 ///
 /// The artwork paths re-dispatch on every scroll step, re-entry or centering,
 /// and a held arrow key re-centers one row ~25x/s, so without a gate a slow
-/// server stacks one request per pass (gotchas/artwork.md). Every gated path
-/// does the same four things:
+/// server stacks one request per pass (gotchas/artwork-panel.md). Every gated
+/// path does the same four things:
 /// - gate: [`Self::holds`] (an exact repeat sends nothing; a changed version
 ///   goes out, so the gate never pins a replaced cover) or [`Self::contains`];
 /// - [`Self::claim`] once the fetch task is built, after the `app_service`
