@@ -1875,7 +1875,7 @@ pub enum Message {
     CloseToTray,
     /// Async shutdown sequence completed — proceed to iced::exit().
     ///
-    /// Dispatched by the `WindowCloseRequested` handler after the bounded
+    /// Dispatched by every quit (`handle_quit_app`) after the bounded
     /// `request_shutdown` future resolves (or times out). The message exists
     /// so the shutdown async work can be wrapped in `Task::perform` and have
     /// a typed completion callback, keeping `iced::exit()` in the normal

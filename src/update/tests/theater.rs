@@ -1134,6 +1134,19 @@ mod settings_and_window {
         assert!(app.theater.prior_window_mode.is_none());
     }
 
+    /// Quit (the app menu's and the tray's) winds down the way the X button's
+    /// quit does, instead of exiting on the spot.
+    #[test]
+    fn quitting_from_a_menu_leaves_theater() {
+        let mut app = home_app();
+        app.main_window_id = Some(Id::unique());
+        let _ = app.enter_theater();
+        app.theater.prior_window_mode = Some(Mode::Windowed);
+        let _ = app.update(Message::QuitApp);
+        assert!(!app.theater.active);
+        assert!(app.theater.prior_window_mode.is_none());
+    }
+
     #[test]
     fn quitting_through_the_close_button_leaves_theater() {
         let id = Id::unique();

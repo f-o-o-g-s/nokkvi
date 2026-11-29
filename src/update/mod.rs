@@ -586,11 +586,10 @@ impl Nokkvi {
             }
             Message::HotkeyConfigUpdated(config) => self.handle_hotkey_config_updated(config),
             Message::NoOp => Task::none(),
+            Message::QuitApp => self.handle_quit_app(),
             // Async shutdown sequence completed (or timed out) — now exit.
-            // This is the normal completion of WindowCloseRequested → begin_shutdown.
-            // QuitApp (tray Quit / hamburger Quit) also lands at iced::exit()
-            // directly since those paths don't go through the async sequence.
-            Message::QuitApp | Message::ShutdownComplete => iced::exit(),
+            // Every quit (the app menu, the tray, the X button) ends here.
+            Message::ShutdownComplete => iced::exit(),
             Message::PlaySfx(sfx_type) => self.handle_play_sfx(sfx_type),
 
             // -----------------------------------------------------------------

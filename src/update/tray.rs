@@ -118,18 +118,27 @@ impl Nokkvi {
     /// `Message::ShutdownComplete` regardless of whether the timeout fired —
     /// the OS reaps anything left after process exit anyway.
     pub fn handle_window_close_requested(&mut self, id: window::Id) -> Task<Message> {
-        // Theater Mode must not greet the next window (or linger into exit).
-        self.exit_theater_for_closing_window();
-        self.milkdrop_on_window_closed();
         if self.settings.show_tray_icon && self.settings.close_to_tray {
             debug!(" Close requested → destroying window (will reopen via tray)");
+            // Theater Mode must not greet the next window.
+            self.exit_theater_for_closing_window();
+            self.milkdrop_on_window_closed();
             self.tray_window_hidden = true;
             self.main_window_id = None;
             window::close(id)
         } else {
-            debug!(" Close requested → beginning bounded shutdown sequence");
-            self.begin_shutdown()
+            self.handle_quit_app()
         }
+    }
+
+    /// Quit: the app menu's, the tray's, and the X button's when it doesn't
+    /// close to the tray. Begins the bounded shutdown, which ends in the exit.
+    pub fn handle_quit_app(&mut self) -> Task<Message> {
+        debug!(" Quit → beginning bounded shutdown sequence");
+        // Theater Mode must not linger into exit.
+        self.exit_theater_for_closing_window();
+        self.milkdrop_on_window_closed();
+        self.begin_shutdown()
     }
 
     /// Fire the async shutdown future and map its completion to
