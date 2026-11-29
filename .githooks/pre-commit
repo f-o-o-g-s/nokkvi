@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Scans the staged changes for secrets (gitleaks, when installed), updates
-# README.md with the currently tested versions before commit, and refuses
-# minor/major Cargo.toml bumps that leave the previous minor's entries
-# unarchived in CHANGELOG.md (see .claude/skills/package/SKILL.md step 1).
+# Scans the staged changes for secrets (gitleaks, when installed), refuses
+# changelog bullets over 25 words, updates README.md with the currently tested
+# versions before commit, and refuses minor/major Cargo.toml bumps that leave
+# the previous minor's entries unarchived in CHANGELOG.md (see
+# .claude/skills/package/SKILL.md step 1).
 
 set -e
 
@@ -15,6 +16,12 @@ if command -v gitleaks >/dev/null 2>&1; then
         echo "ERROR: gitleaks found a secret in the staged changes. Not committing."
         exit 1
     }
+fi
+
+# ── Changelog bullet length ─────────────────────────────────────────────────
+# Checks the staged text, so an unstaged edit can't hide or cause a failure.
+if git diff --cached --name-only --diff-filter=d | grep -qx 'CHANGELOG.md'; then
+    git show :CHANGELOG.md | "$(git rev-parse --show-toplevel)/scripts/check-changelog.sh" || exit 1
 fi
 
 # ── Archive-completeness check for minor/major version bumps ────────────────
