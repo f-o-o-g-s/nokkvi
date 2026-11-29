@@ -27,8 +27,9 @@ const REBIND_KEYS: &str = "Enter to rebind · Esc cancel · Del reset";
 /// The numbers a view row is about while the number keys follow the tab order:
 /// what the number it is bound to opens, and the number that opens the view
 /// itself, its tab's place (named for a row on any other key too, since a free
-/// number works with no row of its own). `None` when there is neither: not a
-/// tab's row, or another action holds the numbers.
+/// number works with no row of its own). `None` when there is neither (not a
+/// tab's row, another action holds the numbers) and when the row's own key
+/// fires something else, which the shadowed line says instead.
 fn tab_number_note(
     config: &HotkeyConfig,
     action: HotkeyAction,
@@ -43,7 +44,13 @@ fn tab_number_note(
         .map(|(number, _)| number_key(number))?;
 
     let on_number = numbered_tab(&bound, order).map(NavView::hotkey_action);
-    if on_number.is_some() && opens(&bound) != on_number {
+    // A row whose own key fires something else leads with that warning: a
+    // number another action took, or any other key another action wins.
+    let fires_as_shown = match on_number {
+        Some(_) => opens(&bound) == on_number,
+        None => config.shadowed_by(&action).is_none(),
+    };
+    if !fires_as_shown {
         return None;
     }
     let mut parts = Vec::new();
@@ -360,6 +367,20 @@ mod tests {
         let subtitle = hotkey_subtitle(&config, &HotkeyAction::SwitchToQueue, Some(&dragged()));
         assert!(
             subtitle.starts_with("Does nothing right now:"),
+            "got {subtitle:?}"
+        );
+    }
+
+    /// Queue and Albums both on Shift+Y: Queue wins it. The note about Albums'
+    /// number must not hide that the key the row shows does nothing.
+    #[test]
+    fn a_tab_row_shadowed_on_a_custom_key_still_says_so() {
+        let mut config = HotkeyConfig::default();
+        config.set_binding(HotkeyAction::SwitchToQueue, "Shift + Y".parse().unwrap());
+        config.set_binding(HotkeyAction::SwitchToAlbums, "Shift + Y".parse().unwrap());
+        let subtitle = hotkey_subtitle(&config, &HotkeyAction::SwitchToAlbums, Some(&dragged()));
+        assert!(
+            subtitle.starts_with("Does nothing right now: Shift + Y fires Queue"),
             "got {subtitle:?}"
         );
     }

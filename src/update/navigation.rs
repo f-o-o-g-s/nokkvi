@@ -352,8 +352,10 @@ impl Nokkvi {
         };
         self.settings.nav_tab_order.clone_from(&keys);
         // The Hotkeys rows name the tabs the number keys open.
-        self.settings_page.config_dirty = true;
-        self.refresh_settings_entries_if_dirty();
+        if self.settings.number_keys_follow_tab_order {
+            self.settings_page.config_dirty = true;
+            self.refresh_settings_entries_if_dirty();
+        }
         self.shell_spawn("persist_nav_tab_order", move |shell| async move {
             shell.settings().set_nav_tab_order(keys).await
         });
