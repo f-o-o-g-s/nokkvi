@@ -6,6 +6,16 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+### Changed
+
+### Fixed
+
+### Removed
+
+## v0.33.1 — 2026-11-30
+
+### Added
+
 - Settings → Interface → Number Keys Follow Tab Order makes 1 to 7 open the first to seventh tab, wherever you dragged them.
 - With number keys following the tab order, a tab on any other key keeps its view.
 - With number keys following the tab order, a number bound to something other than a tab keeps it.
@@ -21,8 +31,9 @@ All notable changes to this project will be documented in this file.
 - Saving smart playlist rules no longer warns that the playlist changed when the server had only re-evaluated it.
 - Saving smart playlist rules now warns when the playlist was made public or private elsewhere meanwhile, instead of reverting that.
 - In the smart playlist rules editor, Ctrl+Enter now previews while a text field has focus.
-- The Bars and Lines visualizers no longer draw every sound an octave too low.
-- The visualizer's cutoff settings match the frequencies it shows.
+- The Bars and Lines visualizers no longer draw stereo music an octave too low.
+- The visualizer's Lower and Upper Cutoff Freq now cut at the frequencies they name on stereo music, instead of an octave above.
+- Bars and Lines no longer understate bass and mids that are out of phase between the left and right channels.
 - Raising the visualizer's Upper Cutoff Freq past about 11 kHz shows treble, not a mirror image of the stereo difference.
 - Bars, Lines and Scope update 60 times a second on mono files, up from 30.
 - Bars and Lines no longer flicker on frequencies the music does not contain, from small gaps in the audio they analysed.
@@ -30,8 +41,6 @@ All notable changes to this project will be documented in this file.
 - Bars and Lines no longer show the wrong frequencies on files above 384 kHz.
 - MilkDrop presets no longer read a mono file as separate left and right channels.
 - The visualizers read the front left and right channels of surround files, instead of mixing up all channels.
-
-### Removed
 
 ## v0.33.0 — 2026-11-28
 
