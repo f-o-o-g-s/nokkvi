@@ -1140,12 +1140,13 @@ pub enum RulesEditorMessage {
     SaveCompleted {
         playlist_id: String,
         name: String,
-        saved_updated_at: String,
+        /// What the server holds after the save (the session's new baseline).
+        saved: Box<nokkvi_data::types::rules_session::RulesBaseline>,
         detached: bool,
         spun_off: bool,
     },
     SaveFailed(String),
-    /// The optimistic-concurrency check found a moved updatedAt.
+    /// The server's playlist is not what the session loaded or last saved.
     SaveConflict,
     /// The save target vanished (404) — single recovery: Save as new.
     SaveTargetGone,

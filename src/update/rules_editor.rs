@@ -11,7 +11,7 @@
 use iced::Task;
 use nokkvi_data::types::{
     playlist::Playlist,
-    rules_session::RulesTarget,
+    rules_session::{RulesBaseline, RulesTarget},
     smart_criteria::{
         Conjunction, CriteriaNode, FieldClass, FieldKind, RuleOperator, SEED_PRESETS, SmartRules,
         ValueShape,
@@ -141,7 +141,7 @@ impl Nokkvi {
                         playlist_id: row.id.clone(),
                         file_backed: row.is_file_backed,
                         sync: row.sync,
-                        loaded_updated_at: row.updated_at.clone(),
+                        baseline: Some(RulesBaseline::from(&row)),
                     },
                     rules,
                     caps,
@@ -186,7 +186,7 @@ impl Nokkvi {
                 playlist_id: meta.id.clone(),
                 file_backed: meta.is_file_backed(),
                 sync: meta.sync,
-                loaded_updated_at: meta.updated_at.clone(),
+                baseline: Some(RulesBaseline::from(meta)),
             },
             SmartRules::parse(raw_rules),
             self.rules_editor.caps_state.caps(),
@@ -211,15 +211,6 @@ impl Nokkvi {
             RulesTarget::Edit { playlist_id, .. } => Some(playlist_id.clone()),
             RulesTarget::Create => None,
         };
-        let mut edit_state = edit_state;
-        // Reuse the Tracks lane's optimistic-concurrency token slot.
-        if let RulesTarget::Edit {
-            loaded_updated_at, ..
-        } = &session.target
-            && !loaded_updated_at.is_empty()
-        {
-            edit_state.set_loaded_updated_at(loaded_updated_at.clone());
-        }
         self.playlist_editor = Some(crate::state::PlaylistEditorState::new_rules(
             edit_state, session,
         ));
@@ -678,7 +669,7 @@ impl Nokkvi {
             RulesEditorMessage::Save => self.handle_rules_save(false),
             RulesEditorMessage::SaveAsNew => self.handle_rules_save(true),
             RulesEditorMessage::ConfirmOverwrite => {
-                // Advance the token to the server's current and re-save.
+                // Drop the baseline and re-save over whatever is there.
                 self.with_rules_session(|s| s.save_conflict = false);
                 self.handle_rules_save_skip_check()
             }
@@ -916,7 +907,7 @@ impl Nokkvi {
             RulesEditorMessage::SaveCompleted {
                 playlist_id,
                 name,
-                saved_updated_at,
+                saved,
                 detached,
                 spun_off,
             } => {
@@ -925,7 +916,7 @@ impl Nokkvi {
                     // server-side, but the session keeps editing the
                     // ORIGINAL. Touch only the in-flight flags — leaving
                     // target/token/draft/dirty/metadata intact avoids both
-                    // the false-conflict (adopting the copy's updatedAt) and
+                    // the false-conflict (adopting the copy's baseline) and
                     // the draft leak (dropping the live handle). The original
                     // draft stays owned by the session, cleaned on
                     // close/logout/in-place save.
@@ -956,22 +947,23 @@ impl Nokkvi {
                     // A create session morphs into an edit session of the
                     // new playlist — further Saves become updates and the
                     // observe loop has a target to read.
-                    if matches!(s.target, RulesTarget::Create) {
-                        s.target = RulesTarget::Edit {
-                            playlist_id: playlist_id.clone(),
-                            file_backed: false,
-                            sync: false,
-                            loaded_updated_at: saved_updated_at.clone(),
-                        };
+                    match &mut s.target {
+                        RulesTarget::Create => {
+                            s.target = RulesTarget::Edit {
+                                playlist_id: playlist_id.clone(),
+                                file_backed: false,
+                                sync: false,
+                                baseline: Some(*saved),
+                            };
+                        }
+                        // The next Save compares against what this one wrote.
+                        RulesTarget::Edit { baseline, .. } => *baseline = Some(*saved),
                     }
                 });
                 if let Some(editor) = self.playlist_editor.as_mut() {
                     editor.edit.mark_metadata_saved();
                     if editor.edit.playlist_id.is_empty() {
                         editor.edit.playlist_id = playlist_id.clone();
-                    }
-                    if !saved_updated_at.is_empty() {
-                        editor.edit.set_loaded_updated_at(saved_updated_at);
                     }
                 }
                 if detached {
@@ -2273,7 +2265,6 @@ impl Nokkvi {
         let name = editor.edit.playlist_name.trim().to_string();
         let comment = editor.edit.playlist_comment.clone();
         let public = editor.edit.playlist_public;
-        let loaded_updated_at = editor.edit.loaded_updated_at().to_string();
 
         let draft = self.rules_session().and_then(|s| s.draft.clone());
         self.with_rules_session(|s| {
@@ -2334,14 +2325,15 @@ impl Nokkvi {
                             }
                         };
                         let meta = service.get_playlist(&id).await?;
-                        Ok((id, meta.updated_at))
+                        Ok((id, Box::new(RulesBaseline::from(&meta))))
                     },
-                    move |result: Result<(String, String), anyhow::Error>| match result {
-                        Ok((playlist_id, saved_updated_at)) => {
+                    move |result: Result<(String, Box<RulesBaseline>), anyhow::Error>| match result
+                    {
+                        Ok((playlist_id, saved)) => {
                             Message::RulesEditor(RulesEditorMessage::SaveCompleted {
                                 playlist_id,
                                 name: toast_name.clone(),
-                                saved_updated_at,
+                                saved,
                                 detached: false,
                                 spun_off,
                             })
@@ -2355,7 +2347,7 @@ impl Nokkvi {
                     playlist_id,
                     file_backed,
                     sync,
-                    ..
+                    baseline,
                 },
                 false,
             ) => {
@@ -2369,18 +2361,16 @@ impl Nokkvi {
                 let toast_name = name.clone();
                 let detached = sync_detach.is_some();
                 let id_for_msg = playlist_id.clone();
+                let baseline = baseline.clone();
                 self.shell_task(
                     move |shell| async move {
                         let service = shell.playlists_api().await?;
-                        // Optimistic-concurrency check (the Tracks lane's
-                        // exact pattern) — with the target-gone lane split
-                        // from the conflict lane.
-                        match service.get_playlist_updated_at(&playlist_id).await {
+                        // Optimistic-concurrency check on what the PUT
+                        // overwrites (`RulesBaseline`), with the target-gone
+                        // lane split from the conflict lane.
+                        match service.get_playlist(&playlist_id).await {
                             Ok(current) => {
-                                if !loaded_updated_at.is_empty()
-                                    && !current.is_empty()
-                                    && current != loaded_updated_at
-                                {
+                                if baseline.is_some_and(|b| b.differs_from(&current)) {
                                     return Ok(SaveOutcome::Conflict);
                                 }
                             }
@@ -2413,18 +2403,30 @@ impl Nokkvi {
                                 d.id
                             );
                         }
-                        let saved = service
-                            .get_playlist_updated_at(&playlist_id)
-                            .await
-                            .unwrap_or_default();
-                        Ok(SaveOutcome::Saved { saved })
+                        // The server may normalize what it stores, so read it
+                        // back; failing that, what was sent is the baseline.
+                        let saved = match service.get_playlist(&playlist_id).await {
+                            Ok(meta) => RulesBaseline::from(&meta),
+                            Err(e) => {
+                                debug!(" [RULES] read-back after save failed: {e:#}");
+                                RulesBaseline {
+                                    name,
+                                    comment,
+                                    public,
+                                    rules: Some(rules_value),
+                                }
+                            }
+                        };
+                        Ok(SaveOutcome::Saved {
+                            saved: Box::new(saved),
+                        })
                     },
                     move |result: Result<SaveOutcome, anyhow::Error>| match result {
                         Ok(SaveOutcome::Saved { saved }) => {
                             Message::RulesEditor(RulesEditorMessage::SaveCompleted {
                                 playlist_id: id_for_msg.clone(),
                                 name: toast_name.clone(),
-                                saved_updated_at: saved,
+                                saved,
                                 detached,
                                 spun_off: false,
                             })
@@ -2445,10 +2447,7 @@ impl Nokkvi {
     /// ConfirmOverwrite: re-save skipping the concurrency check (the user
     /// chose to clobber).
     fn handle_rules_save_skip_check(&mut self) -> Task<Message> {
-        if let Some(editor) = self.playlist_editor.as_mut() {
-            // Blank the token so the next save's check passes vacuously.
-            editor.edit.set_loaded_updated_at(String::new());
-        }
+        self.set_rules_baseline(None);
         self.handle_rules_save(false)
     }
 
@@ -2577,8 +2576,8 @@ impl Nokkvi {
                         editor.edit.playlist_name = meta.name.clone();
                         editor.edit.playlist_comment = meta.comment.clone();
                         editor.edit.playlist_public = meta.public;
-                        editor.edit.set_loaded_updated_at(meta.updated_at.clone());
                     }
+                    self.set_rules_baseline(Some(RulesBaseline::from(&*meta)));
                     self.with_rules_session_revalidate(|s| {
                         s.rules = rules;
                         s.dirty = false;
@@ -2609,6 +2608,15 @@ impl Nokkvi {
     // =====================================================================
     // Small shared plumbing
     // =====================================================================
+
+    /// What the next Save of an edit session compares the server against.
+    fn set_rules_baseline(&mut self, new: Option<RulesBaseline>) {
+        self.with_rules_session(|s| {
+            if let RulesTarget::Edit { baseline, .. } = &mut s.target {
+                *baseline = new;
+            }
+        });
+    }
 
     pub(crate) fn rules_session(&self) -> Option<&RulesSessionUi> {
         self.playlist_editor
@@ -2655,7 +2663,7 @@ impl Nokkvi {
 
 /// The save task's tri-state outcome.
 enum SaveOutcome {
-    Saved { saved: String },
+    Saved { saved: Box<RulesBaseline> },
     Conflict,
     TargetGone,
 }

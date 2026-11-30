@@ -4,7 +4,7 @@
 //! observable state only.
 
 use nokkvi_data::types::{
-    rules_session::RulesTarget,
+    rules_session::{RulesBaseline, RulesTarget},
     smart_criteria::{CriteriaNode, ServerCaps},
     toast::ToastLevel,
 };
@@ -75,6 +75,23 @@ fn open_edit(app: &mut crate::Nokkvi) {
             playlist_id: "sp1".into(),
         },
     }));
+}
+
+/// What the server holds after a save under `name`.
+fn saved_as(name: &str) -> Box<RulesBaseline> {
+    Box::new(RulesBaseline {
+        name: name.into(),
+        comment: String::new(),
+        public: true,
+        rules: Some(serde_json::json!({ "all": [ { "is": { "rating": 5 } } ] })),
+    })
+}
+
+fn baseline(app: &crate::Nokkvi) -> Option<RulesBaseline> {
+    match &session(app).target {
+        RulesTarget::Edit { baseline, .. } => baseline.clone(),
+        RulesTarget::Create => None,
+    }
 }
 
 fn session(app: &crate::Nokkvi) -> &crate::state::RulesSessionUi {
@@ -739,7 +756,7 @@ fn save_completed_with_draft_skips_observe() {
     let _ = app.update(Message::RulesEditor(R::SaveCompleted {
         playlist_id: "sp1".into(),
         name: "Loved".into(),
-        saved_updated_at: "T2".into(),
+        saved: saved_as("Loved"),
         detached: false,
         spun_off: false,
     }));
@@ -965,7 +982,7 @@ fn save_completed_morphs_create_into_edit() {
     let _ = app.update(Message::RulesEditor(R::SaveCompleted {
         playlist_id: "new-1".into(),
         name: "Fresh Rules".into(),
-        saved_updated_at: "T1".into(),
+        saved: saved_as("Fresh Rules"),
         detached: false,
         spun_off: false,
     }));
@@ -1542,7 +1559,7 @@ fn save_completed_spun_off_preserves_original_session() {
     let _ = app.update(Message::RulesEditor(R::SaveCompleted {
         playlist_id: "copy-99".into(),
         name: "Loved (copy)".into(),
-        saved_updated_at: "COPY_STAMP".into(),
+        saved: saved_as("Loved (copy)"),
         detached: false,
         spun_off: true,
     }));
@@ -2432,4 +2449,49 @@ fn a_number_by_tab_order_is_a_view_key_here_too() {
     let off = press_two(false);
     assert_ne!(off.0, off.1, "a view key acts in a rules session");
     assert_eq!(press_two(true), off);
+}
+
+// --- What Save compares against ----------------------------------------------
+
+/// The session compares against what the list row held, and a save moves that
+/// on to what the save wrote, so a second Save never conflicts with the first.
+#[test]
+fn the_baseline_follows_open_and_save() {
+    let mut app = capable_app();
+    open_edit(&mut app);
+    assert_eq!(
+        baseline(&app),
+        Some(RulesBaseline::from(&smart_row("sp1", "Loved", "user-9")))
+    );
+
+    let _ = app.update(Message::RulesEditor(R::SaveCompleted {
+        playlist_id: "sp1".into(),
+        name: "Loved".into(),
+        saved: saved_as("Loved"),
+        detached: false,
+        spun_off: false,
+    }));
+
+    assert_eq!(baseline(&app), Some(*saved_as("Loved")));
+}
+
+/// "Save as new" leaves the original's baseline alone; "Overwrite anyway"
+/// drops it, so that save compares nothing.
+#[test]
+fn spin_off_keeps_the_baseline_and_overwrite_drops_it() {
+    let mut app = capable_app();
+    open_edit(&mut app);
+    let before = baseline(&app);
+
+    let _ = app.update(Message::RulesEditor(R::SaveCompleted {
+        playlist_id: "copy-99".into(),
+        name: "Loved (copy)".into(),
+        saved: saved_as("Loved (copy)"),
+        detached: false,
+        spun_off: true,
+    }));
+    assert_eq!(baseline(&app), before);
+
+    let _ = app.update(Message::RulesEditor(R::ConfirmOverwrite));
+    assert_eq!(baseline(&app), None);
 }

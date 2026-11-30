@@ -361,7 +361,7 @@ pub struct RulesSessionUi {
     pub dirty: bool,
     /// Whether a Save round-trip is in flight (blocks double-submit).
     pub saving: bool,
-    /// Save conflict: the target's updatedAt moved under us (reload /
+    /// Save conflict: the playlist changed on the server under us (reload /
     /// overwrite choice).
     pub save_conflict: bool,
     /// Save target vanished (404) — single recovery: "Save as new…".
@@ -925,7 +925,7 @@ mod tests {
             playlist_id: "sp1".into(),
             file_backed: false,
             sync: false,
-            loaded_updated_at: "T0".into(),
+            baseline: None,
         }
     }
 

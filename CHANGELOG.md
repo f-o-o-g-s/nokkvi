@@ -15,6 +15,9 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Saving smart playlist rules no longer warns that the playlist changed when the server had only re-evaluated it.
+- Saving smart playlist rules now warns when the playlist was made public or private elsewhere meanwhile, instead of reverting that.
+
 ### Removed
 
 ## v0.33.0 — 2026-11-28
