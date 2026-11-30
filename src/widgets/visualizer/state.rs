@@ -1072,27 +1072,26 @@ impl VisualizerState {
         // Get visual bar count (what the display buffers are sized to)
         let visual_count = self.visual_bar_count.load(Ordering::Relaxed);
 
-        // Buffer cap to prevent falling behind real-time (~50ms of audio)
-        let max_buffer_size = chunk_size * 3;
-        if buffer.len() > max_buffer_size {
-            let samples_to_drop = buffer.len() - max_buffer_size;
-            buffer.drain(..samples_to_drop);
-        }
-
         if buffer.len() >= chunk_size {
-            let process_samples: Vec<f64> = buffer.drain(..chunk_size).collect();
+            // Keep within ~50ms of real time by analysing whatever is past
+            // three chunks along with this tick's chunk. The worker ticks a
+            // touch under 60 Hz, so there is a surplus a couple of times a
+            // second; cutting it out would splice the stream, and every splice
+            // is a click that lights bars nowhere near the music.
+            let surplus = buffer.len().saturating_sub(chunk_size * 3);
+            let process_samples: Vec<f64> = buffer.drain(..chunk_size + surplus).collect();
             // Scope mode: snapshot the raw PCM chunk as a time-domain waveform —
             // mixed to mono and resampled to the ring point count, plotted as-is
             // (no phase trigger, no seam closure) so the trace stays pure. The
             // FFT below still runs so the glow/beat/band effects stay reactive.
             let scope_waveform = mode
                 .uses_waveform()
-                .then(|| raw_waveform(&process_samples, visual_count));
+                .then(|| raw_waveform(&process_samples[surplus..], visual_count));
 
             // Track processed samples
             {
                 let mut proc = self.processing.lock();
-                proc.processed_samples += chunk_size as u64;
+                proc.processed_samples += process_samples.len() as u64;
             }
 
             // Execute spectrum engine FFT at the FFT-limited bar count
@@ -1375,8 +1374,8 @@ impl VisualizerState {
     }
 
     /// MilkDrop half of `tick()`: push the WHOLE buffered run into the analyzer
-    /// (the spectrum path's three-chunk cap would splice the stream a stateful
-    /// analyzer sees) and publish its latest features. `try_lock` only.
+    /// (a chunk a tick, like the spectrum path, would only hold audio back from
+    /// a stateful analyzer) and publish its latest features. `try_lock` only.
     fn milkdrop_tick(&self) -> bool {
         let Some(mut feed) = self.milkdrop_feed.try_lock() else {
             return false;
@@ -2477,8 +2476,8 @@ mod tests {
     fn feed_inactive_skips_tick() {
         let state = test_state();
         let chunk = state.cached_chunk_size.load(Ordering::Acquire);
-        // More than one chunk, but under the chunk*3 cap so an active tick()
-        // drains exactly one chunk rather than dropping overflow first.
+        // More than one chunk, but under the three past which an active tick()
+        // takes the surplus along.
         state
             .sample_buffer
             .lock()
@@ -2616,6 +2615,50 @@ mod tests {
         assert!(mono.get_bars().iter().any(|&b| b > 0.01));
     }
 
+    /// The worker ticks a touch under 60 Hz (sleep overshoots), so audio comes
+    /// in slightly faster than one chunk a tick takes it. The surplus has to
+    /// reach the engine: cutting it out splices the stream, and a splice is a
+    /// click that lights bars nowhere near the music.
+    #[test]
+    fn surplus_audio_is_analysed_instead_of_cut_out() {
+        const FRAMES_PER_TICK: usize = 760;
+        let config: SharedVisualizerConfig = Arc::new(RwLock::new(VisualizerConfig::default()));
+        let state = VisualizerState::build(64, config, Arc::new(MilkdropShared::new()));
+        // Lines: no CPU smoothing filter spreads the tone over the other bars.
+        state.set_mode(VisualizationMode::Lines);
+        let cb = state.audio_callback();
+        let tone = stereo_tone(1_000.0, 44_100, 10.0);
+        let mut loudest_far_bar = 0.0_f64;
+        for (tick, batch) in tone
+            .as_chunks::<{ FRAMES_PER_TICK * 2 }>()
+            .0
+            .iter()
+            .enumerate()
+        {
+            cb(batch, 44_100, STEREO);
+            assert!(state.tick());
+            // Past the buffer filling up to its cap and the gain settling.
+            if tick > 300 {
+                let bars = state.get_bars();
+                let peak = bars.iter().copied().fold(0.0, f64::max);
+                let at = bars.iter().position(|&b| b == peak).unwrap();
+                for (i, &bar) in bars.iter().enumerate() {
+                    if i.abs_diff(at) > 6 {
+                        loudest_far_bar = loudest_far_bar.max(bar / peak);
+                    }
+                }
+            }
+        }
+        assert!(
+            loudest_far_bar < 0.001,
+            "a steady tone lights a far bar to {loudest_far_bar:.4} of its peak"
+        );
+        assert!(
+            state.sample_buffer.lock().len() <= state.cached_chunk_size.load(Ordering::Acquire) * 3,
+            "the worker still keeps up with real time"
+        );
+    }
+
     /// 22.05 kHz is 735 samples a tick, an odd number: a chunk cut there would
     /// swap left and right on every other tick.
     #[test]
@@ -2695,7 +2738,7 @@ mod tests {
         state.tick();
         assert!(
             state.sample_buffer.lock().is_empty(),
-            "MilkDrop feeds the analyzer every buffered sample (no three-chunk cap)"
+            "MilkDrop feeds the analyzer every buffered sample (no chunk a tick)"
         );
     }
 

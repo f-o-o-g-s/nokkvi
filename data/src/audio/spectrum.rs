@@ -391,10 +391,13 @@ impl SpectrumEngine {
     /// Process input samples and produce bar values in `output`.
     ///
     /// Port of `cava_execute()` from cavacore.c. Input is interleaved stereo f64
-    /// PCM (left, right); a trailing half frame is ignored. Output slice must be
-    /// at least `bar_count` long.
+    /// PCM (left, right); a trailing half frame is ignored, and of more than a
+    /// window's worth only the newest is kept. Output slice must be at least
+    /// `bar_count` long.
     pub fn execute(&mut self, input: &[f64], output: &mut [f64]) {
-        let new_frames = (input.len() / 2).min(self.input_buffer.len());
+        let frames = input.as_chunks::<2>().0;
+        let new_frames = frames.len().min(self.input_buffer.len());
+        let frames = &frames[frames.len() - new_frames..];
 
         let mut silence = true;
 
@@ -412,7 +415,7 @@ impl SpectrumEngine {
 
             // Insert new frames (reversed, matching cavacore.c)
             let newest_first = self.input_buffer[..new_frames].iter_mut().rev();
-            for (slot, &[left, right]) in newest_first.zip(input.as_chunks::<2>().0) {
+            for (slot, &[left, right]) in newest_first.zip(frames) {
                 *slot = Complex::new(left, right);
                 if left != 0.0 || right != 0.0 {
                     silence = false;
@@ -685,6 +688,20 @@ mod tests {
             "estimated {} frames a second",
             engine.framerate
         );
+    }
+
+    /// After a stall the worker hands over more than one window of audio: the
+    /// bars then show the end of it, not the start.
+    #[test]
+    fn more_than_a_window_of_audio_shows_its_newest_end() {
+        let mut engine =
+            SpectrumEngine::new(64, 44_100, false, 0.77, 50, 10_000).expect("init failed");
+        let mut output = vec![0.0; 64];
+        let mut input = stereo_sine(200.0, 0, 44_100, 1.0, 1.0);
+        input.extend(stereo_sine(4_000.0, 0, 8_192, 1.0, 1.0));
+        engine.execute(&input, &mut output);
+        let (_, expected) = bars_for(4_000.0, 1.0, 1.0);
+        assert_eq!(tallest(&output), tallest(&expected));
     }
 
     /// cava's own reference (`blueprint_200MHz` in cavacore_test.c as of

@@ -25,6 +25,7 @@ All notable changes to this project will be documented in this file.
 - The visualizer's cutoff settings match the frequencies it shows.
 - Raising the visualizer's Upper Cutoff Freq past about 11 kHz shows treble, not a mirror image of the stereo difference.
 - Bars, Lines and Scope update 60 times a second on mono files, up from 30.
+- Bars and Lines no longer flicker on frequencies the music does not contain, from small gaps in the audio they analysed.
 - MilkDrop presets no longer read a mono file as separate left and right channels.
 - The visualizers read the front left and right channels of surround files, instead of mixing up all channels.
 
