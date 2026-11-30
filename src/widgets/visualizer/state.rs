@@ -1879,30 +1879,30 @@ impl VisualizerState {
 /// Exponential decay spreading creates sharp triangular peaks. A light
 /// Catmull-Rom pass afterward smooths the kinks where overlapping decays
 /// meet without flattening the distinctive monstercat aesthetic.
-#[expect(
-    clippy::needless_range_loop,
-    reason = "the index loops mirror the monstercat filter in cava.c, which this ports"
-)]
 pub(super) fn monstercat_filter(bars: &mut [f64], monstercat: f64) {
     let number_of_bars = bars.len();
     if number_of_bars == 0 {
         return;
     }
 
+    // Every pair of bars at distance `d` divides by the same power, so the
+    // powers are worked out once per call instead of once per pair (cava
+    // 505cbf6d): the pairs grow with the square of the bar count.
+    let base = monstercat * 1.5_f64;
+    let falloff: Vec<f64> = (0..number_of_bars).map(|d| base.powf(d as f64)).collect();
+
     for z in 0..number_of_bars {
         let bar_value = bars[z];
 
         for m_y in (0..z).rev() {
-            let de = (z - m_y) as f64;
-            let spread_value = bar_value / (monstercat * 1.5_f64).powf(de);
+            let spread_value = bar_value / falloff[z - m_y];
             if spread_value > bars[m_y] {
                 bars[m_y] = spread_value;
             }
         }
 
         for m_y in (z + 1)..number_of_bars {
-            let de = (m_y - z) as f64;
-            let spread_value = bar_value / (monstercat * 1.5_f64).powf(de);
+            let spread_value = bar_value / falloff[m_y - z];
             if spread_value > bars[m_y] {
                 bars[m_y] = spread_value;
             }
@@ -2394,6 +2394,60 @@ mod tests {
     fn test_state() -> VisualizerState {
         let config: SharedVisualizerConfig = Arc::new(RwLock::new(VisualizerConfig::default()));
         VisualizerState::build(8, config, Arc::new(MilkdropShared::new()))
+    }
+
+    /// The Monstercat filter divides by a precomputed power per distance.
+    /// The bars must come out bit for bit as they did with one `powf` per
+    /// pair of bars, from the smallest strength the settings keep up to a
+    /// bar count whose last powers overflow to infinity.
+    #[test]
+    fn monstercat_powers_change_no_bit_of_the_output() {
+        #[expect(
+            clippy::needless_range_loop,
+            reason = "the index loops mirror the monstercat filter before its power table"
+        )]
+        fn one_powf_per_pair(bars: &mut [f64], monstercat: f64) {
+            for z in 0..bars.len() {
+                let bar_value = bars[z];
+                for m_y in (0..z).rev() {
+                    let spread = bar_value / (monstercat * 1.5_f64).powf((z - m_y) as f64);
+                    if spread > bars[m_y] {
+                        bars[m_y] = spread;
+                    }
+                }
+                for m_y in (z + 1)..bars.len() {
+                    let spread = bar_value / (monstercat * 1.5_f64).powf((m_y - z) as f64);
+                    if spread > bars[m_y] {
+                        bars[m_y] = spread;
+                    }
+                }
+            }
+            waves_filter(bars, 2);
+        }
+
+        for count in [1_usize, 2, 8, 55, 192, 2048] {
+            for strength in [
+                crate::visualizer_config::MONSTERCAT_MIN_EFFECTIVE,
+                1.0,
+                1.5,
+                10.0,
+            ] {
+                let input: Vec<f64> = (0..count)
+                    .map(|i| (i * 7919 % 101) as f64 / 101.0)
+                    .collect();
+                let mut expected = input.clone();
+                one_powf_per_pair(&mut expected, strength);
+                let mut actual = input;
+                monstercat_filter(&mut actual, strength);
+                assert!(
+                    expected
+                        .iter()
+                        .zip(&actual)
+                        .all(|(e, a)| e.to_bits() == a.to_bits()),
+                    "{count} bars at strength {strength}"
+                );
+            }
+        }
     }
 
     /// Feed-gate regression (FFT worker): when the feed is off, `tick()` must

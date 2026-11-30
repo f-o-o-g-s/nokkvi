@@ -13,6 +13,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Monstercat smoothing in the Bars visualizer uses far less CPU on wide windows.
+
 ### Fixed
 
 - Saving smart playlist rules no longer warns that the playlist changed when the server had only re-evaluated it.
