@@ -2,8 +2,15 @@
 //!
 //! Drop-in replacement for the vendored cava C library. Implements the same
 //! dual-band FFT pipeline (bass + mid/treble), logarithmic frequency mapping,
-//! auto-sensitivity, gravity falloff, and integral smoothing — all ported
-//! line-by-line from cavacore.c.
+//! auto-sensitivity, gravity falloff, and integral smoothing, ported from
+//! cavacore.c.
+//!
+//! The input is interleaved stereo and the output is one set of bars. Like
+//! cava, each channel is transformed on its own, so a sound with opposite
+//! phases left and right is not cancelled the way a downmix would cancel it.
+//! Unlike cava, which smooths two sets of bars and averages them for display,
+//! the channels are averaged per band, ahead of the gain and the smoothing:
+//! the auto-sensitivity then fills the height with the bars that are drawn.
 
 use std::sync::Arc;
 
@@ -70,18 +77,16 @@ pub struct SpectrumEngine {
     bass_fft: Arc<dyn rustfft::Fft<f64>>,
     treble_fft: Arc<dyn rustfft::Fft<f64>>,
 
-    // Buffer sizes
-    bass_buffer_size: usize,   // 2 × treble (e.g. 8192 at 44.1kHz)
-    treble_buffer_size: usize, // e.g. 4096 at 44.1kHz
-
     // Precomputed Hann window coefficients
     bass_window: Vec<f64>,
     treble_window: Vec<f64>,
 
-    // Input sliding buffer (cavacore.c input_buffer)
-    input_buffer: Vec<f64>,
+    // Input sliding buffer, newest frame first (cavacore.c input_buffer): one
+    // stereo frame per entry, left in `re` and right in `im`
+    input_buffer: Vec<Complex<f64>>,
 
-    // FFT working buffers (reused across calls — zero per-frame allocation)
+    // FFT working buffers (reused across calls — zero per-frame allocation);
+    // bass is 2 × treble (8192 and 4096 frames at 44.1kHz)
     bass_complex: Vec<Complex<f64>>,
     treble_complex: Vec<Complex<f64>>,
     bass_scratch: Vec<Complex<f64>>,
@@ -176,8 +181,8 @@ impl SpectrumEngine {
         let bass_window = hann_window(bass_buffer_size);
         let treble_window = hann_window(treble_buffer_size);
 
-        // Input buffer (mono only — bass_buffer_size samples)
-        let input_buffer = vec![0.0; bass_buffer_size];
+        // Input buffer: one bass window of stereo frames
+        let input_buffer = vec![Complex::new(0.0, 0.0); bass_buffer_size];
 
         // FFT scratch buffers
         let bass_complex = vec![Complex::new(0.0, 0.0); bass_buffer_size];
@@ -209,8 +214,6 @@ impl SpectrumEngine {
         Ok(Self {
             bass_fft,
             treble_fft,
-            bass_buffer_size,
-            treble_buffer_size,
             bass_window,
             treble_window,
             input_buffer,
@@ -365,35 +368,53 @@ impl SpectrumEngine {
         (lower_cutoffs, upper_cutoffs, eq, bass_cut_off_bar)
     }
 
+    /// Sum both channels' magnitudes over an inclusive range of bins and return
+    /// their average.
+    ///
+    /// The FFT input holds left in `re` and right in `im`, so one complex
+    /// transform carries both spectra: a real signal's spectrum mirrors itself
+    /// (`L[n - k] = conj(L[k])`), which makes the mirrored half enough to take
+    /// the two apart again: `L = (X[k] + conj(X[n - k])) / 2`, and `R` is their
+    /// difference over `2i`. The magnitudes are all a bar needs.
+    fn channel_average(spectrum: &[Complex<f64>], lower: usize, upper: usize) -> f64 {
+        let size = spectrum.len();
+        let upper = upper.min(size - 1);
+        (lower..=upper)
+            .map(|k| {
+                let bin = spectrum[k];
+                let mirror = spectrum[(size - k) % size].conj();
+                ((bin + mirror).norm() + (bin - mirror).norm()) / 4.0
+            })
+            .sum()
+    }
+
     /// Process input samples and produce bar values in `output`.
     ///
-    /// Faithful port of `cava_execute()` from cavacore.c lines 300-452.
-    /// Input is mono f64 PCM samples. Output slice must be at least `bar_count` long.
-    #[expect(
-        clippy::needless_range_loop,
-        reason = "the index loops mirror cava_execute() in cavacore.c line for line"
-    )]
+    /// Port of `cava_execute()` from cavacore.c. Input is interleaved stereo f64
+    /// PCM (left, right); a trailing half frame is ignored. Output slice must be
+    /// at least `bar_count` long.
     pub fn execute(&mut self, input: &[f64], output: &mut [f64]) {
-        let new_samples = input.len().min(self.input_buffer.len());
+        let new_frames = (input.len() / 2).min(self.input_buffer.len());
 
         let mut silence = true;
 
-        if new_samples > 0 {
+        if new_frames > 0 {
             // Update framerate estimate
             self.framerate -= self.framerate / 64.0;
             self.framerate +=
-                (self.sample_rate as f64 * self.frame_skip as f64 / new_samples as f64) / 64.0;
+                (self.sample_rate as f64 * self.frame_skip as f64 / new_frames as f64) / 64.0;
             self.frame_skip = 1;
 
             // Shift input buffer (sliding window)
             let buf_len = self.input_buffer.len();
             self.input_buffer
-                .copy_within(..buf_len - new_samples, new_samples);
+                .copy_within(..buf_len - new_frames, new_frames);
 
-            // Insert new samples (reversed, matching cavacore.c)
-            for n in 0..new_samples {
-                self.input_buffer[new_samples - n - 1] = input[n];
-                if input[n] != 0.0 {
+            // Insert new frames (reversed, matching cavacore.c)
+            let newest_first = self.input_buffer[..new_frames].iter_mut().rev();
+            for (slot, &[left, right]) in newest_first.zip(input.as_chunks::<2>().0) {
+                *slot = Complex::new(left, right);
+                if left != 0.0 || right != 0.0 {
                     silence = false;
                 }
             }
@@ -401,15 +422,14 @@ impl SpectrumEngine {
             self.frame_skip += 1;
         }
 
-        // Fill bass buffer from input (mono path)
-        for i in 0..self.bass_buffer_size {
-            self.bass_complex[i] = Complex::new(self.bass_window[i] * self.input_buffer[i], 0.0);
-        }
-
-        // Fill treble buffer from input (mono path)
-        for i in 0..self.treble_buffer_size {
-            self.treble_complex[i] =
-                Complex::new(self.treble_window[i] * self.input_buffer[i], 0.0);
+        // Window the newest frames into the bass and treble FFT buffers
+        for (windowed, window) in [
+            (&mut self.bass_complex, &self.bass_window),
+            (&mut self.treble_complex, &self.treble_window),
+        ] {
+            for ((out, gain), frame) in windowed.iter_mut().zip(window).zip(&self.input_buffer) {
+                *out = *frame * *gain;
+            }
         }
 
         // Execute FFTs
@@ -418,32 +438,22 @@ impl SpectrumEngine {
         self.treble_fft
             .process_with_scratch(&mut self.treble_complex, &mut self.treble_scratch);
 
-        // Frequency band mapping — sum magnitudes within each bar's bin range
-        for n in 0..self.bar_count {
-            let mut temp = 0.0;
-
-            for i in self.lower_cutoffs[n]..=self.upper_cutoffs[n] {
-                if n < self.bass_cut_off_bar {
-                    // Bass band — read from bass FFT output
-                    if i < self.bass_complex.len() {
-                        temp += self.bass_complex[i].norm(); // hypot(re, im)
-                    }
-                } else {
-                    // Mid + treble — read from treble FFT output
-                    if i < self.treble_complex.len() {
-                        temp += self.treble_complex[i].norm();
-                    }
-                }
-            }
-
-            // Apply per-bar EQ
-            output[n] = temp * self.eq[n];
+        // Frequency band mapping — sum magnitudes within each bar's bin range,
+        // then apply the per-bar EQ
+        for (n, bar) in output.iter_mut().enumerate().take(self.bar_count) {
+            let spectrum = if n < self.bass_cut_off_bar {
+                &self.bass_complex
+            } else {
+                &self.treble_complex
+            };
+            *bar = Self::channel_average(spectrum, self.lower_cutoffs[n], self.upper_cutoffs[n])
+                * self.eq[n];
         }
 
         // Apply auto-sensitivity
         if self.auto_sensitivity {
-            for n in 0..self.bar_count {
-                output[n] *= self.sens;
+            for bar in output.iter_mut().take(self.bar_count) {
+                *bar *= self.sens;
             }
         }
 
@@ -580,76 +590,121 @@ mod tests {
         }
     }
 
+    /// Interleaved stereo sine: `frames` frames starting at frame `start`, each
+    /// channel scaled by its own gain (a negative gain is the opposite phase).
+    fn stereo_sine(hz: f64, start: usize, frames: usize, left: f64, right: f64) -> Vec<f64> {
+        (start..start + frames)
+            .flat_map(|i| {
+                let s = (2.0 * std::f64::consts::PI * hz * i as f64 / 44_100.0).sin() * 8_000.0;
+                [s * left, s * right]
+            })
+            .collect()
+    }
+
+    /// The bars after a second of `hz` at 60 ticks a second, gain untouched.
+    fn bars_for(hz: f64, left: f64, right: f64) -> (SpectrumEngine, Vec<f64>) {
+        let mut engine =
+            SpectrumEngine::new(64, 44_100, false, 0.77, 50, 10_000).expect("init failed");
+        let mut output = vec![0.0; 64];
+        for tick in 0..60 {
+            engine.execute(&stereo_sine(hz, tick * 735, 735, left, right), &mut output);
+        }
+        (engine, output)
+    }
+
+    fn tallest(bars: &[f64]) -> usize {
+        bars.iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map_or(0, |(i, _)| i)
+    }
+
+    /// The cutoff settings name real frequencies: a tone stands on the bar
+    /// whose bins cover it. The engine once read stereo as one mono stream,
+    /// which put every tone an octave low.
+    #[test]
+    fn a_tone_stands_on_the_bar_that_covers_its_frequency() {
+        for hz in [60.0, 100.0, 440.0, 1_000.0, 4_000.0, 8_000.0] {
+            let (engine, bars) = bars_for(hz, 1.0, 1.0);
+            let bar = tallest(&bars);
+            let fft_size = if bar < engine.bass_cut_off_bar {
+                engine.bass_complex.len()
+            } else {
+                engine.treble_complex.len()
+            };
+            let bin_hz = 44_100.0 / fft_size as f64;
+            // One bin of slack: a tone between two bins peaks on either.
+            let low = (engine.lower_cutoffs[bar] as f64 - 1.0) * bin_hz;
+            let high = (engine.upper_cutoffs[bar] as f64 + 1.0) * bin_hz;
+            assert!(
+                (low..=high).contains(&hz),
+                "{hz} Hz stands on bar {bar}, which covers {low:.0}..{high:.0} Hz"
+            );
+        }
+    }
+
+    /// Each channel is analysed on its own and the two are averaged, so a tone
+    /// with opposite phases left and right stands as tall as one in phase (a
+    /// downmix would cancel it), and a tone in one channel stands half as tall.
+    #[test]
+    fn out_of_phase_and_one_sided_tones_stand_on_the_same_bar() {
+        let (_, both) = bars_for(1_000.0, 1.0, 1.0);
+        let (_, opposite) = bars_for(1_000.0, 1.0, -1.0);
+        let (_, left) = bars_for(1_000.0, 1.0, 0.0);
+        let (_, right) = bars_for(1_000.0, 0.0, 1.0);
+        let bar = tallest(&both);
+        for (name, bars, share) in [
+            ("opposite", &opposite, 1.0),
+            ("left", &left, 0.5),
+            ("right", &right, 0.5),
+        ] {
+            assert_eq!(tallest(bars), bar, "{name}");
+            let expected = both[bar] * share;
+            assert!(
+                (bars[bar] - expected).abs() < expected * 1e-6,
+                "{name}: {} instead of {expected}",
+                bars[bar]
+            );
+        }
+    }
+
+    /// The frame rate that scales the fall and the gain counts frames, not
+    /// samples: 735 stereo frames a tick at 44.1 kHz is 60 ticks a second.
+    #[test]
+    fn the_frame_rate_estimate_counts_frames() {
+        let mut engine =
+            SpectrumEngine::new(16, 44_100, true, 0.77, 50, 10_000).expect("init failed");
+        let mut output = vec![0.0; 16];
+        for tick in 0..600 {
+            engine.execute(&stereo_sine(440.0, tick * 735, 735, 1.0, 1.0), &mut output);
+        }
+        assert!(
+            (engine.framerate - 60.0).abs() < 0.1,
+            "estimated {} frames a second",
+            engine.framerate
+        );
+    }
+
     #[test]
     fn test_auto_sensitivity_ramp() {
         let mut engine =
             SpectrumEngine::new(16, 44100, true, 0.77, 50, 10000).expect("init failed");
 
-        // Feed a constant-amplitude sine wave — sensitivity should ramp up
-        let freq = 440.0;
-        let amplitude = 0.001; // Very quiet — should trigger sens_init fast ramp
-        let chunk_size = 1470; // ~16ms at 44100Hz
-        let mut input = vec![0.0; chunk_size];
+        // A constant, very quiet sine: the fast ramp should raise the gain.
         let mut output = vec![0.0; 16];
-
         let initial_sens = engine.sens;
-
-        for frame in 0..100 {
-            for (i, sample) in input.iter_mut().enumerate() {
-                let t = (frame * chunk_size + i) as f64 / 44100.0;
-                *sample = amplitude * (2.0 * std::f64::consts::PI * freq * t).sin();
-            }
-            engine.execute(&input, &mut output);
+        for tick in 0..100 {
+            engine.execute(
+                &stereo_sine(440.0, tick * 735, 735, 1e-7, 1e-7),
+                &mut output,
+            );
         }
 
-        // Sensitivity should have increased from the quiet signal
         assert!(
             engine.sens > initial_sens,
             "Sensitivity {} should be > initial {}",
             engine.sens,
             initial_sens
-        );
-    }
-
-    #[test]
-    fn test_execute_pure_tone() {
-        let mut engine =
-            SpectrumEngine::new(32, 44100, false, 0.3, 50, 10000).expect("init failed");
-
-        let freq = 440.0;
-        let amplitude = 1.0;
-        let chunk_size = 4096;
-        let mut output = vec![0.0; 32];
-
-        // Feed several frames to fill the sliding window
-        for frame in 0..10 {
-            let input: Vec<f64> = (0..chunk_size)
-                .map(|i| {
-                    let t = (frame * chunk_size + i) as f64 / 44100.0;
-                    amplitude * (2.0 * std::f64::consts::PI * freq * t).sin()
-                })
-                .collect();
-            engine.execute(&input, &mut output);
-        }
-
-        // Find the bar with the highest energy
-        let max_bar = output
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
-            .map_or(0, |(idx, _)| idx);
-
-        // 440Hz with 50-10000Hz range across 32 bars should be in the lower bars
-        // (logarithmic distribution means most bars are in upper frequencies)
-        assert!(
-            max_bar < 16,
-            "440Hz peak should be in lower half of bars, was at bar {max_bar}"
-        );
-
-        // The peak bar should have significant energy
-        assert!(
-            output[max_bar] > 0.0,
-            "Peak bar {max_bar} should have nonzero energy"
         );
     }
 }

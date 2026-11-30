@@ -218,9 +218,11 @@ pub(crate) fn gain_switch_queue() -> (ringbuf::HeapProd<GainSwitch>, HeapCons<Ga
     HeapRb::<GainSwitch>::new(GAIN_SWITCH_CAPACITY).split()
 }
 
-/// Visualizer callback type — receives a batch of f32 samples and the sample rate.
-/// Samples are interleaved stereo (or mono), scaled to S16 range for the FFT.
-pub type VisualizerCallback = Arc<dyn Fn(&[f32], u32) + Send + Sync>;
+/// Visualizer callback type: a batch of interleaved f32 samples (scaled to S16
+/// range), the sample rate, and the channel count the samples are interleaved
+/// at. The count is the source file's own: the decoder never upmixes, so mono
+/// and surround tracks arrive as they are.
+pub type VisualizerCallback = Arc<dyn Fn(&[f32], u32, NonZero<u16>) + Send + Sync>;
 
 /// Shared slot for the visualizer callback. All streams created from the same
 /// `RodioOutput` share this, so the callback can be set after streams exist.
@@ -249,8 +251,8 @@ pub struct StreamingSource {
     viz_enabled: Arc<AtomicBool>,
     /// Visualizer sample accumulator.
     viz_buffer: Vec<f32>,
-    /// Number of samples to batch before calling visualizer callback.
-    /// ~2048 samples ≈ 23ms at 44.1kHz stereo — good FFT window size.
+    /// Number of samples to batch before calling visualizer callback: the
+    /// whole frames in 2048 samples (~23ms at 44.1kHz stereo).
     viz_batch_size: usize,
     /// Current smoothed volume — interpolates toward the atomic target to avoid
     /// step-function discontinuities during crossfade volume ramps.
@@ -418,7 +420,8 @@ impl StreamingSource {
             visualizer,
             viz_enabled,
             viz_buffer: Vec::with_capacity(2048),
-            viz_batch_size: 2048,
+            viz_batch_size: (2048 / usize::from(channels.get())).max(1)
+                * usize::from(channels.get()),
             // De-click onset ramp (non-bit-perfect only, gated by the
             // "Smooth Track Starts" setting — default on): seed the
             // user-volume smoother at 0 so a fresh stream's first ~23 ms
@@ -496,7 +499,7 @@ impl StreamingSource {
         if let Some(ref cb) = *guard
             && !self.viz_buffer.is_empty()
         {
-            cb(&self.viz_buffer, self.sample_rate.get());
+            cb(&self.viz_buffer, self.sample_rate.get(), self.channels);
             self.viz_buffer.clear();
         }
     }
@@ -658,8 +661,14 @@ impl Iterator for StreamingSource {
             && raw.is_some()
             && self.handle.feeds_visualizer.load(Ordering::Acquire)
         {
+            // A batch holds whole frames: the gates above can open between a
+            // frame's channels, so a sample joins only where its channel is due
+            // (the next frame's start for an empty batch).
+            let channels = u64::from(self.channels.get());
+            let channel = (self.ring_read - 1) % channels;
+            let channel_due = self.viz_buffer.len() as u64 % channels;
             let guard = self.visualizer.read();
-            if guard.is_some() {
+            if guard.is_some() && channel == channel_due {
                 // Feed the pre-volume AND pre-EQ sample scaled to S16 range for
                 // the visualizer FFT. Neither volume nor EQ is applied here: the
                 // spectrum reflects the source track, not the user's processing
@@ -667,7 +676,7 @@ impl Iterator for StreamingSource {
                 self.viz_buffer.push(viz_sample * 32767.0);
                 if self.viz_buffer.len() >= self.viz_batch_size {
                     if let Some(ref cb) = *guard {
-                        cb(&self.viz_buffer, self.sample_rate.get());
+                        cb(&self.viz_buffer, self.sample_rate.get(), self.channels);
                     }
                     self.viz_buffer.clear();
                 }
@@ -822,7 +831,7 @@ mod tests {
     fn counting_callback() -> (SharedVisualizerCallback, Arc<parking_lot::Mutex<Vec<u32>>>) {
         let observed = Arc::new(parking_lot::Mutex::new(Vec::new()));
         let observed_for_cb = observed.clone();
-        let cb: VisualizerCallback = Arc::new(move |_samples: &[f32], rate: u32| {
+        let cb: VisualizerCallback = Arc::new(move |_samples: &[f32], rate: u32, _channels| {
             observed_for_cb.lock().push(rate);
         });
         let slot: SharedVisualizerCallback = Arc::new(parking_lot::RwLock::new(Some(cb)));
@@ -939,11 +948,114 @@ mod tests {
         );
     }
 
+    /// The batches a visualizer callback received, as channel indices.
+    type ChannelBatches = Arc<parking_lot::Mutex<Vec<Vec<u16>>>>;
+
+    /// Build a feeding source whose every sample is its own channel index, plus
+    /// the batches its callback received and the master visualizer gate.
+    fn make_channel_numbered_source(
+        channels: u16,
+        samples: usize,
+    ) -> (StreamingSource, ChannelBatches, Arc<AtomicBool>) {
+        let batches = ChannelBatches::default();
+        let batches_for_cb = batches.clone();
+        let cb: VisualizerCallback =
+            Arc::new(move |samples: &[f32], _rate: u32, seen: NonZero<u16>| {
+                assert_eq!(seen.get(), channels, "the batch names its channel count");
+                batches_for_cb.lock().push(
+                    samples
+                        .iter()
+                        .map(|s| (s / 32767.0).round() as u16)
+                        .collect(),
+                );
+            });
+        let rb = HeapRb::<f32>::new(samples.max(1));
+        let (mut producer, consumer) = rb.split();
+        let data: Vec<f32> = (0..samples)
+            .map(|i| (i % usize::from(channels)) as f32)
+            .collect();
+        producer.push_slice(&data);
+        let gate = Arc::new(AtomicBool::new(true));
+        let (source, _handle) = StreamingSource::new(
+            consumer,
+            NonZero::new(channels).expect("test channel count is nonzero"),
+            NonZero::new(48_000).expect("test sample rate is nonzero"),
+            Arc::new(parking_lot::RwLock::new(Some(cb))),
+            gate.clone(),
+            Arc::new(Notify::new()),
+            StreamSettings {
+                initial_volume: 1.0,
+                initial_fade: 1.0,
+                eq_state: None,
+                feeds_visualizer: true,
+                smooth_starts: true,
+                bit_perfect: false,
+            },
+        );
+        (source, batches, gate)
+    }
+
+    fn assert_whole_frames(batches: &[Vec<u16>], channels: u16) {
+        assert!(!batches.is_empty(), "the source fed the visualizer");
+        for batch in batches {
+            assert!(
+                batch
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &c)| usize::from(c) == i % usize::from(channels)),
+                "{channels} channels: a batch starts mid-frame: {:?}",
+                &batch[..batch.len().min(8)]
+            );
+            assert!(
+                batch.len().is_multiple_of(usize::from(channels)),
+                "{channels} channels: a batch of {} samples ends mid-frame",
+                batch.len()
+            );
+        }
+    }
+
+    /// 2048 samples is no whole number of 6-channel (or 5-, 7-channel) frames:
+    /// cutting batches there would hand the visualizer a different channel
+    /// order each time.
+    #[test]
+    fn visualizer_batches_are_whole_frames() {
+        for channels in [1_u16, 2, 5, 6, 8] {
+            let (mut source, batches, _gate) = make_channel_numbered_source(channels, 16_384);
+            for _ in 0..16_384 {
+                let _ = source.next();
+            }
+            assert_whole_frames(&batches.lock(), channels);
+        }
+    }
+
+    /// The gate (and a crossfade promotion) can flip between a frame's
+    /// channels. The batch picks up at the next frame, and one left half
+    /// filled by the gate closing is taken up at the channel it stopped at.
+    #[test]
+    fn a_mid_frame_gate_flip_keeps_the_channels_in_place() {
+        let (mut source, batches, gate) = make_channel_numbered_source(2, 16_384);
+        gate.store(false, Ordering::Relaxed);
+        let _ = source.next();
+        gate.store(true, Ordering::Relaxed);
+        for _ in 0..1_001 {
+            let _ = source.next();
+        }
+        gate.store(false, Ordering::Relaxed);
+        for _ in 0..2 {
+            let _ = source.next();
+        }
+        gate.store(true, Ordering::Relaxed);
+        for _ in 0..8_192 {
+            let _ = source.next();
+        }
+        assert_whole_frames(&batches.lock(), 2);
+    }
+
     /// Build a callback that records every f32 sample pushed into it.
     fn recording_callback() -> (SharedVisualizerCallback, Arc<parking_lot::Mutex<Vec<f32>>>) {
         let observed = Arc::new(parking_lot::Mutex::new(Vec::new()));
         let observed_for_cb = observed.clone();
-        let cb: VisualizerCallback = Arc::new(move |samples: &[f32], _rate: u32| {
+        let cb: VisualizerCallback = Arc::new(move |samples: &[f32], _rate: u32, _channels| {
             observed_for_cb.lock().extend_from_slice(samples);
         });
         let slot: SharedVisualizerCallback = Arc::new(parking_lot::RwLock::new(Some(cb)));

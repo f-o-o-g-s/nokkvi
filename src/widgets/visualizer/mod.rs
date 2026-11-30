@@ -680,8 +680,11 @@ impl Visualizer {
     }
 
     /// Get audio callback for connecting to audio engine.
-    /// Returns a closure accepting `&[f32]` samples directly from the streaming source.
-    pub fn audio_callback(&self) -> impl Fn(&[f32], u32) + Send + Sync + use<> {
+    /// Returns a closure taking samples, sample rate and channel count directly
+    /// from the streaming source (`VisualizerCallback`).
+    pub fn audio_callback(
+        &self,
+    ) -> impl Fn(&[f32], u32, std::num::NonZero<u16>) + Send + Sync + use<> {
         self.state.audio_callback()
     }
 

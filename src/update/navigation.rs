@@ -948,13 +948,9 @@ impl Nokkvi {
                     self.milkdrop.shared.clone(),
                 );
                 self.milkdrop_build_library();
-                // Connect audio callback to engine. The visualizer's audio_callback()
-                // now accepts &[f32] directly — no adapter or allocation needed.
-                let audio_callback = visualizer.audio_callback();
+                // Connect audio callback to engine.
                 let viz_callback: nokkvi_data::audio::VisualizerCallback =
-                    std::sync::Arc::new(move |samples: &[f32], sample_rate: u32| {
-                        audio_callback(samples, sample_rate);
-                    });
+                    std::sync::Arc::new(visualizer.audio_callback());
 
                 self.visualizer = Some(visualizer);
                 self.sync_visualizer_mode();
