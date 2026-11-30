@@ -147,7 +147,9 @@ fn build_spectrum_engine(
         cfg.auto_sensitivity,
         cfg.noise_reduction,
         cfg.lower_cutoff_freq,
-        cfg.higher_cutoff_freq,
+        // A low-rate stream holds nothing above half its rate, so the cutoff
+        // stops there: the engine refuses a higher one.
+        cfg.higher_cutoff_freq.min(sample_rate / 2),
     );
     drop(cfg);
 
@@ -2657,6 +2659,22 @@ mod tests {
             state.sample_buffer.lock().len() <= state.cached_chunk_size.load(Ordering::Acquire) * 3,
             "the worker still keeps up with real time"
         );
+    }
+
+    /// A 16 kHz radio stream carries nothing above 8 kHz, so the default
+    /// 10 kHz cutoff is past what it can hold. The engine is built at what the
+    /// rate allows; left unbuilt, the last track's engine ran on at its own
+    /// rate and every bar stood at the wrong frequency.
+    #[test]
+    fn a_low_rate_stream_gets_an_engine_at_its_own_rate() {
+        let config: SharedVisualizerConfig = Arc::new(RwLock::new(VisualizerConfig::default()));
+        for rate in [8_000, 11_025, 16_000, 32_000, 768_000] {
+            config.write().higher_cutoff_freq = 22_050;
+            assert!(
+                build_spectrum_engine(16, rate, &config).is_some(),
+                "{rate} Hz"
+            );
+        }
     }
 
     /// 22.05 kHz is 735 samples a tick, an odd number: a chunk cut there would

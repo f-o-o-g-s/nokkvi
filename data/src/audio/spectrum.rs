@@ -24,17 +24,19 @@ pub enum SpectrumError {
     #[error("invalid bar count {0}: must be >= 1 and <= {1} for sample rate {2}")]
     InvalidBarCount(usize, usize, u32),
 
-    #[error("invalid sample rate {0}: must be 1..=384000")]
+    #[error("invalid sample rate {0}: must be at least 1")]
     InvalidSampleRate(u32),
 
     #[error("invalid cutoff: lower ({0}) must be < higher ({1}) and higher <= rate/2 ({2})")]
     InvalidCutoff(u32, u32, u32),
 }
 
-/// Compute FFT buffer size for a given sample rate (matches cavacore.c lines 37-50).
+/// Compute FFT buffer size for a given sample rate (matches cava_init()).
 fn fft_buffer_size_for_rate(rate: u32) -> usize {
     let base = 512;
-    if rate > 300_000 {
+    if rate > 705_600 {
+        base * 128
+    } else if rate > 300_000 {
         base * 64
     } else if rate > 150_000 {
         base * 32
@@ -126,7 +128,7 @@ impl SpectrumEngine {
     ///
     /// Parameters match the cava Builder API:
     /// - `bar_count`: Number of output bars (must be >= 1 and <= max_bars_for_sample_rate)
-    /// - `sample_rate`: Input sample rate in Hz (1..=384000)
+    /// - `sample_rate`: Input sample rate in Hz (at least 1)
     /// - `auto_sensitivity`: If true, output is dynamically scaled to [0, 1]
     /// - `noise_reduction`: 0.0 (fast/noisy) to 1.0 (slow/smooth)
     /// - `lower_cutoff`: Lower frequency bound in Hz
@@ -140,7 +142,7 @@ impl SpectrumEngine {
         higher_cutoff: u32,
     ) -> Result<Self, SpectrumError> {
         // Validation (matches cavacore.c sanity checks)
-        if !(1..=384_000).contains(&sample_rate) {
+        if sample_rate < 1 {
             return Err(SpectrumError::InvalidSampleRate(sample_rate));
         }
 
@@ -517,6 +519,8 @@ mod tests {
         assert_eq!(max_bars_for_sample_rate(48000), 2048);
         assert_eq!(max_bars_for_sample_rate(96000), 4096);
         assert_eq!(max_bars_for_sample_rate(8000), 256);
+        assert_eq!(max_bars_for_sample_rate(705_600), 16_384);
+        assert_eq!(max_bars_for_sample_rate(768_000), 32_768);
     }
 
     #[test]
@@ -570,6 +574,14 @@ mod tests {
 
         // Cutoff above Nyquist
         assert!(SpectrumEngine::new(16, 30000, true, 0.77, 50, 16000).is_err());
+
+        // No upper limit: DXD and the 705.6 / 768 kHz rates above it work
+        for rate in [352_800, 384_000, 705_600, 768_000] {
+            assert!(
+                SpectrumEngine::new(16, rate, true, 0.77, 50, 10000).is_ok(),
+                "{rate} Hz"
+            );
+        }
 
         // Valid params should succeed
         assert!(SpectrumEngine::new(16, 44100, true, 0.77, 50, 10000).is_ok());
