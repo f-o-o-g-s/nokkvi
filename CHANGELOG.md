@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - Monstercat smoothing in the Bars visualizer uses far less CPU on wide windows.
+- Bars and lines in the visualizer fall more slowly, at cava's own speed.
 
 ### Fixed
 

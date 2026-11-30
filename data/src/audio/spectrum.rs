@@ -457,10 +457,12 @@ impl SpectrumEngine {
             }
         }
 
-        // Smoothing (gravity falloff + integral)
+        // Smoothing (gravity falloff + integral), scaled to the tick rate so the
+        // motion takes the same time at any rate (cava 01bdbd52)
         let mut overshoot = false;
-        let gravity_mod =
-            ((60.0 / self.framerate).powf(2.5) * 1.54 / self.noise_reduction).max(1.0);
+        let framerate_mod = 66.0 / self.framerate;
+        let gravity_mod = framerate_mod.powf(2.5) * 2.0 / self.noise_reduction;
+        let integral_mod = framerate_mod.powf(0.1);
 
         for n in 0..self.bar_count {
             // Gravity falloff
@@ -477,7 +479,7 @@ impl SpectrumEngine {
             self.prev_out[n] = output[n];
 
             // Integral smoothing
-            output[n] += self.mem[n] * self.noise_reduction;
+            output[n] += self.mem[n] * self.noise_reduction / integral_mod;
             self.mem[n] = output[n];
 
             if self.auto_sensitivity && output[n] > 1.0 {
@@ -486,15 +488,15 @@ impl SpectrumEngine {
             }
         }
 
-        // Auto-sensitivity adjustment
+        // Auto-sensitivity adjustment, at the same speed whatever the tick rate
         if self.auto_sensitivity {
             if overshoot {
-                self.sens *= 0.98;
+                self.sens *= 1.0 - 0.02 * framerate_mod;
                 self.sens_init = false;
             } else if !silence {
-                self.sens *= 1.001;
+                self.sens *= 1.0 + 0.001 * framerate_mod;
                 if self.sens_init {
-                    self.sens *= 1.1;
+                    self.sens *= 1.0 + 0.1 * framerate_mod;
                 }
             }
         }
@@ -683,6 +685,31 @@ mod tests {
             "estimated {} frames a second",
             engine.framerate
         );
+    }
+
+    /// cava's own reference (`blueprint_200MHz` in cavacore_test.c as of
+    /// 505cbf6d): its 200 Hz sine, 512 frames a call for 300 calls, ten bars.
+    /// Within the 2% cava allows itself.
+    #[test]
+    fn a_200_hz_sine_matches_the_cavacore_blueprint() {
+        const BLUEPRINT: [f64; 10] = [0.0, 0.0, 0.994, 0.004, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let mut engine =
+            SpectrumEngine::new(10, 44_100, true, 0.77, 50, 10_000).expect("init failed");
+        let mut output = vec![0.0; 10];
+        for call in 0..300 {
+            let gain = 20_000.0 / 8_000.0;
+            engine.execute(
+                &stereo_sine(200.0, call * 512, 512, gain, gain),
+                &mut output,
+            );
+        }
+        for (bar, (value, expected)) in output.iter().zip(BLUEPRINT).enumerate() {
+            let rounded = (value * 1_000.0).round() / 1_000.0;
+            assert!(
+                (rounded - expected).abs() <= expected * 0.02,
+                "bar {bar}: {rounded} instead of {expected}"
+            );
+        }
     }
 
     #[test]
