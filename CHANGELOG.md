@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 
 - Saving smart playlist rules no longer warns that the playlist changed when the server had only re-evaluated it.
 - Saving smart playlist rules now warns when the playlist was made public or private elsewhere meanwhile, instead of reverting that.
+- In the smart playlist rules editor, Ctrl+Enter now previews while a text field has focus.
 
 ### Removed
 

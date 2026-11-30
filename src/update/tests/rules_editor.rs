@@ -2451,6 +2451,90 @@ fn a_number_by_tab_order_is_a_view_key_here_too() {
     assert_eq!(press_two(true), off);
 }
 
+// --- Ctrl+Enter from a focused field -----------------------------------------
+
+/// Press Enter (optionally with Ctrl) the way a focused field's widget reports
+/// it: `Captured` when its `on_submit` took the key, `Ignored` otherwise.
+fn press_enter(
+    app: &mut crate::Nokkvi,
+    modifiers: iced::keyboard::Modifiers,
+    status: iced::event::Status,
+) {
+    let _ = app.handle_raw_key_event(
+        iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
+        None,
+        modifiers,
+        status,
+    );
+}
+
+fn preview_was_asked(app: &crate::Nokkvi) -> bool {
+    // A blank create refuses a preview with this toast, which is the
+    // observable trace of `Preview` without a server.
+    app.toast
+        .toasts
+        .back()
+        .is_some_and(|t| t.message == "Fix the marked rule to preview")
+}
+
+/// iced delivers a value cell's `on_submit` (CommitEditing) before the raw key
+/// event of the same press, so Ctrl+Enter reaches the handler in Cursor mode,
+/// still `Captured`. It must preview, and must not read as typing.
+#[test]
+fn ctrl_enter_previews_after_the_field_committed() {
+    let mut app = capable_app();
+    open_create(&mut app);
+    let _ = app.update(Message::RulesEditor(R::CommitEditing));
+    app.toast.toasts.clear();
+
+    press_enter(
+        &mut app,
+        iced::keyboard::Modifiers::CTRL,
+        iced::event::Status::Captured,
+    );
+
+    assert!(preview_was_asked(&app), "Ctrl+Enter previews");
+    assert_eq!(session(&app).mode, FormMode::Cursor);
+}
+
+/// The other order, and the edit bar's fields (no `on_submit`, so the key
+/// arrives uncaptured): commit, then preview.
+#[test]
+fn ctrl_enter_while_editing_commits_and_previews() {
+    for status in [iced::event::Status::Captured, iced::event::Status::Ignored] {
+        let mut app = capable_app();
+        open_create(&mut app);
+        assert_eq!(session(&app).mode, FormMode::Editing);
+        app.toast.toasts.clear();
+
+        press_enter(&mut app, iced::keyboard::Modifiers::CTRL, status);
+
+        assert!(preview_was_asked(&app), "{status:?}: Ctrl+Enter previews");
+        assert_eq!(session(&app).mode, FormMode::Cursor, "{status:?}");
+    }
+}
+
+/// A plain Enter that committed a value cell leaves Cursor mode alone: read as
+/// typing, it put the session back in Editing on the edit bar.
+#[test]
+fn enter_that_committed_a_field_stays_in_cursor_mode() {
+    let mut app = capable_app();
+    open_create(&mut app);
+    let _ = app.update(Message::RulesEditor(R::CommitEditing));
+    app.toast.toasts.clear();
+
+    press_enter(
+        &mut app,
+        iced::keyboard::Modifiers::default(),
+        iced::event::Status::Captured,
+    );
+
+    let s = session(&app);
+    assert_eq!(s.mode, FormMode::Cursor);
+    assert!(s.editing.is_none());
+    assert!(!preview_was_asked(&app), "plain Enter never previews");
+}
+
 // --- What Save compares against ----------------------------------------------
 
 /// The session compares against what the list row held, and a save moves that

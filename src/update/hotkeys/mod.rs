@@ -495,6 +495,13 @@ impl Nokkvi {
 
         // --- Editing mode: a value/name input is focused ------------------
         if mode == crate::state::FormMode::Editing {
+            // Ctrl+Enter: commit the cell, then preview. Ahead of the captured
+            // split: the edit bar's fields leave Enter uncaptured.
+            if named == Some(Named::Enter) && modifiers.control() {
+                let commit = self.update(Message::RulesEditor(R::CommitEditing));
+                let preview = self.update(Message::RulesEditor(R::Preview));
+                return Some(Task::batch([commit, preview]));
+            }
             if captured {
                 return match named {
                     // Escape reverts the CELL only — never the session.
@@ -541,6 +548,12 @@ impl Nokkvi {
                     Some(self.update(Message::RulesEditor(R::SwitchPane)))
                 }
                 Some(Named::Tab) => Some(self.update(Message::RulesEditor(R::StepCell))),
+                // A value cell's `on_submit` committed this Ctrl+Enter (its
+                // CommitEditing runs before the raw event), so the field is
+                // gone: it is the preview key, never typing to adopt.
+                Some(Named::Enter) if modifiers.control() => {
+                    Some(self.update(Message::RulesEditor(R::Preview)))
+                }
                 _ => {
                     // Snapshot the edit-bar text so a later Escape can revert
                     // the cell. Best-effort on this path: the click focused the
