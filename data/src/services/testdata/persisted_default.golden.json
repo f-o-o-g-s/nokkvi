@@ -195,5 +195,6 @@
   "rating_reminder_trigger": "on_scrobble",
   "rating_reminder_percent": 75,
   "discord_presence": false,
-  "discord_app_id": ""
+  "discord_app_id": "",
+  "song_change_notification": "off"
 }

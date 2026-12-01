@@ -173,6 +173,7 @@ impl Nokkvi {
             rating_reminder_enabled: self.settings.rating_reminder_enabled,
             rating_change_notification_enabled: self.settings.rating_change_notification_enabled,
             love_change_notification_enabled: self.settings.love_change_notification_enabled,
+            song_change_notification: self.settings.song_change_notification.as_label().into(),
             rating_reminder_trigger: self.settings.rating_reminder_trigger.as_label().into(),
             rating_reminder_percent: i64::from(self.settings.rating_reminder_percent),
             server_player_override: self.server_player_override.clone(),

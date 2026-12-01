@@ -9,9 +9,9 @@ use crate::{
             CollapsedAppearance, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
             LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsWordHighlight,
             NavDisplayMode, NavLayout, NormalizationLevel, RatingReminderTrigger, RoundedMode,
-            ScrollbarVisibility, SeekbarStyle, SlotRowHeight, StreamFormat, StreamMaxBitrate,
-            StripClickAction, StripSeparator, TheaterControls, TrackArtwork, TrackInfoDisplay,
-            VerboseConfig, VisualizationMode, VolumeNormalizationMode,
+            ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification, StreamFormat,
+            StreamMaxBitrate, StripClickAction, StripSeparator, TheaterControls, TrackArtwork,
+            TrackInfoDisplay, VerboseConfig, VisualizationMode, VolumeNormalizationMode,
             deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
             deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
         },
@@ -513,6 +513,9 @@ crate::player_settings_schema! {
     /// nokkvi's own application, `discord_rpc::NOKKVI_APP_ID`).
     #[serde(default)]
     same discord_app_id: String = String::new(),
+    /// When a song change shows a desktop notification (default off).
+    #[serde(default)]
+    same song_change_notification: SongChangeNotification = SongChangeNotification::default(),
     /// Visualizer behavior config — sourced from the in-memory
     /// `SettingsManager.visualizer` field (config.toml `[visualizer]`-only;
     /// NEVER redb). `PersistedPlayerSettings` deliberately has no twin field.

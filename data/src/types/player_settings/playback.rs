@@ -183,6 +183,38 @@ impl RatingReminderTrigger {
 }
 
 define_labeled_enum! {
+    /// When a song change shows a desktop notification.
+    ///
+    /// `WhenUnfocused` is silent while nokkvi's window has the keyboard focus;
+    /// a window that is visible but unfocused, and one closed to the tray,
+    /// both count as unfocused.
+    ///
+    /// Serializes to snake_case strings for redb storage.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum SongChangeNotification {
+        /// No notification.
+        #[default]
+        Off { label: "Off", wire: "off" },
+        /// Only while nokkvi's window is not focused, or is closed.
+        WhenUnfocused { label: "When Unfocused", wire: "when_unfocused" },
+        /// Every song change.
+        Always { label: "Always", wire: "always" },
+    }
+}
+
+impl SongChangeNotification {
+    /// Whether a song change is announced with nokkvi's window focused or not.
+    pub fn announces(self, window_focused: bool) -> bool {
+        match self {
+            Self::Off => false,
+            Self::WhenUnfocused => !window_focused,
+            Self::Always => true,
+        }
+    }
+}
+
+define_labeled_enum! {
     /// Crossfade gain-curve shape — how the outgoing/incoming gains sweep
     /// across the blend.
     ///
@@ -982,5 +1014,25 @@ mod tests {
         }
         // Not a number at all is still an error, like any other mistyped key.
         assert!(toml::from_str::<BitrateWrapper>("stream_max_bitrate = \"128\"").is_err());
+    }
+
+    #[test]
+    fn song_change_notification_asks_the_window_only_when_unfocused() {
+        use SongChangeNotification::{Always, Off, WhenUnfocused};
+        for (setting, focused, announces) in [
+            (Off, true, false),
+            (Off, false, false),
+            (WhenUnfocused, true, false),
+            (WhenUnfocused, false, true),
+            (Always, true, true),
+            (Always, false, true),
+        ] {
+            assert_eq!(
+                setting.announces(focused),
+                announces,
+                "{setting:?}, focused: {focused}"
+            );
+        }
+        assert_eq!(SongChangeNotification::default(), Off);
     }
 }

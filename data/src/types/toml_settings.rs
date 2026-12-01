@@ -14,11 +14,11 @@ use crate::{
             CollapsedAppearance, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
             LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsWordHighlight,
             NavDisplayMode, NavLayout, NormalizationLevel, RatingReminderTrigger, RoundedMode,
-            ScrollbarVisibility, SeekbarStyle, SlotRowHeight, StreamFormat, StreamMaxBitrate,
-            StripClickAction, TheaterControls, TrackArtwork, TrackInfoDisplay, VerboseConfig,
-            VisualizationMode, VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
-            deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
-            deserialize_verbose_config_with_bool_compat,
+            ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification, StreamFormat,
+            StreamMaxBitrate, StripClickAction, TheaterControls, TrackArtwork, TrackInfoDisplay,
+            VerboseConfig, VisualizationMode, VolumeNormalizationMode,
+            deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
+            deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
         },
         view_columns::ViewColumns,
     },
@@ -322,6 +322,9 @@ pub struct TomlSettings {
     /// the love hotkey or the `nokkvi love` IPC verb (default false).
     #[serde(default)]
     pub love_change_notification_enabled: bool,
+    /// When a song change shows a desktop notification (default off).
+    #[serde(default)]
+    pub song_change_notification: SongChangeNotification,
     #[serde(default)]
     pub rating_reminder_trigger: RatingReminderTrigger,
     #[serde(default = "default_rating_reminder_percent")]
@@ -516,6 +519,7 @@ impl Default for TomlSettings {
             rating_reminder_enabled: false,
             rating_change_notification_enabled: false,
             love_change_notification_enabled: false,
+            song_change_notification: SongChangeNotification::default(),
             rating_reminder_trigger: RatingReminderTrigger::default(),
             rating_reminder_percent: 75,
         }

@@ -50,6 +50,7 @@ const NAME_MAP: &[(&str, &str)] = &[
         "audio-waveform",
         "assets/icons-phosphor/wave-sine-regular.svg",
     ),
+    ("bell", "assets/icons-phosphor/bell-regular.svg"),
     ("binary", "assets/icons-phosphor/binary-regular.svg"),
     ("blend", "assets/icons-phosphor/intersect-regular.svg"),
     ("calendar", "assets/icons-phosphor/calendar-regular.svg"),

@@ -695,6 +695,7 @@ mod tests {
                 "Streaming Quality",
                 "Scrobbling",
                 "Radio Scrobbling",
+                "Notifications",
                 "Rating Reminder",
                 "Playlists",
                 "Discord"
@@ -742,6 +743,7 @@ mod tests {
                 "__set_lastfm_credentials",
                 "__connect_lastfm",
                 "__disconnect_lastfm",
+                "general.song_change_notification",
                 "general.rating_reminder_enabled",
                 "general.rating_change_notification_enabled",
                 "general.love_change_notification_enabled",

@@ -13,8 +13,9 @@ use crate::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
             EnterBehavior, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsWordHighlight,
             NavDisplayMode, NavLayout, NormalizationLevel, RatingReminderTrigger, RoundedMode,
-            SlotRowHeight, StreamFormat, StreamMaxBitrate, StripClickAction, TheaterControls,
-            TrackArtwork, TrackInfoDisplay, VolumeNormalizationMode,
+            SlotRowHeight, SongChangeNotification, StreamFormat, StreamMaxBitrate,
+            StripClickAction, TheaterControls, TrackArtwork, TrackInfoDisplay,
+            VolumeNormalizationMode,
         },
         queue::{QueueSortPreferences, SortPreferences},
         queue_sort_mode::QueueSortMode,
@@ -650,6 +651,11 @@ impl SettingsManager {
 
     pub fn set_love_change_notification_enabled(&mut self, enabled: bool) -> Result<()> {
         self.settings.player.love_change_notification_enabled = enabled;
+        self.save()
+    }
+
+    pub fn set_song_change_notification(&mut self, when: SongChangeNotification) -> Result<()> {
+        self.settings.player.song_change_notification = when;
         self.save()
     }
 
@@ -1912,6 +1918,7 @@ mod sentinel_roundtrip_tests {
             rating_reminder_enabled: true,            // default false
             rating_change_notification_enabled: true, // default false
             love_change_notification_enabled: true,   // default false
+            song_change_notification: SongChangeNotification::WhenUnfocused, // default Off
             rating_reminder_trigger: RatingReminderTrigger::PercentagePlayed, // default OnScrobble
             rating_reminder_percent: 85,              // default 75
             discord_presence: true,                   // default false
@@ -2045,6 +2052,10 @@ mod sentinel_roundtrip_tests {
         assert_eq!(
             ui_ps1.love_change_notification_enabled,
             ui_ps2.love_change_notification_enabled
+        );
+        assert_eq!(
+            ui_ps1.song_change_notification,
+            ui_ps2.song_change_notification
         );
         assert_eq!(
             ui_ps1.rating_reminder_trigger,
@@ -2746,6 +2757,7 @@ name = "sentinel preset"
         );
         assert_eq!(lhs.artwork_column_mode, rhs.artwork_column_mode);
         assert_eq!(lhs.show_tray_icon, rhs.show_tray_icon);
+        assert_eq!(lhs.song_change_notification, rhs.song_change_notification);
         assert_eq!(lhs.rating_reminder_trigger, rhs.rating_reminder_trigger);
         assert_eq!(lhs.rating_reminder_percent, rhs.rating_reminder_percent);
         assert_eq!(lhs.discord_presence, rhs.discord_presence);

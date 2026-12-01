@@ -484,6 +484,15 @@ keyword_table! {
         // ── Playback · Scrobbling / Rating ───────────────────────────────────
         "general.scrobbling_enabled" => &["last.fm", "lastfm", "listenbrainz", "play history"],
         "general.scrobble_threshold" => &["last.fm", "lastfm", "play count", "submit point"],
+        "general.song_change_notification" => &[
+            "now playing",
+            "track change",
+            "popup",
+            "toast",
+            "notify",
+            "album art",
+            "desktop alert",
+        ],
         "general.rating_reminder_enabled" => &["stars", "rate prompt"],
         "general.rating_change_notification_enabled" => &[
             "stars",
