@@ -458,6 +458,11 @@ impl PlaybackModes {
         repeat_mode_of(self.repeat, self.repeat_queue)
     }
 
+    /// The Repeat that acts (`RepeatMode::in_effect`): Consume overrides it.
+    pub fn repeat_in_effect(&self) -> RepeatMode {
+        self.repeat_mode().in_effect(self.consume)
+    }
+
     /// Write `mode` as the `(repeat, repeat_queue)` pair.
     pub fn set_repeat_mode(&mut self, mode: RepeatMode) {
         self.repeat = mode == RepeatMode::Track;

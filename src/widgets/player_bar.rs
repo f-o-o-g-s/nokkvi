@@ -393,11 +393,15 @@ fn mode_descriptor(mode: ModeId, data: &PlayerBarViewData) -> ModeDescriptor {
         },
         ModeId::Autoplay => ModeDescriptor {
             face: ModeFace::Icon("assets/icons/infinity.svg"),
-            // Autoplay never adds while Repeat (track or queue) is on: the
-            // queue never runs low then. Say so rather than look broken.
+            // Autoplay never adds while Repeat (track or queue) acts: the
+            // queue loops and never runs out then. Say so rather than look
+            // broken. Consume overrides Repeat, and Autoplay adds.
             tooltip: if !data.autoplay_enabled {
                 "Autoplay: Off"
-            } else if data.is_repeat_mode || data.is_repeat_queue_mode {
+            } else if crate::state::repeat_mode_of(data.is_repeat_mode, data.is_repeat_queue_mode)
+                .in_effect(data.is_consume_mode)
+                != nokkvi_data::types::queue::RepeatMode::None
+            {
                 "Autoplay: On, waiting while Repeat is on"
             } else {
                 "Autoplay: Adds similar songs when the queue runs low"
@@ -2866,6 +2870,19 @@ mod mode_descriptor_tests {
             assert_eq!(waiting.tooltip, "Autoplay: On, waiting while Repeat is on");
             assert_eq!(waiting.kebab_label, "Autoplay: On");
             assert!(waiting.active);
+        }
+
+        // Consume wins over Repeat: the queue drains, and Autoplay adds.
+        for (track, queue) in [(true, false), (false, true)] {
+            let mut data = sample_data();
+            data.autoplay_enabled = true;
+            data.is_repeat_mode = track;
+            data.is_repeat_queue_mode = queue;
+            data.is_consume_mode = true;
+            assert_eq!(
+                mode_descriptor(ModeId::Autoplay, &data).tooltip,
+                "Autoplay: Adds similar songs when the queue runs low"
+            );
         }
 
         // Repeat alone never lights it.

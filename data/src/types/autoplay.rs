@@ -41,14 +41,19 @@ pub const AUTOPLAY_MAX_RETRIES: u8 = 3;
 /// Whether Autoplay wants a batch now: it is on, Repeat is off, a queue row
 /// is current (`runway` is `Some`) and at most [`AUTOPLAY_LOW_WATERMARK`]
 /// songs follow it in play order. `runway` is the count of songs after the
-/// current one in play order (`QueueManager::runway`).
+/// current one in play order (`QueueManager::runway`). `repeat_off` is about
+/// the Repeat that acts ([`RepeatMode::in_effect`]): one that Consume
+/// overrides loops nothing.
+///
+/// [`RepeatMode::in_effect`]: crate::types::queue::RepeatMode::in_effect
 pub fn autoplay_wants_fill(enabled: bool, repeat_off: bool, runway: Option<usize>) -> bool {
     enabled && repeat_off && runway.is_some_and(|left| left <= AUTOPLAY_LOW_WATERMARK)
 }
 
 /// Whether Autoplay wants a batch after the queue ran out: it is on, Repeat
-/// is off and no queue row is current (the queue ended and nothing was
-/// started since). The batch then plays from its first song.
+/// is off (as for [`autoplay_wants_fill`]) and no queue row is current (the
+/// queue ended and nothing was started since). The batch then plays from its
+/// first song.
 pub fn autoplay_wants_resume(enabled: bool, repeat_off: bool, runway: Option<usize>) -> bool {
     enabled && repeat_off && runway.is_none()
 }

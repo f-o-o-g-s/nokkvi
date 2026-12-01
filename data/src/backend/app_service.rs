@@ -2458,8 +2458,8 @@ impl AppService {
         };
         // Whether a batch is wanted for this queue state. `ran_out_since`
         // is false at step 1 (nothing to compare yet).
-        let wanted = |repeat: RepeatMode, runway: Option<usize>, ran_out_since: bool| {
-            let repeat_off = repeat == RepeatMode::None;
+        let wanted = |repeat_in_effect: RepeatMode, runway: Option<usize>, ran_out_since: bool| {
+            let repeat_off = repeat_in_effect == RepeatMode::None;
             if after_run_out {
                 autoplay_wants_resume(true, repeat_off, runway)
             } else {
@@ -2472,7 +2472,7 @@ impl AppService {
         let (seeds, exclude, epoch) = {
             let qm = queue_manager.lock().await;
             let epoch = self.playback.queue_ran_out_epoch();
-            if !wanted(qm.get_queue().repeat, qm.runway(), false) {
+            if !wanted(qm.get_queue().repeat_in_effect(), qm.runway(), false) {
                 return Ok(AutoplayOutcome::NotNeeded);
             }
             let seeds = pick_autoplay_seeds(&qm.autoplay_trail(), AUTOPLAY_SEEDS);
@@ -2501,7 +2501,11 @@ impl AppService {
         let (first_entry_id, count, effect) = {
             let mut qm = queue_manager.lock().await;
             let ran_out_since = self.playback.queue_ran_out_epoch() != epoch;
-            if !wanted(qm.get_queue().repeat, qm.runway(), ran_out_since) {
+            if !wanted(
+                qm.get_queue().repeat_in_effect(),
+                qm.runway(),
+                ran_out_since,
+            ) {
                 return Ok(AutoplayOutcome::NotNeeded);
             }
             let present = qm.queued_or_heard_song_ids();
@@ -4223,6 +4227,39 @@ mod tests {
         assert_eq!(outcome, AutoplayOutcome::NotNeeded, "a row is current");
         drop(app);
         let _ = std::fs::remove_file(&db_path);
+    }
+
+    /// Consume wins over Repeat, so the queue drains: a batch is wanted at
+    /// its last song, and again once it ran out, whichever Repeat is on.
+    #[tokio::test]
+    async fn autoplay_top_up_under_consume_is_wanted_whatever_repeat_says() {
+        for repeat in [RepeatMode::Track, RepeatMode::Playlist] {
+            let (_server, app, db_path) = instant_mix_app("seed").await;
+            set_autoplay(&app, true).await;
+            queue_of(&app, &["a", "seed"], Some(1)).await;
+            let effect = app.queue().queue_manager().lock().await.set_repeat(repeat);
+            effect.apply_to(&app.audio_engine()).await;
+            let outcome = app.autoplay_top_up(false).await.expect("top up");
+            assert_eq!(outcome, AutoplayOutcome::NotNeeded, "{repeat:?}: it loops");
+
+            let _ = app.playback().toggle_consume().await;
+            let outcome = app.autoplay_top_up(false).await.expect("top up");
+            assert!(
+                matches!(outcome, AutoplayOutcome::Added { .. }),
+                "{repeat:?} on the last song: {outcome:?}"
+            );
+
+            queue_of(&app, &["seed"], Some(0)).await;
+            app.playback().complete_track_for_test().await;
+            assert_eq!(app.queue_ran_out_epoch(), 1, "{repeat:?}: it drained");
+            let outcome = app.autoplay_top_up(true).await.expect("top up");
+            assert!(
+                matches!(outcome, AutoplayOutcome::Added { .. }),
+                "{repeat:?} after the queue ran out: {outcome:?}"
+            );
+            drop(app);
+            let _ = std::fs::remove_file(&db_path);
+        }
     }
 
     /// Nothing anywhere (every request fails, the random rung too): nothing

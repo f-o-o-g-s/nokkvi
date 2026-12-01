@@ -126,7 +126,7 @@ impl QueueManager {
         let next = cur + 1;
         if next < self.queue.order.len() {
             Some(next)
-        } else if self.queue.repeat == RepeatMode::Playlist && !self.queue.consume {
+        } else if self.queue.repeat_in_effect() == RepeatMode::Playlist {
             Some(0)
         } else {
             None
@@ -144,7 +144,7 @@ impl QueueManager {
         let cur = self.queue.current_order?;
         if cur > 0 {
             Some(cur - 1)
-        } else if self.queue.repeat == RepeatMode::Playlist && !self.queue.consume {
+        } else if self.queue.repeat_in_effect() == RepeatMode::Playlist {
             Some(self.queue.order.len().saturating_sub(1))
         } else {
             None

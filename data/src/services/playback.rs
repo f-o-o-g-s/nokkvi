@@ -667,14 +667,10 @@ impl QueueNavigator {
         // ── Single queue transition path ──
         let mut queue_manager = self.queue_manager.lock().await;
 
-        let is_repeat_track =
-            queue_manager.get_queue().repeat == crate::types::queue::RepeatMode::Track;
-        let is_consume = queue_manager.get_queue().consume;
-
         // mpd consume-wins (Queue.cxx: single is disabled while consume is on):
         // a consuming queue ignores repeat-Track and falls through to the
         // advance+consume path so the queue actually drains.
-        if is_repeat_track && !is_consume {
+        if queue_manager.get_queue().repeat_in_effect() == crate::types::queue::RepeatMode::Track {
             // Clear queued just in case
             queue_manager.clear_queued();
 

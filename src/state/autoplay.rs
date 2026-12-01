@@ -54,7 +54,8 @@ pub(crate) struct AutoplayGate {
     pub enabled: bool,
     /// Queue playback (not a radio station).
     pub queue_mode: bool,
-    /// Repeat (track and queue) is off.
+    /// No Repeat (track or queue) acts: it is off, or Consume overrides it
+    /// (`RepeatMode::in_effect`).
     pub repeat_off: bool,
     /// Songs after the current one in play order; `None` with no current
     /// row (`QueueManager::runway`).

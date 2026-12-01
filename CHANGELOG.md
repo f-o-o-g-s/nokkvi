@@ -28,6 +28,7 @@ All notable changes to this project will be documented in this file.
 - A song stopped or paused in its first two seconds is announced to Navidrome only once it plays again.
 - Resuming a paused song with the player bar's Play button announces it to Navidrome as playing again, as the play/pause hotkey already did.
 - A scrobble the server answers after the next song has started no longer leaves that song uncounted.
+- With Consume and Repeat both on, Autoplay adds songs as the queue empties, where the music stopped.
 
 ### Removed
 

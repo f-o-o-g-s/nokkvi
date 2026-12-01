@@ -162,7 +162,7 @@ impl QueueManager {
         // Mode Priority 1: Repeat Track. mpd consume-wins — a consuming queue
         // suppresses the replay so the gapless-prepared next track is the real
         // next song, letting the queue drain.
-        if self.queue.repeat == RepeatMode::Track && !self.queue.consume {
+        if self.queue.repeat_in_effect() == RepeatMode::Track {
             if let Some(idx) = self.queue.current_index()
                 && let Some(row) = self.queue.rows.get(idx)
                 && let Some(song) = self.pool.get(&row.song_id)

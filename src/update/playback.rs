@@ -2144,7 +2144,7 @@ impl Nokkvi {
         let gate = crate::state::AutoplayGate {
             enabled: self.settings.autoplay_enabled,
             queue_mode: self.active_playback.is_queue(),
-            repeat_off: !self.modes.repeat && !self.modes.repeat_queue,
+            repeat_off: self.modes.repeat_in_effect() == RepeatMode::None,
             runway,
             transport_active,
             progressive_load: self.library.queue_loading_total().is_some(),

@@ -434,6 +434,15 @@ impl RepeatMode {
             Self::Playlist => Self::None,
         }
     }
+
+    /// The Repeat that acts while Consume is `consume`: none under Consume,
+    /// which wins (mpd's rule), so the queue drains instead of looping. The
+    /// one copy of that rule: the queue's navigation and Autoplay, which
+    /// waits only for a queue that loops, both ask it.
+    #[must_use]
+    pub fn in_effect(self, consume: bool) -> Self {
+        if consume { Self::None } else { self }
+    }
 }
 
 #[cfg(test)]
@@ -446,9 +455,22 @@ mod repeat_mode_tests {
         assert_eq!(RepeatMode::Track.next(), RepeatMode::Playlist);
         assert_eq!(RepeatMode::Playlist.next(), RepeatMode::None);
     }
+
+    #[test]
+    fn consume_takes_any_repeat_out_of_effect() {
+        for mode in [RepeatMode::None, RepeatMode::Track, RepeatMode::Playlist] {
+            assert_eq!(mode.in_effect(false), mode);
+            assert_eq!(mode.in_effect(true), RepeatMode::None);
+        }
+    }
 }
 
 impl Queue {
+    /// The Repeat that acts ([`RepeatMode::in_effect`]).
+    pub fn repeat_in_effect(&self) -> RepeatMode {
+        self.repeat.in_effect(self.consume)
+    }
+
     /// The physical row index of the playing song, DERIVED from the
     /// play-order cursor: `order[current_order]`. There is no independently
     /// writable stored index to disagree with the cursor, so the I3
