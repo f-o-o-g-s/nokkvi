@@ -13,12 +13,12 @@ use tokio::sync::{
 use tracing::{debug, warn};
 
 use crate::{
-    audio::engine::{CustomAudioEngine, TrackCompletion},
+    audio::engine::CustomAudioEngine,
     backend::{queue::QueueService, settings::SettingsService},
     services::{
         playback::{
-            PreviousStep, QueueNavigator, RemovalAftermath, StageStart, StagedSong, StreamSession,
-            TrackTransitionPlan,
+            Landing, PreviousStep, QueueNavigator, RemovalAftermath, StageStart, StagedSong,
+            StreamSession, TrackTransitionPlan,
         },
         queue::PreviousOutcome,
         task_manager::TaskManager,
@@ -92,8 +92,10 @@ impl PlaybackController {
     ///
     /// Returns `(controller, loop_receiver, queue_changed_receiver)`. The caller
     /// should store both receivers and expose them via subscriptions so that
-    /// repeat-one loops route to `ScrobbleMessage::TrackLooped` and queue
-    /// mutations (consume mode) route to `Message::LoadQueue`.
+    /// a lap (a track completion after which the same song plays again:
+    /// repeat-one, a one-song queue under Repeat, the same song on the next
+    /// row) routes to `ScrobbleMessage::TrackLooped` and queue mutations
+    /// (consume mode) route to `Message::LoadQueue`.
     pub async fn new(
         queue_service: QueueService,
         settings_service: SettingsService,
@@ -169,10 +171,6 @@ impl PlaybackController {
                         // queue and has refreshed the view itself.
                         return Ok(());
                     }
-                    let is_loop = matches!(
-                        completion,
-                        TrackCompletion::Ended { is_loop: true, .. }
-                    );
                     let outcome = QueueNavigator::execute_transition(plan, &mut engine).await;
                     // Every outcome releases the engine before the refresh
                     // await, then tells the UI the queue changed: the
@@ -181,19 +179,21 @@ impl PlaybackController {
                     drop(engine);
                     refresh_queue_view_and_signal(&qvm, &queue_tx).await;
                     match outcome {
-                        Ok(Some((song, reason))) => {
+                        Ok(Some(Landing { song, reason, lap })) => {
                             debug!(
                                 " [COMPLETION] Auto-advanced to: {} - {} ({})",
                                 song.title, song.artist, reason
                             );
-                            // Notify repeat-one loop so the UI can scrobble correctly
-                            if is_loop {
+                            // The same song starts again: the UI's tick sees
+                            // no song change, so its scrobbler is told a new
+                            // play began (`Landing::lap`).
+                            if lap {
                                 debug!(
-                                    " [COMPLETION] Track looped (repeat-one), notifying scrobble layer: {}",
+                                    " [COMPLETION] The same song starts again, notifying scrobble layer: {}",
                                     song.id
                                 );
                                 if tx.send(song.id).is_err() {
-                                    debug!(" [COMPLETION] Loop listener is gone");
+                                    debug!(" [COMPLETION] Lap listener is gone");
                                 }
                             }
                         }
@@ -252,7 +252,7 @@ impl PlaybackController {
         )
         .expect("a test session");
         let mut engine = self.audio_engine.lock().await;
-        let ended = engine.ended_now(false);
+        let ended = engine.ended_now();
         let plan = {
             let nav = self.queue_navigator.lock().await;
             nav.decide_transition(&mut engine, &session, ended).await
@@ -2668,6 +2668,8 @@ mod tests {
         queue: QueueService,
         playback: PlaybackController,
         tasks: Arc<TaskManager>,
+        /// The lap signals the controller sends the UI's scrobbler.
+        laps: UnboundedReceiver<String>,
     }
 
     async fn click_fixture() -> Result<ClickFixture> {
@@ -2699,13 +2701,14 @@ mod tests {
         )?;
         let settings = SettingsService::new(storage_s)?;
         let tm = Arc::new(TaskManager::new());
-        let (playback, _loop_rx, _qc_rx) =
+        let (playback, laps, _qc_rx) =
             PlaybackController::new(queue.clone(), settings, tm.clone()).await?;
         Ok(ClickFixture {
             _temp: temp,
             queue,
             playback,
             tasks: tm,
+            laps,
         })
     }
 
@@ -3151,7 +3154,7 @@ mod tests {
         // Simulate what the fixed set_completion_callback does: capture only Weak.
         {
             let mut engine = engine_arc.lock().await;
-            engine.set_completion_callback(move |_is_loop| {
+            engine.set_completion_callback(move |_completion| {
                 // Upgrade inside the closure — this is the runtime path.
                 if let Some(_ea) = engine_weak_for_cb.upgrade() {
                     // Would do engine work here in production.
@@ -3397,7 +3400,7 @@ mod tests {
         let queue = QueueService::new(auth, storage_q, quality)?;
         let settings = SettingsService::new(storage_s)?;
         let tm = Arc::new(TaskManager::new());
-        let (playback, _loop_rx, _qc_rx) =
+        let (playback, laps, _qc_rx) =
             PlaybackController::new(queue.clone(), settings, tm.clone()).await?;
         let mixer = playback
             .audio_engine()
@@ -3414,6 +3417,7 @@ mod tests {
                 queue,
                 playback,
                 tasks: tm,
+                laps,
             },
             mixer,
         ))
@@ -3583,6 +3587,12 @@ mod tests {
         let songs = songs.iter().map(|id| flac_song(id)).collect();
         let (fx, mixer) =
             playing_clock_fixture_with(server, StreamQuality::default(), songs).await?;
+        prepare_next(&fx).await;
+        Ok((fx, mixer))
+    }
+
+    /// Prepare the queue's next song for the gapless join and wait for it.
+    async fn prepare_next(fx: &ClickFixture) {
         assert!(fx.playback.prepare_next_for_gapless().await);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
@@ -3596,7 +3606,24 @@ mod tests {
             );
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        Ok((fx, mixer))
+    }
+
+    /// End the playing song with nothing prepared, as its natural end does.
+    async fn end_track(fx: &ClickFixture) {
+        fx.playback
+            .audio_engine()
+            .lock()
+            .await
+            .end_track_for_test()
+            .await;
+    }
+
+    /// The next lap signal sent within `wait`, if any.
+    async fn next_lap(fx: &mut ClickFixture, wait: std::time::Duration) -> Option<String> {
+        tokio::time::timeout(wait, fx.laps.recv())
+            .await
+            .ok()
+            .flatten()
     }
 
     /// With the engine lock held, as an action in progress holds it: `action`
@@ -3704,6 +3731,143 @@ mod tests {
             !engine.playing() && !engine.immediate_paused(),
             "the engine stays stopped"
         );
+        Ok(())
+    }
+
+    /// Repeat-one prepares the same song as its own next track, so a lap
+    /// joins gaplessly like any song change. The lap signal once came from
+    /// the engine's stop-and-reload path alone, so a joined lap sent none:
+    /// the scrobbler never heard that a new play began, and every joined
+    /// lap went uncounted.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_repeat_one_lap_joined_gaplessly_signals_a_lap() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let songs = vec![flac_song("a"), flac_song("b")];
+        let (mut fx, _mixer) =
+            playing_clock_fixture_with(&server, StreamQuality::default(), songs).await?;
+        fx.playback
+            .set_repeat_mode(crate::types::queue::RepeatMode::Track)
+            .await;
+        prepare_next(&fx).await;
+        let before = fx.playback.audio_engine().lock().await.source_generation();
+
+        fx.playback.seek(9.5).await?;
+        let lap = next_lap(&mut fx, std::time::Duration::from_secs(5)).await;
+        let joined = fx.playback.audio_engine().lock().await.source_generation() != before;
+        let current = queue_current(&fx).await;
+        fx.playback.audio_engine().lock().await.stop().await;
+
+        assert!(joined, "the lap joins gaplessly");
+        assert_eq!(current.as_deref(), Some("a"), "the queue stays on the song");
+        assert_eq!(lap.as_deref(), Some("a"), "the join is signalled as a lap");
+        Ok(())
+    }
+
+    /// A repeat-one lap that was not prepared stops and loads the song
+    /// again: a lap all the same.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_repeat_one_lap_loaded_afresh_signals_a_lap() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let songs = vec![flac_song("a"), flac_song("b")];
+        let (mut fx, _mixer) =
+            playing_clock_fixture_with(&server, StreamQuality::default(), songs).await?;
+        fx.playback
+            .set_repeat_mode(crate::types::queue::RepeatMode::Track)
+            .await;
+
+        end_track(&fx).await;
+        let lap = next_lap(&mut fx, std::time::Duration::from_secs(5)).await;
+        fx.playback.audio_engine().lock().await.stop().await;
+
+        assert_eq!(lap.as_deref(), Some("a"));
+        Ok(())
+    }
+
+    /// A song that ends with nothing prepared (the prep was slow, or a queue
+    /// edit threw it away) stops and the next song is loaded. That is a song
+    /// change, not a lap: the engine once called every such end a loop, and
+    /// the signal went out under the NEXT song's id, where the scrobbler
+    /// took the finished song's seconds for it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_song_that_ends_unprepared_is_no_lap_of_the_next_song() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let songs = vec![flac_song("a"), flac_song("b")];
+        let (mut fx, _mixer) =
+            playing_clock_fixture_with(&server, StreamQuality::default(), songs).await?;
+        let mut status = fx
+            .tasks
+            .take_status_receiver()
+            .ok_or_else(|| anyhow::anyhow!("status receiver already taken"))?;
+
+        end_track(&fx).await;
+        // The signal, if any, is the completion task's last step: wait for
+        // the task itself, so a slow load cannot hide a late one.
+        let deadline = std::time::Duration::from_secs(5);
+        let mut completed = false;
+        while let Ok(Some((handle, state))) = tokio::time::timeout(deadline, status.recv()).await {
+            if handle.name.starts_with("track_completion")
+                && state == crate::services::task_manager::TaskStatus::Completed
+            {
+                completed = true;
+                break;
+            }
+        }
+        let current = queue_current(&fx).await;
+        let lap = fx.laps.try_recv().ok();
+        fx.playback.audio_engine().lock().await.stop().await;
+
+        assert!(completed, "the completion ran to its end");
+        assert_eq!(current.as_deref(), Some("b"), "the queue moves on to b");
+        assert_eq!(lap, None, "a song change signals no lap");
+        Ok(())
+    }
+
+    /// A click that gets the engine lock between a repeat-one lap's join and
+    /// its completion plays the clicked song: the completion is overtaken
+    /// and signals no lap of a song that is no longer playing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_click_that_overtakes_a_repeat_one_lap_signals_no_lap() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let songs = vec![flac_song("a"), flac_song("b")];
+        let (mut fx, _mixer) =
+            playing_clock_fixture_with(&server, StreamQuality::default(), songs).await?;
+        fx.playback
+            .set_repeat_mode(crate::types::queue::RepeatMode::Track)
+            .await;
+        prepare_next(&fx).await;
+
+        let playback = fx.playback.clone();
+        overtake_a_gapless_join(
+            &fx,
+            async move { playback.play_song_from_queue("b", 1).await },
+        )
+        .await?;
+        let lap = fx.laps.try_recv().ok();
+        let current = queue_current(&fx).await;
+        fx.playback.audio_engine().lock().await.stop().await;
+
+        assert_eq!(current.as_deref(), Some("b"), "the click stands");
+        assert_eq!(lap, None, "the overtaken lap is not signalled");
+        Ok(())
+    }
+
+    /// The same song queued twice in a row: the second row starts the same
+    /// song again, which the UI cannot see as a song change, so it is
+    /// signalled as a lap.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_same_song_on_the_next_row_signals_a_lap() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let songs = vec![flac_song("a"), flac_song("a")];
+        let (mut fx, _mixer) =
+            playing_clock_fixture_with(&server, StreamQuality::default(), songs).await?;
+
+        end_track(&fx).await;
+        let lap = next_lap(&mut fx, std::time::Duration::from_secs(5)).await;
+        let row = fx.queue.queue_manager().lock().await.current_index();
+        fx.playback.audio_engine().lock().await.stop().await;
+
+        assert_eq!(row, Some(1), "the queue moves to the second row");
+        assert_eq!(lap.as_deref(), Some("a"));
         Ok(())
     }
 

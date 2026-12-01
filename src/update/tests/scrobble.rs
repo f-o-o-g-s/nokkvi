@@ -297,6 +297,110 @@ fn a_now_playing_that_comes_due_under_a_station_is_not_sent() {
 }
 
 // ============================================================================
+// The lap signal: the same song starts again (repeat-one, a one-song queue
+// under Repeat, the same song queued twice in a row)
+// ============================================================================
+
+/// A song heard past its threshold whose submission is still owed (the
+/// server was failing) and a lap signal naming ANOTHER song: the seconds on
+/// the clock are the tracked song's, so the play must not go out under the
+/// other id, and the tracker stays where it is for the tick's song change.
+#[test]
+fn a_lap_signal_for_another_song_credits_and_resets_nothing() {
+    let mut app = test_app();
+    app.settings.scrobbling_enabled = true;
+    app.settings.scrobble_threshold = 0.5;
+    app.playback.playing = true;
+    app.playback.duration = 200;
+    app.scrobble
+        .reset_for_new_song(Some("a".to_string()), 150.0, 200);
+    app.scrobble.listening_time = 150.0;
+    assert!(
+        app.finished_lap_submits(),
+        "the control: a lap of a submits"
+    );
+    let timer = app.scrobble.now_playing_timer_id;
+
+    let _ = app.handle_scrobble_track_looped("b".to_string());
+
+    assert_eq!(
+        app.scrobble.current_song_id.as_deref(),
+        Some("a"),
+        "the tracker still names the song it timed"
+    );
+    assert!(
+        (app.scrobble.listening_time - 150.0).abs() < f32::EPSILON,
+        "its seconds are kept for the song change to judge"
+    );
+    assert_eq!(
+        app.scrobble.now_playing_timer_id, timer,
+        "nothing is announced for a lap that is not this song's"
+    );
+    assert_eq!(
+        app.finished_song_to_submit().as_deref(),
+        Some("a"),
+        "the song change submits the play under its own id"
+    );
+}
+
+/// A lap of the tracked song is a new play: fresh seconds, a fresh
+/// submission latch, a new now-playing.
+#[test]
+fn a_lap_of_the_tracked_song_starts_a_new_play() {
+    let mut app = test_app();
+    app.settings.scrobbling_enabled = true;
+    app.playback.playing = true;
+    app.playback.duration = 200;
+    app.scrobble
+        .reset_for_new_song(Some("a".to_string()), 199.0, 200);
+    app.scrobble.listening_time = 199.0;
+    app.scrobble.submitted = true;
+    let timer = app.scrobble.now_playing_timer_id;
+
+    let _ = app.handle_scrobble_track_looped("a".to_string());
+
+    assert!(!app.scrobble.submitted, "the next lap can be submitted");
+    assert!(app.scrobble.listening_time.abs() < f32::EPSILON);
+    assert!(app.scrobble.now_playing_timer_id > timer);
+}
+
+/// The 80% prep latch reopens on a song or queue-row change, and a lap is
+/// neither. Left shut after a lap joined gaplessly, the lap after it was
+/// never prepared and ended in a stop and a fresh load. It reopens at the
+/// first tick that reads the new lap: a tick read before the join can land
+/// after the lap signal, and its position is still past the prep point.
+#[test]
+fn a_lap_reopens_the_next_track_prep_latch_at_its_first_tick() {
+    let mut app = test_app();
+    app.playback.playing = true;
+    app.playback.duration = 200;
+    app.scrobble
+        .reset_for_new_song(Some("a".to_string()), 199.0, 200);
+    // The row the ticks name is already the current one: no row change.
+    app.queue_current.index = Some(0);
+    app.queue_current.entry_id = Some(0);
+    app.engine.gapless_preparing = true;
+
+    let _ = app.handle_scrobble_track_looped("a".to_string());
+    let _ = app.handle_playback_state_updated(threshold_crossing_update("a", 199, 200));
+    assert!(
+        app.engine.gapless_preparing,
+        "a tick from before the join prepares nothing for the lap after next"
+    );
+
+    let _ = app.handle_playback_state_updated(threshold_crossing_update("a", 0, 200));
+    assert!(
+        !app.engine.gapless_preparing,
+        "the new lap's first tick reopens the latch"
+    );
+    let _ = app.handle_playback_state_updated(threshold_crossing_update("a", 170, 200));
+    assert!(
+        !app.engine.lap_reopens_prep,
+        "it reopens once: the prep at 80% stays latched"
+    );
+}
+
+// ============================================================================
 // Radio scrobble tick handler — gating (code-review #12: handler TDD gap)
 // ============================================================================
 

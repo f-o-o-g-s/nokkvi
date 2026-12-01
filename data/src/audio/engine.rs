@@ -477,8 +477,6 @@ pub enum TrackCompletion {
     /// The track ended with nothing to move on to and the engine stopped
     /// itself: the queue picks the next song and it is loaded and played.
     Ended {
-        /// The engine's source is the one that just played (repeat-one).
-        is_loop: bool,
         /// The source generation when the track ended.
         generation: u64,
         /// [`CustomAudioEngine::stop`] calls so far, the engine's own
@@ -5697,9 +5695,8 @@ impl CustomAudioEngine {
 
     /// A completion for a track that ended with the engine stopped, stamped
     /// under the engine lock after the engine's own stop.
-    pub(crate) fn ended_now(&self, is_loop: bool) -> TrackCompletion {
+    pub(crate) fn ended_now(&self) -> TrackCompletion {
         TrackCompletion::Ended {
-            is_loop,
             generation: self.channels.source_generation.current(),
             stops: self.stops,
         }
@@ -6046,10 +6043,6 @@ impl CustomAudioEngine {
             }
         }
 
-        // Snapshot the current source so we can detect repeat-one loops after the
-        // completion callback selects the next track.
-        let source_before = self.source.clone();
-
         // Check if we have a prepared next track
         let has_prepared = self.gapless.lock().await.decoder.is_some();
 
@@ -6064,7 +6057,9 @@ impl CustomAudioEngine {
                     redact_subsonic_url(&self.source)
                 );
                 // IMPORTANT: Still call completion callback so playback controller updates queue index!
-                // Gapless always means a new track (we skip same-URL gapless prep), so is_loop=false.
+                // Whether this was a lap of the same song (repeat-one prepares
+                // the song as its own next track) is the queue's to say: the
+                // completion task compares the songs.
                 if let Some(callback) = &self.completion_callback {
                     callback(self.advanced_now());
                 }
@@ -6079,16 +6074,29 @@ impl CustomAudioEngine {
 
         // No next track prepared, stop and emit finished
         debug!(" No prepared track, stopping playback");
+        self.end_with_nothing_prepared().await;
+    }
+
+    /// The track ended and nothing is prepared to follow it: stop, then hand
+    /// the queue's side an `Ended` completion, which picks the next song and
+    /// loads it. The engine cannot tell a repeat-one lap from a song change
+    /// here: `stop()` leaves `source` alone and the next song is not chosen
+    /// yet. A comparison of the source before and after the stop once passed
+    /// for that test, and called every such end a loop.
+    async fn end_with_nothing_prepared(&mut self) {
         self.stop().await;
         if let Some(callback) = &self.completion_callback {
-            // If the new source equals the old source, this is a repeat-one loop.
-            let is_loop = !self.source.is_empty() && self.source == source_before;
-            debug!(
-                " [DECODER FINISHED] Calling completion callback (is_loop={})",
-                is_loop
-            );
-            callback(self.ended_now(is_loop));
+            debug!(" [DECODER FINISHED] Calling completion callback");
+            callback(self.ended_now());
         }
+    }
+
+    /// Test-only: end the playing track as its natural end does when nothing
+    /// is prepared (the engine's stop, then the completion callback). A
+    /// device-less test output never drains, so no track ends by itself.
+    #[cfg(test)]
+    pub(crate) async fn end_track_for_test(&mut self) {
+        self.end_with_nothing_prepared().await;
     }
 
     /// Start the dedicated render thread.
@@ -7729,7 +7737,7 @@ mod tests {
     #[tokio::test]
     async fn a_completion_is_overtaken_by_a_new_source_a_skip_plan_or_a_stop() {
         let mut engine = CustomAudioEngine::new();
-        let (advanced, ended) = (engine.advanced_now(), engine.ended_now(false));
+        let (advanced, ended) = (engine.advanced_now(), engine.ended_now());
         assert!(engine.completion_stands(&advanced) && engine.completion_stands(&ended));
 
         engine.channels.source_generation.bump_for_user_action();
@@ -7748,14 +7756,14 @@ mod tests {
             "a Stop just after the track's end must not start the next song"
         );
 
-        let (advanced, ended) = (engine.advanced_now(), engine.ended_now(false));
+        let (advanced, ended) = (engine.advanced_now(), engine.ended_now());
         engine.plan_skip_fade().await;
         assert!(
             !engine.completion_stands(&advanced) && !engine.completion_stands(&ended),
             "the skip already moved the queue cursor"
         );
 
-        let (advanced, ended) = (engine.advanced_now(), engine.ended_now(false));
+        let (advanced, ended) = (engine.advanced_now(), engine.ended_now());
         engine
             .load_track_with_rg("http://127.0.0.1:9/rest/stream?id=x", None, None, None)
             .await;
@@ -7764,7 +7772,7 @@ mod tests {
             "the new source is what the queue names"
         );
 
-        let ended = engine.ended_now(false);
+        let ended = engine.ended_now();
         engine.force_playing_for_test();
         assert!(
             !engine.completion_stands(&ended),
@@ -9509,7 +9517,7 @@ mod tests {
 
     /// Install a completion-callback counter on the engine. The returned Arc
     /// counts how many times the callback fired (the gapless success path fires
-    /// it exactly once with `is_loop=false`).
+    /// it exactly once).
     fn install_callback_counter(engine: &mut CustomAudioEngine) -> Arc<AtomicU32> {
         let counter = Arc::new(AtomicU32::new(0));
         let c = counter.clone();

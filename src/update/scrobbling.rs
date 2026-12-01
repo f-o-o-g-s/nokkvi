@@ -309,7 +309,7 @@ impl Nokkvi {
 
     /// Whether the lap that just ended is submitted: heard past its threshold,
     /// not submitted yet, and none of it private. Judged by the tracked play,
-    /// whatever song the engine names: the seconds on the clock are its own.
+    /// whose seconds are on the clock.
     pub(crate) fn finished_lap_submits(&self) -> bool {
         !self.private_mode.is_on()
             && !self.scrobble.private
@@ -318,12 +318,12 @@ impl Nokkvi {
                 .should_scrobble(self.playback.duration, self.settings.scrobble_threshold)
     }
 
-    /// Handle a track-looped event from the audio engine (repeat-one mode).
-    ///
-    /// Called when the loop receiver from `PlaybackController::new` fires, after
-    /// the engine detects that the same URL was reloaded (i.e., `is_loop = true`). This is
-    /// the authoritative signal for repeat-one loops — it replaces the old
-    /// position-rewind heuristic in `track_listening_time`.
+    /// Handle a lap: a track completion after which the same song plays
+    /// again (repeat-one, a one-song queue under Repeat, the same song on the
+    /// next queue row). The tick sees no song change then, so the backend's
+    /// completion task says so (the loop receiver `PlaybackController::new`
+    /// returns), however the engine got there: a lap joined gaplessly, one
+    /// blended and one loaded afresh all send it.
     ///
     /// Submits a scrobble for the play that just completed (if threshold was met),
     /// then resets `ScrobbleState` so the next loop can accumulate fresh listening
@@ -333,6 +333,26 @@ impl Nokkvi {
             "📊 [SCROBBLE] TrackLooped received for song: {} (listened {:.0}s, submitted: {})",
             song_id, self.scrobble.listening_time, self.scrobble.submitted
         );
+
+        // A lap is the tracked song's or nobody's. The seconds on the clock
+        // belong to the tracked song, so a signal that names another one
+        // (a click that overtook the lap, with its tick already in) submits
+        // and resets nothing: that song's own change is the tick's to handle,
+        // and a reset here would hide it from the tick.
+        if self.scrobble.current_song_id.as_deref() != Some(song_id.as_str()) {
+            debug!(
+                "📊 [SCROBBLE] Lap of {} ignored: tracking {:?}",
+                song_id, self.scrobble.current_song_id
+            );
+            return Task::none();
+        }
+
+        // The next lap is prepared like any next track. The latch reopens on
+        // a song or queue-row change and a lap is neither, so a lap joined
+        // gaplessly (which moves no next-track epoch) left it shut, and the
+        // lap after it ended in a stop and a fresh load. The first tick of
+        // the new lap reopens it (`EngineState::lap_reopens_prep`).
+        self.engine.lap_reopens_prep = true;
 
         let dur = self.playback.duration;
 

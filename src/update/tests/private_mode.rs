@@ -309,10 +309,11 @@ fn the_tick_marks_the_song_it_plays() {
     assert!(!app.reports_song("s2"));
 }
 
-/// The engine can report a lap under the NEXT song's id before its first
-/// tick. The seconds on the clock are still the private song's.
+/// A lap signal that names another song than the one tracked leaves the
+/// tracker alone: the seconds on the clock stay the private song's, and the
+/// next song starts unmarked at its own first tick.
 #[test]
-fn a_lap_reported_for_the_next_song_takes_no_private_seconds() {
+fn a_lap_reported_for_another_song_takes_no_private_seconds() {
     let mut app = nearly_scrobbled();
     app.scrobble.listening_time = 150.0;
     assert!(app.finished_lap_submits(), "the control");
@@ -320,6 +321,12 @@ fn a_lap_reported_for_the_next_song_takes_no_private_seconds() {
     toggle(&mut app);
     assert!(!app.finished_lap_submits());
     let _ = app.handle_scrobble_track_looped("s2".into());
+    assert!(
+        app.hides_song("s1"),
+        "s1 is still the tracked, private play"
+    );
+    assert!(!finished_song_submits(&app));
+    play(&mut app, tick("s2", 0, 200));
     assert!(app.reports_song("s2"));
 }
 

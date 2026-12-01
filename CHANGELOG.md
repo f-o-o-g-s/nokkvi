@@ -19,6 +19,9 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Pausing and resuming a radio station no longer tells Navidrome that your last queue song is playing.
+- With Repeat One on, every lap of a song is scrobbled, where every second lap went uncounted.
+- With Repeat One on, a song no longer stops and reloads at the end of every second lap.
+- A play the server had not accepted by the song's end is no longer sometimes counted for the next song.
 
 ### Removed
 

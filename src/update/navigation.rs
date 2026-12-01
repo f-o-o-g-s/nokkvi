@@ -984,9 +984,10 @@ impl Nokkvi {
                 // dropped at the root (`Message::SessionScoped`).
                 self.session_generation.bump();
 
-                // Take the repeat-one loop receiver from the shell and register it
-                // with the loop subscription service (global OnceLock) so the
-                // `loop_sub` in `subscription()` can receive loop events.
+                // Take the lap receiver from the shell (a track ended and the
+                // same song plays again) and register it with the loop
+                // subscription service (global OnceLock) so the `loop_sub` in
+                // `subscription()` can receive lap events.
                 if let Some(rx) = shell.take_loop_receiver() {
                     services::loop_subscription::register_receiver(rx);
                 }

@@ -251,19 +251,40 @@ pub enum TrackTransitionPlan {
     Advanced {
         song: Song,
         reason: TransitionReason,
+        lap: bool,
     },
     /// The ended track's prepared decoder was loaded. Just ensure playback
     /// is running.
     PlayPrepared {
         song: Song,
         reason: TransitionReason,
+        lap: bool,
     },
     /// Need to load a fresh stream URL (path 3).
     LoadFresh {
         stream_url: String,
         song: Song,
         reason: TransitionReason,
+        lap: bool,
     },
+}
+
+/// Where a track completion left the queue: the song now current.
+///
+/// `lap` says the transition landed on the same song as the row it left: a
+/// repeat-one lap, a one-song queue under Repeat, the same song on the next
+/// row. A UI that follows the song id sees no change then, so the completion
+/// task tells its scrobbler a new play began. It is read off the queue rows
+/// the transition moved between, under the queue lock that moved them, and
+/// never off how the engine got there (a lap joins gaplessly, blends or
+/// loads afresh like any song change) or off the navigator's
+/// `current_song_id`, which a play that failed after its load leaves on the
+/// song before.
+#[derive(Debug, Clone)]
+pub struct Landing {
+    pub song: Song,
+    pub reason: TransitionReason,
+    pub lap: bool,
 }
 
 /// Plan describing what the audio engine must do after a queue-removal has
@@ -588,8 +609,8 @@ impl QueueNavigator {
         &self,
         engine: &mut CustomAudioEngine,
         session: &StreamSession,
-    ) -> Result<Option<(Song, TransitionReason)>> {
-        let completion = engine.ended_now(false);
+    ) -> Result<Option<Landing>> {
+        let completion = engine.ended_now();
         let plan = self.decide_transition(engine, session, completion).await;
         Self::execute_transition(plan, engine).await
     }
@@ -678,16 +699,20 @@ impl QueueNavigator {
 
                 debug!("▶️ Now Playing: {} - {} (repeat)", song.title, song.artist);
                 let reason = TransitionReason::Repeat;
+                // The same row plays again: a lap, whatever the navigator
+                // names.
+                let lap = true;
                 return if needs_load {
                     TrackTransitionPlan::LoadFresh {
                         stream_url: session.stream_url(&song),
                         song,
                         reason,
+                        lap,
                     }
                 } else if advanced {
-                    TrackTransitionPlan::Advanced { song, reason }
+                    TrackTransitionPlan::Advanced { song, reason, lap }
                 } else {
-                    TrackTransitionPlan::PlayPrepared { song, reason }
+                    TrackTransitionPlan::PlayPrepared { song, reason, lap }
                 };
             }
 
@@ -744,6 +769,11 @@ impl QueueNavigator {
         let transition = peeked.transition();
 
         let song = transition.song.clone();
+        // Read before a consume takes the row the transition left.
+        let lap = transition
+            .old_index
+            .and_then(|idx| queue_manager.song_id_at(idx))
+            .is_some_and(|left| left == song.id);
         // A crossfade is the most specific transition fact for the log, so it
         // wins the label even under shuffle (the engine blended the two tracks).
         // A fresh load is no gapless join: the queue's own reason (next,
@@ -787,11 +817,12 @@ impl QueueNavigator {
                 stream_url: session.stream_url(&song),
                 song,
                 reason,
+                lap,
             }
         } else if advanced {
-            TrackTransitionPlan::Advanced { song, reason }
+            TrackTransitionPlan::Advanced { song, reason, lap }
         } else {
-            TrackTransitionPlan::PlayPrepared { song, reason }
+            TrackTransitionPlan::PlayPrepared { song, reason, lap }
         }
     }
 
@@ -804,29 +835,32 @@ impl QueueNavigator {
     pub async fn execute_transition(
         plan: TrackTransitionPlan,
         engine: &mut CustomAudioEngine,
-    ) -> Result<Option<(Song, TransitionReason)>> {
+    ) -> Result<Option<Landing>> {
         match plan {
             TrackTransitionPlan::Overtaken => Ok(None),
             TrackTransitionPlan::Stop => {
                 engine.stop().await;
                 Ok(None)
             }
-            TrackTransitionPlan::Advanced { song, reason } => Ok(Some((song, reason))),
-            TrackTransitionPlan::PlayPrepared { song, reason } => {
+            TrackTransitionPlan::Advanced { song, reason, lap } => {
+                Ok(Some(Landing { song, reason, lap }))
+            }
+            TrackTransitionPlan::PlayPrepared { song, reason, lap } => {
                 if !engine.immediate_playing() {
                     engine.play().await?;
                 }
-                Ok(Some((song, reason)))
+                Ok(Some(Landing { song, reason, lap }))
             }
             TrackTransitionPlan::LoadFresh {
                 stream_url,
                 song,
                 reason,
+                lap,
             } => {
                 StagedSong::new(&song.id, &stream_url, Some(&song), StageStart::Play)
                     .load(engine)
                     .await?;
-                Ok(Some((song, reason)))
+                Ok(Some(Landing { song, reason, lap }))
             }
         }
     }
@@ -1358,7 +1392,7 @@ mod tests {
         nav.set_current_song_id(Some("only".to_string())).await;
 
         let mut engine = CustomAudioEngine::new();
-        let ended = engine.ended_now(false);
+        let ended = engine.ended_now();
         let plan = nav
             .decide_transition(&mut engine, &session("http://example"), ended)
             .await;
@@ -1380,7 +1414,7 @@ mod tests {
         nav.set_current_song_id(Some("a".to_string())).await;
 
         let mut engine = CustomAudioEngine::new();
-        let ended = engine.ended_now(false);
+        let ended = engine.ended_now();
         let plan = nav
             .decide_transition(&mut engine, &session("http://server"), ended)
             .await;
@@ -1390,8 +1424,10 @@ mod tests {
                 stream_url,
                 song,
                 reason,
+                lap,
             } => {
                 assert_eq!(song.id, "b");
+                assert!(!lap, "a song change is no lap");
                 // A fresh load is no gapless join: the queue's own reason
                 // labels it (the log once called every hard load "gapless").
                 assert_eq!(reason, TransitionReason::Next);
@@ -1413,10 +1449,13 @@ mod tests {
 
         let qm = Arc::new(Mutex::new(qm));
         let nav = QueueNavigator::new(qm.clone()).await.expect("navigator");
-        nav.set_current_song_id(Some("a".to_string())).await;
+        // The navigator can name another song than the row that plays (a
+        // click whose play failed after its load never named its song). The
+        // lap is the row's, so it is read off the queue.
+        nav.set_current_song_id(Some("stale".to_string())).await;
 
         let mut engine = CustomAudioEngine::new();
-        let ended = engine.ended_now(false);
+        let ended = engine.ended_now();
         let plan = nav
             .decide_transition(&mut engine, &session("http://server"), ended)
             .await;
@@ -1426,9 +1465,11 @@ mod tests {
                 stream_url,
                 song,
                 reason,
+                lap,
             } => {
                 assert_eq!(song.id, "a", "repeat-track plays the same song again");
                 assert_eq!(reason, TransitionReason::Repeat);
+                assert!(lap, "the same row playing again is a lap");
                 assert!(stream_url.starts_with("http://server/rest/stream?id=a"));
             }
             other => panic!("expected LoadFresh, got {other:?}"),
@@ -1436,6 +1477,36 @@ mod tests {
 
         // Repeat-track preserves current_index.
         assert_eq!(qm.lock().await.current_index(), Some(0));
+    }
+
+    /// The same song on the next row (or a one-song queue wrapping under
+    /// Repeat) lands on the id it left: a lap, with no repeat-one involved.
+    #[tokio::test(flavor = "current_thread")]
+    async fn decide_advance_onto_the_same_song_is_a_lap() {
+        let songs = vec![make_song("a"), make_song("a"), make_song("b")];
+        let qm = manager_with_songs(songs, Some(0));
+        let qm = Arc::new(Mutex::new(qm));
+        let nav = QueueNavigator::new(qm.clone()).await.expect("navigator");
+        nav.set_current_song_id(Some("a".to_string())).await;
+
+        let mut engine = CustomAudioEngine::new();
+        let mut laps = Vec::new();
+        for _ in 0..2 {
+            let ended = engine.ended_now();
+            match nav
+                .decide_transition(&mut engine, &session("http://server"), ended)
+                .await
+            {
+                TrackTransitionPlan::LoadFresh { song, lap, .. } => laps.push((song.id, lap)),
+                other => panic!("expected LoadFresh, got {other:?}"),
+            }
+        }
+
+        assert_eq!(
+            laps,
+            vec![("a".to_string(), true), ("b".to_string(), false)],
+            "row 2 repeats row 1's song, row 3 is another song"
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -1452,7 +1523,7 @@ mod tests {
         nav.set_current_song_id(Some("a".to_string())).await;
 
         let mut engine = CustomAudioEngine::new();
-        let ended = engine.ended_now(false);
+        let ended = engine.ended_now();
         let plan = nav
             .decide_transition(&mut engine, &session("http://server"), ended)
             .await;
@@ -1485,7 +1556,7 @@ mod tests {
         let nav = QueueNavigator::new(qm.clone()).await.expect("navigator");
 
         let mut engine = CustomAudioEngine::new();
-        let ended = engine.ended_now(false);
+        let ended = engine.ended_now();
         let plan = nav
             .decide_transition(&mut engine, &session("http://server"), ended)
             .await;

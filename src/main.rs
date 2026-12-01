@@ -907,7 +907,7 @@ impl Nokkvi {
             )
         });
 
-        // Subscription for repeat-one loop scrobble events.
+        // Subscription for lap scrobble events (the same song plays again).
         // `loop_subscription::run()` reads from the global OnceLock receiver
         // registered at login time; each emitted String is a looping song ID.
         let loop_sub = iced::Subscription::run(services::loop_subscription::run)

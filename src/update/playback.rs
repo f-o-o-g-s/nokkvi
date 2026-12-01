@@ -1187,6 +1187,12 @@ impl Nokkvi {
             }
             if playing && !paused && dur > 0 {
                 let threshold = (f64::from(dur) * 0.8) as u32;
+                // A lap began: this tick reads the new lap (below the prep
+                // point), so its next lap may be prepared in its turn.
+                if self.engine.lap_reopens_prep && pos < threshold {
+                    self.engine.lap_reopens_prep = false;
+                    self.engine.gapless_preparing = false;
+                }
                 if pos >= threshold {
                     tasks.push(Task::done(Message::Playback(
                         PlaybackMessage::PrepareNextForGapless,
@@ -1359,7 +1365,7 @@ impl Nokkvi {
     /// Only counts forward progress in 0-10 second range (excludes seeks).
     /// Submits a scrobble when conditions are met mid-playback.
     ///
-    /// Repeat-one loop handling is done by the engine-level `TrackLooped` signal
+    /// A lap of the same song is handled by the backend's `TrackLooped` signal
     /// (the loop receiver `PlaybackController::new` returns), not here.
     fn track_listening_time(
         &mut self,

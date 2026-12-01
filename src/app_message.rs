@@ -443,8 +443,9 @@ pub enum ScrobbleMessage {
     NowPlayingResult(Result<(), ScrobbleError>),
     /// The server took back its now-playing entry (private mode went on).
     NowPlayingWithdrawn(Result<(), ScrobbleError>),
-    /// song_id — the same track looped in repeat-one mode.
-    /// Triggers scrobble submission for the completed loop and resets state.
+    /// song_id — a track ended and the same song plays again (repeat-one, a
+    /// one-song queue under Repeat, the same song on the next queue row).
+    /// Triggers scrobble submission for the completed lap and resets state.
     TrackLooped(String),
     /// timer_id, song_id — periodic now-playing heartbeat. Fired ~30s after a
     /// successful now-playing send so the server's ephemeral now-playing entry
