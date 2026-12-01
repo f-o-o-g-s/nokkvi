@@ -142,6 +142,30 @@ const MINI_PLAYER_MIN_TEXT_ONLY_WIDTH: f32 = MINI_PLAYER_TEXT_INSET + 50.0;
 /// scrub's left time label above it so the two columns line up.
 const MINI_PLAYER_TEXT_INSET: f32 = super::progress_bar::CAP_PAD;
 
+/// What the mini player shows of the mode row (inline buttons, kebab, and the
+/// app menu in the None nav layout).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MiniModesRow {
+    All,
+    /// The app menu alone: the modes are hidden, but nothing else on screen
+    /// would show that private mode is on.
+    MenuOnly,
+    Hidden,
+}
+
+/// The mode row's part the mini player shows: all or none of it, by its
+/// Visible Controls setting, except that private mode keeps the app menu
+/// (which wears its icon) where the bar is the menu's only place.
+fn mini_modes_row(private_mode: bool) -> MiniModesRow {
+    if theme::mini_player_show_modes() {
+        MiniModesRow::All
+    } else if private_mode && theme::is_none_nav() {
+        MiniModesRow::MenuOnly
+    } else {
+        MiniModesRow::Hidden
+    }
+}
+
 /// Minimum width the metadata section + right cluster need to coexist in the
 /// COMPACT MiniPlayer regime, for the given layout. The capsule seek scrub is a
 /// separate row above, so this concerns only the content row
@@ -153,18 +177,15 @@ const MINI_PLAYER_TEXT_INSET: f32 = super::progress_bar::CAP_PAD;
 /// than a fixed worst-case constant, so metadata stays visible as long as it
 /// genuinely fits. Used ONLY by the compact regime; the three-section regime
 /// renders metadata unconditionally (its Fill half is always far wider).
-fn mini_player_min_width(width: f32, layout: PlayerBarLayout) -> f32 {
+fn mini_player_min_width(width: f32, layout: PlayerBarLayout, private_mode: bool) -> f32 {
     let has_hamburger = theme::is_none_nav();
     let show_sfx = width >= BREAKPOINT_HIDE_SFX_SLIDER;
-    // Only reserve room for the controls actually rendered. `mini_player_show_modes`
-    // gates the ENTIRE mode_toggles row (inline buttons, kebab, AND the
-    // NavLayout::None hamburger), so zero the whole mode-section term when off.
-    let show_modes = theme::mini_player_show_modes();
+    // Only reserve room for the controls actually rendered.
     let show_volume = theme::mini_player_show_volume();
-    let mode_w = if show_modes {
-        mode_section_width(layout, has_hamburger)
-    } else {
-        0.0
+    let mode_w = match mini_modes_row(private_mode) {
+        MiniModesRow::All => mode_section_width(layout, has_hamburger),
+        MiniModesRow::MenuOnly => super::sizes::TOOLBAR_BUTTON_SIZE,
+        MiniModesRow::Hidden => 0.0,
     };
     let volume_w = if show_volume {
         volume_section_width(show_sfx)
@@ -196,10 +217,14 @@ fn mini_player_min_width(width: f32, layout: PlayerBarLayout) -> f32 {
 /// `TrackInfoDisplay`, window width, and layout. Hidden when the metadata + the
 /// current right cluster no longer fit (see [`mini_player_min_width`]).
 #[inline]
-pub(crate) fn show_mini_player_section(width: f32, layout: PlayerBarLayout) -> bool {
+pub(crate) fn show_mini_player_section(
+    width: f32,
+    layout: PlayerBarLayout,
+    private_mode: bool,
+) -> bool {
     use nokkvi_data::types::player_settings::TrackInfoDisplay;
     theme::track_info_display() == TrackInfoDisplay::MiniPlayer
-        && width >= mini_player_min_width(width, layout)
+        && width >= mini_player_min_width(width, layout, private_mode)
 }
 
 /// Volume change per scroll line (e.g. mouse wheel notch)
@@ -813,6 +838,8 @@ pub(crate) struct PlayerBarViewData {
     pub is_light_mode: bool,
     /// Whether the hamburger lists Close to Tray (the tray icon is on).
     pub show_close_to_tray: bool,
+    /// Whether private mode is on (the app menu shows it).
+    pub private_mode: bool,
     // Track metadata — consumed by the `MiniPlayer` left-of-transport
     // column. `track_title` / `track_artist` / `track_album` carry the
     // current queue song; `radio_name` is `Some` when a radio stream is
@@ -891,6 +918,8 @@ pub enum PlayerBarMessage {
     SetOpenMenu(Option<crate::app_message::OpenMenu>),
     /// The hamburger's "Switch Account…": open the account switcher.
     SwitchAccount,
+    /// Turn private mode on or off (the app menu in the None layout).
+    TogglePrivateMode,
     About,
     /// The hamburger's "Close to Tray": close the window to the tray.
     CloseToTray,
@@ -1514,12 +1543,16 @@ pub(crate) fn player_bar<'a>(
     // Both come from `mode_descriptor`, so a mode's label, message and
     // active / enabled state can't differ between the two.
     let layout = data.layout;
+    let menu_only =
+        is_mini_player_mode && mini_modes_row(data.private_mode) == MiniModesRow::MenuOnly;
     let mut mode_toggles_row = iced::widget::Row::new().spacing(4);
-    for mode in inline_modes(data) {
-        mode_toggles_row = mode_toggles_row.push(inline_mode_button(mode));
+    if !menu_only {
+        for mode in inline_modes(data) {
+            mode_toggles_row = mode_toggles_row.push(inline_mode_button(mode));
+        }
     }
 
-    if layout.kebab_mode_count > 0 {
+    if layout.kebab_mode_count > 0 && !menu_only {
         use crate::widgets::player_modes_menu::PlayerModesMenu;
         let kebab_rows = kebab_rows(data);
         mode_toggles_row = mode_toggles_row.push(Element::from(
@@ -1548,6 +1581,7 @@ pub(crate) fn player_bar<'a>(
             |action| match action {
                 MenuAction::ToggleLightMode => PlayerBarMessage::ToggleLightMode,
                 MenuAction::SwitchAccount => PlayerBarMessage::SwitchAccount,
+                MenuAction::TogglePrivateMode => PlayerBarMessage::TogglePrivateMode,
                 MenuAction::OpenSettings => PlayerBarMessage::OpenSettings,
                 MenuAction::About => PlayerBarMessage::About,
                 MenuAction::CloseToTray => PlayerBarMessage::CloseToTray,
@@ -1562,6 +1596,7 @@ pub(crate) fn player_bar<'a>(
             is_light,
         )
         .close_to_tray(data.show_close_to_tray)
+        .private_mode(data.private_mode)
         .player_bar_style();
         mode_toggles_row = mode_toggles_row.push(Element::from(
             HoverOverlay::new(hamburger)
@@ -1739,7 +1774,7 @@ pub(crate) fn player_bar<'a>(
                     .boxed(),
             );
             main_row = main_row.push(transports_section.boxed());
-            let show_modes = theme::mini_player_show_modes();
+            let show_modes = mini_modes_row(data.private_mode) != MiniModesRow::Hidden;
             let show_volume = theme::mini_player_show_volume();
             if show_modes || show_volume {
                 // Right cluster: modes then volume (volume pinned far right,
@@ -1786,7 +1821,8 @@ pub(crate) fn player_bar<'a>(
             // ellipsizes; below this it's replaced by a Fill spacer). Computed
             // here in the compact branch only — the wide regime renders metadata
             // unconditionally.
-            let mini_player_visible = show_mini_player_section(data.window_width, data.layout);
+            let mini_player_visible =
+                show_mini_player_section(data.window_width, data.layout, data.private_mode);
             if mini_player_visible {
                 main_row = main_row.push(
                     container(mini_player_section(data))
@@ -1805,7 +1841,7 @@ pub(crate) fn player_bar<'a>(
             // control in BOTH regimes (matches the wide [modes | volume] cluster),
             // instead of swapping past the kebab when the layout collapses. The
             // divider shows only when at least one trailing control is visible.
-            let show_modes = theme::mini_player_show_modes();
+            let show_modes = mini_modes_row(data.private_mode) != MiniModesRow::Hidden;
             let show_volume = theme::mini_player_show_volume();
             if show_modes || show_volume {
                 main_row = main_row.push(divider.boxed());
@@ -1951,11 +1987,12 @@ mod player_bar_height_tests {
 
 #[cfg(test)]
 mod mini_player_layout_tests {
-    use nokkvi_data::types::player_settings::TrackInfoDisplay;
+    use nokkvi_data::types::player_settings::{NavLayout, TrackInfoDisplay};
 
     use super::{
-        CULL_ORDER, MINI_PLAYER_BAR_HEIGHT, PlayerBarLayout, effective_player_bar_layout,
-        mini_player_min_width, player_bar_height, show_mini_player_section,
+        CULL_ORDER, MINI_PLAYER_BAR_HEIGHT, MiniModesRow, PlayerBarLayout,
+        effective_player_bar_layout, mini_modes_row, mini_player_min_width, player_bar_height,
+        show_mini_player_section,
     };
     use crate::theme::{THEME_MODE_LOCK, set_track_info_display, track_info_display};
 
@@ -2098,11 +2135,11 @@ mod mini_player_layout_tests {
         let saved = track_info_display();
 
         set_track_info_display(TrackInfoDisplay::MiniPlayer);
-        let wide = show_mini_player_section(4000.0, layout(7));
-        let narrow = show_mini_player_section(120.0, layout(7));
+        let wide = show_mini_player_section(4000.0, layout(7), false);
+        let narrow = show_mini_player_section(120.0, layout(7), false);
 
         set_track_info_display(TrackInfoDisplay::Off);
-        let off = show_mini_player_section(4000.0, layout(7));
+        let off = show_mini_player_section(4000.0, layout(7), false);
 
         set_track_info_display(saved);
 
@@ -2112,6 +2149,33 @@ mod mini_player_layout_tests {
             "metadata should hide when too narrow for the cluster",
         );
         assert!(!off, "metadata only renders in MiniPlayer mode");
+    }
+
+    /// With the modes hidden and no nav bar the app menu goes with them, and
+    /// with it the only sign that private mode is on, so it stays while it is.
+    #[test]
+    fn private_mode_keeps_the_app_menu_in_a_bare_mini_player() {
+        let _guard = THEME_MODE_LOCK.lock();
+        let saved_m = crate::theme::mini_player_show_modes();
+        let saved_nav = crate::theme::nav_layout();
+
+        crate::theme::set_nav_layout(NavLayout::None);
+        crate::theme::set_mini_player_show_modes(true);
+        let shown = (mini_modes_row(false), mini_modes_row(true));
+        crate::theme::set_mini_player_show_modes(false);
+        let hidden = (mini_modes_row(false), mini_modes_row(true));
+        let bare = mini_player_min_width(500.0, layout(0), false);
+        let with_menu = mini_player_min_width(500.0, layout(0), true);
+        crate::theme::set_nav_layout(NavLayout::Top);
+        let top = mini_modes_row(true);
+
+        crate::theme::set_mini_player_show_modes(saved_m);
+        crate::theme::set_nav_layout(saved_nav);
+
+        assert_eq!(shown, (MiniModesRow::All, MiniModesRow::All));
+        assert_eq!(hidden, (MiniModesRow::Hidden, MiniModesRow::MenuOnly));
+        assert_eq!(top, MiniModesRow::Hidden, "the top bar has the menu");
+        assert_eq!(with_menu - bare, crate::widgets::sizes::TOOLBAR_BUTTON_SIZE);
     }
 
     /// Hiding the volume / mode controls shrinks the compact-regime metadata-hide
@@ -2125,11 +2189,11 @@ mod mini_player_layout_tests {
 
         crate::theme::set_mini_player_show_volume(true);
         crate::theme::set_mini_player_show_modes(true);
-        let both = mini_player_min_width(500.0, layout(0));
+        let both = mini_player_min_width(500.0, layout(0), false);
 
         crate::theme::set_mini_player_show_volume(false);
         crate::theme::set_mini_player_show_modes(false);
-        let neither = mini_player_min_width(500.0, layout(0));
+        let neither = mini_player_min_width(500.0, layout(0), false);
 
         crate::theme::set_mini_player_show_volume(saved_v);
         crate::theme::set_mini_player_show_modes(saved_m);
@@ -2631,6 +2695,7 @@ mod mode_descriptor_tests {
             layout: PlayerBarLayout::default(),
             is_light_mode: false,
             show_close_to_tray: false,
+            private_mode: false,
             track_title: String::new(),
             track_artist: String::new(),
             track_album: String::new(),

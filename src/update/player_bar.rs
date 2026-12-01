@@ -38,6 +38,9 @@ impl Nokkvi {
             PlayerBarMessage::ToggleConsume => {
                 Task::done(Message::Playback(PlaybackMessage::ToggleConsume))
             }
+            PlayerBarMessage::TogglePrivateMode => {
+                Task::done(Message::Playback(PlaybackMessage::TogglePrivateMode))
+            }
             PlayerBarMessage::ToggleAutoplay => {
                 Task::done(Message::Playback(PlaybackMessage::ToggleAutoplay))
             }

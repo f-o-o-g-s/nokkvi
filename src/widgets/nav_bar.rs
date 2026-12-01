@@ -256,6 +256,8 @@ pub(crate) struct NavBarViewData {
     pub is_light_mode: bool,
     /// Whether the hamburger lists Close to Tray (the tray icon is on).
     pub show_close_to_tray: bool,
+    /// Whether private mode is on (the app menu shows it).
+    pub private_mode: bool,
     /// Whether the settings view is currently open (disables nav tab highlighting)
     pub settings_open: bool,
     /// Local music path for "Show in File Manager" (empty = not configured)
@@ -338,6 +340,8 @@ pub enum NavBarMessage {
     LibraryToggle(i32),
     /// The hamburger's "Switch Account…": open the account switcher.
     SwitchAccount,
+    /// Turn private mode on or off.
+    TogglePrivateMode,
     About,
     /// The hamburger's "Close to Tray": close the window to the tray.
     CloseToTray,
@@ -820,6 +824,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
             |action| match action {
                 MenuAction::ToggleLightMode => NavBarMessage::ToggleLightMode,
                 MenuAction::SwitchAccount => NavBarMessage::SwitchAccount,
+                MenuAction::TogglePrivateMode => NavBarMessage::TogglePrivateMode,
                 MenuAction::OpenSettings => NavBarMessage::OpenSettings,
                 MenuAction::About => NavBarMessage::About,
                 MenuAction::CloseToTray => NavBarMessage::CloseToTray,
@@ -832,6 +837,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
             data.is_light_mode,
         )
         .close_to_tray(data.show_close_to_tray)
+        .private_mode(data.private_mode)
         .chassis(NAV_PILL_HEIGHT, cluster_pill_h),
     )
     .border_radius(theme::ui_radius_pill())

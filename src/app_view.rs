@@ -215,6 +215,9 @@ fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
         widgets::NavBarMessage::LibraryToggle(id) => {
             Message::Library(crate::app_message::LibraryMessage::Toggle(id))
         }
+        widgets::NavBarMessage::TogglePrivateMode => {
+            Message::Playback(crate::app_message::PlaybackMessage::TogglePrivateMode)
+        }
         widgets::NavBarMessage::SwitchAccount => {
             Message::AccountPicker(crate::widgets::account_picker::AccountPickerMessage::Open)
         }
@@ -744,6 +747,7 @@ impl Nokkvi {
             ),
             is_light_mode: crate::theme::is_light_mode(),
             show_close_to_tray: self.settings.show_tray_icon,
+            private_mode: self.private_mode.is_on(),
             // For radio playback the station name lives on `radio_name` and
             // ICY values fill the title/artist slots — empty when no ICY has
             // arrived yet (vs. echoing the station name into slot 2). For
@@ -948,6 +952,7 @@ impl Nokkvi {
                 ),
                 is_light_mode: crate::theme::is_light_mode(),
                 show_close_to_tray: self.settings.show_tray_icon,
+                private_mode: self.private_mode.is_on(),
             };
             // Side-nav mode: sidebar runs the FULL window height; the
             // top-bar strip, content, and player bar all live in the
@@ -2289,6 +2294,7 @@ impl Nokkvi {
             window_width: effective_width,
             is_light_mode: crate::theme::is_light_mode(),
             show_close_to_tray: self.settings.show_tray_icon,
+            private_mode: self.private_mode.is_on(),
             settings_open,
             local_music_path: self.settings.local_music_path.clone(),
             is_current_starred: self.is_current_track_starred(),

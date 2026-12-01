@@ -124,6 +124,8 @@ pub(crate) struct SideNavBarData {
     pub is_light_mode: bool,
     /// Whether the hamburger lists Close to Tray (the tray icon is on).
     pub show_close_to_tray: bool,
+    /// Whether private mode is on (the app menu shows it).
+    pub private_mode: bool,
 }
 
 /// Canvas program that draws the side-nav tab's rotated label.
@@ -419,6 +421,9 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
                 crate::widgets::hamburger_menu::MenuAction::SwitchAccount => {
                     NavBarMessage::SwitchAccount
                 }
+                crate::widgets::hamburger_menu::MenuAction::TogglePrivateMode => {
+                    NavBarMessage::TogglePrivateMode
+                }
                 crate::widgets::hamburger_menu::MenuAction::OpenSettings => {
                     NavBarMessage::OpenSettings
                 }
@@ -435,6 +440,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
             data.is_light_mode,
         )
         .close_to_tray(data.show_close_to_tray)
+        .private_mode(data.private_mode)
         .chassis(cluster_cell_width, cluster_cell_height),
     )
     .border_radius(cluster_radius)

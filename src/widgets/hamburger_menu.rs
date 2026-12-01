@@ -41,6 +41,8 @@ pub(crate) enum MenuAction {
     ToggleLightMode,
     /// Open the account switcher.
     SwitchAccount,
+    /// Turn private mode on or off.
+    TogglePrivateMode,
     OpenSettings,
     About,
     /// Close the window to the tray (listed only while the tray icon is on).
@@ -49,8 +51,9 @@ pub(crate) enum MenuAction {
 }
 
 impl MenuAction {
-    /// The row's label. The light-mode row names the mode it switches to.
-    fn label(self, is_light_mode: bool) -> &'static str {
+    /// The row's label. The light-mode and private-mode rows name what a press
+    /// does.
+    fn label(self, is_light_mode: bool, private_mode: bool) -> &'static str {
         match self {
             Self::ToggleLightMode => {
                 if is_light_mode {
@@ -60,6 +63,13 @@ impl MenuAction {
                 }
             }
             Self::SwitchAccount => "Switch Account…",
+            Self::TogglePrivateMode => {
+                if private_mode {
+                    "Leave Private Mode"
+                } else {
+                    "Private Mode"
+                }
+            }
             Self::OpenSettings => "Settings",
             Self::About => "About",
             Self::CloseToTray => "Close to Tray",
@@ -88,6 +98,9 @@ pub(crate) struct HamburgerMenu<Message> {
     is_open: bool,
     /// Current light mode state (for label text)
     is_light_mode: bool,
+    /// Whether private mode is on: the trigger wears its icon, and the row
+    /// offers the way out.
+    private_mode: bool,
     /// Whether the menu lists Close to Tray (the tray icon is on).
     close_to_tray: bool,
     /// Icon button chassis width
@@ -116,6 +129,7 @@ impl<Message: Clone> HamburgerMenu<Message> {
             on_open_change: Box::new(on_open_change),
             is_open,
             is_light_mode,
+            private_mode: false,
             close_to_tray: false,
             button_width: 28.0,
             button_height: 28.0,
@@ -137,6 +151,18 @@ impl<Message: Clone> HamburgerMenu<Message> {
     /// icon is the only way back to a closed window.
     pub(crate) fn close_to_tray(mut self, show: bool) -> Self {
         self.close_to_tray = show;
+        self
+    }
+
+    /// Pass whether private mode is on. The trigger then shows its icon in
+    /// the accent, so a switch left on shows in every nav layout (the mini
+    /// player keeps the menu for it, `mini_modes_row`).
+    pub(crate) fn private_mode(mut self, on: bool) -> Self {
+        self.private_mode = on;
+        if on {
+            let svg = crate::embedded_svg::get_svg("assets/icons/hat-glasses.svg");
+            self.icon_handle = Handle::from_memory(svg.as_bytes());
+        }
         self
     }
 
@@ -221,6 +247,8 @@ impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for Hambur
         };
         let icon_color = if self.is_open {
             theme::on_accent_fill()
+        } else if self.private_mode {
+            theme::accent_bright()
         } else {
             theme::fg0()
         };
@@ -308,6 +336,7 @@ impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for Hambur
             on_action: &self.on_action,
             on_open_change: &self.on_open_change,
             is_light_mode: self.is_light_mode,
+            private_mode: self.private_mode,
         }))]
     }
 }
@@ -325,6 +354,7 @@ struct MenuOverlay<'a, Message> {
     on_action: &'a dyn Fn(MenuAction) -> Message,
     on_open_change: &'a dyn Fn(bool) -> Message,
     is_light_mode: bool,
+    private_mode: bool,
 }
 
 // Hamburger menu rendering constants — geometry comes from the shared
@@ -339,14 +369,22 @@ type Groups = &'static [&'static [MenuAction]];
 
 /// The groups with the tray icon off.
 const GROUPS: Groups = &[
-    &[MenuAction::ToggleLightMode, MenuAction::SwitchAccount],
+    &[
+        MenuAction::ToggleLightMode,
+        MenuAction::SwitchAccount,
+        MenuAction::TogglePrivateMode,
+    ],
     &[MenuAction::OpenSettings, MenuAction::About],
     &[MenuAction::Quit],
 ];
 
 /// The groups with the tray icon on: Close to Tray joins Quit.
 const GROUPS_WITH_TRAY: Groups = &[
-    &[MenuAction::ToggleLightMode, MenuAction::SwitchAccount],
+    &[
+        MenuAction::ToggleLightMode,
+        MenuAction::SwitchAccount,
+        MenuAction::TogglePrivateMode,
+    ],
     &[MenuAction::OpenSettings, MenuAction::About],
     &[MenuAction::CloseToTray, MenuAction::Quit],
 ];
@@ -581,7 +619,9 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOv
 
                 renderer.fill_text(
                     Text {
-                        content: action.label(self.is_light_mode).to_string(),
+                        content: action
+                            .label(self.is_light_mode, self.private_mode)
+                            .to_string(),
                         bounds: Size::new(item_bounds.width, item_bounds.height),
                         size: MENU_TEXT_SIZE.into(),
                         line_height: crate::theme::UI_LINE_HEIGHT,
@@ -693,21 +733,26 @@ mod tests {
     /// the icon is the only way back.
     #[test]
     fn the_rows_come_in_three_groups() {
-        use MenuAction::{About, CloseToTray, OpenSettings, Quit, SwitchAccount, ToggleLightMode};
+        use MenuAction::{
+            About, CloseToTray, OpenSettings, Quit, SwitchAccount, ToggleLightMode,
+            TogglePrivateMode,
+        };
         let expected: [&[MenuAction]; 3] = [
-            &[ToggleLightMode, SwitchAccount],
+            &[ToggleLightMode, SwitchAccount, TogglePrivateMode],
             &[OpenSettings, About],
             &[Quit],
         ];
         assert_eq!(menu_groups(false), expected);
         let expected: [&[MenuAction]; 3] = [
-            &[ToggleLightMode, SwitchAccount],
+            &[ToggleLightMode, SwitchAccount, TogglePrivateMode],
             &[OpenSettings, About],
             &[CloseToTray, Quit],
         ];
         assert_eq!(menu_groups(true), expected);
-        assert_eq!(SwitchAccount.label(false), "Switch Account…");
-        assert_eq!(CloseToTray.label(false), "Close to Tray");
+        assert_eq!(SwitchAccount.label(false, false), "Switch Account…");
+        assert_eq!(CloseToTray.label(false, false), "Close to Tray");
+        assert_eq!(TogglePrivateMode.label(false, false), "Private Mode");
+        assert_eq!(TogglePrivateMode.label(false, true), "Leave Private Mode");
     }
 
     /// Every row the menu draws is the row a click there picks, across its
