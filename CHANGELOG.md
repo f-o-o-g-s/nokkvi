@@ -36,7 +36,7 @@ All notable changes to this project will be documented in this file.
 - Resuming a paused song with the player bar's Play button announces it to Navidrome as playing again, as the play/pause hotkey already did.
 - A scrobble the server answers after the next song has started no longer leaves that song uncounted.
 - With Consume and Repeat both on, Autoplay adds songs as the queue empties, where the music stopped.
-- Rating and favorite notifications show `&`, `<` and `>` in song names as they are on desktops that read notifications as markup.
+- Rating and favorite notifications show `&`, `<` and `>` in song names as they are where the notification service renders markup.
 - After the desktop's notification service restarts, a rating reminder no longer takes over another application's notification.
 - Sorting or shuffling the queue stays on the playing row when the same song is queued twice.
 

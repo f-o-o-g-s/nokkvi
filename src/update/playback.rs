@@ -456,6 +456,7 @@ impl Nokkvi {
         // epoch; a seek landing in the gap bumps it and the update is dropped.
         let seek_epoch = self.seek.epoch.current();
         let track_artwork = self.settings.track_artwork;
+        let announced_row = self.song_notifier.announced_row();
         let radio_station = self.active_playback.radio_station().cloned();
         let station_id = radio_station.as_ref().map(|s| s.id.clone());
         let icy_url = if let crate::state::ActivePlayback::Radio(ref state) = self.active_playback {
@@ -502,6 +503,9 @@ impl Nokkvi {
                 let seek_failure = engine.take_seek_failure();
                 let stream_lost = engine.take_stream_lost();
                 let seek_kind = engine.seek_kind();
+                let on_station = radio_station
+                    .as_ref()
+                    .is_some_and(|station| engine.is_playing_source(&station.stream_url));
                 drop(engine);
                 // A stream that opened has a codec; the facts of one that
                 // never did (nothing loaded, a load that failed) are blank.
@@ -525,6 +529,8 @@ impl Nokkvi {
                 let song = qm.get_current_song();
                 let current_index = qm.current_index();
                 let current_entry_id = current_index.and_then(|i| qm.entry_id_at(i));
+                let announced_row_gone =
+                    announced_row.filter(|entry_id| qm.index_of_entry(*entry_id).is_none());
                 let autoplay_runway = qm.runway();
                 let queue_ran_out_epoch = shell.queue_ran_out_epoch();
                 let (
@@ -583,6 +589,10 @@ impl Nokkvi {
                     )
                 };
                 drop(qm);
+                let engine_on_item = match &radio_station {
+                    Some(_) => on_station,
+                    None => stream_origin != StreamOrigin::Pending,
+                };
 
                 // MPRIS art: `mpris_art_writer` owns the rules. A current song
                 // or station always gets an artUrl (cover or logo as a
@@ -645,6 +655,8 @@ impl Nokkvi {
                     album,
                     art_url: art.uri,
                     cover: art.cover,
+                    engine_on_item,
+                    announced_row_gone,
                     read_at,
                     random,
                     repeat,
@@ -692,6 +704,8 @@ impl Nokkvi {
             album,
             art_url,
             cover,
+            engine_on_item,
+            announced_row_gone,
             read_at,
             random,
             repeat,
@@ -1249,7 +1263,8 @@ impl Nokkvi {
         // switch says nothing about what plays.
         if tick_matches_active_item(station_id.as_deref(), &self.active_playback) {
             let now_playing = self.now_playing(song_id.as_deref(), current_entry_id, cover);
-            self.observe_song_change(read_at, now_playing);
+            let heard = playing && !paused && engine_on_item;
+            self.observe_song_change(read_at, now_playing, heard, announced_row_gone);
         }
 
         // Autoplay: the run-out edge, the pending resume, and the fill trigger.

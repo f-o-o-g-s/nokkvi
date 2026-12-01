@@ -169,6 +169,14 @@ pub struct PlaybackStateUpdate {
     pub art_url: Option<String>,
     /// The cover file behind `art_url`, for a desktop notification.
     pub cover: crate::services::mpris_art_writer::CoverFile,
+    /// Whether the engine is on the item this update names. `playing` alone
+    /// says only that something sounds: a skip's decoder may still be building
+    /// under the song before, and a play from a library list leaves a station
+    /// streaming until its songs are resolved.
+    pub engine_on_item: bool,
+    /// The queue row a song change was last announced for, when the queue no
+    /// longer holds it (read under the same queue lock as the current row).
+    pub announced_row_gone: Option<u64>,
     /// When the tick read the player. The update lands later than that, by as
     /// long as the cover held it (`mpris_art_writer`'s bounded wait, and the
     /// ticks queued before it).

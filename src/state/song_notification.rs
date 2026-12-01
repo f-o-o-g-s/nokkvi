@@ -103,14 +103,24 @@ impl SongNotifier {
         self.current.as_ref().map(|(playing, _)| playing)
     }
 
+    /// The queue row of the last announcement that came due: the tick says
+    /// whether the queue still holds it.
+    pub(crate) fn announced_row(&self) -> Option<u64> {
+        match &self.done {
+            Some(PlayingItem::Song { entry_id, .. }) => Some(*entry_id),
+            Some(PlayingItem::Station { .. }) | None => None,
+        }
+    }
+
     /// Take what a tick read at `read_at`. `true` once per item, when its
-    /// announcement is due. `queued` says whether a queue entry still exists.
+    /// announcement is due. `gone` is [`Self::announced_row`] when the queue no
+    /// longer holds it.
     pub(crate) fn observe(
         &mut self,
         read_at: Instant,
         playing: Option<NowPlaying>,
         heard: bool,
-        queued: impl FnOnce(u64) -> bool,
+        gone: Option<u64>,
     ) -> bool {
         let Some(playing) = playing else {
             // `done` stays: the same song played again is no song change.
@@ -138,12 +148,11 @@ impl SongNotifier {
         if read_at.saturating_duration_since(*since) < wait {
             return false;
         }
-        let again = self.done.as_ref().is_some_and(|done| {
-            playing
-                .item
-                .same_song_elsewhere(done)
-                .is_some_and(|row| !queued(row))
-        });
+        let again = self
+            .done
+            .as_ref()
+            .and_then(|done| playing.item.same_song_elsewhere(done))
+            .is_some_and(|row| gone == Some(row));
         self.done = Some(playing.item.clone());
         !again
     }
@@ -171,13 +180,12 @@ mod tests {
         }
 
         fn tick(&mut self, ms: u64, playing: Option<NowPlaying>, heard: bool) -> bool {
-            let queue = &self.queue;
-            self.notifier.observe(
-                self.start + Duration::from_millis(ms),
-                playing,
-                heard,
-                |entry| queue.contains(&entry),
-            )
+            let gone = self
+                .notifier
+                .announced_row()
+                .filter(|row| !self.queue.contains(row));
+            let read_at = self.start + Duration::from_millis(ms);
+            self.notifier.observe(read_at, playing, heard, gone)
         }
 
         /// Ticks every 100 ms over `from..=to`; the times an announcement came.

@@ -417,9 +417,10 @@ fn art_candidates(item: &MprisArtItem) -> [Option<ArtCandidate<'_>>; 3] {
 /// The URI is `None` for "Not Playing", or when nothing could be written (no
 /// cache dir, or the writes are failing) and no stream URL qualifies. The cover
 /// beside it is the item's own, so a notification never shows another's.
-/// Resolve the art for one tick. The lock is held across the cover wait on
-/// purpose: the ticks queue behind it in order, so a slower tick can never
-/// publish an older position after a newer one.
+///
+/// The lock is held across the cover wait on purpose: the ticks queue behind it
+/// in order, so a slower tick can never publish an older position after a newer
+/// one.
 pub(crate) async fn resolve_art_for_mpris<F, Fut>(
     server_url: &str,
     item: MprisArtItem,

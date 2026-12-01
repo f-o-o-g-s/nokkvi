@@ -228,6 +228,28 @@ fn private_mode_is_silent_to_the_end_of_the_song() {
     assert_eq!(announced(&mut commands), ["Title b"]);
 }
 
+/// The track a station played in private stays private when it is turned off.
+#[test]
+fn a_private_radio_track_is_silent_to_its_end() {
+    let (mut app, mut commands) = app_with(SongChangeNotification::Always);
+    let start = Instant::now();
+    app.active_playback = radio_playing("st");
+    let play = |app: &mut Nokkvi, ms: u64, title: &str| {
+        let icy = format!("StreamTitle='Artist - {title}';");
+        for after in [0, 1_100] {
+            let tick = radio_tick(start, ms + after, "st", Some(&icy));
+            let _ = app.handle_playback_state_updated(tick);
+        }
+    };
+    let _ = app.handle_toggle_private_mode();
+    play(&mut app, 0, "one");
+    let _ = app.handle_toggle_private_mode();
+    play(&mut app, 5_000, "one");
+    assert!(announced(&mut commands).is_empty());
+    play(&mut app, 10_000, "two");
+    assert_eq!(announced(&mut commands), ["two"]);
+}
+
 #[test]
 fn a_paused_song_waits_until_it_is_heard() {
     let (mut app, mut commands) = app_with(SongChangeNotification::Always);
@@ -244,26 +266,44 @@ fn a_paused_song_waits_until_it_is_heard() {
 }
 
 /// Playing a song again from a library list replaces the queue: another row,
-/// the same song.
+/// the same song, and the row before gone.
 #[test]
 fn the_same_song_in_a_new_queue_is_not_announced() {
     let (mut app, mut commands) = app_with(SongChangeNotification::Always);
     let start = Instant::now();
-    let row = |entry_id| nokkvi_data::backend::queue::QueueSongUIViewData {
-        entry_id,
-        ..make_queue_song("a", "Title a", "Artist a", "Album")
-    };
-    app.library.queue_songs = vec![row(1)];
     settle(&mut app, start, 0, 1, "a");
     assert_eq!(announced(&mut commands), ["Title a"]);
+    assert_eq!(app.song_notifier.announced_row(), Some(1));
 
-    app.library.queue_songs = vec![row(9)];
-    settle(&mut app, start, 5_000, 9, "a");
+    for ms in [5_000, 6_200] {
+        let _ = app.handle_playback_state_updated(PlaybackStateUpdate {
+            announced_row_gone: Some(1),
+            ..song_tick(start, ms, 9, "a")
+        });
+    }
     assert!(announced(&mut commands).is_empty());
 
     // Queued twice, the second row is a song change.
-    app.library.queue_songs = vec![row(9), row(10)];
+    assert_eq!(app.song_notifier.announced_row(), Some(9));
     settle(&mut app, start, 10_000, 10, "a");
+    assert_eq!(announced(&mut commands), ["Title a"]);
+}
+
+/// A play from a library list leaves the station at once, while the engine
+/// streams it until the songs are resolved: the queue's resting song is not
+/// what is heard. A skip's decoder that is still building reads the same.
+#[test]
+fn a_song_the_engine_is_not_on_yet_is_not_announced() {
+    let (mut app, mut commands) = app_with(SongChangeNotification::Always);
+    let start = Instant::now();
+    for ms in [0, 2_000, 4_000] {
+        let _ = app.handle_playback_state_updated(PlaybackStateUpdate {
+            engine_on_item: false,
+            ..song_tick(start, ms, 1, "a")
+        });
+    }
+    assert!(announced(&mut commands).is_empty());
+    let _ = app.handle_playback_state_updated(song_tick(start, 4_100, 1, "a"));
     assert_eq!(announced(&mut commands), ["Title a"]);
 }
 
@@ -320,8 +360,11 @@ fn a_stale_tick_announces_nothing() {
     let (mut app, mut commands) = app_with(SongChangeNotification::Always);
     let start = Instant::now();
     app.active_playback = radio_playing("st");
-    settle(&mut app, start, 0, 1, "a");
+    for ms in [0, 2_000, 4_000] {
+        let _ = app.handle_playback_state_updated(song_tick(start, ms, 1, "a"));
+    }
     assert!(announced(&mut commands).is_empty());
+    assert_eq!(app.song_notifier.current(), None);
 
     app.active_playback = ActivePlayback::Queue;
     for ms in [2_000, 4_000, 6_000] {
@@ -477,4 +520,20 @@ fn now_playing_without_a_notification_service_is_an_error() {
     let mut app = test_app();
     let reply = super::ipc::drive_on(&mut app, "now-playing");
     assert_eq!(reply.error.expect("refused").code, "unavailable");
+}
+
+/// The queue was cleared under a song that still sounds: nothing is named, so
+/// the reply says nothing plays.
+#[test]
+fn now_playing_with_nothing_to_name_says_stopped() {
+    let (mut app, mut commands) = app_with(SongChangeNotification::Off);
+    let _ = app.handle_playback_state_updated(PlaybackStateUpdate {
+        song_id: None,
+        current_index: None,
+        current_entry_id: None,
+        ..song_tick(Instant::now(), 0, 1, "a")
+    });
+    let (reply, heading, playing) = ask(&mut app, &mut commands);
+    assert_eq!((heading, playing), (NowPlayingHeading::NotPlaying, None));
+    assert_eq!(reply["state"], "stopped");
 }

@@ -112,14 +112,16 @@ impl Nokkvi {
     }
 
     /// Take a tick's reading of what plays, and announce it when it is due.
-    pub(crate) fn observe_song_change(&mut self, read_at: Instant, playing: Option<NowPlaying>) {
-        let heard = self.playback.transport() == TransportState::Playing;
-        let queue = &self.library.queue_songs;
+    pub(crate) fn observe_song_change(
+        &mut self,
+        read_at: Instant,
+        playing: Option<NowPlaying>,
+        heard: bool,
+        announced_row_gone: Option<u64>,
+    ) {
         let due = self
             .song_notifier
-            .observe(read_at, playing, heard, |entry_id| {
-                queue.iter().any(|song| song.entry_id == entry_id)
-            });
+            .observe(read_at, playing, heard, announced_row_gone);
         if due
             && self.announces_song_changes()
             && let Some(connection) = &self.notification_connection
@@ -133,18 +135,22 @@ impl Nokkvi {
 
     /// Show what plays at once (the `now-playing` verb). It was asked for, so
     /// neither the setting, the focus nor private mode holds it back. Returns
-    /// the transport and what was shown, or `None` without a notification
-    /// service to show it.
+    /// the transport and the item it was shown with, or `None` without a
+    /// notification service to show it.
     pub(crate) fn show_now_playing(&self) -> Option<(TransportState, Option<&NowPlaying>)> {
         let connection = self.notification_connection.as_ref()?;
         let state = self.playback.transport();
-        let (heading, playing) = match (state, self.song_notifier.current()) {
+        let (state, heading, playing) = match (state, self.song_notifier.current()) {
             (TransportState::Playing, Some(playing)) => {
-                (NowPlayingHeading::NowPlaying, Some(playing))
+                (state, NowPlayingHeading::NowPlaying, Some(playing))
             }
-            (TransportState::Paused, Some(playing)) => (NowPlayingHeading::Paused, Some(playing)),
+            (TransportState::Paused, Some(playing)) => {
+                (state, NowPlayingHeading::Paused, Some(playing))
+            }
             // Stopped, the queue still rests on a song.
-            (TransportState::Stopped, _) | (_, None) => (NowPlayingHeading::NotPlaying, None),
+            (TransportState::Stopped, _) | (_, None) => {
+                (TransportState::Stopped, NowPlayingHeading::NotPlaying, None)
+            }
         };
         connection.show_now_playing(heading, playing.cloned());
         Some((state, playing))
