@@ -35,7 +35,7 @@ use std::{sync::mpsc as std_mpsc, time::Duration};
 use iced::task::{Never, Sipper, sipper};
 use ksni::{
     Category, Icon, Status, Tray, TrayMethods,
-    menu::{MenuItem, StandardItem},
+    menu::{CheckmarkItem, MenuItem, StandardItem},
 };
 use tokio::sync::mpsc as tokio_mpsc;
 use tracing::{debug, error, warn};
@@ -65,6 +65,8 @@ pub enum TrayEvent {
     Next,
     /// Previous menu item.
     Previous,
+    /// Private Mode menu item.
+    TogglePrivateMode,
     /// Quit menu item.
     Quit,
 }
@@ -74,6 +76,8 @@ pub enum TrayEvent {
 pub(crate) enum TrayCommand {
     /// Update the Play/Pause label and the tooltip title.
     SetPlayingState { is_playing: bool, title: String },
+    /// Check or uncheck the Private Mode row.
+    SetPrivateMode(bool),
 }
 
 /// Handle for pushing state updates to the tray. Cheap to clone.
@@ -84,10 +88,17 @@ pub struct TrayConnection {
 
 impl TrayConnection {
     pub fn set_playing_state(&self, is_playing: bool, title: impl Into<String>) {
-        let command = TrayCommand::SetPlayingState {
+        self.send(TrayCommand::SetPlayingState {
             is_playing,
             title: title.into(),
-        };
+        });
+    }
+
+    pub fn set_private_mode(&self, on: bool) {
+        self.send(TrayCommand::SetPrivateMode(on));
+    }
+
+    fn send(&self, command: TrayCommand) {
         // A closed channel means the tray thread has ended (icon off, or
         // shutdown).
         if self.sender.send(command).is_err() {
@@ -101,6 +112,7 @@ struct NokkviTray {
     event_tx: tokio_mpsc::Sender<TrayEvent>,
     is_playing: bool,
     title: String,
+    private_mode: bool,
 }
 
 impl NokkviTray {
@@ -172,6 +184,14 @@ impl Tray for NokkviTray {
             StandardItem {
                 label: "Previous".to_string(),
                 activate: Box::new(|t: &mut Self| t.emit(TrayEvent::Previous)),
+                ..Default::default()
+            }
+            .into(),
+            MenuItem::Separator,
+            CheckmarkItem {
+                label: "Private Mode".to_string(),
+                checked: self.private_mode,
+                activate: Box::new(|t: &mut Self| t.emit(TrayEvent::TogglePrivateMode)),
                 ..Default::default()
             }
             .into(),
@@ -278,6 +298,7 @@ fn run_tray_thread(
             event_tx,
             is_playing: false,
             title: String::new(),
+            private_mode: false,
         };
 
         let handle = match tray.spawn().await {
@@ -300,6 +321,11 @@ fn run_tray_thread(
                         t.is_playing = is_playing;
                         t.title = title;
                     })
+                    .await;
+            }
+            TrayCommand::SetPrivateMode(on) => {
+                handle
+                    .update(|t: &mut NokkviTray| t.private_mode = on)
                     .await;
             }
         })
@@ -425,6 +451,7 @@ mod tests {
                 TrayCommand::SetPlayingState { is_playing, title } => {
                     seen.push((is_playing, title));
                 }
+                TrayCommand::SetPrivateMode(_) => {}
             }),
         )
         .await

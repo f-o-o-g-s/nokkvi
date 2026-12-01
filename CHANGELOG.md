@@ -6,6 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- Private Mode stops reporting what you play: no play counts, scrobbles, now playing, Discord status or rating reminders.
+- Private Mode is off at every launch.
+- A song heard in Private Mode stays unreported to its end, even after you turn it off.
+- Turning Private Mode on takes the current song off Navidrome's now-playing list (Navidrome 0.62 or newer).
+- Ctrl+P, the tray menu and `nokkvi private` toggle Private Mode.
+- `nokkvi status` reports whether Private Mode is on as `private`.
+
 ### Changed
 
 ### Fixed

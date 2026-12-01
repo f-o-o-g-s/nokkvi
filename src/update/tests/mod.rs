@@ -58,6 +58,7 @@ mod playback;
 mod playlist_artwork;
 mod playlist_favourites;
 mod playlists;
+mod private_mode;
 mod queue;
 mod radio_artwork;
 mod redesign_chrome;

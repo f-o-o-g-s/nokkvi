@@ -1942,6 +1942,8 @@ impl Nokkvi {
             main_window_id: _,
             // The worker ends (and clears the activity) via `stop()` below.
             discord: _,
+            // Turning itself off here would report the next song.
+            private_mode: _,
             // ---- Kept: they follow the now-playing track, which the next
             // session's first update replaces ----
             active_playback: _,
@@ -2153,6 +2155,10 @@ impl Nokkvi {
         // track, resumed after re-login, would otherwise never scrobble. The
         // track identity stays (kept list above).
         self.scrobble.submission_in_flight = false;
+        // The entry is on the server this session is leaving, and a timer
+        // still armed would announce the song to the next one.
+        self.scrobble.now_playing_song = None;
+        self.scrobble.now_playing_timer_id += 1;
         self.radio_scrobble.release_in_flight();
 
         // Transient UI work tied to the prior session — including any

@@ -151,6 +151,7 @@ pub(crate) fn theater_key_policy(action: HotkeyAction) -> TheaterKeyPolicy {
         | A::ToggleRepeat
         | A::ToggleConsume
         | A::ToggleAutoplay
+        | A::TogglePrivateMode
         | A::ToggleSoundEffects
         | A::CycleVisualization
         | A::NextVisualizerPreset

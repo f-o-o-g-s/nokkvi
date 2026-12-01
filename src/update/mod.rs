@@ -79,6 +79,7 @@ mod playback;
 mod player_bar;
 mod playlist_artwork;
 mod playlists;
+mod private_mode;
 mod progressive_queue;
 mod queue;
 mod radio_artwork;
@@ -729,6 +730,7 @@ impl Nokkvi {
             Message::RawKeyEvent(key, unnamed, modifiers, status, repeat) => {
                 if self.take_tab_drag_escape(&key)
                     || self.is_repeated_theater_toggle(&key, unnamed, modifiers, repeat)
+                    || self.is_repeated_private_toggle(&key, unnamed, modifiers, repeat)
                 {
                     return Task::none();
                 }

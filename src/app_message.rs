@@ -319,6 +319,8 @@ pub enum PlaybackMessage {
     ConsumeToggled(bool),
     /// Turn Autoplay on or off (player bar, kebab, hotkey, CLI).
     ToggleAutoplay,
+    /// Turn private mode on or off (app menu, hotkey, tray, CLI).
+    TogglePrivateMode,
     /// An Autoplay fill (`AppService::autoplay_top_up`) answered.
     AutoplayFilled {
         after_run_out: bool,
@@ -439,6 +441,8 @@ pub enum ScrobbleMessage {
     SubmissionResult(Result<ScrobbledSong, ScrobbleError>),
     /// Now-playing heartbeat result — does not affect server play counts.
     NowPlayingResult(Result<(), ScrobbleError>),
+    /// The server took back its now-playing entry (private mode went on).
+    NowPlayingWithdrawn(Result<(), ScrobbleError>),
     /// song_id — the same track looped in repeat-one mode.
     /// Triggers scrobble submission for the completed loop and resets state.
     TrackLooped(String),

@@ -41,6 +41,10 @@ impl Nokkvi {
         if !self.active_playback.is_queue() {
             return false;
         }
+        // A nudge to leave a trace of a play that is kept private.
+        if self.hides_song(song_id) {
+            return false;
+        }
         // Once per track per session — also covers repeat-one loops, which
         // clear the scrobble `submitted` latch each lap.
         if self.last_reminded_song_id.as_deref() == Some(song_id) {

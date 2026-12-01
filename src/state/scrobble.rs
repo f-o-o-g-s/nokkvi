@@ -23,6 +23,10 @@ pub struct ScrobbleState {
     pub submission_in_flight: bool,
     /// Timer ID for debounced "now playing" notification
     pub now_playing_timer_id: u64,
+    /// The song this session last announced as playing, sent or not: what
+    /// private mode takes back when it goes on. `None` before the first one
+    /// and after it was taken back.
+    pub now_playing_song: Option<String>,
     /// Current song ID for scrobble tracking
     pub current_song_id: Option<String>,
     /// Duration (seconds) of the song currently being tracked. Captured at
@@ -31,6 +35,10 @@ pub struct ScrobbleState {
     /// `PlaybackState::duration`, which has already been overwritten with the
     /// successor's duration by the time the fallback runs.
     pub current_song_duration: u32,
+    /// Whether any of the tracked play was heard in private mode, which keeps
+    /// all of it unreported. Kept beside `listening_time`, whose seconds it
+    /// covers: both start over with the next song or lap.
+    pub private: bool,
 }
 
 impl ScrobbleState {
@@ -46,6 +54,7 @@ impl ScrobbleState {
         self.submitted = false;
         self.submission_in_flight = false;
         self.current_song_duration = duration;
+        self.private = false;
     }
 
     /// Check if scrobble conditions are met for the given track duration.

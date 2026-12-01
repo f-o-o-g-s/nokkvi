@@ -360,6 +360,9 @@ pub struct Nokkvi {
     pub(crate) mpris_track: services::mpris::PublishedTrack,
     /// Discord Rich Presence worker, driven from the playback tick.
     pub(crate) discord: crate::state::DiscordState,
+    /// The private mode switch: while it is on, nothing about what plays is
+    /// reported. In memory only, so every launch starts with it off.
+    pub(crate) private_mode: crate::state::PrivateMode,
     /// Handle to push rate-this-track reminders to the notification service.
     /// `None` until the subscription connects (or while the feature is off).
     pub notification_connection: Option<services::notifications::NotificationConnection>,
@@ -617,6 +620,7 @@ impl Default for Nokkvi {
             last_mpris_position_us: 0,
             mpris_track: services::mpris::PublishedTrack::default(),
             discord: crate::state::DiscordState::default(),
+            private_mode: crate::state::PrivateMode::default(),
             notification_connection: None,
             last_reminded_song_id: None,
             tray_connection: None,

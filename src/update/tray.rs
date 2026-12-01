@@ -84,6 +84,7 @@ impl Nokkvi {
                     format!("{} — {}", self.playback.title, self.playback.artist)
                 };
                 connection.set_playing_state(self.playback.playing, title);
+                connection.set_private_mode(self.private_mode.is_on());
                 self.tray_connection = Some(connection);
                 Task::none()
             }
@@ -91,6 +92,9 @@ impl Nokkvi {
             TrayEvent::PlayPause => Task::done(Message::Playback(PlaybackMessage::TogglePlay)),
             TrayEvent::Next => Task::done(Message::Playback(PlaybackMessage::NextTrack)),
             TrayEvent::Previous => Task::done(Message::Playback(PlaybackMessage::PrevTrack)),
+            TrayEvent::TogglePrivateMode => {
+                Task::done(Message::Playback(PlaybackMessage::TogglePrivateMode))
+            }
             TrayEvent::Quit => Task::done(Message::QuitApp),
         }
     }

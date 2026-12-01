@@ -196,6 +196,7 @@ fn policy_table_is_pinned() {
         A::ToggleRepeat,
         A::ToggleConsume,
         A::ToggleAutoplay,
+        A::TogglePrivateMode,
         A::ToggleSoundEffects,
         A::CycleVisualization,
         A::NextVisualizerPreset,

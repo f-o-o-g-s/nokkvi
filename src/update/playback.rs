@@ -1213,6 +1213,10 @@ impl Nokkvi {
             }
         }
 
+        // Private mode: mark or let go of what plays. Radio scrobbling and
+        // Discord below read what is hidden from here on.
+        self.observe_private_play();
+
         // Autoplay: the run-out edge, the pending resume, and the fill trigger.
         // After the mode reconcile above, so Repeat is this tick's.
         if let Some(task) = self.autoplay_tick(
@@ -1303,22 +1307,13 @@ impl Nokkvi {
         tasks: &mut Vec<Task<Message>>,
     ) {
         // Scrobble previous song if conditions were met but not yet scrobbled.
-        // Judge the FINISHED song against ITS OWN duration
-        // (`current_song_duration`, captured at the last reset_for_new_song),
-        // never `self.playback.duration` — that field was already overwritten
-        // with the successor's duration earlier in handle_playback_state_updated.
-        if let Some(prev_song_id) = &self.scrobble.current_song_id
-            && self.scrobble.should_scrobble(
-                self.scrobble.current_song_duration,
-                self.settings.scrobble_threshold,
-            )
-        {
+        if let Some(prev_song_id) = self.finished_song_to_submit() {
             debug!(
                 "📊 [SCROBBLE] Submitting previous song on change: {} (listened {:.0}s)",
                 prev_song_id, self.scrobble.listening_time
             );
             tasks.push(Task::done(Message::Scrobble(ScrobbleMessage::Submit(
-                prev_song_id.clone(),
+                prev_song_id,
             ))));
         }
 
@@ -1338,6 +1333,25 @@ impl Nokkvi {
         // channel, which fires AFTER the completion callback finishes consuming and
         // refreshing queue state. This eliminates the race where LoadQueue reads
         // stale pre-consume data.
+    }
+
+    /// The tracked song, when a change away from it should submit it: heard
+    /// past its threshold and not submitted yet.
+    ///
+    /// Judges the FINISHED song against ITS OWN duration
+    /// (`current_song_duration`, captured at the last `reset_for_new_song`),
+    /// never `self.playback.duration`, which by then holds the successor's.
+    pub(crate) fn finished_song_to_submit(&self) -> Option<String> {
+        let song_id = self.scrobble.current_song_id.as_ref()?;
+        if self.hides_song(song_id) {
+            return None;
+        }
+        self.scrobble
+            .should_scrobble(
+                self.scrobble.current_song_duration,
+                self.settings.scrobble_threshold,
+            )
+            .then(|| song_id.clone())
     }
 
     /// Track listening time for scrobble anti-seek-fraud detection.
@@ -1386,6 +1400,7 @@ impl Nokkvi {
             .scrobble
             .should_scrobble(dur, self.settings.scrobble_threshold)
             && let Some(sid) = song_id
+            && !self.hides_song(sid)
         {
             debug!(
                 "📊 [SCROBBLE] Conditions met! Submitting: {} (listened {:.0}s / {} total)",
@@ -3205,7 +3220,11 @@ impl Nokkvi {
         // This prevents false "song change" detection on app startup
         if let Some(id) = song_id {
             debug!(" [SCROBBLE] Initializing scrobble state with song: {}", id);
-            self.scrobble.current_song_id = Some(id);
+            // The same song after a re-login keeps its seconds; another one
+            // (an account switch) starts on its own.
+            if self.scrobble.current_song_id.as_deref() != Some(id.as_str()) {
+                self.scrobble.reset_for_new_song(Some(id), 0.0, 0);
+            }
         } else {
             debug!(" [SCROBBLE] No current song in queue, scrobble state remains None");
         }
@@ -3404,6 +3423,7 @@ impl Nokkvi {
             PlaybackMessage::ToggleConsume => self.handle_toggle_consume(),
             PlaybackMessage::ConsumeToggled(consume) => self.handle_consume_toggled(consume),
             PlaybackMessage::ToggleAutoplay => self.handle_toggle_autoplay(),
+            PlaybackMessage::TogglePrivateMode => self.handle_toggle_private_mode(),
             PlaybackMessage::AutoplayFilled {
                 after_run_out,
                 fill,

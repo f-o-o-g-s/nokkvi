@@ -255,6 +255,14 @@ define_hotkey_actions! {
             settings_key: "hotkey.toggle_autoplay",
             default: KeyCombo::key(KeyCode::Char('a')),
         },
+        TogglePrivateMode {
+            display: "Private Mode",
+            description: "Stop reporting what you play (scrobbles, play counts, now playing, Discord) until you turn it off or quit",
+            category: "Playback",
+            toml_key: "toggle_private_mode",
+            settings_key: "hotkey.toggle_private_mode",
+            default: KeyCombo::ctrl(KeyCode::Char('p')),
+        },
         ToggleSoundEffects {
             display: "Toggle SFX",
             description: "Enable or disable sound effects",

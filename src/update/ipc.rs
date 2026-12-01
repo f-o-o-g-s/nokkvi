@@ -96,7 +96,7 @@
 //! | `ping`        | respond   | `"pong"` (bare string).                        |
 //! | `status`      | act       | `{state,title,artist,album,position,duration,` |
 //! |               |           | `volume,random,repeat,consume,autoplay,`       |
-//! |               |           | `theater,`                                     |
+//! |               |           | `private,theater,`                             |
 //! |               |           | `visualizer,preset,codec,bitrate,sample_rate,` |
 //! |               |           | `delivery,origin,seekable,seek_kind,account}`  |
 //! |               |           | — pure read. Seven describe the stream that    |
@@ -127,6 +127,7 @@
 //! | `repeat`      | act       | `{"repeat":"off"\|"one"\|"queue"}`; cycles.     |
 //! | `consume`     | act       | `{"consume":bool}`; calls `handle_toggle_consume`.|
 //! | `autoplay`    | act       | `{"autoplay":bool}`; calls `handle_toggle_autoplay`.|
+//! | `private`     | act       | `{"private":bool}`; `handle_toggle_private_mode`.|
 //! | `clear-queue` | act       | `{"ok":true}`; `clear_queue_action()` (gate-free).|
 //! |               |           | Acts in Theater Mode too (whole queue, no row). |
 //! | `add-to-queue`| act       | `{"added":name\|null}`; enqueue the focused item|
@@ -558,6 +559,10 @@ define_commands! {
         let task = app.handle_toggle_autoplay();
         Ok((task, json!({ "autoplay": app.settings.autoplay_enabled })))
     }), help ("", "Toggle Autoplay (add similar songs when the queue runs low)");
+    "private"     => act      (|app: &mut Nokkvi| {
+        let task = app.handle_toggle_private_mode();
+        Ok((task, json!({ "private": app.private_mode.is_on() })))
+    }), help ("", "Toggle private mode (report nothing you play until it is off again)");
     // IPC bypasses handle_clear_queue's "not in queue view" gate — external
     // callers expect `nokkvi clear-queue` to clear from any view. The shared
     // clear_queue_action() lives in src/update/hotkeys/queue.rs.
@@ -1019,6 +1024,7 @@ fn status_json(app: &Nokkvi) -> serde_json::Value {
         "repeat": crate::state::repeat_token(app.modes.repeat_mode()),
         "consume": app.modes.consume,
         "autoplay": app.settings.autoplay_enabled,
+        "private": app.private_mode.is_on(),
         "theater": app.theater.active,
         "visualizer": app.settings.visualization_mode.to_string(),
         "preset": app.milkdrop.on_screen,

@@ -55,12 +55,12 @@ impl Nokkvi {
     }
 
     pub(crate) fn handle_scrobble_now_playing(
-        &self,
+        &mut self,
         timer_id: u64,
         song_id: String,
     ) -> Task<Message> {
-        // Skip if scrobbling is disabled
-        if !self.settings.scrobbling_enabled {
+        // Scrobbling off, or a private play
+        if !self.reports_song(&song_id) {
             return Task::none();
         }
         // Only send if timer_id matches (not stale from rapid song changes)
@@ -68,6 +68,7 @@ impl Nokkvi {
             return Task::none();
         }
         debug!(" [SCROBBLE] Sending now-playing for: {}", song_id);
+        self.scrobble.now_playing_song = Some(song_id.clone());
         // Capture the song id + the live timer generation so the success path
         // can chain a periodic refresh keyed on this generation. A later song
         // change / loop bumps now_playing_timer_id, which the refresh handler
@@ -149,7 +150,7 @@ impl Nokkvi {
         timer_id: u64,
         song_id: String,
     ) -> Task<Message> {
-        if !self.settings.scrobbling_enabled {
+        if !self.reports_song(&song_id) {
             return Task::none();
         }
         let live = timer_id == self.scrobble.now_playing_timer_id
@@ -167,8 +168,9 @@ impl Nokkvi {
     }
 
     pub(crate) fn handle_scrobble_submit(&self, song_id: String) -> Task<Message> {
-        // Skip if scrobbling is disabled
-        if !self.settings.scrobbling_enabled {
+        // Scrobbling off, or a private play (the decision asked too, but this
+        // message may have waited while private mode went on)
+        if !self.reports_song(&song_id) {
             return Task::none();
         }
         debug!(" [SCROBBLE] Submitting scrobble for: {}", song_id);
@@ -293,6 +295,17 @@ impl Nokkvi {
         }
     }
 
+    /// Whether the lap that just ended is submitted: heard past its threshold,
+    /// not submitted yet, and none of it private. Judged by the tracked play,
+    /// whatever song the engine names: the seconds on the clock are its own.
+    pub(crate) fn finished_lap_submits(&self) -> bool {
+        !self.private_mode.is_on()
+            && !self.scrobble.private
+            && self
+                .scrobble
+                .should_scrobble(self.playback.duration, self.settings.scrobble_threshold)
+    }
+
     /// Handle a track-looped event from the audio engine (repeat-one mode).
     ///
     /// Called when the loop receiver from `PlaybackController::new` fires, after
@@ -312,10 +325,7 @@ impl Nokkvi {
         let dur = self.playback.duration;
 
         // Submit if threshold was met and not already submitted
-        let submit_task = if self
-            .scrobble
-            .should_scrobble(dur, self.settings.scrobble_threshold)
-        {
+        let submit_task = if self.finished_lap_submits() {
             debug!(
                 "📊 [SCROBBLE] Submitting on loop: {} (listened {:.0}s / {}s total)",
                 song_id, self.scrobble.listening_time, dur
@@ -341,6 +351,10 @@ impl Nokkvi {
     /// Submit a radio now-playing update directly to the scrobble services
     /// (ListenBrainz, Last.fm). No-ops in the backend for an unconfigured target.
     pub(crate) fn handle_radio_now_playing(&self, track: ScrobbleTrack) -> Task<Message> {
+        // This message may have waited while private mode went on.
+        if self.hides_radio_track(&track.artist, &track.title) {
+            return Task::none();
+        }
         debug!(
             " [SCROBBLE] Radio now-playing: {} - {}",
             track.artist, track.title
@@ -360,6 +374,10 @@ impl Nokkvi {
         started_at: i64,
         targets: ScrobbleTargets,
     ) -> Task<Message> {
+        // This message may have waited while private mode went on.
+        if self.hides_radio_track(&track.artist, &track.title) {
+            return Task::none();
+        }
         debug!(
             " [SCROBBLE] Radio submit: {} - {} @ {} (lb={}, lf={})",
             track.artist, track.title, started_at, targets.listenbrainz, targets.lastfm
@@ -554,9 +572,9 @@ impl Nokkvi {
         paused: bool,
         tasks: &mut Vec<Task<Message>>,
     ) {
-        // Feature gate: when radio scrobbling is off, keep no tracking so a
-        // later enable starts fresh.
-        if !self.settings.radio_scrobbling_enabled {
+        // Feature gate: when radio scrobbling is off, or private mode hides
+        // this title, keep no tracking so a later enable starts fresh.
+        if !self.settings.radio_scrobbling_enabled || self.hides_current_play() {
             self.radio_scrobble.clear();
             return;
         }
@@ -660,6 +678,9 @@ impl Nokkvi {
             }
             ScrobbleMessage::NowPlayingResult(result) => {
                 Self::handle_scrobble_now_playing_result(result)
+            }
+            ScrobbleMessage::NowPlayingWithdrawn(result) => {
+                Self::handle_now_playing_withdrawn(result)
             }
             ScrobbleMessage::TrackLooped(song_id) => self.handle_scrobble_track_looped(song_id),
             ScrobbleMessage::NowPlayingRefresh(timer_id, song_id) => {

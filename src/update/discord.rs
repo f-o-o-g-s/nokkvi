@@ -69,8 +69,9 @@ impl Nokkvi {
         playing: bool,
         paused: bool,
     ) -> Option<Task<Message>> {
-        if !self.settings.discord_presence {
-            // Off (the default): stop any worker and build nothing.
+        if !self.settings.discord_presence || self.hides_current_play() {
+            // Off (the default), or a private play: stop any worker and build
+            // nothing.
             self.discord.sync(false, "", None, 0);
             return None;
         }
