@@ -293,6 +293,12 @@ pub struct PlaybackState {
     /// attempt did it, so that play can hand radio mode back if it fails
     /// while the station is still the engine's source.
     pub station_left_for_play: Option<StationLeftForPlay>,
+    /// The last tick did not find the engine on the active item: it described
+    /// another one (the station a play just left, which streams on until the
+    /// play reaches the engine), or the engine was not on the queue's song yet
+    /// (a skip's decoder still building). Nothing about the active item is
+    /// reported as heard meanwhile.
+    pub engine_elsewhere: bool,
     /// The last title successfully sent to PipeWire via IPC, to prevent redundant cross-thread FFI calls
     pub pw_last_title: Option<String>,
     /// Shared EQ state — gains and enabled flag. Read by audio thread, written by UI.
@@ -320,6 +326,7 @@ impl PlaybackState {
     /// stays, as after any stop.
     pub fn reset_for_session(&mut self) {
         self.station_left_for_play = None;
+        self.engine_elsewhere = false;
         self.play_attempt.bump();
         self.playing = false;
         self.paused = false;
@@ -356,6 +363,7 @@ impl Default for PlaybackState {
             volume_save_failing: false,
             play_attempt: super::StaleDropGen::default(),
             station_left_for_play: None,
+            engine_elsewhere: false,
             pw_last_title: None,
             eq_state: nokkvi_data::audio::EqState::default(),
             bpm: None,

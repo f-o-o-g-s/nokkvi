@@ -261,6 +261,25 @@ pub(crate) fn tick_matches_active_item(
     }
 }
 
+/// A station and its stream's art URL, as a tick carries them.
+type TickStation = (
+    nokkvi_data::types::radio_station::RadioStation,
+    Option<String>,
+);
+
+/// The station a tick describes: the active one, or the one a play just left
+/// while the engine still streams it. `guard_play_action` switches to queue
+/// mode at once and the station sounds on until the play reaches the engine
+/// (its songs are looked up first), so a tick built as a queue tick meanwhile
+/// would name the queue's resting song as playing.
+fn tick_station(
+    active: Option<TickStation>,
+    left: Option<TickStation>,
+    engine_streams: impl Fn(&str) -> bool,
+) -> Option<TickStation> {
+    active.or_else(|| left.filter(|(station, _)| engine_streams(&station.stream_url)))
+}
+
 /// Bundled MPRIS state pushed to D-Bus on each playback tick.
 struct MprisUpdate<'a> {
     playing: bool,
@@ -457,18 +476,32 @@ impl Nokkvi {
         let seek_epoch = self.seek.epoch.current();
         let track_artwork = self.settings.track_artwork;
         let announced_row = self.song_notifier.announced_row();
-        let radio_station = self.active_playback.radio_station().cloned();
-        let station_id = radio_station.as_ref().map(|s| s.id.clone());
-        let icy_url = if let crate::state::ActivePlayback::Radio(ref state) = self.active_playback {
-            state.icy_url.clone()
-        } else {
-            None
+        // The station this tick may describe: the active one, or in queue
+        // mode the one a play just left (`tick_station` picks, under the
+        // engine lock).
+        let active_station = match &self.active_playback {
+            crate::state::ActivePlayback::Radio(state) => {
+                Some((state.station.clone(), state.icy_url.clone()))
+            }
+            crate::state::ActivePlayback::Queue => None,
         };
+        let left_station = self
+            .playback
+            .station_left_for_play
+            .as_ref()
+            .filter(|_| active_station.is_none())
+            .map(|left| (left.radio.station.clone(), left.radio.icy_url.clone()));
 
         self.shell_task(
             move |shell| async move {
                 let engine_arc = shell.audio_engine();
                 let mut engine = engine_arc.lock().await;
+                let (radio_station, icy_url) = tick_station(active_station, left_station, |url| {
+                    engine.is_playing_source(url)
+                })
+                .unzip();
+                let icy_url = icy_url.flatten();
+                let station_id = radio_station.as_ref().map(|s| s.id.clone());
                 let pos = engine.position();
                 let dur = engine.duration();
                 let playing = engine.playing();
@@ -732,6 +765,14 @@ impl Nokkvi {
             autoplay_runway,
             queue_ran_out_epoch,
         } = update;
+
+        // Whether this tick was built for the item that is active now. One
+        // built for a station can land in queue mode: after a play left the
+        // station, and for as long as the station still sounds
+        // (`tick_station`). It says nothing about a queue song.
+        let tick_current = tick_matches_active_item(station_id.as_deref(), &self.active_playback);
+        let queue_tick = tick_current && self.active_playback.is_queue();
+        self.playback.engine_elsewhere = !(tick_current && engine_on_item);
 
         // A seek that reopened the stream failed (a busy server, the
         // network); the old stream played on. The engine hands it over once.
@@ -1034,7 +1075,7 @@ impl Nokkvi {
         // (`handle_scrobble_now_playing`), and the heartbeat ends at a
         // pause, so this edge is what brings both back. A song change arms
         // its own below.
-        let heard = self.active_playback.is_queue() && playing && !paused && song_id.is_some();
+        let heard = queue_tick && engine_on_item && playing && !paused && song_id.is_some();
         if heard
             && !self.scrobble.heard
             && !song_changed
@@ -1044,7 +1085,7 @@ impl Nokkvi {
         }
         self.scrobble.heard = heard;
 
-        if self.active_playback.is_queue() {
+        if queue_tick {
             if song_changed {
                 // Reset gapless flag BEFORE scrobble updates current_song_id.
                 // Must happen here because consume mode can cause the queue index
@@ -1206,7 +1247,14 @@ impl Nokkvi {
             // a base the playhead has left, which on a small BACKWARD seek
             // reads as honest forward progress under the 10 s backstop.
             if position_is_current {
-                self.track_listening_time(playing, paused, &song_id, pos, dur, &mut tasks);
+                if engine_on_item {
+                    self.track_listening_time(playing, paused, &song_id, pos, dur, &mut tasks);
+                } else {
+                    // The engine is not on this song yet (a skip's decoder
+                    // still building): its position is another song's, so
+                    // only the base follows it.
+                    self.scrobble.last_position = pos as f32;
+                }
             }
 
             // Queue focus tracking + gapless preparation
@@ -1261,7 +1309,7 @@ impl Nokkvi {
         // Desktop notification on a song change. After private mode, which it
         // asks. A tick built for the item before a station or queue/radio
         // switch says nothing about what plays.
-        if tick_matches_active_item(station_id.as_deref(), &self.active_playback) {
+        if tick_current {
             let now_playing = self.now_playing(song_id.as_deref(), current_entry_id, cover);
             let heard = playing && !paused && engine_on_item;
             self.observe_song_change(read_at, now_playing, heard, announced_row_gone);
@@ -1272,7 +1320,7 @@ impl Nokkvi {
         if let Some(task) = self.autoplay_tick(
             autoplay_runway,
             queue_ran_out_epoch,
-            song_changed,
+            song_changed && tick_current,
             std::time::Instant::now(),
         ) {
             tasks.push(task);
@@ -1297,10 +1345,7 @@ impl Nokkvi {
             album: &album,
             duration: dur,
             position: position_is_current.then_some(pos),
-            metadata_current: tick_matches_active_item(
-                station_id.as_deref(),
-                &self.active_playback,
-            ),
+            metadata_current: tick_current,
             item: match (station_id.as_deref(), song_id.as_deref()) {
                 (Some(station), _) => crate::services::mpris::MprisItem::Station(station),
                 (None, Some(song)) => crate::services::mpris::MprisItem::Song(song),
@@ -1318,7 +1363,7 @@ impl Nokkvi {
             &album,
             dur,
             position_is_current.then_some(pos),
-            tick_matches_active_item(station_id.as_deref(), &self.active_playback),
+            tick_current,
             playing,
             paused,
         ) {
@@ -3551,6 +3596,37 @@ fn tick_duration_secs(engine_ms: u64, on_station: bool, current_song_secs: Optio
 #[cfg(test)]
 mod tick_duration_tests {
     use super::tick_duration_secs;
+
+    #[test]
+    fn a_tick_describes_the_left_station_while_the_engine_streams_it() {
+        let station = |id: &str| -> super::TickStation {
+            (
+                nokkvi_data::types::radio_station::RadioStation {
+                    id: id.into(),
+                    name: id.into(),
+                    stream_url: format!("http://{id}"),
+                    home_page_url: None,
+                    cover_art: None,
+                },
+                Some(format!("http://{id}/art")),
+            )
+        };
+        let id = |picked: Option<super::TickStation>| picked.map(|(station, _)| station.id);
+        // The active station, whatever the engine is on (it may still be starting).
+        let picked = super::tick_station(Some(station("a")), Some(station("b")), |_| false);
+        assert_eq!(id(picked).as_deref(), Some("a"));
+        // Queue mode, and the station a play left still streams.
+        let picked = super::tick_station(None, Some(station("b")), |url| url == "http://b");
+        assert_eq!(
+            picked.as_ref().and_then(|(_, art)| art.as_deref()),
+            Some("http://b/art")
+        );
+        assert_eq!(id(picked).as_deref(), Some("b"));
+        // The play reached the engine: the queue's song is described.
+        let picked = super::tick_station(None, Some(station("b")), |url| url == "http://song");
+        assert_eq!(id(picked), None);
+        assert_eq!(id(super::tick_station(None, None, |_| true)), None);
+    }
 
     #[test]
     fn a_song_takes_the_engines_length_or_its_own_tag() {

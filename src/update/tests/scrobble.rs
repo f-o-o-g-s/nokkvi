@@ -915,3 +915,81 @@ fn radio_failures_without_a_dropped_session_stay_quiet() {
 
     assert!(app.toast.toasts.is_empty(), "got {:?}", app.toast.toasts);
 }
+
+// ---- a tick describes one item ----------------------------------------------
+
+/// A tick built for a station can land after the switch back to the queue (a
+/// play from a list, a click on a queue row). It names no queue song: the
+/// tracked play keeps its seconds, and nothing is announced under the
+/// station's id.
+#[test]
+fn a_station_tick_in_queue_mode_is_no_song_change() {
+    let mut app = test_app();
+    app.settings.scrobbling_enabled = true;
+    app.scrobble
+        .reset_for_new_song(Some("a".to_string()), 0.0, 200);
+    app.scrobble.listening_time = 100.0;
+    let armed = app.scrobble.now_playing_timer_id;
+    let play = app.scrobble.play.current();
+
+    let _ = app.handle_playback_state_updated(PlaybackStateUpdate {
+        title: "Station".to_string(),
+        song_id: Some("st".to_string()),
+        station_id: Some("st".to_string()),
+        ..super::playback::make_playback_update()
+    });
+
+    assert_eq!(app.scrobble.current_song_id.as_deref(), Some("a"));
+    assert!((app.scrobble.listening_time - 100.0).abs() < f32::EPSILON);
+    assert_eq!(
+        app.scrobble.play.current(),
+        play,
+        "the tracked play goes on"
+    );
+    assert_eq!(
+        app.scrobble.now_playing_timer_id, armed,
+        "nothing is announced for a station"
+    );
+    assert!(!app.scrobble.heard, "the queue's song is not what sounds");
+
+    // A now-playing of the queue's song that comes due meanwhile is not sent:
+    // the station the play left still sounds.
+    let _ = app.handle_scrobble_now_playing(armed, "a".to_string());
+    assert_eq!(app.scrobble.now_playing_song, None);
+}
+
+/// A skip moves the queue before its decoder is built, so for a moment the
+/// queue names a song the engine is not on. It is not heard yet: no seconds
+/// count for it and it is not announced until it sounds.
+#[test]
+fn a_song_the_engine_is_not_on_yet_is_not_heard() {
+    let mut app = test_app();
+    app.settings.scrobbling_enabled = true;
+    let at = |position: u32, engine_on_item: bool| PlaybackStateUpdate {
+        position,
+        position_ms: position * 1000,
+        engine_on_item,
+        ..super::playback::make_playback_update()
+    };
+    let _ = app.handle_playback_state_updated(at(5, false));
+    let _ = app.handle_playback_state_updated(at(8, false));
+    assert!(!app.scrobble.heard);
+    assert!(
+        app.scrobble.listening_time.abs() < f32::EPSILON,
+        "seconds of the song before are not this one's"
+    );
+    let armed = app.scrobble.now_playing_timer_id;
+    let _ = app.handle_scrobble_now_playing(armed, "song_1".to_string());
+    assert_eq!(app.scrobble.now_playing_song, None, "not announced yet");
+
+    let _ = app.handle_playback_state_updated(at(9, true));
+    assert!(app.scrobble.heard);
+    assert!((app.scrobble.listening_time - 1.0).abs() < f32::EPSILON);
+    let rearmed = app.scrobble.now_playing_timer_id;
+    assert!(
+        rearmed > armed,
+        "the tick that hears it arms its now-playing"
+    );
+    let _ = app.handle_scrobble_now_playing(rearmed, "song_1".to_string());
+    assert_eq!(app.scrobble.now_playing_song.as_deref(), Some("song_1"));
+}

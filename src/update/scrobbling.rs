@@ -127,10 +127,15 @@ impl Nokkvi {
     }
 
     /// Whether a queue song is being heard: the transport plays, unpaused,
-    /// and no station has the engine. A now-playing goes out only then,
-    /// the first one and every heartbeat after it.
+    /// no station has the engine, and the last tick found the engine on the
+    /// queue's song (not on a station a play just left, nor on the song
+    /// before while a skip's decoder builds). A now-playing goes out only
+    /// then, the first one and every heartbeat after it.
     fn queue_song_is_playing(&self) -> bool {
-        self.playback.playing && !self.playback.paused && self.active_playback.is_queue()
+        self.playback.playing
+            && !self.playback.paused
+            && self.active_playback.is_queue()
+            && !self.playback.engine_elsewhere
     }
 
     /// Map a scrobble submission's outcome to its message. A rejected session
