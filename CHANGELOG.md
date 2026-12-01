@@ -38,6 +38,7 @@ All notable changes to this project will be documented in this file.
 - With Consume and Repeat both on, Autoplay adds songs as the queue empties, where the music stopped.
 - Rating and favorite notifications show `&`, `<` and `>` in song names as they are on desktops that read notifications as markup.
 - After the desktop's notification service restarts, a rating reminder no longer takes over another application's notification.
+- Sorting or shuffling the queue stays on the playing row when the same song is queued twice.
 
 ### Removed
 

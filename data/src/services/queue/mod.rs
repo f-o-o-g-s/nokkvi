@@ -842,21 +842,21 @@ impl QueueManager {
         }
 
         let mut tx = self.write();
-        let current_song_id = tx
+        let playing_row = tx
             .queue
             .current_index()
             .and_then(|idx| tx.queue.rows.get(idx))
-            .map(|r| r.song_id.clone());
+            .map(|r| r.entry_id);
 
         // Shuffle whole rows — per-row identity (entry_id) follows the row
         // through the shuffle by construction.
         let mut rng = rand::rng();
         tx.queue.rows.shuffle(&mut rng);
 
-        // Re-anchor the cursor on the playing song's new physical position
-        // (first match by id, matching the historical behavior) and rebuild
-        // the order for the new physical layout.
-        let new_row = current_song_id.and_then(|song_id| tx.index_of(&song_id));
+        // Re-anchor the cursor on the playing row's new physical position (by
+        // its entry id: the song can be queued twice) and rebuild the order
+        // for the new physical layout.
+        let new_row = playing_row.and_then(|entry_id| tx.index_of_entry(entry_id));
         tx.rebuild_order_and_set_cursor(new_row);
         if tx.queue.shuffle {
             tx.shuffle_order();
@@ -885,11 +885,11 @@ impl QueueManager {
         // `&mut QueueManager`, but not through the guard's Deref/DerefMut
         // (which hide field structure). Reborrow once and operate via `qm`.
         let qm: &mut QueueManager = &mut tx;
-        let current_song_id = qm
+        let playing_row = qm
             .queue
             .current_index()
             .and_then(|idx| qm.queue.rows.get(idx))
-            .map(|r| r.song_id.clone());
+            .map(|r| r.entry_id);
 
         // Sort whole rows — per-row identity (entry_id) follows the row
         // through the sort by construction. Take the backing storage out
@@ -909,10 +909,10 @@ impl QueueManager {
         });
         qm.queue.rows = rows_buf;
 
-        // Re-anchor the cursor on the playing song's new physical position
-        // (first match by id, matching the historical behavior) and rebuild
-        // the order for the new physical layout.
-        let new_row = current_song_id.and_then(|song_id| qm.index_of(&song_id));
+        // Re-anchor the cursor on the playing row's new physical position (by
+        // its entry id: the song can be queued twice) and rebuild the order
+        // for the new physical layout.
+        let new_row = playing_row.and_then(|entry_id| qm.index_of_entry(entry_id));
         qm.rebuild_order_and_set_cursor(new_row);
         if qm.queue.shuffle {
             qm.shuffle_order();
@@ -3307,6 +3307,28 @@ pub(crate) mod tests {
         // "c" (Charlie) should now be at index 2
         assert_eq!(qm.queue.current_index(), Some(2));
         assert_eq!(qm.rows()[2].song_id, "c");
+    }
+
+    /// A song queued twice: a sort or a shuffle stays on the row that plays,
+    /// not on the first row holding the same song.
+    #[test]
+    fn sort_and_shuffle_keep_the_playing_row_of_a_song_queued_twice() {
+        use crate::types::queue_sort_mode::QueueSortMode;
+
+        for mode in [QueueSortMode::Title, QueueSortMode::Random] {
+            // Random may put the playing row first by luck, so try often.
+            for _ in 0..20 {
+                let songs = ["a", "b", "a", "c"].map(make_test_song).to_vec();
+                let (mut qm, _temp) = make_test_manager(songs, Some(2));
+                let playing = qm.entry_id_at(2);
+                assert!(playing.is_some());
+
+                let _ = qm.sort_queue(mode, true);
+
+                let current = qm.queue.current_index().and_then(|i| qm.entry_id_at(i));
+                assert_eq!(current, playing, "{mode:?}");
+            }
+        }
     }
 
     /// The backend's physical sort and the UI's sort of the projected rows
