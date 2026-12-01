@@ -434,19 +434,28 @@ impl ScrobbledSong {
 pub enum ScrobbleMessage {
     /// timer_id, song_id - debounced "now playing" notification
     NowPlaying(u64, String),
-    /// song_id - submit scrobble
-    Submit(String),
-    /// Submission result — `Ok` carries the scrobbled song so the UI can bump
-    /// its local play count and refresh the lists the play changed.
-    SubmissionResult(Result<ScrobbledSong, ScrobbleError>),
+    /// Submit a scrobble for `song_id`. `play` is the tracked play it is
+    /// for (`ScrobbleState::play`), read when the submission was decided:
+    /// the previous song's goes out after the tracker moved on.
+    Submit { song_id: String, play: u64 },
+    /// Submission result for that `play`. `Ok` carries the scrobbled song so
+    /// the UI can bump its local play count and refresh the lists the play
+    /// changed.
+    SubmissionResult {
+        play: u64,
+        result: Result<ScrobbledSong, ScrobbleError>,
+    },
     /// Now-playing heartbeat result — does not affect server play counts.
     NowPlayingResult(Result<(), ScrobbleError>),
     /// The server took back its now-playing entry (private mode went on).
     NowPlayingWithdrawn(Result<(), ScrobbleError>),
-    /// song_id — a track ended and the same song plays again (repeat-one, a
-    /// one-song queue under Repeat, the same song on the next queue row).
-    /// Triggers scrobble submission for the completed lap and resets state.
-    TrackLooped(String),
+    /// song_id — the song starts again from its top with no song change in
+    /// between, which the tick cannot see: a lap (a track ended and the same
+    /// song plays again: repeat-one, a one-song queue under Repeat, the same
+    /// song on the next queue row) or a start by hand (the playing row
+    /// clicked again, Play after Stop, the first Play of a restored song).
+    /// Submits the play before if it is owed and starts a new one.
+    SongStartedAgain(String),
     /// timer_id, song_id — periodic now-playing heartbeat. Fired ~30s after a
     /// successful now-playing send so the server's ephemeral now-playing entry
     /// does not age out during a long single track. Re-emits a `NowPlaying`

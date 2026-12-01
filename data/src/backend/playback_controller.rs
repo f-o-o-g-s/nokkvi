@@ -64,6 +64,10 @@ pub struct PlaybackController {
     /// ([`Self::queue_ran_out_epoch`]), held here so the UI tick reads it
     /// without the navigator lock.
     queue_ran_out: Arc<std::sync::atomic::AtomicU64>,
+    /// Tells the UI's scrobbler that a song starts again with no song
+    /// change ([`Self::signal_started_again`]). The completion callback
+    /// holds the other sender, for a lap.
+    started_again_tx: mpsc::UnboundedSender<String>,
 }
 
 /// Which play of a queued row [`PlaybackController::play_queued_entry`]
@@ -94,7 +98,7 @@ impl PlaybackController {
     /// should store both receivers and expose them via subscriptions so that
     /// a lap (a track completion after which the same song plays again:
     /// repeat-one, a one-song queue under Repeat, the same song on the next
-    /// row) routes to `ScrobbleMessage::TrackLooped` and queue mutations
+    /// row) routes to `ScrobbleMessage::SongStartedAgain` and queue mutations
     /// (consume mode) route to `Message::LoadQueue`.
     pub async fn new(
         queue_service: QueueService,
@@ -126,9 +130,9 @@ impl PlaybackController {
             let engine_weak = Arc::downgrade(&audio_engine);
             let queue_vm = queue_service.clone();
             let task_manager_for_callback = task_manager.clone();
-            // Move the sender directly into the closure — it lives as long as the
-            // completion callback is set on the engine, which the struct owns.
-            let loop_tx_cb = loop_tx;
+            // The closure's own sender — it lives as long as the completion
+            // callback is set on the engine, which the struct owns.
+            let loop_tx_cb = loop_tx.clone();
             let queue_changed_tx_cb = queue_changed_tx;
 
             let mut engine = audio_engine.lock().await;
@@ -225,6 +229,7 @@ impl PlaybackController {
                 task_manager,
                 skip_fade_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                 queue_ran_out,
+                started_again_tx: loop_tx,
             },
             loop_rx,
             queue_changed_rx,
@@ -289,6 +294,9 @@ impl PlaybackController {
     /// still held, so a Next or click queued on that lock names its own song
     /// after this one, never before. Engine before navigator is the lock
     /// order everywhere (`next`, `previous`, the completion callback).
+    ///
+    /// A load that plays the song the navigator already named starts that
+    /// song again ([`Self::name_started_song`]).
     async fn stage_and_name(
         &self,
         mut engine: tokio::sync::MutexGuard<'_, CustomAudioEngine>,
@@ -300,13 +308,54 @@ impl PlaybackController {
             reset.apply_locked(&mut engine).await;
         }
         loaded?;
-        self.queue_navigator
-            .lock()
-            .await
-            .set_current_song_id(Some(staged.song_id.to_string()))
-            .await;
+        if matches!(staged.start, StageStart::Play) && staged.start_ms.is_none() {
+            self.name_started_song(staged.song_id).await;
+        } else {
+            // Cued, nothing plays yet: the Play that starts it says so
+            // (`Self::play_loaded`). Played from an offset (a pulled queue's
+            // saved position): the play it was pulled from carries on.
+            self.queue_navigator
+                .lock()
+                .await
+                .set_current_song_id(Some(staged.song_id.to_string()))
+                .await;
+        }
         drop(engine);
         Ok(())
+    }
+
+    /// Name `song_id` on the navigator as the song a user action just
+    /// started from its top (a click, a cold-start Play), and tell the UI's
+    /// scrobbler when it is the song the navigator named already: the
+    /// playing row clicked again, the same song played from another view or
+    /// after a station. (A removal never lands here on the same song:
+    /// `decide_removal_aftermath` leaves the engine alone for a duplicate
+    /// row.)
+    async fn name_started_song(&self, song_id: &str) {
+        let navigator = self.queue_navigator.lock().await;
+        let before = navigator.get_current_song_id().await;
+        navigator
+            .set_current_song_id(Some(song_id.to_string()))
+            .await;
+        drop(navigator);
+        if before.as_deref() == Some(song_id) {
+            self.signal_started_again(song_id);
+        }
+    }
+
+    /// Tell the UI's scrobbler that `song_id` starts again from its top with
+    /// no song change in between: the tick compares song ids and sees
+    /// nothing, so without the word the new play is never announced, its
+    /// seconds run on from the play before, and once that one was submitted
+    /// it is never scrobbled. The same channel carries a lap
+    /// (`Landing::lap`, sent by the completion task); this is the
+    /// user-driven half: every path that starts the song the navigator
+    /// already named, and a Play from stopped ([`Self::play`]).
+    fn signal_started_again(&self, song_id: &str) {
+        debug!(" [PLAY] The same song starts again, notifying scrobble layer: {song_id}");
+        if self.started_again_tx.send(song_id.to_string()).is_err() {
+            debug!(" [PLAY] Lap listener is gone");
+        }
     }
 
     /// Apply a settings load to the engine and to the stream URL builder.
@@ -407,8 +456,31 @@ impl PlaybackController {
             drop(audio);
             self.play().await?;
         } else {
-            // Source exists but not playing (paused state) — resume directly.
-            audio.play().await?;
+            // Source exists but not playing: a paused engine resumes, a
+            // stopped one starts its song again.
+            self.play_loaded(&mut audio).await?;
+        }
+        Ok(())
+    }
+
+    /// `play()` on an engine that holds a source. From stopped (after Stop,
+    /// on a song left cued at its top) that starts the song from its top,
+    /// which the UI's scrobbler is told for a queue song: it tracks the
+    /// same song before and after. A resume from pause, a station, and a
+    /// song cued at an offset (a pulled queue's saved position: the play it
+    /// was pulled from carries on) say nothing. The word is sent for the
+    /// song the engine holds, whatever the queue names: the scrobbler
+    /// ignores one for a song it does not track (after the queue ran out it
+    /// tracks none, and that replay stays uncounted; local/TODO.md).
+    async fn play_loaded(&self, audio: &mut CustomAudioEngine) -> Result<()> {
+        let from_the_top = audio.state() == crate::audio::engine::PlaybackState::Stopped
+            && audio.pending_start_ms().is_none_or(|ms| ms == 0);
+        audio.play().await?;
+        if from_the_top
+            && let Some(song_id) =
+                crate::services::playback::StreamSession::song_id_of(audio.source())
+        {
+            self.signal_started_again(song_id);
         }
         Ok(())
     }
@@ -419,8 +491,7 @@ impl PlaybackController {
 
         // If we have a source set, try to play/resume
         if !audio.source().is_empty() {
-            audio.play().await?;
-            return Ok(());
+            return self.play_loaded(&mut audio).await;
         }
 
         // Nothing loaded: a cold start streams a queue song, which needs a
@@ -533,10 +604,19 @@ impl PlaybackController {
         let session = session.with_quality(self.queue_service.stream_quality());
         let queue_navigator = self.queue_navigator.lock().await;
         let skip_fade = engine.skip_fade_mode();
+        let before = queue_navigator.get_current_song_id().await;
 
         let outcome = queue_navigator
             .play_next(&mut engine, &session, skip_fade)
             .await;
+        // A skip that lands on the song it left (a one-song queue under
+        // Repeat, the same song on the next row) starts it again.
+        if matches!(
+            outcome,
+            Ok(NextOutcome::Played(..) | NextOutcome::FadePlanned(_))
+        ) {
+            self.signal_if_started_again(&queue_navigator, before).await;
+        }
         // A skip that moved the cursor or the engine is the latest one: stamp
         // it while both locks are still held, so an in-flight skip-fade build
         // (which checks the stamp under the engine lock) is superseded. A
@@ -587,6 +667,16 @@ impl PlaybackController {
         }
     }
 
+    /// After a skip that moved the queue: signal when the navigator names
+    /// the song it named `before` the skip.
+    async fn signal_if_started_again(&self, navigator: &QueueNavigator, before: Option<String>) {
+        if let Some(song_id) = before
+            && navigator.get_current_song_id().await.as_deref() == Some(song_id.as_str())
+        {
+            self.signal_started_again(&song_id);
+        }
+    }
+
     /// Stamp a manual skip as the latest one (`skip_fade_seq`): an in-flight
     /// skip-fade build with an older stamp abandons at its fire. Call it with
     /// the engine lock held, and only for a skip that moved the queue cursor
@@ -608,10 +698,18 @@ impl PlaybackController {
         let session = session.with_quality(self.queue_service.stream_quality());
         let queue_navigator = self.queue_navigator.lock().await;
         let skip_fade = engine.skip_fade_mode();
+        let before = queue_navigator.get_current_song_id().await;
 
         let step = queue_navigator
             .play_previous(&mut engine, &session, skip_fade)
             .await;
+        // As in `next`: a step back onto the song it left starts it again.
+        if matches!(
+            step,
+            Ok(PreviousStep::Played | PreviousStep::FadePlanned(_))
+        ) {
+            self.signal_if_started_again(&queue_navigator, before).await;
+        }
         // Stamp only a Previous that moved something (see `next`).
         let seq = match &step {
             Ok(PreviousStep::Played | PreviousStep::FadePlanned(_)) => self.stamp_skip(),
@@ -1193,11 +1291,7 @@ impl PlaybackController {
                 // song BEFORE the unlocked decoder build, so completions
                 // deferred by the pending window and UI reads agree with
                 // the already-repositioned queue.
-                self.queue_navigator
-                    .lock()
-                    .await
-                    .set_current_song_id(Some(song_id))
-                    .await;
+                self.name_started_song(&song_id).await;
                 return self.complete_skip_fade(*plan, generation, seq).await;
             }
             ClickPlayRoute::BoundaryFadeThenHard(effect) => {
@@ -3384,6 +3478,17 @@ mod tests {
         quality: StreamQuality,
         songs: Vec<crate::types::song::Song>,
     ) -> Result<(ClickFixture, rodio::mixer::MixerSource)> {
+        let (fx, mixer) = clock_fixture(server, quality).await?;
+        fx.playback.play_songs_from_index(songs, 0).await?;
+        Ok((fx, mixer))
+    }
+
+    /// The controller of [`playing_clock_fixture`] with nothing queued or
+    /// loaded yet.
+    async fn clock_fixture(
+        server: &ClockServer,
+        quality: StreamQuality,
+    ) -> Result<(ClickFixture, rodio::mixer::MixerSource)> {
         let temp = tempfile::tempdir()?;
         let storage_q =
             crate::services::state_storage::StateStorage::new(temp.path().join("queue.redb"))?;
@@ -3410,7 +3515,6 @@ mod tests {
         playback
             .apply_server_extensions(&["formPost".to_owned(), "transcodeOffset".to_owned()])
             .await;
-        playback.play_songs_from_index(songs, 0).await?;
         Ok((
             ClickFixture {
                 _temp: temp,
@@ -3848,6 +3952,217 @@ mod tests {
 
         assert_eq!(current.as_deref(), Some("b"), "the click stands");
         assert_eq!(lap, None, "the overtaken lap is not signalled");
+        Ok(())
+    }
+
+    // ── The same song started again by hand ──
+    //
+    // No track ends in these, so no lap is decided: the controller says so
+    // from the paths that start a song.
+
+    /// The signal the controller has sent by now, if any. The user-driven
+    /// paths send theirs before they return.
+    fn started_again(fx: &mut ClickFixture) -> Option<String> {
+        fx.laps.try_recv().ok()
+    }
+
+    async fn stop_engine(fx: &ClickFixture) {
+        fx.playback.audio_engine().lock().await.stop().await;
+    }
+
+    /// Stop, then Play: the engine still holds the song and starts it from
+    /// its top. The UI tracks the same song before and after, so without
+    /// the word the replay was never announced or scrobbled.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn play_after_stop_signals_the_song_started_again() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let (mut fx, _mixer) = playing_clock_fixture(&server, StreamQuality::default()).await?;
+
+        fx.playback.stop().await?;
+        fx.playback.play_pause().await?;
+        let first = started_again(&mut fx);
+        fx.playback.stop().await?;
+        fx.playback.play().await?;
+        let second = started_again(&mut fx);
+        stop_engine(&fx).await;
+
+        assert_eq!(first.as_deref(), Some("a"), "Play/Pause from stopped");
+        assert_eq!(second.as_deref(), Some("a"), "Play from stopped");
+        Ok(())
+    }
+
+    /// A resume from pause carries the same play on, and a Play on a
+    /// playing engine does nothing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_resume_from_pause_signals_nothing() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let (mut fx, _mixer) = playing_clock_fixture(&server, StreamQuality::default()).await?;
+
+        fx.playback.pause().await?;
+        fx.playback.play_pause().await?;
+        fx.playback.pause().await?;
+        fx.playback.play().await?;
+        fx.playback.play().await?;
+        let signal = started_again(&mut fx);
+        stop_engine(&fx).await;
+
+        assert_eq!(signal, None);
+        Ok(())
+    }
+
+    /// The playing row clicked again loads the song from its top: a new
+    /// play of it. A click on another song is a song change, which the UI
+    /// sees for itself.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_click_on_the_playing_song_signals_it_started_again() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let songs = vec![flac_song("a"), flac_song("b")];
+        let (mut fx, _mixer) =
+            playing_clock_fixture_with(&server, StreamQuality::default(), songs).await?;
+        assert_eq!(
+            started_again(&mut fx),
+            None,
+            "the first play of a session's first song is no restart"
+        );
+
+        fx.playback.play_song_from_queue("a", 0).await?;
+        let same = started_again(&mut fx);
+        fx.playback.play_song_from_queue("b", 1).await?;
+        let other = started_again(&mut fx);
+        stop_engine(&fx).await;
+
+        assert_eq!(same.as_deref(), Some("a"));
+        assert_eq!(other, None, "a song change signals nothing");
+        Ok(())
+    }
+
+    /// The same song played as a new queue (its album played again from a
+    /// library view) starts it again too.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_playing_song_played_as_a_new_queue_signals_it_started_again() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let (mut fx, _mixer) = playing_clock_fixture(&server, StreamQuality::default()).await?;
+
+        fx.playback
+            .play_songs_from_index(vec![flac_song("a"), flac_song("b")], 0)
+            .await?;
+        let signal = started_again(&mut fx);
+        stop_engine(&fx).await;
+
+        assert_eq!(signal.as_deref(), Some("a"));
+        Ok(())
+    }
+
+    /// Next around a one-song queue under Repeat lands on the song it left.
+    /// With another song to go to, it is a song change.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_skip_onto_the_song_it_left_signals_it_started_again() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let (mut fx, _mixer) = playing_clock_fixture(&server, StreamQuality::default()).await?;
+        fx.playback
+            .set_repeat_mode(crate::types::queue::RepeatMode::Playlist)
+            .await;
+
+        assert!(
+            fx.playback.next().await?,
+            "the queue wraps onto its one song"
+        );
+        let wrapped = started_again(&mut fx);
+        stop_engine(&fx).await;
+        assert_eq!(wrapped.as_deref(), Some("a"));
+
+        let songs = vec![flac_song("a"), flac_song("b")];
+        let (mut fx, _mixer) =
+            playing_clock_fixture_with(&server, StreamQuality::default(), songs).await?;
+        assert!(fx.playback.next().await?);
+        let advanced = started_again(&mut fx);
+        fx.playback.previous().await?;
+        let stepped_back = started_again(&mut fx);
+        stop_engine(&fx).await;
+        assert_eq!(advanced, None, "a to b is a song change");
+        assert_eq!(stepped_back, None, "and so is b back to a");
+        Ok(())
+    }
+
+    /// The playing song clicked again under Fade on Skip = Crossfade takes
+    /// the click's blend route, which names the song before the blend is
+    /// built: the same word from there.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_crossfaded_click_on_the_playing_song_signals_it_started_again() -> Result<()> {
+        let mut fx = click_fixture().await?;
+        let _ = fx
+            .queue
+            .set_queue(vec![click_song("a"), click_song("b")], Some(0))
+            .await;
+        fx.playback.resync_navigator_with_queue().await;
+        {
+            let engine_arc = fx.playback.audio_engine();
+            let mut e = engine_arc.lock().await;
+            e.force_playing_for_test();
+            e.set_skip_fade(crate::types::player_settings::FadeOnSkip::Crossfade, 2);
+        }
+
+        // The blend's decoder cannot be built (no server): the click still
+        // names its song first.
+        let _ = fx.playback.play_song_from_queue("a", 0).await;
+        let same = started_again(&mut fx);
+        let _ = fx.playback.play_song_from_queue("b", 1).await;
+        let other = started_again(&mut fx);
+
+        assert_eq!(same.as_deref(), Some("a"));
+        assert_eq!(other, None, "a song change signals nothing");
+        Ok(())
+    }
+
+    /// A pulled queue that names the playing song resumes it at the saved
+    /// position: the play it was pulled from carries on, playing or cued.
+    /// Cued at its top, the Play that starts it is its start.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_song_resumed_at_a_pulled_position_is_no_new_play() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let (mut fx, _mixer) = playing_clock_fixture(&server, StreamQuality::default()).await?;
+
+        fx.playback.cue_pulled_queue("a", 4_000, true).await?;
+        let pulled_playing = started_again(&mut fx);
+        fx.playback.stop().await?;
+        fx.playback.cue_pulled_queue("a", 4_000, false).await?;
+        let cued = started_again(&mut fx);
+        fx.playback.play_pause().await?;
+        let cued_then_played = started_again(&mut fx);
+        fx.playback.stop().await?;
+        fx.playback.cue_pulled_queue("a", 0, false).await?;
+        let cued_at_the_top = started_again(&mut fx);
+        fx.playback.play_pause().await?;
+        let played_from_the_top = started_again(&mut fx);
+        stop_engine(&fx).await;
+
+        assert_eq!(pulled_playing, None, "resumed at 0:04 while playing");
+        assert_eq!(cued, None, "a cue plays nothing");
+        assert_eq!(cued_then_played, None, "Play resumes it at 0:04");
+        assert_eq!(cued_at_the_top, None, "a cue plays nothing");
+        assert_eq!(played_from_the_top.as_deref(), Some("a"));
+        Ok(())
+    }
+
+    /// A launch restores the queue and names its song on the navigator with
+    /// nothing loaded, and the UI's scrobbler is seeded with the same song.
+    /// The first Play is that song's first play: it is signalled, or the
+    /// song is never announced as playing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_first_play_of_a_restored_song_is_signalled() -> Result<()> {
+        let server = spawn_clock_server(ClockReply::Raw).await;
+        let (mut fx, _mixer) = clock_fixture(&server, StreamQuality::default()).await?;
+        let _ = fx
+            .queue
+            .set_queue(vec![flac_song("a"), flac_song("b")], Some(0))
+            .await;
+        fx.playback.resync_navigator_with_queue().await;
+
+        fx.playback.play_pause().await?;
+        let signal = started_again(&mut fx);
+        stop_engine(&fx).await;
+
+        assert_eq!(signal.as_deref(), Some("a"));
         Ok(())
     }
 

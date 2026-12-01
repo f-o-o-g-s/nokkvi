@@ -188,7 +188,10 @@ fn a_retry_does_not_leave_while_on() {
     play(&mut app, tick("s1", 101, 200));
     assert!(app.scrobble.submission_in_flight);
     toggle(&mut app);
-    let _ = app.handle_scrobble_submission_result(Err(ScrobbleError::Failed("offline".into())));
+    let _ = app.handle_scrobble_submission_result(
+        app.scrobble.play.current(),
+        Err(ScrobbleError::Failed("offline".into())),
+    );
     assert!(!app.scrobble.submission_in_flight);
     play(&mut app, tick("s1", 102, 200));
     assert!(!app.scrobble.submission_in_flight);
@@ -209,6 +212,7 @@ fn a_queued_submission_is_dropped_once_it_is_on() {
 async fn the_senders_ask_again() {
     let (mut app, path) = super::library::test_app_with_shell().await;
     app.settings.scrobbling_enabled = true;
+    app.playback.playing = true;
     app.scrobble.reset_for_new_song(Some("s1".into()), 0.0, 200);
     let track = || ScrobbleTrack::from_clean("A".into(), "B".into(), None);
     let targets = ScrobbleTargets {
@@ -218,7 +222,8 @@ async fn the_senders_ask_again() {
     let sent = |app: &mut crate::Nokkvi| {
         let timer = app.scrobble.now_playing_timer_id;
         [
-            app.handle_scrobble_submit("s1".into()).units(),
+            app.handle_scrobble_submit("s1".into(), app.scrobble.play.current())
+                .units(),
             app.handle_scrobble_now_playing(timer, "s1".into()).units(),
             app.handle_radio_now_playing(track()).units(),
             app.handle_radio_submit(track(), 1, targets).units(),
@@ -261,11 +266,11 @@ fn scrobbling_off_reports_nothing_either_way() {
 fn a_repeat_one_lap_after_it_went_off_is_a_new_play() {
     let mut app = nearly_scrobbled();
     toggle(&mut app);
-    let _ = app.handle_scrobble_track_looped("s1".into());
+    let _ = app.handle_scrobble_song_started_again("s1".into());
     assert!(app.hides_song("s1"), "still on");
     toggle(&mut app);
     assert!(app.hides_song("s1"));
-    let _ = app.handle_scrobble_track_looped("s1".into());
+    let _ = app.handle_scrobble_song_started_again("s1".into());
     assert!(!app.hides_song("s1"));
 }
 
@@ -320,7 +325,7 @@ fn a_lap_reported_for_another_song_takes_no_private_seconds() {
     toggle(&mut app);
     toggle(&mut app);
     assert!(!app.finished_lap_submits());
-    let _ = app.handle_scrobble_track_looped("s2".into());
+    let _ = app.handle_scrobble_song_started_again("s2".into());
     assert!(
         app.hides_song("s1"),
         "s1 is still the tracked, private play"

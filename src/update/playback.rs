@@ -1009,6 +1009,22 @@ impl Nokkvi {
             self.sfx_engine.set_output_title(pw_title);
         }
 
+        // A queue song starts being heard (a resume by any control, a Play
+        // from stopped, a load that took its time): announce it. A
+        // now-playing that came due while nothing played was not sent
+        // (`handle_scrobble_now_playing`), and the heartbeat ends at a
+        // pause, so this edge is what brings both back. A song change arms
+        // its own below.
+        let heard = self.active_playback.is_queue() && playing && !paused && song_id.is_some();
+        if heard
+            && !self.scrobble.heard
+            && !song_changed
+            && let Some(sid) = &song_id
+        {
+            tasks.push(self.arm_now_playing(sid.clone()));
+        }
+        self.scrobble.heard = heard;
+
         if self.active_playback.is_queue() {
             if song_changed {
                 // Reset gapless flag BEFORE scrobble updates current_song_id.
@@ -1313,22 +1329,23 @@ impl Nokkvi {
         tasks: &mut Vec<Task<Message>>,
     ) {
         // Scrobble previous song if conditions were met but not yet scrobbled.
-        if let Some(prev_song_id) = self.finished_song_to_submit() {
+        let owed = self.finished_song_to_submit();
+        if let Some(prev_song_id) = &owed {
             debug!(
                 "📊 [SCROBBLE] Submitting previous song on change: {} (listened {:.0}s)",
                 prev_song_id, self.scrobble.listening_time
             );
-            tasks.push(Task::done(Message::Scrobble(ScrobbleMessage::Submit(
-                prev_song_id,
-            ))));
         }
 
         // Reset scrobble state for new song. `self.playback.duration` was
         // overwritten with the incoming song's duration earlier in
         // handle_playback_state_updated, so it is the correct duration for the
         // NEW song we are now tracking.
-        self.scrobble
-            .reset_for_new_song(song_id.clone(), pos as f32, self.playback.duration);
+        if let Some(submit) =
+            self.track_new_play(owed, song_id.clone(), pos as f32, self.playback.duration)
+        {
+            tasks.push(Task::done(Message::Scrobble(submit)));
+        }
 
         // Start the debounce timer for "now playing" via the shared helper.
         if let Some(sid) = song_id {
@@ -1365,8 +1382,9 @@ impl Nokkvi {
     /// Only counts forward progress in 0-10 second range (excludes seeks).
     /// Submits a scrobble when conditions are met mid-playback.
     ///
-    /// A lap of the same song is handled by the backend's `TrackLooped` signal
-    /// (the loop receiver `PlaybackController::new` returns), not here.
+    /// The same song starting again (a lap, a start by hand) is handled by
+    /// the backend's `SongStartedAgain` signal (the loop receiver
+    /// `PlaybackController::new` returns), not here.
     fn track_listening_time(
         &mut self,
         playing: bool,
@@ -1378,6 +1396,15 @@ impl Nokkvi {
     ) {
         if !playing || paused || song_id.is_none() {
             return;
+        }
+
+        // The tracked play's own length, where it started without one: a
+        // song restored at login is seeded before anything names its
+        // length, and a play that starts from stopped can be told ahead of
+        // the first tick. Left at 0, the song-change fallback
+        // (`finished_song_to_submit`) never submitted that play.
+        if self.scrobble.current_song_duration == 0 {
+            self.scrobble.current_song_duration = dur;
         }
 
         let current_pos = pos as f32;
@@ -1416,9 +1443,10 @@ impl Nokkvi {
             // re-dispatching while the GET is pending; `submitted` is set only
             // when the server confirms in handle_scrobble_submission_result.
             self.scrobble.submission_in_flight = true;
-            tasks.push(Task::done(Message::Scrobble(ScrobbleMessage::Submit(
-                sid.clone(),
-            ))));
+            tasks.push(Task::done(Message::Scrobble(ScrobbleMessage::Submit {
+                song_id: sid.clone(),
+                play: self.scrobble.play.current(),
+            })));
         }
     }
 
@@ -1613,13 +1641,14 @@ impl Nokkvi {
         }
 
         // Paused → resume. A loaded source is guaranteed here too, so keep the
-        // instant optimistic feedback. Also re-arm the now-playing heartbeat so
-        // the server's ephemeral entry refreshes after the resume (a queue
-        // song's only: `arm_now_playing` arms nothing for a station).
+        // instant optimistic feedback. The now-playing heartbeat ended with
+        // the pause: the first tick that hears the song again re-arms it
+        // (`handle_playback_state_updated`), for this control and for Play
+        // alike.
         if self.playback.paused {
             self.playback.playing = true;
             self.playback.paused = false;
-            let resume_task = self.shell_task(
+            return self.shell_task(
                 |shell| async move {
                     if let Err(e) = shell.play_pause().await {
                         warn!(" Play/pause failed: {e:#}");
@@ -1627,12 +1656,6 @@ impl Nokkvi {
                 },
                 |_| Message::Playback(PlaybackMessage::Tick),
             );
-            let rearm_task = self
-                .scrobble
-                .current_song_id
-                .clone()
-                .map_or_else(Task::none, |sid| self.arm_now_playing(sid));
-            return Task::batch([resume_task, rearm_task]);
         }
 
         // Cold start (nothing loaded, queue non-empty). The engine may no-op

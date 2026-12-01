@@ -39,6 +39,16 @@ pub struct ScrobbleState {
     /// all of it unreported. Kept beside `listening_time`, whose seconds it
     /// covers: both start over with the next song or lap.
     pub private: bool,
+    /// Which play is tracked: bumped by every `reset_for_new_song`. A
+    /// submission carries the value of the play it is for, and its answer
+    /// touches the latches above only while that play is still the tracked
+    /// one: an answer for the song or lap before would otherwise mark the
+    /// new play submitted (never scrobbled), or reopen its in-flight guard.
+    pub play: crate::state::stale_drop::StaleDropGen,
+    /// Whether the last tick heard a queue song (playing, unpaused, queue
+    /// mode). The tick announces the tracked song when this turns true:
+    /// every way playback starts or resumes shows there.
+    pub heard: bool,
 }
 
 impl ScrobbleState {
@@ -55,6 +65,7 @@ impl ScrobbleState {
         self.submission_in_flight = false;
         self.current_song_duration = duration;
         self.private = false;
+        self.play.bump();
     }
 
     /// Check if scrobble conditions are met for the given track duration.

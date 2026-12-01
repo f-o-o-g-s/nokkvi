@@ -22,6 +22,12 @@ All notable changes to this project will be documented in this file.
 - With Repeat One on, every lap of a song is scrobbled, where every second lap went uncounted.
 - With Repeat One on, a song no longer stops and reloads at the end of every second lap.
 - A play the server had not accepted by the song's end is no longer sometimes counted for the next song.
+- A song played again from its start (its row clicked again, or Stop then Play) counts as its own play.
+- A song played again from its start is announced to Navidrome as playing again.
+- The song restored at launch is announced to Navidrome as playing when you first press Play.
+- A song stopped or paused in its first two seconds is announced to Navidrome only once it plays again.
+- Resuming a paused song with the player bar's Play button announces it to Navidrome as playing again, as the play/pause hotkey already did.
+- A scrobble the server answers after the next song has started no longer leaves that song uncounted.
 
 ### Removed
 
