@@ -18,6 +18,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Pausing and resuming a radio station no longer tells Navidrome that your last queue song is playing.
+
 ### Removed
 
 ## v0.33.1 — 2026-11-30

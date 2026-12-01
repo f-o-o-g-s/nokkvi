@@ -253,6 +253,50 @@ fn now_playing_refresh_noop_when_radio() {
 }
 
 // ============================================================================
+// A station plays: the queue song the tracker still names is not announced
+// ============================================================================
+
+/// The tracker keeps the last queue song through a station (its listening
+/// time is still that song's). Resuming the paused station once armed a
+/// now-playing for it, and the server showed a song nobody was hearing.
+#[test]
+fn resuming_a_station_arms_no_now_playing_for_the_queue_song() {
+    let mut app = radio_app();
+    app.settings.scrobbling_enabled = true;
+    app.scrobble.current_song_id = Some("s".to_string());
+    app.scrobble.now_playing_timer_id = 5;
+    app.playback.playing = true;
+    app.playback.paused = true;
+
+    let _ = app.handle_toggle_play();
+
+    assert!(app.playback.playing && !app.playback.paused, "it resumes");
+    assert_eq!(
+        app.scrobble.now_playing_timer_id, 5,
+        "a station's resume arms nothing for the queue song"
+    );
+}
+
+/// A now-playing waits out its debounce. A station started meanwhile owns
+/// the engine by the time it is due, so nothing is sent or recorded.
+#[test]
+fn a_now_playing_that_comes_due_under_a_station_is_not_sent() {
+    let mut app = test_app();
+    app.settings.scrobbling_enabled = true;
+    app.scrobble.current_song_id = Some("s".to_string());
+    let _ = app.arm_now_playing("s".to_string());
+    let armed = app.scrobble.now_playing_timer_id;
+    app.active_playback = radio_app().active_playback;
+
+    let _ = app.handle_scrobble_now_playing(armed, "s".to_string());
+
+    assert_eq!(
+        app.scrobble.now_playing_song, None,
+        "the queue song is not announced while a station plays"
+    );
+}
+
+// ============================================================================
 // Radio scrobble tick handler — gating (code-review #12: handler TDD gap)
 // ============================================================================
 

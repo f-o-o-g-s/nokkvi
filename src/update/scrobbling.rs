@@ -36,9 +36,16 @@ impl Nokkvi {
     /// Bumps `now_playing_timer_id` first so any in-flight timer from a prior
     /// context (a previous song, or a repeat-one loop) is invalidated, then
     /// returns a task that waits the debounce interval before dispatching a
-    /// single `NowPlaying`. Shared by `handle_scrobble_on_song_change` and
-    /// `handle_scrobble_track_looped` so the two paths never drift.
+    /// single `NowPlaying`. Shared by every path that announces a queue song
+    /// (a song change, a lap, a resume, the heartbeat) so they never drift.
+    ///
+    /// Arms nothing while a station plays: the tracker still names the last
+    /// queue song then (its listening time is that song's), and a resume of
+    /// the paused station once announced it to the server.
     pub(crate) fn arm_now_playing(&mut self, song_id: String) -> Task<Message> {
+        if !self.active_playback.is_queue() {
+            return Task::none();
+        }
         self.scrobble.now_playing_timer_id += 1;
         let timer_id = self.scrobble.now_playing_timer_id;
         debug!(
@@ -65,6 +72,11 @@ impl Nokkvi {
         }
         // Only send if timer_id matches (not stale from rapid song changes)
         if timer_id != self.scrobble.now_playing_timer_id {
+            return Task::none();
+        }
+        // Asked again where it is sent: a station started during the
+        // debounce plays by now, and the queue song does not.
+        if !self.active_playback.is_queue() {
             return Task::none();
         }
         debug!(" [SCROBBLE] Sending now-playing for: {}", song_id);

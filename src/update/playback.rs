@@ -1608,7 +1608,8 @@ impl Nokkvi {
 
         // Paused → resume. A loaded source is guaranteed here too, so keep the
         // instant optimistic feedback. Also re-arm the now-playing heartbeat so
-        // the server's ephemeral entry refreshes after the resume.
+        // the server's ephemeral entry refreshes after the resume (a queue
+        // song's only: `arm_now_playing` arms nothing for a station).
         if self.playback.paused {
             self.playback.playing = true;
             self.playback.paused = false;
