@@ -42,6 +42,7 @@ All notable changes to this project will be documented in this file.
 - Starting a library play from a radio station no longer tells Navidrome your last queue song is playing while the station still sounds.
 - While a library play started from a radio station loads, the player bar and MPRIS name the station, not your last queue song.
 - Switching from a radio station back to the queue no longer resets the queue song's listening time, which could lose its scrobble.
+- With Auto-Follow Playing off, sorting the queue centres the playing row when the same song is queued twice.
 
 ### Removed
 

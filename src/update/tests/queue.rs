@@ -438,6 +438,33 @@ fn sort_queue_by_title_ascending() {
     assert_eq!(titles, vec!["Alpha", "Mango", "Zebra"]);
 }
 
+/// With the playing song queued twice, a sort centres the copy that plays,
+/// not the first row that holds the song.
+#[test]
+fn a_sort_centres_the_playing_copy_of_a_song_queued_twice() {
+    use nokkvi_data::types::queue_sort_mode::QueueSortMode;
+    let mut app = test_app();
+    app.library.queue_songs = vec![
+        make_queue_song_full("a", "Same", "Artist", "Album", 1, 100, "Pop"),
+        make_queue_song_full("b", "Other", "Artist", "Album", 2, 200, "Pop"),
+        make_queue_song_full("a", "Same", "Artist", "Album", 1, 100, "Pop"),
+        make_queue_song_full("c", "Third", "Artist", "Album", 3, 300, "Pop"),
+    ];
+    let playing = app.library.queue_songs[2].entry_id;
+    app.scrobble.current_song_id = Some("a".to_string());
+    app.queue_current.entry_id = Some(playing);
+    app.queue_page.queue_sort_mode = QueueSortMode::Title;
+    app.queue_page.common.sort_ascending = true;
+
+    app.apply_queue_sort(QueueSortMode::Title, true);
+
+    let rows = &app.library.queue_songs;
+    let titles: Vec<&str> = rows.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles, ["Other", "Same", "Same", "Third"]);
+    let centre = app.queue_page.common.get_center_item_index(rows.len());
+    assert_eq!(centre.map(|i| rows[i].entry_id), Some(playing));
+}
+
 #[test]
 fn sort_queue_by_title_descending() {
     let mut app = test_app();

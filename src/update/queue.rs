@@ -1043,11 +1043,16 @@ impl Nokkvi {
         // the rows the view shows (borrowed when no search is active).
         let (playing_idx, len) = {
             let rows = self.filter_queue_songs();
+            // The row that plays, by its entry id (the song can be queued
+            // twice); by its song where no tick has named a row yet.
             let playing_idx = self
-                .scrobble
-                .current_song_id
-                .as_ref()
-                .and_then(|song_id| rows.iter().position(|s| &s.id == song_id));
+                .queue_current
+                .entry_id
+                .and_then(|entry_id| rows.iter().position(|s| s.entry_id == entry_id))
+                .or_else(|| {
+                    let song_id = self.scrobble.current_song_id.as_ref()?;
+                    rows.iter().position(|s| &s.id == song_id)
+                });
             (playing_idx, rows.len())
         };
         if let Some(idx) = playing_idx {
