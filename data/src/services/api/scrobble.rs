@@ -23,6 +23,25 @@ fn scrobble_request(
     crate::services::api::client::with_client_unique_id(http_client.get(url))
 }
 
+/// The OpenSubsonic extension behind [`send_stopped`] (Navidrome 0.62+).
+pub const PLAYBACK_REPORT_EXTENSION: &str = "playbackReport";
+
+/// Build (without sending) the `GET /rest/reportPlayback` request that ends
+/// this client's playback of `song_id` on the server. `ignoreScrobble` keeps
+/// the report from counting a play.
+fn stopped_request(
+    http_client: &reqwest::Client,
+    server_url: &str,
+    subsonic_credential: &str,
+    song_id: &str,
+) -> reqwest::RequestBuilder {
+    let standard = crate::services::api::subsonic::STANDARD_PARAMS;
+    let url = format!(
+        "{server_url}/rest/reportPlayback?mediaId={song_id}&mediaType=song&positionMs=0&state=stopped&ignoreScrobble=true&{subsonic_credential}&{standard}"
+    );
+    crate::services::api::client::with_client_unique_id(http_client.get(url))
+}
+
 /// Why a scrobble request did not count.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ScrobbleError {
@@ -55,16 +74,39 @@ pub async fn send_scrobble(
     song_id: &str,
     submission: bool,
 ) -> Result<(), ScrobbleError> {
-    let response = scrobble_request(
+    let request = scrobble_request(
         http_client,
         server_url,
         subsonic_credential,
         song_id,
         submission,
-    )
-    .send()
-    .await
-    .map_err(|e| ScrobbleError::Failed(e.without_url().to_string()))?;
+    );
+    send_report(request, "scrobble").await
+}
+
+/// Take back the now-playing entry an earlier [`send_scrobble`] left on the
+/// server: send a [`stopped_request`] and read its answer. Navidrome keeps
+/// the entry under the client unique id both requests carry, for the song's
+/// length past the last heartbeat. Needs [`PLAYBACK_REPORT_EXTENSION`].
+pub async fn send_stopped(
+    http_client: &reqwest::Client,
+    server_url: &str,
+    subsonic_credential: &str,
+    song_id: &str,
+) -> Result<(), ScrobbleError> {
+    let request = stopped_request(http_client, server_url, subsonic_credential, song_id);
+    send_report(request, "reportPlayback").await
+}
+
+/// Send a playback report and read its answer.
+async fn send_report(
+    request: reqwest::RequestBuilder,
+    endpoint: &str,
+) -> Result<(), ScrobbleError> {
+    let response = request
+        .send()
+        .await
+        .map_err(|e| ScrobbleError::Failed(e.without_url().to_string()))?;
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED {
         return Err(ScrobbleError::SessionRejected);
@@ -76,14 +118,15 @@ pub async fn send_scrobble(
         .text()
         .await
         .map_err(|e| ScrobbleError::Failed(e.without_url().to_string()))?;
-    crate::services::api::subsonic::check_subsonic_response_status(status, &body, "scrobble")
-        .map_err(|e| {
+    crate::services::api::subsonic::check_subsonic_response_status(status, &body, endpoint).map_err(
+        |e| {
             if crate::types::error::NokkviError::is_unauthorized(&e) {
                 ScrobbleError::SessionRejected
             } else {
                 ScrobbleError::Refused(e.to_string())
             }
-        })
+        },
+    )
 }
 
 #[cfg(test)]
@@ -114,6 +157,16 @@ mod tests {
                 let err = err.to_string();
                 assert!(!err.contains("HIDE"), "credential in the error: {err}");
             }
+            let err = send_stopped(
+                &client,
+                &format!("http://127.0.0.1:{port}"),
+                credential,
+                "s1",
+            )
+            .await
+            .expect_err("a closed port fails")
+            .to_string();
+            assert!(!err.contains("HIDE"), "credential in the error: {err}");
         }
     }
 
@@ -175,6 +228,51 @@ mod tests {
             send_to("500 Internal Server Error", "boom").await,
             Err(ScrobbleError::Failed(_))
         ));
+    }
+
+    /// The stopped report names the song and counts no play, under the same
+    /// client unique id as the now-playing it takes back (Navidrome keeps the
+    /// entry by that id).
+    #[test]
+    fn a_stopped_report_counts_no_play_and_carries_the_client_unique_id() {
+        let request = stopped_request(
+            &reqwest::Client::new(),
+            "http://localhost:4533",
+            "u=alice&t=tok&s=salt",
+            "s1",
+        )
+        .build()
+        .expect("request builds");
+        assert_eq!(
+            request.url().as_str(),
+            "http://localhost:4533/rest/reportPlayback?mediaId=s1&mediaType=song&positionMs=0&state=stopped&ignoreScrobble=true&u=alice&t=tok&s=salt&f=json&v=1.8.0&c=nokkvi"
+        );
+        assert_eq!(
+            request
+                .headers()
+                .get(CLIENT_UNIQUE_ID_HEADER)
+                .and_then(|v| v.to_str().ok()),
+            Some(client_unique_id())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stopped_report_reads_its_answer_like_a_scrobble() {
+        use crate::services::api::subsonic::tests::one_shot_server;
+        let client = reqwest::Client::new();
+        for (body, expected) in [
+            (r#"{"subsonic-response":{"status":"ok"}}"#, Ok(())),
+            (
+                r#"{"subsonic-response":{"status":"failed","error":{"code":40,"message":"no"}}}"#,
+                Err(ScrobbleError::SessionRejected),
+            ),
+        ] {
+            let url = one_shot_server("200 OK", body).await;
+            assert_eq!(
+                send_stopped(&client, &url, "u=alice&t=tok&s=salt", "s1").await,
+                expected
+            );
+        }
     }
 
     #[test]
