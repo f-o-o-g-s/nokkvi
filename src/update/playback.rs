@@ -521,6 +521,7 @@ impl Nokkvi {
 
                 let qm_arc = shell.queue().queue_manager();
                 let qm = qm_arc.lock().await;
+                let read_at = std::time::Instant::now();
                 let song = qm.get_current_song();
                 let current_index = qm.current_index();
                 let current_entry_id = current_index.and_then(|i| qm.entry_id_at(i));
@@ -589,7 +590,7 @@ impl Nokkvi {
                 // icon), and no credentialed getCoverArt URL reaches D-Bus.
                 // A cover that takes longer than the writer's bounded wait
                 // lands on a later tick; this update is never held for it.
-                let art_url = {
+                let art = {
                     let (server_url, _credential) = shell.queue().get_server_config().await;
                     let albums = shell.albums().clone();
                     mpris_art_writer::resolve_art_for_mpris(
@@ -642,7 +643,9 @@ impl Nokkvi {
                     title,
                     artist,
                     album,
-                    art_url,
+                    art_url: art.uri,
+                    cover: art.cover,
+                    read_at,
                     random,
                     repeat,
                     repeat_queue,
@@ -688,6 +691,8 @@ impl Nokkvi {
             artist,
             album,
             art_url,
+            cover,
+            read_at,
             random,
             repeat,
             repeat_queue,
@@ -1238,6 +1243,14 @@ impl Nokkvi {
         // Private mode: mark or let go of what plays. Radio scrobbling and
         // Discord below read what is hidden from here on.
         self.observe_private_play();
+
+        // Desktop notification on a song change. After private mode, which it
+        // asks. A tick built for the item before a station or queue/radio
+        // switch says nothing about what plays.
+        if tick_matches_active_item(station_id.as_deref(), &self.active_playback) {
+            let now_playing = self.now_playing(song_id.as_deref(), current_entry_id, cover);
+            self.observe_song_change(read_at, now_playing);
+        }
 
         // Autoplay: the run-out edge, the pending resume, and the fill trigger.
         // After the mode reconcile above, so Repeat is this tick's.

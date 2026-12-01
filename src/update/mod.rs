@@ -556,6 +556,7 @@ impl Nokkvi {
                 // real activity after refocus, not on focus alone; an
                 // unfocused surface gets no `on_exit` to clear the hover.
                 self.theater.window_focused = false;
+                self.window.focused = false;
                 self.theater.bar_hovered = false;
                 self.theater.corner_hovered = false;
                 self.theater.last_activity = None;
@@ -583,6 +584,7 @@ impl Nokkvi {
                 // a genuine cursor move re-fires the header hover.
                 self.set_all_window_focused(true);
                 self.theater.window_focused = true;
+                self.window.focused = true;
                 Task::none()
             }
             Message::HotkeyConfigUpdated(config) => self.handle_hotkey_config_updated(config),
@@ -703,7 +705,7 @@ impl Nokkvi {
             Message::Mpris(event) => self.handle_mpris(event),
 
             // -----------------------------------------------------------------
-            // Rating-reminder desktop notifications
+            // Desktop notifications
             // -----------------------------------------------------------------
             Message::Notification(event) => self.handle_notification(event),
 

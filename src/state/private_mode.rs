@@ -1,5 +1,6 @@
 //! Private mode: while it is on, nokkvi reports nothing about what plays (no
-//! play counts, scrobbles, now-playing, Discord status or rating reminders).
+//! play counts, scrobbles, now-playing, Discord status, rating reminders or
+//! song change notifications).
 //!
 //! The switch masks the settings and is never saved: every launch starts with
 //! it off, so a forgotten switch cannot drop weeks of scrobbles. It stays on

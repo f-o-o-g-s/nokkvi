@@ -56,6 +56,8 @@ fn update_for(song_id: &str, position_ms: u32) -> PlaybackStateUpdate {
         artist: "Test Artist".to_string(),
         album: "Test Album".to_string(),
         art_url: None,
+        cover: crate::services::mpris_art_writer::CoverFile::None,
+        read_at: std::time::Instant::now(),
         random: false,
         repeat: false,
         repeat_queue: false,

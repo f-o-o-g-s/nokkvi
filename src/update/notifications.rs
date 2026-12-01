@@ -1,4 +1,9 @@
-//! Rating-reminder notification handlers + suppression logic.
+//! Desktop notifications: the rating reminder, the rating and favorite
+//! confirmations, and the song change.
+//!
+//! A song change is judged on the playback tick: [`Nokkvi::observe_song_change`]
+//! feeds [`crate::state::SongNotifier`], which says when an announcement is due,
+//! and [`Nokkvi::announces_song_changes`] whether it is shown.
 //!
 //! The reminder is driven from two trigger sites (the scrobble-confirmed arm
 //! in `scrobbling.rs` and the percentage-played check in the playback tick),
@@ -6,25 +11,143 @@
 //! suppression predicate [`Nokkvi::should_send_rating_reminder`] is pure so it
 //! can be unit-tested against observable state.
 
+use std::time::Instant;
+
 use iced::Task;
 use tracing::debug;
 
-use crate::{Message, Nokkvi, services::notifications::NotificationEvent};
+use crate::{
+    Message, Nokkvi,
+    services::{
+        mpris_art_writer::CoverFile,
+        notifications::{NotificationEvent, NowPlayingHeading},
+    },
+    state::{ActivePlayback, NowPlaying, PlayingItem, TransportState},
+};
 
 /// Tracks shorter than this (seconds) never trigger a rating reminder — very
 /// short interludes/intros rarely warrant a prompt and firing on them is noise.
 const RATING_REMINDER_MIN_TRACK_SECS: u32 = 30;
 
 impl Nokkvi {
-    /// Handle an event from the rating-reminder notification service.
+    /// Handle an event from the notification service.
     pub(crate) fn handle_notification(&mut self, event: NotificationEvent) -> Task<Message> {
         match event {
             NotificationEvent::Connected(connection) => {
-                debug!(" [NOTIFY] Rating-reminder service connected");
+                debug!(" [NOTIFY] Notification service ready");
                 self.notification_connection = Some(connection);
                 Task::none()
             }
         }
+    }
+
+    /// Whether nokkvi's window has the keyboard focus: one is open, and it was
+    /// told so. A window closed to the tray gets no word that it lost it.
+    pub(crate) fn window_has_focus(&self) -> bool {
+        self.main_window_id.is_some() && self.window.focused
+    }
+
+    /// Whether a due song change is shown: the setting says so for a window
+    /// that is focused or not, and the play is not private.
+    pub(crate) fn announces_song_changes(&self) -> bool {
+        self.settings
+            .song_change_notification
+            .announces(self.window_has_focus())
+            && !self.hides_current_play()
+    }
+
+    /// What plays (or sits paused, or is cued), as a notification shows it.
+    /// Reads the track display the tick just filled, so it belongs to the same
+    /// tick as `cover`. A station shows its stream's artist and title over its
+    /// own name; one that names no track shows its name alone.
+    pub(crate) fn now_playing(
+        &self,
+        song_id: Option<&str>,
+        entry_id: Option<u64>,
+        cover: CoverFile,
+    ) -> Option<NowPlaying> {
+        match &self.active_playback {
+            ActivePlayback::Queue => Some(NowPlaying {
+                item: PlayingItem::Song {
+                    entry_id: entry_id?,
+                    song_id: song_id?.to_owned(),
+                },
+                title: self.playback.title.clone(),
+                artist: self.playback.artist.clone(),
+                station: None,
+                cover,
+            }),
+            ActivePlayback::Radio(radio) => {
+                // The tick's title is the station's name.
+                let name = self.playback.title.clone();
+                let station_id = radio.station.id.clone();
+                let playing = match radio.icy_title.clone() {
+                    Some(title) => {
+                        let artist = radio.icy_artist.clone().unwrap_or_default();
+                        NowPlaying {
+                            item: PlayingItem::Station {
+                                station_id,
+                                track: Some((artist.clone(), title.clone())),
+                            },
+                            title,
+                            artist,
+                            station: Some(name),
+                            cover,
+                        }
+                    }
+                    None => NowPlaying {
+                        item: PlayingItem::Station {
+                            station_id,
+                            track: None,
+                        },
+                        title: name,
+                        artist: String::new(),
+                        station: None,
+                        cover,
+                    },
+                };
+                Some(playing)
+            }
+        }
+    }
+
+    /// Take a tick's reading of what plays, and announce it when it is due.
+    pub(crate) fn observe_song_change(&mut self, read_at: Instant, playing: Option<NowPlaying>) {
+        let heard = self.playback.transport() == TransportState::Playing;
+        let queue = &self.library.queue_songs;
+        let due = self
+            .song_notifier
+            .observe(read_at, playing, heard, |entry_id| {
+                queue.iter().any(|song| song.entry_id == entry_id)
+            });
+        if due
+            && self.announces_song_changes()
+            && let Some(connection) = &self.notification_connection
+        {
+            connection.show_now_playing(
+                NowPlayingHeading::NowPlaying,
+                self.song_notifier.current().cloned(),
+            );
+        }
+    }
+
+    /// Show what plays at once (the `now-playing` verb). It was asked for, so
+    /// neither the setting, the focus nor private mode holds it back. Returns
+    /// the transport and what was shown, or `None` without a notification
+    /// service to show it.
+    pub(crate) fn show_now_playing(&self) -> Option<(TransportState, Option<&NowPlaying>)> {
+        let connection = self.notification_connection.as_ref()?;
+        let state = self.playback.transport();
+        let (heading, playing) = match (state, self.song_notifier.current()) {
+            (TransportState::Playing, Some(playing)) => {
+                (NowPlayingHeading::NowPlaying, Some(playing))
+            }
+            (TransportState::Paused, Some(playing)) => (NowPlayingHeading::Paused, Some(playing)),
+            // Stopped, the queue still rests on a song.
+            (TransportState::Stopped, _) | (_, None) => (NowPlayingHeading::NotPlaying, None),
+        };
+        connection.show_now_playing(heading, playing.cloned());
+        Some((state, playing))
     }
 
     /// Whether a rating reminder should fire for `song_id` right now.

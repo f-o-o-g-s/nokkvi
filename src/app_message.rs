@@ -167,6 +167,12 @@ pub struct PlaybackStateUpdate {
     pub artist: String,
     pub album: String,
     pub art_url: Option<String>,
+    /// The cover file behind `art_url`, for a desktop notification.
+    pub cover: crate::services::mpris_art_writer::CoverFile,
+    /// When the tick read the player. The update lands later than that, by as
+    /// long as the cover held it (`mpris_art_writer`'s bounded wait, and the
+    /// ticks queued before it).
+    pub read_at: std::time::Instant,
     pub random: bool,
     pub repeat: bool,
     pub repeat_queue: bool,
@@ -1956,7 +1962,7 @@ pub enum Message {
     // --- MPRIS D-Bus Integration ---
     Mpris(services::mpris::MprisEvent),
 
-    // --- Rating-reminder desktop notifications ---
+    // --- Desktop notifications ---
     Notification(services::notifications::NotificationEvent),
 
     // --- System Tray (StatusNotifierItem) ---

@@ -2,7 +2,7 @@
 //!
 //! The reports it holds back leave from `update/scrobbling.rs` (play
 //! submissions, now playing, radio), `update/discord.rs` and
-//! `update/notifications.rs` (the rating reminder); the state is
+//! `update/notifications.rs` (the rating reminder, the song change); the state is
 //! [`crate::state::PrivateMode`] and [`crate::state::ScrobbleState::private`].
 
 use iced::Task;

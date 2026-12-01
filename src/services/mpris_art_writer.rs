@@ -175,6 +175,16 @@ impl Drop for InFlightCover {
 }
 
 impl ArtCacheState {
+    /// What became of this cover, after a resolve for it.
+    fn cover_file(&self, server_url: &str, cover_id: &str) -> CoverFile {
+        let is_for = |server: &str, id: &str| server == server_url && id == cover_id;
+        match (&self.last_written, &self.in_flight) {
+            (Some((server, id, path)), _) if is_for(server, id) => CoverFile::Ready(path.clone()),
+            (_, Some(flight)) if flight.is_for(server_url, cover_id) => CoverFile::Loading,
+            _ => CoverFile::None,
+        }
+    }
+
     fn mark_failed(&mut self, server_url: &str, cover_id: &str) {
         self.last_failed = Some((server_url.to_string(), cover_id.to_string(), Instant::now()));
     }
@@ -319,6 +329,38 @@ impl MprisArtItem {
             icy_url,
         }
     }
+
+    /// The server cover id the item is shown with, if it has one.
+    fn cover_id(&self) -> Option<&str> {
+        match self {
+            Self::Nothing => None,
+            Self::Song { cover_id } => cover_id.as_deref(),
+            Self::Radio { logo, .. } => logo.as_deref(),
+        }
+        .filter(|id| !id.is_empty())
+    }
+}
+
+/// The cover file behind what a tick resolved: what a desktop notification
+/// reads (`services/notifications.rs`). The placeholder and a stream's own art
+/// are no cover here.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum CoverFile {
+    /// The item has no cover, or it failed to load.
+    #[default]
+    None,
+    /// Its fetch is still running; a later tick carries what becomes of it.
+    Loading,
+    /// The cover as the server sent it. Deleted when another item's lands.
+    Ready(PathBuf),
+}
+
+/// What [`resolve_art_for_mpris`] found for one tick.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ResolvedArt {
+    /// The `mpris:artUrl` to publish.
+    pub uri: Option<String>,
+    pub cover: CoverFile,
 }
 
 /// One source for `mpris:artUrl`.
@@ -372,8 +414,9 @@ fn art_candidates(item: &MprisArtItem) -> [Option<ArtCandidate<'_>>; 3] {
 /// `fetch_cover` builds the fetch for a cover id each time that cover is
 /// tried; the future it returns is awaited only when the writer has no cached
 /// result for the id, so the closure must defer its work into that future.
-/// Returns `None` for "Not Playing", or when nothing could be written (no
-/// cache dir, or the writes are failing) and no stream URL qualifies.
+/// The URI is `None` for "Not Playing", or when nothing could be written (no
+/// cache dir, or the writes are failing) and no stream URL qualifies. The cover
+/// beside it is the item's own, so a notification never shows another's.
 /// Resolve the art for one tick. The lock is held across the cover wait on
 /// purpose: the ticks queue behind it in order, so a slower tick can never
 /// publish an older position after a newer one.
@@ -381,21 +424,24 @@ pub(crate) async fn resolve_art_for_mpris<F, Fut>(
     server_url: &str,
     item: MprisArtItem,
     fetch_cover: F,
-) -> Option<String>
+) -> ResolvedArt
 where
     F: FnOnce(String) -> Fut,
     Fut: Future<Output = anyhow::Result<Vec<u8>>> + Send + 'static,
 {
     let cache_dir = cache_dir_path();
+    let cover_id = item.cover_id().map(str::to_owned);
     let mut state = STATE.lock().await;
-    resolve_art_inner(
+    let uri = resolve_art_inner(
         &mut state,
         cache_dir.as_deref(),
         server_url,
         item,
         fetch_cover,
     )
-    .await
+    .await;
+    let cover = cover_id.map_or(CoverFile::None, |id| state.cover_file(server_url, &id));
+    ResolvedArt { uri, cover }
 }
 
 /// Pure-ish core of [`resolve_art_for_mpris`]: tests pass their own state,
@@ -2189,5 +2235,73 @@ mod tests {
             1,
             "a harvested failure is negative-cached like an inline one"
         );
+    }
+
+    // ── cover_file: what a notification reads ───────────────────────────
+
+    #[tokio::test]
+    async fn a_landed_cover_is_the_file_it_was_written_to() {
+        let dir = ScratchDir::new();
+        let mut state = ArtCacheState::new();
+        let calls = Arc::new(AtomicU32::new(0));
+        assert_eq!(state.cover_file(SERVER, "al-a"), CoverFile::None);
+
+        let dir_path = Some(dir.path());
+        resolve_with(&mut state, dir_path, song("al-a"), &calls, Ok(vec![1])).await;
+
+        let path = cache_file_path_for(dir.path(), "al-a");
+        assert!(path.exists());
+        assert_eq!(state.cover_file(SERVER, "al-a"), CoverFile::Ready(path));
+        // Another item's, or another server's, is not it.
+        assert_eq!(state.cover_file(SERVER, "al-b"), CoverFile::None);
+        assert_eq!(
+            state.cover_file("https://other.example", "al-a"),
+            CoverFile::None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_cover_is_no_cover() {
+        let dir = ScratchDir::new();
+        let mut state = ArtCacheState::new();
+        let calls = Arc::new(AtomicU32::new(0));
+        let dir_path = Some(dir.path());
+        resolve_with(&mut state, dir_path, song("al-a"), &calls, Err("404")).await;
+        assert_eq!(state.cover_file(SERVER, "al-a"), CoverFile::None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_cover_is_loading_then_there() {
+        let dir = ScratchDir::new();
+        let mut state = ArtCacheState::new();
+        let calls = Arc::new(AtomicU32::new(0));
+        let dir_path = Some(dir.path());
+        resolve_with(&mut state, dir_path, song("al-a"), &calls, Ok(vec![1])).await;
+
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let mut fetcher = Some(gated_fetcher(&calls, rx));
+        resolve_art_inner(&mut state, dir_path, SERVER, song("al-b"), |_| {
+            fetcher.take().expect("one fetch")
+        })
+        .await;
+        assert_eq!(state.cover_file(SERVER, "al-b"), CoverFile::Loading);
+
+        tx.send(Ok(b"cover".to_vec())).expect("fetch task alive");
+        tokio::task::yield_now().await;
+        resolve_with(&mut state, dir_path, song("al-b"), &calls, Ok(vec![])).await;
+        assert_eq!(
+            state.cover_file(SERVER, "al-b"),
+            CoverFile::Ready(cache_file_path_for(dir.path(), "al-b"))
+        );
+    }
+
+    #[test]
+    fn only_a_server_cover_is_a_notifications_cover() {
+        assert_eq!(song("al-a").cover_id(), Some("al-a"));
+        assert_eq!(radio(Some("ra-1"), None).cover_id(), Some("ra-1"));
+        assert_eq!(radio(None, Some("https://s/art.jpg")).cover_id(), None);
+        assert_eq!(MprisArtItem::Song { cover_id: None }.cover_id(), None);
+        assert_eq!(song("").cover_id(), None);
+        assert_eq!(MprisArtItem::Nothing.cover_id(), None);
     }
 }

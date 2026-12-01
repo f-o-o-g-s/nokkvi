@@ -58,7 +58,7 @@ fn drive(command: &str) -> IpcResponse {
 
 /// [`drive`] against a caller-prepared app, so a test can seed state before
 /// the verb runs and assert on it afterwards.
-fn drive_on(app: &mut Nokkvi, command: &str) -> IpcResponse {
+pub(super) fn drive_on(app: &mut Nokkvi, command: &str) -> IpcResponse {
     let (incoming, rx) = make_incoming(command);
 
     let dispatched = app.update(Message::Ipc(Box::new(incoming)));
@@ -944,6 +944,8 @@ fn known_commands_lists_the_documented_phase0_through_phase2_set() {
         "nav-down",
         "enter",
         "selection",
+        // Desktop notification
+        "now-playing",
         // Window
         "show",
         // Layout

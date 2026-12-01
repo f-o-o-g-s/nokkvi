@@ -129,6 +129,7 @@ impl Nokkvi {
             self.milkdrop_on_window_closed();
             self.tray_window_hidden = true;
             self.main_window_id = None;
+            self.window.focused = false;
             window::close(id)
         } else {
             self.handle_quit_app()
@@ -234,6 +235,8 @@ impl Nokkvi {
                 return Task::none();
             };
             self.tray_window_hidden = true;
+            // It may get no word of it, and the next window is another one.
+            self.window.focused = false;
             window::close(id)
         } else {
             // Open a fresh window. handle_window_opened will set

@@ -15,6 +15,8 @@ fn threshold_crossing_update(song_id: &str, pos: u32, dur: u32) -> PlaybackState
         artist: "Artist".to_string(),
         album: "Album".to_string(),
         art_url: None,
+        cover: crate::services::mpris_art_writer::CoverFile::None,
+        read_at: std::time::Instant::now(),
         random: false,
         repeat: false,
         repeat_queue: false,

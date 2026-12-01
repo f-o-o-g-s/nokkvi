@@ -159,6 +159,11 @@
 //! | `queue-pull`  | act       | `{"dispatched":"pull"}`; restore the server's   |
 //! |               |           | saved queue (cue, don't play). Same guards     |
 //! |               |           | minus the empty-queue one.                     |
+//! | `now-playing` | act       | `{state,title,artist,station}`; shows what     |
+//! |               |           | plays as a desktop notification, whatever the  |
+//! |               |           | settings and private mode say. Nulls and       |
+//! |               |           | `stopped` when nothing plays. `unavailable`    |
+//! |               |           | without a notification service.                |
 //! | `show`        | act       | `{"window":"opened"\|"already-open"\|"opening"}`;|
 //! |               |           | reopen from the tray, flag an open window, or  |
 //! |               |           | no-op while one is opening (`show_window`).    |
@@ -712,6 +717,20 @@ define_commands! {
         let task = app.pull_queue_task();
         Ok((task, json!({ "dispatched": "pull" })))
     }), help ("", "Replace the local queue with the server's");
+    // Desktop notification: what plays, wherever the user is. Asked for, so it
+    // answers with every notification setting off and in Private Mode. The
+    // reply names what was sent to the desktop, not whether a daemon drew it.
+    "now-playing" => act      (|app: &mut Nokkvi| {
+        let Some((state, playing)) = app.show_now_playing() else {
+            return Err(("unavailable", "desktop notifications are not available here".to_string()));
+        };
+        Ok((Task::none(), json!({
+            "state": state.ipc_token(),
+            "title": playing.map(|p| &p.title),
+            "artist": playing.map(|p| &p.artist),
+            "station": playing.and_then(|p| p.station.as_ref()),
+        })))
+    }), help ("", "Show what's playing as a desktop notification with the cover");
     // Window: also the path MPRIS Raise and a bare second launch take.
     "show"        => act      (|app: &mut Nokkvi| {
         let (task, outcome) = app.show_window();

@@ -1902,6 +1902,8 @@ impl Nokkvi {
             visualizer: _,
             // The gapless prep latch; the engine it latched for is stopped.
             engine: _,
+            // What plays is this session's, and its cover's file goes with it.
+            song_notifier: _,
             // The account in use; the saved list stays (it is not one
             // server's).
             accounts: _,
@@ -1974,6 +1976,7 @@ impl Nokkvi {
         // Autoplay's fill, retries, pending resume and ran-out count belong to
         // the session (its fill result is dropped with the session).
         self.autoplay = crate::state::AutoplayState::default();
+        self.song_notifier = crate::state::SongNotifier::default();
         // Phase 1: cache the storage handle for re-login, then build a single
         // async teardown Task that — in this strict order — (1) stops the audio
         // engine, (2) drains the TaskManager so every tracked persistence /

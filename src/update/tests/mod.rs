@@ -73,6 +73,7 @@ mod settings_sidebar;
 mod settings_slider;
 mod similar_artists_modal;
 mod slot_list;
+mod song_notification;
 mod split_view;
 mod star_rating;
 mod state;

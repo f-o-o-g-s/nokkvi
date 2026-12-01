@@ -13,6 +13,13 @@ All notable changes to this project will be documented in this file.
 - Ctrl+P, the tray menu and `nokkvi private` toggle Private Mode.
 - `nokkvi status` reports whether Private Mode is on as `private`.
 - The app menu's button shows a hat and glasses while Private Mode is on.
+- Settings → Playback → Song Change Notification shows a desktop notification with the cover when a new song plays, off by default.
+- Set to When Unfocused, the song change notification stays silent while nokkvi's window has the focus.
+- Skipping through songs shows one song change notification, for the song you end on.
+- On a radio station, the song change notification follows the titles the stream sends and names the station under them.
+- Song change notifications are marked transient, which keeps them out of the history of desktops that honour it.
+- Private Mode shows no song change notifications.
+- `nokkvi now-playing` shows what's playing as a desktop notification, with every notification setting off and in Private Mode too.
 
 ### Changed
 
@@ -29,6 +36,8 @@ All notable changes to this project will be documented in this file.
 - Resuming a paused song with the player bar's Play button announces it to Navidrome as playing again, as the play/pause hotkey already did.
 - A scrobble the server answers after the next song has started no longer leaves that song uncounted.
 - With Consume and Repeat both on, Autoplay adds songs as the queue empties, where the music stopped.
+- Rating and favorite notifications show `&`, `<` and `>` in song names as they are on desktops that read notifications as markup.
+- After the desktop's notification service restarts, a rating reminder no longer takes over another application's notification.
 
 ### Removed
 

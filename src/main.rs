@@ -363,9 +363,11 @@ pub struct Nokkvi {
     /// The private mode switch: while it is on, nothing about what plays is
     /// reported. In memory only, so every launch starts with it off.
     pub(crate) private_mode: crate::state::PrivateMode,
-    /// Handle to push rate-this-track reminders to the notification service.
-    /// `None` until the subscription connects (or while the feature is off).
+    /// Handle to push desktop notifications to the notification service.
+    /// `None` until the subscription starts.
     pub notification_connection: Option<services::notifications::NotificationConnection>,
+    /// What plays, and whether its song change was announced.
+    pub(crate) song_notifier: crate::state::SongNotifier,
     /// The last song a rating reminder fired for — the once-per-track latch
     /// that keeps repeat-one loops (which clear the scrobble latch each lap)
     /// from re-reminding the same track.
@@ -622,6 +624,7 @@ impl Default for Nokkvi {
             discord: crate::state::DiscordState::default(),
             private_mode: crate::state::PrivateMode::default(),
             notification_connection: None,
+            song_notifier: crate::state::SongNotifier::default(),
             last_reminded_song_id: None,
             tray_connection: None,
             tray_window_hidden: false,
@@ -862,22 +865,13 @@ impl Nokkvi {
         #[cfg(not(target_os = "linux"))]
         let tray = iced::Subscription::none();
 
-        // Rating desktop notifications (the rate-reminder AND the rate-change
-        // confirmation share one service). Conditionally spawned like the tray:
-        // when BOTH features are off the subscription leaves the batch and iced
-        // cancels it, closing the command channel and tearing down the dbus
-        // connection. So we never hold a session-bus connection unless at least
-        // one feature is on. Each feature still gates its own sends, so the
-        // shared connection only carries the commands the user opted into.
+        // Desktop notifications. Always running, because `nokkvi now-playing`
+        // is answered with every notification setting off; it connects to the
+        // session bus only for the first notification. Each setting gates its
+        // own sends, so the service only gets the commands the user opted into.
         #[cfg(target_os = "linux")]
-        let notifications = if self.settings.rating_reminder_enabled
-            || self.settings.rating_change_notification_enabled
-            || self.settings.love_change_notification_enabled
-        {
-            iced::Subscription::run(services::notifications::run).map(Message::Notification)
-        } else {
-            iced::Subscription::none()
-        };
+        let notifications =
+            iced::Subscription::run(services::notifications::run).map(Message::Notification);
         #[cfg(not(target_os = "linux"))]
         let notifications = iced::Subscription::none();
 
