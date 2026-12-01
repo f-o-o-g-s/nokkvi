@@ -441,25 +441,32 @@ impl NotificationCommand {
 struct Daemon {
     /// The connection that owns its name; `None` while nobody does.
     owner: Option<OwnedUniqueName>,
-    /// Whether it renders markup in a body.
-    body_markup: bool,
+    /// Whether it renders markup in a body; `None` until it has said.
+    body_markup: Option<bool>,
     /// Id of the last notification of each slot, 0 for none.
     rating_id: u32,
     now_playing_id: u32,
 }
 
 impl Daemon {
-    /// Whether `owner` is the daemon met before.
-    fn is_owned_by(&self, owner: Option<&OwnedUniqueName>) -> bool {
-        owner.is_some() && self.owner.as_ref() == owner
+    /// Whether `owner` is the daemon met before and it has named its
+    /// capabilities.
+    fn knows(&self, owner: Option<&OwnedUniqueName>) -> bool {
+        owner.is_some() && self.owner.as_ref() == owner && self.body_markup.is_some()
     }
 
-    /// A daemon just met: no notification of it is ours.
-    fn new(owner: Option<OwnedUniqueName>, capabilities: &[String]) -> Self {
-        Self {
-            owner,
-            body_markup: capabilities.iter().any(|c| c == "body-markup"),
-            ..Self::default()
+    /// Meet the daemon that owns the name now. Another one than before has no
+    /// notification of ours. `capabilities` is `None` when it gave no answer:
+    /// it is asked again for the next notification.
+    fn meet(&mut self, owner: Option<OwnedUniqueName>, capabilities: Option<&[String]>) {
+        if owner.is_none() || self.owner != owner {
+            *self = Self {
+                owner,
+                ..Self::default()
+            };
+        }
+        if let Some(capabilities) = capabilities {
+            self.body_markup = Some(capabilities.iter().any(|c| c == "body-markup"));
         }
     }
 
@@ -473,12 +480,24 @@ impl Daemon {
 
     /// `body` as this daemon must be given it.
     fn body<'a>(&self, body: &'a str) -> Cow<'a, str> {
-        if self.body_markup {
+        if self.body_markup == Some(true) {
             escape_markup(body)
         } else {
             Cow::Borrowed(body)
         }
     }
+}
+
+/// The notifications still worth showing: the newest of each slot, in the
+/// order they came. An older one was replaced on screen anyway, and a daemon
+/// that stalled would get them late, one after another.
+fn newest_per_slot(pending: Vec<Content>) -> Vec<Content> {
+    let mut kept: Vec<Content> = Vec::new();
+    for content in pending {
+        kept.retain(|earlier| earlier.slot != content.slot);
+        kept.push(content);
+    }
+    kept
 }
 
 /// Whether the connection is still good after `error`: the daemon answered with
@@ -518,25 +537,27 @@ impl Bus {
         self.names.get_name_owner(name).await.ok()
     }
 
-    /// Meet the daemon, when it is another one than last time.
+    /// Meet the daemon, when it is another one than last time or has yet to
+    /// name its capabilities.
     async fn meet_daemon(&mut self) -> zbus::Result<()> {
         let owner = self.daemon_owner().await;
-        if self.daemon.is_owned_by(owner.as_ref()) {
+        if self.daemon.knows(owner.as_ref()) {
             return Ok(());
         }
         let capabilities = match self.proxy.get_capabilities().await {
-            Ok(capabilities) => capabilities,
-            // One that won't say renders no markup, as far as anyone knows.
+            Ok(capabilities) => Some(capabilities),
+            // No answer says nothing: plain text now, and asked again.
             Err(e) if connection_survives(&e) => {
                 debug!(" [NOTIFY] The notification daemon named no capabilities: {e}");
-                Vec::new()
+                None
             }
             Err(e) => return Err(e),
         };
         // Asked again: the call above may have started it.
-        self.daemon = Daemon::new(self.daemon_owner().await, &capabilities);
+        let owner = self.daemon_owner().await;
+        self.daemon.meet(owner, capabilities.as_deref());
         debug!(
-            " [NOTIFY] Notification daemon: body markup {}",
+            " [NOTIFY] Notification daemon: body markup {:?}",
             self.daemon.body_markup
         );
         Ok(())
@@ -624,7 +645,13 @@ pub(crate) fn run() -> impl Sipper<Never, NotificationEvent> {
 
         let mut bus: Option<Bus> = None;
         while let Some(command) = cmd_rx.recv().await {
-            bus = show(bus, command.into_content()).await;
+            let mut pending = vec![command.into_content()];
+            while let Ok(more) = cmd_rx.try_recv() {
+                pending.push(more.into_content());
+            }
+            for content in newest_per_slot(pending) {
+                bus = show(bus, content).await;
+            }
         }
 
         debug!(" [NOTIFY] Command channel closed; service ending");
@@ -795,7 +822,7 @@ mod tests {
         assert!(matches!(escape_markup("Plain"), Cow::Borrowed("Plain")));
     }
 
-    /// A PNG of `width` x `height` with `color` in every pixel.
+    /// `image` encoded as a PNG.
     fn png(image: &image::DynamicImage) -> Vec<u8> {
         let mut bytes = std::io::Cursor::new(Vec::new());
         image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
@@ -881,10 +908,15 @@ mod tests {
         OwnedUniqueName::try_from(name).unwrap()
     }
 
+    fn caps(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_string()).collect()
+    }
+
     /// The reminder and what plays never replace one another.
     #[test]
     fn each_slot_replaces_its_own_notification() {
-        let mut daemon = Daemon::new(Some(owner(":1.5")), &[]);
+        let mut daemon = Daemon::default();
+        daemon.meet(Some(owner(":1.5")), Some(&[]));
         assert_eq!(*daemon.id_mut(Slot::Rating), 0);
         assert_eq!(*daemon.id_mut(Slot::NowPlaying), 0);
         *daemon.id_mut(Slot::Rating) = 7;
@@ -896,23 +928,73 @@ mod tests {
 
     #[test]
     fn a_daemon_is_known_by_the_connection_that_owns_its_name() {
-        let daemon = Daemon::new(Some(owner(":1.5")), &[]);
-        assert!(daemon.is_owned_by(Some(&owner(":1.5"))));
-        assert!(!daemon.is_owned_by(Some(&owner(":1.9"))), "a restart");
-        assert!(!daemon.is_owned_by(None));
-        // Not met yet, nobody owning the name is no match.
-        assert!(!Daemon::default().is_owned_by(None));
+        let mut daemon = Daemon::default();
+        assert!(!daemon.knows(None), "not met yet");
+        daemon.meet(Some(owner(":1.5")), Some(&[]));
+        *daemon.id_mut(Slot::Rating) = 7;
+        assert!(daemon.knows(Some(&owner(":1.5"))));
+        assert!(!daemon.knows(Some(&owner(":1.9"))), "a restart");
+        assert!(!daemon.knows(None));
+        // The one that took the name over handed out none of the ids.
+        daemon.meet(Some(owner(":1.9")), Some(&[]));
+        assert_eq!(*daemon.id_mut(Slot::Rating), 0);
     }
 
     #[test]
     fn a_body_is_escaped_for_a_daemon_that_renders_markup_only() {
-        let caps = |names: &[&str]| -> Vec<String> {
-            names.iter().map(|name| (*name).to_string()).collect()
-        };
-        let plain = Daemon::new(Some(owner(":1.5")), &caps(&["body", "body-images"]));
+        let mut plain = Daemon::default();
+        plain.meet(Some(owner(":1.5")), Some(&caps(&["body", "body-images"])));
         assert_eq!(plain.body("A & <B>"), "A & <B>");
-        let markup = Daemon::new(Some(owner(":1.5")), &caps(&["body", "body-markup"]));
+        let mut markup = Daemon::default();
+        markup.meet(Some(owner(":1.5")), Some(&caps(&["body", "body-markup"])));
         assert_eq!(markup.body("A & <B>"), "A &amp; &lt;B&gt;");
+    }
+
+    /// A daemon busy at the first notification answers nothing in time. That is
+    /// no "renders no markup" to remember for as long as it runs.
+    #[test]
+    fn a_daemon_that_named_no_capabilities_is_asked_again() {
+        let mut daemon = Daemon::default();
+        daemon.meet(Some(owner(":1.5")), None);
+        assert!(!daemon.knows(Some(&owner(":1.5"))), "asked again next time");
+        assert_eq!(daemon.body("A & B"), "A & B", "plain text meanwhile");
+        *daemon.id_mut(Slot::NowPlaying) = 4;
+
+        daemon.meet(Some(owner(":1.5")), Some(&caps(&["body-markup"])));
+        assert!(daemon.knows(Some(&owner(":1.5"))));
+        assert_eq!(daemon.body("A & B"), "A &amp; B");
+        assert_eq!(
+            *daemon.id_mut(Slot::NowPlaying),
+            4,
+            "the same daemon keeps its ids"
+        );
+    }
+
+    /// Three song changes queued behind a stalled daemon: only the last is
+    /// still news, and a rating reminder among them keeps its place.
+    #[test]
+    fn only_the_newest_notification_of_a_slot_is_shown() {
+        let song = |title: &str| Content {
+            slot: Slot::NowPlaying,
+            summary: "Now Playing",
+            body: title.to_string(),
+            expire_ms: NOW_PLAYING_EXPIRE_MS,
+            cover: None,
+        };
+        let reminder = || Content {
+            slot: Slot::Rating,
+            summary: NOTIFICATION_SUMMARY,
+            body: "one".to_string(),
+            expire_ms: RATING_REMINDER_EXPIRE_MS,
+            cover: None,
+        };
+        let bodies = |kept: Vec<Content>| -> Vec<String> {
+            kept.into_iter().map(|content| content.body).collect()
+        };
+        let kept = newest_per_slot(vec![song("one"), reminder(), song("two"), song("three")]);
+        assert_eq!(bodies(kept), ["one", "three"]);
+        assert_eq!(bodies(newest_per_slot(vec![song("one")])), ["one"]);
+        assert!(newest_per_slot(Vec::new()).is_empty());
     }
 
     #[test]

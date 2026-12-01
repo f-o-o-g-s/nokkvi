@@ -537,3 +537,24 @@ fn now_playing_with_nothing_to_name_says_stopped() {
     assert_eq!((heading, playing), (NowPlayingHeading::NotPlaying, None));
     assert_eq!(reply["state"], "stopped");
 }
+
+/// A station that sends no titles is still a station to a script: its name is
+/// the reply's `station`, and no song is named.
+#[test]
+fn now_playing_names_a_station_without_titles_as_a_station() {
+    let (mut app, mut commands) = app_with(SongChangeNotification::Off);
+    app.active_playback = radio_playing("st");
+    let _ = app.handle_playback_state_updated(radio_tick(Instant::now(), 0, "st", None));
+    let (reply, heading, playing) = ask(&mut app, &mut commands);
+    assert_eq!(heading, NowPlayingHeading::NowPlaying);
+    assert_eq!(playing.expect("a station plays").title, "Station st");
+    assert_eq!(
+        reply,
+        serde_json::json!({
+            "state": "playing",
+            "title": null,
+            "artist": null,
+            "station": "Station st",
+        })
+    );
+}

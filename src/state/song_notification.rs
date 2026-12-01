@@ -80,6 +80,19 @@ pub(crate) struct NowPlaying {
 }
 
 impl NowPlaying {
+    /// The title, artist and station a reply names. A station that names no
+    /// track is a station, not a song titled after it.
+    pub(crate) fn names(&self) -> (Option<&str>, Option<&str>, Option<&str>) {
+        match &self.item {
+            PlayingItem::Station { track: None, .. } => (None, None, Some(&self.title)),
+            PlayingItem::Song { .. } | PlayingItem::Station { track: Some(_), .. } => (
+                Some(&self.title),
+                Some(&self.artist),
+                self.station.as_deref(),
+            ),
+        }
+    }
+
     /// Whether something it would show may still arrive: its cover, or a
     /// station's first title.
     fn wants_detail(&self) -> bool {

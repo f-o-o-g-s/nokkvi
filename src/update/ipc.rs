@@ -162,8 +162,9 @@
 //! | `now-playing` | act       | `{state,title,artist,station}`; shows what     |
 //! |               |           | plays as a desktop notification, whatever the  |
 //! |               |           | settings and private mode say. Nulls and       |
-//! |               |           | `stopped` when nothing plays. `unavailable`    |
-//! |               |           | without a notification service.                |
+//! |               |           | `stopped` when nothing plays; a station that   |
+//! |               |           | names no track is `station` alone.             |
+//! |               |           | `unavailable` without a notification service.  |
 //! | `show`        | act       | `{"window":"opened"\|"already-open"\|"opening"}`;|
 //! |               |           | reopen from the tray, flag an open window, or  |
 //! |               |           | no-op while one is opening (`show_window`).    |
@@ -724,11 +725,13 @@ define_commands! {
         let Some((state, playing)) = app.show_now_playing() else {
             return Err(("unavailable", "desktop notifications are not available here".to_string()));
         };
+        let (title, artist, station) =
+            playing.map_or((None, None, None), crate::state::NowPlaying::names);
         Ok((Task::none(), json!({
             "state": state.ipc_token(),
-            "title": playing.map(|p| &p.title),
-            "artist": playing.map(|p| &p.artist),
-            "station": playing.and_then(|p| p.station.as_ref()),
+            "title": title,
+            "artist": artist,
+            "station": station,
         })))
     }), help ("", "Show what's playing as a desktop notification with the cover");
     // Window: also the path MPRIS Raise and a bare second launch take.
