@@ -159,6 +159,15 @@ const fn chrome_home(chrome: Chrome) -> ChromePlace {
     }
 }
 
+/// The panes before an editor action, to take the action back to when it
+/// leaves a pane without room ([`Nokkvi::panes_keep_room`]).
+struct PaneGuard {
+    saved: crate::state::LayoutState,
+    /// Whether the panes had their room before the action. Where they did
+    /// not (a window already too small), nothing is taken back.
+    fitted: bool,
+}
+
 /// The narrowest pane the queue shares with the browsing panel. Below it the
 /// two would get a few hundred pixels between them, so the split view opens
 /// over the panes instead ([`Nokkvi::split_zoomed`]).
@@ -1094,6 +1103,12 @@ impl Nokkvi {
     // =========================================================================
 
     pub(crate) fn handle_layout(&mut self, msg: LayoutMessage) -> Task<Message> {
+        // The panes as they are, for an edit to be taken back to
+        // (`Self::panes_keep_room`).
+        let guard = PaneGuard {
+            fitted: self.layout_fits(),
+            saved: self.layout.clone(),
+        };
         match msg {
             LayoutMessage::PaneClicked(pane) => self.handle_pane_clicked(pane),
             LayoutMessage::FocusNeighbour(direction) => self.handle_focus_neighbour(direction),
@@ -1135,6 +1150,11 @@ impl Nokkvi {
                     self.layout.dragging = None;
                     let before = self.on_screen();
                     self.layout.grid.drop(pane, target);
+                    if !self.panes_keep_room(guard) {
+                        // Put back as it was, with nothing carried.
+                        self.layout.dragging = None;
+                        return Task::none();
+                    }
                     self.pane_layout_changed(&before)
                 }
                 pane_grid::DragEvent::Canceled { .. } => {
@@ -1160,6 +1180,9 @@ impl Nokkvi {
                 {
                     return Task::none();
                 }
+                if !self.panes_keep_room(guard) {
+                    return Task::none();
+                }
                 self.pane_layout_changed(&before)
             }
             LayoutMessage::Close(pane) => {
@@ -1171,12 +1194,17 @@ impl Nokkvi {
                     return Task::none();
                 }
                 let before = self.on_screen();
-                self.release_focus_from(kind);
                 if self.layout.grid.close(pane).is_none() {
                     return Task::none();
                 }
                 // The tabs behind the one shown go with their pane.
                 self.layout.stacks.remove(&pane);
+                // A bar that was docked on the pane goes back to the
+                // window's edge, which takes its height from every pane.
+                if !self.panes_keep_room(guard) {
+                    return Task::none();
+                }
+                self.release_focus_from(kind);
                 self.pane_layout_changed(&before)
             }
             LayoutMessage::ShowTab(pane, kind) => self.show_pane_tab(pane, kind),
@@ -1222,6 +1250,10 @@ impl Nokkvi {
                 }
                 let before = self.on_screen();
                 self.layout.add_tab(pane, kind);
+                // The strip of tabs a first second tab brings needs a row.
+                if !self.panes_keep_room(guard) {
+                    return Task::none();
+                }
                 self.layout.last_stack = Some(pane);
                 self.tab_took_over(shown, kind);
                 self.pane_layout_changed(&before)
@@ -1265,7 +1297,6 @@ impl Nokkvi {
                     return Task::none();
                 }
                 let before = self.on_screen();
-                self.release_focus_from(current);
                 if let Some(slot) = self.layout.grid.get_mut(pane) {
                     *slot = kind;
                 }
@@ -1276,10 +1307,28 @@ impl Nokkvi {
                 if !kind.repeats() {
                     self.retarget_docks(current, kind);
                 }
+                if !self.panes_keep_room(guard) {
+                    return Task::none();
+                }
+                self.release_focus_from(current);
                 self.pane_layout_changed(&before)
             }
             LayoutMessage::ApplyPreset(key) => match self.layout_named(key) {
-                Ok(layout) => self.apply_pane_layout(&layout),
+                Ok(layout) => {
+                    // A built-in layout keeps the bars where they are, as
+                    // long as its panes have the room for them; else it
+                    // comes with the bars back on the window's edges.
+                    let layout = if self.layout_would_fit(&layout) {
+                        layout
+                    } else {
+                        layout.with_chrome(nokkvi_data::types::pane_layout::ChromeDocks::default())
+                    };
+                    if guard.fitted && !self.layout_would_fit(&layout) {
+                        self.toast_warn("The window is too small for that layout");
+                        return Task::none();
+                    }
+                    self.apply_pane_layout(&layout)
+                }
                 Err(error) => {
                     warn!(" [LAYOUT] preset {key:?} did not parse: {error}");
                     Task::none()
@@ -1303,6 +1352,37 @@ impl Nokkvi {
             LayoutMessage::DockSideNav(dock) => self.dock_side_nav_at(dock),
             LayoutMessage::DockChrome(chrome, dock) => self.dock_chrome_at(chrome, dock),
         }
+    }
+
+    /// An editor action just changed the panes (`guard` holds them as they
+    /// were). Keep the change when every pane still has its room; when it
+    /// left one without (a pane with a bar dropped into a short slot, a
+    /// split of a pane already near its minimum, a bar sent back to the
+    /// window's edge by its pane closing), put the panes back and say so.
+    /// Without this the grid would stop being drawn mid-edit, as it does in
+    /// a window too small for it ([`Self::layout_fits`]). Returns whether
+    /// the change stays.
+    fn panes_keep_room(&mut self, guard: PaneGuard) -> bool {
+        // What `pane_layout_changed` is about to settle: a bar docked on a
+        // panel that just left goes back.
+        self.layout.chrome = self.layout.layout().chrome();
+        if !guard.fitted || self.layout_fits() {
+            return true;
+        }
+        debug!(" [LAYOUT] an edit left a pane without room; taken back");
+        self.layout = guard.saved;
+        self.toast_warn("There is not enough room for that here");
+        false
+    }
+
+    /// Whether the panes of `layout` would all have their room in this
+    /// window, without applying it.
+    fn layout_would_fit(&mut self, layout: &PaneLayout) -> bool {
+        let saved = self.layout.clone();
+        self.layout.set_layout(layout);
+        let fits = self.layout_fits();
+        self.layout = saved;
+        fits
     }
 
     /// The layout `text` names: a built-in one by its key, which arranges

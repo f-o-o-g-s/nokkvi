@@ -2301,3 +2301,150 @@ fn the_tab_keys_are_bound_to_ctrl_tab() {
     assert!(next.ctrl && !next.shift);
     assert!(prev.ctrl && prev.shift);
 }
+
+// ============================================================================
+// An edit that leaves a pane without room is taken back
+// ============================================================================
+
+/// The spec on screen and the toast count, to compare after an edit.
+fn spec_and_toasts(app: &crate::Nokkvi) -> (String, usize) {
+    (app.layout.layout().to_spec(), app.toast.toasts.len())
+}
+
+#[test]
+fn a_pane_with_a_bar_is_not_dropped_into_a_slot_too_short_for_it() {
+    use iced::widget::pane_grid::{DragEvent, Region, Target};
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    // The queue's slot is a third of the column; the stack below it carries
+    // the player bar, its tabs and (in the editor) a title and a handle.
+    let mut app = app_with_layout(
+        View::Artists,
+        "row(50, main, col(30, queue, under(tabs(lyrics, cover), player-bar)))",
+    );
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert!(app.layout_active());
+    let (spec, toasts) = spec_and_toasts(&app);
+
+    let _ = app.update(Message::Layout(LayoutMessage::Dragged(
+        DragEvent::Dropped {
+            pane: pane(&app, PanelKind::Lyrics),
+            target: Target::Pane(pane(&app, QUEUE), Region::Center),
+        },
+    )));
+
+    // Swapped, the stack would have had no room and the grid would have
+    // stopped being drawn under the open editor.
+    assert!(app.layout_active());
+    assert_eq!(spec_and_toasts(&app), (spec, toasts + 1));
+    assert_eq!(app.layout.dragging, None);
+}
+
+#[test]
+fn a_pane_is_not_split_in_a_window_with_no_room_for_one_more() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Artists, "row(50, main, queue)");
+    // Two panes side by side fit; three do not.
+    let _ = app.handle_window_resized(450.0, 600.0);
+    assert!(app.layout_active());
+    let (spec, toasts) = spec_and_toasts(&app);
+
+    let _ = app.update(Message::Layout(LayoutMessage::Split(
+        pane(&app, QUEUE),
+        SplitAxis::Row,
+    )));
+    assert_eq!(spec_and_toasts(&app), (spec, toasts + 1));
+    assert!(app.layout_active());
+
+    // Split the other way it has the room.
+    let _ = app.update(Message::Layout(LayoutMessage::Split(
+        pane(&app, QUEUE),
+        SplitAxis::Column,
+    )));
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, col(50, queue, empty))"
+    );
+    assert!(app.layout_active());
+}
+
+#[test]
+fn closing_a_pane_is_refused_when_its_bar_would_squeeze_the_others() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    // A short window. The player bar is in the queue's pane; the pane below
+    // carries the navigation and a strip of tabs. Back on the window's edge
+    // the bar would take its height from that pane too.
+    let mut app = app_with_layout(
+        View::Artists,
+        "col(55, row(50, main, under(queue, player-bar)), over(tabs(lyrics, cover), nav))",
+    );
+    // Ten pixels short of two minimum panes once the bar is docked along
+    // the window's edge again.
+    let height =
+        2.0 * 160.0 + PANE_SPACING + crate::Nokkvi::chrome_height(Chrome::PlayerBar) - 10.0;
+    let _ = app.handle_window_resized(1200.0, height);
+    assert!(app.layout_active(), "the layout fits before the close");
+    let (spec, toasts) = spec_and_toasts(&app);
+
+    let _ = app.update(Message::Layout(LayoutMessage::Close(pane(&app, QUEUE))));
+
+    assert_eq!(spec_and_toasts(&app), (spec, toasts + 1));
+    assert!(app.layout_active());
+    // The keyboard was not taken from a pane that stayed.
+    assert_eq!(app.current_view, View::Artists);
+}
+
+#[test]
+fn a_tab_is_not_added_where_the_strip_has_no_row() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Artists, "col(76, main, under(lyrics, player-bar))");
+    let lyrics = pane(&app, PanelKind::Lyrics);
+    let body = app.layout.regions(app.layout_grid_size())[&lyrics].height
+        - crate::Nokkvi::chrome_height(Chrome::PlayerBar);
+    assert!(
+        (96.0..96.0 + TAB_STRIP_HEIGHT).contains(&body),
+        "the test's pane has room for its panel and none for a strip: {body}"
+    );
+    let (spec, toasts) = spec_and_toasts(&app);
+
+    let _ = app.update(Message::Layout(LayoutMessage::AddTab(
+        lyrics,
+        PanelKind::Cover,
+    )));
+
+    assert_eq!(spec_and_toasts(&app), (spec, toasts + 1));
+    assert!(app.layout.stacks.is_empty());
+}
+
+#[test]
+fn a_built_in_layout_sends_the_bars_home_when_its_panes_cannot_hold_them() {
+    with_side_nav(|| {
+        // The sidebar on the queue's pane, which Stage makes a narrow one
+        // in a narrow window.
+        let mut app = app_with_layout(View::Artists, "row(50, main, right(queue, side-nav))");
+        let _ = app.handle_window_resized(800.0, 800.0);
+        assert!(app.layout_active());
+
+        let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("stage")));
+
+        assert!(app.layout_active());
+        assert!(app.layout.chrome.is_default());
+        assert_eq!(
+            app.layout.layout().panes_spec(),
+            "col(72, row(22, col(42, cover, queue), row(64, main, lyrics)), visualizer)"
+        );
+    });
+}
+
+#[test]
+fn a_built_in_layout_too_big_for_the_window_is_refused() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Artists, "row(50, main, queue)");
+    let _ = app.handle_window_resized(700.0, 520.0);
+    assert!(app.layout_active());
+    let (spec, toasts) = spec_and_toasts(&app);
+
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("stage")));
+
+    assert_eq!(spec_and_toasts(&app), (spec, toasts + 1));
+    assert!(app.layout_active());
+}
