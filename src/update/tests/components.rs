@@ -1066,6 +1066,7 @@ fn redirect_play_returns_none_when_browsing_panel_closed() {
     let mut add_fired = false;
     let mut insert_fired = false;
     let task = app.redirect_play_to_queue_in_browsing_panel(
+        View::Albums,
         |_app| {
             add_fired = true;
             iced::Task::none()
@@ -1091,6 +1092,7 @@ fn redirect_play_invokes_add_when_no_pending_insert() {
     let mut add_fired = false;
     let mut insert_fired = false;
     let task = app.redirect_play_to_queue_in_browsing_panel(
+        View::Albums,
         |_app| {
             add_fired = true;
             iced::Task::none()
@@ -1236,6 +1238,7 @@ fn redirect_play_invokes_insert_and_consumes_position() {
     let mut add_fired = false;
     let mut received_pos: Option<usize> = None;
     let task = app.redirect_play_to_queue_in_browsing_panel(
+        View::Albums,
         |_app| {
             add_fired = true;
             iced::Task::none()

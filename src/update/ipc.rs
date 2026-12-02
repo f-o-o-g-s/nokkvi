@@ -652,6 +652,42 @@ define_commands! {
         let task = Task::done(Message::Navigation(NavigationMessage::SwitchView(view)));
         Ok((task, json!({ "view": raw })))
     }), help ("<v>", "Switch the top pane to <v>");
+    // The pane layout. `show` reads it, `edit` toggles the layout editor, and
+    // anything else is a built-in layout's key or a spec. The reply lists each
+    // pane with its rectangle in window coordinates.
+    "layout"      => act_str ("layout", |app: &mut Nokkvi, raw: &str| {
+        if app.screen != Screen::Home {
+            return Err(("unavailable", "the layout needs a signed-in session".to_string()));
+        }
+        let task = match raw.trim() {
+            "show" => Task::none(),
+            "edit" => app.handle_toggle_layout_editor(),
+            wanted => {
+                let layout = nokkvi_data::types::pane_layout::PaneLayout::from_preset_or_spec(wanted)
+                    .map_err(|error| ("invalid_args", error.to_string()))?;
+                app.apply_pane_layout(&layout)
+            }
+        };
+        Ok((task, app.pane_layout_json()))
+    }), help ("<l>", "Set the pane layout: a built-in one (classic, queue-side, now-playing-side, stack, columns, browser), a spec like 'row(60, main, queue)', 'edit' for the editor, or 'show'");
+    // Move the keyboard to the pane next to the focused one (the Ctrl+Arrow keys).
+    "focus-pane"  => act_str ("direction", |app: &mut Nokkvi, raw: &str| {
+        use iced::widget::pane_grid::Direction;
+        let direction = match raw.trim() {
+            "left" => Direction::Left,
+            "right" => Direction::Right,
+            "up" => Direction::Up,
+            "down" => Direction::Down,
+            other => {
+                return Err((
+                    "invalid_args",
+                    format!("unknown direction: {other} (left, right, up or down)"),
+                ));
+            }
+        };
+        let task = app.handle_layout(crate::app_message::LayoutMessage::FocusNeighbour(direction));
+        Ok((task, app.pane_layout_json()))
+    }), help ("<d>", "Move the keyboard to the pane left, right, up or down of the focused one");
     // Slot-list navigation — the in-app Backspace/Tab/Enter hotkeys, exposed so
     // a WM keybind or script can drive the focused list without focusing the
     // window. Routed through Message::SlotList so the existing handler resolves

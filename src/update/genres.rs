@@ -199,6 +199,7 @@ impl Nokkvi {
                 // add, so it runs before the play prologue.
                 let genre_ref = &genre;
                 if let Some(task) = self.redirect_play_to_queue_in_browsing_panel(
+                    crate::View::Genres,
                     |app| {
                         let label = format!("Added '{}' to queue", genre_ref.name);
                         let genre = genre_ref.clone();
@@ -258,7 +259,7 @@ impl Nokkvi {
                     .common
                     .slot_list
                     .clear_selection_indices_only();
-                return self.play_selection_task(payload, force);
+                return self.play_selection_task(crate::View::Genres, payload, force);
             }
             GenresAction::AddBatchToQueue(payload) => {
                 return self.add_or_insert_batch_to_queue_task(payload);
@@ -266,7 +267,7 @@ impl Nokkvi {
             GenresAction::PlayAlbum(album_id, force) => {
                 // Browsing panel: redirect play → add to queue, before the
                 // play prologue since it is an add.
-                if self.library_play_adds_to_queue() {
+                if self.library_play_adds_to_queue(crate::View::Genres) {
                     let name = self
                         .genres_page
                         .expansion

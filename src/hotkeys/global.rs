@@ -3,13 +3,14 @@
 //! Application-wide keyboard shortcuts that work regardless of current view.
 //! Uses `HotkeyConfig` for configurable bindings instead of hardcoded match arms.
 
-use iced::keyboard;
+use iced::{keyboard, widget::pane_grid::Direction};
 use nokkvi_data::types::hotkey_config::{HotkeyAction, HotkeyConfig, KeyCode, KeyCombo};
 
 use crate::{
     Message, View,
     app_message::{
-        HotkeyMessage, NavigationMessage, PlaybackMessage, SlotListMessage, SplitViewMessage,
+        HotkeyMessage, LayoutMessage, NavigationMessage, PlaybackMessage, SlotListMessage,
+        SplitViewMessage,
     },
 };
 
@@ -215,6 +216,17 @@ pub(crate) fn action_to_message(action: HotkeyAction) -> Message {
         // Browse
         HotkeyAction::ToggleBrowsingPanel => {
             Message::SplitView(SplitViewMessage::ToggleBrowsingPanel)
+        }
+        HotkeyAction::EditLayout => Message::Layout(LayoutMessage::ToggleEdit),
+        HotkeyAction::FocusPaneLeft => {
+            Message::Layout(LayoutMessage::FocusNeighbour(Direction::Left))
+        }
+        HotkeyAction::FocusPaneRight => {
+            Message::Layout(LayoutMessage::FocusNeighbour(Direction::Right))
+        }
+        HotkeyAction::FocusPaneUp => Message::Layout(LayoutMessage::FocusNeighbour(Direction::Up)),
+        HotkeyAction::FocusPaneDown => {
+            Message::Layout(LayoutMessage::FocusNeighbour(Direction::Down))
         }
         HotkeyAction::CenterOnPlaying => Message::Hotkey(HotkeyMessage::CenterOnPlaying),
         HotkeyAction::ToggleStar => Message::Hotkey(HotkeyMessage::ToggleStar),

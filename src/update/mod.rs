@@ -63,6 +63,7 @@ mod hotkeys;
 mod info_modal;
 pub(crate) mod instant_mix;
 mod ipc;
+mod layout;
 mod library_filter;
 mod library_refresh;
 mod loader_target;
@@ -784,6 +785,7 @@ impl Nokkvi {
             // -----------------------------------------------------------------
             Message::BrowsingPanel(msg) => self.handle_browsing_panel_message(msg),
             Message::SplitView(msg) => self.handle_split_view_message(msg),
+            Message::Layout(msg) => self.handle_layout(msg),
             Message::RulesEditor(msg) => self.handle_rules_editor(msg),
             // Phase 1: no-op stub; real handling lands in Phase 3+.
             Message::Editor(msg) => self.handle_editor_message(msg),

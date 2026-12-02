@@ -206,12 +206,10 @@ impl Nokkvi {
         match rec.library {
             LibraryMatch::Found(artist) => {
                 self.similar_artists_modal = None;
-                let for_browsing_pane =
-                    self.browsing_panel.is_some() && self.current_view == View::Queue;
                 let navigation = if artist.album_artist {
                     NavigationMessage::Expand(PendingExpand::Artist {
                         artist_id: artist.id,
-                        for_browsing_pane,
+                        for_browsing_pane: self.jump_lands_in_browsing_pane(View::Artists),
                     })
                 } else {
                     NavigationMessage::NavigateAndFilter {
@@ -220,7 +218,7 @@ impl Nokkvi {
                             id: artist.id,
                             name: rec.name,
                         },
-                        for_browsing_pane,
+                        for_browsing_pane: self.jump_lands_in_browsing_pane(View::Songs),
                     }
                 };
                 Task::done(Message::Navigation(navigation))

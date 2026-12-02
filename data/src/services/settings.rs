@@ -777,6 +777,11 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_pane_layout(&mut self, spec: String) -> Result<()> {
+        self.settings.player.pane_layout = spec;
+        self.save()
+    }
+
     pub fn set_mini_player_show_volume(&mut self, enabled: bool) -> Result<()> {
         self.settings.player.mini_player_show_volume = enabled;
         self.save()
@@ -1722,6 +1727,7 @@ mod sentinel_roundtrip_tests {
             icon_set: crate::types::player_settings::IconSet::Lucide, // default Phosphor
             nav_tab_order: vec!["radio".to_string(), "queue".to_string()], // default empty
             number_keys_follow_tab_order: true,                       // default false
+            pane_layout: "row(62, main, queue)".to_string(),          // default empty
 
             // Playback / crossfade
             crossfade_enabled: true,                          // default false
@@ -3197,6 +3203,7 @@ q = 2
             "interface.font_family",
             "interface.artwork_column_width_pct",
             "interface.nav_tab_order",
+            "interface.pane_layout",
             "playback.visualization_mode",
             "playback.sound_effects_enabled",
             "playback.sfx_volume",
@@ -3275,6 +3282,8 @@ q = 2
             out.nav_tab_order, src.nav_tab_order,
             "nav_tab_order residual"
         );
+        // pane_layout (String, Interface).
+        assert_eq!(out.pane_layout, src.pane_layout, "pane_layout residual");
         // 3. visualization_mode (Copy enum, Playback).
         assert_eq!(
             out.visualization_mode, src.visualization_mode,

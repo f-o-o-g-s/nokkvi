@@ -339,9 +339,13 @@ impl Nokkvi {
         {
             self.artwork.drop_large_cover(&id);
             self.artwork.large_artwork_hashes.remove(&id);
-            return self
-                .center_large_artwork_load_task(self.current_view)
-                .unwrap_or_else(Task::none);
+            // Whichever view on screen centres it.
+            let tasks: Vec<Task<Message>> = self
+                .views_on_screen()
+                .into_iter()
+                .filter_map(|view| self.center_large_artwork_load_task(view))
+                .collect();
+            return Task::batch(tasks);
         }
         Task::none()
     }
@@ -670,12 +674,12 @@ impl Nokkvi {
     }
 
     /// Whether a step in `source`'s list (`None`: the Similar tab) steers the
-    /// big panel: the current view's list, and the browsing panel's active
-    /// tab while the split view is up. The pointer scrolls either pane;
+    /// big panel: a list on screen (the current view's, or any pane's), and
+    /// the browsing panel's active tab while the split view is up. The pointer scrolls either pane;
     /// keyboard focus (`current_target_view`) names only one of them, and
     /// stays on the Queue while the mouse works a browsing tab.
     pub(crate) fn panel_art_steered(&self, source: Option<View>) -> bool {
-        source == Some(self.current_view)
+        source.is_some_and(|view| self.view_on_screen(view))
             || (self.split_view_active()
                 && self
                     .browsing_panel
@@ -1055,6 +1059,7 @@ impl Nokkvi {
                 // add, so it runs before the play prologue.
                 let id_ref = album_id_str.as_str();
                 if let Some(task) = self.redirect_play_to_queue_in_browsing_panel(
+                    crate::View::Albums,
                     |app| {
                         app.add_entity_to_queue_task(
                             &app.library.albums,
@@ -1127,7 +1132,7 @@ impl Nokkvi {
                     .common
                     .slot_list
                     .clear_selection_indices_only();
-                return self.play_selection_task(payload, force);
+                return self.play_selection_task(crate::View::Albums, payload, force);
             }
             AlbumsAction::LoadLargeArtwork(album_id_str) => {
                 if let Ok(index) = album_id_str.parse::<usize>() {
@@ -1204,7 +1209,7 @@ impl Nokkvi {
             AlbumsAction::PlayAlbumFromTrack(album_id, track_idx, force) => {
                 // Browsing panel: redirect play → add song to queue, before
                 // the play prologue since it is an add.
-                if self.library_play_adds_to_queue() {
+                if self.library_play_adds_to_queue(crate::View::Albums) {
                     let song_id = self
                         .albums_page
                         .expansion

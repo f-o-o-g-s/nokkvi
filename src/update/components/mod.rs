@@ -854,28 +854,14 @@ impl Nokkvi {
                 crate::app_message::HotkeyMessage::CenterOnPlaying,
             ))),
             views::CommonViewAction::NavigateAndFilter(view, filter) => {
-                if self.browsing_panel.is_some() && self.current_view == crate::View::Queue {
-                    let browse_view = match view {
-                        crate::View::Albums => Some(crate::views::BrowsingView::Albums),
-                        crate::View::Songs => Some(crate::views::BrowsingView::Songs),
-                        crate::View::Artists => Some(crate::views::BrowsingView::Artists),
-                        crate::View::Genres => Some(crate::views::BrowsingView::Genres),
-                        crate::View::Queue
-                        | crate::View::Playlists
-                        | crate::View::Radios
-                        | crate::View::Harbour
-                        | crate::View::Settings
-                        | crate::View::PlaylistEditor => None,
-                    };
-                    if browse_view.is_some() {
-                        return Some(Task::done(Message::Navigation(
-                            NavigationMessage::NavigateAndFilter {
-                                view,
-                                filter,
-                                for_browsing_pane: true,
-                            },
-                        )));
-                    }
+                if self.jump_lands_in_browsing_pane(view) {
+                    return Some(Task::done(Message::Navigation(
+                        NavigationMessage::NavigateAndFilter {
+                            view,
+                            filter,
+                            for_browsing_pane: true,
+                        },
+                    )));
                 }
                 Some(Task::done(Message::Navigation(
                     NavigationMessage::NavigateAndFilter {
@@ -886,7 +872,7 @@ impl Nokkvi {
                 )))
             }
             views::CommonViewAction::NavigateAndExpandAlbum(album_id) => {
-                if self.browsing_panel.is_some() && self.current_view == crate::View::Queue {
+                if self.jump_lands_in_browsing_pane(crate::View::Albums) {
                     return Some(Task::done(Message::Navigation(NavigationMessage::Expand(
                         crate::state::PendingExpand::Album {
                             album_id,
@@ -902,7 +888,7 @@ impl Nokkvi {
                 ))))
             }
             views::CommonViewAction::NavigateAndExpandArtist(artist_id) => {
-                if self.browsing_panel.is_some() && self.current_view == crate::View::Queue {
+                if self.jump_lands_in_browsing_pane(crate::View::Artists) {
                     return Some(Task::done(Message::Navigation(NavigationMessage::Expand(
                         crate::state::PendingExpand::Artist {
                             artist_id,
@@ -918,7 +904,7 @@ impl Nokkvi {
                 ))))
             }
             views::CommonViewAction::NavigateAndExpandGenre(genre_name) => {
-                if self.browsing_panel.is_some() && self.current_view == crate::View::Queue {
+                if self.jump_lands_in_browsing_pane(crate::View::Genres) {
                     return Some(Task::done(Message::Navigation(NavigationMessage::Expand(
                         crate::state::PendingExpand::Genre {
                             genre_name,
@@ -1245,6 +1231,7 @@ impl Nokkvi {
     /// loaded-playlist header alone; only a real play runs the prologue.
     pub(crate) fn redirect_play_to_queue_in_browsing_panel<A, I>(
         &mut self,
+        view: crate::View,
         add_task: A,
         insert_task: I,
     ) -> Option<Task<Message>>
@@ -1252,7 +1239,7 @@ impl Nokkvi {
         A: FnOnce(&mut Self) -> Task<Message>,
         I: FnOnce(&mut Self, usize) -> Task<Message>,
     {
-        if !self.library_play_adds_to_queue() {
+        if !self.library_play_adds_to_queue(view) {
             return None;
         }
         if let Some(pos) = self.cross_pane_drag.pending_queue_insert_position.take() {
@@ -1261,13 +1248,21 @@ impl Nokkvi {
         Some(add_task(self))
     }
 
-    /// Whether a library play is redirected to an add: only while the split
-    /// view is on screen, where the library pages sit in the browsing pane
-    /// beside the queue (or a Tracks editor session). The panel itself
-    /// survives a switch to another view, so `browsing_panel.is_some()` alone
-    /// would turn Enter in a full library view into an add.
-    pub(crate) fn library_play_adds_to_queue(&self) -> bool {
+    /// Whether a play in `view`'s library page is redirected to an add: only
+    /// while the split view is on screen, where the library pages sit in the
+    /// browsing pane beside the queue (or a Tracks editor session). The panel
+    /// itself survives a switch to another view, so `browsing_panel.is_some()`
+    /// alone would turn Enter in a full library view into an add. With panes
+    /// up a library view can be on screen in a pane of its own beside the
+    /// split view, and plays as it does anywhere: only the panel's own tab
+    /// adds.
+    pub(crate) fn library_play_adds_to_queue(&self, view: crate::View) -> bool {
         self.split_view_active()
+            && (!self.layout_active()
+                || self
+                    .browsing_panel
+                    .as_ref()
+                    .is_some_and(|panel| panel.active_view.view() == Some(view)))
     }
 
     /// Enqueue a batch, inserting at a drag-drop position when one is pending.
@@ -1353,10 +1348,11 @@ impl Nokkvi {
     /// the selection and plays.
     pub(crate) fn play_selection_task(
         &mut self,
+        view: crate::View,
         payload: nokkvi_data::types::batch::BatchPayload,
         force: bool,
     ) -> Task<Message> {
-        if self.library_play_adds_to_queue() {
+        if self.library_play_adds_to_queue(view) {
             return self.add_or_insert_batch_to_queue_task(payload);
         }
         self.play_batch_task(payload, force)
@@ -1892,6 +1888,8 @@ impl Nokkvi {
             tab_drag_took_escape: _,
             browsing_panel: _,
             pane_focus: _,
+            // The panes stay (an interface preference); the editor closes.
+            layout: _,
             cross_pane_drag: _,
             start_view_applied: _,
             suppress_next_auto_center: _,
@@ -2185,6 +2183,7 @@ impl Nokkvi {
         // With the panel gone, focus goes back to the queue pane, as at every
         // other place the panel closes.
         self.pane_focus = crate::state::PaneFocus::Queue;
+        self.layout.editing = false;
         self.cross_pane_drag = crate::state::CrossPaneDragUi::default();
         // A sort dropdown / hover lock set at logout or session-expiry would
         // otherwise survive into the next session: the pick_list / header

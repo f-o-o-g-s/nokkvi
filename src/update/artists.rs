@@ -787,6 +787,7 @@ impl Nokkvi {
                 // add, so it runs before the play prologue.
                 let id_ref = artist_id_str.as_str();
                 if let Some(task) = self.redirect_play_to_queue_in_browsing_panel(
+                    crate::View::Artists,
                     |app| {
                         app.add_entity_to_queue_task(
                             &app.library.artists,
@@ -856,7 +857,7 @@ impl Nokkvi {
                     .common
                     .slot_list
                     .clear_selection_indices_only();
-                return self.play_selection_task(payload, force);
+                return self.play_selection_task(crate::View::Artists, payload, force);
             }
             ArtistsAction::AddBatchToQueue(payload) => {
                 return self.add_or_insert_batch_to_queue_task(payload);
@@ -864,7 +865,7 @@ impl Nokkvi {
             ArtistsAction::PlayAlbum(album_id, force) => {
                 // Browsing panel: redirect play → add to queue, before the
                 // play prologue since it is an add.
-                if self.library_play_adds_to_queue() {
+                if self.library_play_adds_to_queue(crate::View::Artists) {
                     let name = self
                         .artists_page
                         .expanded_albums()

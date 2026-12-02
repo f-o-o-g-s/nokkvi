@@ -108,7 +108,10 @@ impl Nokkvi {
     /// split view draw none).
     fn milkdrop_panel_visible(&self) -> bool {
         self.main_window_id.is_some()
-            && (self.theater.active || matches!(self.current_view, View::Queue | View::Radios))
+            && (self.theater.active
+                || self.view_on_screen(View::Queue)
+                || self.view_on_screen(View::Radios)
+                || self.now_playing_panel_on_screen())
             && self.milkdrop.shared.mounted_recently()
     }
 

@@ -185,6 +185,8 @@ pub(crate) fn theater_key_policy(action: HotkeyAction) -> TheaterKeyPolicy {
         | A::SwitchToSettings
         | A::FocusSearch
         | A::ToggleBrowsingPanel
+        // The panes are behind the panel: leave, then open their editor.
+        | A::EditLayout
         | A::CenterOnPlaying
         | A::OpenTrawl
         | A::Roulette
@@ -219,7 +221,12 @@ pub(crate) fn theater_key_policy(action: HotkeyAction) -> TheaterKeyPolicy {
         | A::EditDown
         | A::ResetToDefault
         | A::SettingsCategoryNext
-        | A::SettingsCategoryPrev => P::ExitOnly,
+        | A::SettingsCategoryPrev
+        // Aimed at the panes hidden behind the panel.
+        | A::FocusPaneLeft
+        | A::FocusPaneRight
+        | A::FocusPaneUp
+        | A::FocusPaneDown => P::ExitOnly,
     }
 }
 
@@ -493,14 +500,21 @@ impl Nokkvi {
     /// Whether Theater Mode's panel draws the black backdrop instead of the
     /// cover (the Cover Art setting).
     pub(crate) fn theater_cover_hidden() -> bool {
-        crate::theme::artwork_cover().hides_cover(true)
+        Self::now_playing_cover_hidden(true)
     }
 
-    /// The now-playing cover theater shows: the playing station's art for
-    /// radio, else the playing album's (frosted only while the lyrics layer
-    /// shows). `None` means the placeholder.
-    pub(crate) fn theater_now_playing_cover(&self) -> Option<&Handle> {
-        if Self::theater_cover_hidden() {
+    /// Whether a now-playing panel draws the backdrop instead of the cover
+    /// (the Cover Art setting): Theater Mode's, or the pane layout's.
+    pub(crate) fn now_playing_cover_hidden(in_theater: bool) -> bool {
+        crate::theme::artwork_cover().hides_cover(in_theater)
+    }
+
+    /// The cover a now-playing panel shows (Theater Mode's, or the pane
+    /// layout's): the playing station's art for radio, else the playing
+    /// album's (frosted only while the lyrics layer shows). `None` means the
+    /// placeholder.
+    pub(crate) fn now_playing_cover(&self, in_theater: bool) -> Option<&Handle> {
+        if Self::now_playing_cover_hidden(in_theater) {
             return None;
         }
         if let Some(station) = self.active_playback.radio_station() {

@@ -138,6 +138,12 @@ crate::player_settings_schema! {
     /// shown, like workspace keys, instead of a fixed view (default: false).
     #[serde(default)]
     same number_keys_follow_tab_order: bool = false,
+    /// The window's pane layout as a spec (`row(62, main, queue)`, see
+    /// `types::pane_layout`), set by the layout editor. Empty = the default
+    /// layout, the main view alone; the UI falls back to it on a spec it
+    /// can't read.
+    #[serde(default)]
+    same pane_layout: String = String::new(),
     /// Whether crossfade between tracks is enabled (default: true)
     #[serde(default = "default_true")]
     same crossfade_enabled: bool = true,

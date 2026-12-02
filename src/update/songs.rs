@@ -150,7 +150,7 @@ impl Nokkvi {
                 // Browsing panel: redirect play → add to queue (insert at
                 // drag-drop position when one is pending, else append). An
                 // add, so it runs before the play prologue.
-                if self.library_play_adds_to_queue() {
+                if self.library_play_adds_to_queue(crate::View::Songs) {
                     let Some(song_view) = self.library.songs.get(index) else {
                         return Task::none();
                     };
@@ -160,6 +160,7 @@ impl Nokkvi {
                     let title_for_add = title.clone();
                     return self
                         .redirect_play_to_queue_in_browsing_panel(
+                            crate::View::Songs,
                             move |app| {
                                 app.shell_fire_and_forget_task(
                                     move |shell| async move {
@@ -400,7 +401,7 @@ impl Nokkvi {
                     .common
                     .slot_list
                     .clear_selection_indices_only();
-                return self.play_selection_task(payload, force);
+                return self.play_selection_task(crate::View::Songs, payload, force);
             }
             SongsAction::ShowInfo(item) => {
                 return self.update(Message::InfoModal(

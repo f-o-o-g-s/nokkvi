@@ -924,6 +924,8 @@ pub enum PlayerBarMessage {
     SwitchAccount,
     /// Turn private mode on or off (the app menu in the None layout).
     TogglePrivateMode,
+    /// The hamburger's "Edit Layout…": open the layout editor.
+    EditLayout,
     About,
     /// The hamburger's "Close to Tray": close the window to the tray.
     CloseToTray,
@@ -1587,6 +1589,7 @@ pub(crate) fn player_bar<'a>(
                 MenuAction::SwitchAccount => PlayerBarMessage::SwitchAccount,
                 MenuAction::TogglePrivateMode => PlayerBarMessage::TogglePrivateMode,
                 MenuAction::OpenSettings => PlayerBarMessage::OpenSettings,
+                MenuAction::EditLayout => PlayerBarMessage::EditLayout,
                 MenuAction::About => PlayerBarMessage::About,
                 MenuAction::CloseToTray => PlayerBarMessage::CloseToTray,
                 MenuAction::Quit => PlayerBarMessage::Quit,

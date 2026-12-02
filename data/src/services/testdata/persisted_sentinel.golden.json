@@ -32,6 +32,7 @@
     "queue"
   ],
   "number_keys_follow_tab_order": true,
+  "pane_layout": "row(62, main, queue)",
   "crossfade_enabled": true,
   "lyrics_enabled": true,
   "lyrics_fetch_online": false,

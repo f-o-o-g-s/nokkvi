@@ -399,7 +399,7 @@ impl Nokkvi {
                 // unconditional (we do NOT consume
                 // `cross_pane_drag.pending_queue_insert_position` to preserve
                 // the pre-helper behavior).
-                if self.library_play_adds_to_queue() {
+                if self.library_play_adds_to_queue(crate::View::Playlists) {
                     let name = self
                         .library
                         .playlists
@@ -468,7 +468,7 @@ impl Nokkvi {
                     .common
                     .slot_list
                     .clear_selection_indices_only();
-                return self.play_selection_task(payload, force);
+                return self.play_selection_task(crate::View::Playlists, payload, force);
             }
             views::PlaylistsAction::AddBatchToMix(seeds) => {
                 return self.add_seeds_to_mix(seeds);

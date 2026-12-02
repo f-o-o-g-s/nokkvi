@@ -427,6 +427,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
                 crate::widgets::hamburger_menu::MenuAction::OpenSettings => {
                     NavBarMessage::OpenSettings
                 }
+                crate::widgets::hamburger_menu::MenuAction::EditLayout => NavBarMessage::EditLayout,
                 crate::widgets::hamburger_menu::MenuAction::About => NavBarMessage::About,
                 crate::widgets::hamburger_menu::MenuAction::CloseToTray => {
                     NavBarMessage::CloseToTray

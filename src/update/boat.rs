@@ -222,7 +222,7 @@ impl Nokkvi {
     /// screen with no search (a search replaces the panel with results).
     pub(crate) fn harbour_scene_on_screen(&self) -> bool {
         self.screen == crate::Screen::Home
-            && self.current_view == crate::View::Harbour
+            && self.view_on_screen(crate::View::Harbour)
             && self.harbour.search_query.trim().is_empty()
     }
 }

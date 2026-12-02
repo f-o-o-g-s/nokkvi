@@ -342,6 +342,8 @@ pub enum NavBarMessage {
     SwitchAccount,
     /// Turn private mode on or off.
     TogglePrivateMode,
+    /// The hamburger's "Edit Layout…": open the layout editor.
+    EditLayout,
     About,
     /// The hamburger's "Close to Tray": close the window to the tray.
     CloseToTray,
@@ -826,6 +828,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
                 MenuAction::SwitchAccount => NavBarMessage::SwitchAccount,
                 MenuAction::TogglePrivateMode => NavBarMessage::TogglePrivateMode,
                 MenuAction::OpenSettings => NavBarMessage::OpenSettings,
+                MenuAction::EditLayout => NavBarMessage::EditLayout,
                 MenuAction::About => NavBarMessage::About,
                 MenuAction::CloseToTray => NavBarMessage::CloseToTray,
                 MenuAction::Quit => NavBarMessage::Quit,

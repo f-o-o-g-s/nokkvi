@@ -170,7 +170,7 @@ impl Nokkvi {
                 // lock, so it identifies the right duplicate even across the
                 // post-reload re-stamp.
                 if self.settings.auto_follow_playing
-                    && self.current_view == View::Queue
+                    && self.view_on_screen(View::Queue)
                     && let Some(entry_id) = self.queue_current.entry_id
                 {
                     tasks.push(Task::done(Message::Queue(

@@ -221,6 +221,9 @@ fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
         widgets::NavBarMessage::SwitchAccount => {
             Message::AccountPicker(crate::widgets::account_picker::AccountPickerMessage::Open)
         }
+        widgets::NavBarMessage::EditLayout => {
+            Message::Layout(crate::app_message::LayoutMessage::ToggleEdit)
+        }
         widgets::NavBarMessage::About => {
             Message::AboutModal(crate::widgets::about_modal::AboutModalMessage::Open)
         }
@@ -284,6 +287,21 @@ pub(crate) enum LibraryPage {
 }
 
 impl LibraryPage {
+    /// The view whose page this is; `None` for Similar, which has no `View`
+    /// and renders only in the browsing panel.
+    pub(crate) const fn view(self) -> Option<View> {
+        match self {
+            Self::Albums => Some(View::Albums),
+            Self::Artists => Some(View::Artists),
+            Self::Genres => Some(View::Genres),
+            Self::Playlists => Some(View::Playlists),
+            Self::Songs => Some(View::Songs),
+            Self::Radios => Some(View::Radios),
+            Self::Harbour => Some(View::Harbour),
+            Self::Similar => None,
+        }
+    }
+
     pub(crate) const ALL: [Self; 8] = [
         Self::Albums,
         Self::Artists,
@@ -558,7 +576,8 @@ impl Nokkvi {
             ArtworkOrientation, BaseSlotListLayoutConfig, horizontal_artwork_side_width,
             resolve_artwork_layout,
         };
-        if self.split_view_active()
+        if self.layout_active()
+            || self.split_view_active()
             || !self
                 .view_page(self.current_view)
                 .is_some_and(|p| p.uses_horizontal_artwork_column())
@@ -1082,11 +1101,19 @@ impl Nokkvi {
             .boxed()
     }
 
-    /// Theater Mode's now-playing panel: the shared artwork panel helper fed
-    /// the PLAYING subject (never the centred row). Radio shows the station's
-    /// art or the tower glyph and no lyrics; the queue shows the playing
-    /// album's cover, the over-cover visualizer and the lyrics.
+    /// Theater Mode's now-playing panel (see [`Self::now_playing_panel`]).
     fn theater_panel(&self) -> Element<'_, Message> {
+        self.now_playing_panel(true)
+    }
+
+    /// The now-playing panel: the shared artwork panel helper fed the PLAYING
+    /// subject (never the centred row). Radio shows the station's art or the
+    /// tower glyph and no lyrics; the queue shows the playing album's cover,
+    /// the over-cover visualizer and the lyrics. Theater Mode fills the
+    /// window with it (`in_theater`); the pane layout's Now Playing panel
+    /// draws the same thing in a pane. The two are never on screen together,
+    /// so they share one menu id.
+    pub(crate) fn now_playing_panel(&self, in_theater: bool) -> Element<'_, Message> {
         use crate::widgets::{
             base_slot_list_layout::{
                 ArtworkPlaceholder, PanelShape, single_artwork_panel_with_visualizer_and_menu,
@@ -1095,7 +1122,7 @@ impl Nokkvi {
         };
 
         let is_radio = self.active_playback.is_radio();
-        let cover_hidden = Self::theater_cover_hidden();
+        let cover_hidden = Self::now_playing_cover_hidden(in_theater);
         let placeholder = if cover_hidden {
             ArtworkPlaceholder::Backdrop
         } else if is_radio {
@@ -1113,9 +1140,13 @@ impl Nokkvi {
         };
         let (over_art, boat) = self.over_cover_overlays();
 
-        let mut entries = vec![PanelMenuEntry::exit_theater(Message::Theater(
-            crate::app_message::TheaterMessage::Exit,
-        ))];
+        let mut entries = vec![if in_theater {
+            PanelMenuEntry::exit_theater(Message::Theater(crate::app_message::TheaterMessage::Exit))
+        } else {
+            PanelMenuEntry::enter_theater(Message::Theater(
+                crate::app_message::TheaterMessage::Toggle,
+            ))
+        }];
         if let Some(album_id) = self.current_queue_song_cover_key() {
             entries.push(PanelMenuEntry::refresh_artwork(Message::Artwork(
                 crate::app_message::ArtworkMessage::RefreshAlbumArtwork(album_id.to_string()),
@@ -1138,7 +1169,7 @@ impl Nokkvi {
         );
 
         single_artwork_panel_with_visualizer_and_menu(
-            self.theater_now_playing_cover(),
+            self.now_playing_cover(in_theater),
             over_art,
             boat,
             // Transport-gated and queue-only already (`None` for radio).
@@ -1895,6 +1926,13 @@ impl Nokkvi {
     /// slides in over it, and the lowered bar, which docks beside the
     /// artwork column instead).
     pub(crate) fn reflection_spill_floor(&self) -> f32 {
+        // In a pane the water stops at the pane's own bottom edge: under it
+        // is another pane, not the cover's own surroundings.
+        if !self.theater.active
+            && let Some(floor) = self.over_cover_pane_floor()
+        {
+            return floor;
+        }
         let bar_under_artwork = !self.theater.active && self.lowered_player_bar_width().is_none();
         let bar = if bar_under_artwork {
             widgets::player_bar::player_bar_height()
@@ -1916,11 +1954,18 @@ impl Nokkvi {
     /// Width the queue renders at: the split view's queue pane, or the full
     /// content pane. The render and `resync_slot_counts` both read this.
     pub(crate) fn queue_pane_width(&self) -> f32 {
+        let host = self.view_box(View::Queue).width;
         if self.queue_in_split_pane() {
-            self.content_pane_width() * QUEUE_PANE_FRACTION
+            host * QUEUE_PANE_FRACTION
         } else {
-            self.content_pane_width()
+            host
         }
+    }
+
+    /// Height the queue lays out against: the window, or its pane's virtual
+    /// height (`PaneBox`). The render and `resync_slot_counts` both read this.
+    pub(crate) fn queue_pane_height(&self) -> f32 {
+        self.view_box(View::Queue).height
     }
 
     /// Whether one of the queue header's dropdowns (the columns cog or the
@@ -1951,7 +1996,7 @@ impl Nokkvi {
         );
         crate::views::queue::view::QueueChromeInputs {
             pane_width: self.queue_pane_width(),
-            window_height: self.window.height,
+            window_height: self.queue_pane_height(),
             toolbar_collapsed,
             playlist_comment: self
                 .active_playlist_info
@@ -1960,6 +2005,9 @@ impl Nokkvi {
             // The detail block renders only under the revealed toolbar.
             strip_expanded: self.queue_page.playlist_strip_expanded && !toolbar_collapsed,
             select_visible: self.queue_page.column_visibility.select,
+            // The Now Playing panel is the queue's artwork panel in a pane of
+            // its own: with it on screen the queue draws none.
+            show_artwork: !self.now_playing_panel_on_screen(),
         }
     }
 
@@ -1976,7 +2024,7 @@ impl Nokkvi {
                 .is_some_and(|editor| editor.rules_session().is_some());
         !rules_session
             && ((in_editor && self.browsing_panel.is_some())
-                || (self.current_view == View::Queue && self.queue_in_split_pane()))
+                || (self.view_on_screen(View::Queue) && self.queue_in_split_pane()))
     }
 
     /// Whether `page` renders in the browsing pane rather than the main view.
@@ -2083,12 +2131,18 @@ impl Nokkvi {
             LibraryPage::Harbour => (false, view_menu_open(View::Harbour), false),
         };
         let (pane_width, pane_height) = if self.library_page_in_browsing_pane(page) {
+            // The browsing panel splits whatever the queue (or the editor,
+            // which fills the content area) renders in.
+            let host = self.view_box(View::Queue);
             (
-                self.content_pane_width() * BROWSER_PANE_FRACTION,
-                self.window.height - crate::widgets::slot_list::TAB_BAR_HEIGHT,
+                host.width * BROWSER_PANE_FRACTION,
+                host.height - crate::widgets::slot_list::TAB_BAR_HEIGHT,
             )
         } else {
-            (self.content_pane_width(), self.window.height)
+            let host = page
+                .view()
+                .map_or_else(|| self.full_content_box(), |view| self.view_box(view));
+            (host.width, host.height)
         };
         crate::widgets::slot_list::SlotListChrome {
             pane_width,
@@ -2323,10 +2377,6 @@ impl Nokkvi {
 
     /// Main content area - dispatches to current view's page
     fn main_content(&self, bleed: ArtworkBleed) -> Element<'_, Message> {
-        // Borrow the pre-computed large_artwork snapshot (refreshed after each LRU mutation).
-        // This avoids re-creating the HashMap on every render frame.
-        let large_artwork = &self.artwork.large_artwork.snapshot;
-
         // =====================================================================
         // Split-view layout for playlist edit mode or browsing panel toggle
         // =====================================================================
@@ -2386,7 +2436,22 @@ impl Nokkvi {
             return editor.rules_view(rules_data);
         }
 
+        if self.layout_active() {
+            return self.layout_content();
+        }
         if self.split_view_active() {
+            return self.split_view_content();
+        }
+        self.page_content(self.current_view, bleed)
+    }
+
+    /// The split view: the queue (or a Tracks playlist-editor session) beside
+    /// the browsing panel, inside whatever the queue renders in (the content
+    /// area, or its pane).
+    pub(crate) fn split_view_content(&self) -> Element<'_, Message> {
+        let large_artwork = &self.artwork.large_artwork.snapshot;
+        let in_editor = self.current_view == View::PlaylistEditor;
+        {
             use iced::widget::{column as col, row as r};
 
             // LEFT pane: the editor's own buffer on the editor view, else the
@@ -2497,7 +2562,9 @@ impl Nokkvi {
                 let similar_source = self.similar_songs.as_ref().map(|s| &s.source);
                 let is_editing = self.playlist_editor.is_some();
                 let tab_bar = panel
-                    .tab_bar(similar_source, is_editing)
+                    .tab_bar(similar_source, is_editing, |tab| {
+                        self.browsing_tab_allowed(tab)
+                    })
                     .map(Message::BrowsingPanel);
 
                 // Delegate to the active view's existing page. Each page's
@@ -2580,15 +2647,16 @@ impl Nokkvi {
                 .height(Length::Fill)
                 .style(pane_border_style(browser_focused));
 
-            return r![queue_container, browser_container]
+            r![queue_container, browser_container]
                 .height(Length::Fill)
-                .boxed();
+                .boxed()
         }
+    }
 
-        // =====================================================================
-        // Normal single-view layout
-        // =====================================================================
-        match self.current_view {
+    /// One view's page, sized for where it renders (`view_box`): the whole
+    /// content area, or its pane.
+    pub(crate) fn page_content(&self, view: View, bleed: ArtworkBleed) -> Element<'_, Message> {
+        match view {
             // The editor renders through its own split block above this match
             // (see the `current_view == View::PlaylistEditor` branch). This arm
             // is a defensive fallback for the unreachable case where a session

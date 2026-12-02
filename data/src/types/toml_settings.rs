@@ -141,6 +141,8 @@ pub struct TomlSettings {
     pub nav_tab_order: Vec<String>,
     /// Whether 1 to 7 open the tab in that place instead of a fixed view.
     pub number_keys_follow_tab_order: bool,
+    /// The window's pane layout as a spec; empty = the main view alone.
+    pub pane_layout: String,
     pub horizontal_volume: bool,
     /// Whether the view-header toolbar auto-hides to a thin line until hovered
     /// or a sort/search shortcut is used (default true). Missing keys fill from
@@ -446,6 +448,7 @@ impl Default for TomlSettings {
             icon_set: IconSet::default(),
             nav_tab_order: Vec::new(),
             number_keys_follow_tab_order: false,
+            pane_layout: String::new(),
             horizontal_volume: false,
             autohide_toolbar: true,
             autohide_toolbar_height: 4,

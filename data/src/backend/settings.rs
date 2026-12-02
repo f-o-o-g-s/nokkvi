@@ -221,6 +221,11 @@ impl SettingsService {
         Vec<String>
     );
     delegate_setter!(
+        /// Set the window's pane layout (a spec, from the layout editor)
+        set_pane_layout,
+        String
+    );
+    delegate_setter!(
         /// Set the artwork column width fraction (0.05..=0.80)
         set_artwork_column_width_pct,
         f32

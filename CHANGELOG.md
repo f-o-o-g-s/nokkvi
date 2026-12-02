@@ -30,6 +30,18 @@ All notable changes to this project will be documented in this file.
 - Album rows offer Find Similar in their right-click menu.
 - Ctrl+M plays an Instant Mix like the focused row, or like the ticked rows as one mix.
 - `nokkvi instant-mix` plays an Instant Mix like the focused row from the command line.
+- Edit Layout in the app menu splits the window into panes, each showing a view or a panel of your choice.
+- The main view keeps following the nav tabs, while a view pinned to a pane of its own stays on screen.
+- Queue, Albums, Artists, Songs, Genres, Playlists, Radios and Harbour can each be pinned to a pane.
+- A Now Playing panel shows the playing cover, the over-cover visualizer and the lyrics in a pane.
+- The layout editor offers six built-in layouts: Classic, Queue Sidebar, Now Playing Sidebar, Stack, Three Columns and Browser.
+- In the layout editor, a pane's title bar splits it, closes it, picks another panel for it, or drags it to a new place.
+- Dragging the gap between two panes resizes them.
+- A click in a pane moves the keyboard to it, and a nav tab or view key moves it to that view's pane.
+- Ctrl+L opens the layout editor, and Ctrl+Arrow moves the keyboard to the neighbouring pane.
+- The layout is saved as `pane_layout` in config.toml, a line you can write by hand.
+- `nokkvi layout` sets a built-in layout or a written one, and `nokkvi focus-pane` moves the keyboard between panes.
+- In a window too small for its panes, the focused view fills the window until it grows.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

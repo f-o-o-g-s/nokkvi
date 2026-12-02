@@ -1113,6 +1113,40 @@ pub enum InstantMixMessage {
     },
 }
 
+/// The pane layout and its editor (`update/layout.rs`): the `pane_grid`'s own
+/// events, the editor's controls on each pane's title bar and in the banner,
+/// and focus moves between panes.
+#[derive(Debug, Clone)]
+pub enum LayoutMessage {
+    /// A press landed in a pane: its view takes the keyboard.
+    PaneClicked(iced::widget::pane_grid::Pane),
+    /// A divider drag step.
+    Resized(iced::widget::pane_grid::ResizeEvent),
+    /// The settle timer of the divider drag step with this generation ran
+    /// out: save the layout unless a later step came.
+    ResizeSettled(u64),
+    /// A pane picked up, dropped or let go by its title bar.
+    Dragged(iced::widget::pane_grid::DragEvent),
+    /// Split a pane in two; the new half starts empty.
+    Split(
+        iced::widget::pane_grid::Pane,
+        nokkvi_data::types::pane_layout::SplitAxis,
+    ),
+    /// Close a pane; its neighbour takes the room.
+    Close(iced::widget::pane_grid::Pane),
+    /// Put a panel into a pane (`Empty` clears it).
+    SetPanel(
+        iced::widget::pane_grid::Pane,
+        nokkvi_data::types::pane_layout::PanelKind,
+    ),
+    /// Replace the layout with a built-in one, by its key.
+    ApplyPreset(&'static str),
+    /// Open or close the layout editor.
+    ToggleEdit,
+    /// Move the keyboard to the pane next to the focused one.
+    FocusNeighbour(iced::widget::pane_grid::Direction),
+}
+
 /// Cross-cutting split-view shell control messages — playlist edit mode,
 /// browsing-panel toggle, pane focus, and save flow. Handled by
 /// `update/browsing_panel.rs`.
@@ -2234,6 +2268,8 @@ pub enum Message {
     // --- Playlist Edit Mode (split-view) ---
     BrowsingPanel(views::BrowsingPanelMessage),
     SplitView(SplitViewMessage),
+    /// The pane layout and its editor.
+    Layout(LayoutMessage),
     /// Rules-editor session messages (`EditorSessionKind::Rules`).
     RulesEditor(RulesEditorMessage),
     /// Playlist editor (owns its own buffer; decoupled from the live queue).

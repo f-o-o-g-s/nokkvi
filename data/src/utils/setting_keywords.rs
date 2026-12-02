@@ -152,6 +152,20 @@ keyword_table! {
         "hotkey.shuffle_play" => &["random", "randomize", "mix"],
         "hotkey.focus_navigation" => &["tv remote", "d-pad", "tabs", "menu button", "views"],
         "hotkey.toggle_browsing_panel" => &["split view", "side by side", "browser", "panel"],
+        "hotkey.edit_layout" => &[
+            "panes",
+            "panels",
+            "split",
+            "tiling",
+            "customize",
+            "arrange",
+            "presets",
+            "sidebar",
+        ],
+        "hotkey.focus_pane_left"
+        | "hotkey.focus_pane_right"
+        | "hotkey.focus_pane_up"
+        | "hotkey.focus_pane_down" => &["switch pane", "move focus", "tiling", "panels", "split"],
         "hotkey.center_playing" => &["scroll to", "jump to current", "find playing", "locate"],
         "hotkey.focus_search" => &["find", "filter", "query", "type"],
         "hotkey.settings_category_next" | "hotkey.settings_category_prev" => {

@@ -71,7 +71,9 @@ impl Nokkvi {
     /// Theater Mode's panel. Resolves, next-track prefetch and the backdrop
     /// blur run only while one is, so no network work happens off-surface.
     pub(crate) fn lyrics_surface_visible(&self) -> bool {
-        self.current_view == View::Queue || self.theater.active
+        self.view_on_screen(View::Queue)
+            || self.theater.active
+            || self.now_playing_panel_on_screen()
     }
 
     /// Whether the lyrics layer belongs on the now-playing cover for the

@@ -677,7 +677,7 @@ impl Nokkvi {
             return None;
         }
         self.harbour.instant_mix_cover_seen = cover;
-        if self.current_view != View::Harbour {
+        if !self.view_on_screen(View::Harbour) {
             return None;
         }
         let (rows, center) = self.harbour_centered_rows();

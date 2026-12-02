@@ -636,6 +636,14 @@ define_settings! {
             read: |src, out| out.nav_tab_order = src.nav_tab_order.clone(),
             write: |ps, ts| ts.nav_tab_order = ps.nav_tab_order.clone(),
         },
+        // `pane_layout` persists from the layout editor (`LayoutMessage`): a
+        // spec string, no Settings row.
+        PaneLayout {
+            key: "interface.pane_layout",
+            toml_apply: |ts, p| p.pane_layout = ts.pane_layout.clone(),
+            read: |src, out| out.pane_layout = src.pane_layout.clone(),
+            write: |ps, ts| ts.pane_layout = ps.pane_layout.clone(),
+        },
     ]
 }
 

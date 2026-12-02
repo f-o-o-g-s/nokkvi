@@ -74,6 +74,9 @@ impl Nokkvi {
     ) -> Task<Message> {
         match msg {
             BrowsingPanelMessage::SwitchView(view) => {
+                if !self.browsing_tab_allowed(view) {
+                    return Task::none();
+                }
                 if let Some(panel) = &mut self.browsing_panel {
                     debug!(" [BROWSE] Switching browsing panel to {:?}", view);
                     panel.active_view = view;
@@ -98,6 +101,63 @@ impl Nokkvi {
             }
             BrowsingPanelMessage::Close => self.handle_toggle_browsing_panel(),
         }
+    }
+
+    /// Whether the browsing panel may show `tab`. A page renders in one place:
+    /// with panes up, a library tab whose view is on screen in a pane (pinned,
+    /// or the main pane's) is left out of the panel. Similar has no other
+    /// place and always shows.
+    pub(crate) fn browsing_tab_allowed(&self, tab: BrowsingView) -> bool {
+        match tab.view() {
+            Some(view) => !(self.layout_active() && self.view_on_screen(view)),
+            None => true,
+        }
+    }
+
+    /// Whether a find-and-expand or filter jump to `view`, started from the
+    /// focused list, lands in the browsing panel: the panel is open beside
+    /// the queue, the keyboard is on the queue, and the panel may show
+    /// `view`'s tab. A view pinned to a pane of its own takes the jump there.
+    pub(crate) fn jump_lands_in_browsing_pane(&self, view: View) -> bool {
+        let tab = match view {
+            View::Albums => BrowsingView::Albums,
+            View::Songs => BrowsingView::Songs,
+            View::Artists => BrowsingView::Artists,
+            View::Genres => BrowsingView::Genres,
+            View::Queue
+            | View::Playlists
+            | View::Radios
+            | View::Harbour
+            | View::Settings
+            | View::PlaylistEditor => return false,
+        };
+        self.browsing_panel.is_some()
+            && self.current_view == View::Queue
+            && self.browsing_tab_allowed(tab)
+    }
+
+    /// Move the browsing panel off a tab it may no longer show
+    /// ([`Self::browsing_tab_allowed`]), onto the first one it may, and load
+    /// that tab's first page when it has none. Runs wherever the views on
+    /// screen change: a view switch, a pane-layout change, the panel opening.
+    pub(crate) fn reconcile_browsing_tab(&mut self) -> Task<Message> {
+        let Some(active) = self.browsing_panel.as_ref().map(|panel| panel.active_view) else {
+            return Task::none();
+        };
+        if self.browsing_tab_allowed(active) {
+            return Task::none();
+        }
+        let Some(next) = BrowsingView::ALL
+            .iter()
+            .copied()
+            .find(|tab| self.browsing_tab_allowed(*tab))
+        else {
+            return Task::none();
+        };
+        debug!(" [BROWSE] {active:?} is on screen in a pane; tab moves to {next:?}");
+        // The old tab's header unmounts with a hover or dropdown flag set.
+        self.clear_browsing_panel_reveal_locks();
+        self.handle_browsing_panel_message(BrowsingPanelMessage::SwitchView(next))
     }
 
     /// Clear the auto-hide toolbar reveal-locks on every page the browsing panel
@@ -145,11 +205,13 @@ impl Nokkvi {
             self.pane_focus = PaneFocus::Queue;
             // Default tab is Songs — trigger load if data hasn't arrived yet
             // (mirrors the lazy-load pattern in handle_browsing_panel_message::SwitchView)
-            if self.library.songs.is_empty() {
+            let load = if self.library.songs.is_empty() {
                 Task::done(Message::LoadSongs)
             } else {
                 Task::none()
-            }
+            };
+            // With panes up, Songs may be on screen in one already.
+            Task::batch([load, self.reconcile_browsing_tab()])
         }
     }
 

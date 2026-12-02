@@ -28,7 +28,14 @@ impl Nokkvi {
     /// outlive the split view (another nav view), so the split view being up
     /// is part of the test. Every pane-aware resolver below starts here.
     pub(crate) fn focused_browsing_tab(&self) -> Option<views::BrowsingView> {
-        if self.split_view_active() && self.pane_focus == crate::state::PaneFocus::Browser {
+        // With panes up the split view can be on screen while the keyboard
+        // steers another pane: the browser has the keys only from the pane
+        // the split is in (the queue's, or the editor).
+        let on_split_host = matches!(self.current_view, View::Queue | View::PlaylistEditor);
+        if on_split_host
+            && self.split_view_active()
+            && self.pane_focus == crate::state::PaneFocus::Browser
+        {
             self.browsing_panel.as_ref().map(|panel| panel.active_view)
         } else {
             None

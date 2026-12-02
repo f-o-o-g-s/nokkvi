@@ -32,9 +32,9 @@ impl Nokkvi {
         // a stale slot_count (default 9) and under-fetches artwork for tall windows.
         self.resync_slot_counts();
 
-        // Re-prefetch mini artwork for the active view since more slots may
-        // now be visible.
-        self.prefetch_viewport_artwork()
+        // Re-prefetch mini artwork for the views on screen since more slots
+        // may now be visible.
+        self.prefetch_on_screen_artwork()
     }
 
     /// Recompute every page's stored `slot_count` so it equals the count the
@@ -74,7 +74,7 @@ impl Nokkvi {
         let queue_chrome =
             crate::views::queue::view::queue_effective_chrome(&self.queue_chrome_inputs());
         self.queue_page.common.slot_list.slot_count =
-            SlotListConfig::with_dynamic_slots(window_height, queue_chrome).slot_count;
+            SlotListConfig::with_dynamic_slots(self.queue_pane_height(), queue_chrome).slot_count;
 
         // The playlist editor is NOT one of the pooled pages: it renders in
         // place of the view header (its edit bar instead) at the narrower
@@ -115,12 +115,30 @@ impl Nokkvi {
     /// spin started, since their normal-flow `LoadLargeArtwork` is wired to
     /// `NavigateUp/Down`/`SetOffset` actions, not to viewport prefetch.
     pub(crate) fn prefetch_viewport_artwork(&mut self) -> Task<Message> {
+        self.prefetch_view_artwork(self.current_view)
+    }
+
+    /// [`Self::prefetch_viewport_artwork`] for every view on screen: the one
+    /// filling the content area, or each pane's. For the edges that resize
+    /// them all at once (the window, the pane layout).
+    pub(crate) fn prefetch_on_screen_artwork(&mut self) -> Task<Message> {
+        let tasks: Vec<Task<Message>> = self
+            .views_on_screen()
+            .into_iter()
+            .map(|view| self.prefetch_view_artwork(view))
+            .collect();
+        Task::batch(tasks)
+    }
+
+    /// Prefetch the mini artwork of `view`'s visible slots and its centred
+    /// slot's large artwork.
+    pub(crate) fn prefetch_view_artwork(&mut self, view: View) -> Task<Message> {
         let shell = match &self.app_service {
             Some(s) => s,
             None => return Task::none(),
         };
 
-        match self.current_view {
+        match view {
             View::Albums => {
                 let albums_vm = shell.albums().clone();
                 let gate = ArtworkGate::new(&self.artwork);

@@ -649,6 +649,19 @@ impl Nokkvi {
         // Play view select SFX for tab/hotkey switching
         self.sfx_engine.play(audio::SfxType::ViewSelect);
         self.current_view = view;
+        // With panes up, a view that is not pinned opens in the main pane; a
+        // pinned one only took the keyboard. Either way the browsing panel's
+        // tab must not show a view that is now on screen elsewhere.
+        self.sync_main_view();
+        let reconcile = self.reconcile_browsing_tab();
+        Task::batch([reconcile, self.view_entered_task(view)])
+    }
+
+    /// What a view loads as it comes on screen: its first page when it has
+    /// none, a fresh Harbour, the queue, and the artwork of the rows it shows.
+    /// A view switch runs it for the view switched to, and a pane-layout
+    /// change for every view the change put on screen.
+    pub(crate) fn view_entered_task(&mut self, view: View) -> Task<Message> {
         match view {
             View::Albums if self.library.albums.is_empty() => Task::done(Message::LoadAlbums),
             View::Artists if self.library.artists.is_empty() => Task::done(Message::LoadArtists),
@@ -726,7 +739,7 @@ impl Nokkvi {
             | View::Songs
             | View::Genres
             | View::Playlists
-            | View::Radios => self.prefetch_viewport_artwork(),
+            | View::Radios => self.prefetch_view_artwork(view),
         }
     }
 

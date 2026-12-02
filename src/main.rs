@@ -33,6 +33,7 @@ mod atomic_u8_enum;
 mod config_writer;
 mod embedded_svg;
 mod hotkeys;
+mod layout_view;
 mod process_liveness;
 mod services;
 mod state;
@@ -328,6 +329,9 @@ pub struct Nokkvi {
     pub strip_quad_album_ids: Vec<String>,
     pub browsing_panel: Option<views::BrowsingPanel>,
     pub pane_focus: crate::state::PaneFocus,
+    /// The window's pane layout (the main view plus the panels pinned around
+    /// it) and its editor's state. Mirrors `settings.pane_layout`.
+    pub(crate) layout: crate::state::LayoutState,
     /// Cross-pane drag cluster: active drag + press tracking + pending drop
     /// position (per-field docs on `CrossPaneDragUi`).
     pub cross_pane_drag: crate::state::CrossPaneDragUi,
@@ -612,6 +616,7 @@ impl Default for Nokkvi {
             strip_quad_album_ids: Vec::new(),
             browsing_panel: None,
             pane_focus: crate::state::PaneFocus::Queue,
+            layout: crate::state::LayoutState::default(),
             cross_pane_drag: crate::state::CrossPaneDragUi::default(),
             visualizer: None,
             visualizer_config: crate::visualizer_config::create_shared_config(),

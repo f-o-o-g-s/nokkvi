@@ -1116,7 +1116,7 @@ impl Nokkvi {
                 // Theater Mode shows the playing cover full-window, and only
                 // the Queue's centered-row prefetch loads large art; load the
                 // landed album's large cover here while theater is active.
-                if self.theater.active
+                if (self.theater.active || self.now_playing_panel_on_screen())
                     && let Some(task) = self.theater_large_art_task()
                 {
                     tasks.push(task);
@@ -1569,7 +1569,7 @@ impl Nokkvi {
         // Focus by per-row entry_id (drift-immune across the
         // optimistic-mutation window — see QueueAction::FocusOnSong).
         if let Some(entry_id) = current_entry_id
-            && self.current_view == View::Queue
+            && self.view_on_screen(View::Queue)
             && self.settings.auto_follow_playing
         {
             trace!(
@@ -1956,7 +1956,7 @@ impl Nokkvi {
             let mut tasks = vec![];
 
             // Auto follow for Radios page
-            if self.current_view == crate::View::Radios && self.settings.auto_follow_playing {
+            if self.view_on_screen(crate::View::Radios) && self.settings.auto_follow_playing {
                 tasks.push(Task::done(Message::Radios(
                     crate::views::RadiosMessage::FocusCurrentPlaying(station_id),
                 )));
@@ -2930,9 +2930,9 @@ impl Nokkvi {
     /// song's, Theater's large one). The accent, MilkDrop and the lyrics
     /// frost follow on the tick, through the new cover key.
     pub(crate) fn track_artwork_changed(&mut self) -> Task<Message> {
-        let mut tasks = vec![self.prefetch_viewport_artwork()];
+        let mut tasks = vec![self.prefetch_on_screen_artwork()];
         tasks.extend(self.now_playing_warm_task());
-        if self.theater.active {
+        if self.theater.active || self.now_playing_panel_on_screen() {
             tasks.extend(self.theater_large_art_task());
         }
         Task::batch(tasks)
@@ -3183,6 +3183,11 @@ impl Nokkvi {
                     Task::batch([start_view_task, Task::done(Message::LoadPlaylists)]);
             }
         }
+        // The pane layout, after the start view: a start view the layout pins
+        // takes the keyboard in its own pane, and the main pane shows (and
+        // loads) another. Also runs on a config hot reload.
+        let pane_layout_task = self.pane_layout_setting_loaded(&settings.pane_layout);
+        self.sync_main_view();
 
         // Apply settings to engines
         self.sfx_engine
@@ -3306,6 +3311,7 @@ impl Nokkvi {
 
         Task::batch([
             start_view_task,
+            pane_layout_task,
             crossfade_task,
             active_playlist_cover_task,
             lyrics_task,
