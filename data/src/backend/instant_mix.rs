@@ -31,8 +31,11 @@
 //!    libraries, through the same gate, so the music never stops. Never a
 //!    top-up.
 //!
-//! Harbour sends song seeds only today; the ladder stays general over
-//! [`BatchItem`] so an album, artist, genre or playlist seed works the same.
+//! Harbour sends song seeds; a row menu's Instant Mix sends the rows the
+//! user picked, of any kind ([`resolve_picked_mix`]: at most
+//! [`INSTANT_MIX_SEEDS`] of them are asked about, and no picked song is in
+//! the mix). The ladder is general over [`BatchItem`], so an album, artist,
+//! genre or playlist seed works the same.
 //! A failed request is an empty rung, except a rejected session
 //! (`NokkviError::is_unauthorized`), which ends the whole mix with that
 //! error. The network sits behind [`MixSource`], so the tests run the whole
@@ -53,8 +56,8 @@ use crate::{
         error::NokkviError,
         instant_mix::{
             INSTANT_MIX_CONCURRENT_SEEDS, INSTANT_MIX_MAX_REQUEST, INSTANT_MIX_SAMPLED_TRACKS,
-            INSTANT_MIX_TRACKS, dominant_genre, filter_instant_mix, per_seed_target, request_count,
-            top_up,
+            INSTANT_MIX_SEEDS, INSTANT_MIX_TRACKS, dominant_genre, filter_instant_mix,
+            per_seed_target, request_count, top_up,
         },
         song::Song,
         trawl::{TrawlBlend, batch_item_key, blend_trawl, sample_cap},
@@ -72,6 +75,16 @@ pub const NOTHING_SIMILAR_ERROR: &str = "No similar songs found";
 
 /// Error for a mix whose every song was already queued (Add to Queue).
 pub const ALL_QUEUED_ERROR: &str = "Every song in the mix is already in the queue";
+
+/// Error for a mix that found no song while `failed` of its requests failed:
+/// a failed request reads as an empty rung, so without this a server that is
+/// down would report "No similar songs found".
+pub fn requests_failed_error(failed: usize) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{} to the server failed and no songs were found",
+        crate::utils::noun::Noun::new("request", "requests").count(failed)
+    )
+}
 
 /// Where the ladder's songs come from. The server implementation is
 /// [`ServerMixSource`]; tests use an in-memory fake.
@@ -346,6 +359,9 @@ pub(crate) struct ResolvedMix {
     /// filters, whether or not the exclude set then dropped them (tells
     /// "nothing similar" from "all queued").
     pub(crate) passed: usize,
+    /// Requests that failed and read as empty rungs (tells "nothing
+    /// similar" from "the server did not answer").
+    pub(crate) failed_requests: usize,
 }
 
 /// Resolve a mix for `seeds` under `plan`: every seed's ladder, at most
@@ -441,12 +457,14 @@ pub(crate) async fn resolve_mix<S: MixSource>(
     Ok(ResolvedMix {
         songs: blended,
         passed,
+        failed_requests,
     })
 }
 
 /// Resolve an instant mix for `seeds` ([`resolve_mix`] under
 /// [`MixPlan::INSTANT_MIX`]), naming the cause when it comes back empty:
-/// no seeds, nothing similar found, or everything found already queued.
+/// no seeds, nothing found while requests failed, nothing similar found, or
+/// everything found already queued.
 pub(crate) async fn resolve_instant_mix<S: MixSource>(
     src: &S,
     seeds: &[BatchItem],
@@ -459,11 +477,69 @@ pub(crate) async fn resolve_instant_mix<S: MixSource>(
     let mix = resolve_mix(src, seeds, exclude, MixPlan::INSTANT_MIX, rng).await?;
     if !mix.songs.is_empty() {
         Ok(mix.songs)
-    } else if mix.passed == 0 {
-        Err(anyhow::anyhow!(NOTHING_SIMILAR_ERROR))
-    } else {
+    } else if mix.passed > 0 {
         Err(anyhow::anyhow!(ALL_QUEUED_ERROR))
+    } else {
+        Err(nothing_found_error(&mix))
     }
+}
+
+/// Why a mix found no song that passed the filters: the server failed
+/// requests, or it answered and nothing was similar.
+fn nothing_found_error(mix: &ResolvedMix) -> anyhow::Error {
+    if mix.failed_requests > 0 {
+        requests_failed_error(mix.failed_requests)
+    } else {
+        anyhow::anyhow!(NOTHING_SIMILAR_ERROR)
+    }
+}
+
+/// Resolve an instant mix like the rows a user picked (one row, or a
+/// multi-selection as one mix). A row listed twice counts once. More than
+/// [`INSTANT_MIX_SEEDS`] rows: that many are drawn at random and asked about,
+/// in the order they were picked, so a long selection costs no more requests
+/// than Harbour's mix. No picked song is in the mix, drawn or not. Empty
+/// mixes name their cause like [`resolve_instant_mix`]'s; nothing is ever
+/// "already queued" here, since the mix replaces the queue.
+pub(crate) async fn resolve_picked_mix<S: MixSource>(
+    src: &S,
+    picked: Vec<BatchItem>,
+    mut rng: StdRng,
+) -> Result<Vec<Song>> {
+    let mut seen = HashSet::new();
+    let mut picked: Vec<BatchItem> = picked
+        .into_iter()
+        .filter(|item| {
+            let (kind, id) = batch_item_key(item);
+            seen.insert((kind, id.to_owned()))
+        })
+        .collect();
+    if picked.is_empty() {
+        return Err(anyhow::anyhow!(NO_SEEDS_ERROR));
+    }
+    // Every picked song stays out, also the ones no ladder runs for.
+    let mut left_out = HashSet::new();
+    if picked.len() > INSTANT_MIX_SEEDS {
+        let mut drawn =
+            rand::seq::index::sample(&mut rng, picked.len(), INSTANT_MIX_SEEDS).into_vec();
+        drawn.sort_unstable();
+        let mut drawn = drawn.into_iter().peekable();
+        let mut seeds = Vec::with_capacity(INSTANT_MIX_SEEDS);
+        for (index, item) in picked.into_iter().enumerate() {
+            if drawn.next_if_eq(&index).is_some() {
+                seeds.push(item);
+            } else if let BatchItem::Song(song) = item {
+                left_out.insert(song.id);
+            }
+        }
+        picked = seeds;
+    }
+    let mix = resolve_mix(src, &picked, &left_out, MixPlan::INSTANT_MIX, rng).await?;
+    if mix.songs.is_empty() {
+        // Songs that passed only to be left out were picked rows: no find.
+        return Err(nothing_found_error(&mix));
+    }
+    Ok(mix.songs)
 }
 
 /// A fresh, unpredictable rng for a production mix.
@@ -984,6 +1060,194 @@ mod tests {
         let heads: Vec<String> = out[..9].iter().map(|s| s.id.clone()).collect();
         let expected: Vec<String> = (0..9).map(|i| format!("m{i}-0")).collect();
         assert_eq!(heads, expected, "results in seed order");
+    }
+
+    // ---- Picked rows (a row menu's Instant Mix) -------------------------
+
+    async fn picked(fake: &Fake, rows: Vec<BatchItem>) -> Result<Vec<Song>> {
+        resolve_picked_mix(fake, rows, StdRng::seed_from_u64(7)).await
+    }
+
+    /// `n` song rows `seed0..`, each answered with every picked row and 30
+    /// songs of its own.
+    fn picked_songs(n: usize) -> (Fake, Vec<BatchItem>) {
+        let rows: Vec<BatchItem> = (0..n)
+            .map(|i| seed_song(&format!("seed{i}"), None, None))
+            .collect();
+        let similar = (0..n)
+            .map(|i| {
+                let mut answer = run("seed", n);
+                answer.extend(run(&format!("m{i}-"), 30));
+                (format!("seed{i}"), Answer::Songs(answer))
+            })
+            .collect();
+        let fake = Fake {
+            similar,
+            ..Fake::default()
+        };
+        (fake, rows)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_long_selection_asks_about_five_rows_and_keeps_every_picked_song_out() {
+        let (fake, rows) = picked_songs(12);
+        let out = picked(&fake, rows).await.expect("mix");
+
+        let asked: HashSet<String> = fake.calls().into_iter().collect();
+        assert_eq!(
+            asked.len(),
+            INSTANT_MIX_SEEDS,
+            "one request per drawn row and no more: {asked:?}"
+        );
+        assert!(
+            asked.iter().all(|c| c.ends_with(":40")),
+            "five seeds: target 20, asked for 40"
+        );
+        assert_eq!(out.len(), INSTANT_MIX_TRACKS);
+        assert!(
+            out.iter().all(|s| !s.id.starts_with("seed")),
+            "no picked song is in the mix, drawn or not: {:?}",
+            ids(&out)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn drawn_rows_keep_the_order_they_were_picked_in() {
+        let (fake, rows) = picked_songs(12);
+        let out = picked(&fake, rows).await.expect("mix");
+        // The merge takes one per seed around, in seed order: the first five
+        // songs name the drawn rows.
+        let drawn: Vec<usize> = out[..INSTANT_MIX_SEEDS]
+            .iter()
+            .map(|s| {
+                s.id.trim_start_matches('m')
+                    .split('-')
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .expect("m<row>-<n>")
+            })
+            .collect();
+        let mut sorted = drawn.clone();
+        sorted.sort_unstable();
+        assert_eq!(drawn, sorted, "ascending row order");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn five_rows_or_fewer_are_all_asked_about_in_order() {
+        let (fake, rows) = picked_songs(INSTANT_MIX_SEEDS);
+        let out = picked(&fake, rows).await.expect("mix");
+        assert_eq!(fake.count("similar:"), INSTANT_MIX_SEEDS);
+        assert_eq!(
+            ids(&out[..INSTANT_MIX_SEEDS]),
+            vec!["m0-0", "m1-0", "m2-0", "m3-0", "m4-0"]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_row_picked_twice_counts_once() {
+        let fake = Fake {
+            similar: HashMap::from([("al1".into(), Answer::Songs(run("s", 60)))]),
+            ..Fake::default()
+        };
+        let out = picked(
+            &fake,
+            vec![
+                BatchItem::Album("al1".into()),
+                BatchItem::Album("al1".into()),
+            ],
+        )
+        .await
+        .expect("mix");
+        assert_eq!(
+            fake.calls(),
+            vec!["similar:al1:100"],
+            "one seed, asked once"
+        );
+        assert_eq!(out.len(), INSTANT_MIX_TRACKS);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rows_of_every_kind_mix_together() {
+        let fake = Fake {
+            similar: HashMap::from([
+                ("al1".into(), Answer::Songs(run("a", 40))),
+                ("ar1".into(), Answer::Songs(run("b", 40))),
+                ("tag-rock".into(), Answer::Songs(run("c", 40))),
+                ("pl1".into(), Answer::Songs(run("d", 40))),
+                ("song".into(), Answer::Songs(run("e", 40))),
+            ]),
+            ..Fake::default()
+        };
+        let out = picked(
+            &fake,
+            vec![
+                BatchItem::Album("al1".into()),
+                BatchItem::Artist("ar1".into()),
+                BatchItem::Genre(GenreRef::new("tag-rock", "Rock")),
+                BatchItem::Playlist("pl1".into()),
+                seed_song("song", None, None),
+            ],
+        )
+        .await
+        .expect("mix");
+        assert_eq!(ids(&out[..5]), vec!["a0", "b0", "c0", "d0", "e0"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_empty_picked_mix_says_whether_the_server_failed() {
+        let err = picked(&Fake::default(), Vec::new())
+            .await
+            .expect_err("no rows");
+        assert_eq!(err.to_string(), NO_SEEDS_ERROR);
+
+        // The server answers, and nothing is similar.
+        let err = picked(&Fake::default(), vec![seed_song("seed", None, None)])
+            .await
+            .expect_err("nothing found");
+        assert_eq!(err.to_string(), NOTHING_SIMILAR_ERROR);
+
+        // Every request fails: the similar songs, the genre, the artist.
+        let fake = Fake {
+            similar: HashMap::from([("seed".into(), Answer::Fail)]),
+            random: HashMap::from([("Rock".into(), Answer::Fail)]),
+            artist: HashMap::from([("ar1".into(), Answer::Fail)]),
+            ..Fake::default()
+        };
+        let err = picked(&fake, vec![seed_song("seed", Some("Rock"), Some("ar1"))])
+            .await
+            .expect_err("the server is down");
+        assert_eq!(
+            err.to_string(),
+            "3 requests to the server failed and no songs were found"
+        );
+
+        // A mix that holds only picked rows found nothing.
+        let (fake, rows) = picked_songs(2);
+        let fake = Fake {
+            similar: fake
+                .similar
+                .into_keys()
+                .map(|id| (id, Answer::Songs(run("seed", 2))))
+                .collect(),
+            ..Fake::default()
+        };
+        let err = picked(&fake, rows).await.expect_err("only the rows");
+        assert_eq!(err.to_string(), NOTHING_SIMILAR_ERROR);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_instant_mix_names_the_failed_requests_too() {
+        let fake = Fake {
+            similar: HashMap::from([("seed".into(), Answer::Fail)]),
+            ..Fake::default()
+        };
+        let err = mix(&fake, &[seed_song("seed", None, None)])
+            .await
+            .expect_err("the server is down");
+        assert_eq!(
+            err.to_string(),
+            "1 request to the server failed and no songs were found"
+        );
     }
 
     // ---- Plans ---------------------------------------------------------

@@ -2331,6 +2331,30 @@ impl AppService {
             .collect()
     }
 
+    /// Resolve an instant mix like the rows the user picked (a row menu's
+    /// Instant Mix: one row or a multi-selection, of any kind) against the
+    /// active libraries, WITHOUT touching the queue or playback
+    /// ([`resolve_picked_mix`]). The UI plays the songs once they are here
+    /// ([`Self::play_songs`], or [`Self::continue_with_mix`] when the seed is
+    /// the song playing), so the seconds a slow similarity agent takes pass
+    /// with the queue, the Playing From header and a playing station as they
+    /// were, and a failed mix changes nothing.
+    ///
+    /// [`resolve_picked_mix`]: crate::backend::instant_mix::resolve_picked_mix
+    pub async fn resolve_instant_mix(
+        &self,
+        picked: Vec<crate::types::batch::BatchItem>,
+    ) -> Result<Vec<crate::types::song::Song>> {
+        use crate::backend::instant_mix::{ServerMixSource, mix_rng, resolve_picked_mix};
+        let library_ids = self.active_library_ids_vec();
+        let orch = self.library_orchestrator();
+        let source = ServerMixSource {
+            orch: &orch,
+            library_ids: &library_ids,
+        };
+        resolve_picked_mix(&source, picked, mix_rng()).await
+    }
+
     /// Replace the queue with an instant mix for `seeds` and play it from
     /// the first song (the dispatch [`Self::play_trawl`] uses). A
     /// queue-replacing play: the UI runs its play prologue around it.
@@ -2345,19 +2369,25 @@ impl AppService {
     }
 
     /// Keep the playing song playing and make an instant mix for `seed` the
-    /// rest of the queue: once the mix is resolved, the queue's current row
-    /// (whatever plays by then; the track can change while the server
-    /// answers) stays, every other row goes and the mix lands behind it,
-    /// without the current row's song. Decided under one queue lock from the
-    /// live cursor, so the playing row is never removed and the engine is
-    /// left alone (only the gapless prep is reset). With no current row by
-    /// then, the mix replaces the queue and plays from its first song.
-    /// Returns how many songs were added.
+    /// rest of the queue ([`Self::continue_with_mix`], once the mix is
+    /// resolved). Returns how many songs were added.
     pub async fn continue_with_instant_mix(&self, seed: crate::types::song::Song) -> Result<usize> {
+        let songs = self.resolve_seed_mix(vec![seed], &HashSet::new()).await?;
+        self.continue_with_mix(songs).await
+    }
+
+    /// Keep the playing song playing and make `songs` (a resolved mix) the
+    /// rest of the queue: the queue's current row (whatever plays by now;
+    /// the track can change while the server answers the mix) stays, every
+    /// other row goes and the songs land behind it, without the current
+    /// row's song. Decided under one queue lock from the live cursor, so the
+    /// playing row is never removed and the engine is left alone (only the
+    /// gapless prep is reset). With no current row, the songs replace the
+    /// queue and play from the first. Returns how many songs were added.
+    pub async fn continue_with_mix(&self, songs: Vec<crate::types::song::Song>) -> Result<usize> {
         use crate::{
             backend::instant_mix::NOTHING_SIMILAR_ERROR, services::queue::KeepCurrentAppend,
         };
-        let songs = self.resolve_seed_mix(vec![seed], &HashSet::new()).await?;
         match self.queue_service.keep_current_and_append(songs).await {
             KeepCurrentAppend::Appended { added, effect } => {
                 effect.apply_to(&self.audio_engine()).await;
@@ -4046,6 +4076,78 @@ mod tests {
         assert_eq!(ids[0], "b", "the playing song stays, first");
         assert_eq!(ids[1], "m0");
         assert!(!ids[1..].contains(&"b".to_owned()), "never the seed");
+        let qm = app.queue().queue_manager();
+        let qm = qm.lock().await;
+        assert_eq!(qm.entry_id_at(0), playing_entry, "the same row");
+        assert_eq!(qm.current_index(), Some(0));
+        drop(qm);
+        drop(app);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    /// A row menu's mix resolves without touching the queue: the UI plays
+    /// it only once it is here.
+    #[tokio::test]
+    async fn resolve_instant_mix_leaves_the_queue_alone() {
+        use crate::{backend::instant_mix::NO_SEEDS_ERROR, types::batch::BatchItem};
+        let (_server, app, db_path) = instant_mix_app("al1").await;
+        let queue: Vec<Song> = ["a", "b", "c"]
+            .iter()
+            .map(|id| Song::test_default(id, id))
+            .collect();
+        let effect = app.queue().set_queue(queue, Some(1)).await;
+        effect.apply_to(&app.audio_engine()).await;
+
+        // Spawned: the UI runs it through `shell_task` (`Send + 'static`).
+        let songs = tokio::spawn({
+            let app = app.clone();
+            async move {
+                app.resolve_instant_mix(vec![BatchItem::Album("al1".into())])
+                    .await
+            }
+        })
+        .await
+        .expect("join")
+        .expect("mix");
+
+        assert_eq!(songs.len(), INSTANT_MIX_TRACKS);
+        assert_eq!(songs[0].id, "m0");
+        assert_eq!(queue_song_ids(&app).await, ["a", "b", "c"], "untouched");
+        assert_eq!(
+            app.queue().queue_manager().lock().await.current_index(),
+            Some(1)
+        );
+
+        let err = app
+            .resolve_instant_mix(Vec::new())
+            .await
+            .expect_err("no rows");
+        assert_eq!(err.to_string(), NO_SEEDS_ERROR);
+        drop(app);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    /// A resolved mix lands behind whatever plays when it arrives, minus
+    /// that song.
+    #[tokio::test]
+    async fn continue_with_mix_keeps_the_row_playing_when_the_mix_lands() {
+        let (app, db_path) = test_app().await;
+        let queue: Vec<Song> = ["a", "b", "c"]
+            .iter()
+            .map(|id| Song::test_default(id, id))
+            .collect();
+        let effect = app.queue().set_queue(queue, Some(2)).await;
+        effect.apply_to(&app.audio_engine()).await;
+        let playing_entry = app.queue().queue_manager().lock().await.entry_id_at(2);
+
+        let mix: Vec<Song> = ["x", "c", "y"]
+            .iter()
+            .map(|id| Song::test_default(id, id))
+            .collect();
+        let added = app.continue_with_mix(mix).await.expect("lands");
+
+        assert_eq!(added, 2, "the playing song is not added again");
+        assert_eq!(queue_song_ids(&app).await, ["c", "x", "y"]);
         let qm = app.queue().queue_manager();
         let qm = qm.lock().await;
         assert_eq!(qm.entry_id_at(0), playing_entry, "the same row");
