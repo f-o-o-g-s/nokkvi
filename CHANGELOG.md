@@ -22,6 +22,9 @@ All notable changes to this project will be documented in this file.
 - `nokkvi now-playing` shows what's playing as a desktop notification, with every notification setting off and in Private Mode too.
 
 ### Changed
+- Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.
+- A toast says an Instant Mix is being built until it plays.
+- An Instant Mix that is ready after you started something else is dropped, where it replaced what you had just played.
 
 ### Fixed
 
@@ -43,6 +46,8 @@ All notable changes to this project will be documented in this file.
 - While a library play started from a radio station loads, the player bar and MPRIS name the station, not your last queue song.
 - Switching from a radio station back to the queue no longer resets the queue song's listening time, which could lose its scrobble.
 - With Auto-Follow Playing off, sorting the queue centres the playing row when the same song is queued twice.
+- An Instant Mix that finds nothing no longer clears the Playing From header or stops a running queue load.
+- Instant Mix says when the server failed its requests, where it reported that no similar songs were found.
 
 ### Removed
 

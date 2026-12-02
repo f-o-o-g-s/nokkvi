@@ -2131,6 +2131,10 @@ impl Nokkvi {
         self.artist_recs.reset_for_session();
         self.album_info.reset_for_session();
         self.harbour.reset_for_session();
+        // A mix being built ends with the session: its answer is dropped, so
+        // nothing else would take the sticky toast down.
+        self.toast
+            .dismiss_key(crate::update::instant_mix::BUILDING_TOAST_KEY);
         self.trawl.reset_for_session();
         self.drop_active_playlist_context();
         self.queue_current = crate::state::QueueCurrent::default();

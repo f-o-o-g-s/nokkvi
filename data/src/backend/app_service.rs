@@ -2298,11 +2298,14 @@ impl AppService {
     // =========================================================================
     // Instant Mix Methods
     //
-    // An instant mix is songs LIKE a few seed songs, never the seeds
-    // themselves: `backend::instant_mix::resolve_instant_mix` walks each
-    // seed's similar-songs ladder, merges one per seed around and cuts to
-    // `INSTANT_MIX_TRACKS`. The UI picks the seeds
-    // (`types::instant_mix::pick_instant_mix_seeds`).
+    // An instant mix is songs LIKE a few seeds, never the seeds themselves:
+    // `backend::instant_mix` walks each seed's similar-songs ladder, merges
+    // one per seed around and cuts to `INSTANT_MIX_TRACKS`. A mix that plays
+    // is resolved first (`resolve_instant_mix`) and played by the UI once it
+    // is here (`play_songs`, or `continue_with_mix` behind a playing seed);
+    // Harbour's Shift+A resolves and appends in one go
+    // (`add_instant_mix_to_queue`, seeds from
+    // `types::instant_mix::pick_instant_mix_seeds`).
     // =========================================================================
 
     /// Resolve an instant mix for `seeds` against the active libraries,
@@ -2353,27 +2356,6 @@ impl AppService {
             library_ids: &library_ids,
         };
         resolve_picked_mix(&source, picked, mix_rng()).await
-    }
-
-    /// Replace the queue with an instant mix for `seeds` and play it from
-    /// the first song (the dispatch [`Self::play_trawl`] uses). A
-    /// queue-replacing play: the UI runs its play prologue around it.
-    pub async fn play_instant_mix(&self, seeds: Vec<crate::types::song::Song>) -> Result<()> {
-        let songs = self.resolve_seed_mix(seeds, &HashSet::new()).await?;
-        self.dispatch_shuffled(
-            SongSource::Preloaded(songs),
-            QueueVerb::Play(StartPosition::First),
-            OneShotShuffle::None,
-        )
-        .await
-    }
-
-    /// Keep the playing song playing and make an instant mix for `seed` the
-    /// rest of the queue ([`Self::continue_with_mix`], once the mix is
-    /// resolved). Returns how many songs were added.
-    pub async fn continue_with_instant_mix(&self, seed: crate::types::song::Song) -> Result<usize> {
-        let songs = self.resolve_seed_mix(vec![seed], &HashSet::new()).await?;
-        self.continue_with_mix(songs).await
     }
 
     /// Keep the playing song playing and make `songs` (a resolved mix) the
@@ -4027,35 +4009,27 @@ mod tests {
     async fn instant_mix_verbs_spawn_and_refuse_an_empty_seed_list() {
         use crate::backend::instant_mix::NO_SEEDS_ERROR;
         let (app, db_path) = test_app().await;
-        let play = tokio::spawn({
+        let resolve = tokio::spawn({
             let app = app.clone();
-            async move { app.play_instant_mix(Vec::new()).await }
+            async move { app.resolve_instant_mix(Vec::new()).await }
         });
         let add = tokio::spawn({
             let app = app.clone();
             async move { app.add_instant_mix_to_queue(Vec::new()).await }
         });
-        let cont = tokio::spawn({
-            let app = app.clone();
-            async move {
-                app.continue_with_instant_mix(Song::test_default("s", "S"))
-                    .await
-            }
-        });
-        let play = play.await.expect("join").expect_err("no seeds");
-        assert_eq!(play.to_string(), NO_SEEDS_ERROR);
+        let resolve = resolve.await.expect("join").expect_err("no seeds");
+        assert_eq!(resolve.to_string(), NO_SEEDS_ERROR);
         let add = add.await.expect("join").expect_err("no seeds");
         assert_eq!(add.to_string(), NO_SEEDS_ERROR);
-        // One seed but no session: every rung fails, so nothing is found.
-        assert!(cont.await.expect("join").is_err());
         drop(app);
         let _ = std::fs::remove_file(&db_path);
     }
 
-    /// Continue with an instant mix keeps the playing row (the very entry)
-    /// and makes the mix the rest of the queue, without the seed.
+    /// A mix resolved for the playing song lands behind it: the very row
+    /// stays, and the mix never holds the seed.
     #[tokio::test]
-    async fn continue_with_instant_mix_keeps_the_playing_row() {
+    async fn a_mix_for_the_playing_song_keeps_its_row() {
+        use crate::types::batch::BatchItem;
         let (_server, app, db_path) = instant_mix_app("b").await;
         let queue: Vec<Song> = ["a", "b", "c"]
             .iter()
@@ -4065,10 +4039,12 @@ mod tests {
         effect.apply_to(&app.audio_engine()).await;
         let playing_entry = app.queue().queue_manager().lock().await.entry_id_at(1);
 
-        let added = app
-            .continue_with_instant_mix(Song::test_default("b", "b"))
+        let seed = app.queue_song("b").await.expect("queued");
+        let mix = app
+            .resolve_instant_mix(vec![BatchItem::Song(Box::new(seed))])
             .await
             .expect("mix");
+        let added = app.continue_with_mix(mix).await.expect("lands");
 
         assert_eq!(added, INSTANT_MIX_TRACKS);
         let ids = queue_song_ids(&app).await;

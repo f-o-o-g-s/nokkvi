@@ -426,7 +426,7 @@ pub(crate) const INSTANT_MIX_ICON: &str = "assets/icons/sparkles.svg";
 pub(crate) const INSTANT_MIX_TITLE: &str = "Instant Mix";
 
 /// The queue song playing now, as the Instant Mix row needs it: a mix of
-/// songs like it continues the queue (`AppService::continue_with_instant_mix`).
+/// songs like it continues the queue (`AppService::continue_with_mix`).
 /// Built by `Nokkvi::instant_mix_playing` only while a queue song plays
 /// (not paused, not stopped, not internet radio).
 #[derive(Debug, Clone, PartialEq, Eq)]

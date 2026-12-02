@@ -37,6 +37,7 @@ mod frame;
 mod general;
 mod harbour;
 mod hotkeys;
+mod instant_mix;
 mod ipc;
 mod library;
 mod library_refresh;

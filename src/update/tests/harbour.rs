@@ -3750,8 +3750,17 @@ fn instant_mix_subtitle_reads_building_in_both_cases() {
     assert_eq!(instant_mix_subtitle_of(&app), "Building…");
 }
 
+/// The sticky toast a build shows until its answer lands.
+fn building_toast(app: &crate::Nokkvi) -> Option<String> {
+    app.toast
+        .toasts
+        .iter()
+        .find(|t| t.key.as_deref() == Some(crate::update::instant_mix::BUILDING_TOAST_KEY))
+        .map(|t| t.message.clone())
+}
+
 #[test]
-fn enter_on_the_seeds_case_starts_a_queue_replacing_play() {
+fn enter_on_the_seeds_case_starts_a_build_and_touches_nothing_else() {
     let mut app = test_app();
     app.harbour.instant_mix_seeds = mix_seeds(3);
     seed_radio_playback(&mut app);
@@ -3761,19 +3770,22 @@ fn enter_on_the_seeds_case_starts_a_queue_replacing_play() {
     press_enter(&mut app);
 
     assert!(app.harbour.instant_mix_building, "the row is busy");
-    assert!(
-        matches!(app.active_playback, crate::state::ActivePlayback::Queue),
-        "the play prologue ran: radio hands over to the queue"
+    assert_eq!(
+        building_toast(&app).as_deref(),
+        Some("Building an Instant Mix like 3 songs…")
     );
     assert!(
-        app.active_playlist_info.is_none(),
-        "the old Playing From header goes with the queue it named"
+        matches!(app.active_playback, crate::state::ActivePlayback::Radio(_)),
+        "the station plays on until the mix is ready to replace it"
     );
-    assert!(app.toast.toasts.is_empty(), "no toast until it settles");
+    assert!(
+        app.active_playlist_info.is_some(),
+        "the Playing From header stays with the queue it names"
+    );
 }
 
 #[test]
-fn enter_on_the_playing_case_starts_a_continue_and_drops_the_playlist_header() {
+fn enter_on_the_playing_case_asks_for_the_playing_song() {
     let mut app = test_app();
     play_queue_song(&mut app, "Night Drive", "Kavinsky");
     app.active_playlist_info = Some(some_playlist_context());
@@ -3782,10 +3794,24 @@ fn enter_on_the_playing_case_starts_a_continue_and_drops_the_playlist_header() {
     press_enter(&mut app);
 
     assert!(app.harbour.instant_mix_building, "the row is busy");
+    assert_eq!(
+        building_toast(&app).as_deref(),
+        Some("Building an Instant Mix like 'Night Drive'…")
+    );
     assert!(
-        app.active_playlist_info.is_none(),
-        "everything after the playing song is replaced, so the playlist \
-         label no longer names the queue"
+        app.active_playlist_info.is_some(),
+        "nothing is replaced until the mix lands"
+    );
+}
+
+#[test]
+fn the_playing_cases_mix_keeps_the_song_playing() {
+    let mut app = test_app();
+    let song_id = play_queue_song(&mut app, "Night Drive", "Kavinsky");
+    let request = crate::app_message::MixRequest::for_queue_song(song_id, "Night Drive");
+    assert!(
+        app.mix_ticket(&request).keeps_playing,
+        "the landing keeps the playing row and replaces the rest"
     );
 }
 

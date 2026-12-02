@@ -937,6 +937,155 @@ pub enum FindMessage {
     ),
 }
 
+/// What an Instant Mix is asked to be like: the rows the user picked, and
+/// the words a toast names them with.
+#[derive(Debug, Clone)]
+pub(crate) struct MixRequest {
+    pub seeds: MixSeeds,
+    /// What follows "like" in a toast: one row by its quoted name
+    /// (`'Blue Train'`), several by count (`3 albums`).
+    pub like: String,
+}
+
+/// The rows an Instant Mix is built from.
+#[derive(Debug, Clone)]
+pub(crate) enum MixSeeds {
+    /// Library rows of any kind: songs, albums, artists, genres, playlists.
+    Items(Vec<nokkvi_data::types::batch::BatchItem>),
+    /// Queue songs by id. The UI holds only projected queue rows; the
+    /// backend reads each full `Song` from the queue's pool when the mix is
+    /// resolved (`AppService::queue_song`).
+    QueueSongs(Vec<String>),
+}
+
+impl MixSeeds {
+    pub(crate) fn is_empty(&self) -> bool {
+        match self {
+            Self::Items(items) => items.is_empty(),
+            Self::QueueSongs(ids) => ids.is_empty(),
+        }
+    }
+
+    /// Whether the seeds are exactly one song, the one with `song_id`.
+    pub(crate) fn is_only_song(&self, song_id: &str) -> bool {
+        use nokkvi_data::types::batch::BatchItem;
+        match self {
+            Self::Items(items) => {
+                matches!(&items[..], [BatchItem::Song(song)] if song.id == song_id)
+            }
+            Self::QueueSongs(ids) => matches!(&ids[..], [id] if id == song_id),
+        }
+    }
+}
+
+impl MixRequest {
+    /// A request for the rows a library menu resolved, each with the label
+    /// its Trawl chip would carry. No rows, no request.
+    pub(crate) fn from_seeds(seeds: Vec<nokkvi_data::types::trawl::TrawlSeed>) -> Option<Self> {
+        use nokkvi_data::{types::trawl::TrawlSeedKind, utils::noun::Noun};
+        let like = match &seeds[..] {
+            [] => return None,
+            [one] => format!("'{}'", one.label),
+            [first, rest @ ..] => {
+                let kind = first.key().0;
+                let noun = if rest.iter().all(|seed| seed.key().0 == kind) {
+                    match kind {
+                        TrawlSeedKind::Song => Noun::SONG,
+                        TrawlSeedKind::Album => Noun::ALBUM,
+                        TrawlSeedKind::Artist => Noun::ARTIST,
+                        TrawlSeedKind::Genre => Noun::GENRE,
+                        TrawlSeedKind::Playlist => Noun::PLAYLIST,
+                    }
+                } else {
+                    Noun::ITEM
+                };
+                noun.count(seeds.len())
+            }
+        };
+        Some(Self {
+            seeds: MixSeeds::Items(seeds.into_iter().map(|seed| seed.item).collect()),
+            like,
+        })
+    }
+
+    /// A request for one queue song, named by its title.
+    pub(crate) fn for_queue_song(song_id: String, title: &str) -> Self {
+        Self {
+            seeds: MixSeeds::QueueSongs(vec![song_id]),
+            like: format!("'{title}'"),
+        }
+    }
+}
+
+/// What a mix's landing needs to know about its ask
+/// (`Nokkvi::mix_ticket`).
+#[derive(Debug, Clone)]
+pub struct MixTicket {
+    /// The seeds' name ([`MixRequest::like`]).
+    pub like: String,
+    /// The one seed is the queue song that was playing at the ask: it keeps
+    /// playing and the mix replaces the rest of the queue.
+    pub keeps_playing: bool,
+    /// The view the user asked from. Still there when the mix lands, they
+    /// go to the Queue as after any play; gone elsewhere, they stay.
+    pub asked_from: View,
+    /// `PlaybackState::play_attempt` at the ask: a play started since has
+    /// outrun the mix.
+    pub play_attempt: u64,
+    /// The station tuned in at the ask (stream URL): another one since has
+    /// outrun the mix.
+    pub station: Option<String>,
+}
+
+/// How a mix's resolve ended.
+#[derive(Debug, Clone)]
+pub enum MixOutcome {
+    /// The mix, and the song that leads it: a mix asked for one song plays
+    /// that song first (unless it is the one playing, which stays).
+    Songs {
+        lead: Option<Box<nokkvi_data::types::song::Song>>,
+        songs: Vec<nokkvi_data::types::song::Song>,
+    },
+    /// The server answered and nothing was similar.
+    NothingFound,
+    /// The server rejected the session.
+    SessionExpired,
+    /// Anything else, as text for the toast.
+    Failed(String),
+}
+
+/// The songs a resolved mix plays: its lead, when it has one, then the mix.
+pub(crate) type ResolvedMixSongs = (
+    Option<nokkvi_data::types::song::Song>,
+    Vec<nokkvi_data::types::song::Song>,
+);
+
+impl MixOutcome {
+    pub(crate) fn of(result: anyhow::Result<ResolvedMixSongs>) -> Self {
+        use nokkvi_data::{backend::instant_mix::NOTHING_SIMILAR_ERROR, types::error::NokkviError};
+        match result {
+            Ok((lead, songs)) => Self::Songs {
+                lead: lead.map(Box::new),
+                songs,
+            },
+            Err(e) if NokkviError::is_unauthorized(&e) => Self::SessionExpired,
+            Err(e) if e.root_cause().to_string() == NOTHING_SIMILAR_ERROR => Self::NothingFound,
+            Err(e) => Self::Failed(e.to_string()),
+        }
+    }
+}
+
+/// Instant Mix messages, namespaced under `Message::InstantMix(..)`
+/// (`update/instant_mix.rs`).
+#[derive(Debug, Clone)]
+pub enum InstantMixMessage {
+    /// A mix's resolve landed. Session-scoped through `shell_task`.
+    Resolved {
+        ticket: MixTicket,
+        outcome: MixOutcome,
+    },
+}
+
 /// Cross-cutting split-view shell control messages — playlist edit mode,
 /// browsing-panel toggle, pane focus, and save flow. Handled by
 /// `update/browsing_panel.rs`.
@@ -2080,6 +2229,9 @@ pub enum Message {
 
     // --- Similar Songs (cross-cutting find/load — distinct from Message::Similar per-view) ---
     Find(FindMessage),
+
+    // --- Instant Mix (a mix like the picked rows, resolved and then played) ---
+    InstantMix(InstantMixMessage),
 
     // --- IPC (nokkvi-ipc workspace crate; see services::ipc + update::ipc) ---
     /// A request arrived over the Unix-socket IPC channel. The wrapper

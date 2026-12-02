@@ -7,7 +7,8 @@
 //! - M4: card / genre play actions.
 //! - M5: the whole-library search fan-out + grouped results.
 //! - Later: the Random block's one-press draws (`play_random_kind`), and the
-//!   Instant Mix row (`play_instant_mix_row`, `add_instant_mix_row_to_queue`).
+//!   Instant Mix row (`play_instant_mix_row`, which asks through the shared
+//!   `update/instant_mix.rs` path, and `add_instant_mix_row_to_queue`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -399,13 +400,6 @@ pub(super) fn random_kind_batch_payload(
     }
 }
 
-/// Wrap an Instant Mix build's outcome so its arrival clears the row's busy
-/// flag first (`HarbourLoaderMessage::InstantMixSettled`). A fn item, so it
-/// passes as the `settle` hook of `queue_play_task_settled` as is.
-fn instant_mix_settled(then: Message) -> Message {
-    Message::HarbourLoader(HarbourLoaderMessage::InstantMixSettled(Box::new(then)))
-}
-
 /// The message an Instant Mix add (Shift+A on the row) ends on: the count
 /// toast with a queue reload, as the entity adds do; a rejected session
 /// drops to login; "every song is already queued" is a warn (nothing went
@@ -440,19 +434,6 @@ pub(crate) fn instant_mix_added_message(result: anyhow::Result<usize>) -> Messag
             )))
         }
     }
-}
-
-/// The playing song's full `Song` for an Instant Mix seed, from the queue's
-/// song pool (the UI holds only projected rows). A song that left the queue
-/// since the row was drawn leaves nothing to mix from.
-async fn queued_mix_seed(
-    shell: &AppService,
-    song_id: &str,
-) -> anyhow::Result<nokkvi_data::types::song::Song> {
-    shell
-        .queue_song(song_id)
-        .await
-        .ok_or_else(|| anyhow::anyhow!(nokkvi_data::backend::instant_mix::NO_SEEDS_ERROR))
 }
 
 /// What an Instant Mix add seeds from, captured when Shift+A is pressed.
@@ -1032,50 +1013,37 @@ impl Nokkvi {
         }
     }
 
-    /// Enter on the Instant Mix row. A playing queue song keeps playing and
-    /// a mix of songs like it replaces the rest of the queue
-    /// (`continue_with_instant_mix`); otherwise the pre-drawn seeds' mix
-    /// replaces the queue (`play_instant_mix`). Both are queue-replacing
-    /// plays through the shared prologue: the continue drops every queued
-    /// row but the playing one, so the old Playing From header and a
-    /// still-running progressive load go as for any play, and the backend
-    /// falls back to a fresh play when nothing is current by the time the
-    /// server answers. Both land on the Queue view (whose entry reloads the
-    /// queue). The row stays busy until the outcome settles, whatever it
-    /// is; a press while busy does nothing.
+    /// Enter on the Instant Mix row: the shared Instant Mix path
+    /// (`Nokkvi::start_instant_mix`), asked for the playing queue song or for
+    /// the pre-drawn seeds. The mix is resolved first and nothing else
+    /// changes until it lands; then a playing seed keeps playing with the
+    /// mix as the rest of the queue, and the seeds' mix replaces the queue.
+    /// Both land on the Queue view. The row stays busy until the outcome
+    /// settles, whatever it is; a press while busy does nothing.
     fn play_instant_mix_row(&mut self, from: crate::views::harbour::MixFrom) -> Task<Message> {
-        use crate::views::harbour::MixFrom;
+        use crate::{app_message::MixRequest, views::harbour::MixFrom};
 
         if let Some(task) = self.instant_mix_gate(&from) {
             return task;
         }
-        let to_queue = || Message::Navigation(NavigationMessage::SwitchView(View::Queue));
-        match from {
+        let request = match from {
             // Stopped by the gate above; kept as the defensive answer.
-            MixFrom::Nothing => self.instant_mix_nothing_toast(),
+            MixFrom::Nothing => None,
             MixFrom::Playing(playing) => {
-                self.harbour.instant_mix_building = true;
-                let song_id = playing.song_id;
-                self.queue_play_task_settled(
-                    move |shell| async move {
-                        let seed = queued_mix_seed(&shell, &song_id).await?;
-                        shell.continue_with_instant_mix(seed).await.map(|_added| ())
-                    },
-                    to_queue,
-                    "Failed to play Instant Mix".into(),
-                    instant_mix_settled,
-                )
+                Some(MixRequest::for_queue_song(playing.song_id, &playing.title))
             }
-            MixFrom::Seeds => {
-                self.harbour.instant_mix_building = true;
-                let seeds = self.harbour.instant_mix_seeds.clone();
-                self.queue_play_task_settled(
-                    move |shell| async move { shell.play_instant_mix(seeds).await },
-                    to_queue,
-                    "Failed to play Instant Mix".into(),
-                    instant_mix_settled,
-                )
-            }
+            MixFrom::Seeds => MixRequest::from_seeds(
+                self.harbour
+                    .instant_mix_seeds
+                    .iter()
+                    .cloned()
+                    .map(nokkvi_data::types::trawl::TrawlSeed::from_song)
+                    .collect(),
+            ),
+        };
+        match request {
+            Some(request) => self.start_instant_mix(request),
+            None => self.instant_mix_nothing_toast(),
         }
     }
 
@@ -1102,12 +1070,16 @@ impl Nokkvi {
         self.shell_task(
             move |shell| async move {
                 let seeds = match seeds {
-                    MixSeeds::Playing(song_id) => vec![queued_mix_seed(&shell, &song_id).await?],
+                    MixSeeds::Playing(song_id) => {
+                        vec![crate::update::instant_mix::queued_mix_seed(&shell, &song_id).await?]
+                    }
                     MixSeeds::Picks(seeds) => seeds,
                 };
                 shell.add_instant_mix_to_queue(seeds).await
             },
-            |result| instant_mix_settled(instant_mix_added_message(result)),
+            |result| {
+                crate::update::instant_mix::instant_mix_settled(instant_mix_added_message(result))
+            },
         )
     }
 

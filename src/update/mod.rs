@@ -61,6 +61,7 @@ mod genres;
 mod harbour;
 mod hotkeys;
 mod info_modal;
+pub(crate) mod instant_mix;
 mod ipc;
 mod library_filter;
 mod library_refresh;
@@ -835,6 +836,7 @@ impl Nokkvi {
             // -----------------------------------------------------------------
             Message::Similar(msg) => self.handle_similar_message(msg),
             Message::Find(msg) => self.handle_find_message(msg),
+            Message::InstantMix(msg) => self.handle_instant_mix_message(msg),
 
             // -----------------------------------------------------------------
             // Per-Frame Tick
