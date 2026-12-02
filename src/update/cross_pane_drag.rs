@@ -286,6 +286,13 @@ impl Nokkvi {
 
     /// Mouse released — check if drop is over queue pane, trigger add-to-queue at drop position.
     pub(crate) fn handle_cross_pane_drag_released(&mut self) -> Task<Message> {
+        // A bar carried by its handle in the layout editor lands here too:
+        // this is the one window-level release the app listens to.
+        if let Some(task) = self.release_carried_chrome(self.cross_pane_drag.last_cursor_position) {
+            self.cross_pane_drag.clear_press_tracking();
+            self.cross_pane_drag.active = None;
+            return task;
+        }
         // Clear press state regardless
         self.cross_pane_drag.clear_press_tracking();
 

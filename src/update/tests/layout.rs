@@ -2,13 +2,16 @@
 //! pages are sized inside panes, and the layout editor's handlers.
 
 use iced::widget::pane_grid::{Direction, ResizeEvent};
-use nokkvi_data::types::pane_layout::{PaneLayout, PaneView, PanelKind, SplitAxis};
+use nokkvi_data::types::pane_layout::{
+    Chrome, ChromeDock, ChromeEdge, PaneLayout, PaneView, PanelKind, SplitAxis,
+};
 
 use crate::{
     View,
     app_message::{LayoutMessage, Message},
     state::{EDIT_BANNER_HEIGHT, PANE_SPACING, PANE_TITLE_HEIGHT},
     test_helpers::*,
+    update::layout::ChromePlace,
     views::{BrowsingPanel, BrowsingView},
 };
 
@@ -233,7 +236,7 @@ fn stacked_panes_share_the_height() {
 }
 
 #[test]
-fn the_editor_takes_its_banner_and_title_bars_out_of_the_panes() {
+fn the_editor_takes_its_banner_title_bars_and_bar_handles_out_of_the_panes() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
     let before = app.view_box(View::Queue);
@@ -242,9 +245,11 @@ fn the_editor_takes_its_banner_and_title_bars_out_of_the_panes() {
     assert!(app.layout.editing);
     let editing = app.view_box(View::Queue);
     assert_eq!(editing.width, before.width);
+    // The banner, the pane's own title bar, and the handle on each of the
+    // two bars along the window's edges.
     assert_eq!(
         editing.height,
-        before.height - EDIT_BANNER_HEIGHT - PANE_TITLE_HEIGHT
+        before.height - EDIT_BANNER_HEIGHT - 3.0 * PANE_TITLE_HEIGHT
     );
 
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
@@ -1235,4 +1240,485 @@ fn the_layout_report_lists_each_pane() {
     assert_eq!(panes[0]["focused"], true);
     assert_eq!(panes[1]["panel"], "queue");
     assert_eq!(panes[1]["view"], "Queue");
+}
+
+// ============================================================================
+// The bars: the player bar and the top navigation, docked by the layout
+// ============================================================================
+
+fn bar_height(chrome: Chrome) -> f32 {
+    crate::Nokkvi::chrome_height(chrome)
+}
+
+/// Carry `chrome` by its handle to `at` (a window position) and let go.
+fn carry_bar(app: &mut crate::Nokkvi, chrome: Chrome, at: iced::Point) {
+    let _ = app.update(Message::Layout(LayoutMessage::ChromeGrabbed(chrome)));
+    let _ = app.update(Message::CrossPaneDrag(
+        crate::app_message::CrossPaneDragMessage::Moved(at),
+    ));
+    let _ = app.update(Message::CrossPaneDrag(
+        crate::app_message::CrossPaneDragMessage::Released,
+    ));
+}
+
+/// The centre of the top or bottom quarter of `kind`'s pane, in the window.
+fn pane_edge_point(app: &crate::Nokkvi, kind: PanelKind, edge: ChromeEdge) -> iced::Point {
+    let origin = app.layout_grid_origin();
+    let region = app.layout.regions(app.layout_grid_size())[&pane(app, kind)];
+    let y = match edge {
+        ChromeEdge::Top => region.y + region.height * 0.25,
+        ChromeEdge::Bottom => region.y + region.height * 0.75,
+    };
+    iced::Point::new(origin.x + region.center_x(), origin.y + y)
+}
+
+#[test]
+fn the_bars_start_where_they_always_were() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let app = app_with_layout(View::Albums, "row(50, main, queue)");
+
+    assert_eq!(
+        app.chrome_place(Chrome::NavBar),
+        ChromePlace::Window(ChromeEdge::Top)
+    );
+    assert_eq!(
+        app.chrome_place(Chrome::PlayerBar),
+        ChromePlace::Window(ChromeEdge::Bottom)
+    );
+    assert!(app.chrome_at_home());
+    let bar = app.chrome_rect(Chrome::PlayerBar);
+    assert_eq!(bar.y + bar.height, app.window.height);
+    assert_eq!(bar.width, app.window.width);
+    assert_eq!(app.chrome_rect(Chrome::NavBar).y, 0.0);
+    assert_eq!(
+        app.layout_grid_origin().y,
+        bar_height(Chrome::NavBar),
+        "the grid starts under the top chrome"
+    );
+    assert_eq!(app.bottom_chrome_reserve(), bar_height(Chrome::PlayerBar));
+}
+
+#[test]
+fn a_bar_on_the_other_window_edge_moves_the_panes_and_keeps_their_size() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let home = app_with_layout(View::Albums, "row(50, main, queue)");
+    let app = app_with_layout(View::Albums, "over(row(50, main, queue), player-bar)");
+
+    assert_eq!(
+        app.chrome_place(Chrome::PlayerBar),
+        ChromePlace::Window(ChromeEdge::Top)
+    );
+    assert_eq!(app.layout_grid_size(), home.layout_grid_size());
+    assert_eq!(app.view_box(View::Queue), home.view_box(View::Queue));
+    // The navigation is the outer bar on a shared edge.
+    assert_eq!(
+        app.chrome_rect(Chrome::PlayerBar).y,
+        bar_height(Chrome::NavBar)
+    );
+    assert_eq!(
+        app.layout_grid_origin().y,
+        bar_height(Chrome::NavBar) + bar_height(Chrome::PlayerBar)
+    );
+    // Nothing is docked along the bottom: what rides on the player bar
+    // rides on the window's edge.
+    assert_eq!(app.window_chrome_height(ChromeEdge::Bottom), 0.0);
+    assert_eq!(app.bottom_chrome_reserve(), 0.0);
+}
+
+#[test]
+fn a_bar_on_a_pane_takes_its_room_from_that_pane_alone() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let home = app_with_layout(View::Albums, "row(50, main, queue)");
+    let app = app_with_layout(View::Albums, "row(50, main, under(queue, player-bar))");
+    let player = bar_height(Chrome::PlayerBar);
+
+    assert_eq!(
+        app.chrome_place(Chrome::PlayerBar),
+        ChromePlace::Pane(pane(&app, QUEUE), ChromeEdge::Bottom)
+    );
+    // The grid runs to the window's bottom edge now.
+    assert_eq!(
+        app.layout_grid_size().height,
+        home.layout_grid_size().height + player
+    );
+    // The queue's page is the size it was; the main view gained the bar's.
+    assert_eq!(app.view_box(View::Queue), home.view_box(View::Queue));
+    assert_eq!(
+        app.view_box(View::Albums).height,
+        home.view_box(View::Albums).height + player
+    );
+    // The bar is as wide as the pane, at its bottom edge.
+    let region = app.layout.regions(app.layout_grid_size())[&pane(&app, QUEUE)];
+    let bar = app.chrome_rect(Chrome::PlayerBar);
+    assert_eq!(bar.x, region.x);
+    assert_eq!(bar.width, region.width);
+    assert_eq!(bar.y + bar.height, app.window.height);
+    assert_eq!(app.chrome_pane_width(Chrome::PlayerBar), Some(region.width));
+    // What rides on the bar rides on it there, across the pane.
+    let span = app.bottom_chrome_span();
+    assert_eq!((span.left, span.width), (region.x, region.width));
+    assert_eq!(app.bottom_chrome_reserve(), player);
+}
+
+#[test]
+fn two_bars_on_one_pane_edge_stack_with_the_navigation_outside() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let top = app_with_layout(
+        View::Albums,
+        "row(50, main, over(over(queue, nav), player-bar))",
+    );
+    assert_eq!(top.layout_grid_origin().y, 0.0);
+    assert_eq!(top.chrome_rect(Chrome::NavBar).y, 0.0);
+    assert_eq!(
+        top.chrome_rect(Chrome::PlayerBar).y,
+        bar_height(Chrome::NavBar)
+    );
+
+    let bottom = app_with_layout(
+        View::Albums,
+        "row(50, main, under(under(queue, nav), player-bar))",
+    );
+    let nav = bottom.chrome_rect(Chrome::NavBar);
+    let player = bottom.chrome_rect(Chrome::PlayerBar);
+    assert_eq!(nav.y + nav.height, bottom.window.height);
+    assert_eq!(player.y + player.height, nav.y);
+    // The over-cover layers stop where the pane's panel does, above both.
+    assert_eq!(bottom.over_cover_pane_floor(), Some(player.y));
+}
+
+#[test]
+fn a_bar_on_a_pane_goes_home_while_the_panes_are_not_drawn() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(50, main, under(queue, player-bar))");
+
+    let _ = app.handle_switch_view(View::Settings);
+    assert!(!app.layout_active());
+    assert!(app.chrome_at_home());
+    assert_eq!(app.chrome_pane_width(Chrome::PlayerBar), None);
+    assert_eq!(app.bottom_chrome_reserve(), bar_height(Chrome::PlayerBar));
+
+    let _ = app.handle_close_settings();
+    assert!(!app.chrome_at_home());
+
+    // Theater Mode draws its own bar.
+    app.theater.active = true;
+    assert!(app.chrome_at_home());
+}
+
+#[test]
+fn a_bar_on_a_window_edge_stays_there_behind_settings_and_ends_the_lowered_bar() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "over(main, player-bar)");
+
+    // One pane: the old single-view path, with the bar along the top.
+    assert!(!app.layout_active());
+    assert_eq!(app.settings.pane_layout, "over(main, player-bar)");
+    assert_eq!(
+        app.chrome_place(Chrome::PlayerBar),
+        ChromePlace::Window(ChromeEdge::Top)
+    );
+    assert_eq!(app.lowered_player_bar_width(), None);
+    assert_eq!(app.view_box(View::Albums), app.full_content_box());
+
+    let _ = app.handle_switch_view(View::Settings);
+    assert_eq!(
+        app.chrome_place(Chrome::PlayerBar),
+        ChromePlace::Window(ChromeEdge::Top)
+    );
+}
+
+#[test]
+fn only_the_top_navigation_moves() {
+    use nokkvi_data::types::player_settings::NavLayout;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let saved = crate::theme::nav_layout();
+    let app = app_with_layout(View::Albums, "row(50, main, under(queue, nav))");
+    assert_eq!(
+        app.chrome_place(Chrome::NavBar),
+        ChromePlace::Pane(pane(&app, QUEUE), ChromeEdge::Bottom)
+    );
+
+    crate::theme::set_nav_layout(NavLayout::Side);
+    let side = app.chrome_place(Chrome::NavBar);
+    let movable = crate::Nokkvi::chrome_movable(Chrome::NavBar);
+    crate::theme::set_nav_layout(saved);
+
+    // The sidebar stays; the strip row it leaves stays along the top.
+    assert_eq!(side, ChromePlace::Window(ChromeEdge::Top));
+    assert!(!movable);
+    // The dock is kept for when the top bar comes back.
+    assert_eq!(
+        app.layout.chrome.nav,
+        ChromeDock::Pane(QUEUE, ChromeEdge::Bottom)
+    );
+}
+
+#[test]
+fn the_editor_gives_each_bar_a_handle() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    let closed = app.layout_grid_size().height;
+    assert_eq!(app.chrome_handle_height(Chrome::PlayerBar), 0.0);
+
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+
+    assert!(app.chrome_handles_shown());
+    assert_eq!(
+        app.chrome_handle_height(Chrome::PlayerBar),
+        PANE_TITLE_HEIGHT
+    );
+    assert_eq!(
+        app.layout_grid_size().height,
+        closed - EDIT_BANNER_HEIGHT - 2.0 * PANE_TITLE_HEIGHT
+    );
+    // Each handle sits above its bar.
+    assert_eq!(app.chrome_rect(Chrome::NavBar).y, PANE_TITLE_HEIGHT);
+    let player = app.chrome_rect(Chrome::PlayerBar);
+    assert_eq!(player.y + player.height, app.window.height);
+    assert_eq!(
+        app.bottom_chrome_reserve(),
+        player.height + PANE_TITLE_HEIGHT
+    );
+}
+
+#[test]
+fn a_carried_bar_docks_on_the_edge_it_is_dropped_at() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+
+    // The top half of the queue's pane.
+    let at = pane_edge_point(&app, QUEUE, ChromeEdge::Top);
+    assert_eq!(
+        app.chrome_drop_target(at),
+        Some(ChromeDock::Pane(QUEUE, ChromeEdge::Top))
+    );
+    carry_bar(&mut app, Chrome::PlayerBar, at);
+    assert_eq!(app.layout.carrying, None);
+    assert_eq!(
+        app.layout.chrome.player_bar,
+        ChromeDock::Pane(QUEUE, ChromeEdge::Top)
+    );
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, over(queue, player-bar))"
+    );
+
+    // Its bottom half.
+    let at = pane_edge_point(&app, QUEUE, ChromeEdge::Bottom);
+    carry_bar(&mut app, Chrome::PlayerBar, at);
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, under(queue, player-bar))"
+    );
+
+    // Near the grid's top edge: the window's, over the navigation's room.
+    let origin = app.layout_grid_origin();
+    let at = iced::Point::new(origin.x + 300.0, origin.y + 10.0);
+    assert_eq!(
+        app.chrome_drop_target(at),
+        Some(ChromeDock::Window(ChromeEdge::Top))
+    );
+    carry_bar(&mut app, Chrome::PlayerBar, at);
+    assert_eq!(
+        app.settings.pane_layout,
+        "over(row(50, main, queue), player-bar)"
+    );
+
+    // The window's bottom edge is where it always was: nothing is written.
+    let at = iced::Point::new(origin.x + 300.0, app.window.height - 4.0);
+    carry_bar(&mut app, Chrome::PlayerBar, at);
+    assert_eq!(app.settings.pane_layout, "row(50, main, queue)");
+    assert!(app.layout.chrome.is_default());
+}
+
+#[test]
+fn a_bar_let_go_over_no_edge_stays_where_it_was() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(50, main, empty)");
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+
+    // An empty pane has no name a saved layout could dock on.
+    let at = pane_edge_point(&app, PanelKind::Empty, ChromeEdge::Bottom);
+    assert_eq!(app.chrome_drop_target(at), None);
+    carry_bar(&mut app, Chrome::PlayerBar, at);
+    assert!(app.layout.chrome.is_default());
+    assert_eq!(app.layout.carrying, None);
+
+    // The gap between two panes.
+    let origin = app.layout_grid_origin();
+    let main = app.layout.regions(app.layout_grid_size())[&pane(&app, PanelKind::Main)];
+    let gap = iced::Point::new(
+        origin.x + main.width + PANE_SPACING / 2.0,
+        origin.y + main.height / 2.0,
+    );
+    assert_eq!(app.chrome_drop_target(gap), None);
+}
+
+#[test]
+fn a_bar_is_carried_only_in_the_editor() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+
+    let _ = app.update(Message::Layout(LayoutMessage::ChromeGrabbed(
+        Chrome::PlayerBar,
+    )));
+    assert_eq!(app.layout.carrying, None);
+
+    // Carried, then the editor closes under it: nothing stays carried.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    let _ = app.update(Message::Layout(LayoutMessage::ChromeGrabbed(
+        Chrome::PlayerBar,
+    )));
+    assert_eq!(app.layout.carrying, Some(Chrome::PlayerBar));
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert_eq!(app.layout.carrying, None);
+
+    // Carried, then Settings opens over the panes.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    let _ = app.update(Message::Layout(LayoutMessage::ChromeGrabbed(
+        Chrome::PlayerBar,
+    )));
+    let _ = app.handle_switch_view(View::Settings);
+    let _ = app.settle_pane_layout();
+    assert_eq!(app.layout.carrying, None);
+}
+
+#[test]
+fn the_handle_button_puts_a_bar_back() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(50, main, over(queue, player-bar))");
+
+    let _ = app.update(Message::Layout(LayoutMessage::DockChrome(
+        Chrome::PlayerBar,
+        ChromeDock::Default,
+    )));
+
+    assert!(app.chrome_at_home());
+    assert_eq!(app.settings.pane_layout, "row(50, main, queue)");
+}
+
+#[test]
+fn a_bar_follows_its_pane_through_the_editor() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(50, main, under(queue, player-bar))");
+    let queue = pane(&app, QUEUE);
+
+    // Another view in the pane: the bar stays on it.
+    let _ = app.update(Message::Layout(LayoutMessage::SetPanel(queue, ALBUMS)));
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, under(albums, player-bar))"
+    );
+
+    // The pane cleared: an empty pane has no name, so the bar goes back.
+    let _ = app.update(Message::Layout(LayoutMessage::SetPanel(
+        queue,
+        PanelKind::Empty,
+    )));
+    assert_eq!(app.settings.pane_layout, "row(50, main, empty)");
+    assert!(app.layout.chrome.is_default());
+}
+
+#[test]
+fn closing_the_pane_a_bar_is_docked_on_sends_the_bar_back() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(50, main, col(50, cover, under(queue, player-bar)))",
+    );
+
+    let _ = app.update(Message::Layout(LayoutMessage::Close(pane(&app, QUEUE))));
+
+    assert_eq!(app.settings.pane_layout, "row(50, main, cover)");
+    assert!(app.chrome_at_home());
+}
+
+#[test]
+fn a_built_in_layout_leaves_the_bars_where_they_are() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "over(row(50, main, queue), player-bar)");
+
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("stack")));
+    assert_eq!(
+        app.settings.pane_layout,
+        "over(row(60, main, col(50, now-playing, queue)), player-bar)"
+    );
+
+    // Classic is one pane, and the bar still sits along the top.
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("classic")));
+    assert_eq!(app.settings.pane_layout, "over(main, player-bar)");
+
+    // A spec is taken as written.
+    let layout = app.layout_named("row(50, main, queue)").unwrap();
+    let _ = app.apply_pane_layout(&layout);
+    assert!(app.layout.chrome.is_default());
+}
+
+#[test]
+fn a_pane_too_small_for_a_bar_refuses_it() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    // The queue's pane is a fifth of the grid's height.
+    let mut app = app_with_layout(View::Albums, "col(78, main, queue)");
+    let toasts = app.toast.toasts.len();
+
+    let _ = app.update(Message::Layout(LayoutMessage::DockChrome(
+        Chrome::PlayerBar,
+        ChromeDock::Pane(QUEUE, ChromeEdge::Bottom),
+    )));
+    let _ = app.update(Message::Layout(LayoutMessage::DockChrome(
+        Chrome::NavBar,
+        ChromeDock::Pane(QUEUE, ChromeEdge::Top),
+    )));
+
+    assert!(
+        app.layout.chrome.player_bar == ChromeDock::Default
+            || app.layout.chrome.nav == ChromeDock::Default,
+        "both bars do not fit in {:?}",
+        app.layout.regions(app.layout_grid_size())[&pane(&app, QUEUE)]
+    );
+    assert_eq!(app.toast.toasts.len(), toasts + 1);
+    assert!(app.layout_active());
+}
+
+#[test]
+fn a_divider_does_not_squeeze_a_panel_out_from_under_its_bar() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "col(50, main, under(queue, player-bar))");
+    let iced::widget::pane_grid::Node::Split { id, .. } = app.layout.grid.layout().clone() else {
+        panic!("two panes are one split");
+    };
+
+    // Down to the pane's own minimum: with the bar on it the queue would
+    // keep too little, so the step is not taken.
+    let _ = app.update(Message::Layout(LayoutMessage::Resized(ResizeEvent {
+        split: id,
+        ratio: 0.78,
+    })));
+    assert_eq!(app.layout.split_ratio(id), Some(0.5));
+    assert!(app.layout_active());
+
+    // A smaller step that leaves it room is.
+    let _ = app.update(Message::Layout(LayoutMessage::Resized(ResizeEvent {
+        split: id,
+        ratio: 0.6,
+    })));
+    assert_eq!(app.layout.split_ratio(id), Some(0.6));
+}
+
+#[test]
+fn the_layout_report_lists_the_bars() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let app = app_with_layout(View::Albums, "row(50, main, under(queue, player-bar))");
+
+    let report = app.pane_layout_json();
+
+    let bars = report["bars"].as_array().expect("bars");
+    assert_eq!(bars.len(), 2);
+    assert_eq!(bars[0]["bar"], "nav");
+    assert_eq!(bars[0]["on"], "window");
+    assert_eq!(bars[0]["edge"], "top");
+    assert_eq!(bars[1]["bar"], "player-bar");
+    assert_eq!(bars[1]["on"], "queue");
+    assert_eq!(bars[1]["edge"], "bottom");
 }

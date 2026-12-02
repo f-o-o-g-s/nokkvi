@@ -11,18 +11,20 @@
 use std::time::Duration;
 
 use iced::{
-    Size, Task,
+    Point, Rectangle, Size, Task,
     widget::pane_grid::{self, Axis, Direction, Pane},
 };
-use nokkvi_data::types::pane_layout::{MAX_PANES, PaneLayout, PanelKind, SplitAxis};
+use nokkvi_data::types::pane_layout::{
+    Chrome, ChromeDock, ChromeEdge, MAX_PANES, PaneLayout, PanelKind, SplitAxis,
+};
 use tracing::{debug, warn};
 
 use crate::{
     Nokkvi, View,
     app_message::{LayoutMessage, Message},
     state::{
-        EDIT_BANNER_HEIGHT, PANE_MIN_SIZE, PANE_TITLE_HEIGHT, PaneBox, STALE_LOAD_WINDOW,
-        pane_view_of, view_of,
+        EDIT_BANNER_HEIGHT, PANE_BODY_MIN, PANE_MIN_SIZE, PANE_TITLE_HEIGHT, PaneBox,
+        STALE_LOAD_WINDOW, WINDOW_EDGE_DROP_ZONE, pane_view_of, view_of,
     },
     widgets::{player_bar::player_bar_height, slot_list::top_chrome_height},
 };
@@ -109,6 +111,31 @@ pub(crate) enum OverCoverHost {
     Radios,
 }
 
+/// Where a bar is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChromePlace {
+    /// Along the window's top or bottom edge, across the content column.
+    Window(ChromeEdge),
+    /// On the top or bottom edge of a pane of the grid, across that pane.
+    Pane(Pane, ChromeEdge),
+}
+
+impl ChromePlace {
+    pub(crate) const fn edge(self) -> ChromeEdge {
+        match self {
+            Self::Window(edge) | Self::Pane(_, edge) => edge,
+        }
+    }
+}
+
+/// The edge of the window a bar sits on unless the layout moves it.
+const fn chrome_home(chrome: Chrome) -> ChromePlace {
+    match chrome {
+        Chrome::NavBar => ChromePlace::Window(ChromeEdge::Top),
+        Chrome::PlayerBar => ChromePlace::Window(ChromeEdge::Bottom),
+    }
+}
+
 /// The narrowest pane the queue shares with the browsing panel. Below it the
 /// two would get a few hundred pixels between them, so the split view opens
 /// over the panes instead ([`Nokkvi::split_zoomed`]).
@@ -186,42 +213,355 @@ impl Nokkvi {
         let least = PANE_MIN_SIZE - 0.5;
         self.layout
             .regions(self.layout_grid_size())
-            .values()
-            .all(|region| region.width >= least && region.height >= least)
+            .iter()
+            .all(|(pane, region)| {
+                region.width >= least
+                    && region.height >= least
+                    // A pane with a bar docked on it keeps room for its panel.
+                    && self.pane_body_height(*pane, region) >= PANE_BODY_MIN - 0.5
+            })
     }
 
-    /// Height of the chrome docked above and below the content area, which
-    /// the slot-list arithmetic subtracts from a page's height itself.
+    // -------------------------------------------------------------------------
+    // The bars (the player bar, the top navigation)
+    // -------------------------------------------------------------------------
+
+    /// Whether the layout can move `chrome`. The navigation moves only as
+    /// the top bar: the sidebar and the no-nav layout stay what Settings
+    /// says (their strip row stays along the window's top edge).
+    pub(crate) fn chrome_movable(chrome: Chrome) -> bool {
+        match chrome {
+            Chrome::PlayerBar => true,
+            Chrome::NavBar => crate::theme::is_top_nav(),
+        }
+    }
+
+    /// Height of a bar: the player bar with the strip it carries, or the
+    /// chrome above the page (the top nav bar and the strip row under it).
+    pub(crate) fn chrome_height(chrome: Chrome) -> f32 {
+        match chrome {
+            Chrome::PlayerBar => player_bar_height(),
+            Chrome::NavBar => top_chrome_height(),
+        }
+    }
+
+    /// Where `chrome` goes while the pane grid is drawn. The grid's own
+    /// geometry is worked out from this, whether or not the grid is what is
+    /// drawn right now (it decides that: [`Self::layout_fits`]).
+    fn grid_chrome_place(&self, chrome: Chrome) -> ChromePlace {
+        let home = chrome_home(chrome);
+        if !Self::chrome_movable(chrome) {
+            return home;
+        }
+        match self.layout.chrome.of(chrome) {
+            ChromeDock::Default => home,
+            ChromeDock::Window(edge) => ChromePlace::Window(edge),
+            // A dock on a panel the panes do not hold is settled by
+            // `pane_layout_changed`; until then the bar is at home.
+            ChromeDock::Pane(kind, edge) => self
+                .layout
+                .pane_of(kind)
+                .map_or(home, |pane| ChromePlace::Pane(pane, edge)),
+        }
+    }
+
+    /// Height of the handle `chrome` carries above it while the pane grid is
+    /// drawn with the editor open.
+    fn grid_chrome_handle(&self, chrome: Chrome) -> f32 {
+        if self.layout.editing && Self::chrome_movable(chrome) {
+            PANE_TITLE_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    /// Height `chrome` takes from where it is docked while the pane grid is
+    /// drawn: the bar and its handle.
+    fn grid_chrome_extent(&self, chrome: Chrome) -> f32 {
+        Self::chrome_height(chrome) + self.grid_chrome_handle(chrome)
+    }
+
+    /// Height of the bars docked along a window edge while the pane grid is
+    /// drawn.
+    fn grid_window_chrome(&self, edge: ChromeEdge) -> f32 {
+        Chrome::ALL
+            .into_iter()
+            .filter(|chrome| self.grid_chrome_place(*chrome) == ChromePlace::Window(edge))
+            .map(|chrome| self.grid_chrome_extent(chrome))
+            .sum()
+    }
+
+    /// Height of the bars docked on one edge of `pane`.
+    fn grid_pane_chrome(&self, pane: Pane, edge: ChromeEdge) -> f32 {
+        Chrome::ALL
+            .into_iter()
+            .filter(|chrome| self.grid_chrome_place(*chrome) == ChromePlace::Pane(pane, edge))
+            .map(|chrome| self.grid_chrome_extent(chrome))
+            .sum()
+    }
+
+    /// Height of the editor's title bar on every pane.
+    fn pane_title_height(&self) -> f32 {
+        if self.layout.editing {
+            PANE_TITLE_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    /// Height of the editor's banner over the grid.
+    fn edit_banner_height(&self) -> f32 {
+        if self.layout.editing {
+            EDIT_BANNER_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    /// Height a pane has left for its panel: its region less the editor's
+    /// title bar and the bars docked on it.
+    fn pane_body_height(&self, pane: Pane, region: &Rectangle) -> f32 {
+        (region.height
+            - self.pane_title_height()
+            - self.grid_pane_chrome(pane, ChromeEdge::Top)
+            - self.grid_pane_chrome(pane, ChromeEdge::Bottom))
+        .max(0.0)
+    }
+
+    /// The window position of the pane grid's top-left corner: right of the
+    /// sidebar, under the bars docked along the window's top edge and the
+    /// editor's banner.
+    pub(crate) fn layout_grid_origin(&self) -> Point {
+        Point::new(
+            self.side_nav_inset(),
+            self.grid_window_chrome(ChromeEdge::Top) + self.edit_banner_height(),
+        )
+    }
+
+    /// Where `chrome` is drawn right now. A bar docked on a pane is at home
+    /// whenever the panes are not what is drawn (Settings, the playlist
+    /// editor, a window too small for them, Theater Mode, the login screen).
+    pub(crate) fn chrome_place(&self, chrome: Chrome) -> ChromePlace {
+        let home = chrome_home(chrome);
+        if self.screen != crate::Screen::Home || self.theater.active {
+            return home;
+        }
+        match self.grid_chrome_place(chrome) {
+            ChromePlace::Pane(..) if !self.layout_active() => home,
+            place @ (ChromePlace::Window(_) | ChromePlace::Pane(..)) => place,
+        }
+    }
+
+    /// Whether both bars are drawn where they always were.
+    pub(crate) fn chrome_at_home(&self) -> bool {
+        Chrome::ALL
+            .into_iter()
+            .all(|chrome| self.chrome_place(chrome) == chrome_home(chrome))
+    }
+
+    /// Whether the bars carry their drag handles: the editor is open and the
+    /// pane grid is what is drawn.
+    pub(crate) fn chrome_handles_shown(&self) -> bool {
+        self.layout.editing
+            && self.screen == crate::Screen::Home
+            && !self.theater.active
+            && self.layout_active()
+    }
+
+    /// Height of the handle drawn above `chrome` right now.
+    pub(crate) fn chrome_handle_height(&self, chrome: Chrome) -> f32 {
+        if self.chrome_handles_shown() && Self::chrome_movable(chrome) {
+            PANE_TITLE_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    /// Height `chrome` takes right now: the bar and its handle.
+    fn chrome_extent(&self, chrome: Chrome) -> f32 {
+        Self::chrome_height(chrome) + self.chrome_handle_height(chrome)
+    }
+
+    /// Height of the bars drawn along a window edge right now.
+    pub(crate) fn window_chrome_height(&self, edge: ChromeEdge) -> f32 {
+        Chrome::ALL
+            .into_iter()
+            .filter(|chrome| self.chrome_place(*chrome) == ChromePlace::Window(edge))
+            .map(|chrome| self.chrome_extent(chrome))
+            .sum()
+    }
+
+    /// The window rectangle `chrome` is drawn in right now (the bar itself;
+    /// its handle sits above it). Two bars on one edge stack with the
+    /// navigation the outer one: over the player bar on a top edge, under it
+    /// on a bottom edge.
+    pub(crate) fn chrome_rect(&self, chrome: Chrome) -> Rectangle {
+        let place = self.chrome_place(chrome);
+        let outside = match chrome {
+            Chrome::NavBar => 0.0,
+            Chrome::PlayerBar => {
+                if self.chrome_place(Chrome::NavBar) == place {
+                    self.chrome_extent(Chrome::NavBar)
+                } else {
+                    0.0
+                }
+            }
+        };
+        let (x, width, top, bottom) = match place {
+            ChromePlace::Window(_) => (
+                self.side_nav_inset(),
+                self.content_pane_width(),
+                0.0,
+                self.window.height,
+            ),
+            ChromePlace::Pane(pane, _) => {
+                let origin = self.layout_grid_origin();
+                let region = self
+                    .layout
+                    .regions(self.layout_grid_size())
+                    .get(&pane)
+                    .copied()
+                    .unwrap_or_default();
+                (
+                    origin.x + region.x,
+                    region.width,
+                    origin.y + region.y + self.pane_title_height(),
+                    origin.y + region.y + region.height,
+                )
+            }
+        };
+        let height = Self::chrome_height(chrome);
+        let y = match place.edge() {
+            ChromeEdge::Top => top + outside + self.chrome_handle_height(chrome),
+            ChromeEdge::Bottom => bottom - outside - height,
+        };
+        Rectangle {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// Width `chrome` lays out against when it is docked on a pane; `None`
+    /// along a window edge, where it has the content column's.
+    pub(crate) fn chrome_pane_width(&self, chrome: Chrome) -> Option<f32> {
+        match self.chrome_place(chrome) {
+            ChromePlace::Window(_) => None,
+            ChromePlace::Pane(..) => Some(self.chrome_rect(chrome).width),
+        }
+    }
+
+    /// Height kept free at the window's bottom under what rides on the
+    /// player bar (the bottom-band visualizer and its boat, the toast
+    /// strip): up to the top of the player bar where it sits on a bottom
+    /// edge, the window's or a pane's. With the bar on a top edge they ride
+    /// on the window's bottom edge, over whatever is docked there.
+    pub(crate) fn bottom_chrome_reserve(&self) -> f32 {
+        match self.chrome_place(Chrome::PlayerBar).edge() {
+            ChromeEdge::Bottom => {
+                let bar_top = self.chrome_rect(Chrome::PlayerBar).y
+                    - self.chrome_handle_height(Chrome::PlayerBar);
+                (self.window.height - bar_top).max(0.0)
+            }
+            ChromeEdge::Top => self.window_chrome_height(ChromeEdge::Bottom),
+        }
+    }
+
+    /// The dock a bar carried to `cursor` (a window position) would take:
+    /// the window's edge within [`WINDOW_EDGE_DROP_ZONE`] of the grid's top
+    /// or bottom (and anywhere above or below the grid), else the nearer
+    /// edge of the pane under the cursor. `None` over a gap, the sidebar or
+    /// an empty pane, which no saved layout can name.
+    pub(crate) fn chrome_drop_target(&self, cursor: Point) -> Option<ChromeDock> {
+        let origin = self.layout_grid_origin();
+        let size = self.layout_grid_size();
+        if cursor.x < origin.x || cursor.x > origin.x + size.width {
+            return None;
+        }
+        if cursor.y < origin.y + WINDOW_EDGE_DROP_ZONE {
+            return Some(ChromeDock::Window(ChromeEdge::Top));
+        }
+        if cursor.y > origin.y + size.height - WINDOW_EDGE_DROP_ZONE {
+            return Some(ChromeDock::Window(ChromeEdge::Bottom));
+        }
+        let local = Point::new(cursor.x - origin.x, cursor.y - origin.y);
+        let regions = self.layout.regions(size);
+        let (pane, region) = regions.iter().find(|(_, region)| region.contains(local))?;
+        let kind = self.layout.grid.get(*pane).copied()?;
+        if kind.repeats() {
+            return None;
+        }
+        let edge = if local.y < region.center_y() {
+            ChromeEdge::Top
+        } else {
+            ChromeEdge::Bottom
+        };
+        Some(ChromeDock::Pane(kind, edge))
+    }
+
+    /// The window rectangle the drop highlight draws for a bar carried to
+    /// `dock`: a band along the edge it would take.
+    pub(crate) fn chrome_drop_band(&self, dock: ChromeDock) -> Option<Rectangle> {
+        const BAND: f32 = 44.0;
+        let origin = self.layout_grid_origin();
+        let size = self.layout_grid_size();
+        let (area, edge) = match dock {
+            ChromeDock::Default => return None,
+            ChromeDock::Window(edge) => (Rectangle::new(origin, size), edge),
+            ChromeDock::Pane(kind, edge) => {
+                let pane = self.layout.pane_of(kind)?;
+                let region = *self.layout.regions(size).get(&pane)?;
+                (
+                    Rectangle {
+                        x: origin.x + region.x,
+                        y: origin.y + region.y,
+                        ..region
+                    },
+                    edge,
+                )
+            }
+        };
+        let height = BAND.min(area.height);
+        Some(Rectangle {
+            y: match edge {
+                ChromeEdge::Top => area.y,
+                ChromeEdge::Bottom => area.y + area.height - height,
+            },
+            height,
+            ..area
+        })
+    }
+
+    /// Height of the two bars together, which the slot-list arithmetic
+    /// subtracts from a page's height itself, wherever they are docked.
     fn docked_chrome_height() -> f32 {
         top_chrome_height() + player_bar_height()
     }
 
-    /// The pane grid's size: the content area, less the editor's banner.
+    /// The pane grid's size: the content area between the bars docked along
+    /// the window's edges, less the editor's banner.
     pub(crate) fn layout_grid_size(&self) -> Size {
-        let banner = if self.layout.editing {
-            EDIT_BANNER_HEIGHT
-        } else {
-            0.0
-        };
         Size::new(
             self.content_pane_width(),
-            (self.window.height - Self::docked_chrome_height() - banner).max(0.0),
+            (self.window.height
+                - self.grid_window_chrome(ChromeEdge::Top)
+                - self.grid_window_chrome(ChromeEdge::Bottom)
+                - self.edit_banner_height())
+            .max(0.0),
         )
     }
 
     /// The box a pane's body lays out against (see [`PaneBox`]): the pane's
-    /// rectangle, less its title bar while the editor is open.
+    /// rectangle, less its title bar while the editor is open and the bars
+    /// docked on it. The virtual height adds both bars back wherever they
+    /// are docked, because the slot-list arithmetic subtracts both.
     fn pane_box(&self, pane: Pane) -> Option<PaneBox> {
         let regions = self.layout.regions(self.layout_grid_size());
         let region = regions.get(&pane)?;
-        let title = if self.layout.editing {
-            PANE_TITLE_HEIGHT
-        } else {
-            0.0
-        };
         Some(PaneBox {
             width: region.width,
-            height: (region.height - title).max(0.0) + Self::docked_chrome_height(),
+            height: self.pane_body_height(pane, region) + Self::docked_chrome_height(),
         })
     }
 
@@ -417,12 +757,11 @@ impl Nokkvi {
         let pane = self.layout.pane_of(host)?;
         let regions = self.layout.regions(self.layout_grid_size());
         let region = regions.get(&pane)?;
-        let banner = if self.layout.editing {
-            EDIT_BANNER_HEIGHT
-        } else {
-            0.0
-        };
-        Some(top_chrome_height() + banner + region.y + region.height)
+        // A bar docked on the pane's bottom edge is under the panel.
+        Some(
+            self.layout_grid_origin().y + region.y + region.height
+                - self.grid_pane_chrome(pane, ChromeEdge::Bottom),
+        )
     }
 
     /// Bring `layout.main_view` in step after `current_view` or the panes
@@ -515,7 +854,17 @@ impl Nokkvi {
             LayoutMessage::PaneClicked(pane) => self.handle_pane_clicked(pane),
             LayoutMessage::FocusNeighbour(direction) => self.handle_focus_neighbour(direction),
             LayoutMessage::Resized(event) => {
+                let before = self.layout.split_ratio(event.split);
                 self.layout.grid.resize(event.split, event.ratio);
+                // `pane_grid` holds every pane to one minimum; a pane with a
+                // bar docked on it needs more, so a step that would squeeze
+                // its panel out is not taken.
+                if !self.layout_fits()
+                    && let Some(ratio) = before
+                {
+                    self.layout.grid.resize(event.split, ratio);
+                    return Task::none();
+                }
                 self.layout.resize_generation = self.layout.resize_generation.wrapping_add(1);
                 let generation = self.layout.resize_generation;
                 Task::perform(
@@ -600,9 +949,20 @@ impl Nokkvi {
                 if let Some(slot) = self.layout.grid.get_mut(pane) {
                     *slot = kind;
                 }
+                // A bar docked on this pane stays on it under its new panel
+                // (an empty pane has no name to dock on: the bar goes back).
+                if !kind.repeats() {
+                    for chrome in Chrome::ALL {
+                        if let ChromeDock::Pane(on, edge) = self.layout.chrome.of(chrome)
+                            && on == current
+                        {
+                            self.layout.chrome.set(chrome, ChromeDock::Pane(kind, edge));
+                        }
+                    }
+                }
                 self.pane_layout_changed(&before)
             }
-            LayoutMessage::ApplyPreset(key) => match PaneLayout::from_preset_or_spec(key) {
+            LayoutMessage::ApplyPreset(key) => match self.layout_named(key) {
                 Ok(layout) => self.apply_pane_layout(&layout),
                 Err(error) => {
                     warn!(" [LAYOUT] preset {key:?} did not parse: {error}");
@@ -610,7 +970,71 @@ impl Nokkvi {
                 }
             },
             LayoutMessage::ToggleEdit => self.handle_toggle_layout_editor(),
+            LayoutMessage::ChromeGrabbed(chrome) => {
+                if self.chrome_handles_shown() && Self::chrome_movable(chrome) {
+                    self.layout.carrying = Some(chrome);
+                    self.open_menu = None;
+                }
+                Task::none()
+            }
+            LayoutMessage::DockChrome(chrome, dock) => self.dock_chrome_at(chrome, dock),
         }
+    }
+
+    /// The layout `text` names: a built-in one by its key, which arranges
+    /// the panes and leaves the bars where they are (as far as its panes
+    /// allow), or a spec, taken as written.
+    pub(crate) fn layout_named(
+        &self,
+        text: &str,
+    ) -> Result<PaneLayout, nokkvi_data::types::pane_layout::PaneLayoutError> {
+        match PaneLayout::preset(text) {
+            Some(preset) => Ok(PaneLayout::parse(preset.spec)?.with_chrome(self.layout.chrome)),
+            None => PaneLayout::parse(text),
+        }
+    }
+
+    /// The left button came up with a bar carried: dock it on the edge under
+    /// the cursor (`position`). A release over no edge leaves it where it
+    /// was. Returns `None` when no bar was carried.
+    pub(crate) fn release_carried_chrome(&mut self, position: Point) -> Option<Task<Message>> {
+        let chrome = self.layout.carrying.take()?;
+        if !self.chrome_handles_shown() {
+            return Some(Task::none());
+        }
+        Some(match self.chrome_drop_target(position) {
+            Some(dock) => self.dock_chrome_at(chrome, dock),
+            None => Task::none(),
+        })
+    }
+
+    /// Dock `chrome` at `dock`, where the panes have the room.
+    fn dock_chrome_at(&mut self, chrome: Chrome, dock: ChromeDock) -> Task<Message> {
+        if !Self::chrome_movable(chrome) {
+            return Task::none();
+        }
+        let before = self.on_screen();
+        let previous = self.layout.chrome;
+        self.layout.chrome.set(chrome, dock);
+        // The same dock under another name (the window's bottom edge for the
+        // player bar) is no change.
+        self.layout.chrome = self.layout.layout().chrome();
+        if self.layout.chrome == previous {
+            return Task::none();
+        }
+        if !self.layout_fits() {
+            self.layout.chrome = previous;
+            self.toast_warn(format!(
+                "That pane is too small for the {}",
+                chrome.label().to_lowercase()
+            ));
+            return Task::none();
+        }
+        debug!(
+            " [LAYOUT] {chrome:?} docked at {:?}",
+            self.layout.chrome.of(chrome)
+        );
+        self.pane_layout_changed(&before)
     }
 
     /// The keyboard leaves a panel that is about to go: focus on a pinned
@@ -641,6 +1065,7 @@ impl Nokkvi {
         if self.layout.editing {
             self.layout.editing = false;
             self.layout.dragging = None;
+            self.layout.carrying = None;
             self.open_menu = None;
             self.persist_pane_layout();
             return self.prefetch_on_screen_artwork();
@@ -694,6 +1119,8 @@ impl Nokkvi {
         self.clear_stranded_within_list_drag();
         // A drag between panes was aimed at the old ones.
         self.cancel_cross_pane_drag();
+        // A bar docked on a panel that just left the panes goes back.
+        self.layout.chrome = self.layout.layout().chrome();
         self.sync_main_view();
         // A pane that closed takes its list off screen like a view switch.
         self.stop_work_on_hidden_lists();
@@ -828,16 +1255,15 @@ impl Nokkvi {
     ///   panes can come back under a tab picked while they were off screen
     ///   (a window grown back to their size, a zoomed split view closing),
     ///   and a page drawn twice shares one state and one search-input id;
-    /// - no pane stays "carried" once the grid that would see its drop is no
-    ///   longer drawn (Settings, Theater Mode, a small window, a logout).
+    /// - no pane or bar stays "carried" once the grid that would see its
+    ///   drop is no longer drawn (Settings, Theater Mode, a small window, a
+    ///   logout).
     pub(crate) fn settle_pane_layout(&mut self) -> Option<Task<Message>> {
-        if self.layout.dragging.is_some()
-            && !(self.layout.editing
-                && self.screen == crate::Screen::Home
-                && !self.theater.active
-                && self.layout_active())
+        if (self.layout.dragging.is_some() || self.layout.carrying.is_some())
+            && !self.chrome_handles_shown()
         {
             self.layout.dragging = None;
+            self.layout.carrying = None;
         }
         self.browsing_tab_out_of_place()
             .then(|| self.reconcile_browsing_tab())
@@ -886,13 +1312,8 @@ impl Nokkvi {
     pub(crate) fn pane_layout_json(&self) -> serde_json::Value {
         let active = self.layout_active();
         let panes: Vec<serde_json::Value> = if active {
-            let banner = if self.layout.editing {
-                EDIT_BANNER_HEIGHT
-            } else {
-                0.0
-            };
-            let origin_x = self.side_nav_inset();
-            let origin_y = top_chrome_height() + banner;
+            let origin = self.layout_grid_origin();
+            let (origin_x, origin_y) = (origin.x, origin.y);
             let focused = self.focused_pane();
             self.layout
                 .regions(self.layout_grid_size())
@@ -912,14 +1333,44 @@ impl Nokkvi {
                         "y": origin_y + region.y,
                         "width": region.width,
                         "height": region.height,
+                        "body_height": self.pane_body_height(pane, &region),
                     })
                 })
                 .collect()
         } else {
             Vec::new()
         };
+        let bars: Vec<serde_json::Value> = Chrome::ALL
+            .into_iter()
+            .map(|chrome| {
+                let rect = self.chrome_rect(chrome);
+                let on = match self.chrome_place(chrome) {
+                    ChromePlace::Window(_) => "window".to_string(),
+                    ChromePlace::Pane(pane, _) => self
+                        .layout
+                        .grid
+                        .get(pane)
+                        .map_or_else(String::new, |kind| kind.key().to_string()),
+                };
+                serde_json::json!({
+                    "bar": chrome.key(),
+                    "on": on,
+                    "edge": match self.chrome_place(chrome).edge() {
+                        ChromeEdge::Top => "top",
+                        ChromeEdge::Bottom => "bottom",
+                    },
+                    "movable": Self::chrome_movable(chrome),
+                    "x": rect.x,
+                    "y": rect.y,
+                    "width": rect.width,
+                    "height": rect.height,
+                })
+            })
+            .collect();
         serde_json::json!({
             "layout": self.layout.layout().to_spec(),
+            "bars": bars,
+            "carrying": self.layout.carrying.map(Chrome::key),
             "editing": self.layout.editing,
             "active": active,
             "focus": format!("{:?}", self.current_view),

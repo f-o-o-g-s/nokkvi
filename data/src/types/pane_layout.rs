@@ -148,6 +148,99 @@ impl PanelKind {
     }
 }
 
+/// A bar of the window's chrome that can be docked somewhere else than its
+/// usual edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Chrome {
+    /// The player bar (with the strip it carries).
+    PlayerBar,
+    /// The top navigation bar (with the strip row under it). Only the top
+    /// bar moves: the sidebar and the no-nav layout stay what Settings says.
+    NavBar,
+}
+
+impl Chrome {
+    /// Both bars, in the order a pane stacks them from its top edge down
+    /// (and the window's top chrome: the nav above the player bar).
+    pub const ALL: [Chrome; 2] = [Chrome::NavBar, Chrome::PlayerBar];
+
+    /// The name a spec writes this bar as.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Chrome::PlayerBar => "player-bar",
+            Chrome::NavBar => "nav",
+        }
+    }
+
+    /// The name the layout editor shows.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Chrome::PlayerBar => "Player Bar",
+            Chrome::NavBar => "Navigation",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        let key = key.trim().to_ascii_lowercase().replace('_', "-");
+        match key.as_str() {
+            "player-bar" | "playerbar" | "player" => Some(Chrome::PlayerBar),
+            "nav" | "nav-bar" | "navbar" | "navigation" => Some(Chrome::NavBar),
+            _ => None,
+        }
+    }
+}
+
+/// The edge of the window, or of a pane, a bar sits on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChromeEdge {
+    Top,
+    Bottom,
+}
+
+/// Where a bar is docked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ChromeDock {
+    /// Where it always was: the player bar along the window's bottom edge,
+    /// the navigation where Settings puts it.
+    #[default]
+    Default,
+    /// Along the window's top or bottom edge, as wide as the content area.
+    Window(ChromeEdge),
+    /// On the top or bottom edge of the pane showing this panel, as wide as
+    /// that pane. A layout without the panel docks the bar by default.
+    Pane(PanelKind, ChromeEdge),
+}
+
+/// Where the two bars are docked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ChromeDocks {
+    pub player_bar: ChromeDock,
+    pub nav: ChromeDock,
+}
+
+impl ChromeDocks {
+    /// Where `chrome` is docked.
+    pub const fn of(&self, chrome: Chrome) -> ChromeDock {
+        match chrome {
+            Chrome::PlayerBar => self.player_bar,
+            Chrome::NavBar => self.nav,
+        }
+    }
+
+    /// Dock `chrome` at `dock`.
+    pub fn set(&mut self, chrome: Chrome, dock: ChromeDock) {
+        match chrome {
+            Chrome::PlayerBar => self.player_bar = dock,
+            Chrome::NavBar => self.nav = dock,
+        }
+    }
+
+    /// Whether both bars sit where they always did.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Which way a split lays its two children out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SplitAxis {
@@ -218,21 +311,40 @@ impl PaneNode {
         }
     }
 
-    fn write_spec(&self, out: &mut String) {
+    fn write_spec(&self, out: &mut String, chrome: &ChromeDocks) {
         match self {
-            PaneNode::Leaf(kind) => out.push_str(kind.key()),
+            PaneNode::Leaf(kind) => {
+                let mut leaf = kind.key().to_string();
+                for bar in Chrome::ALL {
+                    if let ChromeDock::Pane(on, edge) = chrome.of(bar)
+                        && on == *kind
+                    {
+                        leaf = wrap_spec(&leaf, edge, bar);
+                    }
+                }
+                out.push_str(&leaf);
+            }
             PaneNode::Split { axis, ratio, a, b } => {
                 out.push_str(axis.key());
                 out.push('(');
                 out.push_str(&format_percent(*ratio));
                 out.push_str(", ");
-                a.write_spec(out);
+                a.write_spec(out, chrome);
                 out.push_str(", ");
-                b.write_spec(out);
+                b.write_spec(out, chrome);
                 out.push(')');
             }
         }
     }
+}
+
+/// `inner` with `chrome` docked on its `edge`: `over(inner, nav)`.
+fn wrap_spec(inner: &str, edge: ChromeEdge, chrome: Chrome) -> String {
+    let word = match edge {
+        ChromeEdge::Top => "over",
+        ChromeEdge::Bottom => "under",
+    };
+    format!("{word}({inner}, {})", chrome.key())
 }
 
 /// A split's ratio as a spec stores it: clamped, to a tenth of a percent.
@@ -364,13 +476,15 @@ pub const LAYOUT_PRESETS: [LayoutPreset; 7] = [
 #[derive(Debug, Clone, PartialEq)]
 pub struct PaneLayout {
     root: PaneNode,
+    chrome: ChromeDocks,
 }
 
 impl Default for PaneLayout {
-    /// The main view alone.
+    /// The main view alone, the bars where they always were.
     fn default() -> Self {
         Self {
             root: PaneNode::Leaf(PanelKind::Main),
+            chrome: ChromeDocks::default(),
         }
     }
 }
@@ -378,7 +492,18 @@ impl Default for PaneLayout {
 impl PaneLayout {
     /// A layout from a tree, brought within the invariants.
     pub fn from_root(root: PaneNode) -> Self {
-        Self { root }.sanitized()
+        Self::from_parts(root, ChromeDocks::default())
+    }
+
+    /// A layout from a tree and the bars' docks, brought within the
+    /// invariants.
+    pub fn from_parts(root: PaneNode, chrome: ChromeDocks) -> Self {
+        Self { root, chrome }.sanitized()
+    }
+
+    /// Where the player bar and the navigation are docked.
+    pub fn chrome(&self) -> ChromeDocks {
+        self.chrome
     }
 
     /// The tree's root.
@@ -398,9 +523,27 @@ impl PaneLayout {
         self.leaves().contains(&kind)
     }
 
-    /// Whether this is the default layout, the main view alone.
+    /// The panes alone as a spec, without the bars' docks: what a built-in
+    /// layout is compared against (a preset arranges panes and leaves the
+    /// bars where the user put them).
+    pub fn panes_spec(&self) -> String {
+        let mut out = String::new();
+        self.root.write_spec(&mut out, &ChromeDocks::default());
+        out
+    }
+
+    /// This layout's panes with the bars docked as `chrome` says, where the
+    /// panes allow it.
+    #[must_use]
+    pub fn with_chrome(mut self, chrome: ChromeDocks) -> Self {
+        self.chrome = chrome;
+        self.sanitized()
+    }
+
+    /// Whether this is the default layout: the main view alone, the bars
+    /// where they always were.
     pub fn is_default(&self) -> bool {
-        matches!(self.root, PaneNode::Leaf(PanelKind::Main))
+        matches!(self.root, PaneNode::Leaf(PanelKind::Main)) && self.chrome.is_default()
     }
 
     /// Read a spec such as `row(62, main, col(50, now-playing, queue))`, then
@@ -418,7 +561,19 @@ impl PaneLayout {
         if leaves.len() > MAX_PANES {
             return Err(PaneLayoutError::TooManyPanes(leaves.len()));
         }
-        Ok(Self { root }.sanitized())
+        Ok(Self {
+            root,
+            chrome: parser.chrome,
+        }
+        .sanitized())
+    }
+
+    /// The built-in layout `text` names by its key, if it names one.
+    pub fn preset(text: &str) -> Option<&'static LayoutPreset> {
+        let wanted = text.trim();
+        LAYOUT_PRESETS
+            .iter()
+            .find(|preset| preset.key.eq_ignore_ascii_case(wanted))
     }
 
     /// The layout a preset key or a spec names.
@@ -434,9 +589,19 @@ impl PaneLayout {
     }
 
     /// The spec that reads back as this layout.
+    ///
+    /// A bar docked on a pane wraps that pane's name (`under(queue,
+    /// player-bar)`); one docked on a window edge wraps the whole layout
+    /// (`over(row(60, main, queue), player-bar)`). A bar where it always was
+    /// is not written.
     pub fn to_spec(&self) -> String {
         let mut out = String::new();
-        self.root.write_spec(&mut out);
+        self.root.write_spec(&mut out, &self.chrome);
+        for chrome in Chrome::ALL {
+            if let ChromeDock::Window(edge) = self.chrome.of(chrome) {
+                out = wrap_spec(&out, edge, chrome);
+            }
+        }
         out
     }
 
@@ -481,6 +646,14 @@ impl PaneLayout {
     #[must_use]
     pub fn sanitized(mut self) -> Self {
         self.root.clamp_ratios();
+        // The window's bottom edge is where the player bar always was, and
+        // its top edge the navigation's.
+        if self.chrome.player_bar == ChromeDock::Window(ChromeEdge::Bottom) {
+            self.chrome.player_bar = ChromeDock::Default;
+        }
+        if self.chrome.nav == ChromeDock::Window(ChromeEdge::Top) {
+            self.chrome.nav = ChromeDock::Default;
+        }
 
         let mut seen: Vec<PanelKind> = Vec::new();
         let mut pinned_views = 0usize;
@@ -514,6 +687,31 @@ impl PaneLayout {
                     PaneNode::split(SplitAxis::Row, 0.6, PaneNode::Leaf(PanelKind::Main), rest);
             }
         }
+        // A bar docked on a panel the layout does not hold (or on an empty
+        // pane, which names no one pane) goes back to where it always was.
+        let leaves = self.leaves();
+        for chrome in Chrome::ALL {
+            if let ChromeDock::Pane(kind, _) = self.chrome.of(chrome)
+                && (kind.repeats() || !leaves.contains(&kind))
+            {
+                self.chrome.set(chrome, ChromeDock::Default);
+            }
+        }
+        // One pane fills the window: its edge is the window's, which is what
+        // a spec reads `over(main, player-bar)` as.
+        if matches!(self.root, PaneNode::Leaf(_)) {
+            for chrome in Chrome::ALL {
+                if let ChromeDock::Pane(_, edge) = self.chrome.of(chrome) {
+                    self.chrome.set(chrome, ChromeDock::Window(edge));
+                }
+            }
+            if self.chrome.player_bar == ChromeDock::Window(ChromeEdge::Bottom) {
+                self.chrome.player_bar = ChromeDock::Default;
+            }
+            if self.chrome.nav == ChromeDock::Window(ChromeEdge::Top) {
+                self.chrome.nav = ChromeDock::Default;
+            }
+        }
         self
     }
 }
@@ -522,8 +720,12 @@ impl PaneLayout {
 struct Parser<'a> {
     text: &'a str,
     pos: usize,
-    /// How many splits deep the node being read sits.
+    /// How many splits and bar wrappers deep the node being read sits.
     depth: usize,
+    /// How many splits deep: 0 while the node is the layout as a whole.
+    split_depth: usize,
+    /// Where the spec docks the bars.
+    chrome: ChromeDocks,
 }
 
 impl<'a> Parser<'a> {
@@ -532,6 +734,8 @@ impl<'a> Parser<'a> {
             text,
             pos: 0,
             depth: 0,
+            split_depth: 0,
+            chrome: ChromeDocks::default(),
         }
     }
 
@@ -594,6 +798,49 @@ impl<'a> Parser<'a> {
                 expected: "a panel name, row(...) or col(...)",
             });
         }
+        let edge = if word.eq_ignore_ascii_case("over") {
+            Some(ChromeEdge::Top)
+        } else if word.eq_ignore_ascii_case("under") {
+            Some(ChromeEdge::Bottom)
+        } else {
+            None
+        };
+        if let Some(edge) = edge {
+            // `over(<node>, <bar>)`: the bar on the node's top edge. Around
+            // the layout as a whole that is the window's edge; inside a
+            // split the node must be one pane.
+            if self.depth >= MAX_PANES + Chrome::ALL.len() {
+                return Err(PaneLayoutError::TooDeep);
+            }
+            self.depth += 1;
+            self.expect('(', "an opening bracket")?;
+            let inner = self.node()?;
+            self.expect(',', "a comma")?;
+            self.skip_space();
+            let bar_at = self.pos;
+            let bar_word = self.word();
+            let chrome = Chrome::from_key(bar_word).ok_or(PaneLayoutError::Syntax {
+                at: bar_at,
+                expected: "player-bar or nav",
+            })?;
+            self.expect(')', "a closing bracket")?;
+            self.depth -= 1;
+            let dock = if self.split_depth == 0 {
+                ChromeDock::Window(edge)
+            } else {
+                match &inner {
+                    PaneNode::Leaf(kind) if !kind.repeats() => ChromeDock::Pane(*kind, edge),
+                    PaneNode::Leaf(_) | PaneNode::Split { .. } => {
+                        return Err(PaneLayoutError::Syntax {
+                            at,
+                            expected: "one named pane for the bar to dock on",
+                        });
+                    }
+                }
+            };
+            self.chrome.set(chrome, dock);
+            return Ok(inner);
+        }
         let axis = if word.eq_ignore_ascii_case("row") {
             Some(SplitAxis::Row)
         } else if word.eq_ignore_ascii_case("col") || word.eq_ignore_ascii_case("column") {
@@ -611,6 +858,7 @@ impl<'a> Parser<'a> {
                     return Err(PaneLayoutError::TooDeep);
                 }
                 self.depth += 1;
+                self.split_depth += 1;
                 self.expect('(', "an opening bracket")?;
                 let ratio = self.percent()?;
                 self.expect(',', "a comma")?;
@@ -618,6 +866,7 @@ impl<'a> Parser<'a> {
                 self.expect(',', "a comma")?;
                 let b = self.node()?;
                 self.expect(')', "a closing bracket")?;
+                self.split_depth -= 1;
                 self.depth -= 1;
                 Ok(PaneNode::split(axis, ratio, a, b))
             }
@@ -836,6 +1085,129 @@ mod tests {
         ));
         assert_eq!(dragged.to_spec(), "row(61.8, main, queue)");
         assert_eq!(PaneLayout::parse(&dragged.to_spec()).unwrap(), dragged);
+    }
+
+    #[test]
+    fn the_bars_dock_on_a_window_edge_or_on_a_pane() {
+        // Around the layout as a whole: the window's edge.
+        let layout = PaneLayout::parse("over(row(60, main, queue), player-bar)").unwrap();
+        assert_eq!(
+            layout.chrome().player_bar,
+            ChromeDock::Window(ChromeEdge::Top)
+        );
+        assert_eq!(layout.chrome().nav, ChromeDock::Default);
+        assert_eq!(layout.to_spec(), "over(row(60, main, queue), player-bar)");
+        assert!(!layout.is_default());
+
+        // Inside a split: the pane's edge.
+        let spec = "row(60, main, col(50, cover, over(under(queue, player-bar), nav)))";
+        let layout = PaneLayout::parse(spec).unwrap();
+        let queue = PanelKind::View(PaneView::Queue);
+        assert_eq!(
+            layout.chrome().player_bar,
+            ChromeDock::Pane(queue, ChromeEdge::Bottom)
+        );
+        assert_eq!(
+            layout.chrome().nav,
+            ChromeDock::Pane(queue, ChromeEdge::Top)
+        );
+        // Written nav first, then the player bar: it reads back the same.
+        let written = layout.to_spec();
+        assert_eq!(
+            written,
+            "row(60, main, col(50, cover, under(over(queue, nav), player-bar)))"
+        );
+        assert_eq!(PaneLayout::parse(&written).unwrap(), layout);
+
+        // The one pane of the default layout with the bar on top.
+        let layout = PaneLayout::parse("over(main, player-bar)").unwrap();
+        assert_eq!(layout.to_spec(), "over(main, player-bar)");
+        assert_eq!(layout.to_setting(), "over(main, player-bar)");
+        // Both bars on window edges.
+        let layout = PaneLayout::parse("under(over(main, player-bar), nav)").unwrap();
+        assert_eq!(layout.chrome().nav, ChromeDock::Window(ChromeEdge::Bottom));
+        assert_eq!(layout.to_spec(), "over(under(main, nav), player-bar)");
+        assert_eq!(PaneLayout::parse(&layout.to_spec()).unwrap(), layout);
+    }
+
+    #[test]
+    fn a_bar_docked_where_it_always_was_is_not_written() {
+        let layout = PaneLayout::parse("under(row(60, main, queue), player-bar)").unwrap();
+        assert_eq!(layout.chrome().player_bar, ChromeDock::Default);
+        assert_eq!(layout.to_spec(), "row(60, main, queue)");
+        assert!(
+            PaneLayout::parse("under(main, player-bar)")
+                .unwrap()
+                .is_default()
+        );
+        assert!(PaneLayout::parse("over(main, nav)").unwrap().is_default());
+    }
+
+    #[test]
+    fn a_bar_on_the_only_pane_is_on_the_window_edge() {
+        let docks = ChromeDocks {
+            player_bar: ChromeDock::Pane(PanelKind::Main, ChromeEdge::Top),
+            nav: ChromeDock::Pane(PanelKind::Main, ChromeEdge::Top),
+        };
+        let layout = PaneLayout::from_parts(PaneNode::Leaf(PanelKind::Main), docks);
+        assert_eq!(
+            layout.chrome().player_bar,
+            ChromeDock::Window(ChromeEdge::Top)
+        );
+        assert_eq!(layout.chrome().nav, ChromeDock::Default);
+        assert_eq!(PaneLayout::parse(&layout.to_spec()).unwrap(), layout);
+    }
+
+    #[test]
+    fn a_preset_keeps_the_bars_where_the_panes_allow() {
+        let docks = ChromeDocks {
+            player_bar: ChromeDock::Pane(PanelKind::View(PaneView::Queue), ChromeEdge::Bottom),
+            nav: ChromeDock::Window(ChromeEdge::Bottom),
+        };
+        let stage = PaneLayout::from_preset_or_spec("stage")
+            .unwrap()
+            .with_chrome(docks);
+        assert_eq!(stage.chrome(), docks);
+        assert_eq!(stage.panes_spec(), LAYOUT_PRESETS[6].spec);
+        // No queue pane in this one: the player bar goes back, the nav stays.
+        let side = PaneLayout::from_preset_or_spec("now-playing-side")
+            .unwrap()
+            .with_chrome(docks);
+        assert_eq!(side.chrome().player_bar, ChromeDock::Default);
+        assert_eq!(side.chrome().nav, ChromeDock::Window(ChromeEdge::Bottom));
+    }
+
+    #[test]
+    fn a_bar_docked_on_a_missing_or_unnamed_pane_goes_back() {
+        // Built by hand: the editor closes a pane a bar was docked on.
+        let docks = ChromeDocks {
+            player_bar: ChromeDock::Pane(PanelKind::View(PaneView::Queue), ChromeEdge::Top),
+            nav: ChromeDock::Pane(PanelKind::Empty, ChromeEdge::Top),
+        };
+        let layout = PaneLayout::from_parts(
+            PaneNode::split(
+                SplitAxis::Row,
+                0.5,
+                PaneNode::Leaf(PanelKind::Main),
+                PaneNode::Leaf(PanelKind::Empty),
+            ),
+            docks,
+        );
+        assert!(layout.chrome().is_default());
+        // A spec can't dock a bar on a split inside the layout, or on an
+        // empty pane.
+        assert!(matches!(
+            PaneLayout::parse("row(50, main, over(col(50, cover, queue), nav))"),
+            Err(PaneLayoutError::Syntax { .. })
+        ));
+        assert!(matches!(
+            PaneLayout::parse("row(50, main, over(empty, nav))"),
+            Err(PaneLayoutError::Syntax { .. })
+        ));
+        assert!(matches!(
+            PaneLayout::parse("over(main, sidebar)"),
+            Err(PaneLayoutError::Syntax { .. })
+        ));
     }
 
     #[test]

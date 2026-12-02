@@ -10,7 +10,9 @@ use iced::{
         row, scrollable, stack, svg, text, tooltip,
     },
 };
-use nokkvi_data::types::pane_layout::{LAYOUT_PRESETS, PaneView, PanelKind, SplitAxis};
+use nokkvi_data::types::pane_layout::{
+    Chrome, ChromeDock, ChromeEdge, LAYOUT_PRESETS, PaneView, PanelKind, SplitAxis,
+};
 
 use crate::{
     Nokkvi, View,
@@ -25,6 +27,17 @@ use crate::{
         press_first::PressFirst,
     },
 };
+
+/// A bar docked on one edge of a pane, built by `home_view` and drawn by the
+/// grid inside that pane.
+pub(crate) struct PaneChrome<'a> {
+    pub pane: pane_grid::Pane,
+    pub edge: ChromeEdge,
+    pub bar: Element<'a, Message>,
+}
+
+/// The most bars one edge of a pane holds.
+const BARS_PER_EDGE: usize = Chrome::ALL.len();
 
 /// Side of a title-bar icon button.
 const BAR_BUTTON_SIZE: f32 = 24.0;
@@ -171,7 +184,16 @@ impl Nokkvi {
     /// One shape whether the editor is open or not: a banner slot (empty
     /// while closed) over the grid, and a title bar on every pane (zero-high
     /// while closed), so opening the editor rebuilds no pane's widgets.
-    pub(crate) fn layout_content(&self) -> Element<'_, Message> {
+    ///
+    /// `pane_chrome` holds the bars docked on panes; each pane stacks its own
+    /// above and below its panel.
+    pub(crate) fn layout_content<'a>(
+        &'a self,
+        pane_chrome: Vec<PaneChrome<'a>>,
+    ) -> Element<'a, Message> {
+        // The grid calls its closure once per pane, here and now; each call
+        // takes that pane's bars out.
+        let pane_chrome = std::cell::RefCell::new(pane_chrome);
         let editing = self.layout.editing;
         let focused = self.focused_pane();
         // The ring says which pane has the keyboard; with one view on screen
@@ -193,6 +215,8 @@ impl Nokkvi {
             let ringed = several_views && focused == Some(pane);
             // The press that lands in a pane focuses it first, so the row or
             // button under it is handled with the keyboard already there.
+            // A bar docked on the pane sits outside that: a press on the
+            // player bar is not a press on the pane's view.
             let body = PressFirst::new(
                 stack![
                     self.panel_content(pane, *kind, &placeable),
@@ -201,7 +225,21 @@ impl Nokkvi {
                 Message::Layout(LayoutMessage::PaneClicked(pane)),
             )
             .boxed();
-            pane_grid::Content::new(body).title_bar(self.pane_title_bar(pane, *kind))
+            let (mut above, mut below) = (Vec::new(), Vec::new());
+            let mut waiting = pane_chrome.borrow_mut();
+            for docked in std::mem::take(&mut *waiting) {
+                if docked.pane != pane {
+                    waiting.push(docked);
+                } else {
+                    match docked.edge {
+                        ChromeEdge::Top => above.push(docked.bar),
+                        // The navigation, which comes first, is the outer one.
+                        ChromeEdge::Bottom => below.insert(0, docked.bar),
+                    }
+                }
+            }
+            pane_grid::Content::new(pane_with_bars(above, body, below))
+                .title_bar(self.pane_title_bar(pane, *kind))
         })
         .width(Length::Fill)
         .height(Length::Fill)
@@ -237,7 +275,7 @@ impl Nokkvi {
         }
 
         let banner: Element<'_, Message> = if editing {
-            layout_edit_banner(&layout.to_spec())
+            layout_edit_banner(&layout.panes_spec())
         } else {
             Space::new().width(Length::Fill).height(0.0).boxed()
         };
@@ -324,6 +362,87 @@ impl Nokkvi {
         }
     }
 
+    /// `bar` under the handle the layout editor moves it by; `bar` alone
+    /// while the editor is closed or for a bar the layout cannot move.
+    pub(crate) fn chrome_with_handle<'a>(
+        &self,
+        chrome: Chrome,
+        bar: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        if self.chrome_handle_height(chrome) <= 0.0 {
+            return bar;
+        }
+        let carried = self.layout.carrying == Some(chrome);
+        let moved = self.layout.chrome.of(chrome) != ChromeDock::Default;
+        column![chrome_handle(chrome, carried, moved), bar].boxed()
+    }
+
+    /// The band showing where the bar carried in the layout editor would
+    /// dock if it were let go now, as a window-sized layer. `None` when no
+    /// bar is carried or the cursor is over no edge.
+    pub(crate) fn chrome_drop_highlight(&self) -> Option<Element<'_, Message>> {
+        let chrome = self.layout.carrying?;
+        let dock = self.chrome_drop_target(self.cross_pane_drag.last_cursor_position)?;
+        let band = self.chrome_drop_band(dock)?;
+        let onto = match dock {
+            ChromeDock::Default => return None,
+            ChromeDock::Window(ChromeEdge::Top) => "the top of the window".to_string(),
+            ChromeDock::Window(ChromeEdge::Bottom) => "the bottom of the window".to_string(),
+            ChromeDock::Pane(kind, edge) => format!(
+                "the {} of {}",
+                match edge {
+                    ChromeEdge::Top => "top",
+                    ChromeEdge::Bottom => "bottom",
+                },
+                panel_title(kind)
+            ),
+        };
+        let fill = iced::Color {
+            a: 0.5,
+            ..theme::accent()
+        };
+        let label = container(
+            text(format!("{} to {onto}", chrome.label()))
+                .size(12.0)
+                .font(theme::weighted_ui_font(iced::font::Weight::Bold))
+                .color(theme::fg0()),
+        )
+        .padding([3, 10])
+        .style(|_theme| container::Style {
+            background: Some(theme::bg0_hard().into()),
+            border: iced::Border {
+                radius: theme::ui_radius_sm(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let slab = container(label)
+            .width(Length::Fixed(band.width))
+            .height(Length::Fixed(band.height))
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .style(move |_theme| container::Style {
+                background: Some(fill.into()),
+                border: iced::Border {
+                    color: theme::accent_bright(),
+                    width: 2.0,
+                    radius: 0.0.into(),
+                },
+                ..Default::default()
+            });
+        Some(
+            container(slab)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(iced::Padding {
+                    top: band.y,
+                    left: band.x,
+                    ..iced::Padding::ZERO
+                })
+                .boxed(),
+        )
+    }
+
     /// A pane's title bar: the panel's name, and the editor's controls. The
     /// bar's empty stretch between the two is the handle a pane is dragged
     /// by. Zero-high while the editor is closed.
@@ -335,15 +454,7 @@ impl Nokkvi {
         if !self.layout.editing {
             return pane_grid::TitleBar::new(Space::new().width(0.0).height(0.0).boxed());
         }
-        let label: &str = match kind {
-            PanelKind::Main => "Main View",
-            PanelKind::View(_)
-            | PanelKind::NowPlaying
-            | PanelKind::Cover
-            | PanelKind::Visualizer
-            | PanelKind::Lyrics
-            | PanelKind::Empty => kind.label(),
-        };
+        let label = panel_title(kind);
         let title = container(
             row![
                 tinted_icon(panel_icon(kind), 14.0, theme::fg2()),
@@ -423,8 +534,109 @@ impl Nokkvi {
     }
 }
 
+/// The name a pane's title bar shows for its panel.
+const fn panel_title(kind: PanelKind) -> &'static str {
+    match kind {
+        PanelKind::Main => "Main View",
+        PanelKind::View(_)
+        | PanelKind::NowPlaying
+        | PanelKind::Cover
+        | PanelKind::Visualizer
+        | PanelKind::Lyrics
+        | PanelKind::Empty => kind.label(),
+    }
+}
+
+/// A pane's panel between the bars docked on the pane. Always five children
+/// (two slots above, the panel, two below; an unused slot is a zero-high
+/// spacer), so the panel keeps its place in the tree, and with it its
+/// widgets' state, when a bar docks on the pane or leaves it.
+fn pane_with_bars<'a>(
+    above: Vec<Element<'a, Message>>,
+    body: Element<'a, Message>,
+    below: Vec<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    fn slots<'a>(bars: Vec<Element<'a, Message>>) -> impl Iterator<Item = Element<'a, Message>> {
+        let unused = BARS_PER_EDGE.saturating_sub(bars.len());
+        bars.into_iter()
+            .chain((0..unused).map(|_| Space::new().width(Length::Fill).height(0.0).boxed()))
+    }
+    iced::widget::Column::with_children(
+        slots(above)
+            .chain(std::iter::once(
+                container(body)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .boxed(),
+            ))
+            .chain(slots(below)),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .boxed()
+}
+
+/// The handle a bar carries above it in the layout editor: its name, and a
+/// stretch to drag it by. `moved` adds the button that puts it back.
+fn chrome_handle<'a>(chrome: Chrome, carried: bool, moved: bool) -> Element<'a, Message> {
+    let (fill, ink) = if carried {
+        (theme::accent_fill(), theme::on_accent_fill())
+    } else {
+        (theme::bg1(), theme::fg1())
+    };
+    let grip = mouse_area(
+        container(
+            row![
+                tinted_icon("assets/icons/arrow-down-up.svg", 14.0, ink),
+                text(chrome.label())
+                    .size(12.0)
+                    .font(theme::weighted_ui_font(iced::font::Weight::Medium))
+                    .color(ink),
+                text("Drag to the top or bottom of a pane, or of the window")
+                    .size(11.0)
+                    .font(theme::ui_font())
+                    .color(if carried { ink } else { theme::fg3() }),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .height(Length::Fixed(PANE_TITLE_HEIGHT))
+        .padding([0, 10])
+        .align_y(Alignment::Center)
+        .clip(true),
+    )
+    .on_press(Message::Layout(LayoutMessage::ChromeGrabbed(chrome)))
+    .interaction(if carried {
+        iced::mouse::Interaction::Grabbing
+    } else {
+        iced::mouse::Interaction::Grab
+    });
+    let mut bar = row![grip.boxed()].align_y(Alignment::Center);
+    if moved {
+        bar = bar.push(
+            container(bar_button(
+                "assets/icons/rotate-ccw.svg",
+                false,
+                "Put it back",
+                Message::Layout(LayoutMessage::DockChrome(chrome, ChromeDock::Default)),
+            ))
+            .padding([0, 6])
+            .boxed(),
+        );
+    }
+    container(bar)
+        .width(Length::Fill)
+        .height(Length::Fixed(PANE_TITLE_HEIGHT))
+        .style(move |_theme| container::Style {
+            background: Some(fill.into()),
+            ..Default::default()
+        })
+        .boxed()
+}
+
 /// The banner the editor docks above the panes: the built-in layouts,
-/// a line on how to edit, and Done. `spec` is the layout on screen.
+/// a line on how to edit, and Done. `spec` is the panes on screen.
 fn layout_edit_banner<'a>(spec: &str) -> Element<'a, Message> {
     let mut presets = row![].spacing(6).align_y(Alignment::Center);
     for preset in LAYOUT_PRESETS {
@@ -445,7 +657,7 @@ fn layout_edit_banner<'a>(spec: &str) -> Element<'a, Message> {
     ]
     .spacing(8)
     .align_y(Alignment::Center);
-    let how = text("Drag a title bar to move a pane, a gap to resize")
+    let how = text("Drag a title bar to move a pane or a bar, a gap to resize")
         .size(11.0)
         .font(theme::ui_font())
         .color(theme::fg3());

@@ -6,12 +6,18 @@ use iced::{
     Element, Length, Widget as _,
     widget::{Stack, column, container},
 };
-use nokkvi_data::types::song::SongCover;
+use nokkvi_data::types::{
+    pane_layout::{Chrome, ChromeEdge},
+    song::SongCover,
+};
 
 use crate::{
     Nokkvi, Screen, View,
     app_message::{Message, NavigationMessage},
-    update::{layout::PlayingSurface, modals::ActiveModal},
+    update::{
+        layout::{ChromePlace, PlayingSurface},
+        modals::ActiveModal,
+    },
     views, widgets,
     widgets::base_slot_list_layout::ArtworkBleed,
 };
@@ -534,7 +540,18 @@ impl Nokkvi {
     /// column, ends where the bar does, so the chrome riding on it sits over
     /// the slot list instead of across the artwork. Theater Mode and the
     /// login screen draw no lowered bar.
+    ///
+    /// With the layout's player bar on a pane's bottom edge the span is that
+    /// pane's; with the bar on a top edge it is the content column's, along
+    /// the window's bottom edge (`bottom_chrome_reserve`).
     pub(crate) fn bottom_chrome_span(&self) -> BottomChromeSpan {
+        if let ChromePlace::Pane(_, ChromeEdge::Bottom) = self.chrome_place(Chrome::PlayerBar) {
+            let bar = self.chrome_rect(Chrome::PlayerBar);
+            return BottomChromeSpan {
+                left: bar.x,
+                width: bar.width,
+            };
+        }
         let left = self.side_nav_inset();
         let lowered = if self.screen == Screen::Home && !self.theater.active {
             self.lowered_player_bar_width()
@@ -576,7 +593,10 @@ impl Nokkvi {
             ArtworkOrientation, BaseSlotListLayoutConfig, horizontal_artwork_side_width,
             resolve_artwork_layout,
         };
+        // A bar the layout moved off its edge leaves no band beside the
+        // artwork column for the other to dock in.
         if self.layout_active()
+            || !self.chrome_at_home()
             || self.split_view_active()
             || !self
                 .view_page(self.current_view)
@@ -614,26 +634,28 @@ impl Nokkvi {
         }
     }
 
-    /// Dock the top chrome (the top nav bar and the metadata strip row,
-    /// whichever the layout shows) above `content` and the player bar below
-    /// it. Normally each spans the content column and `content` is padded
-    /// clear of both. With the bar lowered (`lowered_width`), both sit at the
-    /// slot list's width over the bands the view keeps empty for them
-    /// (`ArtworkBleed`), and `content` runs the full height. One shape either
-    /// way (the top chrome and the bar keep their tree positions, so their
-    /// slider and marquee state survive a flip, and `content` keeps its own).
+    /// Dock the bars along the window's edges around `content`: `top` above
+    /// it (the top chrome: the top nav bar and the metadata strip row,
+    /// whichever the nav layout shows) and `bottom` below it (the player
+    /// bar), each list in on-screen order. The pane layout can move either
+    /// bar to the other edge, or onto a pane, which leaves a list short or
+    /// empty. Normally each spans the content column and `content` is padded
+    /// clear of them (`pads`: the heights docked on each edge). With the bar
+    /// lowered (`lowered_width`), both sit at the slot list's width over the
+    /// bands the view keeps empty for them (`ArtworkBleed`), and `content`
+    /// runs the full height. One shape either way (the top chrome and the
+    /// bar keep their tree positions, so their slider and marquee state
+    /// survive a flip, and `content` keeps its own).
     fn dock_chrome<'a>(
         content: Element<'a, Message>,
-        top_chrome: Option<Element<'a, Message>>,
-        player_bar: Element<'a, Message>,
+        top: Vec<Element<'a, Message>>,
+        bottom: Vec<Element<'a, Message>>,
         lowered_width: Option<f32>,
+        pads: (f32, f32),
     ) -> Element<'a, Message> {
         let (top_pad, bottom_pad) = match lowered_width {
             Some(_) => (0.0, 0.0),
-            None => (
-                widgets::slot_list::top_chrome_height(),
-                widgets::player_bar::player_bar_height(),
-            ),
+            None => pads,
         };
         let base = container(content)
             .width(Length::Fill)
@@ -645,19 +667,19 @@ impl Nokkvi {
             });
         let chrome_width = lowered_width.map_or(Length::Fill, Length::Fixed);
         let mut chrome_layer = iced::widget::Column::<Element<'a, Message>>::new();
-        if let Some(top) = top_chrome {
-            chrome_layer = chrome_layer.push(container(top).width(chrome_width).boxed());
+        for bar in top {
+            chrome_layer = chrome_layer.push(container(bar).width(chrome_width).boxed());
         }
-        let chrome_layer = chrome_layer
-            .push(
-                iced::widget::Space::new()
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .boxed(),
-            )
-            .push(container(player_bar).width(chrome_width).boxed())
-            .width(Length::Fill)
-            .height(Length::Fill);
+        chrome_layer = chrome_layer.push(
+            iced::widget::Space::new()
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .boxed(),
+        );
+        for bar in bottom {
+            chrome_layer = chrome_layer.push(container(bar).width(chrome_width).boxed());
+        }
+        let chrome_layer = chrome_layer.width(Length::Fill).height(Length::Fill);
         iced::widget::stack![base, chrome_layer].boxed()
     }
 
@@ -706,6 +728,10 @@ impl Nokkvi {
         // or not.
         let bleed = self.artwork_bleed();
         let lowered_bar_width = bleed.bottom;
+        // A bar the pane layout docked on a pane lays out against that
+        // pane's width, as the lowered bar does against the slot list's.
+        let player_bar_width =
+            lowered_bar_width.or_else(|| self.chrome_pane_width(Chrome::PlayerBar));
 
         // Optional radio metadata mapping
         let (radio_name, radio_url, icy_artist, icy_title) = match &self.active_playback {
@@ -751,7 +777,7 @@ impl Nokkvi {
             // The lowered bar lays out against its own width: its modes cull
             // into the kebab from the window-width layout, and the width gates
             // (SFX slider, MiniPlayer sections) read the bar's width too.
-            window_width: lowered_bar_width.unwrap_or(self.window.width),
+            window_width: player_bar_width.unwrap_or(self.window.width),
             // MiniPlayer remaps per the width-driven regime: the wide
             // three-section layout passes the mode-cull count through (modes
             // expand + cull individually like the normal bar), while the compact
@@ -760,7 +786,7 @@ impl Nokkvi {
             // `self.player_bar_layout` — `effective_player_bar_layout` is a
             // render-only override.
             layout: crate::widgets::player_bar::effective_player_bar_layout(
-                lowered_bar_width.map_or(self.player_bar_layout, |width| {
+                player_bar_width.map_or(self.player_bar_layout, |width| {
                     crate::widgets::player_bar::compute_layout(width, self.player_bar_layout)
                 }),
             ),
@@ -922,7 +948,9 @@ impl Nokkvi {
         // breakpoints), so the artwork column beside them runs the window's
         // full height.
         let top_chrome: Option<Element<'_, Message>> = if crate::theme::is_top_nav() {
-            let nav_width = lowered_bar_width.unwrap_or(self.window.width);
+            let nav_width = lowered_bar_width
+                .or_else(|| self.chrome_pane_width(Chrome::NavBar))
+                .unwrap_or(self.window.width);
             Some(
                 iced::widget::Column::new()
                     .push(self.navigation_bar(nav_width))
@@ -935,11 +963,39 @@ impl Nokkvi {
         let player_bar = widgets::player_bar(&player_bar_data, player_strip)
             .map(Message::PlayerBar)
             .boxed();
+        // Each bar goes where the pane layout docks it (`chrome_place`): a
+        // window edge, around the content, or an edge of one pane, inside
+        // the grid. On a shared edge the navigation is the outer one. While
+        // the layout editor is open a bar it can move carries its handle.
+        let mut window_top: Vec<Element<'_, Message>> = Vec::new();
+        let mut window_bottom: Vec<Element<'_, Message>> = Vec::new();
+        let mut pane_chrome: Vec<crate::layout_view::PaneChrome<'_>> = Vec::new();
+        let bars = [
+            (Chrome::NavBar, top_chrome),
+            (Chrome::PlayerBar, Some(player_bar)),
+        ];
+        for (chrome, bar) in bars {
+            let Some(bar) = bar else {
+                continue;
+            };
+            let bar = self.chrome_with_handle(chrome, bar);
+            match self.chrome_place(chrome) {
+                ChromePlace::Window(ChromeEdge::Top) => window_top.push(bar),
+                ChromePlace::Window(ChromeEdge::Bottom) => window_bottom.insert(0, bar),
+                ChromePlace::Pane(pane, edge) => {
+                    pane_chrome.push(crate::layout_view::PaneChrome { pane, edge, bar });
+                }
+            }
+        }
         let docked = Self::dock_chrome(
-            self.main_content(bleed),
-            top_chrome,
-            player_bar,
+            self.main_content(bleed, pane_chrome),
+            window_top,
+            window_bottom,
             lowered_bar_width,
+            (
+                self.window_chrome_height(ChromeEdge::Top),
+                self.window_chrome_height(ChromeEdge::Bottom),
+            ),
         );
 
         let base_layer: Element<'_, Message> = if crate::theme::is_side_nav() {
@@ -994,10 +1050,13 @@ impl Nokkvi {
         // its span: right of the side nav's full-height sidebar, or the
         // bars/lines bleed under the icons, and beside a lowered bar over the
         // list only, clear of the artwork column.
-        self.bottom_band_layers(
-            Stack::new().push(base_layer),
-            widgets::player_bar::player_bar_height(),
-        )
+        let stack =
+            self.bottom_band_layers(Stack::new().push(base_layer), self.bottom_chrome_reserve());
+        // Where a bar carried in the layout editor would land.
+        match self.chrome_drop_highlight() {
+            Some(highlight) => stack.push(highlight),
+            None => stack,
+        }
         .boxed()
     }
 
@@ -1448,7 +1507,7 @@ impl Nokkvi {
                 );
                 (1.0 - offset) * widgets::player_bar::player_bar_height() + 12.0
             } else if self.screen == Screen::Home {
-                widgets::player_bar::player_bar_height()
+                self.bottom_chrome_reserve()
             } else {
                 12.0 // Just a bit of margin from bottom
             };
@@ -2029,7 +2088,7 @@ impl Nokkvi {
         }
         let bar_under_artwork = !self.theater.active && self.lowered_player_bar_width().is_none();
         let bar = if bar_under_artwork {
-            widgets::player_bar::player_bar_height()
+            self.window_chrome_height(ChromeEdge::Bottom)
         } else {
             0.0
         };
@@ -2488,7 +2547,11 @@ impl Nokkvi {
     }
 
     /// Main content area - dispatches to current view's page
-    fn main_content(&self, bleed: ArtworkBleed) -> Element<'_, Message> {
+    fn main_content<'a>(
+        &'a self,
+        bleed: ArtworkBleed,
+        pane_chrome: Vec<crate::layout_view::PaneChrome<'a>>,
+    ) -> Element<'a, Message> {
         // =====================================================================
         // Split-view layout for playlist edit mode or browsing panel toggle
         // =====================================================================
@@ -2548,8 +2611,10 @@ impl Nokkvi {
             return editor.rules_view(rules_data);
         }
 
+        // `pane_chrome` holds bars only while the grid is drawn
+        // (`chrome_place`), so no other branch leaves one undrawn.
         if self.layout_active() {
-            return self.layout_content();
+            return self.layout_content(pane_chrome);
         }
         if self.split_view_active() {
             return self.split_view_content();

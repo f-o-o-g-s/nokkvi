@@ -51,6 +51,8 @@ All notable changes to this project will be documented in this file.
 - A Visualizer pane draws the visualizer at the pane's full size, and takes it from the bottom band and the cover.
 - A Lyrics pane shows the lyrics over the frosted cover, and keeps that backdrop in MilkDrop mode.
 - The Stage layout puts the cover over the queue, the lyrics beside the main view and the visualizer along the bottom.
+- In the layout editor, the player bar and the top navigation bar drag to the top or bottom of the window or of any pane.
+- A bar docked on a pane is as wide as that pane, and the bottom-band visualizer and toasts follow the player bar there.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

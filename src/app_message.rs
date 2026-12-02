@@ -1147,6 +1147,15 @@ pub enum LayoutMessage {
     ApplyPreset(&'static str),
     /// Open or close the layout editor.
     ToggleEdit,
+    /// A bar picked up by its handle in the editor. The release that follows
+    /// (the window-level one the cross-pane drag listens to) docks it on the
+    /// edge under the cursor.
+    ChromeGrabbed(nokkvi_data::types::pane_layout::Chrome),
+    /// Dock a bar somewhere (`ChromeDock::Default` puts it back).
+    DockChrome(
+        nokkvi_data::types::pane_layout::Chrome,
+        nokkvi_data::types::pane_layout::ChromeDock,
+    ),
     /// Move the keyboard to the pane next to the focused one.
     FocusNeighbour(iced::widget::pane_grid::Direction),
 }

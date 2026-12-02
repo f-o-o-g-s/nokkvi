@@ -9,7 +9,9 @@ use iced::{
     Rectangle, Size,
     widget::pane_grid::{self, Axis, Configuration, Node, Pane},
 };
-use nokkvi_data::types::pane_layout::{PaneLayout, PaneNode, PaneView, PanelKind, SplitAxis};
+use nokkvi_data::types::pane_layout::{
+    Chrome, ChromeDocks, PaneLayout, PaneNode, PaneView, PanelKind, SplitAxis,
+};
 
 use crate::View;
 
@@ -22,6 +24,13 @@ pub(crate) const PANE_MIN_SIZE: f32 = 160.0;
 pub(crate) const EDIT_BANNER_HEIGHT: f32 = 44.0;
 /// Height of the title bar each pane carries while the editor is open.
 pub(crate) const PANE_TITLE_HEIGHT: f32 = 32.0;
+
+/// The least height a pane keeps for its panel once the bars docked on it
+/// (and its title bar) have theirs.
+pub(crate) const PANE_BODY_MIN: f32 = 96.0;
+/// How near the grid's top or bottom edge a carried bar must be dropped to
+/// dock on the window's edge and not on the pane under the cursor.
+pub(crate) const WINDOW_EDGE_DROP_ZONE: f32 = 36.0;
 
 /// How long after a save a settings load carrying the value it replaced is
 /// read as older than the save (`LayoutState::superseded`).
@@ -99,6 +108,12 @@ pub(crate) struct LayoutState {
     /// carried pane clipped to a box anchored where it was grabbed, which
     /// cuts a live page into an odd slice.
     pub dragging: Option<Pane>,
+    /// Where the player bar and the top navigation are docked. Kept within
+    /// what the panes allow by `pane_layout_changed`.
+    pub chrome: ChromeDocks,
+    /// The bar held by its handle in the editor, from the press until the
+    /// release: the release docks it on the edge under the cursor.
+    pub carrying: Option<Chrome>,
     /// The `pane_layout` value the settings store is known to hold: the last
     /// load's, or the last one saved from here. A load carrying it again is
     /// no news, and a save of it is no change.
@@ -118,6 +133,8 @@ impl Default for LayoutState {
             editing: false,
             resize_generation: 0,
             dragging: None,
+            chrome: ChromeDocks::default(),
+            carrying: None,
             saved_spec: String::new(),
             superseded: None,
         }
@@ -150,13 +167,34 @@ impl LayoutState {
     /// widget state inside the panes starts over.
     pub(crate) fn set_layout(&mut self, layout: &PaneLayout) {
         self.grid = grid_from(layout);
+        self.chrome = layout.chrome();
         // The old panes' ids mean nothing in the new grid.
         self.dragging = None;
+        self.carrying = None;
     }
 
-    /// The layout the panes form now, within the invariants.
+    /// The layout the panes and the bars form now, within the invariants.
     pub(crate) fn layout(&self) -> PaneLayout {
-        PaneLayout::from_root(self.node_of(self.grid.layout()))
+        PaneLayout::from_parts(self.node_of(self.grid.layout()), self.chrome)
+    }
+
+    /// The ratio of the split `split` sits at.
+    pub(crate) fn split_ratio(&self, split: pane_grid::Split) -> Option<f32> {
+        fn find(node: &Node, split: pane_grid::Split) -> Option<f32> {
+            match node {
+                Node::Pane(_) => None,
+                Node::Split {
+                    id, ratio, a, b, ..
+                } => {
+                    if *id == split {
+                        Some(*ratio)
+                    } else {
+                        find(a, split).or_else(|| find(b, split))
+                    }
+                }
+            }
+        }
+        find(self.grid.layout(), split)
     }
 
     fn node_of(&self, node: &Node) -> PaneNode {
@@ -264,6 +302,25 @@ mod tests {
         ] {
             assert_eq!(state_of(spec).layout().to_spec(), spec);
         }
+    }
+
+    #[test]
+    fn the_bars_docks_survive_the_grid_and_back() {
+        for spec in [
+            "over(row(62, main, queue), player-bar)",
+            "row(60, main, col(50, now-playing, under(over(queue, nav), player-bar)))",
+        ] {
+            assert_eq!(state_of(spec).layout().to_spec(), spec);
+        }
+    }
+
+    #[test]
+    fn a_split_reports_its_ratio() {
+        let state = state_of("row(62, main, queue)");
+        let Node::Split { id, .. } = state.grid.layout() else {
+            panic!("a two-pane layout is one split");
+        };
+        assert_eq!(state.split_ratio(*id), Some(0.62));
     }
 
     #[test]

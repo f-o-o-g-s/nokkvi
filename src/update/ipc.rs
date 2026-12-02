@@ -673,13 +673,14 @@ define_commands! {
             "show" => Task::none(),
             "edit" => app.handle_toggle_layout_editor(),
             wanted => {
-                let layout = nokkvi_data::types::pane_layout::PaneLayout::from_preset_or_spec(wanted)
+                let layout = app
+                    .layout_named(wanted)
                     .map_err(|error| ("invalid_args", error.to_string()))?;
                 app.apply_pane_layout(&layout)
             }
         };
         Ok((task, app.pane_layout_json()))
-    }), help ("<l>", "Set the pane layout: classic, queue-side, now-playing-side,\nstack, columns or browser; a spec like 'row(60, main, queue)';\n'edit' opens the layout editor, 'show' prints the layout");
+    }), help ("<l>", "Set the pane layout: classic, queue-side, now-playing-side,\nstack, columns, browser or stage; a spec like 'row(60, main, queue)',\nwhere over(<pane>, player-bar) or under(<pane>, nav) docks a bar on a\npane's edge (around the whole spec: the window's edge);\n'edit' opens the layout editor, 'show' prints the layout");
     // Move the keyboard to the pane next to the focused one (the Ctrl+Arrow keys).
     "focus-pane"  => act_str ("direction", |app: &mut Nokkvi, raw: &str| {
         use iced::widget::pane_grid::Direction;
