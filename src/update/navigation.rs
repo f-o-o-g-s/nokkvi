@@ -619,6 +619,8 @@ impl Nokkvi {
         // Play view select SFX for tab/hotkey switching
         self.sfx_engine.play(audio::SfxType::ViewSelect);
         self.current_view = view;
+        // A view kept as a tab of a pane comes up in that pane.
+        self.reveal_view_tab(view);
         self.close_zoomed_split(was_zoomed);
         // With panes up, a view that is not pinned opens in the main pane; a
         // pinned one only took the keyboard. Either way the browsing panel's
@@ -763,8 +765,11 @@ impl Nokkvi {
     /// pane layout already shows it beside the view the play came from: then
     /// nothing moves, and the queue only reloads.
     pub(crate) fn handle_queue_after_play(&mut self) -> Task<Message> {
+        // A queue kept behind another tab of its pane stays there too: the
+        // tab that is up was the user's pick, and a play is no reason to
+        // flip it.
         if self.layout_active()
-            && self.view_on_screen(View::Queue)
+            && (self.view_on_screen(View::Queue) || self.layout.is_pinned(View::Queue))
             && self.current_view != View::Queue
         {
             return Task::done(Message::LoadQueue);

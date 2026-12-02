@@ -25,7 +25,7 @@ use crate::{
     app_message::{LayoutMessage, Message},
     state::{
         Carried, EDIT_BANNER_HEIGHT, PANE_BODY_MIN, PANE_MIN_SIZE, PANE_TITLE_HEIGHT, PaneBox,
-        STALE_LOAD_WINDOW, WINDOW_EDGE_DROP_ZONE, pane_view_of, view_of,
+        STALE_LOAD_WINDOW, TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE, pane_view_of, view_of,
     },
     widgets::{
         player_bar::player_bar_height, side_nav_bar::side_nav_total_width,
@@ -502,11 +502,22 @@ impl Nokkvi {
         }
     }
 
+    /// Height of the strip of tabs over `pane`'s panel: a pane holding
+    /// several panels has one.
+    fn pane_tabs_height(&self, pane: Pane) -> f32 {
+        if self.layout.tabs(pane).is_some() {
+            TAB_STRIP_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
     /// Height a pane has left for its panel: its region less the editor's
-    /// title bar and the bars docked on it.
+    /// title bar, its strip of tabs and the bars docked on it.
     fn pane_body_height(&self, pane: Pane, region: &Rectangle) -> f32 {
         (region.height
             - self.pane_title_height()
+            - self.pane_tabs_height(pane)
             - self.grid_pane_chrome(pane, ChromeEdge::Top)
             - self.grid_pane_chrome(pane, ChromeEdge::Bottom))
         .max(0.0)
@@ -759,9 +770,11 @@ impl Nokkvi {
     /// is pinned, else the main pane (where it shows, or would after a
     /// switch to it).
     fn view_panel_kind(&self, view: View) -> PanelKind {
+        // A view behind another tab of its pane is sized for that pane,
+        // where its tab would bring it up.
         pane_view_of(view)
             .map(PanelKind::View)
-            .filter(|kind| self.layout.has(*kind))
+            .filter(|kind| self.layout.pane_of(*kind).is_some())
             .unwrap_or(PanelKind::Main)
     }
 
@@ -795,7 +808,8 @@ impl Nokkvi {
     /// the caller's to check, as it was with `current_view == view`.
     pub(crate) fn view_on_screen(&self, view: View) -> bool {
         if self.layout_active() {
-            self.layout.main_view == view || self.layout.is_pinned(view)
+            // A pinned view behind another tab of its pane is not drawn.
+            self.layout.main_view == view || self.layout.shows_pinned(view)
         } else {
             self.current_view == view
         }
@@ -966,6 +980,46 @@ impl Nokkvi {
             self.layout.main_view
         };
         self.layout.main_view = self.layout.main_view_for(wanted);
+        // The keyboard steers a list that is drawn: a pinned view behind
+        // another tab of its pane hands it to the main pane's.
+        if self.layout.is_pinned(self.current_view) && !self.layout.shows_pinned(self.current_view)
+        {
+            self.current_view = self.layout.main_view;
+        }
+    }
+
+    /// `view` took the keyboard: when it is kept as a tab of a pane behind
+    /// another tab, bring its tab up (and save which tab is up).
+    pub(crate) fn reveal_view_tab(&mut self, view: View) {
+        let Some(kind) = pane_view_of(view).map(PanelKind::View) else {
+            return;
+        };
+        if self.layout.has(kind) {
+            return;
+        }
+        if let Some(pane) = self.layout.pane_of(kind)
+            && self.layout.show_tab(pane, kind)
+        {
+            debug!(" [LAYOUT] tab {kind:?} comes up for the view switch");
+            self.persist_pane_layout();
+        }
+    }
+
+    /// Move the docks saved under the panel `from` to `to`: the pane they
+    /// are on is about to hold `to` and no longer `from`.
+    fn retarget_docks(&mut self, from: PanelKind, to: PanelKind) {
+        for chrome in Chrome::ALL {
+            if let ChromeDock::Pane(on, edge) = self.layout.chrome.of(chrome)
+                && on == from
+            {
+                self.layout.chrome.set(chrome, ChromeDock::Pane(to, edge));
+            }
+        }
+        if let SideDock::Pane(on, edge) = self.layout.chrome.side_nav
+            && on == from
+        {
+            self.layout.chrome.side_nav = SideDock::Pane(to, edge);
+        }
     }
 
     // =========================================================================
@@ -1121,6 +1175,72 @@ impl Nokkvi {
                 if self.layout.grid.close(pane).is_none() {
                     return Task::none();
                 }
+                // The tabs behind the one shown go with their pane.
+                self.layout.stacks.remove(&pane);
+                self.pane_layout_changed(&before)
+            }
+            LayoutMessage::ShowTab(pane, kind) => {
+                let Some(shown) = self.layout.grid.get(pane).copied() else {
+                    return Task::none();
+                };
+                let before = self.on_screen();
+                if !self.layout.show_tab(pane, kind) {
+                    return Task::none();
+                }
+                self.tab_took_over(shown, kind);
+                self.pane_layout_changed(&before)
+            }
+            LayoutMessage::PickTab(pane) => {
+                self.layout.adding_tab = if self.layout.adding_tab == Some(pane) {
+                    None
+                } else {
+                    (self.layout.editing && self.layout.grid.get(pane).is_some()).then_some(pane)
+                };
+                Task::none()
+            }
+            LayoutMessage::AddTab(pane, kind) => {
+                let Some(shown) = self.layout.grid.get(pane).copied() else {
+                    return Task::none();
+                };
+                // The main view keeps a pane to itself (the nav tabs need
+                // it on screen), and an empty pane is filled, not stacked.
+                if shown == PanelKind::Main || shown.repeats() || kind.repeats() {
+                    return Task::none();
+                }
+                if let Err(reason) = self.layout.layout().can_place(kind, PanelKind::Empty) {
+                    self.toast_warn(reason.to_string());
+                    return Task::none();
+                }
+                let before = self.on_screen();
+                self.layout.add_tab(pane, kind);
+                self.tab_took_over(shown, kind);
+                self.pane_layout_changed(&before)
+            }
+            LayoutMessage::RemoveTab(pane, kind) => {
+                let Some(shown) = self.layout.grid.get(pane).copied() else {
+                    return Task::none();
+                };
+                let before = self.on_screen();
+                // A bar docked on the pane is saved under its first tab.
+                let first = self
+                    .layout
+                    .tabs(pane)
+                    .and_then(|tabs| tabs.first().copied());
+                if !self.layout.remove_tab(pane, kind) {
+                    return Task::none();
+                }
+                if first == Some(kind)
+                    && let Some(now_first) = self
+                        .layout
+                        .tabs(pane)
+                        .and_then(|tabs| tabs.first().copied())
+                        .or_else(|| self.layout.grid.get(pane).copied())
+                {
+                    self.retarget_docks(kind, now_first);
+                }
+                if shown == kind {
+                    self.release_focus_from(kind);
+                }
                 self.pane_layout_changed(&before)
             }
             LayoutMessage::SetPanel(pane, kind) => {
@@ -1139,21 +1259,12 @@ impl Nokkvi {
                 if let Some(slot) = self.layout.grid.get_mut(pane) {
                     *slot = kind;
                 }
+                // The pane starts over with one panel: its other tabs go.
+                self.layout.stacks.remove(&pane);
                 // A bar docked on this pane stays on it under its new panel
                 // (an empty pane has no name to dock on: the bar goes back).
                 if !kind.repeats() {
-                    for chrome in Chrome::ALL {
-                        if let ChromeDock::Pane(on, edge) = self.layout.chrome.of(chrome)
-                            && on == current
-                        {
-                            self.layout.chrome.set(chrome, ChromeDock::Pane(kind, edge));
-                        }
-                    }
-                    if let SideDock::Pane(on, edge) = self.layout.chrome.side_nav
-                        && on == current
-                    {
-                        self.layout.chrome.side_nav = SideDock::Pane(kind, edge);
-                    }
+                    self.retarget_docks(current, kind);
                 }
                 self.pane_layout_changed(&before)
             }
@@ -1270,6 +1381,16 @@ impl Nokkvi {
         self.pane_layout_changed(&before)
     }
 
+    /// The tab `now` came up over `was` in one pane: the keyboard follows
+    /// to a view, and leaves a view that went behind.
+    fn tab_took_over(&mut self, was: PanelKind, now: PanelKind) {
+        if let PanelKind::View(pane_view) = now {
+            self.focus_view(view_of(pane_view));
+        } else {
+            self.release_focus_from(was);
+        }
+    }
+
     /// The keyboard leaves a panel that is about to go: focus on a pinned
     /// view falls back to the main pane's view.
     fn release_focus_from(&mut self, kind: PanelKind) {
@@ -1299,6 +1420,7 @@ impl Nokkvi {
             self.layout.editing = false;
             self.layout.dragging = None;
             self.layout.carrying = None;
+            self.layout.adding_tab = None;
             self.open_menu = None;
             self.persist_pane_layout();
             return self.prefetch_on_screen_artwork();
@@ -1354,6 +1476,8 @@ impl Nokkvi {
         self.cancel_cross_pane_drag();
         // A bar docked on a panel that just left the panes goes back.
         self.layout.chrome = self.layout.layout().chrome();
+        // The picker was for the pane as it was.
+        self.layout.adding_tab = None;
         self.sync_main_view();
         // A pane that closed takes its list off screen like a view switch.
         self.stop_work_on_hidden_lists();
@@ -1567,6 +1691,10 @@ impl Nokkvi {
                         "width": region.width,
                         "height": region.height,
                         "body_height": self.pane_body_height(pane, &region),
+                        "tabs": self
+                            .layout
+                            .tabs(pane)
+                            .map(|tabs| tabs.iter().map(|tab| tab.key()).collect::<Vec<_>>()),
                     })
                 })
                 .collect()

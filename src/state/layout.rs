@@ -25,6 +25,9 @@ pub(crate) const EDIT_BANNER_HEIGHT: f32 = 44.0;
 /// Height of the title bar each pane carries while the editor is open.
 pub(crate) const PANE_TITLE_HEIGHT: f32 = 32.0;
 
+/// Height of the strip of tabs a pane with several panels carries above the
+/// one it shows.
+pub(crate) const TAB_STRIP_HEIGHT: f32 = 30.0;
 /// The least height a pane keeps for its panel once the bars docked on it
 /// (and its title bar) have theirs.
 pub(crate) const PANE_BODY_MIN: f32 = 96.0;
@@ -102,8 +105,16 @@ const MAIN_VIEW_FALLBACKS: [View; 8] = [
 /// The pane layout and its editor's state.
 #[derive(Debug, Clone)]
 pub(crate) struct LayoutState {
-    /// The panes and the split tree between them.
+    /// The panes and the split tree between them. Each pane's value is the
+    /// panel it SHOWS.
     pub grid: pane_grid::State<PanelKind>,
+    /// The panes that hold several panels as tabs: every tab in order, the
+    /// shown one (the grid's value) among them. A pane with one panel has no
+    /// entry. `pane_grid` keeps a pane's id through moves and swaps, so an
+    /// entry follows its pane.
+    pub stacks: BTreeMap<Pane, Vec<PanelKind>>,
+    /// The pane whose body is the "add a tab" picker, in the editor.
+    pub adding_tab: Option<Pane>,
     /// The view the main pane shows. Never a pinned view, Settings or the
     /// playlist editor. With the default layout it follows `current_view`.
     pub main_view: View,
@@ -139,6 +150,8 @@ impl Default for LayoutState {
     fn default() -> Self {
         Self {
             grid: grid_from(&PaneLayout::default()),
+            stacks: BTreeMap::new(),
+            adding_tab: None,
             main_view: View::Harbour,
             editing: false,
             resize_generation: 0,
@@ -154,6 +167,7 @@ impl Default for LayoutState {
 fn configuration_of(node: &PaneNode) -> Configuration<PanelKind> {
     match node {
         PaneNode::Leaf(kind) => Configuration::Pane(*kind),
+        PaneNode::Tabs { .. } => Configuration::Pane(node.shown().unwrap_or(PanelKind::Empty)),
         PaneNode::Split { axis, ratio, a, b } => Configuration::Split {
             axis: match axis {
                 // iced names a split by its divider line: side-by-side panes
@@ -172,11 +186,38 @@ fn grid_from(layout: &PaneLayout) -> pane_grid::State<PanelKind> {
     pane_grid::State::with_configuration(configuration_of(layout.root()))
 }
 
+/// Every stack of tabs in `node`, left to right.
+fn collect_stacks<'a>(node: &'a PaneNode, out: &mut Vec<&'a [PanelKind]>) {
+    match node {
+        PaneNode::Leaf(_) => {}
+        PaneNode::Tabs { panels, .. } => out.push(panels),
+        PaneNode::Split { a, b, .. } => {
+            collect_stacks(a, out);
+            collect_stacks(b, out);
+        }
+    }
+}
+
 impl LayoutState {
     /// Replace the panes with `layout`'s. Every pane gets a new id, so the
     /// widget state inside the panes starts over.
     pub(crate) fn set_layout(&mut self, layout: &PaneLayout) {
         self.grid = grid_from(layout);
+        // A stack's pane is the one showing one of its tabs (a panel is in
+        // the layout once, so there is one such pane).
+        let mut stacks = Vec::new();
+        collect_stacks(layout.root(), &mut stacks);
+        self.stacks = stacks
+            .into_iter()
+            .filter_map(|panels| {
+                let pane = self
+                    .grid
+                    .iter()
+                    .find_map(|(pane, shown)| panels.contains(shown).then_some(*pane))?;
+                Some((pane, panels.to_vec()))
+            })
+            .collect();
+        self.adding_tab = None;
         self.chrome = layout.chrome();
         // The old panes' ids mean nothing in the new grid.
         self.dragging = None;
@@ -210,7 +251,14 @@ impl LayoutState {
     fn node_of(&self, node: &Node) -> PaneNode {
         match node {
             Node::Pane(pane) => {
-                PaneNode::Leaf(self.grid.get(*pane).copied().unwrap_or(PanelKind::Empty))
+                let shown = self.grid.get(*pane).copied().unwrap_or(PanelKind::Empty);
+                match self.stacks.get(pane) {
+                    Some(panels) => PaneNode::Tabs {
+                        active: panels.iter().position(|kind| *kind == shown).unwrap_or(0),
+                        panels: panels.clone(),
+                    },
+                    None => PaneNode::Leaf(shown),
+                }
             }
             Node::Split {
                 axis, ratio, a, b, ..
@@ -231,24 +279,95 @@ impl LayoutState {
         self.grid.len() <= 1
     }
 
-    /// The pane showing `kind`, if one does.
+    /// The pane that holds `kind`: the one showing it, or the one with it
+    /// among its tabs. Where `kind` is drawn, or would be once its tab is up.
     pub(crate) fn pane_of(&self, kind: PanelKind) -> Option<Pane> {
         self.grid
             .iter()
             .find_map(|(pane, shown)| (*shown == kind).then_some(*pane))
+            .or_else(|| {
+                self.stacks
+                    .iter()
+                    .find_map(|(pane, panels)| panels.contains(&kind).then_some(*pane))
+            })
     }
 
-    /// Whether some pane shows `kind`.
+    /// Whether some pane SHOWS `kind` (a tab that is not up does not count).
     pub(crate) fn has(&self, kind: PanelKind) -> bool {
-        self.pane_of(kind).is_some()
+        self.grid.iter().any(|(_, shown)| *shown == kind)
     }
 
-    /// Whether `view` is pinned to a pane of its own.
+    /// Whether `view` is pinned: it has a pane of its own or a tab in one,
+    /// shown or not. A pinned view never shows in the main pane.
     pub(crate) fn is_pinned(&self, view: View) -> bool {
+        pane_view_of(view)
+            .is_some_and(|pane_view| self.pane_of(PanelKind::View(pane_view)).is_some())
+    }
+
+    /// Whether a pane shows `view` as its pinned panel.
+    pub(crate) fn shows_pinned(&self, view: View) -> bool {
         pane_view_of(view).is_some_and(|pane_view| self.has(PanelKind::View(pane_view)))
     }
 
-    /// Every pinned view.
+    /// The tabs of `pane`, when it holds several panels.
+    pub(crate) fn tabs(&self, pane: Pane) -> Option<&[PanelKind]> {
+        self.stacks.get(&pane).map(Vec::as_slice)
+    }
+
+    /// Bring the tab `kind` of `pane` up. Returns whether that changed what
+    /// the pane shows.
+    pub(crate) fn show_tab(&mut self, pane: Pane, kind: PanelKind) -> bool {
+        if !self.tabs(pane).is_some_and(|tabs| tabs.contains(&kind)) {
+            return false;
+        }
+        match self.grid.get_mut(pane) {
+            Some(shown) if *shown != kind => {
+                *shown = kind;
+                true
+            }
+            Some(_) | None => false,
+        }
+    }
+
+    /// Add `kind` to `pane` as a new last tab and bring it up. The caller
+    /// has checked the layout may hold it.
+    pub(crate) fn add_tab(&mut self, pane: Pane, kind: PanelKind) {
+        let Some(shown) = self.grid.get_mut(pane) else {
+            return;
+        };
+        let before = *shown;
+        *shown = kind;
+        self.stacks
+            .entry(pane)
+            .or_insert_with(|| vec![before])
+            .push(kind);
+    }
+
+    /// Take the tab `kind` out of `pane`. The tab after it (else the one
+    /// before) comes up if it was the one shown, and a pane left with one
+    /// tab is a plain pane again. Returns whether a tab was removed.
+    pub(crate) fn remove_tab(&mut self, pane: Pane, kind: PanelKind) -> bool {
+        let Some(panels) = self.stacks.get_mut(&pane) else {
+            return false;
+        };
+        let Some(index) = panels.iter().position(|tab| *tab == kind) else {
+            return false;
+        };
+        panels.remove(index);
+        let next = panels.get(index).or_else(|| panels.last()).copied();
+        if let (Some(next), Some(shown)) = (next, self.grid.get_mut(pane))
+            && *shown == kind
+        {
+            *shown = next;
+        }
+        if panels.len() < 2 {
+            self.stacks.remove(&pane);
+        }
+        true
+    }
+
+    /// Every pinned view that is SHOWN (a pane's own panel, or the tab that
+    /// is up).
     pub(crate) fn pinned_views(&self) -> impl Iterator<Item = View> + '_ {
         self.grid.iter().filter_map(|(_, kind)| match kind {
             PanelKind::View(pane_view) => Some(view_of(*pane_view)),
@@ -331,6 +450,72 @@ mod tests {
             panic!("a two-pane layout is one split");
         };
         assert_eq!(state.split_ratio(*id), Some(0.62));
+    }
+
+    #[test]
+    fn a_stack_of_tabs_survives_the_grid_and_back() {
+        for spec in [
+            "row(60, main, tabs(lyrics, cover, albums))",
+            "row(60, main, col(50, queue, tabs(lyrics, *cover, albums)))",
+            "row(60, main, under(tabs(lyrics, *cover), player-bar))",
+        ] {
+            assert_eq!(state_of(spec).layout().to_spec(), spec);
+        }
+    }
+
+    #[test]
+    fn a_hidden_tab_is_held_but_not_shown() {
+        let mut state = state_of("row(60, main, tabs(lyrics, cover, albums))");
+        let albums = PanelKind::View(PaneView::Albums);
+        let pane = state.pane_of(PanelKind::Lyrics).unwrap();
+        assert_eq!(state.tabs(pane).map(<[_]>::len), Some(3));
+
+        assert!(state.has(PanelKind::Lyrics));
+        assert!(!state.has(albums));
+        assert_eq!(state.pane_of(albums), Some(pane));
+        // Pinned all the same: the main pane never shows it.
+        assert!(state.is_pinned(View::Albums));
+        assert!(!state.shows_pinned(View::Albums));
+        assert_eq!(state.pinned_views().count(), 0);
+        assert_eq!(state.main_view_for(View::Albums), View::Harbour);
+
+        assert!(state.show_tab(pane, albums));
+        assert!(!state.show_tab(pane, albums), "already up");
+        assert!(state.has(albums));
+        assert!(!state.has(PanelKind::Lyrics));
+        assert!(state.shows_pinned(View::Albums));
+        assert_eq!(
+            state.layout().to_spec(),
+            "row(60, main, tabs(lyrics, cover, *albums))"
+        );
+        // A panel that is no tab of the pane is refused.
+        assert!(!state.show_tab(pane, PanelKind::Visualizer));
+    }
+
+    #[test]
+    fn tabs_are_added_and_removed() {
+        let mut state = state_of("row(60, main, lyrics)");
+        let pane = state.pane_of(PanelKind::Lyrics).unwrap();
+        assert!(state.tabs(pane).is_none());
+
+        state.add_tab(pane, PanelKind::Cover);
+        state.add_tab(pane, PanelKind::Visualizer);
+        assert_eq!(
+            state.layout().to_spec(),
+            "row(60, main, tabs(lyrics, cover, *visualizer))"
+        );
+
+        // The shown tab goes: the one before it comes up (it was the last).
+        assert!(state.remove_tab(pane, PanelKind::Visualizer));
+        assert_eq!(
+            state.layout().to_spec(),
+            "row(60, main, tabs(lyrics, *cover))"
+        );
+        // A hidden tab goes: the shown one stays, and one tab is a pane.
+        assert!(state.remove_tab(pane, PanelKind::Lyrics));
+        assert_eq!(state.layout().to_spec(), "row(60, main, cover)");
+        assert!(state.tabs(pane).is_none());
+        assert!(!state.remove_tab(pane, PanelKind::Cover));
     }
 
     #[test]

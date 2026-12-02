@@ -306,6 +306,15 @@ pub enum PaneNode {
         b: Box<PaneNode>,
     },
     Leaf(PanelKind),
+    /// Several panels sharing one pane behind a strip of tabs, one shown at
+    /// a time. Two panels at least, never the main view (the nav tabs need
+    /// it on screen) or an empty pane; [`PaneLayout::sanitized`] turns a
+    /// shorter one into a plain leaf.
+    Tabs {
+        panels: Vec<PanelKind>,
+        /// Index into `panels` of the one shown.
+        active: usize,
+    },
 }
 
 impl PaneNode {
@@ -319,9 +328,22 @@ impl PaneNode {
         }
     }
 
+    /// The panel a pane of this node shows; `None` for a split.
+    pub fn shown(&self) -> Option<PanelKind> {
+        match self {
+            PaneNode::Leaf(kind) => Some(*kind),
+            PaneNode::Tabs { panels, active } => {
+                panels.get(*active).or_else(|| panels.first()).copied()
+            }
+            PaneNode::Split { .. } => None,
+        }
+    }
+
+    /// Every panel, the hidden tabs of a stack included.
     fn collect_leaves(&self, out: &mut Vec<PanelKind>) {
         match self {
             PaneNode::Leaf(kind) => out.push(*kind),
+            PaneNode::Tabs { panels, .. } => out.extend(panels.iter().copied()),
             PaneNode::Split { a, b, .. } => {
                 a.collect_leaves(out);
                 b.collect_leaves(out);
@@ -329,13 +351,58 @@ impl PaneNode {
         }
     }
 
+    /// Every pane's one-panel leaf. A stack of tabs is not one.
     fn for_each_leaf_mut(&mut self, f: &mut impl FnMut(&mut PanelKind)) {
         match self {
             PaneNode::Leaf(kind) => f(kind),
+            PaneNode::Tabs { .. } => {}
             PaneNode::Split { a, b, .. } => {
                 a.for_each_leaf_mut(f);
                 b.for_each_leaf_mut(f);
             }
+        }
+    }
+
+    /// Bring every pane within the invariants, left to right: a panel
+    /// `keep` refuses (a second copy, the view that must stay unpinned)
+    /// empties its pane or leaves its stack, a stack sheds the main view
+    /// and empty panes, and a stack left with one panel is a plain pane.
+    fn settle_panels(&mut self, keep: &mut impl FnMut(PanelKind) -> bool) {
+        match self {
+            PaneNode::Leaf(kind) => {
+                if !kind.repeats() && !keep(*kind) {
+                    *kind = PanelKind::Empty;
+                }
+            }
+            PaneNode::Tabs { panels, active } => {
+                let shown = panels.get(*active).copied();
+                panels.retain(|kind| *kind != PanelKind::Main && !kind.repeats() && keep(*kind));
+                *active = shown
+                    .and_then(|shown| panels.iter().position(|kind| *kind == shown))
+                    .unwrap_or(0);
+                match panels.as_slice() {
+                    [] => *self = PaneNode::Leaf(PanelKind::Empty),
+                    [only] => *self = PaneNode::Leaf(*only),
+                    _ => {}
+                }
+            }
+            PaneNode::Split { a, b, .. } => {
+                a.settle_panels(keep);
+                b.settle_panels(keep);
+            }
+        }
+    }
+
+    /// The panel a dock on the pane holding `kind` is saved under: the
+    /// pane's own, or its stack's first tab. `None` when no pane holds it.
+    fn dock_anchor(&self, kind: PanelKind) -> Option<PanelKind> {
+        match self {
+            PaneNode::Leaf(leaf) => (*leaf == kind).then_some(kind),
+            PaneNode::Tabs { panels, .. } => panels
+                .contains(&kind)
+                .then(|| panels.first().copied())
+                .flatten(),
+            PaneNode::Split { a, b, .. } => a.dock_anchor(kind).or_else(|| b.dock_anchor(kind)),
         }
     }
 
@@ -348,22 +415,43 @@ impl PaneNode {
     }
 
     fn write_spec(&self, out: &mut String, chrome: &ChromeDocks) {
+        // One pane: its panel (or its tabs, the shown one starred unless it
+        // is the first), inside the bars docked on the pane.
+        let pane = |name: String, holds: &dyn Fn(PanelKind) -> bool| {
+            let mut leaf = name;
+            for bar in Chrome::ALL {
+                if let ChromeDock::Pane(on, edge) = chrome.of(bar)
+                    && holds(on)
+                {
+                    leaf = wrap_spec(&leaf, edge_word(edge), bar.key());
+                }
+            }
+            if let SideDock::Pane(on, edge) = chrome.side_nav
+                && holds(on)
+            {
+                leaf = wrap_spec(&leaf, side_word(edge), SIDE_NAV_KEY);
+            }
+            leaf
+        };
         match self {
             PaneNode::Leaf(kind) => {
-                let mut leaf = kind.key().to_string();
-                for bar in Chrome::ALL {
-                    if let ChromeDock::Pane(on, edge) = chrome.of(bar)
-                        && on == *kind
-                    {
-                        leaf = wrap_spec(&leaf, edge_word(edge), bar.key());
-                    }
-                }
-                if let SideDock::Pane(on, edge) = chrome.side_nav
-                    && on == *kind
-                {
-                    leaf = wrap_spec(&leaf, side_word(edge), SIDE_NAV_KEY);
-                }
-                out.push_str(&leaf);
+                out.push_str(&pane(kind.key().to_string(), &|on| on == *kind));
+            }
+            PaneNode::Tabs { panels, active } => {
+                let names: Vec<String> = panels
+                    .iter()
+                    .enumerate()
+                    .map(|(index, kind)| {
+                        if index == *active && index != 0 {
+                            format!("*{}", kind.key())
+                        } else {
+                            kind.key().to_string()
+                        }
+                    })
+                    .collect();
+                out.push_str(&pane(format!("tabs({})", names.join(", ")), &|on| {
+                    panels.contains(&on)
+                }));
             }
             PaneNode::Split { axis, ratio, a, b } => {
                 out.push_str(axis.key());
@@ -563,14 +651,15 @@ impl PaneLayout {
         &self.root
     }
 
-    /// Every pane's panel, left to right, top to bottom.
+    /// Every panel in the layout, left to right, top to bottom: each pane's
+    /// own, and every tab of a stack whether or not it is the one shown.
     pub fn leaves(&self) -> Vec<PanelKind> {
         let mut out = Vec::new();
         self.root.collect_leaves(&mut out);
         out
     }
 
-    /// Whether some pane shows `kind`.
+    /// Whether some pane holds `kind`, shown or as a hidden tab.
     pub fn contains(&self, kind: PanelKind) -> bool {
         self.leaves().contains(&kind)
     }
@@ -713,20 +802,17 @@ impl PaneLayout {
 
         let mut seen: Vec<PanelKind> = Vec::new();
         let mut pinned_views = 0usize;
-        self.root.for_each_leaf_mut(&mut |kind| {
-            if kind.repeats() {
-                return;
-            }
+        self.root.settle_panels(&mut |kind| {
             let over_view_limit =
                 matches!(kind, PanelKind::View(_)) && pinned_views + 1 >= PaneView::ALL.len();
-            if seen.contains(kind) || over_view_limit {
-                *kind = PanelKind::Empty;
-                return;
+            if seen.contains(&kind) || over_view_limit {
+                return false;
             }
             if matches!(kind, PanelKind::View(_)) {
                 pinned_views += 1;
             }
-            seen.push(*kind);
+            seen.push(kind);
+            true
         });
 
         if !seen.contains(&PanelKind::Main) {
@@ -745,22 +831,29 @@ impl PaneLayout {
         }
         // A bar docked on a panel the layout does not hold (or on an empty
         // pane, which names no one pane) goes back to where it always was.
-        let leaves = self.leaves();
+        // One docked on a stack of tabs is saved under the first tab,
+        // whichever tab it was dropped on.
+        let anchor = |kind: PanelKind| {
+            if kind.repeats() {
+                None
+            } else {
+                self.root.dock_anchor(kind)
+            }
+        };
         for chrome in Chrome::ALL {
-            if let ChromeDock::Pane(kind, _) = self.chrome.of(chrome)
-                && (kind.repeats() || !leaves.contains(&kind))
-            {
-                self.chrome.set(chrome, ChromeDock::Default);
+            if let ChromeDock::Pane(kind, edge) = self.chrome.of(chrome) {
+                let dock =
+                    anchor(kind).map_or(ChromeDock::Default, |on| ChromeDock::Pane(on, edge));
+                self.chrome.set(chrome, dock);
             }
         }
-        if let SideDock::Pane(kind, _) = self.chrome.side_nav
-            && (kind.repeats() || !leaves.contains(&kind))
-        {
-            self.chrome.side_nav = SideDock::default();
+        if let SideDock::Pane(kind, edge) = self.chrome.side_nav {
+            self.chrome.side_nav =
+                anchor(kind).map_or_else(SideDock::default, |on| SideDock::Pane(on, edge));
         }
         // One pane fills the window: its edge is the window's, which is what
         // a spec reads `over(main, player-bar)` as.
-        if matches!(self.root, PaneNode::Leaf(_)) {
+        if matches!(self.root, PaneNode::Leaf(_) | PaneNode::Tabs { .. }) {
             if let SideDock::Pane(_, edge) = self.chrome.side_nav {
                 self.chrome.side_nav = SideDock::Window(edge);
             }
@@ -903,9 +996,9 @@ impl<'a> Parser<'a> {
             self.chrome.side_nav = if self.split_depth == 0 {
                 SideDock::Window(side)
             } else {
-                match &inner {
-                    PaneNode::Leaf(kind) if !kind.repeats() => SideDock::Pane(*kind, side),
-                    PaneNode::Leaf(_) | PaneNode::Split { .. } => {
+                match inner.shown() {
+                    Some(kind) if !kind.repeats() => SideDock::Pane(kind, side),
+                    Some(_) | None => {
                         return Err(PaneLayoutError::Syntax {
                             at,
                             expected: "one named pane for the sidebar to dock on",
@@ -938,9 +1031,9 @@ impl<'a> Parser<'a> {
             let dock = if self.split_depth == 0 {
                 ChromeDock::Window(edge)
             } else {
-                match &inner {
-                    PaneNode::Leaf(kind) if !kind.repeats() => ChromeDock::Pane(*kind, edge),
-                    PaneNode::Leaf(_) | PaneNode::Split { .. } => {
+                match inner.shown() {
+                    Some(kind) if !kind.repeats() => ChromeDock::Pane(kind, edge),
+                    Some(_) | None => {
                         return Err(PaneLayoutError::Syntax {
                             at,
                             expected: "one named pane for the bar to dock on",
@@ -950,6 +1043,9 @@ impl<'a> Parser<'a> {
             };
             self.chrome.set(chrome, dock);
             return Ok(inner);
+        }
+        if word.eq_ignore_ascii_case("tabs") {
+            return self.tabs();
         }
         let axis = if word.eq_ignore_ascii_case("row") {
             Some(SplitAxis::Row)
@@ -984,6 +1080,46 @@ impl<'a> Parser<'a> {
                 .map(PaneNode::Leaf)
                 .ok_or_else(|| PaneLayoutError::UnknownPanel(word.to_string())),
         }
+    }
+
+    /// `tabs(lyrics, *cover, albums)`, after the word: panel names, the one
+    /// shown starred (the first when none is).
+    fn tabs(&mut self) -> Result<PaneNode, PaneLayoutError> {
+        self.expect('(', "an opening bracket")?;
+        let mut panels = Vec::new();
+        let mut active = 0;
+        loop {
+            self.skip_space();
+            if self.text[self.pos..].starts_with('*') {
+                self.pos += 1;
+                active = panels.len();
+            }
+            let at = self.pos;
+            let word = self.word();
+            if word.is_empty() {
+                return Err(PaneLayoutError::Syntax {
+                    at,
+                    expected: "a panel name",
+                });
+            }
+            panels.push(
+                PanelKind::from_key(word)
+                    .ok_or_else(|| PaneLayoutError::UnknownPanel(word.to_string()))?,
+            );
+            // The whole layout holds `MAX_PANES` panels: a longer list is
+            // refused here, before it is all read.
+            if panels.len() > MAX_PANES {
+                return Err(PaneLayoutError::TooManyPanes(panels.len()));
+            }
+            self.skip_space();
+            if self.text[self.pos..].starts_with(',') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        self.expect(')', "a closing bracket")?;
+        Ok(PaneNode::Tabs { panels, active })
     }
 
     fn end(&mut self) -> Result<(), PaneLayoutError> {
@@ -1403,6 +1539,99 @@ mod tests {
             PaneLayout::parse("over(main, sidebar)"),
             Err(PaneLayoutError::Syntax { .. })
         ));
+    }
+
+    #[test]
+    fn panels_share_a_pane_as_tabs() {
+        let spec = "row(60, main, tabs(lyrics, *cover, visualizer, albums))";
+        let layout = PaneLayout::parse(spec).unwrap();
+        assert_eq!(layout.to_spec(), spec);
+        assert_eq!(PaneLayout::parse(&layout.to_spec()).unwrap(), layout);
+        // Every tab is in the layout, shown or not.
+        let albums = PanelKind::View(PaneView::Albums);
+        assert!(layout.contains(albums));
+        assert!(layout.contains(PanelKind::Lyrics));
+        assert_eq!(
+            layout.can_place(PanelKind::Cover, PanelKind::Empty),
+            Err(PlaceError::AlreadyShown)
+        );
+        let PaneNode::Split { b, .. } = layout.root() else {
+            panic!("a split");
+        };
+        assert_eq!(b.shown(), Some(PanelKind::Cover));
+
+        // The first tab is the one shown unless another is starred.
+        let layout = PaneLayout::parse("row(60, main, tabs(lyrics, cover))").unwrap();
+        let PaneNode::Split { b, .. } = layout.root() else {
+            panic!("a split");
+        };
+        assert_eq!(b.shown(), Some(PanelKind::Lyrics));
+        assert_eq!(layout.to_spec(), "row(60, main, tabs(lyrics, cover))");
+    }
+
+    #[test]
+    fn a_stack_of_tabs_is_kept_within_the_invariants() {
+        // The main view and empty panes are never tabs; a panel shows once;
+        // one tab left is a plain pane, none an empty one.
+        for (spec, settled) in [
+            (
+                "row(50, main, tabs(main, lyrics, cover))",
+                "row(50, main, tabs(lyrics, cover))",
+            ),
+            (
+                "row(50, main, tabs(empty, lyrics, empty))",
+                "row(50, main, lyrics)",
+            ),
+            (
+                "row(50, main, tabs(lyrics, lyrics))",
+                "row(50, main, lyrics)",
+            ),
+            ("row(50, main, tabs(main, empty))", "row(50, main, empty)"),
+            (
+                "row(50, queue, row(50, main, tabs(lyrics, queue, *cover)))",
+                "row(50, queue, row(50, main, tabs(lyrics, *cover)))",
+            ),
+            // No main pane named: one is put beside the stack.
+            ("tabs(lyrics, cover)", "row(60, main, tabs(lyrics, cover))"),
+        ] {
+            assert_eq!(
+                PaneLayout::parse(spec).unwrap().to_spec(),
+                settled,
+                "{spec}"
+            );
+        }
+        // The shown tab stays the shown one when a tab before it goes.
+        let layout = PaneLayout::parse("row(50, main, tabs(main, lyrics, *cover))").unwrap();
+        assert_eq!(layout.to_spec(), "row(50, main, tabs(lyrics, *cover))");
+        for bad in [
+            "row(50, main, tabs())",
+            "row(50, main, tabs(lyrics,))",
+            "tabs(row(50, a, b))",
+        ] {
+            assert!(PaneLayout::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_bar_docks_on_a_stack_of_tabs_under_its_first_tab() {
+        let spec = "row(60, main, right(under(tabs(lyrics, *cover), player-bar), side-nav))";
+        let layout = PaneLayout::parse(spec).unwrap();
+        assert_eq!(
+            layout.chrome().player_bar,
+            ChromeDock::Pane(PanelKind::Lyrics, ChromeEdge::Bottom)
+        );
+        assert_eq!(
+            layout.chrome().side_nav,
+            SideDock::Pane(PanelKind::Lyrics, SideEdge::Right)
+        );
+        assert_eq!(layout.to_spec(), spec);
+        // Dropped on whichever tab was up: the same dock.
+        let docks = ChromeDocks {
+            player_bar: ChromeDock::Pane(PanelKind::Cover, ChromeEdge::Bottom),
+            side_nav: SideDock::Pane(PanelKind::Cover, SideEdge::Right),
+            ..ChromeDocks::default()
+        };
+        assert_eq!(layout.clone().with_chrome(docks), layout);
     }
 
     #[test]

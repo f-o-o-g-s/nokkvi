@@ -1143,6 +1143,23 @@ pub enum LayoutMessage {
         iced::widget::pane_grid::Pane,
         nokkvi_data::types::pane_layout::PanelKind,
     ),
+    /// Bring a tab of a pane that holds several panels up.
+    ShowTab(
+        iced::widget::pane_grid::Pane,
+        nokkvi_data::types::pane_layout::PanelKind,
+    ),
+    /// Open or close the "add a tab" picker in a pane (the editor).
+    PickTab(iced::widget::pane_grid::Pane),
+    /// Add a panel to a pane as a new tab, and bring it up.
+    AddTab(
+        iced::widget::pane_grid::Pane,
+        nokkvi_data::types::pane_layout::PanelKind,
+    ),
+    /// Take a tab out of a pane.
+    RemoveTab(
+        iced::widget::pane_grid::Pane,
+        nokkvi_data::types::pane_layout::PanelKind,
+    ),
     /// Replace the layout with a built-in one, by its key.
     ApplyPreset(&'static str),
     /// Open or close the layout editor.

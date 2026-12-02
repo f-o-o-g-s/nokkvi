@@ -19,7 +19,10 @@ use crate::{
     Nokkvi, View,
     app_message::{LayoutMessage, Message},
     embedded_svg,
-    state::{Carried, EDIT_BANNER_HEIGHT, PANE_MIN_SIZE, PANE_SPACING, PANE_TITLE_HEIGHT, view_of},
+    state::{
+        Carried, EDIT_BANNER_HEIGHT, PANE_MIN_SIZE, PANE_SPACING, PANE_TITLE_HEIGHT,
+        TAB_STRIP_HEIGHT, view_of,
+    },
     theme,
     update::layout::PlayingSurface,
     widgets::{
@@ -254,7 +257,11 @@ impl Nokkvi {
                 .borrow_mut()
                 .take_if(|docked| docked.pane == pane)
                 .map(|docked| (docked.edge, docked.nav));
-            pane_grid::Content::new(pane_with_bars(above, body, below, side_nav))
+            let tabs = self
+                .layout
+                .tabs(pane)
+                .map(|tabs| tab_strip(pane, tabs, *kind, editing, tabs_fit_labels(tabs.len())));
+            pane_grid::Content::new(pane_with_bars(above, tabs, body, below, side_nav))
                 .title_bar(self.pane_title_bar(pane, *kind))
         })
         .width(Length::Fill)
@@ -318,6 +325,15 @@ impl Nokkvi {
     ) -> Element<'_, Message> {
         if self.layout.dragging == Some(pane) {
             return carried_pane_slab();
+        }
+        if self.layout.adding_tab == Some(pane) {
+            return pane_picker(
+                "Add a tab",
+                "Choose what shares this pane",
+                placeable,
+                |kind| Message::Layout(LayoutMessage::AddTab(pane, kind)),
+                Some(Message::Layout(LayoutMessage::PickTab(pane))),
+            );
         }
         match kind {
             PanelKind::Main => self.view_panel(self.layout.main_view),
@@ -591,6 +607,12 @@ impl Nokkvi {
             | PanelKind::Lyrics => {
                 controls = controls
                     .push(bar_button(
+                        "assets/icons/plus.svg",
+                        false,
+                        "Add a tab",
+                        Message::Layout(LayoutMessage::PickTab(pane)),
+                    ))
+                    .push(bar_button(
                         "assets/icons/rotate-ccw.svg",
                         false,
                         "Choose another panel",
@@ -643,12 +665,14 @@ const fn panel_title(kind: PanelKind) -> &'static str {
 
 /// A pane's panel between the bars docked on the pane, beside the sidebar
 /// docked on it. Always the same shape: a row of three (a sidebar slot, the
-/// column, a sidebar slot) whose column has five children (two slots above,
-/// the panel, two below); an unused slot is a zero-size spacer. So the
+/// column, a sidebar slot) whose column has six children (two slots above,
+/// the strip of tabs, the panel, two below); an unused slot is a zero-size
+/// spacer. So the
 /// panel keeps its place in the tree, and with it its widgets' state, when
 /// a bar docks on the pane or leaves it.
 fn pane_with_bars<'a>(
     above: Vec<Element<'a, Message>>,
+    tabs: Option<Element<'a, Message>>,
     body: Element<'a, Message>,
     below: Vec<Element<'a, Message>>,
     side_nav: Option<(SideEdge, Element<'a, Message>)>,
@@ -658,8 +682,12 @@ fn pane_with_bars<'a>(
         bars.into_iter()
             .chain((0..unused).map(|_| Space::new().width(Length::Fill).height(0.0).boxed()))
     }
+    // The strip of tabs sits on the panel, inside the bars docked on the
+    // pane; its slot is there (zero-high) for a pane with one panel too.
+    let tabs = tabs.unwrap_or_else(|| Space::new().width(Length::Fill).height(0.0).boxed());
     let column = iced::widget::Column::with_children(
         slots(above)
+            .chain(std::iter::once(tabs))
             .chain(std::iter::once(
                 container(body)
                     .width(Length::Fill)
@@ -715,6 +743,92 @@ fn side_nav_handle<'a>(carried: bool) -> Element<'a, Message> {
         grip,
         "Navigation: drag to the left or right of a pane, or of the window",
     )
+}
+
+/// The most tabs a strip names in full; a longer one shows icons, each with
+/// its name as a tooltip.
+const TABS_WITH_LABELS: usize = 4;
+
+/// Whether a strip of `count` tabs has room to name each.
+const fn tabs_fit_labels(count: usize) -> bool {
+    count <= TABS_WITH_LABELS
+}
+
+/// The strip of tabs over a pane that holds several panels: one tab per
+/// panel, the shown one lit. In the editor each tab carries a button that
+/// takes it out of the pane.
+fn tab_strip<'a>(
+    pane: pane_grid::Pane,
+    tabs: &[PanelKind],
+    shown: PanelKind,
+    editing: bool,
+    labels: bool,
+) -> Element<'a, Message> {
+    let mut strip = row![].spacing(2).align_y(Alignment::Center);
+    for kind in tabs {
+        let active = *kind == shown;
+        let (ink, fill) = if active {
+            (theme::fg0(), theme::bg2())
+        } else {
+            (theme::fg3(), iced::Color::TRANSPARENT)
+        };
+        let mut content = row![tinted_icon(panel_icon(*kind), 13.0, ink).boxed()]
+            .spacing(6)
+            .align_y(Alignment::Center);
+        if labels {
+            content = content.push(
+                text(kind.label())
+                    .size(11.0)
+                    .font(theme::weighted_ui_font(if active {
+                        iced::font::Weight::Bold
+                    } else {
+                        iced::font::Weight::Medium
+                    }))
+                    .color(ink)
+                    .boxed(),
+            );
+        }
+        let tab = mouse_area(
+            HoverOverlay::new(
+                container(content)
+                    .height(Length::Fixed(TAB_STRIP_HEIGHT - 6.0))
+                    .padding([0, 10])
+                    .align_y(Alignment::Center)
+                    .style(move |_theme| container::Style {
+                        background: Some(fill.into()),
+                        border: iced::Border {
+                            radius: theme::ui_radius_sm(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }),
+            )
+            .border_radius(theme::ui_radius_sm()),
+        )
+        .on_press(Message::Layout(LayoutMessage::ShowTab(pane, *kind)))
+        .interaction(iced::mouse::Interaction::Pointer)
+        .boxed();
+        strip = strip.push(if labels { tab } else { hint(tab, kind.label()) });
+        if editing {
+            strip = strip.push(bar_button(
+                "assets/icons/x.svg",
+                false,
+                "Remove this tab",
+                Message::Layout(LayoutMessage::RemoveTab(pane, *kind)),
+            ));
+        }
+    }
+    container(strip)
+        .width(Length::Fill)
+        .height(Length::Fixed(TAB_STRIP_HEIGHT))
+        .padding([0, 4])
+        .align_y(Alignment::Center)
+        .clip(true)
+        .style(|_theme| container::Style {
+            background: Some(theme::bg0_hard().into()),
+            ..Default::default()
+        })
+        .boxed()
 }
 
 /// The handle a bar carries above it in the layout editor: its name, and a
@@ -885,10 +999,29 @@ const PICKER_CHIP_GAP: f32 = 6.0;
 /// The most chips the picker puts side by side.
 const PICKER_COLUMNS: f32 = 3.0;
 
-/// What an empty pane draws: one chip per panel it may become, wrapped into
-/// as many columns as the pane has room for (three at most), and scrolling
-/// when even one column is taller than the pane.
+/// What an empty pane draws: one chip per panel it may become
+/// ([`pane_picker`]).
 fn empty_pane_picker<'a>(pane: pane_grid::Pane, placeable: &[PanelKind]) -> Element<'a, Message> {
+    pane_picker(
+        "Empty pane",
+        "Choose what goes here",
+        placeable,
+        |kind| Message::Layout(LayoutMessage::SetPanel(pane, kind)),
+        None,
+    )
+}
+
+/// A pane's picker: one chip per panel in `placeable`, wrapped into as many
+/// columns as the pane has room for (three at most), and scrolling when
+/// even one column is taller than the pane. `cancel` adds a chip that
+/// leaves the picker.
+fn pane_picker<'a>(
+    title: &'static str,
+    subtitle: &'static str,
+    placeable: &[PanelKind],
+    pick: impl Fn(PanelKind) -> Message,
+    cancel: Option<Message>,
+) -> Element<'a, Message> {
     let mut chips = row![].spacing(PICKER_CHIP_GAP);
     for kind in placeable {
         chips = chips.push(
@@ -897,7 +1030,19 @@ fn empty_pane_picker<'a>(pane: pane_grid::Pane, placeable: &[PanelKind]) -> Elem
                 kind.label(),
                 false,
                 true,
-                Message::Layout(LayoutMessage::SetPanel(pane, *kind)),
+                pick(*kind),
+            ))
+            .width(Length::Fixed(PICKER_CHIP_WIDTH)),
+        );
+    }
+    if let Some(cancel) = cancel {
+        chips = chips.push(
+            container(chip(
+                Some("assets/icons/x.svg"),
+                "Cancel",
+                false,
+                true,
+                cancel,
             ))
             .width(Length::Fixed(PICKER_CHIP_WIDTH)),
         );
@@ -907,11 +1052,11 @@ fn empty_pane_picker<'a>(pane: pane_grid::Pane, placeable: &[PanelKind]) -> Elem
         .vertical_spacing(PICKER_CHIP_GAP)
         .align_x(iced::alignment::Horizontal::Center);
     let picker = column![
-        text("Empty pane")
+        text(title)
             .size(14.0)
             .font(theme::weighted_ui_font(iced::font::Weight::Bold))
             .color(theme::fg1()),
-        text("Choose what goes here")
+        text(subtitle)
             .size(11.0)
             .font(theme::ui_font())
             .color(theme::fg3()),

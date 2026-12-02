@@ -9,7 +9,7 @@ use nokkvi_data::types::pane_layout::{
 use crate::{
     View,
     app_message::{LayoutMessage, Message},
-    state::{Carried, EDIT_BANNER_HEIGHT, PANE_SPACING, PANE_TITLE_HEIGHT},
+    state::{Carried, EDIT_BANNER_HEIGHT, PANE_SPACING, PANE_TITLE_HEIGHT, TAB_STRIP_HEIGHT},
     test_helpers::*,
     update::layout::{ChromePlace, SideNavPlace},
     views::{BrowsingPanel, BrowsingView},
@@ -1954,4 +1954,266 @@ fn the_layout_report_names_the_sidebars_side() {
         assert_eq!(report["side_nav"]["on"], "queue");
         assert_eq!(report["side_nav"]["edge"], "right");
     });
+}
+
+// ============================================================================
+// Tabs: several panels sharing one pane
+// ============================================================================
+
+const STACK: &str = "row(50, main, tabs(lyrics, cover, albums))";
+
+fn show_tab(app: &mut crate::Nokkvi, kind: PanelKind) {
+    let pane = pane(app, kind);
+    let _ = app.update(Message::Layout(LayoutMessage::ShowTab(pane, kind)));
+}
+
+#[test]
+fn only_the_tab_that_is_up_is_on_screen() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let app = app_with_layout(View::Artists, STACK);
+
+    assert!(app.panel_on_screen(PanelKind::Lyrics));
+    assert!(!app.panel_on_screen(PanelKind::Cover));
+    assert!(!app.playing_cover_panel_on_screen());
+    assert!(!app.view_on_screen(View::Albums));
+    assert_eq!(app.views_on_screen(), vec![View::Artists]);
+    // The three share one pane, and it gives its strip of tabs a row.
+    let stack = pane(&app, PanelKind::Lyrics);
+    assert_eq!(pane(&app, PanelKind::Cover), stack);
+    assert_eq!(pane(&app, ALBUMS), stack);
+    let plain = app_with_layout(View::Artists, "row(50, main, albums)");
+    assert_eq!(
+        app.view_box(View::Albums).height,
+        plain.view_box(View::Albums).height - TAB_STRIP_HEIGHT
+    );
+    assert_eq!(
+        app.view_box(View::Albums).width,
+        plain.view_box(View::Albums).width
+    );
+    // The main pane has none.
+    assert_eq!(app.view_box(View::Artists), plain.view_box(View::Artists));
+}
+
+#[test]
+fn a_tab_comes_up_and_the_one_it_covers_leaves_the_screen() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Artists, STACK);
+
+    show_tab(&mut app, PanelKind::Cover);
+
+    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert!(!app.panel_on_screen(PanelKind::Lyrics));
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, tabs(lyrics, *cover, albums))"
+    );
+    // The keyboard stays where it was: the cover takes none.
+    assert_eq!(app.current_view, View::Artists);
+}
+
+#[test]
+fn a_view_tab_takes_the_keyboard_and_gives_it_back_when_covered() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Artists, STACK);
+
+    show_tab(&mut app, ALBUMS);
+    assert!(app.view_on_screen(View::Albums));
+    assert_eq!(app.current_view, View::Albums);
+    assert_eq!(app.layout.main_view, View::Artists);
+
+    show_tab(&mut app, PanelKind::Lyrics);
+    assert!(!app.view_on_screen(View::Albums));
+    assert_eq!(app.current_view, View::Artists);
+}
+
+#[test]
+fn a_switch_to_a_view_behind_a_tab_brings_its_tab_up() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Artists, STACK);
+
+    // The Albums nav tab, a number key, `nokkvi switch-view albums`.
+    let _ = app.handle_switch_view(View::Albums);
+
+    assert_eq!(app.current_view, View::Albums);
+    assert!(app.view_on_screen(View::Albums));
+    assert!(!app.panel_on_screen(PanelKind::Lyrics));
+    // It came up in its own pane; the main pane kept its view.
+    assert_eq!(app.layout.main_view, View::Artists);
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, tabs(lyrics, cover, *albums))"
+    );
+}
+
+#[test]
+fn a_layout_that_hides_the_focused_view_behind_a_tab_keeps_the_tab() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    // The keyboard is on Albums when the layout arrives.
+    let app = app_with_layout(View::Albums, STACK);
+
+    assert_eq!(app.settings.pane_layout, STACK);
+    assert!(app.panel_on_screen(PanelKind::Lyrics));
+    // The keyboard is on a list that is drawn.
+    assert_eq!(app.current_view, app.layout.main_view);
+    assert_ne!(app.current_view, View::Albums);
+}
+
+#[test]
+fn a_play_leaves_a_queue_behind_a_tab_where_it_is() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(50, main, tabs(lyrics, queue))");
+
+    let _ = app.handle_queue_after_play();
+
+    assert_eq!(app.current_view, View::Albums);
+    assert!(app.panel_on_screen(PanelKind::Lyrics));
+    assert!(!app.view_on_screen(View::Queue));
+}
+
+#[test]
+fn the_editor_adds_a_tab_to_a_pane() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Artists, "row(50, main, lyrics)");
+    let lyrics = pane(&app, PanelKind::Lyrics);
+
+    // The picker opens only in the editor.
+    let _ = app.update(Message::Layout(LayoutMessage::PickTab(lyrics)));
+    assert_eq!(app.layout.adding_tab, None);
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    let _ = app.update(Message::Layout(LayoutMessage::PickTab(lyrics)));
+    assert_eq!(app.layout.adding_tab, Some(lyrics));
+
+    let _ = app.update(Message::Layout(LayoutMessage::AddTab(
+        lyrics,
+        PanelKind::Cover,
+    )));
+    assert_eq!(app.layout.adding_tab, None);
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, tabs(lyrics, *cover))"
+    );
+    assert!(app.panel_on_screen(PanelKind::Cover));
+
+    // A view as a tab comes up with the keyboard.
+    let _ = app.update(Message::Layout(LayoutMessage::AddTab(lyrics, ALBUMS)));
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, tabs(lyrics, cover, *albums))"
+    );
+    assert_eq!(app.current_view, View::Albums);
+}
+
+#[test]
+fn a_tab_is_refused_where_it_cannot_go() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Artists, "row(50, main, col(50, lyrics, cover))");
+    let toasts = app.toast.toasts.len();
+
+    // A panel the layout already holds.
+    let lyrics = pane(&app, PanelKind::Lyrics);
+    let _ = app.update(Message::Layout(LayoutMessage::AddTab(
+        lyrics,
+        PanelKind::Cover,
+    )));
+    assert_eq!(app.toast.toasts.len(), toasts + 1);
+    // The main view keeps its pane to itself, and an empty pane is no tab.
+    let main = pane(&app, PanelKind::Main);
+    let _ = app.update(Message::Layout(LayoutMessage::AddTab(
+        main,
+        PanelKind::Visualizer,
+    )));
+    let _ = app.update(Message::Layout(LayoutMessage::AddTab(
+        lyrics,
+        PanelKind::Empty,
+    )));
+
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, col(50, lyrics, cover))"
+    );
+    assert!(app.layout.stacks.is_empty());
+}
+
+#[test]
+fn removing_tabs_leaves_a_plain_pane_and_keeps_its_bar() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(
+        View::Artists,
+        "row(50, main, under(tabs(lyrics, cover, albums), player-bar))",
+    );
+    let stack = pane(&app, PanelKind::Lyrics);
+
+    // The first tab, which the bar's dock is saved under, and the one up.
+    let _ = app.update(Message::Layout(LayoutMessage::RemoveTab(
+        stack,
+        PanelKind::Lyrics,
+    )));
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, under(tabs(cover, albums), player-bar))"
+    );
+    assert!(app.panel_on_screen(PanelKind::Cover));
+
+    let _ = app.update(Message::Layout(LayoutMessage::RemoveTab(stack, ALBUMS)));
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, under(cover, player-bar))"
+    );
+    assert!(app.layout.stacks.is_empty());
+}
+
+#[test]
+fn a_stack_goes_with_its_pane_and_follows_it_when_dragged() {
+    use iced::widget::pane_grid::{DragEvent, Region, Target};
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(
+        View::Artists,
+        "row(50, main, col(50, queue, tabs(lyrics, cover)))",
+    );
+    let stack = pane(&app, PanelKind::Lyrics);
+    let queue = pane(&app, QUEUE);
+
+    // Swapped with the queue's pane.
+    let _ = app.update(Message::Layout(LayoutMessage::Dragged(
+        DragEvent::Dropped {
+            pane: stack,
+            target: Target::Pane(queue, Region::Center),
+        },
+    )));
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, col(50, tabs(lyrics, cover), queue))"
+    );
+
+    // "Choose another panel" starts the pane over; closing it drops it.
+    let _ = app.update(Message::Layout(LayoutMessage::SetPanel(
+        stack,
+        PanelKind::Empty,
+    )));
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, col(50, empty, queue))"
+    );
+    assert!(app.layout.stacks.is_empty());
+
+    let mut app = app_with_layout(View::Artists, STACK);
+    let stack = pane(&app, PanelKind::Lyrics);
+    let _ = app.update(Message::Layout(LayoutMessage::Close(stack)));
+    assert_eq!(app.settings.pane_layout, "");
+    assert!(app.layout.stacks.is_empty());
+    assert!(!app.layout.is_pinned(View::Albums));
+}
+
+#[test]
+fn the_layout_report_lists_a_panes_tabs() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let app = app_with_layout(View::Artists, "row(50, main, tabs(lyrics, *cover))");
+
+    let report = app.pane_layout_json();
+
+    let panes = report["panes"].as_array().expect("panes");
+    assert_eq!(panes[1]["panel"], "cover");
+    assert_eq!(panes[1]["tabs"][0], "lyrics");
+    assert_eq!(panes[1]["tabs"][1], "cover");
+    assert!(panes[0]["tabs"].is_null());
 }
