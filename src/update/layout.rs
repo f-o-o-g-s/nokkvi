@@ -381,6 +381,18 @@ impl Nokkvi {
         }
     }
 
+    /// Open the layout editor (the Settings row). Already open behind
+    /// Settings, it only needs Settings out of the way.
+    pub(crate) fn open_layout_editor(&mut self) -> Task<Message> {
+        if self.layout.editing && self.current_view == View::Settings {
+            return self.handle_close_settings();
+        }
+        if self.layout.editing {
+            return Task::none();
+        }
+        self.handle_toggle_layout_editor()
+    }
+
     /// Open or close the layout editor. Settings closes first (the panes are
     /// behind it); the playlist editor keeps the content area to itself.
     pub(crate) fn handle_toggle_layout_editor(&mut self) -> Task<Message> {

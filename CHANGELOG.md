@@ -43,6 +43,7 @@ All notable changes to this project will be documented in this file.
 - `nokkvi layout` sets a built-in layout or a written one, and `nokkvi focus-pane` moves the keyboard between panes.
 - In a window too small for its panes, the focused view fills the window until it grows.
 - A play started from a pane beside the queue keeps the keyboard in that pane.
+- Settings → Interface → Edit Layout… opens the layout editor.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

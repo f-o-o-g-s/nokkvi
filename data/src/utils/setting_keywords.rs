@@ -248,6 +248,18 @@ keyword_table! {
             &["hotkeys", "shortcuts", "digits", "position", "workspace", "rearrange"]
         },
         "__reset_tab_order" => &["rearrange", "reorder", "move tabs", "sort tabs", "default order"],
+        "__edit_layout" => &[
+            "panes",
+            "panels",
+            "split",
+            "tiling",
+            "customize",
+            "arrange",
+            "presets",
+            "sidebar",
+            "blank canvas",
+            "now playing",
+        ],
         "general.slot_row_height" => &["compact", "spacing", "list density"],
         "general.horizontal_volume" => &["volume layout", "slider orientation"],
         "general.seekbar_style" | "general.mini_player_seekbar_style" => &[

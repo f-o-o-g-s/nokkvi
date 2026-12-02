@@ -427,6 +427,7 @@ impl Nokkvi {
                 self.handle_reset_nav_tab_order();
                 Task::none()
             }
+            crate::views::SettingsAction::EditLayout => self.open_layout_editor(),
             crate::views::SettingsAction::OpenDefaultPlaylistPicker => {
                 Task::done(Message::DefaultPlaylistPicker(
                     crate::widgets::default_playlist_picker::DefaultPlaylistPickerMessage::Open,

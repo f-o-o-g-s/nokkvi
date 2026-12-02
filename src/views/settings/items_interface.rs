@@ -83,6 +83,18 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
             "Press Enter",
             "Press Enter",
         ),
+        SettingItem::text(
+            SettingMeta::new(
+                SentinelKind::EditLayout.to_key(),
+                "Edit Layout…",
+                "Navigation",
+            )
+            .with_subtitle(
+                "Splits the window into panes. The main view keeps following the tabs; the                  queue, a library view or Now Playing can be pinned beside it, or pick a                  built-in layout. Ctrl+L opens it from any view.",
+            ),
+            "Press Enter",
+            "Press Enter",
+        ),
         // --- Slot List ---
         SettingsEntry::Header {
             label: "Slot List",

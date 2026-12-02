@@ -507,6 +507,8 @@ pub(crate) enum SettingsAction {
     OpenResetHotkeysDialog,
     /// Put the nav tabs back in the built-in order
     ResetTabOrder,
+    /// Leave Settings and open the layout editor
+    EditLayout,
     /// Open the default-playlist picker modal (root-level overlay).
     OpenDefaultPlaylistPicker,
     /// Open the masked dialog to set/clear the ListenBrainz scrobble token.
@@ -986,6 +988,9 @@ impl SettingsPage {
                                 }
                                 Some(sentinel::SentinelKind::ResetTabOrder) => {
                                     return SettingsAction::ResetTabOrder;
+                                }
+                                Some(sentinel::SentinelKind::EditLayout) => {
+                                    return SettingsAction::EditLayout;
                                 }
                                 Some(sentinel::SentinelKind::SetListenBrainzToken) => {
                                     return SettingsAction::OpenListenBrainzTokenDialog;
