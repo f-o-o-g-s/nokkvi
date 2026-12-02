@@ -90,6 +90,11 @@ pub(crate) struct LayoutState {
     /// Bumped by every divider drag step. The settle timer started by a step
     /// saves the layout only if no later step came.
     pub resize_generation: u64,
+    /// The pane held by its title bar, from the press until the drop or the
+    /// release. It draws as a plain slab meanwhile: `pane_grid` draws a
+    /// carried pane clipped to a box anchored where it was grabbed, which
+    /// cuts a live page into an odd slice.
+    pub dragging: Option<Pane>,
     /// The `pane_layout` value the last settings load carried. A load that
     /// carries it again brings no news (it may even be older than a layout
     /// the editor just made), so only a changed value rebuilds the panes.
@@ -103,6 +108,7 @@ impl Default for LayoutState {
             main_view: View::Harbour,
             editing: false,
             resize_generation: 0,
+            dragging: None,
             settings_spec: String::new(),
         }
     }
@@ -134,6 +140,8 @@ impl LayoutState {
     /// widget state inside the panes starts over.
     pub(crate) fn set_layout(&mut self, layout: &PaneLayout) {
         self.grid = grid_from(layout);
+        // The old panes' ids mean nothing in the new grid.
+        self.dragging = None;
     }
 
     /// The layout the panes form now, within the invariants.

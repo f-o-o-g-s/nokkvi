@@ -14,6 +14,10 @@ use crate::{
 
 impl Nokkvi {
     pub(crate) fn handle_window_resized(&mut self, width: f32, height: f32) -> Task<Message> {
+        // A window that grows back to the pane layout's size uncovers its
+        // panes (`layout_fits`), and their views load like any that come on
+        // screen.
+        let before = self.on_screen();
         self.window.width = width;
         self.window.height = height;
         // Anchored overlays (context menus, checkbox dropdowns) point at
@@ -34,7 +38,8 @@ impl Nokkvi {
 
         // Re-prefetch mini artwork for the views on screen since more slots
         // may now be visible.
-        self.prefetch_on_screen_artwork()
+        let uncovered = self.came_on_screen_task(&before, None);
+        Task::batch([uncovered, self.prefetch_on_screen_artwork()])
     }
 
     /// Recompute every page's stored `slot_count` so it equals the count the

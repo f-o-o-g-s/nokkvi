@@ -1302,7 +1302,7 @@ impl Nokkvi {
                 let songs = self.harbour.random_songs.clone();
                 self.queue_play_task(
                     move |shell| async move { shell.play_songs(songs, 0, OneShotShuffle::None).await },
-                    || Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+                    || Message::Navigation(NavigationMessage::QueueAfterPlay),
                     "Failed to play random songs".into(),
                 )
             }
@@ -1330,7 +1330,7 @@ impl Nokkvi {
                         app.activate_shuffle_directive(force, false)
                     },
                     move |shell, shuffle| async move { shell.play_playlist(&id, shuffle).await },
-                    || Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+                    || Message::Navigation(NavigationMessage::QueueAfterPlay),
                     "Failed to play playlist".into(),
                 )
             }
@@ -1402,7 +1402,7 @@ impl Nokkvi {
                 let songs = random_genre_songs(&shell, &genre_name).await?;
                 shell.play_songs(songs, 0, OneShotShuffle::None).await
             },
-            || Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+            || Message::Navigation(NavigationMessage::QueueAfterPlay),
             "Failed to play genre".into(),
         )
     }

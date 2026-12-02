@@ -3969,7 +3969,7 @@ fn every_settle_clears_the_busy_flag() {
 
     let outcomes = [
         // The play's success.
-        Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+        Message::Navigation(NavigationMessage::QueueAfterPlay),
         // The add's success.
         crate::update::harbour::instant_mix_added_message(Ok(12)),
         // A failed play, as `queue_play_task` maps it.

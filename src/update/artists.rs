@@ -880,7 +880,7 @@ impl Nokkvi {
                 let shuffle = self.activate_shuffle_directive(force, false);
                 return self.queue_play_task(
                     move |shell| async move { shell.play_album(&album_id, shuffle).await },
-                    || Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+                    || Message::Navigation(NavigationMessage::QueueAfterPlay),
                     "Failed to play album".into(),
                 );
             }

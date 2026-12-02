@@ -338,7 +338,7 @@ impl Nokkvi {
         debug!(" Playing {}: {}", entity_name, id);
         self.queue_play_task(
             move |shell| async move { play_fn(shell, id).await },
-            || Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+            || Message::Navigation(NavigationMessage::QueueAfterPlay),
             format!("Failed to play {entity_name}"),
         )
     }
@@ -610,7 +610,7 @@ impl Nokkvi {
     /// ```ignore
     /// self.shell_action_task(
     ///     move |shell| async move { shell.play_genre(&name).await },
-    ///     Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+    ///     Message::Navigation(NavigationMessage::QueueAfterPlay),
     ///     "play genre",
     /// )
     /// ```
@@ -1384,7 +1384,7 @@ impl Nokkvi {
         debug!(" Playing batch of {} items (shuffle={:?})", len, shuffle);
         self.queue_play_task(
             move |shell| async move { shell.play_batch(payload, shuffle).await },
-            || Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+            || Message::Navigation(NavigationMessage::QueueAfterPlay),
             "Failed to play batch".to_string(),
         )
     }

@@ -3149,6 +3149,7 @@ impl Nokkvi {
 
         // Apply start_view on first load (one-shot: only before first application)
         let mut start_view_task = Task::none();
+        let session_start = !self.start_view_applied;
         if !self.start_view_applied {
             self.start_view_applied = true;
             // Unknown / ineligible names fall back to Queue.
@@ -3186,7 +3187,8 @@ impl Nokkvi {
         // The pane layout, after the start view: a start view the layout pins
         // takes the keyboard in its own pane, and the main pane shows (and
         // loads) another. Also runs on a config hot reload.
-        let pane_layout_task = self.pane_layout_setting_loaded(&settings.pane_layout);
+        let pane_layout_task =
+            self.pane_layout_setting_loaded(&settings.pane_layout, session_start);
         self.sync_main_view();
 
         // Apply settings to engines

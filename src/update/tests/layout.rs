@@ -15,6 +15,7 @@ use crate::{
 /// An app showing `spec`, focused on `view`.
 fn app_with_layout(view: View, spec: &str) -> crate::Nokkvi {
     let mut app = test_app();
+    app.screen = crate::Screen::Home;
     app.current_view = view;
     app.sync_main_view();
     let _ = app.apply_pane_layout(&PaneLayout::parse(spec).unwrap());
@@ -394,6 +395,7 @@ fn a_preset_replaces_the_layout_and_classic_clears_it() {
 #[test]
 fn the_editor_opens_over_the_default_layout_and_from_settings() {
     let mut app = test_app();
+    app.screen = crate::Screen::Home;
     app.current_view = View::Albums;
     app.sync_main_view();
     let _ = app.handle_switch_view(View::Settings);
@@ -410,11 +412,54 @@ fn the_editor_opens_over_the_default_layout_and_from_settings() {
 #[test]
 fn the_playlist_editor_keeps_the_layout_editor_closed() {
     let mut app = test_app();
+    app.screen = crate::Screen::Home;
     app.current_view = View::PlaylistEditor;
 
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
 
     assert!(!app.layout.editing);
+}
+
+#[test]
+fn the_login_screen_keeps_the_layout_editor_closed() {
+    let mut app = test_app();
+    assert_eq!(app.screen, crate::Screen::Login);
+
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+
+    assert!(!app.layout.editing);
+}
+
+#[test]
+fn a_carried_pane_is_remembered_until_it_lands() {
+    use iced::widget::pane_grid::{DragEvent, Region, Target};
+
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    let queue = pane(&app, QUEUE);
+    let main = pane(&app, PanelKind::Main);
+
+    let _ = app.update(Message::Layout(LayoutMessage::Dragged(DragEvent::Picked {
+        pane: queue,
+    })));
+    assert_eq!(app.layout.dragging, Some(queue));
+    let _ = app.update(Message::Layout(LayoutMessage::Dragged(
+        DragEvent::Canceled { pane: queue },
+    )));
+    assert_eq!(app.layout.dragging, None);
+
+    // Dropped on the main pane's left edge: the queue moves to its left.
+    let _ = app.update(Message::Layout(LayoutMessage::Dragged(DragEvent::Picked {
+        pane: queue,
+    })));
+    let _ = app.update(Message::Layout(LayoutMessage::Dragged(
+        DragEvent::Dropped {
+            pane: queue,
+            target: Target::Pane(main, Region::Edge(iced::widget::pane_grid::Edge::Left)),
+        },
+    )));
+    assert_eq!(app.layout.dragging, None);
+    assert_eq!(app.layout.layout().to_spec(), "row(50, queue, main)");
+    assert_eq!(app.settings.pane_layout, "row(50, queue, main)");
 }
 
 #[test]
@@ -449,27 +494,27 @@ fn a_loaded_layout_rebuilds_the_panes_only_when_it_is_news() {
     let mut app = test_app();
     app.current_view = View::Albums;
 
-    let _ = app.pane_layout_setting_loaded("row(60, main, queue)");
+    let _ = app.pane_layout_setting_loaded("row(60, main, queue)", false);
     assert_eq!(app.layout.layout().to_spec(), "row(60, main, queue)");
 
     // The editor makes another layout; a load still carrying the old value
     // (read before the save landed) must not put the old panes back.
     let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("stack")));
-    let _ = app.pane_layout_setting_loaded("row(60, main, queue)");
+    let _ = app.pane_layout_setting_loaded("row(60, main, queue)", false);
     assert_eq!(
         app.layout.layout().to_spec(),
         "row(60, main, col(50, now-playing, queue))"
     );
 
     // The echo of the editor's own save changes nothing either.
-    let _ = app.pane_layout_setting_loaded("row(60, main, col(50, now-playing, queue))");
+    let _ = app.pane_layout_setting_loaded("row(60, main, col(50, now-playing, queue))", false);
     assert_eq!(
         app.layout.layout().to_spec(),
         "row(60, main, col(50, now-playing, queue))"
     );
 
     // A hand edit is news.
-    let _ = app.pane_layout_setting_loaded("col(30, albums, main)");
+    let _ = app.pane_layout_setting_loaded("col(30, albums, main)", false);
     assert_eq!(app.layout.layout().to_spec(), "col(30, albums, main)");
     // Albums got its own pane, so the main pane moved off it.
     assert_eq!(app.layout.main_view, View::Harbour);
@@ -480,7 +525,7 @@ fn a_saved_layout_that_cannot_be_read_keeps_the_panes() {
     let mut app = app_with_layout(View::Albums, "row(60, main, queue)");
     let toasts = app.toast.toasts.len();
 
-    let _ = app.pane_layout_setting_loaded("row(60, main, sidebar)");
+    let _ = app.pane_layout_setting_loaded("row(60, main, sidebar)", false);
 
     assert_eq!(app.layout.layout().to_spec(), "row(60, main, queue)");
     assert_eq!(app.toast.toasts.len(), toasts + 1);
@@ -616,6 +661,52 @@ fn a_jump_lands_in_the_panel_only_from_the_queue_and_onto_a_free_tab() {
     assert!(app.jump_lands_in_browsing_pane(View::Artists));
     // Albums has the main pane, so a jump to it goes there.
     assert!(!app.jump_lands_in_browsing_pane(View::Albums));
+}
+
+// ============================================================================
+// After a play
+// ============================================================================
+
+#[test]
+fn a_play_from_a_pane_beside_the_queue_keeps_the_keyboard_there() {
+    use crate::app_message::NavigationMessage;
+
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+
+    let _ = app.update(Message::Navigation(NavigationMessage::QueueAfterPlay));
+
+    // The queue is on screen already: nothing moves.
+    assert_eq!(app.current_view, View::Albums);
+    assert_eq!(app.layout.main_view, View::Albums);
+}
+
+#[test]
+fn a_play_shows_the_queue_view_when_no_pane_has_it() {
+    use crate::app_message::NavigationMessage;
+
+    // One view filling the content area: the Queue view takes its place.
+    let mut app = test_app();
+    app.current_view = View::Albums;
+    let _ = app.update(Message::Navigation(NavigationMessage::QueueAfterPlay));
+    assert_eq!(app.current_view, View::Queue);
+
+    // Panes without the queue: it opens in the main pane.
+    let mut app = app_with_layout(View::Albums, "row(50, main, now-playing)");
+    let _ = app.update(Message::Navigation(NavigationMessage::QueueAfterPlay));
+    assert_eq!(app.current_view, View::Queue);
+    assert_eq!(app.layout.main_view, View::Queue);
+}
+
+#[test]
+fn a_session_start_counts_every_pane_as_coming_on_screen() {
+    let mut app = app_with_layout(View::Queue, "row(50, main, queue)");
+    let spec = app.settings.pane_layout.clone();
+    // The same layout as the last session's is no news, and the panes stay
+    // the panes they were.
+    let main = pane(&app, PanelKind::Main);
+    let _ = app.pane_layout_setting_loaded(&spec, true);
+    assert_eq!(pane(&app, PanelKind::Main), main);
+    assert_eq!(app.layout.layout().to_spec(), spec);
 }
 
 // ============================================================================

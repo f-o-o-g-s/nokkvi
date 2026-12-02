@@ -1240,7 +1240,7 @@ impl Nokkvi {
                             .play_album_from_track(&album_id, track_idx, shuffle)
                             .await
                     },
-                    || Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+                    || Message::Navigation(NavigationMessage::QueueAfterPlay),
                     "Failed to play album from track".into(),
                 );
             }

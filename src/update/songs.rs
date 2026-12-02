@@ -198,7 +198,7 @@ impl Nokkvi {
                                 move |shell| async move {
                                     shell.play_songs(vec![song], 0, OneShotShuffle::None).await
                                 },
-                                || Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+                                || Message::Navigation(NavigationMessage::QueueAfterPlay),
                                 "Failed to play song".into(),
                             );
                         }
@@ -299,7 +299,7 @@ impl Nokkvi {
                                 move |shell| async move {
                                     shell.play_songs(songs, index, shuffle).await
                                 },
-                                || Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+                                || Message::Navigation(NavigationMessage::QueueAfterPlay),
                                 "Failed to play song".into(),
                             );
 

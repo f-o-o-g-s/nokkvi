@@ -523,7 +523,7 @@ impl MixTicket {
     /// and theater already shows what plays. Either way a toast names the mix.
     pub(crate) fn landed_message(&self, current_view: View, in_theater: bool) -> Message {
         let next = if current_view == self.asked_from && !in_theater {
-            Message::Navigation(NavigationMessage::SwitchView(View::Queue))
+            Message::Navigation(NavigationMessage::QueueAfterPlay)
         } else {
             Message::LoadQueue
         };

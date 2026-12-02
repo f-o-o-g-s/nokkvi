@@ -893,6 +893,10 @@ pub enum NavigationMessage {
     },
     /// The Escape being pressed dropped a dragged tab back.
     TabDragCancelled,
+    /// A play just replaced the queue: show the Queue view, as a switch to
+    /// it does. With the queue already on screen in a pane of the layout,
+    /// the keyboard stays where the play was started and the queue reloads.
+    QueueAfterPlay,
     /// Navigate to a view and populate its active filter. `for_browsing_pane`
     /// routes the change into the browsing panel's internal tab instead of
     /// the top pane (Queue stays put in split-view).

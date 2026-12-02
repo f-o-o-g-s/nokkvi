@@ -255,6 +255,9 @@ impl Nokkvi {
         kind: PanelKind,
         placeable: &[PanelKind],
     ) -> Element<'_, Message> {
+        if self.layout.dragging == Some(pane) {
+            return carried_pane_slab();
+        }
         match kind {
             PanelKind::Main => self.view_panel(self.layout.main_view),
             PanelKind::View(pane_view) => self.view_panel(view_of(pane_view)),
@@ -429,6 +432,28 @@ fn layout_edit_banner<'a>(spec: &str) -> Element<'a, Message> {
             border: iced::Border {
                 color: theme::accent(),
                 width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        })
+        .boxed()
+}
+
+/// What a pane draws while it is carried by its title bar: a tinted slab
+/// (see `LayoutState::dragging`).
+fn carried_pane_slab<'a>() -> Element<'a, Message> {
+    let fill = iced::Color {
+        a: 0.35,
+        ..theme::accent()
+    };
+    container(Space::new().width(Length::Fill).height(Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_theme| container::Style {
+            background: Some(fill.into()),
+            border: iced::Border {
+                color: theme::accent_bright(),
+                width: 2.0,
                 radius: 0.0.into(),
             },
             ..Default::default()

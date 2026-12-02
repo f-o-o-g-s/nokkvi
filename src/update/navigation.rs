@@ -380,6 +380,7 @@ impl Nokkvi {
                 self.tab_drag_took_escape = true;
                 Task::none()
             }
+            NavigationMessage::QueueAfterPlay => self.handle_queue_after_play(),
             NavigationMessage::NavigateAndFilter {
                 view,
                 filter,
@@ -578,6 +579,9 @@ impl Nokkvi {
     }
 
     fn switch_view_inner(&mut self, view: View) -> Task<Message> {
+        // What the switch brings on screen besides `view` loads too: leaving
+        // Settings uncovers every pane of the layout at once.
+        let before = self.on_screen();
         // Close any open overlay menu — its anchor (cursor position, trigger
         // bounds) is tied to the previous view's layout.
         self.open_menu = None;
@@ -654,7 +658,8 @@ impl Nokkvi {
         // tab must not show a view that is now on screen elsewhere.
         self.sync_main_view();
         let reconcile = self.reconcile_browsing_tab();
-        Task::batch([reconcile, self.view_entered_task(view)])
+        let uncovered = self.came_on_screen_task(&before, Some(view));
+        Task::batch([reconcile, uncovered, self.view_entered_task(view)])
     }
 
     /// What a view loads as it comes on screen: its first page when it has
@@ -741,6 +746,20 @@ impl Nokkvi {
             | View::Playlists
             | View::Radios => self.prefetch_view_artwork(view),
         }
+    }
+
+    /// A play replaced the queue ([`NavigationMessage::QueueAfterPlay`]).
+    /// The Queue view takes the screen as it always did, except where the
+    /// pane layout already shows it beside the view the play came from: then
+    /// nothing moves, and the queue only reloads.
+    pub(crate) fn handle_queue_after_play(&mut self) -> Task<Message> {
+        if self.layout_active()
+            && self.view_on_screen(View::Queue)
+            && self.current_view != View::Queue
+        {
+            return Task::done(Message::LoadQueue);
+        }
+        self.handle_switch_view(View::Queue)
     }
 
     /// Close Settings and return to the view that was active before Settings was opened.

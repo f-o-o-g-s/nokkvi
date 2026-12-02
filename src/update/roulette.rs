@@ -387,7 +387,7 @@ impl Nokkvi {
                 let genre = genre.genre_ref();
                 self.queue_play_task(
                     move |shell| async move { shell.play_genre_random(&genre).await },
-                    || Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+                    || Message::Navigation(NavigationMessage::QueueAfterPlay),
                     "Failed to play random song from genre".into(),
                 )
             }
@@ -398,7 +398,7 @@ impl Nokkvi {
                 let id = artist.id.clone();
                 self.queue_play_task(
                     move |shell| async move { shell.play_artist_random(&id).await },
-                    || Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+                    || Message::Navigation(NavigationMessage::QueueAfterPlay),
                     "Failed to play random song from artist".into(),
                 )
             }
