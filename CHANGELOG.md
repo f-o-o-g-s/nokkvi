@@ -50,6 +50,7 @@ All notable changes to this project will be documented in this file.
 - Cover, Visualizer and Lyrics are panels of their own, so the three layers of Now Playing can each sit in a separate pane.
 - A Visualizer pane draws the visualizer at the pane's full size, and takes it from the bottom band and the cover.
 - A Lyrics pane shows the lyrics over the frosted cover, and keeps that backdrop in MilkDrop mode.
+- Beside a Cover or Now Playing pane, a Lyrics pane drops the frosted cover for a plain backdrop.
 - The Stage layout puts the cover over the queue, the lyrics beside the main view and the visualizer along the bottom.
 - In the layout editor, the player bar and the top navigation bar drag to the top or bottom of the window or of any pane.
 - A bar docked on a pane is as wide as that pane, and the bottom-band visualizer and toasts follow the player bar there.

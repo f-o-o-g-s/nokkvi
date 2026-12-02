@@ -546,7 +546,10 @@ impl Nokkvi {
     /// Theater Mode, Now Playing and Cover show the playing station's art
     /// for radio, else the playing album's; the first two frost it while
     /// they draw the lyrics over it. The Lyrics panel shows only the frosted
-    /// cover, as a backdrop filling the pane, and the Visualizer panel none.
+    /// cover, as a backdrop filling the pane, and only while no panel on
+    /// screen shows the cover itself (Cover, Now Playing): a blur of the
+    /// picture next to it reads as a second, worse copy. The Visualizer
+    /// panel shows none.
     pub(crate) fn surface_cover(&self, surface: PlayingSurface) -> Option<&Handle> {
         let blurred = if self.playing_lyrics(surface).is_some() {
             self.lyrics_blurred_cover_for_view()
@@ -555,7 +558,7 @@ impl Nokkvi {
         };
         if !surface.shows_cover() {
             // Only the Lyrics panel can have a frost to show.
-            return blurred;
+            return blurred.filter(|_| !self.playing_cover_panel_on_screen());
         }
         if Self::playing_cover_hidden(surface) {
             return None;
