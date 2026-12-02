@@ -226,6 +226,9 @@ impl Nokkvi {
             .filter(|kind| layout.can_place(*kind, PanelKind::Empty).is_ok())
             .collect();
 
+        // Each pane's rectangle, for a strip of tabs to fit itself to.
+        let regions = self.layout.regions(self.layout_grid_size());
+
         let mut grid = PaneGrid::new(&self.layout.grid, |pane, kind, _maximized| {
             let ringed = several_views && focused == Some(pane);
             // The press that lands in a pane focuses it first, so the row or
@@ -257,10 +260,17 @@ impl Nokkvi {
                 .borrow_mut()
                 .take_if(|docked| docked.pane == pane)
                 .map(|docked| (docked.edge, docked.nav));
-            let tabs = self
-                .layout
-                .tabs(pane)
-                .map(|tabs| tab_strip(pane, tabs, *kind, editing, tabs_fit_labels(tabs.len())));
+            let tabs = self.layout.tabs(pane).map(|tabs| {
+                let width = regions
+                    .get(&pane)
+                    .map_or(0.0, |region| self.pane_body_width(pane, region));
+                tab_strip(
+                    pane,
+                    tabs,
+                    *kind,
+                    TabStripFit::for_width(tabs, editing, width),
+                )
+            });
             pane_grid::Content::new(pane_with_bars(above, tabs, body, below, side_nav))
                 .title_bar(self.pane_title_bar(pane, *kind))
         })
@@ -745,26 +755,94 @@ fn side_nav_handle<'a>(carried: bool) -> Element<'a, Message> {
     )
 }
 
-/// The most tabs a strip names in full; a longer one shows icons, each with
-/// its name as a tooltip.
-const TABS_WITH_LABELS: usize = 4;
+/// Gap between two tabs of a strip.
+const TAB_GAP: f32 = 2.0;
+/// Padding on each side of a tab's content.
+const TAB_PAD: f32 = 10.0;
+/// Side of a tab's icon.
+const TAB_ICON: f32 = 13.0;
+/// Gap between a tab's icon and its name.
+const TAB_LABEL_GAP: f32 = 6.0;
+/// Padding on each side of the strip.
+const STRIP_PAD: f32 = 4.0;
+/// Width a character of a tab's name is allowed (11 px UI font, on the
+/// generous side so a wide theme font still fits).
+const TAB_CHAR: f32 = 7.0;
 
-/// Whether a strip of `count` tabs has room to name each.
-const fn tabs_fit_labels(count: usize) -> bool {
-    count <= TABS_WITH_LABELS
+/// How a strip of tabs draws in the width its pane has: named tabs while
+/// they fit, icons (each with its name as a tooltip) in a narrower pane,
+/// and in the editor a remove button on every tab, or on the shown one
+/// alone where every tab's would not fit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TabStripFit {
+    labels: bool,
+    remove: TabRemove,
+}
+
+/// Which tabs of a strip carry a remove button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TabRemove {
+    /// None: the editor is closed.
+    Hidden,
+    /// The shown tab's only.
+    Shown,
+    All,
+}
+
+impl TabStripFit {
+    /// The fullest strip of `tabs` that fits `width`: names before icons,
+    /// then every remove button before the shown tab's alone.
+    pub(crate) fn for_width(tabs: &[PanelKind], editing: bool, width: f32) -> Self {
+        let count = tabs.len() as f32;
+        let gaps = TAB_GAP * (count - 1.0).max(0.0) + 2.0 * STRIP_PAD;
+        let icons = count * (TAB_ICON + 2.0 * TAB_PAD) + gaps;
+        let names: f32 = tabs
+            .iter()
+            .map(|kind| TAB_LABEL_GAP + TAB_CHAR * kind.label().chars().count() as f32)
+            .sum();
+        let button = BAR_BUTTON_SIZE + TAB_GAP;
+        let removes: &[TabRemove] = if editing {
+            &[TabRemove::All, TabRemove::Shown]
+        } else {
+            &[TabRemove::Hidden]
+        };
+        let mut fallback = Self {
+            labels: false,
+            remove: TabRemove::Hidden,
+        };
+        for labels in [true, false] {
+            for remove in removes {
+                let buttons = match remove {
+                    TabRemove::Hidden => 0.0,
+                    TabRemove::Shown => button,
+                    TabRemove::All => count * button,
+                };
+                let needed = icons + if labels { names } else { 0.0 } + buttons;
+                let fit = Self {
+                    labels,
+                    remove: *remove,
+                };
+                if needed <= width {
+                    return fit;
+                }
+                // Nothing fits a pane this narrow: the leanest strip, clipped.
+                fallback = fit;
+            }
+        }
+        fallback
+    }
 }
 
 /// The strip of tabs over a pane that holds several panels: one tab per
-/// panel, the shown one lit. In the editor each tab carries a button that
-/// takes it out of the pane.
+/// panel, the shown one lit, drawn as `fit` says the pane has room for.
 fn tab_strip<'a>(
     pane: pane_grid::Pane,
     tabs: &[PanelKind],
     shown: PanelKind,
-    editing: bool,
-    labels: bool,
+    fit: TabStripFit,
 ) -> Element<'a, Message> {
-    let mut strip = row![].spacing(2).align_y(Alignment::Center);
+    let labels = fit.labels;
+    let mut strip = row![].spacing(TAB_GAP).align_y(Alignment::Center);
     for kind in tabs {
         let active = *kind == shown;
         // The nav bar's own tab colours: the theme's accent fill for the
@@ -773,8 +851,8 @@ fn tab_strip<'a>(
         let (fill, ink) =
             crate::widgets::nav_bar::nav_tab_colors(active, false, None, theme::fg3());
         let fill = fill.unwrap_or(iced::Color::TRANSPARENT);
-        let mut content = row![tinted_icon(panel_icon(*kind), 13.0, ink).boxed()]
-            .spacing(6)
+        let mut content = row![tinted_icon(panel_icon(*kind), TAB_ICON, ink).boxed()]
+            .spacing(TAB_LABEL_GAP)
             .align_y(Alignment::Center);
         if labels {
             content = content.push(
@@ -793,7 +871,7 @@ fn tab_strip<'a>(
             HoverOverlay::new(
                 container(content)
                     .height(Length::Fixed(TAB_STRIP_HEIGHT - 6.0))
-                    .padding([0, 10])
+                    .padding([0.0, TAB_PAD])
                     .align_y(Alignment::Center)
                     .style(move |_theme| container::Style {
                         background: Some(fill.into()),
@@ -811,7 +889,12 @@ fn tab_strip<'a>(
         .interaction(iced::mouse::Interaction::Pointer)
         .boxed();
         strip = strip.push(if labels { tab } else { hint(tab, kind.label()) });
-        if editing {
+        let removable = match fit.remove {
+            TabRemove::Hidden => false,
+            TabRemove::Shown => active,
+            TabRemove::All => true,
+        };
+        if removable {
             strip = strip.push(bar_button(
                 "assets/icons/x.svg",
                 false,
@@ -823,7 +906,7 @@ fn tab_strip<'a>(
     container(strip)
         .width(Length::Fill)
         .height(Length::Fixed(TAB_STRIP_HEIGHT))
-        .padding([0, 4])
+        .padding([0.0, STRIP_PAD])
         .align_y(Alignment::Center)
         .clip(true)
         .style(|_theme| container::Style {
@@ -1081,4 +1164,63 @@ fn pane_picker<'a>(
         ..Default::default()
     })
     .boxed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FOUR: [PanelKind; 4] = [
+        PanelKind::Lyrics,
+        PanelKind::Cover,
+        PanelKind::Visualizer,
+        PanelKind::View(PaneView::Albums),
+    ];
+
+    fn fit(labels: bool, remove: TabRemove) -> TabStripFit {
+        TabStripFit { labels, remove }
+    }
+
+    #[test]
+    fn a_strip_names_its_tabs_while_the_pane_is_wide_enough() {
+        assert_eq!(
+            TabStripFit::for_width(&FOUR, false, 600.0),
+            fit(true, TabRemove::Hidden)
+        );
+        // A pane at its minimum width has room for the icons.
+        assert_eq!(
+            TabStripFit::for_width(&FOUR, false, 160.0),
+            fit(false, TabRemove::Hidden)
+        );
+        // Two short names fit where four do not.
+        assert_eq!(
+            TabStripFit::for_width(&FOUR[..2], false, 170.0),
+            fit(true, TabRemove::Hidden)
+        );
+    }
+
+    #[test]
+    fn the_editor_keeps_names_before_every_remove_button() {
+        assert_eq!(
+            TabStripFit::for_width(&FOUR, true, 600.0),
+            fit(true, TabRemove::All)
+        );
+        // Names and one button fit where names and four buttons do not.
+        let named = TabStripFit::for_width(&FOUR, true, 400.0);
+        assert_eq!(named, fit(true, TabRemove::Shown));
+        // Narrower: icons, with every button while those fit.
+        assert_eq!(
+            TabStripFit::for_width(&FOUR, true, 260.0),
+            fit(false, TabRemove::All)
+        );
+        assert_eq!(
+            TabStripFit::for_width(&FOUR, true, 180.0),
+            fit(false, TabRemove::Shown)
+        );
+        // Too narrow for anything: the leanest strip.
+        assert_eq!(
+            TabStripFit::for_width(&FOUR, true, 40.0),
+            fit(false, TabRemove::Shown)
+        );
+    }
 }

@@ -337,7 +337,7 @@ impl Nokkvi {
 
     /// Width a pane has left for its panel and bars: its region less the
     /// sidebar docked on it.
-    fn pane_body_width(&self, pane: Pane, region: &Rectangle) -> f32 {
+    pub(crate) fn pane_body_width(&self, pane: Pane, region: &Rectangle) -> f32 {
         let sidebar = if self.pane_side_nav(pane).is_some() {
             side_nav_total_width()
         } else {

@@ -59,6 +59,7 @@ All notable changes to this project will be documented in this file.
 - Clicking a nav tab for a view kept as a pane tab brings that tab up.
 - Ctrl+Tab and Ctrl+Shift+Tab step through a pane's tabs.
 - A layout edit that would leave a pane without room is refused with a toast.
+- A pane's tabs show their names while the pane is wide enough, and icons in a narrower one.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.
