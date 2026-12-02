@@ -382,17 +382,110 @@ fn closing_the_focused_pane_hands_the_keyboard_to_the_main_view() {
 }
 
 #[test]
-fn the_main_pane_cannot_be_closed_or_replaced() {
+fn the_main_panes_panel_cannot_be_replaced() {
     let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
     let main = pane(&app, PanelKind::Main);
 
-    let _ = app.update(Message::Layout(LayoutMessage::Close(main)));
     let _ = app.update(Message::Layout(LayoutMessage::SetPanel(
         main,
         PanelKind::NowPlaying,
     )));
 
     assert_eq!(app.layout.layout().to_spec(), "row(50, main, queue)");
+}
+
+#[test]
+fn closing_the_main_pane_hands_the_nav_to_a_pinned_views_pane() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(50, main, col(60, queue, cover))");
+
+    let _ = app.update(Message::Layout(LayoutMessage::Close(pane(
+        &app,
+        PanelKind::Main,
+    ))));
+
+    // The queue's pane is the main pane now, and still shows the queue.
+    assert_eq!(app.settings.pane_layout, "col(60, main, cover)");
+    assert_eq!(app.layout.main_view, View::Queue);
+    assert_eq!(app.current_view, View::Queue);
+    assert!(app.view_on_screen(View::Queue));
+    assert!(!app.view_on_screen(View::Albums));
+    assert!(!app.layout.is_pinned(View::Queue));
+    // The nav drives it like any main pane.
+    let _ = app.handle_switch_view(View::Artists);
+    assert_eq!(app.layout.main_view, View::Artists);
+    assert!(!app.view_on_screen(View::Queue));
+}
+
+#[test]
+fn closing_the_main_pane_picks_the_largest_views_pane_and_keeps_the_keyboard() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    // Songs has the larger pane; the keyboard is on the queue.
+    let mut app = app_with_layout(View::Albums, "row(30, main, row(30, queue, songs))");
+    let _ = app.handle_switch_view(View::Queue);
+    assert_eq!(app.current_view, View::Queue);
+
+    let _ = app.update(Message::Layout(LayoutMessage::Close(pane(
+        &app,
+        PanelKind::Main,
+    ))));
+
+    assert_eq!(app.settings.pane_layout, "row(30, queue, main)");
+    assert_eq!(app.layout.main_view, View::Songs);
+    assert_eq!(app.current_view, View::Queue, "the queue stayed on screen");
+}
+
+#[test]
+fn closing_the_main_pane_moves_the_heirs_bar_and_sends_its_own_home() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(50, over(main, nav), under(queue, player-bar))",
+    );
+
+    let _ = app.update(Message::Layout(LayoutMessage::Close(pane(
+        &app,
+        PanelKind::Main,
+    ))));
+
+    // One pane is left: the bar that was on the queue's is on the window's
+    // edge it always was on, and the nav that was on the closed pane too.
+    assert_eq!(app.settings.pane_layout, "");
+    assert!(app.layout.chrome.is_default());
+    assert_eq!(app.layout.main_view, View::Queue);
+
+    // With another pane left, the heir's bar stays on the heir.
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(50, over(main, nav), col(60, under(queue, player-bar), cover))",
+    );
+    let _ = app.update(Message::Layout(LayoutMessage::Close(pane(
+        &app,
+        PanelKind::Main,
+    ))));
+    assert_eq!(
+        app.settings.pane_layout,
+        "col(60, under(main, player-bar), cover)"
+    );
+}
+
+#[test]
+fn the_main_pane_stays_when_no_pane_could_take_the_nav() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    // No pinned view at all, then one only behind a tab.
+    for spec in [
+        "row(50, main, col(50, cover, lyrics))",
+        "row(50, main, tabs(lyrics, queue))",
+    ] {
+        let mut app = app_with_layout(View::Albums, spec);
+        let toasts = app.toast.toasts.len();
+        let _ = app.update(Message::Layout(LayoutMessage::Close(pane(
+            &app,
+            PanelKind::Main,
+        ))));
+        assert_eq!(app.layout.layout().to_spec(), spec);
+        assert_eq!(app.toast.toasts.len(), toasts + 1);
+    }
 }
 
 #[test]

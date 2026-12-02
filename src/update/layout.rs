@@ -1189,8 +1189,7 @@ impl Nokkvi {
                     return Task::none();
                 };
                 if kind == PanelKind::Main {
-                    self.toast_warn("The main view stays in every layout");
-                    return Task::none();
+                    return self.close_main_pane(pane, guard);
                 }
                 let before = self.on_screen();
                 if self.layout.grid.close(pane).is_none() {
@@ -1354,6 +1353,79 @@ impl Nokkvi {
             LayoutMessage::DockSideNav(dock) => self.dock_side_nav_at(dock),
             LayoutMessage::DockChrome(chrome, dock) => self.dock_chrome_at(chrome, dock),
         }
+    }
+
+    /// Close the main pane. A layout always has one pane that follows the
+    /// nav tabs, so another pane takes that over: the largest pane showing
+    /// a pinned view (one with no tabs behind it, as the main view keeps a
+    /// pane to itself) becomes the main pane, still showing its view, which
+    /// is then no longer pinned. With no such pane the main pane stays.
+    fn close_main_pane(&mut self, main: Pane, guard: PaneGuard) -> Task<Message> {
+        let regions = self.layout.regions(self.layout_grid_size());
+        let heir = self
+            .layout
+            .grid
+            .iter()
+            .filter(|(pane, _)| self.layout.tabs(**pane).is_none())
+            .filter_map(|(pane, kind)| match kind {
+                PanelKind::View(pane_view) => {
+                    let region = regions.get(pane)?;
+                    Some((*pane, *pane_view, region.width * region.height, *region))
+                }
+                PanelKind::Main
+                | PanelKind::NowPlaying
+                | PanelKind::Cover
+                | PanelKind::Visualizer
+                | PanelKind::Lyrics
+                | PanelKind::Empty => None,
+            })
+            // The largest; of equals, the first in reading order.
+            .max_by(|(_, _, a, at), (_, _, b, bt)| {
+                a.total_cmp(b)
+                    .then(bt.y.total_cmp(&at.y))
+                    .then(bt.x.total_cmp(&at.x))
+            });
+        let Some((heir, pane_view, ..)) = heir else {
+            self.toast_warn("One pane stays for the views the nav opens: pin a view first");
+            return Task::none();
+        };
+        let before = self.on_screen();
+        let view = view_of(pane_view);
+        if self.layout.grid.close(main).is_none() {
+            return Task::none();
+        }
+        // A bar docked on the closed pane goes back to the window's edge;
+        // one docked on the heir stays on it under its new name.
+        for chrome in Chrome::ALL {
+            if matches!(
+                self.layout.chrome.of(chrome),
+                ChromeDock::Pane(PanelKind::Main, _)
+            ) {
+                self.layout.chrome.set(chrome, ChromeDock::Default);
+            }
+        }
+        if matches!(
+            self.layout.chrome.side_nav,
+            SideDock::Pane(PanelKind::Main, _)
+        ) {
+            self.layout.chrome.side_nav = SideDock::default();
+        }
+        if let Some(slot) = self.layout.grid.get_mut(heir) {
+            *slot = PanelKind::Main;
+        }
+        self.retarget_docks(PanelKind::View(pane_view), PanelKind::Main);
+        if !self.panes_keep_room(guard) {
+            return Task::none();
+        }
+        debug!(" [LAYOUT] the main pane closed; {view:?}'s pane is the main pane now");
+        // The heir keeps showing its view. The keyboard stays on a pinned
+        // view that is still on screen, and otherwise goes to the heir (it
+        // was on the view the closed pane showed).
+        self.layout.main_view = view;
+        if !self.layout.shows_pinned(self.current_view) {
+            self.current_view = view;
+        }
+        self.pane_layout_changed(&before)
     }
 
     /// Whether the layout holds as many panels as a saved layout may

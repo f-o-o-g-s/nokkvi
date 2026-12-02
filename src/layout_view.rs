@@ -607,9 +607,10 @@ impl Nokkvi {
         ]
         .spacing(2)
         .align_y(Alignment::Center);
+        // What a pane can hold tabs of, or be swapped for: a named panel.
+        // The main view's panel is the nav tabs' to change, and an empty
+        // pane has its picker.
         match kind {
-            // The main view stays: it can be split and moved, nothing else.
-            PanelKind::Main => {}
             PanelKind::View(_)
             | PanelKind::NowPlaying
             | PanelKind::Cover
@@ -627,23 +628,18 @@ impl Nokkvi {
                         false,
                         "Choose another panel",
                         Message::Layout(LayoutMessage::SetPanel(pane, PanelKind::Empty)),
-                    ))
-                    .push(bar_button(
-                        "assets/icons/x.svg",
-                        false,
-                        "Close pane",
-                        Message::Layout(LayoutMessage::Close(pane)),
                     ));
             }
-            PanelKind::Empty => {
-                controls = controls.push(bar_button(
-                    "assets/icons/x.svg",
-                    false,
-                    "Close pane",
-                    Message::Layout(LayoutMessage::Close(pane)),
-                ));
-            }
+            PanelKind::Main | PanelKind::Empty => {}
         }
+        // Every pane closes. Closing the main pane hands the nav tabs to a
+        // pane showing a pinned view (`close_main_pane`).
+        controls = controls.push(bar_button(
+            "assets/icons/x.svg",
+            false,
+            "Close pane",
+            Message::Layout(LayoutMessage::Close(pane)),
+        ));
         let controls = container(controls)
             .height(Length::Fixed(PANE_TITLE_HEIGHT))
             .padding([0, 6])
