@@ -2298,11 +2298,12 @@ impl AppService {
     // =========================================================================
     // Instant Mix Methods
     //
-    // An instant mix is songs LIKE a few seeds, never the seeds themselves:
-    // `backend::instant_mix` walks each seed's similar-songs ladder, merges
-    // one per seed around and cuts to `INSTANT_MIX_TRACKS`. A mix that plays
-    // is resolved first (`resolve_instant_mix`) and played by the UI once it
-    // is here (`play_songs`, or `continue_with_mix` behind a playing seed);
+    // An instant mix is songs LIKE a few seeds; the mix itself never holds a
+    // seed: `backend::instant_mix` walks each seed's similar-songs ladder,
+    // merges one per seed around and cuts to `INSTANT_MIX_TRACKS`. A mix that
+    // plays is resolved first (`resolve_instant_mix`) and played by the UI
+    // once it is here, which also decides whether a lone song seed leads the
+    // queue (`play_songs`, or `continue_with_mix` behind the current song);
     // Harbour's Shift+A resolves and appends in one go
     // (`add_instant_mix_to_queue`, seeds from
     // `types::instant_mix::pick_instant_mix_seeds`).

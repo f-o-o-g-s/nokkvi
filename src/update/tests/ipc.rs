@@ -775,6 +775,7 @@ fn list_verb_twins_are_exit_only() {
         A::Activate,
         A::AddToQueue,
         A::RemoveFromQueue,
+        A::InstantMix,
     ] {
         assert_eq!(
             theater_key_policy(twin),

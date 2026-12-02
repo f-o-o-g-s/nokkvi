@@ -17,10 +17,14 @@
 //!
 //! The mix never holds a song it was asked about. A mix asked for ONE song
 //! plays that song first, then the songs like it ([`mix_queue`]); when that
-//! song is the queue song playing at the ask it simply keeps playing and
-//! the mix replaces the rest of the queue (`AppService::continue_with_mix`).
-//! An album, artist, genre, playlist or multi-selection has no one song to
-//! lead with: the queue is the mix.
+//! song is the queue's current song, playing or paused, it keeps its place
+//! (a paused one is resumed) and the mix replaces the rest of the queue
+//! (`AppService::continue_with_mix`; [`mix_landing`] decides). An album,
+//! artist, genre, playlist or multi-selection has no one song to lead with,
+//! and Harbour's pre-drawn picks never lead: the queue is the mix.
+//!
+//! A build is bounded by [`MIX_BUILD_BUDGET`]: one runs at a time, so one
+//! that never answered would lock every later ask.
 
 use iced::Task;
 use nokkvi_data::{
@@ -73,10 +77,79 @@ pub(crate) async fn queued_mix_seed(shell: &AppService, song_id: &str) -> anyhow
         .ok_or_else(|| anyhow::anyhow!(NO_SEEDS_ERROR))
 }
 
-/// The song a mix leads with: the seed, when the seeds are one song.
-pub(crate) fn lone_song(picked: &[BatchItem]) -> Option<Song> {
+/// How a resolved mix lands on the queue ([`mix_landing`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MixLanding {
+    /// The mix (behind its lead, when it has one) replaces the queue and
+    /// plays from the top.
+    Fresh,
+    /// The queue's current row stays where it is and the mix replaces the
+    /// rest; `resume` un-pauses it.
+    KeepCurrent { resume: bool },
+}
+
+/// The queue's current song as a landing sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CurrentSong {
+    pub id: String,
+    pub paused: bool,
+}
+
+/// Decide how a resolved mix lands, from what the ask recorded (`ticket`),
+/// the song the mix leads with (`lead`, a lone song seed) and the queue's
+/// current song now.
+///
+/// - Asked about the queue's current song: whatever is current by now stays
+///   (the track can change while the server answers) and the mix replaces
+///   the rest. It is resumed only if it was paused at the ask and still is.
+/// - The lead has become the current song since (it was the next row and
+///   started on its own): it stays too, since a fresh queue would restart
+///   it mid-song.
+/// - Anything else: a fresh queue, the lead first when there is one.
+pub(crate) fn mix_landing(
+    ticket: &MixTicket,
+    lead: Option<&str>,
+    current: Option<&CurrentSong>,
+) -> MixLanding {
+    if ticket.keeps_playing {
+        let still_paused = current.is_some_and(|song| song.paused);
+        return MixLanding::KeepCurrent {
+            resume: ticket.resume && still_paused,
+        };
+    }
+    match (lead, current) {
+        (Some(lead), Some(current)) if current.id == lead => MixLanding::KeepCurrent {
+            resume: current.paused,
+        },
+        _ => MixLanding::Fresh,
+    }
+}
+
+/// How long a build may take. Navidrome asks outside services for similar
+/// songs and nokkvi's API client sets no read timeout, so a server that
+/// accepts a request and never answers would otherwise hold the one build
+/// (and every later ask, and Harbour's row) until logout.
+pub(crate) const MIX_BUILD_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Run a build within [`MIX_BUILD_BUDGET`]; past it the build is dropped
+/// (its requests with it) and fails like any other.
+pub(crate) async fn within_budget<T>(
+    build: impl std::future::Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
+    match tokio::time::timeout(MIX_BUILD_BUDGET, build).await {
+        Ok(result) => result,
+        Err(_elapsed) => Err(anyhow::anyhow!(
+            "the server did not answer within {} s",
+            MIX_BUILD_BUDGET.as_secs()
+        )),
+    }
+}
+
+/// The song a mix leads with: the seed, when the seeds are one song and the
+/// request lets a seed lead (`MixRequest::lead_with_seed`).
+pub(crate) fn lone_song(picked: &[BatchItem], lead_with_seed: bool) -> Option<Song> {
     match picked {
-        [BatchItem::Song(song)] => Some((**song).clone()),
+        [BatchItem::Song(song)] if lead_with_seed => Some((**song).clone()),
         _ => None,
     }
 }
@@ -88,7 +161,11 @@ pub(crate) fn mix_queue(lead: Option<Song>, songs: Vec<Song>) -> Vec<Song> {
 }
 
 /// Resolve the mix for `seeds` without touching the queue.
-async fn resolve(shell: AppService, seeds: MixSeeds) -> anyhow::Result<ResolvedMixSongs> {
+async fn resolve(
+    shell: AppService,
+    seeds: MixSeeds,
+    lead_with_seed: bool,
+) -> anyhow::Result<ResolvedMixSongs> {
     let picked = match seeds {
         MixSeeds::Items(items) => items,
         MixSeeds::QueueSongs(ids) => {
@@ -103,7 +180,7 @@ async fn resolve(shell: AppService, seeds: MixSeeds) -> anyhow::Result<ResolvedM
             songs
         }
     };
-    let lead = lone_song(&picked);
+    let lead = lone_song(&picked, lead_with_seed);
     let songs = shell.resolve_instant_mix(picked).await?;
     Ok((lead, songs))
 }
@@ -123,8 +200,8 @@ impl Nokkvi {
         }
         let ticket = self.mix_ticket(&request);
         info!(
-            " Building an Instant Mix like {} (keeps the playing song: {})",
-            ticket.like, ticket.keeps_playing
+            " Building an Instant Mix like {} (keeps the current song: {}, resumes it: {})",
+            ticket.like, ticket.keeps_playing, ticket.resume
         );
         self.harbour.instant_mix_building = true;
         self.toast.push(Toast {
@@ -135,8 +212,9 @@ impl Nokkvi {
             )
         });
         let seeds = request.seeds;
+        let lead_with_seed = request.lead_with_seed;
         self.shell_task(
-            move |shell| resolve(shell, seeds),
+            move |shell| within_budget(resolve(shell, seeds, lead_with_seed)),
             move |result| {
                 Message::InstantMix(InstantMixMessage::Resolved {
                     ticket,
@@ -147,20 +225,39 @@ impl Nokkvi {
     }
 
     /// What the landing needs to know about the ask: the seeds' name, where
-    /// the user was, whether the seed is the song playing, and what was
-    /// playing (so a mix the user outran can be told).
+    /// the user was, whether the seed is the queue's current song (and
+    /// paused), and what was playing (so a mix the user outran can be told).
     pub(crate) fn mix_ticket(&self, request: &MixRequest) -> MixTicket {
-        let playing = self.instant_mix_playing();
-        let keeps_playing = playing
-            .as_ref()
-            .is_some_and(|p| request.seeds.is_only_song(&p.song_id));
+        let current = self
+            .mix_current_song()
+            .filter(|song| request.seeds.is_only_song(&song.id));
         MixTicket {
             like: request.like.clone(),
-            keeps_playing,
+            keeps_playing: current.is_some(),
+            resume: current.is_some_and(|song| song.paused),
             asked_from: self.current_view,
             play_attempt: self.playback.play_attempt.current(),
             station: self.mix_station(),
         }
+    }
+
+    /// The queue's current song while it is loaded in the engine (playing or
+    /// paused) in queue mode: the row a mix can land behind. Stopped, or on
+    /// a station, nothing is.
+    pub(crate) fn mix_current_song(&self) -> Option<CurrentSong> {
+        if !self.playback.has_track() || !self.active_playback.is_queue() {
+            return None;
+        }
+        let entry_id = self.queue_current.entry_id?;
+        let row = self
+            .library
+            .queue_songs
+            .iter()
+            .find(|song| song.entry_id == entry_id)?;
+        Some(CurrentSong {
+            id: row.id.clone(),
+            paused: self.playback.paused,
+        })
     }
 
     /// The station the app is tuned to, by stream URL.
@@ -219,16 +316,28 @@ impl Nokkvi {
             return Task::none();
         }
 
-        let landed = ticket.landed_message(self.current_view);
-        let keeps_playing = ticket.keeps_playing;
+        let landing = mix_landing(
+            &ticket,
+            lead.as_deref().map(|song| song.id.as_str()),
+            self.mix_current_song().as_ref(),
+        );
+        debug!(" Instant Mix like {} lands: {landing:?}", ticket.like);
+        let landed = ticket.landed_message(self.current_view, self.theater.active);
         self.queue_play_task_settled(
             move |shell| async move {
-                if keeps_playing {
-                    // The lead is the row that plays: it stays where it is.
-                    shell.continue_with_mix(songs).await.map(|_added| ())
-                } else {
-                    let queue = mix_queue(lead.map(|song| *song), songs);
-                    shell.play_songs(queue, 0, OneShotShuffle::None).await
+                match landing {
+                    // The lead, if any, is the row that stays.
+                    MixLanding::KeepCurrent { resume } => {
+                        shell.continue_with_mix(songs).await?;
+                        if resume {
+                            shell.play().await?;
+                        }
+                        Ok(())
+                    }
+                    MixLanding::Fresh => {
+                        let queue = mix_queue(lead.map(|song| *song), songs);
+                        shell.play_songs(queue, 0, OneShotShuffle::None).await
+                    }
                 }
             },
             move || landed,
@@ -410,16 +519,17 @@ impl MixTicket {
     /// The message a played mix ends on: the Queue view, as after any play,
     /// while the user is still on the view they asked from; if they moved on
     /// while it was built they stay there and the queue reloads behind them.
-    /// Either way a toast names the mix.
-    pub(crate) fn landed_message(&self, current_view: View) -> Message {
-        let next = if current_view == self.asked_from {
+    /// In Theater Mode it never switches views: a view switch ends theater,
+    /// and theater already shows what plays. Either way a toast names the mix.
+    pub(crate) fn landed_message(&self, current_view: View, in_theater: bool) -> Message {
+        let next = if current_view == self.asked_from && !in_theater {
             Message::Navigation(NavigationMessage::SwitchView(View::Queue))
         } else {
             Message::LoadQueue
         };
         Message::Toast(ToastMessage::PushThen(
             Toast::new(
-                format!("Instant Mix: songs like {}", self.like),
+                format!("Playing an Instant Mix like {}", self.like),
                 ToastLevel::Success,
             ),
             Box::new(next),

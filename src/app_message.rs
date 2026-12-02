@@ -947,6 +947,10 @@ pub struct MixRequest {
     /// What follows "like" in a toast: one row by its quoted name
     /// (`'Blue Train'`), several by count (`3 albums`).
     pub like: String,
+    /// Whether a lone song seed plays first, ahead of its mix. True for a
+    /// song the user pointed at; false for Harbour's pre-drawn picks, which
+    /// only say what the mix is like (a single pick is a song just heard).
+    pub lead_with_seed: bool,
 }
 
 /// The rows an Instant Mix is built from.
@@ -1007,6 +1011,7 @@ impl MixRequest {
         Some(Self {
             seeds: MixSeeds::Items(seeds.into_iter().map(|seed| seed.item).collect()),
             like,
+            lead_with_seed: true,
         })
     }
 
@@ -1015,6 +1020,7 @@ impl MixRequest {
         Self {
             seeds: MixSeeds::QueueSongs(vec![song_id]),
             like: format!("'{title}'"),
+            lead_with_seed: true,
         }
     }
 
@@ -1029,6 +1035,7 @@ impl MixRequest {
         Some(Self {
             seeds: MixSeeds::QueueSongs(rows.into_iter().map(|(id, _)| id).collect()),
             like,
+            lead_with_seed: true,
         })
     }
 }
@@ -1039,9 +1046,13 @@ impl MixRequest {
 pub struct MixTicket {
     /// The seeds' name ([`MixRequest::like`]).
     pub like: String,
-    /// The one seed is the queue song that was playing at the ask: it keeps
-    /// playing and the mix replaces the rest of the queue.
+    /// The one seed is the queue's current song at the ask, playing or
+    /// paused: it keeps its place and the mix replaces the rest of the queue.
     pub keeps_playing: bool,
+    /// That song was paused at the ask: the landing resumes it, since the
+    /// ask means "play". Playing at the ask and paused since, it stays
+    /// paused: the pause is the newer word.
+    pub resume: bool,
     /// The view the user asked from. Still there when the mix lands, they
     /// go to the Queue as after any play; gone elsewhere, they stay.
     pub asked_from: View,

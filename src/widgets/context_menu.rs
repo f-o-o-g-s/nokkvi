@@ -308,8 +308,8 @@ pub enum StripContextEntry {
     CopyTrackInfo,
     ToggleStar,
     ShowInFolder,
-    /// A mix like the playing song: it keeps playing and the mix replaces
-    /// the rest of the queue.
+    /// A mix like the song the strip names: it keeps its place (playing, or
+    /// resumed from a pause) and the mix replaces the rest of the queue.
     InstantMix,
     FindSimilar,
     TopSongs,

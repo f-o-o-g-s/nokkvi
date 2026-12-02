@@ -25,7 +25,7 @@ Adding a new slot-list **view**? Follow [new-view.md](new-view.md) (ordered wiri
 
 ## Cross-Cutting
 - [ ] **Cross-view sync**: star/rating/play-count changes propagate across views
-- [ ] **Context menu**: `LibraryContextEntry` / `QueueContextEntry` / `StripContextEntry`. An entry added to an expansion view's row menu (`*Page::parent_menu` / `child_menu`) needs a handler arm; `update/tests/row_menus.rs` fails on one that does nothing
+- [ ] **Context menu**: `LibraryContextEntry` / `QueueContextEntry` / `StripContextEntry`. An entry added to an expansion view's row menu (`*Page::parent_menu` / `child_menu`) needs a handler arm; `update/tests/row_menus.rs` fails on one that does nothing. Menus are groups joined by `join_groups`: put the entry in the group it belongs to (plays now / adds / opens a panel / about the row / destructive last), and give it a per-lane test like `update/tests/mix_menu.rs`
 - [ ] **Toasts**: `toast_success()` / `toast_error()` / `toast_warn()` / `toast_info()`
 - [ ] **Hotkeys**: add a variant to the `define_hotkey_actions!` table in `data/src/types/hotkey_config/action.rs` (it emits the enum, `ALL` / `RESERVED` slices, default-binding, and TOML wire string from one declaration)
 - [ ] **MPRIS**: update `services/mpris.rs` for playback-related changes

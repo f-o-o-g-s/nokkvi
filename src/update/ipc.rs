@@ -133,6 +133,9 @@
 //! | `add-to-queue`| act       | `{"added":name\|null}`; enqueue the focused item|
 //! |               |           | (Shift+A); `"Trawl mix"` under the Trawl modal; |
 //! |               |           | null when nothing is added. ‡                  |
+//! | `instant-mix` | act       | `{"building":bool}`; the row menus' Instant Mix |
+//! |               |           | on the focused item (Ctrl+M); false with        |
+//! |               |           | nothing to mix from or a build running. ‡       |
 //! | `remove-from-queue` | act | `{"removed":name\|null}`; remove the centered    |
 //! |               |           | queue song (Ctrl+D); `not_in_queue_view` error |
 //! |               |           | outside the queue view. ‡                      |
@@ -926,7 +929,7 @@ fn screen_token(screen: Screen) -> &'static str {
 /// an `ExitOnly` twin leaves theater and the verb does not act; the reply is
 /// `idle` with `"theater":"exited"` added.
 ///
-/// Every twin routed here (the five list verbs) is `ExitOnly`, which
+/// Every twin routed here (the five list verbs and `instant-mix`) is `ExitOnly`, which
 /// `list_verb_twins_are_exit_only` pins. A twin reclassified to
 /// `ExitThenPerform` would need the verb to run after the exit; revisit this
 /// helper before relying on that class.

@@ -3816,6 +3816,26 @@ fn the_playing_cases_mix_keeps_the_song_playing() {
 }
 
 #[test]
+fn a_lone_pick_does_not_lead_the_mix() {
+    // One pick is a song the user just heard: the mix is LIKE it, and a
+    // pick never plays, however many were drawn.
+    let mut app = test_app();
+    app.harbour.instant_mix_seeds = mix_seeds(1);
+    let request = app
+        .harbour_mix_request(crate::views::harbour::MixFrom::Seeds)
+        .expect("one pick");
+    assert!(!request.lead_with_seed);
+    assert_eq!(request.like, "'Alpha'");
+
+    // The playing song is the one the user points at: it keeps playing.
+    let song_id = play_queue_song(&mut app, "Night Drive", "Kavinsky");
+    let (_, from, _) = instant_mix_row(&app).expect("row");
+    let request = app.harbour_mix_request(from).expect("playing");
+    assert!(request.lead_with_seed);
+    assert!(request.seeds.is_only_song(&song_id));
+}
+
+#[test]
 fn ctrl_enter_on_instant_mix_is_the_same_press() {
     let mut app = test_app();
     app.harbour.instant_mix_seeds = mix_seeds(2);

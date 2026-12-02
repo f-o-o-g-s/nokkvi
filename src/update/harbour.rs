@@ -1021,17 +1021,31 @@ impl Nokkvi {
     /// Both land on the Queue view. The row stays busy until the outcome
     /// settles, whatever it is; a press while busy does nothing.
     fn play_instant_mix_row(&mut self, from: crate::views::harbour::MixFrom) -> Task<Message> {
-        use crate::{app_message::MixRequest, views::harbour::MixFrom};
-
         if let Some(task) = self.instant_mix_gate(&from) {
             return task;
         }
-        let request = match from {
-            // Stopped by the gate above; kept as the defensive answer.
+        let request = self.harbour_mix_request(from);
+        match request {
+            Some(request) => self.start_instant_mix(request),
+            None => self.instant_mix_nothing_toast(),
+        }
+    }
+
+    /// The request Enter on the Instant Mix row asks with: the playing queue
+    /// song (which keeps playing), or the pre-drawn picks.
+    pub(crate) fn harbour_mix_request(
+        &self,
+        from: crate::views::harbour::MixFrom,
+    ) -> Option<crate::app_message::MixRequest> {
+        use crate::{app_message::MixRequest, views::harbour::MixFrom};
+        match from {
+            // Stopped by the gate; kept as the defensive answer.
             MixFrom::Nothing => None,
             MixFrom::Playing(playing) => {
                 Some(MixRequest::for_queue_song(playing.song_id, &playing.title))
             }
+            // The picks only say what the mix is like: one alone would
+            // otherwise lead it, a song the user has just heard.
             MixFrom::Seeds => MixRequest::from_seeds(
                 self.harbour
                     .instant_mix_seeds
@@ -1039,11 +1053,11 @@ impl Nokkvi {
                     .cloned()
                     .map(nokkvi_data::types::trawl::TrawlSeed::from_song)
                     .collect(),
-            ),
-        };
-        match request {
-            Some(request) => self.start_instant_mix(request),
-            None => self.instant_mix_nothing_toast(),
+            )
+            .map(|request| MixRequest {
+                lead_with_seed: false,
+                ..request
+            }),
         }
     }
 

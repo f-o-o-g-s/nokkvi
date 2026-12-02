@@ -390,8 +390,8 @@ impl Nokkvi {
     /// the play ends: every outcome (`on_ok`'s message, the failure toast,
     /// the radio hand-back, a session expiry) reaches the root through
     /// `settle`, which wraps it in the caller's own completion message.
-    /// Harbour's Instant Mix clears its busy flag that way; through the
-    /// plain builder a failed mix would leave the row on "Building…".
+    /// An Instant Mix's landing clears its busy flag that way; through the
+    /// plain builder a failed play would leave Harbour's row on "Building…".
     pub(crate) fn queue_play_task_settled<F, Fut>(
         &mut self,
         play: F,

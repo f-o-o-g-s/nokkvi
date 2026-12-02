@@ -130,6 +130,7 @@ fn an_ask_with_no_seeds_builds_nothing() {
     let _ = app.start_instant_mix(MixRequest {
         seeds: MixSeeds::Items(Vec::new()),
         like: "nothing".into(),
+        lead_with_seed: true,
     });
     assert!(!app.harbour.instant_mix_building);
     assert_eq!(last_toast(&app).0, NO_SEEDS_ERROR);
@@ -154,12 +155,119 @@ fn only_the_song_playing_now_keeps_playing() {
     let two = MixRequest {
         seeds: MixSeeds::QueueSongs(vec!["q1".into(), "q2".into()]),
         like: "2 songs".into(),
+        lead_with_seed: true,
     };
     assert!(!app.mix_ticket(&two).keeps_playing);
+    assert!(
+        !app.mix_ticket(&from_queue).resume,
+        "it plays already: nothing to resume"
+    );
+}
 
-    // Paused, the song no longer "plays": the mix replaces the queue.
+#[test]
+fn a_paused_song_keeps_its_place_and_is_resumed() {
+    // Restarted from 0:00 it would lose its position, and count as a new play.
+    let mut app = test_app();
+    play_queue_song(&mut app, "q1", "Night Drive");
+    app.playback.playing = false;
     app.playback.paused = true;
-    assert!(!app.mix_ticket(&from_queue).keeps_playing);
+
+    let ticket = app.mix_ticket(&MixRequest::for_queue_song("q1".into(), "Night Drive"));
+    assert!(ticket.keeps_playing, "the queue's current song, paused");
+    assert!(ticket.resume, "the ask means play");
+
+    // Stopped, nothing is loaded to keep: the mix starts the song afresh.
+    app.playback.paused = false;
+    let ticket = app.mix_ticket(&MixRequest::for_queue_song("q1".into(), "Night Drive"));
+    assert!(!ticket.keeps_playing);
+    assert!(!ticket.resume);
+
+    // On a station the queue's resting song is not what plays.
+    play_queue_song(&mut app, "q1", "Night Drive");
+    seed_radio_playback(&mut app);
+    let ticket = app.mix_ticket(&MixRequest::for_queue_song("q1".into(), "Night Drive"));
+    assert!(!ticket.keeps_playing);
+}
+
+#[test]
+fn a_landing_keeps_the_current_row_or_starts_afresh() {
+    use crate::update::instant_mix::{CurrentSong, MixLanding, mix_landing};
+
+    let mut app = test_app();
+    let ticket = |app: &Nokkvi| app.mix_ticket(&MixRequest::for_queue_song("x".into(), "X"));
+    let current = |id: &str, paused: bool| CurrentSong {
+        id: id.into(),
+        paused,
+    };
+
+    // Asked about another song; nothing of it plays when the mix lands.
+    let fresh = ticket(&app);
+    assert_eq!(
+        mix_landing(&fresh, Some("x"), Some(&current("w", false))),
+        MixLanding::Fresh
+    );
+    assert_eq!(mix_landing(&fresh, Some("x"), None), MixLanding::Fresh);
+    // No lead (an album, a selection): always a fresh queue.
+    assert_eq!(
+        mix_landing(&fresh, None, Some(&current("w", false))),
+        MixLanding::Fresh
+    );
+    // The lead started on its own while the mix was built (it was the next
+    // row): restarting it would cut it off mid-song.
+    assert_eq!(
+        mix_landing(&fresh, Some("x"), Some(&current("x", false))),
+        MixLanding::KeepCurrent { resume: false }
+    );
+    // The lead is the current row but paused: keep its position, play.
+    assert_eq!(
+        mix_landing(&fresh, Some("x"), Some(&current("x", true))),
+        MixLanding::KeepCurrent { resume: true }
+    );
+
+    // Asked about the playing song: whatever plays by now stays.
+    play_queue_song(&mut app, "x", "X");
+    let keeps = ticket(&app);
+    assert_eq!(
+        mix_landing(&keeps, Some("x"), Some(&current("y", false))),
+        MixLanding::KeepCurrent { resume: false }
+    );
+    // Playing at the ask, paused since: the pause is the newer word.
+    assert_eq!(
+        mix_landing(&keeps, Some("x"), Some(&current("x", true))),
+        MixLanding::KeepCurrent { resume: false }
+    );
+
+    // Asked about the paused song: resumed, if it is still paused.
+    app.playback.playing = false;
+    app.playback.paused = true;
+    let resumes = ticket(&app);
+    assert_eq!(
+        mix_landing(&resumes, Some("x"), Some(&current("x", true))),
+        MixLanding::KeepCurrent { resume: true }
+    );
+    assert_eq!(
+        mix_landing(&resumes, Some("x"), Some(&current("x", false))),
+        MixLanding::KeepCurrent { resume: false },
+        "the user pressed Play meanwhile"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_build_that_never_answers_is_given_up() {
+    use crate::update::instant_mix::{MIX_BUILD_BUDGET, within_budget};
+
+    let started = tokio::time::Instant::now();
+    let err = within_budget(std::future::pending::<anyhow::Result<()>>())
+        .await
+        .expect_err("a server that accepts and never answers");
+    assert_eq!(started.elapsed(), MIX_BUILD_BUDGET);
+    assert!(
+        matches!(MixOutcome::of(Err(err)), MixOutcome::Failed(reason) if reason.contains("60 s")),
+        "an ordinary failure: the busy flag clears and the toast says why"
+    );
+
+    let quick = within_budget(async { Ok::<_, anyhow::Error>(7) }).await;
+    assert_eq!(quick.expect("in time"), 7);
 }
 
 #[test]
@@ -317,24 +425,34 @@ fn the_landing_goes_to_the_queue_only_while_the_user_stayed() {
     app.current_view = View::Albums;
     let ticket = app.mix_ticket(&album_request());
 
-    let stayed = ticket.landed_message(View::Albums);
+    let stayed = ticket.landed_message(View::Albums, false);
     let Message::Toast(ToastMessage::PushThen(toast, next)) = stayed else {
         panic!("a toast, then the Queue view");
     };
-    assert_eq!(toast.message, "Instant Mix: songs like 'Blue Train'");
+    assert_eq!(toast.message, "Playing an Instant Mix like 'Blue Train'");
     assert_eq!(toast.level, ToastLevel::Success);
     assert!(matches!(
         *next,
         Message::Navigation(NavigationMessage::SwitchView(View::Queue))
     ));
 
-    let moved_on = ticket.landed_message(View::Settings);
+    let moved_on = ticket.landed_message(View::Settings, false);
     let Message::Toast(ToastMessage::PushThen(_, next)) = moved_on else {
         panic!("a toast, then a queue reload");
     };
     assert!(
         matches!(*next, Message::LoadQueue),
         "the user is not pulled out of the view they went to"
+    );
+
+    // Theater Mode shows the playing song, not a view: a landing leaves it up.
+    let in_theater = ticket.landed_message(View::Albums, true);
+    let Message::Toast(ToastMessage::PushThen(_, next)) = in_theater else {
+        panic!("a toast, then a queue reload");
+    };
+    assert!(
+        matches!(*next, Message::LoadQueue),
+        "a view switch would end Theater Mode"
     );
 }
 
@@ -372,10 +490,20 @@ fn one_song_leads_its_mix_and_nothing_else_does() {
     let song = |id: &str| -> nokkvi_data::types::song::Song { make_song(id, id, "Band").into() };
     let row = |id: &str| BatchItem::Song(Box::new(song(id)));
 
-    assert_eq!(lone_song(&[row("s1")]).map(|s| s.id).as_deref(), Some("s1"));
-    assert!(lone_song(&[row("s1"), row("s2")]).is_none(), "a selection");
-    assert!(lone_song(&[BatchItem::Album("al1".into())]).is_none());
-    assert!(lone_song(&[]).is_none());
+    assert_eq!(
+        lone_song(&[row("s1")], true).map(|s| s.id).as_deref(),
+        Some("s1")
+    );
+    assert!(
+        lone_song(&[row("s1"), row("s2")], true).is_none(),
+        "a selection"
+    );
+    assert!(lone_song(&[BatchItem::Album("al1".into())], true).is_none());
+    assert!(lone_song(&[], true).is_none());
+    assert!(
+        lone_song(&[row("s1")], false).is_none(),
+        "a request that only says what the mix is like"
+    );
 
     let ids = |queue: Vec<nokkvi_data::types::song::Song>| -> Vec<String> {
         queue.into_iter().map(|s| s.id).collect()

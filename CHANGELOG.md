@@ -24,6 +24,8 @@ All notable changes to this project will be documented in this file.
 - Song, album, artist, genre and playlist rows, an artist's section headers, Similar results, queue rows and the now-playing strip all offer Instant Mix.
 - Instant Mix on one song plays that song first, then the songs like it.
 - Instant Mix on the song that is playing keeps it playing and replaces the rest of the queue.
+- Instant Mix on a paused song resumes it where it was, with the mix queued behind it.
+- An Instant Mix that gets no answer from the server within a minute is given up.
 - Instant Mix on a multi-selection builds one mix like up to five of the selected rows.
 - Album rows offer Find Similar in their right-click menu.
 - Ctrl+M plays an Instant Mix like the focused row, or like the ticked rows as one mix.

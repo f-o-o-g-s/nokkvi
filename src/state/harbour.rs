@@ -82,9 +82,12 @@ pub struct HarbourState {
     /// The pool [`Self::instant_mix_seeds`] came from (the preview pill
     /// names it); `None` with no seeds.
     pub instant_mix_pool: Option<InstantMixPool>,
-    /// A mix is being built: the row reads "Building…" and ignores a second
-    /// Enter or Shift+A. Set when one is dispatched, cleared by its
-    /// `HarbourLoaderMessage::InstantMixSettled` on every outcome and by
+    /// An Instant Mix is being built, from this row or from any row menu
+    /// (one build app-wide, `update/instant_mix.rs`): the row reads
+    /// "Building…" and ignores a second Enter or Shift+A. Set when one is
+    /// dispatched; cleared when its answer lands and plays nothing, when the
+    /// play or add it led to settles
+    /// (`HarbourLoaderMessage::InstantMixSettled`), and by
     /// [`Self::reset_for_session`].
     pub instant_mix_building: bool,
     /// The cover the Instant Mix row previewed when the playback tick or a

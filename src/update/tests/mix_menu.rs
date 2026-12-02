@@ -475,6 +475,52 @@ fn the_key_mixes_an_expanded_row() {
 }
 
 #[test]
+fn the_key_mixes_an_albums_track_row() {
+    let mut app = test_app();
+    app.current_view = crate::View::Albums;
+    crate::test_helpers::seed_albums(
+        &mut app,
+        vec![
+            make_album("al1", "Loveless", "MBV"),
+            make_album("al2", "Isn't Anything", "MBV"),
+        ],
+    );
+    app.albums_page.expansion.expanded_id = Some("al1".into());
+    app.albums_page.expansion.children = vec![
+        make_song("s1", "Only Shallow", "MBV"),
+        make_song("s2", "Loomer", "MBV"),
+    ];
+    // Flattened: al1, s1, s2, al2. The second track is row 2.
+    app.albums_page.common.slot_list.set_selected(2, 4);
+
+    press_key(&mut app);
+
+    assert_eq!(building(&app).as_deref(), Some("'Loomer'"));
+}
+
+#[test]
+fn the_key_under_a_queue_search_mixes_the_row_shown() {
+    let mut app = test_app();
+    app.current_view = crate::View::Queue;
+    app.library.queue_songs = vec![
+        make_queue_song("q1", "Alpha", "A", "X"),
+        make_queue_song("q2", "Beta", "B", "Y"),
+        make_queue_song("q3", "Betamax", "C", "Z"),
+    ];
+    app.queue_page.common.search_query = "beta".into();
+    // The filtered list is [Beta, Betamax]; its second row is focused.
+    app.queue_page.common.slot_list.set_selected(1, 2);
+
+    press_key(&mut app);
+
+    assert_eq!(
+        building(&app).as_deref(),
+        Some("'Betamax'"),
+        "the index is into the rows the search shows, not the whole queue"
+    );
+}
+
+#[test]
 fn the_key_takes_a_selection_whole() {
     let mut app = test_app();
     app.current_view = crate::View::Songs;
