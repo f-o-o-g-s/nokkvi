@@ -47,6 +47,10 @@ All notable changes to this project will be documented in this file.
 - With the queue in a narrow pane, the library browser and Find Similar open full-size, and the panes return when it closes.
 - A row dragged from a Songs, Albums, Artists or Genres pane drops into the queue's pane at the row under the pointer.
 - Escape closes the layout editor.
+- Cover, Visualizer and Lyrics are panels of their own, so the three layers of Now Playing can each sit in a separate pane.
+- A Visualizer pane draws the visualizer at the pane's full size, and takes it from the bottom band and the cover.
+- A Lyrics pane shows the lyrics over the frosted cover, and keeps that backdrop in MilkDrop mode.
+- The Stage layout puts the cover over the queue, the lyrics beside the main view and the visualizer along the bottom.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

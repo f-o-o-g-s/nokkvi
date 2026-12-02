@@ -693,6 +693,181 @@ fn one_panel_at_a_time_draws_the_over_cover_visualizer() {
     assert!(!app.over_cover_yields(OverCoverHost::NowPlaying));
 }
 
+// ============================================================================
+// The now-playing layers as panels of their own
+// ============================================================================
+
+#[test]
+fn the_visualizer_panel_takes_the_visualizer_from_every_other_panel() {
+    use crate::update::layout::OverCoverHost;
+
+    let app = app_with_layout(
+        View::Albums,
+        "row(50, main, col(40, now-playing, col(50, visualizer, queue)))",
+    );
+    assert!(app.visualizer_panel_hosts());
+    assert!(!app.over_cover_yields(OverCoverHost::Visualizer));
+    assert!(app.over_cover_yields(OverCoverHost::NowPlaying));
+    assert!(app.over_cover_yields(OverCoverHost::Queue));
+
+    // Theater Mode covers the panes and draws its own panel alone.
+    let mut app = app;
+    app.theater.active = true;
+    assert!(!app.visualizer_panel_hosts());
+    assert!(!app.over_cover_yields(OverCoverHost::NowPlaying));
+}
+
+#[test]
+fn the_lyrics_panel_takes_the_lyrics_from_now_playing_and_the_queue() {
+    use crate::update::layout::LyricsHost;
+
+    // Without panes nobody yields.
+    let mut app = test_app();
+    app.current_view = View::Queue;
+    assert!(!app.lyrics_yields(LyricsHost::Queue));
+
+    // Now Playing beside the queue: the panel has them.
+    let app = app_with_layout(View::Albums, "row(50, main, col(50, now-playing, queue))");
+    assert!(!app.lyrics_yields(LyricsHost::NowPlaying));
+    assert!(app.lyrics_yields(LyricsHost::Queue));
+
+    // A Lyrics panel beside both: it has them.
+    let app = app_with_layout(
+        View::Albums,
+        "row(50, main, col(40, now-playing, col(50, lyrics, queue)))",
+    );
+    assert!(!app.lyrics_yields(LyricsHost::Lyrics));
+    assert!(app.lyrics_yields(LyricsHost::NowPlaying));
+    assert!(app.lyrics_yields(LyricsHost::Queue));
+    assert!(app.lyrics_surface_visible());
+}
+
+#[test]
+fn the_lyrics_share_a_surface_with_the_visualizer_only_where_one_panel_draws_both() {
+    // Without panes, and in Theater Mode, one panel draws both.
+    let mut app = test_app();
+    app.current_view = View::Queue;
+    assert!(app.lyrics_share_the_visualizer());
+
+    let app = app_with_layout(View::Albums, "row(50, main, now-playing)");
+    assert!(app.lyrics_share_the_visualizer());
+
+    // A panel of their own for either keeps MilkDrop off the lyrics.
+    let app = app_with_layout(View::Albums, "row(50, main, col(50, now-playing, lyrics))");
+    assert!(!app.lyrics_share_the_visualizer());
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(50, main, col(50, now-playing, visualizer))",
+    );
+    assert!(!app.lyrics_share_the_visualizer());
+
+    app.theater.active = true;
+    assert!(app.lyrics_share_the_visualizer());
+}
+
+#[test]
+fn a_lyrics_panel_alone_is_a_lyrics_surface() {
+    let app = app_with_layout(View::Albums, "row(60, main, lyrics)");
+    assert!(app.lyrics_surface_visible());
+    assert!(!app.now_playing_panel_on_screen());
+    // It needs the cover at full size for its frosted backdrop.
+    assert!(app.playing_art_panel_on_screen());
+}
+
+#[test]
+fn the_queue_draws_no_artwork_beside_a_cover_panel() {
+    use crate::update::layout::OverCoverHost;
+
+    let app = app_with_layout(View::Albums, "row(50, main, col(40, cover, queue))");
+    assert!(!app.queue_chrome_inputs().show_artwork);
+    // With no cover of its own the queue hosts no visualizer either, and
+    // nobody else is there to yield to.
+    assert!(!app.over_cover_yields(OverCoverHost::Queue));
+
+    // A Visualizer or a Lyrics panel alone leaves the queue its cover.
+    let app = app_with_layout(View::Albums, "row(50, main, col(40, visualizer, queue))");
+    assert!(app.queue_chrome_inputs().show_artwork);
+    let app = app_with_layout(View::Albums, "row(50, main, col(40, lyrics, queue))");
+    assert!(app.queue_chrome_inputs().show_artwork);
+}
+
+#[test]
+fn each_surface_shows_only_its_own_layers() {
+    use crate::update::layout::PlayingSurface;
+
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let app = app_with_layout(
+        View::Albums,
+        "row(50, main, col(30, cover, col(50, lyrics, visualizer)))",
+    );
+    // The Cover panel always shows a cover; the other two never do.
+    assert!(!crate::Nokkvi::playing_cover_hidden(PlayingSurface::Cover));
+    assert!(crate::Nokkvi::playing_cover_hidden(
+        PlayingSurface::Visualizer
+    ));
+    assert!(crate::Nokkvi::playing_cover_hidden(PlayingSurface::Lyrics));
+    // Nothing plays: no lyrics anywhere, and no picture under the two
+    // panels that have no cover.
+    assert!(app.playing_lyrics(PlayingSurface::Lyrics).is_none());
+    assert!(app.playing_lyrics(PlayingSurface::Cover).is_none());
+    assert!(app.playing_lyrics(PlayingSurface::Visualizer).is_none());
+    assert!(app.surface_cover(PlayingSurface::Visualizer).is_none());
+    assert!(app.surface_cover(PlayingSurface::Lyrics).is_none());
+}
+
+#[test]
+fn an_empty_visualizer_or_lyrics_pane_says_why() {
+    use nokkvi_data::types::player_settings::{LyricsMode, VisualizationMode};
+
+    use crate::update::layout::PlayingSurface;
+
+    let mut app = app_with_layout(View::Albums, "row(50, main, col(50, lyrics, visualizer))");
+
+    app.settings.visualization_mode = VisualizationMode::Off;
+    assert_eq!(
+        app.playing_panel_hint(PlayingSurface::Visualizer),
+        Some("The visualizer is off")
+    );
+    app.settings.visualization_mode = VisualizationMode::Bars;
+    assert_eq!(app.playing_panel_hint(PlayingSurface::Visualizer), None);
+
+    app.settings.lyrics_mode = LyricsMode::Off;
+    assert_eq!(
+        app.playing_panel_hint(PlayingSurface::Lyrics),
+        Some("Lyrics are off")
+    );
+    app.settings.lyrics_mode = LyricsMode::On;
+    assert_eq!(
+        app.playing_panel_hint(PlayingSurface::Lyrics),
+        Some("Lyrics show while a song plays")
+    );
+    seed_radio_playback(&mut app);
+    assert_eq!(
+        app.playing_panel_hint(PlayingSurface::Lyrics),
+        Some("Stations have no lyrics")
+    );
+    // The cover and the combined panel never need one.
+    assert_eq!(app.playing_panel_hint(PlayingSurface::Cover), None);
+    assert_eq!(app.playing_panel_hint(PlayingSurface::NowPlaying), None);
+}
+
+#[test]
+fn the_stage_layout_gives_each_layer_a_pane() {
+    let mut app = test_app();
+    app.screen = crate::Screen::Home;
+    app.current_view = View::Albums;
+    let _ = app.handle_window_resized(1600.0, 900.0);
+
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("stage")));
+
+    assert!(app.layout_active());
+    for kind in [PanelKind::Cover, PanelKind::Lyrics, PanelKind::Visualizer] {
+        assert!(app.panel_on_screen(kind), "{kind:?}");
+    }
+    assert!(app.view_on_screen(View::Queue));
+    assert!(app.visualizer_panel_hosts());
+}
+
 #[test]
 fn a_find_chain_outlives_a_switch_that_leaves_its_pane_on_screen() {
     let mut app = app_with_layout(View::Harbour, "row(50, main, albums)");

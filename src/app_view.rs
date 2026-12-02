@@ -11,7 +11,7 @@ use nokkvi_data::types::song::SongCover;
 use crate::{
     Nokkvi, Screen, View,
     app_message::{Message, NavigationMessage},
-    update::modals::ActiveModal,
+    update::{layout::PlayingSurface, modals::ActiveModal},
     views, widgets,
     widgets::base_slot_list_layout::ArtworkBleed,
 };
@@ -1101,28 +1101,37 @@ impl Nokkvi {
             .boxed()
     }
 
-    /// Theater Mode's now-playing panel (see [`Self::now_playing_panel`]).
+    /// Theater Mode's now-playing panel (see [`Self::playing_panel`]).
     fn theater_panel(&self) -> Element<'_, Message> {
-        self.now_playing_panel(true)
+        self.playing_panel(PlayingSurface::Theater)
     }
 
-    /// The now-playing panel: the shared artwork panel helper fed the PLAYING
-    /// subject (never the centred row). Radio shows the station's art or the
-    /// tower glyph and no lyrics; the queue shows the playing album's cover,
-    /// the over-cover visualizer and the lyrics. Theater Mode fills the
-    /// window with it (`in_theater`); the pane layout's Now Playing panel
-    /// draws the same thing in a pane. The two are never on screen together,
-    /// so they share one menu id.
-    pub(crate) fn now_playing_panel(&self, in_theater: bool) -> Element<'_, Message> {
-        use crate::widgets::{
-            base_slot_list_layout::{
-                ArtworkPlaceholder, PanelShape, single_artwork_panel_with_visualizer_and_menu,
+    /// A panel showing the PLAYING subject (never the centred row), built by
+    /// the shared artwork panel helper from up to three layers: the cover,
+    /// the over-cover visualizer and the lyrics.
+    ///
+    /// Theater Mode fills the window with all three, and the pane layout's
+    /// Now Playing panel stacks them in a pane. Cover, Visualizer and Lyrics
+    /// are the same panel with one layer each, so the three can sit in panes
+    /// of their own. A layer draws in one place at a time: with a Visualizer
+    /// or Lyrics panel on screen, Now Playing leaves that layer to it
+    /// (`over_cover_host`, `lyrics_host`).
+    ///
+    /// Radio shows the station's art or the tower glyph, and no lyrics.
+    pub(crate) fn playing_panel(&self, surface: PlayingSurface) -> Element<'_, Message> {
+        use crate::{
+            app_message::ContextMenuId,
+            update::layout::OverCoverHost,
+            widgets::{
+                base_slot_list_layout::{
+                    ArtworkPlaceholder, PanelShape, single_artwork_panel_with_visualizer_and_menu,
+                },
+                context_menu::{PanelMenuEntry, panel_menu_open_state},
             },
-            context_menu::{PanelMenuEntry, panel_menu_open_state},
         };
 
         let is_radio = self.active_playback.is_radio();
-        let cover_hidden = Self::now_playing_cover_hidden(in_theater);
+        let cover_hidden = Self::playing_cover_hidden(surface);
         let placeholder = if cover_hidden {
             ArtworkPlaceholder::Backdrop
         } else if is_radio {
@@ -1131,29 +1140,48 @@ impl Nokkvi {
             ArtworkPlaceholder::Blank
         };
         // With the cover hidden there is no picture to keep square, so the
-        // panel fills the window: Bars and Lines span its width undistorted
+        // panel fills its rect: Bars and Lines span its width undistorted
         // and Scope stays a centred circle sized by the shorter side.
         let shape = if cover_hidden {
             PanelShape::Fill
         } else {
             PanelShape::FollowColumnMode
         };
-        let (over_art, boat) =
-            self.over_cover_overlays_for(crate::update::layout::OverCoverHost::NowPlaying);
+        let (over_art, boat) = match surface {
+            PlayingSurface::Theater | PlayingSurface::NowPlaying => {
+                self.over_cover_overlays_for(OverCoverHost::NowPlaying)
+            }
+            PlayingSurface::Visualizer => {
+                let (over_art, boat) = self.over_cover_overlays_for(OverCoverHost::Visualizer);
+                // The pane is the visualizer's own: Bars and Lines take its
+                // whole height, not the share the Visualizer Height setting
+                // gives them over a cover.
+                (over_art.map(|(viz, mode, _)| (viz, mode, 1.0)), boat)
+            }
+            PlayingSurface::Cover | PlayingSurface::Lyrics => (None, None),
+        };
+        let draws_visualizer = over_art.is_some();
 
-        let mut entries = vec![if in_theater {
-            PanelMenuEntry::exit_theater(Message::Theater(crate::app_message::TheaterMessage::Exit))
-        } else {
-            PanelMenuEntry::enter_theater(Message::Theater(
+        let mut entries = vec![match surface {
+            PlayingSurface::Theater => PanelMenuEntry::exit_theater(Message::Theater(
+                crate::app_message::TheaterMessage::Exit,
+            )),
+            PlayingSurface::NowPlaying
+            | PlayingSurface::Cover
+            | PlayingSurface::Visualizer
+            | PlayingSurface::Lyrics => PanelMenuEntry::enter_theater(Message::Theater(
                 crate::app_message::TheaterMessage::Toggle,
-            ))
+            )),
         }];
-        if let Some(album_id) = self.current_queue_song_cover_key() {
+        if surface.shows_cover()
+            && let Some(album_id) = self.current_queue_song_cover_key()
+        {
             entries.push(PanelMenuEntry::refresh_artwork(Message::Artwork(
                 crate::app_message::ArtworkMessage::RefreshAlbumArtwork(album_id.to_string()),
             )));
         }
-        if self.milkdrop_mode_active() {
+        // The preset rows go where the preset is drawn.
+        if self.milkdrop_mode_active() && draws_visualizer {
             entries.extend(crate::widgets::context_menu::milkdrop_panel_entries(
                 self.milkdrop.locked,
                 self.milkdrop
@@ -1163,18 +1191,19 @@ impl Nokkvi {
                 |c| Message::Milkdrop(crate::app_message::MilkdropMessage::Control(c)),
             ));
         }
-        let (menu_open, menu_position, on_menu_change) = panel_menu_open_state(
-            crate::app_message::ContextMenuId::TheaterPanel,
-            self.open_menu.as_ref(),
-            Message::SetOpenMenu,
-        );
+        // Theater Mode's panel is alone on screen; the pane layout's can all
+        // be up at once, so each has its own menu.
+        let menu_id = surface
+            .panel()
+            .map_or(ContextMenuId::TheaterPanel, ContextMenuId::LayoutPanel);
+        let (menu_open, menu_position, on_menu_change) =
+            panel_menu_open_state(menu_id, self.open_menu.as_ref(), Message::SetOpenMenu);
 
         single_artwork_panel_with_visualizer_and_menu(
-            self.now_playing_cover(in_theater),
+            self.surface_cover(surface),
             over_art,
             boat,
-            // Transport-gated and queue-only already (`None` for radio).
-            self.queue_lyrics_panel_data(),
+            self.playing_lyrics(surface),
             Some(|delta| Message::Queue(views::QueueMessage::LyricsWheel(delta))),
             placeholder,
             shape,
@@ -1183,6 +1212,53 @@ impl Nokkvi {
             menu_position,
             on_menu_change,
         )
+    }
+
+    /// What a Visualizer or Lyrics panel says in place of a layer it has
+    /// nothing to draw for, so an empty pane is not a mystery. `None` while
+    /// the layer draws, and for the other surfaces.
+    pub(crate) fn playing_panel_hint(&self, surface: PlayingSurface) -> Option<&'static str> {
+        use nokkvi_data::types::player_settings::{LyricsMode, VisualizationMode};
+        match surface {
+            PlayingSurface::Visualizer => (self.settings.visualization_mode
+                == VisualizationMode::Off)
+                .then_some("The visualizer is off"),
+            PlayingSurface::Lyrics => {
+                if self.playing_lyrics(surface).is_some() {
+                    None
+                } else if self.active_playback.is_radio() {
+                    Some("Stations have no lyrics")
+                } else if self.settings.lyrics_mode == LyricsMode::Off {
+                    Some("Lyrics are off")
+                } else if !(self.playback.playing || self.playback.paused) {
+                    Some("Lyrics show while a song plays")
+                } else {
+                    // Auto, and this song has none (or Toggle Lyrics hid them).
+                    Some("No lyrics showing for this song")
+                }
+            }
+            PlayingSurface::Theater | PlayingSurface::NowPlaying | PlayingSurface::Cover => None,
+        }
+    }
+
+    /// The two visualizer slots for the active mode
+    /// (`visualizer::resolve_placement`), with the Visualizer panel's claim
+    /// on top: while that panel has the visualizer, a Bars or Lines placed
+    /// in the bottom band draws in the panel instead. One source for the
+    /// bottom-band and the over-cover render sites, so they never disagree.
+    fn visualizer_slots(
+        &self,
+        bars: crate::visualizer_config::VisualizerPlacement,
+        lines: crate::visualizer_config::VisualizerPlacement,
+    ) -> widgets::visualizer::VisualizerSlots {
+        let mut slots =
+            widgets::visualizer::resolve_placement(self.settings.visualization_mode, bars, lines);
+        if self.visualizer_panel_hosts()
+            && let Some(mode) = slots.bottom_band.take()
+        {
+            slots.over_art = Some(mode);
+        }
+        slots
     }
 
     /// Push the bottom-band visualizer and its surfing boat onto `stack`:
@@ -1212,11 +1288,7 @@ impl Nokkvi {
         // render site below, so the two can never disagree.
         let (bottom_band_mode, spills) = {
             let cfg = self.visualizer_config.read();
-            let slots = widgets::visualizer::resolve_placement(
-                self.settings.visualization_mode,
-                cfg.bars.placement,
-                cfg.lines.placement,
-            );
+            let slots = self.visualizer_slots(cfg.bars.placement, cfg.lines.placement);
             let spills = slots
                 .over_art
                 .is_some_and(|mode| widgets::visualizer::reflection_spills(&cfg, mode));
@@ -1828,8 +1900,9 @@ impl Nokkvi {
         if !self.lyrics_layer_wanted() || !self.active_playback.is_queue() {
             return None;
         }
-        // MilkDrop replaces the cover, so there is no cover to frost.
-        if self.milkdrop_mode_active() {
+        // MilkDrop replaces the cover it draws over, so there is no cover
+        // to frost: unless the lyrics have a surface MilkDrop is not on.
+        if self.milkdrop_mode_active() && self.lyrics_share_the_visualizer() {
             return None;
         }
         let level = self.settings.lyrics_backdrop_blur;
@@ -1892,12 +1965,9 @@ impl Nokkvi {
         // the per-glyph halo is what keeps text readable over the motion).
         let (over_art_mode, height_percent, opacity, mirror, reflection, spills) = {
             let cfg = self.visualizer_config.read();
-            let mode = widgets::visualizer::resolve_placement(
-                self.settings.visualization_mode,
-                cfg.bars.placement,
-                cfg.lines.placement,
-            )
-            .over_art;
+            let mode = self
+                .visualizer_slots(cfg.bars.placement, cfg.lines.placement)
+                .over_art;
             (
                 mode,
                 cfg.height_percent,
@@ -2034,9 +2104,9 @@ impl Nokkvi {
             // The detail block renders only under the revealed toolbar.
             strip_expanded: self.queue_page.playlist_strip_expanded && !toolbar_collapsed,
             select_visible: self.queue_page.column_visibility.select,
-            // The Now Playing panel is the queue's artwork panel in a pane of
-            // its own: with it on screen the queue draws none.
-            show_artwork: !self.now_playing_panel_on_screen(),
+            // The Now Playing and Cover panels are the queue's artwork panel
+            // in a pane of its own: with one on screen the queue draws none.
+            show_artwork: !self.playing_cover_panel_on_screen(),
         }
     }
 
@@ -2197,8 +2267,15 @@ impl Nokkvi {
         let (column_dropdown_open, column_dropdown_trigger_bounds) =
             column_dropdown_state(&self.open_menu, View::Queue);
         let (sync_menu_open, sync_menu_trigger_bounds) = queue_sync_menu_state(&self.open_menu);
-        let lyrics = self.queue_lyrics_panel_data();
-        let lyrics_blurred_cover = self.lyrics_blurred_cover_for_view();
+        // With a Lyrics or Now Playing panel on screen the sheet draws
+        // there, and the queue's cover stays a cover.
+        let hosts_lyrics = !self.lyrics_yields(crate::update::layout::LyricsHost::Queue);
+        let lyrics = hosts_lyrics
+            .then(|| self.queue_lyrics_panel_data())
+            .flatten();
+        let lyrics_blurred_cover = hosts_lyrics
+            .then(|| self.lyrics_blurred_cover_for_view())
+            .flatten();
         let (over_art_visualizer, over_art_boat) =
             self.over_cover_overlays_for(crate::update::layout::OverCoverHost::Queue);
         let chrome = self.queue_chrome_inputs();

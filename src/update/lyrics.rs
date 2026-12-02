@@ -74,6 +74,7 @@ impl Nokkvi {
         self.view_on_screen(View::Queue)
             || self.theater.active
             || self.now_playing_panel_on_screen()
+            || self.panel_on_screen(nokkvi_data::types::pane_layout::PanelKind::Lyrics)
     }
 
     /// Whether the lyrics layer belongs on the now-playing cover for the

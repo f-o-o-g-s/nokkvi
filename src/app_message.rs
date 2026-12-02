@@ -1887,7 +1887,8 @@ impl OpenMenu {
                 | ContextMenuId::RadioRow(_)
                 | ContextMenuId::SimilarRow(_)
                 | ContextMenuId::ArtworkPanel(_)
-                | ContextMenuId::TheaterPanel => MenuAnchor::Content,
+                | ContextMenuId::TheaterPanel
+                | ContextMenuId::LayoutPanel(_) => MenuAnchor::Content,
             },
         }
     }
@@ -1948,6 +1949,9 @@ pub enum ContextMenuId {
     /// The now-playing panel shown by Theater Mode (one at most; it replaces
     /// every view's panel while active).
     TheaterPanel,
+    /// A pane-layout panel that shows the playing song (Now Playing, Cover,
+    /// Visualizer, Lyrics): each at most once, so its kind names it.
+    LayoutPanel(nokkvi_data::types::pane_layout::PanelKind),
 }
 
 ///

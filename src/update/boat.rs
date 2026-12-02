@@ -37,7 +37,10 @@ pub(crate) fn step_boat(app: &mut Nokkvi, now: Instant) {
     // is normalized, so only the off-screen wrap margin differs between the two
     // — set below from the placement. The over-cover boat is rendered by the
     // Queue artwork panel; the bottom-band boat by `app_view`.
-    let lines_in_bottom_band = cfg.lines.placement == VisualizerPlacement::BottomBand;
+    // The Visualizer panel takes a bottom-band Lines for itself
+    // (`Nokkvi::visualizer_slots`), and the boat rides where the line is.
+    let lines_in_bottom_band =
+        cfg.lines.placement == VisualizerPlacement::BottomBand && !app.visualizer_panel_hosts();
     let angular = cfg.lines.style == LinesStyle::Angular;
     let height_percent = cfg.height_percent;
     let lines_mirror = cfg.lines.mirror;

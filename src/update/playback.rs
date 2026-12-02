@@ -1116,7 +1116,7 @@ impl Nokkvi {
                 // Theater Mode shows the playing cover full-window, and only
                 // the Queue's centered-row prefetch loads large art; load the
                 // landed album's large cover here while theater is active.
-                if (self.theater.active || self.now_playing_panel_on_screen())
+                if (self.theater.active || self.playing_art_panel_on_screen())
                     && let Some(task) = self.theater_large_art_task()
                 {
                     tasks.push(task);
@@ -2932,7 +2932,7 @@ impl Nokkvi {
     pub(crate) fn track_artwork_changed(&mut self) -> Task<Message> {
         let mut tasks = vec![self.prefetch_on_screen_artwork()];
         tasks.extend(self.now_playing_warm_task());
-        if self.theater.active || self.now_playing_panel_on_screen() {
+        if self.theater.active || self.playing_art_panel_on_screen() {
             tasks.extend(self.theater_large_art_task());
         }
         Task::batch(tasks)

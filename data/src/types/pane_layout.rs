@@ -83,8 +83,15 @@ pub enum PanelKind {
     Main,
     /// A view pinned to this pane.
     View(PaneView),
-    /// The playing cover with the over-cover visualizer and the lyrics.
+    /// The playing cover with the over-cover visualizer and the lyrics, all
+    /// three stacked in one pane.
     NowPlaying,
+    /// The playing cover alone.
+    Cover,
+    /// The visualizer alone, filling its pane.
+    Visualizer,
+    /// The playing song's lyrics alone.
+    Lyrics,
     /// Nothing yet: the pane draws a picker.
     Empty,
 }
@@ -96,6 +103,9 @@ impl PanelKind {
             PanelKind::Main => "main",
             PanelKind::View(view) => view.key(),
             PanelKind::NowPlaying => "now-playing",
+            PanelKind::Cover => "cover",
+            PanelKind::Visualizer => "visualizer",
+            PanelKind::Lyrics => "lyrics",
             PanelKind::Empty => "empty",
         }
     }
@@ -106,6 +116,9 @@ impl PanelKind {
             PanelKind::Main => "Main View",
             PanelKind::View(view) => view.label(),
             PanelKind::NowPlaying => "Now Playing",
+            PanelKind::Cover => "Cover",
+            PanelKind::Visualizer => "Visualizer",
+            PanelKind::Lyrics => "Lyrics",
             PanelKind::Empty => "Empty",
         }
     }
@@ -117,6 +130,9 @@ impl PanelKind {
         match key.as_str() {
             "main" => Some(PanelKind::Main),
             "now-playing" | "nowplaying" => Some(PanelKind::NowPlaying),
+            "cover" => Some(PanelKind::Cover),
+            "visualizer" => Some(PanelKind::Visualizer),
+            "lyrics" => Some(PanelKind::Lyrics),
             "empty" => Some(PanelKind::Empty),
             "radio" => Some(PanelKind::View(PaneView::Radios)),
             other => PaneView::ALL
@@ -304,7 +320,7 @@ pub struct LayoutPreset {
 
 /// The built-in layouts, in the order the edit banner lists them. The first
 /// is the default: the main view alone.
-pub const LAYOUT_PRESETS: [LayoutPreset; 6] = [
+pub const LAYOUT_PRESETS: [LayoutPreset; 7] = [
     LayoutPreset {
         key: "classic",
         label: "Classic",
@@ -334,6 +350,13 @@ pub const LAYOUT_PRESETS: [LayoutPreset; 6] = [
         key: "browser",
         label: "Browser",
         spec: "row(26, artists, row(46, main, col(50, now-playing, queue)))",
+    },
+    // The now-playing layers each in a pane of their own: the cover over the
+    // queue, the lyrics beside the main view, the visualizer along the bottom.
+    LayoutPreset {
+        key: "stage",
+        label: "Stage",
+        spec: "col(72, row(22, col(42, cover, queue), row(64, main, lyrics)), visualizer)",
     },
 ];
 
@@ -816,6 +839,28 @@ mod tests {
     }
 
     #[test]
+    fn the_now_playing_layers_each_take_one_pane() {
+        let layout = PaneLayout::parse(
+            "row(50, main, col(30, cover, col(50, lyrics, col(50, visualizer, cover))))",
+        )
+        .unwrap();
+        // A second cover is emptied like a second copy of any panel.
+        assert_eq!(
+            layout.to_spec(),
+            "row(50, main, col(30, cover, col(50, lyrics, col(50, visualizer, empty))))"
+        );
+        assert_eq!(
+            layout.can_place(PanelKind::Lyrics, PanelKind::Empty),
+            Err(PlaceError::AlreadyShown)
+        );
+        // The combined panel can sit beside its own parts.
+        assert_eq!(
+            layout.can_place(PanelKind::NowPlaying, PanelKind::Empty),
+            Ok(())
+        );
+    }
+
+    #[test]
     fn can_place_names_what_is_in_the_way() {
         let layout = PaneLayout::parse("row(50, main, row(50, queue, empty))").unwrap();
         let queue = PanelKind::View(PaneView::Queue);
@@ -868,6 +913,9 @@ mod tests {
             PanelKind::Empty,
             PanelKind::View(PaneView::Queue),
             PanelKind::View(PaneView::Harbour),
+            PanelKind::Cover,
+            PanelKind::Visualizer,
+            PanelKind::Lyrics,
         ] {
             assert_eq!(PanelKind::from_key(kind.key()), Some(kind));
         }

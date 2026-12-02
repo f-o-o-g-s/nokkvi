@@ -18,6 +18,7 @@ use crate::{
     embedded_svg,
     state::{EDIT_BANNER_HEIGHT, PANE_MIN_SIZE, PANE_SPACING, PANE_TITLE_HEIGHT, view_of},
     theme,
+    update::layout::PlayingSurface,
     widgets::{
         base_slot_list_layout::{ArtworkBleed, artwork_outer_bg, cover_backdrop},
         hover_overlay::HoverOverlay,
@@ -37,7 +38,7 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
     match kind {
         PanelKind::Main => "assets/icons/panels-top-left.svg",
         PanelKind::View(PaneView::Queue) => "assets/icons/list-music.svg",
-        PanelKind::View(PaneView::Albums) => "assets/icons/disc-3.svg",
+        PanelKind::View(PaneView::Albums) => "assets/icons/library-big.svg",
         PanelKind::View(PaneView::Artists) => "assets/icons/mic.svg",
         PanelKind::View(PaneView::Songs) => "assets/icons/music.svg",
         PanelKind::View(PaneView::Genres) => "assets/icons/tags.svg",
@@ -45,16 +46,22 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
         PanelKind::View(PaneView::Radios) => "assets/icons/radio-tower.svg",
         PanelKind::View(PaneView::Harbour) => "assets/icons/anchor.svg",
         PanelKind::NowPlaying => "assets/icons/circle-play.svg",
+        PanelKind::Cover => "assets/icons/disc-3.svg",
+        PanelKind::Visualizer => "assets/icons/audio-lines.svg",
+        PanelKind::Lyrics => "assets/icons/captions.svg",
         PanelKind::Empty => "assets/icons/plus.svg",
     }
 }
 
-/// The panels a picker offers, in its order: every view, then Now Playing.
+/// The panels a picker offers, in its order: every view, then Now Playing
+/// and its three layers as panels of their own.
 fn picker_kinds() -> impl Iterator<Item = PanelKind> {
-    PaneView::ALL
-        .into_iter()
-        .map(PanelKind::View)
-        .chain(std::iter::once(PanelKind::NowPlaying))
+    PaneView::ALL.into_iter().map(PanelKind::View).chain([
+        PanelKind::NowPlaying,
+        PanelKind::Cover,
+        PanelKind::Visualizer,
+        PanelKind::Lyrics,
+    ])
 }
 
 fn tinted_icon<'a>(path: &'static str, size: f32, color: iced::Color) -> svg::Svg<'a> {
@@ -261,24 +268,50 @@ impl Nokkvi {
         match kind {
             PanelKind::Main => self.view_panel(self.layout.main_view),
             PanelKind::View(pane_view) => self.view_panel(view_of(pane_view)),
-            PanelKind::NowPlaying => {
-                // Centred on its field, as Theater Mode centres it: the cover
-                // is a square and the pane rarely is.
-                let field = if Self::now_playing_cover_hidden(false) {
-                    cover_backdrop()
-                } else {
-                    artwork_outer_bg()
-                };
-                container(self.now_playing_panel(false))
-                    .center(Length::Fill)
-                    .style(move |_theme| container::Style {
-                        background: Some(field.into()),
-                        ..Default::default()
-                    })
-                    .boxed()
-            }
+            PanelKind::NowPlaying
+            | PanelKind::Cover
+            | PanelKind::Visualizer
+            | PanelKind::Lyrics => match PlayingSurface::of_panel(kind) {
+                Some(surface) => self.playing_pane(surface),
+                // Unreachable: the four panels above each have a surface.
+                None => empty_pane_picker(pane, placeable),
+            },
             PanelKind::Empty => empty_pane_picker(pane, placeable),
         }
+    }
+
+    /// A panel showing the playing song ([`Nokkvi::playing_panel`]), centred
+    /// on its field as Theater Mode centres it: a cover is a square and its
+    /// pane rarely is. A Visualizer or Lyrics pane with nothing to draw says
+    /// why (`playing_panel_hint`).
+    fn playing_pane(&self, surface: PlayingSurface) -> Element<'_, Message> {
+        let field = if Self::playing_cover_hidden(surface) {
+            cover_backdrop()
+        } else {
+            artwork_outer_bg()
+        };
+        let panel = container(self.playing_panel(surface))
+            .center(Length::Fill)
+            .style(move |_theme| container::Style {
+                background: Some(field.into()),
+                ..Default::default()
+            });
+        // Always two layers, so a hint coming or going rebuilds nothing.
+        let hint: Element<'_, Message> = match self.playing_panel_hint(surface) {
+            Some(message) => container(
+                text(message)
+                    .size(12.0)
+                    .font(theme::ui_font())
+                    .color(theme::fg3()),
+            )
+            .center(Length::Fill)
+            .boxed(),
+            None => Space::new()
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .boxed(),
+        };
+        stack![panel, hint].boxed()
     }
 
     /// A view's page inside a pane. The queue brings the browsing panel with
@@ -304,7 +337,12 @@ impl Nokkvi {
         }
         let label: &str = match kind {
             PanelKind::Main => "Main View",
-            PanelKind::View(_) | PanelKind::NowPlaying | PanelKind::Empty => kind.label(),
+            PanelKind::View(_)
+            | PanelKind::NowPlaying
+            | PanelKind::Cover
+            | PanelKind::Visualizer
+            | PanelKind::Lyrics
+            | PanelKind::Empty => kind.label(),
         };
         let title = container(
             row![
@@ -341,7 +379,11 @@ impl Nokkvi {
         match kind {
             // The main view stays: it can be split and moved, nothing else.
             PanelKind::Main => {}
-            PanelKind::View(_) | PanelKind::NowPlaying => {
+            PanelKind::View(_)
+            | PanelKind::NowPlaying
+            | PanelKind::Cover
+            | PanelKind::Visualizer
+            | PanelKind::Lyrics => {
                 controls = controls
                     .push(bar_button(
                         "assets/icons/rotate-ccw.svg",

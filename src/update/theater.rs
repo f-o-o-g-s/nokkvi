@@ -18,6 +18,7 @@ use crate::{
     Nokkvi, Screen,
     app_message::{ArtworkMessage, Message, TheaterMessage},
     state::{ChromeMotion, TheaterState},
+    update::layout::{LyricsHost, PlayingSurface},
 };
 
 /// Idle time before the auto-hiding bar (and the cursor) leave; the same
@@ -511,12 +512,52 @@ impl Nokkvi {
         crate::theme::artwork_cover().hides_cover(in_theater)
     }
 
-    /// The cover a now-playing panel shows (Theater Mode's, or the pane
-    /// layout's): the playing station's art for radio, else the playing
-    /// album's (frosted only while the lyrics layer shows). `None` means the
+    /// Whether `surface` draws the backdrop where its cover would be: the
+    /// Cover Art setting for Theater Mode and the Now Playing panel, always
+    /// for the Visualizer and Lyrics panels (which show no cover), and never
+    /// for the Cover panel, which exists to show it.
+    pub(crate) fn playing_cover_hidden(surface: PlayingSurface) -> bool {
+        match surface {
+            PlayingSurface::Theater => Self::now_playing_cover_hidden(true),
+            PlayingSurface::NowPlaying => Self::now_playing_cover_hidden(false),
+            PlayingSurface::Cover => false,
+            PlayingSurface::Visualizer | PlayingSurface::Lyrics => true,
+        }
+    }
+
+    /// The lyrics `surface` draws: the playing song's sheet where the
+    /// surface is the one that has it (`lyrics_host`), `None` elsewhere.
+    pub(crate) fn playing_lyrics(
+        &self,
+        surface: PlayingSurface,
+    ) -> Option<crate::widgets::lyrics_viewport::LyricsPanelData<'_>> {
+        let hosts = match surface {
+            PlayingSurface::Theater | PlayingSurface::Lyrics => true,
+            PlayingSurface::NowPlaying => !self.lyrics_yields(LyricsHost::NowPlaying),
+            PlayingSurface::Cover | PlayingSurface::Visualizer => false,
+        };
+        // Transport-gated and queue-only already (`None` for radio).
+        hosts.then(|| self.queue_lyrics_panel_data()).flatten()
+    }
+
+    /// The picture `surface` shows under its layers. `None` means the
     /// placeholder.
-    pub(crate) fn now_playing_cover(&self, in_theater: bool) -> Option<&Handle> {
-        if Self::now_playing_cover_hidden(in_theater) {
+    ///
+    /// Theater Mode, Now Playing and Cover show the playing station's art
+    /// for radio, else the playing album's; the first two frost it while
+    /// they draw the lyrics over it. The Lyrics panel shows only the frosted
+    /// cover, as a backdrop filling the pane, and the Visualizer panel none.
+    pub(crate) fn surface_cover(&self, surface: PlayingSurface) -> Option<&Handle> {
+        let blurred = if self.playing_lyrics(surface).is_some() {
+            self.lyrics_blurred_cover_for_view()
+        } else {
+            None
+        };
+        if !surface.shows_cover() {
+            // Only the Lyrics panel can have a frost to show.
+            return blurred;
+        }
+        if Self::playing_cover_hidden(surface) {
             return None;
         }
         if let Some(station) = self.active_playback.radio_station() {
@@ -527,11 +568,6 @@ impl Nokkvi {
                 Some(&station.id),
             );
         }
-        let blurred = if self.queue_lyrics_panel_data().is_some() {
-            self.lyrics_blurred_cover_for_view()
-        } else {
-            None
-        };
         theater_cover(
             &self.artwork.large_artwork.snapshot,
             &self.artwork.album_art.snapshot,

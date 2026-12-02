@@ -27,18 +27,83 @@ use crate::{
     widgets::{player_bar::player_bar_height, slot_list::top_chrome_height},
 };
 
-/// What was on screen at one moment: the views drawn and whether the Now
-/// Playing panel was. Taken before a change so the change can load what it
-/// brought on screen ([`Nokkvi::came_on_screen_task`]).
+/// What was on screen at one moment: the views drawn, and the panels that
+/// show the playing song (Now Playing, Cover, Visualizer, Lyrics). Taken
+/// before a change so the change can load what it brought on screen
+/// ([`Nokkvi::came_on_screen_task`]).
 #[derive(Debug, Clone)]
 pub(crate) struct OnScreen {
     pub views: Vec<View>,
-    pub now_playing: bool,
+    pub playing_panels: Vec<PanelKind>,
+}
+
+/// The panels that show the playing song, whole or one layer of it.
+const PLAYING_PANELS: [PanelKind; 4] = [
+    PanelKind::NowPlaying,
+    PanelKind::Cover,
+    PanelKind::Visualizer,
+    PanelKind::Lyrics,
+];
+
+/// A surface that draws the playing song outside a view's own artwork panel:
+/// Theater Mode, and the pane layout's four panels. Now Playing stacks the
+/// cover, the visualizer and the lyrics; Cover, Visualizer and Lyrics draw
+/// one layer each ([`Nokkvi::playing_panel`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlayingSurface {
+    Theater,
+    NowPlaying,
+    Cover,
+    Visualizer,
+    Lyrics,
+}
+
+impl PlayingSurface {
+    /// The surface a pane-layout panel draws; `None` for a panel that does
+    /// not show the playing song.
+    pub(crate) const fn of_panel(kind: PanelKind) -> Option<Self> {
+        match kind {
+            PanelKind::NowPlaying => Some(Self::NowPlaying),
+            PanelKind::Cover => Some(Self::Cover),
+            PanelKind::Visualizer => Some(Self::Visualizer),
+            PanelKind::Lyrics => Some(Self::Lyrics),
+            PanelKind::Main | PanelKind::View(_) | PanelKind::Empty => None,
+        }
+    }
+
+    /// The pane-layout panel this surface is; `None` for Theater Mode.
+    pub(crate) const fn panel(self) -> Option<PanelKind> {
+        match self {
+            Self::Theater => None,
+            Self::NowPlaying => Some(PanelKind::NowPlaying),
+            Self::Cover => Some(PanelKind::Cover),
+            Self::Visualizer => Some(PanelKind::Visualizer),
+            Self::Lyrics => Some(PanelKind::Lyrics),
+        }
+    }
+
+    /// Whether the surface ever shows the cover as a picture (the Lyrics
+    /// panel's frosted backdrop aside).
+    pub(crate) const fn shows_cover(self) -> bool {
+        matches!(self, Self::Theater | Self::NowPlaying | Self::Cover)
+    }
+}
+
+/// A panel that can draw the playing song's lyrics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LyricsHost {
+    /// The Lyrics panel.
+    Lyrics,
+    NowPlaying,
+    /// The queue's artwork panel.
+    Queue,
 }
 
 /// A panel that can draw the over-cover visualizer (and MilkDrop).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OverCoverHost {
+    /// The Visualizer panel, which draws nothing else.
+    Visualizer,
     NowPlaying,
     Queue,
     Radios,
@@ -217,29 +282,119 @@ impl Nokkvi {
         }
     }
 
+    /// Whether a pane of the grid draws `kind` right now.
+    pub(crate) fn panel_on_screen(&self, kind: PanelKind) -> bool {
+        self.layout_active() && self.layout.has(kind)
+    }
+
     /// Whether the Now Playing panel is drawn right now.
     pub(crate) fn now_playing_panel_on_screen(&self) -> bool {
-        self.layout_active() && self.layout.has(PanelKind::NowPlaying)
+        self.panel_on_screen(PanelKind::NowPlaying)
+    }
+
+    /// Whether a panel shows the playing cover in a pane of its own (Now
+    /// Playing, or Cover). The queue's artwork panel is that cover beside the
+    /// queue's list, so with one of them on screen the queue draws none.
+    pub(crate) fn playing_cover_panel_on_screen(&self) -> bool {
+        self.now_playing_panel_on_screen() || self.panel_on_screen(PanelKind::Cover)
+    }
+
+    /// Whether a panel on screen needs the playing cover at full size: the
+    /// two that show it, and Lyrics, whose backdrop is that cover frosted.
+    /// Without the Queue view's centred-row prefetch nothing else loads it.
+    pub(crate) fn playing_art_panel_on_screen(&self) -> bool {
+        self.playing_cover_panel_on_screen() || self.panel_on_screen(PanelKind::Lyrics)
+    }
+
+    /// The panels showing the playing song that are drawn right now.
+    fn playing_panels_on_screen(&self) -> Vec<PanelKind> {
+        if !self.layout_active() {
+            return Vec::new();
+        }
+        PLAYING_PANELS
+            .into_iter()
+            .filter(|kind| self.layout.has(*kind))
+            .collect()
+    }
+
+    /// Whether the queue's page draws its artwork panel under the layout:
+    /// it is on screen and no panel shows the playing cover in its place.
+    fn queue_artwork_on_screen(&self) -> bool {
+        self.view_on_screen(View::Queue) && !self.playing_cover_panel_on_screen()
     }
 
     /// The one panel that draws the over-cover visualizer while the pane
-    /// grid is up: the Now Playing panel, else the queue, else the Radios
-    /// view (the three places that slot renders, in that order). `None`
-    /// while one view fills the content area, or with none of them in a pane.
+    /// grid is up: the Visualizer panel, else Now Playing, else the queue's
+    /// artwork panel, else the Radios view (every place that slot renders,
+    /// in that order). `None` while one view fills the content area, or
+    /// with none of them in a pane.
     fn over_cover_host(&self) -> Option<OverCoverHost> {
         // Theater Mode draws its own panel alone, over the panes.
         if self.theater.active || !self.layout_active() {
             return None;
         }
-        if self.layout.has(PanelKind::NowPlaying) {
+        if self.layout.has(PanelKind::Visualizer) {
+            Some(OverCoverHost::Visualizer)
+        } else if self.layout.has(PanelKind::NowPlaying) {
             Some(OverCoverHost::NowPlaying)
-        } else if self.view_on_screen(View::Queue) {
+        } else if self.queue_artwork_on_screen() {
             Some(OverCoverHost::Queue)
         } else if self.view_on_screen(View::Radios) {
             Some(OverCoverHost::Radios)
         } else {
             None
         }
+    }
+
+    /// Whether the Visualizer panel has the visualizer: it is on screen and
+    /// Theater Mode is not covering it. The panel takes whatever mode is
+    /// active, a Bars or Lines placed in the bottom band included (a pane
+    /// made for the visualizer is where it goes), at the pane's full height.
+    pub(crate) fn visualizer_panel_hosts(&self) -> bool {
+        self.over_cover_host() == Some(OverCoverHost::Visualizer)
+    }
+
+    /// The one panel that draws the lyrics while the pane grid is up: the
+    /// Lyrics panel, else Now Playing, else the queue's artwork panel. The
+    /// sheet's scroll and sweep are one state, so it draws in one place.
+    /// `None` while one view fills the content area or in Theater Mode.
+    fn lyrics_host(&self) -> Option<LyricsHost> {
+        if self.theater.active || !self.layout_active() {
+            return None;
+        }
+        if self.layout.has(PanelKind::Lyrics) {
+            Some(LyricsHost::Lyrics)
+        } else if self.layout.has(PanelKind::NowPlaying) {
+            Some(LyricsHost::NowPlaying)
+        } else if self.queue_artwork_on_screen() {
+            Some(LyricsHost::Queue)
+        } else {
+            None
+        }
+    }
+
+    /// Whether the lyrics draw on the surface the over-cover visualizer
+    /// draws on. Always in Theater Mode and without panes (one panel draws
+    /// both); with panes up only where one panel hosts both. MilkDrop
+    /// replaces the cover it draws over, which costs the lyrics their
+    /// frosted backdrop only where the two share a surface.
+    pub(crate) fn lyrics_share_the_visualizer(&self) -> bool {
+        if self.theater.active || !self.layout_active() {
+            return true;
+        }
+        matches!(
+            (self.lyrics_host(), self.over_cover_host()),
+            (
+                Some(LyricsHost::NowPlaying),
+                Some(OverCoverHost::NowPlaying)
+            ) | (Some(LyricsHost::Queue), Some(OverCoverHost::Queue))
+        )
+    }
+
+    /// Whether `panel` leaves the lyrics to another panel on screen
+    /// ([`Self::lyrics_host`]). Never without panes.
+    pub(crate) fn lyrics_yields(&self, panel: LyricsHost) -> bool {
+        self.lyrics_host().is_some_and(|host| host != panel)
     }
 
     /// Whether `panel` leaves the over-cover visualizer to another panel on
@@ -254,6 +409,7 @@ impl Nokkvi {
     /// the content area.
     pub(crate) fn over_cover_pane_floor(&self) -> Option<f32> {
         let host = match self.over_cover_host()? {
+            OverCoverHost::Visualizer => PanelKind::Visualizer,
             OverCoverHost::NowPlaying => PanelKind::NowPlaying,
             OverCoverHost::Queue => self.view_panel_kind(View::Queue),
             OverCoverHost::Radios => self.view_panel_kind(View::Radios),
@@ -292,7 +448,11 @@ impl Nokkvi {
         match self.layout.grid.get(pane)? {
             PanelKind::Main => Some(self.layout.main_view),
             PanelKind::View(pane_view) => Some(view_of(*pane_view)),
-            PanelKind::NowPlaying | PanelKind::Empty => None,
+            PanelKind::NowPlaying
+            | PanelKind::Cover
+            | PanelKind::Visualizer
+            | PanelKind::Lyrics
+            | PanelKind::Empty => None,
         }
     }
 
@@ -556,15 +716,16 @@ impl Nokkvi {
     pub(crate) fn on_screen(&self) -> OnScreen {
         OnScreen {
             views: self.views_on_screen(),
-            now_playing: self.now_playing_panel_on_screen(),
+            playing_panels: self.playing_panels_on_screen(),
         }
     }
 
     /// Bring up to date whatever came on screen since `before`: each view
     /// runs what a switch to it runs ([`Self::view_entered_task`]), and a
-    /// Now Playing panel asks for the playing cover at full size and the
-    /// playing song's lyrics (which otherwise only the Queue view and Theater
-    /// Mode ask for). Panes come on screen by more routes than an edit of the
+    /// panel showing the playing song (Now Playing, Cover, Visualizer,
+    /// Lyrics) asks for the playing cover at full size and the playing
+    /// song's lyrics (which otherwise only the Queue view and Theater Mode
+    /// ask for). Panes come on screen by more routes than an edit of the
     /// layout: Settings closing over them, the window growing back to their
     /// size, a session starting with a saved layout. `skip` names a view the
     /// caller enters itself.
@@ -579,8 +740,14 @@ impl Nokkvi {
                 tasks.push(self.view_entered_task(view));
             }
         }
-        if self.now_playing_panel_on_screen() && !before.now_playing {
-            tasks.extend(self.theater_large_art_task());
+        let appeared = self
+            .playing_panels_on_screen()
+            .into_iter()
+            .any(|kind| !before.playing_panels.contains(&kind));
+        if appeared {
+            if self.playing_art_panel_on_screen() {
+                tasks.extend(self.theater_large_art_task());
+            }
             tasks.push(self.lyrics_kick_if_unresolved());
         }
         Task::batch(tasks)
@@ -626,7 +793,7 @@ impl Nokkvi {
             // Only the start view is loaded by its own path.
             OnScreen {
                 views: vec![self.current_view],
-                now_playing: false,
+                playing_panels: Vec::new(),
             }
         } else {
             before

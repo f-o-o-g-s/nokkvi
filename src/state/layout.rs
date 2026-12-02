@@ -204,7 +204,12 @@ impl LayoutState {
     pub(crate) fn pinned_views(&self) -> impl Iterator<Item = View> + '_ {
         self.grid.iter().filter_map(|(_, kind)| match kind {
             PanelKind::View(pane_view) => Some(view_of(*pane_view)),
-            PanelKind::Main | PanelKind::NowPlaying | PanelKind::Empty => None,
+            PanelKind::Main
+            | PanelKind::NowPlaying
+            | PanelKind::Cover
+            | PanelKind::Visualizer
+            | PanelKind::Lyrics
+            | PanelKind::Empty => None,
         })
     }
 

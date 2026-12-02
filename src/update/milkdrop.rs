@@ -111,7 +111,8 @@ impl Nokkvi {
             && (self.theater.active
                 || self.view_on_screen(View::Queue)
                 || self.view_on_screen(View::Radios)
-                || self.now_playing_panel_on_screen())
+                || self.now_playing_panel_on_screen()
+                || self.panel_on_screen(nokkvi_data::types::pane_layout::PanelKind::Visualizer))
             && self.milkdrop.shared.mounted_recently()
     }
 

@@ -507,12 +507,20 @@ fn stopped_queue_shows_sharp_cursor_cover_without_blur() {
     // Stopped: the lyrics layer is transport-gated off, so the frost must not
     // show even though a matching blur is cached.
     assert!(app.queue_lyrics_panel_data().is_none());
-    assert_eq!(app.now_playing_cover(true).map(Handle::id), Some(sharp_id));
+    assert_eq!(
+        app.surface_cover(crate::update::layout::PlayingSurface::Theater)
+            .map(Handle::id),
+        Some(sharp_id)
+    );
 
     // Playing: the lyrics layer shows, so the frost takes over.
     app.playback.playing = true;
     assert!(app.queue_lyrics_panel_data().is_some());
-    assert_ne!(app.now_playing_cover(true).map(Handle::id), Some(sharp_id));
+    assert_ne!(
+        app.surface_cover(crate::update::layout::PlayingSurface::Theater)
+            .map(Handle::id),
+        Some(sharp_id)
+    );
 }
 
 #[test]
@@ -531,24 +539,39 @@ fn radio_uses_station_art() {
         icy_title: None,
         icy_url: None,
     });
-    assert!(app.now_playing_cover(true).is_none(), "tower placeholder");
+    assert!(
+        app.surface_cover(crate::update::layout::PlayingSurface::Theater)
+            .is_none(),
+        "tower placeholder"
+    );
     let mini = byte_handle(3);
     let mini_id = mini.id();
     app.artwork.radio_art.put("radio_1".to_string(), mini);
-    assert_eq!(app.now_playing_cover(true).map(Handle::id), Some(mini_id));
+    assert_eq!(
+        app.surface_cover(crate::update::layout::PlayingSurface::Theater)
+            .map(Handle::id),
+        Some(mini_id)
+    );
     let large = byte_handle(4);
     let large_id = large.id();
     app.artwork
         .radio_large_art
         .put("radio_1".to_string(), large);
-    assert_eq!(app.now_playing_cover(true).map(Handle::id), Some(large_id));
+    assert_eq!(
+        app.surface_cover(crate::update::layout::PlayingSurface::Theater)
+            .map(Handle::id),
+        Some(large_id)
+    );
 }
 
 #[test]
 fn stopped_empty_queue_yields_none_without_panic() {
     let mut app = home_app();
     let _ = app.enter_theater();
-    assert!(app.now_playing_cover(true).is_none());
+    assert!(
+        app.surface_cover(crate::update::layout::PlayingSurface::Theater)
+            .is_none()
+    );
     let _ = app.view(iced::window::Id::unique());
 }
 
@@ -977,14 +1000,20 @@ mod cover_art {
 
         crate::theme::set_artwork_cover(ArtworkCover::Show);
         assert!(!crate::Nokkvi::theater_cover_hidden());
-        assert!(app.now_playing_cover(true).is_some());
+        assert!(
+            app.surface_cover(crate::update::layout::PlayingSurface::Theater)
+                .is_some()
+        );
 
         crate::theme::set_artwork_cover(ArtworkCover::HideInTheater);
         assert!(
             crate::Nokkvi::theater_cover_hidden(),
             "theater hides the cover"
         );
-        assert!(app.now_playing_cover(true).is_none());
+        assert!(
+            app.surface_cover(crate::update::layout::PlayingSurface::Theater)
+                .is_none()
+        );
 
         crate::theme::set_artwork_cover(ArtworkCover::HideEverywhere);
         assert!(crate::Nokkvi::theater_cover_hidden());
