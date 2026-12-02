@@ -767,11 +767,12 @@ fn tab_strip<'a>(
     let mut strip = row![].spacing(2).align_y(Alignment::Center);
     for kind in tabs {
         let active = *kind == shown;
-        let (ink, fill) = if active {
-            (theme::fg0(), theme::bg2())
-        } else {
-            (theme::fg3(), iced::Color::TRANSPARENT)
-        };
+        // The nav bar's own tab colours: the theme's accent fill for the
+        // tab that is up, so a pane's tabs read as the nav's small kin in
+        // every theme, light mode and flat mode included.
+        let (fill, ink) =
+            crate::widgets::nav_bar::nav_tab_colors(active, false, None, theme::fg3());
+        let fill = fill.unwrap_or(iced::Color::TRANSPARENT);
         let mut content = row![tinted_icon(panel_icon(*kind), 13.0, ink).boxed()]
             .spacing(6)
             .align_y(Alignment::Center);
@@ -803,7 +804,8 @@ fn tab_strip<'a>(
                         ..Default::default()
                     }),
             )
-            .border_radius(theme::ui_radius_sm()),
+            .border_radius(theme::ui_radius_sm())
+            .on_accent_surface(active),
         )
         .on_press(Message::Layout(LayoutMessage::ShowTab(pane, *kind)))
         .interaction(iced::mouse::Interaction::Pointer)
