@@ -11,14 +11,15 @@ use iced::{
     },
 };
 use nokkvi_data::types::pane_layout::{
-    Chrome, ChromeDock, ChromeEdge, LAYOUT_PRESETS, PaneView, PanelKind, SplitAxis,
+    Chrome, ChromeDock, ChromeEdge, LAYOUT_PRESETS, PaneView, PanelKind, SideDock, SideEdge,
+    SplitAxis,
 };
 
 use crate::{
     Nokkvi, View,
     app_message::{LayoutMessage, Message},
     embedded_svg,
-    state::{EDIT_BANNER_HEIGHT, PANE_MIN_SIZE, PANE_SPACING, PANE_TITLE_HEIGHT, view_of},
+    state::{Carried, EDIT_BANNER_HEIGHT, PANE_MIN_SIZE, PANE_SPACING, PANE_TITLE_HEIGHT, view_of},
     theme,
     update::layout::PlayingSurface,
     widgets::{
@@ -34,6 +35,19 @@ pub(crate) struct PaneChrome<'a> {
     pub pane: pane_grid::Pane,
     pub edge: ChromeEdge,
     pub bar: Element<'a, Message>,
+}
+
+/// The sidebar docked on one side of a pane.
+pub(crate) struct PaneSideNav<'a> {
+    pub pane: pane_grid::Pane,
+    pub edge: SideEdge,
+    pub nav: Element<'a, Message>,
+}
+
+/// Everything `home_view` built that the grid draws inside panes.
+pub(crate) struct PaneDocked<'a> {
+    pub bars: Vec<PaneChrome<'a>>,
+    pub side_nav: Option<PaneSideNav<'a>>,
 }
 
 /// The most bars one edge of a pane holds.
@@ -185,15 +199,13 @@ impl Nokkvi {
     /// while closed) over the grid, and a title bar on every pane (zero-high
     /// while closed), so opening the editor rebuilds no pane's widgets.
     ///
-    /// `pane_chrome` holds the bars docked on panes; each pane stacks its own
-    /// above and below its panel.
-    pub(crate) fn layout_content<'a>(
-        &'a self,
-        pane_chrome: Vec<PaneChrome<'a>>,
-    ) -> Element<'a, Message> {
+    /// `docked` holds the bars and the sidebar docked on panes; each pane
+    /// stacks its own bars above and below its panel, beside its sidebar.
+    pub(crate) fn layout_content<'a>(&'a self, docked: PaneDocked<'a>) -> Element<'a, Message> {
         // The grid calls its closure once per pane, here and now; each call
         // takes that pane's bars out.
-        let pane_chrome = std::cell::RefCell::new(pane_chrome);
+        let pane_chrome = std::cell::RefCell::new(docked.bars);
+        let pane_side_nav = std::cell::RefCell::new(docked.side_nav);
         let editing = self.layout.editing;
         let focused = self.focused_pane();
         // The ring says which pane has the keyboard; with one view on screen
@@ -238,7 +250,11 @@ impl Nokkvi {
                     }
                 }
             }
-            pane_grid::Content::new(pane_with_bars(above, body, below))
+            let side_nav = pane_side_nav
+                .borrow_mut()
+                .take_if(|docked| docked.pane == pane)
+                .map(|docked| (docked.edge, docked.nav));
+            pane_grid::Content::new(pane_with_bars(above, body, below, side_nav))
                 .title_bar(self.pane_title_bar(pane, *kind))
         })
         .width(Length::Fill)
@@ -372,37 +388,76 @@ impl Nokkvi {
         if self.chrome_handle_height(chrome) <= 0.0 {
             return bar;
         }
-        let carried = self.layout.carrying == Some(chrome);
+        let carried = self.layout.carrying == Some(Carried::Bar(chrome));
         let moved = self.layout.chrome.of(chrome) != ChromeDock::Default;
         column![chrome_handle(chrome, carried, moved), bar].boxed()
+    }
+
+    /// The sidebar under the handle the layout editor moves it by; the
+    /// sidebar alone while the editor is closed.
+    pub(crate) fn side_nav_with_handle<'a>(
+        &self,
+        side_nav: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        if !self.chrome_handles_shown() {
+            return side_nav;
+        }
+        let carried = self.layout.carrying == Some(Carried::SideNav);
+        column![side_nav_handle(carried), side_nav]
+            .width(Length::Shrink)
+            .height(Length::Fill)
+            .boxed()
     }
 
     /// The band showing where the bar carried in the layout editor would
     /// dock if it were let go now, as a window-sized layer. `None` when no
     /// bar is carried or the cursor is over no edge.
     pub(crate) fn chrome_drop_highlight(&self) -> Option<Element<'_, Message>> {
-        let chrome = self.layout.carrying?;
-        let dock = self.chrome_drop_target(self.cross_pane_drag.last_cursor_position)?;
-        let band = self.chrome_drop_band(dock)?;
-        let onto = match dock {
-            ChromeDock::Default => return None,
-            ChromeDock::Window(ChromeEdge::Top) => "the top of the window".to_string(),
-            ChromeDock::Window(ChromeEdge::Bottom) => "the bottom of the window".to_string(),
-            ChromeDock::Pane(kind, edge) => format!(
-                "the {} of {}",
-                match edge {
-                    ChromeEdge::Top => "top",
-                    ChromeEdge::Bottom => "bottom",
-                },
-                panel_title(kind)
-            ),
+        let cursor = self.cross_pane_drag.last_cursor_position;
+        let (name, band, onto) = match self.layout.carrying? {
+            Carried::Bar(chrome) => {
+                let dock = self.chrome_drop_target(cursor)?;
+                let onto = match dock {
+                    ChromeDock::Default => return None,
+                    ChromeDock::Window(ChromeEdge::Top) => "the top of the window".to_string(),
+                    ChromeDock::Window(ChromeEdge::Bottom) => {
+                        "the bottom of the window".to_string()
+                    }
+                    ChromeDock::Pane(kind, edge) => format!(
+                        "the {} of {}",
+                        match edge {
+                            ChromeEdge::Top => "top",
+                            ChromeEdge::Bottom => "bottom",
+                        },
+                        panel_title(kind)
+                    ),
+                };
+                (chrome.label(), self.chrome_drop_band(dock)?, onto)
+            }
+            Carried::SideNav => {
+                let dock = self.side_nav_drop_target(cursor)?;
+                let side = |edge| match edge {
+                    SideEdge::Left => "left",
+                    SideEdge::Right => "right",
+                };
+                let onto = match dock {
+                    SideDock::Window(edge) => format!("the {} of the window", side(edge)),
+                    SideDock::Pane(kind, edge) => {
+                        format!("the {} of {}", side(edge), panel_title(kind))
+                    }
+                };
+                ("Navigation", self.side_nav_drop_band(dock)?, onto)
+            }
         };
+        // A band down a side is too narrow for a line of text: the label
+        // sits beside it, inside the area the sidebar would border.
+        let upright = band.height > band.width;
         let fill = iced::Color {
             a: 0.5,
             ..theme::accent()
         };
         let label = container(
-            text(format!("{} to {onto}", chrome.label()))
+            text(format!("{name} to {onto}"))
                 .size(12.0)
                 .font(theme::weighted_ui_font(iced::font::Weight::Bold))
                 .color(theme::fg0()),
@@ -416,27 +471,66 @@ impl Nokkvi {
             },
             ..Default::default()
         });
-        let slab = container(label)
+        let slab_style = move |_theme: &iced::Theme| container::Style {
+            background: Some(fill.into()),
+            border: iced::Border {
+                color: theme::accent_bright(),
+                width: 2.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        };
+        if !upright {
+            let slab = container(label)
+                .width(Length::Fixed(band.width))
+                .height(Length::Fixed(band.height))
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center)
+                .style(slab_style);
+            return Some(
+                container(slab)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .padding(iced::Padding {
+                        top: band.y,
+                        left: band.x,
+                        ..iced::Padding::ZERO
+                    })
+                    .boxed(),
+            );
+        }
+        let slab = container(Space::new())
             .width(Length::Fixed(band.width))
             .height(Length::Fixed(band.height))
-            .align_x(Alignment::Center)
+            .style(slab_style);
+        // On the window's (or a pane's) right side the label goes left of
+        // the band, where there is room for it.
+        let label_on_left = band.x + band.width / 2.0 > self.window.width / 2.0;
+        let label = container(label)
+            .height(Length::Fixed(band.height))
             .align_y(Alignment::Center)
-            .style(move |_theme| container::Style {
-                background: Some(fill.into()),
-                border: iced::Border {
-                    color: theme::accent_bright(),
-                    width: 2.0,
-                    radius: 0.0.into(),
-                },
-                ..Default::default()
-            });
+            .padding([0, 8]);
+        let (cells, left) = if label_on_left {
+            // Right-align the pair against the band's right edge.
+            (
+                row![
+                    container(label)
+                        .width(Length::Fixed(band.x))
+                        .align_x(Alignment::End),
+                    slab
+                ],
+                0.0,
+            )
+        } else {
+            (row![slab, label], band.x)
+        };
         Some(
-            container(slab)
+            container(cells)
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .padding(iced::Padding {
                     top: band.y,
-                    left: band.x,
+                    left,
                     ..iced::Padding::ZERO
                 })
                 .boxed(),
@@ -547,21 +641,24 @@ const fn panel_title(kind: PanelKind) -> &'static str {
     }
 }
 
-/// A pane's panel between the bars docked on the pane. Always five children
-/// (two slots above, the panel, two below; an unused slot is a zero-high
-/// spacer), so the panel keeps its place in the tree, and with it its
-/// widgets' state, when a bar docks on the pane or leaves it.
+/// A pane's panel between the bars docked on the pane, beside the sidebar
+/// docked on it. Always the same shape: a row of three (a sidebar slot, the
+/// column, a sidebar slot) whose column has five children (two slots above,
+/// the panel, two below); an unused slot is a zero-size spacer. So the
+/// panel keeps its place in the tree, and with it its widgets' state, when
+/// a bar docks on the pane or leaves it.
 fn pane_with_bars<'a>(
     above: Vec<Element<'a, Message>>,
     body: Element<'a, Message>,
     below: Vec<Element<'a, Message>>,
+    side_nav: Option<(SideEdge, Element<'a, Message>)>,
 ) -> Element<'a, Message> {
     fn slots<'a>(bars: Vec<Element<'a, Message>>) -> impl Iterator<Item = Element<'a, Message>> {
         let unused = BARS_PER_EDGE.saturating_sub(bars.len());
         bars.into_iter()
             .chain((0..unused).map(|_| Space::new().width(Length::Fill).height(0.0).boxed()))
     }
-    iced::widget::Column::with_children(
+    let column = iced::widget::Column::with_children(
         slots(above)
             .chain(std::iter::once(
                 container(body)
@@ -572,8 +669,52 @@ fn pane_with_bars<'a>(
             .chain(slots(below)),
     )
     .width(Length::Fill)
-    .height(Length::Fill)
-    .boxed()
+    .height(Length::Fill);
+    let unused = || Space::new().width(0.0).height(Length::Fill).boxed();
+    let (left, right) = match side_nav {
+        Some((SideEdge::Left, nav)) => (nav, unused()),
+        Some((SideEdge::Right, nav)) => (unused(), nav),
+        None => (unused(), unused()),
+    };
+    row![left, column, right]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .boxed()
+}
+
+/// The handle the sidebar carries above it in the layout editor: as wide as
+/// the sidebar, so a grip and a tooltip.
+fn side_nav_handle<'a>(carried: bool) -> Element<'a, Message> {
+    let (fill, ink) = if carried {
+        (theme::accent_fill(), theme::on_accent_fill())
+    } else {
+        (theme::bg1(), theme::fg1())
+    };
+    let width = crate::widgets::side_nav_bar::side_nav_total_width();
+    let grip = mouse_area(
+        container(
+            tinted_icon("assets/icons/arrow-down-up.svg", 14.0, ink)
+                .rotation(iced::Radians(std::f32::consts::FRAC_PI_2)),
+        )
+        .width(Length::Fixed(width))
+        .height(Length::Fixed(PANE_TITLE_HEIGHT))
+        .center(Length::Fixed(width))
+        .style(move |_theme| container::Style {
+            background: Some(fill.into()),
+            ..Default::default()
+        }),
+    )
+    .on_press(Message::Layout(LayoutMessage::SideNavGrabbed))
+    .interaction(if carried {
+        iced::mouse::Interaction::Grabbing
+    } else {
+        iced::mouse::Interaction::Grab
+    })
+    .boxed();
+    hint(
+        grip,
+        "Navigation: drag to the left or right of a pane, or of the window",
+    )
 }
 
 /// The handle a bar carries above it in the layout editor: its name, and a

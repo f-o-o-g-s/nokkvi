@@ -92,6 +92,10 @@ fn side_nav_tab_width() -> f32 {
 
 /// Data passed to the side nav bar for rendering
 pub(crate) struct SideNavBarData {
+    /// Whether the content the sidebar leads to is on its LEFT (the pane
+    /// layout docked it on a right edge): the 1 px edge rule is drawn on
+    /// that side.
+    pub content_on_left: bool,
     pub current_view: NavView,
     /// The tabs' order (`nav_tab_order`); dragging a tab changes it.
     pub tab_order: NavTabOrder,
@@ -238,6 +242,7 @@ fn side_nav_tab_content(
 
 /// Build the vertical side navigation bar
 pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessage> {
+    let content_on_left = data.content_on_left;
     let settings_open = data.settings_open;
     let editor_active = data.editor_active;
     // See the top-nav note: suppress the (fallback-Queue) tab highlight while
@@ -632,7 +637,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     // claim a 1/(N+1) share of the lane and shave a slice off every
     // tab cell.
 
-    // Right edge separator (1 px `theme::border()` vertical rule).
+    // The edge separator (1 px `theme::border()` vertical rule).
     let right_edge: Element<'_, NavBarMessage> = container(Space::new())
         .width(Length::Fixed(SIDE_NAV_BORDER))
         .height(Length::Fill)
@@ -642,19 +647,20 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
         })
         .boxed();
 
-    container(
-        row![
-            container(tabs)
-                .width(Length::Fixed(nav_width))
-                .height(Length::Fill)
-                .padding(tray_padding)
-                .style(theme::container_bg0_hard),
-            right_edge,
-        ]
-        .spacing(0)
-        .height(Length::Fill),
-    )
-    .width(Length::Fixed(side_nav_total_width()))
-    .height(Length::Fill)
-    .boxed()
+    let tray: Element<'_, NavBarMessage> = container(tabs)
+        .width(Length::Fixed(nav_width))
+        .height(Length::Fill)
+        .padding(tray_padding)
+        .style(theme::container_bg0_hard)
+        .boxed();
+    // The rule sits between the sidebar and its content.
+    let cells = if content_on_left {
+        row![right_edge, tray]
+    } else {
+        row![tray, right_edge]
+    };
+    container(cells.spacing(0).height(Length::Fill))
+        .width(Length::Fixed(side_nav_total_width()))
+        .height(Length::Fill)
+        .boxed()
 }

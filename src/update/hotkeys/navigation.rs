@@ -31,8 +31,10 @@ pub(crate) enum NavFocusKey {
 
 /// The nav-highlight meaning of a named key, or `None` for a key it doesn't
 /// own. The bar runs along the arrows that walk it: Left/Right on the top bar,
-/// Up/Down on the sidebar; the arrow toward the list leaves.
-pub(crate) fn nav_focus_key(key: Named, side_nav: bool) -> Option<NavFocusKey> {
+/// Up/Down on the sidebar; the arrow toward the list leaves. `far_edge` says
+/// the pane layout docked the bar on the bottom edge (the top bar) or the
+/// right edge (the sidebar), which turns "toward the list" around.
+pub(crate) fn nav_focus_key(key: Named, side_nav: bool, far_edge: bool) -> Option<NavFocusKey> {
     let (back, forward, toward_list, away) = if side_nav {
         (
             Named::ArrowUp,
@@ -47,6 +49,11 @@ pub(crate) fn nav_focus_key(key: Named, side_nav: bool) -> Option<NavFocusKey> {
             Named::ArrowDown,
             Named::ArrowUp,
         )
+    };
+    let (toward_list, away) = if far_edge {
+        (away, toward_list)
+    } else {
+        (toward_list, away)
     };
     match key {
         k if k == back => Some(NavFocusKey::Move(false)),
@@ -273,7 +280,9 @@ impl Nokkvi {
             return None;
         }
         let action = match key {
-            Key::Named(named) => nav_focus_key(*named, theme::is_side_nav()),
+            Key::Named(named) => {
+                nav_focus_key(*named, theme::is_side_nav(), self.nav_on_far_edge())
+            }
             Key::Character(_) | Key::Unidentified => None,
         };
         let Some(action) = action else {

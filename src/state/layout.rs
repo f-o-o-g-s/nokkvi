@@ -28,9 +28,18 @@ pub(crate) const PANE_TITLE_HEIGHT: f32 = 32.0;
 /// The least height a pane keeps for its panel once the bars docked on it
 /// (and its title bar) have theirs.
 pub(crate) const PANE_BODY_MIN: f32 = 96.0;
-/// How near the grid's top or bottom edge a carried bar must be dropped to
-/// dock on the window's edge and not on the pane under the cursor.
+/// How near an edge of the grid a carried bar must be dropped to dock on
+/// the window's edge and not on the pane under the cursor.
 pub(crate) const WINDOW_EDGE_DROP_ZONE: f32 = 36.0;
+
+/// A bar held by its handle in the layout editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Carried {
+    /// The player bar or the top navigation bar.
+    Bar(Chrome),
+    /// The sidebar.
+    SideNav,
+}
 
 /// How long after a save a settings load carrying the value it replaced is
 /// read as older than the save (`LayoutState::superseded`).
@@ -108,12 +117,13 @@ pub(crate) struct LayoutState {
     /// carried pane clipped to a box anchored where it was grabbed, which
     /// cuts a live page into an odd slice.
     pub dragging: Option<Pane>,
-    /// Where the player bar and the top navigation are docked. Kept within
-    /// what the panes allow by `pane_layout_changed`.
+    /// Where the player bar and the navigation (the top bar, the sidebar)
+    /// are docked. Kept within what the panes allow by
+    /// `pane_layout_changed`.
     pub chrome: ChromeDocks,
     /// The bar held by its handle in the editor, from the press until the
     /// release: the release docks it on the edge under the cursor.
-    pub carrying: Option<Chrome>,
+    pub carrying: Option<Carried>,
     /// The `pane_layout` value the settings store is known to hold: the last
     /// load's, or the last one saved from here. A load carrying it again is
     /// no news, and a save of it is no change.

@@ -1151,6 +1151,10 @@ pub enum LayoutMessage {
     /// (the window-level one the cross-pane drag listens to) docks it on the
     /// edge under the cursor.
     ChromeGrabbed(nokkvi_data::types::pane_layout::Chrome),
+    /// The sidebar picked up by its handle in the editor, as a bar is.
+    SideNavGrabbed,
+    /// Dock the sidebar somewhere.
+    DockSideNav(nokkvi_data::types::pane_layout::SideDock),
     /// Dock a bar somewhere (`ChromeDock::Default` puts it back).
     DockChrome(
         nokkvi_data::types::pane_layout::Chrome,

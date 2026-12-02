@@ -53,6 +53,7 @@ All notable changes to this project will be documented in this file.
 - The Stage layout puts the cover over the queue, the lyrics beside the main view and the visualizer along the bottom.
 - In the layout editor, the player bar and the top navigation bar drag to the top or bottom of the window or of any pane.
 - A bar docked on a pane is as wide as that pane, and the bottom-band visualizer and toasts follow the player bar there.
+- With the side navigation, the sidebar drags to the left or right of the window or of any pane.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

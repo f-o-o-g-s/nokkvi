@@ -15,7 +15,8 @@ use iced::{
     widget::pane_grid::{self, Axis, Direction, Pane},
 };
 use nokkvi_data::types::pane_layout::{
-    Chrome, ChromeDock, ChromeEdge, MAX_PANES, PaneLayout, PanelKind, SplitAxis,
+    Chrome, ChromeDock, ChromeEdge, MAX_PANES, PaneLayout, PanelKind, SIDE_NAV_KEY, SideDock,
+    SideEdge, SplitAxis,
 };
 use tracing::{debug, warn};
 
@@ -23,10 +24,13 @@ use crate::{
     Nokkvi, View,
     app_message::{LayoutMessage, Message},
     state::{
-        EDIT_BANNER_HEIGHT, PANE_BODY_MIN, PANE_MIN_SIZE, PANE_TITLE_HEIGHT, PaneBox,
+        Carried, EDIT_BANNER_HEIGHT, PANE_BODY_MIN, PANE_MIN_SIZE, PANE_TITLE_HEIGHT, PaneBox,
         STALE_LOAD_WINDOW, WINDOW_EDGE_DROP_ZONE, pane_view_of, view_of,
     },
-    widgets::{player_bar::player_bar_height, slot_list::top_chrome_height},
+    widgets::{
+        player_bar::player_bar_height, side_nav_bar::side_nav_total_width,
+        slot_list::top_chrome_height,
+    },
 };
 
 /// What was on screen at one moment: the views drawn, and the panels that
@@ -120,6 +124,13 @@ pub(crate) enum ChromePlace {
     Pane(Pane, ChromeEdge),
 }
 
+const fn side_name(edge: SideEdge) -> &'static str {
+    match edge {
+        SideEdge::Left => "left",
+        SideEdge::Right => "right",
+    }
+}
+
 impl ChromePlace {
     pub(crate) const fn edge(self) -> ChromeEdge {
         match self {
@@ -127,6 +138,18 @@ impl ChromePlace {
         }
     }
 }
+
+/// Where the sidebar is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SideNavPlace {
+    /// Along the window's left or right edge, the window's full height.
+    Window(SideEdge),
+    /// On the left or right edge of a pane of the grid, that pane's height.
+    Pane(Pane, SideEdge),
+}
+
+/// Thickness of the band the drop highlight draws along an edge.
+const DROP_BAND: f32 = 44.0;
 
 /// The edge of the window a bar sits on unless the layout moves it.
 const fn chrome_home(chrome: Chrome) -> ChromePlace {
@@ -170,7 +193,7 @@ impl Nokkvi {
         self.layout
             .regions(self.layout_grid_size())
             .get(&pane)
-            .map(|region| region.width)
+            .map(|region| self.pane_body_width(pane, region))
     }
 
     /// Whether the queue's pane is wide enough to share with the browsing
@@ -219,7 +242,168 @@ impl Nokkvi {
                     && region.height >= least
                     // A pane with a bar docked on it keeps room for its panel.
                     && self.pane_body_height(*pane, region) >= PANE_BODY_MIN - 0.5
+                    && self.pane_body_width(*pane, region) >= least
             })
+    }
+
+    // -------------------------------------------------------------------------
+    // The sidebar (the navigation in the side-nav layout)
+    // -------------------------------------------------------------------------
+
+    /// Where the sidebar goes while the pane grid is drawn; `None` when the
+    /// navigation is not a sidebar. Like [`Self::grid_chrome_place`], the
+    /// grid's own geometry is built on this.
+    fn grid_side_nav_place(&self) -> Option<SideNavPlace> {
+        if !crate::theme::is_side_nav() {
+            return None;
+        }
+        Some(match self.layout.chrome.side_nav {
+            SideDock::Window(edge) => SideNavPlace::Window(edge),
+            // A dock on a panel the panes do not hold is settled by
+            // `pane_layout_changed`; until then the sidebar is at home.
+            SideDock::Pane(kind, edge) => self
+                .layout
+                .pane_of(kind)
+                .map_or(SideNavPlace::Window(SideEdge::Left), |pane| {
+                    SideNavPlace::Pane(pane, edge)
+                }),
+        })
+    }
+
+    /// Whether the sidebar takes its width from the window: it is the
+    /// navigation, and it is docked along a window edge or its pane is not
+    /// drawn (it is then at home, along the left edge). Whatever the screen,
+    /// as `content_pane_width` always was.
+    pub(crate) fn side_nav_on_window(&self) -> bool {
+        match self.grid_side_nav_place() {
+            None => false,
+            Some(SideNavPlace::Window(_)) => true,
+            Some(SideNavPlace::Pane(..)) => !self.layout_active(),
+        }
+    }
+
+    /// Where the sidebar is drawn right now; `None` when none is (another
+    /// nav layout, Theater Mode, the login screen).
+    pub(crate) fn side_nav_place(&self) -> Option<SideNavPlace> {
+        if self.screen != crate::Screen::Home || self.theater.active {
+            return None;
+        }
+        match self.grid_side_nav_place()? {
+            SideNavPlace::Pane(..) if !self.layout_active() => {
+                Some(SideNavPlace::Window(SideEdge::Left))
+            }
+            place @ (SideNavPlace::Window(_) | SideNavPlace::Pane(..)) => Some(place),
+        }
+    }
+
+    /// Whether the navigation is docked on the far edge of what it sits on:
+    /// the top bar on a bottom edge, the sidebar on a right edge. The list
+    /// it leads to is then the other way (`nav_focus_key`).
+    pub(crate) fn nav_on_far_edge(&self) -> bool {
+        match self.side_nav_place() {
+            Some(SideNavPlace::Window(edge) | SideNavPlace::Pane(_, edge)) => {
+                edge == SideEdge::Right
+            }
+            None => self.chrome_place(Chrome::NavBar).edge() == ChromeEdge::Bottom,
+        }
+    }
+
+    /// Width of the content column while the pane grid is drawn: the window
+    /// less a sidebar docked along one of its edges.
+    fn grid_content_width(&self) -> f32 {
+        let sidebar = match self.grid_side_nav_place() {
+            Some(SideNavPlace::Window(_)) => side_nav_total_width(),
+            Some(SideNavPlace::Pane(..)) | None => 0.0,
+        };
+        (self.window.width - sidebar).max(0.0)
+    }
+
+    /// The side of `pane` the sidebar is docked on, if it is docked there.
+    fn pane_side_nav(&self, pane: Pane) -> Option<SideEdge> {
+        match self.grid_side_nav_place()? {
+            SideNavPlace::Pane(on, edge) if on == pane => Some(edge),
+            SideNavPlace::Pane(..) | SideNavPlace::Window(_) => None,
+        }
+    }
+
+    /// Width a pane has left for its panel and bars: its region less the
+    /// sidebar docked on it.
+    fn pane_body_width(&self, pane: Pane, region: &Rectangle) -> f32 {
+        let sidebar = if self.pane_side_nav(pane).is_some() {
+            side_nav_total_width()
+        } else {
+            0.0
+        };
+        (region.width - sidebar).max(0.0)
+    }
+
+    /// The dock the sidebar carried to `cursor` (a window position) would
+    /// take: the window's side within [`WINDOW_EDGE_DROP_ZONE`] of the
+    /// grid's left or right edge (and anywhere beyond), else the nearer side
+    /// of the pane under the cursor. `None` over a gap or an empty pane.
+    pub(crate) fn side_nav_drop_target(&self, cursor: Point) -> Option<SideDock> {
+        let origin = self.layout_grid_origin();
+        let size = self.layout_grid_size();
+        if cursor.x < origin.x + WINDOW_EDGE_DROP_ZONE {
+            return Some(SideDock::Window(SideEdge::Left));
+        }
+        if cursor.x > origin.x + size.width - WINDOW_EDGE_DROP_ZONE {
+            return Some(SideDock::Window(SideEdge::Right));
+        }
+        let local = Point::new(cursor.x - origin.x, cursor.y - origin.y);
+        let regions = self.layout.regions(size);
+        let (pane, region) = regions.iter().find(|(_, region)| region.contains(local))?;
+        let kind = self.layout.grid.get(*pane).copied()?;
+        if kind.repeats() {
+            return None;
+        }
+        let edge = if local.x < region.center_x() {
+            SideEdge::Left
+        } else {
+            SideEdge::Right
+        };
+        Some(SideDock::Pane(kind, edge))
+    }
+
+    /// The window rectangle the drop highlight draws for the sidebar carried
+    /// to `dock`: a band down the side it would take.
+    pub(crate) fn side_nav_drop_band(&self, dock: SideDock) -> Option<Rectangle> {
+        let origin = self.layout_grid_origin();
+        let size = self.layout_grid_size();
+        let (area, edge) = match dock {
+            // The window's side, not the grid's: the sidebar runs the
+            // window's full height beside the bars.
+            SideDock::Window(edge) => (
+                Rectangle {
+                    x: origin.x,
+                    y: 0.0,
+                    width: size.width,
+                    height: self.window.height,
+                },
+                edge,
+            ),
+            SideDock::Pane(kind, edge) => {
+                let pane = self.layout.pane_of(kind)?;
+                let region = *self.layout.regions(size).get(&pane)?;
+                (
+                    Rectangle {
+                        x: origin.x + region.x,
+                        y: origin.y + region.y,
+                        ..region
+                    },
+                    edge,
+                )
+            }
+        };
+        let width = DROP_BAND.min(area.width);
+        Some(Rectangle {
+            x: match edge {
+                SideEdge::Left => area.x,
+                SideEdge::Right => area.x + area.width - width,
+            },
+            width,
+            ..area
+        })
     }
 
     // -------------------------------------------------------------------------
@@ -422,9 +606,16 @@ impl Nokkvi {
                     .get(&pane)
                     .copied()
                     .unwrap_or_default();
+                // Beside a sidebar docked on the same pane, which runs the
+                // pane's height.
+                let width = self.pane_body_width(pane, &region);
+                let left = match self.pane_side_nav(pane) {
+                    Some(SideEdge::Left) => region.width - width,
+                    Some(SideEdge::Right) | None => 0.0,
+                };
                 (
-                    origin.x + region.x,
-                    region.width,
+                    origin.x + region.x + left,
+                    width,
                     origin.y + region.y + self.pane_title_height(),
                     origin.y + region.y + region.height,
                 )
@@ -503,7 +694,6 @@ impl Nokkvi {
     /// The window rectangle the drop highlight draws for a bar carried to
     /// `dock`: a band along the edge it would take.
     pub(crate) fn chrome_drop_band(&self, dock: ChromeDock) -> Option<Rectangle> {
-        const BAND: f32 = 44.0;
         let origin = self.layout_grid_origin();
         let size = self.layout_grid_size();
         let (area, edge) = match dock {
@@ -522,7 +712,7 @@ impl Nokkvi {
                 )
             }
         };
-        let height = BAND.min(area.height);
+        let height = DROP_BAND.min(area.height);
         Some(Rectangle {
             y: match edge {
                 ChromeEdge::Top => area.y,
@@ -543,7 +733,7 @@ impl Nokkvi {
     /// the window's edges, less the editor's banner.
     pub(crate) fn layout_grid_size(&self) -> Size {
         Size::new(
-            self.content_pane_width(),
+            self.grid_content_width(),
             (self.window.height
                 - self.grid_window_chrome(ChromeEdge::Top)
                 - self.grid_window_chrome(ChromeEdge::Bottom)
@@ -560,7 +750,7 @@ impl Nokkvi {
         let regions = self.layout.regions(self.layout_grid_size());
         let region = regions.get(&pane)?;
         Some(PaneBox {
-            width: region.width,
+            width: self.pane_body_width(pane, region),
             height: self.pane_body_height(pane, region) + Self::docked_chrome_height(),
         })
     }
@@ -959,6 +1149,11 @@ impl Nokkvi {
                             self.layout.chrome.set(chrome, ChromeDock::Pane(kind, edge));
                         }
                     }
+                    if let SideDock::Pane(on, edge) = self.layout.chrome.side_nav
+                        && on == current
+                    {
+                        self.layout.chrome.side_nav = SideDock::Pane(kind, edge);
+                    }
                 }
                 self.pane_layout_changed(&before)
             }
@@ -972,11 +1167,19 @@ impl Nokkvi {
             LayoutMessage::ToggleEdit => self.handle_toggle_layout_editor(),
             LayoutMessage::ChromeGrabbed(chrome) => {
                 if self.chrome_handles_shown() && Self::chrome_movable(chrome) {
-                    self.layout.carrying = Some(chrome);
+                    self.layout.carrying = Some(Carried::Bar(chrome));
                     self.open_menu = None;
                 }
                 Task::none()
             }
+            LayoutMessage::SideNavGrabbed => {
+                if self.chrome_handles_shown() && self.side_nav_place().is_some() {
+                    self.layout.carrying = Some(Carried::SideNav);
+                    self.open_menu = None;
+                }
+                Task::none()
+            }
+            LayoutMessage::DockSideNav(dock) => self.dock_side_nav_at(dock),
             LayoutMessage::DockChrome(chrome, dock) => self.dock_chrome_at(chrome, dock),
         }
     }
@@ -998,14 +1201,44 @@ impl Nokkvi {
     /// the cursor (`position`). A release over no edge leaves it where it
     /// was. Returns `None` when no bar was carried.
     pub(crate) fn release_carried_chrome(&mut self, position: Point) -> Option<Task<Message>> {
-        let chrome = self.layout.carrying.take()?;
+        let carried = self.layout.carrying.take()?;
         if !self.chrome_handles_shown() {
             return Some(Task::none());
         }
-        Some(match self.chrome_drop_target(position) {
-            Some(dock) => self.dock_chrome_at(chrome, dock),
-            None => Task::none(),
+        Some(match carried {
+            Carried::Bar(chrome) => match self.chrome_drop_target(position) {
+                Some(dock) => self.dock_chrome_at(chrome, dock),
+                None => Task::none(),
+            },
+            Carried::SideNav => match self.side_nav_drop_target(position) {
+                Some(dock) => self.dock_side_nav_at(dock),
+                None => Task::none(),
+            },
         })
+    }
+
+    /// Dock the sidebar at `dock`, where the pane has the room.
+    fn dock_side_nav_at(&mut self, dock: SideDock) -> Task<Message> {
+        if !crate::theme::is_side_nav() {
+            return Task::none();
+        }
+        let before = self.on_screen();
+        let previous = self.layout.chrome;
+        self.layout.chrome.side_nav = dock;
+        self.layout.chrome = self.layout.layout().chrome();
+        if self.layout.chrome == previous {
+            return Task::none();
+        }
+        if !self.layout_fits() {
+            self.layout.chrome = previous;
+            self.toast_warn("That pane is too narrow for the sidebar");
+            return Task::none();
+        }
+        debug!(
+            " [LAYOUT] sidebar docked at {:?}",
+            self.layout.chrome.side_nav
+        );
+        self.pane_layout_changed(&before)
     }
 
     /// Dock `chrome` at `dock`, where the panes have the room.
@@ -1370,7 +1603,20 @@ impl Nokkvi {
         serde_json::json!({
             "layout": self.layout.layout().to_spec(),
             "bars": bars,
-            "carrying": self.layout.carrying.map(Chrome::key),
+            "side_nav": self.side_nav_place().map(|place| match place {
+                SideNavPlace::Window(edge) => serde_json::json!({
+                    "on": "window",
+                    "edge": side_name(edge),
+                }),
+                SideNavPlace::Pane(pane, edge) => serde_json::json!({
+                    "on": self.layout.grid.get(pane).map(|kind| kind.key()),
+                    "edge": side_name(edge),
+                }),
+            }),
+            "carrying": self.layout.carrying.map(|carried| match carried {
+                Carried::Bar(chrome) => chrome.key(),
+                Carried::SideNav => SIDE_NAV_KEY,
+            }),
             "editing": self.layout.editing,
             "active": active,
             "focus": format!("{:?}", self.current_view),

@@ -7,7 +7,7 @@ use iced::{
     widget::{Stack, column, container},
 };
 use nokkvi_data::types::{
-    pane_layout::{Chrome, ChromeEdge},
+    pane_layout::{Chrome, ChromeEdge, SideEdge},
     song::SongCover,
 };
 
@@ -15,7 +15,7 @@ use crate::{
     Nokkvi, Screen, View,
     app_message::{Message, NavigationMessage},
     update::{
-        layout::{ChromePlace, PlayingSurface},
+        layout::{ChromePlace, PlayingSurface, SideNavPlace},
         modals::ActiveModal,
     },
     views, widgets,
@@ -511,8 +511,11 @@ impl Nokkvi {
     /// `window_width` field — otherwise the Auto-mode portrait fallback
     /// shows top/bottom letterbox bars and the horizontal candidate
     /// over-counts the leftover slot-list width by the side-nav footprint.
+    ///
+    /// A sidebar the pane layout docked on a pane takes its width from that
+    /// pane instead, while the panes are drawn (`side_nav_on_window`).
     pub(crate) fn content_pane_width(&self) -> f32 {
-        let nav_chrome = if crate::theme::is_side_nav() {
+        let nav_chrome = if self.side_nav_on_window() {
             crate::widgets::side_nav_bar::side_nav_total_width()
         } else {
             0.0
@@ -526,11 +529,16 @@ impl Nokkvi {
     /// height, so the chrome riding on the player bar (`bottom_chrome_span`:
     /// the bottom-band visualizer, the toast strip) starts at this x instead
     /// of painting over its tabs.
+    ///
+    /// This is the LEFT inset: a sidebar the pane layout docked along the
+    /// window's right edge, or on a pane, leaves the content column starting
+    /// at 0 (`content_pane_width` still gives its width).
     pub(crate) fn side_nav_inset(&self) -> f32 {
-        if self.screen == Screen::Home && !self.theater.active && crate::theme::is_side_nav() {
-            crate::widgets::side_nav_bar::side_nav_total_width()
-        } else {
-            0.0
+        match self.side_nav_place() {
+            Some(SideNavPlace::Window(SideEdge::Left)) => {
+                crate::widgets::side_nav_bar::side_nav_total_width()
+            }
+            Some(SideNavPlace::Window(SideEdge::Right) | SideNavPlace::Pane(..)) | None => 0.0,
         }
     }
 
@@ -560,7 +568,21 @@ impl Nokkvi {
         };
         BottomChromeSpan {
             left,
-            width: lowered.unwrap_or_else(|| (self.window.width - left).max(0.0)),
+            // The column ends at a sidebar docked along the right edge.
+            width: lowered.unwrap_or_else(|| {
+                (self.window.width - left - self.side_nav_right_inset()).max(0.0)
+            }),
+        }
+    }
+
+    /// Width a sidebar docked along the window's right edge takes there
+    /// right now (the twin of `side_nav_inset`).
+    pub(crate) fn side_nav_right_inset(&self) -> f32 {
+        match self.side_nav_place() {
+            Some(SideNavPlace::Window(SideEdge::Right)) => {
+                crate::widgets::side_nav_bar::side_nav_total_width()
+            }
+            Some(SideNavPlace::Window(SideEdge::Left) | SideNavPlace::Pane(..)) | None => 0.0,
         }
     }
 
@@ -987,18 +1009,10 @@ impl Nokkvi {
                 }
             }
         }
-        let docked = Self::dock_chrome(
-            self.main_content(bleed, pane_chrome),
-            window_top,
-            window_bottom,
-            lowered_bar_width,
-            (
-                self.window_chrome_height(ChromeEdge::Top),
-                self.window_chrome_height(ChromeEdge::Bottom),
-            ),
-        );
-
-        let base_layer: Element<'_, Message> = if crate::theme::is_side_nav() {
+        // The sidebar, built once and drawn where the pane layout docked it:
+        // a side of the window (below), or a side of one pane (the grid).
+        let side_nav_place = self.side_nav_place();
+        let mut window_side_nav: Option<Element<'_, Message>> = side_nav_place.map(|place| {
             // Settings has no NavView counterpart; the sidebar treats it
             // as Queue (`settings_open` flag below highlights it instead).
             let side_nav_view: widgets::NavView =
@@ -1009,6 +1023,11 @@ impl Nokkvi {
             // truth (shared via `library_filter_view_data`).
             let lib = self.library_filter_view_data();
             let side_data = widgets::SideNavBarData {
+                content_on_left: match place {
+                    SideNavPlace::Window(edge) | SideNavPlace::Pane(_, edge) => {
+                        edge == SideEdge::Right
+                    }
+                },
                 current_view: side_nav_view,
                 tab_order: self.nav_tab_order(),
                 nav_focus: self.nav_focus,
@@ -1029,21 +1048,52 @@ impl Nokkvi {
                 show_close_to_tray: self.settings.show_tray_icon,
                 private_mode: self.private_mode.is_on(),
             };
-            // Side-nav mode: sidebar runs the FULL window height; the
-            // top-bar strip, content, and player bar all live in the
-            // right column so the sidebar is the visual leftmost band
-            // across every row of chrome (matches the flat-redesign
-            // side-nav mockups).
-            iced::widget::row![
-                widgets::side_nav_bar(side_data).map(map_nav_bar_message),
-                docked,
-            ]
-            .height(Length::Fill)
-            .boxed()
-        } else {
-            // Top and None mode: no sidebar, so the docked chrome and content
-            // span the full window width.
-            docked
+            self.side_nav_with_handle(
+                widgets::side_nav_bar(side_data)
+                    .map(map_nav_bar_message)
+                    .boxed(),
+            )
+        });
+        let pane_side_nav = match side_nav_place {
+            Some(SideNavPlace::Pane(pane, edge)) => window_side_nav
+                .take()
+                .map(|nav| crate::layout_view::PaneSideNav { pane, edge, nav }),
+            Some(SideNavPlace::Window(_)) | None => None,
+        };
+        let docked = Self::dock_chrome(
+            self.main_content(
+                bleed,
+                crate::layout_view::PaneDocked {
+                    bars: pane_chrome,
+                    side_nav: pane_side_nav,
+                },
+            ),
+            window_top,
+            window_bottom,
+            lowered_bar_width,
+            (
+                self.window_chrome_height(ChromeEdge::Top),
+                self.window_chrome_height(ChromeEdge::Bottom),
+            ),
+        );
+
+        // Side-nav mode: the sidebar runs the FULL window height beside the
+        // column of strip, content and player bar, on the window's left edge
+        // or wherever the pane layout docked it (`side_nav_place`). On a
+        // pane it was handed to the grid above. Top and None mode: no
+        // sidebar, so the docked chrome and content span the window.
+        let base_layer: Element<'_, Message> = match (window_side_nav, side_nav_place) {
+            (Some(side_nav), Some(SideNavPlace::Window(SideEdge::Left))) => {
+                iced::widget::row![side_nav, docked]
+                    .height(Length::Fill)
+                    .boxed()
+            }
+            (Some(side_nav), Some(SideNavPlace::Window(SideEdge::Right))) => {
+                iced::widget::row![docked, side_nav]
+                    .height(Length::Fill)
+                    .boxed()
+            }
+            (Some(_), Some(SideNavPlace::Pane(..)) | None) | (None, _) => docked,
         };
 
         // The visualizer (and boat) overlay rides on the player bar across
@@ -2550,7 +2600,7 @@ impl Nokkvi {
     fn main_content<'a>(
         &'a self,
         bleed: ArtworkBleed,
-        pane_chrome: Vec<crate::layout_view::PaneChrome<'a>>,
+        pane_docked: crate::layout_view::PaneDocked<'a>,
     ) -> Element<'a, Message> {
         // =====================================================================
         // Split-view layout for playlist edit mode or browsing panel toggle
@@ -2611,10 +2661,11 @@ impl Nokkvi {
             return editor.rules_view(rules_data);
         }
 
-        // `pane_chrome` holds bars only while the grid is drawn
-        // (`chrome_place`), so no other branch leaves one undrawn.
+        // `pane_docked` holds bars only while the grid is drawn
+        // (`chrome_place`, `side_nav_place`), so no other branch leaves one
+        // undrawn.
         if self.layout_active() {
-            return self.layout_content(pane_chrome);
+            return self.layout_content(pane_docked);
         }
         if self.split_view_active() {
             return self.split_view_content();

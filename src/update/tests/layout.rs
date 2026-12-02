@@ -3,16 +3,17 @@
 
 use iced::widget::pane_grid::{Direction, ResizeEvent};
 use nokkvi_data::types::pane_layout::{
-    Chrome, ChromeDock, ChromeEdge, PaneLayout, PaneView, PanelKind, SplitAxis,
+    Chrome, ChromeDock, ChromeEdge, PaneLayout, PaneView, PanelKind, SideDock, SideEdge, SplitAxis,
 };
 
 use crate::{
     View,
     app_message::{LayoutMessage, Message},
-    state::{EDIT_BANNER_HEIGHT, PANE_SPACING, PANE_TITLE_HEIGHT},
+    state::{Carried, EDIT_BANNER_HEIGHT, PANE_SPACING, PANE_TITLE_HEIGHT},
     test_helpers::*,
-    update::layout::ChromePlace,
+    update::layout::{ChromePlace, SideNavPlace},
     views::{BrowsingPanel, BrowsingView},
+    widgets::side_nav_bar::side_nav_total_width,
 };
 
 /// An app showing `spec`, focused on `view`.
@@ -1570,7 +1571,7 @@ fn a_bar_is_carried_only_in_the_editor() {
     let _ = app.update(Message::Layout(LayoutMessage::ChromeGrabbed(
         Chrome::PlayerBar,
     )));
-    assert_eq!(app.layout.carrying, Some(Chrome::PlayerBar));
+    assert_eq!(app.layout.carrying, Some(Carried::Bar(Chrome::PlayerBar)));
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
     assert_eq!(app.layout.carrying, None);
 
@@ -1721,4 +1722,236 @@ fn the_layout_report_lists_the_bars() {
     assert_eq!(bars[1]["bar"], "player-bar");
     assert_eq!(bars[1]["on"], "queue");
     assert_eq!(bars[1]["edge"], "bottom");
+}
+
+// ============================================================================
+// The sidebar: the navigation of the side-nav layout, docked by the layout
+// ============================================================================
+
+/// Run `body` with the side-nav layout on, holding the theme lock.
+fn with_side_nav<T>(body: impl FnOnce() -> T) -> T {
+    use nokkvi_data::types::player_settings::NavLayout;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let saved = crate::theme::nav_layout();
+    crate::theme::set_nav_layout(NavLayout::Side);
+    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body));
+    crate::theme::set_nav_layout(saved);
+    match out {
+        Ok(out) => out,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+/// Carry the sidebar by its handle to `at` (a window position) and let go.
+fn carry_side_nav(app: &mut crate::Nokkvi, at: iced::Point) {
+    let _ = app.update(Message::Layout(LayoutMessage::SideNavGrabbed));
+    let _ = app.update(Message::CrossPaneDrag(
+        crate::app_message::CrossPaneDragMessage::Moved(at),
+    ));
+    let _ = app.update(Message::CrossPaneDrag(
+        crate::app_message::CrossPaneDragMessage::Released,
+    ));
+}
+
+#[test]
+fn the_sidebar_starts_along_the_windows_left_edge() {
+    with_side_nav(|| {
+        let app = app_with_layout(View::Albums, "row(50, main, queue)");
+        let sidebar = side_nav_total_width();
+
+        assert_eq!(
+            app.side_nav_place(),
+            Some(SideNavPlace::Window(SideEdge::Left))
+        );
+        assert_eq!(app.side_nav_inset(), sidebar);
+        assert_eq!(app.side_nav_right_inset(), 0.0);
+        assert_eq!(app.content_pane_width(), app.window.width - sidebar);
+        assert_eq!(app.layout_grid_origin().x, sidebar);
+        assert!(!app.nav_on_far_edge());
+    });
+}
+
+#[test]
+fn the_sidebar_on_the_windows_right_edge_leaves_the_content_starting_at_zero() {
+    with_side_nav(|| {
+        let home = app_with_layout(View::Albums, "row(50, main, queue)");
+        let app = app_with_layout(View::Albums, "right(row(50, main, queue), side-nav)");
+        let sidebar = side_nav_total_width();
+
+        assert_eq!(
+            app.side_nav_place(),
+            Some(SideNavPlace::Window(SideEdge::Right))
+        );
+        assert_eq!(app.side_nav_inset(), 0.0);
+        assert_eq!(app.side_nav_right_inset(), sidebar);
+        assert_eq!(app.layout_grid_origin().x, 0.0);
+        // The content is the size it was, a sidebar's width to the left.
+        assert_eq!(app.content_pane_width(), home.content_pane_width());
+        assert_eq!(app.view_box(View::Queue), home.view_box(View::Queue));
+        // What rides on the player bar ends where the sidebar starts.
+        let span = app.bottom_chrome_span();
+        assert_eq!((span.left, span.width), (0.0, app.window.width - sidebar));
+        assert_eq!(app.toast_insets(), (0.0, sidebar));
+        let bar = app.chrome_rect(Chrome::PlayerBar);
+        assert_eq!((bar.x, bar.width), (0.0, app.window.width - sidebar));
+        assert!(app.nav_on_far_edge());
+    });
+}
+
+#[test]
+fn the_sidebar_on_a_pane_takes_its_width_from_that_pane_alone() {
+    with_side_nav(|| {
+        let mut app = app_with_layout(
+            View::Albums,
+            "row(50, main, right(under(queue, player-bar), side-nav))",
+        );
+        let sidebar = side_nav_total_width();
+        let queue = pane(&app, QUEUE);
+
+        assert_eq!(
+            app.side_nav_place(),
+            Some(SideNavPlace::Pane(queue, SideEdge::Right))
+        );
+        // The grid has the window's full width.
+        assert_eq!(app.content_pane_width(), app.window.width);
+        assert_eq!(app.layout_grid_size().width, app.window.width);
+        assert_eq!(app.side_nav_inset(), 0.0);
+        let regions = app.layout.regions(app.layout_grid_size());
+        let (main, region) = (regions[&pane(&app, PanelKind::Main)], regions[&queue]);
+        assert_eq!(app.view_box(View::Albums).width, main.width);
+        assert_eq!(app.view_box(View::Queue).width, region.width - sidebar);
+        assert_eq!(app.queue_pane_width(), region.width - sidebar);
+        // A bar on the same pane sits beside the sidebar.
+        let bar = app.chrome_rect(Chrome::PlayerBar);
+        assert_eq!((bar.x, bar.width), (region.x, region.width - sidebar));
+
+        // On the pane's left side the bar starts after it.
+        let _ = app.update(Message::Layout(LayoutMessage::DockSideNav(SideDock::Pane(
+            QUEUE,
+            SideEdge::Left,
+        ))));
+        let bar = app.chrome_rect(Chrome::PlayerBar);
+        assert_eq!(
+            (bar.x, bar.width),
+            (region.x + sidebar, region.width - sidebar)
+        );
+
+        // Behind Settings the panes are not drawn: the sidebar is at home.
+        let _ = app.handle_switch_view(View::Settings);
+        assert_eq!(
+            app.side_nav_place(),
+            Some(SideNavPlace::Window(SideEdge::Left))
+        );
+        assert_eq!(app.content_pane_width(), app.window.width - sidebar);
+        assert_eq!(app.side_nav_inset(), sidebar);
+    });
+}
+
+#[test]
+fn the_sidebars_dock_waits_while_the_navigation_is_the_top_bar() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let app = app_with_layout(View::Albums, "row(50, main, right(queue, side-nav))");
+
+    assert_eq!(app.side_nav_place(), None);
+    assert_eq!(app.content_pane_width(), app.window.width);
+    let region = app.layout.regions(app.layout_grid_size())[&pane(&app, QUEUE)];
+    assert_eq!(app.view_box(View::Queue).width, region.width);
+    // Kept for when the sidebar comes back.
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, right(queue, side-nav))"
+    );
+}
+
+#[test]
+fn a_carried_sidebar_docks_on_the_side_it_is_dropped_at() {
+    with_side_nav(|| {
+        let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+        let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+        let grid = app.layout_grid_size();
+        let origin = app.layout_grid_origin();
+        let middle = origin.y + grid.height / 2.0;
+
+        // The right half of the main pane.
+        let main = app.layout.regions(grid)[&pane(&app, PanelKind::Main)];
+        let at = iced::Point::new(origin.x + main.x + main.width * 0.75, middle);
+        assert_eq!(
+            app.side_nav_drop_target(at),
+            Some(SideDock::Pane(PanelKind::Main, SideEdge::Right))
+        );
+        carry_side_nav(&mut app, at);
+        assert_eq!(app.layout.carrying, None);
+        assert_eq!(
+            app.settings.pane_layout,
+            "row(50, right(main, side-nav), queue)"
+        );
+
+        // Near the window's right edge.
+        let at = iced::Point::new(app.window.width - 6.0, middle);
+        assert_eq!(
+            app.side_nav_drop_target(at),
+            Some(SideDock::Window(SideEdge::Right))
+        );
+        carry_side_nav(&mut app, at);
+        assert_eq!(
+            app.settings.pane_layout,
+            "right(row(50, main, queue), side-nav)"
+        );
+
+        // Back to the left edge, where it always was: nothing is written.
+        carry_side_nav(&mut app, iced::Point::new(4.0, middle));
+        assert_eq!(app.settings.pane_layout, "row(50, main, queue)");
+    });
+}
+
+#[test]
+fn a_pane_too_narrow_for_the_sidebar_refuses_it() {
+    with_side_nav(|| {
+        // The queue's pane is a little over the minimum width.
+        let mut app = app_with_layout(View::Albums, "row(85, main, queue)");
+        let toasts = app.toast.toasts.len();
+
+        let _ = app.update(Message::Layout(LayoutMessage::DockSideNav(SideDock::Pane(
+            QUEUE,
+            SideEdge::Left,
+        ))));
+
+        assert_eq!(app.layout.chrome.side_nav, SideDock::default());
+        assert_eq!(app.toast.toasts.len(), toasts + 1);
+        assert!(app.layout_active());
+    });
+}
+
+#[test]
+fn the_sidebar_follows_its_pane_and_goes_back_when_the_pane_closes() {
+    with_side_nav(|| {
+        let mut app = app_with_layout(
+            View::Albums,
+            "row(50, main, col(50, cover, left(queue, side-nav)))",
+        );
+        let queue = pane(&app, QUEUE);
+
+        let _ = app.update(Message::Layout(LayoutMessage::SetPanel(queue, ALBUMS)));
+        assert_eq!(
+            app.settings.pane_layout,
+            "row(50, main, col(50, cover, left(albums, side-nav)))"
+        );
+
+        let _ = app.update(Message::Layout(LayoutMessage::Close(queue)));
+        assert_eq!(app.settings.pane_layout, "row(50, main, cover)");
+        assert_eq!(
+            app.side_nav_place(),
+            Some(SideNavPlace::Window(SideEdge::Left))
+        );
+    });
+}
+
+#[test]
+fn the_layout_report_names_the_sidebars_side() {
+    with_side_nav(|| {
+        let app = app_with_layout(View::Albums, "row(50, main, right(queue, side-nav))");
+        let report = app.pane_layout_json();
+        assert_eq!(report["side_nav"]["on"], "queue");
+        assert_eq!(report["side_nav"]["edge"], "right");
+    });
 }

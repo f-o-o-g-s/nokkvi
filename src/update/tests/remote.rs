@@ -493,20 +493,29 @@ mod nav_focus {
     #[test]
     fn each_bar_runs_along_its_own_arrows() {
         use NavFocusKey::{Leave, Move, Open, Stay};
-        let top = |k| nav_focus_key(k, false);
+        let top = |k| nav_focus_key(k, false, false);
         assert_eq!(top(Named::ArrowLeft), Some(Move(false)));
         assert_eq!(top(Named::ArrowRight), Some(Move(true)));
         assert_eq!(top(Named::ArrowDown), Some(Leave));
         assert_eq!(top(Named::ArrowUp), Some(Stay));
-        let side = |k| nav_focus_key(k, true);
+        // Docked on the far edge, the list is the other way.
+        let bottom = |k| nav_focus_key(k, false, true);
+        assert_eq!(bottom(Named::ArrowUp), Some(Leave));
+        assert_eq!(bottom(Named::ArrowDown), Some(Stay));
+        assert_eq!(bottom(Named::ArrowLeft), Some(Move(false)));
+        let right = |k| nav_focus_key(k, true, true);
+        assert_eq!(right(Named::ArrowLeft), Some(Leave));
+        assert_eq!(right(Named::ArrowRight), Some(Stay));
+        assert_eq!(right(Named::ArrowDown), Some(Move(true)));
+        let side = |k| nav_focus_key(k, true, false);
         assert_eq!(side(Named::ArrowUp), Some(Move(false)));
         assert_eq!(side(Named::ArrowDown), Some(Move(true)));
         assert_eq!(side(Named::ArrowRight), Some(Leave));
         assert_eq!(side(Named::ArrowLeft), Some(Stay));
         for side_nav in [false, true] {
-            assert_eq!(nav_focus_key(Named::Enter, side_nav), Some(Open));
-            assert_eq!(nav_focus_key(Named::Escape, side_nav), Some(Leave));
-            assert_eq!(nav_focus_key(Named::Space, side_nav), None);
+            assert_eq!(nav_focus_key(Named::Enter, side_nav, false), Some(Open));
+            assert_eq!(nav_focus_key(Named::Escape, side_nav, false), Some(Leave));
+            assert_eq!(nav_focus_key(Named::Space, side_nav, false), None);
         }
     }
 }
