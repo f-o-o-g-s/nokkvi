@@ -1386,7 +1386,9 @@ impl Nokkvi {
                     .then(bt.x.total_cmp(&at.x))
             });
         let Some((heir, pane_view, ..)) = heir else {
-            self.toast_warn("One pane stays for the views the nav opens: pin a view first");
+            self.toast_warn(
+                "The nav tabs need a pane to open in: give a view such as Queue its own pane first",
+            );
             return Task::none();
         };
         let before = self.on_screen();
