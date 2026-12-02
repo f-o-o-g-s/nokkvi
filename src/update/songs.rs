@@ -128,7 +128,7 @@ impl Nokkvi {
     }
 
     pub(crate) fn handle_songs(&mut self, msg: views::SongsMessage) -> Task<Message> {
-        if let Some(task) = crate::update::dispatch_view_chrome(self, &msg, crate::View::Songs) {
+        if let Some(task) = crate::update::dispatch_view_chrome(self, &msg, View::Songs) {
             return task;
         }
         let (cmd, action) = self.songs_page.update(msg, &self.library.songs);
@@ -150,7 +150,7 @@ impl Nokkvi {
                 // Browsing panel: redirect play → add to queue (insert at
                 // drag-drop position when one is pending, else append). An
                 // add, so it runs before the play prologue.
-                if self.library_play_adds_to_queue(crate::View::Songs) {
+                if self.library_play_adds_to_queue(View::Songs) {
                     let Some(song_view) = self.library.songs.get(index) else {
                         return Task::none();
                     };
@@ -160,7 +160,7 @@ impl Nokkvi {
                     let title_for_add = title.clone();
                     return self
                         .redirect_play_to_queue_in_browsing_panel(
-                            crate::View::Songs,
+                            View::Songs,
                             move |app| {
                                 app.shell_fire_and_forget_task(
                                     move |shell| async move {
@@ -276,11 +276,7 @@ impl Nokkvi {
                                             .await?;
                                         shell.play_songs(all, 0, OneShotShuffle::Full).await
                                     },
-                                    || {
-                                        Message::Navigation(NavigationMessage::SwitchView(
-                                            View::Queue,
-                                        ))
-                                    },
+                                    || Message::Navigation(NavigationMessage::QueueAfterPlay),
                                     "Failed to shuffle songs".into(),
                                 );
                             }
@@ -354,10 +350,11 @@ impl Nokkvi {
                 // Direct call (rather than dispatching Message::Artwork(LoadLarge))
                 // so the load starts in the same tick as the action; a step
                 // behind a cover still on its way waits for it (`panel_art_step`).
-                let mut tasks = vec![self.panel_art_step(
-                    Some(crate::View::Songs),
-                    crate::state::PanelArt::Album(album_id),
-                )];
+                let mut tasks =
+                    vec![self.panel_art_step(
+                        Some(View::Songs),
+                        crate::state::PanelArt::Album(album_id),
+                    )];
 
                 // Prefetch viewport mini artwork + chain a page-load if
                 // scrolling near the loaded edge.
@@ -401,7 +398,7 @@ impl Nokkvi {
                     .common
                     .slot_list
                     .clear_selection_indices_only();
-                return self.play_selection_task(crate::View::Songs, payload, force);
+                return self.play_selection_task(View::Songs, payload, force);
             }
             SongsAction::ShowInfo(item) => {
                 return self.update(Message::InfoModal(

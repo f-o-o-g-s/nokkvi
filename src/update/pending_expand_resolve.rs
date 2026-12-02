@@ -250,7 +250,11 @@ impl Nokkvi {
     pub(crate) fn try_resolve_pending_expand_with<S: ResolveSpec>(
         &mut self,
     ) -> Option<Task<Message>> {
-        let target_id = S::target_id(self.pending_expand.target.as_ref()?)?;
+        let pending = self.pending_expand.target.as_ref()?;
+        // Where the chain shows its result, which with panes up need not be
+        // the view the keyboard is on.
+        let host_view = pending.host_view();
+        let target_id = S::target_id(pending)?;
 
         let found = S::library(&self.library)
             .iter()
@@ -305,7 +309,7 @@ impl Nokkvi {
             // prefetch ran for viewport=0 (and page-2/3 loads don't prefetch
             // at all), so the rows around the new viewport would render
             // as empty placeholders without an explicit kick here.
-            let prefetch_task = self.prefetch_viewport_artwork();
+            let prefetch_task = self.prefetch_view_artwork(host_view);
             return Some(match (effective_center_only, focus_msg) {
                 (false, Some(focus_msg)) => {
                     // Pin the highlight onto the target so it survives

@@ -45,6 +45,8 @@ All notable changes to this project will be documented in this file.
 - A play started from a pane beside the queue keeps the keyboard in that pane.
 - Settings → Interface → Edit Layout… opens the layout editor.
 - With the queue in a narrow pane, the library browser and Find Similar open full-size, and the panes return when it closes.
+- A row dragged from a Songs, Albums, Artists or Genres pane drops into the queue's pane at the row under the pointer.
+- Escape closes the layout editor.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

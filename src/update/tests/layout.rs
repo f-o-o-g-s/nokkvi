@@ -30,6 +30,12 @@ fn wide_app_with_layout(view: View, spec: &str) -> crate::Nokkvi {
     app
 }
 
+/// A settings load (a hot reload of config.toml) carrying `spec`.
+fn load_layout(app: &mut crate::Nokkvi, spec: &str) -> iced::Task<Message> {
+    let before = app.on_screen();
+    app.pane_layout_setting_loaded(spec, false, before)
+}
+
 fn pane(app: &crate::Nokkvi, kind: PanelKind) -> iced::widget::pane_grid::Pane {
     app.layout.pane_of(kind).expect("the layout has the panel")
 }
@@ -429,6 +435,19 @@ fn the_playlist_editor_keeps_the_layout_editor_closed() {
 }
 
 #[test]
+fn escape_leaves_the_layout_editor_before_it_touches_the_view() {
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    app.albums_page.common.search_query = "blue".to_string();
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert!(app.layout.editing);
+
+    let _ = app.handle_clear_search();
+
+    assert!(!app.layout.editing);
+    assert_eq!(app.albums_page.common.search_query, "blue");
+}
+
+#[test]
 fn the_login_screen_keeps_the_layout_editor_closed() {
     let mut app = test_app();
     assert_eq!(app.screen, crate::Screen::Login);
@@ -443,6 +462,7 @@ fn a_carried_pane_is_remembered_until_it_lands() {
     use iced::widget::pane_grid::{DragEvent, Region, Target};
 
     let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
     let queue = pane(&app, QUEUE);
     let main = pane(&app, PanelKind::Main);
 
@@ -493,6 +513,49 @@ fn a_divider_drag_is_saved_once_it_rests() {
     assert_eq!(app.settings.pane_layout, "row(70, main, queue)");
 }
 
+#[test]
+fn a_carried_pane_is_let_go_when_its_grid_leaves_the_screen() {
+    use iced::widget::pane_grid::DragEvent;
+
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    let queue = pane(&app, QUEUE);
+    let _ = app.update(Message::Layout(LayoutMessage::Dragged(DragEvent::Picked {
+        pane: queue,
+    })));
+    assert_eq!(app.layout.dragging, Some(queue));
+
+    // Settings takes the content area mid-drag: the release never reaches
+    // the grid, and the pane must not come back as a slab.
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Settings),
+    ));
+
+    assert_eq!(app.layout.dragging, None);
+}
+
+#[test]
+fn the_editor_does_not_open_behind_the_playlist_editor_from_settings() {
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    // Settings opened over the playlist editor goes back to it.
+    app.current_view = View::Settings;
+    app.pre_settings_view = View::PlaylistEditor;
+    app.playlist_editor = Some(crate::state::PlaylistEditorState::new(
+        nokkvi_data::types::playlist_edit::PlaylistEditState::new(
+            "p1".to_string(),
+            "Mix".to_string(),
+            String::new(),
+            false,
+            Vec::new(),
+        ),
+    ));
+
+    let _ = app.open_layout_editor();
+
+    assert_eq!(app.current_view, View::PlaylistEditor);
+    assert!(!app.layout.editing);
+}
+
 // ============================================================================
 // The saved layout
 // ============================================================================
@@ -502,30 +565,65 @@ fn a_loaded_layout_rebuilds_the_panes_only_when_it_is_news() {
     let mut app = test_app();
     app.current_view = View::Albums;
 
-    let _ = app.pane_layout_setting_loaded("row(60, main, queue)", false);
+    let _ = load_layout(&mut app, "row(60, main, queue)");
     assert_eq!(app.layout.layout().to_spec(), "row(60, main, queue)");
 
     // The editor makes another layout; a load still carrying the old value
     // (read before the save landed) must not put the old panes back.
     let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("stack")));
-    let _ = app.pane_layout_setting_loaded("row(60, main, queue)", false);
+    let _ = load_layout(&mut app, "row(60, main, queue)");
     assert_eq!(
         app.layout.layout().to_spec(),
         "row(60, main, col(50, now-playing, queue))"
     );
 
     // The echo of the editor's own save changes nothing either.
-    let _ = app.pane_layout_setting_loaded("row(60, main, col(50, now-playing, queue))", false);
+    let _ = load_layout(&mut app, "row(60, main, col(50, now-playing, queue))");
     assert_eq!(
         app.layout.layout().to_spec(),
         "row(60, main, col(50, now-playing, queue))"
     );
 
     // A hand edit is news.
-    let _ = app.pane_layout_setting_loaded("col(30, albums, main)", false);
+    let _ = load_layout(&mut app, "col(30, albums, main)");
     assert_eq!(app.layout.layout().to_spec(), "col(30, albums, main)");
     // Albums got its own pane, so the main pane moved off it.
     assert_eq!(app.layout.main_view, View::Harbour);
+}
+
+#[test]
+fn a_hand_edit_back_to_the_replaced_layout_applies_once_the_save_has_settled() {
+    let mut app = test_app();
+    app.screen = crate::Screen::Home;
+    app.current_view = View::Albums;
+    let _ = load_layout(&mut app, "row(60, main, queue)");
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("stack")));
+
+    // Moments after the save, the replaced value is a load older than it.
+    let _ = load_layout(&mut app, "row(60, main, queue)");
+    assert!(app.now_playing_panel_on_screen());
+
+    // Later it can only be the user's own edit of config.toml.
+    let (replaced, at) = app.layout.superseded.clone().expect("a save was made");
+    app.layout.superseded = Some((replaced, at - crate::state::STALE_LOAD_WINDOW * 2));
+    let _ = load_layout(&mut app, "row(60, main, queue)");
+    assert_eq!(app.layout.layout().to_spec(), "row(60, main, queue)");
+}
+
+#[test]
+fn a_save_is_measured_against_the_store_not_against_a_stale_load() {
+    let mut app = app_with_layout(View::Albums, "row(60, main, queue)");
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("stack")));
+    // A settings load older than that save replaces `settings` wholesale.
+    app.settings.pane_layout = "row(60, main, queue)".to_string();
+
+    // Going back to the older layout is a real change against the store,
+    // though `settings.pane_layout` already reads like it.
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("queue-side")));
+    let _ = app.apply_pane_layout(&PaneLayout::parse("row(60, main, queue)").unwrap());
+
+    assert_eq!(app.layout.saved_spec, "row(60, main, queue)");
+    assert_eq!(app.settings.pane_layout, "row(60, main, queue)");
 }
 
 #[test]
@@ -533,7 +631,7 @@ fn a_saved_layout_that_cannot_be_read_keeps_the_panes() {
     let mut app = app_with_layout(View::Albums, "row(60, main, queue)");
     let toasts = app.toast.toasts.len();
 
-    let _ = app.pane_layout_setting_loaded("row(60, main, sidebar)", false);
+    let _ = load_layout(&mut app, "row(60, main, sidebar)");
 
     assert_eq!(app.layout.layout().to_spec(), "row(60, main, queue)");
     assert_eq!(app.toast.toasts.len(), toasts + 1);
@@ -569,6 +667,56 @@ fn the_queue_draws_no_artwork_beside_a_now_playing_panel() {
         &PaneLayout::parse("row(60, main, col(50, now-playing, queue))").unwrap(),
     );
     assert!(!app.queue_chrome_inputs().show_artwork);
+}
+
+#[test]
+fn one_panel_at_a_time_draws_the_over_cover_visualizer() {
+    use crate::update::layout::OverCoverHost;
+
+    // Without panes only one of them is on screen: nobody yields.
+    let mut app = test_app();
+    app.current_view = View::Radios;
+    assert!(!app.over_cover_yields(OverCoverHost::Radios));
+
+    // Now Playing beside Radios: the panel draws it, Radios stands down.
+    let app = app_with_layout(View::Radios, "row(60, main, now-playing)");
+    assert!(app.over_cover_yields(OverCoverHost::Radios));
+    assert!(!app.over_cover_yields(OverCoverHost::NowPlaying));
+
+    // The queue and Radios each in a pane: the queue draws it.
+    let mut app = app_with_layout(View::Albums, "row(40, main, row(50, queue, radios))");
+    assert!(!app.over_cover_yields(OverCoverHost::Queue));
+    assert!(app.over_cover_yields(OverCoverHost::Radios));
+
+    // Theater Mode draws its own panel alone, whatever the panes hold.
+    app.theater.active = true;
+    assert!(!app.over_cover_yields(OverCoverHost::NowPlaying));
+}
+
+#[test]
+fn a_find_chain_outlives_a_switch_that_leaves_its_pane_on_screen() {
+    let mut app = app_with_layout(View::Harbour, "row(50, main, albums)");
+    arm_pending_album(&mut app, "al-1");
+
+    // The main pane moves on; Albums keeps its pane.
+    let _ = app.handle_switch_view(View::Artists);
+    assert!(app.pending_expand.target.is_some());
+
+    // Its pane closes: the chain has nowhere to land.
+    let albums = pane(&app, ALBUMS);
+    let _ = app.update(Message::Layout(LayoutMessage::Close(albums)));
+    assert!(app.pending_expand.target.is_none());
+}
+
+#[test]
+fn a_find_chain_still_ends_with_a_switch_away_without_panes() {
+    let mut app = test_app();
+    app.current_view = View::Albums;
+    arm_pending_album(&mut app, "al-1");
+
+    let _ = app.handle_switch_view(View::Artists);
+
+    assert!(app.pending_expand.target.is_none());
 }
 
 #[test]
@@ -629,6 +777,25 @@ fn the_browsing_panel_moves_off_a_tab_the_main_pane_opens() {
 
     let _ = app.handle_switch_view(View::Albums);
 
+    let active = app.browsing_panel.as_ref().map(|panel| panel.active_view);
+    assert_eq!(active, Some(BrowsingView::Songs));
+}
+
+#[test]
+fn the_browsing_panel_moves_off_a_tab_when_the_window_grows_back_to_the_panes() {
+    let mut app = wide_app_with_layout(View::Queue, "row(50, main, albums)");
+    // Too narrow for two panes: the queue fills the window, and every tab
+    // may show.
+    let _ = app.update(Message::WindowResized(300.0, 900.0));
+    assert!(!app.layout_active());
+    app.browsing_panel = Some(BrowsingPanel {
+        active_view: BrowsingView::Albums,
+    });
+
+    // The window grows back: Albums is in its pane again.
+    let _ = app.update(Message::WindowResized(2400.0, 900.0));
+
+    assert!(app.layout_active());
     let active = app.browsing_panel.as_ref().map(|panel| panel.active_view);
     assert_eq!(active, Some(BrowsingView::Songs));
 }
@@ -739,6 +906,71 @@ fn the_layout_editor_closes_a_zoomed_split_view() {
 }
 
 // ============================================================================
+// Dragging rows from a library pane into the queue's pane
+// ============================================================================
+
+fn hover(item_index: usize, items_len: usize) -> crate::widgets::HoveredSlot {
+    crate::widgets::HoveredSlot::Item {
+        slot_index: item_index,
+        item_index,
+        items_len,
+    }
+}
+
+#[test]
+fn a_press_on_a_row_of_a_library_pane_beside_the_queue_arms_a_drag() {
+    let mut app = app_with_layout(View::Harbour, "row(40, albums, row(50, main, queue))");
+    seed_albums(&mut app, albums_indexed(5));
+    app.albums_page.common.slot_list.hovered_slot = Some(hover(2, 5));
+
+    let _ = app.handle_cross_pane_drag_pressed();
+
+    assert_eq!(app.cross_pane_drag.source, Some(BrowsingView::Albums));
+    assert_eq!(app.cross_pane_drag.pressed_item, Some(2));
+    assert!(app.cross_pane_drag.press_origin.is_some());
+}
+
+#[test]
+fn a_library_pane_arms_no_drag_without_the_queue_on_screen() {
+    // No pane shows the queue: there is nothing to drop on.
+    let mut app = app_with_layout(View::Harbour, "row(40, albums, main)");
+    seed_albums(&mut app, albums_indexed(5));
+    app.albums_page.common.slot_list.hovered_slot = Some(hover(2, 5));
+
+    let _ = app.handle_cross_pane_drag_pressed();
+
+    assert_eq!(app.cross_pane_drag.source, None);
+    assert!(app.cross_pane_drag.press_origin.is_none());
+}
+
+#[test]
+fn a_view_filling_the_window_arms_no_drag() {
+    // Without panes a library view is alone on screen, as before.
+    let mut app = test_app();
+    app.current_view = View::Albums;
+    seed_albums(&mut app, albums_indexed(5));
+    app.albums_page.common.slot_list.hovered_slot = Some(hover(2, 5));
+
+    let _ = app.handle_cross_pane_drag_pressed();
+
+    assert!(app.cross_pane_drag.press_origin.is_none());
+}
+
+#[test]
+fn each_press_names_its_own_list() {
+    let mut app = app_with_layout(View::Harbour, "row(40, albums, row(50, main, queue))");
+    seed_albums(&mut app, albums_indexed(5));
+    app.albums_page.common.slot_list.hovered_slot = Some(hover(2, 5));
+    let _ = app.handle_cross_pane_drag_pressed();
+    assert_eq!(app.cross_pane_drag.source, Some(BrowsingView::Albums));
+
+    // The next press lands on no row: the last drag's list is forgotten.
+    app.albums_page.common.slot_list.hovered_slot = None;
+    let _ = app.handle_cross_pane_drag_pressed();
+    assert_eq!(app.cross_pane_drag.source, None);
+}
+
+// ============================================================================
 // After a play
 // ============================================================================
 
@@ -779,7 +1011,8 @@ fn a_session_start_counts_every_pane_as_coming_on_screen() {
     // The same layout as the last session's is no news, and the panes stay
     // the panes they were.
     let main = pane(&app, PanelKind::Main);
-    let _ = app.pane_layout_setting_loaded(&spec, true);
+    let before = app.on_screen();
+    let _ = app.pane_layout_setting_loaded(&spec, true, before);
     assert_eq!(pane(&app, PanelKind::Main), main);
     assert_eq!(app.layout.layout().to_spec(), spec);
 }

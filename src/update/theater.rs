@@ -172,7 +172,14 @@ pub(crate) fn theater_key_policy(action: HotkeyAction) -> TheaterKeyPolicy {
         | A::MediaPause
         | A::MediaStop
         | A::MediaNextTrack
-        | A::MediaPreviousTrack => P::Passthrough,
+        | A::MediaPreviousTrack
+        // The panes are behind the panel: `handle_focus_neighbour` moves
+        // nothing in theater, and Ctrl+Arrow did nothing there before it had
+        // a binding, so it must not start leaving theater.
+        | A::FocusPaneLeft
+        | A::FocusPaneRight
+        | A::FocusPaneUp
+        | A::FocusPaneDown => P::Passthrough,
         A::SwitchToQueue
         | A::SwitchToAlbums
         | A::SwitchToArtists
@@ -221,12 +228,7 @@ pub(crate) fn theater_key_policy(action: HotkeyAction) -> TheaterKeyPolicy {
         | A::EditDown
         | A::ResetToDefault
         | A::SettingsCategoryNext
-        | A::SettingsCategoryPrev
-        // Aimed at the panes hidden behind the panel.
-        | A::FocusPaneLeft
-        | A::FocusPaneRight
-        | A::FocusPaneUp
-        | A::FocusPaneDown => P::ExitOnly,
+        | A::SettingsCategoryPrev => P::ExitOnly,
     }
 }
 

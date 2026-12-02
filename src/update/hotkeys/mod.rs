@@ -858,6 +858,22 @@ impl Nokkvi {
         // Look up the key event against the user's hotkey config once — reused
         // by the modal-open guard below and the final dispatch.
         let resolved_action = self.resolve_hotkey(&key, unnamed, modifiers);
+        // A Ctrl chord a text field took for itself stays the field's: the
+        // pane-focus keys default to Ctrl+Arrow, which in a search box jumps
+        // a word, and must not move the keyboard to another pane as well.
+        if status == iced::event::Status::Captured
+            && resolved_action.is_some_and(|action| {
+                matches!(
+                    action,
+                    HotkeyAction::FocusPaneLeft
+                        | HotkeyAction::FocusPaneRight
+                        | HotkeyAction::FocusPaneUp
+                        | HotkeyAction::FocusPaneDown
+                )
+            })
+        {
+            return Task::none();
+        }
         let resolved = resolved_action.map(crate::hotkeys::action_to_message);
 
         // The modal on top owns the keyboard (`ActiveModal::STACK`). One

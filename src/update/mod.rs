@@ -63,7 +63,7 @@ mod hotkeys;
 mod info_modal;
 pub(crate) mod instant_mix;
 mod ipc;
-mod layout;
+pub(crate) mod layout;
 mod library_filter;
 mod library_refresh;
 mod loader_target;
@@ -162,6 +162,12 @@ impl Nokkvi {
         // covers every writer. It reads no rows, so the pointer-motion
         // messages stay O(1) in the queue length.
         self.resync_slot_counts();
+        // The pane layout's own invariants, for the same reason: what is on
+        // screen changes by routes all over the app.
+        if let Some(settle) = self.settle_pane_layout() {
+            task = Task::batch([task, settle]);
+            self.resync_slot_counts();
+        }
         self.sync_harbour_feed();
         task
     }

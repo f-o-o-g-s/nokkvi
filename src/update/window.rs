@@ -108,22 +108,7 @@ impl Nokkvi {
         }
     }
 
-    /// Prefetch mini artwork for whatever slots are currently visible in the
-    /// active view, plus the centered slot's large artwork. Called on window
-    /// resize (slot_count change), on view switch, and on every roulette tick
-    /// once the spin advances to a new offset (throttled at the call site).
-    ///
-    /// The center-large dispatch matches the per-view tab/click flow so
-    /// scroll-driven offset changes (window resize, roulette) keep the
-    /// right-side panel updating in step with the wheel — without it,
-    /// Albums/Artists/Songs/Queue would show whatever was cached when the
-    /// spin started, since their normal-flow `LoadLargeArtwork` is wired to
-    /// `NavigateUp/Down`/`SetOffset` actions, not to viewport prefetch.
-    pub(crate) fn prefetch_viewport_artwork(&mut self) -> Task<Message> {
-        self.prefetch_view_artwork(self.current_view)
-    }
-
-    /// [`Self::prefetch_viewport_artwork`] for every view on screen: the one
+    /// [`Self::prefetch_view_artwork`] for every view on screen: the one
     /// filling the content area, or each pane's. For the edges that resize
     /// them all at once (the window, the pane layout).
     pub(crate) fn prefetch_on_screen_artwork(&mut self) -> Task<Message> {
@@ -135,8 +120,17 @@ impl Nokkvi {
         Task::batch(tasks)
     }
 
-    /// Prefetch the mini artwork of `view`'s visible slots and its centred
-    /// slot's large artwork.
+    /// Prefetch mini artwork for whatever slots are currently visible in
+    /// `view`, plus the centered slot's large artwork. Called on window
+    /// resize (slot_count change), on view switch, and on every roulette tick
+    /// once the spin advances to a new offset (throttled at the call site).
+    ///
+    /// The center-large dispatch matches the per-view tab/click flow so
+    /// scroll-driven offset changes (window resize, roulette) keep the
+    /// right-side panel updating in step with the wheel — without it,
+    /// Albums/Artists/Songs/Queue would show whatever was cached when the
+    /// spin started, since their normal-flow `LoadLargeArtwork` is wired to
+    /// `NavigateUp/Down`/`SetOffset` actions, not to viewport prefetch.
     pub(crate) fn prefetch_view_artwork(&mut self, view: View) -> Task<Message> {
         let shell = match &self.app_service {
             Some(s) => s,
@@ -256,7 +250,7 @@ impl Nokkvi {
     /// `SetOffset` action emits. Returns `None` when the view doesn't have
     /// a per-slot large-artwork concept (Genres/Playlists drive their
     /// collage panel through a separate `LoadArtwork` action that
-    /// `prefetch_viewport_artwork` re-synthesizes via `SetOffset`), when
+    /// `prefetch_view_artwork` re-synthesizes via `SetOffset`), when
     /// the centered item's artwork is already cached (the Albums and Artists
     /// arms still start their info settle timer then), or when there is no
     /// active session.
@@ -395,7 +389,7 @@ impl Nokkvi {
     /// `ArtworkMessage::Loaded`.
     ///
     /// Shared by: `handle_artists_loaded`, `handle_artists` (slot list change),
-    /// and `prefetch_viewport_artwork` (window resize / view switch).
+    /// and `prefetch_view_artwork` (window resize / view switch).
     pub(crate) fn prefetch_artist_mini_artwork_tasks(&mut self) -> Task<Message> {
         let albums_vm = match self.app_service.as_ref() {
             Some(svc) => svc.albums().clone(),

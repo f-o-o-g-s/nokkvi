@@ -2982,6 +2982,9 @@ impl Nokkvi {
         &mut self,
         mut settings: crate::app_message::LivePlayerSettings,
     ) -> Task<Message> {
+        // What the pane layout shows before this load changes anything
+        // (`pane_layout_setting_loaded`).
+        let panes_before = self.on_screen();
         // Also runs on every config hot reload: the edge compares against the
         // previous mode, so re-delivering the same one fires nothing. The mode
         // is written ahead of the wholesale `self.settings` replacement below
@@ -3188,7 +3191,7 @@ impl Nokkvi {
         // takes the keyboard in its own pane, and the main pane shows (and
         // loads) another. Also runs on a config hot reload.
         let pane_layout_task =
-            self.pane_layout_setting_loaded(&settings.pane_layout, session_start);
+            self.pane_layout_setting_loaded(&settings.pane_layout, session_start, panes_before);
         self.sync_main_view();
 
         // Apply settings to engines

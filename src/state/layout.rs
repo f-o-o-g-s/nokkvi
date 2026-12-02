@@ -23,6 +23,10 @@ pub(crate) const EDIT_BANNER_HEIGHT: f32 = 44.0;
 /// Height of the title bar each pane carries while the editor is open.
 pub(crate) const PANE_TITLE_HEIGHT: f32 = 32.0;
 
+/// How long after a save a settings load carrying the value it replaced is
+/// read as older than the save (`LayoutState::superseded`).
+pub(crate) const STALE_LOAD_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The size a page lays out against inside a pane.
 ///
 /// `height` is a virtual window height: the pane's own height plus the chrome
@@ -95,10 +99,15 @@ pub(crate) struct LayoutState {
     /// carried pane clipped to a box anchored where it was grabbed, which
     /// cuts a live page into an odd slice.
     pub dragging: Option<Pane>,
-    /// The `pane_layout` value the last settings load carried. A load that
-    /// carries it again brings no news (it may even be older than a layout
-    /// the editor just made), so only a changed value rebuilds the panes.
-    pub settings_spec: String,
+    /// The `pane_layout` value the settings store is known to hold: the last
+    /// load's, or the last one saved from here. A load carrying it again is
+    /// no news, and a save of it is no change.
+    pub saved_spec: String,
+    /// The value the last save from here replaced, and when. A settings load
+    /// that was already on its way when the save went out still carries it:
+    /// for [`STALE_LOAD_WINDOW`] after the save, that value is taken for
+    /// such a load and not for a hand edit back to it.
+    pub superseded: Option<(String, std::time::Instant)>,
 }
 
 impl Default for LayoutState {
@@ -109,7 +118,8 @@ impl Default for LayoutState {
             editing: false,
             resize_generation: 0,
             dragging: None,
-            settings_spec: String::new(),
+            saved_spec: String::new(),
+            superseded: None,
         }
     }
 }

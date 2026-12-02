@@ -217,6 +217,10 @@ fn policy_table_is_pinned() {
         A::MediaNextTrack,
         A::MediaPreviousTrack,
         A::SwitchAccount,
+        A::FocusPaneLeft,
+        A::FocusPaneRight,
+        A::FocusPaneUp,
+        A::FocusPaneDown,
     ];
     let exit_then_perform = [
         A::SwitchToQueue,
@@ -269,10 +273,6 @@ fn policy_table_is_pinned() {
         A::ResetToDefault,
         A::SettingsCategoryNext,
         A::SettingsCategoryPrev,
-        A::FocusPaneLeft,
-        A::FocusPaneRight,
-        A::FocusPaneUp,
-        A::FocusPaneDown,
     ];
 
     let mut expected: HashMap<HotkeyAction, TheaterKeyPolicy> = HashMap::new();

@@ -20,7 +20,10 @@ use tracing::{debug, warn};
 use crate::{
     Nokkvi, View,
     app_message::{LayoutMessage, Message},
-    state::{EDIT_BANNER_HEIGHT, PANE_MIN_SIZE, PANE_TITLE_HEIGHT, PaneBox, pane_view_of, view_of},
+    state::{
+        EDIT_BANNER_HEIGHT, PANE_MIN_SIZE, PANE_TITLE_HEIGHT, PaneBox, STALE_LOAD_WINDOW,
+        pane_view_of, view_of,
+    },
     widgets::{player_bar::player_bar_height, slot_list::top_chrome_height},
 };
 
@@ -31,6 +34,14 @@ use crate::{
 pub(crate) struct OnScreen {
     pub views: Vec<View>,
     pub now_playing: bool,
+}
+
+/// A panel that can draw the over-cover visualizer (and MilkDrop).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OverCoverHost {
+    NowPlaying,
+    Queue,
+    Radios,
 }
 
 /// The narrowest pane the queue shares with the browsing panel. Below it the
@@ -63,13 +74,7 @@ impl Nokkvi {
     /// is pinned, else the main pane's. Read straight off the grid, so it
     /// holds whether or not the grid is what is drawn right now.
     fn queue_pane_region_width(&self) -> Option<f32> {
-        let pinned = PanelKind::View(nokkvi_data::types::pane_layout::PaneView::Queue);
-        let host = if self.layout.has(pinned) {
-            pinned
-        } else {
-            PanelKind::Main
-        };
-        let pane = self.layout.pane_of(host)?;
+        let pane = self.layout.pane_of(self.view_panel_kind(View::Queue))?;
         self.layout
             .regions(self.layout_grid_size())
             .get(&pane)
@@ -155,17 +160,24 @@ impl Nokkvi {
         })
     }
 
-    /// The pane `view`'s page renders in while the pane grid is up: its own
-    /// pane when it is pinned, else the main pane (where it shows, or would
-    /// after a switch to it). `None` while one view fills the content area.
+    /// The panel `view`'s page renders in under the layout: its own when it
+    /// is pinned, else the main pane (where it shows, or would after a
+    /// switch to it).
+    fn view_panel_kind(&self, view: View) -> PanelKind {
+        pane_view_of(view)
+            .map(PanelKind::View)
+            .filter(|kind| self.layout.has(*kind))
+            .unwrap_or(PanelKind::Main)
+    }
+
+    /// The pane `view`'s page renders in while the pane grid is up
+    /// ([`Self::view_panel_kind`]). `None` while one view fills the content
+    /// area.
     pub(crate) fn view_pane_box(&self, view: View) -> Option<PaneBox> {
         if !self.layout_active() {
             return None;
         }
-        let pinned = pane_view_of(view)
-            .map(PanelKind::View)
-            .filter(|kind| self.layout.has(*kind));
-        let pane = self.layout.pane_of(pinned.unwrap_or(PanelKind::Main))?;
+        let pane = self.layout.pane_of(self.view_panel_kind(view))?;
         self.pane_box(pane)
     }
 
@@ -210,24 +222,41 @@ impl Nokkvi {
         self.layout_active() && self.layout.has(PanelKind::NowPlaying)
     }
 
-    /// The window y of the bottom edge of the pane that draws the over-cover
-    /// visualizer: the Now Playing panel's, else the queue's, else the
-    /// Radios view's (the three places that slot renders). `None` while one
-    /// view fills the content area.
-    pub(crate) fn over_cover_pane_floor(&self) -> Option<f32> {
-        if !self.layout_active() {
+    /// The one panel that draws the over-cover visualizer while the pane
+    /// grid is up: the Now Playing panel, else the queue, else the Radios
+    /// view (the three places that slot renders, in that order). `None`
+    /// while one view fills the content area, or with none of them in a pane.
+    fn over_cover_host(&self) -> Option<OverCoverHost> {
+        // Theater Mode draws its own panel alone, over the panes.
+        if self.theater.active || !self.layout_active() {
             return None;
         }
-        let host = if self.layout.has(PanelKind::NowPlaying) {
-            PanelKind::NowPlaying
+        if self.layout.has(PanelKind::NowPlaying) {
+            Some(OverCoverHost::NowPlaying)
+        } else if self.view_on_screen(View::Queue) {
+            Some(OverCoverHost::Queue)
+        } else if self.view_on_screen(View::Radios) {
+            Some(OverCoverHost::Radios)
         } else {
-            let view = [View::Queue, View::Radios]
-                .into_iter()
-                .find(|view| self.view_on_screen(*view))?;
-            pane_view_of(view)
-                .map(PanelKind::View)
-                .filter(|kind| self.layout.has(*kind))
-                .unwrap_or(PanelKind::Main)
+            None
+        }
+    }
+
+    /// Whether `panel` leaves the over-cover visualizer to another panel on
+    /// screen ([`Self::over_cover_host`]). Never without panes, where only
+    /// one of them is drawn at a time.
+    pub(crate) fn over_cover_yields(&self, panel: OverCoverHost) -> bool {
+        self.over_cover_host().is_some_and(|host| host != panel)
+    }
+
+    /// The window y of the bottom edge of the pane that draws the over-cover
+    /// visualizer ([`Self::over_cover_host`]). `None` while one view fills
+    /// the content area.
+    pub(crate) fn over_cover_pane_floor(&self) -> Option<f32> {
+        let host = match self.over_cover_host()? {
+            OverCoverHost::NowPlaying => PanelKind::NowPlaying,
+            OverCoverHost::Queue => self.view_panel_kind(View::Queue),
+            OverCoverHost::Radios => self.view_panel_kind(View::Radios),
         };
         let pane = self.layout.pane_of(host)?;
         let regions = self.layout.regions(self.layout_grid_size());
@@ -273,13 +302,7 @@ impl Nokkvi {
         if !self.layout_active() {
             return None;
         }
-        let kind = match pane_view_of(self.current_view) {
-            Some(pane_view) if self.layout.has(PanelKind::View(pane_view)) => {
-                PanelKind::View(pane_view)
-            }
-            _ => PanelKind::Main,
-        };
-        self.layout.pane_of(kind)
+        self.layout.pane_of(self.view_panel_kind(self.current_view))
     }
 
     /// Hand the keyboard to `view`, which is on screen in a pane. Nothing
@@ -302,6 +325,10 @@ impl Nokkvi {
     /// Move the keyboard to the nearest pane showing a view in `direction`,
     /// stepping over panes that show none (Now Playing, an empty pane).
     fn handle_focus_neighbour(&mut self, direction: Direction) -> Task<Message> {
+        // Theater Mode hides the panes: the keyboard does not move unseen.
+        if self.theater.active {
+            return Task::none();
+        }
         let Some(mut pane) = self.focused_pane() else {
             return Task::none();
         };
@@ -461,15 +488,18 @@ impl Nokkvi {
         if self.screen != crate::Screen::Home {
             return Task::none();
         }
-        if self.current_view == View::PlaylistEditor {
-            self.toast_info("Finish editing the playlist to change the layout");
-            return Task::none();
-        }
         let leave_settings = if self.current_view == View::Settings {
             self.handle_close_settings()
         } else {
             Task::none()
         };
+        // Checked after Settings closed: Settings opened over the playlist
+        // editor goes back to it, and the layout editor would open unseen
+        // behind it.
+        if self.current_view == View::PlaylistEditor {
+            self.toast_info("Finish editing the playlist to change the layout");
+            return leave_settings;
+        }
         // A split view zoomed over the panes would hide the editor.
         if self.split_zoomed() {
             self.close_browsing_panel();
@@ -502,7 +532,11 @@ impl Nokkvi {
         self.open_menu = None;
         self.clear_all_toolbar_reveal_locks();
         self.clear_stranded_within_list_drag();
+        // A drag between panes was aimed at the old ones.
+        self.cancel_cross_pane_drag();
         self.sync_main_view();
+        // A pane that closed takes its list off screen like a view switch.
+        self.stop_work_on_hidden_lists();
         self.resync_slot_counts();
         self.persist_pane_layout();
 
@@ -552,13 +586,17 @@ impl Nokkvi {
         Task::batch(tasks)
     }
 
-    /// Save the panes as `settings.pane_layout`, unless that is what it holds.
+    /// Save the panes as `settings.pane_layout`, unless that is what the
+    /// store holds (`LayoutState::saved_spec`; `settings.pane_layout` itself
+    /// is replaced by every settings load, a stale one included).
     fn persist_pane_layout(&mut self) {
         let spec = self.layout.layout().to_setting();
-        if self.settings.pane_layout == spec {
+        if self.layout.saved_spec == spec {
             return;
         }
         debug!(" [LAYOUT] saving {spec:?}");
+        let replaced = std::mem::replace(&mut self.layout.saved_spec, spec.clone());
+        self.layout.superseded = Some((replaced, std::time::Instant::now()));
         self.settings.pane_layout.clone_from(&spec);
         self.shell_spawn("persist_pane_layout", move |shell| async move {
             shell.settings().set_pane_layout(spec).await
@@ -566,9 +604,14 @@ impl Nokkvi {
     }
 
     /// A settings load arrived carrying `spec` (a launch, a config.toml hot
-    /// reload). Rebuild the panes only when the value is news: the same value
-    /// as the last load's may be older than what the editor made since. A
-    /// spec that can't be read keeps the panes as they are.
+    /// reload). Rebuild the panes only when the value is news
+    /// ([`Self::rebuild_panes_if_news`]). A spec that can't be read keeps the
+    /// panes as they are.
+    ///
+    /// `before` is [`Self::on_screen`] from the top of the settings load,
+    /// ahead of everything else it applied: the same load can change the
+    /// size of the content area under the panes (the nav layout, the strip,
+    /// rounded corners), which can uncover them (`layout_fits`).
     ///
     /// `session_start` marks the load that follows a login: the library was
     /// just emptied, so every pane's view counts as coming on screen and
@@ -577,6 +620,7 @@ impl Nokkvi {
         &mut self,
         spec: &str,
         session_start: bool,
+        before: OnScreen,
     ) -> Task<Message> {
         let before = if session_start {
             // Only the start view is loaded by its own path.
@@ -585,24 +629,70 @@ impl Nokkvi {
                 now_playing: false,
             }
         } else {
-            self.on_screen()
+            before
         };
         let rebuilt = self.rebuild_panes_if_news(spec);
         // A session that starts on the default layout has no pane to load.
         if rebuilt || (session_start && !self.layout.is_single()) {
-            self.pane_layout_changed(&before)
+            return self.pane_layout_changed(&before);
+        }
+        // The panes are the panes they were. What the rest of the load
+        // uncovered still loads, and panes it resized fetch their artwork.
+        let uncovered = self.came_on_screen_task(&before, None);
+        if self.layout_active() {
+            Task::batch([uncovered, self.prefetch_on_screen_artwork()])
         } else {
-            Task::none()
+            uncovered
         }
     }
 
-    /// Rebuild the panes from a loaded `pane_layout` value when it differs
-    /// from the last load's and from the panes. Returns whether it did.
+    /// Whether the browsing panel is on a tab it may not show
+    /// ([`Self::browsing_tab_allowed`]).
+    fn browsing_tab_out_of_place(&self) -> bool {
+        self.browsing_panel
+            .as_ref()
+            .is_some_and(|panel| !self.browsing_tab_allowed(panel.active_view))
+    }
+
+    /// Hold what must be true of the panes after every message, whatever
+    /// route changed what is on screen (the root `update` calls this, like
+    /// `resync_slot_counts`):
+    /// - the browsing panel shows no view that has a pane of its own. The
+    ///   panes can come back under a tab picked while they were off screen
+    ///   (a window grown back to their size, a zoomed split view closing),
+    ///   and a page drawn twice shares one state and one search-input id;
+    /// - no pane stays "carried" once the grid that would see its drop is no
+    ///   longer drawn (Settings, Theater Mode, a small window, a logout).
+    pub(crate) fn settle_pane_layout(&mut self) -> Option<Task<Message>> {
+        if self.layout.dragging.is_some()
+            && !(self.layout.editing
+                && self.screen == crate::Screen::Home
+                && !self.theater.active
+                && self.layout_active())
+        {
+            self.layout.dragging = None;
+        }
+        self.browsing_tab_out_of_place()
+            .then(|| self.reconcile_browsing_tab())
+    }
+
+    /// Rebuild the panes from a loaded `pane_layout` value when it is news
+    /// (not what the store was known to hold, and not the value a save from
+    /// here replaced moments ago) and differs from the panes. Returns
+    /// whether it did.
     fn rebuild_panes_if_news(&mut self, spec: &str) -> bool {
-        if spec == self.layout.settings_spec {
+        if spec == self.layout.saved_spec {
             return false;
         }
-        self.layout.settings_spec = spec.to_string();
+        if let Some((replaced, at)) = &self.layout.superseded
+            && spec == replaced
+            && at.elapsed() < STALE_LOAD_WINDOW
+        {
+            debug!(" [LAYOUT] a load older than the last save carried {spec:?}; ignored");
+            return false;
+        }
+        self.layout.saved_spec = spec.to_string();
+        self.layout.superseded = None;
         if spec == self.layout.layout().to_setting() {
             return false;
         }

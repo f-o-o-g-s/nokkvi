@@ -300,7 +300,9 @@ impl Nokkvi {
                 now.saturating_duration_since(t).as_millis() as u64 >= PREFETCH_MIN_INTERVAL_MS
             });
             if should_prefetch {
-                let task = self.prefetch_viewport_artwork();
+                // The spinning list's, which with panes up need not be the
+                // one the keyboard is on.
+                let task = self.prefetch_view_artwork(view);
                 if let Some(s) = self.roulette.as_mut() {
                     s.last_prefetch_at = Some(now);
                 }

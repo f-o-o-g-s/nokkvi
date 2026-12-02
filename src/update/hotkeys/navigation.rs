@@ -168,6 +168,12 @@ impl Nokkvi {
             return Task::done(Message::Settings(views::SettingsMessage::Escape));
         }
 
+        // The layout editor is a mode over the views: Escape leaves it before
+        // it reaches the focused view's panel, expansion or search.
+        if self.layout.editing {
+            return self.handle_toggle_layout_editor();
+        }
+
         // In playlist edit mode: Escape exits edit mode when search is empty
         // and no expansion is active (i.e. there's nothing else to dismiss).
         // In standalone browsing panel: Escape closes the panel.

@@ -247,6 +247,8 @@ pub enum PaneLayoutError {
     UnknownPanel(String),
     /// More than [`MAX_PANES`] panes.
     TooManyPanes(usize),
+    /// Splits nested deeper than any layout of [`MAX_PANES`] panes needs.
+    TooDeep,
 }
 
 impl fmt::Display for PaneLayoutError {
@@ -258,6 +260,9 @@ impl fmt::Display for PaneLayoutError {
             PaneLayoutError::UnknownPanel(name) => write!(f, "no panel is called \"{name}\""),
             PaneLayoutError::TooManyPanes(count) => {
                 write!(f, "{count} panes, and a layout holds at most {MAX_PANES}")
+            }
+            PaneLayoutError::TooDeep => {
+                write!(f, "splits nested more than {MAX_PANES} deep")
             }
         }
     }
@@ -494,11 +499,17 @@ impl PaneLayout {
 struct Parser<'a> {
     text: &'a str,
     pos: usize,
+    /// How many splits deep the node being read sits.
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
     fn new(text: &'a str) -> Self {
-        Self { text, pos: 0 }
+        Self {
+            text,
+            pos: 0,
+            depth: 0,
+        }
     }
 
     fn skip_space(&mut self) {
@@ -569,6 +580,14 @@ impl<'a> Parser<'a> {
         };
         match axis {
             Some(axis) => {
+                // A tree of `MAX_PANES` leaves is at most that many splits
+                // deep. Refusing more here bounds the recursion: a spec of
+                // thousands of nested splits (a config.toml line is read at
+                // every launch) would otherwise overflow the stack.
+                if self.depth >= MAX_PANES {
+                    return Err(PaneLayoutError::TooDeep);
+                }
+                self.depth += 1;
                 self.expect('(', "an opening bracket")?;
                 let ratio = self.percent()?;
                 self.expect(',', "a comma")?;
@@ -576,6 +595,7 @@ impl<'a> Parser<'a> {
                 self.expect(',', "a comma")?;
                 let b = self.node()?;
                 self.expect(')', "a closing bracket")?;
+                self.depth -= 1;
                 Ok(PaneNode::split(axis, ratio, a, b))
             }
             None => PanelKind::from_key(word)
@@ -689,6 +709,21 @@ mod tests {
             PaneLayout::parse(&spec),
             Err(PaneLayoutError::TooManyPanes(MAX_PANES + 1))
         );
+    }
+
+    #[test]
+    fn a_spec_nested_without_end_is_refused_before_it_can_overflow_the_stack() {
+        let depth = 200_000;
+        let mut spec = "row(50, main, ".repeat(depth);
+        spec.push_str("queue");
+        spec.push_str(&")".repeat(depth));
+        assert_eq!(PaneLayout::parse(&spec), Err(PaneLayoutError::TooDeep));
+        // The deepest tree a layout can hold still reads.
+        let mut spec = String::from("main");
+        for _ in 0..MAX_PANES - 1 {
+            spec = format!("row(50, empty, {spec})");
+        }
+        assert!(PaneLayout::parse(&spec).is_ok());
     }
 
     #[test]

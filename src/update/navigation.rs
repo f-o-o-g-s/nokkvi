@@ -600,17 +600,6 @@ impl Nokkvi {
         // within-list drag (floating ghost + edge auto-scroll) on the same edge.
         self.clear_stranded_within_list_drag();
 
-        // Cancel any in-progress roulette when leaving its host view —
-        // continuing the spin on a different view's slot list would scroll
-        // through unrelated rows and dispatch a play action against an
-        // index that no longer corresponds to anything visible.
-        if self
-            .roulette
-            .as_ref()
-            .is_some_and(|state| state.view != view)
-        {
-            self.cancel_roulette_restoring_offset();
-        }
         // Save current view before entering Settings so we can restore it on close
         if view == View::Settings && self.current_view != View::Settings {
             self.pre_settings_view = self.current_view;
@@ -627,30 +616,6 @@ impl Nokkvi {
         } else {
             view
         };
-        // Cancel any in-flight find-and-expand chain when navigating away
-        // from its host view. PendingExpand::host_view() collapses the
-        // per-kind logic — top-pane chains host on Albums/Artists/Genres,
-        // browsing-pane chains all host on Queue (the panel is destroyed
-        // when leaving Queue).
-        if let Some(host_view) = self.pending_expand.target.as_ref().map(|p| p.host_view())
-            && view != host_view
-        {
-            self.cancel_pending_expand();
-        }
-        // The top-pin can outlive the target by the brief window between
-        // try_resolve_*  consuming the target and TracksLoaded/AlbumsLoaded
-        // re-pinning. Drop it on the same navigate-away condition.
-        if let Some(pin) = self.pending_expand.top_pin.as_ref() {
-            let host_view = match pin {
-                crate::state::PendingTopPin::Album(_) => View::Albums,
-                crate::state::PendingTopPin::Artist(_) => View::Artists,
-                crate::state::PendingTopPin::Genre(_) => View::Genres,
-            };
-            let in_browsing_pane = self.browsing_panel.is_some() && view == View::Queue;
-            if view != host_view && !in_browsing_pane {
-                self.pending_expand.top_pin = None;
-            }
-        }
         // Play view select SFX for tab/hotkey switching
         self.sfx_engine.play(audio::SfxType::ViewSelect);
         self.current_view = view;
@@ -659,9 +624,52 @@ impl Nokkvi {
         // pinned one only took the keyboard. Either way the browsing panel's
         // tab must not show a view that is now on screen elsewhere.
         self.sync_main_view();
+        // A roulette spin or a find-and-expand chain on a list the switch
+        // took off screen stops with it. One that runs in a pane which stays
+        // on screen keeps going.
+        self.stop_work_on_hidden_lists();
         let reconcile = self.reconcile_browsing_tab();
         let uncovered = self.came_on_screen_task(&before, Some(view));
         Task::batch([reconcile, uncovered, self.view_entered_task(view)])
+    }
+
+    /// Stop the work that follows a list which is no longer on screen: a
+    /// roulette spin (continuing it would scroll rows nobody sees and play
+    /// one of them on the next Enter), a find-and-expand chain, and the
+    /// top-pin a chain leaves behind. Runs wherever a view can leave the
+    /// screen: a view switch and a pane-layout change.
+    ///
+    /// `PendingExpand::host_view()` names where a chain shows its result:
+    /// top-pane chains host on Albums / Artists / Genres / Songs,
+    /// browsing-pane chains on Queue (the panel shows only beside it).
+    pub(crate) fn stop_work_on_hidden_lists(&mut self) {
+        if self
+            .roulette
+            .as_ref()
+            .is_some_and(|state| !self.view_on_screen(state.view))
+        {
+            self.cancel_roulette_restoring_offset();
+        }
+        if let Some(host_view) = self.pending_expand.target.as_ref().map(|p| p.host_view())
+            && !self.view_on_screen(host_view)
+        {
+            self.cancel_pending_expand();
+        }
+        // The top-pin can outlive the target by the brief window between
+        // try_resolve_* consuming the target and TracksLoaded/AlbumsLoaded
+        // re-pinning. Drop it on the same condition.
+        if let Some(pin) = self.pending_expand.top_pin.as_ref() {
+            let host_view = match pin {
+                crate::state::PendingTopPin::Album(_) => View::Albums,
+                crate::state::PendingTopPin::Artist(_) => View::Artists,
+                crate::state::PendingTopPin::Genre(_) => View::Genres,
+            };
+            let in_browsing_pane =
+                self.browsing_panel.is_some() && self.view_on_screen(View::Queue);
+            if !self.view_on_screen(host_view) && !in_browsing_pane {
+                self.pending_expand.top_pin = None;
+            }
+        }
     }
 
     /// What a view loads as it comes on screen: its first page when it has
@@ -681,7 +689,7 @@ impl Nokkvi {
                 Task::done(Message::LoadRadioStations)
             }
             // Harbour's artwork warm-up is loader-driven, not slot-list-viewport
-            // driven, so it doesn't join the `prefetch_viewport_artwork` group
+            // driven, so it doesn't join the `prefetch_view_artwork` group
             // below — it re-warms explicitly on every entry instead (the LRUs
             // may have evicted its covers while the user browsed other views;
             // every warm is cache/pending/failed-gated, so a warm cache re-runs

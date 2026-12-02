@@ -1138,7 +1138,8 @@ impl Nokkvi {
         } else {
             PanelShape::FollowColumnMode
         };
-        let (over_art, boat) = self.over_cover_overlays();
+        let (over_art, boat) =
+            self.over_cover_overlays_for(crate::update::layout::OverCoverHost::NowPlaying);
 
         let mut entries = vec![if in_theater {
             PanelMenuEntry::exit_theater(Message::Theater(crate::app_message::TheaterMessage::Exit))
@@ -1852,6 +1853,29 @@ impl Nokkvi {
     /// boat rides only the Lines over-cover mode while visible. Both render
     /// regardless of play state — when audio pauses no fresh FFT chunk arrives so
     /// they freeze in place rather than vanish — matching the bottom-band path.
+    /// [`Self::over_cover_overlays`] for one of the panels that can draw
+    /// them, or nothing when another panel on screen draws them instead
+    /// (`over_cover_yields`): the visualizer pipeline and the MilkDrop
+    /// renderer each hold one state, so two panels drawing them in one frame
+    /// would overwrite each other's targets.
+    pub(crate) fn over_cover_overlays_for(
+        &self,
+        host: crate::update::layout::OverCoverHost,
+    ) -> (
+        Option<(
+            widgets::visualizer::Visualizer,
+            widgets::visualizer::VisualizationMode,
+            f32,
+        )>,
+        Option<crate::widgets::base_slot_list_layout::OverCoverBoat<'_>>,
+    ) {
+        if self.over_cover_yields(host) {
+            (None, None)
+        } else {
+            self.over_cover_overlays()
+        }
+    }
+
     pub(crate) fn over_cover_overlays(
         &self,
     ) -> (
@@ -2175,7 +2199,8 @@ impl Nokkvi {
         let (sync_menu_open, sync_menu_trigger_bounds) = queue_sync_menu_state(&self.open_menu);
         let lyrics = self.queue_lyrics_panel_data();
         let lyrics_blurred_cover = self.lyrics_blurred_cover_for_view();
-        let (over_art_visualizer, over_art_boat) = self.over_cover_overlays();
+        let (over_art_visualizer, over_art_boat) =
+            self.over_cover_overlays_for(crate::update::layout::OverCoverHost::Queue);
         let chrome = self.queue_chrome_inputs();
         views::QueueViewData {
             queue_songs: self.filter_queue_songs(),
@@ -2784,7 +2809,8 @@ impl Nokkvi {
                 let filtered_stations = self.filter_radio_stations();
                 // Over-cover visualizer + boat over the station artwork — the
                 // same shared overlays as the Queue now-playing cover.
-                let (over_art_visualizer, over_art_boat) = self.over_cover_overlays();
+                let (over_art_visualizer, over_art_boat) =
+                    self.over_cover_overlays_for(crate::update::layout::OverCoverHost::Radios);
                 let chrome = self.library_page_chrome(LibraryPage::Radios);
                 let view_data = views::RadiosViewData {
                     stations: filtered_stations,
