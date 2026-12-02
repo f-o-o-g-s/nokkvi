@@ -591,6 +591,8 @@ pub enum HotkeyMessage {
     /// Open Similar Artists for the focused row's artist (Shift+R); again
     /// closes it.
     SimilarArtists,
+    /// Build an Instant Mix like the focused row (or the selection).
+    InstantMix,
     /// Settings edit value up (enable) or down (disable)
     EditValue(bool),
     /// Settings sidebar category motion: true = next, false = previous

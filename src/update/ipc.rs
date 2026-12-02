@@ -595,6 +595,25 @@ define_commands! {
         let task = app.handle_add_to_queue();
         Ok((task, json!({ "added": added })))
     }), help ("", "Add the focused list item to the queue");
+    // Build an Instant Mix like the focused item and play it: the in-app
+    // Ctrl+M hotkey, which is the row menus' Instant Mix entry on the focused
+    // row (the ticked rows when there are some, as one mix). The key gate
+    // first, like its key: a modal swallows it, and in theater it leaves
+    // theater without mixing a row of the hidden list. `building` says
+    // whether THIS call started a build: false with nothing to mix from on
+    // the focused row, or while an earlier mix is still being built. The mix
+    // itself lands later, with a toast.
+    "instant-mix" => act       (|app: &mut Nokkvi| {
+        if let Some(exited) =
+            key_gate_instead(app, HotkeyAction::InstantMix, json!({ "building": false }))
+        {
+            return Ok(exited);
+        }
+        let was_building = app.harbour.instant_mix_building;
+        let task = app.handle_instant_mix_hotkey();
+        let building = !was_building && app.harbour.instant_mix_building;
+        Ok((task, json!({ "building": building })))
+    }), help ("", "Play a mix of songs like the focused list item");
     // Remove the focused queue song — the in-app Ctrl+D hotkey. Queue-gated:
     // the focused item only has meaning in the queue view, so this errors
     // elsewhere (unlike clear-queue, which is ungated because it needs no

@@ -207,6 +207,7 @@ pub(crate) fn theater_key_policy(action: HotkeyAction) -> TheaterKeyPolicy {
         | A::DecreaseRating
         | A::GetInfo
         | A::SimilarArtists
+        | A::InstantMix
         | A::MoveTrackUp
         | A::MoveTrackDown
         | A::TrawlSaveAsPlaylist

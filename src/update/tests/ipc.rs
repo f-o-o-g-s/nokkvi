@@ -932,6 +932,7 @@ fn known_commands_lists_the_documented_phase0_through_phase2_set() {
         "private",
         "clear-queue",
         "add-to-queue",
+        "instant-mix",
         "remove-from-queue",
         "switch-view",
         "love",

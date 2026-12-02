@@ -525,6 +525,14 @@ define_hotkey_actions! {
             settings_key: "hotkey.similar_artists",
             default: KeyCombo::shift(KeyCode::Char('r')),
         },
+        InstantMix {
+            display: "Instant Mix",
+            description: "Play a mix of songs like the focused item, or like the selection",
+            category: "Item Actions",
+            toml_key: "instant_mix",
+            settings_key: "hotkey.instant_mix",
+            default: KeyCombo::ctrl(KeyCode::Char('m')),
+        },
         MoveTrackUp {
             display: "Move Track Up",
             description: "Move centered track up in queue",

@@ -50,6 +50,9 @@ pub(crate) const BUILDING_TOAST_KEY: &str = "instant_mix_building";
 /// The toast a second ask gets while a build runs.
 pub(crate) const ALREADY_BUILDING_TOAST: &str = "An Instant Mix is already being built";
 
+/// The toast the key gets on a row (or a view) with nothing to mix from.
+pub(crate) const NOTHING_FOCUSED_TOAST: &str = "Nothing here to build an Instant Mix from";
+
 /// The toast for a mix that landed after the user started something else.
 pub(crate) const OUTRUN_TOAST: &str = "Instant Mix dropped: something else started playing";
 
@@ -249,6 +252,157 @@ impl Nokkvi {
         };
         let title = self.playback.title.clone();
         self.start_instant_mix(MixRequest::for_queue_song(song_id, &title))
+    }
+}
+
+/// What the Instant Mix key asks for, read off the focused pane before
+/// anything is mutated ([`Nokkvi::focused_mix_ask`]).
+enum FocusedMix {
+    /// A row with the entry in its menu: the menu's own message for that
+    /// row, so the key and a right-click resolve the same rows.
+    Menu(Message),
+    /// A Harbour item row (Harbour has no row menus).
+    Request(MixRequest),
+    /// Harbour's Instant Mix row: its Enter.
+    HarbourRow,
+}
+
+impl Nokkvi {
+    /// The Instant Mix key (Ctrl+M) and `nokkvi instant-mix`: the row menus'
+    /// Instant Mix for the focused row of the focused pane, or for the
+    /// ticked rows as one mix, as Shift+A takes them. A row or a view with
+    /// nothing to mix from says so.
+    pub(crate) fn handle_instant_mix_hotkey(&mut self) -> Task<Message> {
+        match self.focused_mix_ask() {
+            // Run in this same update, like Ctrl+D's menu twin: a reload
+            // landing in between would re-point the row.
+            Some(FocusedMix::Menu(message)) => self.update(message),
+            Some(FocusedMix::Request(request)) => self.start_instant_mix(request),
+            Some(FocusedMix::HarbourRow) => {
+                self.handle_harbour(crate::views::HarbourMessage::SlotList(
+                    crate::widgets::SlotListPageMessage::ActivateCenter(false),
+                ))
+            }
+            None => {
+                self.toast_warn(NOTHING_FOCUSED_TOAST);
+                Task::none()
+            }
+        }
+    }
+
+    /// The focused pane's Instant Mix ask. Exhaustive over `View`, so a new
+    /// view decides whether its rows mix.
+    fn focused_mix_ask(&self) -> Option<FocusedMix> {
+        use crate::{
+            views::{
+                AlbumsMessage, ArtistsMessage, GenresMessage, PlaylistsMessage, QueueMessage,
+                SimilarMessage, SongsMessage, expansion::SlotListEntry,
+                playlists::PlaylistContextEntry, queue::QueueContextEntry,
+            },
+            widgets::{SlotListPageState, context_menu::LibraryContextEntry},
+        };
+        const MIX: LibraryContextEntry = LibraryContextEntry::InstantMix;
+
+        /// The row the menu entry is "clicked" on: one of the ticked rows,
+        /// which keeps the selection whole through the menu's batch
+        /// resolution, else the focused row.
+        fn menu_row(common: &SlotListPageState, total: usize) -> Option<usize> {
+            common
+                .activation_batch()
+                .and_then(|batch| batch.first().copied())
+                .or_else(|| common.get_center_item_index(total))
+        }
+
+        let Some(view) = self.current_target_view() else {
+            // The Similar tab, under browser focus.
+            let total = self.similar_songs.as_ref().map_or(0, |s| s.songs.len());
+            let row = menu_row(&self.similar_page.common, total)?;
+            return Some(FocusedMix::Menu(Message::Similar(
+                SimilarMessage::ContextMenuAction(row, MIX),
+            )));
+        };
+        let message = match view {
+            View::Albums => {
+                let page = &self.albums_page;
+                let total = page.expansion.flattened_len(&self.library.albums);
+                let row = menu_row(&page.common, total)?;
+                Message::Albums(AlbumsMessage::ContextMenuAction(row, MIX))
+            }
+            View::Artists => {
+                let page = &self.artists_page;
+                let total = page.expansion.flattened_len(&self.library.artists);
+                let row = menu_row(&page.common, total)?;
+                Message::Artists(ArtistsMessage::ContextMenuAction(row, MIX))
+            }
+            View::Genres => {
+                let page = &self.genres_page;
+                let total = page.expansion.flattened_len(&self.library.genres);
+                let row = menu_row(&page.common, total)?;
+                Message::Genres(GenresMessage::ContextMenuAction(row, MIX))
+            }
+            View::Songs => {
+                let row = menu_row(&self.songs_page.common, self.library.songs.len())?;
+                Message::Songs(SongsMessage::ContextMenuAction(row, MIX))
+            }
+            View::Playlists => {
+                let page = &self.playlists_page;
+                let playlists = &self.library.playlists;
+                let total = page.expansion.flattened_len(playlists);
+                let row = menu_row(&page.common, total)?;
+                // A playlist row and a track row carry different menus.
+                match page.expansion.get_entry_at(row, playlists, |p| &p.id)? {
+                    SlotListEntry::Parent(_) => {
+                        Message::Playlists(PlaylistsMessage::PlaylistContextAction(
+                            row,
+                            PlaylistContextEntry::Library(MIX),
+                        ))
+                    }
+                    SlotListEntry::Child(..) => {
+                        Message::Playlists(PlaylistsMessage::ContextMenuAction(row, MIX))
+                    }
+                }
+            }
+            View::Queue => {
+                let total = self.filter_queue_songs().len();
+                let row = menu_row(&self.queue_page.common, total)?;
+                Message::Queue(QueueMessage::ContextMenuAction(
+                    row,
+                    QueueContextEntry::InstantMix,
+                ))
+            }
+            View::Harbour => return self.harbour_mix_ask(),
+            // A station is no seed, and neither view lists library rows.
+            View::Radios | View::Settings | View::PlaylistEditor => return None,
+        };
+        Some(FocusedMix::Menu(message))
+    }
+
+    /// The centred Harbour row's ask: an item row mixes from its item, the
+    /// Instant Mix row runs its own Enter. Shelves, the Random rows, the
+    /// Trawl door and a genre pick known only by name have no one seed.
+    fn harbour_mix_ask(&self) -> Option<FocusedMix> {
+        use nokkvi_data::types::trawl::TrawlSeed;
+
+        use crate::views::harbour::{HarbourRow, PlayTarget};
+
+        let rows = self.harbour_rows();
+        let center = self.harbour_page.common.get_center_item_index(rows.len())?;
+        match rows.into_iter().nth(center)? {
+            HarbourRow::Item {
+                title,
+                subtitle,
+                play: PlayTarget::Item(item),
+                ..
+            } => MixRequest::from_seeds(vec![TrawlSeed::new(item, title, subtitle)])
+                .map(FocusedMix::Request),
+            HarbourRow::InstantMix { .. } => Some(FocusedMix::HarbourRow),
+            HarbourRow::Item { .. }
+            | HarbourRow::RandomPlay { .. }
+            | HarbourRow::ShelfPlay { .. }
+            | HarbourRow::Section { .. }
+            | HarbourRow::Trawl { .. }
+            | HarbourRow::Hint(_) => None,
+        }
     }
 }
 

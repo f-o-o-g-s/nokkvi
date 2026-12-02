@@ -172,6 +172,13 @@ keyword_table! {
             "discover",
         ],
         "hotkey.find_similar" => &["related", "more like this", "recommendations", "discover"],
+        "hotkey.instant_mix" => &[
+            "radio",
+            "song radio",
+            "more like this",
+            "similar",
+            "recommendations",
+        ],
         "hotkey.find_top_songs" => &["best of", "popular", "greatest hits", "most played"],
         "hotkey.move_track_up" | "hotkey.move_track_down" => &["reorder", "rearrange", "shift"],
         "hotkey.save_queue_as_playlist" => &["export", "store", "create playlist"],

@@ -255,6 +255,7 @@ fn policy_table_is_pinned() {
         A::DecreaseRating,
         A::GetInfo,
         A::SimilarArtists,
+        A::InstantMix,
         A::MoveTrackUp,
         A::MoveTrackDown,
         A::TrawlSaveAsPlaylist,

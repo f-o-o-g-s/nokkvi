@@ -26,6 +26,8 @@ All notable changes to this project will be documented in this file.
 - Instant Mix on the song that is playing keeps it playing and replaces the rest of the queue.
 - Instant Mix on a multi-selection builds one mix like up to five of the selected rows.
 - Album rows offer Find Similar in their right-click menu.
+- Ctrl+M plays an Instant Mix like the focused row, or like the ticked rows as one mix.
+- `nokkvi instant-mix` plays an Instant Mix like the focused row from the command line.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

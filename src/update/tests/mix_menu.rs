@@ -400,3 +400,238 @@ fn join_groups_skips_empty_groups() {
     assert_eq!(join_groups(&[&[], &[1], &[]], &0), vec![1]);
     assert_eq!(join_groups::<i32>(&[&[], &[]], &0), Vec::<i32>::new());
 }
+
+// ---- The key and the verb ----------------------------------------------------
+
+use crate::update::instant_mix::NOTHING_FOCUSED_TOAST;
+
+fn press_key(app: &mut Nokkvi) {
+    let _ = app.handle_instant_mix_hotkey();
+}
+
+#[test]
+fn the_key_mixes_the_focused_row_of_each_view() {
+    use crate::View;
+
+    let mut app = test_app();
+    app.current_view = View::Albums;
+    crate::test_helpers::seed_albums(&mut app, vec![make_album("al1", "Loveless", "MBV")]);
+    press_key(&mut app);
+    assert_eq!(building(&app).as_deref(), Some("'Loveless'"), "albums");
+
+    let mut app = test_app();
+    app.current_view = View::Artists;
+    crate::test_helpers::seed_artists(&mut app, vec![make_artist("ar1", "Burial")]);
+    press_key(&mut app);
+    assert_eq!(building(&app).as_deref(), Some("'Burial'"), "artists");
+
+    let mut app = test_app();
+    app.current_view = View::Genres;
+    crate::test_helpers::seed_genres(&mut app, vec![make_genre("g1", "Phonk")]);
+    press_key(&mut app);
+    assert_eq!(building(&app).as_deref(), Some("'Phonk'"), "genres");
+
+    let mut app = test_app();
+    app.current_view = View::Songs;
+    crate::test_helpers::seed_songs(&mut app, vec![make_song("s1", "Archangel", "Burial")]);
+    press_key(&mut app);
+    assert_eq!(building(&app).as_deref(), Some("'Archangel'"), "songs");
+
+    let mut app = test_app();
+    app.current_view = View::Playlists;
+    app.library
+        .playlists
+        .set_from_vec(vec![playlist("p1", "Night Drive")]);
+    press_key(&mut app);
+    assert_eq!(
+        building(&app).as_deref(),
+        Some("'Night Drive'"),
+        "playlists"
+    );
+
+    let mut app = test_app();
+    app.current_view = View::Queue;
+    app.library.queue_songs = vec![make_queue_song("q1", "Nightcrawler", "Soudiere", "Trilogy")];
+    press_key(&mut app);
+    assert_eq!(building(&app).as_deref(), Some("'Nightcrawler'"), "queue");
+}
+
+#[test]
+fn the_key_mixes_an_expanded_row() {
+    // A playlist's track row takes the track menu's entry, not the
+    // playlist's: the two menus are different message types.
+    let mut app = test_app();
+    app.current_view = crate::View::Playlists;
+    app.library
+        .playlists
+        .set_from_vec(vec![playlist("p1", "Night Drive")]);
+    app.playlists_page.expansion.expanded_id = Some("p1".into());
+    app.playlists_page.expansion.children = vec![make_song("s1", "Archangel", "Burial")];
+    app.playlists_page.common.slot_list.set_selected(1, 2);
+
+    press_key(&mut app);
+
+    assert_eq!(building(&app).as_deref(), Some("'Archangel'"));
+}
+
+#[test]
+fn the_key_takes_a_selection_whole() {
+    let mut app = test_app();
+    app.current_view = crate::View::Songs;
+    crate::test_helpers::seed_songs(
+        &mut app,
+        vec![
+            make_song("s1", "One", "A"),
+            make_song("s2", "Two", "B"),
+            make_song("s3", "Three", "C"),
+        ],
+    );
+    let page = &mut app.songs_page.common;
+    page.handle_selection_toggle(1, 3);
+    page.handle_selection_toggle(2, 3);
+
+    press_key(&mut app);
+
+    assert_eq!(
+        building(&app).as_deref(),
+        Some("2 songs"),
+        "the ticked rows, as Shift+A takes them, not the centred one"
+    );
+}
+
+#[test]
+fn the_key_under_similar_focus_mixes_the_similar_row() {
+    let mut app = crate::test_helpers::similar_focused_over_a_queue();
+    press_key(&mut app);
+    assert_eq!(building(&app).as_deref(), Some("'Similar One'"));
+}
+
+#[test]
+fn the_key_on_harbour_mixes_an_item_row() {
+    use crate::views::harbour::{HarbourRow, HarbourSectionId};
+
+    let mut app = test_app();
+    app.current_view = crate::View::Harbour;
+    app.settings.harbour_expandable_shelves = true;
+    app.harbour.recently_added = vec![make_album("a1", "Added", "Artist")];
+    app.harbour_page
+        .collapsed
+        .remove(&HarbourSectionId::RecentlyAdded);
+    let rows = app.harbour_rows();
+    let item = rows
+        .iter()
+        .position(|r| matches!(r, HarbourRow::Item { .. }))
+        .expect("the Recently Added item row");
+    app.harbour_page
+        .common
+        .slot_list
+        .set_selected(item, rows.len());
+
+    press_key(&mut app);
+
+    assert_eq!(building(&app).as_deref(), Some("'Added'"));
+}
+
+#[test]
+fn the_key_on_harbours_instant_mix_row_is_its_enter() {
+    use crate::views::harbour::HarbourRow;
+
+    let mut app = test_app();
+    app.current_view = crate::View::Harbour;
+    app.harbour.instant_mix_seeds = vec![
+        make_song("s1", "Alpha", "A").into(),
+        make_song("s2", "Beta", "B").into(),
+    ];
+    let rows = app.harbour_rows();
+    let row = rows
+        .iter()
+        .position(|r| matches!(r, HarbourRow::InstantMix { .. }))
+        .expect("the Instant Mix row");
+    app.harbour_page
+        .common
+        .slot_list
+        .set_selected(row, rows.len());
+
+    press_key(&mut app);
+
+    assert_eq!(building(&app).as_deref(), Some("2 songs"));
+}
+
+#[test]
+fn the_key_with_nothing_to_mix_from_says_so() {
+    use crate::View;
+    // An empty list, a view with no mixable rows, and a Harbour row that
+    // names nothing.
+    for view in [View::Albums, View::Radios, View::Settings, View::Harbour] {
+        let mut app = test_app();
+        app.current_view = view;
+        press_key(&mut app);
+        assert!(building(&app).is_none(), "{view:?}");
+        assert!(!app.harbour.instant_mix_building, "{view:?}");
+        assert_eq!(
+            app.toast.toasts.back().map(|t| t.message.as_str()),
+            Some(NOTHING_FOCUSED_TOAST),
+            "{view:?}"
+        );
+    }
+}
+
+#[test]
+fn the_verb_reports_whether_a_build_started() {
+    use serde_json::json;
+
+    use super::ipc::drive_on;
+
+    let mut app = test_app();
+    app.current_view = crate::View::Albums;
+    crate::test_helpers::seed_albums(&mut app, vec![make_album("al1", "Loveless", "MBV")]);
+    let resp = drive_on(&mut app, "instant-mix");
+    assert_eq!(resp.data, Some(json!({ "building": true })));
+    assert_eq!(building(&app).as_deref(), Some("'Loveless'"));
+
+    // A second ask while that one builds starts nothing.
+    let resp = drive_on(&mut app, "instant-mix");
+    assert_eq!(resp.data, Some(json!({ "building": false })));
+
+    // Nothing focused.
+    let mut app = test_app();
+    let resp = drive_on(&mut app, "instant-mix");
+    assert_eq!(resp.data, Some(json!({ "building": false })));
+}
+
+#[test]
+fn the_verb_in_theater_leaves_it_without_mixing() {
+    use serde_json::json;
+
+    use super::ipc::drive_on;
+
+    let mut app = test_app();
+    app.screen = crate::Screen::Home;
+    app.main_window_id = Some(iced::window::Id::unique());
+    app.current_view = crate::View::Queue;
+    app.library.queue_songs = vec![make_queue_song("q1", "Nightcrawler", "Soudiere", "Trilogy")];
+    let _ = app.enter_theater();
+    assert!(app.theater.active);
+
+    let resp = drive_on(&mut app, "instant-mix");
+
+    assert_eq!(
+        resp.data,
+        Some(json!({ "building": false, "theater": "exited" }))
+    );
+    assert!(!app.theater.active);
+    assert!(
+        building(&app).is_none(),
+        "the hidden list's row is not mixed"
+    );
+}
+
+#[test]
+fn the_default_key_is_ctrl_m() {
+    use nokkvi_data::types::hotkey_config::{HotkeyAction, HotkeyConfig, KeyCode, KeyCombo};
+    let config = HotkeyConfig::default();
+    assert_eq!(
+        config.lookup_combo(&KeyCombo::ctrl(KeyCode::Char('m'))),
+        Some(HotkeyAction::InstantMix)
+    );
+}
