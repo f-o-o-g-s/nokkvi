@@ -1163,8 +1163,7 @@ impl Nokkvi {
                 }
             },
             LayoutMessage::Split(pane, axis) => {
-                if self.layout.grid.len() >= MAX_PANES {
-                    self.toast_warn(format!("A layout holds at most {MAX_PANES} panes"));
+                if self.layout_is_full() {
                     return Task::none();
                 }
                 let before = self.on_screen();
@@ -1246,6 +1245,9 @@ impl Nokkvi {
                 }
                 if let Err(reason) = self.layout.layout().can_place(kind, PanelKind::Empty) {
                     self.toast_warn(reason.to_string());
+                    return Task::none();
+                }
+                if self.layout_is_full() {
                     return Task::none();
                 }
                 let before = self.on_screen();
@@ -1352,6 +1354,18 @@ impl Nokkvi {
             LayoutMessage::DockSideNav(dock) => self.dock_side_nav_at(dock),
             LayoutMessage::DockChrome(chrome, dock) => self.dock_chrome_at(chrome, dock),
         }
+    }
+
+    /// Whether the layout holds as many panels as a saved layout may
+    /// (`MAX_PANES`: every pane's panel and every tab behind one), saying
+    /// so when it does. One more, by a split or a tab, would save a spec
+    /// the next launch refuses to read.
+    fn layout_is_full(&mut self) -> bool {
+        let full = self.layout.layout().leaves().len() >= MAX_PANES;
+        if full {
+            self.toast_warn(format!("A layout holds at most {MAX_PANES} panels"));
+        }
+        full
     }
 
     /// An editor action just changed the panes (`guard` holds them as they

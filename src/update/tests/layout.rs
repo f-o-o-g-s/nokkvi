@@ -2448,3 +2448,39 @@ fn a_built_in_layout_too_big_for_the_window_is_refused() {
     assert_eq!(spec_and_toasts(&app), (spec, toasts + 1));
     assert!(app.layout_active());
 }
+
+#[test]
+fn a_layout_never_holds_more_panels_than_a_saved_one_may() {
+    use nokkvi_data::types::pane_layout::MAX_PANES;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    // Six panes, with tabs behind one of them: eleven panels.
+    let mut app = app_with_layout(
+        View::Artists,
+        "row(30, main, row(50, col(50, empty, col(50, empty, empty)), \
+         col(50, empty, tabs(lyrics, cover, visualizer, queue, albums, songs))))",
+    );
+    let _ = app.handle_window_resized(2400.0, 1600.0);
+    assert_eq!(app.layout.layout().leaves().len(), MAX_PANES - 1);
+    let stack = pane(&app, PanelKind::Lyrics);
+
+    // The twelfth goes in.
+    let _ = app.update(Message::Layout(LayoutMessage::AddTab(
+        stack,
+        PanelKind::View(PaneView::Genres),
+    )));
+    assert_eq!(app.layout.layout().leaves().len(), MAX_PANES);
+    let (spec, toasts) = spec_and_toasts(&app);
+
+    // A thirteenth is refused, as a tab or as a split, and what is saved
+    // still reads back.
+    let _ = app.update(Message::Layout(LayoutMessage::AddTab(
+        stack,
+        PanelKind::NowPlaying,
+    )));
+    let _ = app.update(Message::Layout(LayoutMessage::Split(
+        pane(&app, PanelKind::Main),
+        SplitAxis::Column,
+    )));
+    assert_eq!(spec_and_toasts(&app), (spec, toasts + 2));
+    assert!(PaneLayout::parse(&app.settings.pane_layout).is_ok());
+}
