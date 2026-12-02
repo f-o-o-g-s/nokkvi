@@ -39,7 +39,7 @@ The content area (under the top chrome, above the player bar, right of the side 
 
 ## The browsing panel and the queue's panel
 
-- The Ctrl+E browsing panel splits whatever pane the queue is in. Its library tabs leave out a view that is on screen in a pane (`browsing_tab_allowed`), `reconcile_browsing_tab` moves it off one that just got a pane, and a jump lands in it only from the queue and onto a tab it may show (`jump_lands_in_browsing_pane`).
+- The Ctrl+E browsing panel splits whatever pane the queue is in, where that pane is at least `SPLIT_IN_PANE_MIN_WIDTH` wide (`queue_pane_fits_split`). In a narrower one the split view takes the whole content area while the queue has the keyboard (`split_zoomed`, a term of `layout_active`), and the panel closes when the keyboard leaves the queue (`close_zoomed_split`), so a later click on the queue's pane shows the panes. `split_view_active` and `queue_pane_width` both read the same test: the queue is sized for sharing only where the split is drawn. Its library tabs leave out a view that is on screen in a pane (`browsing_tab_allowed`), `reconcile_browsing_tab` moves it off one that just got a pane, and a jump lands in it only from the queue and onto a tab it may show (`jump_lands_in_browsing_pane`).
 - Only the panel's own tab turns a play into an add: `library_play_adds_to_queue(view)`, `redirect_play_to_queue_in_browsing_panel(view, ..)` and `play_selection_task(view, ..)` take the view the action came from.
 - The Now Playing panel is the queue's artwork panel in a pane of its own (`now_playing_panel(false)`, Theater Mode's panel with `true`): while it is on screen the queue draws no artwork column (`QueueChromeInputs::show_artwork`).
 

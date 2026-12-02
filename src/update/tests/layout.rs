@@ -22,6 +22,14 @@ fn app_with_layout(view: View, spec: &str) -> crate::Nokkvi {
     app
 }
 
+/// [`app_with_layout`] in a window wide enough for the queue's pane to hold
+/// the browsing panel beside the queue (`SPLIT_IN_PANE_MIN_WIDTH`).
+fn wide_app_with_layout(view: View, spec: &str) -> crate::Nokkvi {
+    let mut app = app_with_layout(view, spec);
+    let _ = app.handle_window_resized(2400.0, 900.0);
+    app
+}
+
 fn pane(app: &crate::Nokkvi, kind: PanelKind) -> iced::widget::pane_grid::Pane {
     app.layout.pane_of(kind).expect("the layout has the panel")
 }
@@ -580,7 +588,7 @@ fn a_step_in_any_pane_steers_the_big_panel() {
 
 #[test]
 fn the_split_view_opens_beside_a_pinned_queue() {
-    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    let mut app = wide_app_with_layout(View::Albums, "row(50, main, queue)");
     app.browsing_panel = Some(BrowsingPanel {
         active_view: BrowsingView::Songs,
     });
@@ -594,7 +602,7 @@ fn the_split_view_opens_beside_a_pinned_queue() {
 
 #[test]
 fn the_browsing_panel_leaves_out_a_view_that_has_a_pane() {
-    let mut app = app_with_layout(View::Songs, "row(50, main, queue)");
+    let mut app = wide_app_with_layout(View::Songs, "row(50, main, queue)");
     let _ = app.handle_switch_view(View::Queue);
 
     // Songs is in the main pane: the panel opens on the next tab it may show.
@@ -614,7 +622,7 @@ fn the_browsing_panel_leaves_out_a_view_that_has_a_pane() {
 
 #[test]
 fn the_browsing_panel_moves_off_a_tab_the_main_pane_opens() {
-    let mut app = app_with_layout(View::Harbour, "row(50, main, queue)");
+    let mut app = wide_app_with_layout(View::Harbour, "row(50, main, queue)");
     app.browsing_panel = Some(BrowsingPanel {
         active_view: BrowsingView::Albums,
     });
@@ -636,7 +644,7 @@ fn every_tab_shows_without_panes() {
 
 #[test]
 fn only_the_panels_own_tab_adds_instead_of_playing() {
-    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    let mut app = wide_app_with_layout(View::Albums, "row(50, main, queue)");
     app.browsing_panel = Some(BrowsingPanel {
         active_view: BrowsingView::Songs,
     });
@@ -649,7 +657,7 @@ fn only_the_panels_own_tab_adds_instead_of_playing() {
 
 #[test]
 fn a_jump_lands_in_the_panel_only_from_the_queue_and_onto_a_free_tab() {
-    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    let mut app = wide_app_with_layout(View::Albums, "row(50, main, queue)");
     app.browsing_panel = Some(BrowsingPanel {
         active_view: BrowsingView::Songs,
     });
@@ -661,6 +669,73 @@ fn a_jump_lands_in_the_panel_only_from_the_queue_and_onto_a_free_tab() {
     assert!(app.jump_lands_in_browsing_pane(View::Artists));
     // Albums has the main pane, so a jump to it goes there.
     assert!(!app.jump_lands_in_browsing_pane(View::Albums));
+}
+
+#[test]
+fn a_narrow_queue_pane_opens_the_split_view_over_the_panes() {
+    // 1200 px wide: the queue's half is far under what the split needs.
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    let _ = app.handle_switch_view(View::Queue);
+    assert!(!app.queue_pane_fits_split());
+
+    let _ = app.handle_toggle_browsing_panel();
+
+    // The split view has the whole content area, as it has without panes.
+    assert!(app.split_zoomed());
+    assert!(!app.layout_active());
+    assert!(app.split_view_active());
+    assert_eq!(app.view_box(View::Queue), app.full_content_box());
+    // No pane is drawn, so every tab may show.
+    assert!(app.browsing_tab_allowed(BrowsingView::Albums));
+
+    // Closing it brings the panes back.
+    let _ = app.handle_toggle_browsing_panel();
+    assert!(app.layout_active());
+    assert!(!app.split_view_active());
+}
+
+#[test]
+fn the_zoomed_split_view_closes_when_the_keyboard_leaves_the_queue() {
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    let _ = app.handle_switch_view(View::Queue);
+    let _ = app.handle_toggle_browsing_panel();
+    assert!(app.split_zoomed());
+
+    let _ = app.handle_switch_view(View::Albums);
+
+    // The panes are back and the panel is gone: a click on the queue's pane
+    // must not throw the full-size split view up again.
+    assert!(app.browsing_panel.is_none());
+    assert!(app.layout_active());
+    let _ = app.handle_switch_view(View::Queue);
+    assert!(app.layout_active());
+}
+
+#[test]
+fn a_narrow_queue_pane_draws_the_queue_alone_while_another_pane_has_the_keyboard() {
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    // A panel left open (a session-long toggle) with the keyboard elsewhere.
+    app.browsing_panel = Some(BrowsingPanel {
+        active_view: BrowsingView::Songs,
+    });
+
+    assert!(app.layout_active());
+    assert!(!app.split_view_active());
+    assert_eq!(app.queue_pane_width(), app.view_box(View::Queue).width);
+}
+
+#[test]
+fn the_layout_editor_closes_a_zoomed_split_view() {
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    let _ = app.handle_switch_view(View::Queue);
+    let _ = app.handle_toggle_browsing_panel();
+    assert!(app.split_zoomed());
+
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+
+    assert!(app.layout.editing);
+    assert!(app.browsing_panel.is_none());
+    assert!(app.layout_active());
 }
 
 // ============================================================================

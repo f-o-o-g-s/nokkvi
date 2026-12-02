@@ -33,6 +33,11 @@ pub(crate) struct OnScreen {
     pub now_playing: bool,
 }
 
+/// The narrowest pane the queue shares with the browsing panel. Below it the
+/// two would get a few hundred pixels between them, so the split view opens
+/// over the panes instead ([`Nokkvi::split_zoomed`]).
+pub(crate) const SPLIT_IN_PANE_MIN_WIDTH: f32 = 900.0;
+
 /// How long a divider must rest before its drag is saved and the panes'
 /// artwork is fetched for their new sizes.
 const RESIZE_SETTLE: Duration = Duration::from_millis(350);
@@ -51,6 +56,56 @@ impl Nokkvi {
         (!self.layout.is_single() || self.layout.editing)
             && !matches!(self.current_view, View::Settings | View::PlaylistEditor)
             && self.layout_fits()
+            && !self.split_zoomed()
+    }
+
+    /// Width of the pane the queue shows in under the layout: its own when it
+    /// is pinned, else the main pane's. Read straight off the grid, so it
+    /// holds whether or not the grid is what is drawn right now.
+    fn queue_pane_region_width(&self) -> Option<f32> {
+        let pinned = PanelKind::View(nokkvi_data::types::pane_layout::PaneView::Queue);
+        let host = if self.layout.has(pinned) {
+            pinned
+        } else {
+            PanelKind::Main
+        };
+        let pane = self.layout.pane_of(host)?;
+        self.layout
+            .regions(self.layout_grid_size())
+            .get(&pane)
+            .map(|region| region.width)
+    }
+
+    /// Whether the queue's pane is wide enough to share with the browsing
+    /// panel ([`SPLIT_IN_PANE_MIN_WIDTH`]).
+    pub(crate) fn queue_pane_fits_split(&self) -> bool {
+        self.queue_pane_region_width()
+            .is_some_and(|width| width >= SPLIT_IN_PANE_MIN_WIDTH)
+    }
+
+    /// Whether the split view has taken the whole content area from the
+    /// panes: the browsing panel is open, the keyboard is on the queue, and
+    /// the queue's pane is too narrow to hold both. The library browser then
+    /// opens full-size, as it does without panes, and the panes come back
+    /// when it closes or the keyboard leaves the queue
+    /// ([`Self::close_zoomed_split`]).
+    pub(crate) fn split_zoomed(&self) -> bool {
+        self.browsing_panel.is_some()
+            && self.playlist_editor.is_none()
+            && self.current_view == View::Queue
+            && (!self.layout.is_single() || self.layout.editing)
+            && !self.queue_pane_fits_split()
+    }
+
+    /// The keyboard left the queue while the split view was zoomed over the
+    /// panes (`was_zoomed` is [`Self::split_zoomed`] from before the move):
+    /// close the browsing panel, so coming back to the queue shows the panes
+    /// and not the full-size split again.
+    pub(crate) fn close_zoomed_split(&mut self, was_zoomed: bool) {
+        if was_zoomed && !self.split_zoomed() && self.browsing_panel.is_some() {
+            debug!(" [LAYOUT] the zoomed split view closes with the queue's focus");
+            self.close_browsing_panel();
+        }
     }
 
     /// Whether the content area gives every pane its minimum size. In a
@@ -415,6 +470,10 @@ impl Nokkvi {
         } else {
             Task::none()
         };
+        // A split view zoomed over the panes would hide the editor.
+        if self.split_zoomed() {
+            self.close_browsing_panel();
+        }
         self.layout.editing = true;
         self.open_menu = None;
         if !self.layout_fits() {

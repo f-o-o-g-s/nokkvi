@@ -44,6 +44,7 @@ All notable changes to this project will be documented in this file.
 - In a window too small for its panes, the focused view fills the window until it grows.
 - A play started from a pane beside the queue keeps the keyboard in that pane.
 - Settings → Interface → Edit Layout… opens the layout editor.
+- With the queue in a narrow pane, the library browser and Find Similar open full-size, and the panes return when it closes.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

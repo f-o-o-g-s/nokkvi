@@ -176,6 +176,14 @@ impl Nokkvi {
         self.similar_page.common.reset_reveal_locks();
     }
 
+    /// Close the browsing panel: the keyboard goes back to the queue, and the
+    /// headers that unmount with it drop their reveal locks.
+    pub(crate) fn close_browsing_panel(&mut self) {
+        self.browsing_panel = None;
+        self.pane_focus = PaneFocus::Queue;
+        self.clear_browsing_panel_reveal_locks();
+    }
+
     /// Toggle the browsing panel on/off while on Queue view.
     ///
     /// When in playlist edit mode, the panel cannot be closed (use Discard/Save).
@@ -195,9 +203,7 @@ impl Nokkvi {
 
         if self.browsing_panel.is_some() {
             info!(" [BROWSE] Closing browsing panel");
-            self.browsing_panel = None;
-            self.pane_focus = PaneFocus::Queue;
-            self.clear_browsing_panel_reveal_locks();
+            self.close_browsing_panel();
             Task::none()
         } else {
             info!(" [BROWSE] Opening browsing panel");

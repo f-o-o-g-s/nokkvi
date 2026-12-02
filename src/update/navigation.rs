@@ -582,6 +582,7 @@ impl Nokkvi {
         // What the switch brings on screen besides `view` loads too: leaving
         // Settings uncovers every pane of the layout at once.
         let before = self.on_screen();
+        let was_zoomed = self.split_zoomed();
         // Close any open overlay menu — its anchor (cursor position, trigger
         // bounds) is tied to the previous view's layout.
         self.open_menu = None;
@@ -653,6 +654,7 @@ impl Nokkvi {
         // Play view select SFX for tab/hotkey switching
         self.sfx_engine.play(audio::SfxType::ViewSelect);
         self.current_view = view;
+        self.close_zoomed_split(was_zoomed);
         // With panes up, a view that is not pinned opens in the main pane; a
         // pinned one only took the keyboard. Either way the browsing panel's
         // tab must not show a view that is now on screen elsewhere.

@@ -90,7 +90,9 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
                 "Navigation",
             )
             .with_subtitle(
-                "Splits the window into panes. The main view keeps following the tabs; the                  queue, a library view or Now Playing can be pinned beside it, or pick a                  built-in layout. Ctrl+L opens it from any view.",
+                "Splits the window into panes. The main view keeps following the tabs; the \
+                 queue, a library view or Now Playing can be pinned beside it, or pick a \
+                 built-in layout. Ctrl+L opens it from any view.",
             ),
             "Press Enter",
             "Press Enter",

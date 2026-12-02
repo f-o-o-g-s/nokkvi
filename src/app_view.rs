@@ -1955,7 +1955,12 @@ impl Nokkvi {
     /// content pane. The render and `resync_slot_counts` both read this.
     pub(crate) fn queue_pane_width(&self) -> f32 {
         let host = self.view_box(View::Queue).width;
-        if self.queue_in_split_pane() {
+        // In a pane of the layout the queue shares its width only where the
+        // split view is drawn there (`split_view_active`): a pane too narrow
+        // for both draws the queue alone.
+        let shares =
+            self.queue_in_split_pane() && (!self.layout_active() || self.queue_pane_fits_split());
+        if shares {
             host * QUEUE_PANE_FRACTION
         } else {
             host
@@ -2022,9 +2027,14 @@ impl Nokkvi {
                 .playlist_editor
                 .as_ref()
                 .is_some_and(|editor| editor.rules_session().is_some());
+        // Beside the queue in a pane of the layout only where that pane has
+        // room for both; in a narrower one the split view takes the content
+        // area while the queue has the keyboard (`split_zoomed`).
         !rules_session
             && ((in_editor && self.browsing_panel.is_some())
-                || (self.view_on_screen(View::Queue) && self.queue_in_split_pane()))
+                || (self.view_on_screen(View::Queue)
+                    && self.queue_in_split_pane()
+                    && (!self.layout_active() || self.queue_pane_fits_split())))
     }
 
     /// Whether `page` renders in the browsing pane rather than the main view.
