@@ -171,6 +171,8 @@ pub enum GenresAction {
     NavigateAndExpandArtist(String), // artist_id - navigate to Artists and auto-expand
     /// The row's artist, for the Similar Artists modal (a row menu entry).
     SimilarArtists(crate::views::ArtistRef),
+    /// A mix like the rows a row menu's Instant Mix resolved.
+    InstantMix(crate::app_message::MixRequest),
     /// Persist a column-visibility toggle change. Root forwards to the
     /// settings service so the new value survives across launches.
     ColumnVisibilityChanged(GenresColumn, bool),
@@ -180,7 +182,7 @@ pub enum GenresAction {
 super::impl_has_common_action!(GenresAction {
     NavigateAndExpandArtist,
     NavigateAndExpandAlbum,
-    SimilarArtists
+    SimilarArtists,
 });
 
 impl Default for GenresPage {

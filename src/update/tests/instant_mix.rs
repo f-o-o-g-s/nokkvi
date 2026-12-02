@@ -419,6 +419,43 @@ fn a_request_names_one_row_and_counts_several() {
     assert!(
         matches!(&items[..], [BatchItem::Album(a), BatchItem::Album(b)] if a == "a" && b == "b")
     );
+    let queue = |rows: &[(&str, &str)]| {
+        MixRequest::for_queue_rows(
+            rows.iter()
+                .map(|(id, title)| ((*id).to_string(), (*title).to_string()))
+                .collect(),
+        )
+    };
+    assert_eq!(
+        queue(&[("q1", "Night Drive")]).expect("row").like,
+        "'Night Drive'"
+    );
+    assert_eq!(
+        queue(&[("q1", "A"), ("q2", "B")]).expect("rows").like,
+        "2 songs"
+    );
+    assert!(queue(&[]).is_none());
+}
+
+#[test]
+fn the_playing_track_mixes_from_the_queue_song_and_a_station_has_none() {
+    let mut app = test_app();
+    play_queue_song(&mut app, "q1", "Night Drive");
+    app.scrobble.current_song_id = Some("q1".into());
+    app.playback.title = "Night Drive".into();
+
+    let _ = app.instant_mix_for_playing_track();
+    assert_eq!(
+        building_toast(&app).as_deref(),
+        Some("Building an Instant Mix like 'Night Drive'…")
+    );
+
+    let mut app = test_app();
+    seed_radio_playback(&mut app);
+    app.scrobble.current_song_id = Some("q1".into());
+    let _ = app.instant_mix_for_playing_track();
+    assert!(!app.harbour.instant_mix_building);
+    assert_eq!(last_toast(&app).0, "No track is currently playing");
 }
 
 #[test]

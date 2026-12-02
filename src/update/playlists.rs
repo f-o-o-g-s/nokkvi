@@ -473,6 +473,9 @@ impl Nokkvi {
             views::PlaylistsAction::AddBatchToMix(seeds) => {
                 return self.add_seeds_to_mix(seeds);
             }
+            views::PlaylistsAction::InstantMix(request) => {
+                return self.start_instant_mix(request);
+            }
             views::PlaylistsAction::AddBatchToQueue(payload) => {
                 return self.add_or_insert_batch_to_queue_task(payload);
             }

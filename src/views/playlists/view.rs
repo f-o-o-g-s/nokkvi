@@ -113,35 +113,59 @@ fn playlists_create_dropdown_state(
     }
 }
 
-/// Build the full set of context menu entries for a playlist parent item.
+/// Build the full set of context menu entries for a playlist parent item,
+/// grouped like the other row menus: what plays now, what adds, editing,
+/// artwork, about the playlist, and Delete on its own at the end.
 pub(crate) fn playlist_context_entries(flags: PlaylistRowFlags) -> Vec<PlaylistContextEntry> {
-    use crate::widgets::context_menu::LibraryContextEntry;
-    let mut entries = vec![
-        PlaylistContextEntry::Library(LibraryContextEntry::AddToQueue),
-        PlaylistContextEntry::Library(LibraryContextEntry::AddToMix),
-        PlaylistContextEntry::Separator,
-    ];
+    use crate::widgets::context_menu::{LibraryContextEntry, join_groups};
     // Smart rows: no Tracks editor (its saves would 403) — owned smart
     // rows get Edit Rules… in its place; unowned smart rows get neither.
-    if !flags.is_smart {
-        entries.push(PlaylistContextEntry::EditPlaylist);
+    let edit: &[PlaylistContextEntry] = if !flags.is_smart {
+        &[
+            PlaylistContextEntry::EditPlaylist,
+            PlaylistContextEntry::Rename,
+        ]
     } else if flags.is_owned {
-        entries.push(PlaylistContextEntry::EditRules);
-    }
-    entries.push(PlaylistContextEntry::Rename);
-    entries.push(PlaylistContextEntry::Delete);
-    entries.push(PlaylistContextEntry::Separator);
-    entries.push(PlaylistContextEntry::SetCustomArtwork);
-    if flags.has_custom_art {
-        entries.push(PlaylistContextEntry::ResetArtwork);
-    }
-    entries.push(PlaylistContextEntry::Separator);
+        &[
+            PlaylistContextEntry::EditRules,
+            PlaylistContextEntry::Rename,
+        ]
+    } else {
+        &[PlaylistContextEntry::Rename]
+    };
+    let artwork: &[PlaylistContextEntry] = if flags.has_custom_art {
+        &[
+            PlaylistContextEntry::SetCustomArtwork,
+            PlaylistContextEntry::ResetArtwork,
+        ]
+    } else {
+        &[PlaylistContextEntry::SetCustomArtwork]
+    };
     // Smart rows are never append targets (D4) — no Set as Default.
-    if !flags.is_smart {
-        entries.push(PlaylistContextEntry::SetAsDefault);
-    }
-    entries.push(PlaylistContextEntry::Library(LibraryContextEntry::GetInfo));
-    entries
+    let about: &[PlaylistContextEntry] = if flags.is_smart {
+        &[PlaylistContextEntry::Library(LibraryContextEntry::GetInfo)]
+    } else {
+        &[
+            PlaylistContextEntry::SetAsDefault,
+            PlaylistContextEntry::Library(LibraryContextEntry::GetInfo),
+        ]
+    };
+    join_groups(
+        &[
+            &[PlaylistContextEntry::Library(
+                LibraryContextEntry::InstantMix,
+            )],
+            &[
+                PlaylistContextEntry::Library(LibraryContextEntry::AddToQueue),
+                PlaylistContextEntry::Library(LibraryContextEntry::AddToMix),
+            ],
+            edit,
+            artwork,
+            about,
+            &[PlaylistContextEntry::Delete],
+        ],
+        &PlaylistContextEntry::Separator,
+    )
 }
 
 /// Render a playlist context menu entry.

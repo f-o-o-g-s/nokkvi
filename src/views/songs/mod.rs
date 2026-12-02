@@ -162,6 +162,8 @@ pub enum SongsAction {
     TopSongs(String, Option<String>), // (artist, artist_id) - Find top songs by artist
     /// The row's artist, for the Similar Artists modal (a row menu entry).
     SimilarArtists(crate::views::ArtistRef),
+    /// A mix like the rows a row menu's Instant Mix resolved.
+    InstantMix(crate::app_message::MixRequest),
     CenterOnPlaying,
     NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter), // Navigate to target view and filter
     NavigateAndExpandAlbum(String), // album_id - navigate to Albums and auto-expand this album

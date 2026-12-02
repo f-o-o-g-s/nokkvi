@@ -116,6 +116,8 @@ pub enum SimilarAction {
     FindTopSongs(String, Option<String>), // (artist_name, artist_id)
     /// The row's artist, for the Similar Artists modal (a row menu entry).
     SimilarArtists(crate::views::ArtistRef),
+    /// A mix like the rows a row menu's Instant Mix resolved.
+    InstantMix(crate::app_message::MixRequest),
     /// User toggled a similar column's visibility — persist to config.toml.
     ColumnVisibilityChanged(SimilarColumn, bool),
     None,
@@ -285,6 +287,19 @@ impl SimilarPage {
                                 })
                             });
                             (Task::none(), SimilarAction::AddBatchToMix(seeds))
+                        }
+                        LibraryContextEntry::InstantMix => {
+                            let target_indices = self.common.get_batch_target_indices(clicked_idx);
+                            let seeds = super::expansion::build_trawl_seeds(target_indices, |i| {
+                                songs.get(i).map(|s| {
+                                    nokkvi_data::types::trawl::TrawlSeed::from_song(s.clone())
+                                })
+                            });
+                            (
+                                Task::none(),
+                                crate::app_message::MixRequest::from_seeds(seeds)
+                                    .map_or(SimilarAction::None, SimilarAction::InstantMix),
+                            )
                         }
                         LibraryContextEntry::Separator
                         // Shuffle Play is intentionally omitted from the Similar/Top Songs

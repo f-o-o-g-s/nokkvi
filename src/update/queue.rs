@@ -802,6 +802,9 @@ impl Nokkvi {
                     }));
                 }
             }
+            QueueAction::InstantMix(request) => {
+                return self.start_instant_mix(request);
+            }
             QueueAction::SimilarArtists(index) => {
                 let rows = filtered_owned
                     .as_deref()

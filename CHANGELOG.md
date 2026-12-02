@@ -20,11 +20,20 @@ All notable changes to this project will be documented in this file.
 - Song change notifications are marked transient, which keeps them out of the history of desktops that honour it.
 - Private Mode shows no song change notifications.
 - `nokkvi now-playing` shows what's playing as a desktop notification, with every notification setting off and in Private Mode too.
+- Instant Mix in the right-click menus builds up to 50 songs like the row, replaces the queue with them and plays.
+- Song, album, artist, genre and playlist rows, an artist's section headers, Similar results, queue rows and the now-playing strip all offer Instant Mix.
+- Instant Mix on one song plays that song first, then the songs like it.
+- Instant Mix on the song that is playing keeps it playing and replaces the rest of the queue.
+- Instant Mix on a multi-selection builds one mix like up to five of the selected rows.
+- Album rows offer Find Similar in their right-click menu.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.
 - A toast says an Instant Mix is being built until it plays.
 - An Instant Mix that is ready after you started something else is dropped, where it replaced what you had just played.
+- The right-click menus are grouped by dividers: what plays now, what adds, what opens a panel, then what is about the row.
+- Delete Playlist and Delete Station sit last in their menus, under a divider of their own.
+- Top Songs shows a star in the library menus, as in the queue's menu.
 
 ### Fixed
 
@@ -48,6 +57,7 @@ All notable changes to this project will be documented in this file.
 - With Auto-Follow Playing off, sorting the queue centres the playing row when the same song is queued twice.
 - An Instant Mix that finds nothing no longer clears the Playing From header or stops a running queue load.
 - Instant Mix says when the server failed its requests, where it reported that no similar songs were found.
+- Add to Mix on a multi-selection in the Songs view adds every selected song, where it added only the clicked one.
 
 ### Removed
 

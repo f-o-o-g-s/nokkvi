@@ -44,12 +44,7 @@ impl ArtistsPage {
     /// Right-click entries for a release-type section header: the batch
     /// actions, which take the section's albums (see [`Self::parent_menu`]).
     pub(crate) fn section_menu() -> Vec<LibraryContextEntry> {
-        vec![
-            LibraryContextEntry::ShufflePlay,
-            LibraryContextEntry::AddToQueue,
-            LibraryContextEntry::AddToPlaylist,
-            LibraryContextEntry::AddToMix,
-        ]
+        crate::widgets::context_menu::batch_entries()
     }
 
     /// Build the view

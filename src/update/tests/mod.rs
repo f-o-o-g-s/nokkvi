@@ -46,6 +46,7 @@ mod lyrics;
 mod menus;
 mod milkdrop;
 mod milkdrop_picker;
+mod mix_menu;
 mod modals;
 mod mpris;
 mod panel_art;

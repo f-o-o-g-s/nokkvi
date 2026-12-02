@@ -577,7 +577,10 @@ fn a_selected_header_stands_for_its_albums_once_each() {
 #[test]
 fn every_section_header_menu_entry_acts_on_the_section() {
     for folded in [false, true] {
-        for entry in ArtistsPage::section_menu() {
+        let clickable = ArtistsPage::section_menu()
+            .into_iter()
+            .filter(|entry| !matches!(entry, LibraryContextEntry::Separator));
+        for entry in clickable {
             let mut app = app_with_albums(mixed());
             if folded {
                 let _ = app.handle_artists(ArtistsMessage::ToggleSection(EPS_HEADER));
@@ -601,6 +604,17 @@ fn every_section_header_menu_entry_acts_on_the_section() {
                         .collect();
                     assert_eq!(ids, want, "{entry:?} folded={folded}");
                 }
+                (LibraryContextEntry::InstantMix, ArtistsAction::InstantMix(request)) => {
+                    let crate::app_message::MixSeeds::Items(items) = &request.seeds else {
+                        panic!("library rows");
+                    };
+                    let ids: Vec<_> = items
+                        .iter()
+                        .map(|item| nokkvi_data::types::trawl::batch_item_key(item).1)
+                        .collect();
+                    assert_eq!(ids, want, "{entry:?} folded={folded}");
+                    assert_eq!(request.like, "2 albums");
+                }
                 _ => panic!("header menu entry {entry:?} gave {action:?}"),
             }
         }
@@ -613,6 +627,8 @@ fn the_header_menu_offers_only_entries_a_section_can_take() {
         ArtistsPage::section_menu().as_slice(),
         [
             LibraryContextEntry::ShufflePlay,
+            LibraryContextEntry::InstantMix,
+            LibraryContextEntry::Separator,
             LibraryContextEntry::AddToQueue,
             LibraryContextEntry::AddToPlaylist,
             LibraryContextEntry::AddToMix,

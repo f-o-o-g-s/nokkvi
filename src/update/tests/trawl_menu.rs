@@ -145,6 +145,36 @@ fn songs_menu_add_to_mix_seeds_the_crate() {
     assert_eq!(app.trawl.mix.seeds[0].sublabel, "Burial");
 }
 
+/// The Songs arm resolved the selection twice, and the first pass clears
+/// it: a multi-selection added only the clicked song.
+#[test]
+fn songs_menu_add_to_mix_takes_the_whole_selection() {
+    let mut app = test_app();
+    crate::test_helpers::seed_songs(
+        &mut app,
+        vec![
+            make_song("s1", "One", "A"),
+            make_song("s2", "Two", "B"),
+            make_song("s3", "Three", "C"),
+        ],
+    );
+    let page = &mut app.songs_page.common;
+    page.handle_selection_toggle(0, 3);
+    page.handle_selection_toggle(2, 3);
+
+    let _ = app.update(Message::Songs(
+        crate::views::SongsMessage::ContextMenuAction(2, LibraryContextEntry::AddToMix),
+    ));
+
+    assert_eq!(
+        crate_keys(&app),
+        vec![
+            (TrawlSeedKind::Song, "s1".to_string()),
+            (TrawlSeedKind::Song, "s3".to_string()),
+        ]
+    );
+}
+
 #[test]
 fn queue_menu_add_to_mix_seeds_the_crate() {
     let mut app = test_app();

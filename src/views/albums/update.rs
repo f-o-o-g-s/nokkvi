@@ -77,6 +77,12 @@ impl AlbumsPage {
                     .map(Self::trawl_seed)
                     .collect(),
             ),
+            (Entry::InstantMix, _) => crate::app_message::MixRequest::from_seeds(
+                self.menu_targets(clicked_idx, albums)
+                    .map(Self::trawl_seed)
+                    .collect(),
+            )
+            .map_or(AlbumsAction::None, AlbumsAction::InstantMix),
             (Entry::GetInfo, Some(SlotListEntry::Parent(album))) => {
                 AlbumsAction::ShowInfo(Box::new(self.album_info_item(album)))
             }

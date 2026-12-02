@@ -372,6 +372,9 @@ impl Nokkvi {
             SongsAction::AddBatchToMix(seeds) => {
                 return self.add_seeds_to_mix(seeds);
             }
+            SongsAction::InstantMix(request) => {
+                return self.start_instant_mix(request);
+            }
             SongsAction::AddBatchToPlaylist(payload) => {
                 // Wait! To add to playlist we need a flat list of `song_ids`.
                 // Currently `fetch_playlists_for_add_to_playlist` takes a `Vec<String>` of song_ids!

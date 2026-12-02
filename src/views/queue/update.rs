@@ -355,6 +355,20 @@ impl QueuePage {
                         (Task::none(), QueueAction::AddToMix(seeds))
                     }
                 }
+                QueueContextEntry::InstantMix => {
+                    let target_indices = self.common.evaluate_context_menu(clicked_idx);
+                    self.common.clear_multi_selection();
+                    let rows = target_indices
+                        .iter()
+                        .filter_map(|&idx| queue_songs.get(idx))
+                        .map(|row| (row.id.clone(), row.title.clone()))
+                        .collect();
+                    (
+                        Task::none(),
+                        crate::app_message::MixRequest::for_queue_rows(rows)
+                            .map_or(QueueAction::None, QueueAction::InstantMix),
+                    )
+                }
                 QueueContextEntry::Separator => (Task::none(), QueueAction::None),
                 // A whole-queue action: neither the clicked row nor the
                 // selection narrows it, and the selection's indices shift.

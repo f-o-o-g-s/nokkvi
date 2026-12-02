@@ -514,6 +514,10 @@ impl RadiosPage {
                                             s.name.clone(),
                                         )
                                     }
+                                    // A divider is no button and never asks.
+                                    crate::widgets::context_menu::RadioContextEntry::Separator => {
+                                        RadiosMessage::NoOp
+                                    }
                                 },
                             )
                         }

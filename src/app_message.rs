@@ -940,7 +940,7 @@ pub enum FindMessage {
 /// What an Instant Mix is asked to be like: the rows the user picked, and
 /// the words a toast names them with.
 #[derive(Debug, Clone)]
-pub(crate) struct MixRequest {
+pub struct MixRequest {
     pub seeds: MixSeeds,
     /// What follows "like" in a toast: one row by its quoted name
     /// (`'Blue Train'`), several by count (`3 albums`).
@@ -949,7 +949,7 @@ pub(crate) struct MixRequest {
 
 /// The rows an Instant Mix is built from.
 #[derive(Debug, Clone)]
-pub(crate) enum MixSeeds {
+pub enum MixSeeds {
     /// Library rows of any kind: songs, albums, artists, genres, playlists.
     Items(Vec<nokkvi_data::types::batch::BatchItem>),
     /// Queue songs by id. The UI holds only projected queue rows; the
@@ -1014,6 +1014,20 @@ impl MixRequest {
             seeds: MixSeeds::QueueSongs(vec![song_id]),
             like: format!("'{title}'"),
         }
+    }
+
+    /// A request for the queue rows a menu resolved, as `(song id, title)`.
+    /// No rows, no request.
+    pub(crate) fn for_queue_rows(rows: Vec<(String, String)>) -> Option<Self> {
+        let like = match &rows[..] {
+            [] => return None,
+            [(_, title)] => format!("'{title}'"),
+            _ => nokkvi_data::utils::noun::Noun::SONG.count(rows.len()),
+        };
+        Some(Self {
+            seeds: MixSeeds::QueueSongs(rows.into_iter().map(|(id, _)| id).collect()),
+            like,
+        })
     }
 }
 

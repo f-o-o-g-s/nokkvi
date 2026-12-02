@@ -884,28 +884,9 @@ impl QueuePage {
                 SongListRowEvent::ToggleLove(i) => QueueMessage::ClickToggleStar(i),
             },
             move |slot_button, item_idx| {
-                // Wrap in the queue's row context menu. Remove Duplicates and
-                // Save Queue as Playlist act on the whole queue, not the row.
+                // Wrap in the queue's row context menu (`queue_row_entries`).
                 use crate::widgets::context_menu::{context_menu, menu_button, menu_separator};
-                let entries = vec![
-                    QueueContextEntry::Play,
-                    QueueContextEntry::PlayNext,
-                    QueueContextEntry::Separator,
-                    QueueContextEntry::RemoveFromQueue,
-                    QueueContextEntry::RemoveDuplicates,
-                    QueueContextEntry::Separator,
-                    QueueContextEntry::AddToPlaylist,
-                    QueueContextEntry::AddToMix,
-                    QueueContextEntry::SaveAsPlaylist,
-                    QueueContextEntry::Separator,
-                    QueueContextEntry::OpenBrowsingPanel,
-                    QueueContextEntry::Separator,
-                    QueueContextEntry::GetInfo,
-                    QueueContextEntry::ShowInFolder,
-                    QueueContextEntry::FindSimilar,
-                    QueueContextEntry::TopSongs,
-                    QueueContextEntry::SimilarArtists,
-                ];
+                let entries = super::queue_row_entries();
 
                 let cm_id = crate::app_message::ContextMenuId::QueueRow(item_idx);
                 let (cm_open, cm_position) =
@@ -923,6 +904,14 @@ impl QueuePage {
                             Some("assets/icons/list-end.svg"),
                             "Play Next",
                             QueueMessage::ContextMenuAction(item_idx, QueueContextEntry::PlayNext),
+                        ),
+                        QueueContextEntry::InstantMix => menu_button(
+                            Some(crate::widgets::context_menu::INSTANT_MIX_ICON),
+                            crate::widgets::context_menu::INSTANT_MIX_LABEL,
+                            QueueMessage::ContextMenuAction(
+                                item_idx,
+                                QueueContextEntry::InstantMix,
+                            ),
                         ),
                         QueueContextEntry::RemoveFromQueue => menu_button(
                             Some("assets/icons/trash-2.svg"),
@@ -992,7 +981,7 @@ impl QueuePage {
                             ),
                         ),
                         QueueContextEntry::TopSongs => menu_button(
-                            Some("assets/icons/star.svg"),
+                            Some(crate::widgets::context_menu::TOP_SONGS_ICON),
                             "Top Songs",
                             QueueMessage::ContextMenuAction(item_idx, QueueContextEntry::TopSongs),
                         ),

@@ -129,14 +129,26 @@ impl SongsPage {
 
                 use crate::widgets::context_menu::LibraryContextEntry;
 
+                // Resolved once: the call clears the selection, so a second
+                // one sees only the clicked row.
                 let target_indices = self.common.get_batch_target_indices(clicked_idx);
 
-                let payload = super::super::expansion::build_batch_payload(target_indices, |i| {
-                    songs.get(i).map(|s| {
-                        let item: nokkvi_data::types::song::Song = s.clone().into();
-                        BatchItem::Song(Box::new(item))
+                let payload =
+                    super::super::expansion::build_batch_payload(target_indices.clone(), |i| {
+                        songs.get(i).map(|s| {
+                            let item: nokkvi_data::types::song::Song = s.clone().into();
+                            BatchItem::Song(Box::new(item))
+                        })
+                    });
+                // The same rows with their names, for the crate's chips and
+                // an Instant Mix's toast.
+                let seeds = || {
+                    super::super::expansion::build_trawl_seeds(target_indices.clone(), |i| {
+                        songs.get(i).map(|s| {
+                            nokkvi_data::types::trawl::TrawlSeed::from_song(s.clone().into())
+                        })
                     })
-                });
+                };
 
                 if let Some(song) = songs.get(clicked_idx) {
                     match entry {
@@ -183,17 +195,13 @@ impl SongsPage {
                             )),
                         ),
                         LibraryContextEntry::AddToMix => {
-                            let target_indices = self.common.get_batch_target_indices(clicked_idx);
-                            let seeds =
-                                super::super::expansion::build_trawl_seeds(target_indices, |i| {
-                                    songs.get(i).map(|s| {
-                                        nokkvi_data::types::trawl::TrawlSeed::from_song(
-                                            s.clone().into(),
-                                        )
-                                    })
-                                });
-                            (Task::none(), SongsAction::AddBatchToMix(seeds))
+                            (Task::none(), SongsAction::AddBatchToMix(seeds()))
                         }
+                        LibraryContextEntry::InstantMix => (
+                            Task::none(),
+                            crate::app_message::MixRequest::from_seeds(seeds())
+                                .map_or(SongsAction::None, SongsAction::InstantMix),
+                        ),
                         LibraryContextEntry::Separator
                         | LibraryContextEntry::ReplaceQueueWithAllFound
                         | LibraryContextEntry::AddAllFoundToQueue

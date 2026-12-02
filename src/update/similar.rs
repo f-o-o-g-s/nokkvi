@@ -98,6 +98,7 @@ impl Nokkvi {
             SimilarAction::SimilarArtists(artist) => {
                 self.open_similar_artists_modal(artist.id, artist.name)
             }
+            SimilarAction::InstantMix(request) => self.start_instant_mix(request),
             SimilarAction::ColumnVisibilityChanged(col, value) => {
                 self.persist_column_visibility(col, value)
             }

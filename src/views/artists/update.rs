@@ -188,6 +188,10 @@ impl ArtistsPage {
             (Entry::AddToMix, _) => {
                 ArtistsAction::AddBatchToMix(self.menu_seeds(clicked_idx, artists))
             }
+            (Entry::InstantMix, _) => {
+                crate::app_message::MixRequest::from_seeds(self.menu_seeds(clicked_idx, artists))
+                    .map_or(ArtistsAction::None, ArtistsAction::InstantMix)
+            }
             (Entry::GetInfo, Some(SlotListEntry::Parent(artist))) => {
                 ArtistsAction::ShowInfo(Box::new(InfoModalItem::from_artist_view_data(artist)))
             }

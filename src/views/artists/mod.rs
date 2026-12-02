@@ -220,6 +220,8 @@ pub enum ArtistsAction {
     TopSongs(String, Option<String>), // (artist_name, artist_id) - open similar tab for top songs
     /// The row's artist, for the Similar Artists modal (a row menu entry).
     SimilarArtists(crate::views::ArtistRef),
+    /// A mix like the rows a row menu's Instant Mix resolved.
+    InstantMix(crate::app_message::MixRequest),
     CenterOnPlaying,
     NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter),
     ColumnVisibilityChanged(ArtistsColumn, bool),
@@ -238,7 +240,7 @@ pub enum ArtistsAction {
 super::impl_has_common_action!(ArtistsAction {
     NavigateAndExpandAlbum,
     NavigateAndExpandArtist,
-    SimilarArtists
+    SimilarArtists,
 });
 
 impl Default for ArtistsPage {

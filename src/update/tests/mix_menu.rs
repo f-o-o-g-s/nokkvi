@@ -1,0 +1,402 @@
+//! "Instant Mix" row-menu drift guards: one test per view lane, driven
+//! through the FULL dispatcher (`app.update`) so each covers the whole
+//! chain: the view's ContextMenuAction arm, its Action variant, the root
+//! routing, `start_instant_mix`. The build's sticky toast names what the
+//! lane asked for, so a lane that resolved the wrong row (or none) is red.
+//!
+//! The menus themselves are pinned here too: where the entry sits, and that
+//! every menu's dividers separate groups and nothing else.
+
+use crate::{
+    Message, Nokkvi,
+    test_helpers::{make_album, make_artist, make_genre, make_queue_song, make_song, test_app},
+    update::instant_mix::BUILDING_TOAST_KEY,
+    views::{playlists::PlaylistContextEntry, queue::QueueContextEntry},
+    widgets::context_menu::{LibraryContextEntry, RadioContextEntry, StripContextEntry},
+};
+
+/// What the running build was asked for: the sticky toast's text after
+/// "like", or `None` when no build started.
+fn building(app: &Nokkvi) -> Option<String> {
+    let toast = app
+        .toast
+        .toasts
+        .iter()
+        .find(|t| t.key.as_deref() == Some(BUILDING_TOAST_KEY))?;
+    assert!(
+        app.harbour.instant_mix_building,
+        "the flag follows the toast"
+    );
+    Some(
+        toast
+            .message
+            .trim_start_matches("Building an Instant Mix like ")
+            .trim_end_matches('…')
+            .to_string(),
+    )
+}
+
+fn playlist(id: &str, name: &str) -> nokkvi_data::backend::playlists::PlaylistUIViewData {
+    super::playlists::playlist_row(id, name, false)
+}
+
+// ---- One lane per view -------------------------------------------------------
+
+#[test]
+fn albums_menu_instant_mix_asks_for_the_album() {
+    let mut app = test_app();
+    crate::test_helpers::seed_albums(&mut app, vec![make_album("al1", "Loveless", "MBV")]);
+
+    let _ = app.update(Message::Albums(
+        crate::views::AlbumsMessage::ContextMenuAction(0, LibraryContextEntry::InstantMix),
+    ));
+
+    assert_eq!(building(&app).as_deref(), Some("'Loveless'"));
+}
+
+#[test]
+fn artists_menu_instant_mix_asks_for_the_artist() {
+    let mut app = test_app();
+    crate::test_helpers::seed_artists(&mut app, vec![make_artist("ar1", "Burial")]);
+
+    let _ = app.update(Message::Artists(
+        crate::views::ArtistsMessage::ContextMenuAction(0, LibraryContextEntry::InstantMix),
+    ));
+
+    assert_eq!(building(&app).as_deref(), Some("'Burial'"));
+}
+
+#[test]
+fn genres_menu_instant_mix_asks_for_the_genre() {
+    let mut app = test_app();
+    crate::test_helpers::seed_genres(&mut app, vec![make_genre("g1", "Phonk")]);
+
+    let _ = app.update(Message::Genres(
+        crate::views::GenresMessage::ContextMenuAction(0, LibraryContextEntry::InstantMix),
+    ));
+
+    assert_eq!(building(&app).as_deref(), Some("'Phonk'"));
+}
+
+#[test]
+fn playlists_menu_instant_mix_asks_for_the_playlist() {
+    let mut app = test_app();
+    app.library
+        .playlists
+        .append_page(vec![playlist("p1", "Night Drive")], 1);
+
+    let _ = app.update(Message::Playlists(
+        crate::views::PlaylistsMessage::PlaylistContextAction(
+            0,
+            PlaylistContextEntry::Library(LibraryContextEntry::InstantMix),
+        ),
+    ));
+
+    assert_eq!(building(&app).as_deref(), Some("'Night Drive'"));
+}
+
+#[test]
+fn songs_menu_instant_mix_asks_for_the_song() {
+    let mut app = test_app();
+    crate::test_helpers::seed_songs(&mut app, vec![make_song("s1", "Archangel", "Burial")]);
+
+    let _ = app.update(Message::Songs(
+        crate::views::SongsMessage::ContextMenuAction(0, LibraryContextEntry::InstantMix),
+    ));
+
+    assert_eq!(building(&app).as_deref(), Some("'Archangel'"));
+}
+
+#[test]
+fn similar_menu_instant_mix_asks_for_the_song() {
+    let mut app = test_app();
+    app.similar_songs = Some(crate::state::SimilarSongsState {
+        songs: vec![make_song("s1", "Archangel", "Burial").into()],
+        source: crate::state::SimilarSource::SimilarTo("Seed".into()),
+        loading: false,
+    });
+
+    let _ = app.update(Message::Similar(
+        crate::views::SimilarMessage::ContextMenuAction(0, LibraryContextEntry::InstantMix),
+    ));
+
+    assert_eq!(building(&app).as_deref(), Some("'Archangel'"));
+}
+
+#[test]
+fn queue_menu_instant_mix_asks_for_the_row() {
+    let mut app = test_app();
+    app.library.queue_songs = vec![make_queue_song("q1", "Nightcrawler", "Soudiere", "Trilogy")];
+
+    let _ = app.handle_queue(crate::views::QueueMessage::ContextMenuAction(
+        0,
+        QueueContextEntry::InstantMix,
+    ));
+
+    assert_eq!(building(&app).as_deref(), Some("'Nightcrawler'"));
+}
+
+#[test]
+fn strip_menu_instant_mix_asks_for_the_playing_song() {
+    let mut app = test_app();
+    app.scrobble.current_song_id = Some("q1".into());
+    app.playback.title = "Nightcrawler".into();
+
+    let _ = app.update(Message::StripContextAction(StripContextEntry::InstantMix));
+
+    assert_eq!(building(&app).as_deref(), Some("'Nightcrawler'"));
+}
+
+// ---- A selection is one mix --------------------------------------------------
+
+#[test]
+fn a_multi_selection_is_one_mix() {
+    let mut app = test_app();
+    crate::test_helpers::seed_songs(
+        &mut app,
+        vec![
+            make_song("s1", "One", "A"),
+            make_song("s2", "Two", "B"),
+            make_song("s3", "Three", "C"),
+        ],
+    );
+    let page = &mut app.songs_page.common;
+    page.handle_selection_toggle(0, 3);
+    page.handle_selection_toggle(2, 3);
+
+    // Right-click a selected row: the selection is the mix.
+    let _ = app.update(Message::Songs(
+        crate::views::SongsMessage::ContextMenuAction(2, LibraryContextEntry::InstantMix),
+    ));
+
+    assert_eq!(building(&app).as_deref(), Some("2 songs"));
+}
+
+#[test]
+fn a_row_outside_the_selection_is_mixed_alone() {
+    let mut app = test_app();
+    crate::test_helpers::seed_songs(
+        &mut app,
+        vec![
+            make_song("s1", "One", "A"),
+            make_song("s2", "Two", "B"),
+            make_song("s3", "Three", "C"),
+        ],
+    );
+    let page = &mut app.songs_page.common;
+    page.handle_selection_toggle(0, 3);
+    page.handle_selection_toggle(2, 3);
+
+    let _ = app.update(Message::Songs(
+        crate::views::SongsMessage::ContextMenuAction(1, LibraryContextEntry::InstantMix),
+    ));
+
+    assert_eq!(building(&app).as_deref(), Some("'Two'"));
+}
+
+#[test]
+fn a_queue_selection_is_one_mix() {
+    let mut app = test_app();
+    app.library.queue_songs = vec![
+        make_queue_song("q1", "One", "A", "X"),
+        make_queue_song("q2", "Two", "B", "Y"),
+    ];
+    let page = &mut app.queue_page.common;
+    page.handle_selection_toggle(0, 2);
+    page.handle_selection_toggle(1, 2);
+
+    let _ = app.handle_queue(crate::views::QueueMessage::ContextMenuAction(
+        1,
+        QueueContextEntry::InstantMix,
+    ));
+
+    assert_eq!(building(&app).as_deref(), Some("2 songs"));
+}
+
+// ---- The menus ---------------------------------------------------------------
+
+/// Whether `entries` separates groups and nothing else: no divider first,
+/// last, or next to another.
+fn dividers_are_clean<T>(entries: &[T], is_divider: impl Fn(&T) -> bool) -> bool {
+    let first_or_last =
+        entries.first().is_some_and(&is_divider) || entries.last().is_some_and(&is_divider);
+    let doubled = entries
+        .windows(2)
+        .any(|pair| is_divider(&pair[0]) && is_divider(&pair[1]));
+    !first_or_last && !doubled
+}
+
+fn library_menus() -> Vec<(&'static str, Vec<LibraryContextEntry>)> {
+    use crate::{
+        views::{AlbumsPage, ArtistsPage, GenresPage},
+        widgets::context_menu::{
+            playlist_child_entries, similar_entries, song_entries_with_folder,
+        },
+    };
+    vec![
+        ("album", AlbumsPage::parent_menu()),
+        ("album track", AlbumsPage::child_menu()),
+        ("artist", ArtistsPage::parent_menu()),
+        ("artist section", ArtistsPage::section_menu()),
+        ("artist album", ArtistsPage::child_menu()),
+        ("genre", GenresPage::parent_menu()),
+        ("genre album", GenresPage::child_menu()),
+        ("song", song_entries_with_folder()),
+        ("playlist track", playlist_child_entries(false)),
+        ("smart playlist track", playlist_child_entries(true)),
+        ("similar", similar_entries()),
+    ]
+}
+
+#[test]
+fn every_menu_divider_separates_two_groups() {
+    for (name, entries) in library_menus() {
+        assert!(
+            dividers_are_clean(&entries, |e| matches!(e, LibraryContextEntry::Separator)),
+            "{name}: {entries:?}"
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|e| matches!(e, LibraryContextEntry::Separator)),
+            "{name} reads as groups"
+        );
+    }
+    for bits in 0..8u8 {
+        let flags = crate::views::playlists::view::PlaylistRowFlags {
+            has_custom_art: bits & 1 != 0,
+            is_smart: bits & 2 != 0,
+            is_owned: bits & 4 != 0,
+        };
+        let entries = crate::views::playlists::view::playlist_context_entries(flags);
+        assert!(
+            dividers_are_clean(&entries, |e| matches!(e, PlaylistContextEntry::Separator)),
+            "playlist {flags:?}: {entries:?}"
+        );
+    }
+    let queue = crate::views::queue::queue_row_entries();
+    assert!(
+        dividers_are_clean(&queue, |e| matches!(e, QueueContextEntry::Separator)),
+        "queue: {queue:?}"
+    );
+    for flag in [false, true] {
+        let strip = crate::widgets::context_menu::strip_entries(flag);
+        assert!(
+            dividers_are_clean(&strip, |e| matches!(e, StripContextEntry::Separator)),
+            "strip ({flag}): {strip:?}"
+        );
+        let radio = crate::widgets::context_menu::radio_entries(flag);
+        assert!(
+            dividers_are_clean(&radio, |e| matches!(e, RadioContextEntry::Separator)),
+            "radio ({flag}): {radio:?}"
+        );
+    }
+}
+
+#[test]
+fn instant_mix_sits_right_under_shuffle_play() {
+    for (name, entries) in library_menus() {
+        let shuffle = entries
+            .iter()
+            .position(|e| matches!(e, LibraryContextEntry::ShufflePlay));
+        let mix = entries
+            .iter()
+            .position(|e| matches!(e, LibraryContextEntry::InstantMix))
+            .unwrap_or_else(|| panic!("{name} offers Instant Mix"));
+        match shuffle {
+            Some(shuffle) => assert_eq!(mix, shuffle + 1, "{name}: the plays-now group"),
+            // The Similar tab has no Shuffle Play; the mix is its own group.
+            None => assert_eq!(name, "similar"),
+        }
+    }
+}
+
+#[test]
+fn playlist_queue_and_strip_menus_offer_instant_mix() {
+    for bits in 0..8u8 {
+        let flags = crate::views::playlists::view::PlaylistRowFlags {
+            has_custom_art: bits & 1 != 0,
+            is_smart: bits & 2 != 0,
+            is_owned: bits & 4 != 0,
+        };
+        let entries = crate::views::playlists::view::playlist_context_entries(flags);
+        assert!(
+            matches!(
+                entries.first(),
+                Some(PlaylistContextEntry::Library(
+                    LibraryContextEntry::InstantMix
+                ))
+            ),
+            "{flags:?}: the plays-now group leads"
+        );
+        assert!(
+            matches!(entries.last(), Some(PlaylistContextEntry::Delete)),
+            "{flags:?}: Delete is last, on its own"
+        );
+    }
+    let queue = crate::views::queue::queue_row_entries();
+    assert!(
+        matches!(
+            queue[..4],
+            [
+                QueueContextEntry::Play,
+                QueueContextEntry::PlayNext,
+                QueueContextEntry::InstantMix,
+                QueueContextEntry::Separator
+            ]
+        ),
+        "{queue:?}"
+    );
+    for flag in [false, true] {
+        assert!(
+            crate::widgets::context_menu::strip_entries(flag)
+                .iter()
+                .any(|e| matches!(e, StripContextEntry::InstantMix))
+        );
+    }
+}
+
+#[test]
+fn album_rows_offer_find_similar() {
+    use crate::views::{AlbumsPage, ArtistsPage, GenresPage};
+    for (name, entries) in [
+        ("Albums", AlbumsPage::parent_menu()),
+        ("an artist's albums", ArtistsPage::child_menu()),
+        ("a genre's albums", GenresPage::child_menu()),
+    ] {
+        assert!(
+            entries
+                .iter()
+                .any(|e| matches!(e, LibraryContextEntry::FindSimilar)),
+            "{name}: the handler was always there, the entry was not"
+        );
+    }
+}
+
+#[test]
+fn a_destructive_entry_is_the_last_group() {
+    use crate::widgets::context_menu::{playlist_child_entries, radio_entries};
+    let tracks = playlist_child_entries(false);
+    assert!(matches!(
+        tracks[tracks.len() - 2..],
+        [
+            LibraryContextEntry::Separator,
+            LibraryContextEntry::RemoveFromPlaylist
+        ]
+    ));
+    for flag in [false, true] {
+        let radio = radio_entries(flag);
+        assert!(matches!(
+            radio[radio.len() - 2..],
+            [RadioContextEntry::Separator, RadioContextEntry::Delete]
+        ));
+    }
+}
+
+#[test]
+fn join_groups_skips_empty_groups() {
+    use crate::widgets::context_menu::join_groups;
+    assert_eq!(join_groups(&[&[1, 2], &[], &[3]], &0), vec![1, 2, 0, 3]);
+    assert_eq!(join_groups(&[&[], &[1], &[]], &0), vec![1]);
+    assert_eq!(join_groups::<i32>(&[&[], &[]], &0), Vec::<i32>::new());
+}

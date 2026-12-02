@@ -282,6 +282,8 @@ pub enum PlaylistsAction {
     NavigateAndExpandArtist(String), // artist_id - navigate to Artists and auto-expand
     /// The row's artist, for the Similar Artists modal (a row menu entry).
     SimilarArtists(crate::views::ArtistRef),
+    /// A mix like the rows a row menu's Instant Mix resolved.
+    InstantMix(crate::app_message::MixRequest),
     /// Bubble to root: open the default-playlist picker overlay.
     OpenDefaultPlaylistPicker,
     /// Bubble to root: enter the drop-into-editor create flow (no modal).
@@ -296,7 +298,7 @@ super::impl_has_common_action!(
     PlaylistsAction,
     no_center {
         NavigateAndExpandArtist,
-        SimilarArtists
+        SimilarArtists,
     }
 );
 

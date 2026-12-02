@@ -203,6 +203,7 @@ impl Nokkvi {
                     StripContextEntry::ShowInFolder => {
                         self.handle_show_in_folder_for_playing_track()
                     }
+                    StripContextEntry::InstantMix => self.instant_mix_for_playing_track(),
                     StripContextEntry::FindSimilar => self.handle_find_similar_for_playing_track(),
                     StripContextEntry::TopSongs => self.handle_find_top_songs_for_playing_track(),
                     StripContextEntry::Separator => Task::none(),

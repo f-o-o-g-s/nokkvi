@@ -1265,6 +1265,9 @@ impl Nokkvi {
             AlbumsAction::AddBatchToMix(seeds) => {
                 return self.add_seeds_to_mix(seeds);
             }
+            AlbumsAction::InstantMix(request) => {
+                return self.start_instant_mix(request);
+            }
             AlbumsAction::AddBatchToPlaylist(payload) => {
                 return self.handle_add_batch_to_playlist(payload);
             }

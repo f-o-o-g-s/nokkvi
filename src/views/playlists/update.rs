@@ -84,6 +84,12 @@ impl PlaylistsPage {
                     .map(Self::trawl_seed)
                     .collect(),
             ),
+            (Entry::InstantMix, _) => crate::app_message::MixRequest::from_seeds(
+                self.menu_targets(clicked_idx, playlists)
+                    .map(Self::trawl_seed)
+                    .collect(),
+            )
+            .map_or(PlaylistsAction::None, PlaylistsAction::InstantMix),
             (Entry::GetInfo, Some(SlotListEntry::Child(song, _))) => {
                 PlaylistsAction::ShowInfo(Box::new(InfoModalItem::from_song_view_data(song)))
             }
@@ -129,9 +135,9 @@ impl PlaylistsPage {
         }
     }
 
-    /// Resolve a click in a playlist row's menu. Add to Queue / Add to Mix
-    /// act on the selection when the clicked row is part of it; the rest act
-    /// on the clicked playlist alone.
+    /// Resolve a click in a playlist row's menu. Instant Mix / Add to Queue /
+    /// Add to Mix act on the selection when the clicked row is part of it;
+    /// the rest act on the clicked playlist alone.
     fn playlist_menu_action(
         &mut self,
         clicked_idx: usize,
@@ -154,6 +160,12 @@ impl PlaylistsPage {
                     .map(Self::trawl_seed)
                     .collect(),
             ),
+            (Pl::Library(Entry::InstantMix), _) => crate::app_message::MixRequest::from_seeds(
+                self.menu_targets(clicked_idx, playlists)
+                    .map(Self::trawl_seed)
+                    .collect(),
+            )
+            .map_or(PlaylistsAction::None, PlaylistsAction::InstantMix),
             (Pl::Library(Entry::GetInfo), Some(SlotListEntry::Parent(playlist))) => {
                 PlaylistsAction::ShowInfo(Box::new(InfoModalItem::from_playlist_view_data(
                     playlist,

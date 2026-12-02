@@ -80,6 +80,12 @@ impl GenresPage {
                     .map(Self::trawl_seed)
                     .collect(),
             ),
+            (Entry::InstantMix, _) => crate::app_message::MixRequest::from_seeds(
+                self.menu_targets(clicked_idx, genres)
+                    .map(Self::trawl_seed)
+                    .collect(),
+            )
+            .map_or(GenresAction::None, GenresAction::InstantMix),
             (Entry::GetInfo, Some(SlotListEntry::Child(album, _))) => {
                 GenresAction::ShowInfo(Box::new(InfoModalItem::from_album_view_data(album, None)))
             }
@@ -95,8 +101,10 @@ impl GenresPage {
                     &album.artist,
                 ))
             }
-            // A genre has no info modal, folder or similar-songs seed, and
-            // album rows don't offer Top Songs; the rest are other views' entries.
+            // A genre row offers no info modal, folder or Find Similar (a
+            // server older than 0.64 has no answer for a genre id; Instant
+            // Mix falls back there), and album rows don't offer Top Songs;
+            // the rest are other views' entries.
             (
                 Entry::GetInfo
                 | Entry::ShowInFolder

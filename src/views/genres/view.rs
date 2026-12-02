@@ -26,7 +26,7 @@ impl GenresPage {
     /// menu-coverage tests (`update/tests/row_menus.rs`) both read this, so
     /// an entry offered without a handler fails a test.
     pub(crate) fn parent_menu() -> Vec<LibraryContextEntry> {
-        crate::widgets::context_menu::genre_entries()
+        crate::widgets::context_menu::batch_entries()
     }
 
     /// Right-click entries for an expanded album row (see [`Self::parent_menu`]).

@@ -43,6 +43,9 @@ pub enum LibraryContextEntry {
     /// Replace the queue with this collection/selection in a fresh random order
     /// and play from the top (one-shot Shuffle Play; never touches shuffle mode).
     ShufflePlay,
+    /// Build a mix of songs like this row (or like the multi-selection, as
+    /// one mix), replace the queue with it and play: `update/instant_mix.rs`.
+    InstantMix,
     AddToQueue,
     AddToPlaylist,
     /// Add this row (or the multi-selection) to the Trawl crate as seeds.
@@ -65,104 +68,150 @@ pub enum LibraryContextEntry {
     AddAllFoundToPlaylist,
 }
 
-/// Context entries for a genre row: the batch entries only (a genre has no
-/// info modal and no folder).
-pub(crate) fn genre_entries() -> Vec<LibraryContextEntry> {
-    vec![
-        LibraryContextEntry::ShufflePlay,
-        LibraryContextEntry::AddToQueue,
-        LibraryContextEntry::AddToPlaylist,
-        LibraryContextEntry::AddToMix,
-    ]
+/// Join menu `groups` into one entry list with `separator` between them. A
+/// group left empty (an entry a flag hides) is skipped, so a menu never
+/// starts or ends with a divider and never shows two in a row.
+pub(crate) fn join_groups<T: Clone>(groups: &[&[T]], separator: &T) -> Vec<T> {
+    let mut entries = Vec::new();
+    for group in groups.iter().filter(|group| !group.is_empty()) {
+        if !entries.is_empty() {
+            entries.push(separator.clone());
+        }
+        entries.extend_from_slice(group);
+    }
+    entries
+}
+
+// The library row menus read as groups, in one order everywhere: what plays
+// now, what adds, what opens a panel, what is about the row, and a
+// destructive entry last.
+
+/// Plays now: the row itself, or a mix like it.
+const PLAYS: &[LibraryContextEntry] = &[
+    LibraryContextEntry::ShufflePlay,
+    LibraryContextEntry::InstantMix,
+];
+
+/// Adds the row somewhere and leaves playback alone.
+const ADDS: &[LibraryContextEntry] = &[
+    LibraryContextEntry::AddToQueue,
+    LibraryContextEntry::AddToPlaylist,
+    LibraryContextEntry::AddToMix,
+];
+
+fn library_groups(groups: &[&[LibraryContextEntry]]) -> Vec<LibraryContextEntry> {
+    join_groups(groups, &LibraryContextEntry::Separator)
+}
+
+/// Context entries for a row that is only played or added: a genre (no info
+/// modal and no folder) and an artist's release-type section header (which
+/// stands for its albums).
+pub(crate) fn batch_entries() -> Vec<LibraryContextEntry> {
+    library_groups(&[PLAYS, ADDS])
 }
 
 /// Context entries for an album row (Albums view, and the album rows
 /// expanded under an artist or a genre).
 pub(crate) fn library_entries_with_folder() -> Vec<LibraryContextEntry> {
-    vec![
-        LibraryContextEntry::ShufflePlay,
-        LibraryContextEntry::AddToQueue,
-        LibraryContextEntry::AddToPlaylist,
-        LibraryContextEntry::AddToMix,
-        LibraryContextEntry::Separator,
-        LibraryContextEntry::GetInfo,
-        LibraryContextEntry::ShowInFolder,
-        LibraryContextEntry::SimilarArtists,
-    ]
+    library_groups(&[
+        PLAYS,
+        ADDS,
+        &[
+            LibraryContextEntry::FindSimilar,
+            LibraryContextEntry::SimilarArtists,
+        ],
+        &[
+            LibraryContextEntry::GetInfo,
+            LibraryContextEntry::ShowInFolder,
+        ],
+    ])
 }
 
 /// Context entries for a track row expanded under a playlist parent.
-/// `RemoveFromPlaylist` (destructive, listed last after a separator) is
-/// hidden for smart parents — the server rejects track mutations on smart
-/// playlists (error 50/403), so the entry must never be offered there.
+/// `RemoveFromPlaylist` (destructive, its own last group) is hidden for
+/// smart parents — the server rejects track mutations on smart playlists
+/// (error 50/403), so the entry must never be offered there.
 pub(crate) fn playlist_child_entries(parent_is_smart: bool) -> Vec<LibraryContextEntry> {
-    let mut entries = vec![
-        LibraryContextEntry::ShufflePlay,
-        LibraryContextEntry::AddToQueue,
-        LibraryContextEntry::AddToPlaylist,
-        LibraryContextEntry::AddToMix,
-        LibraryContextEntry::Separator,
-        LibraryContextEntry::GetInfo,
-        LibraryContextEntry::SimilarArtists,
-    ];
-    if !parent_is_smart {
-        entries.push(LibraryContextEntry::Separator);
-        entries.push(LibraryContextEntry::RemoveFromPlaylist);
-    }
-    entries
+    let remove: &[LibraryContextEntry] = if parent_is_smart {
+        &[]
+    } else {
+        &[LibraryContextEntry::RemoveFromPlaylist]
+    };
+    library_groups(&[
+        PLAYS,
+        ADDS,
+        &[LibraryContextEntry::SimilarArtists],
+        &[LibraryContextEntry::GetInfo],
+        remove,
+    ])
 }
 
 /// Context entries for a song row (Songs view, and the track rows expanded
 /// under an album). Includes Find Similar + Top Songs.
 pub(crate) fn song_entries_with_folder() -> Vec<LibraryContextEntry> {
-    vec![
-        LibraryContextEntry::ShufflePlay,
-        LibraryContextEntry::AddToQueue,
-        LibraryContextEntry::AddToPlaylist,
-        LibraryContextEntry::AddToMix,
-        LibraryContextEntry::Separator,
-        LibraryContextEntry::GetInfo,
-        LibraryContextEntry::ShowInFolder,
-        LibraryContextEntry::FindSimilar,
-        LibraryContextEntry::TopSongs,
-        LibraryContextEntry::SimilarArtists,
-    ]
+    library_groups(&[
+        PLAYS,
+        ADDS,
+        &[
+            LibraryContextEntry::FindSimilar,
+            LibraryContextEntry::TopSongs,
+            LibraryContextEntry::SimilarArtists,
+        ],
+        &[
+            LibraryContextEntry::GetInfo,
+            LibraryContextEntry::ShowInFolder,
+        ],
+    ])
 }
 
 /// Context entries for an artist row (includes Find Similar + Top Songs;
 /// no Show in File Manager, since an artist has no folder of its own).
 pub(crate) fn artist_entries() -> Vec<LibraryContextEntry> {
-    vec![
-        LibraryContextEntry::ShufflePlay,
-        LibraryContextEntry::AddToQueue,
-        LibraryContextEntry::AddToPlaylist,
-        LibraryContextEntry::AddToMix,
-        LibraryContextEntry::Separator,
-        LibraryContextEntry::GetInfo,
-        LibraryContextEntry::FindSimilar,
-        LibraryContextEntry::TopSongs,
-        LibraryContextEntry::SimilarArtists,
-    ]
+    library_groups(&[
+        PLAYS,
+        ADDS,
+        &[
+            LibraryContextEntry::FindSimilar,
+            LibraryContextEntry::TopSongs,
+            LibraryContextEntry::SimilarArtists,
+        ],
+        &[LibraryContextEntry::GetInfo],
+    ])
 }
 
-/// Library context menu entries for Similar/Top Songs view (includes batch actions).
+/// Library context menu entries for Similar/Top Songs view: the three
+/// whole-list actions lead, and there is no Shuffle Play (Replace Queue
+/// with All Found plays the list).
 pub(crate) fn similar_entries() -> Vec<LibraryContextEntry> {
-    vec![
-        LibraryContextEntry::ReplaceQueueWithAllFound,
-        LibraryContextEntry::AddAllFoundToQueue,
-        LibraryContextEntry::AddAllFoundToPlaylist,
-        LibraryContextEntry::Separator,
-        LibraryContextEntry::AddToQueue,
-        LibraryContextEntry::AddToPlaylist,
-        LibraryContextEntry::AddToMix,
-        LibraryContextEntry::Separator,
-        LibraryContextEntry::GetInfo,
-        LibraryContextEntry::ShowInFolder,
-        LibraryContextEntry::FindSimilar,
-        LibraryContextEntry::TopSongs,
-        LibraryContextEntry::SimilarArtists,
-    ]
+    library_groups(&[
+        &[
+            LibraryContextEntry::ReplaceQueueWithAllFound,
+            LibraryContextEntry::AddAllFoundToQueue,
+            LibraryContextEntry::AddAllFoundToPlaylist,
+        ],
+        &[LibraryContextEntry::InstantMix],
+        ADDS,
+        &[
+            LibraryContextEntry::FindSimilar,
+            LibraryContextEntry::TopSongs,
+            LibraryContextEntry::SimilarArtists,
+        ],
+        &[
+            LibraryContextEntry::GetInfo,
+            LibraryContextEntry::ShowInFolder,
+        ],
+    ])
 }
+
+/// Instant Mix's icon and label in every menu that offers it, shared with
+/// Harbour's row (`views::harbour::INSTANT_MIX_ICON` / `INSTANT_MIX_TITLE`)
+/// so one feature reads the same wherever it is started.
+pub(crate) const INSTANT_MIX_ICON: &str = crate::views::harbour::INSTANT_MIX_ICON;
+pub(crate) const INSTANT_MIX_LABEL: &str = crate::views::harbour::INSTANT_MIX_TITLE;
+
+/// Top Songs' icon in every menu (the sparkles it once had in the library
+/// menus are Instant Mix's).
+pub(crate) const TOP_SONGS_ICON: &str = "assets/icons/star.svg";
 
 /// Render a standard library context menu entry.
 pub(crate) fn library_entry_view<'a, Message: Clone + 'a>(
@@ -175,6 +224,11 @@ pub(crate) fn library_entry_view<'a, Message: Clone + 'a>(
             Some("assets/icons/shuffle.svg"),
             "Shuffle Play",
             on_action(LibraryContextEntry::ShufflePlay),
+        ),
+        LibraryContextEntry::InstantMix => menu_button(
+            Some(INSTANT_MIX_ICON),
+            INSTANT_MIX_LABEL,
+            on_action(LibraryContextEntry::InstantMix),
         ),
         LibraryContextEntry::AddToQueue => menu_button(
             Some("assets/icons/list-plus.svg"),
@@ -213,7 +267,7 @@ pub(crate) fn library_entry_view<'a, Message: Clone + 'a>(
             on_action(LibraryContextEntry::RemoveFromPlaylist),
         ),
         LibraryContextEntry::TopSongs => menu_button(
-            Some("assets/icons/sparkles.svg"),
+            Some(TOP_SONGS_ICON),
             "Top Songs",
             on_action(LibraryContextEntry::TopSongs),
         ),
@@ -254,27 +308,43 @@ pub enum StripContextEntry {
     CopyTrackInfo,
     ToggleStar,
     ShowInFolder,
+    /// A mix like the playing song: it keeps playing and the mix replaces
+    /// the rest of the queue.
+    InstantMix,
     FindSimilar,
     TopSongs,
 }
 
-/// Build strip context menu entries.
+/// Build strip context menu entries, grouped like the row menus: where to
+/// go, what plays now, what opens a panel, then the track itself.
 /// `has_local_path`: true if `local_music_path` is configured (shows "Show in File Manager").
 pub(crate) fn strip_entries(has_local_path: bool) -> Vec<StripContextEntry> {
-    let mut entries = vec![
-        StripContextEntry::GoToQueue,
-        StripContextEntry::GoToAlbum,
-        StripContextEntry::GoToArtist,
-        StripContextEntry::Separator,
-        StripContextEntry::CopyTrackInfo,
-        StripContextEntry::ToggleStar,
-    ];
-    entries.push(StripContextEntry::FindSimilar);
-    entries.push(StripContextEntry::TopSongs);
-    if has_local_path {
-        entries.push(StripContextEntry::ShowInFolder);
-    }
-    entries
+    let folder: &[StripContextEntry] = if has_local_path {
+        &[StripContextEntry::ShowInFolder]
+    } else {
+        &[]
+    };
+    let track = [
+        &[
+            StripContextEntry::CopyTrackInfo,
+            StripContextEntry::ToggleStar,
+        ],
+        folder,
+    ]
+    .concat();
+    join_groups(
+        &[
+            &[
+                StripContextEntry::GoToQueue,
+                StripContextEntry::GoToAlbum,
+                StripContextEntry::GoToArtist,
+            ],
+            &[StripContextEntry::InstantMix],
+            &[StripContextEntry::FindSimilar, StripContextEntry::TopSongs],
+            &track,
+        ],
+        &StripContextEntry::Separator,
+    )
 }
 
 /// Render a strip context menu entry.
@@ -320,13 +390,18 @@ pub(crate) fn strip_entry_view<'a, Message: Clone + 'a>(
             "Show in File Manager",
             on_action(StripContextEntry::ShowInFolder),
         ),
+        StripContextEntry::InstantMix => menu_button(
+            Some(INSTANT_MIX_ICON),
+            INSTANT_MIX_LABEL,
+            on_action(StripContextEntry::InstantMix),
+        ),
         StripContextEntry::FindSimilar => menu_button(
             Some("assets/icons/radar.svg"),
             "Find Similar",
             on_action(StripContextEntry::FindSimilar),
         ),
         StripContextEntry::TopSongs => menu_button(
-            Some("assets/icons/star.svg"),
+            Some(TOP_SONGS_ICON),
             "Top Songs",
             on_action(StripContextEntry::TopSongs),
         ),
@@ -342,6 +417,7 @@ pub(crate) fn strip_entry_view<'a, Message: Clone + 'a>(
 pub(crate) enum RadioContextEntry {
     Edit,
     Delete,
+    Separator,
     CopyStreamUrl,
     /// Pick an image file and upload it as the station's custom logo.
     SetArtwork,
@@ -352,21 +428,31 @@ pub(crate) enum RadioContextEntry {
     RefreshArtwork,
 }
 
-/// Radio-station context entries. `has_custom_art` (the station's
-/// `logo_cover_art().is_some()`) gates the "Reset Artwork" entry — there is
-/// nothing to reset on a station without an uploaded logo.
+/// Radio-station context entries, in three groups: the station, its
+/// artwork, and Delete on its own at the end. `has_custom_art` (the
+/// station's `logo_cover_art().is_some()`) gates the "Reset Artwork" entry —
+/// there is nothing to reset on a station without an uploaded logo.
 pub(crate) fn radio_entries(has_custom_art: bool) -> Vec<RadioContextEntry> {
-    let mut entries = vec![
-        RadioContextEntry::Edit,
-        RadioContextEntry::CopyStreamUrl,
-        RadioContextEntry::SetArtwork,
-    ];
-    if has_custom_art {
-        entries.push(RadioContextEntry::ResetArtwork);
-    }
-    entries.push(RadioContextEntry::RefreshArtwork);
-    entries.push(RadioContextEntry::Delete);
-    entries
+    let artwork: &[RadioContextEntry] = if has_custom_art {
+        &[
+            RadioContextEntry::SetArtwork,
+            RadioContextEntry::ResetArtwork,
+            RadioContextEntry::RefreshArtwork,
+        ]
+    } else {
+        &[
+            RadioContextEntry::SetArtwork,
+            RadioContextEntry::RefreshArtwork,
+        ]
+    };
+    join_groups(
+        &[
+            &[RadioContextEntry::Edit, RadioContextEntry::CopyStreamUrl],
+            artwork,
+            &[RadioContextEntry::Delete],
+        ],
+        &RadioContextEntry::Separator,
+    )
 }
 
 pub(crate) fn radio_entry_view<'a, Message: Clone + 'a>(
@@ -403,6 +489,7 @@ pub(crate) fn radio_entry_view<'a, Message: Clone + 'a>(
             "Delete Station",
             on_action(RadioContextEntry::Delete),
         ),
+        RadioContextEntry::Separator => menu_separator(),
     }
 }
 
