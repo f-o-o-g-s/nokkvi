@@ -1148,6 +1148,9 @@ pub enum LayoutMessage {
         iced::widget::pane_grid::Pane,
         nokkvi_data::types::pane_layout::PanelKind,
     ),
+    /// Step to the next (`true`) or previous tab of the pane the keyboard
+    /// is in, or of the pane whose tabs were used last.
+    CycleTab(bool),
     /// Open or close the "add a tab" picker in a pane (the editor).
     PickTab(iced::widget::pane_grid::Pane),
     /// Add a panel to a pane as a new tab, and bring it up.

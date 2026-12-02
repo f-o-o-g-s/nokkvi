@@ -938,6 +938,7 @@ fn known_commands_lists_the_documented_phase0_through_phase2_set() {
         "switch-view",
         "layout",
         "focus-pane",
+        "pane-tab",
         "love",
         "rate",
         // Server queue sync (OpenSubsonic indexBasedQueue)
@@ -996,6 +997,7 @@ fn cli_args_const_lists_every_arg_taking_verb() {
         ("switch-view", "view"),
         ("layout", "layout"),
         ("focus-pane", "direction"),
+        ("pane-tab", "direction"),
         ("rate", "delta"),
         ("preset", "action"),
         ("switch-account", "account"),

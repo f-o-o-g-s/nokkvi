@@ -180,7 +180,10 @@ pub(crate) fn theater_key_policy(action: HotkeyAction) -> TheaterKeyPolicy {
         | A::FocusPaneLeft
         | A::FocusPaneRight
         | A::FocusPaneUp
-        | A::FocusPaneDown => P::Passthrough,
+        | A::FocusPaneDown
+        // A pane's tabs are behind the panel too.
+        | A::NextPaneTab
+        | A::PrevPaneTab => P::Passthrough,
         A::SwitchToQueue
         | A::SwitchToAlbums
         | A::SwitchToArtists

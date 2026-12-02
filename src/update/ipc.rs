@@ -152,6 +152,8 @@
 //! |               |           | read → `invalid_args` with the reason.         |
 //! | `focus-pane`  | act_str   | the `layout` reply; arg `direction`: `left`,   |
 //! |               |           | `right`, `up`, `down` (the Ctrl+Arrow keys).   |
+//! | `pane-tab`    | act_str   | the `layout` reply; arg `direction`: `next`,   |
+//! |               |           | `prev` (Ctrl+Tab, Ctrl+Shift+Tab).             |
 //! | `nav-up`      | act       | `{"ok":true}`; move focused list up (async). ‡ |
 //! | `nav-down`    | act       | `{"ok":true}`; move focused list down (async).‡|
 //! | `enter`       | act       | `{"ok":true}`; activate centered item. ‡       |
@@ -699,6 +701,22 @@ define_commands! {
         let task = app.handle_layout(crate::app_message::LayoutMessage::FocusNeighbour(direction));
         Ok((task, app.pane_layout_json()))
     }), help ("<d>", "Move the keyboard to the pane left, right, up or down\nof the focused one (pane layouts)");
+    // Step through the tabs of a pane that holds several panels (Ctrl+Tab).
+    "pane-tab"    => act_str ("direction", |app: &mut Nokkvi, raw: &str| {
+        let forward = match raw.trim() {
+            "next" => true,
+            "prev" | "previous" => false,
+            other => {
+                return Err((
+                    "invalid_args",
+                    format!("unknown direction: {other} (next or prev)"),
+                ));
+            }
+        };
+        let task = app.handle_layout(crate::app_message::LayoutMessage::CycleTab(forward));
+        Ok((task, app.pane_layout_json()))
+    }), help ("<d>", "Show the next or prev tab of a pane that holds several
+panels (pane layouts)");
     // Slot-list navigation — the in-app Backspace/Tab/Enter hotkeys, exposed so
     // a WM keybind or script can drive the focused list without focusing the
     // window. Routed through Message::SlotList so the existing handler resolves

@@ -467,6 +467,25 @@ define_hotkey_actions! {
             settings_key: "hotkey.focus_pane_down",
             default: KeyCombo::ctrl(KeyCode::ArrowDown),
         },
+        NextPaneTab {
+            display: "Next Pane Tab",
+            description: "Show the next tab of a pane that holds several panels (pane layouts)",
+            category: "Navigation",
+            toml_key: "next_pane_tab",
+            settings_key: "hotkey.next_pane_tab",
+            default: KeyCombo::ctrl(KeyCode::Tab),
+        },
+        PrevPaneTab {
+            display: "Previous Pane Tab",
+            description: "Show the previous tab of a pane that holds several panels (pane layouts)",
+            category: "Navigation",
+            toml_key: "prev_pane_tab",
+            settings_key: "hotkey.prev_pane_tab",
+            default: KeyCombo {
+                shift: true,
+                ..KeyCombo::ctrl(KeyCode::Tab)
+            },
+        },
         CenterOnPlaying {
             display: "Center on Playing",
             description: "Scroll to the currently playing track",

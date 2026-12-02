@@ -113,6 +113,9 @@ pub(crate) struct LayoutState {
     /// entry. `pane_grid` keeps a pane's id through moves and swaps, so an
     /// entry follows its pane.
     pub stacks: BTreeMap<Pane, Vec<PanelKind>>,
+    /// The pane whose tabs were last switched or added to: the one the
+    /// tab keys step through while the keyboard is in a pane without tabs.
+    pub last_stack: Option<Pane>,
     /// The pane whose body is the "add a tab" picker, in the editor.
     pub adding_tab: Option<Pane>,
     /// The view the main pane shows. Never a pinned view, Settings or the
@@ -151,6 +154,7 @@ impl Default for LayoutState {
         Self {
             grid: grid_from(&PaneLayout::default()),
             stacks: BTreeMap::new(),
+            last_stack: None,
             adding_tab: None,
             main_view: View::Harbour,
             editing: false,
@@ -218,6 +222,7 @@ impl LayoutState {
             })
             .collect();
         self.adding_tab = None;
+        self.last_stack = None;
         self.chrome = layout.chrome();
         // The old panes' ids mean nothing in the new grid.
         self.dragging = None;

@@ -228,6 +228,8 @@ pub(crate) fn action_to_message(action: HotkeyAction) -> Message {
         HotkeyAction::FocusPaneDown => {
             Message::Layout(LayoutMessage::FocusNeighbour(Direction::Down))
         }
+        HotkeyAction::NextPaneTab => Message::Layout(LayoutMessage::CycleTab(true)),
+        HotkeyAction::PrevPaneTab => Message::Layout(LayoutMessage::CycleTab(false)),
         HotkeyAction::CenterOnPlaying => Message::Hotkey(HotkeyMessage::CenterOnPlaying),
         HotkeyAction::ToggleStar => Message::Hotkey(HotkeyMessage::ToggleStar),
         HotkeyAction::AddToQueue => Message::Hotkey(HotkeyMessage::AddToQueue),

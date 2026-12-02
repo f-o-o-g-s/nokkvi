@@ -1179,16 +1179,25 @@ impl Nokkvi {
                 self.layout.stacks.remove(&pane);
                 self.pane_layout_changed(&before)
             }
-            LayoutMessage::ShowTab(pane, kind) => {
-                let Some(shown) = self.layout.grid.get(pane).copied() else {
-                    return Task::none();
-                };
-                let before = self.on_screen();
-                if !self.layout.show_tab(pane, kind) {
+            LayoutMessage::ShowTab(pane, kind) => self.show_pane_tab(pane, kind),
+            LayoutMessage::CycleTab(forward) => {
+                // Theater Mode and a single view hide the panes: nothing
+                // changes unseen.
+                if self.theater.active || !self.layout_active() {
                     return Task::none();
                 }
-                self.tab_took_over(shown, kind);
-                self.pane_layout_changed(&before)
+                let Some(pane) = self.tab_keys_pane() else {
+                    return Task::none();
+                };
+                let (Some(tabs), Some(shown)) =
+                    (self.layout.tabs(pane), self.layout.grid.get(pane).copied())
+                else {
+                    return Task::none();
+                };
+                let at = tabs.iter().position(|tab| *tab == shown).unwrap_or(0);
+                let step = if forward { 1 } else { tabs.len() - 1 };
+                let next = tabs[(at + step) % tabs.len()];
+                self.show_pane_tab(pane, next)
             }
             LayoutMessage::PickTab(pane) => {
                 self.layout.adding_tab = if self.layout.adding_tab == Some(pane) {
@@ -1213,6 +1222,7 @@ impl Nokkvi {
                 }
                 let before = self.on_screen();
                 self.layout.add_tab(pane, kind);
+                self.layout.last_stack = Some(pane);
                 self.tab_took_over(shown, kind);
                 self.pane_layout_changed(&before)
             }
@@ -1379,6 +1389,43 @@ impl Nokkvi {
             self.layout.chrome.of(chrome)
         );
         self.pane_layout_changed(&before)
+    }
+
+    /// Bring the tab `kind` of `pane` up.
+    fn show_pane_tab(&mut self, pane: Pane, kind: PanelKind) -> Task<Message> {
+        let Some(shown) = self.layout.grid.get(pane).copied() else {
+            return Task::none();
+        };
+        let before = self.on_screen();
+        if !self.layout.show_tab(pane, kind) {
+            return Task::none();
+        }
+        self.layout.last_stack = Some(pane);
+        self.tab_took_over(shown, kind);
+        self.pane_layout_changed(&before)
+    }
+
+    /// The pane the tab keys step through: the one the keyboard is in when
+    /// it holds tabs, else the one whose tabs were used last, else the first
+    /// pane with tabs in reading order.
+    fn tab_keys_pane(&self) -> Option<Pane> {
+        if let Some(focused) = self.focused_pane()
+            && self.layout.tabs(focused).is_some()
+        {
+            return Some(focused);
+        }
+        if let Some(last) = self.layout.last_stack
+            && self.layout.tabs(last).is_some()
+        {
+            return Some(last);
+        }
+        let regions = self.layout.regions(self.layout_grid_size());
+        self.layout
+            .stacks
+            .keys()
+            .filter_map(|pane| regions.get(pane).map(|region| (*pane, *region)))
+            .min_by(|(_, a), (_, b)| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)))
+            .map(|(pane, _)| pane)
     }
 
     /// The tab `now` came up over `was` in one pane: the keyboard follows

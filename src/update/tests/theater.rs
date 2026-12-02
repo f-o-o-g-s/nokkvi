@@ -221,6 +221,8 @@ fn policy_table_is_pinned() {
         A::FocusPaneRight,
         A::FocusPaneUp,
         A::FocusPaneDown,
+        A::NextPaneTab,
+        A::PrevPaneTab,
     ];
     let exit_then_perform = [
         A::SwitchToQueue,

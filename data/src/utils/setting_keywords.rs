@@ -166,6 +166,15 @@ keyword_table! {
         | "hotkey.focus_pane_right"
         | "hotkey.focus_pane_up"
         | "hotkey.focus_pane_down" => &["switch pane", "move focus", "tiling", "panels", "split"],
+        "hotkey.next_pane_tab" | "hotkey.prev_pane_tab" => &[
+            "cycle tabs",
+            "switch tab",
+            "tab stack",
+            "panels",
+            "lyrics",
+            "cover",
+            "visualizer",
+        ],
         "hotkey.center_playing" => &["scroll to", "jump to current", "find playing", "locate"],
         "hotkey.focus_search" => &["find", "filter", "query", "type"],
         "hotkey.settings_category_next" | "hotkey.settings_category_prev" => {

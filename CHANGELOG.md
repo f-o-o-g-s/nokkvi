@@ -57,6 +57,7 @@ All notable changes to this project will be documented in this file.
 - With the side navigation, the sidebar drags to the left or right of the window or of any pane.
 - A pane can hold several panels as tabs, such as Lyrics, Cover, Visualizer and Albums, and shows one at a time.
 - Clicking a nav tab for a view kept as a pane tab brings that tab up.
+- Ctrl+Tab and Ctrl+Shift+Tab step through a pane's tabs.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

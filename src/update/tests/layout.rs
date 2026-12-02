@@ -2217,3 +2217,87 @@ fn the_layout_report_lists_a_panes_tabs() {
     assert_eq!(panes[1]["tabs"][1], "cover");
     assert!(panes[0]["tabs"].is_null());
 }
+
+#[test]
+fn the_tab_keys_step_through_a_panes_tabs_and_wrap() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Artists, STACK);
+    let next = || Message::Layout(LayoutMessage::CycleTab(true));
+    let prev = || Message::Layout(LayoutMessage::CycleTab(false));
+
+    // The keyboard is in the main pane, which has no tabs: the one pane
+    // that has them is stepped.
+    let _ = app.update(next());
+    assert!(app.panel_on_screen(PanelKind::Cover));
+    let _ = app.update(next());
+    // A view tab takes the keyboard, and the keys keep stepping its pane.
+    assert_eq!(app.current_view, View::Albums);
+    let _ = app.update(next());
+    assert!(app.panel_on_screen(PanelKind::Lyrics));
+    assert_eq!(app.current_view, View::Artists);
+    let _ = app.update(prev());
+    assert!(app.view_on_screen(View::Albums));
+    let _ = app.update(prev());
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, tabs(lyrics, *cover, albums))"
+    );
+}
+
+#[test]
+fn the_tab_keys_stay_with_the_pane_whose_tabs_were_used_last() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(
+        View::Artists,
+        "row(40, main, col(50, tabs(lyrics, cover), tabs(visualizer, queue)))",
+    );
+    let next = || Message::Layout(LayoutMessage::CycleTab(true));
+
+    // The first pane with tabs in reading order, to begin with.
+    let _ = app.update(next());
+    assert!(app.panel_on_screen(PanelKind::Cover));
+    // A tab picked in the other pane by hand: the keys follow.
+    show_tab(&mut app, QUEUE);
+    assert_eq!(app.current_view, View::Queue);
+    let _ = app.update(next());
+    assert!(app.panel_on_screen(PanelKind::Visualizer));
+    assert!(
+        app.panel_on_screen(PanelKind::Cover),
+        "the first pane is left alone"
+    );
+    let _ = app.update(next());
+    assert!(app.view_on_screen(View::Queue));
+}
+
+#[test]
+fn the_tab_keys_do_nothing_without_tabs_or_in_theater() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Artists, "row(50, main, queue)");
+    let _ = app.update(Message::Layout(LayoutMessage::CycleTab(true)));
+    assert_eq!(app.settings.pane_layout, "row(50, main, queue)");
+
+    let mut app = app_with_layout(View::Artists, STACK);
+    app.theater.active = true;
+    let _ = app.update(Message::Layout(LayoutMessage::CycleTab(true)));
+    assert_eq!(app.settings.pane_layout, STACK);
+}
+
+#[test]
+fn the_tab_keys_are_bound_to_ctrl_tab() {
+    use nokkvi_data::types::hotkey_config::HotkeyAction;
+
+    use crate::hotkeys::action_to_message;
+    for (action, forward) in [
+        (HotkeyAction::NextPaneTab, true),
+        (HotkeyAction::PrevPaneTab, false),
+    ] {
+        match action_to_message(action) {
+            Message::Layout(LayoutMessage::CycleTab(sent)) => assert_eq!(sent, forward),
+            other => panic!("{action:?} sent {other:?}"),
+        }
+    }
+    let next = HotkeyAction::NextPaneTab.default_binding();
+    let prev = HotkeyAction::PrevPaneTab.default_binding();
+    assert!(next.ctrl && !next.shift);
+    assert!(prev.ctrl && prev.shift);
+}
