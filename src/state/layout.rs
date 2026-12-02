@@ -255,7 +255,7 @@ mod tests {
             "row(62, main, queue)",
             "row(60, main, col(50, now-playing, queue))",
             "col(30, albums, row(40, main, empty))",
-            "row(22, artists, row(42, main, col(50, now-playing, queue)))",
+            "row(26, artists, row(46, main, col(50, now-playing, queue)))",
         ] {
             assert_eq!(state_of(spec).layout().to_spec(), spec);
         }
@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     fn pinned_views_are_found() {
-        let state = state_of("row(22, artists, row(42, main, col(50, now-playing, queue)))");
+        let state = state_of("row(26, artists, row(46, main, col(50, now-playing, queue)))");
         assert!(state.is_pinned(View::Artists));
         assert!(state.is_pinned(View::Queue));
         assert!(!state.is_pinned(View::Albums));

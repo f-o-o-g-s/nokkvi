@@ -142,6 +142,16 @@
 //! | `switch-view` | act_str   | `{"view":name}`; arg `view`, any name that     |
 //! |               |           | `switchable_view_names()` yields (`--help`     |
 //! |               |           | lists them). Invalid → `invalid_args`.         |
+//! | `layout`      | act_str   | `{layout,editing,active,focus,main,panes:[..]}`|
+//! |               |           | arg `layout`: a built-in layout's key, a spec  |
+//! |               |           | (`row(60, main, queue)`), `edit` (toggle the   |
+//! |               |           | editor) or `show`. Each pane lists its panel,  |
+//! |               |           | view, focus and window rectangle; `panes` is   |
+//! |               |           | empty while one view fills the content area.   |
+//! |               |           | `unavailable` on Login; a spec that can't be   |
+//! |               |           | read → `invalid_args` with the reason.         |
+//! | `focus-pane`  | act_str   | the `layout` reply; arg `direction`: `left`,   |
+//! |               |           | `right`, `up`, `down` (the Ctrl+Arrow keys).   |
 //! | `nav-up`      | act       | `{"ok":true}`; move focused list up (async). ‡ |
 //! | `nav-down`    | act       | `{"ok":true}`; move focused list down (async).‡|
 //! | `enter`       | act       | `{"ok":true}`; activate centered item. ‡       |
@@ -669,7 +679,7 @@ define_commands! {
             }
         };
         Ok((task, app.pane_layout_json()))
-    }), help ("<l>", "Set the pane layout: a built-in one (classic, queue-side, now-playing-side, stack, columns, browser), a spec like 'row(60, main, queue)', 'edit' for the editor, or 'show'");
+    }), help ("<l>", "Set the pane layout: classic, queue-side, now-playing-side,\nstack, columns or browser; a spec like 'row(60, main, queue)';\n'edit' opens the layout editor, 'show' prints the layout");
     // Move the keyboard to the pane next to the focused one (the Ctrl+Arrow keys).
     "focus-pane"  => act_str ("direction", |app: &mut Nokkvi, raw: &str| {
         use iced::widget::pane_grid::Direction;
@@ -687,7 +697,7 @@ define_commands! {
         };
         let task = app.handle_layout(crate::app_message::LayoutMessage::FocusNeighbour(direction));
         Ok((task, app.pane_layout_json()))
-    }), help ("<d>", "Move the keyboard to the pane left, right, up or down of the focused one");
+    }), help ("<d>", "Move the keyboard to the pane left, right, up or down\nof the focused one (pane layouts)");
     // Slot-list navigation — the in-app Backspace/Tab/Enter hotkeys, exposed so
     // a WM keybind or script can drive the focused list without focusing the
     // window. Routed through Message::SlotList so the existing handler resolves

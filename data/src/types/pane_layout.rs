@@ -333,7 +333,7 @@ pub const LAYOUT_PRESETS: [LayoutPreset; 6] = [
     LayoutPreset {
         key: "browser",
         label: "Browser",
-        spec: "row(22, artists, row(42, main, col(50, now-playing, queue)))",
+        spec: "row(26, artists, row(46, main, col(50, now-playing, queue)))",
     },
 ];
 
@@ -636,7 +636,7 @@ mod tests {
             "row(62, main, queue)",
             "row(62.5, main, col(50, now-playing, queue))",
             "col(30, albums, row(40, main, empty))",
-            "row(22, artists, row(42, main, col(50, now-playing, queue)))",
+            "row(26, artists, row(46, main, col(50, now-playing, queue)))",
         ] {
             let layout = PaneLayout::parse(spec).unwrap();
             assert_eq!(layout.to_spec(), spec);
