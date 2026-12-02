@@ -18,9 +18,9 @@ use crate::{
             ARTWORK_VERTICAL_HEIGHT_PCT_DEFAULT, ARTWORK_VERTICAL_HEIGHT_PCT_MAX,
             ARTWORK_VERTICAL_HEIGHT_PCT_MIN, AUTOHIDE_TOOLBAR_HEIGHT_MAX,
             AUTOHIDE_TOOLBAR_HEIGHT_MIN, ArtworkColumnMode, ArtworkCover, ArtworkStretchFit,
-            CollapsedAppearance, IconSet, NavDisplayMode, NavLayout, ScrollbarVisibility,
-            SeekbarStyle, SlotRowHeight, StripClickAction, StripSeparator, TheaterControls,
-            TrackInfoDisplay,
+            CollapsedAppearance, CoverPaneFit, IconSet, NavDisplayMode, NavLayout,
+            ScrollbarVisibility, SeekbarStyle, SlotRowHeight, StripClickAction, StripSeparator,
+            TheaterControls, TrackInfoDisplay,
         },
         setting_def::Tab,
         settings_data::InterfaceSettingsData,
@@ -523,6 +523,27 @@ define_settings! {
                 read_field: |d| d.artwork_cover.as_ref(),
             },
         },
+        CoverPaneFitSetting {
+            key: "general.cover_pane_fit",
+            value_type: Enum,
+            setter: |mgr, v: String| mgr.set_cover_pane_fit(CoverPaneFit::from_label(&v)),
+            toml_apply: |ts, p| p.cover_pane_fit = ts.cover_pane_fit,
+            read: |src, out| out.cover_pane_fit = src.cover_pane_fit,
+            write: |ps, ts| ts.cover_pane_fit = ps.cover_pane_fit,
+            ui_meta: {
+                label: "Cover Pane Fit",
+                category: "Artwork Column",
+                subtitle: Some(
+                    "How the Cover and Now Playing panes of a pane layout size the cover, \
+                     whatever the artwork column's mode · Native keeps its shape with the \
+                     backdrop beside it, Crop to Fill fills the pane and cuts off what does \
+                     not fit, Stretch fills it edge to edge · also in the cover's right-click menu",
+                ),
+                default: "Native",
+                options: CoverPaneFit::LABELS,
+                read_field: |d| d.cover_pane_fit.as_ref(),
+            },
+        },
         TheaterControlsSetting {
             key: "general.theater_controls",
             value_type: Enum,
@@ -704,6 +725,7 @@ mod tests {
             artwork_column_mode: "Auto".into(),
             artwork_column_stretch_fit: "Cover".into(),
             artwork_cover: "Show".into(),
+            cover_pane_fit: "Native".into(),
             theater_controls: "Auto-hide".into(),
             theater_window_fullscreen: false,
             artwork_auto_max_pct: 0.40,
@@ -713,17 +735,17 @@ mod tests {
 
     /// 22 entries get ui_meta — 5 Layout + 5 Slot List (autohide toggle +
     /// collapsed-appearance + hidden-height + grip + scrollbar visibility) +
-    /// 1 Views + 1 Appearance (icon set) + 4 Metadata Strip + 4 Artwork Column
-    /// (mode dropdown + cover art dropdown + auto-max-pct slider +
-    /// vertical-height slider) + 2 Theater (controls + fills the screen). The
+    /// 1 Views + 1 Appearance (icon set) + 4 Metadata Strip + 5 Artwork Column
+    /// (mode dropdown + cover art dropdown + cover pane fit dropdown +
+    /// auto-max-pct slider + vertical-height slider) + 2 Theater (controls + fills the screen). The
     /// mini-player show-volume/show-modes toggles and the 8 ToggleSet sub-keys
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_twenty_five_rows() {
+    fn build_interface_tab_settings_items_emits_twenty_six_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 25);
+        assert_eq!(entries.len(), 26);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -797,6 +819,38 @@ mod tests {
             ))
         ));
         assert!(!mgr.get_player_settings().strip_show_title);
+    }
+
+    #[test]
+    fn dispatch_interface_cover_pane_fit_persists_via_setter() {
+        use crate::types::player_settings::CoverPaneFit;
+        let (mut mgr, _tmp) = make_test_manager();
+        assert_eq!(
+            mgr.get_player_settings().cover_pane_fit,
+            CoverPaneFit::Native
+        );
+
+        let result = dispatch_interface_tab_setting(
+            "general.cover_pane_fit",
+            SettingValue::Enum {
+                val: "Crop to Fill".to_string(),
+                options: CoverPaneFit::LABELS.to_vec(),
+            },
+            &mut mgr,
+        );
+
+        assert!(matches!(
+            result,
+            Some(Ok(
+                crate::types::settings_side_effect::SettingsSideEffect::None
+            ))
+        ));
+        assert_eq!(mgr.get_player_settings().cover_pane_fit, CoverPaneFit::Crop);
+        // The artwork column's mode is its own setting and stays put.
+        assert_eq!(
+            mgr.get_player_settings().artwork_column_mode,
+            ArtworkColumnMode::default()
+        );
     }
 
     #[test]
@@ -959,7 +1013,8 @@ mod tests {
         assert!(keys.contains(&"general.mini_player_seekbar_style"));
         assert!(keys.contains(&"general.mini_player_show_artwork"));
         assert!(keys.contains(&"general.number_keys_follow_tab_order"));
-        assert_eq!(keys.len(), 37);
+        assert!(keys.contains(&"general.cover_pane_fit"));
+        assert_eq!(keys.len(), 38);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated

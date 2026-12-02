@@ -321,6 +321,15 @@ keyword_table! {
             "immersive",
             "fullscreen player",
         ],
+        "general.cover_pane_fit" => &[
+            "cover pane",
+            "now playing pane",
+            "stretch cover",
+            "crop cover",
+            "aspect ratio",
+            "fill pane",
+            "layout",
+        ],
         "general.artwork_cover" => &[
             "hide cover",
             "black background",

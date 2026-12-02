@@ -11,11 +11,11 @@ use crate::{
         hotkey_config::{HotkeyAction, HotkeyConfig, KeyCombo},
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
-            EnterBehavior, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsWordHighlight,
-            NavDisplayMode, NavLayout, NormalizationLevel, RatingReminderTrigger, RoundedMode,
-            SlotRowHeight, SongChangeNotification, StreamFormat, StreamMaxBitrate,
-            StripClickAction, TheaterControls, TrackArtwork, TrackInfoDisplay,
-            VolumeNormalizationMode,
+            CoverPaneFit, EnterBehavior, LyricsAlignment, LyricsBackdropBlur, LyricsMode,
+            LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel,
+            RatingReminderTrigger, RoundedMode, SlotRowHeight, SongChangeNotification,
+            StreamFormat, StreamMaxBitrate, StripClickAction, TheaterControls, TrackArtwork,
+            TrackInfoDisplay, VolumeNormalizationMode,
         },
         queue::{QueueSortPreferences, SortPreferences},
         queue_sort_mode::QueueSortMode,
@@ -919,6 +919,11 @@ impl SettingsManager {
 
     pub fn set_artwork_cover(&mut self, cover: ArtworkCover) -> Result<()> {
         self.settings.player.artwork_cover = cover;
+        self.save()
+    }
+
+    pub fn set_cover_pane_fit(&mut self, fit: CoverPaneFit) -> Result<()> {
+        self.settings.player.cover_pane_fit = fit;
         self.save()
     }
 
@@ -1910,6 +1915,7 @@ mod sentinel_roundtrip_tests {
             artwork_column_mode: ArtworkColumnMode::AlwaysStretched, // default Auto
             artwork_column_stretch_fit: ArtworkStretchFit::Fill,     // default Cover
             artwork_cover: ArtworkCover::HideEverywhere,             // default Show
+            cover_pane_fit: CoverPaneFit::Stretch,                   // default Native
             theater_controls: TheaterControls::AlwaysHidden,         // default AutoHide
             theater_window_fullscreen: true,                         // default false
             artwork_column_width_pct: 0.6543,

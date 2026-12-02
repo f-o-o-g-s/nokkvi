@@ -61,6 +61,8 @@ All notable changes to this project will be documented in this file.
 - A layout edit that would leave a pane without room is refused with a toast.
 - A pane's tabs show their names while the pane is wide enough, and icons in a narrower one.
 - The main view's pane can be closed: the largest pane showing a pinned view takes over the nav tabs.
+- Cover Pane Fit sets how Cover and Now Playing panes size the cover: its own shape, cropped to fill, or stretched.
+- A cover pane's right-click menu sets its fit, whatever the artwork column's display mode.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

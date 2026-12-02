@@ -2577,3 +2577,96 @@ fn a_layout_never_holds_more_panels_than_a_saved_one_may() {
     assert_eq!(spec_and_toasts(&app), (spec, toasts + 2));
     assert!(PaneLayout::parse(&app.settings.pane_layout).is_ok());
 }
+
+// ============================================================================
+// The cover panes' own fit
+// ============================================================================
+
+#[test]
+fn a_cover_pane_follows_the_cover_pane_fit_and_theater_the_artwork_column() {
+    use nokkvi_data::types::player_settings::{ArtworkColumnMode, ArtworkCover, CoverPaneFit};
+
+    use crate::{update::layout::PlayingSurface, widgets::base_slot_list_layout::PanelShape};
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let (mode, fit, cover) = (
+        crate::theme::artwork_column_mode(),
+        crate::theme::cover_pane_fit(),
+        crate::theme::artwork_cover(),
+    );
+    // The artwork column never shows in the views; the cover panes stretch.
+    crate::theme::set_artwork_column_mode(ArtworkColumnMode::Never);
+    crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
+    crate::theme::set_artwork_cover(ArtworkCover::Show);
+
+    let shape = crate::Nokkvi::playing_panel_shape;
+    let shapes = [
+        shape(PlayingSurface::Cover),
+        shape(PlayingSurface::NowPlaying),
+        shape(PlayingSurface::Theater),
+        shape(PlayingSurface::Lyrics),
+    ];
+    // Each pane that shows the cover lists the three fits, the one in force
+    // checked; the others' menus do not.
+    let entries = crate::Nokkvi::cover_fit_entries(PlayingSurface::Cover);
+    let checked: Vec<bool> = entries
+        .iter()
+        .map(|entry| entry.icon == "assets/icons/check.svg")
+        .collect();
+    let labels: Vec<&str> = entries.iter().map(|entry| entry.label).collect();
+    let others = [
+        PlayingSurface::Theater,
+        PlayingSurface::Visualizer,
+        PlayingSurface::Lyrics,
+    ]
+    .map(|surface| crate::Nokkvi::cover_fit_entries(surface).len());
+    // A Now Playing pane with its cover hidden has no cover to fit.
+    crate::theme::set_artwork_cover(ArtworkCover::HideEverywhere);
+    let hidden = (
+        crate::Nokkvi::cover_fit_entries(PlayingSurface::NowPlaying).len(),
+        crate::Nokkvi::cover_fit_entries(PlayingSurface::Cover).len(),
+        shape(PlayingSurface::NowPlaying),
+    );
+
+    crate::theme::set_artwork_column_mode(mode);
+    crate::theme::set_cover_pane_fit(fit);
+    crate::theme::set_artwork_cover(cover);
+
+    assert_eq!(
+        shapes,
+        [
+            PanelShape::CoverPane(CoverPaneFit::Stretch),
+            PanelShape::CoverPane(CoverPaneFit::Stretch),
+            PanelShape::FollowColumnMode,
+            PanelShape::Fill,
+        ]
+    );
+    assert_eq!(checked, [false, false, true]);
+    assert_eq!(
+        labels,
+        [
+            "Cover: Native Shape",
+            "Cover: Crop to Fill",
+            "Cover: Stretch to Fill"
+        ]
+    );
+    assert_eq!(others, [0, 0, 0]);
+    // The Cover pane exists to show the cover and never hides it.
+    assert_eq!(hidden, (0, 3, PanelShape::Fill));
+}
+
+#[test]
+fn the_covers_menu_sends_its_fit() {
+    use nokkvi_data::types::player_settings::CoverPaneFit;
+
+    use crate::update::layout::PlayingSurface;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let entries = crate::Nokkvi::cover_fit_entries(PlayingSurface::Cover);
+    let sent: Vec<CoverPaneFit> = entries
+        .into_iter()
+        .map(|entry| match entry.message {
+            Message::Layout(LayoutMessage::SetCoverFit(fit)) => fit,
+            other => panic!("a fit entry sent {other:?}"),
+        })
+        .collect();
+    assert_eq!(sent, CoverPaneFit::ALL);
+}

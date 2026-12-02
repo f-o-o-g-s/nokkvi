@@ -549,6 +549,29 @@ impl<Message> PanelMenuEntry<Message> {
         }
     }
 
+    /// One choice of the Cover Pane Fit setting, on the menu of a pane that
+    /// shows the cover; `active` checks the one in force.
+    pub(crate) fn cover_fit(
+        fit: nokkvi_data::types::player_settings::CoverPaneFit,
+        active: bool,
+        message: Message,
+    ) -> Self {
+        use nokkvi_data::types::player_settings::CoverPaneFit;
+        Self {
+            icon: if active {
+                "assets/icons/check.svg"
+            } else {
+                "assets/icons/circle.svg"
+            },
+            label: match fit {
+                CoverPaneFit::Native => "Cover: Native Shape",
+                CoverPaneFit::Crop => "Cover: Crop to Fill",
+                CoverPaneFit::Stretch => "Cover: Stretch to Fill",
+            },
+            message,
+        }
+    }
+
     /// "Reset Artwork" — delete the custom image so the automatic art returns.
     pub(crate) fn reset_artwork(message: Message) -> Self {
         Self {

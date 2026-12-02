@@ -1233,7 +1233,7 @@ impl Nokkvi {
             update::layout::OverCoverHost,
             widgets::{
                 base_slot_list_layout::{
-                    ArtworkPlaceholder, PanelShape, single_artwork_panel_with_visualizer_and_menu,
+                    ArtworkPlaceholder, single_artwork_panel_with_visualizer_and_menu,
                 },
                 context_menu::{PanelMenuEntry, panel_menu_open_state},
             },
@@ -1248,14 +1248,7 @@ impl Nokkvi {
         } else {
             ArtworkPlaceholder::Blank
         };
-        // With the cover hidden there is no picture to keep square, so the
-        // panel fills its rect: Bars and Lines span its width undistorted
-        // and Scope stays a centred circle sized by the shorter side.
-        let shape = if cover_hidden {
-            PanelShape::Fill
-        } else {
-            PanelShape::FollowColumnMode
-        };
+        let shape = Self::playing_panel_shape(surface);
         let (over_art, boat) = match surface {
             PlayingSurface::Theater | PlayingSurface::NowPlaying => {
                 self.over_cover_overlays_for(OverCoverHost::NowPlaying)
@@ -1289,6 +1282,8 @@ impl Nokkvi {
                 crate::app_message::ArtworkMessage::RefreshAlbumArtwork(album_id.to_string()),
             )));
         }
+        // A pane that shows the cover says how the cover fills it.
+        entries.extend(Self::cover_fit_entries(surface));
         // The preset rows go where the preset is drawn.
         if self.milkdrop_mode_active() && draws_visualizer {
             entries.extend(crate::widgets::context_menu::milkdrop_panel_entries(
@@ -1326,6 +1321,57 @@ impl Nokkvi {
     /// What a Visualizer or Lyrics panel says in place of a layer it has
     /// nothing to draw for, so an empty pane is not a mystery. `None` while
     /// the layer draws, and for the other surfaces.
+    /// How `surface`'s panel sizes itself. With the cover hidden there is
+    /// no picture to keep square, so the panel fills its rect: Bars and
+    /// Lines span its width undistorted and Scope stays a centred circle
+    /// sized by the shorter side. Theater Mode follows the artwork column's
+    /// mode, as the queue's cover does; a pane of the pane layout follows
+    /// the Cover Pane Fit setting, which is its own choice (the user who
+    /// hides the artwork column in the views can still fill a Cover pane).
+    pub(crate) fn playing_panel_shape(
+        surface: PlayingSurface,
+    ) -> crate::widgets::base_slot_list_layout::PanelShape {
+        use crate::widgets::base_slot_list_layout::PanelShape;
+        if Self::playing_cover_hidden(surface) {
+            return PanelShape::Fill;
+        }
+        match surface {
+            PlayingSurface::Theater => PanelShape::FollowColumnMode,
+            PlayingSurface::NowPlaying | PlayingSurface::Cover => {
+                PanelShape::CoverPane(crate::theme::cover_pane_fit())
+            }
+            // Never reached: these two always hide the cover.
+            PlayingSurface::Visualizer | PlayingSurface::Lyrics => PanelShape::Fill,
+        }
+    }
+
+    /// The Cover Pane Fit choices for the right-click menu of a pane that
+    /// shows the cover (Cover, Now Playing), the one in force checked. None
+    /// for a surface the setting does not shape, or with the cover hidden.
+    pub(crate) fn cover_fit_entries(
+        surface: PlayingSurface,
+    ) -> Vec<crate::widgets::context_menu::PanelMenuEntry<Message>> {
+        use nokkvi_data::types::player_settings::CoverPaneFit;
+
+        use crate::{app_message::LayoutMessage, widgets::context_menu::PanelMenuEntry};
+        let shaped = matches!(surface, PlayingSurface::NowPlaying | PlayingSurface::Cover)
+            && !Self::playing_cover_hidden(surface);
+        if !shaped {
+            return Vec::new();
+        }
+        let current = crate::theme::cover_pane_fit();
+        CoverPaneFit::ALL
+            .into_iter()
+            .map(|fit| {
+                PanelMenuEntry::cover_fit(
+                    fit,
+                    fit == current,
+                    Message::Layout(LayoutMessage::SetCoverFit(fit)),
+                )
+            })
+            .collect()
+    }
+
     pub(crate) fn playing_panel_hint(&self, surface: PlayingSurface) -> Option<&'static str> {
         use nokkvi_data::types::player_settings::{LyricsMode, VisualizationMode};
         match surface {

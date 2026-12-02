@@ -1336,6 +1336,19 @@ impl Nokkvi {
                 }
             },
             LayoutMessage::ToggleEdit => self.handle_toggle_layout_editor(),
+            LayoutMessage::SetCoverFit(fit) => {
+                use nokkvi_data::types::player_settings::CoverPaneFit;
+                self.open_menu = None;
+                // The Settings row's own path: saved, and mirrored into the
+                // theme the panes draw from, on this frame.
+                self.handle_settings_general(
+                    "general.cover_pane_fit".to_string(),
+                    crate::views::settings::items::SettingValue::Enum {
+                        val: fit.as_label().to_string(),
+                        options: CoverPaneFit::LABELS.to_vec(),
+                    },
+                )
+            }
             LayoutMessage::ChromeGrabbed(chrome) => {
                 if self.chrome_handles_shown() && Self::chrome_movable(chrome) {
                     self.layout.carrying = Some(Carried::Bar(chrome));

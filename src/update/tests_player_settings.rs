@@ -439,6 +439,7 @@ fn every_interface_field_is_applied_on_settings_load() {
         artwork_column_mode: ArtworkColumnMode::Never,
         artwork_column_stretch_fit: ArtworkStretchFit::Fill,
         artwork_cover: ArtworkCover::HideEverywhere,
+        cover_pane_fit: nokkvi_data::types::player_settings::CoverPaneFit::Stretch,
         theater_controls: TheaterControls::AlwaysHidden,
         theater_window_fullscreen: !shipped.theater_window_fullscreen,
         artwork_auto_max_pct: 0.5,

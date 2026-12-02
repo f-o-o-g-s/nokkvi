@@ -1163,6 +1163,9 @@ pub enum LayoutMessage {
         iced::widget::pane_grid::Pane,
         nokkvi_data::types::pane_layout::PanelKind,
     ),
+    /// Set how the Cover and Now Playing panes size the cover (the Cover
+    /// Pane Fit setting, from a cover pane's right-click menu).
+    SetCoverFit(nokkvi_data::types::player_settings::CoverPaneFit),
     /// Replace the layout with a built-in one, by its key.
     ApplyPreset(&'static str),
     /// Open or close the layout editor.

@@ -7,7 +7,7 @@ use iced::{
     Alignment, Color, ContentFit, Element, Length, Widget as _,
     widget::{column, container, row},
 };
-use nokkvi_data::types::player_settings::{ArtworkColumnMode, ArtworkStretchFit};
+use nokkvi_data::types::player_settings::{ArtworkColumnMode, ArtworkStretchFit, CoverPaneFit};
 
 use crate::theme;
 
@@ -411,7 +411,7 @@ pub(crate) enum ArtworkPlaceholder {
 }
 
 /// How an artwork panel sizes itself.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum PanelShape {
     /// The artwork column mode decides: a `min(w, h)` square, or the whole
     /// rect in the stretched modes.
@@ -421,6 +421,28 @@ pub(crate) enum PanelShape {
     /// the cover hidden, so Bars and Lines span the window and Scope stays a
     /// centred circle sized by the shorter side.
     Fill,
+    /// A pane of the pane layout that shows the cover (Cover, Now Playing):
+    /// the Cover Pane Fit setting decides, whatever the artwork column's
+    /// mode is (the pane is not that column).
+    CoverPane(CoverPaneFit),
+}
+
+impl PanelShape {
+    /// How the cover fills the panel's whole rect; `None` for the centred
+    /// `min(w, h)` square.
+    fn fill_fit(self) -> Option<ContentFit> {
+        let column_fit = || match theme::artwork_column_stretch_fit() {
+            ArtworkStretchFit::Cover => ContentFit::Cover,
+            ArtworkStretchFit::Fill => ContentFit::Fill,
+        };
+        match self {
+            Self::FollowColumnMode => theme::artwork_column_mode().is_stretched().then(column_fit),
+            Self::Fill => Some(column_fit()),
+            Self::CoverPane(CoverPaneFit::Native) => None,
+            Self::CoverPane(CoverPaneFit::Crop) => Some(ContentFit::Cover),
+            Self::CoverPane(CoverPaneFit::Stretch) => Some(ContentFit::Fill),
+        }
+    }
 }
 
 impl ArtworkPlaceholder {
@@ -534,11 +556,7 @@ fn single_artwork_panel_inner<'a, Message: 'a + 'static>(
     placeholder: ArtworkPlaceholder,
     shape: PanelShape,
 ) -> Element<'a, Message> {
-    if shape == PanelShape::Fill || theme::artwork_column_mode().is_stretched() {
-        let fit = match theme::artwork_column_stretch_fit() {
-            ArtworkStretchFit::Cover => ContentFit::Cover,
-            ArtworkStretchFit::Fill => ContentFit::Fill,
-        };
+    if let Some(fit) = shape.fill_fit() {
         // The cover fills the column edge to edge, and every layer above it
         // spans the same full (non-square) rect.
         return iced::widget::responsive(move |size| {
@@ -558,7 +576,8 @@ fn single_artwork_panel_inner<'a, Message: 'a + 'static>(
         .boxed();
     }
 
-    // Square (Auto / AlwaysNative): the cover and every layer above it sit in
+    // Square (Auto / AlwaysNative, a Native cover pane): the cover and every
+    // layer above it sit in
     // a centered `min(w, h)` square (so the lyric text matches the cover rect,
     // not the raw column).
     iced::widget::responsive(move |size| {
@@ -1417,6 +1436,36 @@ mod tests {
         theme::set_artwork_column_width_pct(0.40);
         theme::set_artwork_auto_max_pct(0.40);
         theme::set_artwork_vertical_height_pct(0.40);
+    }
+
+    #[test]
+    fn a_cover_pane_takes_its_shape_from_its_own_setting() {
+        let _g = lock_atomics();
+        reset_atomics();
+        // The artwork column hidden in the views, or shown square: a cover
+        // pane still fills when its own setting says so.
+        for mode in [ArtworkColumnMode::Never, ArtworkColumnMode::Auto] {
+            theme::set_artwork_column_mode(mode);
+            assert_eq!(PanelShape::FollowColumnMode.fill_fit(), None);
+            assert_eq!(PanelShape::CoverPane(CoverPaneFit::Native).fill_fit(), None);
+            assert_eq!(
+                PanelShape::CoverPane(CoverPaneFit::Crop).fill_fit(),
+                Some(ContentFit::Cover)
+            );
+            assert_eq!(
+                PanelShape::CoverPane(CoverPaneFit::Stretch).fill_fit(),
+                Some(ContentFit::Fill)
+            );
+        }
+        // And stays square under a stretched column when it says Native.
+        theme::set_artwork_column_mode(ArtworkColumnMode::AlwaysStretched);
+        theme::set_artwork_column_stretch_fit(ArtworkStretchFit::Fill);
+        assert_eq!(
+            PanelShape::FollowColumnMode.fill_fit(),
+            Some(ContentFit::Fill)
+        );
+        assert_eq!(PanelShape::CoverPane(CoverPaneFit::Native).fill_fit(), None);
+        reset_atomics();
     }
 
     #[test]

@@ -183,6 +183,7 @@
   "artwork_column_mode": "auto",
   "artwork_column_stretch_fit": "cover",
   "artwork_cover": "show",
+  "cover_pane_fit": "native",
   "theater_controls": "auto_hide",
   "theater_window_fullscreen": false,
   "artwork_column_width_pct": 0.4,

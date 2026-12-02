@@ -6,7 +6,7 @@ use crate::{
         hotkey_config::HotkeyConfig,
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
-            CollapsedAppearance, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
+            CollapsedAppearance, CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
             LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsWordHighlight,
             NavDisplayMode, NavLayout, NormalizationLevel, RatingReminderTrigger, RoundedMode,
             ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification, StreamFormat,
@@ -465,6 +465,9 @@ crate::player_settings_schema! {
     /// Cover picture or black backdrop on the now-playing panels.
     #[serde(default)]
     same artwork_cover: ArtworkCover = ArtworkCover::default(),
+    /// How a pane layout's Cover and Now Playing panes size the cover.
+    #[serde(default)]
+    same cover_pane_fit: CoverPaneFit = CoverPaneFit::default(),
     /// How Theater Mode shows the player bar (auto-hide / always / never).
     #[serde(default)]
     same theater_controls: TheaterControls = TheaterControls::default(),
