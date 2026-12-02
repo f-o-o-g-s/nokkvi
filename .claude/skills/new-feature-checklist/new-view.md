@@ -39,7 +39,7 @@ Steps to add a new slot-list-based view, in order. Supporting file of the `new-f
 
 8. Create the data/action handler at `src/update/{name}.rs`. For paginated loads always go through `load_paged` (step 6): `PaginatedFetch::from_common()` (`src/update/components/mod.rs`) only bundles view/sort/search/filter params — the needs_fetch duplicate-dispatch gate and the `set_loading(true)` invariant live in `Nokkvi::load_paged` (`src/update/loader_target.rs`).
 
-9. If the view shows artwork, add an arm to the per-view match in `prefetch_viewport_artwork()` (`src/update/window.rs`, centralized) using the shared task builders in `src/update/components/artwork_prefetch.rs`.
+9. If the view shows artwork, add an arm to the per-view match in `prefetch_view_artwork(view)` (`src/update/window.rs`, centralized) using the shared task builders in `src/update/components/artwork_prefetch.rs`.
 
 10. Wrap the slot list in `wrap_with_scroll_indicator()` (`widgets/scroll_indicator.rs`).
 
@@ -62,3 +62,5 @@ Steps to add a new slot-list-based view, in order. Supporting file of the `new-f
     - Context menu (every entry functional)
     - Multi-selection (Ctrl+click, Shift+click range, batch actions)
     - Scroll indicator on long lists
+
+17. The pane layout (`.claude/rules/ui-layout.md`): a view that may be pinned to a pane gets a `PaneView` variant (`data/src/types/pane_layout.rs`) and both directions of `view_of` / `pane_view_of` (`src/state/layout.rs`), an arm in `Nokkvi::page_content` and `view_entered_task`, and an icon in `layout_view::panel_icon`. Size the page from `view_box(view)` (through `library_page_chrome`), never the window, and ask `view_on_screen(view)` where you mean "is it drawn".
