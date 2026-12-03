@@ -2807,3 +2807,47 @@ fn the_focus_ring_stays_up_in_the_editor_and_never_shows_without_panes() {
     assert!(!app.focus_ring_shown());
     assert!(!app.layout.ring_timer);
 }
+
+// ============================================================================
+// A pane carried by its title bar
+// ============================================================================
+
+#[test]
+fn a_pane_is_lifted_once_the_cursor_takes_it_past_the_deadband() {
+    use iced::widget::pane_grid::DragEvent;
+
+    use crate::app_message::CrossPaneDragMessage;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    let queue = pane(&app, QUEUE);
+    let moved = |app: &mut crate::Nokkvi, x: f32, y: f32| {
+        let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Moved(
+            iced::Point::new(x, y),
+        )));
+    };
+    assert_eq!(app.lifted_pane(), None);
+
+    // Pressed on its title bar: picked, and still drawn in place.
+    moved(&mut app, 900.0, 140.0);
+    let _ = app.update(Message::Layout(LayoutMessage::Dragged(DragEvent::Picked {
+        pane: queue,
+    })));
+    assert_eq!(app.layout.dragging, Some(queue));
+    assert_eq!(app.lifted_pane(), None);
+    assert!(app.pane_drag_layers().is_empty());
+    moved(&mut app, 905.0, 144.0);
+    assert_eq!(app.lifted_pane(), None, "inside the deadband");
+
+    // Carried away: lifted, with its place and its tag drawn over the grid.
+    moved(&mut app, 600.0, 300.0);
+    assert_eq!(app.lifted_pane(), Some(queue));
+    assert_eq!(app.pane_drag_layers().len(), 2);
+
+    // Let go over nothing: back as it was.
+    let _ = app.update(Message::Layout(LayoutMessage::Dragged(
+        DragEvent::Canceled { pane: queue },
+    )));
+    assert_eq!(app.lifted_pane(), None);
+    assert!(app.pane_drag_layers().is_empty());
+}

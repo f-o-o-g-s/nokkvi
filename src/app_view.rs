@@ -1103,11 +1103,15 @@ impl Nokkvi {
         let stack =
             self.bottom_band_layers(Stack::new().push(base_layer), self.bottom_chrome_reserve());
         // Where a bar carried in the layout editor would land.
-        match self.chrome_drop_highlight() {
+        let stack = match self.chrome_drop_highlight() {
             Some(highlight) => stack.push(highlight),
             None => stack,
-        }
-        .boxed()
+        };
+        // A pane carried by its title bar: its place and a tag at the cursor.
+        self.pane_drag_layers()
+            .into_iter()
+            .fold(stack, Stack::push)
+            .boxed()
     }
 
     /// Theater Mode's layout (see `update/theater.rs`). A fixed four-layer

@@ -232,7 +232,27 @@ impl Nokkvi {
         // Each pane's rectangle, for a strip of tabs to fit itself to.
         let regions = self.layout.regions(self.layout_grid_size());
 
+        // A pane carried by its title bar draws nothing in the grid:
+        // `pane_grid` paints a carried pane shifted with the cursor but
+        // clipped to the rectangle it started in, so whatever it drew showed
+        // as a sliver. `pane_drag_layers` draws its place and a tag instead.
+        let lifted = self.lifted_pane();
+
         let mut grid = PaneGrid::new(&self.layout.grid, |pane, kind, _maximized| {
+            if lifted == Some(pane) {
+                return pane_grid::Content::new(
+                    Space::new()
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .boxed(),
+                )
+                .title_bar(pane_grid::TitleBar::new(
+                    Space::new()
+                        .width(Length::Fill)
+                        .height(Length::Fixed(PANE_TITLE_HEIGHT))
+                        .boxed(),
+                ));
+            }
             let ringed = several_views && focused == Some(pane) && ring_shown;
             // The press that lands in a pane focuses it first, so the row or
             // button under it is handled with the keyboard already there.
@@ -336,9 +356,6 @@ impl Nokkvi {
         kind: PanelKind,
         placeable: &[PanelKind],
     ) -> Element<'_, Message> {
-        if self.layout.dragging == Some(pane) {
-            return carried_pane_slab();
-        }
         if self.layout.adding_tab == Some(pane) {
             return pane_picker(
                 "Add a tab",
@@ -436,6 +453,119 @@ impl Nokkvi {
             .width(Length::Shrink)
             .height(Length::Fill)
             .boxed()
+    }
+
+    /// What a pane carried by its title bar looks like, as window-sized
+    /// layers over the grid (which draws nothing for it): its place, marked
+    /// and named where it was picked up, and a tag with its name at the
+    /// cursor. Under them the grid still lights the region a drop would
+    /// take. Empty until the pane is lifted.
+    pub(crate) fn pane_drag_layers(&self) -> Vec<Element<'_, Message>> {
+        let Some(pane) = self.lifted_pane() else {
+            return Vec::new();
+        };
+        let Some(kind) = self.layout.grid.get(pane).copied() else {
+            return Vec::new();
+        };
+        let origin = self.layout_grid_origin();
+        let Some(region) = self
+            .layout
+            .regions(self.layout_grid_size())
+            .get(&pane)
+            .copied()
+        else {
+            return Vec::new();
+        };
+        let name = || {
+            row![
+                tinted_icon(panel_icon(kind), 14.0, theme::fg1()),
+                text(panel_title(kind))
+                    .size(12.0)
+                    .font(theme::weighted_ui_font(iced::font::Weight::Medium))
+                    .color(theme::fg1()),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+        };
+
+        // Where it was: a quiet slab, so the gap reads as "this one is in
+        // your hand" and not as a pane that failed to draw.
+        let fill = iced::Color {
+            a: 0.12,
+            ..theme::accent()
+        };
+        let edge = iced::Color {
+            a: 0.55,
+            ..theme::accent()
+        };
+        let place = container(
+            container(
+                column![
+                    name(),
+                    text("Drop on a pane's middle to swap, on an edge to split")
+                        .size(11.0)
+                        .font(theme::ui_font())
+                        .color(theme::fg3()),
+                ]
+                .spacing(6)
+                .align_x(Alignment::Center),
+            )
+            .width(Length::Fixed(region.width))
+            .height(Length::Fixed(region.height))
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .clip(true)
+            .style(move |_theme| container::Style {
+                background: Some(fill.into()),
+                border: iced::Border {
+                    color: edge,
+                    width: 1.0,
+                    radius: 0.0.into(),
+                },
+                ..Default::default()
+            }),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(iced::Padding {
+            top: origin.y + region.y,
+            left: origin.x + region.x,
+            ..iced::Padding::ZERO
+        })
+        .boxed();
+
+        // At the cursor: the pane's name on a tag, below and right of the
+        // pointer, kept inside the window.
+        const TAG_WIDTH: f32 = 170.0;
+        const TAG_HEIGHT: f32 = 30.0;
+        let cursor = self.cross_pane_drag.last_cursor_position;
+        let left = (cursor.x + 14.0).clamp(0.0, (self.window.width - TAG_WIDTH).max(0.0));
+        let top = (cursor.y + 16.0).clamp(0.0, (self.window.height - TAG_HEIGHT).max(0.0));
+        let tag = container(
+            container(name())
+                .height(Length::Fixed(TAG_HEIGHT))
+                .padding([0, 12])
+                .align_y(Alignment::Center)
+                .style(|_theme| container::Style {
+                    background: Some(theme::bg1().into()),
+                    border: iced::Border {
+                        color: theme::accent(),
+                        width: 1.0,
+                        radius: theme::ui_radius_sm(),
+                    },
+                    ..Default::default()
+                }),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(iced::Padding {
+            top,
+            left,
+            ..iced::Padding::ZERO
+        })
+        .boxed();
+
+        vec![place, tag]
     }
 
     /// The band showing where the bar carried in the layout editor would
@@ -1025,28 +1155,6 @@ fn layout_edit_banner<'a>(spec: &str) -> Element<'a, Message> {
             border: iced::Border {
                 color: theme::accent(),
                 width: 1.0,
-                radius: 0.0.into(),
-            },
-            ..Default::default()
-        })
-        .boxed()
-}
-
-/// What a pane draws while it is carried by its title bar: a tinted slab
-/// (see `LayoutState::dragging`).
-fn carried_pane_slab<'a>() -> Element<'a, Message> {
-    let fill = iced::Color {
-        a: 0.35,
-        ..theme::accent()
-    };
-    container(Space::new().width(Length::Fill).height(Length::Fill))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(move |_theme| container::Style {
-            background: Some(fill.into()),
-            border: iced::Border {
-                color: theme::accent_bright(),
-                width: 2.0,
                 radius: 0.0.into(),
             },
             ..Default::default()
