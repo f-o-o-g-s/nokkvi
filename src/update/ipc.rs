@@ -691,6 +691,24 @@ define_commands! {
             }
             return Ok((Task::none(), app.pane_layout_json()));
         }
+        // `rule <conditions>: <name>` adds a size rule (in place of one with
+        // the same conditions); `rule clear <name>` drops that layout's.
+        if let Some(rule) = wanted.strip_prefix("rule ") {
+            let mut rules = app.layout_rules();
+            let changed = match rule.trim().strip_prefix("clear ") {
+                Some(name) => rules.clear(name),
+                None => rules.put_entry(rule),
+            };
+            if !changed {
+                return Err((
+                    "invalid_args",
+                    format!("not a layout rule, or no rule to clear: {:?}", rule.trim()),
+                ));
+            }
+            app.store_layout_rules(&rules);
+            let task = app.settle_auto_layout();
+            return Ok((task, app.pane_layout_json()));
+        }
         let task = match wanted {
             "show" | "list" => Task::none(),
             "edit" => app.handle_toggle_layout_editor(),
@@ -702,7 +720,7 @@ define_commands! {
             }
         };
         Ok((task, app.pane_layout_json()))
-    }), help ("<l>", "Set the pane layout: classic, queue-side, now-playing-side,\nstack, columns, browser, stage or blank (one empty pane); the name of a\nlayout you saved (save <name> keeps the one on screen, delete <name>\nforgets one); a spec like 'row(60, main, queue)',\nwhere tabs(lyrics, *cover, albums) puts panels in one pane as tabs and over(<pane>, player-bar), under(<pane>, nav) or\nright(<pane>, side-nav) docks a bar on a pane's edge (around the\nwhole spec: the window's edge);\n'edit' opens the layout editor, 'show' prints the layout");
+    }), help ("<l>", "Set the pane layout: classic, queue-side, now-playing-side,\nstack, columns, browser, stage or blank (one empty pane); the name of a\nlayout you saved (save <name> keeps the one on screen, delete <name>\nforgets one; rule 'w<=900: <name>' uses it at that window size, rule clear\n<name> stops); a spec like 'row(60, main, queue)',\nwhere tabs(lyrics, *cover, albums) puts panels in one pane as tabs and over(<pane>, player-bar), under(<pane>, nav) or\nright(<pane>, side-nav) docks a bar on a pane's edge (around the\nwhole spec: the window's edge);\n'edit' opens the layout editor, 'show' prints the layout");
     // Move the keyboard to the pane next to the focused one (the Ctrl+Arrow keys).
     "focus-pane"  => act_str ("direction", |app: &mut Nokkvi, raw: &str| {
         use iced::widget::pane_grid::Direction;

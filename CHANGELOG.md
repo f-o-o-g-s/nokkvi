@@ -87,6 +87,10 @@ All notable changes to this project will be documented in this file.
 - A saved layout brings back its panes and where the bars were docked.
 - `nokkvi layout <name>` applies a saved layout, `layout save <name>` saves the one on screen and `layout delete <name>` forgets one.
 - Saved layouts live in config.toml as `saved_layouts`, one line each that can be written by hand.
+- A saved layout's size toggle in the layout editor makes it the layout while the window is that narrow or narrower.
+- When the window grows past a layout rule's width, the layout you had before comes back.
+- Layout rules wait for a resize to settle and for the layout editor to close before they switch layouts.
+- `layout_rules` in config.toml and `nokkvi layout rule` take width, height, portrait and landscape conditions.
 - A short Navigation pane shows its items as a row, and a taller one as a list with icons and labels.
 - A Navigation pane's text and icons grow with the pane, and it follows the tab order, the hidden tabs and Nav Display.
 - Settings → Interface → Lock Pane Sizes makes the gaps between panes resize them only while the layout editor is open, off by default.

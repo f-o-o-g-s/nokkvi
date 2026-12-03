@@ -1188,6 +1188,12 @@ pub enum LayoutMessage {
     SaveNamed(String),
     /// Forget the layout saved under this name.
     DeleteSaved(String),
+    /// A saved layout's size toggle in the editor: use it while the window
+    /// is as narrow as it is now or narrower, or stop doing so.
+    ToggleAutoWidth(String),
+    /// The window's size has been still for a moment since this resize
+    /// (its number): let the layout rules pick the layout for it.
+    AutoLayoutSettled(u64),
     /// Open or close the layout editor.
     ToggleEdit,
     /// The focus ring's timer ran out: hide the ring unless it was extended

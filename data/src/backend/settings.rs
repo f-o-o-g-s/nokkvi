@@ -237,6 +237,12 @@ impl SettingsService {
         Vec<String>
     );
     delegate_setter!(
+        /// Set which saved layout a window size asks for
+        /// (`"<conditions>: <name>"` entries)
+        set_layout_rules,
+        Vec<String>
+    );
+    delegate_setter!(
         /// Set the artwork column width fraction (0.05..=0.80)
         set_artwork_column_width_pct,
         f32

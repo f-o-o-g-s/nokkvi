@@ -4275,3 +4275,165 @@ fn the_save_chip_asks_for_a_name_and_offers_the_one_on_screen() {
     let _ = app.update(Message::Layout(LayoutMessage::SaveAs));
     assert_eq!(app.text_input_dialog.value, "Desk");
 }
+
+// ============================================================================
+// Layout rules: a saved layout for a window size
+// ============================================================================
+
+/// An app on `base` with `Compact` saved and used at 900 px wide or less.
+fn app_with_width_rule(base: &str) -> crate::Nokkvi {
+    let mut app = app_with_layout(View::Albums, base);
+    app.settings.saved_layouts = vec!["Compact: row(50, main, queue)".to_string()];
+    app.settings.layout_rules = vec!["w<=900: Compact".to_string()];
+    app
+}
+
+fn resize_and_settle(app: &mut crate::Nokkvi, width: f32, height: f32) {
+    let _ = app.handle_window_resized(width, height);
+    let _ = app.settle_auto_layout();
+}
+
+#[test]
+fn a_rule_puts_its_layout_on_screen_and_the_old_one_comes_back() {
+    let base = "row(60, main, col(50, cover, queue))";
+    let mut app = app_with_width_rule(base);
+    app.settings.pane_layout = base.to_string();
+    app.layout.saved_spec = base.to_string();
+
+    // Wide: no rule holds, nothing changes.
+    resize_and_settle(&mut app, 1600.0, 900.0);
+    assert_eq!(app.layout.layout().to_spec(), base);
+    assert_eq!(app.layout.auto.active, None);
+
+    // Narrow: the rule's layout, and the user's own layout stays the saved
+    // choice (`pane_layout`), to come back to.
+    resize_and_settle(&mut app, 880.0, 900.0);
+    assert_eq!(app.layout.layout().to_spec(), "row(50, main, queue)");
+    assert_eq!(app.layout.auto.active.as_deref(), Some("Compact"));
+    assert_eq!(app.settings.pane_layout, base);
+
+    // Narrower still: the same rule, nothing to do.
+    resize_and_settle(&mut app, 700.0, 900.0);
+    assert_eq!(app.layout.layout().to_spec(), "row(50, main, queue)");
+
+    // Wide again: back to what was there.
+    resize_and_settle(&mut app, 1600.0, 900.0);
+    assert_eq!(app.layout.layout().to_spec(), base);
+    assert_eq!(app.layout.auto.active, None);
+    assert_eq!(app.settings.pane_layout, base);
+}
+
+#[test]
+fn the_rules_wait_for_the_layout_editor_to_close() {
+    let mut app = app_with_width_rule("row(60, main, col(50, cover, queue))");
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    resize_and_settle(&mut app, 880.0, 900.0);
+    assert_eq!(app.layout.auto.active, None);
+    assert_eq!(
+        app.layout.layout().to_spec(),
+        "row(60, main, col(50, cover, queue))"
+    );
+
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert_eq!(app.layout.auto.active.as_deref(), Some("Compact"));
+    assert_eq!(app.layout.layout().to_spec(), "row(50, main, queue)");
+}
+
+#[test]
+fn a_layout_picked_by_hand_under_a_rule_stays_and_is_the_users_layout() {
+    let base = "row(60, main, col(50, cover, queue))";
+    let mut app = app_with_width_rule(base);
+    resize_and_settle(&mut app, 880.0, 900.0);
+    assert_eq!(app.layout.auto.active.as_deref(), Some("Compact"));
+
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset(
+        "now-playing-side",
+    )));
+    let picked = app.layout.layout().to_spec();
+    assert_eq!(picked, "row(66, main, now-playing)");
+    assert_eq!(app.settings.pane_layout, picked);
+
+    // The rule still holds and already had its say: the pick stays.
+    resize_and_settle(&mut app, 860.0, 900.0);
+    assert_eq!(app.layout.layout().to_spec(), picked);
+    // And when no rule holds there is nothing older to put back.
+    resize_and_settle(&mut app, 1600.0, 900.0);
+    assert_eq!(app.layout.layout().to_spec(), picked);
+    assert_eq!(app.layout.auto.active, None);
+}
+
+#[test]
+fn a_rule_that_names_no_saved_layout_or_one_with_no_room_is_passed_over() {
+    let base = "row(60, main, col(50, cover, queue))";
+    let mut app = app_with_layout(View::Albums, base);
+    app.settings.layout_rules = vec!["w<=900: Gone".to_string()];
+    resize_and_settle(&mut app, 880.0, 900.0);
+    assert_eq!(app.layout.auto.active, None);
+    assert_eq!(app.layout.layout().to_spec(), base);
+
+    // Six columns have no room in 500 px.
+    app.settings.saved_layouts = vec![
+        "Wide: row(20, queue, row(25, albums, row(33, artists, row(50, songs, row(50, genres, main)))))"
+            .to_string(),
+    ];
+    app.settings.layout_rules = vec!["w<=900: Wide".to_string()];
+    resize_and_settle(&mut app, 500.0, 900.0);
+    assert_eq!(app.layout.auto.active, None);
+}
+
+#[test]
+fn only_the_last_resizes_timer_reads_the_rules() {
+    let mut app = app_with_width_rule("row(60, main, col(50, cover, queue))");
+    let _ = app.handle_window_resized(880.0, 900.0);
+    let first = app.layout.auto.generation;
+    let _ = app.handle_window_resized(870.0, 900.0);
+    assert_ne!(app.layout.auto.generation, first);
+
+    let _ = app.update(Message::Layout(LayoutMessage::AutoLayoutSettled(first)));
+    assert_eq!(app.layout.auto.active, None);
+    let last = app.layout.auto.generation;
+    let _ = app.update(Message::Layout(LayoutMessage::AutoLayoutSettled(last)));
+    assert_eq!(app.layout.auto.active.as_deref(), Some("Compact"));
+
+    // Without rules a resize starts no timer.
+    let mut app = app_with_layout(View::Albums, "row(60, main, queue)");
+    let before = app.layout.auto.generation;
+    let _ = app.handle_window_resized(880.0, 900.0);
+    assert_eq!(app.layout.auto.generation, before);
+}
+
+#[test]
+fn a_saved_layouts_size_toggle_writes_its_width_rule_and_takes_it_back() {
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    let _ = app.save_layout_as("Compact");
+    let _ = app.handle_window_resized(940.0, 700.0);
+
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleAutoWidth(
+        "compact".to_string(),
+    )));
+    assert_eq!(
+        app.settings.layout_rules,
+        vec!["w<=940: Compact".to_string()]
+    );
+    assert_eq!(app.layout_rules().width_limit("Compact"), Some(940.0));
+
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleAutoWidth(
+        "Compact".to_string(),
+    )));
+    assert!(app.settings.layout_rules.is_empty());
+
+    // A layout that is deleted takes its rules with it.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleAutoWidth(
+        "Compact".to_string(),
+    )));
+    assert!(!app.settings.layout_rules.is_empty());
+    let _ = app.update(Message::Layout(LayoutMessage::DeleteSaved(
+        "Compact".to_string(),
+    )));
+    assert!(app.settings.layout_rules.is_empty());
+    // Not a saved layout: nothing is written.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleAutoWidth(
+        "Nobody".to_string(),
+    )));
+    assert!(app.settings.layout_rules.is_empty());
+}

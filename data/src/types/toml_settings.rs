@@ -152,6 +152,9 @@ pub struct TomlSettings {
     /// The layouts saved under a name, one `"<name>: <spec>"` entry each.
     #[serde(deserialize_with = "deserialize_string_list_lenient")]
     pub saved_layouts: Vec<String>,
+    /// Which saved layout a window size asks for: `"w<=900: Name"` entries.
+    #[serde(deserialize_with = "deserialize_string_list_lenient")]
+    pub layout_rules: Vec<String>,
     /// Whether the gaps between panes resize them only in the layout editor.
     pub lock_pane_sizes: bool,
     pub horizontal_volume: bool,
@@ -463,6 +466,7 @@ impl Default for TomlSettings {
             number_keys_follow_tab_order: false,
             pane_layout: String::new(),
             saved_layouts: Vec::new(),
+            layout_rules: Vec::new(),
             lock_pane_sizes: false,
             horizontal_volume: false,
             autohide_toolbar: true,

@@ -13,8 +13,8 @@ use iced::{
     },
 };
 use nokkvi_data::types::pane_layout::{
-    Chrome, ChromeDock, ChromeEdge, LAYOUT_PRESETS, PaneView, PanelKind, SavedLayouts, SideDock,
-    SideEdge, SplitAxis,
+    Chrome, ChromeDock, ChromeEdge, LAYOUT_PRESETS, LayoutRules, PaneView, PanelKind, SavedLayouts,
+    SideDock, SideEdge, SplitAxis,
 };
 
 use crate::{
@@ -374,6 +374,7 @@ impl Nokkvi {
             layout_edit_banner(
                 &layout.panes_spec(),
                 &self.saved_layouts(),
+                &self.layout_rules(),
                 self.active_saved_layout().as_deref(),
             )
         } else {
@@ -1537,28 +1538,12 @@ fn chrome_handle<'a>(chrome: Chrome, carried: bool, moved: bool) -> Element<'a, 
 fn layout_edit_banner<'a>(
     spec: &str,
     saved: &SavedLayouts,
+    rules: &LayoutRules,
     active_saved: Option<&str>,
 ) -> Element<'a, Message> {
     let mut presets = row![].spacing(6).align_y(Alignment::Center);
-    for preset in LAYOUT_PRESETS {
-        presets = presets.push(chip(
-            None,
-            preset.label,
-            preset.spec == spec,
-            false,
-            Message::Layout(LayoutMessage::ApplyPreset(preset.key)),
-        ));
-    }
-    // The user's own, after a rule: Save first, so it stays in reach when
-    // the saved ones run past the banner's width.
-    presets = presets.push(
-        container(Space::new().width(1.0).height(16.0))
-            .style(|_theme| container::Style {
-                background: Some(theme::border().into()),
-                ..Default::default()
-            })
-            .boxed(),
-    );
+    // The user's own first: Save and the saved layouts stay in reach in a
+    // narrow window, which is where a layout for that width gets its rule.
     presets = presets.push(hint(
         chip(
             Some("assets/icons/save.svg"),
@@ -1570,14 +1555,30 @@ fn layout_edit_banner<'a>(
         "Save this layout under a name",
     ));
     for layout in saved.iter() {
+        // A layout the window's width switches to says at what width.
+        let limit = rules.width_limit(&layout.name);
+        let label = match limit {
+            Some(width) => format!("{}  \u{2264}{width}", layout.name),
+            None => layout.name.clone(),
+        };
         presets = presets.push(
             row![
                 chip(
                     None,
-                    layout.name.clone(),
+                    label,
                     active_saved == Some(layout.name.as_str()),
                     false,
                     Message::Layout(LayoutMessage::ApplySaved(layout.name.clone())),
+                ),
+                bar_button(
+                    "assets/icons/monitor.svg",
+                    false,
+                    if limit.is_some() {
+                        "Stop switching to this layout by the window's width"
+                    } else {
+                        "Use this layout while the window is this narrow or narrower"
+                    },
+                    Message::Layout(LayoutMessage::ToggleAutoWidth(layout.name.clone())),
                 ),
                 bar_button(
                     "assets/icons/x.svg",
@@ -1590,6 +1591,23 @@ fn layout_edit_banner<'a>(
             .align_y(Alignment::Center)
             .boxed(),
         );
+    }
+    presets = presets.push(
+        container(Space::new().width(1.0).height(16.0))
+            .style(|_theme| container::Style {
+                background: Some(theme::border().into()),
+                ..Default::default()
+            })
+            .boxed(),
+    );
+    for preset in LAYOUT_PRESETS {
+        presets = presets.push(chip(
+            None,
+            preset.label,
+            preset.spec == spec,
+            false,
+            Message::Layout(LayoutMessage::ApplyPreset(preset.key)),
+        ));
     }
     let title = row![
         tinted_icon("assets/icons/panels-top-left.svg", 16.0, theme::accent()),

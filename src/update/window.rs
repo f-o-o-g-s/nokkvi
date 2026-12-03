@@ -41,7 +41,9 @@ impl Nokkvi {
         // Re-prefetch mini artwork for the views on screen since more slots
         // may now be visible.
         let uncovered = self.came_on_screen_task(&before, None);
-        Task::batch([uncovered, self.prefetch_on_screen_artwork()])
+        // The layout rules read the new size once it has stopped changing.
+        let ruled = self.auto_layout_timer();
+        Task::batch([uncovered, self.prefetch_on_screen_artwork(), ruled])
     }
 
     /// Recompute every page's stored `slot_count` so it equals the count the

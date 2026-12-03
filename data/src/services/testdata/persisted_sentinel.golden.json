@@ -40,6 +40,9 @@
   "saved_layouts": [
     "Desk: row(62, main, queue)"
   ],
+  "layout_rules": [
+    "w<=900: Desk"
+  ],
   "lock_pane_sizes": true,
   "crossfade_enabled": true,
   "lyrics_enabled": true,

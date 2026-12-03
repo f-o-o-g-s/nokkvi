@@ -64,6 +64,11 @@ pub(crate) enum Carried {
 /// read as older than the save (`LayoutState::superseded`).
 pub(crate) const STALE_LOAD_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// How long the window's size must rest before the layout rules read it
+/// (`Nokkvi::auto_layout_timer`): a window dragged across a rule's limit
+/// switches layout once, where it stops.
+pub(crate) const AUTO_LAYOUT_SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// The size a page lays out against inside a pane.
 ///
 /// `height` is a virtual window height: the pane's own height plus the chrome
@@ -198,6 +203,23 @@ pub(crate) struct LayoutState {
     /// `Nokkvi::main_view_zoomed`, which also asks that the layout still
     /// has no main pane and the focused view no pane.
     pub main_zoomed: bool,
+    /// The layout rules' say: which saved layout the window's size put on
+    /// screen, and what to go back to (`Nokkvi::settle_auto_layout`).
+    pub auto: AutoLayout,
+}
+
+/// What the layout rules (`settings.layout_rules`) have done.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AutoLayout {
+    /// The saved layout a rule put on screen; `None` while no rule holds.
+    pub active: Option<String>,
+    /// The layout that was on screen before a rule first took over: what
+    /// comes back when no rule holds any more. `None` once the user changed
+    /// the panes by hand under a rule (their change is then the layout).
+    pub return_to: Option<PaneLayout>,
+    /// Bumped by every window resize: the settle timer a resize starts
+    /// reads the rules only if no later resize came.
+    pub generation: u64,
 }
 
 impl Default for LayoutState {
@@ -221,6 +243,7 @@ impl Default for LayoutState {
             superseded: None,
             strip_drawn: false,
             main_zoomed: false,
+            auto: AutoLayout::default(),
         }
     }
 }

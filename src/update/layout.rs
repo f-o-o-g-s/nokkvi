@@ -17,8 +17,8 @@ use iced::{
 use nokkvi_data::types::{
     hotkey_config::HotkeyAction,
     pane_layout::{
-        Chrome, ChromeDock, ChromeEdge, MAX_PANES, PaneLayout, PaneView, PanelKind, SIDE_NAV_KEY,
-        SavedLayouts, SideDock, SideEdge, SplitAxis,
+        Chrome, ChromeDock, ChromeEdge, LayoutRules, MAX_PANES, PaneLayout, PaneView, PanelKind,
+        SIDE_NAV_KEY, SavedLayouts, SideDock, SideEdge, SplitAxis,
     },
 };
 use tracing::{debug, warn};
@@ -27,9 +27,9 @@ use crate::{
     Nokkvi, View,
     app_message::{LayoutMessage, Message},
     state::{
-        Carried, EDIT_BANNER_HEIGHT, FOCUS_RING_LINGER, PANE_BODY_MIN, PANE_MIN_SIZE, PANE_SPACING,
-        PANE_TITLE_HEIGHT, PaneBox, STALE_LOAD_WINDOW, TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE,
-        pane_view_of, view_of,
+        AUTO_LAYOUT_SETTLE, Carried, EDIT_BANNER_HEIGHT, FOCUS_RING_LINGER, PANE_BODY_MIN,
+        PANE_MIN_SIZE, PANE_SPACING, PANE_TITLE_HEIGHT, PaneBox, STALE_LOAD_WINDOW,
+        TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE, pane_view_of, view_of,
     },
     theme,
     widgets::{
@@ -2048,6 +2048,16 @@ impl Nokkvi {
                 self.delete_saved_layout(&name);
                 Task::none()
             }
+            LayoutMessage::ToggleAutoWidth(name) => {
+                self.toggle_auto_width(&name);
+                Task::none()
+            }
+            LayoutMessage::AutoLayoutSettled(generation) => {
+                if generation != self.layout.auto.generation {
+                    return Task::none();
+                }
+                self.settle_auto_layout()
+            }
             LayoutMessage::ToggleEdit => self.handle_toggle_layout_editor(),
             LayoutMessage::FocusRingTick => self.handle_focus_ring_tick(),
             LayoutMessage::TrackInfoLoaded(song_id, rows) => {
@@ -2286,8 +2296,120 @@ impl Nokkvi {
         };
         saved.remove(&stored);
         self.store_saved_layouts(&saved);
+        // Its rules name nothing now.
+        let mut rules = self.layout_rules();
+        if rules.clear(&stored) {
+            self.store_layout_rules(&rules);
+        }
         self.toast_info(format!("Layout \"{stored}\" deleted"));
         true
+    }
+
+    /// Which saved layout a window size asks for (`settings.layout_rules`).
+    pub(crate) fn layout_rules(&self) -> LayoutRules {
+        LayoutRules::from_entries(&self.settings.layout_rules)
+    }
+
+    /// Keep `rules` as the layout rules, here and in config.toml.
+    pub(crate) fn store_layout_rules(&mut self, rules: &LayoutRules) {
+        let entries = rules.entries();
+        if self.settings.layout_rules == entries {
+            return;
+        }
+        self.settings.layout_rules.clone_from(&entries);
+        self.shell_spawn("persist_layout_rules", move |shell| async move {
+            shell.settings().set_layout_rules(entries).await
+        });
+    }
+
+    /// A saved layout's size toggle: use it while the window is as narrow
+    /// as it is now or narrower, or, when it already has such a rule, stop.
+    /// Nothing switches while the editor is open; the rules are read when
+    /// it closes.
+    pub(crate) fn toggle_auto_width(&mut self, name: &str) {
+        let Some(stored) = self.saved_layouts().get(name).map(|s| s.name.clone()) else {
+            return;
+        };
+        let mut rules = self.layout_rules();
+        if rules.clear_width_limit(&stored) {
+            self.toast_info(format!(
+                "\"{stored}\" is no longer switched to by the window's width"
+            ));
+        } else {
+            let width = self.window.width.round();
+            rules.set_width_limit(&stored, width);
+            self.toast_success(format!(
+                "\"{stored}\" is used while the window is {width} px wide or narrower"
+            ));
+        }
+        self.store_layout_rules(&rules);
+    }
+
+    /// Start the wait after which the layout rules read the window's size
+    /// ([`AUTO_LAYOUT_SETTLE`]): a resize in between starts it over, so a
+    /// window dragged across a rule's limit switches once, where it rests.
+    /// Nothing without rules (and none in force).
+    pub(crate) fn auto_layout_timer(&mut self) -> Task<Message> {
+        if self.settings.layout_rules.is_empty() && self.layout.auto.active.is_none() {
+            return Task::none();
+        }
+        self.layout.auto.generation = self.layout.auto.generation.wrapping_add(1);
+        let generation = self.layout.auto.generation;
+        Task::perform(
+            async move {
+                tokio::time::sleep(AUTO_LAYOUT_SETTLE).await;
+                generation
+            },
+            |generation| Message::Layout(LayoutMessage::AutoLayoutSettled(generation)),
+        )
+    }
+
+    /// Let the layout rules pick the layout for the window's size: the
+    /// first rule that holds puts its saved layout on screen (remembering
+    /// what was there, the first time), and when none holds any more that
+    /// layout comes back. A layout the user picked by hand under a rule
+    /// stays until the rules name another one. Never under the open editor,
+    /// and a rule's layout the window has no room for is passed over.
+    pub(crate) fn settle_auto_layout(&mut self) -> Task<Message> {
+        if self.layout.editing || self.screen != crate::Screen::Home {
+            return Task::none();
+        }
+        let saved = self.saved_layouts();
+        let target = self
+            .layout_rules()
+            .first_match(self.window.width, self.window.height, &saved)
+            .cloned();
+        match target {
+            Some(wanted) => {
+                let in_force = self
+                    .layout
+                    .auto
+                    .active
+                    .as_deref()
+                    .is_some_and(|name| name.to_lowercase() == wanted.name.to_lowercase());
+                if in_force || !self.layout_would_fit(&wanted.layout) {
+                    return Task::none();
+                }
+                debug!(" [LAYOUT] the window's size asks for {:?}", wanted.name);
+                if self.layout.auto.active.is_none() {
+                    self.layout.auto.return_to = Some(self.layout.layout());
+                }
+                self.layout.auto.active = Some(wanted.name);
+                self.apply_pane_layout(&wanted.layout)
+            }
+            None => {
+                if self.layout.auto.active.take().is_none() {
+                    return Task::none();
+                }
+                match self.layout.auto.return_to.take() {
+                    Some(back) => {
+                        debug!(" [LAYOUT] no rule holds: back to the layout before them");
+                        self.apply_pane_layout(&back)
+                    }
+                    None => Task::none(),
+                }
+            }
+        }
     }
 
     /// The left button came up with a bar carried: dock it on the edge under
@@ -2443,7 +2565,9 @@ impl Nokkvi {
             self.fit_panes();
             self.open_menu = None;
             self.persist_pane_layout();
-            return self.prefetch_on_screen_artwork();
+            // The rules held off while the panes were being edited.
+            let ruled = self.settle_auto_layout();
+            return Task::batch([ruled, self.prefetch_on_screen_artwork()]);
         }
         if self.screen != crate::Screen::Home {
             return Task::none();
@@ -2570,6 +2694,20 @@ impl Nokkvi {
     /// store holds (`LayoutState::saved_spec`; `settings.pane_layout` itself
     /// is replaced by every settings load, a stale one included).
     fn persist_pane_layout(&mut self) {
+        // A layout a rule put on screen is not the user's choice of layout:
+        // `pane_layout` keeps the one to go back to. Panes changed by hand
+        // under a rule are, and there is then nothing to go back to.
+        if let Some(name) = self.layout.auto.active.clone() {
+            let ruled = self
+                .saved_layouts()
+                .get(&name)
+                .is_some_and(|saved| saved.layout == self.layout.layout());
+            if !ruled {
+                self.layout.auto.return_to = None;
+            } else if self.layout.auto.return_to.is_some() {
+                return;
+            }
+        }
         let spec = self.layout.layout().to_setting();
         if self.layout.saved_spec == spec {
             return;
@@ -2597,6 +2735,18 @@ impl Nokkvi {
     /// just emptied, so every pane's view counts as coming on screen and
     /// loads, whether or not the layout itself is news.
     pub(crate) fn pane_layout_setting_loaded(
+        &mut self,
+        spec: &str,
+        session_start: bool,
+        before: OnScreen,
+    ) -> Task<Message> {
+        let loaded = self.load_pane_layout_setting(spec, session_start, before);
+        // The load can bring rules, saved layouts or a session: the rules
+        // read the window's size once it has settled.
+        Task::batch([loaded, self.auto_layout_timer()])
+    }
+
+    fn load_pane_layout_setting(
         &mut self,
         spec: &str,
         session_start: bool,
@@ -2795,6 +2945,8 @@ impl Nokkvi {
                 .map(|saved| saved.name.clone())
                 .collect::<Vec<_>>(),
             "saved_active": self.active_saved_layout(),
+            "rules": self.layout_rules().entries(),
+            "rule_in_force": self.layout.auto.active,
         })
     }
 }

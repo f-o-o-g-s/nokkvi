@@ -700,6 +700,14 @@ define_settings! {
             read: |src, out| out.saved_layouts = src.saved_layouts.clone(),
             write: |ps, ts| ts.saved_layouts = ps.saved_layouts.clone(),
         },
+        // `layout_rules` persists from a saved layout's size toggle in the
+        // layout editor and the `layout rule` verb: no Settings row.
+        LayoutRules {
+            key: "interface.layout_rules",
+            toml_apply: |ts, p| p.layout_rules = ts.layout_rules.clone(),
+            read: |src, out| out.layout_rules = src.layout_rules.clone(),
+            write: |ps, ts| ts.layout_rules = ps.layout_rules.clone(),
+        },
     ]
 }
 

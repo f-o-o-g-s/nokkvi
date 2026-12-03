@@ -1202,7 +1202,7 @@ pub struct SavedLayouts(Vec<SavedLayout>);
 impl SavedLayouts {
     /// The words `nokkvi layout <word>` reads as a command, which a saved
     /// layout therefore can't be named.
-    const COMMANDS: [&'static str; 5] = ["edit", "show", "save", "delete", "list"];
+    const COMMANDS: [&'static str; 6] = ["edit", "show", "save", "delete", "list", "rule"];
 
     /// Read a persisted list.
     pub fn from_entries(entries: &[String]) -> Self {
@@ -1254,10 +1254,12 @@ impl SavedLayouts {
         if name.is_empty() {
             return Err(SavedNameError::Empty);
         }
+        // A command word alone, or leading the name: `layout save me` saves.
+        let first = name.split(' ').next().unwrap_or_default();
         let reserved = PaneLayout::preset(&name).is_some()
             || Self::COMMANDS
                 .iter()
-                .any(|word| word.eq_ignore_ascii_case(&name));
+                .any(|word| word.eq_ignore_ascii_case(first));
         if reserved {
             return Err(SavedNameError::Reserved);
         }
@@ -1313,6 +1315,261 @@ impl SavedLayouts {
         let lower = name.trim().to_lowercase();
         let before = self.0.len();
         self.0.retain(|saved| saved.name.to_lowercase() != lower);
+        self.0.len() != before
+    }
+}
+
+/// A rule's pixel limit to a tenth, so the stored line reads back as itself.
+fn round_px(px: f32) -> f32 {
+    (px * 10.0).round() / 10.0
+}
+
+/// The most layout rules kept. A longer list is cut when read.
+pub const MAX_LAYOUT_RULES: usize = 32;
+
+/// How a rule compares the window's width or height with its number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SizeCmp {
+    AtMost,
+    Under,
+    AtLeast,
+    Over,
+}
+
+impl SizeCmp {
+    const fn sign(self) -> &'static str {
+        match self {
+            SizeCmp::AtMost => "<=",
+            SizeCmp::Under => "<",
+            SizeCmp::AtLeast => ">=",
+            SizeCmp::Over => ">",
+        }
+    }
+
+    fn holds(self, value: f32, limit: f32) -> bool {
+        match self {
+            SizeCmp::AtMost => value <= limit,
+            SizeCmp::Under => value < limit,
+            SizeCmp::AtLeast => value >= limit,
+            SizeCmp::Over => value > limit,
+        }
+    }
+}
+
+/// One condition of a layout rule, on the window's size in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SizeCond {
+    /// `w<=900`, `w<900`, `w>=900`, `w>900`.
+    Width(SizeCmp, f32),
+    /// `h<=600` and so on.
+    Height(SizeCmp, f32),
+    /// Taller than wide.
+    Portrait,
+    /// At least as wide as tall.
+    Landscape,
+}
+
+impl SizeCond {
+    fn parse(text: &str) -> Option<Self> {
+        let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        let text = text.to_ascii_lowercase();
+        match text.as_str() {
+            "portrait" => return Some(SizeCond::Portrait),
+            "landscape" => return Some(SizeCond::Landscape),
+            _ => {}
+        }
+        let (axis, rest) = text.split_at_checked(1)?;
+        // The two-character signs first: `<=` starts with `<`.
+        let (cmp, number) = [
+            ("<=", SizeCmp::AtMost),
+            (">=", SizeCmp::AtLeast),
+            ("<", SizeCmp::Under),
+            (">", SizeCmp::Over),
+        ]
+        .into_iter()
+        .find_map(|(sign, cmp)| rest.strip_prefix(sign).map(|number| (cmp, number)))?;
+        let limit: f32 = number.trim_end_matches("px").parse().ok()?;
+        if !limit.is_finite() || limit <= 0.0 {
+            return None;
+        }
+        match axis {
+            "w" => Some(SizeCond::Width(cmp, limit)),
+            "h" => Some(SizeCond::Height(cmp, limit)),
+            _ => None,
+        }
+    }
+
+    fn holds(self, width: f32, height: f32) -> bool {
+        match self {
+            SizeCond::Width(cmp, limit) => cmp.holds(width, limit),
+            SizeCond::Height(cmp, limit) => cmp.holds(height, limit),
+            SizeCond::Portrait => height > width,
+            SizeCond::Landscape => width >= height,
+        }
+    }
+}
+
+impl fmt::Display for SizeCond {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SizeCond::Width(cmp, limit) => write!(f, "w{}{}", cmp.sign(), round_px(*limit)),
+            SizeCond::Height(cmp, limit) => write!(f, "h{}{}", cmp.sign(), round_px(*limit)),
+            SizeCond::Portrait => f.write_str("portrait"),
+            SizeCond::Landscape => f.write_str("landscape"),
+        }
+    }
+}
+
+/// "While the window is like this, use that saved layout."
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutRule {
+    /// Every one of these holds (never empty).
+    pub when: Vec<SizeCond>,
+    /// The saved layout's name.
+    pub layout: String,
+}
+
+impl LayoutRule {
+    /// The conditions as the stored line writes them (`w<=900 & h<=600`).
+    pub fn condition(&self) -> String {
+        self.when
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" & ")
+    }
+
+    fn parse(entry: &str) -> Option<Self> {
+        let (when, layout) = entry.split_once(':')?;
+        let when: Option<Vec<SizeCond>> = when.split('&').map(SizeCond::parse).collect();
+        let when = when.filter(|conds| !conds.is_empty())?;
+        let layout = layout.trim();
+        (!layout.is_empty()).then(|| Self {
+            when,
+            layout: layout.to_string(),
+        })
+    }
+
+    fn holds(&self, width: f32, height: f32) -> bool {
+        self.when.iter().all(|cond| cond.holds(width, height))
+    }
+
+    /// The limit of a rule that is exactly "at most this wide": the kind
+    /// the layout editor's toggle writes.
+    fn width_limit(&self) -> Option<f32> {
+        match self.when.as_slice() {
+            [SizeCond::Width(SizeCmp::AtMost, limit)] => Some(*limit),
+            _ => None,
+        }
+    }
+}
+
+/// The user's layout rules, in order: the first whose conditions hold for
+/// the window's size, and whose layout is saved, names the layout to use.
+///
+/// Persisted as one list of `"<conditions>: <saved layout's name>"` strings
+/// (`layout_rules`), e.g. `"w<=900: Compact"`, `"w<=900 & h<=600: Tiny"`,
+/// `"portrait: Tall"`. Reading is lenient: an entry that can't be read is
+/// skipped, and the list stops at [`MAX_LAYOUT_RULES`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LayoutRules(Vec<LayoutRule>);
+
+impl LayoutRules {
+    pub fn from_entries(entries: &[String]) -> Self {
+        Self(
+            entries
+                .iter()
+                .filter_map(|entry| LayoutRule::parse(entry))
+                .take(MAX_LAYOUT_RULES)
+                .collect(),
+        )
+    }
+
+    pub fn entries(&self) -> Vec<String> {
+        self.0
+            .iter()
+            .map(|rule| format!("{}: {}", rule.condition(), rule.layout))
+            .collect()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &LayoutRule> {
+        self.0.iter()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The saved layout the window's size asks for: the first rule that
+    /// holds and names a layout in `saved`. `None` when no rule does.
+    pub fn first_match<'a>(
+        &self,
+        width: f32,
+        height: f32,
+        saved: &'a SavedLayouts,
+    ) -> Option<&'a SavedLayout> {
+        self.0
+            .iter()
+            .filter(|rule| rule.holds(width, height))
+            .find_map(|rule| saved.get(&rule.layout))
+    }
+
+    /// The width at or under which `name` is used, when a rule of exactly
+    /// that kind names it (what the editor's toggle shows).
+    pub fn width_limit(&self, name: &str) -> Option<f32> {
+        let lower = name.trim().to_lowercase();
+        self.0
+            .iter()
+            .filter(|rule| rule.layout.to_lowercase() == lower)
+            .find_map(LayoutRule::width_limit)
+    }
+
+    /// Use `name` while the window is at most `width` wide, in place of the
+    /// rule of that kind it had. The narrower limits come first, so the
+    /// narrowest that fits wins.
+    pub fn set_width_limit(&mut self, name: &str, width: f32) {
+        let lower = name.trim().to_lowercase();
+        self.0
+            .retain(|rule| !(rule.layout.to_lowercase() == lower && rule.width_limit().is_some()));
+        let rule = LayoutRule {
+            when: vec![SizeCond::Width(SizeCmp::AtMost, round_px(width))],
+            layout: name.trim().to_string(),
+        };
+        let at = self
+            .0
+            .iter()
+            .position(|other| other.width_limit().is_some_and(|limit| limit > width))
+            .unwrap_or(self.0.len());
+        self.0.insert(at, rule);
+        self.0.truncate(MAX_LAYOUT_RULES);
+    }
+
+    /// Add `entry` (`"<conditions>: <name>"`) at the end, in place of a rule
+    /// with the same conditions. `false` when it can't be read.
+    pub fn put_entry(&mut self, entry: &str) -> bool {
+        let Some(rule) = LayoutRule::parse(entry) else {
+            return false;
+        };
+        self.0.retain(|other| other.when != rule.when);
+        self.0.push(rule);
+        self.0.truncate(MAX_LAYOUT_RULES);
+        true
+    }
+
+    /// Drop every rule that names `name`. Whether there was one.
+    pub fn clear(&mut self, name: &str) -> bool {
+        let lower = name.trim().to_lowercase();
+        let before = self.0.len();
+        self.0.retain(|rule| rule.layout.to_lowercase() != lower);
+        self.0.len() != before
+    }
+
+    /// Drop the "at most this wide" rule that names `name`, if it has one.
+    pub fn clear_width_limit(&mut self, name: &str) -> bool {
+        let lower = name.trim().to_lowercase();
+        let before = self.0.len();
+        self.0
+            .retain(|rule| !(rule.layout.to_lowercase() == lower && rule.width_limit().is_some()));
         self.0.len() != before
     }
 }
@@ -1374,6 +1631,121 @@ mod tests {
             PaneLayout::parse(LAYOUT_PRESETS[0].spec)
                 .unwrap()
                 .is_default()
+        );
+    }
+
+    fn saved(pairs: &[(&str, &str)]) -> SavedLayouts {
+        let mut out = SavedLayouts::default();
+        for (name, spec) in pairs {
+            out.put(name, PaneLayout::parse(spec).unwrap()).unwrap();
+        }
+        out
+    }
+
+    #[test]
+    fn layout_rules_round_trip_and_read_leniently() {
+        let entries: Vec<String> = [
+            "w<=900: Compact",
+            "W < 700 & h>=400 : Tiny",
+            "portrait: Tall",
+            "landscape:Wide",
+            "h<=500px: Short",
+            "nonsense: Compact",
+            "w<=0: Compact",
+            "w<=900",
+            "w<=900: ",
+            "x<=900: Compact",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let rules = LayoutRules::from_entries(&entries);
+        assert_eq!(
+            rules.entries(),
+            vec![
+                "w<=900: Compact",
+                "w<700 & h>=400: Tiny",
+                "portrait: Tall",
+                "landscape: Wide",
+                "h<=500: Short",
+            ]
+        );
+        assert_eq!(LayoutRules::from_entries(&rules.entries()), rules);
+    }
+
+    #[test]
+    fn the_first_rule_that_holds_and_names_a_saved_layout_wins() {
+        let saved = saved(&[
+            ("Compact", "row(50, main, queue)"),
+            ("Tall", "col(50, main, queue)"),
+        ]);
+        let rules = LayoutRules::from_entries(&[
+            "w<=600: Gone".to_string(),
+            "w<=900: Compact".to_string(),
+            "portrait: Tall".to_string(),
+        ]);
+        let name = |w: f32, h: f32| rules.first_match(w, h, &saved).map(|s| s.name.as_str());
+        // The first rule holds too, but its layout was never saved.
+        assert_eq!(name(500.0, 400.0), Some("Compact"));
+        assert_eq!(name(900.0, 400.0), Some("Compact"));
+        // Past the width: only the portrait rule can hold.
+        assert_eq!(name(901.0, 2000.0), Some("Tall"));
+        assert_eq!(name(1600.0, 900.0), None);
+        // Order decides between two that hold.
+        assert_eq!(name(800.0, 1200.0), Some("Compact"));
+        assert_eq!(LayoutRules::default().first_match(10.0, 10.0, &saved), None);
+    }
+
+    #[test]
+    fn the_editors_width_rule_is_one_per_layout_and_the_narrowest_comes_first() {
+        let mut rules = LayoutRules::from_entries(&["portrait: Tall".to_string()]);
+        rules.set_width_limit("Compact", 900.0);
+        rules.set_width_limit("Tiny", 600.4);
+        rules.set_width_limit("Mid", 1200.0);
+        assert_eq!(
+            rules.entries(),
+            vec![
+                "portrait: Tall",
+                "w<=600.4: Tiny",
+                "w<=900: Compact",
+                "w<=1200: Mid",
+            ]
+        );
+        assert_eq!(rules.width_limit("compact"), Some(900.0));
+        assert_eq!(rules.width_limit("Tall"), None);
+        // Again for the same layout: its old limit goes.
+        rules.set_width_limit("compact", 1500.0);
+        assert_eq!(
+            rules.entries(),
+            vec![
+                "portrait: Tall",
+                "w<=600.4: Tiny",
+                "w<=1200: Mid",
+                "w<=1500: compact",
+            ]
+        );
+        assert!(rules.clear_width_limit("Tiny"));
+        assert!(!rules.clear_width_limit("Tiny"));
+        assert!(!rules.clear_width_limit("Tall"));
+        assert!(rules.clear("tall"));
+        assert_eq!(rules.entries(), vec!["w<=1200: Mid", "w<=1500: compact"]);
+    }
+
+    #[test]
+    fn a_written_rule_replaces_the_rule_with_the_same_conditions() {
+        let mut rules = LayoutRules::default();
+        assert!(rules.put_entry("w<=900 & portrait: Tall"));
+        assert!(rules.put_entry("h<=500: Short"));
+        assert!(rules.put_entry(" portrait & w<=900 : Other"));
+        assert!(rules.put_entry("w <= 900 & portrait: Third"));
+        assert!(!rules.put_entry("no rule here"));
+        assert_eq!(
+            rules.entries(),
+            vec![
+                "h<=500: Short",
+                "portrait & w<=900: Other",
+                "w<=900 & portrait: Third",
+            ]
         );
     }
 
@@ -1440,7 +1812,8 @@ mod tests {
         assert_eq!(SavedLayouts::clean_name("   "), Err(SavedNameError::Empty));
         assert_eq!(SavedLayouts::clean_name(":()"), Err(SavedNameError::Empty));
         for taken in [
-            "classic", "Stage", "BLANK", "edit", "Show", "save", "delete", "list",
+            "classic", "Stage", "BLANK", "edit", "Show", "save", "delete", "list", "rule",
+            "save me", "Rule one",
         ] {
             assert_eq!(
                 SavedLayouts::clean_name(taken),

@@ -156,6 +156,11 @@ crate::player_settings_schema! {
     /// each (`types::pane_layout::SavedLayouts`, which reads it leniently).
     #[serde(default, deserialize_with = "deserialize_string_list_lenient")]
     same saved_layouts: Vec<String> = Vec::new(),
+    /// Which saved layout the window's size asks for, one
+    /// `"<conditions>: <name>"` entry each, first match first
+    /// (`types::pane_layout::LayoutRules`, which reads it leniently).
+    #[serde(default, deserialize_with = "deserialize_string_list_lenient")]
+    same layout_rules: Vec<String> = Vec::new(),
     /// Whether the gaps between a pane layout's panes resize them only while
     /// the layout editor is open (default: false, a gap drags at any time).
     #[serde(default)]

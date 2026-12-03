@@ -792,6 +792,11 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_layout_rules(&mut self, entries: Vec<String>) -> Result<()> {
+        self.settings.player.layout_rules = entries;
+        self.save()
+    }
+
     pub fn set_lock_pane_sizes(&mut self, enabled: bool) -> Result<()> {
         self.settings.player.lock_pane_sizes = enabled;
         self.save()
@@ -1750,6 +1755,7 @@ mod sentinel_roundtrip_tests {
             number_keys_follow_tab_order: true,                       // default false
             pane_layout: "row(62, main, queue)".to_string(),          // default empty
             saved_layouts: vec!["Desk: row(62, main, queue)".to_string()], // default empty
+            layout_rules: vec!["w<=900: Desk".to_string()],           // default empty
             lock_pane_sizes: true,                                    // default false
 
             // Playback / crossfade
@@ -3230,6 +3236,7 @@ q = 2
             "interface.nav_hidden_items",
             "interface.pane_layout",
             "interface.saved_layouts",
+            "interface.layout_rules",
             "playback.visualization_mode",
             "playback.sound_effects_enabled",
             "playback.sfx_volume",
@@ -3320,6 +3327,8 @@ q = 2
             out.saved_layouts, src.saved_layouts,
             "saved_layouts residual"
         );
+        // layout_rules (Vec<String>, Interface).
+        assert_eq!(out.layout_rules, src.layout_rules, "layout_rules residual");
         // 3. visualization_mode (Copy enum, Playback).
         assert_eq!(
             out.visualization_mode, src.visualization_mode,
