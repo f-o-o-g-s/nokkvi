@@ -2669,3 +2669,112 @@ fn a_refetch_for_the_open_artist_replaces_its_rows() {
 
     assert_eq!(app.artists_page.expansion.children.len(), 2);
 }
+
+mod nav_button_ends {
+    //! The app menu button and the Harbour button each sit at one end of
+    //! the navigation: the two settings, and the buttons' right-click menu.
+    use iced::Point;
+
+    use crate::{
+        app_message::{ContextMenuId, Message, NavigationMessage, OpenMenu},
+        test_helpers::*,
+        widgets::nav_bar::NavButton,
+    };
+
+    fn button_menu(button: NavButton) -> OpenMenu {
+        OpenMenu::Context {
+            id: ContextMenuId::NavButton(button),
+            position: Point::new(12.0, 8.0),
+        }
+    }
+
+    #[test]
+    fn both_bars_place_the_buttons_where_the_settings_say() {
+        let mut app = test_app();
+        // As shipped: the app menu at the start, Harbour at the end.
+        let (top, side) = (app.nav_bar_view_data(1200.0), app.side_nav_view_data(false));
+        assert!(!top.menu_at_end && !top.harbour_at_start);
+        assert!(!side.menu_at_end && !side.harbour_at_start);
+
+        app.settings.nav_menu_at_end = true;
+        app.settings.nav_harbour_at_start = true;
+        let (top, side) = (app.nav_bar_view_data(1200.0), app.side_nav_view_data(false));
+        assert!(top.menu_at_end && top.harbour_at_start);
+        assert!(side.menu_at_end && side.harbour_at_start);
+    }
+
+    #[test]
+    fn a_buttons_open_menu_reaches_both_bars() {
+        let mut app = test_app();
+        assert_eq!(app.nav_bar_view_data(1200.0).button_menu, None);
+
+        app.open_menu = Some(button_menu(NavButton::Harbour));
+        let at = Point::new(12.0, 8.0);
+        assert_eq!(
+            app.nav_bar_view_data(1200.0).button_menu,
+            Some((NavButton::Harbour, at))
+        );
+        assert_eq!(
+            app.side_nav_view_data(false).button_menu,
+            Some((NavButton::Harbour, at))
+        );
+        // Another menu is not a button's.
+        app.open_menu = Some(OpenMenu::Hamburger);
+        assert_eq!(app.nav_bar_view_data(1200.0).button_menu, None);
+    }
+
+    #[test]
+    fn hiding_the_harbour_button_closes_its_menu_and_leaves_the_app_menus() {
+        let mut app = test_app();
+        app.open_menu = Some(button_menu(NavButton::Harbour));
+        app.settings.nav_hidden_items = vec!["harbour".to_string()];
+        app.settle_hidden_nav_items();
+        assert_eq!(app.open_menu, None);
+
+        app.open_menu = Some(button_menu(NavButton::Menu));
+        app.settle_hidden_nav_items();
+        assert_eq!(app.open_menu, Some(button_menu(NavButton::Menu)));
+    }
+
+    /// The move writes through the Settings rows' own path, which locks
+    /// the settings with `blocking_lock`: not inside a `#[tokio::test]`.
+    #[test]
+    fn move_to_other_end_flips_the_buttons_setting_and_closes_the_menu() {
+        let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+        let (mut app, _path) = runtime.block_on(super::super::library::test_app_with_shell());
+        app.start_view_applied = true;
+        let _entered = runtime.enter();
+        let shipped = (
+            app.settings.nav_menu_at_end,
+            app.settings.nav_harbour_at_start,
+        );
+
+        for button in [NavButton::Menu, NavButton::Harbour] {
+            app.open_menu = Some(button_menu(button));
+            let _ = app.update(Message::Navigation(NavigationMessage::MoveNavButton(
+                button,
+            )));
+            assert_eq!(app.open_menu, None, "{button:?}");
+        }
+        assert_eq!(
+            (
+                app.settings.nav_menu_at_end,
+                app.settings.nav_harbour_at_start
+            ),
+            (!shipped.0, !shipped.1)
+        );
+        // And back, which also leaves the test config as it was.
+        for button in [NavButton::Menu, NavButton::Harbour] {
+            let _ = app.update(Message::Navigation(NavigationMessage::MoveNavButton(
+                button,
+            )));
+        }
+        assert_eq!(
+            (
+                app.settings.nav_menu_at_end,
+                app.settings.nav_harbour_at_start
+            ),
+            shipped
+        );
+    }
+}

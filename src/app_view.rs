@@ -183,6 +183,21 @@ fn nav_tab_menu_state(
     }
 }
 
+/// The nav button whose right-click menu (Move to Other End) is open, and
+/// where it opened: both bars hand it to `nav_bar::button_with_menu`.
+fn nav_button_menu_state(
+    open_menu: &Option<crate::app_message::OpenMenu>,
+) -> Option<(widgets::nav_bar::NavButton, iced::Point)> {
+    use crate::app_message::{ContextMenuId, OpenMenu};
+    match open_menu {
+        Some(OpenMenu::Context {
+            id: ContextMenuId::NavButton(button),
+            position,
+        }) => Some((*button, *position)),
+        _ => None,
+    }
+}
+
 /// Library-filter chrome state aggregated for the nav-bar trigger + popover.
 ///
 /// Built by `Nokkvi::library_filter_view_data()`; consumed by both the
@@ -214,6 +229,9 @@ fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
         }
         widgets::NavBarMessage::HideTab(tab) => {
             Message::Navigation(NavigationMessage::HideTab(tab))
+        }
+        widgets::NavBarMessage::MoveButton(button) => {
+            Message::Navigation(NavigationMessage::MoveNavButton(button))
         }
         widgets::NavBarMessage::SwitchToEditor => {
             Message::Navigation(NavigationMessage::SwitchView(View::PlaylistEditor))
@@ -2616,7 +2634,10 @@ impl Nokkvi {
             tabs: self.shown_tabs(),
             show_harbour: !nav_hidden.hides(widgets::nav_bar::NavItem::Harbour),
             show_library_picker: !nav_hidden.hides(widgets::nav_bar::NavItem::Libraries),
+            menu_at_end: self.settings.nav_menu_at_end,
+            harbour_at_start: self.settings.nav_harbour_at_start,
             tab_menu: nav_tab_menu_state(&self.open_menu),
+            button_menu: nav_button_menu_state(&self.open_menu),
             nav_focus: self.nav_focus,
             settings_open: self.current_view == View::Settings,
             editor_session_active: self.playlist_editor.is_some(),
@@ -2693,7 +2714,10 @@ impl Nokkvi {
             tabs: self.shown_tabs(),
             show_harbour: !nav_hidden.hides(widgets::nav_bar::NavItem::Harbour),
             show_library_picker: !nav_hidden.hides(widgets::nav_bar::NavItem::Libraries),
+            menu_at_end: self.settings.nav_menu_at_end,
+            harbour_at_start: self.settings.nav_harbour_at_start,
             tab_menu: nav_tab_menu_state(&self.open_menu),
+            button_menu: nav_button_menu_state(&self.open_menu),
             nav_focus: self.nav_focus,
             editor_session_active: self.playlist_editor.is_some(),
             editor_active: matches!(self.current_view, View::PlaylistEditor),

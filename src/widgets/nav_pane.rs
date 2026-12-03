@@ -137,15 +137,59 @@ pub(crate) struct NavPaneItem<Message> {
     pub on_press: Message,
 }
 
-/// A Navigation pane's content for a pane `width` by `height`.
+/// The side of an app-menu button's cell in a Navigation pane: the widget
+/// is built at this size ([`MENU_BUTTON`] square).
+pub(crate) const MENU_BUTTON: f32 = 28.0;
+
+/// The application menu's button for a Navigation pane, and which end of
+/// the items it sits at (the Navigation settings' own choice).
+pub(crate) struct NavPaneMenu<'a, Message> {
+    pub button: Element<'a, Message>,
+    pub at_end: bool,
+}
+
+/// A Navigation pane's content for a pane `width` by `height`: the items,
+/// with the app menu's button before or after them when `menu` gives one.
 pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
     items: &[NavPaneItem<Message>],
+    menu: Option<NavPaneMenu<'a, Message>>,
     width: f32,
     height: f32,
     mode: NavDisplayMode,
 ) -> Element<'a, Message> {
-    let plan = nav_pane_plan(width, height, items.len(), mode);
-    let cells = items.iter().map(|item| nav_pane_cell(item, plan));
+    // The button takes one item's place in the plan, so the rows share the
+    // height (or the cells the width) with it.
+    let count = items.len() + usize::from(menu.is_some());
+    let plan = nav_pane_plan(width, height, count, mode);
+    let (first, last) = match menu {
+        Some(menu) => {
+            // A list row reads from its left edge; a row's cell is centred.
+            let cell: Element<'a, Message> = if plan.vertical {
+                container(row![
+                    Space::new().width(list_indent(plan.item)),
+                    menu.button
+                ])
+                .height(Length::Fixed(plan.item))
+                .align_y(Alignment::Center)
+                .boxed()
+            } else {
+                container(menu.button)
+                    .height(Length::Fixed(plan.item))
+                    .align_y(Alignment::Center)
+                    .boxed()
+            };
+            if menu.at_end {
+                (None, Some(cell))
+            } else {
+                (Some(cell), None)
+            }
+        }
+        None => (None, None),
+    };
+    let cells = first
+        .into_iter()
+        .chain(items.iter().map(|item| nav_pane_cell(item, plan)))
+        .chain(last);
     let body: Element<'a, Message> = if plan.vertical {
         let list = Column::with_children(cells)
             .spacing(GAP)

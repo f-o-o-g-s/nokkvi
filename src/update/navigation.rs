@@ -375,6 +375,24 @@ impl Nokkvi {
     /// picker's popover) and the keyboard highlight, which has nowhere to
     /// sit. Runs wherever the hidden items change: `set_nav_item_hidden` and
     /// a settings load (a config.toml edit).
+    /// A nav button's "Move to Other End": flip the setting that says which
+    /// end of the bar it sits at, through the Settings row's own path.
+    pub(crate) fn handle_move_nav_button(
+        &mut self,
+        button: crate::widgets::nav_bar::NavButton,
+    ) -> Task<Message> {
+        use crate::{views::settings::items::SettingValue, widgets::nav_bar::NavButton};
+        self.open_menu = None;
+        let (key, now) = match button {
+            NavButton::Menu => ("general.nav_menu_at_end", self.settings.nav_menu_at_end),
+            NavButton::Harbour => (
+                "general.nav_harbour_at_start",
+                self.settings.nav_harbour_at_start,
+            ),
+        };
+        self.handle_settings_general(key.to_string(), SettingValue::Bool(!now))
+    }
+
     pub(crate) fn settle_hidden_nav_items(&mut self) {
         let hidden = self.nav_hidden();
         let menu_left = match &self.open_menu {
@@ -382,6 +400,11 @@ impl Nokkvi {
                 id: ContextMenuId::NavTab(tab),
                 ..
             }) => hidden.hides(NavItem::Tab(*tab)),
+            // The Harbour button's own menu goes with the button.
+            Some(OpenMenu::Context {
+                id: ContextMenuId::NavButton(crate::widgets::nav_bar::NavButton::Harbour),
+                ..
+            }) => hidden.hides(NavItem::Harbour),
             Some(OpenMenu::LibrarySelector { .. }) => hidden.hides(NavItem::Libraries),
             _ => false,
         };
@@ -480,6 +503,7 @@ impl Nokkvi {
                 self.handle_hide_nav_tab(tab);
                 Task::none()
             }
+            NavigationMessage::MoveNavButton(button) => self.handle_move_nav_button(button),
             NavigationMessage::QueueAfterPlay => self.handle_queue_after_play(),
             NavigationMessage::NavigateAndFilter {
                 view,

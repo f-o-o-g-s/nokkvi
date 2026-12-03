@@ -83,6 +83,8 @@ impl Nokkvi {
             nav_tab_order: self.settings.nav_tab_order.clone(),
             nav_hidden_items: self.settings.nav_hidden_items.clone(),
             lock_pane_sizes: self.settings.lock_pane_sizes,
+            nav_menu_at_end: self.settings.nav_menu_at_end,
+            nav_harbour_at_start: self.settings.nav_harbour_at_start,
             scrollbar_visibility: crate::theme::scrollbar_visibility().as_label().into(),
             icon_set: crate::theme::icon_set().as_label().into(),
             font_family: crate::theme::font_family().into(),

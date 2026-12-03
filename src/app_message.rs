@@ -896,6 +896,8 @@ pub enum NavigationMessage {
     /// A nav tab's right-click menu: hide the tab in both bars (persists
     /// `nav_hidden_items`).
     HideTab(crate::widgets::NavView),
+    /// A nav button's right-click menu: move it to its bar's other end.
+    MoveNavButton(crate::widgets::nav_bar::NavButton),
     /// A play just replaced the queue: show the Queue view, as a switch to
     /// it does. With the queue already on screen in a pane of the layout,
     /// the keyboard stays where the play was started and the queue reloads.
@@ -1895,6 +1897,10 @@ pub enum OpenMenu {
     /// Application hamburger menu. Only one is rendered per layout (top nav vs
     /// player bar), so no disambiguator is needed.
     Hamburger,
+    /// The application menu opened from a Navigation pane's own button
+    /// (`PanelKind::Navigation`). Its own variant: the pane's button can be
+    /// on screen beside a bar's, and one open flag would open both menus.
+    NavPaneMenu,
     /// Player-bar kebab "modes" menu.
     PlayerModes,
     /// View-header checkbox dropdown (column visibility toggles). The
@@ -1951,9 +1957,13 @@ impl OpenMenu {
             Self::Hamburger | Self::PlayerModes | Self::LibrarySelector { .. } => {
                 MenuAnchor::Chrome
             }
+            // In a pane of the content area, like a panel's own menu.
+            Self::NavPaneMenu => MenuAnchor::Content,
             Self::Context { id, .. } => match id {
                 // The nav bars are chrome, like the strip they can carry.
-                ContextMenuId::Strip | ContextMenuId::NavTab(_) => MenuAnchor::Chrome,
+                ContextMenuId::Strip | ContextMenuId::NavTab(_) | ContextMenuId::NavButton(_) => {
+                    MenuAnchor::Chrome
+                }
                 ContextMenuId::LibraryRow { .. }
                 | ContextMenuId::QueueRow(_)
                 | ContextMenuId::EditorRow(_)
@@ -2028,6 +2038,9 @@ pub enum ContextMenuId {
     /// A nav tab (top bar or sidebar, one bar on screen at a time): its
     /// one-entry menu hides the tab.
     NavTab(crate::widgets::NavView),
+    /// The app menu button or the Harbour button on a bar: its one-entry
+    /// menu moves it to the bar's other end.
+    NavButton(crate::widgets::nav_bar::NavButton),
 }
 
 ///
@@ -2450,6 +2463,7 @@ mod tests {
                 MenuAnchor::Header(MenuHeader::View(View::Queue)),
             ),
             (OpenMenu::Hamburger, MenuAnchor::Chrome),
+            (OpenMenu::NavPaneMenu, MenuAnchor::Content),
             (OpenMenu::PlayerModes, MenuAnchor::Chrome),
             (
                 OpenMenu::LibrarySelector {

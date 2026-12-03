@@ -106,6 +106,10 @@ pub struct InterfaceSettingsData {
     pub nav_hidden_items: Vec<String>,
     /// Lock Pane Sizes toggle.
     pub lock_pane_sizes: bool,
+    /// App Menu Button at End toggle.
+    pub nav_menu_at_end: bool,
+    /// Harbour Button at Start toggle.
+    pub nav_harbour_at_start: bool,
     /// Scrollbar visibility label (On hover / Always / Hidden).
     pub scrollbar_visibility: Cow<'static, str>,
     /// Icon set label (Lucide / Phosphor).
@@ -167,6 +171,8 @@ impl InterfaceSettingsData {
             nav_tab_order: live.nav_tab_order.clone(),
             nav_hidden_items: live.nav_hidden_items.clone(),
             lock_pane_sizes: live.lock_pane_sizes,
+            nav_menu_at_end: live.nav_menu_at_end,
+            nav_harbour_at_start: live.nav_harbour_at_start,
             scrollbar_visibility: live.scrollbar_visibility.as_label().into(),
             icon_set: live.icon_set.as_label().into(),
             font_family: live.font_family.clone().into(),
@@ -216,6 +222,8 @@ impl Default for InterfaceSettingsData {
             nav_tab_order: Vec::new(),
             nav_hidden_items: Vec::new(),
             lock_pane_sizes: false,
+            nav_menu_at_end: false,
+            nav_harbour_at_start: false,
             scrollbar_visibility: Cow::Borrowed("test-default"),
             icon_set: Cow::Borrowed("test-default"),
             font_family: Cow::Borrowed("test-default"),

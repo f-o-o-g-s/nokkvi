@@ -437,10 +437,44 @@ impl Nokkvi {
     /// The navigation as a pane's panel: the bars' items laid out to fit
     /// the pane, measured where it is drawn (`widgets::nav_pane`).
     fn navigation_pane(&self) -> Element<'_, Message> {
+        use crate::{
+            app_message::OpenMenu,
+            widgets::{
+                NavBarMessage,
+                hamburger_menu::HamburgerMenu,
+                nav_pane::{MENU_BUTTON, NavPaneMenu, nav_pane},
+            },
+        };
         let items = self.navigation_pane_items();
         let mode = theme::nav_display_mode();
+        // The app menu's button, under its own open flag: a bar's button
+        // can be on screen too, and one flag would open both menus.
+        let open = self.open_menu == Some(OpenMenu::NavPaneMenu);
+        let light = theme::is_light_mode();
+        let tray = self.settings.show_tray_icon;
+        let private = self.private_mode.is_on();
+        let at_end = self.settings.nav_menu_at_end;
         iced::widget::responsive(move |size| {
-            crate::widgets::nav_pane::nav_pane(&items, size.width, size.height, mode)
+            let button = HoverOverlay::new(
+                HamburgerMenu::new(
+                    |action| Message::NavBar(NavBarMessage::from_menu_action(action)),
+                    |open| Message::SetOpenMenu(open.then_some(OpenMenu::NavPaneMenu)),
+                    open,
+                    light,
+                )
+                .close_to_tray(tray)
+                .private_mode(private)
+                .chassis(MENU_BUTTON, MENU_BUTTON),
+            )
+            .border_radius(theme::ui_radius_sm())
+            .boxed();
+            nav_pane(
+                &items,
+                Some(NavPaneMenu { button, at_end }),
+                size.width,
+                size.height,
+                mode,
+            )
         })
         .boxed()
     }

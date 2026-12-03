@@ -105,6 +105,15 @@ pub(crate) struct SideNavBarData {
     /// Whether the library picker shows (`nav_hidden_items`; it also hides
     /// itself on a server with one library).
     pub show_library_picker: bool,
+    /// Whether the app menu button sits at the sidebar's bottom
+    /// (`nav_menu_at_end`), in place of its top.
+    pub menu_at_end: bool,
+    /// Whether the Harbour button sits at the sidebar's top
+    /// (`nav_harbour_at_start`), in place of its bottom.
+    pub harbour_at_start: bool,
+    /// The nav button whose right-click menu (Move to Other End) is open,
+    /// and where.
+    pub button_menu: Option<(super::nav_bar::NavButton, iced::Point)>,
     /// The tab whose right-click menu (Hide Tab) is open, and where.
     pub tab_menu: Option<(NavView, iced::Point)>,
     /// The keyboard-highlighted item (Focus Navigation), drawn as an inverted
@@ -563,7 +572,53 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     // (which travel with a dragged tab), so the cells pack with no spacing and
     // the strip's tabs and the Settings / Editing cells split the height
     // evenly.
-    let cluster = column![hamburger, library_trigger, library_popover, separator()]
+    // The Harbour longship in its cell; `None` while the user hides it.
+    let harbour: Option<Element<'static, NavBarMessage>> = data.show_harbour.then(|| {
+        container(super::nav_bar::harbour_nav_button(
+            data.harbour_active,
+            nav_focus == Some(NavFocus::Harbour),
+            ICON_TAB_HEIGHT,
+        ))
+        .width(Length::Fixed(nav_width))
+        .center_x(Length::Fixed(nav_width))
+        .boxed()
+    });
+    // Each of the two buttons sits at one end of the sidebar: in the
+    // cluster at the top (the app menu outermost), or in a fixed group
+    // after the tabs, which push it to the bottom (the app menu outermost
+    // there too).
+    let hamburger = super::nav_bar::button_with_menu(
+        super::nav_bar::NavButton::Menu,
+        hamburger,
+        data.button_menu,
+    );
+    let harbour = harbour.map(|button| {
+        super::nav_bar::button_with_menu(
+            super::nav_bar::NavButton::Harbour,
+            button,
+            data.button_menu,
+        )
+    });
+    let (start_menu, end_menu) = if data.menu_at_end {
+        (None, Some(hamburger))
+    } else {
+        (Some(hamburger), None)
+    };
+    let (start_harbour, end_harbour) = if data.harbour_at_start {
+        (harbour, None)
+    } else {
+        (None, harbour)
+    };
+    // The cluster's rule closes it off from the tabs; with nothing in the
+    // cluster there is nothing to close off.
+    let library_shows = data.show_library_picker && data.library_count > 1;
+    let cluster_has_items = start_menu.is_some() || start_harbour.is_some() || library_shows;
+    let cluster = iced::widget::Column::<Element<'static, NavBarMessage>>::new()
+        .extend(start_menu)
+        .extend(start_harbour)
+        .push(library_trigger)
+        .push(library_popover.boxed())
+        .extend(cluster_has_items.then(separator))
         .spacing(stack_spacing)
         .width(Length::Fixed(nav_width));
     let tab_cell = |tab: Element<'static, NavBarMessage>| -> Element<'static, NavBarMessage> {
@@ -631,27 +686,21 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
         )));
     }
 
-    // Pinned Harbour longship — a FIXED-height cell appended after the
-    // `FillPortion(1)` tabs, so the tabs expand and push it to the BOTTOM edge
-    // (the mirror of the fixed hamburger/library cluster pinned at the top).
-    // Left out while the user hides it (`nav_hidden_items`): the last child,
-    // so nothing before it moves in the tree.
-    if data.show_harbour {
+    // What sits at the bottom: a FIXED-height group appended after the
+    // `FillPortion(1)` tabs, so the tabs expand and push it to the bottom
+    // edge (the mirror of the cluster pinned at the top). Left out when
+    // neither button is there: the last child, so nothing before it moves
+    // in the tree.
+    if end_harbour.is_some() || end_menu.is_some() {
         tabs = tabs.push(
-            column![
-                separator(),
-                container(super::nav_bar::harbour_nav_button(
-                    data.harbour_active,
-                    nav_focus == Some(NavFocus::Harbour),
-                    ICON_TAB_HEIGHT,
-                ))
+            iced::widget::Column::<Element<'static, NavBarMessage>>::new()
+                .push(separator())
+                .extend(end_harbour)
+                .extend(end_menu)
+                .spacing(stack_spacing)
+                .padding(iced::Padding::ZERO.top(stack_spacing))
                 .width(Length::Fixed(nav_width))
-                .center_x(Length::Fixed(nav_width)),
-            ]
-            .spacing(stack_spacing)
-            .padding(iced::Padding::ZERO.top(stack_spacing))
-            .width(Length::Fixed(nav_width))
-            .boxed(),
+                .boxed(),
         );
     }
 

@@ -434,6 +434,16 @@ pub(crate) struct NavBarViewData {
     /// Whether the library picker shows (`nav_hidden_items`; it also hides
     /// itself on a server with one library).
     pub show_library_picker: bool,
+    /// Whether the app menu button sits at the bar's right end, after
+    /// everything else (`nav_menu_at_end`), in place of its left end.
+    pub menu_at_end: bool,
+    /// Whether the Harbour button sits at the bar's left end, in the
+    /// cluster before the tabs (`nav_harbour_at_start`), in place of its
+    /// right end.
+    pub harbour_at_start: bool,
+    /// The nav button whose right-click menu (Move to Other End) is open,
+    /// and where.
+    pub button_menu: Option<(NavButton, iced::Point)>,
     /// The tab whose right-click menu (Hide Tab) is open, and where.
     pub tab_menu: Option<(NavView, iced::Point)>,
     /// The keyboard-highlighted item (Focus Navigation), drawn as an inverted
@@ -531,6 +541,8 @@ pub enum NavBarMessage {
     TabDragCancelled,
     /// A tab's right-click menu: hide it (both bars).
     HideTab(NavView),
+    /// A nav button's right-click menu: move it to the bar's other end.
+    MoveButton(NavButton),
     /// Navigate to the contextual playlist-editor view (the "Editing" pill).
     /// Carries no `NavView` — the editor has no permanent tab.
     SwitchToEditor,
@@ -960,6 +972,68 @@ pub(crate) fn harbour_nav_button(
     .boxed()
 }
 
+/// One of the two buttons a navigation bar carries beside its tabs, each at
+/// the bar's start or its end (`nav_menu_at_end`, `nav_harbour_at_start`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavButton {
+    /// The application menu's (hamburger) button.
+    Menu,
+    /// The Harbour longship button.
+    Harbour,
+}
+
+/// A nav button under its right-click menu, whose one entry moves it to
+/// the bar's other end (both bars; Settings → Interface → Navigation has
+/// the same two switches). `open` is the button whose menu is up and where.
+pub(crate) fn button_with_menu(
+    button: NavButton,
+    content: Element<'static, NavBarMessage>,
+    open: Option<(NavButton, iced::Point)>,
+) -> Element<'static, NavBarMessage> {
+    use crate::app_message::{ContextMenuId, OpenMenu};
+
+    let position = open
+        .filter(|(open_button, _)| *open_button == button)
+        .map(|(_, position)| position);
+    super::context_menu::context_menu(
+        content,
+        vec![button],
+        |button, _length| {
+            super::context_menu::menu_button(
+                Some("assets/icons/arrow-down-up.svg"),
+                "Move to Other End",
+                NavBarMessage::MoveButton(button),
+            )
+        },
+        position.is_some(),
+        position,
+        move |position| {
+            NavBarMessage::SetOpenMenu(position.map(|position| OpenMenu::Context {
+                id: ContextMenuId::NavButton(button),
+                position,
+            }))
+        },
+    )
+    .boxed()
+}
+
+impl NavBarMessage {
+    /// What an entry of the application menu sends: the menu is the same
+    /// wherever its button sits (a bar, a Navigation pane).
+    pub(crate) fn from_menu_action(action: MenuAction) -> Self {
+        match action {
+            MenuAction::ToggleLightMode => NavBarMessage::ToggleLightMode,
+            MenuAction::SwitchAccount => NavBarMessage::SwitchAccount,
+            MenuAction::TogglePrivateMode => NavBarMessage::TogglePrivateMode,
+            MenuAction::OpenSettings => NavBarMessage::OpenSettings,
+            MenuAction::EditLayout => NavBarMessage::EditLayout,
+            MenuAction::About => NavBarMessage::About,
+            MenuAction::CloseToTray => NavBarMessage::CloseToTray,
+            MenuAction::Quit => NavBarMessage::Quit,
+        }
+    }
+}
+
 /// The empty strip both bars push their tabs into: a click opens the tab, a
 /// drag moves it.
 pub(crate) fn tab_strip(
@@ -1352,7 +1426,43 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         strip = strip.push(view, tab_cell(tab_with_menu(view, tab, data.tab_menu)));
     }
 
-    let cluster = row![hamburger, library_trigger_slot, tab_separator(true)]
+    // The Harbour longship: at the bar's right end, where the Fill in
+    // `left_section` (or the center track-info) pushes it, or in the
+    // cluster at the left end (`harbour_at_start`). `None` while the user
+    // hides it: a row drops a `None` child.
+    let harbour_button = data.show_harbour.then(|| {
+        harbour_nav_button(
+            data.harbour_active,
+            nav_focus == Some(NavFocus::Harbour),
+            cluster_pill_h,
+        )
+    });
+
+    // Each of the two buttons sits at one end of the bar. At the left end
+    // they lead the cluster (the app menu outermost); at the right end they
+    // close the bar (the app menu outermost there too).
+    let hamburger = button_with_menu(NavButton::Menu, hamburger, data.button_menu);
+    let harbour_button =
+        harbour_button.map(|button| button_with_menu(NavButton::Harbour, button, data.button_menu));
+    let (start_menu, end_menu) = if data.menu_at_end {
+        (None, Some(hamburger))
+    } else {
+        (Some(hamburger), None)
+    };
+    let (start_harbour, end_harbour) = if data.harbour_at_start {
+        (harbour_button, None)
+    } else {
+        (None, harbour_button)
+    };
+    // The cluster's divider closes it off from the tabs; with nothing in
+    // the cluster there is nothing to close off.
+    let library_shows = data.show_library_picker && data.library_count > 1;
+    let cluster_has_items = start_menu.is_some() || start_harbour.is_some() || library_shows;
+    let cluster = iced::widget::Row::<Element<'static, NavBarMessage>>::new()
+        .extend(start_menu)
+        .extend(start_harbour)
+        .push(library_trigger_slot)
+        .extend(cluster_has_items.then(|| tab_separator(true)))
         .spacing(tab_spacing)
         .height(Length::Fill)
         .align_y(Alignment::Center);
@@ -1712,19 +1822,6 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         iced::Padding::ZERO
     };
 
-    // Pinned Harbour longship — the LAST child of the outer row, so the Fill in
-    // `left_section` (or the center track-info) pushes it to the right edge,
-    // mirroring the hamburger cluster on the left.
-    // `None` while the user hides it: a row drops a `None` child, and it is
-    // the last one, so nothing before it moves in the tree.
-    let harbour_button = data.show_harbour.then(|| {
-        harbour_nav_button(
-            data.harbour_active,
-            nav_focus == Some(NavFocus::Harbour),
-            cluster_pill_h,
-        )
-    });
-
     let nav_content = container(
         row![
             // Left: Hamburger + Library filter trigger + navigation tabs
@@ -1734,8 +1831,10 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
             // Format info (stays visible independently)
             format_section,
         ]
-        // Right edge: pinned Harbour longship button
-        .extend(harbour_button)
+        // Right end: the Harbour longship, then the app menu, each unless
+        // it sits at the left end.
+        .extend(end_harbour)
+        .extend(end_menu)
         .align_y(Alignment::Center)
         .padding(tray_padding)
         .width(Length::Fill)

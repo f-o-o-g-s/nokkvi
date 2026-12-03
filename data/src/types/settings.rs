@@ -165,6 +165,14 @@ crate::player_settings_schema! {
     /// the layout editor is open (default: false, a gap drags at any time).
     #[serde(default)]
     same lock_pane_sizes: bool = false,
+    /// Whether the app menu button sits at the END of the navigation (the
+    /// top bar's right, the sidebar's bottom) instead of its start.
+    #[serde(default)]
+    same nav_menu_at_end: bool = false,
+    /// Whether the Harbour button sits at the START of the navigation (the
+    /// top bar's left, the sidebar's top) instead of its end.
+    #[serde(default)]
+    same nav_harbour_at_start: bool = false,
     /// Whether crossfade between tracks is enabled (default: true)
     #[serde(default = "default_true")]
     same crossfade_enabled: bool = true,

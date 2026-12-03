@@ -113,6 +113,8 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
                 nav_badge(NavItem::Libraries, &nav_hidden),
             ],
         ),
+        macro_rows.take("general.nav_menu_at_end"),
+        macro_rows.take("general.nav_harbour_at_start"),
         macro_rows.take("general.number_keys_follow_tab_order"),
         SettingItem::text(
             SettingMeta::new(
@@ -515,9 +517,15 @@ mod tests {
         let mode = key_pos(&items, "general.nav_display_mode").expect("display mode row");
         assert_eq!(key_pos(&items, "__toggle_nav_tabs"), Some(mode + 1));
         assert_eq!(key_pos(&items, "__toggle_nav_buttons"), Some(mode + 2));
+        // Where the two buttons sit, right under which of them show.
+        assert_eq!(key_pos(&items, "general.nav_menu_at_end"), Some(mode + 3));
+        assert_eq!(
+            key_pos(&items, "general.nav_harbour_at_start"),
+            Some(mode + 4)
+        );
         assert_eq!(
             key_pos(&items, "general.number_keys_follow_tab_order"),
-            Some(mode + 3)
+            Some(mode + 5)
         );
     }
 

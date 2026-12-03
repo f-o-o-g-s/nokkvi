@@ -425,6 +425,8 @@ fn every_interface_field_is_applied_on_settings_load() {
         nav_tab_order: vec!["radio".to_string(), "queue".to_string()],
         nav_hidden_items: vec!["genres".to_string(), "harbour".to_string()],
         lock_pane_sizes: !shipped.lock_pane_sizes,
+        nav_menu_at_end: !shipped.nav_menu_at_end,
+        nav_harbour_at_start: !shipped.nav_harbour_at_start,
         scrollbar_visibility: ScrollbarVisibility::Hidden,
         icon_set: IconSet::Lucide,
         strip_show_title: !shipped.strip_show_title,

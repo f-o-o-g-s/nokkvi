@@ -34,6 +34,8 @@
   "saved_layouts": [],
   "layout_rules": [],
   "lock_pane_sizes": false,
+  "nav_menu_at_end": false,
+  "nav_harbour_at_start": false,
   "crossfade_enabled": true,
   "lyrics_enabled": false,
   "lyrics_fetch_online": true,
