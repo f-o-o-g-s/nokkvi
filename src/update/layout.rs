@@ -1074,28 +1074,86 @@ impl Nokkvi {
         Task::none()
     }
 
-    /// Move the keyboard to the nearest pane showing a view in `direction`,
-    /// stepping over panes that show none (Now Playing, an empty pane).
+    /// Move the keyboard to the nearest pane showing a view in `direction`
+    /// ([`Self::view_pane_towards`]).
     fn handle_focus_neighbour(&mut self, direction: Direction) -> Task<Message> {
         // Theater Mode hides the panes: the keyboard does not move unseen.
         if self.theater.active {
             return Task::none();
         }
-        let Some(mut pane) = self.focused_pane() else {
+        let Some(pane) = self.focused_pane() else {
             return Task::none();
         };
-        // A layout holds at most `MAX_PANES`, so the walk ends.
-        for _ in 0..MAX_PANES {
-            let Some(next) = self.layout.grid.adjacent(pane, direction) else {
-                return Task::none();
-            };
-            if let Some(view) = self.pane_view(next) {
-                self.focus_view(view);
-                return Task::none();
-            }
-            pane = next;
+        if let Some(view) = self
+            .view_pane_towards(pane, direction)
+            .and_then(|next| self.pane_view(next))
+        {
+            self.focus_view(view);
         }
         Task::none()
+    }
+
+    /// The pane showing a view that lies in `direction` of `from`, by where
+    /// the panes are on screen: of the panes wholly on that side, one
+    /// straight across (sharing some of `from`'s extent on the other axis)
+    /// before one that is only diagonal, then the nearest, then the one
+    /// whose centre is nearest `from`'s, then reading order.
+    ///
+    /// Panes with no list (Cover, Lyrics, Visualizer, Now Playing, an empty
+    /// pane) are never candidates and never in the way. `pane_grid`'s own
+    /// `adjacent` is not used: it answers with the one pane touching the
+    /// corner of `from`, so a walk along it runs along that edge only, and
+    /// a list further down the next column was never reached.
+    fn view_pane_towards(&self, from: Pane, direction: Direction) -> Option<Pane> {
+        let regions = self.layout.regions(self.layout_grid_size());
+        let here = *regions.get(&from)?;
+        // (start, length) of a rectangle along the axis of travel, and
+        // across it.
+        let spans = |rect: &Rectangle| match direction {
+            Direction::Left | Direction::Right => ((rect.x, rect.width), (rect.y, rect.height)),
+            Direction::Up | Direction::Down => ((rect.y, rect.height), (rect.x, rect.width)),
+        };
+        let ((here_at, here_len), (here_side, here_side_len)) = spans(&here);
+        regions
+            .iter()
+            .filter(|(pane, _)| **pane != from && self.pane_view(**pane).is_some())
+            .filter_map(|(pane, rect)| {
+                let ((at, len), (side, side_len)) = spans(rect);
+                // How far past `from`'s edge the pane starts. Half a pixel
+                // of slack: the regions are rounded to whole pixels.
+                let gap = match direction {
+                    Direction::Right | Direction::Down => at - (here_at + here_len),
+                    Direction::Left | Direction::Up => here_at - (at + len),
+                };
+                if gap < -0.5 {
+                    return None;
+                }
+                // How far apart the two are across the axis of travel: none
+                // when they share some of it.
+                let shared = (here_side + here_side_len).min(side + side_len) - here_side.max(side);
+                let apart = (-shared).max(0.0);
+                let off_centre =
+                    ((side + side_len / 2.0) - (here_side + here_side_len / 2.0)).abs();
+                Some((
+                    *pane,
+                    [
+                        apart.min(1.0).ceil(),
+                        gap,
+                        apart,
+                        off_centre,
+                        rect.y,
+                        rect.x,
+                    ],
+                ))
+            })
+            .min_by(|(_, a), (_, b)| {
+                a.iter()
+                    .zip(b)
+                    .map(|(a, b)| a.total_cmp(b))
+                    .find(|order| order.is_ne())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map(|(pane, _)| pane)
     }
 
     // =========================================================================

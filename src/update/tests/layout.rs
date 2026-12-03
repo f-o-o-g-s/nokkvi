@@ -2674,3 +2674,81 @@ fn the_covers_menu_sends_its_fit() {
         .collect();
     assert_eq!(sent, CoverPaneFit::ALL);
 }
+
+// ============================================================================
+// Pane focus by direction reaches every pane that shows a view
+// ============================================================================
+
+fn focus(app: &mut crate::Nokkvi, direction: Direction) {
+    let _ = app.update(Message::Layout(LayoutMessage::FocusNeighbour(direction)));
+}
+
+#[test]
+fn focus_reaches_a_view_further_down_the_next_column() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    // The owner's layout: the main view (the queue) with the player bar on
+    // it, and to its right a column of cover, lyrics, and a pane whose
+    // Songs tab is up. The cover touches the main pane's top-right corner
+    // and shows no list; the list is at the bottom of that column.
+    let mut app = app_with_layout(
+        View::Queue,
+        "row(64, over(main, player-bar), col(48, cover, col(40, lyrics, tabs(visualizer, *songs))))",
+    );
+    assert_eq!(app.current_view, View::Queue);
+
+    focus(&mut app, Direction::Right);
+    assert_eq!(app.current_view, View::Songs);
+    // Nothing further right, above it only panes with no list.
+    focus(&mut app, Direction::Right);
+    focus(&mut app, Direction::Up);
+    assert_eq!(app.current_view, View::Songs);
+
+    focus(&mut app, Direction::Left);
+    assert_eq!(app.current_view, View::Queue);
+    // With the Visualizer tab up the pane has no list to take the keyboard.
+    show_tab(&mut app, PanelKind::Visualizer);
+    focus(&mut app, Direction::Right);
+    assert_eq!(app.current_view, View::Queue);
+}
+
+#[test]
+fn focus_prefers_the_pane_straight_across_then_the_nearest() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    // Left column: albums over artists. Right column: main over queue.
+    let mut app = app_with_layout(
+        View::Songs,
+        "row(50, col(50, albums, artists), col(50, main, queue))",
+    );
+    let _ = app.handle_switch_view(View::Artists);
+
+    // Straight across from the bottom-left pane is the bottom-right one.
+    focus(&mut app, Direction::Right);
+    assert_eq!(app.current_view, View::Queue);
+    focus(&mut app, Direction::Up);
+    assert_eq!(app.current_view, View::Songs);
+    focus(&mut app, Direction::Left);
+    assert_eq!(app.current_view, View::Albums);
+    focus(&mut app, Direction::Down);
+    assert_eq!(app.current_view, View::Artists);
+}
+
+#[test]
+fn focus_reaches_a_pane_that_is_only_diagonal() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    // Top row: main beside the cover. Bottom row: lyrics beside the queue.
+    // The queue is below and to the right of the main pane; nothing with a
+    // list is straight below or straight right of it.
+    let mut app = app_with_layout(
+        View::Albums,
+        "col(50, row(50, main, cover), row(50, lyrics, queue))",
+    );
+
+    focus(&mut app, Direction::Down);
+    assert_eq!(app.current_view, View::Queue);
+    focus(&mut app, Direction::Up);
+    assert_eq!(app.current_view, View::Albums);
+    focus(&mut app, Direction::Right);
+    assert_eq!(app.current_view, View::Queue);
+    focus(&mut app, Direction::Left);
+    assert_eq!(app.current_view, View::Albums);
+}
