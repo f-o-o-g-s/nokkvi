@@ -80,6 +80,8 @@ impl Nokkvi {
             mini_player_seekbar_style: crate::theme::mini_player_seekbar_style().as_label().into(),
             slot_text_links: crate::theme::is_slot_text_links(),
             number_keys_follow_tab_order: self.settings.number_keys_follow_tab_order,
+            nav_tab_order: self.settings.nav_tab_order.clone(),
+            nav_hidden_items: self.settings.nav_hidden_items.clone(),
             lock_pane_sizes: self.settings.lock_pane_sizes,
             scrollbar_visibility: crate::theme::scrollbar_visibility().as_label().into(),
             icon_set: crate::theme::icon_set().as_label().into(),
@@ -847,6 +849,22 @@ impl Nokkvi {
         // greps the `SettingsManager` source and fails the build if a
         // `pub async fn set_` slips in — when that test trips, audit this
         // dispatch block before relaxing it.
+        //
+        // The Visible Tabs / Visible Buttons badges are not table settings:
+        // together they are one list (`nav_hidden_items`), which
+        // `set_nav_item_hidden` owns, the tab's Hide Tab menu entry beside
+        // them.
+        if let Some(item) = crate::widgets::nav_bar::NavItem::from_setting_key(&key) {
+            match value {
+                crate::views::settings::items::SettingValue::Bool(shown) => {
+                    self.set_nav_item_hidden(item, !shown);
+                }
+                other => {
+                    tracing::warn!(" [SETTINGS] {key} takes on or off, got {other:?}");
+                }
+            }
+            return Task::none();
+        }
         let Some(shell) = self.app_service.as_ref() else {
             return Task::none();
         };

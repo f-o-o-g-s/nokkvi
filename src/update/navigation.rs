@@ -8,9 +8,15 @@ use tracing::{debug, error, info, warn};
 
 use crate::{
     Nokkvi, Screen, View,
-    app_message::{LoginFailure, LoginProgress, Message, NavigationMessage, PlaybackMessage},
+    app_message::{
+        ContextMenuId, LoginFailure, LoginProgress, Message, NavigationMessage, OpenMenu,
+        PlaybackMessage,
+    },
     services, views,
-    widgets::{self, nav_bar::NavTabOrder},
+    widgets::{
+        self,
+        nav_bar::{NavFocus, NavHidden, NavItem, NavTabOrder, ShownTabs},
+    },
 };
 
 // === pending-expand helpers ===
@@ -316,22 +322,100 @@ impl Nokkvi {
         NavTabOrder::from_keys(&self.settings.nav_tab_order)
     }
 
-    /// The order the number keys follow, `None` while each keeps its view
-    /// ("Number Keys Follow Tab Order", off by default).
-    pub(crate) fn tab_numbers(&self) -> Option<NavTabOrder> {
-        self.settings
-            .number_keys_follow_tab_order
-            .then(|| self.nav_tab_order())
+    /// The nav items the user hid, read from `settings.nav_hidden_items`.
+    pub(crate) fn nav_hidden(&self) -> NavHidden {
+        NavHidden::from_keys(&self.settings.nav_hidden_items)
     }
 
-    /// Move a dragged nav tab to index `to` and persist the new order.
+    /// The tabs both bars draw, in order: the user's order less the hidden
+    /// tabs.
+    pub(crate) fn shown_tabs(&self) -> ShownTabs {
+        self.nav_tab_order().shown(&self.nav_hidden())
+    }
+
+    /// The items the keyboard highlight walks (Focus Navigation): the shown
+    /// tabs, then the Harbour button while it shows.
+    pub(crate) fn nav_focus_ring(&self) -> Vec<NavFocus> {
+        NavFocus::ring(&self.shown_tabs(), &self.nav_hidden())
+    }
+
+    /// The tabs the number keys count, `None` while each key keeps its view
+    /// ("Number Keys Follow Tab Order", off by default): the tabs on screen,
+    /// so `1` is the first tab that shows.
+    pub(crate) fn tab_numbers(&self) -> Option<ShownTabs> {
+        self.settings
+            .number_keys_follow_tab_order
+            .then(|| self.shown_tabs())
+    }
+
+    /// Move a dragged nav tab to index `to` among the tabs on screen and
+    /// persist the new order.
     fn handle_move_nav_tab(&mut self, tab: widgets::NavView, to: usize) {
         let current = self.nav_tab_order();
-        let order = current.moved(tab, to);
+        let order = current.moved_shown(tab, to, &self.nav_hidden());
         if order != current {
             debug!(" [NAV] {tab:?} moved to {to}: {:?}", order.views());
             self.save_nav_tab_order(order);
         }
+    }
+
+    /// A tab's right-click menu entry: hide it in both bars and say where it
+    /// comes back from (the menu has no way to show it again).
+    fn handle_hide_nav_tab(&mut self, tab: widgets::NavView) {
+        let item = NavItem::Tab(tab);
+        self.set_nav_item_hidden(item, true);
+        self.toast_info(format!(
+            "{} tab hidden. Show it again in Settings → Interface → Navigation.",
+            item.label()
+        ));
+    }
+
+    /// Let go of what hung from a nav item the bars no longer draw: its open
+    /// menu (a tab's own, which is how Hide Tab closes itself; the library
+    /// picker's popover) and the keyboard highlight, which has nowhere to
+    /// sit. Runs wherever the hidden items change: `set_nav_item_hidden` and
+    /// a settings load (a config.toml edit).
+    pub(crate) fn settle_hidden_nav_items(&mut self) {
+        let hidden = self.nav_hidden();
+        let menu_left = match &self.open_menu {
+            Some(OpenMenu::Context {
+                id: ContextMenuId::NavTab(tab),
+                ..
+            }) => hidden.hides(NavItem::Tab(*tab)),
+            Some(OpenMenu::LibrarySelector { .. }) => hidden.hides(NavItem::Libraries),
+            _ => false,
+        };
+        if menu_left {
+            self.open_menu = None;
+        }
+        if self
+            .nav_focus
+            .is_some_and(|focus| !self.nav_focus_ring().contains(&focus))
+        {
+            self.nav_focus = None;
+        }
+    }
+
+    /// Show or hide one nav item in both bars and persist the choice
+    /// (`nav_hidden_items`): a badge of the Visible Tabs / Visible Buttons
+    /// rows, or a tab's Hide Tab menu entry.
+    pub(crate) fn set_nav_item_hidden(&mut self, item: NavItem, hidden: bool) {
+        let current = self.nav_hidden();
+        let next = current.with(item, hidden);
+        if next == current {
+            return;
+        }
+        debug!(" [NAV] {item:?} hidden: {hidden}");
+        let keys = next.keys();
+        self.settings.nav_hidden_items.clone_from(&keys);
+        self.settle_hidden_nav_items();
+        // The Visible Tabs / Visible Buttons badges show the choice, and the
+        // Hotkeys rows name the tabs the number keys count.
+        self.settings_page.config_dirty = true;
+        self.refresh_settings_entries_if_dirty();
+        self.shell_spawn("persist_nav_hidden_items", move |shell| async move {
+            shell.settings().set_nav_hidden_items(keys).await
+        });
     }
 
     /// Whether `key` is the Escape that just dropped a dragged tab back, so it
@@ -390,6 +474,10 @@ impl Nokkvi {
             }
             NavigationMessage::TabDragCancelled => {
                 self.tab_drag_took_escape = true;
+                Task::none()
+            }
+            NavigationMessage::HideTab(tab) => {
+                self.handle_hide_nav_tab(tab);
                 Task::none()
             }
             NavigationMessage::QueueAfterPlay => self.handle_queue_after_play(),

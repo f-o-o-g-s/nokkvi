@@ -98,6 +98,12 @@ pub struct InterfaceSettingsData {
     pub mini_player_seekbar_style: Cow<'static, str>,
     pub slot_text_links: bool,
     pub number_keys_follow_tab_order: bool,
+    /// The nav tabs' order as saved (tab keys; empty = the built-in order):
+    /// the Visible Tabs row lists its badges in it.
+    pub nav_tab_order: Vec<String>,
+    /// The nav items the bars leave out (tab keys, `harbour`, `libraries`):
+    /// the badges that read off in Visible Tabs / Visible Buttons.
+    pub nav_hidden_items: Vec<String>,
     /// Lock Pane Sizes toggle.
     pub lock_pane_sizes: bool,
     /// Scrollbar visibility label (On hover / Always / Hidden).
@@ -158,6 +164,8 @@ impl InterfaceSettingsData {
             mini_player_seekbar_style: live.mini_player_seekbar_style.as_label().into(),
             slot_text_links: live.slot_text_links,
             number_keys_follow_tab_order: live.number_keys_follow_tab_order,
+            nav_tab_order: live.nav_tab_order.clone(),
+            nav_hidden_items: live.nav_hidden_items.clone(),
             lock_pane_sizes: live.lock_pane_sizes,
             scrollbar_visibility: live.scrollbar_visibility.as_label().into(),
             icon_set: live.icon_set.as_label().into(),
@@ -205,6 +213,8 @@ impl Default for InterfaceSettingsData {
             mini_player_seekbar_style: Cow::Borrowed("test-default"),
             slot_text_links: false,
             number_keys_follow_tab_order: false,
+            nav_tab_order: Vec::new(),
+            nav_hidden_items: Vec::new(),
             lock_pane_sizes: false,
             scrollbar_visibility: Cow::Borrowed("test-default"),
             icon_set: Cow::Borrowed("test-default"),

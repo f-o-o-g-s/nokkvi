@@ -257,6 +257,26 @@ keyword_table! {
             &["hotkeys", "shortcuts", "digits", "position", "workspace", "rearrange"]
         },
         "__reset_tab_order" => &["rearrange", "reorder", "move tabs", "sort tabs", "default order"],
+        // The badges are fields INSIDE these ToggleSets (a tab each; the
+        // Harbour button and the library picker), so their words live here.
+        "__toggle_nav_tabs" => &[
+            "hide tab",
+            "show tab",
+            "remove tab",
+            "hidden tabs",
+            "declutter",
+            "queue albums artists songs genres playlists radio",
+        ],
+        "__toggle_nav_buttons" => &[
+            "hide harbour",
+            "home button",
+            "longship",
+            "boat",
+            "library selector",
+            "library filter",
+            "music folders",
+            "multi-library",
+        ],
         "general.lock_pane_sizes" => &[
             "resize panes",
             "divider",

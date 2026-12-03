@@ -87,6 +87,17 @@ All notable changes to this project will be documented in this file.
 - A Visualizer pane's right-click menu picks the visualizer mode: Off, Bars, Waveform, Scope or MilkDrop.
 - A Metadata Strip pane's right-click menu sets the strip's visible fields, labels, merged mode and field separator.
 - A pane menu that lists settings ends them with Reset to Defaults, which puts that menu's settings back to their defaults.
+- Settings → Interface → Visible Tabs hides any of the seven tabs from the top bar and the sidebar.
+- A hidden tab keeps its place in the tab order, so showing it again puts it back where it was.
+- Right-clicking a tab offers Hide Tab.
+- A hidden tab's view still opens from its hotkey and from `nokkvi switch-view`.
+- Settings → Interface → Visible Buttons hides the Harbour button and the library picker.
+- The app menu button can't be hidden.
+- With number keys following the tab order, the numbers count only the tabs that show.
+- Focus Navigation's highlight skips hidden tabs and a hidden Harbour button.
+- With fewer tabs showing, the top bar's tab labels stay full size in a narrower window.
+- With tabs hidden, the top bar's title, artist and album stay visible in a narrower window.
+- The hidden items are saved as `nav_hidden_items` in config.toml.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

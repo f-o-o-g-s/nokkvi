@@ -564,8 +564,9 @@ pub(crate) struct SettingsViewData {
     pub theme_file: ThemeFile,
     pub active_theme_stem: String,
     pub hotkey_config: nokkvi_data::types::hotkey_config::HotkeyConfig,
-    /// The tab order the number keys follow, `None` while they keep their views.
-    pub tab_numbers: Option<crate::widgets::nav_bar::NavTabOrder>,
+    /// The tabs the number keys count (the tabs on screen, in order), `None`
+    /// while they keep their views.
+    pub tab_numbers: Option<crate::widgets::nav_bar::ShownTabs>,
     pub is_light_mode: bool,
     pub rounded_mode: nokkvi_data::types::player_settings::RoundedMode,
     pub opacity_gradient: bool,

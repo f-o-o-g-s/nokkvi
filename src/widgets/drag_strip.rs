@@ -1106,6 +1106,46 @@ mod tests {
         assert_eq!(strip.release(), vec![]);
     }
 
+    /// A child with a right-click menu of its own (the nav tabs' Hide Tab):
+    /// the right button reaches the child, the strip starts no gesture on it,
+    /// and the child taking it leaves the next click a click.
+    #[test]
+    fn a_right_press_is_the_childs_and_starts_no_gesture() {
+        let right = |pressed: bool| {
+            Event::Mouse(if pressed {
+                mouse::Event::ButtonPressed(mouse::Button::Right)
+            } else {
+                mouse::Event::ButtonReleased(mouse::Button::Right)
+            })
+        };
+        for axis in BOTH {
+            let mut strip = Mounted::new(axis);
+            strip.cursor = mouse::Cursor::Available(strip.at(150.0));
+            strip.seen();
+            let pressed = strip.send(&right(true));
+            assert_eq!(strip.seen(), vec![right(true)], "{axis:?}");
+            assert_eq!((pressed.out, pressed.captured), (vec![], false), "{axis:?}");
+            // Nothing is held: a move past the threshold drags nothing, and
+            // neither release selects or reorders.
+            assert_eq!(strip.move_to(250.0).out, vec![], "{axis:?}");
+            assert_ne!(strip.interaction(), mouse::Interaction::Grabbing);
+            assert_eq!(strip.send(&right(false)).out, vec![], "{axis:?}");
+            assert_eq!(strip.release(), vec![], "{axis:?}");
+
+            // The child takes the press (it opens its menu).
+            strip.cursor = mouse::Cursor::Available(strip.at(150.0));
+            strip.captures = true;
+            let taken = strip.send(&right(true));
+            strip.captures = false;
+            assert!(taken.captured, "{axis:?}");
+            assert!(taken.out.iter().all(|out| *out == Out::Child), "{axis:?}");
+            assert_eq!(strip.send(&right(false)).out, vec![], "{axis:?}");
+            // The next click on it is still a click.
+            strip.press(150.0);
+            assert_eq!(strip.release(), vec![Out::Select('b')], "{axis:?}");
+        }
+    }
+
     #[test]
     fn a_press_under_an_overlay_is_not_the_strips() {
         let mut strip = Mounted::new(StripAxis::Horizontal);

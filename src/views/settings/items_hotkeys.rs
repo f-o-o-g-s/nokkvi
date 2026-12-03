@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     hotkeys::{by_tab_order, number_key, numbered_tab},
-    widgets::nav_bar::{NavTabOrder, NavView},
+    widgets::nav_bar::{NavView, ShownTabs},
 };
 
 /// Reverse-lookup a settings key string (e.g. "hotkey.toggle_play") to its `HotkeyAction`.
@@ -26,14 +26,16 @@ const REBIND_KEYS: &str = "Enter to rebind · Esc cancel · Del reset";
 
 /// The numbers a view row is about while the number keys follow the tab order:
 /// what the number it is bound to opens, and the number that opens the view
-/// itself, its tab's place (named for a row on any other key too, since a free
-/// number works with no row of its own). `None` when there is neither (not a
-/// tab's row, another action holds the numbers) and when the row's own key
-/// fires something else, which the shadowed line says instead.
+/// itself, its tab's place among the tabs on screen (named for a row on any
+/// other key too, since a free number works with no row of its own; a hidden
+/// tab has no place, so no number is promised for it). `None` when there is
+/// neither (not a tab's row, another action holds the numbers, a hidden tab
+/// on a key that keeps its view) and when the row's own key fires something
+/// else, which the shadowed line says instead.
 fn tab_number_note(
     config: &HotkeyConfig,
     action: HotkeyAction,
-    order: &NavTabOrder,
+    order: &ShownTabs,
 ) -> Option<String> {
     let opens = |combo: &KeyCombo| by_tab_order(combo, config.lookup_combo(combo), order);
     let view = NavView::from_hotkey_action(action)?;
@@ -41,7 +43,7 @@ fn tab_number_note(
     let own = (1..)
         .zip(order.views())
         .find(|(_, v)| **v == view)
-        .map(|(number, _)| number_key(number))?;
+        .map(|(number, _)| number_key(number));
 
     let on_number = numbered_tab(&bound, order).map(NavView::hotkey_action);
     // A row whose own key fires something else leads with that warning: a
@@ -57,7 +59,10 @@ fn tab_number_note(
     if let Some(opened) = on_number {
         parts.push((bound.clone(), opened));
     }
-    if own != bound && opens(&own) == Some(action) {
+    if let Some(own) = own
+        && own != bound
+        && opens(&own) == Some(action)
+    {
         parts.push((own, action));
     }
     if parts.is_empty() {
@@ -94,7 +99,7 @@ fn tab_number_note(
 fn hotkey_subtitle(
     config: &HotkeyConfig,
     action: &HotkeyAction,
-    tab_numbers: Option<&NavTabOrder>,
+    tab_numbers: Option<&ShownTabs>,
 ) -> String {
     if let Some(note) = tab_numbers.and_then(|order| tab_number_note(config, *action, order)) {
         return format!("{note} {REBIND_KEYS} — {}", action.description());
@@ -118,7 +123,7 @@ fn hotkey_subtitle(
 /// and displays each action's bound key combo.
 pub(crate) fn build_hotkeys_items(
     config: &HotkeyConfig,
-    tab_numbers: Option<&NavTabOrder>,
+    tab_numbers: Option<&ShownTabs>,
 ) -> Vec<SettingsEntry> {
     // Per-category icons
     const NAV: &str = "assets/icons/compass.svg";
@@ -273,8 +278,54 @@ mod tests {
     }
 
     /// Radios first, Queue third.
-    fn dragged() -> NavTabOrder {
-        NavTabOrder::from_keys(&["radio", "albums", "queue"].map(str::to_string))
+    fn dragged() -> ShownTabs {
+        dragged_hiding(&[])
+    }
+
+    /// [`dragged`] with `hidden` left out.
+    fn dragged_hiding(hidden: &[NavView]) -> ShownTabs {
+        use crate::widgets::nav_bar::{NavHidden, NavItem, NavTabOrder};
+        let hidden = hidden.iter().fold(NavHidden::default(), |set, view| {
+            set.with(NavItem::Tab(*view), true)
+        });
+        NavTabOrder::from_keys(&["radio", "albums", "queue"].map(str::to_string)).shown(&hidden)
+    }
+
+    /// Radios hidden: albums, queue, artists, ... The Queue row (on 1) says
+    /// 1 opens the first tab that shows, and 2 its own.
+    #[test]
+    fn the_note_counts_only_the_tabs_that_show() {
+        let config = HotkeyConfig::default();
+        let tabs = dragged_hiding(&[NavView::Radios]);
+        let subtitle = hotkey_subtitle(&config, &HotkeyAction::SwitchToQueue, Some(&tabs));
+        assert!(subtitle.contains("1 opens Albums"), "got {subtitle:?}");
+        assert!(subtitle.contains("2 opens Queue"), "got {subtitle:?}");
+    }
+
+    /// A hidden tab has no place: its row still says what the number it is
+    /// bound to opens, and promises no number for its own view.
+    #[test]
+    fn a_hidden_tabs_row_says_what_its_number_opens_and_names_no_place() {
+        let config = HotkeyConfig::default();
+        // Queue (bound to 1) hidden: radio, albums, artists, ...
+        let tabs = dragged_hiding(&[NavView::Queue]);
+        let subtitle = hotkey_subtitle(&config, &HotkeyAction::SwitchToQueue, Some(&tabs));
+        assert!(subtitle.contains("1 opens Radios"), "got {subtitle:?}");
+        assert!(!subtitle.contains("opens Queue"), "got {subtitle:?}");
+    }
+
+    /// With two tabs hidden, 7 is past the last shown tab and keeps its view:
+    /// the Radios row (bound to 7 by default) has nothing to add.
+    #[test]
+    fn a_row_on_a_number_past_the_shown_tabs_keeps_the_rebind_hint() {
+        let config = HotkeyConfig::default();
+        let seven = config.get_binding(&HotkeyAction::SwitchToRadios);
+        assert_eq!(seven, number_key(7), "the default this test leans on");
+        let tabs = dragged_hiding(&[NavView::Radios, NavView::Genres]);
+        assert_eq!(
+            hotkey_subtitle(&config, &HotkeyAction::SwitchToRadios, Some(&tabs)),
+            hotkey_subtitle(&config, &HotkeyAction::SwitchToRadios, None),
+        );
     }
 
     #[test]
@@ -355,7 +406,7 @@ mod tests {
         config.set_binding(HotkeyAction::SwitchToRadios, "1".parse().unwrap());
         config.set_binding(HotkeyAction::TogglePlay, "1".parse().unwrap());
         config.set_binding(HotkeyAction::SwitchToQueue, "Shift + Y".parse().unwrap());
-        let order = NavTabOrder::default();
+        let order = ShownTabs::default();
         let subtitle = hotkey_subtitle(&config, &HotkeyAction::TogglePlay, Some(&order));
         assert!(subtitle.contains("1 fires Queue"), "got {subtitle:?}");
     }

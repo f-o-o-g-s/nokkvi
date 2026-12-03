@@ -624,6 +624,8 @@ mod tests {
             vec![
                 "general.nav_layout",
                 "general.nav_display_mode",
+                "__toggle_nav_tabs",
+                "__toggle_nav_buttons",
                 "general.number_keys_follow_tab_order",
                 "__reset_tab_order",
                 "__edit_layout",

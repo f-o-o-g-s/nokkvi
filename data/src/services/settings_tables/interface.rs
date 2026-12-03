@@ -7,8 +7,8 @@
 //!
 //! `font_family` is intentionally absent — it routes through `SettingsAction::WriteFontFamily`,
 //! not `handle_settings_general`. The pixel-drag-driven `artwork_column_width_pct`
-//! and the drag-driven `nav_tab_order` are also absent: each has a setter but no
-//! UI dispatch arm.
+//! the drag-driven `nav_tab_order` and the badge-driven `nav_hidden_items` are
+//! also absent: each has a setter but no UI dispatch arm.
 
 use crate::{
     define_settings,
@@ -675,6 +675,15 @@ define_settings! {
             read: |src, out| out.nav_tab_order = src.nav_tab_order.clone(),
             write: |ps, ts| ts.nav_tab_order = ps.nav_tab_order.clone(),
         },
+        // `nav_hidden_items` persists from the Visible Tabs / Visible Buttons
+        // rows and a tab's Hide Tab menu entry (`NavItem`, UI crate). The rows
+        // are hand-written ToggleSets whose badges the UI handles itself.
+        NavHiddenItems {
+            key: "interface.nav_hidden_items",
+            toml_apply: |ts, p| p.nav_hidden_items = ts.nav_hidden_items.clone(),
+            read: |src, out| out.nav_hidden_items = src.nav_hidden_items.clone(),
+            write: |ps, ts| ts.nav_hidden_items = ps.nav_hidden_items.clone(),
+        },
         // `pane_layout` persists from the layout editor (`LayoutMessage`): a
         // spec string, no Settings row.
         PaneLayout {
@@ -725,6 +734,8 @@ mod tests {
             mini_player_seekbar_style: "Capsule".into(),
             slot_text_links: true,
             number_keys_follow_tab_order: true,
+            nav_tab_order: Vec::new(),
+            nav_hidden_items: Vec::new(),
             lock_pane_sizes: false,
             scrollbar_visibility: "Always".into(),
             icon_set: "Phosphor".into(),

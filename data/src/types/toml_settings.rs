@@ -141,6 +141,10 @@ pub struct TomlSettings {
     /// The nav tabs' order (tab keys); empty = the built-in order.
     #[serde(deserialize_with = "deserialize_string_list_lenient")]
     pub nav_tab_order: Vec<String>,
+    /// The nav items the bars leave out (tab keys, `harbour`, `libraries`);
+    /// empty = everything shows.
+    #[serde(deserialize_with = "deserialize_string_list_lenient")]
+    pub nav_hidden_items: Vec<String>,
     /// Whether 1 to 7 open the tab in that place instead of a fixed view.
     pub number_keys_follow_tab_order: bool,
     /// The window's pane layout as a spec; empty = the main view alone.
@@ -452,6 +456,7 @@ impl Default for TomlSettings {
             scrollbar_visibility: ScrollbarVisibility::default(),
             icon_set: IconSet::default(),
             nav_tab_order: Vec::new(),
+            nav_hidden_items: Vec::new(),
             number_keys_follow_tab_order: false,
             pane_layout: String::new(),
             lock_pane_sizes: false,
@@ -620,6 +625,31 @@ mod tests {
             let text = format!("crossfade_duration_secs = 11\nnav_tab_order = {written}\n");
             let parsed: TomlSettings = toml::from_str(&text).expect(written);
             assert_eq!(parsed.nav_tab_order, read, "{written}");
+            assert_eq!(parsed.crossfade_duration_secs, 11, "{written}");
+        }
+    }
+
+    /// The same for `nav_hidden_items`: a wrongly typed list hides nothing,
+    /// a wrongly typed entry is skipped, and an unknown key is kept as text
+    /// for the UI to drop (it knows the items).
+    #[test]
+    fn a_wrongly_typed_hidden_list_keeps_the_rest_of_the_section() {
+        for (written, read) in [
+            ("\"radio, queue\"", vec![]),
+            ("true", vec![]),
+            ("7", vec![]),
+            ("[1, 2]", vec![]),
+            ("[\"radio\", 3, false]", vec!["radio"]),
+            ("[\"harbour\", \"bogus\"]", vec!["harbour", "bogus"]),
+            ("[\"radio\", \"libraries\"]", vec!["radio", "libraries"]),
+        ] {
+            let text = format!(
+                "crossfade_duration_secs = 11\nnav_hidden_items = {written}\n\
+                 nav_tab_order = [\"songs\"]\n"
+            );
+            let parsed: TomlSettings = toml::from_str(&text).expect(written);
+            assert_eq!(parsed.nav_hidden_items, read, "{written}");
+            assert_eq!(parsed.nav_tab_order, ["songs"], "{written}");
             assert_eq!(parsed.crossfade_duration_secs, 11, "{written}");
         }
     }

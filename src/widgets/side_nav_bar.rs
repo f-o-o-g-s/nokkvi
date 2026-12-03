@@ -22,7 +22,7 @@ use iced::{
 };
 use nokkvi_data::types::player_settings::NavDisplayMode;
 
-use super::nav_bar::{NavBarMessage, NavFocus, NavTabOrder, NavView, colored_icon, nav_tab_colors};
+use super::nav_bar::{NavBarMessage, NavFocus, NavView, ShownTabs, colored_icon, nav_tab_colors};
 use crate::theme;
 
 /// Side-nav width (px) by chrome mode.
@@ -97,8 +97,16 @@ pub(crate) struct SideNavBarData {
     /// that side.
     pub content_on_left: bool,
     pub current_view: NavView,
-    /// The tabs' order (`nav_tab_order`); dragging a tab changes it.
-    pub tab_order: NavTabOrder,
+    /// The tabs to draw, in order (`nav_tab_order` less the hidden ones);
+    /// dragging a tab changes the order.
+    pub tabs: ShownTabs,
+    /// Whether the pinned Harbour longship cell shows (`nav_hidden_items`).
+    pub show_harbour: bool,
+    /// Whether the library picker shows (`nav_hidden_items`; it also hides
+    /// itself on a server with one library).
+    pub show_library_picker: bool,
+    /// The tab whose right-click menu (Hide Tab) is open, and where.
+    pub tab_menu: Option<(NavView, iced::Point)>,
     /// The keyboard-highlighted item (Focus Navigation), drawn as an inverted
     /// chip (`nav_tab_colors`).
     pub nav_focus: Option<NavFocus>,
@@ -405,9 +413,15 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     // Trigger self-suppresses to `Space::new()` when
     // `library_count <= 1`, so the slot collapses naturally on
     // single-library servers.
-    let library_count = data.library_count;
+    // Hidden by the user (`nav_hidden_items`): the trigger suppresses itself
+    // as on a one-library server, and its popover stays shut.
+    let library_count = if data.show_library_picker {
+        data.library_count
+    } else {
+        0
+    };
     let active_library_count = data.active_library_count;
-    let library_selector_open = data.library_selector_open;
+    let library_selector_open = data.library_selector_open && data.show_library_picker;
     let library_selector_bounds = data.library_selector_bounds;
     let library_rows = data.library_rows.clone();
 
@@ -547,7 +561,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     //
     // Every tab sits in a cell holding its own gaps and its trailing rule
     // (which travel with a dragged tab), so the cells pack with no spacing and
-    // the strip's seven and the Settings / Editing cells split the height
+    // the strip's tabs and the Settings / Editing cells split the height
     // evenly.
     let cluster = column![hamburger, library_trigger, library_popover, separator()]
         .spacing(stack_spacing)
@@ -566,10 +580,20 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
 
     // The tabs ride in a vertical `DragStrip`: press and drag one up or down
     // to move it (`MoveTab`), a click (press and release) switches the view.
+    //
+    // With every tab hidden the strip stays in the column (the tree keeps its
+    // shape): it takes no height beside a Settings / Editing cell, and
+    // otherwise fills the column so the Harbour cell stays at the bottom.
+    let other_cells = settings_open || data.editor_session_active;
+    let strip_height = super::nav_bar::strip_portion(&data.tabs).unwrap_or(if other_cells {
+        Length::Shrink
+    } else {
+        Length::Fill
+    });
     let mut strip = super::nav_bar::tab_strip(super::drag_strip::StripAxis::Vertical)
         .width(Length::Fixed(nav_width))
-        .height(Length::FillPortion(super::nav_bar::TAB_COUNT_PORTION));
-    for &view in data.tab_order.views() {
+        .height(strip_height);
+    for &view in data.tabs.views() {
         let (label, icon_path) = view.tab();
         // No regular tab is active while editing — the editor cell carries the
         // active state (current_view falls back to Queue for the editor view).
@@ -585,6 +609,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
             nav_focus == Some(NavFocus::Tab(view)),
             None,
         );
+        let tab = super::nav_bar::tab_with_menu(view, tab, data.tab_menu);
         strip = strip.push(view, tab_cell(tab));
     }
     let mut tabs = column![cluster.boxed(), strip.boxed()]
@@ -609,22 +634,26 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     // Pinned Harbour longship — a FIXED-height cell appended after the
     // `FillPortion(1)` tabs, so the tabs expand and push it to the BOTTOM edge
     // (the mirror of the fixed hamburger/library cluster pinned at the top).
-    tabs = tabs.push(
-        column![
-            separator(),
-            container(super::nav_bar::harbour_nav_button(
-                data.harbour_active,
-                nav_focus == Some(NavFocus::Harbour),
-                ICON_TAB_HEIGHT,
-            ))
+    // Left out while the user hides it (`nav_hidden_items`): the last child,
+    // so nothing before it moves in the tree.
+    if data.show_harbour {
+        tabs = tabs.push(
+            column![
+                separator(),
+                container(super::nav_bar::harbour_nav_button(
+                    data.harbour_active,
+                    nav_focus == Some(NavFocus::Harbour),
+                    ICON_TAB_HEIGHT,
+                ))
+                .width(Length::Fixed(nav_width))
+                .center_x(Length::Fixed(nav_width)),
+            ]
+            .spacing(stack_spacing)
+            .padding(iced::Padding::ZERO.top(stack_spacing))
             .width(Length::Fixed(nav_width))
-            .center_x(Length::Fixed(nav_width)),
-        ]
-        .spacing(stack_spacing)
-        .padding(iced::Padding::ZERO.top(stack_spacing))
-        .width(Length::Fixed(nav_width))
-        .boxed(),
-    );
+            .boxed(),
+        );
+    }
 
     // Apply top/bottom tray padding in rounded mode (matches the design's
     // `padding: 8px 4px` on the rounded `.nk-sidenav`).

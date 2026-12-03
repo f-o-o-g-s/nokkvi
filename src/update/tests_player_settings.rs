@@ -422,6 +422,8 @@ fn every_interface_field_is_applied_on_settings_load() {
         mini_player_seekbar_style: SeekbarStyle::Cells,
         slot_text_links: !shipped.slot_text_links,
         number_keys_follow_tab_order: !shipped.number_keys_follow_tab_order,
+        nav_tab_order: vec!["radio".to_string(), "queue".to_string()],
+        nav_hidden_items: vec!["genres".to_string(), "harbour".to_string()],
         lock_pane_sizes: !shipped.lock_pane_sizes,
         scrollbar_visibility: ScrollbarVisibility::Hidden,
         icon_set: IconSet::Lucide,

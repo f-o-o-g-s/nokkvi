@@ -31,6 +31,10 @@
     "radio",
     "queue"
   ],
+  "nav_hidden_items": [
+    "genres",
+    "harbour"
+  ],
   "number_keys_follow_tab_order": true,
   "pane_layout": "row(62, main, queue)",
   "lock_pane_sizes": true,

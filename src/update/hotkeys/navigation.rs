@@ -78,6 +78,8 @@ pub(crate) enum EditValueRoute {
 
 /// The nav item that stands for `view`: its tab, the Harbour longship, or the
 /// Queue tab for the views with no item of their own (Settings, the editor).
+/// The bar may not draw it (a hidden tab): [`NavFocus::landing`] then picks
+/// the item the highlight starts on.
 fn nav_focus_for(view: View) -> NavFocus {
     if view == View::Harbour {
         return NavFocus::Harbour;
@@ -261,7 +263,14 @@ impl Nokkvi {
             self.toast_info("No navigation bar to highlight: Nav Layout is set to None");
             return Task::none();
         }
-        self.nav_focus = Some(nav_focus_for(self.current_view));
+        let Some(focus) = nav_focus_for(self.current_view).landing(&self.nav_focus_ring()) else {
+            self.toast_info(
+                "Nothing to highlight: every tab and the Harbour button are hidden \
+                 (Settings → Interface → Navigation)",
+            );
+            return Task::none();
+        };
+        self.nav_focus = Some(focus);
         debug!(" [NAV] Tabs highlighted on {:?}", self.nav_focus);
         self.sfx_engine.play(audio::SfxType::Tab);
         // A focused search field would keep the arrows for its caret.
@@ -306,7 +315,7 @@ impl Nokkvi {
         debug!(" [NAV] {key:?} on the highlighted {focus:?}: {action:?}");
         match action {
             NavFocusKey::Move(forward) => {
-                let next = focus.step(forward, &self.nav_tab_order());
+                let next = focus.step(forward, &self.nav_focus_ring());
                 if next != focus {
                     self.sfx_engine.play(audio::SfxType::Tab);
                 }

@@ -221,6 +221,12 @@ impl SettingsService {
         Vec<String>
     );
     delegate_setter!(
+        /// Set the nav items the bars leave out (tab keys, `harbour`,
+        /// `libraries`)
+        set_nav_hidden_items,
+        Vec<String>
+    );
+    delegate_setter!(
         /// Set the window's pane layout (a spec, from the layout editor)
         set_pane_layout,
         String

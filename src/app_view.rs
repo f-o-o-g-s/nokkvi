@@ -168,6 +168,21 @@ fn strip_context_state(
     }
 }
 
+/// The nav tab whose right-click menu (Hide Tab) is open, and where it
+/// opened: both bars hand it to `nav_bar::tab_with_menu`.
+fn nav_tab_menu_state(
+    open_menu: &Option<crate::app_message::OpenMenu>,
+) -> Option<(widgets::NavView, iced::Point)> {
+    use crate::app_message::{ContextMenuId, OpenMenu};
+    match open_menu {
+        Some(OpenMenu::Context {
+            id: ContextMenuId::NavTab(tab),
+            position,
+        }) => Some((*tab, *position)),
+        _ => None,
+    }
+}
+
 /// Library-filter chrome state aggregated for the nav-bar trigger + popover.
 ///
 /// Built by `Nokkvi::library_filter_view_data()`; consumed by both the
@@ -196,6 +211,9 @@ fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
         }
         widgets::NavBarMessage::TabDragCancelled => {
             Message::Navigation(NavigationMessage::TabDragCancelled)
+        }
+        widgets::NavBarMessage::HideTab(tab) => {
+            Message::Navigation(NavigationMessage::HideTab(tab))
         }
         widgets::NavBarMessage::SwitchToEditor => {
             Message::Navigation(NavigationMessage::SwitchView(View::PlaylistEditor))
@@ -1035,43 +1053,9 @@ impl Nokkvi {
         // a side of the window (below), or a side of one pane (the grid).
         let side_nav_place = self.side_nav_place();
         let mut window_side_nav: Option<Element<'_, Message>> = side_nav_place.map(|place| {
-            // Settings has no NavView counterpart; the sidebar treats it
-            // as Queue (`settings_open` flag below highlights it instead).
-            let side_nav_view: widgets::NavView =
-                Option::<widgets::NavView>::from(self.current_view)
-                    .unwrap_or(widgets::NavView::Queue);
-            // Mirror the top-nav library state into the side-nav so
-            // the footer trigger + popover see the same source of
-            // truth (shared via `library_filter_view_data`).
-            let lib = self.library_filter_view_data();
-            let side_data = widgets::SideNavBarData {
-                content_on_left: match place {
-                    SideNavPlace::Window(edge) | SideNavPlace::Pane(_, edge) => {
-                        edge == SideEdge::Right
-                    }
-                },
-                current_view: side_nav_view,
-                tab_order: self.nav_tab_order(),
-                nav_focus: self.nav_focus,
-                settings_open: self.current_view == View::Settings,
-                editor_session_active: self.playlist_editor.is_some(),
-                editor_active: matches!(self.current_view, View::PlaylistEditor),
-                harbour_active: matches!(self.current_view, View::Harbour)
-                    && self.keyboard_has_list(),
-                no_view_shown: !self.keyboard_has_list(),
-                library_count: lib.count,
-                active_library_count: lib.active_count,
-                library_selector_open: lib.popover_open,
-                library_selector_bounds: lib.trigger_bounds,
-                library_rows: lib.rows,
-                hamburger_open: matches!(
-                    self.open_menu,
-                    Some(crate::app_message::OpenMenu::Hamburger)
-                ),
-                is_light_mode: crate::theme::is_light_mode(),
-                show_close_to_tray: self.settings.show_tray_icon,
-                private_mode: self.private_mode.is_on(),
-            };
+            let side_data = self.side_nav_view_data(match place {
+                SideNavPlace::Window(edge) | SideNavPlace::Pane(_, edge) => edge == SideEdge::Right,
+            });
             self.side_nav_with_handle(
                 widgets::side_nav_bar(side_data)
                     .map(map_nav_bar_message)
@@ -2614,6 +2598,46 @@ impl Nokkvi {
     // Navigation Bar: Delegate to nav_bar component
     // -------------------------------------------------------------------------
 
+    /// The sidebar's view data. `content_on_left` is whether the content it
+    /// leads to is on its left (the pane layout docked it on a right edge).
+    pub(crate) fn side_nav_view_data(&self, content_on_left: bool) -> widgets::SideNavBarData {
+        // Settings has no NavView counterpart; the sidebar treats it
+        // as Queue (`settings_open` flag below highlights it instead).
+        let side_nav_view: widgets::NavView =
+            Option::<widgets::NavView>::from(self.current_view).unwrap_or(widgets::NavView::Queue);
+        // Mirror the top-nav library state into the side-nav so
+        // the footer trigger + popover see the same source of
+        // truth (shared via `library_filter_view_data`).
+        let lib = self.library_filter_view_data();
+        let nav_hidden = self.nav_hidden();
+        widgets::SideNavBarData {
+            content_on_left,
+            current_view: side_nav_view,
+            tabs: self.shown_tabs(),
+            show_harbour: !nav_hidden.hides(widgets::nav_bar::NavItem::Harbour),
+            show_library_picker: !nav_hidden.hides(widgets::nav_bar::NavItem::Libraries),
+            tab_menu: nav_tab_menu_state(&self.open_menu),
+            nav_focus: self.nav_focus,
+            settings_open: self.current_view == View::Settings,
+            editor_session_active: self.playlist_editor.is_some(),
+            editor_active: matches!(self.current_view, View::PlaylistEditor),
+            harbour_active: matches!(self.current_view, View::Harbour) && self.keyboard_has_list(),
+            no_view_shown: !self.keyboard_has_list(),
+            library_count: lib.count,
+            active_library_count: lib.active_count,
+            library_selector_open: lib.popover_open,
+            library_selector_bounds: lib.trigger_bounds,
+            library_rows: lib.rows,
+            hamburger_open: matches!(
+                self.open_menu,
+                Some(crate::app_message::OpenMenu::Hamburger)
+            ),
+            is_light_mode: crate::theme::is_light_mode(),
+            show_close_to_tray: self.settings.show_tray_icon,
+            private_mode: self.private_mode.is_on(),
+        }
+    }
+
     /// Navigation bar - delegates to nav_bar component with playback data.
     ///
     /// `effective_width` is the horizontal extent the nav-bar actually
@@ -2621,6 +2645,14 @@ impl Nokkvi {
     /// slot list's (`lowered_player_bar_width`). The nav bar uses this width
     /// to drive its responsive collapse breakpoints.
     fn navigation_bar(&self, effective_width: f32) -> Element<'_, Message> {
+        // Use the nav_bar component, mapping NavBarMessage to app Message
+        widgets::nav_bar(self.nav_bar_view_data(effective_width))
+            .map(map_nav_bar_message)
+            .boxed()
+    }
+
+    /// The top nav bar's view data, for a bar `effective_width` wide.
+    pub(crate) fn nav_bar_view_data(&self, effective_width: f32) -> widgets::NavBarViewData {
         // Convert app::View to widgets::NavView for the component. Settings
         // is not a nav-bar column — fall back to Queue (ignored when
         // `settings_open` is set, which highlights the settings icon instead).
@@ -2654,10 +2686,14 @@ impl Nokkvi {
 
         // One lookup feeds both the open flag and the menu position.
         let (strip_context_open, strip_context_position) = strip_context_state(&self.open_menu);
+        let nav_hidden = self.nav_hidden();
 
-        let nav_bar_data = widgets::NavBarViewData {
+        widgets::NavBarViewData {
             current_view: current_nav_view,
-            tab_order: self.nav_tab_order(),
+            tabs: self.shown_tabs(),
+            show_harbour: !nav_hidden.hides(widgets::nav_bar::NavItem::Harbour),
+            show_library_picker: !nav_hidden.hides(widgets::nav_bar::NavItem::Libraries),
+            tab_menu: nav_tab_menu_state(&self.open_menu),
             nav_focus: self.nav_focus,
             editor_session_active: self.playlist_editor.is_some(),
             editor_active: matches!(self.current_view, View::PlaylistEditor),
@@ -2694,12 +2730,7 @@ impl Nokkvi {
             library_selector_open,
             library_selector_bounds,
             library_rows,
-        };
-
-        // Use the nav_bar component, mapping NavBarMessage to app Message
-        widgets::nav_bar(nav_bar_data)
-            .map(map_nav_bar_message)
-            .boxed()
+        }
     }
 
     /// Main content area - dispatches to current view's page

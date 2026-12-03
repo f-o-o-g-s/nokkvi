@@ -3090,6 +3090,8 @@ impl Nokkvi {
         let previous_track_artwork = self.settings.track_artwork;
         let previous_rec_sources = self.rec_sources();
         self.settings = settings.clone();
+        // A hand edit of `nav_hidden_items` can hide an item mid-use.
+        self.settle_hidden_nav_items();
         let rec_sources_task = self.rec_sources_changed(previous_rec_sources);
         self.artists_page
             .set_grouping(self.settings.group_artist_albums, &self.library.artists);

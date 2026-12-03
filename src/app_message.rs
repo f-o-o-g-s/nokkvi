@@ -893,6 +893,9 @@ pub enum NavigationMessage {
     },
     /// The Escape being pressed dropped a dragged tab back.
     TabDragCancelled,
+    /// A nav tab's right-click menu: hide the tab in both bars (persists
+    /// `nav_hidden_items`).
+    HideTab(crate::widgets::NavView),
     /// A play just replaced the queue: show the Queue view, as a switch to
     /// it does. With the queue already on screen in a pane of the layout,
     /// the keyboard stays where the play was started and the queue reloads.
@@ -1929,7 +1932,8 @@ impl OpenMenu {
                 MenuAnchor::Chrome
             }
             Self::Context { id, .. } => match id {
-                ContextMenuId::Strip => MenuAnchor::Chrome,
+                // The nav bars are chrome, like the strip they can carry.
+                ContextMenuId::Strip | ContextMenuId::NavTab(_) => MenuAnchor::Chrome,
                 ContextMenuId::LibraryRow { .. }
                 | ContextMenuId::QueueRow(_)
                 | ContextMenuId::EditorRow(_)
@@ -2001,6 +2005,9 @@ pub enum ContextMenuId {
     /// A pane-layout panel that shows the playing song (Now Playing, Cover,
     /// Visualizer, Lyrics): each at most once, so its kind names it.
     LayoutPanel(nokkvi_data::types::pane_layout::PanelKind),
+    /// A nav tab (top bar or sidebar, one bar on screen at a time): its
+    /// one-entry menu hides the tab.
+    NavTab(crate::widgets::NavView),
 }
 
 ///
@@ -2431,6 +2438,10 @@ mod tests {
                 MenuAnchor::Chrome,
             ),
             (at(ContextMenuId::Strip), MenuAnchor::Chrome),
+            (
+                at(ContextMenuId::NavTab(crate::widgets::NavView::Songs)),
+                MenuAnchor::Chrome,
+            ),
             (at(ContextMenuId::QueueRow(0)), MenuAnchor::Content),
             (at(ContextMenuId::TheaterPanel), MenuAnchor::Content),
         ] {
