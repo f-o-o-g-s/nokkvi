@@ -108,6 +108,11 @@ pub enum PanelKind {
     /// edge: it can then sit beside another pane (Track Info to its left).
     /// While a pane shows it, no docked player bar is drawn.
     PlayerBar,
+    /// The navigation as a pane's panel: the tabs the bars show (and the
+    /// Harbour button), laid out to fit the pane, a row in a wide one and a
+    /// list in a tall one, at the pane's size. It is one more way to switch
+    /// views; the docked navigation follows the Nav Layout setting as ever.
+    Navigation,
     /// Nothing yet: the pane draws a picker.
     Empty,
 }
@@ -125,6 +130,7 @@ impl PanelKind {
             PanelKind::TrackInfo => "track-info",
             PanelKind::MetadataStrip => "metadata-strip",
             PanelKind::PlayerBar => "player-bar",
+            PanelKind::Navigation => "navigation",
             PanelKind::Empty => "empty",
         }
     }
@@ -141,6 +147,7 @@ impl PanelKind {
             PanelKind::TrackInfo => "Track Info",
             PanelKind::MetadataStrip => "Metadata Strip",
             PanelKind::PlayerBar => "Player Bar",
+            PanelKind::Navigation => "Navigation",
             PanelKind::Empty => "Empty",
         }
     }
@@ -158,6 +165,8 @@ impl PanelKind {
             "track-info" | "trackinfo" | "info" | "metadata" => Some(PanelKind::TrackInfo),
             "metadata-strip" | "metadatastrip" | "strip" => Some(PanelKind::MetadataStrip),
             "player-bar" | "playerbar" | "player" => Some(PanelKind::PlayerBar),
+            // Not `nav`: that names the docked bar in `over(queue, nav)`.
+            "navigation" | "nav-panel" | "tabs-panel" => Some(PanelKind::Navigation),
             "empty" => Some(PanelKind::Empty),
             "radio" => Some(PanelKind::View(PaneView::Radios)),
             other => PaneView::ALL
@@ -1205,6 +1214,37 @@ mod tests {
                 .unwrap()
                 .is_default()
         );
+    }
+
+    #[test]
+    fn the_navigation_panel_is_a_panel_and_not_the_docked_bar() {
+        let layout = PaneLayout::parse("row(20, navigation, col(50, cover, lyrics))").unwrap();
+        assert_eq!(
+            layout.to_spec(),
+            "row(20, navigation, col(50, cover, lyrics))"
+        );
+        assert!(layout.contains(PanelKind::Navigation));
+        assert_eq!(layout.chrome(), ChromeDocks::default());
+        // Once per layout, like every named panel; a tab like any other.
+        assert_eq!(
+            PaneLayout::parse("row(50, navigation, navigation)")
+                .unwrap()
+                .to_spec(),
+            "row(50, navigation, empty)"
+        );
+        assert_eq!(
+            PaneLayout::parse("row(50, main, tabs(navigation, lyrics))")
+                .unwrap()
+                .to_spec(),
+            "row(50, main, tabs(navigation, lyrics))"
+        );
+        // The docked bar keeps its own word.
+        let docked = PaneLayout::parse("row(50, over(main, nav), navigation)").unwrap();
+        assert_eq!(
+            docked.chrome().nav,
+            ChromeDock::Pane(PanelKind::Main, ChromeEdge::Top)
+        );
+        assert!(docked.contains(PanelKind::Navigation));
     }
 
     #[test]

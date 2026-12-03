@@ -108,6 +108,7 @@ impl PlayingSurface {
             | PanelKind::TrackInfo
             | PanelKind::MetadataStrip
             | PanelKind::PlayerBar
+            | PanelKind::Navigation
             | PanelKind::Empty => None,
         }
     }
@@ -401,6 +402,11 @@ impl Nokkvi {
             }
             PanelKind::TrackInfo => (TRACK_INFO_MIN_HEIGHT, TRACK_INFO_MIN_HEIGHT),
             PanelKind::MetadataStrip => (STRIP_HEIGHT, STRIP_HEIGHT),
+            // As short as the top bar it stands in for: a row of tabs.
+            PanelKind::Navigation => {
+                let bar = theme::nav_bar_height();
+                (bar, bar)
+            }
             PanelKind::Main
             | PanelKind::View(_)
             | PanelKind::NowPlaying
@@ -1544,6 +1550,7 @@ impl Nokkvi {
                 | PanelKind::TrackInfo
                 | PanelKind::MetadataStrip
                 | PanelKind::PlayerBar
+                | PanelKind::Navigation
                 | PanelKind::Empty => None,
             })
             .min_by(|(_, a), (_, b)| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)))
@@ -1600,6 +1607,7 @@ impl Nokkvi {
             | PanelKind::TrackInfo
             | PanelKind::MetadataStrip
             | PanelKind::PlayerBar
+            | PanelKind::Navigation
             | PanelKind::Empty => None,
         }
     }
@@ -2062,6 +2070,7 @@ impl Nokkvi {
                 | PanelKind::TrackInfo
                 | PanelKind::MetadataStrip
                 | PanelKind::PlayerBar
+                | PanelKind::Navigation
                 | PanelKind::Empty => None,
             })
             // The largest; of equals, the first in reading order.

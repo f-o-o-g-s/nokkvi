@@ -32,6 +32,7 @@ pub(crate) mod metadata_pill;
 pub(crate) mod milkdrop_picker;
 pub(crate) mod modal_button;
 pub(crate) mod nav_bar;
+pub(crate) mod nav_pane;
 pub(crate) mod overflow_pin;
 pub(crate) mod picker_modal;
 pub(crate) mod pill_segmented_button;

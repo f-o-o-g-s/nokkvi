@@ -86,6 +86,7 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
         PanelKind::TrackInfo => "assets/icons/info.svg",
         PanelKind::MetadataStrip => "assets/icons/type.svg",
         PanelKind::PlayerBar => "assets/icons/play.svg",
+        PanelKind::Navigation => "assets/icons/compass.svg",
         PanelKind::Empty => "assets/icons/plus.svg",
     }
 }
@@ -104,6 +105,7 @@ fn picker_kinds() -> impl Iterator<Item = PanelKind> {
             PanelKind::TrackInfo,
             PanelKind::MetadataStrip,
             PanelKind::PlayerBar,
+            PanelKind::Navigation,
         ])
 }
 
@@ -287,6 +289,7 @@ impl Nokkvi {
                 | PanelKind::TrackInfo
                 | PanelKind::MetadataStrip
                 | PanelKind::PlayerBar
+                | PanelKind::Navigation
                 | PanelKind::Empty => self.panel_content(pane, *kind, &placeable),
             };
             let body = PressFirst::new(
@@ -386,6 +389,57 @@ impl Nokkvi {
             .boxed()
     }
 
+    /// The items a Navigation pane lists: the tabs the bars draw, in the
+    /// user's order, then the Harbour button while it shows (the ring Focus
+    /// Navigation walks). An item is lit by the bars' own rule: its view
+    /// has the keyboard and is drawn, outside Settings and the playlist
+    /// editor.
+    pub(crate) fn navigation_pane_items(
+        &self,
+    ) -> Vec<crate::widgets::nav_pane::NavPaneItem<Message>> {
+        use crate::{
+            app_message::NavigationMessage,
+            widgets::{
+                nav_bar::{NavFocus, harbour_icon_handle},
+                nav_pane::{NavPaneIcon, NavPaneItem},
+            },
+        };
+        let lit = |view: View| self.current_view == view && self.keyboard_has_list();
+        self.nav_focus_ring()
+            .into_iter()
+            .map(|item| {
+                let (label, icon, view) = match item {
+                    NavFocus::Tab(tab) => {
+                        let (label, icon) = tab.tab();
+                        (label, NavPaneIcon::Path(icon), View::from(tab))
+                    }
+                    NavFocus::Harbour => (
+                        "Harbour",
+                        NavPaneIcon::Handle(harbour_icon_handle()),
+                        View::Harbour,
+                    ),
+                };
+                NavPaneItem {
+                    label,
+                    icon,
+                    active: lit(view),
+                    on_press: Message::Navigation(NavigationMessage::SwitchView(view)),
+                }
+            })
+            .collect()
+    }
+
+    /// The navigation as a pane's panel: the bars' items laid out to fit
+    /// the pane, measured where it is drawn (`widgets::nav_pane`).
+    fn navigation_pane(&self) -> Element<'_, Message> {
+        let items = self.navigation_pane_items();
+        let mode = theme::nav_display_mode();
+        iced::widget::responsive(move |size| {
+            crate::widgets::nav_pane::nav_pane(&items, size.width, size.height, mode)
+        })
+        .boxed()
+    }
+
     /// What one pane shows.
     fn panel_content(
         &self,
@@ -422,6 +476,7 @@ impl Nokkvi {
             // The grid hands this pane the player bar `home_view` built
             // (`player_bar_pane`); nothing else draws here.
             PanelKind::PlayerBar => player_bar_pane(None),
+            PanelKind::Navigation => self.navigation_pane(),
             PanelKind::Empty => empty_pane_picker(pane, placeable),
         }
     }
@@ -968,7 +1023,8 @@ impl Nokkvi {
             | PanelKind::Lyrics
             | PanelKind::TrackInfo
             | PanelKind::MetadataStrip
-            | PanelKind::PlayerBar => {
+            | PanelKind::PlayerBar
+            | PanelKind::Navigation => {
                 controls = controls
                     .push(bar_button(
                         "assets/icons/plus.svg",
@@ -1158,6 +1214,7 @@ const fn panel_title(kind: PanelKind) -> &'static str {
         | PanelKind::TrackInfo
         | PanelKind::MetadataStrip
         | PanelKind::PlayerBar
+        | PanelKind::Navigation
         | PanelKind::Empty => kind.label(),
     }
 }

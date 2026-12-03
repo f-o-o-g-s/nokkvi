@@ -475,6 +475,7 @@ impl LayoutState {
             | PanelKind::TrackInfo
             | PanelKind::MetadataStrip
             | PanelKind::PlayerBar
+            | PanelKind::Navigation
             | PanelKind::Empty => None,
         })
     }

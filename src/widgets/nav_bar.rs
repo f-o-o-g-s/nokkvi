@@ -890,7 +890,7 @@ fn tab_content<'a>(
 /// rebuilding every frame would churn the handle id and force a re-raster each
 /// render. `themed_boat_svg(0, false, false)` = the upright, theme-following
 /// longship (no tilt/mirror, which are for the animated sprite).
-fn harbour_icon_handle() -> iced::widget::svg::Handle {
+pub(crate) fn harbour_icon_handle() -> iced::widget::svg::Handle {
     use std::cell::RefCell;
     thread_local! {
         static CACHE: RefCell<Option<(u64, iced::widget::svg::Handle)>> =

@@ -4061,3 +4061,95 @@ fn the_keys_that_need_a_list_are_the_ones_theater_mode_only_leaves_on() {
         assert!(!needs_a_drawn_list(action), "{action:?}");
     }
 }
+
+// ============================================================================
+// The Navigation panel
+// ============================================================================
+
+const NAVIGATION: PanelKind = PanelKind::Navigation;
+
+fn nav_pane_labels(app: &crate::Nokkvi) -> Vec<(&'static str, bool)> {
+    app.navigation_pane_items()
+        .into_iter()
+        .map(|item| (item.label, item.active))
+        .collect()
+}
+
+#[test]
+fn a_navigation_pane_lists_the_bars_items_and_lights_the_focused_view() {
+    let app = app_with_layout(View::Albums, "row(20, navigation, main)");
+    assert!(app.panel_on_screen(NAVIGATION));
+
+    let items = nav_pane_labels(&app);
+    // The seven tabs in the bars' order, then Harbour.
+    assert_eq!(items.len(), 8);
+    assert_eq!(items.last().map(|(label, _)| *label), Some("Harbour"));
+    let lit: Vec<_> = items.iter().filter(|(_, active)| *active).collect();
+    assert_eq!(lit.len(), 1);
+    let (albums, _) = crate::widgets::NavView::Albums.tab();
+    assert_eq!(lit[0].0, albums);
+}
+
+#[test]
+fn a_navigation_pane_follows_the_hidden_items_and_the_tab_order() {
+    let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
+    app.settings.nav_hidden_items = vec!["songs".to_string(), "harbour".to_string()];
+    app.settings.nav_tab_order = vec!["radio".to_string()];
+
+    let labels: Vec<_> = nav_pane_labels(&app)
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect();
+    let (radio, _) = crate::widgets::NavView::Radios.tab();
+    let (songs, _) = crate::widgets::NavView::Songs.tab();
+    assert_eq!(labels.len(), 6);
+    assert_eq!(labels[0], radio);
+    assert!(!labels.contains(&songs));
+    assert!(!labels.contains(&"Harbour"));
+}
+
+#[test]
+fn a_navigation_pane_lights_nothing_while_no_pane_shows_a_view() {
+    let app = app_with_layout(View::Albums, "row(20, navigation, col(50, cover, lyrics))");
+    assert!(!app.keyboard_has_list());
+    assert!(nav_pane_labels(&app).iter().all(|(_, active)| !active));
+}
+
+#[test]
+fn a_press_on_a_navigation_pane_item_switches_the_view() {
+    // With a main pane the view opens in it.
+    let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
+    let (artists, _) = crate::widgets::NavView::Artists.tab();
+    let press = app
+        .navigation_pane_items()
+        .into_iter()
+        .find(|item| item.label == artists)
+        .expect("the Artists item")
+        .on_press;
+    let _ = app.update(press);
+    assert_eq!(app.current_view, View::Artists);
+    assert!(app.layout_active());
+
+    // Without one it opens over the panes, and Harbour's item works too.
+    let mut app = app_with_layout(View::Albums, "row(20, navigation, col(50, cover, lyrics))");
+    let press = app
+        .navigation_pane_items()
+        .into_iter()
+        .find(|item| item.label == "Harbour")
+        .expect("the Harbour item")
+        .on_press;
+    let _ = app.update(press);
+    assert_eq!(app.current_view, View::Harbour);
+    assert!(app.main_view_zoomed());
+}
+
+#[test]
+fn a_navigation_pane_is_a_panel_like_the_rest() {
+    let app = app_with_layout(View::Albums, "row(50, main, empty)");
+    let layout = app.layout.layout();
+    assert_eq!(layout.can_place(NAVIGATION, PanelKind::Empty), Ok(()));
+    // No list: the pane-focus keys step over it, and no view is pinned by it.
+    let app = app_with_layout(View::Albums, "row(20, navigation, main)");
+    assert_eq!(app.views_on_screen(), vec![View::Albums]);
+    assert_eq!(app.focused_pane(), Some(pane(&app, PanelKind::Main)));
+}

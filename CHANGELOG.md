@@ -82,6 +82,9 @@ All notable changes to this project will be documented in this file.
 - The Blank layout starts from one empty pane, and the main view is a panel you place like any other, or leave out.
 - In a layout without a main view, a nav tab opens its view over the panes; the same tab again or Escape brings them back.
 - With no list on screen, the list keys do nothing and no nav tab is lit, while the playback keys work as usual.
+- A Navigation panel puts the view tabs and the Harbour button in a pane of any size.
+- A short Navigation pane shows its items as a row, and a taller one as a list with icons and labels.
+- A Navigation pane's text and icons grow with the pane, and it follows the tab order, the hidden tabs and Nav Display.
 - Settings → Interface → Lock Pane Sizes makes the gaps between panes resize them only while the layout editor is open, off by default.
 - A Lyrics pane's right-click menu sets the lyrics' alignment, word highlight and cover blur.
 - A Visualizer pane's right-click menu picks the visualizer mode: Off, Bars, Waveform, Scope or MilkDrop.

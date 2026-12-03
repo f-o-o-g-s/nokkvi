@@ -229,6 +229,7 @@ impl Nokkvi {
             | PanelKind::View(_)
             | PanelKind::TrackInfo
             | PanelKind::PlayerBar
+            | PanelKind::Navigation
             | PanelKind::Empty => &[],
         }
     }

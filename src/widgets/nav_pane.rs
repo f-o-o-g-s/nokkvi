@@ -1,0 +1,323 @@
+//! The navigation as a pane's panel (`PanelKind::Navigation`).
+//!
+//! The docked bars have one size each: the top bar is `nav_bar_height()`
+//! tall, the sidebar an icon wide. A Navigation pane is whatever size the
+//! user gives it, so it lays its items out from the pane's shape
+//! ([`nav_pane_plan`]): a row of cells in a short, wide pane, a list of rows
+//! (icon and label) in a taller one, with text and icons that grow with the
+//! room up to a limit. It draws the items the bars draw (the shown tabs in
+//! the user's order, then the Harbour button), in the bars' own colours.
+
+use iced::{
+    Alignment, Element, Length, Widget as _,
+    widget::{Column, Row, Space, container, mouse_area, row, scrollable, svg, text},
+};
+use nokkvi_data::types::player_settings::NavDisplayMode;
+
+use crate::{
+    embedded_svg, theme,
+    widgets::{hover_overlay::HoverOverlay, nav_bar::nav_tab_colors},
+};
+
+/// A pane at most this tall is a bar: its items sit in one row.
+const STRIP_MAX_HEIGHT: f32 = 96.0;
+/// A list row is never shorter (more rows than fit scroll) or taller.
+const ROW_MIN: f32 = 30.0;
+const ROW_MAX: f32 = 64.0;
+/// A cell of the row keeps this much around it inside the pane's height.
+const STRIP_INSET: f32 = 4.0;
+const CELL_MIN: f32 = 24.0;
+const CELL_MAX: f32 = 56.0;
+/// The least width one cell of the row needs to keep its label.
+const CELL_LABEL_MIN_WIDTH: f32 = 84.0;
+/// The least width a list needs to keep its labels beside the icons.
+const LIST_LABEL_MIN_WIDTH: f32 = 110.0;
+const GAP: f32 = 2.0;
+const PAD: f32 = 4.0;
+/// The widest label ("Playlists") in ems of the UI font, with a little air:
+/// a list's text is sized so that label fits the row beside its icon.
+const WIDEST_LABEL_EMS: f32 = 5.8;
+const FONT_MIN: f32 = 11.0;
+
+/// How a Navigation pane lays out its items.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct NavPanePlan {
+    /// A list of rows, top to bottom; else one row of cells.
+    pub vertical: bool,
+    /// The height of one item (a list row, or a cell of the row).
+    pub item: f32,
+    pub font: f32,
+    pub icon: f32,
+    pub labels: bool,
+    pub icons: bool,
+}
+
+/// The layout for `items` items in a pane `width` by `height`.
+///
+/// A short pane is a bar: one row of equal cells, as tall as the pane
+/// allows. Anything taller is a list whose rows share the height between
+/// [`ROW_MIN`] and [`ROW_MAX`]. Labels and icons follow the Nav Display
+/// setting while there is room for a label; where there is none (a narrow
+/// list, a crowded row) the icons stand alone, so an item is never an empty
+/// cell.
+pub(crate) fn nav_pane_plan(
+    width: f32,
+    height: f32,
+    items: usize,
+    mode: NavDisplayMode,
+) -> NavPanePlan {
+    let count = items.max(1) as f32;
+    let wants_labels = mode != NavDisplayMode::IconsOnly;
+    let wants_icons = mode != NavDisplayMode::TextOnly;
+    if height <= STRIP_MAX_HEIGHT {
+        let item = (height - 2.0 * STRIP_INSET).clamp(CELL_MIN, CELL_MAX);
+        let labels = wants_labels && width / count >= CELL_LABEL_MIN_WIDTH;
+        NavPanePlan {
+            vertical: false,
+            item,
+            font: (item * 0.34).clamp(11.0, 16.0),
+            icon: (item * 0.45).clamp(14.0, 24.0),
+            labels,
+            icons: wants_icons || !labels,
+        }
+    } else {
+        let item = (height / count).clamp(ROW_MIN, ROW_MAX);
+        let labels = wants_labels && width >= LIST_LABEL_MIN_WIDTH;
+        let icons = wants_icons || !labels;
+        let icon = (item * 0.5).clamp(16.0, 28.0);
+        // The text follows the row's height, and gives way where the pane
+        // is too narrow for the widest label at that size.
+        let beside = if icons {
+            icon + list_icon_gap(icon)
+        } else {
+            0.0
+        };
+        let room = width - 2.0 * PAD - list_indent(item) - beside;
+        let font = (item * 0.36)
+            .clamp(FONT_MIN, 18.0)
+            .min(room / WIDEST_LABEL_EMS)
+            .max(FONT_MIN);
+        NavPanePlan {
+            vertical: true,
+            item,
+            font,
+            icon,
+            labels,
+            icons,
+        }
+    }
+}
+
+/// The gap between an item's icon and its label.
+fn list_icon_gap(icon: f32) -> f32 {
+    (icon * 0.45).max(6.0)
+}
+
+/// How far a list row's content sits in from the row's left edge.
+fn list_indent(item: f32) -> f32 {
+    item * 0.3
+}
+
+/// What an item's icon is drawn from.
+#[derive(Debug, Clone)]
+pub(crate) enum NavPaneIcon {
+    /// An embedded icon, tinted with the item's ink.
+    Path(&'static str),
+    /// A ready handle that carries its own colours (the Harbour longship).
+    Handle(svg::Handle),
+}
+
+/// One item of a Navigation pane.
+#[derive(Debug, Clone)]
+pub(crate) struct NavPaneItem<Message> {
+    pub label: &'static str,
+    pub icon: NavPaneIcon,
+    /// Whether this is the view the keyboard is on (the lit item).
+    pub active: bool,
+    pub on_press: Message,
+}
+
+/// A Navigation pane's content for a pane `width` by `height`.
+pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
+    items: &[NavPaneItem<Message>],
+    width: f32,
+    height: f32,
+    mode: NavDisplayMode,
+) -> Element<'a, Message> {
+    let plan = nav_pane_plan(width, height, items.len(), mode);
+    let cells = items.iter().map(|item| nav_pane_cell(item, plan));
+    let body: Element<'a, Message> = if plan.vertical {
+        let list = Column::with_children(cells)
+            .spacing(GAP)
+            .width(Length::Fill);
+        scrollable(container(list).padding(PAD).width(Length::Fill))
+            .height(Length::Fill)
+            .style(theme::settings_scrollable_style)
+            .boxed()
+    } else {
+        container(
+            Row::with_children(cells)
+                .spacing(GAP)
+                .align_y(Alignment::Center),
+        )
+        .padding([0.0, PAD])
+        .center_y(Length::Fill)
+        .width(Length::Fill)
+        .boxed()
+    };
+    container(body)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(|_theme| container::Style {
+            background: Some(theme::bg0_hard().into()),
+            ..Default::default()
+        })
+        .boxed()
+}
+
+fn nav_pane_cell<'a, Message: Clone + 'a>(
+    item: &NavPaneItem<Message>,
+    plan: NavPanePlan,
+) -> Element<'a, Message> {
+    let (fill, ink) = nav_tab_colors(item.active, false, None, theme::fg2());
+    let fill = fill.unwrap_or(iced::Color::TRANSPARENT);
+    let mut content = Row::<Element<'a, Message>>::new()
+        .spacing(list_icon_gap(plan.icon))
+        .align_y(Alignment::Center);
+    if plan.icons {
+        let icon = match &item.icon {
+            NavPaneIcon::Path(path) => embedded_svg::svg_widget(path)
+                .style(move |_theme, _status| svg::Style { color: Some(ink) }),
+            NavPaneIcon::Handle(handle) => svg(handle.clone()),
+        };
+        content = content.push(
+            icon.width(Length::Fixed(plan.icon))
+                .height(Length::Fixed(plan.icon))
+                .boxed(),
+        );
+    }
+    if plan.labels {
+        content = content.push(
+            text(item.label)
+                .size(plan.font)
+                .font(theme::weighted_ui_font(if item.active {
+                    iced::font::Weight::Bold
+                } else {
+                    iced::font::Weight::Medium
+                }))
+                .color(ink)
+                .wrapping(iced::widget::text::Wrapping::None)
+                .boxed(),
+        );
+    }
+    // A list row reads from its left edge, like a menu; a cell of the row
+    // and an icon standing alone are centred.
+    let centred = !plan.vertical || !plan.labels;
+    let content: Element<'a, Message> = if centred {
+        container(content).center_x(Length::Fill).boxed()
+    } else {
+        row![Space::new().width(list_indent(plan.item)), content].boxed()
+    };
+    let radius = theme::ui_radius_sm();
+    mouse_area(
+        HoverOverlay::new(
+            container(content)
+                .width(Length::Fill)
+                .height(Length::Fixed(plan.item))
+                .align_y(Alignment::Center)
+                .clip(true)
+                .style(move |_theme| container::Style {
+                    background: Some(fill.into()),
+                    border: iced::Border {
+                        radius,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+        )
+        .border_radius(radius)
+        .on_accent_surface(item.active),
+    )
+    .on_press(item.on_press.clone())
+    .interaction(iced::mouse::Interaction::Pointer)
+    .boxed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BOTH: NavDisplayMode = NavDisplayMode::TextAndIcons;
+
+    #[test]
+    fn a_short_wide_pane_is_a_row_and_a_taller_one_a_list() {
+        assert!(!nav_pane_plan(1400.0, 44.0, 8, BOTH).vertical);
+        assert!(!nav_pane_plan(1400.0, STRIP_MAX_HEIGHT, 8, BOTH).vertical);
+        assert!(nav_pane_plan(1400.0, STRIP_MAX_HEIGHT + 1.0, 8, BOTH).vertical);
+        assert!(nav_pane_plan(260.0, 800.0, 8, BOTH).vertical);
+    }
+
+    #[test]
+    fn items_grow_with_the_pane_up_to_a_limit() {
+        // A list's rows share the height, between the two bounds.
+        assert_eq!(nav_pane_plan(260.0, 160.0, 8, BOTH).item, ROW_MIN);
+        assert_eq!(nav_pane_plan(260.0, 400.0, 8, BOTH).item, 50.0);
+        assert_eq!(nav_pane_plan(260.0, 2000.0, 8, BOTH).item, ROW_MAX);
+        // And the text and icons follow the rows, within their own.
+        let small = nav_pane_plan(260.0, 240.0, 8, BOTH);
+        let large = nav_pane_plan(260.0, 2000.0, 8, BOTH);
+        assert!(small.font < large.font && small.icon < large.icon);
+        assert_eq!((large.font, large.icon), (18.0, 28.0));
+        // A bar's cells keep an inset inside the pane's height.
+        assert_eq!(nav_pane_plan(1400.0, 44.0, 8, BOTH).item, 36.0);
+        assert_eq!(nav_pane_plan(1400.0, 20.0, 8, BOTH).item, CELL_MIN);
+        assert_eq!(nav_pane_plan(1400.0, 96.0, 8, BOTH).item, CELL_MAX);
+    }
+
+    #[test]
+    fn labels_and_icons_follow_nav_display_while_a_label_fits() {
+        let text = nav_pane_plan(300.0, 600.0, 8, NavDisplayMode::TextOnly);
+        assert!(text.labels && !text.icons);
+        let both = nav_pane_plan(300.0, 600.0, 8, BOTH);
+        assert!(both.labels && both.icons);
+        let icons = nav_pane_plan(300.0, 600.0, 8, NavDisplayMode::IconsOnly);
+        assert!(!icons.labels && icons.icons);
+    }
+
+    #[test]
+    fn where_no_label_fits_the_icons_stand_alone_in_every_mode() {
+        for mode in [NavDisplayMode::TextOnly, BOTH, NavDisplayMode::IconsOnly] {
+            // A narrow list, and a row with too many cells for its width.
+            for plan in [
+                nav_pane_plan(60.0, 600.0, 8, mode),
+                nav_pane_plan(400.0, 44.0, 8, mode),
+            ] {
+                assert!(!plan.labels && plan.icons, "{mode:?} {plan:?}");
+            }
+        }
+        // Fewer cells in the same row keep their labels.
+        assert!(nav_pane_plan(400.0, 44.0, 4, BOTH).labels);
+    }
+
+    #[test]
+    fn a_narrow_lists_text_shrinks_so_the_widest_label_fits() {
+        // Tall rows in a pane at the panes' minimum width: the text gives
+        // way before the label would be cut.
+        let narrow = nav_pane_plan(160.0, 640.0, 8, BOTH);
+        let wide = nav_pane_plan(320.0, 640.0, 8, BOTH);
+        assert_eq!(narrow.item, wide.item);
+        assert!(narrow.labels && narrow.font < wide.font);
+        let room =
+            160.0 - 2.0 * PAD - list_indent(narrow.item) - narrow.icon - list_icon_gap(narrow.icon);
+        assert!(narrow.font * WIDEST_LABEL_EMS <= room + 0.01);
+        assert_eq!(wide.font, 18.0);
+        // Never under the smallest text the bars use.
+        assert_eq!(nav_pane_plan(112.0, 640.0, 8, BOTH).font, FONT_MIN);
+    }
+
+    #[test]
+    fn an_empty_pane_still_has_a_plan() {
+        let plan = nav_pane_plan(300.0, 600.0, 0, BOTH);
+        assert!(plan.vertical && plan.item.is_finite());
+    }
+}
