@@ -1175,9 +1175,15 @@ fn pane_with_bars<'a>(
         slots(above)
             .chain(std::iter::once(tabs))
             .chain(std::iter::once(
+                // Clipped to the pane: a view header's text keeps its
+                // natural width, and in a narrow pane it ran on over the
+                // next pane's header (the album count over the queue's
+                // "Unsorted" at 700 px). `clip` bounds text and images,
+                // which is what overflows here.
                 container(body)
                     .width(Length::Fill)
                     .height(Length::Fill)
+                    .clip(true)
                     .boxed(),
             ))
             .chain(slots(below)),
