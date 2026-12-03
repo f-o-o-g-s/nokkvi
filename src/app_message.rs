@@ -1178,6 +1178,16 @@ pub enum LayoutMessage {
     ResetPaneSettings(nokkvi_data::types::pane_layout::PanelKind),
     /// Replace the layout with a built-in one, by its key.
     ApplyPreset(&'static str),
+    /// Replace the layout with one the user saved, by its name.
+    ApplySaved(String),
+    /// Ask for a name to save the layout on screen under (the editor's Save
+    /// chip): opens the text-input dialog.
+    SaveAs,
+    /// Save the layout on screen under this name, in place of the layout
+    /// the name already holds.
+    SaveNamed(String),
+    /// Forget the layout saved under this name.
+    DeleteSaved(String),
     /// Open or close the layout editor.
     ToggleEdit,
     /// The focus ring's timer ran out: hide the ring unless it was extended

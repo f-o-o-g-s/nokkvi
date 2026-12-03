@@ -232,6 +232,11 @@ impl SettingsService {
         String
     );
     delegate_setter!(
+        /// Set the layouts saved under a name (`"<name>: <spec>"` entries)
+        set_saved_layouts,
+        Vec<String>
+    );
+    delegate_setter!(
         /// Set the artwork column width fraction (0.05..=0.80)
         set_artwork_column_width_pct,
         f32

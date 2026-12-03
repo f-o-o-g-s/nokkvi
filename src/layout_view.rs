@@ -13,8 +13,8 @@ use iced::{
     },
 };
 use nokkvi_data::types::pane_layout::{
-    Chrome, ChromeDock, ChromeEdge, LAYOUT_PRESETS, PaneView, PanelKind, SideDock, SideEdge,
-    SplitAxis,
+    Chrome, ChromeDock, ChromeEdge, LAYOUT_PRESETS, PaneView, PanelKind, SavedLayouts, SideDock,
+    SideEdge, SplitAxis,
 };
 
 use crate::{
@@ -157,7 +157,7 @@ fn bar_button<'a>(
 /// A text chip: the banner's presets and Done, the picker's rows.
 fn chip<'a>(
     icon: Option<&'static str>,
-    label: &'static str,
+    label: impl iced::widget::text::IntoFragment<'a>,
     active: bool,
     fill_width: bool,
     on_press: Message,
@@ -371,7 +371,11 @@ impl Nokkvi {
         }
 
         let banner: Element<'_, Message> = if editing {
-            layout_edit_banner(&layout.panes_spec())
+            layout_edit_banner(
+                &layout.panes_spec(),
+                &self.saved_layouts(),
+                self.active_saved_layout().as_deref(),
+            )
         } else {
             Space::new().width(Length::Fill).height(0.0).boxed()
         };
@@ -1527,9 +1531,14 @@ fn chrome_handle<'a>(chrome: Chrome, carried: bool, moved: bool) -> Element<'a, 
         .boxed()
 }
 
-/// The banner the editor docks above the panes: the built-in layouts,
-/// a line on how to edit, and Done. `spec` is the panes on screen.
-fn layout_edit_banner<'a>(spec: &str) -> Element<'a, Message> {
+/// The banner the editor docks above the panes: the built-in layouts, the
+/// user's saved ones behind a Save chip, a line on how to edit, and Done.
+/// `spec` is the panes on screen, `active_saved` the saved layout they are.
+fn layout_edit_banner<'a>(
+    spec: &str,
+    saved: &SavedLayouts,
+    active_saved: Option<&str>,
+) -> Element<'a, Message> {
     let mut presets = row![].spacing(6).align_y(Alignment::Center);
     for preset in LAYOUT_PRESETS {
         presets = presets.push(chip(
@@ -1540,6 +1549,48 @@ fn layout_edit_banner<'a>(spec: &str) -> Element<'a, Message> {
             Message::Layout(LayoutMessage::ApplyPreset(preset.key)),
         ));
     }
+    // The user's own, after a rule: Save first, so it stays in reach when
+    // the saved ones run past the banner's width.
+    presets = presets.push(
+        container(Space::new().width(1.0).height(16.0))
+            .style(|_theme| container::Style {
+                background: Some(theme::border().into()),
+                ..Default::default()
+            })
+            .boxed(),
+    );
+    presets = presets.push(hint(
+        chip(
+            Some("assets/icons/save.svg"),
+            "Save",
+            false,
+            false,
+            Message::Layout(LayoutMessage::SaveAs),
+        ),
+        "Save this layout under a name",
+    ));
+    for layout in saved.iter() {
+        presets = presets.push(
+            row![
+                chip(
+                    None,
+                    layout.name.clone(),
+                    active_saved == Some(layout.name.as_str()),
+                    false,
+                    Message::Layout(LayoutMessage::ApplySaved(layout.name.clone())),
+                ),
+                bar_button(
+                    "assets/icons/x.svg",
+                    false,
+                    "Delete this saved layout",
+                    Message::Layout(LayoutMessage::DeleteSaved(layout.name.clone())),
+                ),
+            ]
+            .spacing(1)
+            .align_y(Alignment::Center)
+            .boxed(),
+        );
+    }
     let title = row![
         tinted_icon("assets/icons/panels-top-left.svg", 16.0, theme::accent()),
         text("Layout")
@@ -1549,14 +1600,30 @@ fn layout_edit_banner<'a>(spec: &str) -> Element<'a, Message> {
     ]
     .spacing(8)
     .align_y(Alignment::Center);
-    let how = text("Drag a title bar to move a pane or a bar, a gap to resize")
-        .size(11.0)
-        .font(theme::ui_font())
-        .color(theme::fg3());
+    // The line on how to edit makes way for the user's own layouts.
+    let how: Element<'a, Message> = if saved.is_empty() {
+        text("Drag a title bar to move a pane or a bar, a gap to resize")
+            .size(11.0)
+            .font(theme::ui_font())
+            .color(theme::fg3())
+            .boxed()
+    } else {
+        iced::widget::void().boxed()
+    };
+    // The layouts scroll sideways where they run past the banner (a narrow
+    // window, many saved ones): every chip stays in reach, and Done stays.
+    let layouts = scrollable(presets)
+        .direction(iced::widget::scrollable::Direction::Horizontal(
+            iced::widget::scrollable::Scrollbar::new()
+                .width(3)
+                .scroller_width(3)
+                .margin(0),
+        ))
+        .width(Length::Fill)
+        .style(theme::settings_scrollable_style);
     let bar = row![
         title,
-        // The presets give way first in a narrow window; Done stays.
-        container(presets).width(Length::Fill).clip(true),
+        layouts,
         how,
         chip(
             Some("assets/icons/check.svg"),

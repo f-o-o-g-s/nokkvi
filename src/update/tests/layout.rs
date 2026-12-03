@@ -4153,3 +4153,125 @@ fn a_navigation_pane_is_a_panel_like_the_rest() {
     assert_eq!(app.views_on_screen(), vec![View::Albums]);
     assert_eq!(app.focused_pane(), Some(pane(&app, PanelKind::Main)));
 }
+
+// ============================================================================
+// Saved layouts
+// ============================================================================
+
+#[test]
+fn a_layout_is_saved_under_a_name_and_comes_back_by_it() {
+    let mut app = app_with_layout(View::Albums, "row(60, main, queue)");
+    assert!(app.saved_layouts().is_empty());
+    assert_eq!(app.active_saved_layout(), None);
+
+    assert_eq!(app.save_layout_as("  Desk "), Some("Desk".to_string()));
+    assert_eq!(
+        app.settings.saved_layouts,
+        vec!["Desk: row(60, main, queue)".to_string()]
+    );
+    assert_eq!(app.active_saved_layout().as_deref(), Some("Desk"));
+
+    // Another layout on screen: none of the saved ones.
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("stack")));
+    assert_eq!(app.active_saved_layout(), None);
+
+    // By its name, whatever the case, from the chip and from `layout <name>`.
+    let _ = app.update(Message::Layout(LayoutMessage::ApplySaved(
+        "desk".to_string(),
+    )));
+    assert_eq!(app.layout.layout().to_spec(), "row(60, main, queue)");
+    assert_eq!(app.active_saved_layout().as_deref(), Some("Desk"));
+    assert_eq!(
+        app.layout_named("DESK").map(|layout| layout.to_spec()),
+        Ok("row(60, main, queue)".to_string())
+    );
+}
+
+#[test]
+fn saving_under_a_taken_name_updates_it_and_a_refused_name_saves_nothing() {
+    let mut app = app_with_layout(View::Albums, "row(60, main, queue)");
+    let _ = app.save_layout_as("Desk");
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("stack")));
+
+    assert_eq!(app.save_layout_as("desk"), Some("Desk".to_string()));
+    assert_eq!(app.saved_layouts().len(), 1);
+    assert_eq!(app.active_saved_layout().as_deref(), Some("Desk"));
+
+    // A built-in layout's key, a command word, nothing at all.
+    let toasts = app.toast.toasts.len();
+    for refused in ["stage", "edit", "   "] {
+        assert_eq!(app.save_layout_as(refused), None, "{refused:?}");
+    }
+    assert_eq!(app.saved_layouts().len(), 1);
+    assert_eq!(app.toast.toasts.len(), toasts + 3);
+    // A built-in key still names the built-in layout.
+    assert_eq!(
+        app.layout_named("stage").map(|layout| layout.panes_spec()),
+        Ok(
+            "col(72, row(22, col(42, cover, queue), row(64, main, lyrics)), visualizer)"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn a_saved_layout_brings_its_bars_back_with_it() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let spec = "row(60, main, under(queue, player-bar))";
+    let mut app = app_with_layout(View::Albums, spec);
+    let _ = app.save_layout_as("Bar on the queue");
+    let _ = load_layout(&mut app, "row(50, main, cover)");
+    assert_eq!(app.layout.layout().to_spec(), "row(50, main, cover)");
+
+    let _ = app.update(Message::Layout(LayoutMessage::ApplySaved(
+        "Bar on the queue".to_string(),
+    )));
+    assert_eq!(app.layout.layout().to_spec(), spec);
+}
+
+#[test]
+fn deleting_a_saved_layout_leaves_the_panes_as_they_are() {
+    let mut app = app_with_layout(View::Albums, "row(60, main, queue)");
+    let _ = app.save_layout_as("Desk");
+
+    let _ = app.update(Message::Layout(LayoutMessage::DeleteSaved(
+        "DESK".to_string(),
+    )));
+    assert!(app.saved_layouts().is_empty());
+    assert!(app.settings.saved_layouts.is_empty());
+    assert_eq!(app.layout.layout().to_spec(), "row(60, main, queue)");
+    // Nothing by that name any more: said so, and nothing changes.
+    assert!(!app.delete_saved_layout("Desk"));
+    let _ = app.update(Message::Layout(LayoutMessage::ApplySaved(
+        "Desk".to_string(),
+    )));
+    assert_eq!(app.layout.layout().to_spec(), "row(60, main, queue)");
+}
+
+#[test]
+fn the_save_chip_asks_for_a_name_and_offers_the_one_on_screen() {
+    use crate::widgets::text_input_dialog::{TextInputDialogAction, TextInputDialogMessage};
+
+    let mut app = app_with_layout(View::Albums, "row(60, main, queue)");
+    let _ = app.update(Message::Layout(LayoutMessage::SaveAs));
+    assert!(matches!(
+        app.text_input_dialog.action,
+        Some(TextInputDialogAction::SaveLayout)
+    ));
+    assert!(app.text_input_dialog.visible);
+    assert_eq!(app.text_input_dialog.value, "");
+
+    // A refused name keeps the dialog up; a good one saves and closes it.
+    app.text_input_dialog.value = "classic".to_string();
+    let _ = app.handle_text_input_dialog(TextInputDialogMessage::Submit);
+    assert!(app.text_input_dialog.visible);
+    assert!(app.saved_layouts().is_empty());
+    app.text_input_dialog.value = "Desk".to_string();
+    let _ = app.handle_text_input_dialog(TextInputDialogMessage::Submit);
+    assert!(!app.text_input_dialog.visible);
+    assert_eq!(app.active_saved_layout().as_deref(), Some("Desk"));
+
+    // With that layout on screen the dialog starts on its name.
+    let _ = app.update(Message::Layout(LayoutMessage::SaveAs));
+    assert_eq!(app.text_input_dialog.value, "Desk");
+}

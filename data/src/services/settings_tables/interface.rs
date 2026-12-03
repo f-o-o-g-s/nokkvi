@@ -692,6 +692,14 @@ define_settings! {
             read: |src, out| out.pane_layout = src.pane_layout.clone(),
             write: |ps, ts| ts.pane_layout = ps.pane_layout.clone(),
         },
+        // `saved_layouts` persists from the layout editor's Save chip and the
+        // `layout save` verb: `"<name>: <spec>"` entries, no Settings row.
+        SavedLayouts {
+            key: "interface.saved_layouts",
+            toml_apply: |ts, p| p.saved_layouts = ts.saved_layouts.clone(),
+            read: |src, out| out.saved_layouts = src.saved_layouts.clone(),
+            write: |ps, ts| ts.saved_layouts = ps.saved_layouts.clone(),
+        },
     ]
 }
 

@@ -46,6 +46,9 @@ pub enum TextInputDialogAction {
     ResetVisualizerSettings,
     /// Reset all hotkey bindings to defaults
     ResetAllHotkeys,
+    /// Save the pane layout on screen under the typed name (the layout
+    /// editor's Save chip).
+    SaveLayout,
     /// Create a new internet radio station
     CreateRadioStation,
     /// Delete an internet radio station (holds station id, station name)
@@ -446,6 +449,7 @@ impl TextInputDialogState {
                     | A::WriteGeneralSetting { .. }
                     | A::ResetVisualizerSettings
                     | A::ResetAllHotkeys
+                    | A::SaveLayout
                     | A::CreateRadioStation
                     | A::EditRadioStation(_)
                     | A::WriteListenBrainzToken
@@ -490,6 +494,7 @@ impl TextInputDialogState {
                     | A::CreatePlaylistWithSongs(_)
                     | A::AppendToPlaylist(..)
                     | A::WriteGeneralSetting { .. }
+                    | A::SaveLayout
                     | A::CreateRadioStation
                     | A::EditRadioStation(_)
                     | A::WriteListenBrainzToken

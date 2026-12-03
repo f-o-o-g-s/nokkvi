@@ -671,8 +671,28 @@ define_commands! {
         if app.screen != Screen::Home {
             return Err(("unavailable", "the layout needs a signed-in session".to_string()));
         }
-        let task = match raw.trim() {
-            "show" => Task::none(),
+        let wanted = raw.trim();
+        // `save <name>` keeps the layout on screen under a name, `delete
+        // <name>` forgets one; a refused name is the caller's error.
+        if let Some(name) = wanted.strip_prefix("save ") {
+            let stored = app.save_layout_as(name).ok_or_else(|| {
+                ("invalid_args", format!("can't save a layout as {:?}", name.trim()))
+            })?;
+            let mut reply = app.pane_layout_json();
+            reply["saved_as"] = json!(stored);
+            return Ok((Task::none(), reply));
+        }
+        if let Some(name) = wanted.strip_prefix("delete ") {
+            if !app.delete_saved_layout(name) {
+                return Err((
+                    "invalid_args",
+                    format!("no saved layout is named {:?}", name.trim()),
+                ));
+            }
+            return Ok((Task::none(), app.pane_layout_json()));
+        }
+        let task = match wanted {
+            "show" | "list" => Task::none(),
             "edit" => app.handle_toggle_layout_editor(),
             wanted => {
                 let layout = app
@@ -682,7 +702,7 @@ define_commands! {
             }
         };
         Ok((task, app.pane_layout_json()))
-    }), help ("<l>", "Set the pane layout: classic, queue-side, now-playing-side,\nstack, columns, browser, stage or blank (one empty pane); a spec like 'row(60, main, queue)',\nwhere tabs(lyrics, *cover, albums) puts panels in one pane as tabs and over(<pane>, player-bar), under(<pane>, nav) or\nright(<pane>, side-nav) docks a bar on a pane's edge (around the\nwhole spec: the window's edge);\n'edit' opens the layout editor, 'show' prints the layout");
+    }), help ("<l>", "Set the pane layout: classic, queue-side, now-playing-side,\nstack, columns, browser, stage or blank (one empty pane); the name of a\nlayout you saved (save <name> keeps the one on screen, delete <name>\nforgets one); a spec like 'row(60, main, queue)',\nwhere tabs(lyrics, *cover, albums) puts panels in one pane as tabs and over(<pane>, player-bar), under(<pane>, nav) or\nright(<pane>, side-nav) docks a bar on a pane's edge (around the\nwhole spec: the window's edge);\n'edit' opens the layout editor, 'show' prints the layout");
     // Move the keyboard to the pane next to the focused one (the Ctrl+Arrow keys).
     "focus-pane"  => act_str ("direction", |app: &mut Nokkvi, raw: &str| {
         use iced::widget::pane_grid::Direction;

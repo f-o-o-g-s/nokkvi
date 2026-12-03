@@ -83,6 +83,10 @@ All notable changes to this project will be documented in this file.
 - In a layout without a main view, a nav tab opens its view over the panes; the same tab again or Escape brings them back.
 - With no list on screen, the list keys do nothing and no nav tab is lit, while the playback keys work as usual.
 - A Navigation panel puts the view tabs and the Harbour button in a pane of any size.
+- The layout editor's Save chip keeps the layout on screen under a name, and each saved layout gets a chip beside the built-in ones.
+- A saved layout brings back its panes and where the bars were docked.
+- `nokkvi layout <name>` applies a saved layout, `layout save <name>` saves the one on screen and `layout delete <name>` forgets one.
+- Saved layouts live in config.toml as `saved_layouts`, one line each that can be written by hand.
 - A short Navigation pane shows its items as a row, and a taller one as a list with icons and labels.
 - A Navigation pane's text and icons grow with the pane, and it follows the tab order, the hidden tabs and Nav Display.
 - Settings → Interface → Lock Pane Sizes makes the gaps between panes resize them only while the layout editor is open, off by default.

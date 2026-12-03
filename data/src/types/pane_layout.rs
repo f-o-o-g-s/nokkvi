@@ -1156,6 +1156,167 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// The most layouts the user may save. A longer list is cut when read.
+pub const MAX_SAVED_LAYOUTS: usize = 24;
+/// The most characters a saved layout's name keeps.
+pub const SAVED_LAYOUT_NAME_MAX: usize = 32;
+
+/// Why a name can't be given to a saved layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedNameError {
+    /// Nothing but spaces.
+    Empty,
+    /// A built-in layout's key, or a word `nokkvi layout` reads as a command.
+    Reserved,
+    /// The list is full and the name is a new one.
+    Full,
+}
+
+impl fmt::Display for SavedNameError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            SavedNameError::Empty => "A saved layout needs a name",
+            SavedNameError::Reserved => "That name is taken by a built-in layout or a command",
+            SavedNameError::Full => "The list of saved layouts is full: delete one first",
+        })
+    }
+}
+
+/// A layout the user saved under a name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedLayout {
+    pub name: String,
+    pub layout: PaneLayout,
+}
+
+/// The user's saved layouts, in the order they were saved.
+///
+/// Persisted as one list of `"<name>: <spec>"` strings (`saved_layouts`), a
+/// line per layout that can be written by hand. Reading is lenient: an entry
+/// that is not a name and a layout that parses is skipped, a name seen
+/// before (any case) is skipped, and the list stops at
+/// [`MAX_SAVED_LAYOUTS`]. A name is unique whatever its case.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SavedLayouts(Vec<SavedLayout>);
+
+impl SavedLayouts {
+    /// The words `nokkvi layout <word>` reads as a command, which a saved
+    /// layout therefore can't be named.
+    const COMMANDS: [&'static str; 5] = ["edit", "show", "save", "delete", "list"];
+
+    /// Read a persisted list.
+    pub fn from_entries(entries: &[String]) -> Self {
+        let mut saved = Self::default();
+        for entry in entries {
+            let Some((name, spec)) = entry.split_once(':') else {
+                continue;
+            };
+            let Ok(name) = Self::clean_name(name) else {
+                continue;
+            };
+            let Ok(layout) = PaneLayout::parse(spec) else {
+                continue;
+            };
+            if saved.get(&name).is_none() && saved.0.len() < MAX_SAVED_LAYOUTS {
+                saved.0.push(SavedLayout { name, layout });
+            }
+        }
+        saved
+    }
+
+    /// The list to persist.
+    pub fn entries(&self) -> Vec<String> {
+        self.0
+            .iter()
+            .map(|saved| format!("{}: {}", saved.name, saved.layout.to_spec()))
+            .collect()
+    }
+
+    /// The name as it is stored: trimmed, inner runs of spaces single, cut
+    /// at [`SAVED_LAYOUT_NAME_MAX`] characters, without the characters the
+    /// stored line or a spec gives a meaning (`:`, `(`, `)`, `,`, quotes) or
+    /// control characters. Refused when nothing is left, or when it is a
+    /// built-in layout's key or a `nokkvi layout` command.
+    pub fn clean_name(name: &str) -> Result<String, SavedNameError> {
+        let kept: String = name
+            .chars()
+            .filter(|c| !c.is_control() && !matches!(c, ':' | '(' | ')' | ',' | '"' | '\''))
+            .collect();
+        let name: String = kept
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(SAVED_LAYOUT_NAME_MAX)
+            .collect::<String>()
+            .trim_end()
+            .to_string();
+        if name.is_empty() {
+            return Err(SavedNameError::Empty);
+        }
+        let reserved = PaneLayout::preset(&name).is_some()
+            || Self::COMMANDS
+                .iter()
+                .any(|word| word.eq_ignore_ascii_case(&name));
+        if reserved {
+            return Err(SavedNameError::Reserved);
+        }
+        Ok(name)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &SavedLayout> {
+        self.0.iter()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The layout saved under `name`, whatever its case.
+    pub fn get(&self, name: &str) -> Option<&SavedLayout> {
+        let wanted = name.trim();
+        self.0
+            .iter()
+            .find(|saved| saved.name.to_lowercase() == wanted.to_lowercase())
+    }
+
+    /// Save `layout` under `name`: in place of the layout that name already
+    /// holds (the name keeps its stored spelling and its place), else at the
+    /// end. Returns the name as stored.
+    pub fn put(&mut self, name: &str, layout: PaneLayout) -> Result<String, SavedNameError> {
+        let name = Self::clean_name(name)?;
+        let lower = name.to_lowercase();
+        if let Some(saved) = self
+            .0
+            .iter_mut()
+            .find(|saved| saved.name.to_lowercase() == lower)
+        {
+            saved.layout = layout;
+            return Ok(saved.name.clone());
+        }
+        if self.0.len() >= MAX_SAVED_LAYOUTS {
+            return Err(SavedNameError::Full);
+        }
+        self.0.push(SavedLayout {
+            name: name.clone(),
+            layout,
+        });
+        Ok(name)
+    }
+
+    /// Forget the layout saved under `name`. Whether there was one.
+    pub fn remove(&mut self, name: &str) -> bool {
+        let lower = name.trim().to_lowercase();
+        let before = self.0.len();
+        self.0.retain(|saved| saved.name.to_lowercase() != lower);
+        self.0.len() != before
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1213,6 +1374,131 @@ mod tests {
             PaneLayout::parse(LAYOUT_PRESETS[0].spec)
                 .unwrap()
                 .is_default()
+        );
+    }
+
+    #[test]
+    fn saved_layouts_round_trip_as_one_line_each() {
+        let mut saved = SavedLayouts::default();
+        let console = PaneLayout::parse("row(30, queue, col(60, cover, lyrics))").unwrap();
+        assert_eq!(
+            saved.put("  Console ", console.clone()),
+            Ok("Console".to_string())
+        );
+        assert_eq!(
+            saved.put(
+                "Wide: one",
+                PaneLayout::parse("row(60, main, queue)").unwrap()
+            ),
+            Ok("Wide one".to_string())
+        );
+        let entries = saved.entries();
+        assert_eq!(
+            entries,
+            vec![
+                "Console: row(30, queue, col(60, cover, lyrics))".to_string(),
+                "Wide one: row(60, main, queue)".to_string(),
+            ]
+        );
+        assert_eq!(SavedLayouts::from_entries(&entries), saved);
+        // Any case finds it; the stored spelling is kept.
+        assert_eq!(saved.get("CONSOLE").map(|s| &s.layout), Some(&console));
+        // The default layout is saved as its own word.
+        saved.put("Plain", PaneLayout::default()).unwrap();
+        assert_eq!(saved.entries()[2], "Plain: main");
+        assert!(
+            SavedLayouts::from_entries(&saved.entries())
+                .get("plain")
+                .is_some_and(|s| s.layout.is_default())
+        );
+    }
+
+    #[test]
+    fn saving_under_a_taken_name_replaces_that_layout_in_place() {
+        let mut saved = SavedLayouts::default();
+        saved
+            .put("One", PaneLayout::parse("row(50, main, queue)").unwrap())
+            .unwrap();
+        saved
+            .put("Two", PaneLayout::parse("row(50, main, cover)").unwrap())
+            .unwrap();
+        let again = PaneLayout::parse("row(50, main, lyrics)").unwrap();
+        assert_eq!(saved.put("one", again.clone()), Ok("One".to_string()));
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved.iter().next().map(|s| &s.layout), Some(&again));
+        assert!(saved.remove("TWO"));
+        assert!(!saved.remove("Two"));
+        assert_eq!(saved.len(), 1);
+    }
+
+    #[test]
+    fn a_saved_layouts_name_is_cleaned_and_some_names_are_refused() {
+        assert_eq!(
+            SavedLayouts::clean_name("  My   desk (wide), v2 "),
+            Ok("My desk wide v2".to_string())
+        );
+        assert_eq!(SavedLayouts::clean_name("   "), Err(SavedNameError::Empty));
+        assert_eq!(SavedLayouts::clean_name(":()"), Err(SavedNameError::Empty));
+        for taken in [
+            "classic", "Stage", "BLANK", "edit", "Show", "save", "delete", "list",
+        ] {
+            assert_eq!(
+                SavedLayouts::clean_name(taken),
+                Err(SavedNameError::Reserved),
+                "{taken}"
+            );
+        }
+        let long = "x".repeat(80);
+        assert_eq!(
+            SavedLayouts::clean_name(&long).map(|name| name.chars().count()),
+            Ok(SAVED_LAYOUT_NAME_MAX)
+        );
+    }
+
+    #[test]
+    fn a_hand_written_saved_list_keeps_what_it_can_read() {
+        let entries: Vec<String> = [
+            "Good: row(50, main, queue)",
+            "no separator here",
+            "Broken: row(50, main",
+            ": row(50, main, queue)",
+            "stage: row(50, main, queue)",
+            "good: row(50, main, cover)",
+            "Other:row(50,main,lyrics)",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let saved = SavedLayouts::from_entries(&entries);
+        let names: Vec<_> = saved.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, vec!["Good", "Other"]);
+        assert_eq!(
+            saved.get("good").map(|s| s.layout.to_spec()),
+            Some("row(50, main, queue)".to_string())
+        );
+    }
+
+    #[test]
+    fn the_saved_list_holds_a_bounded_number_of_layouts() {
+        let mut saved = SavedLayouts::default();
+        for i in 0..MAX_SAVED_LAYOUTS {
+            saved.put(&format!("L{i}"), PaneLayout::default()).unwrap();
+        }
+        assert_eq!(
+            saved.put("One more", PaneLayout::default()),
+            Err(SavedNameError::Full)
+        );
+        // A name already in the list is still replaced.
+        assert!(
+            saved
+                .put("l3", PaneLayout::parse("row(50, main, queue)").unwrap())
+                .is_ok()
+        );
+        let mut entries = saved.entries();
+        entries.push("Extra: row(50, main, queue)".to_string());
+        assert_eq!(
+            SavedLayouts::from_entries(&entries).len(),
+            MAX_SAVED_LAYOUTS
         );
     }
 

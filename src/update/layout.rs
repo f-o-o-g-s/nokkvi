@@ -18,7 +18,7 @@ use nokkvi_data::types::{
     hotkey_config::HotkeyAction,
     pane_layout::{
         Chrome, ChromeDock, ChromeEdge, MAX_PANES, PaneLayout, PaneView, PanelKind, SIDE_NAV_KEY,
-        SideDock, SideEdge, SplitAxis,
+        SavedLayouts, SideDock, SideEdge, SplitAxis,
     },
 };
 use tracing::{debug, warn};
@@ -2017,6 +2017,37 @@ impl Nokkvi {
                     Task::none()
                 }
             },
+            LayoutMessage::ApplySaved(name) => {
+                let Some(layout) = self.saved_layouts().get(&name).map(|s| s.layout.clone()) else {
+                    return Task::none();
+                };
+                if guard.fitted && !self.layout_would_fit(&layout) {
+                    self.toast_warn("The window is too small for that layout");
+                    return Task::none();
+                }
+                self.apply_pane_layout(&layout)
+            }
+            LayoutMessage::SaveAs => {
+                // Offer the name of the saved layout on screen, so saving
+                // again after an edit updates it.
+                let current = self.active_saved_layout().unwrap_or_default();
+                self.text_input_dialog.open(
+                    "Save Layout",
+                    current,
+                    "A name for this layout",
+                    crate::widgets::text_input_dialog::TextInputDialogAction::SaveLayout,
+                );
+                // Straight into the name: the chip was the click.
+                crate::widgets::focus_text_input(crate::widgets::text_input_dialog::DIALOG_INPUT_ID)
+            }
+            LayoutMessage::SaveNamed(name) => {
+                let _stored = self.save_layout_as(&name);
+                Task::none()
+            }
+            LayoutMessage::DeleteSaved(name) => {
+                self.delete_saved_layout(&name);
+                Task::none()
+            }
             LayoutMessage::ToggleEdit => self.handle_toggle_layout_editor(),
             LayoutMessage::FocusRingTick => self.handle_focus_ring_tick(),
             LayoutMessage::TrackInfoLoaded(song_id, rows) => {
@@ -2184,10 +2215,79 @@ impl Nokkvi {
         &self,
         text: &str,
     ) -> Result<PaneLayout, nokkvi_data::types::pane_layout::PaneLayoutError> {
-        match PaneLayout::preset(text) {
-            Some(preset) => Ok(PaneLayout::parse(preset.spec)?.with_chrome(self.layout.chrome)),
-            None => PaneLayout::parse(text),
+        if let Some(preset) = PaneLayout::preset(text) {
+            return Ok(PaneLayout::parse(preset.spec)?.with_chrome(self.layout.chrome));
         }
+        // A layout the user saved comes back whole, bars included: it is
+        // what they arranged.
+        if let Some(saved) = self.saved_layouts().get(text) {
+            return Ok(saved.layout.clone());
+        }
+        PaneLayout::parse(text)
+    }
+
+    /// The layouts the user saved under a name (`settings.saved_layouts`).
+    pub(crate) fn saved_layouts(&self) -> SavedLayouts {
+        SavedLayouts::from_entries(&self.settings.saved_layouts)
+    }
+
+    /// The saved layout the panes on screen are, bars included; `None` when
+    /// they are none of them (or were changed since).
+    pub(crate) fn active_saved_layout(&self) -> Option<String> {
+        let now = self.layout.layout();
+        self.saved_layouts()
+            .iter()
+            .find(|saved| saved.layout == now)
+            .map(|saved| saved.name.clone())
+    }
+
+    /// Keep `saved` as the list of saved layouts, here and in config.toml.
+    fn store_saved_layouts(&mut self, saved: &SavedLayouts) {
+        let entries = saved.entries();
+        if self.settings.saved_layouts == entries {
+            return;
+        }
+        self.settings.saved_layouts.clone_from(&entries);
+        self.shell_spawn("persist_saved_layouts", move |shell| async move {
+            shell.settings().set_saved_layouts(entries).await
+        });
+    }
+
+    /// Save the layout on screen under `name`, in place of the layout that
+    /// name already holds. Returns the name as stored; a name that can't be
+    /// used toasts why and saves nothing.
+    pub(crate) fn save_layout_as(&mut self, name: &str) -> Option<String> {
+        let mut saved = self.saved_layouts();
+        let replaces = saved.get(name).is_some();
+        match saved.put(name, self.layout.layout()) {
+            Ok(stored) => {
+                self.store_saved_layouts(&saved);
+                self.toast_success(if replaces {
+                    format!("Layout \"{stored}\" updated")
+                } else {
+                    format!("Layout saved as \"{stored}\"")
+                });
+                Some(stored)
+            }
+            Err(reason) => {
+                self.toast_warn(reason.to_string());
+                None
+            }
+        }
+    }
+
+    /// Forget the layout saved under `name`. The panes stay as they are.
+    pub(crate) fn delete_saved_layout(&mut self, name: &str) -> bool {
+        let mut saved = self.saved_layouts();
+        let stored = saved.get(name).map(|layout| layout.name.clone());
+        let Some(stored) = stored else {
+            self.toast_warn(format!("No saved layout is named \"{}\"", name.trim()));
+            return false;
+        };
+        saved.remove(&stored);
+        self.store_saved_layouts(&saved);
+        self.toast_info(format!("Layout \"{stored}\" deleted"));
+        true
     }
 
     /// The left button came up with a bar carried: dock it on the edge under
@@ -2689,6 +2789,12 @@ impl Nokkvi {
             "focus": format!("{:?}", self.current_view),
             "main": format!("{:?}", self.layout.main_view),
             "panes": panes,
+            "saved": self
+                .saved_layouts()
+                .iter()
+                .map(|saved| saved.name.clone())
+                .collect::<Vec<_>>(),
+            "saved_active": self.active_saved_layout(),
         })
     }
 }

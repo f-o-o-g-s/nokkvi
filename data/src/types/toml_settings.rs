@@ -149,6 +149,9 @@ pub struct TomlSettings {
     pub number_keys_follow_tab_order: bool,
     /// The window's pane layout as a spec; empty = the main view alone.
     pub pane_layout: String,
+    /// The layouts saved under a name, one `"<name>: <spec>"` entry each.
+    #[serde(deserialize_with = "deserialize_string_list_lenient")]
+    pub saved_layouts: Vec<String>,
     /// Whether the gaps between panes resize them only in the layout editor.
     pub lock_pane_sizes: bool,
     pub horizontal_volume: bool,
@@ -459,6 +462,7 @@ impl Default for TomlSettings {
             nav_hidden_items: Vec::new(),
             number_keys_follow_tab_order: false,
             pane_layout: String::new(),
+            saved_layouts: Vec::new(),
             lock_pane_sizes: false,
             horizontal_volume: false,
             autohide_toolbar: true,

@@ -152,6 +152,10 @@ crate::player_settings_schema! {
     /// can't read.
     #[serde(default)]
     same pane_layout: String = String::new(),
+    /// The layouts the user saved under a name, one `"<name>: <spec>"` entry
+    /// each (`types::pane_layout::SavedLayouts`, which reads it leniently).
+    #[serde(default, deserialize_with = "deserialize_string_list_lenient")]
+    same saved_layouts: Vec<String> = Vec::new(),
     /// Whether the gaps between a pane layout's panes resize them only while
     /// the layout editor is open (default: false, a gap drags at any time).
     #[serde(default)]
