@@ -179,6 +179,10 @@ pub(crate) struct LayoutState {
     /// for [`STALE_LOAD_WINDOW`] after the save, that value is taken for
     /// such a load and not for a hand edit back to it.
     pub superseded: Option<(String, std::time::Instant)>,
+    /// Whether this app last told the bars that a pane draws the metadata
+    /// strip (`theme::strip_in_pane`, `Nokkvi::sync_strip_host`). Not part
+    /// of the layout: it is what was said, kept across a layout taken back.
+    pub strip_drawn: bool,
 }
 
 impl Default for LayoutState {
@@ -200,6 +204,7 @@ impl Default for LayoutState {
             carrying: None,
             saved_spec: String::new(),
             superseded: None,
+            strip_drawn: false,
         }
     }
 }
@@ -437,6 +442,7 @@ impl LayoutState {
             | PanelKind::Visualizer
             | PanelKind::Lyrics
             | PanelKind::TrackInfo
+            | PanelKind::MetadataStrip
             | PanelKind::PlayerBar
             | PanelKind::Empty => None,
         })

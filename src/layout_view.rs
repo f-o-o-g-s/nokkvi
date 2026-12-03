@@ -82,6 +82,7 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
         PanelKind::Visualizer => "assets/icons/audio-lines.svg",
         PanelKind::Lyrics => "assets/icons/captions.svg",
         PanelKind::TrackInfo => "assets/icons/info.svg",
+        PanelKind::MetadataStrip => "assets/icons/type.svg",
         PanelKind::PlayerBar => "assets/icons/play.svg",
         PanelKind::Empty => "assets/icons/plus.svg",
     }
@@ -96,6 +97,7 @@ fn picker_kinds() -> impl Iterator<Item = PanelKind> {
         PanelKind::Visualizer,
         PanelKind::Lyrics,
         PanelKind::TrackInfo,
+        PanelKind::MetadataStrip,
         PanelKind::PlayerBar,
     ])
 }
@@ -278,6 +280,7 @@ impl Nokkvi {
                 | PanelKind::Visualizer
                 | PanelKind::Lyrics
                 | PanelKind::TrackInfo
+                | PanelKind::MetadataStrip
                 | PanelKind::PlayerBar
                 | PanelKind::Empty => self.panel_content(pane, *kind, &placeable),
             };
@@ -399,6 +402,7 @@ impl Nokkvi {
                 None => empty_pane_picker(pane, placeable),
             },
             PanelKind::TrackInfo => self.track_info_pane(),
+            PanelKind::MetadataStrip => self.metadata_strip_pane(),
             // The grid hands this pane the player bar `home_view` built
             // (`player_bar_pane`); nothing else draws here.
             PanelKind::PlayerBar => player_bar_pane(None),
@@ -519,6 +523,40 @@ impl Nokkvi {
             id,
             surface,
             is_radio,
+            !self.settings.local_music_path.is_empty(),
+            self.is_current_track_starred(),
+            open_state,
+            Message::StripContextAction,
+            Message::SetOpenMenu,
+        )
+    }
+
+    /// The Metadata Strip panel: the strip the player bar or the top bar
+    /// carries in the strip modes (`widgets::track_info_strip`, with the
+    /// user's fields, labels, separator and click action), across its pane.
+    /// The strip is one row high; a taller pane centres it on the strip's
+    /// own surface. While this pane is drawn no bar carries the strip
+    /// (`Nokkvi::sync_strip_host`), whatever the Metadata Strip setting says.
+    fn metadata_strip_pane(&self) -> Element<'_, Message> {
+        use crate::app_message::ContextMenuId;
+        let data = self.strip_data();
+        let strip =
+            crate::widgets::track_info_strip::track_info_strip(&data, Some(Message::StripClicked));
+        let surface = container(strip)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
+            .style(|_theme| container::Style {
+                background: Some(theme::status_strip_bg().into()),
+                ..Default::default()
+            })
+            .boxed();
+        let id = ContextMenuId::LayoutPanel(PanelKind::MetadataStrip);
+        let open_state = crate::widgets::context_menu::open_state_for(self.open_menu.as_ref(), &id);
+        crate::widgets::context_menu::wrap_strip_context_menu_as(
+            id,
+            surface,
+            data.radio_name.is_some(),
             !self.settings.local_music_path.is_empty(),
             self.is_current_track_starred(),
             open_state,
@@ -867,6 +905,7 @@ impl Nokkvi {
             | PanelKind::Visualizer
             | PanelKind::Lyrics
             | PanelKind::TrackInfo
+            | PanelKind::MetadataStrip
             | PanelKind::PlayerBar => {
                 controls = controls
                     .push(bar_button(
@@ -934,6 +973,7 @@ const fn panel_title(kind: PanelKind) -> &'static str {
         | PanelKind::Visualizer
         | PanelKind::Lyrics
         | PanelKind::TrackInfo
+        | PanelKind::MetadataStrip
         | PanelKind::PlayerBar
         | PanelKind::Empty => kind.label(),
     }

@@ -16,9 +16,13 @@ use std::fmt;
 /// The most panes one layout holds. A spec with more is refused.
 pub const MAX_PANES: usize = 12;
 
-/// The smallest and largest share a split gives its first child.
-pub const MIN_SPLIT_RATIO: f32 = 0.05;
-pub const MAX_SPLIT_RATIO: f32 = 0.95;
+/// The smallest and largest share a split gives its first child. Only a
+/// bound on what a spec may say: what keeps a pane usable is its own
+/// minimum size, applied when the panes are fitted to the window. The
+/// bound is this loose so a one-row pane (the metadata strip, 24 px) can
+/// be its own height in a tall window, which 5% of 1300 px was not.
+pub const MIN_SPLIT_RATIO: f32 = 0.01;
+pub const MAX_SPLIT_RATIO: f32 = 0.99;
 
 /// A view that can be pinned to a pane of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -95,6 +99,10 @@ pub enum PanelKind {
     /// The playing song's title, artist and album as lines of text (what
     /// the mini player shows beside its controls), with its format.
     TrackInfo,
+    /// The metadata strip (the one-line strip the player bar or the top bar
+    /// can carry: format, title, artist, album, bitrate) as a pane's panel.
+    /// While its pane is drawn, no bar carries the strip.
+    MetadataStrip,
     /// The player bar as a pane's panel, in place of the bar docked on an
     /// edge: it can then sit beside another pane (Track Info to its left).
     /// While a pane shows it, no docked player bar is drawn.
@@ -114,6 +122,7 @@ impl PanelKind {
             PanelKind::Visualizer => "visualizer",
             PanelKind::Lyrics => "lyrics",
             PanelKind::TrackInfo => "track-info",
+            PanelKind::MetadataStrip => "metadata-strip",
             PanelKind::PlayerBar => "player-bar",
             PanelKind::Empty => "empty",
         }
@@ -129,6 +138,7 @@ impl PanelKind {
             PanelKind::Visualizer => "Visualizer",
             PanelKind::Lyrics => "Lyrics",
             PanelKind::TrackInfo => "Track Info",
+            PanelKind::MetadataStrip => "Metadata Strip",
             PanelKind::PlayerBar => "Player Bar",
             PanelKind::Empty => "Empty",
         }
@@ -145,6 +155,7 @@ impl PanelKind {
             "visualizer" => Some(PanelKind::Visualizer),
             "lyrics" => Some(PanelKind::Lyrics),
             "track-info" | "trackinfo" | "info" | "metadata" => Some(PanelKind::TrackInfo),
+            "metadata-strip" | "metadatastrip" | "strip" => Some(PanelKind::MetadataStrip),
             "player-bar" | "playerbar" | "player" => Some(PanelKind::PlayerBar),
             "empty" => Some(PanelKind::Empty),
             "radio" => Some(PanelKind::View(PaneView::Radios)),
@@ -1325,13 +1336,13 @@ mod tests {
     fn ratios_are_clamped_and_rounded() {
         assert_eq!(
             PaneLayout::parse("row(0, main, queue)").unwrap().to_spec(),
-            "row(5, main, queue)"
+            "row(1, main, queue)"
         );
         assert_eq!(
             PaneLayout::parse("row(100, main, queue)")
                 .unwrap()
                 .to_spec(),
-            "row(95, main, queue)"
+            "row(99, main, queue)"
         );
         assert_eq!(
             PaneLayout::parse("row(33.3333, main, queue)")
@@ -1693,6 +1704,27 @@ mod tests {
         assert_eq!(
             docked.chrome().player_bar,
             ChromeDock::Pane(PanelKind::View(PaneView::Queue), ChromeEdge::Bottom)
+        );
+    }
+
+    #[test]
+    fn the_metadata_strip_panel_is_a_panel_of_its_own() {
+        let spec = "col(90, row(60, main, queue), metadata-strip)";
+        let layout = PaneLayout::parse(spec).unwrap();
+        assert!(layout.contains(PanelKind::MetadataStrip));
+        assert_eq!(layout.to_spec(), spec);
+        assert_eq!(
+            PaneLayout::parse("col(90, main, strip)").unwrap().to_spec(),
+            "col(90, main, metadata-strip)"
+        );
+        // Not Track Info under another name: the two sit side by side.
+        let both = PaneLayout::parse("col(80, main, row(50, track-info, metadata-strip))").unwrap();
+        assert!(both.contains(PanelKind::TrackInfo));
+        assert!(both.contains(PanelKind::MetadataStrip));
+        // One of it, like every named panel.
+        assert_eq!(
+            layout.can_place(PanelKind::MetadataStrip, PanelKind::Empty),
+            Err(PlaceError::AlreadyShown)
         );
     }
 

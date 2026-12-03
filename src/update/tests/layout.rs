@@ -3161,3 +3161,205 @@ fn the_editor_gives_each_pane_room_for_its_title_bar() {
         "col(95, main, row(30, track-info, player-bar))"
     );
 }
+
+// ============================================================================
+// The metadata strip as a pane's panel
+// ============================================================================
+
+/// A strip mode for the length of a test, and the strip back on its bar
+/// after it: both are globals the whole test binary reads.
+struct StripModeGuard(nokkvi_data::types::player_settings::TrackInfoDisplay);
+
+impl StripModeGuard {
+    fn set(mode: nokkvi_data::types::player_settings::TrackInfoDisplay) -> Self {
+        let saved = crate::theme::track_info_display();
+        crate::theme::set_track_info_display(mode);
+        Self(saved)
+    }
+}
+
+impl Drop for StripModeGuard {
+    fn drop(&mut self) {
+        crate::theme::set_track_info_display(self.0);
+        crate::theme::set_strip_in_pane(false);
+    }
+}
+
+const STRIP_ROW: &str = "col(99, row(60, main, queue), metadata-strip)";
+
+#[test]
+fn the_metadata_strip_pane_takes_the_strip_from_the_player_bar() {
+    use nokkvi_data::types::player_settings::TrackInfoDisplay;
+
+    use crate::widgets::{
+        player_bar::{PLAYER_BAR_STRIP_EXTENT, player_bar_height},
+        track_info_strip::STRIP_HEIGHT,
+    };
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _mode = StripModeGuard::set(TrackInfoDisplay::PlayerBarAbove);
+    let with_strip = player_bar_height();
+
+    let mut app = app_with_layout(View::Albums, STRIP_ROW);
+    assert!(app.panel_on_screen(PanelKind::MetadataStrip));
+    // The strip is drawn in one place: the bar gave it up, and is shorter.
+    assert!(crate::theme::strip_in_pane());
+    assert!(!crate::theme::show_player_bar_strip());
+    assert_eq!(player_bar_height(), with_strip - PLAYER_BAR_STRIP_EXTENT);
+    // Asked for at 1% of the height, the pane is the strip's one row.
+    let strip = app.layout.regions(app.layout_grid_size())[&pane(&app, PanelKind::MetadataStrip)];
+    assert_eq!(strip.height, STRIP_HEIGHT);
+
+    // Closing the pane puts the strip back on the bar.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    let _ = app.update(Message::Layout(LayoutMessage::Close(pane(
+        &app,
+        PanelKind::MetadataStrip,
+    ))));
+    assert_eq!(app.settings.pane_layout, "row(60, main, queue)");
+    assert!(!crate::theme::strip_in_pane());
+    assert_eq!(player_bar_height(), with_strip);
+}
+
+#[test]
+fn the_strip_is_back_on_its_bar_wherever_the_panes_are_not_drawn() {
+    use nokkvi_data::types::player_settings::TrackInfoDisplay;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _mode = StripModeGuard::set(TrackInfoDisplay::PlayerBar);
+    let mut app = app_with_layout(View::Albums, STRIP_ROW);
+    assert!(!crate::theme::show_player_bar_strip());
+
+    // Behind Settings.
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Settings),
+    ));
+    assert!(crate::theme::show_player_bar_strip());
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Albums),
+    ));
+    assert!(!crate::theme::show_player_bar_strip());
+
+    // In Theater Mode, where the bar is all there is to name the song.
+    app.theater.active = true;
+    let _ = app.settle_pane_layout();
+    assert!(crate::theme::show_player_bar_strip());
+    app.theater.active = false;
+    let _ = app.settle_pane_layout();
+    assert!(!crate::theme::show_player_bar_strip());
+
+    // In a window too small for the panes.
+    let _ = app.update(Message::WindowResized(400.0, 200.0));
+    assert!(!app.layout_active());
+    assert!(crate::theme::show_player_bar_strip());
+    let _ = app.update(Message::WindowResized(1200.0, 800.0));
+    assert!(app.layout_active());
+    assert!(!crate::theme::show_player_bar_strip());
+
+    // Behind another tab of its pane.
+    let mut app = app_with_layout(
+        View::Albums,
+        "col(80, row(60, main, queue), tabs(metadata-strip, track-info))",
+    );
+    assert!(!crate::theme::show_player_bar_strip());
+    show_tab(&mut app, PanelKind::TrackInfo);
+    assert!(crate::theme::show_player_bar_strip());
+    show_tab(&mut app, PanelKind::MetadataStrip);
+    assert!(!crate::theme::show_player_bar_strip());
+}
+
+#[test]
+fn whether_the_panes_fit_does_not_depend_on_where_the_strip_is_drawn() {
+    use nokkvi_data::types::player_settings::TrackInfoDisplay;
+
+    use crate::widgets::track_info_strip::STRIP_HEIGHT;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _mode = StripModeGuard::set(TrackInfoDisplay::PlayerBarAbove);
+    let mut app = app_with_layout(View::Albums, STRIP_ROW);
+    // The least window the panes fit in, measured with the strip in its
+    // pane: the bars, the lists' 160 px, the gap and the strip's row.
+    let least = crate::Nokkvi::chrome_height(Chrome::PlayerBar)
+        + crate::Nokkvi::chrome_height(Chrome::NavBar)
+        + 160.0
+        + PANE_SPACING
+        + STRIP_HEIGHT;
+    let _ = app.update(Message::WindowResized(1200.0, least));
+    assert!(app.layout_active());
+    assert!(crate::theme::strip_in_pane());
+
+    // Behind Settings the strip is on the bar again and the bar is taller,
+    // but the panes still fit: coming back draws them, where a fit measured
+    // with the taller bar would have left one view filling the window.
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Settings),
+    ));
+    assert!(!crate::theme::strip_in_pane());
+    assert!(app.layout_fits());
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Albums),
+    ));
+    assert!(app.layout_active());
+
+    // One pixel less and they do not, drawn or not.
+    let _ = app.update(Message::WindowResized(1200.0, least - 1.0));
+    assert!(!app.layout_fits());
+    assert!(!crate::theme::strip_in_pane());
+    assert!(!app.layout_fits());
+}
+
+#[test]
+fn the_metadata_strip_pane_takes_the_strip_row_from_the_top_chrome() {
+    use nokkvi_data::types::player_settings::TrackInfoDisplay;
+
+    use crate::widgets::{
+        slot_list::top_chrome_height, track_info_strip::STRIP_HEIGHT_WITH_SEPARATOR,
+    };
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _mode = StripModeGuard::set(TrackInfoDisplay::TopBarUnder);
+    let with_strip = top_chrome_height();
+
+    let app = app_with_layout(View::Albums, STRIP_ROW);
+    assert!(app.panel_on_screen(PanelKind::MetadataStrip));
+    assert!(!crate::theme::show_top_bar_under_strip());
+    assert_eq!(
+        top_chrome_height(),
+        with_strip - STRIP_HEIGHT_WITH_SEPARATOR
+    );
+}
+
+#[test]
+fn a_layout_refused_for_room_leaves_the_strip_in_its_pane() {
+    use nokkvi_data::types::player_settings::TrackInfoDisplay;
+
+    use crate::widgets::track_info_strip::STRIP_HEIGHT;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _mode = StripModeGuard::set(TrackInfoDisplay::PlayerBarAbove);
+    let mut app = app_with_layout(View::Albums, STRIP_ROW);
+    let least = crate::Nokkvi::chrome_height(Chrome::PlayerBar)
+        + crate::Nokkvi::chrome_height(Chrome::NavBar)
+        + 160.0
+        + PANE_SPACING
+        + STRIP_HEIGHT;
+    let _ = app.update(Message::WindowResized(1200.0, least));
+    assert!(app.layout_active());
+
+    // Stack has two panes in a column: no room, with the strip back on the
+    // bar (as it would be under Stack) less still. Trying it moves nothing.
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("stack")));
+    assert_eq!(app.settings.pane_layout, STRIP_ROW);
+    assert!(app.panel_on_screen(PanelKind::MetadataStrip));
+    assert!(crate::theme::strip_in_pane());
+    assert!(!crate::theme::show_player_bar_strip());
+}
+
+#[test]
+fn the_metadata_strip_panel_is_no_list_for_the_keyboard() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _mode = StripModeGuard::set(nokkvi_data::types::player_settings::TrackInfoDisplay::Off);
+    // main | metadata-strip | queue: Ctrl+Right steps over the panel.
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(40, main, row(50, metadata-strip, queue))",
+    );
+    assert!(app.panel_on_screen(PanelKind::MetadataStrip));
+    focus(&mut app, Direction::Right);
+    assert_eq!(app.current_view, View::Queue);
+}

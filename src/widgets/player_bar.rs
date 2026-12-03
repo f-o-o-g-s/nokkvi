@@ -240,6 +240,11 @@ fn base_player_bar_height() -> f32 {
     BASE_PLAYER_BAR_HEIGHT
 }
 
+/// Height the metadata strip adds to the player bar in the strip modes that
+/// dock it there: the strip, the separator between it and the controls, and
+/// the bar's own top separator.
+pub(crate) const PLAYER_BAR_STRIP_EXTENT: f32 = 1.0 + INFO_STRIP_WITH_SEPARATOR;
+
 /// Dynamic player bar height. The `PlayerBar` / `PlayerBarAbove` strip modes
 /// add the strip chrome below / above the base row. `MiniPlayer` mode is
 /// TALLER than the base bar ([`MINI_PLAYER_BAR_HEIGHT`] = 78) — the capsule
@@ -258,7 +263,7 @@ pub(crate) fn player_bar_height() -> f32 {
     use nokkvi_data::types::player_settings::TrackInfoDisplay;
     let base = base_player_bar_height();
     if crate::theme::show_player_bar_strip() {
-        base + 1.0 + INFO_STRIP_WITH_SEPARATOR
+        base + PLAYER_BAR_STRIP_EXTENT
     } else if theme::track_info_display() == TrackInfoDisplay::MiniPlayer {
         MINI_PLAYER_BAR_HEIGHT
     } else {

@@ -742,6 +742,35 @@ impl Nokkvi {
         }
     }
 
+    /// What the metadata strip shows: the playing song, or the station and
+    /// what it announces. Borrowed from the playback state; the strip in the
+    /// bars and the pane layout's Metadata Strip panel both draw from it.
+    pub(crate) fn strip_data(&self) -> widgets::track_info_strip::TrackInfoStripData<'_> {
+        let (radio_name, radio_url, icy_artist, icy_title) = match &self.active_playback {
+            crate::state::ActivePlayback::Radio(state) => (
+                Some(state.station.name.as_str()),
+                Some(state.station.stream_url.as_str()),
+                state.icy_artist.as_deref(),
+                state.icy_title.as_deref(),
+            ),
+            crate::state::ActivePlayback::Queue => (None, None, None, None),
+        };
+        widgets::track_info_strip::TrackInfoStripData {
+            title: &self.playback.title,
+            artist: &self.playback.artist,
+            album: &self.playback.album,
+            format_suffix: &self.playback.format_suffix,
+            sample_rate: self.playback.sample_rate,
+            bit_perfect_status: self.playback.bit_perfect_status,
+            bit_perfect_holder: self.playback.bit_perfect_holder.as_deref(),
+            bitrate: self.playback.bitrate,
+            radio_name,
+            radio_url,
+            icy_artist,
+            icy_title,
+        }
+    }
+
     /// Home screen layout (nav bar + content + player bar)
     fn home_view(&self) -> Element<'_, Message> {
         // Resolve the lowered player bar once per frame; the result threads
@@ -758,14 +787,13 @@ impl Nokkvi {
             lowered_bar_width.or_else(|| self.chrome_pane_width(Chrome::PlayerBar));
 
         // Optional radio metadata mapping
-        let (radio_name, radio_url, icy_artist, icy_title) = match &self.active_playback {
+        let (radio_name, icy_artist, icy_title) = match &self.active_playback {
             crate::state::ActivePlayback::Radio(state) => (
                 Some(state.station.name.as_str()),
-                Some(state.station.stream_url.as_str()),
                 state.icy_artist.as_deref(),
                 state.icy_title.as_deref(),
             ),
-            crate::state::ActivePlayback::Queue => (None, None, None, None),
+            crate::state::ActivePlayback::Queue => (None, None, None),
         };
 
         let has_queue = !self.library.queue_songs.is_empty();
@@ -857,20 +885,7 @@ impl Nokkvi {
         };
 
         // Shared strip data — borrows playback state, no clones needed.
-        let strip_data = widgets::track_info_strip::TrackInfoStripData {
-            title: &self.playback.title,
-            artist: &self.playback.artist,
-            album: &self.playback.album,
-            format_suffix: &self.playback.format_suffix,
-            sample_rate: self.playback.sample_rate,
-            bit_perfect_status: self.playback.bit_perfect_status,
-            bit_perfect_holder: self.playback.bit_perfect_holder.as_deref(),
-            bitrate: self.playback.bitrate,
-            radio_name,
-            radio_url,
-            icy_artist,
-            icy_title,
-        };
+        let strip_data = self.strip_data();
 
         // The player bar's info strip in the PlayerBar / PlayerBarAbove modes,
         // wrapped in the context menu for right-click actions (if not radio).

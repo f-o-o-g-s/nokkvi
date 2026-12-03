@@ -72,6 +72,9 @@ All notable changes to this project will be documented in this file.
 - A Player Bar pane can be as short as the bar, and a Track Info pane a few lines tall.
 - A pane grows to make room for a bar, the sidebar or tabs added to it.
 - A gap dragged past a pane's minimum size stops exactly at that minimum.
+- A Metadata Strip panel puts the player bar's one-line metadata strip in a pane anywhere in the layout.
+- While a Metadata Strip pane is on screen the bars carry no strip; it returns to its bar in Settings and Theater Mode.
+- A Metadata Strip pane can be as short as the strip's one row.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

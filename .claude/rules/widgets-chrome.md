@@ -36,6 +36,6 @@ Custom `iced::advanced` seekable widget drawn in one of five `SeekbarStyle`s (`s
 | Widget | File | Purpose |
 |--------|------|---------|
 | Volume Slider | `volume_slider.rs` | Vertical/horizontal, `SliderVariant` |
-| Track Info Strip | `track_info_strip.rs` | Now-playing metadata. `MergedStripFields` (named values + `show_*` toggles + join string) builds the merged-mode marquee string via `merged()`; nav bar and strip both construct it |
+| Track Info Strip | `track_info_strip.rs` | Now-playing metadata, drawn by the bars or by the pane layout's Metadata Strip panel, one place at a time (ui-layout.md "Metadata Strip"). `MergedStripFields` (named values + `show_*` toggles + join string) builds the merged-mode marquee string via `merged()`; nav bar and strip both construct it |
 | Drag Strip | `drag_strip.rs` | Press-and-drag reorder for a short, fully visible row or column (the nav tabs, both bars). It owns its children's clicks, since a press can't tell a click from a drag: `on_select(key)` on release, `on_reorder(key, to)` on a drop somewhere new, `on_cancel` on the Escape that drops a child back. A press counts only where the child shows the pointer cursor. Gestures name a child by key; the release is judged by the last move event (iced hands a batch's events its LAST cursor). `arrange` (pure) is the one place a drag is laid out: leading edge against resting middles, clamped to the strip. `.backing(..)` fills under a lifted child with no fill of its own |
 | Format Info | `format_info.rs` | Codec / bitrate split-string helper |

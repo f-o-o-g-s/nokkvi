@@ -28,9 +28,12 @@ use crate::{
         PANE_TITLE_HEIGHT, PaneBox, STALE_LOAD_WINDOW, TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE,
         pane_view_of, view_of,
     },
+    theme,
     widgets::{
-        player_bar::player_bar_height, side_nav_bar::side_nav_total_width,
+        player_bar::player_bar_height,
+        side_nav_bar::side_nav_total_width,
         slot_list::top_chrome_height,
+        track_info_strip::{STRIP_HEIGHT, STRIP_HEIGHT_WITH_SEPARATOR},
     },
 };
 
@@ -77,6 +80,7 @@ impl PlayingSurface {
             PanelKind::Main
             | PanelKind::View(_)
             | PanelKind::TrackInfo
+            | PanelKind::MetadataStrip
             | PanelKind::PlayerBar
             | PanelKind::Empty => None,
         }
@@ -288,7 +292,7 @@ impl Nokkvi {
         let window_bars: f32 = Chrome::ALL
             .into_iter()
             .filter(|chrome| matches!(self.grid_chrome_place(*chrome), ChromePlace::Window(_)))
-            .map(Self::chrome_height)
+            .map(|chrome| self.grid_chrome_height(chrome))
             .sum();
         let have = Size::new(
             self.grid_content_width(),
@@ -302,14 +306,16 @@ impl Nokkvi {
     /// The least a panel's pane may be tall, and the least it keeps for the
     /// panel itself under bars docked on the pane. A view (and a cover,
     /// lyrics, a visualizer) needs room to be of use; Track Info is a few
-    /// lines of text, and the player bar is exactly its own height.
-    fn panel_min_heights(kind: PanelKind) -> (f32, f32) {
+    /// lines of text, and the player bar and the metadata strip are exactly
+    /// their own height.
+    fn panel_min_heights(&self, kind: PanelKind) -> (f32, f32) {
         match kind {
             PanelKind::PlayerBar => {
-                let bar = player_bar_height();
+                let bar = self.grid_chrome_height(Chrome::PlayerBar);
                 (bar, bar)
             }
             PanelKind::TrackInfo => (TRACK_INFO_MIN_HEIGHT, TRACK_INFO_MIN_HEIGHT),
+            PanelKind::MetadataStrip => (STRIP_HEIGHT, STRIP_HEIGHT),
             PanelKind::Main
             | PanelKind::View(_)
             | PanelKind::NowPlaying
@@ -333,7 +339,7 @@ impl Nokkvi {
             .or_else(|| shown.map(|kind| vec![kind]))
             .unwrap_or_default()
             .into_iter()
-            .map(Self::panel_min_heights)
+            .map(|kind| self.panel_min_heights(kind))
             .fold((0.0_f32, 0.0_f32), |most, each| {
                 (most.0.max(each.0), most.1.max(each.1))
             });
@@ -349,7 +355,7 @@ impl Nokkvi {
             .filter(|chrome| {
                 matches!(self.grid_chrome_place(*chrome), ChromePlace::Pane(on, _) if on == pane)
             })
-            .map(|chrome| Self::chrome_height(chrome) + handle(chrome))
+            .map(|chrome| self.grid_chrome_height(chrome) + handle(chrome))
             .sum();
         let title = if editor { PANE_TITLE_HEIGHT } else { 0.0 };
         let sidebar = if self.pane_side_nav(pane).is_some() {
@@ -641,6 +647,66 @@ impl Nokkvi {
         }
     }
 
+    /// Height of `chrome` while the pane grid is drawn. That is its height
+    /// right now, except where a pane shows the Metadata Strip panel and
+    /// the panes are not what is drawn: the strip is then back on its bar
+    /// ([`Self::sync_strip_host`]), and comes off it again with the grid.
+    /// The grid's fit is measured with this one, so whether the panes fit
+    /// never depends on whether they are drawn.
+    fn grid_chrome_height(&self, chrome: Chrome) -> f32 {
+        let height = Self::chrome_height(chrome);
+        if !self.layout.has(PanelKind::MetadataStrip) || theme::strip_in_pane() {
+            return height;
+        }
+        let strip = match chrome {
+            Chrome::PlayerBar if theme::player_bar_strip_mode_edge().is_some() => {
+                crate::widgets::player_bar::PLAYER_BAR_STRIP_EXTENT
+            }
+            Chrome::NavBar if theme::top_strip_row_mode() => STRIP_HEIGHT_WITH_SEPARATOR,
+            Chrome::PlayerBar | Chrome::NavBar => 0.0,
+        };
+        (height - strip).max(0.0)
+    }
+
+    /// Whether the Metadata Strip panel's pane is what draws the strip
+    /// right now: a pane shows it and the panes are drawn.
+    fn strip_pane_drawn(&self) -> bool {
+        self.screen == crate::Screen::Home
+            && !self.theater.active
+            && self.panel_on_screen(PanelKind::MetadataStrip)
+    }
+
+    /// Tell the bars whether a pane draws the metadata strip
+    /// (`theme::strip_in_pane`): the strip is drawn in one place, so while
+    /// its pane is on screen no bar carries it, and it is back on its bar
+    /// wherever the panes are not drawn (Settings, the playlist editor, a
+    /// window too small for them, Theater Mode, the login screen), like a
+    /// bar docked on a pane. Returns whether that changed, which resizes
+    /// the bars and with them every page.
+    ///
+    /// The flag is a global the widgets read; `LayoutState::strip_drawn` is
+    /// this app's own record of what it last said, so an app that never
+    /// hosts the strip never writes it (the test binary runs many apps).
+    pub(crate) fn sync_strip_host(&mut self) -> bool {
+        let drawn = self.strip_pane_drawn();
+        if drawn == self.layout.strip_drawn {
+            return false;
+        }
+        debug!(" [LAYOUT] the metadata strip is drawn by its pane: {drawn}");
+        self.layout.strip_drawn = drawn;
+        theme::set_strip_in_pane(drawn);
+        true
+    }
+
+    /// Put the panes back as `saved` held them (an edit taken back, a fit
+    /// only tried), with the strip's host as it is now told to the bars.
+    fn restore_layout(&mut self, saved: crate::state::LayoutState) {
+        let told = self.layout.strip_drawn;
+        self.layout = saved;
+        self.layout.strip_drawn = told;
+        self.sync_strip_host();
+    }
+
     /// Where `chrome` goes while the pane grid is drawn. The grid's own
     /// geometry is worked out from this, whether or not the grid is what is
     /// drawn right now (it decides that: [`Self::layout_fits`]).
@@ -682,7 +748,7 @@ impl Nokkvi {
     /// Height `chrome` takes from where it is docked while the pane grid is
     /// drawn: the bar and its handle.
     fn grid_chrome_extent(&self, chrome: Chrome) -> f32 {
-        Self::chrome_height(chrome) + self.grid_chrome_handle(chrome)
+        self.grid_chrome_height(chrome) + self.grid_chrome_handle(chrome)
     }
 
     /// Height of the bars docked along a window edge while the pane grid is
@@ -1331,6 +1397,7 @@ impl Nokkvi {
             | PanelKind::Visualizer
             | PanelKind::Lyrics
             | PanelKind::TrackInfo
+            | PanelKind::MetadataStrip
             | PanelKind::PlayerBar
             | PanelKind::Empty => None,
         }
@@ -1787,6 +1854,7 @@ impl Nokkvi {
                 | PanelKind::Visualizer
                 | PanelKind::Lyrics
                 | PanelKind::TrackInfo
+                | PanelKind::MetadataStrip
                 | PanelKind::PlayerBar
                 | PanelKind::Empty => None,
             })
@@ -1870,7 +1938,7 @@ impl Nokkvi {
             return true;
         }
         debug!(" [LAYOUT] an edit left a pane without room; taken back");
-        self.layout = guard.saved;
+        self.restore_layout(guard.saved);
         self.toast_warn("There is not enough room for that here");
         false
     }
@@ -1881,7 +1949,7 @@ impl Nokkvi {
         let saved = self.layout.clone();
         self.layout.set_layout(layout);
         let fits = self.layout_fits();
-        self.layout = saved;
+        self.restore_layout(saved);
         fits
     }
 
@@ -2108,6 +2176,9 @@ impl Nokkvi {
         self.layout.chrome = self.layout.layout().chrome();
         // The picker was for the pane as it was.
         self.layout.adding_tab = None;
+        // A Metadata Strip pane that came or went moves the strip off or
+        // back onto its bar, which resizes the grid read below.
+        self.sync_strip_host();
         // The panes' sizes are read below: fit them to their minimums first.
         self.fit_panes();
         self.sync_main_view();
@@ -2248,6 +2319,12 @@ impl Nokkvi {
     ///   drop is no longer drawn (Settings, Theater Mode, a small window, a
     ///   logout).
     pub(crate) fn settle_pane_layout(&mut self) -> Option<Task<Message>> {
+        // Whether the panes are drawn changes by routes all over the app
+        // too (Settings, Theater Mode, the window's size), and the metadata
+        // strip goes back to its bar with them: the bars change height.
+        if self.sync_strip_host() {
+            self.resync_slot_counts();
+        }
         // The grid's size changes by routes all over the app (the window, a
         // strip or nav setting, the editor): keep every pane at its minimum.
         self.fit_panes();
