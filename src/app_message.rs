@@ -1173,6 +1173,9 @@ pub enum LayoutMessage {
     /// The focus ring's timer ran out: hide the ring unless it was extended
     /// meanwhile.
     FocusRingTick,
+    /// The Track Info panel's rows for a song landed (`None`: the fetch
+    /// failed).
+    TrackInfoLoaded(String, Option<Vec<(String, String)>>),
     /// A bar picked up by its handle in the editor. The release that follows
     /// (the window-level one the cross-pane drag listens to) docks it on the
     /// edge under the cursor.

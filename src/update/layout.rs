@@ -180,6 +180,11 @@ pub(crate) enum SideNavPlace {
 /// at their smallest.
 const TRACK_INFO_MIN_HEIGHT: f32 = 72.0;
 
+/// The least height of a Track Info pane that lists the song's details
+/// under its name: the heading and a handful of rows. A shorter pane shows
+/// the heading alone, scaled to it.
+const TRACK_INFO_TABLE_MIN_HEIGHT: f32 = 230.0;
+
 /// Thickness of the band the drop highlight draws along an edge.
 const DROP_BAND: f32 = 44.0;
 
@@ -1239,6 +1244,69 @@ impl Nokkvi {
         }
     }
 
+    /// Whether the Track Info panel is on screen with room for the song's
+    /// details under its name. The panel draws by this and the tick fetches
+    /// by it, so a pane too short for the table costs no request.
+    pub(crate) fn track_info_lists_details(&self) -> bool {
+        if self.theater.active || !self.panel_on_screen(PanelKind::TrackInfo) {
+            return false;
+        }
+        let Some(pane) = self.layout.pane_of(PanelKind::TrackInfo) else {
+            return false;
+        };
+        self.layout
+            .regions(self.layout_grid_size())
+            .get(&pane)
+            .is_some_and(|region| {
+                self.pane_body_height(pane, region) >= TRACK_INFO_TABLE_MIN_HEIGHT
+            })
+    }
+
+    /// The queue song the Track Info panel names, by id; `None` for a
+    /// station or with nothing loaded.
+    pub(crate) fn track_info_song(&self) -> Option<&str> {
+        if self.active_playback.is_radio() || self.playback.title.is_empty() {
+            return None;
+        }
+        self.scrobble.current_song_id.as_deref()
+    }
+
+    /// Ask for the playing song's details when the Track Info panel lists
+    /// them and does not have them (`TrackInfoState::plan`). Run from the
+    /// playback tick, so a song change, the panel coming on screen and a
+    /// pane dragged tall enough all get there with no hook of their own.
+    ///
+    /// The rows are the ones Get Info shows, read fresh from the server
+    /// like the queue's Get Info: the queue's own copy of a song can
+    /// predate fields the table lists.
+    pub(crate) fn track_info_tick(&mut self) -> Option<Task<Message>> {
+        self.app_service.as_ref()?;
+        let song = self
+            .track_info_lists_details()
+            .then(|| self.track_info_song().map(str::to_string))
+            .flatten();
+        let song_id = self.track_info.plan(song.as_deref())?;
+        let asked = song_id.clone();
+        Some(self.shell_task(
+            move |shell| async move {
+                let api = shell.songs_api().await?;
+                let song = api.load_song_by_id(&song_id).await?;
+                Ok(nokkvi_data::types::info_modal::InfoModalItem::from_song(&song).properties())
+            },
+            move |result: Result<Vec<(String, String)>, anyhow::Error>| match result {
+                Ok(rows) => Message::Layout(LayoutMessage::TrackInfoLoaded(asked, Some(rows))),
+                Err(error) => {
+                    crate::update::components::session_expired_message(&error).unwrap_or_else(
+                        || {
+                            warn!(" [LAYOUT] Track Info: the song's details did not load: {error}");
+                            Message::Layout(LayoutMessage::TrackInfoLoaded(asked, None))
+                        },
+                    )
+                }
+            },
+        ))
+    }
+
     /// What the Track Info panel has to show; `None` with nothing loaded
     /// (the panel then says so).
     pub(crate) fn track_info_lines(&self) -> Option<TrackInfoLines> {
@@ -1799,6 +1867,10 @@ impl Nokkvi {
             },
             LayoutMessage::ToggleEdit => self.handle_toggle_layout_editor(),
             LayoutMessage::FocusRingTick => self.handle_focus_ring_tick(),
+            LayoutMessage::TrackInfoLoaded(song_id, rows) => {
+                self.track_info.land(&song_id, rows);
+                Task::none()
+            }
             LayoutMessage::SetCoverFit(fit) => {
                 use nokkvi_data::types::player_settings::CoverPaneFit;
                 self.open_menu = None;

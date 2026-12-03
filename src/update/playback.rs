@@ -1333,6 +1333,12 @@ impl Nokkvi {
             tasks.push(task);
         }
 
+        // The Track Info panel lists the playing song's details: ask for
+        // them when the song changed under it or the panel just got room.
+        if let Some(task) = self.track_info_tick() {
+            tasks.push(task);
+        }
+
         // Radio scrobbling (direct to ListenBrainz; bypasses Navidrome). Runs
         // unconditionally and self-gates: clears tracking off-radio, otherwise
         // drives now-playing + the wall-clock listen-time scrobble gate.

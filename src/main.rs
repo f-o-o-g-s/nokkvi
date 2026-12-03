@@ -284,6 +284,9 @@ pub struct Nokkvi {
     /// Autoplay's fill in flight, retry gate and pending resume (see
     /// `state/autoplay.rs`). Transient, never persisted.
     pub autoplay: crate::state::AutoplayState,
+    /// The rows the pane layout's Track Info panel lists for the playing
+    /// song, and the fetch for them (see `state/track_info.rs`).
+    pub(crate) track_info: crate::state::TrackInfoState,
     pub toast: crate::state::ToastState,
     pub text_input_dialog: crate::widgets::text_input_dialog::TextInputDialogState,
     pub info_modal: crate::widgets::info_modal::InfoModalState,
@@ -609,6 +612,7 @@ impl Default for Nokkvi {
             dynamic_accent: crate::state::DynamicAccentState::default(),
             waveform: crate::state::WaveformState::default(),
             autoplay: crate::state::AutoplayState::default(),
+            track_info: crate::state::TrackInfoState::default(),
             // Misc state
             queue_current: crate::state::QueueCurrent::default(),
             playlist_editor: None,

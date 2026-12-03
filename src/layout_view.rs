@@ -2,6 +2,8 @@
 //! editor's chrome (the banner above the panes, each pane's title bar, the
 //! picker an empty pane draws). State and handlers: `update/layout.rs`.
 
+use std::borrow::Cow;
+
 use iced::{
     Alignment, Element, Length, Widget as _,
     widget::{
@@ -444,11 +446,13 @@ impl Nokkvi {
         stack![panel, hint].boxed()
     }
 
-    /// The Track Info panel: the playing song's title, artist and album as
-    /// three lines (the block the mini player shows beside its controls)
-    /// over its format, centred and sized to the pane. A click does what a
-    /// click on the metadata strip does, and a right-click opens the
-    /// strip's menu.
+    /// The Track Info panel: the playing song's title, artist and album over
+    /// its format, and, in a pane with room for them
+    /// (`track_info_lists_details`), the song's details under that heading:
+    /// the rows Get Info lists (`TrackInfoState`), in a table that scrolls.
+    /// A shorter pane shows the heading alone, centred and scaled to it. A
+    /// click on the heading does what a click on the metadata strip does,
+    /// and a right-click anywhere opens the strip's menu.
     fn track_info_pane(&self) -> Element<'_, Message> {
         use crate::app_message::ContextMenuId;
         let Some(lines) = self.track_info_lines() else {
@@ -466,57 +470,45 @@ impl Nokkvi {
             .boxed();
         };
         let is_radio = lines.is_radio;
-        let block = iced::widget::responsive(move |size| {
-            // One scale from the pane's size: the block is about 360 x 150
-            // at scale 1, and never smaller than the strip's own text.
-            let scale = (size.width / 360.0)
-                .min(size.height / 150.0)
-                .clamp(0.85, 2.4);
-            let line = |value: &str, points: f32, weight, color: iced::Color| {
-                text(value.to_string())
-                    .size(points * scale)
-                    .font(theme::weighted_ui_font(weight))
-                    .color(color)
+        let body: Element<'_, Message> = if self.track_info_lists_details() {
+            // The heading at its own height, the details in what is left.
+            let heading = mouse_area(
+                container(track_info_heading(&lines, 1.0))
                     .width(Length::Fill)
-                    .align_x(Alignment::Center)
-                    .wrapping(iced::widget::text::Wrapping::None)
-                    .ellipsis(iced::widget::text::Ellipsis::End)
+                    .padding([14.0, 14.0]),
+            )
+            .on_press(Message::StripClicked);
+            column![
+                heading,
+                theme::horizontal_separator::<Message>(1.0),
+                track_info_table(self.track_info_details()),
+            ]
+            .boxed()
+        } else {
+            let block = iced::widget::responsive(move |size| {
+                // One scale from the pane's size: the block is about 360 x
+                // 150 at scale 1, and never smaller than the strip's own
+                // text.
+                let scale = (size.width / 360.0)
+                    .min(size.height / 150.0)
+                    .clamp(0.85, 2.4);
+                container(track_info_heading(&lines, scale))
+                    .center(Length::Fill)
+                    .padding([0.0, 14.0 * scale])
                     .boxed()
-            };
-            let mut block = column![line(
-                &lines.first,
-                17.0,
-                iced::font::Weight::Bold,
-                theme::fg0()
-            )]
-            .spacing(4.0 * scale)
-            .align_x(Alignment::Center);
-            for (value, color) in [(&lines.second, theme::fg1()), (&lines.third, theme::fg3())] {
-                if !value.is_empty() {
-                    block = block.push(line(value, 13.0, iced::font::Weight::Medium, color));
-                }
-            }
-            if let Some(format) = &lines.format {
-                block = block
-                    .push(Space::new().height(4.0 * scale).boxed())
-                    .push(line(format, 10.5, iced::font::Weight::Medium, theme::fg4()));
-            }
-            container(block)
-                .center(Length::Fill)
-                .padding([0.0, 14.0 * scale])
+            });
+            mouse_area(container(block).width(Length::Fill).height(Length::Fill))
+                .on_press(Message::StripClicked)
                 .boxed()
-        });
-        let surface = mouse_area(
-            container(block)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(|_theme| container::Style {
-                    background: Some(theme::bg0_hard().into()),
-                    ..Default::default()
-                }),
-        )
-        .on_press(Message::StripClicked)
-        .boxed();
+        };
+        let surface = container(body)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_theme| container::Style {
+                background: Some(theme::bg0_hard().into()),
+                ..Default::default()
+            })
+            .boxed();
         let id = ContextMenuId::LayoutPanel(PanelKind::TrackInfo);
         let open_state = crate::widgets::context_menu::open_state_for(self.open_menu.as_ref(), &id);
         crate::widgets::context_menu::wrap_strip_context_menu_as(
@@ -529,6 +521,56 @@ impl Nokkvi {
             Message::StripContextAction,
             Message::SetOpenMenu,
         )
+    }
+
+    /// The rows under the Track Info panel's heading. A queue song: what
+    /// Get Info lists for it, less the three lines the heading already
+    /// shows; empty while they are on their way. A station: its address and
+    /// what the stream is, which is all there is to know of one.
+    pub(crate) fn track_info_details(&self) -> Vec<(Cow<'_, str>, Cow<'_, str>)> {
+        if let crate::state::ActivePlayback::Radio(state) = &self.active_playback {
+            let playback = &self.playback;
+            let mut rows = vec![(
+                Cow::Borrowed("Stream URL"),
+                Cow::Borrowed(state.station.stream_url.as_str()),
+            )];
+            if !playback.format_suffix.is_empty() {
+                rows.push((
+                    Cow::Borrowed("Codec"),
+                    Cow::Owned(playback.format_suffix.to_uppercase()),
+                ));
+            }
+            if playback.bitrate > 0 {
+                rows.push((
+                    Cow::Borrowed("Bitrate"),
+                    Cow::Owned(format!("{} kbps", playback.bitrate)),
+                ));
+            }
+            if playback.sample_rate > 0 {
+                rows.push((
+                    Cow::Borrowed("Sample Rate"),
+                    Cow::Owned(playback.sample_rate.to_string()),
+                ));
+            }
+            return rows;
+        }
+        let mut in_heading = TRACK_INFO_HEADING_ROWS.to_vec();
+        self.track_info
+            .rows_for(self.track_info_song())
+            .iter()
+            .filter(|(label, _)| {
+                // Each of the heading's rows once: a tag further down can
+                // carry the same name.
+                match in_heading.iter().position(|shown| shown == label) {
+                    Some(at) => {
+                        let _ = in_heading.swap_remove(at);
+                        false
+                    }
+                    None => true,
+                }
+            })
+            .map(|(label, value)| (Cow::Borrowed(label.as_str()), track_info_value(value)))
+            .collect()
     }
 
     /// The Metadata Strip panel: the strip the player bar or the top bar
@@ -961,6 +1003,118 @@ fn player_bar_pane<'a>(bar: Option<Element<'a, Message>>) -> Element<'a, Message
             ..Default::default()
         })
         .boxed()
+}
+
+/// The rows of a song's Get Info that the Track Info panel's heading
+/// already shows.
+const TRACK_INFO_HEADING_ROWS: [&str; 3] = ["Title", "Artist", "Album"];
+
+/// Width of the label column in the Track Info panel's table.
+const TRACK_INFO_LABEL_WIDTH: f32 = 112.0;
+
+/// The Track Info panel's heading: the playing song as three lines (title,
+/// artist, album; a station's name and what it announces) over the
+/// stream's format, centred, at `scale`.
+fn track_info_heading<'a>(
+    lines: &crate::update::layout::TrackInfoLines,
+    scale: f32,
+) -> Element<'a, Message> {
+    let line = |value: &str, points: f32, weight, color: iced::Color| {
+        text(value.to_string())
+            .size(points * scale)
+            .font(theme::weighted_ui_font(weight))
+            .color(color)
+            .width(Length::Fill)
+            .align_x(Alignment::Center)
+            .wrapping(iced::widget::text::Wrapping::None)
+            .ellipsis(iced::widget::text::Ellipsis::End)
+            .boxed()
+    };
+    let mut block = column![line(
+        &lines.first,
+        17.0,
+        iced::font::Weight::Bold,
+        theme::fg0()
+    )]
+    .spacing(4.0 * scale)
+    .align_x(Alignment::Center);
+    for (value, color) in [(&lines.second, theme::fg1()), (&lines.third, theme::fg3())] {
+        if !value.is_empty() {
+            block = block.push(line(value, 13.0, iced::font::Weight::Medium, color));
+        }
+    }
+    if let Some(format) = &lines.format {
+        block = block
+            .push(Space::new().height(4.0 * scale).boxed())
+            .push(line(format, 10.5, iced::font::Weight::Medium, theme::fg4()));
+    }
+    block.boxed()
+}
+
+/// A value as the Track Info table shows it: a long one (a comment, an
+/// embedded lyric sheet) cut at a word, as Get Info shows it before "Show
+/// more". The whole text is in Get Info.
+fn track_info_value(value: &str) -> Cow<'_, str> {
+    use crate::widgets::info_modal::{LONG_VALUE_THRESHOLD, truncate_to_word_boundary};
+    let first_line = value.lines().next().unwrap_or_default();
+    if value.len() > LONG_VALUE_THRESHOLD || first_line.len() < value.len() {
+        let cut = truncate_to_word_boundary(first_line, LONG_VALUE_THRESHOLD);
+        Cow::Owned(format!("{cut}\u{2026}"))
+    } else {
+        Cow::Borrowed(value)
+    }
+}
+
+/// The Track Info panel's table: one row per detail, a dimmed label beside
+/// its value, hairlines between rows, scrolling when the pane is shorter
+/// than the list. The look of Get Info's table, read-only.
+fn track_info_table<'a>(rows: Vec<(Cow<'a, str>, Cow<'a, str>)>) -> Element<'a, Message> {
+    let count = rows.len();
+    let mut table = iced::widget::Column::<Element<'_, Message>>::new().width(Length::Fill);
+    for (index, (label, value)) in rows.into_iter().enumerate() {
+        let label = text(label)
+            .size(11.0)
+            .font(theme::ui_font())
+            .color(theme::fg4())
+            .width(Length::Fixed(TRACK_INFO_LABEL_WIDTH));
+        // The check and cross Get Info draws a yes or no with.
+        let value = match value.as_ref() {
+            "\u{2713}" => text(value)
+                .size(14.0)
+                .font(theme::weighted_ui_font(iced::font::Weight::Bold))
+                .color(theme::success()),
+            "\u{2717}" => text(value)
+                .size(14.0)
+                .font(theme::weighted_ui_font(iced::font::Weight::Bold))
+                .color(theme::warning()),
+            _ => text(value)
+                .size(12.0)
+                .font(theme::ui_font())
+                .color(theme::fg1()),
+        }
+        .width(Length::Fill)
+        .wrapping(iced::widget::text::Wrapping::WordOrGlyph);
+        table = table.push(
+            row![label, value]
+                .spacing(8.0)
+                .padding([5.0, 0.0])
+                .align_y(Alignment::Start)
+                .boxed(),
+        );
+        if index + 1 < count {
+            table = table.push(theme::modal_row_separator());
+        }
+    }
+    scrollable(container(table).padding(iced::Padding {
+        top: 6.0,
+        bottom: 10.0,
+        left: 14.0,
+        right: 18.0,
+    }))
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(crate::widgets::info_modal::table_scrollable_style)
+    .boxed()
 }
 
 /// The name a pane's title bar shows for its panel.

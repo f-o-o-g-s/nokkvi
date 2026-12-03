@@ -1875,6 +1875,9 @@ impl Nokkvi {
             // The fill in flight, the retry gate, the pending resume and the
             // ran-out count, which the backend restarts at 0 with each login.
             autoplay: _,
+            // The playing song's rows and the fetch for them (its answer is
+            // dropped with the session).
+            track_info: _,
             // The root modals, through `ActiveModal::STACK`.
             text_input_dialog: _,
             info_modal: _,
@@ -1974,6 +1977,7 @@ impl Nokkvi {
         // Autoplay's fill, retries, pending resume and ran-out count belong to
         // the session (its fill result is dropped with the session).
         self.autoplay = crate::state::AutoplayState::default();
+        self.track_info = crate::state::TrackInfoState::default();
         self.song_notifier = crate::state::SongNotifier::default();
         // Phase 1: cache the storage handle for re-login, then build a single
         // async teardown Task that — in this strict order — (1) stops the audio

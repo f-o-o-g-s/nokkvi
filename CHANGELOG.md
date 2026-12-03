@@ -75,6 +75,9 @@ All notable changes to this project will be documented in this file.
 - A Metadata Strip panel puts the player bar's one-line metadata strip in a pane anywhere in the layout.
 - While a Metadata Strip pane is on screen the bars carry no strip; it returns to its bar in Settings and Theater Mode.
 - A Metadata Strip pane can be as short as the strip's one row.
+- A Track Info pane with room lists the playing song's details under its name, the rows Get Info shows.
+- The Track Info details follow the playing song and refresh when its rating, favorite or play count changes.
+- For a radio station, Track Info lists the stream's address, codec, bitrate and sample rate.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

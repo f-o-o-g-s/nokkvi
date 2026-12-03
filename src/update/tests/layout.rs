@@ -2935,6 +2935,124 @@ fn the_track_info_panel_shows_the_playing_song_and_its_format() {
 }
 
 #[test]
+fn the_track_info_panel_lists_details_only_in_a_pane_with_room_for_them() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    // Half the height of the column beside the main view: room for the
+    // heading and a table.
+    let app = app_with_layout(View::Albums, "row(60, main, col(50, track-info, cover))");
+    assert!(app.track_info_lists_details());
+
+    // The owner's row beside the player bar: the heading alone.
+    let mut app = app_with_layout(View::Albums, BAR_ROW);
+    assert!(app.panel_on_screen(PanelKind::TrackInfo));
+    assert!(!app.track_info_lists_details());
+
+    // Nor where the panel is not drawn: behind another tab, behind
+    // Settings, in Theater Mode.
+    let mut tabbed = app_with_layout(View::Albums, "row(60, main, tabs(cover, track-info))");
+    assert!(!tabbed.track_info_lists_details());
+    show_tab(&mut tabbed, PanelKind::TrackInfo);
+    assert!(tabbed.track_info_lists_details());
+    tabbed.theater.active = true;
+    assert!(!tabbed.track_info_lists_details());
+    let _ = app.handle_switch_view(View::Settings);
+    assert!(!app.track_info_lists_details());
+}
+
+#[test]
+fn the_track_info_table_is_the_songs_get_info_less_its_heading() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(60, main, col(50, track-info, cover))");
+    app.playback.title = "Calais Ferryport".to_string();
+    app.scrobble.current_song_id = Some("song-1".to_string());
+    assert_eq!(app.track_info_song(), Some("song-1"));
+    // Nothing fetched yet: the heading stands alone.
+    assert!(app.track_info_details().is_empty());
+
+    let row = |label: &str, value: &str| (label.to_string(), value.to_string());
+    let long = "word ".repeat(60);
+    let rows = vec![
+        row("Title", "Calais Ferryport"),
+        row("Path", "Biosphere/Shenzhou/02.flac"),
+        row("Artist", "Biosphere"),
+        row("Album", "Shenzhou"),
+        row("Year", "2002"),
+        row("Comment", &long),
+        row("Tags", "2"),
+        // A tag of the same name as a heading row is a row of its own.
+        row("Title", "calais ferryport"),
+        row("lyrics", "first line\nsecond line"),
+    ];
+    // The answer is for the song that plays: it lands.
+    let _ = app.track_info.plan(Some("song-1"));
+    let _ = app.update(Message::Layout(LayoutMessage::TrackInfoLoaded(
+        "song-1".to_string(),
+        Some(rows),
+    )));
+    let shown = app.track_info_details();
+    let labels: Vec<&str> = shown.iter().map(|(label, _)| label.as_ref()).collect();
+    assert_eq!(
+        labels,
+        ["Path", "Year", "Comment", "Tags", "Title", "lyrics"]
+    );
+    // Long and many-line values are cut, as Get Info shows them folded.
+    let value = |label: &str| {
+        shown
+            .iter()
+            .rev()
+            .find(|(l, _)| l == label)
+            .map(|(_, v)| v.to_string())
+            .unwrap()
+    };
+    assert_eq!(value("Year"), "2002");
+    assert!(value("Comment").ends_with('\u{2026}'));
+    assert!(value("Comment").chars().count() <= 121);
+    assert_eq!(value("lyrics"), "first line\u{2026}");
+
+    // An answer for a song the panel has left changes nothing.
+    let _ = app.update(Message::Layout(LayoutMessage::TrackInfoLoaded(
+        "song-0".to_string(),
+        Some(vec![row("Year", "1997")]),
+    )));
+    assert_eq!(app.track_info_details().len(), 6);
+
+    // The next song: its rows are not the last one's.
+    app.scrobble.current_song_id = Some("song-2".to_string());
+    assert!(app.track_info_details().is_empty());
+}
+
+#[test]
+fn a_station_lists_its_stream_under_the_heading() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(60, main, col(50, track-info, cover))");
+    seed_radio_playback(&mut app);
+    app.playback.format_suffix = "mp3".to_string();
+    app.playback.bitrate = 128;
+    // No song to ask the server about.
+    assert_eq!(app.track_info_song(), None);
+    let shown = app.track_info_details();
+    let labels: Vec<&str> = shown.iter().map(|(label, _)| label.as_ref()).collect();
+    assert_eq!(labels, ["Stream URL", "Codec", "Bitrate"]);
+    assert_eq!(shown[1].1, "MP3");
+    assert_eq!(shown[2].1, "128 kbps");
+}
+
+#[test]
+fn the_track_info_tick_asks_nothing_without_a_session() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(60, main, col(50, track-info, cover))");
+    app.playback.title = "Calais Ferryport".to_string();
+    app.scrobble.current_song_id = Some("song-1".to_string());
+    // No backend (the test app has none): nothing is claimed, so the first
+    // tick of a session still asks.
+    assert!(app.track_info_tick().is_none());
+    assert_eq!(
+        app.track_info.plan(Some("song-1")).as_deref(),
+        Some("song-1")
+    );
+}
+
+#[test]
 fn the_track_info_panel_is_no_list_for_the_keyboard() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     // main | track-info | queue: Ctrl+Right steps over the panel.
