@@ -18,8 +18,16 @@ use crate::View;
 /// The gap between two panes. It is also the whole grab strip of the divider
 /// between them (no leeway into the panes, whose edge holds a scrollbar).
 pub(crate) const PANE_SPACING: f32 = 4.0;
-/// The smallest a pane gets on either axis.
+/// The least width of any pane, and the least height of a pane showing a
+/// view (or a cover, lyrics, a visualizer). Panels that are a line or a bar
+/// (Track Info, the player bar) have a lower one of their own
+/// (`Nokkvi::pane_min_size`).
 pub(crate) const PANE_MIN_SIZE: f32 = 160.0;
+/// The minimum the `pane_grid` widget itself holds every pane to. Kept far
+/// under any real one: the widget knows one minimum for every pane and both
+/// axes, so the real, per-pane minimums are applied to the splits' ratios
+/// before it lays out (`Nokkvi::fit_panes`).
+pub(crate) const PANE_GRID_MIN: f32 = 24.0;
 /// Height of the banner the layout editor docks above the panes.
 pub(crate) const EDIT_BANNER_HEIGHT: f32 = 44.0;
 /// Height of the title bar each pane carries while the editor is open.
@@ -140,6 +148,12 @@ pub(crate) struct LayoutState {
     /// Bumped by every divider drag step. The settle timer started by a step
     /// saves the layout only if no later step came.
     pub resize_generation: u64,
+    /// The ratio the user (or the saved layout) gave each split. The grid's
+    /// own ratios are these fitted to the panes' minimum sizes for the
+    /// window as it is now (`Nokkvi::fit_panes`), so a small window squeezes
+    /// a split without changing what is saved, and growing it back restores
+    /// the split.
+    pub intent: std::collections::HashMap<pane_grid::Split, f32>,
     /// The pane held by its title bar, from the press until the drop or the
     /// release. It draws as a plain slab meanwhile: `pane_grid` draws a
     /// carried pane clipped to a box anchored where it was grabbed, which
@@ -171,6 +185,7 @@ impl Default for LayoutState {
     fn default() -> Self {
         Self {
             grid: grid_from(&PaneLayout::default()),
+            intent: std::collections::HashMap::new(),
             stacks: BTreeMap::new(),
             last_stack: None,
             ring_until: None,
@@ -228,6 +243,8 @@ impl LayoutState {
     /// widget state inside the panes starts over.
     pub(crate) fn set_layout(&mut self, layout: &PaneLayout) {
         self.grid = grid_from(layout);
+        self.intent.clear();
+        self.sync_intent();
         // A stack's pane is the one showing one of its tabs (a panel is in
         // the layout once, so there is one such pane).
         let mut stacks = Vec::new();
@@ -255,23 +272,34 @@ impl LayoutState {
         PaneLayout::from_parts(self.node_of(self.grid.layout()), self.chrome)
     }
 
-    /// The ratio of the split `split` sits at.
+    /// The ratio the user gave the split `split` (not the fitted one the
+    /// grid lays out with).
+    #[cfg(test)]
     pub(crate) fn split_ratio(&self, split: pane_grid::Split) -> Option<f32> {
-        fn find(node: &Node, split: pane_grid::Split) -> Option<f32> {
-            match node {
-                Node::Pane(_) => None,
-                Node::Split {
-                    id, ratio, a, b, ..
-                } => {
-                    if *id == split {
-                        Some(*ratio)
-                    } else {
-                        find(a, split).or_else(|| find(b, split))
-                    }
-                }
+        self.intent.get(&split).copied()
+    }
+
+    /// Bring `intent` in step with the grid after its structure changed:
+    /// splits that are gone are forgotten, and a new split's ratio (the
+    /// grid's own, as made) becomes its intent.
+    pub(crate) fn sync_intent(&mut self) {
+        fn collect(node: &Node, out: &mut Vec<(pane_grid::Split, f32)>) {
+            if let Node::Split {
+                id, ratio, a, b, ..
+            } = node
+            {
+                out.push((*id, *ratio));
+                collect(a, out);
+                collect(b, out);
             }
         }
-        find(self.grid.layout(), split)
+        let mut splits = Vec::new();
+        collect(self.grid.layout(), &mut splits);
+        self.intent
+            .retain(|id, _| splits.iter().any(|(split, _)| split == id));
+        for (id, ratio) in splits {
+            self.intent.entry(id).or_insert(ratio);
+        }
     }
 
     fn node_of(&self, node: &Node) -> PaneNode {
@@ -287,13 +315,19 @@ impl LayoutState {
                 }
             }
             Node::Split {
-                axis, ratio, a, b, ..
+                id,
+                axis,
+                ratio,
+                a,
+                b,
+                ..
             } => PaneNode::split(
                 match axis {
                     Axis::Vertical => SplitAxis::Row,
                     Axis::Horizontal => SplitAxis::Column,
                 },
-                *ratio,
+                // What the user set, not what this window squeezed it to.
+                self.intent.get(id).copied().unwrap_or(*ratio),
                 self.node_of(a),
                 self.node_of(b),
             ),
@@ -426,7 +460,7 @@ impl LayoutState {
     pub(crate) fn regions(&self, size: Size) -> BTreeMap<Pane, Rectangle> {
         self.grid
             .layout()
-            .pane_regions(PANE_SPACING, PANE_MIN_SIZE, size)
+            .pane_regions(PANE_SPACING, PANE_GRID_MIN, size)
     }
 }
 
@@ -478,6 +512,28 @@ mod tests {
             panic!("a two-pane layout is one split");
         };
         assert_eq!(state.split_ratio(*id), Some(0.62));
+    }
+
+    #[test]
+    fn the_saved_ratio_is_the_users_not_the_fitted_one() {
+        let mut state = state_of("row(62, main, queue)");
+        let Node::Split { id, .. } = state.grid.layout().clone() else {
+            panic!("a two-pane layout is one split");
+        };
+        // A small window squeezed the split; the layout still says 62.
+        state.grid.resize(id, 0.4);
+        assert_eq!(state.layout().to_spec(), "row(62, main, queue)");
+        // The user moving it is what changes it.
+        let _ = state.intent.insert(id, 0.7);
+        assert_eq!(state.layout().to_spec(), "row(70, main, queue)");
+        // A split made later takes the grid's ratio as its intent.
+        let queue = state.pane_of(PanelKind::View(PaneView::Queue)).unwrap();
+        let _ = state.grid.split(Axis::Horizontal, queue, PanelKind::Empty);
+        state.sync_intent();
+        assert_eq!(
+            state.layout().to_spec(),
+            "row(70, main, col(50, queue, empty))"
+        );
     }
 
     #[test]

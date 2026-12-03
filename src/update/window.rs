@@ -20,6 +20,8 @@ impl Nokkvi {
         let before = self.on_screen();
         self.window.width = width;
         self.window.height = height;
+        // The panes are read below: fit them to their minimums at this size.
+        self.fit_panes();
         // Anchored overlays (context menus, checkbox dropdowns) point at
         // pixel positions captured pre-resize; close them so they don't end
         // up in the wrong spot.

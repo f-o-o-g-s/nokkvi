@@ -20,7 +20,7 @@ use crate::{
     app_message::{LayoutMessage, Message},
     embedded_svg,
     state::{
-        Carried, EDIT_BANNER_HEIGHT, PANE_MIN_SIZE, PANE_SPACING, PANE_TITLE_HEIGHT,
+        Carried, EDIT_BANNER_HEIGHT, PANE_GRID_MIN, PANE_SPACING, PANE_TITLE_HEIGHT,
         TAB_STRIP_HEIGHT, view_of,
     },
     theme,
@@ -320,7 +320,9 @@ impl Nokkvi {
         .width(Length::Fill)
         .height(Length::Fill)
         .spacing(PANE_SPACING)
-        .min_size(PANE_MIN_SIZE)
+        // The real minimums are per pane, already in the splits' ratios
+        // (`fit_panes`); the widget's own is only a floor.
+        .min_size(PANE_GRID_MIN)
         // No leeway: the gap between two panes is the whole grab strip, so a
         // press on a pane's own edge (its scrollbar) never starts a resize.
         .on_resize(0.0, |event| Message::Layout(LayoutMessage::Resized(event)))

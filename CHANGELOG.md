@@ -69,6 +69,9 @@ All notable changes to this project will be documented in this file.
 - A Track Info panel shows the playing song's title, artist, album and format, sized to its pane.
 - The player bar can be a pane of its own, so it can sit beside another pane such as Track Info.
 - The layout editor opens on any layout, including one whose panes have no room to spare.
+- A Player Bar pane can be as short as the bar, and a Track Info pane a few lines tall.
+- A pane grows to make room for a bar, the sidebar or tabs added to it.
+- A gap dragged past a pane's minimum size stops exactly at that minimum.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

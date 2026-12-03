@@ -24,7 +24,7 @@ use crate::{
     Nokkvi, View,
     app_message::{LayoutMessage, Message},
     state::{
-        Carried, EDIT_BANNER_HEIGHT, FOCUS_RING_LINGER, PANE_BODY_MIN, PANE_MIN_SIZE,
+        Carried, EDIT_BANNER_HEIGHT, FOCUS_RING_LINGER, PANE_BODY_MIN, PANE_MIN_SIZE, PANE_SPACING,
         PANE_TITLE_HEIGHT, PaneBox, STALE_LOAD_WINDOW, TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE,
         pane_view_of, view_of,
     },
@@ -172,6 +172,10 @@ pub(crate) enum SideNavPlace {
     Pane(Pane, SideEdge),
 }
 
+/// The least height of a Track Info pane: its three lines and the format
+/// at their smallest.
+const TRACK_INFO_MIN_HEIGHT: f32 = 72.0;
+
 /// Thickness of the band the drop highlight draws along an edge.
 const DROP_BAND: f32 = 44.0;
 
@@ -265,9 +269,13 @@ impl Nokkvi {
         }
     }
 
-    /// Whether the content area gives every pane its minimum size. In a
-    /// window too small for that (a narrow tile) the panes would overlap or
-    /// collapse, so the focused view fills the content area until it grows.
+    /// Whether the content area has room for every pane's minimum size
+    /// ([`Self::pane_min_size`]). In a window too small for that (a narrow
+    /// tile) the focused view fills the content area until it grows.
+    ///
+    /// A question about the layout's SHAPE, not its ratios: where the
+    /// minimums fit, `fit_panes` gives every pane its own whatever the
+    /// splits were set to.
     ///
     /// Measured WITHOUT the layout editor's own chrome (its banner, the
     /// title bar on every pane, the handle on each bar), open or not. The
@@ -277,29 +285,177 @@ impl Nokkvi {
     /// 2026-12-02: a small pane under the player bar, and no way back).
     /// While it is open the panes are simply that much shorter.
     pub(crate) fn layout_fits(&self) -> bool {
-        // Half a pixel of slack: the regions are rounded to whole pixels.
-        let least = PANE_MIN_SIZE - 0.5;
-        let bars_on = |place: &dyn Fn(ChromePlace) -> bool| -> f32 {
-            Chrome::ALL
-                .into_iter()
-                .filter(|chrome| place(self.grid_chrome_place(*chrome)))
-                .map(Self::chrome_height)
-                .sum()
-        };
-        let size = Size::new(
+        let window_bars: f32 = Chrome::ALL
+            .into_iter()
+            .filter(|chrome| matches!(self.grid_chrome_place(*chrome), ChromePlace::Window(_)))
+            .map(Self::chrome_height)
+            .sum();
+        let have = Size::new(
             self.grid_content_width(),
-            (self.window.height - bars_on(&|place| matches!(place, ChromePlace::Window(_))))
-                .max(0.0),
+            (self.window.height - window_bars).max(0.0),
         );
-        self.layout.regions(size).iter().all(|(pane, region)| {
-            let docked = bars_on(&|place| matches!(place, ChromePlace::Pane(on, _) if on == *pane));
-            let body = region.height - self.pane_tabs_height(*pane) - docked;
-            region.width >= least
-                && region.height >= least
-                // A pane with a bar docked on it keeps room for its panel.
-                && body >= PANE_BODY_MIN - 0.5
-                && self.pane_body_width(*pane, region) >= least
-        })
+        let need = self.node_min_size(self.layout.grid.layout(), false);
+        // Half a pixel of slack: the regions are rounded to whole pixels.
+        need.width <= have.width + 0.5 && need.height <= have.height + 0.5
+    }
+
+    /// The least a panel's pane may be tall, and the least it keeps for the
+    /// panel itself under bars docked on the pane. A view (and a cover,
+    /// lyrics, a visualizer) needs room to be of use; Track Info is a few
+    /// lines of text, and the player bar is exactly its own height.
+    fn panel_min_heights(kind: PanelKind) -> (f32, f32) {
+        match kind {
+            PanelKind::PlayerBar => {
+                let bar = player_bar_height();
+                (bar, bar)
+            }
+            PanelKind::TrackInfo => (TRACK_INFO_MIN_HEIGHT, TRACK_INFO_MIN_HEIGHT),
+            PanelKind::Main
+            | PanelKind::View(_)
+            | PanelKind::NowPlaying
+            | PanelKind::Cover
+            | PanelKind::Visualizer
+            | PanelKind::Lyrics
+            | PanelKind::Empty => (PANE_MIN_SIZE, PANE_BODY_MIN),
+        }
+    }
+
+    /// The least size `pane` may have: its panel's own minimum (the largest
+    /// among its tabs), plus its strip of tabs, the bars docked on it and
+    /// the sidebar docked on it. `editor` adds the layout editor's chrome
+    /// (the pane's title bar, the bars' handles).
+    fn pane_min_size(&self, pane: Pane, editor: bool) -> Size {
+        let shown = self.layout.grid.get(pane).copied();
+        let (region, body) = self
+            .layout
+            .tabs(pane)
+            .map(<[PanelKind]>::to_vec)
+            .or_else(|| shown.map(|kind| vec![kind]))
+            .unwrap_or_default()
+            .into_iter()
+            .map(Self::panel_min_heights)
+            .fold((0.0_f32, 0.0_f32), |most, each| {
+                (most.0.max(each.0), most.1.max(each.1))
+            });
+        let handle = |chrome: Chrome| {
+            if editor && Self::chrome_movable(chrome) {
+                PANE_TITLE_HEIGHT
+            } else {
+                0.0
+            }
+        };
+        let docked: f32 = Chrome::ALL
+            .into_iter()
+            .filter(|chrome| {
+                matches!(self.grid_chrome_place(*chrome), ChromePlace::Pane(on, _) if on == pane)
+            })
+            .map(|chrome| Self::chrome_height(chrome) + handle(chrome))
+            .sum();
+        let title = if editor { PANE_TITLE_HEIGHT } else { 0.0 };
+        let sidebar = if self.pane_side_nav(pane).is_some() {
+            side_nav_total_width()
+        } else {
+            0.0
+        };
+        Size::new(
+            PANE_MIN_SIZE + sidebar,
+            region.max(body + self.pane_tabs_height(pane) + docked + title),
+        )
+    }
+
+    /// The least size the panes under `node` need together.
+    fn node_min_size(&self, node: &pane_grid::Node, editor: bool) -> Size {
+        match node {
+            pane_grid::Node::Pane(pane) => self.pane_min_size(*pane, editor),
+            pane_grid::Node::Split { axis, a, b, .. } => {
+                let (a, b) = (self.node_min_size(a, editor), self.node_min_size(b, editor));
+                match axis {
+                    // A vertical divider: the two sit side by side.
+                    Axis::Vertical => {
+                        Size::new(a.width + b.width + PANE_SPACING, a.height.max(b.height))
+                    }
+                    Axis::Horizontal => {
+                        Size::new(a.width.max(b.width), a.height + b.height + PANE_SPACING)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fit the splits to the panes' minimum sizes for the grid as it is now:
+    /// each split sits where the user put it (`LayoutState::intent`) unless
+    /// that leaves a side under its minimum, and then as near as the
+    /// minimums allow. `pane_grid` does this itself, but with one minimum
+    /// for every pane and both axes; here a player bar's pane may be as
+    /// short as the bar while a list keeps its 160 px.
+    ///
+    /// Runs after every message (`settle_pane_layout`) and wherever the
+    /// grid's size or shape just changed and is read again in the same
+    /// handler. It never touches what is saved: the saved ratios are the
+    /// intent.
+    pub(crate) fn fit_panes(&mut self) {
+        let mut fitted = Vec::new();
+        self.fit_node(
+            self.layout.grid.layout(),
+            self.layout_grid_size(),
+            self.layout.editing,
+            &mut fitted,
+        );
+        for (split, ratio) in fitted {
+            self.layout.grid.resize(split, ratio);
+        }
+    }
+
+    fn fit_node(
+        &self,
+        node: &pane_grid::Node,
+        size: Size,
+        editor: bool,
+        out: &mut Vec<(pane_grid::Split, f32)>,
+    ) {
+        let pane_grid::Node::Split {
+            id,
+            axis,
+            ratio,
+            a,
+            b,
+        } = node
+        else {
+            return;
+        };
+        let (min_a, min_b) = (self.node_min_size(a, editor), self.node_min_size(b, editor));
+        let (length, need_a, need_b) = match axis {
+            Axis::Vertical => (size.width, min_a.width, min_b.width),
+            Axis::Horizontal => (size.height, min_a.height, min_b.height),
+        };
+        let wanted = self.layout.intent.get(id).copied().unwrap_or(*ratio);
+        let most = length - need_b - PANE_SPACING;
+        let first = if most >= need_a {
+            (length * wanted - PANE_SPACING / 2.0).clamp(need_a, most)
+        } else {
+            // No room for both minimums (a cramped editor, a window being
+            // dragged small): share what there is by need.
+            (length - PANE_SPACING).max(0.0) * need_a / (need_a + need_b).max(1.0)
+        }
+        .round()
+        .max(0.0);
+        // The ratio the widget turns back into exactly `first`.
+        let fitted = if length > 0.0 {
+            ((first + PANE_SPACING / 2.0) / length).clamp(0.0, 1.0)
+        } else {
+            wanted
+        };
+        out.push((*id, fitted));
+        let second = (length - first - PANE_SPACING).max(0.0);
+        let (size_a, size_b) = match axis {
+            Axis::Vertical => (
+                Size::new(first, size.height),
+                Size::new(second, size.height),
+            ),
+            Axis::Horizontal => (Size::new(size.width, first), Size::new(size.width, second)),
+        };
+        self.fit_node(a, size_a, editor, out);
+        self.fit_node(b, size_b, editor, out);
     }
 
     // -------------------------------------------------------------------------
@@ -1365,17 +1521,11 @@ impl Nokkvi {
             LayoutMessage::PaneClicked(pane) => self.handle_pane_clicked(pane),
             LayoutMessage::FocusNeighbour(direction) => self.handle_focus_neighbour(direction),
             LayoutMessage::Resized(event) => {
-                let before = self.layout.split_ratio(event.split);
-                self.layout.grid.resize(event.split, event.ratio);
-                // `pane_grid` holds every pane to one minimum; a pane with a
-                // bar docked on it needs more, so a step that would squeeze
-                // its panel out is not taken.
-                if !self.layout_fits()
-                    && let Some(ratio) = before
-                {
-                    self.layout.grid.resize(event.split, ratio);
-                    return Task::none();
-                }
+                // Where the user put the divider is the split's intent; the
+                // panes' minimums hold it back where it would squeeze one
+                // (`fit_panes`), so it stops at the limit and no further.
+                let _ = self.layout.intent.insert(event.split, event.ratio);
+                self.fit_panes();
                 self.layout.resize_generation = self.layout.resize_generation.wrapping_add(1);
                 let generation = self.layout.resize_generation;
                 Task::perform(
@@ -1569,14 +1719,6 @@ impl Nokkvi {
             }
             LayoutMessage::ApplyPreset(key) => match self.layout_named(key) {
                 Ok(layout) => {
-                    // A built-in layout keeps the bars where they are, as
-                    // long as its panes have the room for them; else it
-                    // comes with the bars back on the window's edges.
-                    let layout = if self.layout_would_fit(&layout) {
-                        layout
-                    } else {
-                        layout.with_chrome(nokkvi_data::types::pane_layout::ChromeDocks::default())
-                    };
                     if guard.fitted && !self.layout_would_fit(&layout) {
                         self.toast_warn("The window is too small for that layout");
                         return Task::none();
@@ -1720,8 +1862,9 @@ impl Nokkvi {
     /// a window too small for it ([`Self::layout_fits`]). Returns whether
     /// the change stays.
     fn panes_keep_room(&mut self, guard: PaneGuard) -> bool {
-        // What `pane_layout_changed` is about to settle: a bar docked on a
-        // panel that just left goes back.
+        // What `pane_layout_changed` is about to settle: the new splits'
+        // ratios, and a bar docked on a panel that just left goes back.
+        self.layout.sync_intent();
         self.layout.chrome = self.layout.layout().chrome();
         if !guard.fitted || self.layout_fits() {
             return true;
@@ -1905,6 +2048,7 @@ impl Nokkvi {
             self.layout.dragging = None;
             self.layout.carrying = None;
             self.layout.adding_tab = None;
+            self.fit_panes();
             self.open_menu = None;
             self.persist_pane_layout();
             return self.prefetch_on_screen_artwork();
@@ -1933,6 +2077,8 @@ impl Nokkvi {
         // for it regardless).
         self.layout.editing = true;
         self.open_menu = None;
+        // The panes make room for their title bars and the bars' handles.
+        self.fit_panes();
         leave_settings
     }
 
@@ -1956,10 +2102,14 @@ impl Nokkvi {
         self.clear_stranded_within_list_drag();
         // A drag between panes was aimed at the old ones.
         self.cancel_cross_pane_drag();
+        // A split the change made has the ratio it was made with.
+        self.layout.sync_intent();
         // A bar docked on a panel that just left the panes goes back.
         self.layout.chrome = self.layout.layout().chrome();
         // The picker was for the pane as it was.
         self.layout.adding_tab = None;
+        // The panes' sizes are read below: fit them to their minimums first.
+        self.fit_panes();
         self.sync_main_view();
         // A pane that closed takes its list off screen like a view switch.
         self.stop_work_on_hidden_lists();
@@ -2098,6 +2248,9 @@ impl Nokkvi {
     ///   drop is no longer drawn (Settings, Theater Mode, a small window, a
     ///   logout).
     pub(crate) fn settle_pane_layout(&mut self) -> Option<Task<Message>> {
+        // The grid's size changes by routes all over the app (the window, a
+        // strip or nav setting, the editor): keep every pane at its minimum.
+        self.fit_panes();
         if (self.layout.dragging.is_some() || self.layout.carrying.is_some())
             && !self.chrome_handles_shown()
         {
