@@ -51,6 +51,8 @@ pub(crate) struct PaneSideNav<'a> {
 pub(crate) struct PaneDocked<'a> {
     pub bars: Vec<PaneChrome<'a>>,
     pub side_nav: Option<PaneSideNav<'a>>,
+    /// The player bar, for the pane whose panel it is (`PanelKind::PlayerBar`).
+    pub panel_bar: Option<Element<'a, Message>>,
 }
 
 /// The most bars one edge of a pane holds.
@@ -80,6 +82,7 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
         PanelKind::Visualizer => "assets/icons/audio-lines.svg",
         PanelKind::Lyrics => "assets/icons/captions.svg",
         PanelKind::TrackInfo => "assets/icons/info.svg",
+        PanelKind::PlayerBar => "assets/icons/play.svg",
         PanelKind::Empty => "assets/icons/plus.svg",
     }
 }
@@ -93,6 +96,7 @@ fn picker_kinds() -> impl Iterator<Item = PanelKind> {
         PanelKind::Visualizer,
         PanelKind::Lyrics,
         PanelKind::TrackInfo,
+        PanelKind::PlayerBar,
     ])
 }
 
@@ -211,6 +215,7 @@ impl Nokkvi {
         // takes that pane's bars out.
         let pane_chrome = std::cell::RefCell::new(docked.bars);
         let pane_side_nav = std::cell::RefCell::new(docked.side_nav);
+        let panel_bar = std::cell::RefCell::new(docked.panel_bar);
         let editing = self.layout.editing;
         let focused = self.focused_pane();
         // The ring says which pane has the keyboard; with one view on screen
@@ -260,11 +265,24 @@ impl Nokkvi {
             // button under it is handled with the keyboard already there.
             // A bar docked on the pane sits outside that: a press on the
             // player bar is not a press on the pane's view.
+            let panel = match kind {
+                // The player bar as this pane's panel, unless the pane is
+                // picking a tab to add.
+                PanelKind::PlayerBar if self.layout.adding_tab != Some(pane) => {
+                    player_bar_pane(panel_bar.borrow_mut().take())
+                }
+                PanelKind::Main
+                | PanelKind::View(_)
+                | PanelKind::NowPlaying
+                | PanelKind::Cover
+                | PanelKind::Visualizer
+                | PanelKind::Lyrics
+                | PanelKind::TrackInfo
+                | PanelKind::PlayerBar
+                | PanelKind::Empty => self.panel_content(pane, *kind, &placeable),
+            };
             let body = PressFirst::new(
-                stack![
-                    self.panel_content(pane, *kind, &placeable),
-                    focus_ring(ringed)
-                ],
+                stack![panel, focus_ring(ringed)],
                 Message::Layout(LayoutMessage::PaneClicked(pane)),
             )
             .boxed();
@@ -379,6 +397,9 @@ impl Nokkvi {
                 None => empty_pane_picker(pane, placeable),
             },
             PanelKind::TrackInfo => self.track_info_pane(),
+            // The grid hands this pane the player bar `home_view` built
+            // (`player_bar_pane`); nothing else draws here.
+            PanelKind::PlayerBar => player_bar_pane(None),
             PanelKind::Empty => empty_pane_picker(pane, placeable),
         }
     }
@@ -843,7 +864,8 @@ impl Nokkvi {
             | PanelKind::Cover
             | PanelKind::Visualizer
             | PanelKind::Lyrics
-            | PanelKind::TrackInfo => {
+            | PanelKind::TrackInfo
+            | PanelKind::PlayerBar => {
                 controls = controls
                     .push(bar_button(
                         "assets/icons/plus.svg",
@@ -884,6 +906,22 @@ impl Nokkvi {
     }
 }
 
+/// The Player Bar panel: the bar across the pane, centred in its height on
+/// the bar's own background. `None` (the bar is drawn elsewhere this frame)
+/// leaves the background.
+fn player_bar_pane<'a>(bar: Option<Element<'a, Message>>) -> Element<'a, Message> {
+    let bar = bar.unwrap_or_else(|| Space::new().width(Length::Fill).height(0.0).boxed());
+    container(bar)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_y(Alignment::Center)
+        .style(|_theme| container::Style {
+            background: Some(theme::bg0_hard().into()),
+            ..Default::default()
+        })
+        .boxed()
+}
+
 /// The name a pane's title bar shows for its panel.
 const fn panel_title(kind: PanelKind) -> &'static str {
     match kind {
@@ -894,6 +932,7 @@ const fn panel_title(kind: PanelKind) -> &'static str {
         | PanelKind::Visualizer
         | PanelKind::Lyrics
         | PanelKind::TrackInfo
+        | PanelKind::PlayerBar
         | PanelKind::Empty => kind.label(),
     }
 }

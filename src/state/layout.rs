@@ -403,6 +403,7 @@ impl LayoutState {
             | PanelKind::Visualizer
             | PanelKind::Lyrics
             | PanelKind::TrackInfo
+            | PanelKind::PlayerBar
             | PanelKind::Empty => None,
         })
     }

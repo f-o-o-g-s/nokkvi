@@ -95,6 +95,10 @@ pub enum PanelKind {
     /// The playing song's title, artist and album as lines of text (what
     /// the mini player shows beside its controls), with its format.
     TrackInfo,
+    /// The player bar as a pane's panel, in place of the bar docked on an
+    /// edge: it can then sit beside another pane (Track Info to its left).
+    /// While a pane shows it, no docked player bar is drawn.
+    PlayerBar,
     /// Nothing yet: the pane draws a picker.
     Empty,
 }
@@ -110,6 +114,7 @@ impl PanelKind {
             PanelKind::Visualizer => "visualizer",
             PanelKind::Lyrics => "lyrics",
             PanelKind::TrackInfo => "track-info",
+            PanelKind::PlayerBar => "player-bar",
             PanelKind::Empty => "empty",
         }
     }
@@ -124,6 +129,7 @@ impl PanelKind {
             PanelKind::Visualizer => "Visualizer",
             PanelKind::Lyrics => "Lyrics",
             PanelKind::TrackInfo => "Track Info",
+            PanelKind::PlayerBar => "Player Bar",
             PanelKind::Empty => "Empty",
         }
     }
@@ -139,6 +145,7 @@ impl PanelKind {
             "visualizer" => Some(PanelKind::Visualizer),
             "lyrics" => Some(PanelKind::Lyrics),
             "track-info" | "trackinfo" | "info" | "metadata" => Some(PanelKind::TrackInfo),
+            "player-bar" | "playerbar" | "player" => Some(PanelKind::PlayerBar),
             "empty" => Some(PanelKind::Empty),
             "radio" => Some(PanelKind::View(PaneView::Radios)),
             other => PaneView::ALL
@@ -834,6 +841,11 @@ impl PaneLayout {
                 self.root =
                     PaneNode::split(SplitAxis::Row, 0.6, PaneNode::Leaf(PanelKind::Main), rest);
             }
+        }
+        // The player bar as a pane's panel is the player bar: there is no
+        // second one to dock on an edge.
+        if self.leaves().contains(&PanelKind::PlayerBar) {
+            self.chrome.player_bar = ChromeDock::Default;
         }
         // A bar docked on a panel the layout does not hold (or on an empty
         // pane, which names no one pane) goes back to where it always was.
@@ -1656,6 +1668,31 @@ mod tests {
         assert_eq!(
             layout.can_place(PanelKind::TrackInfo, PanelKind::Empty),
             Err(PlaceError::AlreadyShown)
+        );
+    }
+
+    #[test]
+    fn the_player_bar_can_be_a_panes_panel() {
+        // Beside Track Info, along the bottom.
+        let spec = "col(80, row(60, main, queue), row(30, track-info, player-bar))";
+        let layout = PaneLayout::parse(spec).unwrap();
+        assert!(layout.contains(PanelKind::PlayerBar));
+        assert_eq!(layout.to_spec(), spec);
+        // As a panel it is the player bar: a dock for it is dropped.
+        let both =
+            PaneLayout::parse("over(col(80, main, row(30, track-info, player-bar)), player-bar)")
+                .unwrap();
+        assert_eq!(both.chrome().player_bar, ChromeDock::Default);
+        assert_eq!(
+            both.to_spec(),
+            "col(80, main, row(30, track-info, player-bar))"
+        );
+        // The dock syntax still reads the same word as the bar to dock.
+        let docked = PaneLayout::parse("row(60, main, under(queue, player-bar))").unwrap();
+        assert!(!docked.contains(PanelKind::PlayerBar));
+        assert_eq!(
+            docked.chrome().player_bar,
+            ChromeDock::Pane(PanelKind::View(PaneView::Queue), ChromeEdge::Bottom)
         );
     }
 

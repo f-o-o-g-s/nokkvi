@@ -553,7 +553,9 @@ impl Nokkvi {
     /// pane's; with the bar on a top edge it is the content column's, along
     /// the window's bottom edge (`bottom_chrome_reserve`).
     pub(crate) fn bottom_chrome_span(&self) -> BottomChromeSpan {
-        if let ChromePlace::Pane(_, ChromeEdge::Bottom) = self.chrome_place(Chrome::PlayerBar) {
+        if let ChromePlace::Pane(_, ChromeEdge::Bottom) | ChromePlace::Panel(_) =
+            self.chrome_place(Chrome::PlayerBar)
+        {
             let bar = self.chrome_rect(Chrome::PlayerBar);
             return BottomChromeSpan {
                 left: bar.x,
@@ -992,6 +994,7 @@ impl Nokkvi {
         let mut window_top: Vec<Element<'_, Message>> = Vec::new();
         let mut window_bottom: Vec<Element<'_, Message>> = Vec::new();
         let mut pane_chrome: Vec<crate::layout_view::PaneChrome<'_>> = Vec::new();
+        let mut panel_bar: Option<Element<'_, Message>> = None;
         let bars = [
             (Chrome::NavBar, top_chrome),
             (Chrome::PlayerBar, Some(player_bar)),
@@ -1007,6 +1010,8 @@ impl Nokkvi {
                 ChromePlace::Pane(pane, edge) => {
                     pane_chrome.push(crate::layout_view::PaneChrome { pane, edge, bar });
                 }
+                // The bar is a pane's own panel: the grid draws it there.
+                ChromePlace::Panel(_) => panel_bar = Some(bar),
             }
         }
         // The sidebar, built once and drawn where the pane layout docked it:
@@ -1066,6 +1071,7 @@ impl Nokkvi {
                 crate::layout_view::PaneDocked {
                     bars: pane_chrome,
                     side_nav: pane_side_nav,
+                    panel_bar,
                 },
             ),
             window_top,

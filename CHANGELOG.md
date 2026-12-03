@@ -67,6 +67,8 @@ All notable changes to this project will be documented in this file.
 - The ring around the focused pane shows after a key press or a pane click and goes a few seconds later.
 - A pane dragged in the layout editor leaves a marked place and carries a name tag at the cursor.
 - A Track Info panel shows the playing song's title, artist, album and format, sized to its pane.
+- The player bar can be a pane of its own, so it can sit beside another pane such as Track Info.
+- The layout editor opens on any layout, including one whose panes have no room to spare.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

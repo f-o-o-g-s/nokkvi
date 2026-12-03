@@ -74,7 +74,11 @@ impl PlayingSurface {
             PanelKind::Cover => Some(Self::Cover),
             PanelKind::Visualizer => Some(Self::Visualizer),
             PanelKind::Lyrics => Some(Self::Lyrics),
-            PanelKind::Main | PanelKind::View(_) | PanelKind::TrackInfo | PanelKind::Empty => None,
+            PanelKind::Main
+            | PanelKind::View(_)
+            | PanelKind::TrackInfo
+            | PanelKind::PlayerBar
+            | PanelKind::Empty => None,
         }
     }
 
@@ -136,6 +140,9 @@ pub(crate) enum ChromePlace {
     Window(ChromeEdge),
     /// On the top or bottom edge of a pane of the grid, across that pane.
     Pane(Pane, ChromeEdge),
+    /// As a pane's own panel (`PanelKind::PlayerBar`): the bar fills the
+    /// pane's width, centred in its height.
+    Panel(Pane),
 }
 
 const fn side_name(edge: SideEdge) -> &'static str {
@@ -146,9 +153,12 @@ const fn side_name(edge: SideEdge) -> &'static str {
 }
 
 impl ChromePlace {
+    /// The edge the bar sits on. A bar that is a pane's panel counts as on
+    /// a bottom edge: what rides on the player bar rides over it there.
     pub(crate) const fn edge(self) -> ChromeEdge {
         match self {
             Self::Window(edge) | Self::Pane(_, edge) => edge,
+            Self::Panel(_) => ChromeEdge::Bottom,
         }
     }
 }
@@ -201,10 +211,14 @@ impl Nokkvi {
     /// playlist editor always take the whole content area instead, and so
     /// does the focused view in a window too small for the panes
     /// ([`Self::layout_fits`]).
+    ///
+    /// The open editor always draws the grid, fit or not: it is where a
+    /// layout that does not fit gets fixed, so it can never be the thing
+    /// that hides the panes.
     pub(crate) fn layout_active(&self) -> bool {
         (!self.layout.is_single() || self.layout.editing)
             && !matches!(self.current_view, View::Settings | View::PlaylistEditor)
-            && self.layout_fits()
+            && (self.layout.editing || self.layout_fits())
             && !self.split_zoomed()
     }
 
@@ -254,19 +268,38 @@ impl Nokkvi {
     /// Whether the content area gives every pane its minimum size. In a
     /// window too small for that (a narrow tile) the panes would overlap or
     /// collapse, so the focused view fills the content area until it grows.
+    ///
+    /// Measured WITHOUT the layout editor's own chrome (its banner, the
+    /// title bar on every pane, the handle on each bar), open or not. The
+    /// editor's chrome used to count, so a layout that fit with a few
+    /// pixels to spare did not fit "with the editor open", and the editor
+    /// refused to open on the one layout that needed it (the owner's,
+    /// 2026-12-02: a small pane under the player bar, and no way back).
+    /// While it is open the panes are simply that much shorter.
     pub(crate) fn layout_fits(&self) -> bool {
         // Half a pixel of slack: the regions are rounded to whole pixels.
         let least = PANE_MIN_SIZE - 0.5;
-        self.layout
-            .regions(self.layout_grid_size())
-            .iter()
-            .all(|(pane, region)| {
-                region.width >= least
-                    && region.height >= least
-                    // A pane with a bar docked on it keeps room for its panel.
-                    && self.pane_body_height(*pane, region) >= PANE_BODY_MIN - 0.5
-                    && self.pane_body_width(*pane, region) >= least
-            })
+        let bars_on = |place: &dyn Fn(ChromePlace) -> bool| -> f32 {
+            Chrome::ALL
+                .into_iter()
+                .filter(|chrome| place(self.grid_chrome_place(*chrome)))
+                .map(Self::chrome_height)
+                .sum()
+        };
+        let size = Size::new(
+            self.grid_content_width(),
+            (self.window.height - bars_on(&|place| matches!(place, ChromePlace::Window(_))))
+                .max(0.0),
+        );
+        self.layout.regions(size).iter().all(|(pane, region)| {
+            let docked = bars_on(&|place| matches!(place, ChromePlace::Pane(on, _) if on == *pane));
+            let body = region.height - self.pane_tabs_height(*pane) - docked;
+            region.width >= least
+                && region.height >= least
+                // A pane with a bar docked on it keeps room for its panel.
+                && body >= PANE_BODY_MIN - 0.5
+                && self.pane_body_width(*pane, region) >= least
+        })
     }
 
     // -------------------------------------------------------------------------
@@ -460,6 +493,14 @@ impl Nokkvi {
         if !Self::chrome_movable(chrome) {
             return home;
         }
+        // A pane showing the Player Bar panel IS the player bar (a tab of
+        // it that is not up is not: the bar is then docked as usual).
+        if chrome == Chrome::PlayerBar
+            && self.layout.has(PanelKind::PlayerBar)
+            && let Some(pane) = self.layout.pane_of(PanelKind::PlayerBar)
+        {
+            return ChromePlace::Panel(pane);
+        }
         match self.layout.chrome.of(chrome) {
             ChromeDock::Default => home,
             ChromeDock::Window(edge) => ChromePlace::Window(edge),
@@ -565,8 +606,10 @@ impl Nokkvi {
             return home;
         }
         match self.grid_chrome_place(chrome) {
-            ChromePlace::Pane(..) if !self.layout_active() => home,
-            place @ (ChromePlace::Window(_) | ChromePlace::Pane(..)) => place,
+            ChromePlace::Pane(..) | ChromePlace::Panel(_) if !self.layout_active() => home,
+            place @ (ChromePlace::Window(_) | ChromePlace::Pane(..) | ChromePlace::Panel(_)) => {
+                place
+            }
         }
     }
 
@@ -588,7 +631,11 @@ impl Nokkvi {
 
     /// Height of the handle drawn above `chrome` right now.
     pub(crate) fn chrome_handle_height(&self, chrome: Chrome) -> f32 {
-        if self.chrome_handles_shown() && Self::chrome_movable(chrome) {
+        // A bar that is a pane's panel has the pane's title bar, no handle.
+        if self.chrome_handles_shown()
+            && Self::chrome_movable(chrome)
+            && !matches!(self.chrome_place(chrome), ChromePlace::Panel(_))
+        {
             PANE_TITLE_HEIGHT
         } else {
             0.0
@@ -625,6 +672,34 @@ impl Nokkvi {
                 }
             }
         };
+        if let ChromePlace::Panel(pane) = place {
+            // The pane's own panel: across its body, centred in its height.
+            let origin = self.layout_grid_origin();
+            let region = self
+                .layout
+                .regions(self.layout_grid_size())
+                .get(&pane)
+                .copied()
+                .unwrap_or_default();
+            let width = self.pane_body_width(pane, &region);
+            let left = match self.pane_side_nav(pane) {
+                Some(SideEdge::Left) => region.width - width,
+                Some(SideEdge::Right) | None => 0.0,
+            };
+            let body_top = origin.y
+                + region.y
+                + self.pane_title_height()
+                + self.pane_tabs_height(pane)
+                + self.grid_pane_chrome(pane, ChromeEdge::Top);
+            let height = Self::chrome_height(chrome);
+            let spare = (self.pane_body_height(pane, &region) - height).max(0.0);
+            return Rectangle {
+                x: origin.x + region.x + left,
+                y: body_top + spare / 2.0,
+                width,
+                height,
+            };
+        }
         let (x, width, top, bottom) = match place {
             ChromePlace::Window(_) => (
                 self.side_nav_inset(),
@@ -632,6 +707,8 @@ impl Nokkvi {
                 0.0,
                 self.window.height,
             ),
+            // Handled above.
+            ChromePlace::Panel(_) => (0.0, 0.0, 0.0, 0.0),
             ChromePlace::Pane(pane, _) => {
                 let origin = self.layout_grid_origin();
                 let region = self
@@ -673,7 +750,7 @@ impl Nokkvi {
     pub(crate) fn chrome_pane_width(&self, chrome: Chrome) -> Option<f32> {
         match self.chrome_place(chrome) {
             ChromePlace::Window(_) => None,
-            ChromePlace::Pane(..) => Some(self.chrome_rect(chrome).width),
+            ChromePlace::Pane(..) | ChromePlace::Panel(_) => Some(self.chrome_rect(chrome).width),
         }
     }
 
@@ -1098,6 +1175,7 @@ impl Nokkvi {
             | PanelKind::Visualizer
             | PanelKind::Lyrics
             | PanelKind::TrackInfo
+            | PanelKind::PlayerBar
             | PanelKind::Empty => None,
         }
     }
@@ -1567,6 +1645,7 @@ impl Nokkvi {
                 | PanelKind::Visualizer
                 | PanelKind::Lyrics
                 | PanelKind::TrackInfo
+                | PanelKind::PlayerBar
                 | PanelKind::Empty => None,
             })
             // The largest; of equals, the first in reading order.
@@ -1849,13 +1928,11 @@ impl Nokkvi {
         if self.split_zoomed() {
             self.close_browsing_panel();
         }
+        // Never refused for want of room: the editor is where a layout that
+        // has outgrown its window is fixed (`layout_active` draws the grid
+        // for it regardless).
         self.layout.editing = true;
         self.open_menu = None;
-        if !self.layout_fits() {
-            // The banner would leave the panes under their minimum size.
-            self.layout.editing = false;
-            self.toast_warn("The window is too small to edit the layout");
-        }
         leave_settings
     }
 
@@ -2117,6 +2194,7 @@ impl Nokkvi {
                         .grid
                         .get(pane)
                         .map_or_else(String::new, |kind| kind.key().to_string()),
+                    ChromePlace::Panel(_) => "its own pane".to_string(),
                 };
                 serde_json::json!({
                     "bar": chrome.key(),

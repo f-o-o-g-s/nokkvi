@@ -2408,11 +2408,11 @@ fn spec_and_toasts(app: &crate::Nokkvi) -> (String, usize) {
 fn a_pane_with_a_bar_is_not_dropped_into_a_slot_too_short_for_it() {
     use iced::widget::pane_grid::{DragEvent, Region, Target};
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    // The queue's slot is a third of the column; the stack below it carries
-    // the player bar, its tabs and (in the editor) a title and a handle.
+    // The queue's slot is a quarter of the column; the stack below it
+    // carries the player bar and its strip of tabs.
     let mut app = app_with_layout(
         View::Artists,
-        "row(50, main, col(30, queue, under(tabs(lyrics, cover), player-bar)))",
+        "row(50, main, col(24, queue, under(tabs(lyrics, cover), player-bar)))",
     );
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
     assert!(app.layout_active());
@@ -2904,4 +2904,139 @@ fn the_track_info_panel_is_no_list_for_the_keyboard() {
     assert!(app.panel_on_screen(PanelKind::TrackInfo));
     focus(&mut app, Direction::Right);
     assert_eq!(app.current_view, View::Queue);
+}
+
+// ============================================================================
+// The editor always opens
+// ============================================================================
+
+#[test]
+fn the_editor_opens_on_a_layout_with_no_room_to_spare_for_its_chrome() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    // The owner's lockout: a small pane with the player bar docked under
+    // it, sized to just fit. With a title bar and the bar's handle added it
+    // would not, and the editor used to refuse to open on it.
+    let mut app = app_with_layout(View::Albums, "col(70, main, under(track-info, player-bar))");
+    let bar = crate::Nokkvi::chrome_height(Chrome::PlayerBar);
+    let nav = crate::Nokkvi::chrome_height(Chrome::NavBar);
+    // The track-info pane: 30% of the grid, a few pixels over what its
+    // panel and the bar need.
+    let height = nav + (96.0 + bar + 6.0) / 0.3;
+    let _ = app.handle_window_resized(1200.0, height);
+    assert!(app.layout_active());
+    let toasts = app.toast.toasts.len();
+
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+
+    assert!(app.layout.editing);
+    assert!(app.layout_active(), "the panes are drawn for the editor");
+    assert!(app.chrome_handles_shown());
+    assert_eq!(app.toast.toasts.len(), toasts, "no refusal");
+    // And it closes back to the same panes.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert!(app.layout_active());
+}
+
+#[test]
+fn the_editor_opens_in_a_window_too_small_for_the_panes() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(50, main, row(50, queue, cover))");
+    let _ = app.handle_window_resized(420.0, 500.0);
+    assert!(!app.layout_fits());
+    assert!(!app.layout_active(), "the focused view fills the window");
+
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+
+    // The panes are cramped, and there: closing one, or picking a smaller
+    // layout, is how this gets fixed.
+    assert!(app.layout.editing);
+    assert!(app.layout_active());
+    let _ = app.update(Message::Layout(LayoutMessage::Close(pane(
+        &app,
+        PanelKind::Cover,
+    ))));
+    assert_eq!(app.settings.pane_layout, "row(50, main, queue)");
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert!(app.layout_active(), "two panes fit where three did not");
+}
+
+// ============================================================================
+// The player bar as a pane's panel
+// ============================================================================
+
+const BAR_ROW: &str = "col(78, row(60, main, queue), row(30, track-info, player-bar))";
+
+#[test]
+fn the_player_bar_panel_is_the_player_bar() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, BAR_ROW);
+    let bar_pane = pane(&app, PanelKind::PlayerBar);
+
+    assert_eq!(
+        app.chrome_place(Chrome::PlayerBar),
+        ChromePlace::Panel(bar_pane)
+    );
+    // No bar is docked along the window's bottom edge: the grid runs to it.
+    assert_eq!(app.window_chrome_height(ChromeEdge::Bottom), 0.0);
+    let region = app.layout.regions(app.layout_grid_size())[&bar_pane];
+    let origin = app.layout_grid_origin();
+    assert_eq!(origin.y + region.y + region.height, app.window.height);
+    // The bar spans its pane, centred in the pane's height, beside the
+    // Track Info pane on its left.
+    let bar = app.chrome_rect(Chrome::PlayerBar);
+    assert_eq!((bar.x, bar.width), (origin.x + region.x, region.width));
+    assert_eq!(app.chrome_pane_width(Chrome::PlayerBar), Some(region.width));
+    let spare = region.height - bar.height;
+    assert_eq!(bar.y, origin.y + region.y + spare / 2.0);
+    let info = app.layout.regions(app.layout_grid_size())[&pane(&app, PanelKind::TrackInfo)];
+    assert!(info.x + info.width < region.x);
+    assert_eq!(info.y, region.y);
+    // What rides on the player bar rides over it there.
+    let span = app.bottom_chrome_span();
+    assert_eq!((span.left, span.width), (bar.x, bar.width));
+
+    // In the editor it has its pane's title bar and no handle of its own.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert_eq!(app.chrome_handle_height(Chrome::PlayerBar), 0.0);
+    assert_eq!(app.chrome_handle_height(Chrome::NavBar), PANE_TITLE_HEIGHT);
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+
+    // Behind Settings the panes are not drawn: the bar is at home.
+    let _ = app.handle_switch_view(View::Settings);
+    assert_eq!(
+        app.chrome_place(Chrome::PlayerBar),
+        ChromePlace::Window(ChromeEdge::Bottom)
+    );
+}
+
+#[test]
+fn the_player_bar_goes_home_when_its_pane_closes_or_its_tab_is_covered() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let home = ChromePlace::Window(ChromeEdge::Bottom);
+    let mut app = app_with_layout(View::Albums, BAR_ROW);
+    let _ = app.update(Message::Layout(LayoutMessage::Close(pane(
+        &app,
+        PanelKind::PlayerBar,
+    ))));
+    assert_eq!(
+        app.settings.pane_layout,
+        "col(78, row(60, main, queue), track-info)"
+    );
+    assert_eq!(app.chrome_place(Chrome::PlayerBar), home);
+
+    // As a tab: the bar is the pane's panel only while its tab is up.
+    let mut app = app_with_layout(
+        View::Albums,
+        "col(78, row(60, main, queue), tabs(player-bar, track-info))",
+    );
+    assert!(matches!(
+        app.chrome_place(Chrome::PlayerBar),
+        ChromePlace::Panel(_)
+    ));
+    show_tab(&mut app, PanelKind::TrackInfo);
+    assert_eq!(app.chrome_place(Chrome::PlayerBar), home);
+    assert_eq!(
+        app.bottom_chrome_reserve(),
+        crate::Nokkvi::chrome_height(Chrome::PlayerBar)
+    );
 }
