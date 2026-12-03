@@ -442,39 +442,47 @@ impl Nokkvi {
             widgets::{
                 NavBarMessage,
                 hamburger_menu::HamburgerMenu,
-                nav_pane::{MENU_BUTTON, NavPaneMenu, nav_pane},
+                nav_pane::{NavPaneMenu, nav_pane},
             },
         };
         let items = self.navigation_pane_items();
         let mode = theme::nav_display_mode();
-        // The app menu's button, under its own open flag: a bar's button
-        // can be on screen too, and one flag would open both menus.
+        // The app menu's item, under its own open flag: a bar's button can
+        // be on screen too, and one flag would open both menus.
         let open = self.open_menu == Some(OpenMenu::NavPaneMenu);
         let light = theme::is_light_mode();
         let tray = self.settings.show_tray_icon;
         let private = self.private_mode.is_on();
-        let at_end = self.settings.nav_menu_at_end;
+        let menu = NavPaneMenu {
+            // Private mode shows in the menu's icon, as on the bars.
+            icon: if private {
+                "assets/icons/hat-glasses.svg"
+            } else {
+                "assets/icons/menu.svg"
+            },
+            open,
+            at_end: self.settings.nav_menu_at_end,
+        };
         iced::widget::responsive(move |size| {
-            let button = HoverOverlay::new(
-                HamburgerMenu::new(
-                    |action| Message::NavBar(NavBarMessage::from_menu_action(action)),
-                    |open| Message::SetOpenMenu(open.then_some(OpenMenu::NavPaneMenu)),
-                    open,
-                    light,
+            // The press target and the menu's anchor, over the item's face.
+            let trigger = move |width: f32, height: f32| -> Element<'_, Message> {
+                HoverOverlay::new(
+                    HamburgerMenu::new(
+                        |action| Message::NavBar(NavBarMessage::from_menu_action(action)),
+                        |open| Message::SetOpenMenu(open.then_some(OpenMenu::NavPaneMenu)),
+                        open,
+                        light,
+                    )
+                    .close_to_tray(tray)
+                    .private_mode(private)
+                    .bare()
+                    .chassis(width, height),
                 )
-                .close_to_tray(tray)
-                .private_mode(private)
-                .chassis(MENU_BUTTON, MENU_BUTTON),
-            )
-            .border_radius(theme::ui_radius_sm())
-            .boxed();
-            nav_pane(
-                &items,
-                Some(NavPaneMenu { button, at_end }),
-                size.width,
-                size.height,
-                mode,
-            )
+                .border_radius(theme::ui_radius_sm())
+                .on_accent_surface(open)
+                .boxed()
+            };
+            nav_pane(&items, Some(menu), trigger, size.width, size.height, mode)
         })
         .boxed()
     }

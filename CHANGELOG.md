@@ -94,7 +94,7 @@ All notable changes to this project will be documented in this file.
 - A pane's lock button in the layout editor keeps its width or height in pixels when the window resizes.
 - The app menu button and the Harbour button can each sit at either end of the top bar or the sidebar.
 - Right-click either button for Move to Other End, or use the two switches under Settings → Interface → Navigation.
-- A Navigation pane carries the app menu button too, at the end the setting names.
+- A Navigation pane lists the app menu as a Menu item beside the views, at the end the setting names.
 - A written layout takes a pixel size for one side of a split, as in `row(300px, queue, main)`.
 - A short Navigation pane shows its items as a row, and a taller one as a list with icons and labels.
 - A Navigation pane's text and icons grow with the pane, and it follows the tab order, the hidden tabs and Nav Display.

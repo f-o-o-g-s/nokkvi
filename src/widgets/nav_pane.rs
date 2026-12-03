@@ -137,47 +137,57 @@ pub(crate) struct NavPaneItem<Message> {
     pub on_press: Message,
 }
 
-/// The side of an app-menu button's cell in a Navigation pane: the widget
-/// is built at this size ([`MENU_BUTTON`] square).
-pub(crate) const MENU_BUTTON: f32 = 28.0;
-
-/// The application menu's button for a Navigation pane, and which end of
-/// the items it sits at (the Navigation settings' own choice).
-pub(crate) struct NavPaneMenu<'a, Message> {
-    pub button: Element<'a, Message>,
+/// The application menu's item in a Navigation pane: a row like the views'
+/// ("Menu"), lit while its menu is open.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NavPaneMenu {
+    /// The icon the item shows where the plan shows icons (the menu's, or
+    /// private mode's).
+    pub icon: &'static str,
+    /// Whether the menu is open.
+    pub open: bool,
+    /// Whether the item sits after the views (the Navigation settings' own
+    /// choice) or before them.
     pub at_end: bool,
 }
 
+/// The size one item has in a pane `width` wide laid out as `plan` with
+/// `count` items: a list row spans the pane, a row's cells share it.
+fn item_size(plan: NavPanePlan, width: f32, count: usize) -> (f32, f32) {
+    let inner = (width - 2.0 * PAD).max(0.0);
+    let item_width = if plan.vertical {
+        inner
+    } else {
+        let count = count.max(1) as f32;
+        ((inner - GAP * (count - 1.0)) / count).max(0.0)
+    };
+    (item_width, plan.item)
+}
+
 /// A Navigation pane's content for a pane `width` by `height`: the items,
-/// with the app menu's button before or after them when `menu` gives one.
+/// with the app menu's item before or after them when `menu` gives one.
+/// `trigger` builds the menu's press target and anchor at the size it is
+/// asked for: it draws nothing itself and lies over the item's face, so the
+/// item looks like the rows around it.
 pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
     items: &[NavPaneItem<Message>],
-    menu: Option<NavPaneMenu<'a, Message>>,
+    menu: Option<NavPaneMenu>,
+    trigger: impl Fn(f32, f32) -> Element<'a, Message>,
     width: f32,
     height: f32,
     mode: NavDisplayMode,
 ) -> Element<'a, Message> {
-    // The button takes one item's place in the plan, so the rows share the
+    // The menu takes one item's place in the plan, so the rows share the
     // height (or the cells the width) with it.
     let count = items.len() + usize::from(menu.is_some());
     let plan = nav_pane_plan(width, height, count, mode);
     let (first, last) = match menu {
         Some(menu) => {
-            // A list row reads from its left edge; a row's cell is centred.
-            let cell: Element<'a, Message> = if plan.vertical {
-                container(row![
-                    Space::new().width(list_indent(plan.item)),
-                    menu.button
-                ])
-                .height(Length::Fixed(plan.item))
-                .align_y(Alignment::Center)
-                .boxed()
-            } else {
-                container(menu.button)
-                    .height(Length::Fixed(plan.item))
-                    .align_y(Alignment::Center)
-                    .boxed()
-            };
+            let (item_width, item_height) = item_size(plan, width, count);
+            let face = nav_pane_face("Menu", &NavPaneIcon::Path(menu.icon), menu.open, plan);
+            let cell = iced::widget::stack![face, trigger(item_width, item_height)]
+                .width(Length::Fill)
+                .boxed();
             if menu.at_end {
                 (None, Some(cell))
             } else {
@@ -223,13 +233,31 @@ fn nav_pane_cell<'a, Message: Clone + 'a>(
     item: &NavPaneItem<Message>,
     plan: NavPanePlan,
 ) -> Element<'a, Message> {
-    let (fill, ink) = nav_tab_colors(item.active, false, None, theme::fg2());
+    mouse_area(
+        HoverOverlay::new(nav_pane_face(item.label, &item.icon, item.active, plan))
+            .border_radius(theme::ui_radius_sm())
+            .on_accent_surface(item.active),
+    )
+    .on_press(item.on_press.clone())
+    .interaction(iced::mouse::Interaction::Pointer)
+    .boxed()
+}
+
+/// What an item looks like: its icon and label as `plan` says, on the lit
+/// item's fill when `active`. No press of its own.
+fn nav_pane_face<'a, Message: 'a>(
+    label: &'static str,
+    icon: &NavPaneIcon,
+    active: bool,
+    plan: NavPanePlan,
+) -> Element<'a, Message> {
+    let (fill, ink) = nav_tab_colors(active, false, None, theme::fg2());
     let fill = fill.unwrap_or(iced::Color::TRANSPARENT);
     let mut content = Row::<Element<'a, Message>>::new()
         .spacing(list_icon_gap(plan.icon))
         .align_y(Alignment::Center);
     if plan.icons {
-        let icon = match &item.icon {
+        let icon = match icon {
             NavPaneIcon::Path(path) => embedded_svg::svg_widget(path)
                 .style(move |_theme, _status| svg::Style { color: Some(ink) }),
             NavPaneIcon::Handle(handle) => svg(handle.clone()),
@@ -242,9 +270,9 @@ fn nav_pane_cell<'a, Message: Clone + 'a>(
     }
     if plan.labels {
         content = content.push(
-            text(item.label)
+            text(label)
                 .size(plan.font)
-                .font(theme::weighted_ui_font(if item.active {
+                .font(theme::weighted_ui_font(if active {
                     iced::font::Weight::Bold
                 } else {
                     iced::font::Weight::Medium
@@ -263,28 +291,20 @@ fn nav_pane_cell<'a, Message: Clone + 'a>(
         row![Space::new().width(list_indent(plan.item)), content].boxed()
     };
     let radius = theme::ui_radius_sm();
-    mouse_area(
-        HoverOverlay::new(
-            container(content)
-                .width(Length::Fill)
-                .height(Length::Fixed(plan.item))
-                .align_y(Alignment::Center)
-                .clip(true)
-                .style(move |_theme| container::Style {
-                    background: Some(fill.into()),
-                    border: iced::Border {
-                        radius,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }),
-        )
-        .border_radius(radius)
-        .on_accent_surface(item.active),
-    )
-    .on_press(item.on_press.clone())
-    .interaction(iced::mouse::Interaction::Pointer)
-    .boxed()
+    container(content)
+        .width(Length::Fill)
+        .height(Length::Fixed(plan.item))
+        .align_y(Alignment::Center)
+        .clip(true)
+        .style(move |_theme| container::Style {
+            background: Some(fill.into()),
+            border: iced::Border {
+                radius,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .boxed()
 }
 
 #[cfg(test)]
@@ -357,6 +377,17 @@ mod tests {
         assert_eq!(wide.font, 18.0);
         // Never under the smallest text the bars use.
         assert_eq!(nav_pane_plan(112.0, 640.0, 8, BOTH).font, FONT_MIN);
+    }
+
+    #[test]
+    fn an_item_spans_a_list_and_shares_a_row() {
+        let list = nav_pane_plan(300.0, 600.0, 9, BOTH);
+        assert_eq!(item_size(list, 300.0, 9), (300.0 - 2.0 * PAD, list.item));
+        let strip = nav_pane_plan(908.0, 44.0, 9, BOTH);
+        let (cell, height) = item_size(strip, 908.0, 9);
+        assert_eq!(height, strip.item);
+        // Nine cells and the gaps between them fill the pane's inside.
+        assert!((cell * 9.0 + GAP * 8.0 - (908.0 - 2.0 * PAD)).abs() < 0.01);
     }
 
     #[test]

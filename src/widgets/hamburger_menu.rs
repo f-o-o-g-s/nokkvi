@@ -107,6 +107,8 @@ pub(crate) struct HamburgerMenu<Message> {
     /// Whether the menu lists Close to Tray (the tray icon is on).
     close_to_tray: bool,
     /// Icon button chassis width
+    /// Whether the trigger draws nothing itself ([`Self::bare`]).
+    bare: bool,
     button_width: f32,
     /// Icon button chassis height
     button_height: f32,
@@ -134,6 +136,7 @@ impl<Message: Clone> HamburgerMenu<Message> {
             is_light_mode,
             private_mode: false,
             close_to_tray: false,
+            bare: false,
             button_width: 28.0,
             button_height: 28.0,
             icon_size: 18.0,
@@ -147,6 +150,14 @@ impl<Message: Clone> HamburgerMenu<Message> {
     pub(crate) fn chassis(mut self, width: f32, height: f32) -> Self {
         self.button_width = width;
         self.button_height = height;
+        self
+    }
+
+    /// Draw nothing for the trigger: the caller draws its own face under it
+    /// (a Navigation pane's "Menu" row, laid out like the rows around it)
+    /// and this widget is the press target and the menu's anchor over it.
+    pub(crate) fn bare(mut self) -> Self {
+        self.bare = true;
         self
     }
 
@@ -237,6 +248,10 @@ impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for Hambur
     ) {
         use iced::advanced::{Renderer, svg::Renderer as SvgRenderer};
 
+        // A bare trigger is drawn by its caller.
+        if self.bare {
+            return;
+        }
         let bounds = layout.bounds();
 
         // Open = `accent_fill()` filled chrome with `on_accent_fill()` icon
