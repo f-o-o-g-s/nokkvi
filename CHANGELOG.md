@@ -66,6 +66,7 @@ All notable changes to this project will be documented in this file.
 - Ctrl+Arrow reaches every pane that shows a list, wherever it sits in the next column or row.
 - The ring around the focused pane shows after a key press or a pane click and goes a few seconds later.
 - A pane dragged in the layout editor leaves a marked place and carries a name tag at the cursor.
+- A Track Info panel shows the playing song's title, artist, album and format, sized to its pane.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

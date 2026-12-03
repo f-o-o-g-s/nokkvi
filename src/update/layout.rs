@@ -74,7 +74,7 @@ impl PlayingSurface {
             PanelKind::Cover => Some(Self::Cover),
             PanelKind::Visualizer => Some(Self::Visualizer),
             PanelKind::Lyrics => Some(Self::Lyrics),
-            PanelKind::Main | PanelKind::View(_) | PanelKind::Empty => None,
+            PanelKind::Main | PanelKind::View(_) | PanelKind::TrackInfo | PanelKind::Empty => None,
         }
     }
 
@@ -94,6 +94,19 @@ impl PlayingSurface {
     pub(crate) const fn shows_cover(self) -> bool {
         matches!(self, Self::Theater | Self::NowPlaying | Self::Cover)
     }
+}
+
+/// What the Track Info panel shows: the playing song as three lines (for a
+/// station: its name, then the title and artist it announces), and the
+/// stream's format.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TrackInfoLines {
+    pub first: String,
+    pub second: String,
+    pub third: String,
+    /// "FLAC 44.1kHz · 1411kbps"; `None` when the format is not known.
+    pub format: Option<String>,
+    pub is_radio: bool,
 }
 
 /// A panel that can draw the playing song's lyrics.
@@ -927,6 +940,45 @@ impl Nokkvi {
         }
     }
 
+    /// What the Track Info panel has to show; `None` with nothing loaded
+    /// (the panel then says so).
+    pub(crate) fn track_info_lines(&self) -> Option<TrackInfoLines> {
+        let playback = &self.playback;
+        let (first, second, third, is_radio) = match &self.active_playback {
+            crate::state::ActivePlayback::Radio(state) => (
+                state.station.name.clone(),
+                state.icy_title.clone().unwrap_or_default(),
+                state.icy_artist.clone().unwrap_or_default(),
+                true,
+            ),
+            crate::state::ActivePlayback::Queue => (
+                playback.title.clone(),
+                playback.artist.clone(),
+                playback.album.clone(),
+                false,
+            ),
+        };
+        if first.is_empty() {
+            return None;
+        }
+        let format = crate::widgets::format_info::format_audio_info_split(
+            &playback.format_suffix,
+            playback.sample_rate as f32 / 1000.0,
+            playback.bitrate,
+        )
+        .map(|(codec, kbps)| match kbps {
+            Some(kbps) => format!("{codec} \u{b7} {kbps}"),
+            None => codec,
+        });
+        Some(TrackInfoLines {
+            first,
+            second,
+            third,
+            format,
+            is_radio,
+        })
+    }
+
     /// Whether the lyrics draw on the surface the over-cover visualizer
     /// draws on. Always in Theater Mode and without panes (one panel draws
     /// both); with panes up only where one panel hosts both. MilkDrop
@@ -1045,6 +1097,7 @@ impl Nokkvi {
             | PanelKind::Cover
             | PanelKind::Visualizer
             | PanelKind::Lyrics
+            | PanelKind::TrackInfo
             | PanelKind::Empty => None,
         }
     }
@@ -1513,6 +1566,7 @@ impl Nokkvi {
                 | PanelKind::Cover
                 | PanelKind::Visualizer
                 | PanelKind::Lyrics
+                | PanelKind::TrackInfo
                 | PanelKind::Empty => None,
             })
             // The largest; of equals, the first in reading order.

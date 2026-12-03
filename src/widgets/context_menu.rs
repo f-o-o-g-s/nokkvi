@@ -956,6 +956,36 @@ pub(crate) fn wrap_strip_context_menu<'a, Message: Clone + 'a>(
     on_action: fn(StripContextEntry) -> Message,
     on_set_open_menu: fn(Option<crate::app_message::OpenMenu>) -> Message,
 ) -> Element<'a, Message> {
+    wrap_strip_context_menu_as(
+        crate::app_message::ContextMenuId::Strip,
+        base,
+        is_radio,
+        has_local_path,
+        is_starred,
+        open_state,
+        on_action,
+        on_set_open_menu,
+    )
+}
+
+/// [`wrap_strip_context_menu`] under a menu id of the caller's: a second
+/// surface that shows the playing track (the pane layout's Track Info
+/// panel) can be on screen beside the strip, and two menus under one id
+/// would both open on one right-click.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the strip menu's inputs plus the id; a struct would only rename the list"
+)]
+pub(crate) fn wrap_strip_context_menu_as<'a, Message: Clone + 'a>(
+    id: crate::app_message::ContextMenuId,
+    base: Element<'a, Message>,
+    is_radio: bool,
+    has_local_path: bool,
+    is_starred: bool,
+    open_state: (bool, Option<Point>),
+    on_action: fn(StripContextEntry) -> Message,
+    on_set_open_menu: fn(Option<crate::app_message::OpenMenu>) -> Message,
+) -> Element<'a, Message> {
     if is_radio {
         return base;
     }
@@ -968,7 +998,7 @@ pub(crate) fn wrap_strip_context_menu<'a, Message: Clone + 'a>(
         position,
         move |position| match position {
             Some(p) => on_set_open_menu(Some(crate::app_message::OpenMenu::Context {
-                id: crate::app_message::ContextMenuId::Strip,
+                id: id.clone(),
                 position: p,
             })),
             None => on_set_open_menu(None),

@@ -92,6 +92,9 @@ pub enum PanelKind {
     Visualizer,
     /// The playing song's lyrics alone.
     Lyrics,
+    /// The playing song's title, artist and album as lines of text (what
+    /// the mini player shows beside its controls), with its format.
+    TrackInfo,
     /// Nothing yet: the pane draws a picker.
     Empty,
 }
@@ -106,6 +109,7 @@ impl PanelKind {
             PanelKind::Cover => "cover",
             PanelKind::Visualizer => "visualizer",
             PanelKind::Lyrics => "lyrics",
+            PanelKind::TrackInfo => "track-info",
             PanelKind::Empty => "empty",
         }
     }
@@ -119,6 +123,7 @@ impl PanelKind {
             PanelKind::Cover => "Cover",
             PanelKind::Visualizer => "Visualizer",
             PanelKind::Lyrics => "Lyrics",
+            PanelKind::TrackInfo => "Track Info",
             PanelKind::Empty => "Empty",
         }
     }
@@ -133,6 +138,7 @@ impl PanelKind {
             "cover" => Some(PanelKind::Cover),
             "visualizer" => Some(PanelKind::Visualizer),
             "lyrics" => Some(PanelKind::Lyrics),
+            "track-info" | "trackinfo" | "info" | "metadata" => Some(PanelKind::TrackInfo),
             "empty" => Some(PanelKind::Empty),
             "radio" => Some(PanelKind::View(PaneView::Radios)),
             other => PaneView::ALL
@@ -1632,6 +1638,25 @@ mod tests {
             ..ChromeDocks::default()
         };
         assert_eq!(layout.clone().with_chrome(docks), layout);
+    }
+
+    #[test]
+    fn the_track_info_panel_is_a_panel_like_the_other_layers() {
+        let spec = "row(60, main, col(30, track-info, cover))";
+        let layout = PaneLayout::parse(spec).unwrap();
+        assert!(layout.contains(PanelKind::TrackInfo));
+        assert_eq!(layout.to_spec(), spec);
+        assert_eq!(
+            PaneLayout::parse("row(60, main, metadata)")
+                .unwrap()
+                .to_spec(),
+            "row(60, main, track-info)"
+        );
+        // One of it, like every named panel.
+        assert_eq!(
+            layout.can_place(PanelKind::TrackInfo, PanelKind::Empty),
+            Err(PlaceError::AlreadyShown)
+        );
     }
 
     #[test]

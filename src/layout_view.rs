@@ -79,6 +79,7 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
         PanelKind::Cover => "assets/icons/disc-3.svg",
         PanelKind::Visualizer => "assets/icons/audio-lines.svg",
         PanelKind::Lyrics => "assets/icons/captions.svg",
+        PanelKind::TrackInfo => "assets/icons/info.svg",
         PanelKind::Empty => "assets/icons/plus.svg",
     }
 }
@@ -91,6 +92,7 @@ fn picker_kinds() -> impl Iterator<Item = PanelKind> {
         PanelKind::Cover,
         PanelKind::Visualizer,
         PanelKind::Lyrics,
+        PanelKind::TrackInfo,
     ])
 }
 
@@ -376,6 +378,7 @@ impl Nokkvi {
                 // Unreachable: the four panels above each have a surface.
                 None => empty_pane_picker(pane, placeable),
             },
+            PanelKind::TrackInfo => self.track_info_pane(),
             PanelKind::Empty => empty_pane_picker(pane, placeable),
         }
     }
@@ -412,6 +415,93 @@ impl Nokkvi {
                 .boxed(),
         };
         stack![panel, hint].boxed()
+    }
+
+    /// The Track Info panel: the playing song's title, artist and album as
+    /// three lines (the block the mini player shows beside its controls)
+    /// over its format, centred and sized to the pane. A click does what a
+    /// click on the metadata strip does, and a right-click opens the
+    /// strip's menu.
+    fn track_info_pane(&self) -> Element<'_, Message> {
+        use crate::app_message::ContextMenuId;
+        let Some(lines) = self.track_info_lines() else {
+            return container(
+                text("Nothing playing")
+                    .size(12.0)
+                    .font(theme::ui_font())
+                    .color(theme::fg3()),
+            )
+            .center(Length::Fill)
+            .style(|_theme| container::Style {
+                background: Some(theme::bg0_hard().into()),
+                ..Default::default()
+            })
+            .boxed();
+        };
+        let is_radio = lines.is_radio;
+        let block = iced::widget::responsive(move |size| {
+            // One scale from the pane's size: the block is about 360 x 150
+            // at scale 1, and never smaller than the strip's own text.
+            let scale = (size.width / 360.0)
+                .min(size.height / 150.0)
+                .clamp(0.85, 2.4);
+            let line = |value: &str, points: f32, weight, color: iced::Color| {
+                text(value.to_string())
+                    .size(points * scale)
+                    .font(theme::weighted_ui_font(weight))
+                    .color(color)
+                    .width(Length::Fill)
+                    .align_x(Alignment::Center)
+                    .wrapping(iced::widget::text::Wrapping::None)
+                    .ellipsis(iced::widget::text::Ellipsis::End)
+                    .boxed()
+            };
+            let mut block = column![line(
+                &lines.first,
+                17.0,
+                iced::font::Weight::Bold,
+                theme::fg0()
+            )]
+            .spacing(4.0 * scale)
+            .align_x(Alignment::Center);
+            for (value, color) in [(&lines.second, theme::fg1()), (&lines.third, theme::fg3())] {
+                if !value.is_empty() {
+                    block = block.push(line(value, 13.0, iced::font::Weight::Medium, color));
+                }
+            }
+            if let Some(format) = &lines.format {
+                block = block
+                    .push(Space::new().height(4.0 * scale).boxed())
+                    .push(line(format, 10.5, iced::font::Weight::Medium, theme::fg4()));
+            }
+            container(block)
+                .center(Length::Fill)
+                .padding([0.0, 14.0 * scale])
+                .boxed()
+        });
+        let surface = mouse_area(
+            container(block)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(|_theme| container::Style {
+                    background: Some(theme::bg0_hard().into()),
+                    ..Default::default()
+                }),
+        )
+        .on_press(Message::StripClicked)
+        .boxed();
+        let id = ContextMenuId::LayoutPanel(PanelKind::TrackInfo);
+        let open_state = crate::widgets::context_menu::open_state_for(self.open_menu.as_ref(), &id);
+        crate::widgets::context_menu::wrap_strip_context_menu_as(
+            id,
+            surface,
+            is_radio,
+            !self.settings.local_music_path.is_empty(),
+            self.is_current_track_starred(),
+            open_state,
+            Message::StripContextAction,
+            Message::SetOpenMenu,
+        )
     }
 
     /// A view's page inside a pane. The queue brings the browsing panel with
@@ -752,7 +842,8 @@ impl Nokkvi {
             | PanelKind::NowPlaying
             | PanelKind::Cover
             | PanelKind::Visualizer
-            | PanelKind::Lyrics => {
+            | PanelKind::Lyrics
+            | PanelKind::TrackInfo => {
                 controls = controls
                     .push(bar_button(
                         "assets/icons/plus.svg",
@@ -802,6 +893,7 @@ const fn panel_title(kind: PanelKind) -> &'static str {
         | PanelKind::Cover
         | PanelKind::Visualizer
         | PanelKind::Lyrics
+        | PanelKind::TrackInfo
         | PanelKind::Empty => kind.label(),
     }
 }

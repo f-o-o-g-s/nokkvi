@@ -2855,3 +2855,53 @@ fn a_held_pane_is_drawn_by_the_overlay_from_the_press_on() {
     assert!(!app.pane_carried());
     assert!(app.pane_drag_layers().is_empty());
 }
+
+// ============================================================================
+// The Track Info panel
+// ============================================================================
+
+#[test]
+fn the_track_info_panel_shows_the_playing_song_and_its_format() {
+    let mut app = app_with_layout(View::Albums, "row(60, main, col(30, track-info, cover))");
+    // Nothing loaded: the app's own placeholder title, and no format.
+    let idle = app.track_info_lines().expect("the placeholder title");
+    assert_eq!(idle.first, app.playback.title);
+    assert_eq!(idle.format, None);
+
+    app.playback.title = "Calais Ferryport".to_string();
+    app.playback.artist = "Biosphere".to_string();
+    app.playback.album = "Shenzhou".to_string();
+    app.playback.format_suffix = "flac".to_string();
+    app.playback.sample_rate = 44_100;
+    app.playback.bitrate = 1482;
+    let lines = app.track_info_lines().expect("a song is loaded");
+    assert_eq!(
+        (
+            lines.first.as_str(),
+            lines.second.as_str(),
+            lines.third.as_str()
+        ),
+        ("Calais Ferryport", "Biosphere", "Shenzhou")
+    );
+    assert_eq!(
+        lines.format.as_deref(),
+        Some("FLAC 44.1kHz \u{b7} 1482kbps")
+    );
+    assert!(!lines.is_radio);
+
+    // A station: its name first, then what it announces.
+    seed_radio_playback(&mut app);
+    let lines = app.track_info_lines().expect("a station plays");
+    assert!(lines.is_radio);
+    assert!(!lines.first.is_empty());
+}
+
+#[test]
+fn the_track_info_panel_is_no_list_for_the_keyboard() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    // main | track-info | queue: Ctrl+Right steps over the panel.
+    let mut app = app_with_layout(View::Albums, "row(40, main, row(50, track-info, queue))");
+    assert!(app.panel_on_screen(PanelKind::TrackInfo));
+    focus(&mut app, Direction::Right);
+    assert_eq!(app.current_view, View::Queue);
+}

@@ -79,6 +79,8 @@ Ctrl+L, the app menu's Edit Layout…, `nokkvi layout edit`: `layout.editing` sh
 
 **An editor action that leaves a pane without room is taken back** (`panes_keep_room`, with the `PaneGuard` taken at the top of `handle_layout`): a pane carrying a bar, a strip of tabs or the sidebar needs more than `pane_grid`'s one minimum, so a drop into a short slot, a split, a tab added, or a close that sends a bar back to the window's edge can leave `layout_fits` false, and the grid would stop being drawn under the open editor. Each such arm mutates, calls the guard, and only then moves focus and runs `pane_layout_changed`; a refusal restores `LayoutState` whole and toasts. A built-in layout first tries with the bars where they are, then with them at home (`layout_would_fit`), and is refused when even that has no room. A new structural arm does the same.
 
+**Track Info** (`PanelKind::TrackInfo`, `track_info_pane`) is the playing song as three lines over its format, the block the mini player shows beside its controls, centred and scaled to the pane (`track_info_lines`: title / artist / album, or station / ICY title / ICY artist). It is not a `PlayingSurface` (no cover, no layers) and no list (Ctrl+Arrow steps over it). A click sends `Message::StripClicked` and a right-click opens the strip's menu under the panel's own id (`wrap_strip_context_menu_as`), since the strip itself can be on screen beside it.
+
 ## Adding a panel
 
 A new leaf is a `PanelKind` variant (key, label, `from_key`, `repeats`), an icon in `layout_view::panel_icon`, an arm in `panel_content`, and a place in `picker_kinds`. A new pinnable view is a `PaneView` variant plus both directions of `state::layout::{view_of, pane_view_of}`.

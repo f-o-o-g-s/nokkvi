@@ -402,6 +402,7 @@ impl LayoutState {
             | PanelKind::Cover
             | PanelKind::Visualizer
             | PanelKind::Lyrics
+            | PanelKind::TrackInfo
             | PanelKind::Empty => None,
         })
     }
