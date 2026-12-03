@@ -64,6 +64,7 @@ All notable changes to this project will be documented in this file.
 - Cover Pane Fit sets how Cover and Now Playing panes size the cover: its own shape, cropped to fill, or stretched.
 - A cover pane's right-click menu sets its fit, whatever the artwork column's display mode.
 - Ctrl+Arrow reaches every pane that shows a list, wherever it sits in the next column or row.
+- The ring around the focused pane shows after a key press or a pane click and goes a few seconds later.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

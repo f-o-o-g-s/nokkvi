@@ -28,6 +28,10 @@ pub(crate) const PANE_TITLE_HEIGHT: f32 = 32.0;
 /// Height of the strip of tabs a pane with several panels carries above the
 /// one it shows.
 pub(crate) const TAB_STRIP_HEIGHT: f32 = 30.0;
+/// How long the ring around the pane the keyboard steers stays up after the
+/// last key press or pane click. Long enough to see where the keyboard went,
+/// short enough that an idle window (a screenshot) shows no ring.
+pub(crate) const FOCUS_RING_LINGER: std::time::Duration = std::time::Duration::from_millis(2500);
 /// The least height a pane keeps for its panel once the bars docked on it
 /// (and its title bar) have theirs.
 pub(crate) const PANE_BODY_MIN: f32 = 96.0;
@@ -116,6 +120,12 @@ pub(crate) struct LayoutState {
     /// The pane whose tabs were last switched or added to: the one the
     /// tab keys step through while the keyboard is in a pane without tabs.
     pub last_stack: Option<Pane>,
+    /// Until when the focus ring is up; `None` while it is hidden. Set by
+    /// every key press and pane click, cleared by the ring's timer.
+    pub ring_until: Option<std::time::Instant>,
+    /// Whether the ring's timer is running (one at a time: it re-arms
+    /// itself for what is left when the ring was extended meanwhile).
+    pub ring_timer: bool,
     /// The pane whose body is the "add a tab" picker, in the editor.
     pub adding_tab: Option<Pane>,
     /// The view the main pane shows. Never a pinned view, Settings or the
@@ -155,6 +165,8 @@ impl Default for LayoutState {
             grid: grid_from(&PaneLayout::default()),
             stacks: BTreeMap::new(),
             last_stack: None,
+            ring_until: None,
+            ring_timer: false,
             adding_tab: None,
             main_view: View::Harbour,
             editing: false,

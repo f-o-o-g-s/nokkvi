@@ -632,7 +632,9 @@ impl Nokkvi {
         self.stop_work_on_hidden_lists();
         let reconcile = self.reconcile_browsing_tab();
         let uncovered = self.came_on_screen_task(&before, Some(view));
-        Task::batch([reconcile, uncovered, self.view_entered_task(view)])
+        // A nav tab's click can move the keyboard to another pane.
+        let ring = self.show_focus_ring();
+        Task::batch([reconcile, uncovered, ring, self.view_entered_task(view)])
     }
 
     /// Stop the work that follows a list which is no longer on screen: a

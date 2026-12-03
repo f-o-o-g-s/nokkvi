@@ -226,11 +226,14 @@ impl Nokkvi {
             .filter(|kind| layout.can_place(*kind, PanelKind::Empty).is_ok())
             .collect();
 
+        // The ring shows after a key or a click and goes again when the
+        // window is left alone.
+        let ring_shown = self.focus_ring_shown();
         // Each pane's rectangle, for a strip of tabs to fit itself to.
         let regions = self.layout.regions(self.layout_grid_size());
 
         let mut grid = PaneGrid::new(&self.layout.grid, |pane, kind, _maximized| {
-            let ringed = several_views && focused == Some(pane);
+            let ringed = several_views && focused == Some(pane) && ring_shown;
             // The press that lands in a pane focuses it first, so the row or
             // button under it is handled with the keyboard already there.
             // A bar docked on the pane sits outside that: a press on the

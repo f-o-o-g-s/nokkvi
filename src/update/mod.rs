@@ -759,12 +759,15 @@ impl Nokkvi {
                     {
                         return Task::none();
                     }
-                    return self.handle_raw_key_event(key, unnamed, modifiers, status);
+                    let task = self.handle_raw_key_event(key, unnamed, modifiers, status);
+                    return Task::batch([task, self.show_focus_ring()]);
                 }
                 let highlighted_before = self.nav_focus.is_some();
                 let task = self.handle_raw_key_event(key, unnamed, modifiers, status);
                 self.nav_press_held = highlighted_before || self.nav_focus.is_some();
-                task
+                // A key says the keyboard is in use: the pane it steers
+                // shows its ring for a while (pane layouts).
+                Task::batch([task, self.show_focus_ring()])
             }
             Message::ModifiersChanged(modifiers) => self.handle_modifiers_changed(modifiers),
             Message::KeyReleased => self.handle_key_released(),

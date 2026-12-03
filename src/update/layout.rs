@@ -24,8 +24,9 @@ use crate::{
     Nokkvi, View,
     app_message::{LayoutMessage, Message},
     state::{
-        Carried, EDIT_BANNER_HEIGHT, PANE_BODY_MIN, PANE_MIN_SIZE, PANE_TITLE_HEIGHT, PaneBox,
-        STALE_LOAD_WINDOW, TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE, pane_view_of, view_of,
+        Carried, EDIT_BANNER_HEIGHT, FOCUS_RING_LINGER, PANE_BODY_MIN, PANE_MIN_SIZE,
+        PANE_TITLE_HEIGHT, PaneBox, STALE_LOAD_WINDOW, TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE,
+        pane_view_of, view_of,
     },
     widgets::{
         player_bar::player_bar_height, side_nav_bar::side_nav_total_width,
@@ -1071,7 +1072,49 @@ impl Nokkvi {
         if let Some(view) = self.pane_view(pane) {
             self.focus_view(view);
         }
-        Task::none()
+        self.show_focus_ring()
+    }
+
+    /// Whether the ring around the focused pane is drawn: for a while after
+    /// a key press or a pane click ([`FOCUS_RING_LINGER`]), and all the
+    /// time in the layout editor. An idle window shows none.
+    pub(crate) fn focus_ring_shown(&self) -> bool {
+        self.layout.editing || self.layout.ring_until.is_some()
+    }
+
+    /// The user pressed a key or clicked in a pane: bring the focus ring up
+    /// (or keep it up) for [`FOCUS_RING_LINGER`]. Nothing without panes.
+    pub(crate) fn show_focus_ring(&mut self) -> Task<Message> {
+        if self.layout.is_single() {
+            return Task::none();
+        }
+        self.layout.ring_until = Some(std::time::Instant::now() + FOCUS_RING_LINGER);
+        if self.layout.ring_timer {
+            // The running timer finds the later deadline and re-arms.
+            return Task::none();
+        }
+        self.layout.ring_timer = true;
+        Self::focus_ring_timer(FOCUS_RING_LINGER)
+    }
+
+    fn focus_ring_timer(wait: Duration) -> Task<Message> {
+        Task::perform(async move { tokio::time::sleep(wait).await }, |()| {
+            Message::Layout(LayoutMessage::FocusRingTick)
+        })
+    }
+
+    /// The focus ring's timer ran out: hide the ring, or wait out what an
+    /// interaction since then added.
+    fn handle_focus_ring_tick(&mut self) -> Task<Message> {
+        let now = std::time::Instant::now();
+        match self.layout.ring_until {
+            Some(until) if until > now => Self::focus_ring_timer(until - now),
+            Some(_) | None => {
+                self.layout.ring_until = None;
+                self.layout.ring_timer = false;
+                Task::none()
+            }
+        }
     }
 
     /// Move the keyboard to the nearest pane showing a view in `direction`
@@ -1090,7 +1133,8 @@ impl Nokkvi {
         {
             self.focus_view(view);
         }
-        Task::none()
+        // Up even when nothing lay that way: it says where the keyboard is.
+        self.show_focus_ring()
     }
 
     /// The pane showing a view that lies in `direction` of `from`, by where
@@ -1394,6 +1438,7 @@ impl Nokkvi {
                 }
             },
             LayoutMessage::ToggleEdit => self.handle_toggle_layout_editor(),
+            LayoutMessage::FocusRingTick => self.handle_focus_ring_tick(),
             LayoutMessage::SetCoverFit(fit) => {
                 use nokkvi_data::types::player_settings::CoverPaneFit;
                 self.open_menu = None;
@@ -1641,7 +1686,7 @@ impl Nokkvi {
         }
         self.layout.last_stack = Some(pane);
         self.tab_took_over(shown, kind);
-        self.pane_layout_changed(&before)
+        Task::batch([self.pane_layout_changed(&before), self.show_focus_ring()])
     }
 
     /// The pane the tab keys step through: the one the keyboard is in when

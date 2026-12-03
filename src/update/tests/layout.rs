@@ -2752,3 +2752,58 @@ fn focus_reaches_a_pane_that_is_only_diagonal() {
     focus(&mut app, Direction::Left);
     assert_eq!(app.current_view, View::Albums);
 }
+
+// ============================================================================
+// The focus ring shows after a key or a click, and not in an idle window
+// ============================================================================
+
+#[test]
+fn the_focus_ring_is_down_until_the_keyboard_or_a_pane_is_used() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    // A layout that just arrived, a window nobody touched: no ring.
+    assert!(!app.focus_ring_shown());
+
+    focus(&mut app, Direction::Right);
+    assert!(app.focus_ring_shown());
+    assert!(app.layout.ring_timer);
+
+    // The timer running out before the ring's time is up re-arms.
+    let _ = app.update(Message::Layout(LayoutMessage::FocusRingTick));
+    assert!(app.focus_ring_shown());
+    assert!(app.layout.ring_timer);
+    // Its time up: the ring goes.
+    app.layout.ring_until = Some(std::time::Instant::now() - std::time::Duration::from_millis(1));
+    let _ = app.update(Message::Layout(LayoutMessage::FocusRingTick));
+    assert!(!app.focus_ring_shown());
+    assert!(!app.layout.ring_timer);
+
+    // A click in a pane, a key, a nav tab: each brings it back.
+    let _ = app.update(Message::Layout(LayoutMessage::PaneClicked(pane(
+        &app, QUEUE,
+    ))));
+    assert!(app.focus_ring_shown());
+    app.layout.ring_until = None;
+    let _ = app.show_focus_ring();
+    assert!(app.focus_ring_shown());
+    app.layout.ring_until = None;
+    let _ = app.handle_switch_view(View::Queue);
+    assert!(app.focus_ring_shown());
+}
+
+#[test]
+fn the_focus_ring_stays_up_in_the_editor_and_never_shows_without_panes() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert!(app.focus_ring_shown());
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert!(!app.focus_ring_shown());
+
+    // One view fills the window: no ring to time, no timer started.
+    let mut app = test_app();
+    app.screen = crate::Screen::Home;
+    let _ = app.show_focus_ring();
+    assert!(!app.focus_ring_shown());
+    assert!(!app.layout.ring_timer);
+}

@@ -1170,6 +1170,9 @@ pub enum LayoutMessage {
     ApplyPreset(&'static str),
     /// Open or close the layout editor.
     ToggleEdit,
+    /// The focus ring's timer ran out: hide the ring unless it was extended
+    /// meanwhile.
+    FocusRingTick,
     /// A bar picked up by its handle in the editor. The release that follows
     /// (the window-level one the cross-pane drag listens to) docks it on the
     /// edge under the cursor.
