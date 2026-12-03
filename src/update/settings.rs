@@ -80,6 +80,7 @@ impl Nokkvi {
             mini_player_seekbar_style: crate::theme::mini_player_seekbar_style().as_label().into(),
             slot_text_links: crate::theme::is_slot_text_links(),
             number_keys_follow_tab_order: self.settings.number_keys_follow_tab_order,
+            lock_pane_sizes: self.settings.lock_pane_sizes,
             scrollbar_visibility: crate::theme::scrollbar_visibility().as_label().into(),
             icon_set: crate::theme::icon_set().as_label().into(),
             font_family: crate::theme::font_family().into(),

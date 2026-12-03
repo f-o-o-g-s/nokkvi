@@ -627,6 +627,7 @@ mod tests {
                 "general.number_keys_follow_tab_order",
                 "__reset_tab_order",
                 "__edit_layout",
+                "general.lock_pane_sizes",
                 "general.slot_row_height",
                 "general.slot_text_links",
                 "general.scrollbar_visibility",

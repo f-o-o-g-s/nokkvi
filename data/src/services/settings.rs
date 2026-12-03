@@ -782,6 +782,11 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_lock_pane_sizes(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.lock_pane_sizes = enabled;
+        self.save()
+    }
+
     pub fn set_mini_player_show_volume(&mut self, enabled: bool) -> Result<()> {
         self.settings.player.mini_player_show_volume = enabled;
         self.save()
@@ -1733,6 +1738,7 @@ mod sentinel_roundtrip_tests {
             nav_tab_order: vec!["radio".to_string(), "queue".to_string()], // default empty
             number_keys_follow_tab_order: true,                       // default false
             pane_layout: "row(62, main, queue)".to_string(),          // default empty
+            lock_pane_sizes: true,                                    // default false
 
             // Playback / crossfade
             crossfade_enabled: true,                          // default false

@@ -1264,7 +1264,7 @@ impl Nokkvi {
                 base_slot_list_layout::{
                     ArtworkPlaceholder, single_artwork_panel_with_visualizer_and_menu,
                 },
-                context_menu::{PanelMenuEntry, panel_menu_open_state},
+                context_menu::panel_menu_open_state,
             },
         };
 
@@ -1291,11 +1291,41 @@ impl Nokkvi {
             }
             PlayingSurface::Cover | PlayingSurface::Lyrics => (None, None),
         };
-        let draws_visualizer = over_art.is_some();
+        let entries = self.playing_panel_menu(surface, over_art.is_some());
+        // Theater Mode's panel is alone on screen; the pane layout's can all
+        // be up at once, so each has its own menu.
+        let menu_id = surface
+            .panel()
+            .map_or(ContextMenuId::TheaterPanel, ContextMenuId::LayoutPanel);
+        let (menu_open, menu_position, on_menu_change) =
+            panel_menu_open_state(menu_id, self.open_menu.as_ref(), Message::SetOpenMenu);
 
-        // The menu reads as groups, like the row menus: what the panel does,
-        // how its cover fits (a pane that shows it), and the MilkDrop preset
-        // where the preset is drawn.
+        single_artwork_panel_with_visualizer_and_menu(
+            self.surface_cover(surface),
+            over_art,
+            boat,
+            self.playing_lyrics(surface),
+            Some(|delta| Message::Queue(views::QueueMessage::LyricsWheel(delta))),
+            placeholder,
+            shape,
+            entries,
+            menu_open,
+            menu_position,
+            on_menu_change,
+        )
+    }
+
+    /// The rows of `surface`'s right-click menu. It reads as groups, like
+    /// the row menus: what the panel does, the settings a pane of the pane
+    /// layout lists with their Reset to Defaults ([`Self::pane_setting_menu`];
+    /// Theater Mode lists none), and the MilkDrop preset where the preset is
+    /// drawn (`draws_visualizer`).
+    pub(crate) fn playing_panel_menu(
+        &self,
+        surface: PlayingSurface,
+        draws_visualizer: bool,
+    ) -> Vec<crate::widgets::context_menu::PanelMenuEntry<Message>> {
+        use crate::widgets::context_menu::PanelMenuEntry;
         let mut panel_group = vec![match surface {
             PlayingSurface::Theater => PanelMenuEntry::exit_theater(Message::Theater(
                 crate::app_message::TheaterMessage::Exit,
@@ -1326,37 +1356,14 @@ impl Nokkvi {
         } else {
             Vec::new()
         };
-        let entries = crate::widgets::context_menu::join_panel_groups(vec![
-            panel_group,
-            Self::cover_fit_entries(surface),
-            preset_group,
-        ]);
-        // Theater Mode's panel is alone on screen; the pane layout's can all
-        // be up at once, so each has its own menu.
-        let menu_id = surface
-            .panel()
-            .map_or(ContextMenuId::TheaterPanel, ContextMenuId::LayoutPanel);
-        let (menu_open, menu_position, on_menu_change) =
-            panel_menu_open_state(menu_id, self.open_menu.as_ref(), Message::SetOpenMenu);
-
-        single_artwork_panel_with_visualizer_and_menu(
-            self.surface_cover(surface),
-            over_art,
-            boat,
-            self.playing_lyrics(surface),
-            Some(|delta| Message::Queue(views::QueueMessage::LyricsWheel(delta))),
-            placeholder,
-            shape,
-            entries,
-            menu_open,
-            menu_position,
-            on_menu_change,
-        )
+        let mut groups = vec![panel_group];
+        if let Some(panel) = surface.panel() {
+            groups.extend(self.pane_setting_menu(panel));
+        }
+        groups.push(preset_group);
+        crate::widgets::context_menu::join_panel_groups(groups)
     }
 
-    /// What a Visualizer or Lyrics panel says in place of a layer it has
-    /// nothing to draw for, so an empty pane is not a mystery. `None` while
-    /// the layer draws, and for the other surfaces.
     /// How `surface`'s panel sizes itself. With the cover hidden there is
     /// no picture to keep square, so the panel fills its rect: Bars and
     /// Lines span its width undistorted and Scope stays a centred circle
@@ -1382,19 +1389,17 @@ impl Nokkvi {
     }
 
     /// The Cover Pane Fit choices for the right-click menu of a pane that
-    /// shows the cover (Cover, Now Playing), the one in force checked. None
-    /// for a surface the setting does not shape, or with the cover hidden.
-    pub(crate) fn cover_fit_entries(
-        surface: PlayingSurface,
-    ) -> Vec<crate::widgets::context_menu::PanelMenuEntry<Message>> {
+    /// shows the cover (Cover, Now Playing), the one in force checked, each
+    /// under the menu's own words for what it does to the picture. Which
+    /// panes list them is `pane_setting_menu`'s to say.
+    pub(crate) fn cover_fit_rows() -> Vec<crate::widgets::context_menu::PanelMenuEntry<Message>> {
         use nokkvi_data::types::player_settings::CoverPaneFit;
 
-        use crate::{app_message::LayoutMessage, widgets::context_menu::PanelMenuEntry};
-        let shaped = matches!(surface, PlayingSurface::NowPlaying | PlayingSurface::Cover)
-            && !Self::playing_cover_hidden(surface);
-        if !shaped {
-            return Vec::new();
-        }
+        use crate::{
+            app_message::LayoutMessage,
+            update::pane_settings::{PaneSetting, PaneSettingValue},
+            widgets::context_menu::PanelMenuEntry,
+        };
         let current = crate::theme::cover_pane_fit();
         let mut entries: Vec<PanelMenuEntry<Message>> = CoverPaneFit::ALL
             .into_iter()
@@ -1402,7 +1407,10 @@ impl Nokkvi {
                 PanelMenuEntry::cover_fit(
                     fit,
                     fit == current,
-                    Message::Layout(LayoutMessage::SetCoverFit(fit)),
+                    Message::Layout(LayoutMessage::SetPaneSetting(
+                        PaneSetting::CoverFit,
+                        PaneSettingValue::Choice(fit.as_label()),
+                    )),
                 )
             })
             .collect();
@@ -1414,6 +1422,9 @@ impl Nokkvi {
         entries
     }
 
+    /// What a Visualizer or Lyrics panel says in place of a layer it has
+    /// nothing to draw for, so an empty pane is not a mystery. `None` while
+    /// the layer draws, and for the other surfaces.
     pub(crate) fn playing_panel_hint(&self, surface: PlayingSurface) -> Option<&'static str> {
         use nokkvi_data::types::player_settings::{LyricsMode, VisualizationMode};
         match surface {

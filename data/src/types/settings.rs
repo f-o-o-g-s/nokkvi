@@ -144,6 +144,10 @@ crate::player_settings_schema! {
     /// can't read.
     #[serde(default)]
     same pane_layout: String = String::new(),
+    /// Whether the gaps between a pane layout's panes resize them only while
+    /// the layout editor is open (default: false, a gap drags at any time).
+    #[serde(default)]
+    same lock_pane_sizes: bool = false,
     /// Whether crossfade between tracks is enabled (default: true)
     #[serde(default = "default_true")]
     same crossfade_enabled: bool = true,

@@ -257,6 +257,15 @@ keyword_table! {
             &["hotkeys", "shortcuts", "digits", "position", "workspace", "rearrange"]
         },
         "__reset_tab_order" => &["rearrange", "reorder", "move tabs", "sort tabs", "default order"],
+        "general.lock_pane_sizes" => &[
+            "resize panes",
+            "divider",
+            "splitter",
+            "drag gap",
+            "pane width",
+            "freeze layout",
+            "accidental resize",
+        ],
         "__edit_layout" => &[
             "panes",
             "panels",

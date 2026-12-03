@@ -45,6 +45,26 @@ use items::{ActivateKind, SettingValue, SettingsEntry};
 pub(crate) use sub_lists::ThemePreviewColors;
 pub(crate) use sub_lists::{FontSubListState, SubListState, ThemeRow, ThemeSubListState};
 
+/// The Interface and Playback tabs' rows as the Settings view builds them,
+/// for a surface outside Settings that lists a setting under the row's own
+/// words (the pane menus, `update/pane_settings.rs`). Built from placeholder
+/// data: a row's label, its choices and its `default` are the schema's; its
+/// `value` is not the live one.
+pub(crate) fn interface_and_playback_rows() -> Vec<items::SettingItem> {
+    let interface =
+        items_interface::build_interface_items(&items_interface::InterfaceSettingsData::default());
+    let playback =
+        items_playback::build_playback_items(&items_playback::PlaybackSettingsData::default());
+    interface
+        .into_iter()
+        .chain(playback)
+        .filter_map(|entry| match entry {
+            SettingsEntry::Item(item) => Some(item),
+            SettingsEntry::Header { .. } => None,
+        })
+        .collect()
+}
+
 /// Normalize and validate a hex color string.
 /// Ensures the value starts with `#` and contains exactly 6 hex digits.
 /// Returns `Some(normalized)` if valid, `None` if invalid.

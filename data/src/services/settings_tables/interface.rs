@@ -97,6 +97,24 @@ define_settings! {
                 read_field: |d| d.number_keys_follow_tab_order,
             },
         },
+        LockPaneSizes {
+            key: "general.lock_pane_sizes",
+            value_type: Bool,
+            setter: |mgr, v: bool| mgr.set_lock_pane_sizes(v),
+            toml_apply: |ts, p| p.lock_pane_sizes = ts.lock_pane_sizes,
+            read: |src, out| out.lock_pane_sizes = src.lock_pane_sizes,
+            write: |ps, ts| ts.lock_pane_sizes = ps.lock_pane_sizes,
+            ui_meta: {
+                label: "Lock Pane Sizes",
+                category: "Layout",
+                subtitle: Some(
+                    "On: the gaps between panes resize them only while the layout editor is \
+                     open. Off: drag a gap at any time.",
+                ),
+                default: false,
+                read_field: |d| d.lock_pane_sizes,
+            },
+        },
         TrackInfoDisplaySetting {
             key: "general.track_info_display",
             value_type: Enum,
@@ -707,6 +725,7 @@ mod tests {
             mini_player_seekbar_style: "Capsule".into(),
             slot_text_links: true,
             number_keys_follow_tab_order: true,
+            lock_pane_sizes: false,
             scrollbar_visibility: "Always".into(),
             icon_set: "Phosphor".into(),
             font_family: "".into(),
@@ -733,19 +752,20 @@ mod tests {
         }
     }
 
-    /// 22 entries get ui_meta — 5 Layout + 5 Slot List (autohide toggle +
+    /// 27 entries get ui_meta — 7 Layout + 5 Slot List (autohide toggle +
     /// collapsed-appearance + hidden-height + grip + scrollbar visibility) +
-    /// 1 Views + 1 Appearance (icon set) + 4 Metadata Strip + 5 Artwork Column
+    /// 1 Views + 1 Appearance (icon set) + 2 Player Bar (the two seek bar
+    /// styles) + 4 Metadata Strip + 5 Artwork Column
     /// (mode dropdown + cover art dropdown + cover pane fit dropdown +
     /// auto-max-pct slider + vertical-height slider) + 2 Theater (controls + fills the screen). The
     /// mini-player show-volume/show-modes toggles and the 8 ToggleSet sub-keys
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_twenty_six_rows() {
+    fn build_interface_tab_settings_items_emits_twenty_seven_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 26);
+        assert_eq!(entries.len(), 27);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1014,7 +1034,8 @@ mod tests {
         assert!(keys.contains(&"general.mini_player_show_artwork"));
         assert!(keys.contains(&"general.number_keys_follow_tab_order"));
         assert!(keys.contains(&"general.cover_pane_fit"));
-        assert_eq!(keys.len(), 38);
+        assert!(keys.contains(&"general.lock_pane_sizes"));
+        assert_eq!(keys.len(), 39);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated

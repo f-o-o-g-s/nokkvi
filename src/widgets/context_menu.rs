@@ -347,6 +347,35 @@ pub(crate) fn strip_entries(has_local_path: bool) -> Vec<StripContextEntry> {
     )
 }
 
+/// One row of a strip menu: an action on the playing song, or, on the
+/// Metadata Strip pane's menu only, a row of the pane's settings.
+#[derive(Debug, Clone)]
+pub(crate) enum StripMenuRow<Message> {
+    Action(StripContextEntry),
+    Setting(PanelMenuEntry<Message>),
+}
+
+/// The rows of a strip menu: the playing song's actions (none while a
+/// station plays), then `settings`, the groups of the pane's settings. The
+/// strip on a bar and the Track Info panel pass no settings.
+pub(crate) fn strip_menu_rows<Message>(
+    is_radio: bool,
+    has_local_path: bool,
+    settings: Vec<Vec<PanelMenuEntry<Message>>>,
+) -> Vec<StripMenuRow<Message>> {
+    let actions = if is_radio {
+        Vec::new()
+    } else {
+        strip_entries(has_local_path)
+    };
+    let settings = join_panel_groups_under(!actions.is_empty(), settings);
+    actions
+        .into_iter()
+        .map(StripMenuRow::Action)
+        .chain(settings.into_iter().map(StripMenuRow::Setting))
+        .collect()
+}
+
 /// Render a strip context menu entry.
 /// `is_starred`: whether the currently playing track is starred.
 pub(crate) fn strip_entry_view<'a, Message: Clone + 'a>(
@@ -519,7 +548,8 @@ pub(crate) struct PanelMenuEntry<Message> {
 pub(crate) enum PanelMenuMark {
     /// The entry's icon: an action.
     Icon,
-    /// A check box, ticked on the choice in force: one of a set of choices.
+    /// A check box: one of a set of choices, ticked on the one in force, or
+    /// an on/off setting, ticked while it is on.
     Choice(bool),
 }
 
@@ -533,6 +563,9 @@ pub(crate) enum PanelMenuLead {
     Divider,
     /// A divider and the group's title.
     Title(&'static str),
+    /// The group's title alone: a titled group that opens the menu has
+    /// nothing above it to divide from.
+    Heading(&'static str),
 }
 
 impl<Message> PanelMenuEntry<Message> {
@@ -600,6 +633,32 @@ impl<Message> PanelMenuEntry<Message> {
             },
             message,
             mark: PanelMenuMark::Choice(active),
+            lead: PanelMenuLead::None,
+        }
+    }
+
+    /// A check-box row: one choice of a setting (`checked` on the one in
+    /// force) or an on/off setting (`checked` while it is on). `label` is
+    /// the Settings row's own word for it.
+    pub(crate) fn check(label: &'static str, checked: bool, message: Message) -> Self {
+        Self {
+            // A check row draws its check box; the icon is unused.
+            icon: super::checkbox_glyph::CHECK_SVG_PATH,
+            label,
+            message,
+            mark: PanelMenuMark::Choice(checked),
+            lead: PanelMenuLead::None,
+        }
+    }
+
+    /// "Reset to Defaults": put every setting the menu lists back to its
+    /// default.
+    pub(crate) fn reset_to_defaults(message: Message) -> Self {
+        Self {
+            icon: "assets/icons/rotate-ccw.svg",
+            label: "Reset to Defaults",
+            message,
+            mark: PanelMenuMark::Icon,
             lead: PanelMenuLead::None,
         }
     }
@@ -713,6 +772,7 @@ impl<Message> PanelMenuEntry<Message> {
             PanelMenuLead::Title(title) => {
                 column![menu_separator(), menu_group_title(title), row].boxed()
             }
+            PanelMenuLead::Heading(title) => column![menu_group_title(title), row].boxed(),
         }
     }
 }
@@ -720,20 +780,35 @@ impl<Message> PanelMenuEntry<Message> {
 /// Join panel-menu `groups` into one entry list, a divider above the first
 /// entry of every group but the first. An empty group is skipped, and a
 /// group whose first entry already carries a title keeps it (the title draws
-/// the divider).
+/// the divider; a titled group that opens the menu keeps the title alone).
 pub(crate) fn join_panel_groups<Message>(
+    groups: Vec<Vec<PanelMenuEntry<Message>>>,
+) -> Vec<PanelMenuEntry<Message>> {
+    join_panel_groups_under(false, groups)
+}
+
+/// [`join_panel_groups`] for groups that go under other rows of a menu
+/// (`rows_above`: the strip's song actions over the Metadata Strip pane's
+/// settings), so the first group is divided from them too.
+pub(crate) fn join_panel_groups_under<Message>(
+    rows_above: bool,
     groups: Vec<Vec<PanelMenuEntry<Message>>>,
 ) -> Vec<PanelMenuEntry<Message>> {
     let mut entries: Vec<PanelMenuEntry<Message>> = Vec::new();
     for group in groups {
-        let first_of_menu = entries.is_empty();
+        let first_of_menu = !rows_above && entries.is_empty();
         for (index, mut entry) in group.into_iter().enumerate() {
             if index == 0 {
                 entry.lead = match (first_of_menu, entry.lead) {
                     // The menu's first row has nothing above it to divide from.
-                    (true, _) => PanelMenuLead::None,
-                    (false, PanelMenuLead::None) => PanelMenuLead::Divider,
-                    (false, lead @ (PanelMenuLead::Divider | PanelMenuLead::Title(_))) => lead,
+                    (true, PanelMenuLead::None | PanelMenuLead::Divider) => PanelMenuLead::None,
+                    (true, PanelMenuLead::Title(title) | PanelMenuLead::Heading(title)) => {
+                        PanelMenuLead::Heading(title)
+                    }
+                    (false, PanelMenuLead::None | PanelMenuLead::Divider) => PanelMenuLead::Divider,
+                    (false, PanelMenuLead::Title(title) | PanelMenuLead::Heading(title)) => {
+                        PanelMenuLead::Title(title)
+                    }
                 };
             }
             entries.push(entry);
@@ -965,6 +1040,7 @@ pub(crate) fn wrap_strip_context_menu<'a, Message: Clone + 'a>(
         open_state,
         on_action,
         on_set_open_menu,
+        Vec::new(),
     )
 }
 
@@ -972,9 +1048,15 @@ pub(crate) fn wrap_strip_context_menu<'a, Message: Clone + 'a>(
 /// surface that shows the playing track (the pane layout's Track Info
 /// panel) can be on screen beside the strip, and two menus under one id
 /// would both open on one right-click.
+///
+/// `settings` are the groups of settings the surface's own menu lists under
+/// the song's actions (the Metadata Strip pane; empty elsewhere). A surface
+/// that lists some keeps its menu while a station plays, with the settings
+/// alone.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the strip menu's inputs plus the id; a struct would only rename the list"
+    reason = "the strip menu's inputs plus the id and the pane's settings; a struct would only \
+              rename the list"
 )]
 pub(crate) fn wrap_strip_context_menu_as<'a, Message: Clone + 'a>(
     id: crate::app_message::ContextMenuId,
@@ -985,15 +1067,20 @@ pub(crate) fn wrap_strip_context_menu_as<'a, Message: Clone + 'a>(
     open_state: (bool, Option<Point>),
     on_action: fn(StripContextEntry) -> Message,
     on_set_open_menu: fn(Option<crate::app_message::OpenMenu>) -> Message,
+    settings: Vec<Vec<PanelMenuEntry<Message>>>,
 ) -> Element<'a, Message> {
-    if is_radio {
+    let rows = strip_menu_rows(is_radio, has_local_path, settings);
+    if rows.is_empty() {
         return base;
     }
     let (is_open, position) = open_state;
     context_menu(
         base,
-        strip_entries(has_local_path),
-        move |entry, length| strip_entry_view(entry, length, is_starred, on_action),
+        rows,
+        move |row, length| match row {
+            StripMenuRow::Action(entry) => strip_entry_view(entry, length, is_starred, on_action),
+            StripMenuRow::Setting(entry) => entry.view(),
+        },
         is_open,
         position,
         move |position| match position {
@@ -1782,11 +1869,26 @@ mod tests {
         assert_eq!(entries[3].mark, PanelMenuMark::Choice(false));
         assert_eq!(entries[0].mark, PanelMenuMark::Icon);
 
-        // A titled group that opens the menu has nothing above it.
-        let alone = join_panel_groups(vec![vec![
-            PanelMenuEntry::cover_fit(CoverPaneFit::Native, true, 1)
-                .starts_titled_group("Cover Fit"),
-        ]]);
-        assert_eq!(alone[0].lead, PanelMenuLead::None);
+        // A titled group that opens the menu has nothing above it to divide
+        // from, and keeps its title.
+        let alone = || {
+            vec![vec![
+                PanelMenuEntry::cover_fit(CoverPaneFit::Native, true, 1)
+                    .starts_titled_group("Cover Fit"),
+            ]]
+        };
+        assert_eq!(
+            join_panel_groups(alone())[0].lead,
+            PanelMenuLead::Heading("Cover Fit")
+        );
+        // Under other rows of a menu, the first group is divided from them.
+        assert_eq!(
+            join_panel_groups_under(true, alone())[0].lead,
+            PanelMenuLead::Title("Cover Fit")
+        );
+        assert_eq!(
+            join_panel_groups_under(true, vec![vec![PanelMenuEntry::next_preset(1)]])[0].lead,
+            PanelMenuLead::Divider
+        );
     }
 }

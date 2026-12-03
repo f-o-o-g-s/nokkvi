@@ -331,9 +331,6 @@ impl Nokkvi {
         // The real minimums are per pane, already in the splits' ratios
         // (`fit_panes`); the widget's own is only a floor.
         .min_size(PANE_GRID_MIN)
-        // No leeway: the gap between two panes is the whole grab strip, so a
-        // press on a pane's own edge (its scrollbar) never starts a resize.
-        .on_resize(0.0, |event| Message::Layout(LayoutMessage::Resized(event)))
         .style(|_theme| pane_grid::Style {
             hovered_region: pane_grid::Highlight {
                 background: iced::Color {
@@ -356,6 +353,16 @@ impl Nokkvi {
                 width: PANE_SPACING,
             },
         });
+        // With Lock Pane Sizes on, a gap resizes only while the editor is
+        // open: without the handler the widget draws no split highlight,
+        // shows no resize cursor and picks no split. It is a property of the
+        // grid, so the lock rebuilds no pane's widgets.
+        if self.pane_gaps_resize() {
+            // No leeway: the gap between two panes is the whole grab strip,
+            // so a press on a pane's own edge (its scrollbar) never starts a
+            // resize.
+            grid = grid.on_resize(0.0, |event| Message::Layout(LayoutMessage::Resized(event)));
+        }
         if editing {
             grid = grid.on_drag(|event| Message::Layout(LayoutMessage::Dragged(event)));
         }
@@ -527,6 +534,9 @@ impl Nokkvi {
             open_state,
             Message::StripContextAction,
             Message::SetOpenMenu,
+            // The strip's menu as it is on the bars: this panel lists no
+            // settings.
+            self.pane_setting_menu(PanelKind::TrackInfo),
         )
     }
 
@@ -611,6 +621,9 @@ impl Nokkvi {
             open_state,
             Message::StripContextAction,
             Message::SetOpenMenu,
+            // Under the song's actions: the strip's own settings, which this
+            // pane's menu alone lists.
+            self.pane_setting_menu(PanelKind::MetadataStrip),
         )
     }
 

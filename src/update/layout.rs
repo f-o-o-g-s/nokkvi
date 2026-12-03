@@ -927,6 +927,13 @@ impl Nokkvi {
             .all(|chrome| self.chrome_place(chrome) == chrome_home(chrome))
     }
 
+    /// Whether a drag on the gap between two panes resizes them: always,
+    /// or, with Lock Pane Sizes on, only while the layout editor is open.
+    /// The grid's `on_resize` and the `Resized` handler both read it.
+    pub(crate) fn pane_gaps_resize(&self) -> bool {
+        self.layout.editing || !self.settings.lock_pane_sizes
+    }
+
     /// Whether the bars carry their drag handles: the editor is open and the
     /// pane grid is what is drawn.
     pub(crate) fn chrome_handles_shown(&self) -> bool {
@@ -1782,6 +1789,11 @@ impl Nokkvi {
             LayoutMessage::PaneClicked(pane) => self.handle_pane_clicked(pane),
             LayoutMessage::FocusNeighbour(direction) => self.handle_focus_neighbour(direction),
             LayoutMessage::Resized(event) => {
+                // A step of a drag that began before the lock went on (or
+                // before the editor closed) moves nothing and arms no save.
+                if !self.pane_gaps_resize() {
+                    return Task::none();
+                }
                 // Where the user put the divider is the split's intent; the
                 // panes' minimums hold it back where it would squeeze one
                 // (`fit_panes`), so it stops at the limit and no further.
@@ -2003,19 +2015,10 @@ impl Nokkvi {
                 self.track_info.land(&song_id, rows);
                 Task::none()
             }
-            LayoutMessage::SetCoverFit(fit) => {
-                use nokkvi_data::types::player_settings::CoverPaneFit;
-                self.open_menu = None;
-                // The Settings row's own path: saved, and mirrored into the
-                // theme the panes draw from, on this frame.
-                self.handle_settings_general(
-                    "general.cover_pane_fit".to_string(),
-                    crate::views::settings::items::SettingValue::Enum {
-                        val: fit.as_label().to_string(),
-                        options: CoverPaneFit::LABELS.to_vec(),
-                    },
-                )
+            LayoutMessage::SetPaneSetting(setting, value) => {
+                self.handle_set_pane_setting(setting, value)
             }
+            LayoutMessage::ResetPaneSettings(panel) => self.handle_reset_pane_settings(panel),
             LayoutMessage::ChromeGrabbed(chrome) => {
                 if self.chrome_handles_shown() && Self::chrome_movable(chrome) {
                     self.layout.carrying = Some(Carried::Bar(chrome));

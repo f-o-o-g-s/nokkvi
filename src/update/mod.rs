@@ -76,6 +76,7 @@ mod mpris;
 mod navigation;
 mod notifications;
 pub(crate) mod nsp_import;
+pub(crate) mod pane_settings;
 mod pending_expand_resolve;
 mod playback;
 mod player_bar;

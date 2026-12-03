@@ -57,6 +57,7 @@ mod navigation_macros;
 mod navigation;
 mod notifications;
 mod page_loader;
+mod pane_settings;
 mod playback;
 mod playlist_artwork;
 mod playlist_favourites;

@@ -1163,9 +1163,16 @@ pub enum LayoutMessage {
         iced::widget::pane_grid::Pane,
         nokkvi_data::types::pane_layout::PanelKind,
     ),
-    /// Set how the Cover and Now Playing panes size the cover (the Cover
-    /// Pane Fit setting, from a cover pane's right-click menu).
-    SetCoverFit(nokkvi_data::types::player_settings::CoverPaneFit),
+    /// A row of a pane's right-click menu set one of the settings the menu
+    /// lists (`update/pane_settings.rs`): the cover's fit, the lyrics' look,
+    /// the visualizer's mode, the strip's fields.
+    SetPaneSetting(
+        crate::update::pane_settings::PaneSetting,
+        crate::update::pane_settings::PaneSettingValue,
+    ),
+    /// A pane menu's "Reset to Defaults": every setting that panel's menu
+    /// lists goes back to its default.
+    ResetPaneSettings(nokkvi_data::types::pane_layout::PanelKind),
     /// Replace the layout with a built-in one, by its key.
     ApplyPreset(&'static str),
     /// Open or close the layout editor.

@@ -2958,6 +2958,8 @@ mod mode_descriptor_tests {
             assert_eq!(d.face, ModeFace::Icon(icon), "icon for {mode:?}");
             assert_eq!(d.tooltip, label, "tooltip for {mode:?}");
             assert_eq!(d.kebab_label, label, "kebab_label for {mode:?}");
+            // The Visualizer pane's menu lists the modes under the same names.
+            assert_eq!(label, format!("Visualizer: {}", mode.label()));
             assert!(matches!(d.message, PlayerBarMessage::CycleVisualization));
         }
     }

@@ -841,6 +841,61 @@ fn a_divider_drag_is_saved_once_it_rests() {
     assert_eq!(app.settings.pane_layout, "row(70, main, queue)");
 }
 
+// ============================================================================
+// Lock Pane Sizes
+// ============================================================================
+
+#[test]
+fn the_gaps_between_panes_drag_at_any_time_by_default() {
+    let app = app_with_layout(View::Albums, "row(50, main, queue)");
+    assert!(!app.settings.lock_pane_sizes, "the lock ships off");
+    assert!(!nokkvi_data::types::settings::PersistedPlayerSettings::default().lock_pane_sizes);
+    assert!(app.pane_gaps_resize());
+}
+
+#[test]
+fn locked_pane_sizes_move_only_in_the_layout_editor() {
+    let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
+    let split = *app.layout.grid.layout().splits().next().expect("one split");
+    let drag = |app: &mut crate::Nokkvi, ratio: f32| {
+        let _ = app.update(Message::Layout(LayoutMessage::Resized(ResizeEvent {
+            split,
+            ratio,
+        })));
+    };
+    app.settings.lock_pane_sizes = true;
+
+    // The editor closed: the gap is not a handle, and a resize that arrives
+    // anyway (one already on its way when the lock went on) moves nothing
+    // and arms no save.
+    assert!(!app.pane_gaps_resize());
+    let generation = app.layout.resize_generation;
+    drag(&mut app, 0.7);
+    assert_eq!(app.layout.layout().to_spec(), "row(50, main, queue)");
+    assert_eq!(app.layout.split_ratio(split), Some(0.5));
+    assert_eq!(app.layout.resize_generation, generation);
+
+    // The editor open: the gaps resize as ever.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert!(app.layout.editing);
+    assert!(app.pane_gaps_resize());
+    drag(&mut app, 0.7);
+    assert_eq!(app.layout.layout().to_spec(), "row(70, main, queue)");
+
+    // Done: the panes keep the sizes the editor gave them.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert!(!app.layout.editing);
+    assert!(!app.pane_gaps_resize());
+    drag(&mut app, 0.3);
+    assert_eq!(app.layout.layout().to_spec(), "row(70, main, queue)");
+
+    // The lock off again: back to dragging at any time.
+    app.settings.lock_pane_sizes = false;
+    assert!(app.pane_gaps_resize());
+    drag(&mut app, 0.3);
+    assert_eq!(app.layout.layout().to_spec(), "row(30, main, queue)");
+}
+
 #[test]
 fn a_carried_pane_is_let_go_when_its_grid_leaves_the_screen() {
     use iced::widget::pane_grid::DragEvent;
@@ -2849,6 +2904,23 @@ fn a_layout_never_holds_more_panels_than_a_saved_one_may() {
 // The cover panes' own fit
 // ============================================================================
 
+/// The Cover Fit rows of `surface`'s right-click menu.
+fn cover_fit_rows(
+    surface: crate::update::layout::PlayingSurface,
+) -> Vec<crate::widgets::context_menu::PanelMenuEntry<Message>> {
+    use crate::update::pane_settings::PaneSetting;
+    test_app()
+        .playing_panel_menu(surface, false)
+        .into_iter()
+        .filter(|entry| {
+            matches!(
+                entry.message,
+                Message::Layout(LayoutMessage::SetPaneSetting(PaneSetting::CoverFit, _))
+            )
+        })
+        .collect()
+}
+
 #[test]
 fn a_cover_pane_follows_the_cover_pane_fit_and_theater_the_artwork_column() {
     use nokkvi_data::types::player_settings::{ArtworkColumnMode, ArtworkCover, CoverPaneFit};
@@ -2874,7 +2946,7 @@ fn a_cover_pane_follows_the_cover_pane_fit_and_theater_the_artwork_column() {
     ];
     // Each pane that shows the cover lists the three fits, the one in force
     // checked; the others' menus do not.
-    let entries = crate::Nokkvi::cover_fit_entries(PlayingSurface::Cover);
+    let entries = cover_fit_rows(PlayingSurface::Cover);
     use crate::widgets::context_menu::{PanelMenuLead, PanelMenuMark};
     let checked: Vec<bool> = entries
         .iter()
@@ -2887,12 +2959,12 @@ fn a_cover_pane_follows_the_cover_pane_fit_and_theater_the_artwork_column() {
         PlayingSurface::Visualizer,
         PlayingSurface::Lyrics,
     ]
-    .map(|surface| crate::Nokkvi::cover_fit_entries(surface).len());
+    .map(|surface| cover_fit_rows(surface).len());
     // A Now Playing pane with its cover hidden has no cover to fit.
     crate::theme::set_artwork_cover(ArtworkCover::HideEverywhere);
     let hidden = (
-        crate::Nokkvi::cover_fit_entries(PlayingSurface::NowPlaying).len(),
-        crate::Nokkvi::cover_fit_entries(PlayingSurface::Cover).len(),
+        cover_fit_rows(PlayingSurface::NowPlaying).len(),
+        cover_fit_rows(PlayingSurface::Cover).len(),
         shape(PlayingSurface::NowPlaying),
     );
 
@@ -2931,11 +3003,20 @@ fn the_covers_menu_sends_its_fit() {
 
     use crate::update::layout::PlayingSurface;
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let entries = crate::Nokkvi::cover_fit_entries(PlayingSurface::Cover);
+    use crate::update::pane_settings::{PaneSetting, PaneSettingValue};
+    let entries = cover_fit_rows(PlayingSurface::Cover);
+    // Each row sends its fit under the Settings row's word for it, which is
+    // what the Settings row's own write carries.
     let sent: Vec<CoverPaneFit> = entries
         .into_iter()
         .map(|entry| match entry.message {
-            Message::Layout(LayoutMessage::SetCoverFit(fit)) => fit,
+            Message::Layout(LayoutMessage::SetPaneSetting(
+                PaneSetting::CoverFit,
+                PaneSettingValue::Choice(label),
+            )) => {
+                assert!(CoverPaneFit::LABELS.contains(&label), "{label}");
+                CoverPaneFit::from_label(label)
+            }
             other => panic!("a fit entry sent {other:?}"),
         })
         .collect();

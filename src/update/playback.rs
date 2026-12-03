@@ -2463,10 +2463,21 @@ impl Nokkvi {
     }
 
     pub(crate) fn handle_cycle_visualization(&mut self) -> Task<Message> {
-        let prev = self.settings.visualization_mode;
-        self.settings.visualization_mode = prev.next();
+        self.set_visualization_mode(self.settings.visualization_mode.next())
+    }
 
-        let mode = self.settings.visualization_mode;
+    /// Switch the visualizer to `mode`, on this frame, and save it: the one
+    /// writer behind the player bar's button, its key and the Visualizer
+    /// pane's menu. Nothing for the mode already in force.
+    pub(crate) fn set_visualization_mode(
+        &mut self,
+        mode: nokkvi_data::types::player_settings::VisualizationMode,
+    ) -> Task<Message> {
+        let prev = self.settings.visualization_mode;
+        if prev == mode {
+            return Task::none();
+        }
+        self.settings.visualization_mode = mode;
         self.milkdrop_mode_edge(prev, mode);
         let active = self.visualizer_feed_wanted();
 

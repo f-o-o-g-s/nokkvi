@@ -22,6 +22,42 @@ pub enum VisualizationMode {
 }
 
 impl VisualizationMode {
+    /// Every mode, in the order `next()` cycles through them.
+    pub const ALL: [Self; 5] = [
+        Self::Off,
+        Self::Bars,
+        Self::Lines,
+        Self::Scope,
+        Self::Milkdrop,
+    ];
+
+    /// Every mode's name, in the order of [`Self::ALL`]: the choices a menu
+    /// lists for the mode.
+    pub const LABELS: &'static [&'static str] = &[
+        Self::Off.label(),
+        Self::Bars.label(),
+        Self::Lines.label(),
+        Self::Scope.label(),
+        Self::Milkdrop.label(),
+    ];
+
+    /// The mode's name as the UI shows it (the player bar's visualizer
+    /// button reads "Visualizer: <name>"). `Lines` is shown as Waveform.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Bars => "Bars",
+            Self::Lines => "Waveform",
+            Self::Scope => "Scope",
+            Self::Milkdrop => "MilkDrop",
+        }
+    }
+
+    /// The mode a [`Self::label`] names; `None` for any other text.
+    pub fn from_label(label: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.label() == label)
+    }
+
     /// Cycle to the next visualization mode.
     pub fn next(self) -> Self {
         match self {
@@ -57,6 +93,27 @@ mod tests {
         assert_eq!(VisualizationMode::Lines.next(), VisualizationMode::Scope);
         assert_eq!(VisualizationMode::Scope.next(), VisualizationMode::Milkdrop);
         assert_eq!(VisualizationMode::Milkdrop.next(), VisualizationMode::Off);
+    }
+
+    /// A menu lists the modes in the order the button cycles them, each
+    /// under its own name, and a name leads back to its mode.
+    #[test]
+    fn the_modes_are_listed_in_cycle_order_under_their_names() {
+        let mut mode = VisualizationMode::Off;
+        for listed in VisualizationMode::ALL {
+            assert_eq!(listed, mode);
+            mode = mode.next();
+        }
+        assert_eq!(mode, VisualizationMode::Off, "the list is the whole cycle");
+        let labels: Vec<&str> = VisualizationMode::ALL
+            .into_iter()
+            .map(VisualizationMode::label)
+            .collect();
+        assert_eq!(labels, VisualizationMode::LABELS);
+        for listed in VisualizationMode::ALL {
+            assert_eq!(VisualizationMode::from_label(listed.label()), Some(listed));
+        }
+        assert_eq!(VisualizationMode::from_label("bars"), None);
     }
 
     #[test]

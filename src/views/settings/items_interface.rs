@@ -1,8 +1,8 @@
 //! Interface tab setting entries — navigation, lists, player bar, font, and
 //! metadata strip.
 //!
-//! 26 rows come from `define_settings!` via `build_interface_tab_settings_items`
-//! (3 Navigation + 7 Slot List + 3 Player Bar + 1 Font & Icons (`icon_set`) +
+//! 27 rows come from `define_settings!` via `build_interface_tab_settings_items`
+//! (4 Navigation + 7 Slot List + 3 Player Bar + 1 Font & Icons (`icon_set`) +
 //! 5 Metadata Strip + 5 Artwork Column: mode dropdown, `artwork_cover`
 //! dropdown, `cover_pane_fit` dropdown, `artwork_auto_max_pct` slider,
 //! `artwork_vertical_height_pct` slider + 2 Theater: `theater_controls` dropdown,
@@ -97,6 +97,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
             "Press Enter",
             "Press Enter",
         ),
+        macro_rows.take("general.lock_pane_sizes"),
         // --- Slot List ---
         SettingsEntry::Header {
             label: "Slot List",
