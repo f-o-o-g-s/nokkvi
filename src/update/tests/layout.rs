@@ -4585,3 +4585,32 @@ fn a_fixed_side_goes_with_its_split_when_the_panes_change() {
     assert!(app.layout.fixed.is_empty());
     assert!(app.layout.layout().is_default());
 }
+
+#[test]
+fn a_rule_can_put_the_plain_single_view_on_screen_and_give_the_panes_back() {
+    let wide = "row(26, queue, row(60, main, col(55, cover, lyrics)))";
+    let mut app = app_with_layout(View::Albums, wide);
+    app.settings.pane_layout = wide.to_string();
+    app.layout.saved_spec = wide.to_string();
+    // The classic layout, saved under a name, for a narrow window; a
+    // cover-over-list one for a tall window.
+    app.settings.saved_layouts = vec![
+        "Plain: main".to_string(),
+        "Tall: col(40, cover, main)".to_string(),
+    ];
+    app.settings.layout_rules = vec!["portrait: Tall".to_string(), "w<=900: Plain".to_string()];
+
+    resize_and_settle(&mut app, 860.0, 700.0);
+    assert!(app.layout.layout().is_default());
+    assert!(!app.layout_active());
+    assert_eq!(app.views_on_screen(), vec![View::Albums]);
+    assert_eq!(app.settings.pane_layout, wide);
+
+    resize_and_settle(&mut app, 700.0, 1200.0);
+    assert_eq!(app.layout.layout().to_spec(), "col(40, cover, main)");
+    assert_eq!(app.layout.auto.active.as_deref(), Some("Tall"));
+
+    resize_and_settle(&mut app, 1700.0, 900.0);
+    assert_eq!(app.layout.layout().to_spec(), wide);
+    assert_eq!(app.layout.auto.active, None);
+}
