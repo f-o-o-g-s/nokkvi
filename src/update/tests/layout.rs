@@ -297,6 +297,224 @@ fn a_window_too_small_for_the_panes_shows_the_focused_view_alone() {
 }
 
 // ============================================================================
+// Auto's artwork column never stacks over a list in a pane
+// ============================================================================
+
+/// The theme lock, with the artwork column on Auto at its shipped sizes.
+fn auto_artwork_column() -> parking_lot::MutexGuard<'static, ()> {
+    use nokkvi_data::types::player_settings::ArtworkColumnMode;
+
+    let guard = crate::theme::THEME_MODE_LOCK.lock();
+    crate::theme::set_artwork_column_mode(ArtworkColumnMode::Auto);
+    crate::theme::set_artwork_auto_max_pct(0.40);
+    guard
+}
+
+/// Whether Auto stacks a cover over the list of a page that fills a `width`
+/// x `height` content area: the fallback a pane never takes.
+fn auto_stacks(width: f32, height: f32) -> bool {
+    use crate::widgets::base_slot_list_layout::{
+        ArtworkBleed, ArtworkOrientation, BaseSlotListLayoutConfig, resolve_artwork_layout,
+    };
+
+    resolve_artwork_layout(&BaseSlotListLayoutConfig {
+        window_width: width,
+        window_height: height,
+        show_artwork_column: true,
+        slot_list_chrome: 0.0,
+        bleed: ArtworkBleed::NONE,
+        in_pane: false,
+    })
+    .is_some_and(|layout| layout.orientation == ArtworkOrientation::Vertical)
+}
+
+/// The count a list renders at `height` under `chrome`.
+fn slots(height: f32, chrome: f32) -> usize {
+    crate::widgets::slot_list::SlotListConfig::with_dynamic_slots(height, chrome).slot_count
+}
+
+#[test]
+fn a_queue_in_a_narrow_pane_never_stacks_its_cover() {
+    use crate::views::queue::view::{queue_chrome_height, queue_effective_chrome};
+
+    let _guard = auto_artwork_column();
+    let mut app = app_with_layout(View::Albums, "row(70, main, queue)");
+    let _ = app.handle_window_resized(1700.0, 1300.0);
+    assert!(app.layout_active());
+
+    let inputs = app.queue_chrome_inputs();
+    assert!(
+        auto_stacks(inputs.pane_width, inputs.window_height),
+        "setup: a view filling a box this tall and narrow stacks its cover"
+    );
+    assert!(inputs.in_pane);
+    // No stacked cover in the chrome the render budgets...
+    let chrome = queue_chrome_height(&inputs);
+    assert_eq!(queue_effective_chrome(&inputs), chrome);
+    let rendered = slots(inputs.window_height, chrome);
+    assert!(
+        slots(inputs.window_height, chrome + inputs.pane_width) < rendered,
+        "setup: a stacked cover would have cost rows"
+    );
+    // ...and the stored count is the rendered one.
+    assert_eq!(app.queue_page.common.slot_list.slot_count, rendered);
+}
+
+#[test]
+fn a_library_page_in_a_narrow_pane_never_stacks_its_cover() {
+    let _guard = auto_artwork_column();
+    let mut app = app_with_layout(View::Queue, "row(70, main, albums)");
+    let _ = app.handle_window_resized(1700.0, 1300.0);
+    assert!(app.layout_active());
+
+    let chrome = app.library_page_chrome(crate::app_view::LibraryPage::Albums);
+    assert!(
+        auto_stacks(chrome.pane_width, chrome.pane_height),
+        "setup: a view filling a box this tall and narrow stacks its cover"
+    );
+    assert!(chrome.in_pane);
+    assert_eq!(chrome.effective(), chrome.height());
+    let rendered = slots(chrome.pane_height, chrome.height());
+    assert!(
+        slots(chrome.pane_height, chrome.height() + chrome.pane_width) < rendered,
+        "setup: a stacked cover would have cost rows"
+    );
+    assert_eq!(chrome.slot_count(), rendered);
+    assert_eq!(app.albums_page.common.slot_list.slot_count, rendered);
+}
+
+#[test]
+fn the_default_layout_still_stacks_a_cover_in_a_tall_narrow_window() {
+    use crate::views::queue::view::{queue_chrome_height, queue_effective_chrome};
+
+    let _guard = auto_artwork_column();
+    let mut app = test_app();
+    app.screen = crate::Screen::Home;
+    app.current_view = View::Albums;
+    app.sync_main_view();
+    let _ = app.handle_window_resized(500.0, 1500.0);
+    assert!(!app.layout_active());
+
+    let chrome = app.library_page_chrome(crate::app_view::LibraryPage::Albums);
+    assert!(!chrome.in_pane);
+    assert!(
+        chrome.effective() > chrome.height(),
+        "the cover is stacked over the list, as it was before the panes"
+    );
+    assert_eq!(
+        app.albums_page.common.slot_list.slot_count,
+        chrome.slot_count()
+    );
+
+    let inputs = app.queue_chrome_inputs();
+    assert!(!inputs.in_pane);
+    assert!(queue_effective_chrome(&inputs) > queue_chrome_height(&inputs));
+}
+
+#[test]
+fn the_editor_open_on_the_default_layout_keeps_the_stacked_cover() {
+    let _guard = auto_artwork_column();
+    let mut app = test_app();
+    app.screen = crate::Screen::Home;
+    app.current_view = View::Albums;
+    app.sync_main_view();
+    let _ = app.handle_window_resized(500.0, 1500.0);
+
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    // The grid is drawn, around the one view the window showed anyway.
+    assert!(app.layout.editing);
+    assert!(app.layout_active());
+    assert!(app.view_pane_box(View::Albums).is_some());
+
+    let chrome = app.library_page_chrome(crate::app_view::LibraryPage::Albums);
+    assert!(!chrome.in_pane);
+    assert!(
+        chrome.effective() > chrome.height(),
+        "opening the editor must not flip the cover away"
+    );
+    assert_eq!(
+        app.albums_page.common.slot_list.slot_count,
+        chrome.slot_count()
+    );
+}
+
+#[test]
+fn a_view_filling_a_window_too_small_for_the_panes_still_stacks_its_cover() {
+    let _guard = auto_artwork_column();
+    let mut app = app_with_layout(View::Albums, "row(50, main, row(50, queue, artists))");
+    assert!(
+        app.library_page_chrome(crate::app_view::LibraryPage::Albums)
+            .in_pane
+    );
+
+    // Three columns need three minimum widths: the focused view has the
+    // content area to itself.
+    let _ = app.handle_window_resized(380.0, 1300.0);
+    assert!(!app.layout_active());
+
+    let chrome = app.library_page_chrome(crate::app_view::LibraryPage::Albums);
+    assert!(!chrome.in_pane);
+    assert!(chrome.effective() > chrome.height());
+    assert_eq!(
+        app.albums_page.common.slot_list.slot_count,
+        chrome.slot_count()
+    );
+}
+
+#[test]
+fn the_browsing_panel_is_in_a_pane_only_where_the_queue_is() {
+    use crate::app_view::LibraryPage;
+
+    let _guard = auto_artwork_column();
+    let albums_tab = || {
+        Some(BrowsingPanel {
+            active_view: BrowsingView::Albums,
+        })
+    };
+
+    // The classic split view: both halves fill the content area between them.
+    let mut classic = test_app();
+    classic.screen = crate::Screen::Home;
+    classic.current_view = View::Queue;
+    classic.sync_main_view();
+    classic.browsing_panel = albums_tab();
+    let _ = classic.handle_window_resized(1200.0, 1500.0);
+    assert!(classic.split_view_active());
+    let chrome = classic.library_page_chrome(LibraryPage::Albums);
+    assert!(chrome.pane_width < classic.full_content_box().width);
+    assert!(!chrome.in_pane);
+    assert!(
+        chrome.effective() > chrome.height(),
+        "setup: the classic split view's tall, narrow library half stacks its cover"
+    );
+    assert_eq!(
+        classic.albums_page.common.slot_list.slot_count,
+        chrome.slot_count()
+    );
+    assert!(!classic.queue_chrome_inputs().in_pane);
+
+    // The same split inside the queue's pane of a custom layout.
+    let mut app = app_with_layout(View::Harbour, "row(50, main, queue)");
+    app.browsing_panel = albums_tab();
+    let _ = app.handle_window_resized(2400.0, 1500.0);
+    assert!(app.layout_active());
+    assert!(app.split_view_active());
+    let chrome = app.library_page_chrome(LibraryPage::Albums);
+    assert!(chrome.pane_width < app.view_box(View::Queue).width);
+    assert!(
+        auto_stacks(chrome.pane_width, chrome.pane_height),
+        "setup: a view filling a box this tall and narrow stacks its cover"
+    );
+    assert!(chrome.in_pane);
+    assert_eq!(chrome.effective(), chrome.height());
+    assert_eq!(
+        app.albums_page.common.slot_list.slot_count,
+        chrome.slot_count()
+    );
+    assert!(app.queue_chrome_inputs().in_pane);
+}
+
+// ============================================================================
 // Editing
 // ============================================================================
 

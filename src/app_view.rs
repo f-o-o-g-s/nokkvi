@@ -635,6 +635,8 @@ impl Nokkvi {
             show_artwork_column: true,
             slot_list_chrome: 0.0,
             bleed: ArtworkBleed::NONE,
+            // One view fills the content area here: the panes returned above.
+            in_pane: false,
         })?;
         match layout.orientation {
             ArtworkOrientation::Horizontal => {}
@@ -2300,6 +2302,8 @@ impl Nokkvi {
             // The Now Playing and Cover panels are the queue's artwork panel
             // in a pane of its own: with one on screen the queue draws none.
             show_artwork: !self.playing_cover_panel_on_screen(),
+            // The box the width and height above come from.
+            in_pane: self.view_box(View::Queue).in_pane,
         }
     }
 
@@ -2427,23 +2431,27 @@ impl Nokkvi {
             ),
             LibraryPage::Harbour => (false, view_menu_open(View::Harbour), false),
         };
-        let (pane_width, pane_height) = if self.library_page_in_browsing_pane(page) {
+        let (pane_width, pane_height, in_pane) = if self.library_page_in_browsing_pane(page) {
             // The browsing panel splits whatever the queue (or the editor,
-            // which fills the content area) renders in.
+            // which fills the content area) renders in, so its page is in a
+            // pane of a custom layout exactly where the queue is: never in
+            // the classic split view, nor in the zoomed one.
             let host = self.view_box(View::Queue);
             (
                 host.width * BROWSER_PANE_FRACTION,
                 host.height - crate::widgets::slot_list::TAB_BAR_HEIGHT,
+                host.in_pane,
             )
         } else {
             let host = page
                 .view()
                 .map_or_else(|| self.full_content_box(), |view| self.view_box(view));
-            (host.width, host.height)
+            (host.width, host.height, host.in_pane)
         };
         crate::widgets::slot_list::SlotListChrome {
             pane_width,
             pane_height,
+            in_pane,
             toolbar_collapsed: collapsible
                 && self
                     .library_page_common(page)

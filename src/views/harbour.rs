@@ -1608,6 +1608,7 @@ impl HarbourPage {
             show_artwork_column: true,
             slot_list_chrome,
             bleed: data.bleed,
+            in_pane: data.chrome.in_pane,
         };
 
         // While the very first shelf load is still in flight (no data yet, no

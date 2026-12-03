@@ -1701,6 +1701,11 @@ pub struct SlotListChrome {
     pub toolbar_collapsed: bool,
     /// Whether the multi-select column's select-all bar is showing.
     pub select_visible: bool,
+    /// Whether that pane is one of a custom layout's (`PaneBox::in_pane`):
+    /// Auto's artwork column then never stacks above the list
+    /// (`BaseSlotListLayoutConfig::in_pane`). The page's `view()` forwards it
+    /// into the config it builds, so the render and the count agree.
+    pub in_pane: bool,
 }
 
 impl SlotListChrome {
@@ -1722,8 +1727,9 @@ impl SlotListChrome {
 
         let chrome = self.height();
         // `bleed` and `slot_list_chrome` don't reach the vertical term
-        // (`resolve_artwork_layout` reads only the pane size, the show flag, and
-        // the theme atomics), so the render's bleed is moot here.
+        // (`resolve_artwork_layout` reads only the pane size, the show flag,
+        // the pane flag and the theme atomics), so the render's bleed is moot
+        // here.
         chrome
             + vertical_artwork_chrome(&BaseSlotListLayoutConfig {
                 window_width: self.pane_width,
@@ -1731,6 +1737,7 @@ impl SlotListChrome {
                 show_artwork_column: true,
                 slot_list_chrome: chrome,
                 bleed: crate::widgets::base_slot_list_layout::ArtworkBleed::NONE,
+                in_pane: self.in_pane,
             })
     }
 

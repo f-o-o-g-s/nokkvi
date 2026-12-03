@@ -118,6 +118,17 @@ pub(crate) struct BaseSlotListLayoutConfig {
     /// builds; `horizontal_layout` is the only reader. `NONE` in split-view
     /// and in the probe configs `home_view` resolves it from.
     pub bleed: ArtworkBleed,
+    /// Whether the page is drawn in a pane of a custom layout, beside other
+    /// panes (`PaneBox::in_pane`), and so lays out against that pane's box.
+    /// Auto mode then keeps its Horizontal column, where the pane is wide
+    /// enough for one, and never takes the Vertical fallback: that fallback
+    /// is for one view filling a tall, narrow window, and in a narrow pane
+    /// it stacked a pane-wide cover over the list, a cover the user never
+    /// placed. The Always modes, the two Vertical ones included, are the
+    /// user's own choice and ignore this. `false` wherever the page fills
+    /// the content area: the default layout (its open editor too), a window
+    /// too small for the panes, the zoomed split view, the playlist editor.
+    pub in_pane: bool,
 }
 
 /// How far the Horizontal artwork column runs past the chrome around the
@@ -186,9 +197,11 @@ pub(crate) enum ArtworkOrientation {
     /// Artwork in a column to the right of the slot list (default). Used by
     /// every mode except the Auto-mode portrait fallback.
     Horizontal,
-    /// Artwork stacked above the slot list. Auto mode only — triggered when
-    /// the horizontal candidate would leave < `MIN_SLOT_LIST_WIDTH` for the
-    /// list and the window is taller than it is wide.
+    /// Artwork stacked above the slot list: the Always Vertical modes, and
+    /// Auto's fallback when the horizontal candidate would leave
+    /// < `MIN_SLOT_LIST_WIDTH` for the list and the window is taller than it
+    /// is wide. A page in a pane of a custom layout never takes that
+    /// fallback (`BaseSlotListLayoutConfig::in_pane`).
     Vertical,
 }
 
@@ -206,7 +219,8 @@ pub(crate) struct ArtworkLayout {
 
 /// Resolve the artwork-panel layout from window size, view config, and the
 /// user's display-mode atomic. Returns `None` when the panel should not be
-/// shown (Never mode, Auto with neither horizontal nor vertical fit, or
+/// shown (Never mode, Auto with neither horizontal nor vertical fit, Auto
+/// in a pane of a custom layout without the horizontal fit, or
 /// `show_artwork_column = false`).
 pub(crate) fn resolve_artwork_layout(config: &BaseSlotListLayoutConfig) -> Option<ArtworkLayout> {
     if !config.show_artwork_column {
@@ -243,8 +257,10 @@ pub(crate) fn resolve_artwork_layout(config: &BaseSlotListLayoutConfig) -> Optio
             // the available width is just `window_width`. Only triggers
             // when the height-based square is at least that wide —
             // otherwise the panel would show `bg0_soft` letterbox bars,
-            // which looks awkward; hide instead.
-            if config.window_height > config.window_width {
+            // which looks awkward; hide instead. Never in a pane of a
+            // custom layout (`in_pane`): the fallback is for one view
+            // filling a tall, narrow window.
+            if !config.in_pane && config.window_height > config.window_width {
                 let inset_width = config.window_width.max(0.0);
                 let v_square_uncapped = (config.window_height * auto_max_pct).min(ARTWORK_MAX_SIZE);
 
@@ -1427,6 +1443,15 @@ mod tests {
             // artwork-resolution math only.
             slot_list_chrome: 0.0,
             bleed: ArtworkBleed::NONE,
+            in_pane: false,
+        }
+    }
+
+    /// [`cfg`] for a page drawn in a pane of a custom layout.
+    fn pane_cfg(w: f32, h: f32) -> BaseSlotListLayoutConfig {
+        BaseSlotListLayoutConfig {
+            in_pane: true,
+            ..cfg(w, h, true)
         }
     }
 
@@ -1499,6 +1524,69 @@ mod tests {
         assert_eq!(l.orientation, ArtworkOrientation::Vertical);
         assert!(matches!(l.panel_kind, PanelKind::Square));
         assert!((l.extent - 530.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn auto_in_a_pane_never_stacks_the_artwork() {
+        let _g = lock_atomics();
+        reset_atomics();
+        // The tall, skinny box that stacks a 530 px cover when one view
+        // fills the window: as a pane of a custom layout it shows none, and
+        // budgets no chrome for one.
+        assert!(resolve_artwork_layout(&pane_cfg(530.0, 1430.0)).is_none());
+        assert_eq!(vertical_artwork_chrome(&pane_cfg(530.0, 1430.0)), 0.0);
+        // Nor at a larger Auto size, which widens the boxes that stack.
+        theme::set_artwork_auto_max_pct(0.70);
+        assert!(resolve_artwork_layout(&cfg(766.0, 1370.0, true)).is_some());
+        assert!(resolve_artwork_layout(&pane_cfg(766.0, 1370.0)).is_none());
+        reset_atomics();
+    }
+
+    #[test]
+    fn auto_in_a_wide_pane_keeps_the_horizontal_column() {
+        let _g = lock_atomics();
+        reset_atomics();
+        let filling = resolve_artwork_layout(&cfg(1920.0, 1080.0, true)).expect("should show");
+        let in_pane = resolve_artwork_layout(&pane_cfg(1920.0, 1080.0)).expect("should show");
+        assert_eq!(in_pane.orientation, ArtworkOrientation::Horizontal);
+        assert_eq!(in_pane.extent, filling.extent);
+        assert_eq!(in_pane.panel_kind, filling.panel_kind);
+        // And hides, as it does in a window, where the column has no room.
+        assert!(resolve_artwork_layout(&pane_cfg(1100.0, 800.0)).is_none());
+    }
+
+    #[test]
+    fn the_always_modes_ignore_the_pane() {
+        let _g = lock_atomics();
+        reset_atomics();
+        // The user's own choice holds in a pane, the two Vertical modes
+        // included: the same tall, skinny box as the Auto case above.
+        for mode in [
+            ArtworkColumnMode::AlwaysVerticalNative,
+            ArtworkColumnMode::AlwaysVerticalStretched,
+        ] {
+            theme::set_artwork_column_mode(mode);
+            let filling = resolve_artwork_layout(&cfg(530.0, 1430.0, true)).expect("should show");
+            let in_pane = resolve_artwork_layout(&pane_cfg(530.0, 1430.0)).expect("should show");
+            assert_eq!(in_pane.orientation, ArtworkOrientation::Vertical);
+            assert_eq!(in_pane.extent, filling.extent);
+            assert_eq!(in_pane.panel_kind, filling.panel_kind);
+            assert_eq!(
+                vertical_artwork_chrome(&pane_cfg(530.0, 1430.0)),
+                filling.extent
+            );
+        }
+        for mode in [
+            ArtworkColumnMode::AlwaysNative,
+            ArtworkColumnMode::AlwaysStretched,
+        ] {
+            theme::set_artwork_column_mode(mode);
+            let filling = resolve_artwork_layout(&cfg(530.0, 1430.0, true)).expect("should show");
+            let in_pane = resolve_artwork_layout(&pane_cfg(530.0, 1430.0)).expect("should show");
+            assert_eq!(in_pane.orientation, ArtworkOrientation::Horizontal);
+            assert_eq!(in_pane.extent, filling.extent);
+        }
+        reset_atomics();
     }
 
     #[test]

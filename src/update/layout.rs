@@ -1090,6 +1090,9 @@ impl Nokkvi {
         Some(PaneBox {
             width: self.pane_body_width(pane, region),
             height: self.pane_body_height(pane, region) + Self::docked_chrome_height(),
+            // The default layout's one pane, drawn only under its open
+            // editor, is still the whole content area's view.
+            in_pane: !self.layout.is_single(),
         })
     }
 
@@ -1121,6 +1124,7 @@ impl Nokkvi {
         PaneBox {
             width: self.content_pane_width(),
             height: self.window.height,
+            in_pane: false,
         }
     }
 

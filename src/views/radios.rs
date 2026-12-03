@@ -332,6 +332,7 @@ impl RadiosPage {
             show_artwork_column: true, // station logos / remembered stream art
             slot_list_chrome,
             bleed: data.bleed,
+            in_pane: data.chrome.in_pane,
         };
 
         if data.loading {

@@ -150,6 +150,7 @@ impl ArtistsPage {
             show_artwork_column: true,
             slot_list_chrome,
             bleed: data.bleed,
+            in_pane: data.chrome.in_pane,
         };
 
         // If loading, show header with loading message

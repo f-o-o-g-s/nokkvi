@@ -78,6 +78,7 @@ All notable changes to this project will be documented in this file.
 - A Track Info pane with room lists the playing song's details under its name, the rows Get Info shows.
 - The Track Info details follow the playing song and refresh when its rating, favorite or play count changes.
 - For a radio station, Track Info lists the stream's address, codec, bitrate and sample rate.
+- In a pane, the Auto artwork column shows beside the list when there is room, and is never stacked above it.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

@@ -73,6 +73,14 @@ pub(crate) const STALE_LOAD_WINDOW: std::time::Duration = std::time::Duration::f
 pub(crate) struct PaneBox {
     pub width: f32,
     pub height: f32,
+    /// Whether the box is a pane of a custom layout, beside other panes.
+    /// `false` for a page that fills the content area, and for the default
+    /// layout's only pane while its editor is open (the grid is drawn then,
+    /// around the one view the window showed anyway). Carried here so the
+    /// size and this fact come from one read: Auto's artwork column never
+    /// stacks over a list in such a pane
+    /// (`BaseSlotListLayoutConfig::in_pane`).
+    pub in_pane: bool,
 }
 
 /// The view a pinnable pane view names.

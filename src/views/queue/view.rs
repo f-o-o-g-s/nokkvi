@@ -119,20 +119,20 @@ fn count_cell_width(label: &str) -> f32 {
 /// Resolve the artwork layout the queue's slot list will render for the given
 /// window — used by the playlist identity's width math.
 /// `resolve_artwork_layout` reads only the window dimensions, the
-/// show-artwork flag, and the display-mode atomics, so `slot_list_chrome` /
-/// `bleed` are irrelevant here and neutral values are fine.
+/// show-artwork flag, the pane flag and the display-mode atomics, so
+/// `slot_list_chrome` / `bleed` are irrelevant here and neutral values are
+/// fine.
 fn playlist_strip_artwork_layout(
-    window_width: f32,
-    window_height: f32,
-    show_artwork: bool,
+    inputs: &QueueChromeInputs<'_>,
 ) -> Option<crate::widgets::base_slot_list_layout::ArtworkLayout> {
     use crate::widgets::base_slot_list_layout::{BaseSlotListLayoutConfig, resolve_artwork_layout};
     resolve_artwork_layout(&BaseSlotListLayoutConfig {
-        window_width,
-        window_height,
-        show_artwork_column: show_artwork,
+        window_width: inputs.pane_width,
+        window_height: inputs.window_height,
+        show_artwork_column: inputs.show_artwork,
         slot_list_chrome: 0.0,
         bleed: crate::widgets::base_slot_list_layout::ArtworkBleed::NONE,
+        in_pane: inputs.in_pane,
     })
 }
 
@@ -141,13 +141,13 @@ fn playlist_strip_artwork_layout(
 /// is shown. Vertical / hidden artwork leave the strip full-width. The comment
 /// wraps within this width, so sizing the detail block to it (rather than to
 /// the full pane) is what keeps the meta row from being clipped.
-fn playlist_strip_band_width(window_width: f32, window_height: f32, show_artwork: bool) -> f32 {
+fn playlist_strip_band_width(inputs: &QueueChromeInputs<'_>) -> f32 {
     use crate::widgets::base_slot_list_layout::ArtworkOrientation;
-    match playlist_strip_artwork_layout(window_width, window_height, show_artwork) {
+    match playlist_strip_artwork_layout(inputs) {
         Some(layout) if matches!(layout.orientation, ArtworkOrientation::Horizontal) => {
-            (window_width - layout.extent).max(120.0)
+            (inputs.pane_width - layout.extent).max(120.0)
         }
-        _ => window_width,
+        _ => inputs.pane_width,
     }
 }
 
@@ -198,10 +198,7 @@ fn playlist_strip_detail(comment: &str, content_width: f32) -> (String, f32) {
 /// indent and right padding. Shared by the
 /// detail block's render and its height in [`queue_chrome_height`].
 fn playlist_strip_comment_width(inputs: &QueueChromeInputs<'_>) -> f32 {
-    (playlist_strip_band_width(inputs.pane_width, inputs.window_height, inputs.show_artwork)
-        - PLAYLIST_DETAIL_INDENT
-        - PLAYLIST_STRIP_PAD_X)
-        .max(120.0)
+    (playlist_strip_band_width(inputs) - PLAYLIST_DETAIL_INDENT - PLAYLIST_STRIP_PAD_X).max(120.0)
 }
 
 /// Every input the queue's slot-list chrome depends on, derived once per read
@@ -231,6 +228,10 @@ pub struct QueueChromeInputs<'a> {
     /// pane layout shows a Now Playing panel, which is that panel in a pane
     /// of its own (`Nokkvi::now_playing_panel_on_screen`).
     pub show_artwork: bool,
+    /// Whether the queue's pane is one of a custom layout's
+    /// (`PaneBox::in_pane`): Auto's artwork column then never stacks above
+    /// the list (`BaseSlotListLayoutConfig::in_pane`).
+    pub in_pane: bool,
 }
 
 /// Total slot-list chrome for the queue view, before the vertical artwork:
@@ -281,6 +282,7 @@ pub(crate) fn queue_effective_chrome(inputs: &QueueChromeInputs<'_>) -> f32 {
         show_artwork_column: inputs.show_artwork,
         slot_list_chrome: chrome,
         bleed: crate::widgets::base_slot_list_layout::ArtworkBleed::NONE,
+        in_pane: inputs.in_pane,
     };
     chrome + vertical_artwork_chrome(&layout)
 }
@@ -533,11 +535,7 @@ impl QueuePage {
                     + smart_w
                     + PLAYLIST_IDENTITY_PAD
                     + 1.0;
-                let band = playlist_strip_band_width(
-                    data.chrome.pane_width,
-                    data.window_height,
-                    data.chrome.show_artwork,
-                );
+                let band = playlist_strip_band_width(&data.chrome);
                 let fit = if collapsed {
                     // The Count strip keeps its count; the name takes what the
                     // strip's own cells leave.
@@ -827,6 +825,7 @@ impl QueuePage {
             show_artwork_column: data.chrome.show_artwork,
             slot_list_chrome: chrome_height,
             bleed: data.bleed,
+            in_pane: data.chrome.in_pane,
         };
 
         // If no songs in filtered results, show appropriate message (like albums view)
@@ -1202,8 +1201,8 @@ impl QueuePage {
 mod tests {
     use super::{
         IdentityFit, PLAYLIST_NAME_FLOOR_W, PLAYLIST_NAME_MAX_W, PLAYLIST_NAME_MIN_W,
-        cover_shows_now_playing, identity_fit, name_allowance, playlist_strip_band_width,
-        playlist_strip_detail,
+        QueueChromeInputs, cover_shows_now_playing, identity_fit, name_allowance,
+        playlist_strip_band_width, playlist_strip_detail,
     };
 
     #[test]
@@ -1351,18 +1350,33 @@ mod tests {
         assert_eq!(display.chars().count(), 300);
     }
 
+    /// The inputs of a queue filling a `width` x `height` content area, with
+    /// its artwork panel and no playlist identity.
+    fn band_inputs(width: f32, height: f32) -> QueueChromeInputs<'static> {
+        QueueChromeInputs {
+            pane_width: width,
+            window_height: height,
+            toolbar_collapsed: false,
+            playlist_comment: None,
+            strip_expanded: false,
+            select_visible: false,
+            show_artwork: true,
+            in_pane: false,
+        }
+    }
+
     #[test]
     fn band_width_excludes_only_the_horizontal_artwork_column() {
         let _g = with_auto_artwork_mode();
         // Horizontal: the strip's content band is the pane minus the artwork
         // column, so it's narrower than the full window.
-        let horizontal = playlist_strip_band_width(1920.0, 1080.0, true);
+        let horizontal = playlist_strip_band_width(&band_inputs(1920.0, 1080.0));
         assert!(
             horizontal > 0.0 && horizontal < 1920.0,
             "horizontal artwork narrows the strip band, got {horizontal}"
         );
         // Vertical: artwork stacks above, leaving the strip full-width.
-        let vertical = playlist_strip_band_width(530.0, 1430.0, true);
+        let vertical = playlist_strip_band_width(&band_inputs(530.0, 1430.0));
         assert!(
             (vertical - 530.0).abs() < 1e-3,
             "vertical artwork leaves the strip full-width, got {vertical}"
