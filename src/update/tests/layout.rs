@@ -2608,10 +2608,12 @@ fn a_cover_pane_follows_the_cover_pane_fit_and_theater_the_artwork_column() {
     // Each pane that shows the cover lists the three fits, the one in force
     // checked; the others' menus do not.
     let entries = crate::Nokkvi::cover_fit_entries(PlayingSurface::Cover);
+    use crate::widgets::context_menu::{PanelMenuLead, PanelMenuMark};
     let checked: Vec<bool> = entries
         .iter()
-        .map(|entry| entry.icon == "assets/icons/check.svg")
+        .map(|entry| entry.mark == PanelMenuMark::Choice(true))
         .collect();
+    let leads: Vec<PanelMenuLead> = entries.iter().map(|entry| entry.lead).collect();
     let labels: Vec<&str> = entries.iter().map(|entry| entry.label).collect();
     let others = [
         PlayingSurface::Theater,
@@ -2641,12 +2643,14 @@ fn a_cover_pane_follows_the_cover_pane_fit_and_theater_the_artwork_column() {
         ]
     );
     assert_eq!(checked, [false, false, true]);
+    assert_eq!(labels, ["Native Shape", "Crop to Fill", "Stretch to Fill"]);
+    // The three are a titled group of the menu.
     assert_eq!(
-        labels,
+        leads,
         [
-            "Cover: Native Shape",
-            "Cover: Crop to Fill",
-            "Cover: Stretch to Fill"
+            PanelMenuLead::Title("Cover Fit"),
+            PanelMenuLead::None,
+            PanelMenuLead::None
         ]
     );
     assert_eq!(others, [0, 0, 0]);

@@ -508,6 +508,31 @@ pub(crate) struct PanelMenuEntry<Message> {
     pub icon: &'static str,
     pub label: &'static str,
     pub message: Message,
+    /// What the row leads with: its icon, or a choice's check box.
+    pub mark: PanelMenuMark,
+    /// What is drawn above the row: nothing, or the start of a group.
+    pub lead: PanelMenuLead,
+}
+
+/// What a panel-menu row leads with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PanelMenuMark {
+    /// The entry's icon: an action.
+    Icon,
+    /// A check box, ticked on the choice in force: one of a set of choices.
+    Choice(bool),
+}
+
+/// What a panel-menu row has above it. The panel menus read as groups like
+/// the row menus do: a divider between groups, and a title over a group of
+/// choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PanelMenuLead {
+    None,
+    /// A divider: the row starts a group.
+    Divider,
+    /// A divider and the group's title.
+    Title(&'static str),
 }
 
 impl<Message> PanelMenuEntry<Message> {
@@ -517,6 +542,8 @@ impl<Message> PanelMenuEntry<Message> {
             icon: "assets/icons/refresh-cw.svg",
             label: "Refresh Artwork",
             message,
+            mark: PanelMenuMark::Icon,
+            lead: PanelMenuLead::None,
         }
     }
 
@@ -526,6 +553,8 @@ impl<Message> PanelMenuEntry<Message> {
             icon: "assets/icons/folder-open.svg",
             label: "Set Custom Artwork…",
             message,
+            mark: PanelMenuMark::Icon,
+            lead: PanelMenuLead::None,
         }
     }
 
@@ -536,6 +565,8 @@ impl<Message> PanelMenuEntry<Message> {
             icon: "assets/icons/maximize-2.svg",
             label: "Enter Theater Mode",
             message,
+            mark: PanelMenuMark::Icon,
+            lead: PanelMenuLead::None,
         }
     }
 
@@ -546,11 +577,13 @@ impl<Message> PanelMenuEntry<Message> {
             icon: "assets/icons/minimize-2.svg",
             label: "Exit Theater Mode",
             message,
+            mark: PanelMenuMark::Icon,
+            lead: PanelMenuLead::None,
         }
     }
 
     /// One choice of the Cover Pane Fit setting, on the menu of a pane that
-    /// shows the cover; `active` checks the one in force.
+    /// shows the cover; `active` ticks the one in force.
     pub(crate) fn cover_fit(
         fit: nokkvi_data::types::player_settings::CoverPaneFit,
         active: bool,
@@ -558,18 +591,24 @@ impl<Message> PanelMenuEntry<Message> {
     ) -> Self {
         use nokkvi_data::types::player_settings::CoverPaneFit;
         Self {
-            icon: if active {
-                "assets/icons/check.svg"
-            } else {
-                "assets/icons/circle.svg"
-            },
+            // A choice draws its check box; the icon is unused.
+            icon: super::checkbox_glyph::CHECK_SVG_PATH,
             label: match fit {
-                CoverPaneFit::Native => "Cover: Native Shape",
-                CoverPaneFit::Crop => "Cover: Crop to Fill",
-                CoverPaneFit::Stretch => "Cover: Stretch to Fill",
+                CoverPaneFit::Native => "Native Shape",
+                CoverPaneFit::Crop => "Crop to Fill",
+                CoverPaneFit::Stretch => "Stretch to Fill",
             },
             message,
+            mark: PanelMenuMark::Choice(active),
+            lead: PanelMenuLead::None,
         }
+    }
+
+    /// This entry as the first of a titled group of choices.
+    #[must_use]
+    pub(crate) fn starts_titled_group(mut self, title: &'static str) -> Self {
+        self.lead = PanelMenuLead::Title(title);
+        self
     }
 
     /// "Reset Artwork" — delete the custom image so the automatic art returns.
@@ -578,6 +617,8 @@ impl<Message> PanelMenuEntry<Message> {
             icon: "assets/icons/rotate-ccw.svg",
             label: "Reset Artwork",
             message,
+            mark: PanelMenuMark::Icon,
+            lead: PanelMenuLead::None,
         }
     }
 
@@ -587,6 +628,8 @@ impl<Message> PanelMenuEntry<Message> {
             icon: "assets/icons/skip-forward.svg",
             label: "Next Preset",
             message,
+            mark: PanelMenuMark::Icon,
+            lead: PanelMenuLead::None,
         }
     }
 
@@ -596,6 +639,8 @@ impl<Message> PanelMenuEntry<Message> {
             icon: "assets/icons/list.svg",
             label: "Choose Preset…",
             message,
+            mark: PanelMenuMark::Icon,
+            lead: PanelMenuLead::None,
         }
     }
 
@@ -605,6 +650,8 @@ impl<Message> PanelMenuEntry<Message> {
             icon: "assets/icons/skip-back.svg",
             label: "Previous Preset",
             message,
+            mark: PanelMenuMark::Icon,
+            lead: PanelMenuLead::None,
         }
     }
 
@@ -619,6 +666,8 @@ impl<Message> PanelMenuEntry<Message> {
             icon,
             label,
             message,
+            mark: PanelMenuMark::Icon,
+            lead: PanelMenuLead::None,
         }
     }
 
@@ -632,6 +681,8 @@ impl<Message> PanelMenuEntry<Message> {
                 "Favorite Preset"
             },
             message,
+            mark: PanelMenuMark::Icon,
+            lead: PanelMenuLead::None,
         }
     }
 
@@ -641,6 +692,8 @@ impl<Message> PanelMenuEntry<Message> {
             icon: "assets/icons/eye-off.svg",
             label: "Never Show This Preset",
             message,
+            mark: PanelMenuMark::Icon,
+            lead: PanelMenuLead::None,
         }
     }
 
@@ -650,8 +703,43 @@ impl<Message> PanelMenuEntry<Message> {
     where
         Message: Clone + 'a,
     {
-        menu_button(Some(self.icon), self.label, self.message)
+        let row = match self.mark {
+            PanelMenuMark::Icon => menu_button(Some(self.icon), self.label, self.message),
+            PanelMenuMark::Choice(checked) => menu_choice(self.label, checked, self.message),
+        };
+        match self.lead {
+            PanelMenuLead::None => row,
+            PanelMenuLead::Divider => column![menu_separator(), row].boxed(),
+            PanelMenuLead::Title(title) => {
+                column![menu_separator(), menu_group_title(title), row].boxed()
+            }
+        }
     }
+}
+
+/// Join panel-menu `groups` into one entry list, a divider above the first
+/// entry of every group but the first. An empty group is skipped, and a
+/// group whose first entry already carries a title keeps it (the title draws
+/// the divider).
+pub(crate) fn join_panel_groups<Message>(
+    groups: Vec<Vec<PanelMenuEntry<Message>>>,
+) -> Vec<PanelMenuEntry<Message>> {
+    let mut entries: Vec<PanelMenuEntry<Message>> = Vec::new();
+    for group in groups {
+        let first_of_menu = entries.is_empty();
+        for (index, mut entry) in group.into_iter().enumerate() {
+            if index == 0 {
+                entry.lead = match (first_of_menu, entry.lead) {
+                    // The menu's first row has nothing above it to divide from.
+                    (true, _) => PanelMenuLead::None,
+                    (false, PanelMenuLead::None) => PanelMenuLead::Divider,
+                    (false, lead @ (PanelMenuLead::Divider | PanelMenuLead::Title(_))) => lead,
+                };
+            }
+            entries.push(entry);
+        }
+    }
+    entries
 }
 
 /// The MilkDrop rows appended to the Queue and Theater panel menus, in menu
@@ -1368,6 +1456,83 @@ pub(crate) fn menu_button<'a, Message: Clone + 'a>(
     .boxed()
 }
 
+/// Render one of a set of choices: the menus' check box (ticked on the
+/// choice in force) where an action has its icon, the label on the same
+/// column as the actions' labels.
+pub(crate) fn menu_choice<'a, Message: Clone + 'a>(
+    label: &str,
+    checked: bool,
+    message: Message,
+) -> Element<'a, Message> {
+    use super::checkbox_glyph::GLYPH_SIZE;
+    // The box is wider than an icon and centred on the icons' column: half
+    // the difference comes off each side, so the labels share one column.
+    let inset = (GLYPH_SIZE - MENU_ICON_SIZE) / 2.0;
+    let gap = 8.0 - inset;
+    let content = row![
+        super::checkbox_glyph::element::<Message>(checked),
+        text(label.to_string())
+            .size(MENU_TEXT_SIZE)
+            .font(theme::ui_font())
+            .color(theme::fg0()),
+    ]
+    .spacing(gap)
+    .align_y(iced::Alignment::Center);
+
+    button(
+        container(content)
+            .width(Length::Fill)
+            .padding(iced::Padding {
+                left: 8.0 - inset,
+                right: 16.0,
+                top: 0.0,
+                bottom: 0.0,
+            }),
+    )
+    .on_press(message)
+    .padding(iced::Padding {
+        top: 4.0,
+        bottom: 4.0,
+        left: 0.0,
+        right: 0.0,
+    })
+    .width(Length::Fixed(MENU_MIN_WIDTH))
+    .style(move |_theme, status| {
+        let bg = match status {
+            button::Status::Hovered | button::Status::Pressed => Some(theme::bg2().into()),
+            _ => None,
+        };
+        button::Style {
+            background: bg,
+            text_color: theme::fg0(),
+            border: iced::Border {
+                radius: theme::ui_radius_xs(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    })
+    .boxed()
+}
+
+/// The title over a group of choices: small and dim, on the labels' column.
+pub(crate) fn menu_group_title<'a, Message: 'a>(title: &str) -> Element<'a, Message> {
+    container(
+        text(title.to_string())
+            .size(MENU_TEXT_SIZE - 2.0)
+            .font(theme::weighted_ui_font(iced::font::Weight::Medium))
+            .color(theme::fg3()),
+    )
+    .width(Length::Fixed(MENU_MIN_WIDTH))
+    .padding(iced::Padding {
+        left: 8.0,
+        right: 16.0,
+        top: 5.0,
+        bottom: 2.0,
+    })
+    .boxed()
+}
+
 /// Render a separator line for grouping menu items.
 ///
 /// Color matches `theme::border()` (the panel outline) so the
@@ -1550,5 +1715,48 @@ mod tests {
             }
             other => panic!("unexpected payload: {other:?}"),
         }
+    }
+
+    #[test]
+    fn panel_menu_groups_are_divided_and_the_first_row_is_not() {
+        use nokkvi_data::types::player_settings::CoverPaneFit;
+        let groups = vec![
+            vec![
+                PanelMenuEntry::enter_theater(1),
+                PanelMenuEntry::refresh_artwork(2),
+            ],
+            // An empty group leaves no divider behind.
+            Vec::new(),
+            vec![
+                PanelMenuEntry::cover_fit(CoverPaneFit::Native, true, 3)
+                    .starts_titled_group("Cover Fit"),
+                PanelMenuEntry::cover_fit(CoverPaneFit::Crop, false, 4),
+            ],
+            vec![PanelMenuEntry::next_preset(5)],
+        ];
+
+        let entries = join_panel_groups(groups);
+
+        let leads: Vec<PanelMenuLead> = entries.iter().map(|entry| entry.lead).collect();
+        assert_eq!(
+            leads,
+            [
+                PanelMenuLead::None,
+                PanelMenuLead::None,
+                PanelMenuLead::Title("Cover Fit"),
+                PanelMenuLead::None,
+                PanelMenuLead::Divider,
+            ]
+        );
+        assert_eq!(entries[2].mark, PanelMenuMark::Choice(true));
+        assert_eq!(entries[3].mark, PanelMenuMark::Choice(false));
+        assert_eq!(entries[0].mark, PanelMenuMark::Icon);
+
+        // A titled group that opens the menu has nothing above it.
+        let alone = join_panel_groups(vec![vec![
+            PanelMenuEntry::cover_fit(CoverPaneFit::Native, true, 1)
+                .starts_titled_group("Cover Fit"),
+        ]]);
+        assert_eq!(alone[0].lead, PanelMenuLead::None);
     }
 }

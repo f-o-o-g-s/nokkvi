@@ -1088,13 +1088,20 @@ impl QueuePage {
         panel_menu_entries.push(crate::widgets::context_menu::PanelMenuEntry::enter_theater(
             QueueMessage::EnterTheater,
         ));
-        if data.milkdrop_on {
-            panel_menu_entries.extend(crate::widgets::context_menu::milkdrop_panel_entries(
+        // The MilkDrop preset rows are a group of their own, under a divider.
+        let preset_entries = if data.milkdrop_on {
+            crate::widgets::context_menu::milkdrop_panel_entries(
                 data.milkdrop_locked,
                 data.milkdrop_favorite,
                 QueueMessage::Milkdrop,
-            ));
-        }
+            )
+        } else {
+            Vec::new()
+        };
+        let panel_menu_entries = crate::widgets::context_menu::join_panel_groups(vec![
+            panel_menu_entries,
+            preset_entries,
+        ]);
         let (artwork_menu_open, artwork_menu_position, on_artwork_menu_change) =
             crate::widgets::context_menu::artwork_panel_open_state(
                 crate::View::Queue,

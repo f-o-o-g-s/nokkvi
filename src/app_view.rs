@@ -1264,7 +1264,10 @@ impl Nokkvi {
         };
         let draws_visualizer = over_art.is_some();
 
-        let mut entries = vec![match surface {
+        // The menu reads as groups, like the row menus: what the panel does,
+        // how its cover fits (a pane that shows it), and the MilkDrop preset
+        // where the preset is drawn.
+        let mut panel_group = vec![match surface {
             PlayingSurface::Theater => PanelMenuEntry::exit_theater(Message::Theater(
                 crate::app_message::TheaterMessage::Exit,
             )),
@@ -1278,23 +1281,27 @@ impl Nokkvi {
         if surface.shows_cover()
             && let Some(album_id) = self.current_queue_song_cover_key()
         {
-            entries.push(PanelMenuEntry::refresh_artwork(Message::Artwork(
+            panel_group.push(PanelMenuEntry::refresh_artwork(Message::Artwork(
                 crate::app_message::ArtworkMessage::RefreshAlbumArtwork(album_id.to_string()),
             )));
         }
-        // A pane that shows the cover says how the cover fills it.
-        entries.extend(Self::cover_fit_entries(surface));
-        // The preset rows go where the preset is drawn.
-        if self.milkdrop_mode_active() && draws_visualizer {
-            entries.extend(crate::widgets::context_menu::milkdrop_panel_entries(
+        let preset_group = if self.milkdrop_mode_active() && draws_visualizer {
+            crate::widgets::context_menu::milkdrop_panel_entries(
                 self.milkdrop.locked,
                 self.milkdrop
                     .on_screen
                     .as_deref()
                     .is_some_and(|name| self.milkdrop.library.is_favorite(name)),
                 |c| Message::Milkdrop(crate::app_message::MilkdropMessage::Control(c)),
-            ));
-        }
+            )
+        } else {
+            Vec::new()
+        };
+        let entries = crate::widgets::context_menu::join_panel_groups(vec![
+            panel_group,
+            Self::cover_fit_entries(surface),
+            preset_group,
+        ]);
         // Theater Mode's panel is alone on screen; the pane layout's can all
         // be up at once, so each has its own menu.
         let menu_id = surface
@@ -1360,7 +1367,7 @@ impl Nokkvi {
             return Vec::new();
         }
         let current = crate::theme::cover_pane_fit();
-        CoverPaneFit::ALL
+        let mut entries: Vec<PanelMenuEntry<Message>> = CoverPaneFit::ALL
             .into_iter()
             .map(|fit| {
                 PanelMenuEntry::cover_fit(
@@ -1369,7 +1376,13 @@ impl Nokkvi {
                     Message::Layout(LayoutMessage::SetCoverFit(fit)),
                 )
             })
-            .collect()
+            .collect();
+        // The group says what its choices are about.
+        if !entries.is_empty() {
+            let first = entries.remove(0).starts_titled_group("Cover Fit");
+            entries.insert(0, first);
+        }
+        entries
     }
 
     pub(crate) fn playing_panel_hint(&self, surface: PlayingSurface) -> Option<&'static str> {
