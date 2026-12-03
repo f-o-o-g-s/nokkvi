@@ -10,7 +10,7 @@ use iced::{
     widget::pane_grid::{self, Axis, Configuration, Node, Pane},
 };
 use nokkvi_data::types::pane_layout::{
-    Chrome, ChromeDocks, PaneLayout, PaneNode, PaneView, PanelKind, SplitAxis,
+    Chrome, ChromeDocks, FixedSide, PaneLayout, PaneNode, PaneView, PanelKind, SplitAxis,
 };
 
 use crate::View;
@@ -167,6 +167,10 @@ pub(crate) struct LayoutState {
     /// a split without changing what is saved, and growing it back restores
     /// the split.
     pub intent: std::collections::HashMap<pane_grid::Split, f32>,
+    /// The splits that keep one side at a pixel size (`FixedSide`): the
+    /// fit gives that side its pixels in place of the split's share, so a
+    /// sidebar stays as wide as it was set whatever the window's size.
+    pub fixed: std::collections::HashMap<pane_grid::Split, FixedSide>,
     /// The pane held by its title bar, from the press until the drop or the
     /// release. It draws as a plain slab meanwhile: `pane_grid` draws a
     /// carried pane clipped to a box anchored where it was grabbed, which
@@ -227,6 +231,7 @@ impl Default for LayoutState {
         Self {
             grid: grid_from(&PaneLayout::default()),
             intent: std::collections::HashMap::new(),
+            fixed: std::collections::HashMap::new(),
             stacks: BTreeMap::new(),
             last_stack: None,
             ring_until: None,
@@ -252,7 +257,9 @@ fn configuration_of(node: &PaneNode) -> Configuration<PanelKind> {
     match node {
         PaneNode::Leaf(kind) => Configuration::Pane(*kind),
         PaneNode::Tabs { .. } => Configuration::Pane(node.shown().unwrap_or(PanelKind::Empty)),
-        PaneNode::Split { axis, ratio, a, b } => Configuration::Split {
+        PaneNode::Split {
+            axis, ratio, a, b, ..
+        } => Configuration::Split {
             axis: match axis {
                 // iced names a split by its divider line: side-by-side panes
                 // are split by a vertical one.
@@ -268,6 +275,31 @@ fn configuration_of(node: &PaneNode) -> Configuration<PanelKind> {
 
 fn grid_from(layout: &PaneLayout) -> pane_grid::State<PanelKind> {
     pane_grid::State::with_configuration(configuration_of(layout.root()))
+}
+
+/// The fixed sides of `node`'s splits, keyed by the id the grid gave each:
+/// `grid` is the tree built from `node`, so the two have one shape.
+fn collect_fixed(
+    node: &PaneNode,
+    grid: &Node,
+    out: &mut std::collections::HashMap<pane_grid::Split, FixedSide>,
+) {
+    if let (
+        PaneNode::Split { fixed, a, b, .. },
+        Node::Split {
+            id,
+            a: grid_a,
+            b: grid_b,
+            ..
+        },
+    ) = (node, grid)
+    {
+        if let Some(side) = fixed {
+            out.insert(*id, *side);
+        }
+        collect_fixed(a, grid_a, out);
+        collect_fixed(b, grid_b, out);
+    }
 }
 
 /// Every stack of tabs in `node`, left to right.
@@ -289,6 +321,10 @@ impl LayoutState {
         self.grid = grid_from(layout);
         self.intent.clear();
         self.sync_intent();
+        // The grid is the layout's own tree: walk the two together to give
+        // each fixed side its split's id.
+        self.fixed.clear();
+        collect_fixed(layout.root(), self.grid.layout(), &mut self.fixed);
         // A stack's pane is the one showing one of its tabs (a panel is in
         // the layout once, so there is one such pane).
         let mut stacks = Vec::new();
@@ -341,6 +377,8 @@ impl LayoutState {
         collect(self.grid.layout(), &mut splits);
         self.intent
             .retain(|id, _| splits.iter().any(|(split, _)| split == id));
+        self.fixed
+            .retain(|id, _| splits.iter().any(|(split, _)| split == id));
         for (id, ratio) in splits {
             self.intent.entry(id).or_insert(ratio);
         }
@@ -365,16 +403,17 @@ impl LayoutState {
                 a,
                 b,
                 ..
-            } => PaneNode::split(
-                match axis {
+            } => PaneNode::Split {
+                axis: match axis {
                     Axis::Vertical => SplitAxis::Row,
                     Axis::Horizontal => SplitAxis::Column,
                 },
                 // What the user set, not what this window squeezed it to.
-                self.intent.get(id).copied().unwrap_or(*ratio),
-                self.node_of(a),
-                self.node_of(b),
-            ),
+                ratio: self.intent.get(id).copied().unwrap_or(*ratio),
+                fixed: self.fixed.get(id).copied(),
+                a: Box::new(self.node_of(a)),
+                b: Box::new(self.node_of(b)),
+            },
         }
     }
 

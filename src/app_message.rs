@@ -1188,6 +1188,10 @@ pub enum LayoutMessage {
     SaveNamed(String),
     /// Forget the layout saved under this name.
     DeleteSaved(String),
+    /// A pane's Keep Size toggle in the editor: keep its width (in a row) or
+    /// height (in a column) in pixels whatever the window's size, or let it
+    /// follow its share again.
+    ToggleFixed(iced::widget::pane_grid::Pane),
     /// A saved layout's size toggle in the editor: use it while the window
     /// is as narrow as it is now or narrower, or stop doing so.
     ToggleAutoWidth(String),

@@ -4437,3 +4437,151 @@ fn a_saved_layouts_size_toggle_writes_its_width_rule_and_takes_it_back() {
     )));
     assert!(app.settings.layout_rules.is_empty());
 }
+
+// ============================================================================
+// A side of a split kept at a pixel size
+// ============================================================================
+
+fn region(app: &crate::Nokkvi, kind: PanelKind) -> iced::Rectangle {
+    app.layout.regions(app.layout_grid_size())[&pane(app, kind)]
+}
+
+#[test]
+fn a_fixed_side_keeps_its_pixels_whatever_the_windows_size() {
+    let mut app = app_with_layout(View::Albums, "row(300px, queue, main)");
+    for width in [1600.0, 1200.0, 2400.0] {
+        let _ = app.handle_window_resized(width, 900.0);
+        assert_eq!(region(&app, QUEUE).width, 300.0, "{width}");
+    }
+    // The second side, and a height.
+    let mut app = app_with_layout(View::Albums, "row(-320px, main, queue)");
+    let _ = app.handle_window_resized(1700.0, 900.0);
+    assert_eq!(region(&app, QUEUE).width, 320.0);
+    let mut app = app_with_layout(View::Albums, "col(-220px, main, queue)");
+    for height in [900.0, 1300.0] {
+        let _ = app.handle_window_resized(1600.0, height);
+        assert_eq!(region(&app, QUEUE).height, 220.0, "{height}");
+    }
+    // What is saved is the size asked for, not what a window made of it.
+    assert_eq!(app.layout.layout().to_spec(), "col(-220px, main, queue)");
+}
+
+#[test]
+fn a_fixed_side_gives_way_to_the_panes_minimums() {
+    let mut app = app_with_layout(View::Albums, "row(900px, queue, main)");
+    // 700 px of window: the main pane keeps its 160 px, the queue the rest.
+    let _ = app.handle_window_resized(700.0, 900.0);
+    assert!(app.layout_fits());
+    assert_eq!(region(&app, PanelKind::Main).width, 160.0);
+    assert!(region(&app, QUEUE).width < 900.0);
+    assert_eq!(app.layout.layout().to_spec(), "row(900px, queue, main)");
+    // Room again: its pixels again.
+    let _ = app.handle_window_resized(1600.0, 900.0);
+    assert_eq!(region(&app, QUEUE).width, 900.0);
+}
+
+#[test]
+fn keep_size_fixes_a_pane_at_the_size_it_has_and_lets_it_go_again() {
+    let mut app = app_with_layout(View::Albums, "row(25, queue, main)");
+    let _ = app.handle_window_resized(1600.0, 900.0);
+    let queue = pane(&app, QUEUE);
+    let width = region(&app, QUEUE).width;
+    assert_eq!(
+        app.pane_fixed_state(queue),
+        Some((iced::widget::pane_grid::Axis::Vertical, false))
+    );
+
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleFixed(queue)));
+    assert_eq!(
+        app.pane_fixed_state(queue),
+        Some((iced::widget::pane_grid::Axis::Vertical, true))
+    );
+    let spec = format!("row({width}px, queue, main)");
+    assert_eq!(app.layout.layout().to_spec(), spec);
+    assert_eq!(app.settings.pane_layout, spec);
+    let _ = app.handle_window_resized(2200.0, 900.0);
+    assert_eq!(region(&app, QUEUE).width, width);
+
+    // Let go at this window size: it keeps the share it has on screen.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleFixed(queue)));
+    assert_eq!(
+        app.pane_fixed_state(queue),
+        Some((iced::widget::pane_grid::Axis::Vertical, false))
+    );
+    assert_eq!(region(&app, QUEUE).width, width);
+    assert!(!app.settings.pane_layout.contains("px"));
+    let _ = app.handle_window_resized(1100.0, 900.0);
+    assert!(region(&app, QUEUE).width < width);
+}
+
+#[test]
+fn keep_size_on_the_second_pane_fixes_that_side() {
+    let mut app = app_with_layout(View::Albums, "col(70, main, queue)");
+    let _ = app.handle_window_resized(1600.0, 900.0);
+    let queue = pane(&app, QUEUE);
+    let height = region(&app, QUEUE).height;
+
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleFixed(queue)));
+    assert_eq!(
+        app.layout.layout().to_spec(),
+        format!("col(-{height}px, main, queue)")
+    );
+    // The other pane of the split now: the fixed side moves to it.
+    let main = pane(&app, PanelKind::Main);
+    let main_height = region(&app, PanelKind::Main).height;
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleFixed(main)));
+    assert_eq!(
+        app.layout.layout().to_spec(),
+        format!("col({main_height}px, main, queue)")
+    );
+    assert_eq!(
+        app.pane_fixed_state(queue),
+        Some((iced::widget::pane_grid::Axis::Horizontal, false))
+    );
+}
+
+#[test]
+fn dragging_the_gap_of_a_fixed_side_sets_its_new_size() {
+    let mut app = app_with_layout(View::Albums, "row(300px, queue, main)");
+    let _ = app.handle_window_resized(1600.0, 900.0);
+    let split = *app.layout.grid.layout().splits().next().expect("one split");
+    let length = app.layout_grid_size().width;
+
+    let _ = app.update(Message::Layout(LayoutMessage::Resized(ResizeEvent {
+        split,
+        ratio: 0.25,
+    })));
+    let dragged = region(&app, QUEUE).width;
+    assert!((dragged - (length * 0.25 - PANE_SPACING / 2.0)).abs() <= 1.0);
+    assert_eq!(
+        app.layout.layout().to_spec(),
+        format!("row({dragged}px, queue, main)")
+    );
+    // Still fixed: another window size leaves it there.
+    let _ = app.handle_window_resized(2000.0, 900.0);
+    assert_eq!(region(&app, QUEUE).width, dragged);
+}
+
+#[test]
+fn the_only_pane_has_no_size_to_keep() {
+    let mut app = app_with_layout(View::Albums, "queue");
+    let only = pane(&app, QUEUE);
+    assert_eq!(app.pane_fixed_state(only), None);
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleFixed(only)));
+    assert_eq!(app.layout.layout().to_spec(), "queue");
+}
+
+#[test]
+fn a_fixed_side_goes_with_its_split_when_the_panes_change() {
+    let mut app = app_with_layout(View::Albums, "row(300px, queue, row(50, main, cover))");
+    // Closing a pane of the other split leaves the fixed one alone.
+    let _ = app.update(Message::Layout(LayoutMessage::Close(pane(
+        &app,
+        PanelKind::Cover,
+    ))));
+    assert_eq!(app.layout.layout().to_spec(), "row(300px, queue, main)");
+    // Closing the fixed pane itself takes its split, and the size with it.
+    let _ = app.update(Message::Layout(LayoutMessage::Close(pane(&app, QUEUE))));
+    assert!(app.layout.fixed.is_empty());
+    assert!(app.layout.layout().is_default());
+}

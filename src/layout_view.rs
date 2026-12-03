@@ -1017,6 +1017,27 @@ impl Nokkvi {
         ]
         .spacing(2)
         .align_y(Alignment::Center);
+        // Keep Size: the pane's width beside its sibling, or its height
+        // above or below it, in pixels whatever the window's size. The
+        // only pane has no sibling to take the rest.
+        if let Some((axis, kept)) = self.pane_fixed_state(pane) {
+            let across = axis == pane_grid::Axis::Vertical;
+            controls = controls.push(bar_button(
+                if kept {
+                    "assets/icons/lock.svg"
+                } else {
+                    "assets/icons/lock-open.svg"
+                },
+                false,
+                match (kept, across) {
+                    (true, true) => "Width kept: let it follow the window again",
+                    (true, false) => "Height kept: let it follow the window again",
+                    (false, true) => "Keep this width when the window resizes",
+                    (false, false) => "Keep this height when the window resizes",
+                },
+                Message::Layout(LayoutMessage::ToggleFixed(pane)),
+            ));
+        }
         // What a pane can hold tabs of, or be swapped for: a named panel.
         // The main view is swapped like the rest and keeps a pane to
         // itself (no tabs); an empty pane has its picker.

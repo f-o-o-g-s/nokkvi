@@ -17,8 +17,8 @@ use iced::{
 use nokkvi_data::types::{
     hotkey_config::HotkeyAction,
     pane_layout::{
-        Chrome, ChromeDock, ChromeEdge, LayoutRules, MAX_PANES, PaneLayout, PaneView, PanelKind,
-        SIDE_NAV_KEY, SavedLayouts, SideDock, SideEdge, SplitAxis,
+        Chrome, ChromeDock, ChromeEdge, FixedSide, LayoutRules, MAX_PANES, PaneLayout, PaneView,
+        PanelKind, SIDE_NAV_KEY, SavedLayouts, SideDock, SideEdge, SplitAxis,
     },
 };
 use tracing::{debug, warn};
@@ -528,7 +528,14 @@ impl Nokkvi {
         let wanted = self.layout.intent.get(id).copied().unwrap_or(*ratio);
         let most = length - need_b - PANE_SPACING;
         let first = if most >= need_a {
-            (length * wanted - PANE_SPACING / 2.0).clamp(need_a, most)
+            // A side kept at a pixel size takes its pixels; the share is
+            // for a split without one. Both give way to the minimums.
+            let asked = match self.layout.fixed.get(id) {
+                Some(side) if side.first => side.px,
+                Some(side) => length - PANE_SPACING - side.px,
+                None => length * wanted - PANE_SPACING / 2.0,
+            };
+            asked.clamp(need_a, most)
         } else {
             // No room for both minimums (a cramped editor, a window being
             // dragged small): share what there is by need.
@@ -1806,6 +1813,23 @@ impl Nokkvi {
                 // panes' minimums hold it back where it would squeeze one
                 // (`fit_panes`), so it stops at the limit and no further.
                 let _ = self.layout.intent.insert(event.split, event.ratio);
+                // A side kept at a pixel size is dragged to a new size.
+                if let Some(side) = self.layout.fixed.get(&event.split).copied()
+                    && let Some(length) = self.split_length(event.split)
+                {
+                    let first = length * event.ratio - PANE_SPACING / 2.0;
+                    let px = if side.first {
+                        first
+                    } else {
+                        length - PANE_SPACING - first
+                    };
+                    let kept = FixedSide {
+                        first: side.first,
+                        px,
+                    }
+                    .clamped();
+                    let _ = self.layout.fixed.insert(event.split, kept);
+                }
                 self.fit_panes();
                 self.layout.resize_generation = self.layout.resize_generation.wrapping_add(1);
                 let generation = self.layout.resize_generation;
@@ -2046,6 +2070,38 @@ impl Nokkvi {
             }
             LayoutMessage::DeleteSaved(name) => {
                 self.delete_saved_layout(&name);
+                Task::none()
+            }
+            LayoutMessage::ToggleFixed(pane) => {
+                let Some((split, axis, first)) = self.pane_parent_split(pane) else {
+                    return Task::none();
+                };
+                let kept = self
+                    .layout
+                    .fixed
+                    .get(&split)
+                    .is_some_and(|side| side.first == first);
+                if kept {
+                    let _ = self.layout.fixed.remove(&split);
+                    // The share it now follows is the one it has on screen.
+                    if let Some(length) = self.split_length(split)
+                        && length > 0.0
+                        && let Some(size) = self.pane_extent(pane, axis)
+                    {
+                        let first_px = if first {
+                            size
+                        } else {
+                            length - PANE_SPACING - size
+                        };
+                        let ratio = (first_px + PANE_SPACING / 2.0) / length;
+                        let _ = self.layout.intent.insert(split, ratio);
+                    }
+                } else if let Some(px) = self.pane_extent(pane, axis) {
+                    let side = FixedSide { first, px }.clamped();
+                    let _ = self.layout.fixed.insert(split, side);
+                }
+                self.fit_panes();
+                self.persist_pane_layout();
                 Task::none()
             }
             LayoutMessage::ToggleAutoWidth(name) => {
@@ -2303,6 +2359,63 @@ impl Nokkvi {
         }
         self.toast_info(format!("Layout \"{stored}\" deleted"));
         true
+    }
+
+    /// The split `pane` is a child of, its axis, and whether the pane is
+    /// its first child: the split a pane's Keep Size toggle sets. `None`
+    /// for the only pane.
+    pub(crate) fn pane_parent_split(&self, pane: Pane) -> Option<(pane_grid::Split, Axis, bool)> {
+        fn find(node: &pane_grid::Node, pane: Pane) -> Option<(pane_grid::Split, Axis, bool)> {
+            let pane_grid::Node::Split { id, axis, a, b, .. } = node else {
+                return None;
+            };
+            let is =
+                |child: &pane_grid::Node| matches!(child, pane_grid::Node::Pane(p) if *p == pane);
+            if is(a) {
+                return Some((*id, *axis, true));
+            }
+            if is(b) {
+                return Some((*id, *axis, false));
+            }
+            find(a, pane).or_else(|| find(b, pane))
+        }
+        find(self.layout.grid.layout(), pane)
+    }
+
+    /// Whether `pane` is kept at a pixel size by its split
+    /// ([`Self::pane_parent_split`]), and along which axis that split runs.
+    pub(crate) fn pane_fixed_state(&self, pane: Pane) -> Option<(Axis, bool)> {
+        let (split, axis, first) = self.pane_parent_split(pane)?;
+        let kept = self
+            .layout
+            .fixed
+            .get(&split)
+            .is_some_and(|side| side.first == first);
+        Some((axis, kept))
+    }
+
+    /// The length a split shares out along its axis, in the grid as laid
+    /// out now.
+    fn split_length(&self, split: pane_grid::Split) -> Option<f32> {
+        let regions = self.layout.grid.layout().split_regions(
+            PANE_SPACING,
+            crate::state::PANE_GRID_MIN,
+            self.layout_grid_size(),
+        );
+        regions.get(&split).map(|(axis, region, _)| match axis {
+            Axis::Vertical => region.width,
+            Axis::Horizontal => region.height,
+        })
+    }
+
+    /// `pane`'s size along a split of `axis`: its width beside its sibling,
+    /// its height above or below it.
+    fn pane_extent(&self, pane: Pane, axis: Axis) -> Option<f32> {
+        let regions = self.layout.regions(self.layout_grid_size());
+        regions.get(&pane).map(|region| match axis {
+            Axis::Vertical => region.width,
+            Axis::Horizontal => region.height,
+        })
     }
 
     /// Which saved layout a window size asks for (`settings.layout_rules`).

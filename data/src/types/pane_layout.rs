@@ -329,13 +329,47 @@ impl SplitAxis {
     }
 }
 
+/// The smallest and largest size a split may keep one side at.
+pub const FIXED_PX_MIN: f32 = 24.0;
+pub const FIXED_PX_MAX: f32 = 8000.0;
+
+/// One side of a split kept at a size in logical pixels (its width in a
+/// row, its height in a column) whatever the window's size: the other side
+/// takes the rest. Written `row(300px, queue, main)` for the first side and
+/// `row(-300px, main, queue)` for the second.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FixedSide {
+    /// Whether it is the split's first child (left, or top) that is kept.
+    pub first: bool,
+    pub px: f32,
+}
+
+impl FixedSide {
+    /// Within [`FIXED_PX_MIN`]..=[`FIXED_PX_MAX`], to a whole pixel.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        let px = if self.px.is_finite() {
+            self.px
+        } else {
+            FIXED_PX_MIN
+        };
+        Self {
+            first: self.first,
+            px: px.clamp(FIXED_PX_MIN, FIXED_PX_MAX).round(),
+        }
+    }
+}
+
 /// One node of the layout tree.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PaneNode {
     Split {
         axis: SplitAxis,
-        /// The first child's share of the split, in `0.0..=1.0`.
+        /// The first child's share of the split, in `0.0..=1.0`. With
+        /// `fixed` set it is only where the split starts from.
         ratio: f32,
+        /// One side kept at a pixel size, in place of the shares.
+        fixed: Option<FixedSide>,
         a: Box<PaneNode>,
         b: Box<PaneNode>,
     },
@@ -357,6 +391,7 @@ impl PaneNode {
         PaneNode::Split {
             axis,
             ratio,
+            fixed: None,
             a: Box::new(a),
             b: Box::new(b),
         }
@@ -429,8 +464,12 @@ impl PaneNode {
     }
 
     fn clamp_ratios(&mut self) {
-        if let PaneNode::Split { ratio, a, b, .. } = self {
+        if let PaneNode::Split {
+            ratio, fixed, a, b, ..
+        } = self
+        {
             *ratio = round_ratio(*ratio);
+            *fixed = fixed.map(FixedSide::clamped);
             a.clamp_ratios();
             b.clamp_ratios();
         }
@@ -475,10 +514,25 @@ impl PaneNode {
                     panels.contains(&on)
                 }));
             }
-            PaneNode::Split { axis, ratio, a, b } => {
+            PaneNode::Split {
+                axis,
+                ratio,
+                fixed,
+                a,
+                b,
+            } => {
                 out.push_str(axis.key());
                 out.push('(');
-                out.push_str(&format_percent(*ratio));
+                match fixed {
+                    // A pixel size: the second side's is written negative.
+                    Some(side) => {
+                        if !side.first {
+                            out.push('-');
+                        }
+                        out.push_str(&format!("{}px", side.px));
+                    }
+                    None => out.push_str(&format_percent(*ratio)),
+                }
                 out.push_str(", ");
                 a.write_spec(out, chrome);
                 out.push_str(", ");
@@ -970,6 +1024,35 @@ impl<'a> Parser<'a> {
         Ok(number / 100.0)
     }
 
+    /// A split's size: the first side's share (`62`, `62%`), or one side's
+    /// size in pixels (`300px` the first side's, `-300px` the second's).
+    fn split_size(&mut self) -> Result<(f32, Option<FixedSide>), PaneLayoutError> {
+        self.skip_space();
+        let at = self.pos;
+        let second = self.text[self.pos..].starts_with('-');
+        if second {
+            self.pos += 1;
+        }
+        let share = self.percent()?;
+        self.skip_space();
+        let rest = &self.text[self.pos..];
+        if rest.len() >= 2 && rest[..2].eq_ignore_ascii_case("px") {
+            self.pos += 2;
+            let side = FixedSide {
+                first: !second,
+                px: share * 100.0,
+            };
+            return Ok((0.5, Some(side)));
+        }
+        if second {
+            return Err(PaneLayoutError::Syntax {
+                at,
+                expected: "a percentage, or a size in px",
+            });
+        }
+        Ok((share, None))
+    }
+
     fn node(&mut self) -> Result<PaneNode, PaneLayoutError> {
         self.skip_space();
         let at = self.pos;
@@ -1087,7 +1170,7 @@ impl<'a> Parser<'a> {
                 self.depth += 1;
                 self.split_depth += 1;
                 self.expect('(', "an opening bracket")?;
-                let ratio = self.percent()?;
+                let (ratio, fixed) = self.split_size()?;
                 self.expect(',', "a comma")?;
                 let a = self.node()?;
                 self.expect(',', "a comma")?;
@@ -1095,7 +1178,13 @@ impl<'a> Parser<'a> {
                 self.expect(')', "a closing bracket")?;
                 self.split_depth -= 1;
                 self.depth -= 1;
-                Ok(PaneNode::split(axis, ratio, a, b))
+                Ok(PaneNode::Split {
+                    axis,
+                    ratio,
+                    fixed,
+                    a: Box::new(a),
+                    b: Box::new(b),
+                })
             }
             None => PanelKind::from_key(word)
                 .map(PaneNode::Leaf)
@@ -1640,6 +1729,54 @@ mod tests {
             out.put(name, PaneLayout::parse(spec).unwrap()).unwrap();
         }
         out
+    }
+
+    #[test]
+    fn a_split_keeps_one_side_at_a_pixel_size() {
+        for spec in [
+            "row(300px, queue, main)",
+            "row(-320px, main, queue)",
+            "col(-72px, row(60, main, queue), player-bar)",
+            "row(260px, queue, col(-200px, main, track-info))",
+        ] {
+            assert_eq!(PaneLayout::parse(spec).unwrap().to_spec(), spec, "{spec}");
+        }
+        let layout = PaneLayout::parse("row( -320 PX , main, queue)").unwrap();
+        assert_eq!(layout.to_spec(), "row(-320px, main, queue)");
+        let PaneNode::Split { fixed, .. } = layout.root() else {
+            panic!("a split");
+        };
+        assert_eq!(
+            *fixed,
+            Some(FixedSide {
+                first: false,
+                px: 320.0
+            })
+        );
+        // Clamped and rounded like a ratio is.
+        assert_eq!(
+            PaneLayout::parse("row(3px, queue, main)")
+                .unwrap()
+                .to_spec(),
+            "row(24px, queue, main)"
+        );
+        assert_eq!(
+            PaneLayout::parse("row(300.6px, queue, main)")
+                .unwrap()
+                .to_spec(),
+            "row(301px, queue, main)"
+        );
+        // A share is never negative.
+        assert!(PaneLayout::parse("row(-30, main, queue)").is_err());
+        // A plain split has no fixed side.
+        let PaneNode::Split { fixed, .. } = PaneLayout::parse("row(60, main, queue)")
+            .unwrap()
+            .root()
+            .clone()
+        else {
+            panic!("a split");
+        };
+        assert_eq!(fixed, None);
     }
 
     #[test]
