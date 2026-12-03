@@ -33,8 +33,8 @@ pub(crate) const TAB_STRIP_HEIGHT: f32 = 30.0;
 /// short enough that an idle window (a screenshot) shows no ring.
 pub(crate) const FOCUS_RING_LINGER: std::time::Duration = std::time::Duration::from_millis(2500);
 /// How far the cursor travels from where a pane was picked up before the
-/// pane counts as lifted. `pane_grid`'s own deadband: up to it the widget
-/// draws the pane in place, past it the pane is being carried.
+/// pane counts as carried. `pane_grid`'s own deadband: a release inside it
+/// drops nothing.
 pub(crate) const PANE_LIFT_DISTANCE: f32 = 10.0;
 /// The least height a pane keeps for its panel once the bars docked on it
 /// (and its title bar) have theirs.
@@ -146,7 +146,8 @@ pub(crate) struct LayoutState {
     /// cuts a live page into an odd slice.
     pub dragging: Option<Pane>,
     /// Where the cursor was when the pane was picked up. The pane counts as
-    /// lifted once the cursor is [`PANE_LIFT_DISTANCE`] from here.
+    /// carried (its tag shows) once the cursor is [`PANE_LIFT_DISTANCE`]
+    /// from here.
     pub drag_origin: iced::Point,
     /// Where the player bar and the navigation (the top bar, the sidebar)
     /// are docked. Kept within what the panes allow by

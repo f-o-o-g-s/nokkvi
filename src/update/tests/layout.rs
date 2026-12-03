@@ -2813,7 +2813,7 @@ fn the_focus_ring_stays_up_in_the_editor_and_never_shows_without_panes() {
 // ============================================================================
 
 #[test]
-fn a_pane_is_lifted_once_the_cursor_takes_it_past_the_deadband() {
+fn a_held_pane_is_drawn_by_the_overlay_from_the_press_on() {
     use iced::widget::pane_grid::DragEvent;
 
     use crate::app_message::CrossPaneDragMessage;
@@ -2827,21 +2827,24 @@ fn a_pane_is_lifted_once_the_cursor_takes_it_past_the_deadband() {
         )));
     };
     assert_eq!(app.lifted_pane(), None);
+    assert!(app.pane_drag_layers().is_empty());
 
-    // Pressed on its title bar: picked, and still drawn in place.
+    // Pressed on its title bar and held still: the grid's own drawing of a
+    // picked pane is clipped to a box at the grab point, so the overlay
+    // takes over at once, with the pane's place and no tag yet.
     moved(&mut app, 900.0, 140.0);
     let _ = app.update(Message::Layout(LayoutMessage::Dragged(DragEvent::Picked {
         pane: queue,
     })));
-    assert_eq!(app.layout.dragging, Some(queue));
-    assert_eq!(app.lifted_pane(), None);
-    assert!(app.pane_drag_layers().is_empty());
-    moved(&mut app, 905.0, 144.0);
-    assert_eq!(app.lifted_pane(), None, "inside the deadband");
-
-    // Carried away: lifted, with its place and its tag drawn over the grid.
-    moved(&mut app, 600.0, 300.0);
     assert_eq!(app.lifted_pane(), Some(queue));
+    assert!(!app.pane_carried());
+    assert_eq!(app.pane_drag_layers().len(), 1);
+    moved(&mut app, 905.0, 144.0);
+    assert!(!app.pane_carried(), "inside the deadband");
+
+    // Carried away: the tag joins it at the cursor.
+    moved(&mut app, 600.0, 300.0);
+    assert!(app.pane_carried());
     assert_eq!(app.pane_drag_layers().len(), 2);
 
     // Let go over nothing: back as it was.
@@ -2849,5 +2852,6 @@ fn a_pane_is_lifted_once_the_cursor_takes_it_past_the_deadband() {
         DragEvent::Canceled { pane: queue },
     )));
     assert_eq!(app.lifted_pane(), None);
+    assert!(!app.pane_carried());
     assert!(app.pane_drag_layers().is_empty());
 }

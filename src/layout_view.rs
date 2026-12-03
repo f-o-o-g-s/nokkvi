@@ -232,9 +232,9 @@ impl Nokkvi {
         // Each pane's rectangle, for a strip of tabs to fit itself to.
         let regions = self.layout.regions(self.layout_grid_size());
 
-        // A pane carried by its title bar draws nothing in the grid:
-        // `pane_grid` paints a carried pane shifted with the cursor but
-        // clipped to the rectangle it started in, so whatever it drew showed
+        // A pane held by its title bar draws nothing in the grid, from the
+        // press on: `pane_grid` paints a picked pane as an overlay clipped
+        // to a box that starts at the grab point, so whatever it drew showed
         // as a sliver. `pane_drag_layers` draws its place and a tag instead.
         let lifted = self.lifted_pane();
 
@@ -455,11 +455,11 @@ impl Nokkvi {
             .boxed()
     }
 
-    /// What a pane carried by its title bar looks like, as window-sized
-    /// layers over the grid (which draws nothing for it): its place, marked
-    /// and named where it was picked up, and a tag with its name at the
-    /// cursor. Under them the grid still lights the region a drop would
-    /// take. Empty until the pane is lifted.
+    /// What a pane held by its title bar looks like, as window-sized layers
+    /// over the grid (which draws nothing for it): its place, marked and
+    /// named where it was picked up, and, once it is carried past the
+    /// deadband, a tag with its name at the cursor. Under them the grid
+    /// still lights the region a drop would take. Empty with no pane held.
     pub(crate) fn pane_drag_layers(&self) -> Vec<Element<'_, Message>> {
         let Some(pane) = self.lifted_pane() else {
             return Vec::new();
@@ -565,7 +565,11 @@ impl Nokkvi {
         })
         .boxed();
 
-        vec![place, tag]
+        if self.pane_carried() {
+            vec![place, tag]
+        } else {
+            vec![place]
+        }
     }
 
     /// The band showing where the bar carried in the layout editor would

@@ -1075,15 +1075,23 @@ impl Nokkvi {
         self.show_focus_ring()
     }
 
-    /// The pane being carried by its title bar, once the cursor has taken
-    /// it past the deadband (a press and release in place lifts nothing).
-    /// The grid then draws nothing for it, and `pane_drag_layers` draws its
-    /// place and a tag at the cursor.
+    /// The pane held by its title bar, from the press on. `pane_grid` stops
+    /// drawing a pane in the grid the moment it is picked and paints it as
+    /// an overlay clipped to a box that starts at the grab point (a TODO in
+    /// the widget), so even a pane held still shows only what lies right of
+    /// and below the cursor. The grid therefore draws nothing for a held
+    /// pane, and `pane_drag_layers` draws its place (and, once it moves,
+    /// a tag at the cursor).
     pub(crate) fn lifted_pane(&self) -> Option<Pane> {
-        let pane = self.layout.dragging?;
+        self.layout.dragging
+    }
+
+    /// Whether the held pane has been carried past the deadband: a press
+    /// and release in place moves nothing, and shows no tag.
+    pub(crate) fn pane_carried(&self) -> bool {
         let cursor = self.cross_pane_drag.last_cursor_position;
-        (cursor.distance(self.layout.drag_origin) > crate::state::PANE_LIFT_DISTANCE)
-            .then_some(pane)
+        self.layout.dragging.is_some()
+            && cursor.distance(self.layout.drag_origin) > crate::state::PANE_LIFT_DISTANCE
     }
 
     /// Whether the ring around the focused pane is drawn: for a while after
