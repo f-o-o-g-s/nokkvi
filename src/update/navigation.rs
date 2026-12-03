@@ -105,6 +105,18 @@ pub(crate) fn prime_expand_target(app: &mut Nokkvi, pending: crate::state::Pendi
     app.pending_expand.target = Some(pending);
 }
 
+/// What a view switch does about a view opened over the panes of a layout
+/// without a main pane (`LayoutState::main_zoomed`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ZoomRule {
+    /// The user asked for the view: it opens over the panes when it has no
+    /// pane of its own and the layout no main pane.
+    Open,
+    /// A way back from Settings or the playlist editor, or into the editor:
+    /// the window shows what it showed before.
+    Keep,
+}
+
 // === login tail ===
 
 /// How a session started, which decides its API-key step and what a
@@ -557,7 +569,21 @@ impl Nokkvi {
         // The gear button, a strip click and every other mouse route that
         // switches the view must never do it invisibly behind Theater Mode.
         let exit_theater = self.exit_theater();
-        Task::batch([exit_theater, self.switch_view_inner(view)])
+        // A layout without a main pane opens a view that has no pane over
+        // the panes; its tab (or key) pressed again gives them back.
+        if self.main_view_zoomed() && view == self.current_view {
+            return Task::batch([exit_theater, self.unzoom_main_view()]);
+        }
+        Task::batch([exit_theater, self.switch_view_inner(view, ZoomRule::Open)])
+    }
+
+    /// Go back to `view` from a surface that covered everything (Settings,
+    /// the playlist editor): what the window showed before comes back as it
+    /// was, a view opened over the panes still over them and the panes of a
+    /// layout without a main pane still the panes.
+    pub(crate) fn return_to_view(&mut self, view: View) -> Task<Message> {
+        let exit_theater = self.exit_theater();
+        Task::batch([exit_theater, self.switch_view_inner(view, ZoomRule::Keep)])
     }
 
     /// Show the playlist editor for the session just installed in
@@ -575,10 +601,10 @@ impl Nokkvi {
         } else {
             self.current_view
         };
-        self.switch_view_inner(View::PlaylistEditor)
+        self.switch_view_inner(View::PlaylistEditor, ZoomRule::Keep)
     }
 
-    fn switch_view_inner(&mut self, view: View) -> Task<Message> {
+    fn switch_view_inner(&mut self, view: View, zoom: ZoomRule) -> Task<Message> {
         // What the switch brings on screen besides `view` loads too: leaving
         // Settings uncovers every pane of the layout at once.
         let before = self.on_screen();
@@ -621,6 +647,13 @@ impl Nokkvi {
         self.current_view = view;
         // A view kept as a tab of a pane comes up in that pane.
         self.reveal_view_tab(view);
+        // In a layout without a main pane a view with no pane of its own
+        // opens over the panes; one with a pane only takes the keyboard.
+        // Settings and the playlist editor cover everything and leave the
+        // flag for the way back.
+        if zoom == ZoomRule::Open && crate::state::pane_view_of(view).is_some() {
+            self.layout.main_zoomed = !self.layout.has_main() && !self.layout.is_pinned(view);
+        }
         self.close_zoomed_split(was_zoomed);
         // With panes up, a view that is not pinned opens in the main pane; a
         // pinned one only took the keyboard. Either way the browsing panel's
@@ -782,7 +815,7 @@ impl Nokkvi {
     /// Close Settings and return to the view that was active before Settings was opened.
     pub(crate) fn handle_close_settings(&mut self) -> Task<Message> {
         let target = self.pre_settings_view;
-        self.handle_switch_view(target)
+        self.return_to_view(target)
     }
 
     pub(crate) fn handle_login(&mut self, login_msg: views::LoginMessage) -> Task<Message> {

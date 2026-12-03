@@ -191,6 +191,13 @@ pub(crate) struct LayoutState {
     /// strip (`theme::strip_in_pane`, `Nokkvi::sync_strip_host`). Not part
     /// of the layout: it is what was said, kept across a layout taken back.
     pub strip_drawn: bool,
+    /// Whether the main view is up over the panes of a layout that has no
+    /// main pane: a nav tab opened a view that has no pane of its own, and
+    /// it fills the content area until the tab is pressed again, Escape, or
+    /// the keyboard goes to a pane. Read through
+    /// `Nokkvi::main_view_zoomed`, which also asks that the layout still
+    /// has no main pane and the focused view no pane.
+    pub main_zoomed: bool,
 }
 
 impl Default for LayoutState {
@@ -213,6 +220,7 @@ impl Default for LayoutState {
             saved_spec: String::new(),
             superseded: None,
             strip_drawn: false,
+            main_zoomed: false,
         }
     }
 }
@@ -347,9 +355,24 @@ impl LayoutState {
         }
     }
 
-    /// Whether the layout is one pane (the main view alone).
+    /// Whether the layout is one pane, whatever it shows.
     pub(crate) fn is_single(&self) -> bool {
         self.grid.len() <= 1
+    }
+
+    /// Whether a pane shows the main view (the one that follows the nav
+    /// tabs). The main view is never a tab, so a pane that holds it shows
+    /// it.
+    pub(crate) fn has_main(&self) -> bool {
+        self.has(PanelKind::Main)
+    }
+
+    /// Whether the panes are the default arrangement: the main view alone,
+    /// which draws as the one view filling the content area. One pane that
+    /// shows anything else (a pinned view, a cover, the blank canvas's
+    /// empty pane) is drawn as a pane.
+    pub(crate) fn is_classic(&self) -> bool {
+        self.is_single() && self.has_main()
     }
 
     /// The pane that holds `kind`: the one showing it, or the one with it

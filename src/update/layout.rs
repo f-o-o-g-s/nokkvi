@@ -14,9 +14,12 @@ use iced::{
     Point, Rectangle, Size, Task,
     widget::pane_grid::{self, Axis, Direction, Pane},
 };
-use nokkvi_data::types::pane_layout::{
-    Chrome, ChromeDock, ChromeEdge, MAX_PANES, PaneLayout, PanelKind, SIDE_NAV_KEY, SideDock,
-    SideEdge, SplitAxis,
+use nokkvi_data::types::{
+    hotkey_config::HotkeyAction,
+    pane_layout::{
+        Chrome, ChromeDock, ChromeEdge, MAX_PANES, PaneLayout, PaneView, PanelKind, SIDE_NAV_KEY,
+        SideDock, SideEdge, SplitAxis,
+    },
 };
 use tracing::{debug, warn};
 
@@ -54,6 +57,29 @@ const PLAYING_PANELS: [PanelKind; 4] = [
     PanelKind::Visualizer,
     PanelKind::Lyrics,
 ];
+
+/// Whether a hotkey acts on the focused list: its rows, its search box, its
+/// sort. With the panes up and no pane showing the focused view
+/// ([`Nokkvi::keyboard_has_list`]) such a key does nothing, as it only leaves
+/// in Theater Mode, whose table this reads so a new action is sorted once.
+/// Transport, modes, the view switches and whatever opens a modal or the
+/// layout editor still work.
+pub(crate) fn needs_a_drawn_list(action: HotkeyAction) -> bool {
+    use crate::update::theater::{TheaterKeyPolicy, theater_key_policy};
+    match theater_key_policy(action) {
+        TheaterKeyPolicy::ExitOnly => true,
+        // These leave Theater Mode and then run against the view it hid;
+        // here there is no view to run against.
+        TheaterKeyPolicy::ExitThenPerform => matches!(
+            action,
+            HotkeyAction::FocusSearch
+                | HotkeyAction::CenterOnPlaying
+                | HotkeyAction::Roulette
+                | HotkeyAction::RefreshView
+        ),
+        TheaterKeyPolicy::Passthrough => false,
+    }
+}
 
 /// A surface that draws the playing song outside a view's own artwork panel:
 /// Theater Mode, and the pane layout's four panels. Now Playing stacks the
@@ -229,10 +255,64 @@ impl Nokkvi {
     /// layout that does not fit gets fixed, so it can never be the thing
     /// that hides the panes.
     pub(crate) fn layout_active(&self) -> bool {
-        (!self.layout.is_single() || self.layout.editing)
+        (!self.layout.is_classic() || self.layout.editing)
             && !matches!(self.current_view, View::Settings | View::PlaylistEditor)
             && (self.layout.editing || self.layout_fits())
             && !self.split_zoomed()
+            && !self.main_view_zoomed()
+    }
+
+    /// Whether a view fills the content area over the panes of a layout
+    /// that has no main pane: a nav tab (or a view key) opened a view with
+    /// no pane of its own, and there is no main pane for it to open in.
+    /// The panes come back when that tab is pressed again, on Escape with
+    /// nothing else to back out of, when the keyboard goes to a pinned
+    /// view, and under the layout editor ([`Self::unzoom_main_view`]).
+    pub(crate) fn main_view_zoomed(&self) -> bool {
+        self.layout.main_zoomed
+            && !self.layout.has_main()
+            && !self.layout.editing
+            && pane_view_of(self.current_view).is_some()
+            && !self.layout.is_pinned(self.current_view)
+    }
+
+    /// Whether the keys that act on a list have one to act on: the focused
+    /// view is drawn. False only while the panes are up and none of them
+    /// shows the focused view, which a layout without a main pane allows
+    /// (a cover and the lyrics alone, the blank canvas). The list keys then
+    /// do nothing, as in Theater Mode ([`needs_a_drawn_list`]).
+    pub(crate) fn keyboard_has_list(&self) -> bool {
+        !self.layout_active() || self.view_on_screen(self.current_view)
+    }
+
+    /// Bring the panes back from under a view opened over them
+    /// ([`Self::main_view_zoomed`]). The keyboard goes to a pinned view on
+    /// screen when there is one. Nothing when no view is zoomed.
+    pub(crate) fn unzoom_main_view(&mut self) -> Task<Message> {
+        if !self.main_view_zoomed() {
+            return Task::none();
+        }
+        debug!(
+            " [LAYOUT] {:?} leaves the content area: the panes are back",
+            self.current_view
+        );
+        let before = self.on_screen();
+        // The view's header and its menus unmount, as on a view switch.
+        self.open_menu = None;
+        self.nav_focus = None;
+        self.clear_all_toolbar_reveal_locks();
+        self.clear_stranded_within_list_drag();
+        // A split view open on the zoomed queue would keep the content area.
+        if self.browsing_panel.is_some() && self.playlist_editor.is_none() {
+            self.close_browsing_panel();
+        }
+        self.layout.main_zoomed = false;
+        self.sync_main_view();
+        self.stop_work_on_hidden_lists();
+        let reconcile = self.reconcile_browsing_tab();
+        let uncovered = self.came_on_screen_task(&before, None);
+        let ring = self.show_focus_ring();
+        Task::batch([reconcile, uncovered, ring])
     }
 
     /// Width of the pane the queue shows in under the layout: its own when it
@@ -263,7 +343,7 @@ impl Nokkvi {
         self.browsing_panel.is_some()
             && self.playlist_editor.is_none()
             && self.current_view == View::Queue
-            && (!self.layout.is_single() || self.layout.editing)
+            && (!self.layout.is_classic() || self.layout.editing)
             && !self.queue_pane_fits_split()
     }
 
@@ -1140,7 +1220,9 @@ impl Nokkvi {
     pub(crate) fn view_on_screen(&self, view: View) -> bool {
         if self.layout_active() {
             // A pinned view behind another tab of its pane is not drawn.
-            self.layout.main_view == view || self.layout.shows_pinned(view)
+            // The main view is drawn only where a pane shows it.
+            (self.layout.has_main() && self.layout.main_view == view)
+                || self.layout.shows_pinned(view)
         } else {
             self.current_view == view
         }
@@ -1149,7 +1231,10 @@ impl Nokkvi {
     /// Every view drawn right now (see [`Self::view_on_screen`]).
     pub(crate) fn views_on_screen(&self) -> Vec<View> {
         if self.layout_active() {
-            let mut views = vec![self.layout.main_view];
+            let mut views = Vec::new();
+            if self.layout.has_main() {
+                views.push(self.layout.main_view);
+            }
             views.extend(self.layout.pinned_views());
             views
         } else {
@@ -1419,6 +1504,43 @@ impl Nokkvi {
         {
             self.current_view = self.layout.main_view;
         }
+        if self.layout.has_main() {
+            // The main view has its pane: nothing opens over the panes.
+            self.layout.main_zoomed = false;
+        } else if pane_view_of(self.current_view).is_some()
+            && !self.layout.is_pinned(self.current_view)
+            && !self.main_view_zoomed()
+            && let Some(view) = self.first_pinned_view_on_screen()
+        {
+            // No main pane, and the focused view is not up over the panes:
+            // the keyboard goes to a list that is drawn, when there is one.
+            self.current_view = view;
+        }
+    }
+
+    /// The pinned view shown in the first pane in reading order (top to
+    /// bottom, then left to right); `None` when no pane shows a view.
+    fn first_pinned_view_on_screen(&self) -> Option<View> {
+        let regions = self.layout.regions(self.layout_grid_size());
+        self.layout
+            .grid
+            .iter()
+            .filter_map(|(pane, kind)| match kind {
+                PanelKind::View(pane_view) => regions
+                    .get(pane)
+                    .map(|region| (view_of(*pane_view), *region)),
+                PanelKind::Main
+                | PanelKind::NowPlaying
+                | PanelKind::Cover
+                | PanelKind::Visualizer
+                | PanelKind::Lyrics
+                | PanelKind::TrackInfo
+                | PanelKind::MetadataStrip
+                | PanelKind::PlayerBar
+                | PanelKind::Empty => None,
+            })
+            .min_by(|(_, a), (_, b)| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)))
+            .map(|(view, _)| view)
     }
 
     /// `view` took the keyboard: when it is kept as a tab of a pane behind
@@ -1730,8 +1852,10 @@ impl Nokkvi {
                 let Some(kind) = self.layout.grid.get(pane).copied() else {
                     return Task::none();
                 };
-                if kind == PanelKind::Main {
-                    return self.close_main_pane(pane, guard);
+                if kind == PanelKind::Main
+                    && let Some((heir, pane_view)) = self.main_pane_heir()
+                {
+                    return self.close_main_pane(pane, heir, pane_view, guard);
                 }
                 let before = self.on_screen();
                 if self.layout.grid.close(pane).is_none() {
@@ -1779,9 +1903,13 @@ impl Nokkvi {
                 let Some(shown) = self.layout.grid.get(pane).copied() else {
                     return Task::none();
                 };
-                // The main view keeps a pane to itself (the nav tabs need
-                // it on screen), and an empty pane is filled, not stacked.
-                if shown == PanelKind::Main || shown.repeats() || kind.repeats() {
+                // The main view keeps a pane to itself (it is never a tab),
+                // and an empty pane is filled, not stacked.
+                if shown == PanelKind::Main
+                    || kind == PanelKind::Main
+                    || shown.repeats()
+                    || kind.repeats()
+                {
                     return Task::none();
                 }
                 if let Err(reason) = self.layout.layout().can_place(kind, PanelKind::Empty) {
@@ -1907,15 +2035,14 @@ impl Nokkvi {
         }
     }
 
-    /// Close the main pane. A layout always has one pane that follows the
-    /// nav tabs, so another pane takes that over: the largest pane showing
-    /// a pinned view (one with no tabs behind it, as the main view keeps a
-    /// pane to itself) becomes the main pane, still showing its view, which
-    /// is then no longer pinned. With no such pane the main pane stays.
-    fn close_main_pane(&mut self, main: Pane, guard: PaneGuard) -> Task<Message> {
+    /// The pane that takes the nav tabs over when the main pane closes: the
+    /// largest pane showing a pinned view (one with no tabs behind it, as
+    /// the main view keeps a pane to itself). `None` when no pane could:
+    /// the main pane then closes like any other, and the layout is left
+    /// without one.
+    fn main_pane_heir(&self) -> Option<(Pane, PaneView)> {
         let regions = self.layout.regions(self.layout_grid_size());
-        let heir = self
-            .layout
+        self.layout
             .grid
             .iter()
             .filter(|(pane, _)| self.layout.tabs(**pane).is_none())
@@ -1939,13 +2066,22 @@ impl Nokkvi {
                 a.total_cmp(b)
                     .then(bt.y.total_cmp(&at.y))
                     .then(bt.x.total_cmp(&at.x))
-            });
-        let Some((heir, pane_view, ..)) = heir else {
-            self.toast_warn(
-                "The nav tabs need a pane to open in: give a view such as Queue its own pane first",
-            );
-            return Task::none();
-        };
+            })
+            .map(|(pane, pane_view, ..)| (pane, pane_view))
+    }
+
+    /// Close the main pane and hand the nav tabs to `heir`
+    /// ([`Self::main_pane_heir`]): it becomes the main pane, still showing
+    /// its view, which is then no longer pinned. Closing the left pane of
+    /// `row(main, queue)` so leaves the one view the window always showed,
+    /// with the tabs working as ever.
+    fn close_main_pane(
+        &mut self,
+        main: Pane,
+        heir: Pane,
+        pane_view: PaneView,
+        guard: PaneGuard,
+    ) -> Task<Message> {
         let before = self.on_screen();
         let view = view_of(pane_view);
         if self.layout.grid.close(main).is_none() {
@@ -2216,6 +2352,8 @@ impl Nokkvi {
         if self.split_zoomed() {
             self.close_browsing_panel();
         }
+        // So would a view opened over a layout without a main pane.
+        let unzoom = self.unzoom_main_view();
         // Never refused for want of room: the editor is where a layout that
         // has outgrown its window is fixed (`layout_active` draws the grid
         // for it regardless).
@@ -2223,7 +2361,7 @@ impl Nokkvi {
         self.open_menu = None;
         // The panes make room for their title bars and the bars' handles.
         self.fit_panes();
-        leave_settings
+        Task::batch([leave_settings, unzoom])
     }
 
     /// Replace the panes with `layout`, save it, and bring the views it put

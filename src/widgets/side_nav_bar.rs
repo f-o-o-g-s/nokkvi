@@ -110,6 +110,10 @@ pub(crate) struct SideNavBarData {
     /// Harbour is the current destination — highlight the pinned longship cell
     /// at the bottom of the sidebar.
     pub harbour_active: bool,
+    /// Whether no nav item is the current one: the pane layout is up and no
+    /// pane shows the view the keyboard is on (a layout without a main
+    /// pane), so no tab is lit.
+    pub no_view_shown: bool,
     /// Total libraries known to the client. `<= 1` hides the footer
     /// library trigger entirely (same suppression rule as the top-nav
     /// variant — see `libraries_imp_plan.md` §2).
@@ -569,7 +573,11 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
         let (label, icon_path) = view.tab();
         // No regular tab is active while editing — the editor cell carries the
         // active state (current_view falls back to Queue for the editor view).
-        let is_active = !settings_open && !editor_active && !harbour_active && current == view;
+        let is_active = !settings_open
+            && !editor_active
+            && !harbour_active
+            && !data.no_view_shown
+            && current == view;
         let tab = nav_tab(
             label,
             icon_path,

@@ -995,6 +995,16 @@ impl Nokkvi {
             }
         }
 
+        // The panes are up and none shows the focused view (a layout without
+        // a main pane): a key aimed at that view's list does nothing. A
+        // modal on top keeps its own keys (the gate above).
+        if top_modal.is_none()
+            && resolved_action.is_some_and(crate::update::layout::needs_a_drawn_list)
+            && !self.keyboard_has_list()
+        {
+            return Task::none();
+        }
+
         // Dispatch the resolved hotkey (Escape + allowed picker nav fall here).
         let resolved = match resolved {
             // A Captured Back (a widget took it) acts as the keyboard's Escape;

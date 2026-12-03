@@ -181,6 +181,13 @@ impl Nokkvi {
             return self.handle_toggle_layout_editor();
         }
 
+        // The panes are up and none shows the focused view (a layout without
+        // a main pane): there is no list for Escape to back out of, and it
+        // must not clear, collapse or reload one the window does not show.
+        if !self.keyboard_has_list() {
+            return Task::none();
+        }
+
         // In playlist edit mode: Escape exits edit mode when search is empty
         // and no expansion is active (i.e. there's nothing else to dismiss).
         // In standalone browsing panel: Escape closes the panel.
@@ -197,6 +204,9 @@ impl Nokkvi {
             }
         }
 
+        // A view opened over the panes of a layout without a main pane gives
+        // them back once it has nothing of its own left to back out of.
+        let zoomed = self.main_view_zoomed();
         if let Some(page) = self.current_view_page_mut() {
             // If there's an active multi-selection, Escape clears it first
             if !page.common().slot_list.selected_indices.is_empty() {
@@ -217,6 +227,9 @@ impl Nokkvi {
             page.common_mut().search_input_focused = false;
             if remote && was_typing {
                 return crate::update::components::unfocus_all();
+            }
+            if zoomed {
+                return self.unzoom_main_view();
             }
             if !remote || theme::is_none_nav() {
                 // If search is empty, reload to ensure full list is shown

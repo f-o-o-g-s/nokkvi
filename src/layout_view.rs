@@ -90,18 +90,21 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
     }
 }
 
-/// The panels a picker offers, in its order: every view, then Now Playing
-/// and its three layers as panels of their own.
+/// The panels a picker offers, in its order: the main view (placeable only
+/// in a layout that has none), every view, then Now Playing and its three
+/// layers as panels of their own.
 fn picker_kinds() -> impl Iterator<Item = PanelKind> {
-    PaneView::ALL.into_iter().map(PanelKind::View).chain([
-        PanelKind::NowPlaying,
-        PanelKind::Cover,
-        PanelKind::Visualizer,
-        PanelKind::Lyrics,
-        PanelKind::TrackInfo,
-        PanelKind::MetadataStrip,
-        PanelKind::PlayerBar,
-    ])
+    std::iter::once(PanelKind::Main)
+        .chain(PaneView::ALL.into_iter().map(PanelKind::View))
+        .chain([
+            PanelKind::NowPlaying,
+            PanelKind::Cover,
+            PanelKind::Visualizer,
+            PanelKind::Lyrics,
+            PanelKind::TrackInfo,
+            PanelKind::MetadataStrip,
+            PanelKind::PlayerBar,
+        ])
 }
 
 fn tinted_icon<'a>(path: &'static str, size: f32, color: iced::Color) -> svg::Svg<'a> {
@@ -384,10 +387,14 @@ impl Nokkvi {
         placeable: &[PanelKind],
     ) -> Element<'_, Message> {
         if self.layout.adding_tab == Some(pane) {
+            // The main view keeps a pane to itself: it is never a tab.
+            let tabbable = placeable
+                .strip_prefix(&[PanelKind::Main])
+                .unwrap_or(placeable);
             return pane_picker(
                 "Add a tab",
                 "Choose what shares this pane",
-                placeable,
+                tabbable,
                 |kind| Message::Layout(LayoutMessage::AddTab(pane, kind)),
                 Some(Message::Layout(LayoutMessage::PickTab(pane))),
             );
@@ -938,8 +945,8 @@ impl Nokkvi {
         .spacing(2)
         .align_y(Alignment::Center);
         // What a pane can hold tabs of, or be swapped for: a named panel.
-        // The main view's panel is the nav tabs' to change, and an empty
-        // pane has its picker.
+        // The main view is swapped like the rest and keeps a pane to
+        // itself (no tabs); an empty pane has its picker.
         match kind {
             PanelKind::View(_)
             | PanelKind::NowPlaying
@@ -963,10 +970,19 @@ impl Nokkvi {
                         Message::Layout(LayoutMessage::SetPanel(pane, PanelKind::Empty)),
                     ));
             }
-            PanelKind::Main | PanelKind::Empty => {}
+            PanelKind::Main => {
+                controls = controls.push(bar_button(
+                    "assets/icons/rotate-ccw.svg",
+                    false,
+                    "Choose another panel",
+                    Message::Layout(LayoutMessage::SetPanel(pane, PanelKind::Empty)),
+                ));
+            }
+            PanelKind::Empty => {}
         }
         // Every pane closes. Closing the main pane hands the nav tabs to a
-        // pane showing a pinned view (`close_main_pane`).
+        // pane showing a pinned view (`close_main_pane`), or leaves the
+        // layout without a main pane when there is none.
         controls = controls.push(bar_button(
             "assets/icons/x.svg",
             false,

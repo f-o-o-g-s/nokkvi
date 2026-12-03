@@ -600,7 +600,7 @@ fn closing_the_focused_pane_hands_the_keyboard_to_the_main_view() {
 }
 
 #[test]
-fn the_main_panes_panel_cannot_be_replaced() {
+fn the_main_panes_panel_is_replaced_like_any_other() {
     let mut app = app_with_layout(View::Albums, "row(50, main, queue)");
     let main = pane(&app, PanelKind::Main);
 
@@ -609,7 +609,12 @@ fn the_main_panes_panel_cannot_be_replaced() {
         PanelKind::NowPlaying,
     )));
 
-    assert_eq!(app.layout.layout().to_spec(), "row(50, main, queue)");
+    assert_eq!(app.layout.layout().to_spec(), "row(50, now-playing, queue)");
+    assert!(!app.layout.has_main());
+    // The keyboard goes to the list that is still drawn.
+    assert_eq!(app.current_view, View::Queue);
+    assert!(app.view_on_screen(View::Queue));
+    assert!(!app.view_on_screen(View::Albums));
 }
 
 #[test]
@@ -688,12 +693,15 @@ fn closing_the_main_pane_moves_the_heirs_bar_and_sends_its_own_home() {
 }
 
 #[test]
-fn the_main_pane_stays_when_no_pane_could_take_the_nav() {
+fn the_main_pane_closes_like_any_other_when_no_pane_could_take_the_nav() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     // No pinned view at all, then one only behind a tab.
-    for spec in [
-        "row(50, main, col(50, cover, lyrics))",
-        "row(50, main, tabs(lyrics, queue))",
+    for (spec, left) in [
+        (
+            "row(50, main, col(50, cover, lyrics))",
+            "col(50, cover, lyrics)",
+        ),
+        ("row(50, main, tabs(lyrics, queue))", "tabs(lyrics, queue)"),
     ] {
         let mut app = app_with_layout(View::Albums, spec);
         let toasts = app.toast.toasts.len();
@@ -701,8 +709,11 @@ fn the_main_pane_stays_when_no_pane_could_take_the_nav() {
             &app,
             PanelKind::Main,
         ))));
-        assert_eq!(app.layout.layout().to_spec(), spec);
-        assert_eq!(app.toast.toasts.len(), toasts + 1);
+        assert_eq!(app.layout.layout().to_spec(), left);
+        assert_eq!(app.toast.toasts.len(), toasts, "{spec}");
+        // The panes are still what is drawn, with no view among them.
+        assert!(app.layout_active(), "{spec}");
+        assert!(app.views_on_screen().is_empty(), "{spec}");
     }
 }
 
@@ -3698,4 +3709,274 @@ fn the_metadata_strip_panel_is_no_list_for_the_keyboard() {
     assert!(app.panel_on_screen(PanelKind::MetadataStrip));
     focus(&mut app, Direction::Right);
     assert_eq!(app.current_view, View::Queue);
+}
+
+// ============================================================================
+// The free canvas: a layout without a main pane
+// ============================================================================
+
+fn press_key(app: &mut crate::Nokkvi, key: iced::keyboard::Key) {
+    let _ = app.handle_raw_key_event(
+        key,
+        None,
+        iced::keyboard::Modifiers::default(),
+        iced::event::Status::Ignored,
+    );
+}
+
+#[test]
+fn the_blank_layout_is_one_empty_pane_with_no_view_drawn() {
+    let mut app = test_app();
+    app.screen = crate::Screen::Home;
+    app.current_view = View::Albums;
+
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("blank")));
+
+    assert_eq!(app.settings.pane_layout, "empty");
+    assert!(app.layout_active());
+    assert!(app.layout.is_single());
+    assert!(!app.layout.is_classic());
+    assert!(app.views_on_screen().is_empty());
+    assert!(!app.view_on_screen(View::Albums));
+    assert!(!app.keyboard_has_list());
+    assert_eq!(app.focused_pane(), None);
+}
+
+#[test]
+fn the_main_view_goes_into_a_pane_of_a_layout_without_one() {
+    let mut app = app_with_layout(View::Albums, "row(50, empty, cover)");
+    assert!(!app.layout.has_main());
+    let empty = pane(&app, PanelKind::Empty);
+
+    let _ = app.update(Message::Layout(LayoutMessage::SetPanel(
+        empty,
+        PanelKind::Main,
+    )));
+
+    assert_eq!(app.layout.layout().to_spec(), "row(50, main, cover)");
+    assert!(app.view_on_screen(View::Albums));
+    assert!(app.keyboard_has_list());
+    assert_eq!(app.focused_pane(), Some(pane(&app, PanelKind::Main)));
+    // A second one is refused, and it is never a tab.
+    let cover = pane(&app, PanelKind::Cover);
+    let _ = app.update(Message::Layout(LayoutMessage::AddTab(
+        cover,
+        PanelKind::Main,
+    )));
+    assert_eq!(app.layout.layout().to_spec(), "row(50, main, cover)");
+}
+
+#[test]
+fn the_blank_canvas_filled_with_the_main_view_alone_is_the_default_layout() {
+    let mut app = app_with_layout(View::Albums, "empty");
+    let only = pane(&app, PanelKind::Empty);
+
+    let _ = app.update(Message::Layout(LayoutMessage::SetPanel(
+        only,
+        PanelKind::Main,
+    )));
+
+    assert_eq!(app.settings.pane_layout, "");
+    assert!(app.layout.is_classic());
+    assert!(!app.layout_active());
+    assert!(app.view_on_screen(View::Albums));
+}
+
+#[test]
+fn one_pinned_view_alone_is_drawn_as_a_pane_that_fills_the_window() {
+    let app = app_with_layout(View::Albums, "queue");
+
+    assert!(app.layout_active());
+    assert_eq!(app.views_on_screen(), vec![View::Queue]);
+    // The keyboard is on the one list there is.
+    assert_eq!(app.current_view, View::Queue);
+    // One pane is the whole content area: its page may stack its cover.
+    assert!(!app.view_box(View::Queue).in_pane);
+}
+
+#[test]
+fn a_nav_tab_opens_its_view_over_a_layout_without_a_main_pane() {
+    let mut app = app_with_layout(View::Albums, "row(50, cover, lyrics)");
+    assert!(app.layout_active());
+    assert!(!app.main_view_zoomed());
+
+    let _ = app.handle_switch_view(View::Artists);
+
+    assert!(app.main_view_zoomed());
+    assert!(!app.layout_active());
+    assert_eq!(app.views_on_screen(), vec![View::Artists]);
+    assert_eq!(app.view_box(View::Artists), app.full_content_box());
+    assert!(app.keyboard_has_list());
+    assert!(!app.panel_on_screen(PanelKind::Cover));
+
+    // Another tab swaps the view; the same tab again gives the panes back.
+    let _ = app.handle_switch_view(View::Songs);
+    assert!(app.main_view_zoomed());
+    assert_eq!(app.views_on_screen(), vec![View::Songs]);
+    let _ = app.handle_switch_view(View::Songs);
+    assert!(!app.main_view_zoomed());
+    assert!(app.layout_active());
+    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert!(app.views_on_screen().is_empty());
+}
+
+#[test]
+fn a_pinned_view_takes_the_keyboard_from_a_view_opened_over_the_panes() {
+    let mut app = app_with_layout(View::Albums, "row(50, queue, cover)");
+    // No main pane: the keyboard starts on the list that is drawn.
+    assert_eq!(app.current_view, View::Queue);
+    assert!(app.keyboard_has_list());
+
+    let _ = app.handle_switch_view(View::Albums);
+    assert!(app.main_view_zoomed());
+    assert!(!app.view_on_screen(View::Queue));
+
+    // The queue has a pane: its tab brings the panes back with it focused.
+    let _ = app.handle_switch_view(View::Queue);
+    assert!(!app.main_view_zoomed());
+    assert!(app.layout_active());
+    assert_eq!(app.current_view, View::Queue);
+    assert_eq!(app.focused_pane(), Some(pane(&app, QUEUE)));
+}
+
+#[test]
+fn escape_gives_the_panes_back_once_the_view_has_nothing_left_to_back_out_of() {
+    let mut app = app_with_layout(View::Albums, "row(50, queue, cover)");
+    let _ = app.handle_switch_view(View::Albums);
+    app.albums_page.common.search_input_focused = true;
+    assert!(app.main_view_zoomed());
+
+    let _ = app.handle_clear_search();
+
+    assert!(!app.main_view_zoomed());
+    assert!(app.layout_active());
+    assert_eq!(app.current_view, View::Queue);
+}
+
+#[test]
+fn settings_gives_back_what_a_layout_without_a_main_pane_showed() {
+    // The panes, with no view among them.
+    let mut app = app_with_layout(View::Albums, "row(50, cover, lyrics)");
+    let _ = app.handle_switch_view(View::Settings);
+    assert!(!app.layout_active());
+    let _ = app.handle_close_settings();
+    assert!(app.layout_active());
+    assert!(!app.main_view_zoomed());
+    assert!(app.views_on_screen().is_empty());
+
+    // A view opened over them.
+    let _ = app.handle_switch_view(View::Artists);
+    let _ = app.handle_switch_view(View::Settings);
+    let _ = app.handle_close_settings();
+    assert!(app.main_view_zoomed());
+    assert_eq!(app.views_on_screen(), vec![View::Artists]);
+
+    // A tab pressed in Settings opens its view, as it does anywhere.
+    let _ = app.handle_switch_view(View::Songs);
+    let _ = app.handle_switch_view(View::Songs);
+    assert!(app.layout_active());
+    let _ = app.handle_switch_view(View::Settings);
+    let _ = app.handle_switch_view(View::Genres);
+    assert!(app.main_view_zoomed());
+    assert_eq!(app.views_on_screen(), vec![View::Genres]);
+}
+
+#[test]
+fn the_layout_editor_opens_on_the_panes_under_a_view_opened_over_them() {
+    let mut app = app_with_layout(View::Albums, "row(50, cover, lyrics)");
+    let _ = app.handle_switch_view(View::Artists);
+    assert!(!app.layout_active());
+
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+
+    assert!(app.layout.editing);
+    assert!(app.layout_active());
+    assert!(!app.main_view_zoomed());
+    // Closed again, the panes stay: the view does not come back over them.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert!(app.layout_active());
+}
+
+#[test]
+fn a_window_too_small_for_the_panes_shows_the_focused_view() {
+    let mut app = app_with_layout(View::Albums, "row(50, cover, lyrics)");
+    let _ = app.handle_window_resized(200.0, 200.0);
+
+    assert!(!app.layout_active());
+    assert_eq!(app.views_on_screen(), vec![View::Albums]);
+    assert!(app.keyboard_has_list());
+}
+
+#[test]
+fn list_keys_do_nothing_while_no_pane_shows_a_view() {
+    use iced::keyboard::Key;
+    use nokkvi_data::types::hotkey_config::HotkeyAction;
+
+    use crate::update::ipc::key_gate_instead;
+
+    let idle = || serde_json::json!({ "ok": true });
+    // With the view drawn, a list verb runs as its key does.
+    let mut app = test_app();
+    app.screen = crate::Screen::Home;
+    app.current_view = View::Albums;
+    assert!(key_gate_instead(&mut app, HotkeyAction::SlotListDown, idle()).is_none());
+    press_key(&mut app, Key::Character("/".into()));
+    assert!(app.albums_page.common.search_input_focused);
+
+    // With the panes up and no view among them, it is answered idle.
+    let mut app = app_with_layout(View::Albums, "row(50, cover, lyrics)");
+    assert!(!app.keyboard_has_list());
+    for twin in [
+        HotkeyAction::SlotListDown,
+        HotkeyAction::Activate,
+        HotkeyAction::AddToQueue,
+    ] {
+        let (_, reply) = key_gate_instead(&mut app, twin, idle()).expect("the verb is held back");
+        assert_eq!(reply, idle(), "{twin:?}");
+    }
+    // The key gate holds the same line: `/` focuses no hidden search box.
+    press_key(&mut app, Key::Character("/".into()));
+    assert!(!app.albums_page.common.search_input_focused);
+    // Escape leaves the hidden list alone too.
+    app.albums_page.common.search_input_focused = true;
+    let _ = app.handle_clear_search();
+    assert!(app.albums_page.common.search_input_focused);
+
+    // A view key still opens its view over the panes.
+    press_key(&mut app, Key::Character("2".into()));
+    assert!(app.main_view_zoomed());
+    assert!(app.keyboard_has_list());
+    assert!(key_gate_instead(&mut app, HotkeyAction::SlotListDown, idle()).is_none());
+}
+
+#[test]
+fn the_keys_that_need_a_list_are_the_ones_theater_mode_only_leaves_on() {
+    use nokkvi_data::types::hotkey_config::HotkeyAction;
+
+    use crate::update::layout::needs_a_drawn_list;
+
+    for action in [
+        HotkeyAction::SlotListDown,
+        HotkeyAction::Activate,
+        HotkeyAction::ToggleStar,
+        HotkeyAction::AddToQueue,
+        HotkeyAction::FocusSearch,
+        HotkeyAction::Roulette,
+        HotkeyAction::RefreshView,
+        HotkeyAction::CenterOnPlaying,
+    ] {
+        assert!(needs_a_drawn_list(action), "{action:?}");
+    }
+    for action in [
+        HotkeyAction::TogglePlay,
+        HotkeyAction::SeekForward,
+        HotkeyAction::SwitchToAlbums,
+        HotkeyAction::SwitchToSettings,
+        HotkeyAction::EditLayout,
+        HotkeyAction::OpenTrawl,
+        HotkeyAction::ToggleTheater,
+        HotkeyAction::Escape,
+    ] {
+        assert!(!needs_a_drawn_list(action), "{action:?}");
+    }
 }

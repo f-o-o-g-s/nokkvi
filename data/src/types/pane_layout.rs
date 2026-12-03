@@ -6,7 +6,8 @@
 //!
 //! Invariants, held by [`PaneLayout::sanitized`] and checked by
 //! [`PaneLayout::can_place`]:
-//! - exactly one [`PanelKind::Main`] (the pane that follows the nav tabs);
+//! - at most one [`PanelKind::Main`] (the pane that follows the nav tabs);
+//!   a layout without one draws only what its panes hold;
 //! - every other panel at most once, [`PanelKind::Empty`] aside;
 //! - at least one view stays unpinned, so Main always has one to show;
 //! - at most [`MAX_PANES`] leaves.
@@ -375,18 +376,6 @@ impl PaneNode {
         }
     }
 
-    /// Every pane's one-panel leaf. A stack of tabs is not one.
-    fn for_each_leaf_mut(&mut self, f: &mut impl FnMut(&mut PanelKind)) {
-        match self {
-            PaneNode::Leaf(kind) => f(kind),
-            PaneNode::Tabs { .. } => {}
-            PaneNode::Split { a, b, .. } => {
-                a.for_each_leaf_mut(f);
-                b.for_each_leaf_mut(f);
-            }
-        }
-    }
-
     /// Bring every pane within the invariants, left to right: a panel
     /// `keep` refuses (a second copy, the view that must stay unpinned)
     /// empties its pane or leaves its stack, a stack sheds the main view
@@ -569,8 +558,6 @@ pub enum PlaceError {
     AlreadyShown,
     /// Pinning this view would leave the main pane with none to show.
     LastUnpinnedView,
-    /// The main pane stays the main pane.
-    MainIsFixed,
 }
 
 impl fmt::Display for PlaceError {
@@ -578,7 +565,6 @@ impl fmt::Display for PlaceError {
         f.write_str(match self {
             PlaceError::AlreadyShown => "That panel is already in the layout",
             PlaceError::LastUnpinnedView => "The main view needs one view left to show",
-            PlaceError::MainIsFixed => "The main view can't be replaced",
         })
     }
 }
@@ -595,8 +581,9 @@ pub struct LayoutPreset {
 }
 
 /// The built-in layouts, in the order the edit banner lists them. The first
-/// is the default: the main view alone.
-pub const LAYOUT_PRESETS: [LayoutPreset; 7] = [
+/// is the default: the main view alone. The last is the blank canvas: one
+/// empty pane, with nothing placed.
+pub const LAYOUT_PRESETS: [LayoutPreset; 8] = [
     LayoutPreset {
         key: "classic",
         label: "Classic",
@@ -633,6 +620,13 @@ pub const LAYOUT_PRESETS: [LayoutPreset; 7] = [
         key: "stage",
         label: "Stage",
         spec: "col(72, row(22, col(42, cover, queue), row(64, main, lyrics)), visualizer)",
+    },
+    // Nothing placed: one empty pane to split and fill, the main view
+    // included or left out.
+    LayoutPreset {
+        key: "blank",
+        label: "Blank",
+        spec: "empty",
     },
 ];
 
@@ -686,6 +680,13 @@ impl PaneLayout {
     /// Whether some pane holds `kind`, shown or as a hidden tab.
     pub fn contains(&self, kind: PanelKind) -> bool {
         self.leaves().contains(&kind)
+    }
+
+    /// Whether a pane shows the main view (the one that follows the nav
+    /// tabs). A layout without one draws only what its panes hold, and a
+    /// view with no pane opens over them.
+    pub fn has_main(&self) -> bool {
+        self.contains(PanelKind::Main)
     }
 
     /// The panes alone as a spec, without the bars' docks: what a built-in
@@ -786,9 +787,6 @@ impl PaneLayout {
 
     /// Whether `kind` may go into a pane that now shows `replacing`.
     pub fn can_place(&self, kind: PanelKind, replacing: PanelKind) -> Result<(), PlaceError> {
-        if replacing == PanelKind::Main || kind == PanelKind::Main {
-            return Err(PlaceError::MainIsFixed);
-        }
         if kind == replacing || kind.repeats() {
             return Ok(());
         }
@@ -809,9 +807,8 @@ impl PaneLayout {
     }
 
     /// The same layout within the invariants: ratios clamped and rounded, a
-    /// second copy of a panel emptied, one view kept unpinned, and a main
-    /// pane put in when none is there (in the first empty pane, else beside
-    /// everything else).
+    /// second copy of a panel emptied (the main view's too) and one view
+    /// kept unpinned. A layout that holds no main pane is left without one.
     #[must_use]
     pub fn sanitized(mut self) -> Self {
         self.root.clamp_ratios();
@@ -839,20 +836,6 @@ impl PaneLayout {
             true
         });
 
-        if !seen.contains(&PanelKind::Main) {
-            let mut placed = false;
-            self.root.for_each_leaf_mut(&mut |kind| {
-                if !placed && *kind == PanelKind::Empty {
-                    *kind = PanelKind::Main;
-                    placed = true;
-                }
-            });
-            if !placed {
-                let rest = std::mem::replace(&mut self.root, PaneNode::Leaf(PanelKind::Main));
-                self.root =
-                    PaneNode::split(SplitAxis::Row, 0.6, PaneNode::Leaf(PanelKind::Main), rest);
-            }
-        }
         // The player bar as a pane's panel is the player bar: there is no
         // second one to dock on an edge.
         if self.leaves().contains(&PanelKind::PlayerBar) {
@@ -1203,7 +1186,7 @@ mod tests {
     }
 
     #[test]
-    fn every_preset_parses_to_itself_and_holds_one_main() {
+    fn every_preset_parses_to_itself_and_holds_at_most_one_main() {
         for preset in LAYOUT_PRESETS {
             let layout = PaneLayout::parse(preset.spec).unwrap();
             assert_eq!(layout.to_spec(), preset.spec, "{}", preset.key);
@@ -1212,7 +1195,9 @@ mod tests {
                 .into_iter()
                 .filter(|kind| *kind == PanelKind::Main)
                 .count();
-            assert_eq!(mains, 1, "{}", preset.key);
+            // Blank is the one built-in layout with nothing placed.
+            let expected = usize::from(preset.key != "blank");
+            assert_eq!(mains, expected, "{}", preset.key);
             assert_eq!(PaneLayout::from_preset_or_spec(preset.key).unwrap(), layout);
         }
         assert!(
@@ -1220,6 +1205,19 @@ mod tests {
                 .unwrap()
                 .is_default()
         );
+    }
+
+    #[test]
+    fn the_blank_layout_is_one_empty_pane() {
+        let blank = PaneLayout::from_preset_or_spec("blank").unwrap();
+        assert_eq!(blank.leaves(), vec![PanelKind::Empty]);
+        assert!(!blank.has_main());
+        // Not the default: it is saved, and read back as itself.
+        assert!(!blank.is_default());
+        assert_eq!(blank.to_setting(), "empty");
+        assert_eq!(PaneLayout::parse("empty").unwrap(), blank);
+        // The main view goes into it like any other panel.
+        assert_eq!(blank.can_place(PanelKind::Main, PanelKind::Empty), Ok(()));
     }
 
     #[test]
@@ -1274,24 +1272,25 @@ mod tests {
     }
 
     #[test]
-    fn a_layout_without_a_main_pane_gets_one() {
-        // In the first empty pane when there is one.
+    fn a_layout_without_a_main_pane_stays_without_one() {
+        for spec in [
+            "row(50, queue, empty)",
+            "row(50, queue, albums)",
+            "queue",
+            "col(50, cover, lyrics)",
+        ] {
+            let layout = PaneLayout::parse(spec).unwrap();
+            assert_eq!(layout.to_spec(), spec);
+            assert!(!layout.has_main(), "{spec}");
+        }
+        assert!(PaneLayout::default().has_main());
+    }
+
+    #[test]
+    fn a_second_main_pane_is_emptied() {
         assert_eq!(
-            PaneLayout::parse("row(50, queue, empty)")
-                .unwrap()
-                .to_spec(),
-            "row(50, queue, main)"
-        );
-        // Beside everything else when there is none.
-        assert_eq!(
-            PaneLayout::parse("row(50, queue, albums)")
-                .unwrap()
-                .to_spec(),
-            "row(60, main, row(50, queue, albums))"
-        );
-        assert_eq!(
-            PaneLayout::parse("queue").unwrap().to_spec(),
-            "row(60, main, queue)"
+            PaneLayout::parse("row(50, main, main)").unwrap().to_spec(),
+            "row(50, main, empty)"
         );
     }
 
@@ -1620,8 +1619,8 @@ mod tests {
                 "row(50, queue, row(50, main, tabs(lyrics, queue, *cover)))",
                 "row(50, queue, row(50, main, tabs(lyrics, *cover)))",
             ),
-            // No main pane named: one is put beside the stack.
-            ("tabs(lyrics, cover)", "row(60, main, tabs(lyrics, cover))"),
+            // No main pane named: the stack fills the window as written.
+            ("tabs(lyrics, cover)", "tabs(lyrics, cover)"),
         ] {
             assert_eq!(
                 PaneLayout::parse(spec).unwrap().to_spec(),
@@ -1767,14 +1766,17 @@ mod tests {
             layout.can_place(queue, PanelKind::Empty),
             Err(PlaceError::AlreadyShown)
         );
-        assert_eq!(
-            layout.can_place(albums, PanelKind::Main),
-            Err(PlaceError::MainIsFixed)
-        );
+        // The main view is a panel like the others: its pane takes another,
+        // and it goes into a pane of a layout that has none.
+        assert_eq!(layout.can_place(albums, PanelKind::Main), Ok(()));
+        assert_eq!(layout.can_place(PanelKind::Empty, PanelKind::Main), Ok(()));
         assert_eq!(
             layout.can_place(PanelKind::Main, PanelKind::Empty),
-            Err(PlaceError::MainIsFixed)
+            Err(PlaceError::AlreadyShown)
         );
+        let without = PaneLayout::parse("row(50, queue, empty)").unwrap();
+        assert_eq!(without.can_place(PanelKind::Main, PanelKind::Empty), Ok(()));
+        assert_eq!(without.can_place(PanelKind::Main, queue), Ok(()));
     }
 
     #[test]

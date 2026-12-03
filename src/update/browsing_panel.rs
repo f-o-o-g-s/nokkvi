@@ -469,7 +469,7 @@ impl Nokkvi {
         // Settings). Cleared the session above first, so the switch-view guard
         // sees no active editor.
         let target = self.editor_return_view;
-        self.handle_switch_view(target)
+        self.return_to_view(target)
     }
 
     /// Toggle keyboard focus between queue and browser panes.

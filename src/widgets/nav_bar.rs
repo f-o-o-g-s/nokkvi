@@ -235,6 +235,10 @@ pub(crate) struct NavBarViewData {
     /// Harbour is the current destination — highlight the pinned longship
     /// button at the right edge of the bar.
     pub harbour_active: bool,
+    /// Whether no nav item is the current one: the pane layout is up and no
+    /// pane shows the view the keyboard is on (a layout without a main
+    /// pane), so no tab is lit.
+    pub no_view_shown: bool,
     pub track_title: String,
     pub track_artist: String,
     pub track_album: String,
@@ -991,7 +995,11 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         // No regular tab is active while editing (current_view falls back
         // to Queue for the tab-less editor view) — the editor pill carries
         // the active state instead.
-        let is_active = !settings_open && !editor_active && !harbour_active && current == view;
+        let is_active = !settings_open
+            && !editor_active
+            && !harbour_active
+            && !data.no_view_shown
+            && current == view;
         let tab = nav_tab(
             label,
             icon_path,

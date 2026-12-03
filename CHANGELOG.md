@@ -79,6 +79,9 @@ All notable changes to this project will be documented in this file.
 - The Track Info details follow the playing song and refresh when its rating, favorite or play count changes.
 - For a radio station, Track Info lists the stream's address, codec, bitrate and sample rate.
 - In a pane, the Auto artwork column shows beside the list when there is room, and is never stacked above it.
+- The Blank layout starts from one empty pane, and the main view is a panel you place like any other, or leave out.
+- In a layout without a main view, a nav tab opens its view over the panes; the same tab again or Escape brings them back.
+- With no list on screen, the list keys do nothing and no nav tab is lit, while the playback keys work as usual.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.
