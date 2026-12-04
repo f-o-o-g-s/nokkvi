@@ -1186,7 +1186,7 @@ fn playlists_artwork_follows_the_centered_playlist_past_an_expansion() {
     }
 }
 
-/// Songs: a clicked row plays from its index (honoring Enter Behavior), not
+/// Songs: a clicked row plays from its index (honoring Enter / Click Behavior), not
 /// as a one-song batch; a real multi-selection still plays as one batch.
 #[test]
 fn songs_enter_plays_a_clicked_row_itself_and_a_selection_as_a_batch() {
