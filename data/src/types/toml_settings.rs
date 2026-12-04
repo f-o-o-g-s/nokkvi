@@ -143,7 +143,7 @@ pub struct TomlSettings {
     pub number_keys_follow_tab_order: bool,
     pub horizontal_volume: bool,
     /// Whether the view-header toolbar auto-hides to a thin line until hovered
-    /// or a sort/search shortcut is used (default true). Missing keys fill from
+    /// or a sort/search shortcut is used (default false). Missing keys fill from
     /// the container `#[serde(default)]` -> `TomlSettings::default()`, the single
     /// anchor the sparse-strip round-trip is pinned against.
     pub autohide_toolbar: bool,
@@ -447,7 +447,7 @@ impl Default for TomlSettings {
             nav_tab_order: Vec::new(),
             number_keys_follow_tab_order: false,
             horizontal_volume: false,
-            autohide_toolbar: true,
+            autohide_toolbar: false,
             autohide_toolbar_height: 4,
             autohide_toolbar_grip: true,
             autohide_collapsed_appearance: CollapsedAppearance::CountStrip,

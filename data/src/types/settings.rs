@@ -274,9 +274,9 @@ crate::player_settings_schema! {
     #[serde(default)]
     same horizontal_volume: bool = false,
     /// Whether the view-header toolbar auto-hides to a thin line until hovered
-    /// or a sort/search shortcut is used (default: true)
+    /// or a sort/search shortcut is used (default: false)
     #[serde(default)]
-    same autohide_toolbar: bool = true,
+    same autohide_toolbar: bool = false,
     /// Collapsed auto-hide toolbar height in px (default: 4)
     #[serde(default = "default_autohide_toolbar_height")]
     same autohide_toolbar_height: u32 = default_autohide_toolbar_height(),

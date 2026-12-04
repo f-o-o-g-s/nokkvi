@@ -39,6 +39,7 @@ All notable changes to this project will be documented in this file.
 - Delete Playlist and Delete Station sit last in their menus, under a divider of their own.
 - Top Songs shows a star in the library menus, as in the queue's menu.
 - Settings → General → Enter Behavior is renamed Enter / Click Behavior, and its description says what each option does to the queue.
+- Auto-hide Toolbar is off by default: the sort and search bar stays open unless you turn it on under Settings → Interface.
 
 ### Fixed
 

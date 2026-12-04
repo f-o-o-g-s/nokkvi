@@ -1756,7 +1756,7 @@ mod sentinel_roundtrip_tests {
             quick_add_to_playlist: true,       // default false
             queue_show_default_playlist: true, // default false
             horizontal_volume: true,           // default false
-            autohide_toolbar: false,           // default true
+            autohide_toolbar: true,            // default false
             autohide_toolbar_height: 12,       // default 4
             autohide_toolbar_grip: false,      // default true
             autohide_collapsed_appearance:

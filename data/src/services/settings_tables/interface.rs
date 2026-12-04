@@ -159,7 +159,7 @@ define_settings! {
                 subtitle: Some(
                     "Collapse the sort & search bar to a thin line until you hover it or use a sort/search shortcut",
                 ),
-                default: true,
+                default: false,
                 read_field: |d| d.autohide_toolbar,
             },
         },
