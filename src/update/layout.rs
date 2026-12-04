@@ -1018,8 +1018,11 @@ impl Nokkvi {
                 + self.pane_title_height()
                 + self.pane_tabs_height(pane)
                 + self.grid_pane_chrome(pane, ChromeEdge::Top);
-            let height = Self::chrome_height(chrome);
-            let spare = (self.pane_body_height(pane, &region) - height).max(0.0);
+            // Drawn as large as the pane has room for (`pane_scale`).
+            let body_height = self.pane_body_height(pane, &region);
+            let height =
+                Self::chrome_height(chrome) * Self::panel_scale(chrome, width, body_height);
+            let spare = (body_height - height).max(0.0);
             return Rectangle {
                 x: origin.x + region.x + left,
                 y: body_top + spare / 2.0,
@@ -1070,6 +1073,33 @@ impl Nokkvi {
             width,
             height,
         }
+    }
+
+    /// How many times its own size a bar is drawn as the panel of a pane
+    /// whose body is `width` by `height`: the player bar grows with its pane
+    /// (`player_bar::pane_scale`), the navigation keeps its size.
+    fn panel_scale(chrome: Chrome, width: f32, height: f32) -> f32 {
+        match chrome {
+            Chrome::PlayerBar => crate::widgets::player_bar::pane_scale(width, height),
+            Chrome::NavBar => 1.0,
+        }
+    }
+
+    /// How many times its own size the player bar is drawn: 1 on an edge,
+    /// and what its pane has room for where it is a pane's own panel.
+    pub(crate) fn player_bar_scale(&self) -> f32 {
+        let ChromePlace::Panel(pane) = self.chrome_place(Chrome::PlayerBar) else {
+            return 1.0;
+        };
+        let regions = self.layout.regions(self.layout_grid_size());
+        let Some(region) = regions.get(&pane) else {
+            return 1.0;
+        };
+        Self::panel_scale(
+            Chrome::PlayerBar,
+            self.pane_body_width(pane, region),
+            self.pane_body_height(pane, region),
+        )
     }
 
     /// Width `chrome` lays out against when it is docked on a pane; `None`

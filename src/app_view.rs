@@ -821,8 +821,13 @@ impl Nokkvi {
         let lowered_bar_width = bleed.bottom;
         // A bar the pane layout docked on a pane lays out against that
         // pane's width, as the lowered bar does against the slot list's.
-        let player_bar_width =
-            lowered_bar_width.or_else(|| self.chrome_pane_width(Chrome::PlayerBar));
+        // A bar that is a pane's own panel is drawn scaled up to the pane
+        // (`player_bar_scale`), so it lays out in that much less width.
+        let player_bar_scale = self.player_bar_scale();
+        let player_bar_width = lowered_bar_width.or_else(|| {
+            self.chrome_pane_width(Chrome::PlayerBar)
+                .map(|width| width / player_bar_scale)
+        });
 
         // Optional radio metadata mapping
         let (radio_name, icy_artist, icy_title) = match &self.active_playback {
@@ -868,6 +873,7 @@ impl Nokkvi {
             // into the kebab from the window-width layout, and the width gates
             // (SFX slider, MiniPlayer sections) read the bar's width too.
             window_width: player_bar_width.unwrap_or(self.window.width),
+            top_separator: !matches!(self.chrome_place(Chrome::PlayerBar), ChromePlace::Panel(_)),
             // MiniPlayer remaps per the width-driven regime: the wide
             // three-section layout passes the mode-cull count through (modes
             // expand + cull individually like the normal bar), while the compact
@@ -1064,7 +1070,12 @@ impl Nokkvi {
                     pane_chrome.push(crate::layout_view::PaneChrome { pane, edge, bar });
                 }
                 // The bar is a pane's own panel: the grid draws it there.
-                ChromePlace::Panel(_) => panel_bar = Some(bar),
+                // The player bar there is drawn as large as the pane has
+                // room for.
+                ChromePlace::Panel(_) => {
+                    panel_bar =
+                        Some(crate::widgets::scaled::Scaled::new(bar, player_bar_scale).boxed());
+                }
             }
         }
         // The sidebar, built once and drawn where the pane layout docked it:

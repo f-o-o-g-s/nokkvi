@@ -271,6 +271,39 @@ pub(crate) fn player_bar_height() -> f32 {
     }
 }
 
+/// The narrowest the player bar is ever laid out because it was scaled up
+/// ([`pane_scale`]): room for the transport, a seek bar worth using, the
+/// modes' kebab, the app menu and the volume. Under the mode-cull range
+/// (`CULL_ENTER_WIDTHS`), so a bar scaled this far keeps its modes in the
+/// kebab, as any bar this narrow does.
+pub(crate) const PANE_SCALE_MIN_WIDTH: f32 = 560.0;
+
+/// The most a pane scales the player bar. The bar's menus are drawn at the
+/// bar's scale, and the modes' kebab holds every mode exactly when the scale
+/// is at its largest (the width ran out): at 2 that menu is about 620 px
+/// tall, which a window wide enough to get there still fits.
+pub(crate) const PANE_SCALE_MAX: f32 = 2.0;
+
+/// How many times its own size the player bar is drawn in a pane of its own
+/// whose body is `width` by `height`: as tall as the pane, while that still
+/// leaves the bar [`PANE_SCALE_MIN_WIDTH`] of its own pixels to lay out in.
+/// Never under 1: a pane smaller than the bar clips it, as before.
+///
+/// Every size in the bar is a constant, so in a tall pane it was a thin row
+/// in the middle. The bar is laid out `width / scale` wide and drawn through
+/// `widgets::scaled::Scaled`, which is why the width gates (the mode cull,
+/// the SFX slider, the mini player's sections) read that width.
+pub(crate) fn pane_scale(width: f32, height: f32) -> f32 {
+    let by_height = height / player_bar_height();
+    let by_width = width / PANE_SCALE_MIN_WIDTH;
+    let scale = by_height.min(by_width);
+    if scale.is_finite() {
+        scale.clamp(1.0, PANE_SCALE_MAX)
+    } else {
+        1.0
+    }
+}
+
 // SFX volume slider has its own breakpoint (independent of mode-toggle tier
 // because the slider is wider than a button).
 const BREAKPOINT_HIDE_SFX_SLIDER: f32 = 840.0;
@@ -843,6 +876,12 @@ pub(crate) struct PlayerBarViewData {
     pub bit_perfect_mode: nokkvi_data::types::player_settings::BitPerfectMode,
     pub visualization_mode: nokkvi_data::types::player_settings::VisualizationMode,
     pub window_width: f32,
+    /// Whether the bar draws the 1 px divider along its top: on an edge,
+    /// where it parts the bar from the content above. In a pane of its own
+    /// the bar is centred in the pane's height, and the divider floated
+    /// over the controls with nothing to part; its row stays, so the bar's
+    /// height is the same either way.
+    pub top_separator: bool,
     pub layout: PlayerBarLayout,
     pub is_light_mode: bool,
     /// Whether the hamburger lists Close to Tray (the tray icon is on).
@@ -1927,8 +1966,14 @@ pub(crate) fn player_bar<'a>(
             .style(theme::container_bg0_hard)
             .boxed()
     } else {
-        let top_separator: Element<'_, PlayerBarMessage> =
-            hairline(Length::Fill, Length::Fixed(1.0));
+        let top_separator: Element<'_, PlayerBarMessage> = if data.top_separator {
+            hairline(Length::Fill, Length::Fixed(1.0))
+        } else {
+            iced::widget::Space::new()
+                .width(Length::Fill)
+                .height(Length::Fixed(1.0))
+                .boxed()
+        };
         column![
             top_separator,
             container(main_content)
@@ -1963,6 +2008,50 @@ mod player_bar_height_tests {
         player_bar_height,
     };
     use crate::theme::{THEME_MODE_LOCK, set_track_info_display, track_info_display};
+
+    /// A bar in a pane of its own grows to the pane's height while it keeps
+    /// room to lay out in, and never shrinks.
+    #[test]
+    fn a_pane_scales_the_bar_by_its_height_until_the_width_runs_out() {
+        use super::{PANE_SCALE_MAX, PANE_SCALE_MIN_WIDTH, pane_scale};
+        let _guard = THEME_MODE_LOCK.lock();
+        let saved = track_info_display();
+        set_track_info_display(TrackInfoDisplay::Off);
+        let bar = player_bar_height();
+        // The pane's height decides while the width has room.
+        let wide = pane_scale(2000.0, bar * 1.5);
+        // The width decides in a tall, narrower pane: the bar keeps
+        // `PANE_SCALE_MIN_WIDTH` of its own pixels.
+        let narrow = pane_scale(PANE_SCALE_MIN_WIDTH * 1.25, bar * 4.0);
+        // A pane smaller than the bar, either way, leaves it at its size.
+        let short = pane_scale(2000.0, bar * 0.5);
+        let thin = pane_scale(PANE_SCALE_MIN_WIDTH * 0.5, bar * 4.0);
+        let huge = pane_scale(10_000.0, 10_000.0);
+        let none = pane_scale(0.0, 0.0);
+        set_track_info_display(saved);
+        assert!((wide - 1.5).abs() < 1e-4, "{wide}");
+        assert!((narrow - 1.25).abs() < 1e-4, "{narrow}");
+        assert_eq!(short, 1.0);
+        assert_eq!(thin, 1.0);
+        assert_eq!(huge, PANE_SCALE_MAX);
+        assert_eq!(none, 1.0);
+    }
+
+    /// A taller bar (the strip docked in it) scales less in the same pane.
+    #[test]
+    fn a_bar_with_the_strip_scales_by_its_own_height() {
+        use super::pane_scale;
+        let _guard = THEME_MODE_LOCK.lock();
+        let saved = track_info_display();
+        set_track_info_display(TrackInfoDisplay::Off);
+        let plain = pane_scale(4000.0, 120.0);
+        set_track_info_display(TrackInfoDisplay::PlayerBar);
+        let with_strip = pane_scale(4000.0, 120.0);
+        let height = player_bar_height();
+        set_track_info_display(saved);
+        assert!(with_strip < plain, "{with_strip} < {plain}");
+        assert!((with_strip - 120.0 / height).abs() < 1e-4);
+    }
 
     /// Player bar with no strip reports just the base 72 px footprint.
     #[test]
@@ -2704,6 +2793,7 @@ mod mode_descriptor_tests {
             bit_perfect_mode: nokkvi_data::types::player_settings::BitPerfectMode::Off,
             visualization_mode: VisualizationMode::Off,
             window_width: 1200.0,
+            top_separator: true,
             layout: PlayerBarLayout::default(),
             is_light_mode: false,
             show_close_to_tray: false,

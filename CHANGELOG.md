@@ -92,6 +92,7 @@ All notable changes to this project will be documented in this file.
 - Layout rules wait for a resize to settle and for the layout editor to close before they switch layouts.
 - `layout_rules` in config.toml and `nokkvi layout rule` take width, height, portrait and landscape conditions.
 - A pane's lock button in the layout editor keeps its width or height in pixels when the window resizes.
+- The player bar in a pane of its own grows with the pane, up to twice its size.
 - The app menu button and the Harbour button can each sit at either end of the top bar or the sidebar.
 - Right-click either button for Move to Other End, or use the two switches under Settings → Interface → Navigation.
 - A Navigation pane lists the app menu as a Menu item beside the views, at the end the setting names.
