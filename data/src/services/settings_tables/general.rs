@@ -89,10 +89,10 @@ define_settings! {
             read: |src, out| out.enter_behavior = src.enter_behavior,
             write: |ps, ts| ts.enter_behavior = ps.enter_behavior,
             ui_meta: {
-                label: "Enter Behavior",
+                label: "Enter / Click Behavior",
                 category: "Application",
                 subtitle: Some(
-                    "Action when pressing Enter on items (all views except Queue)",
+                    "What Enter or a click on the highlighted row does in the library views (not the Queue). Play All and Play Single replace the queue: Play All queues the whole Songs list and starts at that song, Play Single queues that song alone. Append & Play keeps the queue, adds the item and plays it.",
                 ),
                 default: "Play All",
                 options: EnterBehavior::LABELS,

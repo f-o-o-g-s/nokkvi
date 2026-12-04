@@ -386,7 +386,7 @@ fn every_interface_field_is_applied_on_settings_load() {
             player_settings::{
                 ArtworkColumnMode, ArtworkCover, ArtworkStretchFit, CollapsedAppearance, IconSet,
                 NavDisplayMode, NavLayout, ScrollbarVisibility, SeekbarStyle, SlotRowHeight,
-                StripClickAction, StripSeparator, TheaterControls, TrackInfoDisplay,
+                StripClickAction, StripSeparator, TheaterControls, ToolbarStyle, TrackInfoDisplay,
             },
             settings_data::InterfaceSettingsData,
         },
@@ -415,6 +415,7 @@ fn every_interface_field_is_applied_on_settings_load() {
         autohide_toolbar_height: 12,
         autohide_toolbar_grip: !shipped.autohide_toolbar_grip,
         autohide_collapsed_appearance: CollapsedAppearance::Hairline,
+        toolbar_style: ToolbarStyle::Compact,
         mini_player_show_volume: !shipped.mini_player_show_volume,
         mini_player_show_modes: !shipped.mini_player_show_modes,
         mini_player_show_artwork: !shipped.mini_player_show_artwork,

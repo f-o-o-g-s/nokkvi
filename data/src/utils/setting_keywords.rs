@@ -230,7 +230,15 @@ keyword_table! {
         },
         "general.show_album_artists_only" => &["compilation", "featured", "guest artists"],
         "general.start_view" => &["home", "startup", "landing page", "default page"],
-        "general.enter_behavior" => &["return key", "double click", "activate"],
+        "general.enter_behavior" => &[
+            "return key",
+            "double click",
+            "left click",
+            "mouse",
+            "activate",
+            "add to queue",
+            "replace queue",
+        ],
         "general.enter_shuffle" => &["random", "shuffle play", "randomize", "mix"],
         "general.harbour_expandable_shelves" => {
             &["home", "one press", "dropdown", "collapse", "recently added", "most played"]
@@ -317,6 +325,16 @@ keyword_table! {
             "waveform",
             "handle",
             "thumb",
+        ],
+        "general.toolbar_style" => &[
+            "small toolbar",
+            "slim header",
+            "thin bar",
+            "toolbar size",
+            "toolbar height",
+            "sort bar",
+            "search bar",
+            "one line",
         ],
         "general.autohide_toolbar" => &["collapse toolbar", "hide search bar", "hide sort bar"],
         "general.autohide_collapsed_appearance" => {

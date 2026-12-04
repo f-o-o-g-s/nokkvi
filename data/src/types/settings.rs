@@ -10,10 +10,11 @@ use crate::{
             LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsWordHighlight,
             NavDisplayMode, NavLayout, NormalizationLevel, RatingReminderTrigger, RoundedMode,
             ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification, StreamFormat,
-            StreamMaxBitrate, StripClickAction, StripSeparator, TheaterControls, TrackArtwork,
-            TrackInfoDisplay, VerboseConfig, VisualizationMode, VolumeNormalizationMode,
-            deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
-            deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
+            StreamMaxBitrate, StripClickAction, StripSeparator, TheaterControls, ToolbarStyle,
+            TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
+            VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
+            deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
+            deserialize_verbose_config_with_bool_compat,
         },
         queue::{QueueSortPreferences, SortPreferences},
         queue_sort_mode::QueueSortMode,
@@ -305,9 +306,9 @@ crate::player_settings_schema! {
     #[serde(default)]
     same horizontal_volume: bool = false,
     /// Whether the view-header toolbar auto-hides to a thin line until hovered
-    /// or a sort/search shortcut is used (default: true)
+    /// or a sort/search shortcut is used (default: false)
     #[serde(default)]
-    same autohide_toolbar: bool = true,
+    same autohide_toolbar: bool = false,
     /// Collapsed auto-hide toolbar height in px (default: 4)
     #[serde(default = "default_autohide_toolbar_height")]
     same autohide_toolbar_height: u32 = default_autohide_toolbar_height(),
@@ -317,6 +318,9 @@ crate::player_settings_schema! {
     /// What the collapsed auto-hide toolbar shows (default: Count strip)
     #[serde(default)]
     same autohide_collapsed_appearance: CollapsedAppearance = CollapsedAppearance::CountStrip,
+    /// The view-header toolbar's size (default: Full)
+    #[serde(default)]
+    same toolbar_style: ToolbarStyle = ToolbarStyle::Full,
     /// Whether the mini-player bar shows the volume slider (default: true).
     /// Only affects `TrackInfoDisplay::MiniPlayer`.
     #[serde(default = "default_true")]

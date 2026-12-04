@@ -3268,6 +3268,7 @@ impl Nokkvi {
         ) as u8);
         crate::theme::set_autohide_toolbar_grip(settings.autohide_toolbar_grip);
         crate::theme::set_autohide_collapsed_appearance(settings.autohide_collapsed_appearance);
+        crate::theme::set_toolbar_style(settings.toolbar_style);
 
         // Apply mini-player per-control visibility from persisted settings
         crate::theme::set_mini_player_show_volume(settings.mini_player_show_volume);

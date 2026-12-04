@@ -153,7 +153,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         macro_rows.take("general.slot_row_height"),
         macro_rows.take("general.slot_text_links"),
         macro_rows.take("general.scrollbar_visibility"),
-        macro_rows.take("general.autohide_toolbar"),
+        macro_rows.take("general.toolbar_style"),
         // --- Player Bar ---
         SettingsEntry::Header {
             label: "Player Bar",
@@ -345,23 +345,34 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
     // The three rows are taken unconditionally and pushed conditionally so
     // `finish()` can assert full consumption regardless of data — rows not
     // pushed just drop, emitting the same UI as before.
+    //
+    // Auto-hide itself belongs to the Full toolbar: the Compact one is a strip
+    // of fixed height with nothing to hide, so its row (and the refinements)
+    // show only under Full, right after the Toolbar Style row.
+    let autohide_row = macro_rows.take("general.autohide_toolbar");
     let appearance_row = macro_rows.take("general.autohide_collapsed_appearance");
     let height_row = macro_rows.take("general.autohide_toolbar_height");
     let grip_row = macro_rows.take("general.autohide_toolbar_grip");
-    if data.autohide_toolbar {
-        use nokkvi_data::types::player_settings::CollapsedAppearance;
+    {
+        use nokkvi_data::types::player_settings::{CollapsedAppearance, ToolbarStyle};
+        let full = ToolbarStyle::from_label(data.toolbar_style.as_ref()) == ToolbarStyle::Full;
         let insert_at = items
             .iter()
             .position(|e| {
-                matches!(e, SettingsEntry::Item(it) if it.key.as_ref() == "general.autohide_toolbar")
+                matches!(e, SettingsEntry::Item(it) if it.key.as_ref() == "general.toolbar_style")
             })
             .map_or(items.len(), |pos| pos + 1);
-        items.insert(insert_at, appearance_row);
-        if CollapsedAppearance::from_label(data.autohide_collapsed_appearance.as_ref())
-            == CollapsedAppearance::Hairline
-        {
-            items.insert(insert_at + 1, height_row);
-            items.insert(insert_at + 2, grip_row);
+        if full {
+            items.insert(insert_at, autohide_row);
+            if data.autohide_toolbar {
+                items.insert(insert_at + 1, appearance_row);
+                if CollapsedAppearance::from_label(data.autohide_collapsed_appearance.as_ref())
+                    == CollapsedAppearance::Hairline
+                {
+                    items.insert(insert_at + 2, height_row);
+                    items.insert(insert_at + 3, grip_row);
+                }
+            }
         }
     }
 
@@ -611,6 +622,37 @@ mod tests {
             assert!(
                 key_pos(&items, "__toggle_mini_player_controls").is_none(),
                 "{mode:?}: no Visible Controls ToggleSet outside MiniPlayer",
+            );
+        }
+    }
+
+    /// Auto-hide belongs to the Full toolbar: it follows the Toolbar Style row
+    /// under Full, and under Compact neither it nor its refinements show.
+    #[test]
+    fn the_compact_toolbar_hides_the_autohide_rows() {
+        let full = build_interface_items(&InterfaceSettingsData {
+            toolbar_style: "Full".into(),
+            ..Default::default()
+        });
+        let style = key_pos(&full, "general.toolbar_style").expect("style row present");
+        assert_eq!(key_pos(&full, "general.autohide_toolbar"), Some(style + 1));
+
+        let compact = build_interface_items(&InterfaceSettingsData {
+            toolbar_style: "Compact".into(),
+            autohide_toolbar: true,
+            autohide_collapsed_appearance: "Hairline".into(),
+            ..Default::default()
+        });
+        assert!(key_pos(&compact, "general.toolbar_style").is_some());
+        for key in [
+            "general.autohide_toolbar",
+            "general.autohide_collapsed_appearance",
+            "general.autohide_toolbar_height",
+            "general.autohide_toolbar_grip",
+        ] {
+            assert!(
+                key_pos(&compact, key).is_none(),
+                "{key} shows under Compact"
             );
         }
     }

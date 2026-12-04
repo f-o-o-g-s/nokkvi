@@ -743,7 +743,18 @@ pub(crate) const SLOT_SPACING: f32 = 0.0;
 /// stacked above the slot-list shell.
 #[inline]
 pub(crate) fn view_header_chrome() -> f32 {
+    if crate::theme::is_toolbar_compact() {
+        return compact_view_header_chrome();
+    }
     super::view_header::HEADER_HEIGHT + super::view_header::HEADER_BOTTOM_SEPARATOR
+}
+
+/// The Compact toolbar's footprint: its one-line strip + the separator. It is
+/// every header's height under that style, collapsed or not, which is what
+/// keeps the rows still.
+#[inline]
+fn compact_view_header_chrome() -> f32 {
+    super::view_header::COUNT_STRIP_HEIGHT + super::view_header::HEADER_BOTTOM_SEPARATOR
 }
 
 /// Chrome footprint of the *collapsed* auto-hide toolbar, per the chosen
@@ -755,6 +766,9 @@ pub(crate) fn collapsed_view_header_chrome() -> f32 {
     use nokkvi_data::types::player_settings::CollapsedAppearance;
 
     use super::view_header::{COUNT_STRIP_HEIGHT, HEADER_BOTTOM_SEPARATOR, HIDDEN_CATCH_HEIGHT};
+    if crate::theme::is_toolbar_compact() {
+        return compact_view_header_chrome();
+    }
     match crate::theme::autohide_collapsed_appearance() {
         CollapsedAppearance::Hairline => {
             f32::from(crate::theme::autohide_toolbar_height_px()) + HEADER_BOTTOM_SEPARATOR
@@ -2942,6 +2956,18 @@ mod tests {
             view_header_chrome(),
             expected,
         );
+    }
+
+    #[test]
+    fn the_compact_toolbar_is_its_strip_and_a_separator() {
+        // The Compact style's one header height, which both the collapsed and
+        // the revealed chrome report under it, so the rows never move.
+        use crate::widgets::view_header::{
+            COUNT_STRIP_HEIGHT, HEADER_BOTTOM_SEPARATOR, HEADER_HEIGHT,
+        };
+        let compact = compact_view_header_chrome();
+        assert!((compact - (COUNT_STRIP_HEIGHT + HEADER_BOTTOM_SEPARATOR)).abs() < f32::EPSILON);
+        assert!(compact < HEADER_HEIGHT);
     }
 
     #[test]

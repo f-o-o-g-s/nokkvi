@@ -73,6 +73,7 @@ impl Nokkvi {
             autohide_collapsed_appearance: crate::theme::autohide_collapsed_appearance()
                 .as_label()
                 .into(),
+            toolbar_style: crate::theme::toolbar_style().as_label().into(),
             mini_player_show_volume: crate::theme::mini_player_show_volume(),
             mini_player_show_modes: crate::theme::mini_player_show_modes(),
             mini_player_show_artwork: crate::theme::mini_player_show_artwork(),

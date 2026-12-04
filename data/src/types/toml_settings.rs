@@ -15,8 +15,8 @@ use crate::{
             LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsWordHighlight,
             NavDisplayMode, NavLayout, NormalizationLevel, RatingReminderTrigger, RoundedMode,
             ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification, StreamFormat,
-            StreamMaxBitrate, StripClickAction, TheaterControls, TrackArtwork, TrackInfoDisplay,
-            VerboseConfig, VisualizationMode, VolumeNormalizationMode,
+            StreamMaxBitrate, StripClickAction, TheaterControls, ToolbarStyle, TrackArtwork,
+            TrackInfoDisplay, VerboseConfig, VisualizationMode, VolumeNormalizationMode,
             deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
             deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
         },
@@ -161,7 +161,7 @@ pub struct TomlSettings {
     pub nav_menu_at_end: bool,
     pub horizontal_volume: bool,
     /// Whether the view-header toolbar auto-hides to a thin line until hovered
-    /// or a sort/search shortcut is used (default true). Missing keys fill from
+    /// or a sort/search shortcut is used (default false). Missing keys fill from
     /// the container `#[serde(default)]` -> `TomlSettings::default()`, the single
     /// anchor the sparse-strip round-trip is pinned against.
     pub autohide_toolbar: bool,
@@ -171,6 +171,8 @@ pub struct TomlSettings {
     pub autohide_toolbar_grip: bool,
     /// What the collapsed auto-hide toolbar shows (default Count strip).
     pub autohide_collapsed_appearance: CollapsedAppearance,
+    /// The view-header toolbar's size (default Full).
+    pub toolbar_style: ToolbarStyle,
     pub mini_player_show_volume: bool,
     pub mini_player_show_modes: bool,
     pub mini_player_show_artwork: bool,
@@ -472,10 +474,11 @@ impl Default for TomlSettings {
             lock_pane_sizes: false,
             nav_menu_at_end: false,
             horizontal_volume: false,
-            autohide_toolbar: true,
+            autohide_toolbar: false,
             autohide_toolbar_height: 4,
             autohide_toolbar_grip: true,
             autohide_collapsed_appearance: CollapsedAppearance::CountStrip,
+            toolbar_style: ToolbarStyle::Full,
             mini_player_show_volume: true,
             mini_player_show_modes: true,
             mini_player_show_artwork: true,

@@ -119,6 +119,10 @@ All notable changes to this project will be documented in this file.
 - With fewer tabs showing, the top bar's tab labels stay full size in a narrower window.
 - With tabs hidden, the top bar's title, artist and album stay visible in a narrower window.
 - The hidden items are saved as `nav_hidden_items` in config.toml.
+- Settings → Interface → Toolbar Style: Compact makes the sort and search bar a one-line strip whose sort menu, buttons and search work in place.
+- The Compact toolbar never changes height, so the list under it never moves.
+- In the Compact toolbar, click the open stretch of the strip or press `/` to search.
+- The Compact toolbar's search field shows a box while it holds a query.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.
@@ -127,6 +131,8 @@ All notable changes to this project will be documented in this file.
 - The right-click menus are grouped by dividers: what plays now, what adds, what opens a panel, then what is about the row.
 - Delete Playlist and Delete Station sit last in their menus, under a divider of their own.
 - Top Songs shows a star in the library menus, as in the queue's menu.
+- Settings → General → Enter Behavior is renamed Enter / Click Behavior, and its description says what each option does to the queue.
+- Auto-hide Toolbar is off by default: the sort and search bar stays open unless you turn it on under Settings → Interface.
 
 ### Fixed
 
