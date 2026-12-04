@@ -198,7 +198,7 @@ impl NavTabOrder {
 /// button or the library picker. The app-menu button is not one: it always
 /// stays, the mouse's way to Settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NavItem {
+pub enum NavItem {
     Tab(NavView),
     /// The pinned Harbour longship button.
     Harbour,
@@ -441,8 +441,8 @@ pub(crate) struct NavBarViewData {
     /// cluster before the tabs (`nav_harbour_at_start`), in place of its
     /// right end.
     pub harbour_at_start: bool,
-    /// The nav button whose right-click menu (Move to Other End) is open,
-    /// and where.
+    /// The nav button whose right-click menu (`NavMenuEntry::for_button`)
+    /// is open, and where.
     pub button_menu: Option<(NavButton, iced::Point)>,
     /// The tab whose right-click menu (Hide Tab) is open, and where.
     pub tab_menu: Option<(NavView, iced::Point)>,
@@ -539,8 +539,8 @@ pub(crate) enum NavBarMessage {
     },
     /// The Escape being pressed dropped a dragged tab back.
     TabDragCancelled,
-    /// A tab's right-click menu: hide it (both bars).
-    HideTab(NavView),
+    /// A nav item's right-click menu: hide it (a tab, the Harbour button).
+    HideItem(NavItem),
     /// A nav button's right-click menu: move it to the bar's other end.
     MoveButton(NavButton),
     /// Navigate to the contextual playlist-editor view (the "Editing" pill).
@@ -982,9 +982,63 @@ pub enum NavButton {
     Harbour,
 }
 
-/// A nav button under its right-click menu, whose one entry moves it to
-/// the bar's other end (both bars; Settings → Interface → Navigation has
-/// the same two switches). `open` is the button whose menu is up and where.
+/// One entry of a nav item's right-click menu. An item has the same entries
+/// wherever it is drawn (the top bar, the sidebar, a Navigation pane), and
+/// each does what its Settings → Interface → Navigation row does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NavMenuEntry {
+    /// Hide the item; Visible Tabs / Visible Buttons shows it again.
+    Hide(NavItem),
+    /// Move a button to the navigation's other end.
+    MoveToOtherEnd(NavButton),
+}
+
+impl NavMenuEntry {
+    /// A tab's menu.
+    pub(crate) fn for_tab(view: NavView) -> Vec<Self> {
+        vec![Self::Hide(NavItem::Tab(view))]
+    }
+
+    /// A button's menu. The app menu's button has no Hide: it always stays,
+    /// the mouse's way to Settings.
+    pub(crate) fn for_button(button: NavButton) -> Vec<Self> {
+        match button {
+            NavButton::Menu => vec![Self::MoveToOtherEnd(button)],
+            NavButton::Harbour => vec![Self::MoveToOtherEnd(button), Self::Hide(NavItem::Harbour)],
+        }
+    }
+
+    pub(crate) const fn icon(self) -> &'static str {
+        match self {
+            Self::Hide(_) => "assets/icons/eye-off.svg",
+            Self::MoveToOtherEnd(_) => "assets/icons/arrow-down-up.svg",
+        }
+    }
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Hide(NavItem::Tab(_)) => "Hide Tab",
+            Self::Hide(NavItem::Harbour | NavItem::Libraries) => "Hide Button",
+            Self::MoveToOtherEnd(_) => "Move to Other End",
+        }
+    }
+
+    /// What a pick of the entry sends.
+    pub(crate) const fn message(self) -> NavBarMessage {
+        match self {
+            Self::Hide(item) => NavBarMessage::HideItem(item),
+            Self::MoveToOtherEnd(button) => NavBarMessage::MoveButton(button),
+        }
+    }
+
+    /// The entry's row in a menu, sending `message` when picked.
+    pub(crate) fn row<'a, Message: Clone + 'a>(self, message: Message) -> Element<'a, Message> {
+        super::context_menu::menu_button(Some(self.icon()), self.label(), message)
+    }
+}
+
+/// A nav button under its right-click menu (`NavMenuEntry::for_button`;
+/// both bars). `open` is the button whose menu is up and where.
 pub(crate) fn button_with_menu(
     button: NavButton,
     content: Element<'static, NavBarMessage>,
@@ -997,14 +1051,8 @@ pub(crate) fn button_with_menu(
         .map(|(_, position)| position);
     super::context_menu::context_menu(
         content,
-        vec![button],
-        |button, _length| {
-            super::context_menu::menu_button(
-                Some("assets/icons/arrow-down-up.svg"),
-                "Move to Other End",
-                NavBarMessage::MoveButton(button),
-            )
-        },
+        NavMenuEntry::for_button(button),
+        |entry, _length| entry.row(entry.message()),
         position.is_some(),
         position,
         move |position| {
@@ -1047,8 +1095,8 @@ pub(crate) fn tab_strip(
     )
 }
 
-/// A tab under its right-click menu, whose one entry hides the tab (both
-/// bars; Settings → Interface → Navigation shows it again). `open` is the
+/// A tab under its right-click menu (`NavMenuEntry::for_tab`: Hide Tab, on
+/// both bars; Settings → Interface → Navigation shows it again). `open` is the
 /// tab whose menu is up and where (`Nokkvi.open_menu`). The strip the tab
 /// rides in acts on the left button and touch only, so a right press reaches
 /// this wrapper, and its own cursor (the pointer the strip presses by) is the
@@ -1065,14 +1113,8 @@ pub(crate) fn tab_with_menu(
         .map(|(_, position)| position);
     super::context_menu::context_menu(
         tab,
-        vec![view],
-        |view, _length| {
-            super::context_menu::menu_button(
-                Some("assets/icons/eye-off.svg"),
-                "Hide Tab",
-                NavBarMessage::HideTab(view),
-            )
-        },
+        NavMenuEntry::for_tab(view),
+        |entry, _length| entry.row(entry.message()),
         position.is_some(),
         position,
         move |position| {

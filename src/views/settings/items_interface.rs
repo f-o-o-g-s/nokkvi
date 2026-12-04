@@ -91,9 +91,9 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         // detail pane in a narrow window (the badges never wrap).
         SettingItem::toggle_set(
             SettingMeta::new("__toggle_nav_tabs", "Visible Tabs", "Navigation").with_subtitle(
-                "The tabs the top bar and sidebar show. A hidden tab keeps its place in the \
-                 order, and its view still opens from its hotkey. Right-click a tab to hide \
-                 it.",
+                "The tabs the top bar, the sidebar and a Navigation pane show. A hidden tab \
+                 keeps its place in the order, and its view still opens from its hotkey. \
+                 Right-click a tab to hide it.",
             ),
             nav_tab_order
                 .views()
@@ -106,7 +106,8 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
                 .with_subtitle(
                     "Harbour: the longship button that opens Harbour · Library Picker: chooses \
                      which libraries are listed, on servers with more than one; hiding it \
-                     keeps the libraries chosen. The app menu button always stays.",
+                     keeps the libraries chosen. The app menu button always stays. Right-click \
+                     the Harbour button to hide it.",
                 ),
             vec![
                 nav_badge(NavItem::Harbour, &nav_hidden),

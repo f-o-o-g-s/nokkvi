@@ -9,8 +9,7 @@ use tracing::{debug, error, info, warn};
 use crate::{
     Nokkvi, Screen, View,
     app_message::{
-        ContextMenuId, LoginFailure, LoginProgress, Message, NavigationMessage, OpenMenu,
-        PlaybackMessage,
+        LoginFailure, LoginProgress, Message, NavigationMessage, OpenMenu, PlaybackMessage,
     },
     services, views,
     widgets::{
@@ -359,22 +358,21 @@ impl Nokkvi {
         }
     }
 
-    /// A tab's right-click menu entry: hide it in both bars and say where it
-    /// comes back from (the menu has no way to show it again).
-    fn handle_hide_nav_tab(&mut self, tab: widgets::NavView) {
-        let item = NavItem::Tab(tab);
+    /// A nav item's right-click menu entry (a tab's, the Harbour button's):
+    /// hide it wherever the navigation is drawn and say where it comes back
+    /// from (the menu has no way to show it again).
+    fn handle_hide_nav_item(&mut self, item: NavItem) {
         self.set_nav_item_hidden(item, true);
+        let what = match item {
+            NavItem::Tab(_) => format!("{} tab", item.label()),
+            NavItem::Harbour => format!("{} button", item.label()),
+            NavItem::Libraries => item.label().to_string(),
+        };
         self.toast_info(format!(
-            "{} tab hidden. Show it again in Settings → Interface → Navigation.",
-            item.label()
+            "{what} hidden. Show it again in Settings → Interface → Navigation."
         ));
     }
 
-    /// Let go of what hung from a nav item the bars no longer draw: its open
-    /// menu (a tab's own, which is how Hide Tab closes itself; the library
-    /// picker's popover) and the keyboard highlight, which has nowhere to
-    /// sit. Runs wherever the hidden items change: `set_nav_item_hidden` and
-    /// a settings load (a config.toml edit).
     /// A nav button's "Move to Other End": flip the setting that says which
     /// end of the bar it sits at, through the Settings row's own path.
     pub(crate) fn handle_move_nav_button(
@@ -393,18 +391,20 @@ impl Nokkvi {
         self.handle_settings_general(key.to_string(), SettingValue::Bool(!now))
     }
 
+    /// Let go of what hung from a nav item the navigation no longer draws:
+    /// its open menu (the item's own on a bar or in a Navigation pane, which
+    /// is how Hide closes itself; the library picker's popover) and the
+    /// keyboard highlight, which has nowhere to sit. Runs wherever the
+    /// hidden items change: `set_nav_item_hidden` and a settings load (a
+    /// config.toml edit).
     pub(crate) fn settle_hidden_nav_items(&mut self) {
         let hidden = self.nav_hidden();
         let menu_left = match &self.open_menu {
-            Some(OpenMenu::Context {
-                id: ContextMenuId::NavTab(tab),
-                ..
-            }) => hidden.hides(NavItem::Tab(*tab)),
-            // The Harbour button's own menu goes with the button.
-            Some(OpenMenu::Context {
-                id: ContextMenuId::NavButton(crate::widgets::nav_bar::NavButton::Harbour),
-                ..
-            }) => hidden.hides(NavItem::Harbour),
+            // An item's own menu (on a bar, in a Navigation pane) goes with
+            // the item.
+            Some(OpenMenu::Context { id, .. }) => {
+                id.nav_item().is_some_and(|item| hidden.hides(item))
+            }
             Some(OpenMenu::LibrarySelector { .. }) => hidden.hides(NavItem::Libraries),
             _ => false,
         };
@@ -499,8 +499,8 @@ impl Nokkvi {
                 self.tab_drag_took_escape = true;
                 Task::none()
             }
-            NavigationMessage::HideTab(tab) => {
-                self.handle_hide_nav_tab(tab);
+            NavigationMessage::HideNavItem(item) => {
+                self.handle_hide_nav_item(item);
                 Task::none()
             }
             NavigationMessage::MoveNavButton(button) => self.handle_move_nav_button(button),

@@ -401,36 +401,48 @@ impl Nokkvi {
     }
 
     /// The items a Navigation pane lists: the tabs the bars draw, in the
-    /// user's order, then the Harbour button while it shows (the ring Focus
-    /// Navigation walks). An item is lit by the bars' own rule: its view
-    /// has the keyboard and is drawn, outside Settings and the playlist
-    /// editor.
+    /// user's order, and the Harbour button while it shows (the ring Focus
+    /// Navigation walks), after the tabs or before them as
+    /// `nav_harbour_at_start` says, as on the bars. An item is lit by the
+    /// bars' own rule: its view has the keyboard and is drawn, outside
+    /// Settings and the playlist editor.
     pub(crate) fn navigation_pane_items(
         &self,
     ) -> Vec<crate::widgets::nav_pane::NavPaneItem<Message>> {
         use crate::{
             app_message::NavigationMessage,
             widgets::{
-                nav_bar::{NavFocus, harbour_icon_handle},
-                nav_pane::{NavPaneIcon, NavPaneItem},
+                nav_bar::{NavButton, NavFocus, harbour_icon_handle},
+                nav_pane::{NavPaneIcon, NavPaneItem, NavPaneTarget},
             },
         };
         let lit = |view: View| self.current_view == view && self.keyboard_has_list();
-        self.nav_focus_ring()
-            .into_iter()
+        // The ring ends on Harbour; the setting can put it first.
+        let mut ring = self.nav_focus_ring();
+        if self.settings.nav_harbour_at_start && ring.last() == Some(&NavFocus::Harbour) {
+            ring.rotate_right(1);
+        }
+        ring.into_iter()
             .map(|item| {
-                let (label, icon, view) = match item {
+                let (target, label, icon, view) = match item {
                     NavFocus::Tab(tab) => {
                         let (label, icon) = tab.tab();
-                        (label, NavPaneIcon::Path(icon), View::from(tab))
+                        (
+                            NavPaneTarget::Tab(tab),
+                            label,
+                            NavPaneIcon::Path(icon),
+                            View::from(tab),
+                        )
                     }
                     NavFocus::Harbour => (
+                        NavPaneTarget::Button(NavButton::Harbour),
                         "Harbour",
                         NavPaneIcon::Handle(harbour_icon_handle()),
                         View::Harbour,
                     ),
                 };
                 NavPaneItem {
+                    target,
                     label,
                     icon,
                     active: lit(view),
@@ -440,6 +452,21 @@ impl Nokkvi {
             .collect()
     }
 
+    /// The Navigation pane's item whose right-click menu is open, and where
+    /// it opened.
+    pub(crate) fn nav_pane_item_menu(
+        &self,
+    ) -> Option<(crate::widgets::nav_pane::NavPaneTarget, iced::Point)> {
+        use crate::app_message::{ContextMenuId, OpenMenu};
+        match &self.open_menu {
+            Some(OpenMenu::Context {
+                id: ContextMenuId::NavPaneItem(target),
+                position,
+            }) => Some((*target, *position)),
+            _ => None,
+        }
+    }
+
     /// The navigation as a pane's panel: the bars' items laid out to fit
     /// the pane, measured where it is drawn (`widgets::nav_pane`).
     fn navigation_pane(&self) -> Element<'_, Message> {
@@ -447,7 +474,7 @@ impl Nokkvi {
             app_message::OpenMenu,
             widgets::{
                 hamburger_menu::HamburgerMenu,
-                nav_pane::{NavPaneMenu, nav_pane},
+                nav_pane::{NavPaneMenu, NavPaneMenus, nav_pane},
             },
         };
         let items = self.navigation_pane_items();
@@ -468,6 +495,17 @@ impl Nokkvi {
             open,
             at_end: self.settings.nav_menu_at_end,
         };
+        // Each item's right-click menu, under the pane's own ids.
+        let menus = NavPaneMenus {
+            open: self.nav_pane_item_menu(),
+            on_toggle: |target, position| {
+                Message::SetOpenMenu(position.map(|position| OpenMenu::Context {
+                    id: crate::app_message::ContextMenuId::NavPaneItem(target),
+                    position,
+                }))
+            },
+            on_entry: |entry| crate::app_view::map_nav_bar_message(entry.message()),
+        };
         iced::widget::responsive(move |size| {
             // The press target and the menu's anchor, over the item's face.
             let trigger = move |width: f32, height: f32| -> Element<'_, Message> {
@@ -487,7 +525,15 @@ impl Nokkvi {
                 .on_accent_surface(open)
                 .boxed()
             };
-            nav_pane(&items, Some(menu), trigger, size.width, size.height, mode)
+            nav_pane(
+                &items,
+                Some(menu),
+                trigger,
+                menus,
+                size.width,
+                size.height,
+                mode,
+            )
         })
         .boxed()
     }

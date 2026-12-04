@@ -230,8 +230,8 @@ pub(crate) fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
         widgets::NavBarMessage::TabDragCancelled => {
             Message::Navigation(NavigationMessage::TabDragCancelled)
         }
-        widgets::NavBarMessage::HideTab(tab) => {
-            Message::Navigation(NavigationMessage::HideTab(tab))
+        widgets::NavBarMessage::HideItem(item) => {
+            Message::Navigation(NavigationMessage::HideNavItem(item))
         }
         widgets::NavBarMessage::MoveButton(button) => {
             Message::Navigation(NavigationMessage::MoveNavButton(button))

@@ -16,7 +16,12 @@ use nokkvi_data::types::player_settings::{NavDisplayMode, ScrollbarVisibility};
 
 use crate::{
     embedded_svg, theme,
-    widgets::{hover_overlay::HoverOverlay, nav_bar::nav_tab_colors},
+    widgets::{
+        NavView,
+        context_menu::context_menu,
+        hover_overlay::HoverOverlay,
+        nav_bar::{NavButton, NavMenuEntry, nav_tab_colors},
+    },
 };
 
 /// A pane at most this tall is a bar: its items sit in one row.
@@ -234,9 +239,49 @@ pub(crate) enum NavPaneIcon {
     Handle(svg::Handle),
 }
 
+/// What an item of a Navigation pane is: a tab, or one of the two buttons
+/// (Harbour, the app menu). It names the item's right-click menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavPaneTarget {
+    Tab(NavView),
+    Button(NavButton),
+}
+
+impl NavPaneTarget {
+    /// The item's right-click menu: what its twin on a bar has.
+    pub(crate) fn entries(self) -> Vec<NavMenuEntry> {
+        match self {
+            Self::Tab(view) => NavMenuEntry::for_tab(view),
+            Self::Button(button) => NavMenuEntry::for_button(button),
+        }
+    }
+}
+
+/// The right-click menus of a Navigation pane's items.
+#[derive(Debug)]
+pub(crate) struct NavPaneMenus<Message> {
+    /// The item whose menu is open, and where.
+    pub open: Option<(NavPaneTarget, iced::Point)>,
+    /// A right-click on an item (the point to open at) or its menu's
+    /// dismissal (`None`).
+    pub on_toggle: fn(NavPaneTarget, Option<iced::Point>) -> Message,
+    /// A pick of one of a menu's entries.
+    pub on_entry: fn(NavMenuEntry) -> Message,
+}
+
+// By hand: a derive would ask `Message: Copy`, and only fn pointers that
+// return one are held.
+impl<Message> Clone for NavPaneMenus<Message> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<Message> Copy for NavPaneMenus<Message> {}
+
 /// One item of a Navigation pane.
 #[derive(Debug, Clone)]
 pub(crate) struct NavPaneItem<Message> {
+    pub target: NavPaneTarget,
     pub label: &'static str,
     pub icon: NavPaneIcon,
     /// Whether this is the view the keyboard is on (the lit item).
@@ -275,11 +320,13 @@ fn item_size(plan: NavPanePlan, width: f32, count: usize) -> (f32, f32) {
 /// with the app menu's item before or after them when `menu` gives one.
 /// `trigger` builds the menu's press target and anchor at the size it is
 /// asked for: it draws nothing itself and lies over the item's face, so the
-/// item looks like the rows around it.
+/// item looks like the rows around it. Every item sits under its
+/// right-click menu (`menus`).
 pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
     items: &[NavPaneItem<Message>],
     menu: Option<NavPaneMenu>,
     trigger: impl Fn(f32, f32) -> Element<'a, Message>,
+    menus: NavPaneMenus<Message>,
     width: f32,
     height: f32,
     mode: NavDisplayMode,
@@ -299,6 +346,7 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
             let cell = iced::widget::stack![face, trigger(item_width, item_height)]
                 .width(Length::Fill)
                 .boxed();
+            let cell = with_item_menu(NavPaneTarget::Button(NavButton::Menu), cell, menus);
             if menu.at_end {
                 (None, Some(cell))
             } else {
@@ -309,7 +357,11 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
     };
     let cells = first
         .into_iter()
-        .chain(items.iter().map(|item| nav_pane_cell(item, plan)))
+        .chain(
+            items
+                .iter()
+                .map(|item| with_item_menu(item.target, nav_pane_cell(item, plan), menus)),
+        )
         .chain(last);
     let body: Element<'a, Message> = if plan.vertical {
         let list = Column::with_children(cells)
@@ -351,6 +403,33 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
             ..Default::default()
         })
         .boxed()
+}
+
+/// An item's cell under its right-click menu, open while `menus.open`
+/// names the item.
+fn with_item_menu<'a, Message: Clone + 'a>(
+    target: NavPaneTarget,
+    cell: Element<'a, Message>,
+    menus: NavPaneMenus<Message>,
+) -> Element<'a, Message> {
+    let position = menus
+        .open
+        .filter(|(open, _)| *open == target)
+        .map(|(_, position)| position);
+    let NavPaneMenus {
+        on_toggle,
+        on_entry,
+        ..
+    } = menus;
+    context_menu(
+        cell,
+        target.entries(),
+        move |entry, _length| entry.row(on_entry(entry)),
+        position.is_some(),
+        position,
+        move |position| on_toggle(target, position),
+    )
+    .boxed()
 }
 
 fn nav_pane_cell<'a, Message: Clone + 'a>(

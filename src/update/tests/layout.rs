@@ -4166,6 +4166,146 @@ fn a_press_on_a_navigation_pane_item_switches_the_view() {
     assert!(app.main_view_zoomed());
 }
 
+fn nav_pane_item_menu(
+    target: crate::widgets::nav_pane::NavPaneTarget,
+) -> crate::app_message::OpenMenu {
+    use crate::app_message::OpenMenu;
+    OpenMenu::Context {
+        id: crate::app_message::ContextMenuId::NavPaneItem(target),
+        position: iced::Point::new(30.0, 90.0),
+    }
+}
+
+#[test]
+fn a_navigation_panes_items_have_their_bar_twins_menus() {
+    use crate::widgets::{
+        NavView,
+        nav_bar::{NavButton, NavItem, NavMenuEntry},
+        nav_pane::NavPaneTarget,
+    };
+
+    let app = app_with_layout(View::Albums, "row(20, navigation, main)");
+    let items = app.navigation_pane_items();
+    // Every item names what it is: the tabs, then the Harbour button.
+    let targets: Vec<_> = items.iter().map(|item| item.target).collect();
+    assert_eq!(targets.len(), 8);
+    assert!(
+        targets[..7]
+            .iter()
+            .all(|target| matches!(target, NavPaneTarget::Tab(_)))
+    );
+    assert_eq!(targets[7], NavPaneTarget::Button(NavButton::Harbour));
+
+    // A tab hides; Harbour moves or hides; the app menu's item only moves.
+    assert_eq!(
+        NavPaneTarget::Tab(NavView::Songs).entries(),
+        [NavMenuEntry::Hide(NavItem::Tab(NavView::Songs))]
+    );
+    assert_eq!(
+        NavPaneTarget::Button(NavButton::Harbour).entries(),
+        NavMenuEntry::for_button(NavButton::Harbour)
+    );
+    assert_eq!(
+        NavPaneTarget::Button(NavButton::Menu).entries(),
+        [NavMenuEntry::MoveToOtherEnd(NavButton::Menu)]
+    );
+}
+
+#[test]
+fn a_navigation_pane_items_menu_is_its_own_and_not_a_bars() {
+    use crate::widgets::{NavView, nav_bar::NavButton, nav_pane::NavPaneTarget};
+
+    let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
+    assert_eq!(app.nav_pane_item_menu(), None);
+
+    // A pane item's menu is open in the pane, and on neither bar.
+    let songs = NavPaneTarget::Tab(NavView::Songs);
+    app.open_menu = Some(nav_pane_item_menu(songs));
+    assert_eq!(
+        app.nav_pane_item_menu(),
+        Some((songs, iced::Point::new(30.0, 90.0)))
+    );
+    assert_eq!(app.nav_bar_view_data(1200.0).tab_menu, None);
+    assert_eq!(app.side_nav_view_data(false).tab_menu, None);
+
+    // And a bar's is not the pane's: the two never open together.
+    app.open_menu = Some(crate::app_message::OpenMenu::Context {
+        id: crate::app_message::ContextMenuId::NavTab(NavView::Songs),
+        position: iced::Point::new(30.0, 90.0),
+    });
+    assert_eq!(app.nav_pane_item_menu(), None);
+    app.open_menu = Some(crate::app_message::OpenMenu::Context {
+        id: crate::app_message::ContextMenuId::NavButton(NavButton::Harbour),
+        position: iced::Point::new(30.0, 90.0),
+    });
+    assert_eq!(app.nav_pane_item_menu(), None);
+    assert!(app.nav_bar_view_data(1200.0).button_menu.is_some());
+}
+
+#[test]
+fn hiding_from_a_navigation_panes_menu_drops_the_item_and_closes_the_menu() {
+    use crate::widgets::{
+        NavView,
+        nav_bar::{NavButton, NavItem},
+        nav_pane::NavPaneTarget,
+    };
+
+    let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
+    let (songs, _) = NavView::Songs.tab();
+
+    app.open_menu = Some(nav_pane_item_menu(NavPaneTarget::Tab(NavView::Songs)));
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::HideNavItem(NavItem::Tab(NavView::Songs)),
+    ));
+    assert_eq!(app.open_menu, None);
+    assert!(
+        !nav_pane_labels(&app)
+            .iter()
+            .any(|(label, _)| *label == songs)
+    );
+
+    app.open_menu = Some(nav_pane_item_menu(NavPaneTarget::Button(
+        NavButton::Harbour,
+    )));
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::HideNavItem(NavItem::Harbour),
+    ));
+    assert_eq!(app.open_menu, None);
+    assert!(
+        !nav_pane_labels(&app)
+            .iter()
+            .any(|(label, _)| *label == "Harbour")
+    );
+
+    // The app menu's item is not one that hides: its menu stays through
+    // another item's going.
+    let menu = nav_pane_item_menu(NavPaneTarget::Button(NavButton::Menu));
+    app.open_menu = Some(menu.clone());
+    app.set_nav_item_hidden(NavItem::Tab(NavView::Genres), true);
+    assert_eq!(app.open_menu, Some(menu));
+}
+
+#[test]
+fn a_navigation_panes_harbour_item_sits_at_the_end_the_setting_says() {
+    let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
+    let labels = |app: &crate::Nokkvi| -> Vec<&'static str> {
+        nav_pane_labels(app)
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect()
+    };
+    // As shipped: after the tabs, as on the bars.
+    assert_eq!(labels(&app).last().copied(), Some("Harbour"));
+
+    app.settings.nav_harbour_at_start = true;
+    let moved = labels(&app);
+    assert_eq!(moved.first().copied(), Some("Harbour"));
+    assert_eq!(moved.len(), 8);
+    // The tabs keep their order behind it.
+    app.settings.nav_harbour_at_start = false;
+    assert_eq!(moved[1..], labels(&app)[..7]);
+}
+
 /// The pane's app menu once sent its entries in a root message nothing
 /// handled, so Settings, Edit Layout and Quit did nothing from it.
 #[test]

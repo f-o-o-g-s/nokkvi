@@ -435,8 +435,8 @@ mod nav_hidden_items {
             Some((NavView::Songs, Point::new(40.0, 40.0)))
         );
 
-        let _ = app.update(Message::Navigation(NavigationMessage::HideTab(
-            NavView::Songs,
+        let _ = app.update(Message::Navigation(NavigationMessage::HideNavItem(
+            NavItem::Tab(NavView::Songs),
         )));
         assert_eq!(app.settings.nav_hidden_items, keys(&["songs"]));
         assert_eq!(app.open_menu, None);
@@ -2734,6 +2734,38 @@ mod nav_button_ends {
         app.open_menu = Some(button_menu(NavButton::Menu));
         app.settle_hidden_nav_items();
         assert_eq!(app.open_menu, Some(button_menu(NavButton::Menu)));
+    }
+
+    #[test]
+    fn hide_button_on_harbours_menu_hides_it_closes_the_menu_and_says_where_it_went() {
+        use crate::widgets::nav_bar::{NavItem, NavMenuEntry};
+
+        // The Harbour button's menu moves it or hides it; the app menu's
+        // button only moves: it always stays.
+        assert_eq!(
+            NavMenuEntry::for_button(NavButton::Harbour),
+            [
+                NavMenuEntry::MoveToOtherEnd(NavButton::Harbour),
+                NavMenuEntry::Hide(NavItem::Harbour)
+            ]
+        );
+        assert_eq!(
+            NavMenuEntry::for_button(NavButton::Menu),
+            [NavMenuEntry::MoveToOtherEnd(NavButton::Menu)]
+        );
+
+        let mut app = test_app();
+        app.open_menu = Some(button_menu(NavButton::Harbour));
+        let _ = app.update(Message::Navigation(NavigationMessage::HideNavItem(
+            NavItem::Harbour,
+        )));
+        assert_eq!(app.settings.nav_hidden_items, vec!["harbour".to_string()]);
+        assert_eq!(app.open_menu, None);
+        assert!(!app.nav_bar_view_data(1200.0).show_harbour);
+        assert_eq!(
+            app.toast.toasts.back().map(|toast| toast.message.as_str()),
+            Some("Harbour button hidden. Show it again in Settings → Interface → Navigation.")
+        );
     }
 
     /// The move writes through the Settings rows' own path, which locks
