@@ -159,8 +159,6 @@ pub struct TomlSettings {
     pub lock_pane_sizes: bool,
     /// Whether the app menu button sits at the navigation's end.
     pub nav_menu_at_end: bool,
-    /// Whether the Harbour button sits at the navigation's start.
-    pub nav_harbour_at_start: bool,
     pub horizontal_volume: bool,
     /// Whether the view-header toolbar auto-hides to a thin line until hovered
     /// or a sort/search shortcut is used (default true). Missing keys fill from
@@ -473,7 +471,6 @@ impl Default for TomlSettings {
             layout_rules: Vec::new(),
             lock_pane_sizes: false,
             nav_menu_at_end: false,
-            nav_harbour_at_start: false,
             horizontal_volume: false,
             autohide_toolbar: true,
             autohide_toolbar_height: 4,

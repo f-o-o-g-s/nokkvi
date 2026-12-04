@@ -108,8 +108,9 @@ pub(crate) struct SideNavBarData {
     /// Whether the app menu button sits at the sidebar's bottom
     /// (`nav_menu_at_end`), in place of its top.
     pub menu_at_end: bool,
-    /// Whether the Harbour button sits at the sidebar's top
-    /// (`nav_harbour_at_start`), in place of its bottom.
+    /// Whether the Harbour button sits at the sidebar's top, in place of
+    /// its bottom: it does while it leads the order
+    /// (`NavTabOrder::harbour_leads`).
     pub harbour_at_start: bool,
     /// The nav button whose right-click menu (Move to Other End) is open,
     /// and where.

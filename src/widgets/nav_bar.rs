@@ -107,49 +107,84 @@ impl NavView {
     }
 }
 
-/// The order the nav tabs show in, both bars: the user's, set by dragging a
-/// tab (`nav_tab_order`), always a permutation of [`NavView::ALL`]. A hidden
-/// tab ([`NavHidden`]) keeps its place here; the bars draw [`ShownTabs`].
+/// The order the navigation's items show in: the user's, set by dragging
+/// (`nav_tab_order`). The seven tabs are always a permutation of
+/// [`NavView::ALL`], and Harbour has a place among them (`harbour`: how many
+/// tabs come before it, all seven as shipped). A hidden item ([`NavHidden`])
+/// keeps its place here; the bars draw [`ShownTabs`] with Harbour at an end
+/// ([`Self::harbour_leads`]), a Navigation pane draws [`Self::items`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NavTabOrder([NavView; NavView::ALL.len()]);
+pub(crate) struct NavTabOrder {
+    tabs: [NavView; NavView::ALL.len()],
+    harbour: usize,
+}
 
 impl Default for NavTabOrder {
     fn default() -> Self {
-        Self(NavView::ALL)
+        Self {
+            tabs: NavView::ALL,
+            harbour: NavView::ALL.len(),
+        }
     }
 }
 
 impl NavTabOrder {
     /// Read a persisted order: known keys in their order (a repeat counts
     /// once), then any tab the list misses in the built-in order, so a hand
-    /// edit or a tab added in a later version never hides a tab.
+    /// edit or a tab added in a later version never hides a tab. Harbour's
+    /// key (`harbour`) puts it after the tabs listed before it; a list
+    /// without the key (every list an older build wrote) leaves it last.
     pub(crate) fn from_keys(keys: &[String]) -> Self {
-        let mut order = Self::default().0;
+        let mut tabs = Self::default().tabs;
         let mut placed = 0;
-        let listed = keys.iter().filter_map(|key| NavView::from_key(key));
-        for view in listed.chain(NavView::ALL) {
-            if !order[..placed].contains(&view) {
-                order[placed] = view;
-                placed += 1;
+        let mut harbour = None;
+        let mut place = |view: NavView, placed: &mut usize| {
+            if !tabs[..*placed].contains(&view) {
+                tabs[*placed] = view;
+                *placed += 1;
+            }
+        };
+        for key in keys {
+            if let Some(view) = NavView::from_key(key) {
+                place(view, &mut placed);
+            } else if harbour.is_none() && key.trim().eq_ignore_ascii_case(NavItem::Harbour.key()) {
+                harbour = Some(placed);
             }
         }
-        Self(order)
+        for view in NavView::ALL {
+            place(view, &mut placed);
+        }
+        Self {
+            tabs,
+            harbour: harbour.unwrap_or(NavView::ALL.len()),
+        }
     }
 
-    /// The keys to persist.
+    /// The keys to persist: the tabs', with Harbour's among them unless it
+    /// is last, which is what a list without it means (so an order that
+    /// never moved Harbour is written as older builds wrote it, and they
+    /// skip the key when they read one).
     pub(crate) fn keys(&self) -> Vec<String> {
-        self.0.iter().map(|view| view.key().to_string()).collect()
+        let mut keys: Vec<String> = self
+            .tabs
+            .iter()
+            .map(|view| view.key().to_string())
+            .collect();
+        if self.harbour < keys.len() {
+            keys.insert(self.harbour, NavItem::Harbour.key().to_string());
+        }
+        keys
     }
 
     pub(crate) fn views(&self) -> &[NavView; 7] {
-        &self.0
+        &self.tabs
     }
 
     /// The tabs the bars draw: this order less the tabs `hidden` leaves out.
     pub(crate) fn shown(&self, hidden: &NavHidden) -> ShownTabs {
-        let mut views = self.0;
+        let mut views = self.tabs;
         let mut len = 0;
-        for view in self.0 {
+        for view in self.tabs {
             if !hidden.hides(NavItem::Tab(view)) {
                 views[len] = view;
                 len += 1;
@@ -158,12 +193,49 @@ impl NavTabOrder {
         ShownTabs { views, len }
     }
 
+    /// The items a Navigation pane draws, in order: the tabs `hidden` leaves
+    /// in, with Harbour at its place among them while its button shows.
+    pub(crate) fn items(&self, hidden: &NavHidden) -> Vec<NavFocus> {
+        let harbour = !hidden.hides(NavItem::Harbour);
+        let mut items = Vec::with_capacity(self.tabs.len() + 1);
+        for (place, view) in self.tabs.iter().enumerate() {
+            if harbour && place == self.harbour {
+                items.push(NavFocus::Harbour);
+            }
+            if !hidden.hides(NavItem::Tab(*view)) {
+                items.push(NavFocus::Tab(*view));
+            }
+        }
+        if harbour && self.harbour >= self.tabs.len() {
+            items.push(NavFocus::Harbour);
+        }
+        items
+    }
+
+    /// Whether the bars draw the Harbour button at their start: a bar has
+    /// two places for it, so it leads the bar when it leads the order (no
+    /// tab that shows comes before it) and closes the bar otherwise. With
+    /// no tab showing it leads only when it leads the whole order.
+    pub(crate) fn harbour_leads(&self, hidden: &NavHidden) -> bool {
+        let shows = |view: &NavView| !hidden.hides(NavItem::Tab(*view));
+        self.harbour == 0
+            || (self.tabs.iter().any(shows) && !self.tabs[..self.harbour].iter().any(shows))
+    }
+
+    /// This order with Harbour before every tab (`leads`) or after them all:
+    /// its Move to Other End.
+    #[must_use]
+    pub(crate) fn with_harbour_leading(mut self, leads: bool) -> Self {
+        self.harbour = if leads { 0 } else { self.tabs.len() };
+        self
+    }
+
     /// Where each tab the bars draw sits in this (full) order: entry `i` is
     /// the place of the `i`th tab on the strip. This is the map from a
     /// `DragStrip` index, which counts only the tabs the strip holds, to the
     /// saved order, which holds all seven.
     pub(crate) fn shown_places(&self, hidden: &NavHidden) -> Vec<usize> {
-        self.0
+        self.tabs
             .iter()
             .enumerate()
             .filter(|(_, view)| !hidden.hides(NavItem::Tab(**view)))
@@ -177,20 +249,62 @@ impl NavTabOrder {
     /// place `shown_places()[to]`; every hidden tab keeps its own place, and
     /// showing it again puts it back where it was. With nothing hidden this
     /// is a plain move to index `to`. A hidden `view`, an index past the
-    /// shown tabs or a drop in place changes nothing.
+    /// shown tabs or a drop in place changes nothing. Harbour, which the
+    /// bars' strips do not hold, keeps as many tabs before it as it had.
     pub(crate) fn moved_shown(self, view: NavView, to: usize, hidden: &NavHidden) -> Self {
-        let places = self.shown_places(hidden);
-        let mut shown: Vec<NavView> = places.iter().map(|place| self.0[*place]).collect();
+        let shown = self.shown(hidden);
+        let mut shown = shown.views().to_vec();
         if to >= shown.len() || !shown.contains(&view) {
             return self;
         }
         shown.retain(|v| *v != view);
         shown.insert(to, view);
-        let mut order = self.0;
-        for (place, view) in places.into_iter().zip(shown) {
-            order[place] = view;
+        self.with_shown_tabs(&shown, hidden)
+    }
+
+    /// `item` dragged to index `to` among the items a Navigation pane draws
+    /// ([`Self::items`]; its strip holds Harbour beside the tabs). The tabs
+    /// move as [`Self::moved_shown`] moves them. Harbour lands before every
+    /// tab when it is dropped first and after them all when dropped last
+    /// (so the bars, which have only those two places for it, agree), and
+    /// otherwise right after the tab it was dropped behind. A hidden item,
+    /// an index past the items or a drop in place changes nothing.
+    pub(crate) fn moved_item(self, item: NavFocus, to: usize, hidden: &NavHidden) -> Self {
+        let mut shown = self.items(hidden);
+        if to >= shown.len() || !shown.contains(&item) {
+            return self;
         }
-        Self(order)
+        shown.retain(|i| *i != item);
+        shown.insert(to, item);
+        let tabs: Vec<NavView> = shown
+            .iter()
+            .filter_map(|item| match item {
+                NavFocus::Tab(view) => Some(*view),
+                NavFocus::Harbour => None,
+            })
+            .collect();
+        let mut order = self.with_shown_tabs(&tabs, hidden);
+        let place_of = |view: NavView| order.tabs.iter().position(|v| *v == view);
+        order.harbour = match shown.iter().position(|i| *i == NavFocus::Harbour) {
+            // Hidden: it keeps its place.
+            None => order.harbour,
+            Some(0) => 0,
+            Some(at) if at + 1 == shown.len() => order.tabs.len(),
+            Some(at) => match shown[at - 1] {
+                NavFocus::Tab(before) => place_of(before).map_or(order.harbour, |place| place + 1),
+                NavFocus::Harbour => order.harbour,
+            },
+        };
+        order
+    }
+
+    /// This order with the tabs that show put in the order `shown` lists
+    /// them, in the places shown tabs hold.
+    fn with_shown_tabs(mut self, shown: &[NavView], hidden: &NavHidden) -> Self {
+        for (place, view) in self.shown_places(hidden).into_iter().zip(shown) {
+            self.tabs[place] = *view;
+        }
+        self
     }
 }
 
@@ -351,7 +465,7 @@ impl ShownTabs {
 /// arrows walk [`NavFocus::ring`], the bar's on-screen order in both layouts
 /// (the shown tabs, then the pinned Harbour longship while it shows).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NavFocus {
+pub enum NavFocus {
     Tab(NavView),
     Harbour,
 }
@@ -438,8 +552,8 @@ pub(crate) struct NavBarViewData {
     /// everything else (`nav_menu_at_end`), in place of its left end.
     pub menu_at_end: bool,
     /// Whether the Harbour button sits at the bar's left end, in the
-    /// cluster before the tabs (`nav_harbour_at_start`), in place of its
-    /// right end.
+    /// cluster before the tabs, in place of its right end: it does while it
+    /// leads the order (`NavTabOrder::harbour_leads`).
     pub harbour_at_start: bool,
     /// The nav button whose right-click menu (`NavMenuEntry::for_button`)
     /// is open, and where.
@@ -973,7 +1087,8 @@ pub(crate) fn harbour_nav_button(
 }
 
 /// One of the two buttons a navigation bar carries beside its tabs, each at
-/// the bar's start or its end (`nav_menu_at_end`, `nav_harbour_at_start`).
+/// the bar's start or its end (`nav_menu_at_end`; Harbour's place in the
+/// order, `NavTabOrder::harbour_leads`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavButton {
     /// The application menu's (hamburger) button.
@@ -2089,6 +2204,198 @@ mod nav_items {
         assert_eq!(
             moved.views(),
             &[Queue, Albums, Genres, Songs, Artists, Playlists, Radios]
+        );
+    }
+
+    // --- Harbour's place in the order ---
+
+    const H: NavFocus = NavFocus::Harbour;
+
+    fn tabs_and_harbour(items: &[NavFocus]) -> Vec<&'static str> {
+        items
+            .iter()
+            .map(|item| match item {
+                NavFocus::Tab(view) => view.key(),
+                NavFocus::Harbour => "harbour",
+            })
+            .collect()
+    }
+
+    #[test]
+    fn harbour_is_last_unless_the_order_names_its_place() {
+        let none = NavHidden::default();
+        let shipped = NavTabOrder::default();
+        assert_eq!(shipped.items(&none).last(), Some(&H));
+        assert_eq!(shipped.items(&none).len(), 8);
+        // Last is what a list without the key means, so none is written:
+        // an order that never moved Harbour reads as older builds wrote it.
+        assert_eq!(shipped.keys().len(), 7);
+        assert!(!shipped.keys().contains(&"harbour".to_string()));
+
+        // After the tabs listed before it, any case, a repeat counted once.
+        let order = NavTabOrder::from_keys(&keys(&["queue", " Harbour", "albums", "harbour"]));
+        assert_eq!(
+            tabs_and_harbour(&order.items(&none)),
+            [
+                "queue",
+                "harbour",
+                "albums",
+                "artists",
+                "songs",
+                "genres",
+                "playlists",
+                "radio"
+            ]
+        );
+        assert_eq!(order.views(), &NavView::ALL);
+        // And it reads back as itself.
+        assert_eq!(order.keys()[1], "harbour");
+        assert_eq!(NavTabOrder::from_keys(&order.keys()), order);
+        let first = NavTabOrder::from_keys(&keys(&["harbour"]));
+        assert_eq!(first.items(&none).first(), Some(&H));
+        assert_eq!(NavTabOrder::from_keys(&first.keys()), first);
+
+        // Hidden, it is not an item, and keeps its place.
+        let hidden = hiding(&[NavItem::Harbour]);
+        assert!(!order.items(&hidden).contains(&H));
+        assert_eq!(order.items(&hidden).len(), 7);
+    }
+
+    #[test]
+    fn a_drop_in_a_pane_moves_harbour_like_a_tab() {
+        let none = NavHidden::default();
+        let order = NavTabOrder::default();
+
+        let moved = order.moved_item(H, 2, &none);
+        assert_eq!(
+            tabs_and_harbour(&moved.items(&none))[..4],
+            ["queue", "albums", "harbour", "artists"]
+        );
+        assert_eq!(moved.views(), &NavView::ALL);
+
+        // A tab dragged past it: Harbour stays behind the tab it was behind.
+        let moved = moved.moved_item(NavFocus::Tab(Radios), 0, &none);
+        assert_eq!(
+            tabs_and_harbour(&moved.items(&none))[..4],
+            ["radio", "queue", "albums", "harbour"]
+        );
+
+        // To the front, and back to the end, which is the shipped place.
+        let front = order.moved_item(H, 0, &none);
+        assert_eq!(front.items(&none).first(), Some(&H));
+        assert_eq!(front.moved_item(H, 7, &none), order);
+
+        // A drop in place, one past the items and a hidden item change nothing.
+        assert_eq!(order.moved_item(H, 7, &none), order);
+        assert_eq!(order.moved_item(H, 8, &none), order);
+        assert_eq!(order.moved_item(H, 0, &hiding(&[NavItem::Harbour])), order);
+    }
+
+    #[test]
+    fn harbour_dropped_at_an_end_is_at_that_end_of_the_whole_order() {
+        // Albums, Artists, Genres, Playlists and Harbour show.
+        let hidden = hidden_around();
+        let none = NavHidden::default();
+        let order = NavTabOrder::default();
+        assert_eq!(order.items(&hidden).len(), 5);
+
+        // First in the pane: before the hidden Queue too, so the bars, which
+        // have two places for it, draw it at their start.
+        let front = order.moved_item(H, 0, &hidden);
+        assert_eq!(front.items(&none).first(), Some(&H));
+        assert!(front.harbour_leads(&hidden) && front.harbour_leads(&none));
+        // Last in the pane: after the hidden Radios too.
+        assert_eq!(front.moved_item(H, 4, &hidden), order);
+        // In between: right behind the tab it was dropped behind.
+        let middle = order.moved_item(H, 2, &hidden);
+        assert_eq!(
+            tabs_and_harbour(&middle.items(&none)),
+            [
+                "queue",
+                "albums",
+                "artists",
+                "harbour",
+                "songs",
+                "genres",
+                "playlists",
+                "radio"
+            ]
+        );
+        assert_eq!(middle.views(), &NavView::ALL);
+    }
+
+    /// Every drop in a pane, under every way of hiding its items: the pane
+    /// shows the dragged item at the index it was dropped on with the others
+    /// in their order, no hidden tab moves, and the order still holds every
+    /// tab once.
+    #[test]
+    fn every_pane_drop_lands_where_the_pane_shows_it() {
+        let order = NavTabOrder::from_keys(&keys(&["radio", "harbour", "songs", "queue"]));
+        for mask in 0u16..256 {
+            let mut hidden = NavHidden::default();
+            for (bit, view) in NavView::ALL.into_iter().enumerate() {
+                hidden = hidden.with(NavItem::Tab(view), mask & (1 << bit) != 0);
+            }
+            hidden = hidden.with(NavItem::Harbour, mask & 128 != 0);
+            let shown = order.items(&hidden);
+            for item in shown.clone() {
+                for to in 0..shown.len() {
+                    let moved = order.moved_item(item, to, &hidden);
+                    let mut expected = shown.clone();
+                    expected.retain(|i| *i != item);
+                    expected.insert(to, item);
+                    assert_eq!(
+                        moved.items(&hidden),
+                        expected,
+                        "{mask:08b} {item:?} -> {to}"
+                    );
+                    for (place, view) in order.views().iter().enumerate() {
+                        if hidden.hides(NavItem::Tab(*view)) {
+                            assert_eq!(moved.views()[place], *view, "{mask:08b} {item:?} -> {to}");
+                        }
+                    }
+                    for view in NavView::ALL {
+                        assert_eq!(
+                            moved.views().iter().filter(|v| **v == view).count(),
+                            1,
+                            "{mask:08b} {item:?} -> {to}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_bars_draw_harbour_at_their_start_when_it_leads_the_order() {
+        let none = NavHidden::default();
+        assert!(!NavTabOrder::default().harbour_leads(&none));
+        assert!(NavTabOrder::from_keys(&keys(&["harbour"])).harbour_leads(&none));
+        // Behind a tab it closes the bar, unless that tab is hidden.
+        let second = NavTabOrder::from_keys(&keys(&["queue", "harbour"]));
+        assert!(!second.harbour_leads(&none));
+        assert!(second.harbour_leads(&hiding_tabs(&[Queue])));
+        // With no tab showing it leads only when it leads the whole order.
+        let all = hiding_tabs(&NavView::ALL);
+        assert!(!NavTabOrder::default().harbour_leads(&all));
+        assert!(!second.harbour_leads(&all));
+        assert!(NavTabOrder::from_keys(&keys(&["harbour"])).harbour_leads(&all));
+        // Move to Other End.
+        assert!(second.with_harbour_leading(true).harbour_leads(&none));
+        assert_eq!(
+            second.with_harbour_leading(false).items(&none).last(),
+            Some(&H)
+        );
+    }
+
+    #[test]
+    fn a_bars_tab_drop_keeps_as_many_tabs_before_harbour() {
+        let none = NavHidden::default();
+        let order = NavTabOrder::from_keys(&keys(&["queue", "harbour"]));
+        let moved = order.moved_shown(Radios, 0, &none);
+        assert_eq!(
+            tabs_and_harbour(&moved.items(&none))[..3],
+            ["radio", "harbour", "queue"]
         );
     }
 

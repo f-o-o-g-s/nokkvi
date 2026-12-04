@@ -891,6 +891,13 @@ pub enum NavigationMessage {
         tab: crate::widgets::NavView,
         to: usize,
     },
+    /// A nav item (a tab, or Harbour) was dragged to index `to` among the
+    /// items a Navigation pane draws, whose strip holds Harbour beside the
+    /// tabs; persists `nav_tab_order`.
+    MoveNavItem {
+        item: crate::widgets::nav_bar::NavFocus,
+        to: usize,
+    },
     /// The Escape being pressed dropped a dragged tab back.
     TabDragCancelled,
     /// A nav item's right-click menu (a tab's, the Harbour button's): hide

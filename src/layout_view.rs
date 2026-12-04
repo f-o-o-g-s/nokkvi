@@ -235,13 +235,16 @@ pub(crate) fn nav_pane_open_message(target: crate::widgets::nav_pane::NavPaneTar
 }
 
 /// What a Navigation pane's items do under the left button: a click opens
-/// the item, a drag moves a tab, both as on the bars (one tab order, saved
-/// through the bars' own `MoveTab`).
+/// the item as on the bars, a drag moves it in the order the bars share
+/// (`MoveNavItem`: the pane's strip holds Harbour beside the tabs, so its
+/// index counts one more item than a bar's `MoveTab`).
 pub(crate) fn nav_pane_actions() -> crate::widgets::nav_pane::NavPaneActions<Message> {
     use crate::{app_view::map_nav_bar_message, widgets::NavBarMessage};
     crate::widgets::nav_pane::NavPaneActions {
         on_open: nav_pane_open_message,
-        on_move: |tab, to| map_nav_bar_message(NavBarMessage::MoveTab { tab, to }),
+        on_move: |item, to| {
+            Message::Navigation(crate::app_message::NavigationMessage::MoveNavItem { item, to })
+        },
         on_drag_cancelled: map_nav_bar_message(NavBarMessage::TabDragCancelled),
     }
 }
@@ -430,24 +433,21 @@ impl Nokkvi {
             .boxed()
     }
 
-    /// The items a Navigation pane lists: the tabs the bars draw, in the
-    /// user's order, and the Harbour button while it shows (the ring Focus
-    /// Navigation walks), after the tabs or before them as
-    /// `nav_harbour_at_start` says, as on the bars. An item is lit by the
-    /// bars' own rule: its view has the keyboard and is drawn, outside
-    /// Settings and the playlist editor.
+    /// The items a Navigation pane lists: the tabs the bars draw and the
+    /// Harbour button while it shows, in the user's order
+    /// (`NavTabOrder::items`: Harbour at its own place among the tabs, where
+    /// the bars keep it at an end). An item is lit by the bars' own rule:
+    /// its view has the keyboard and is drawn, outside Settings and the
+    /// playlist editor.
     pub(crate) fn navigation_pane_items(&self) -> Vec<crate::widgets::nav_pane::NavPaneItem> {
         use crate::widgets::{
             nav_bar::{NavButton, NavFocus, harbour_icon_handle},
             nav_pane::{NavPaneIcon, NavPaneItem, NavPaneTarget},
         };
         let lit = |view: View| self.current_view == view && self.keyboard_has_list();
-        // The ring ends on Harbour; the setting can put it first.
-        let mut ring = self.nav_focus_ring();
-        if self.settings.nav_harbour_at_start && ring.last() == Some(&NavFocus::Harbour) {
-            ring.rotate_right(1);
-        }
-        ring.into_iter()
+        self.nav_tab_order()
+            .items(&self.nav_hidden())
+            .into_iter()
             .map(|item| {
                 let (target, label, icon, view) = match item {
                     NavFocus::Tab(tab) => {

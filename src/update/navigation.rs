@@ -373,22 +373,39 @@ impl Nokkvi {
         ));
     }
 
-    /// A nav button's "Move to Other End": flip the setting that says which
-    /// end of the bar it sits at, through the Settings row's own path.
+    /// Move a nav item dragged in a Navigation pane (a tab, or Harbour) to
+    /// index `to` among the items the pane draws, and persist the new order.
+    fn handle_move_nav_item(&mut self, item: NavFocus, to: usize) {
+        let current = self.nav_tab_order();
+        let order = current.moved_item(item, to, &self.nav_hidden());
+        if order != current {
+            debug!(" [NAV] {item:?} moved to {to}: {:?}", order.keys());
+            self.save_nav_tab_order(order);
+        }
+    }
+
+    /// A nav button's "Move to Other End". The app menu's flips the setting
+    /// that says which end it sits at, through the Settings row's own path;
+    /// Harbour's moves it to the other end of the order (before every tab,
+    /// or after them all).
     pub(crate) fn handle_move_nav_button(
         &mut self,
         button: crate::widgets::nav_bar::NavButton,
     ) -> Task<Message> {
         use crate::{views::settings::items::SettingValue, widgets::nav_bar::NavButton};
         self.open_menu = None;
-        let (key, now) = match button {
-            NavButton::Menu => ("general.nav_menu_at_end", self.settings.nav_menu_at_end),
-            NavButton::Harbour => (
-                "general.nav_harbour_at_start",
-                self.settings.nav_harbour_at_start,
+        match button {
+            NavButton::Menu => self.handle_settings_general(
+                "general.nav_menu_at_end".to_string(),
+                SettingValue::Bool(!self.settings.nav_menu_at_end),
             ),
-        };
-        self.handle_settings_general(key.to_string(), SettingValue::Bool(!now))
+            NavButton::Harbour => {
+                let order = self.nav_tab_order();
+                let leads = order.harbour_leads(&self.nav_hidden());
+                self.save_nav_tab_order(order.with_harbour_leading(!leads));
+                Task::none()
+            }
+        }
     }
 
     /// Let go of what hung from a nav item the navigation no longer draws:
@@ -493,6 +510,10 @@ impl Nokkvi {
             NavigationMessage::SwitchView(view) => self.handle_switch_view(view),
             NavigationMessage::MoveTab { tab, to } => {
                 self.handle_move_nav_tab(tab, to);
+                Task::none()
+            }
+            NavigationMessage::MoveNavItem { item, to } => {
+                self.handle_move_nav_item(item, to);
                 Task::none()
             }
             NavigationMessage::TabDragCancelled => {

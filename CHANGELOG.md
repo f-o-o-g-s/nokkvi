@@ -94,11 +94,11 @@ All notable changes to this project will be documented in this file.
 - A pane's lock button in the layout editor keeps its width or height in pixels when the window resizes.
 - The player bar in a pane of its own grows with the pane, up to twice its size.
 - The app menu button and the Harbour button can each sit at either end of the top bar or the sidebar.
-- Right-click either button for Move to Other End, or use the two switches under Settings → Interface → Navigation.
+- Right-click either button for Move to Other End; the app menu's end is also a switch under Settings → Interface → Navigation.
 - A Navigation pane lists the app menu as a Menu item beside the views, at the end the setting names.
 - A Navigation pane's items have the right-click menus of the bars' tabs and buttons: Hide Tab, Hide Button and Move to Other End.
-- A Navigation pane lists Harbour before the views while Harbour Button at Start is on.
 - A Navigation pane's tabs reorder by dragging, as on the top bar and the sidebar, and all three share one order.
+- Harbour drags among a Navigation pane's tabs; the top bar and the sidebar show it at their start when it comes first.
 - A written layout takes a pixel size for one side of a split, as in `row(300px, queue, main)`.
 - A short Navigation pane shows its items as a row, and a taller one as a list with icons and labels.
 - A Navigation pane's text and icons grow with the pane, and it follows the tab order, the hidden tabs and Nav Display.

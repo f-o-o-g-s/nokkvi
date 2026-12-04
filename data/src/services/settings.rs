@@ -807,11 +807,6 @@ impl SettingsManager {
         self.save()
     }
 
-    pub fn set_nav_harbour_at_start(&mut self, at_start: bool) -> Result<()> {
-        self.settings.player.nav_harbour_at_start = at_start;
-        self.save()
-    }
-
     pub fn set_mini_player_show_volume(&mut self, enabled: bool) -> Result<()> {
         self.settings.player.mini_player_show_volume = enabled;
         self.save()
@@ -1768,7 +1763,6 @@ mod sentinel_roundtrip_tests {
             layout_rules: vec!["w<=900: Desk".to_string()],           // default empty
             lock_pane_sizes: true,                                    // default false
             nav_menu_at_end: true,                                    // default false
-            nav_harbour_at_start: true,                               // default false
 
             // Playback / crossfade
             crossfade_enabled: true,                          // default false

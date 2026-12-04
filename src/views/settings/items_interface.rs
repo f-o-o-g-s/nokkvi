@@ -107,7 +107,8 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
                     "Harbour: the longship button that opens Harbour · Library Picker: chooses \
                      which libraries are listed, on servers with more than one; hiding it \
                      keeps the libraries chosen. The app menu button always stays. Right-click \
-                     the Harbour button to hide it.",
+                     the Harbour button to hide it or to move it to the other end; in a \
+                     Navigation pane, drag it among the tabs.",
                 ),
             vec![
                 nav_badge(NavItem::Harbour, &nav_hidden),
@@ -115,7 +116,6 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
             ],
         ),
         macro_rows.take("general.nav_menu_at_end"),
-        macro_rows.take("general.nav_harbour_at_start"),
         macro_rows.take("general.number_keys_follow_tab_order"),
         SettingItem::text(
             SettingMeta::new(
@@ -124,8 +124,8 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
                 "Navigation",
             )
             .with_subtitle(
-                "Puts the tabs back in their original order. Drag a tab along the top bar or \
-                 sidebar to move it.",
+                "Puts the tabs back in their original order, with Harbour after them. Drag a \
+                 tab along the top bar, the sidebar or a Navigation pane to move it.",
             ),
             "Press Enter",
             "Press Enter",
@@ -521,12 +521,8 @@ mod tests {
         // Where the two buttons sit, right under which of them show.
         assert_eq!(key_pos(&items, "general.nav_menu_at_end"), Some(mode + 3));
         assert_eq!(
-            key_pos(&items, "general.nav_harbour_at_start"),
-            Some(mode + 4)
-        );
-        assert_eq!(
             key_pos(&items, "general.number_keys_follow_tab_order"),
-            Some(mode + 5)
+            Some(mode + 4)
         );
     }
 

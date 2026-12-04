@@ -269,6 +269,8 @@ keyword_table! {
         ],
         "__toggle_nav_buttons" => &[
             "hide harbour",
+            "move harbour",
+            "harbour position",
             "home button",
             "longship",
             "boat",
@@ -283,14 +285,6 @@ keyword_table! {
             "move menu button",
             "right side",
             "bottom of sidebar",
-        ],
-        "general.nav_harbour_at_start" => &[
-            "longship",
-            "boat button",
-            "home button",
-            "move harbour",
-            "left side",
-            "top of sidebar",
         ],
         "general.lock_pane_sizes" => &[
             "resize panes",

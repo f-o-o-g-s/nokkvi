@@ -627,7 +627,6 @@ mod tests {
                 "__toggle_nav_tabs",
                 "__toggle_nav_buttons",
                 "general.nav_menu_at_end",
-                "general.nav_harbour_at_start",
                 "general.number_keys_follow_tab_order",
                 "__reset_tab_order",
                 "__edit_layout",

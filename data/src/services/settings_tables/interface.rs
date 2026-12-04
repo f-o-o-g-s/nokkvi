@@ -132,23 +132,6 @@ define_settings! {
                 read_field: |d| d.nav_menu_at_end,
             },
         },
-        NavHarbourAtStart {
-            key: "general.nav_harbour_at_start",
-            value_type: Bool,
-            setter: |mgr, v: bool| mgr.set_nav_harbour_at_start(v),
-            toml_apply: |ts, p| p.nav_harbour_at_start = ts.nav_harbour_at_start,
-            read: |src, out| out.nav_harbour_at_start = src.nav_harbour_at_start,
-            write: |ps, ts| ts.nav_harbour_at_start = ps.nav_harbour_at_start,
-            ui_meta: {
-                label: "Harbour Button at Start",
-                category: "Navigation",
-                subtitle: Some(
-                    "On: the Harbour button sits at the left end of the top bar, or the top                      of the sidebar. Off: at the right end, or the bottom.",
-                ),
-                default: false,
-                read_field: |d| d.nav_harbour_at_start,
-            },
-        },
         TrackInfoDisplaySetting {
             key: "general.track_info_display",
             value_type: Enum,
@@ -788,7 +771,6 @@ mod tests {
             nav_hidden_items: Vec::new(),
             lock_pane_sizes: false,
             nav_menu_at_end: false,
-            nav_harbour_at_start: false,
             scrollbar_visibility: "Always".into(),
             icon_set: "Phosphor".into(),
             font_family: "".into(),
@@ -825,10 +807,10 @@ mod tests {
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_twenty_nine_rows() {
+    fn build_interface_tab_settings_items_emits_twenty_eight_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 29);
+        assert_eq!(entries.len(), 28);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1099,8 +1081,7 @@ mod tests {
         assert!(keys.contains(&"general.cover_pane_fit"));
         assert!(keys.contains(&"general.lock_pane_sizes"));
         assert!(keys.contains(&"general.nav_menu_at_end"));
-        assert!(keys.contains(&"general.nav_harbour_at_start"));
-        assert_eq!(keys.len(), 41);
+        assert_eq!(keys.len(), 40);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated

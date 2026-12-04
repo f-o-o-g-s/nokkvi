@@ -2696,11 +2696,18 @@ mod nav_button_ends {
         assert!(!top.menu_at_end && !top.harbour_at_start);
         assert!(!side.menu_at_end && !side.harbour_at_start);
 
+        // The app menu's end is a setting; Harbour's is its place in the
+        // order: at the start when it leads the tabs.
         app.settings.nav_menu_at_end = true;
-        app.settings.nav_harbour_at_start = true;
+        app.settings.nav_tab_order = vec!["harbour".to_string()];
         let (top, side) = (app.nav_bar_view_data(1200.0), app.side_nav_view_data(false));
         assert!(top.menu_at_end && top.harbour_at_start);
         assert!(side.menu_at_end && side.harbour_at_start);
+
+        // Anywhere behind a tab that shows, a bar keeps it at its end.
+        app.settings.nav_tab_order = vec!["queue".to_string(), "harbour".to_string()];
+        let (top, side) = (app.nav_bar_view_data(1200.0), app.side_nav_view_data(false));
+        assert!(!top.harbour_at_start && !side.harbour_at_start);
     }
 
     #[test]
@@ -2768,45 +2775,51 @@ mod nav_button_ends {
         );
     }
 
-    /// The move writes through the Settings rows' own path, which locks
-    /// the settings with `blocking_lock`: not inside a `#[tokio::test]`.
+    /// The app menu's move writes through its Settings row's own path, which
+    /// locks the settings with `blocking_lock`: not inside a `#[tokio::test]`.
     #[test]
-    fn move_to_other_end_flips_the_buttons_setting_and_closes_the_menu() {
+    fn move_to_other_end_flips_the_app_menus_setting_and_closes_the_menu() {
         let runtime = tokio::runtime::Runtime::new().expect("a runtime");
         let (mut app, _path) = runtime.block_on(super::super::library::test_app_with_shell());
         app.start_view_applied = true;
         let _entered = runtime.enter();
-        let shipped = (
-            app.settings.nav_menu_at_end,
-            app.settings.nav_harbour_at_start,
-        );
+        let shipped = app.settings.nav_menu_at_end;
 
-        for button in [NavButton::Menu, NavButton::Harbour] {
-            app.open_menu = Some(button_menu(button));
-            let _ = app.update(Message::Navigation(NavigationMessage::MoveNavButton(
-                button,
-            )));
-            assert_eq!(app.open_menu, None, "{button:?}");
-        }
-        assert_eq!(
-            (
-                app.settings.nav_menu_at_end,
-                app.settings.nav_harbour_at_start
-            ),
-            (!shipped.0, !shipped.1)
-        );
+        app.open_menu = Some(button_menu(NavButton::Menu));
+        let _ = app.update(Message::Navigation(NavigationMessage::MoveNavButton(
+            NavButton::Menu,
+        )));
+        assert_eq!(app.open_menu, None);
+        assert_eq!(app.settings.nav_menu_at_end, !shipped);
         // And back, which also leaves the test config as it was.
-        for button in [NavButton::Menu, NavButton::Harbour] {
-            let _ = app.update(Message::Navigation(NavigationMessage::MoveNavButton(
-                button,
-            )));
-        }
-        assert_eq!(
-            (
-                app.settings.nav_menu_at_end,
-                app.settings.nav_harbour_at_start
-            ),
-            shipped
-        );
+        let _ = app.update(Message::Navigation(NavigationMessage::MoveNavButton(
+            NavButton::Menu,
+        )));
+        assert_eq!(app.settings.nav_menu_at_end, shipped);
+    }
+
+    /// Harbour's move takes it to the other end of the order: before every
+    /// tab, or after them all.
+    #[test]
+    fn move_to_other_end_takes_harbour_to_the_orders_other_end() {
+        let mut app = test_app();
+        let leads = |app: &crate::Nokkvi| app.nav_tab_order().harbour_leads(&app.nav_hidden());
+        let harbour = Message::Navigation(NavigationMessage::MoveNavButton(NavButton::Harbour));
+        assert!(!leads(&app));
+
+        app.open_menu = Some(button_menu(NavButton::Harbour));
+        let _ = app.update(harbour.clone());
+        assert_eq!(app.open_menu, None);
+        assert!(leads(&app));
+        assert_eq!(app.settings.nav_tab_order[0], "harbour");
+        // And back: the shipped order, saved as no list at all.
+        let _ = app.update(harbour.clone());
+        assert!(!leads(&app));
+        assert!(app.settings.nav_tab_order.is_empty());
+
+        // From a place among the tabs it goes to the start first.
+        app.settings.nav_tab_order = vec!["queue".to_string(), "harbour".to_string()];
+        let _ = app.update(harbour);
+        assert!(leads(&app));
     }
 }

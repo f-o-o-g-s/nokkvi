@@ -169,10 +169,6 @@ crate::player_settings_schema! {
     /// top bar's right, the sidebar's bottom) instead of its start.
     #[serde(default)]
     same nav_menu_at_end: bool = false,
-    /// Whether the Harbour button sits at the START of the navigation (the
-    /// top bar's left, the sidebar's top) instead of its end.
-    #[serde(default)]
-    same nav_harbour_at_start: bool = false,
     /// Whether crossfade between tracks is enabled (default: true)
     #[serde(default = "default_true")]
     same crossfade_enabled: bool = true,

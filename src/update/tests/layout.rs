@@ -4179,13 +4179,13 @@ fn nav_pane_tabs(app: &crate::Nokkvi) -> Vec<crate::widgets::NavView> {
 
 #[test]
 fn a_drag_in_a_navigation_pane_moves_the_tab_on_the_bars_too() {
-    use crate::widgets::NavView;
+    use crate::widgets::{NavView, nav_bar::NavFocus};
 
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     assert_eq!(nav_pane_tabs(&app), NavView::ALL);
     // Playlists dropped at the front of the pane's tabs.
     let actions = crate::layout_view::nav_pane_actions();
-    let _ = app.update((actions.on_move)(NavView::Playlists, 0));
+    let _ = app.update((actions.on_move)(NavFocus::Tab(NavView::Playlists), 0));
     let moved = nav_pane_tabs(&app);
     assert_eq!(
         moved,
@@ -4205,26 +4205,83 @@ fn a_drag_in_a_navigation_pane_moves_the_tab_on_the_bars_too() {
 }
 
 #[test]
-fn a_drag_in_a_navigation_pane_counts_only_the_tabs_it_draws() {
-    use crate::widgets::{NavView, nav_bar::NavItem};
+fn a_drag_in_a_navigation_pane_counts_the_items_it_draws() {
+    use crate::widgets::{
+        NavView,
+        nav_bar::{NavFocus, NavItem},
+    };
 
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     app.set_nav_item_hidden(NavItem::Tab(NavView::Albums), true);
-    // Harbour first: a button the pane lists before its tabs is no place
-    // of the strip.
-    app.settings.nav_harbour_at_start = true;
+    // Harbour first: it is one of the strip's items, so the tabs' indices
+    // start behind it.
+    app.settings.nav_tab_order = vec!["harbour".to_string()];
     let tabs = nav_pane_tabs(&app);
     assert_eq!(tabs.len(), 6);
-    // The pane's last tab dropped on its second place.
+    // The pane's last tab dropped right behind its first.
     let last = tabs[5];
     let actions = crate::layout_view::nav_pane_actions();
-    let _ = app.update((actions.on_move)(last, 1));
+    let _ = app.update((actions.on_move)(NavFocus::Tab(last), 2));
     let moved = nav_pane_tabs(&app);
     assert_eq!(moved[1], last);
     assert_eq!(moved[0], tabs[0]);
     assert_eq!(moved[2..], tabs[1..5]);
-    // The hidden tab kept its place in the saved order.
+    // The hidden tab kept its place in the saved order, and Harbour its own.
     assert_eq!(app.nav_tab_order().views()[1], NavView::Albums);
+    assert_eq!(nav_pane_labels(&app)[0].0, "Harbour");
+}
+
+#[test]
+fn harbour_drags_among_a_navigation_panes_tabs() {
+    use crate::widgets::{NavView, nav_bar::NavFocus};
+
+    let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
+    let labels = |app: &crate::Nokkvi| -> Vec<&'static str> {
+        nav_pane_labels(app)
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect()
+    };
+    let (queue, _) = NavView::Queue.tab();
+    let (albums, _) = NavView::Albums.tab();
+    let (artists, _) = NavView::Artists.tab();
+    assert_eq!(labels(&app).last().copied(), Some("Harbour"));
+
+    // Dropped third: between Albums and Artists, and saved there.
+    let actions = crate::layout_view::nav_pane_actions();
+    let _ = app.update((actions.on_move)(NavFocus::Harbour, 2));
+    assert_eq!(labels(&app)[..4], [queue, albums, "Harbour", artists]);
+    assert_eq!(
+        app.settings.nav_tab_order[..4],
+        ["queue", "albums", "harbour", "artists"]
+    );
+    // The tabs did not move, and a bar, with two places for the button,
+    // keeps it at its end.
+    assert_eq!(nav_pane_tabs(&app), NavView::ALL);
+    assert_eq!(app.shown_tabs().views(), NavView::ALL);
+    assert!(!app.nav_bar_view_data(1200.0).harbour_at_start);
+    assert!(!app.side_nav_view_data(false).harbour_at_start);
+
+    // Dropped first: the bars draw it at their start.
+    let _ = app.update((actions.on_move)(NavFocus::Harbour, 0));
+    assert_eq!(labels(&app)[0], "Harbour");
+    assert!(app.nav_bar_view_data(1200.0).harbour_at_start);
+    assert!(app.side_nav_view_data(false).harbour_at_start);
+
+    // Dropped last: the shipped order again, saved as no list at all.
+    let _ = app.update((actions.on_move)(NavFocus::Harbour, 7));
+    assert_eq!(labels(&app).last().copied(), Some("Harbour"));
+    assert!(app.settings.nav_tab_order.is_empty());
+}
+
+#[test]
+fn a_click_on_a_navigation_panes_harbour_item_opens_harbour() {
+    use crate::widgets::{nav_bar::NavFocus, nav_pane::NavPaneTarget};
+
+    let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
+    let open = crate::layout_view::nav_pane_actions().on_open;
+    let _ = app.update(open(NavPaneTarget::of(NavFocus::Harbour)));
+    assert_eq!(app.current_view, View::Harbour);
 }
 
 #[test]
@@ -4355,7 +4412,7 @@ fn hiding_from_a_navigation_panes_menu_drops_the_item_and_closes_the_menu() {
 }
 
 #[test]
-fn a_navigation_panes_harbour_item_sits_at_the_end_the_setting_says() {
+fn a_navigation_panes_harbour_item_sits_where_the_order_puts_it() {
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     let labels = |app: &crate::Nokkvi| -> Vec<&'static str> {
         nav_pane_labels(app)
@@ -4366,13 +4423,17 @@ fn a_navigation_panes_harbour_item_sits_at_the_end_the_setting_says() {
     // As shipped: after the tabs, as on the bars.
     assert_eq!(labels(&app).last().copied(), Some("Harbour"));
 
-    app.settings.nav_harbour_at_start = true;
+    let shipped = labels(&app);
+    app.settings.nav_tab_order = vec!["harbour".to_string()];
     let moved = labels(&app);
     assert_eq!(moved.first().copied(), Some("Harbour"));
     assert_eq!(moved.len(), 8);
     // The tabs keep their order behind it.
-    app.settings.nav_harbour_at_start = false;
-    assert_eq!(moved[1..], labels(&app)[..7]);
+    assert_eq!(moved[1..], shipped[..7]);
+    // And anywhere among them.
+    app.settings.nav_tab_order = vec!["queue".to_string(), "harbour".to_string()];
+    assert_eq!(labels(&app)[1], "Harbour");
+    assert_eq!(labels(&app)[0], shipped[0]);
 }
 
 /// The pane's app menu once sent its entries in a root message nothing
