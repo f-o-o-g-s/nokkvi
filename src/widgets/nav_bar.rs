@@ -529,7 +529,7 @@ pub(crate) struct NavBarViewData {
 
 /// Messages emitted by nav bar interactions
 #[derive(Debug, Clone)]
-pub enum NavBarMessage {
+pub(crate) enum NavBarMessage {
     SwitchView(NavView),
     /// A tab was dragged to index `to` of the new order (`DragStrip`); bubbled
     /// to root, which persists the order.

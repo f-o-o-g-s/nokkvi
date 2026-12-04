@@ -620,12 +620,6 @@ impl Nokkvi {
             // Component Message Bubbling
             // -----------------------------------------------------------------
             Message::PlayerBar(msg) => self.handle_player_bar(msg),
-            Message::NavBar(_msg) => {
-                // NavBar messages are handled via map() in navigation_bar()
-                // SwitchView -> Message::Navigation(NavigationMessage::SwitchView(..)),
-                // ToggleLightMode -> Message::ToggleLightMode, etc.
-                Task::none()
-            }
             Message::ToggleLightMode => self.handle_toggle_light_mode(),
             Message::Albums(msg) => {
                 dispatch_view_with_seek!(

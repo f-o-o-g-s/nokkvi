@@ -4166,6 +4166,26 @@ fn a_press_on_a_navigation_pane_item_switches_the_view() {
     assert!(app.main_view_zoomed());
 }
 
+/// The pane's app menu once sent its entries in a root message nothing
+/// handled, so Settings, Edit Layout and Quit did nothing from it.
+#[test]
+fn the_navigation_panes_app_menu_entries_act() {
+    use crate::widgets::hamburger_menu::MenuAction;
+
+    let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
+    let _ = app.update(crate::layout_view::nav_pane_menu_message(
+        MenuAction::OpenSettings,
+    ));
+    assert_eq!(app.current_view, View::Settings);
+
+    let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
+    assert!(!app.layout.editing);
+    let _ = app.update(crate::layout_view::nav_pane_menu_message(
+        MenuAction::EditLayout,
+    ));
+    assert!(app.layout.editing);
+}
+
 #[test]
 fn a_navigation_pane_is_a_panel_like_the_rest() {
     let app = app_with_layout(View::Albums, "row(50, main, empty)");

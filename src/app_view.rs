@@ -214,9 +214,12 @@ pub(crate) struct LibraryFilterViewData {
 
 /// Convert a `NavBarMessage` into the root `Message` type.
 ///
-/// Shared between the horizontal nav bar (top mode) and the vertical
-/// side nav bar — avoids duplicating the `NavView → View` mapping.
-fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
+/// Shared between the horizontal nav bar (top mode), the vertical side nav
+/// bar and the Navigation pane — avoids duplicating the `NavView → View`
+/// mapping. It is the only way a `NavBarMessage` reaches the root: there is
+/// no root variant that carries one (the Navigation pane's app menu once
+/// sent its entries in one, which nothing handled).
+pub(crate) fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
     match msg {
         widgets::NavBarMessage::SwitchView(nav_view) => {
             Message::Navigation(NavigationMessage::SwitchView(nav_view.into()))

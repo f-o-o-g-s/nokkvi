@@ -2259,7 +2259,6 @@ pub enum Message {
     // --- Component Message Bubbling ---
     Login(views::LoginMessage),
     PlayerBar(widgets::PlayerBarMessage),
-    NavBar(widgets::NavBarMessage),
     Albums(views::AlbumsMessage),
     Artists(views::ArtistsMessage),
     Queue(views::QueueMessage),

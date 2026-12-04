@@ -210,6 +210,12 @@ fn chip<'a>(
     .boxed()
 }
 
+/// What an entry of the app menu sends from a Navigation pane: what it sends
+/// from a bar's button, through the bars' own mapping.
+pub(crate) fn nav_pane_menu_message(action: crate::widgets::hamburger_menu::MenuAction) -> Message {
+    crate::app_view::map_nav_bar_message(crate::widgets::NavBarMessage::from_menu_action(action))
+}
+
 impl Nokkvi {
     /// The content area as a grid of panes (`layout_active`).
     ///
@@ -440,7 +446,6 @@ impl Nokkvi {
         use crate::{
             app_message::OpenMenu,
             widgets::{
-                NavBarMessage,
                 hamburger_menu::HamburgerMenu,
                 nav_pane::{NavPaneMenu, nav_pane},
             },
@@ -468,7 +473,7 @@ impl Nokkvi {
             let trigger = move |width: f32, height: f32| -> Element<'_, Message> {
                 HoverOverlay::new(
                     HamburgerMenu::new(
-                        |action| Message::NavBar(NavBarMessage::from_menu_action(action)),
+                        nav_pane_menu_message,
                         |open| Message::SetOpenMenu(open.then_some(OpenMenu::NavPaneMenu)),
                         open,
                         light,
