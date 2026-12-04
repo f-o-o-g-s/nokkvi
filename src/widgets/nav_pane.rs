@@ -12,7 +12,7 @@ use iced::{
     Alignment, Element, Length, Widget as _,
     widget::{Column, Row, Space, container, mouse_area, row, scrollable, svg, text},
 };
-use nokkvi_data::types::player_settings::NavDisplayMode;
+use nokkvi_data::types::player_settings::{NavDisplayMode, ScrollbarVisibility};
 
 use crate::{
     embedded_svg, theme,
@@ -38,6 +38,11 @@ const PAD: f32 = 4.0;
 /// a list's text is sized so that label fits the row beside its icon.
 const WIDEST_LABEL_EMS: f32 = 5.8;
 const FONT_MIN: f32 = 11.0;
+/// A scrolling list's bar: the rail's width, the handle's inside it, and the
+/// air around the rail. The slot lists' bar has the same build.
+const SCROLL_RAIL: f32 = 12.0;
+const SCROLL_HANDLE: f32 = 8.0;
+const SCROLL_MARGIN: f32 = 2.0;
 
 /// How a Navigation pane lays out its items.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,7 +86,9 @@ pub(crate) fn nav_pane_plan(
             icons: wants_icons || !labels,
         }
     } else {
-        let item = (height / count).clamp(ROW_MIN, ROW_MAX);
+        let item = (list_room(height, count) / count)
+            .floor()
+            .clamp(ROW_MIN, ROW_MAX);
         let labels = wants_labels && width >= LIST_LABEL_MIN_WIDTH;
         let icons = wants_icons || !labels;
         let icon = (item * 0.5).clamp(16.0, 28.0);
@@ -105,6 +112,106 @@ pub(crate) fn nav_pane_plan(
             labels,
             icons,
         }
+    }
+}
+
+/// The height `count` rows of a list share in a pane `height` tall: what
+/// the pane's padding and the gaps between the rows leave.
+fn list_room(height: f32, count: f32) -> f32 {
+    height - 2.0 * PAD - GAP * (count - 1.0).max(0.0)
+}
+
+/// Whether a list of `items` rows is taller than a pane `height` tall, so
+/// it scrolls: only once the rows are down to [`ROW_MIN`].
+fn list_scrolls(height: f32, items: usize) -> bool {
+    let count = items.max(1) as f32;
+    height > STRIP_MAX_HEIGHT && list_room(height, count) < ROW_MIN * count
+}
+
+/// The width a scrolling list gives up to its bar: the bar's column when the
+/// Scrollbar setting keeps it on screen, nothing when the bar floats over
+/// the rows (On Hover) or is off.
+fn scroll_gutter(height: f32, items: usize, bar: ScrollbarVisibility) -> f32 {
+    match bar {
+        ScrollbarVisibility::Always if list_scrolls(height, items) => {
+            SCROLL_RAIL + 2.0 * SCROLL_MARGIN
+        }
+        ScrollbarVisibility::Always
+        | ScrollbarVisibility::OnHover
+        | ScrollbarVisibility::Hidden => 0.0,
+    }
+}
+
+/// A scrolling list's bar in the slot lists' colours: an accent handle with
+/// a dark edge, deeper under the pointer, on a quiet rail. On Hover drops
+/// the rail and shows the handle only while the pointer is over the list.
+fn list_scroll_style(bar: ScrollbarVisibility, status: scrollable::Status) -> scrollable::Style {
+    let (over_list, on_bar) = match status {
+        scrollable::Status::Active { .. } => (false, false),
+        scrollable::Status::Hovered {
+            is_vertical_scrollbar_hovered,
+            ..
+        } => (true, is_vertical_scrollbar_hovered),
+        scrollable::Status::Dragged {
+            is_vertical_scrollbar_dragged,
+            ..
+        } => (true, is_vertical_scrollbar_dragged),
+    };
+    let always = bar == ScrollbarVisibility::Always;
+    let opacity = if always {
+        1.0
+    } else if on_bar {
+        0.6
+    } else if over_list {
+        0.3
+    } else {
+        0.0
+    };
+    let handle = if on_bar {
+        theme::accent()
+    } else {
+        theme::accent_bright()
+    };
+    let radius = theme::ui_radius_pill();
+    let rail = scrollable::Rail {
+        background: always.then(|| {
+            iced::Color {
+                a: 0.5,
+                ..theme::bg3()
+            }
+            .into()
+        }),
+        border: iced::Border {
+            radius,
+            ..Default::default()
+        },
+        scroller: scrollable::Scroller {
+            background: iced::Color {
+                a: opacity * if on_bar { 0.9 } else { 0.7 },
+                ..handle
+            }
+            .into(),
+            border: iced::Border {
+                radius,
+                width: 1.0,
+                color: iced::Color {
+                    a: opacity * 0.8,
+                    ..theme::bg0_hard()
+                },
+            },
+        },
+    };
+    scrollable::Style {
+        container: container::Style::default(),
+        vertical_rail: rail,
+        horizontal_rail: rail,
+        gap: None,
+        auto_scroll: scrollable::AutoScroll {
+            background: iced::Color::TRANSPARENT.into(),
+            border: iced::Border::default(),
+            shadow: iced::Shadow::default(),
+            icon: iced::Color::TRANSPARENT,
+        },
     }
 }
 
@@ -180,6 +287,10 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
     // The menu takes one item's place in the plan, so the rows share the
     // height (or the cells the width) with it.
     let count = items.len() + usize::from(menu.is_some());
+    // A list too long for the pane scrolls, and its rows are laid out in
+    // the width its bar leaves them.
+    let bar = theme::scrollbar_visibility();
+    let width = width - scroll_gutter(height, count, bar);
     let plan = nav_pane_plan(width, height, count, mode);
     let (first, last) = match menu {
         Some(menu) => {
@@ -204,9 +315,22 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
         let list = Column::with_children(cells)
             .spacing(GAP)
             .width(Length::Fill);
+        let scrollbar = match bar {
+            ScrollbarVisibility::Always => scrollable::Scrollbar::new()
+                .width(SCROLL_RAIL)
+                .scroller_width(SCROLL_HANDLE)
+                .margin(SCROLL_MARGIN)
+                .spacing(0),
+            ScrollbarVisibility::OnHover => scrollable::Scrollbar::new()
+                .width(SCROLL_RAIL)
+                .scroller_width(SCROLL_HANDLE)
+                .margin(SCROLL_MARGIN),
+            ScrollbarVisibility::Hidden => scrollable::Scrollbar::hidden(),
+        };
         scrollable(container(list).padding(PAD).width(Length::Fill))
+            .direction(scrollable::Direction::Vertical(scrollbar))
             .height(Length::Fill)
-            .style(theme::settings_scrollable_style)
+            .style(move |_theme, status| list_scroll_style(bar, status))
             .boxed()
     } else {
         container(
@@ -325,7 +449,7 @@ mod tests {
     fn items_grow_with_the_pane_up_to_a_limit() {
         // A list's rows share the height, between the two bounds.
         assert_eq!(nav_pane_plan(260.0, 160.0, 8, BOTH).item, ROW_MIN);
-        assert_eq!(nav_pane_plan(260.0, 400.0, 8, BOTH).item, 50.0);
+        assert_eq!(nav_pane_plan(260.0, 400.0, 8, BOTH).item, 47.0);
         assert_eq!(nav_pane_plan(260.0, 2000.0, 8, BOTH).item, ROW_MAX);
         // And the text and icons follow the rows, within their own.
         let small = nav_pane_plan(260.0, 240.0, 8, BOTH);
@@ -388,6 +512,81 @@ mod tests {
         assert_eq!(height, strip.item);
         // Nine cells and the gaps between them fill the pane's inside.
         assert!((cell * 9.0 + GAP * 8.0 - (908.0 - 2.0 * PAD)).abs() < 0.01);
+    }
+
+    /// The height a list's rows, the gaps between them and the pane's
+    /// padding take.
+    fn list_height(plan: NavPanePlan, count: usize) -> f32 {
+        plan.item * count as f32 + GAP * (count as f32 - 1.0) + 2.0 * PAD
+    }
+
+    #[test]
+    fn a_lists_rows_fit_the_pane_with_their_gaps_until_they_are_at_their_smallest() {
+        // Nine rows in the owner's 588 px pane: the rows are sized to what
+        // the gaps and the padding leave, so nothing scrolls.
+        for height in [300.0, 400.0, 588.0, 599.0, 601.0, 2000.0] {
+            let plan = nav_pane_plan(160.0, height, 9, BOTH);
+            assert!(list_height(plan, 9) <= height, "{height} {plan:?}");
+            assert!(!list_scrolls(height, 9), "{height}");
+        }
+        // Rows at their smallest in a pane too short for them all scroll.
+        let short = nav_pane_plan(160.0, 200.0, 9, BOTH);
+        assert_eq!(short.item, ROW_MIN);
+        assert!(list_height(short, 9) > 200.0 && list_scrolls(200.0, 9));
+        // The edge: the last height nine smallest rows fit in.
+        let fits = ROW_MIN * 9.0 + GAP * 8.0 + 2.0 * PAD;
+        assert!(!list_scrolls(fits, 9) && list_scrolls(fits - 1.0, 9));
+        // A bar never scrolls.
+        assert!(!list_scrolls(44.0, 9));
+    }
+
+    #[test]
+    fn a_scrolling_list_gives_its_bar_a_column_only_when_the_bar_stays_on_screen() {
+        use ScrollbarVisibility::{Always, Hidden, OnHover};
+        assert_eq!(scroll_gutter(200.0, 9, Always), 16.0);
+        assert_eq!(scroll_gutter(200.0, 9, OnHover), 0.0);
+        assert_eq!(scroll_gutter(200.0, 9, Hidden), 0.0);
+        assert_eq!(scroll_gutter(588.0, 9, Always), 0.0);
+    }
+
+    #[test]
+    fn the_lists_bar_wears_the_slot_lists_colours() {
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let idle = scrollable::Status::Active {
+            is_horizontal_scrollbar_disabled: true,
+            is_vertical_scrollbar_disabled: false,
+        };
+        let on_bar = scrollable::Status::Hovered {
+            is_horizontal_scrollbar_hovered: false,
+            is_vertical_scrollbar_hovered: true,
+            is_horizontal_scrollbar_disabled: true,
+            is_vertical_scrollbar_disabled: false,
+        };
+        let ink = |style: scrollable::Style| match style.vertical_rail.scroller.background {
+            iced::Background::Color(color) => color,
+            other @ iced::Background::Gradient(_) => panic!("a flat handle, got {other:?}"),
+        };
+        let always = list_scroll_style(ScrollbarVisibility::Always, idle);
+        assert_eq!(
+            ink(always),
+            iced::Color {
+                a: 0.7,
+                ..theme::accent_bright()
+            }
+        );
+        assert!(always.vertical_rail.background.is_some());
+        assert_eq!(
+            ink(list_scroll_style(ScrollbarVisibility::Always, on_bar)),
+            iced::Color {
+                a: 0.9,
+                ..theme::accent()
+            }
+        );
+        // On Hover: no rail, and no handle until the pointer is over the list.
+        let hover = list_scroll_style(ScrollbarVisibility::OnHover, idle);
+        assert_eq!(ink(hover).a, 0.0);
+        assert!(hover.vertical_rail.background.is_none());
+        assert!(ink(list_scroll_style(ScrollbarVisibility::OnHover, on_bar)).a > 0.0);
     }
 
     #[test]
