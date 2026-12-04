@@ -551,7 +551,9 @@ impl LayoutState {
         MAIN_VIEW_FALLBACKS
             .into_iter()
             .find(|view| !self.is_pinned(*view))
-            // Unreachable: a layout always leaves one view unpinned.
+            // Every view pinned, which only a layout with no main pane
+            // allows: nothing draws the main view there, and no view is
+            // left to open over the panes.
             .unwrap_or(View::Harbour)
     }
 

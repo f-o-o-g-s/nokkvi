@@ -3934,6 +3934,29 @@ fn escape_gives_the_panes_back_once_the_view_has_nothing_left_to_back_out_of() {
     assert_eq!(app.current_view, View::Queue);
 }
 
+/// Every view pinned in a layout with no main pane: each tab only moves
+/// the keyboard, and nothing opens over the panes.
+#[test]
+fn a_layout_without_a_main_pane_can_show_every_view() {
+    let spec = "row(50, col(50, tabs(albums, artists), queue), col(50, tabs(songs, genres), tabs(playlists, radios, harbour)))";
+    let mut app = app_with_layout(View::Albums, spec);
+    assert_eq!(app.layout.layout().to_spec(), spec);
+
+    for view in [
+        View::Radios,
+        View::Queue,
+        View::Harbour,
+        View::Artists,
+        View::Songs,
+    ] {
+        let _ = app.handle_switch_view(view);
+        assert_eq!(app.current_view, view);
+        assert!(app.view_on_screen(view), "{view:?}");
+        assert!(!app.main_view_zoomed(), "{view:?}");
+        assert!(app.layout_active(), "{view:?}");
+    }
+}
+
 #[test]
 fn settings_gives_back_what_a_layout_without_a_main_pane_showed() {
     // The panes, with no view among them.

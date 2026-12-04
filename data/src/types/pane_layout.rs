@@ -857,14 +857,18 @@ impl PaneLayout {
         if leaves.contains(&kind) {
             return Err(PlaceError::AlreadyShown);
         }
-        if matches!(kind, PanelKind::View(_)) {
-            let pinned = leaves
-                .iter()
-                .filter(|leaf| matches!(leaf, PanelKind::View(_)) && **leaf != replacing)
-                .count();
-            if pinned + 1 >= PaneView::ALL.len() {
-                return Err(PlaceError::LastUnpinnedView);
-            }
+        // The main view needs a view to show, and each view is drawn once:
+        // beside a main pane one view stays unpinned. A layout with no main
+        // pane may pin all of them, and then takes no main pane.
+        let pinned = leaves
+            .iter()
+            .filter(|leaf| matches!(leaf, PanelKind::View(_)) && **leaf != replacing)
+            .count();
+        let main_after = kind == PanelKind::Main
+            || (replacing != PanelKind::Main && leaves.contains(&PanelKind::Main));
+        let pinned_after = pinned + usize::from(matches!(kind, PanelKind::View(_)));
+        if main_after && pinned_after >= PaneView::ALL.len() {
+            return Err(PlaceError::LastUnpinnedView);
         }
         Ok(())
     }
@@ -886,9 +890,13 @@ impl PaneLayout {
 
         let mut seen: Vec<PanelKind> = Vec::new();
         let mut pinned_views = 0usize;
+        // Beside a main pane one view stays unpinned, for it to show; a
+        // layout with no main pane may pin every view.
+        let has_main = self.has_main();
         self.root.settle_panels(&mut |kind| {
-            let over_view_limit =
-                matches!(kind, PanelKind::View(_)) && pinned_views + 1 >= PaneView::ALL.len();
+            let over_view_limit = has_main
+                && matches!(kind, PanelKind::View(_))
+                && pinned_views + 1 >= PaneView::ALL.len();
             if seen.contains(&kind) || over_view_limit {
                 return false;
             }
@@ -2613,6 +2621,51 @@ mod tests {
         let without = PaneLayout::parse("row(50, queue, empty)").unwrap();
         assert_eq!(without.can_place(PanelKind::Main, PanelKind::Empty), Ok(()));
         assert_eq!(without.can_place(PanelKind::Main, queue), Ok(()));
+    }
+
+    /// The owner's layout, 2026-12-03: seven views pinned across tabs, no
+    /// main pane, and Radios missing from the picker.
+    #[test]
+    fn a_layout_without_a_main_pane_pins_every_view() {
+        let mut spec = String::from("empty");
+        for view in &PaneView::ALL[..PaneView::ALL.len() - 1] {
+            spec = format!("row(50, {spec}, {})", view.key());
+        }
+        let layout = PaneLayout::parse(&spec).unwrap();
+        let last = PanelKind::View(PaneView::ALL[PaneView::ALL.len() - 1]);
+        assert_eq!(layout.can_place(last, PanelKind::Empty), Ok(()));
+
+        // And a layout read from disk keeps all eight.
+        let mut all = String::from("cover");
+        for view in PaneView::ALL {
+            all = format!("row(50, {all}, {})", view.key());
+        }
+        let layout = PaneLayout::parse(&all).unwrap();
+        let pinned = layout
+            .leaves()
+            .into_iter()
+            .filter(|kind| matches!(kind, PanelKind::View(_)))
+            .count();
+        assert_eq!(pinned, PaneView::ALL.len());
+        assert!(!layout.contains(PanelKind::Empty));
+        assert_eq!(layout.to_spec(), all);
+    }
+
+    #[test]
+    fn the_main_view_stays_out_of_a_layout_that_pins_every_view() {
+        let mut spec = String::from("empty");
+        for view in PaneView::ALL {
+            spec = format!("row(50, {spec}, {})", view.key());
+        }
+        let layout = PaneLayout::parse(&spec).unwrap();
+        // It would have no view left to show.
+        assert_eq!(
+            layout.can_place(PanelKind::Main, PanelKind::Empty),
+            Err(PlaceError::LastUnpinnedView)
+        );
+        // In a pinned view's pane it frees that view.
+        let first = PanelKind::View(PaneView::ALL[0]);
+        assert_eq!(layout.can_place(PanelKind::Main, first), Ok(()));
     }
 
     #[test]
