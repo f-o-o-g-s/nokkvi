@@ -10,10 +10,11 @@ use crate::{
             LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsWordHighlight,
             NavDisplayMode, NavLayout, NormalizationLevel, RatingReminderTrigger, RoundedMode,
             ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification, StreamFormat,
-            StreamMaxBitrate, StripClickAction, StripSeparator, TheaterControls, TrackArtwork,
-            TrackInfoDisplay, VerboseConfig, VisualizationMode, VolumeNormalizationMode,
-            deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
-            deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
+            StreamMaxBitrate, StripClickAction, StripSeparator, TheaterControls, ToolbarStyle,
+            TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
+            VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
+            deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
+            deserialize_verbose_config_with_bool_compat,
         },
         queue::{QueueSortPreferences, SortPreferences},
         queue_sort_mode::QueueSortMode,
@@ -286,6 +287,9 @@ crate::player_settings_schema! {
     /// What the collapsed auto-hide toolbar shows (default: Count strip)
     #[serde(default)]
     same autohide_collapsed_appearance: CollapsedAppearance = CollapsedAppearance::CountStrip,
+    /// The view-header toolbar's size (default: Full)
+    #[serde(default)]
+    same toolbar_style: ToolbarStyle = ToolbarStyle::Full,
     /// Whether the mini-player bar shows the volume slider (default: true).
     /// Only affects `TrackInfoDisplay::MiniPlayer`.
     #[serde(default = "default_true")]

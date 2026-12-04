@@ -1945,10 +1945,14 @@ impl Nokkvi {
     /// equals the count the queue renders. See
     /// [`queue_effective_chrome`](crate::views::queue::view::queue_effective_chrome).
     pub(crate) fn queue_chrome_inputs(&self) -> crate::views::queue::view::QueueChromeInputs<'_> {
-        let toolbar_collapsed = self.queue_page.common.toolbar_collapsed(
-            crate::theme::is_autohide_toolbar(),
-            self.queue_header_menu_open(),
-        );
+        // The Compact toolbar is always the slim strip, so the queue builds
+        // its playlist identity at the strip's size and never opens the
+        // detail block (which would change the header's height).
+        let toolbar_collapsed = crate::theme::is_toolbar_compact()
+            || self.queue_page.common.toolbar_collapsed(
+                crate::theme::is_autohide_toolbar(),
+                self.queue_header_menu_open(),
+            );
         crate::views::queue::view::QueueChromeInputs {
             pane_width: self.queue_pane_width(),
             window_height: self.window.height,

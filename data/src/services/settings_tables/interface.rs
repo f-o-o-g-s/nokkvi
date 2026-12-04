@@ -20,7 +20,7 @@ use crate::{
             AUTOHIDE_TOOLBAR_HEIGHT_MIN, ArtworkColumnMode, ArtworkCover, ArtworkStretchFit,
             CollapsedAppearance, IconSet, NavDisplayMode, NavLayout, ScrollbarVisibility,
             SeekbarStyle, SlotRowHeight, StripClickAction, StripSeparator, TheaterControls,
-            TrackInfoDisplay,
+            ToolbarStyle, TrackInfoDisplay,
         },
         setting_def::Tab,
         settings_data::InterfaceSettingsData,
@@ -144,6 +144,24 @@ define_settings! {
                 subtitle: Some("Stack volume sliders horizontally in the player bar"),
                 default: false,
                 read_field: |d| d.horizontal_volume,
+            },
+        },
+        ToolbarStyleSetting {
+            key: "general.toolbar_style",
+            value_type: Enum,
+            setter: |mgr, v: String| mgr.set_toolbar_style(ToolbarStyle::from_label(&v)),
+            toml_apply: |ts, p| p.toolbar_style = ts.toolbar_style,
+            read: |src, out| out.toolbar_style = src.toolbar_style,
+            write: |ps, ts| ts.toolbar_style = ps.toolbar_style,
+            ui_meta: {
+                label: "Toolbar Style",
+                category: "Slot List",
+                subtitle: Some(
+                    "Full is the tall sort and search bar. Compact is a one-line strip with the same controls that never changes height, so the rows under it never move.",
+                ),
+                default: "Full",
+                options: ToolbarStyle::LABELS,
+                read_field: |d| d.toolbar_style.as_ref(),
             },
         },
         AutohideToolbar {
@@ -671,6 +689,7 @@ mod tests {
             autohide_toolbar_height: 6,
             autohide_toolbar_grip: true,
             autohide_collapsed_appearance: "Hairline".into(),
+            toolbar_style: "Full".into(),
             mini_player_show_volume: true,
             mini_player_show_modes: true,
             mini_player_show_artwork: true,
@@ -712,10 +731,10 @@ mod tests {
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_twenty_five_rows() {
+    fn build_interface_tab_settings_items_emits_twenty_six_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 25);
+        assert_eq!(entries.len(), 26);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -941,6 +960,7 @@ mod tests {
         assert!(keys.contains(&"general.artwork_cover"));
         assert!(keys.contains(&"general.theater_controls"));
         assert!(keys.contains(&"general.theater_window_fullscreen"));
+        assert!(keys.contains(&"general.toolbar_style"));
         assert!(keys.contains(&"general.autohide_toolbar"));
         assert!(keys.contains(&"general.autohide_toolbar_height"));
         assert!(keys.contains(&"general.autohide_toolbar_grip"));
@@ -951,7 +971,7 @@ mod tests {
         assert!(keys.contains(&"general.mini_player_seekbar_style"));
         assert!(keys.contains(&"general.mini_player_show_artwork"));
         assert!(keys.contains(&"general.number_keys_follow_tab_order"));
-        assert_eq!(keys.len(), 37);
+        assert_eq!(keys.len(), 38);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated

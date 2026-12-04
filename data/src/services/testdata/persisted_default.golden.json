@@ -65,6 +65,7 @@
   "autohide_toolbar_height": 4,
   "autohide_toolbar_grip": true,
   "autohide_collapsed_appearance": "count_strip",
+  "toolbar_style": "full",
   "mini_player_show_volume": true,
   "mini_player_show_modes": true,
   "mini_player_show_artwork": true,

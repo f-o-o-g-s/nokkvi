@@ -629,6 +629,7 @@ mod tests {
                 "general.slot_row_height",
                 "general.slot_text_links",
                 "general.scrollbar_visibility",
+                "general.toolbar_style",
                 "general.autohide_toolbar",
                 "general.horizontal_volume",
                 "general.seekbar_style",

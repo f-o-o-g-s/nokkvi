@@ -253,6 +253,16 @@ keyword_table! {
             "handle",
             "thumb",
         ],
+        "general.toolbar_style" => &[
+            "small toolbar",
+            "slim header",
+            "thin bar",
+            "toolbar size",
+            "toolbar height",
+            "sort bar",
+            "search bar",
+            "one line",
+        ],
         "general.autohide_toolbar" => &["collapse toolbar", "hide search bar", "hide sort bar"],
         "general.autohide_collapsed_appearance" => {
             &["hairline", "strip", "collapsed toolbar", "sliver"]

@@ -225,6 +225,29 @@ pub(crate) fn view_header_with_identity<
         sort_placeholder,
     } = config;
 
+    // Compact style: the one-line strip is the toolbar itself, at one height
+    // whatever the pointer does, so neither `collapsed` nor the hover and
+    // dropdown reveal hooks apply.
+    if theme::is_toolbar_compact() {
+        return compact_toolbar(
+            CompactParts {
+                current_view,
+                view_options,
+                sort_ascending,
+                search_query,
+                search_input_id,
+                on_view_selected,
+                show_search,
+                on_search_change,
+                buttons,
+                on_roulette,
+                sort_placeholder,
+                count: count_strip.count,
+            },
+            identity,
+        );
+    }
+
     // Auto-hide collapsed state: render only a thin `bg0_hard()` sliver (plus
     // the usual bottom separator) standing in for the full toolbar, wrapped in
     // the same hover zone so entering it reveals the toolbar. The chrome math
@@ -356,22 +379,8 @@ pub(crate) fn view_header_with_identity<
     } else {
         // Wrap V into SortPickerEntry so we can splice a trailing
         // "Roulette" action without polluting the per-view sort enum.
-        let mut entries: Vec<SortPickerEntry<V>> = view_options
-            .iter()
-            .cloned()
-            .map(SortPickerEntry::Mode)
-            .collect();
-        if on_roulette.is_some() {
-            entries.push(SortPickerEntry::Roulette);
-        }
-
-        let on_roulette_owned = on_roulette;
-        let select_handler = move |entry: SortPickerEntry<V>| match entry {
-            SortPickerEntry::Mode(v) => on_view_selected(v),
-            SortPickerEntry::Roulette => on_roulette_owned
-                .clone()
-                .expect("Roulette entry only present when on_roulette is Some"),
-        };
+        let entries = sort_entries(view_options, on_roulette.is_some());
+        let select_handler = sort_select_handler(on_view_selected, on_roulette);
 
         // The pick_list itself is transparent — the surrounding cell
         // wrapper supplies the divider hairline (flat) or capsule
@@ -414,18 +423,7 @@ pub(crate) fn view_header_with_identity<
                 radius: 0.0.into(),
             },
         })
-        .menu_style(move |_theme| iced::widget::overlay::menu::Style {
-            text_color: theme::fg0(),
-            background: theme::bg1().into(),
-            border: iced::Border {
-                color: theme::border(),
-                width: 1.0,
-                radius: 0.0.into(),
-            },
-            selected_text_color: theme::on_accent_fill(),
-            selected_background: theme::accent_fill().into(),
-            shadow: iced::Shadow::default(),
-        });
+        .menu_style(sort_menu_style);
         // Auto-hide: opening the dropdown keeps the toolbar revealed while the
         // cursor is in the menu (off the header); closing drops the lock.
         if let Some(msg) = on_dropdown_open {
@@ -441,63 +439,7 @@ pub(crate) fn view_header_with_identity<
             .boxed()
     };
 
-    // Render each requested toolbar button into a cell. Render order is
-    // controlled by the caller's push order — keep call sites consistent
-    // with the legacy positional ordering: SortToggle, Refresh,
-    // CenterOnPlaying, Add, Trailing.
-    let mut button_cells: Vec<Element<'a, Message>> = Vec::with_capacity(buttons.len());
-    for btn in buttons {
-        match btn {
-            HeaderButton::SortToggle(sort_msg) => {
-                let sort_icon_path = if sort_ascending {
-                    "assets/icons/arrow-up.svg"
-                } else {
-                    "assets/icons/arrow-down.svg"
-                };
-                let tooltip_text = if sort_ascending {
-                    "Sort: Ascending"
-                } else {
-                    "Sort: Descending"
-                };
-                button_cells.push(header_icon_cell(sort_icon_path, tooltip_text, sort_msg));
-            }
-            HeaderButton::Refresh(refresh_msg) => {
-                button_cells.push(header_icon_cell(
-                    "assets/icons/refresh-cw.svg",
-                    "Refresh Data",
-                    refresh_msg,
-                ));
-            }
-            HeaderButton::CenterOnPlaying(center_msg) => {
-                button_cells.push(header_icon_cell(
-                    "assets/icons/locate.svg",
-                    "Center on Playing",
-                    center_msg,
-                ));
-            }
-            HeaderButton::Add(tooltip, add_msg) => {
-                button_cells.push(header_icon_cell("assets/icons/plus.svg", tooltip, add_msg));
-            }
-            HeaderButton::Trawl(msg) => {
-                button_cells.push(header_icon_cell(
-                    "assets/icons/anchor.svg",
-                    "Trawl — build a mix",
-                    msg,
-                ));
-            }
-            HeaderButton::Trailing(element) => {
-                // External elements (columns dropdown, shuffle button) come
-                // pre-styled by their owners — wrap in a height-locked
-                // container so they line up with the row's cell rhythm.
-                button_cells.push(
-                    container(element)
-                        .height(Length::Fixed(HEADER_HEIGHT))
-                        .align_y(Alignment::Center)
-                        .boxed(),
-                );
-            }
-        }
-    }
+    let button_cells = header_button_cells(buttons, sort_ascending, HEADER_HEIGHT);
 
     let search_field: Option<Element<'a, Message>> = if show_search {
         let bar = crate::widgets::search_bar::search_bar(
@@ -662,6 +604,336 @@ pub(crate) fn view_header_with_identity<
     maybe_hover_wrap(full, on_hover_enter, on_hover_exit)
 }
 
+/// The sort dropdown's entries: the view's modes, then the "Roulette" action
+/// when the view offers one.
+fn sort_entries<V: Clone>(view_options: &[V], roulette: bool) -> Vec<SortPickerEntry<V>> {
+    let mut entries: Vec<SortPickerEntry<V>> = view_options
+        .iter()
+        .cloned()
+        .map(SortPickerEntry::Mode)
+        .collect();
+    if roulette {
+        entries.push(SortPickerEntry::Roulette);
+    }
+    entries
+}
+
+/// What a pick in the sort dropdown sends: the view's own message for a mode,
+/// the roulette message for the spliced action entry.
+fn sort_select_handler<'a, V: 'a, Message: Clone + 'a>(
+    on_view_selected: Box<dyn Fn(V) -> Message + 'a>,
+    on_roulette: Option<Message>,
+) -> impl Fn(SortPickerEntry<V>) -> Message + 'a {
+    move |entry| match entry {
+        SortPickerEntry::Mode(v) => on_view_selected(v),
+        SortPickerEntry::Roulette => on_roulette
+            .clone()
+            .expect("Roulette entry only present when on_roulette is Some"),
+    }
+}
+
+/// The sort dropdown's menu, shared by the Full and Compact toolbars.
+fn sort_menu_style(_theme: &iced::Theme) -> iced::widget::overlay::menu::Style {
+    iced::widget::overlay::menu::Style {
+        text_color: theme::fg0(),
+        background: theme::bg1().into(),
+        border: iced::Border {
+            color: theme::border(),
+            width: 1.0,
+            radius: 0.0.into(),
+        },
+        selected_text_color: theme::on_accent_fill(),
+        selected_background: theme::accent_fill().into(),
+        shadow: iced::Shadow::default(),
+    }
+}
+
+/// Render each requested toolbar button into a cell `cell_height` tall, in the
+/// caller's push order (SortToggle, Refresh, CenterOnPlaying, Add, Trailing).
+/// The icon cells take the active toolbar style's size from
+/// [`header_icon_cell`]; a `Trailing` element comes pre-styled by its owner.
+fn header_button_cells<'a, Message: Clone + 'a>(
+    buttons: Vec<HeaderButton<'a, Message>>,
+    sort_ascending: bool,
+    cell_height: f32,
+) -> Vec<Element<'a, Message>> {
+    let mut button_cells: Vec<Element<'a, Message>> = Vec::with_capacity(buttons.len());
+    for btn in buttons {
+        match btn {
+            HeaderButton::SortToggle(sort_msg) => {
+                let sort_icon_path = if sort_ascending {
+                    "assets/icons/arrow-up.svg"
+                } else {
+                    "assets/icons/arrow-down.svg"
+                };
+                let tooltip_text = if sort_ascending {
+                    "Sort: Ascending"
+                } else {
+                    "Sort: Descending"
+                };
+                button_cells.push(header_icon_cell(sort_icon_path, tooltip_text, sort_msg));
+            }
+            HeaderButton::Refresh(refresh_msg) => {
+                button_cells.push(header_icon_cell(
+                    "assets/icons/refresh-cw.svg",
+                    "Refresh Data",
+                    refresh_msg,
+                ));
+            }
+            HeaderButton::CenterOnPlaying(center_msg) => {
+                button_cells.push(header_icon_cell(
+                    "assets/icons/locate.svg",
+                    "Center on Playing",
+                    center_msg,
+                ));
+            }
+            HeaderButton::Add(tooltip, add_msg) => {
+                button_cells.push(header_icon_cell("assets/icons/plus.svg", tooltip, add_msg));
+            }
+            HeaderButton::Trawl(msg) => {
+                button_cells.push(header_icon_cell(
+                    "assets/icons/anchor.svg",
+                    "Trawl — build a mix",
+                    msg,
+                ));
+            }
+            HeaderButton::Trailing(element) => {
+                // External elements (columns dropdown, sync menu) come
+                // pre-styled by their owners — wrap in a height-locked
+                // container so they line up with the row's cell rhythm.
+                button_cells.push(
+                    container(element)
+                        .height(Length::Fixed(cell_height))
+                        .align_y(Alignment::Center)
+                        .boxed(),
+                );
+            }
+        }
+    }
+    button_cells
+}
+
+/// Width of one icon cell of the Compact toolbar (a 13 px glyph in a 24 px
+/// tall press target). Exposed for the queue's playlist-name fit.
+pub(crate) const COMPACT_CELL_WIDTH: f32 = 24.0;
+/// Narrowest the Compact toolbar's search field is counted at when a caller
+/// fits other content beside it.
+const COMPACT_SEARCH_MIN_W: f32 = 96.0;
+/// The Compact toolbar's sort control sits this far from the strip's edge.
+const COMPACT_SORT_LEAD: f32 = 6.0;
+/// The sort dropdown's own padding on each side of the name.
+const COMPACT_SORT_INSET: f32 = 8.0;
+/// Everything beside the name in the sort control's width.
+const COMPACT_SORT_PAD: f32 = COMPACT_SORT_LEAD + 2.0 * COMPACT_SORT_INSET;
+
+/// What [`compact_toolbar`] draws from, split off the header's config.
+struct CompactParts<'a, V, Message> {
+    current_view: V,
+    view_options: &'a [V],
+    sort_ascending: bool,
+    search_query: &'a str,
+    search_input_id: &'static str,
+    on_view_selected: Box<dyn Fn(V) -> Message + 'a>,
+    show_search: bool,
+    on_search_change: Box<dyn Fn(String) -> Message + 'a>,
+    buttons: Vec<HeaderButton<'a, Message>>,
+    on_roulette: Option<Message>,
+    sort_placeholder: Option<&'a str>,
+    /// The item count, with the total duration when the view supplies one.
+    count: String,
+}
+
+/// The Compact toolbar: the Count strip's look with every control live in
+/// place. The sort name opens the sort menu, the icons are the toolbar's
+/// buttons, and the stretch between them and the count is the search field,
+/// which draws no box until it is hovered, focused or holds a query. It is
+/// one height always, so nothing a pointer or a key does to it moves a row.
+fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + PartialEq>(
+    parts: CompactParts<'a, V, Message>,
+    identity: Option<HeaderIdentity<'a, Message>>,
+) -> Element<'a, Message> {
+    let CompactParts {
+        current_view,
+        view_options,
+        sort_ascending,
+        search_query,
+        search_input_id,
+        on_view_selected,
+        show_search,
+        on_search_change,
+        buttons,
+        on_roulette,
+        sort_placeholder,
+        count,
+    } = parts;
+
+    let strip_text = |s: String| {
+        container(
+            text(s)
+                .size(11.0)
+                .font(theme::ui_font())
+                .color(theme::fg2())
+                .wrapping(iced::widget::text::Wrapping::None)
+                .ellipsis(iced::widget::text::Ellipsis::End),
+        )
+        .padding([0, 14])
+        .align_y(Alignment::Center)
+        .height(Length::Fill)
+    };
+
+    let sort: Element<'a, Message> = if view_options.is_empty() {
+        // Static label (Similar's "similar to: …", Harbour).
+        strip_text(current_view.to_string())
+            .width(Length::Fit.max(300.0))
+            .boxed()
+    } else {
+        // The name the control shows, measured so the control can hug it.
+        let shown = match sort_placeholder {
+            Some(placeholder) => placeholder.to_string(),
+            None => current_view.to_string(),
+        };
+        let measure = text(shown)
+            .size(11.0)
+            .font(theme::ui_font())
+            .wrapping(iced::widget::text::Wrapping::None);
+        let selected = match sort_placeholder {
+            Some(_) => None,
+            None => Some(SortPickerEntry::Mode(current_view)),
+        };
+        let picker = pick_list(
+            selected,
+            Cow::<'a, [SortPickerEntry<V>]>::Owned(sort_entries(
+                view_options,
+                on_roulette.is_some(),
+            )),
+            |entry: &SortPickerEntry<V>| entry.to_string(),
+        )
+        .placeholder(sort_placeholder.unwrap_or_default())
+        .on_select(sort_select_handler(on_view_selected, on_roulette))
+        .width(Length::Shrink)
+        .text_size(11.0)
+        .font(theme::ui_font())
+        .padding([3.0, COMPACT_SORT_INSET])
+        // The direction arrow beside it is the sort-order button; a second
+        // glyph for "this opens" would crowd the strip.
+        .handle(pick_list::Handle::None)
+        .style(move |_theme, status| {
+            let lit = matches!(
+                status,
+                pick_list::Status::Hovered | pick_list::Status::Opened { .. }
+            );
+            pick_list::Style {
+                text_color: if lit { theme::fg0() } else { theme::fg2() },
+                placeholder_color: if lit { theme::fg0() } else { theme::fg2() },
+                handle_color: theme::fg4(),
+                // No outline: the control is as wide as its widest mode, and
+                // `HugLabel` shows only the part under the name, so a box
+                // would lose its far side. The lit name and its backing say
+                // it is live.
+                background: if lit {
+                    theme::bg1().into()
+                } else {
+                    iced::Color::TRANSPARENT.into()
+                },
+                border: iced::Border::default(),
+            }
+        })
+        .menu_style(sort_menu_style);
+        container(crate::widgets::hug_label::HugLabel::new(
+            measure.boxed(),
+            picker.boxed(),
+            COMPACT_SORT_INSET,
+            COMPACT_SORT_INSET,
+        ))
+        .padding(iced::Padding {
+            left: COMPACT_SORT_LEAD,
+            ..iced::Padding::ZERO
+        })
+        .height(Length::Fill)
+        .align_y(Alignment::Center)
+        .boxed()
+    };
+
+    // The controls, at their natural width.
+    let mut controls = iced::widget::Row::<Element<'_, _>>::new()
+        .align_y(Alignment::Center)
+        .height(Length::Fill);
+    // One lead slot whether or not a playlist plays, so the search input's
+    // child index (and its `text_input` state) holds when one starts or stops.
+    let (lead_slot, below): (Element<'a, Message>, _) = match identity {
+        Some(identity) => {
+            let mut slot = iced::widget::Row::new()
+                .height(Length::Fill)
+                .align_y(Alignment::Center)
+                .push(wrap_header_cell(identity.cell, true));
+            for action in identity.actions {
+                slot = slot.push(header_icon_cell(
+                    action.icon,
+                    action.tooltip,
+                    action.on_press,
+                ));
+            }
+            (slot.boxed(), identity.below)
+        }
+        None => (iced::widget::Space::new().boxed(), None),
+    };
+    controls = controls.push(lead_slot).push(sort);
+    for cell in header_button_cells(buttons, sort_ascending, COUNT_STRIP_HEIGHT) {
+        controls = controls.push(cell);
+    }
+    // The search field takes what the controls leave. On a strip too narrow
+    // for it and the count, the count is what goes (`TailRow`): a field a few
+    // pixels wide is no use, and the count is only information.
+    let (search, search_min): (Element<'a, Message>, f32) = if show_search {
+        (
+            container(crate::widgets::search_bar::compact_search_bar(
+                search_query,
+                search_input_id,
+                on_search_change,
+            ))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
+            .padding([0, 4])
+            .boxed(),
+            COMPACT_SEARCH_MIN_W,
+        )
+    } else {
+        (iced::widget::Space::new().width(Length::Fill).boxed(), 0.0)
+    };
+    let strip_row = crate::widgets::tail_row::TailRow::new(
+        controls.boxed(),
+        search,
+        strip_text(count).boxed(),
+        search_min,
+    );
+
+    let below = below.map(|detail| {
+        iced::widget::column![
+            collapsed_separator(),
+            container(detail)
+                .width(Length::Fill)
+                .style(|_| container::Style {
+                    background: Some(theme::bg0_hard().into()),
+                    ..Default::default()
+                }),
+        ]
+    });
+    iced::widget::column![
+        container(strip_row)
+            .width(Length::Fill)
+            .height(Length::Fixed(COUNT_STRIP_HEIGHT))
+            .clip(true)
+            .style(|_| container::Style {
+                background: Some(theme::bg0_hard().into()),
+                ..Default::default()
+            }),
+    ]
+    .push(below.boxed())
+    .push(collapsed_separator())
+    .boxed()
+}
+
 /// Edge of a Count strip control hint.
 const HINT_ICON_SIZE: f32 = 13.0;
 /// Gap between Count strip control hints.
@@ -677,9 +949,36 @@ pub(crate) fn count_strip_width<V: std::fmt::Display, Message>(
 ) -> f32 {
     let parts = CountStripParts::new(config);
     let text_w = |s: &str| s.chars().count() as f32 * STRIP_CHAR_W + 28.0;
+    if theme::is_toolbar_compact() {
+        return compact_toolbar_width(config, &parts.count);
+    }
     let hints = parts.hints.len() as f32;
     let hints_w = (hints * HINT_ICON_SIZE + (hints - 1.0) * HINT_SPACING).max(0.0);
     text_w(&parts.label) + hints_w + text_w(&parts.count)
+}
+
+/// Width the Compact toolbar's own cells take for `config`: the sort name in
+/// its dropdown, one cell per button, the search field at its narrowest, and
+/// `count`.
+fn compact_toolbar_width<V: std::fmt::Display, Message>(
+    config: &ViewHeaderConfig<'_, V, Message>,
+    count: &str,
+) -> f32 {
+    let chars = |s: &str| s.chars().count() as f32 * STRIP_CHAR_W;
+    let sort = match config.sort_placeholder {
+        Some(placeholder) => chars(placeholder),
+        None => chars(&config.current_view.to_string()),
+    };
+    let search = if config.show_search {
+        COMPACT_SEARCH_MIN_W
+    } else {
+        0.0
+    };
+    sort + COMPACT_SORT_PAD
+        + config.buttons.len() as f32 * COMPACT_CELL_WIDTH
+        + search
+        + chars(count)
+        + 28.0
 }
 
 /// The Count strip's text and hints, read from the config before
@@ -863,19 +1162,28 @@ pub(crate) fn header_icon_cell<'a, Message: Clone + 'a>(
 ) -> Element<'a, Message> {
     use iced::widget::{svg, tooltip};
 
+    // The Compact toolbar draws the same button at the strip's size.
+    let (icon_size, cell_width, cell_height, color) = if theme::is_toolbar_compact() {
+        (
+            HINT_ICON_SIZE,
+            COMPACT_CELL_WIDTH,
+            COUNT_STRIP_HEIGHT,
+            theme::fg3(),
+        )
+    } else {
+        (18.0, ICON_CELL_WIDTH, HEADER_HEIGHT, theme::fg0())
+    };
     let icon_svg = crate::embedded_svg::svg_widget(icon_path)
-        .width(Length::Fixed(18.0))
-        .height(Length::Fixed(18.0))
-        .style(|_theme, _status| svg::Style {
-            color: Some(theme::fg0()),
-        });
+        .width(Length::Fixed(icon_size))
+        .height(Length::Fixed(icon_size))
+        .style(move |_theme, _status| svg::Style { color: Some(color) });
 
     tooltip(
         mouse_area(
             HoverOverlay::new(
                 container(icon_svg)
-                    .width(Length::Fixed(ICON_CELL_WIDTH))
-                    .height(Length::Fixed(HEADER_HEIGHT))
+                    .width(Length::Fixed(cell_width))
+                    .height(Length::Fixed(cell_height))
                     .align_x(Alignment::Center)
                     .align_y(Alignment::Center),
             )
@@ -1017,6 +1325,108 @@ mod tests {
             &text_input_node(tree, tag).expect("search input in the header").state,
             State::Some(state) if state.is::<KeptMarker>()
         )
+    }
+
+    /// The Compact toolbar with `query` in its search field, with or without
+    /// a playlist identity leading it.
+    fn compact_header(query: &'static str, identity: bool) -> Element<'static, String> {
+        let parts = CompactParts {
+            current_view: "Album",
+            view_options: &["Album", "Artist"],
+            sort_ascending: true,
+            search_query: query,
+            search_input_id: "view_header_test_search",
+            on_view_selected: Box::new(str::to_string),
+            show_search: true,
+            on_search_change: Box::new(|q| q),
+            buttons: vec![
+                HeaderButton::SortToggle("sort".to_string()),
+                HeaderButton::Refresh("refresh".to_string()),
+            ],
+            on_roulette: None,
+            sort_placeholder: None,
+            count: "59 songs".to_string(),
+        };
+        let identity = identity.then(|| HeaderIdentity {
+            cell: iced::widget::text("Best Phonk").boxed(),
+            actions: vec![HeaderAction {
+                icon: "assets/icons/save.svg",
+                tooltip: "Save",
+                on_press: "save".to_string(),
+            }],
+            hide_count: false,
+            below: None,
+        });
+        compact_toolbar(parts, identity)
+    }
+
+    #[test]
+    fn the_compact_toolbar_keeps_its_search_input_through_every_change() {
+        // The field is mounted while it rests empty (a click or `/` focuses
+        // it with nothing to reveal), and typing the first character, clearing
+        // it, and a playlist starting or stopping all keep its state.
+        let tag =
+            Tree::new::<String, iced::Theme, iced::Renderer>(&iced::widget::text_input("", "")).tag;
+        let mut resting = compact_header("", false);
+        let mut tree = Tree::new(&resting);
+        tree.diff(&mut resting);
+        assert!(
+            text_input_node(&mut tree, tag).is_some(),
+            "the resting Compact toolbar has no search input to focus"
+        );
+
+        for (what, next) in [
+            ("a first character", compact_header("a", false)),
+            ("a playlist starting", compact_header("a", true)),
+            ("the query cleared", compact_header("", true)),
+            ("the playlist stopping", compact_header("", false)),
+        ] {
+            assert!(
+                search_state_survives(&mut tree, next, tag),
+                "{what} rebuilt the Compact toolbar's search input"
+            );
+        }
+    }
+
+    #[test]
+    fn the_compact_toolbar_counts_every_button_and_the_search_field() {
+        let config =
+            |buttons: Vec<HeaderButton<'static, String>>, show_search: bool| ViewHeaderConfig {
+                current_view: "Album",
+                view_options: &["Album", "Artist"],
+                sort_ascending: true,
+                search_query: "",
+                filtered_count: 59,
+                total_count: 59,
+                item_type: Noun::SONG,
+                search_input_id: "view_header_test_search",
+                on_view_selected: Box::new(str::to_string),
+                show_search,
+                on_search_change: Box::new(|q| q),
+                buttons,
+                on_roulette: None,
+                collapsed: false,
+                on_hover_enter: None,
+                on_hover_exit: None,
+                on_dropdown_open: None,
+                on_dropdown_close: None,
+                total_duration_secs: None,
+                sort_placeholder: None,
+            };
+        let bare = compact_toolbar_width(&config(Vec::new(), false), "59 songs");
+        let two = compact_toolbar_width(
+            &config(
+                vec![
+                    HeaderButton::SortToggle("sort".to_string()),
+                    HeaderButton::Trailing(iced::widget::text("cog").boxed()),
+                ],
+                false,
+            ),
+            "59 songs",
+        );
+        assert!((two - bare - 2.0 * COMPACT_CELL_WIDTH).abs() < 0.01);
+        let searching = compact_toolbar_width(&config(Vec::new(), true), "59 songs");
+        assert!((searching - bare - COMPACT_SEARCH_MIN_W).abs() < 0.01);
     }
 
     #[test]

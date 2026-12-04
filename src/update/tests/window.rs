@@ -158,6 +158,7 @@ mod queue_resync_parity {
         theme::set_artwork_column_mode(ArtworkColumnMode::Auto);
         theme::set_artwork_auto_max_pct(0.40);
         theme::set_autohide_toolbar(false);
+        theme::set_toolbar_style(nokkvi_data::types::player_settings::ToolbarStyle::Full);
     }
 
     fn with_playlist(app: &mut Nokkvi, comment: &str) {
@@ -283,6 +284,40 @@ mod queue_resync_parity {
         );
         assert_parity(&mut app, sweep());
         reset_atomics();
+    }
+
+    /// The Compact toolbar is the strip whatever Auto-hide says and whatever
+    /// the pointer is over, at one height: it budgets no detail block, and the
+    /// count the queue renders is the count `resync_slot_counts` stores.
+    #[test]
+    fn the_compact_toolbar_is_always_the_strip() {
+        use nokkvi_data::types::player_settings::ToolbarStyle;
+        let _g = lock_and_reset();
+        let mut app = test_app();
+        app.window.width = 1400.0;
+        with_playlist(&mut app, LONG_COMMENT);
+
+        // Auto-hide off and a hovered identity: under Full the toolbar is
+        // revealed and the detail block is open.
+        app.queue_page.playlist_strip_expanded = true;
+        let full = app.queue_chrome_inputs();
+        assert!(!full.toolbar_collapsed && full.strip_expanded);
+        let full_chrome = crate::views::queue::view::queue_chrome_height(&full);
+
+        theme::set_toolbar_style(ToolbarStyle::Compact);
+        let compact = app.queue_chrome_inputs();
+        let collapsed = compact.toolbar_collapsed;
+        let expanded = compact.strip_expanded;
+        let compact_chrome = crate::views::queue::view::queue_chrome_height(&compact);
+        assert_parity(&mut app, sweep());
+        reset_atomics();
+
+        assert!(collapsed, "the Compact toolbar is drawn as the strip");
+        assert!(!expanded, "the Compact toolbar opened the detail block");
+        assert!(
+            compact_chrome < full_chrome,
+            "the Compact header is no shorter: {compact_chrome} vs {full_chrome}"
+        );
     }
 
     /// B: the identity's hover detail block, sized to a multi-line comment.

@@ -30,6 +30,10 @@ All notable changes to this project will be documented in this file.
 - Album rows offer Find Similar in their right-click menu.
 - Ctrl+M plays an Instant Mix like the focused row, or like the ticked rows as one mix.
 - `nokkvi instant-mix` plays an Instant Mix like the focused row from the command line.
+- Settings → Interface → Toolbar Style: Compact makes the sort and search bar a one-line strip whose sort menu, buttons and search work in place.
+- The Compact toolbar never changes height, so the list under it never moves.
+- In the Compact toolbar, click the open stretch of the strip or press `/` to search.
+- The Compact toolbar's search field shows a box while it holds a query.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

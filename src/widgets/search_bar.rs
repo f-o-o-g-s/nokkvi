@@ -138,3 +138,112 @@ pub(crate) fn search_bar<'a, Message: Clone + 'a>(
         .boxed()
     }
 }
+
+/// The Compact toolbar's search field: one line, the strip's text size, and
+/// no box of its own while it rests empty, so the strip reads as before (a
+/// magnifier and open space). The box shows once the field is hovered or
+/// focused, and stays while it holds a query, which marks the list as
+/// filtered. It is mounted the whole time, so `/` and a click focus it with
+/// nothing to reveal first.
+pub(crate) fn compact_search_bar<'a, Message: Clone + 'a>(
+    query: &'a str,
+    input_id: &'static str,
+    on_change: impl Fn(String) -> Message + 'a,
+) -> Element<'a, Message> {
+    const ICON: f32 = 13.0;
+    let clear_msg = on_change(String::new());
+    let filtering = !query.is_empty();
+
+    let input = text_field("Search", query, theme::ui_font(), |input| {
+        input
+            .id(input_id)
+            .on_input(on_change)
+            .width(Length::Fill)
+            .padding(iced::Padding {
+                top: 3.0,
+                right: 24.0,
+                bottom: 3.0,
+                left: 24.0,
+            })
+            .size(11.0)
+            .style(move |_theme, status| compact_search_input_style(status, filtering))
+    });
+
+    let glyph = |path: &'static str| {
+        crate::embedded_svg::svg_widget(path)
+            .width(Length::Fixed(ICON))
+            .height(Length::Fixed(ICON))
+            .style(|_, _| iced::widget::svg::Style {
+                color: Some(theme::fg3()),
+            })
+    };
+    let search_icon = container(glyph("assets/icons/search.svg"))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding([0, 6])
+        .align_y(Alignment::Center)
+        .align_x(Alignment::Start);
+
+    if filtering {
+        let clear = container(
+            mouse_area(glyph("assets/icons/x.svg"))
+                .on_press(clear_msg)
+                .interaction(iced::mouse::Interaction::Pointer),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding([0, 6])
+        .align_y(Alignment::Center)
+        .align_x(Alignment::End);
+        container(stack![input, search_icon, clear])
+            .width(Length::Fill)
+            .boxed()
+    } else {
+        container(stack![input, search_icon])
+            .width(Length::Fill)
+            .boxed()
+    }
+}
+
+/// [`compact_search_bar`]'s input: boxed while focused or `filtering`, a faint
+/// outline under the pointer, and nothing but the caller's magnifier at rest.
+fn compact_search_input_style(status: text_input::Status, filtering: bool) -> text_input::Style {
+    let focused = matches!(status, text_input::Status::Focused { .. });
+    let hovered = matches!(status, text_input::Status::Hovered);
+    let boxed = focused || filtering;
+    let fill = if theme::is_rounded_mode() {
+        theme::bg0()
+    } else {
+        theme::bg0_soft()
+    };
+    let outline = if focused {
+        theme::accent_bright()
+    } else if boxed || hovered {
+        iced::Color {
+            a: 0.45,
+            ..theme::fg4()
+        }
+    } else {
+        iced::Color::TRANSPARENT
+    };
+    text_input::Style {
+        background: if boxed {
+            fill.into()
+        } else {
+            iced::Color::TRANSPARENT.into()
+        },
+        border: iced::Border {
+            color: outline,
+            width: 1.0,
+            radius: theme::ui_radius_pill(),
+        },
+        // The word only shows where the field has made itself known.
+        placeholder: if focused || hovered {
+            theme::fg4()
+        } else {
+            iced::Color::TRANSPARENT
+        },
+        value: theme::fg0(),
+        selection: theme::selection_color(),
+    }
+}

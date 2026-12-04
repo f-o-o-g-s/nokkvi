@@ -483,8 +483,8 @@ impl QueuePage {
                 use iced::widget::svg;
 
                 use crate::widgets::view_header::{
-                    HeaderAction, HeaderIdentity, ICON_CELL_WIDTH, SORT_CELL_MIN_WIDTH,
-                    count_label, count_strip_width,
+                    COMPACT_CELL_WIDTH, HeaderAction, HeaderIdentity, ICON_CELL_WIDTH,
+                    SORT_CELL_MIN_WIDTH, count_label, count_strip_width,
                 };
 
                 let accent = crate::theme::accent();
@@ -532,9 +532,15 @@ impl QueuePage {
                 let fit = if collapsed {
                     // The Count strip keeps its count; the name takes what the
                     // strip's own cells leave.
+                    // The Compact toolbar also carries the playlist's actions.
+                    let actions_w = if crate::theme::is_toolbar_compact() {
+                        actions.len() as f32 * COMPACT_CELL_WIDTH
+                    } else {
+                        0.0
+                    };
                     IdentityFit {
                         name_w: name_allowance(
-                            band - cell_chrome - count_strip_width(&header_config),
+                            band - cell_chrome - actions_w - count_strip_width(&header_config),
                         ),
                         show_count: true,
                     }

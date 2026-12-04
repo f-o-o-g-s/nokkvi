@@ -48,6 +48,8 @@ pub(super) struct UiModeFlags {
     pub(super) autohide_toolbar_grip: AtomicBool,
     /// What the collapsed auto-hide toolbar shows (Hairline / Hidden / Count strip)
     pub(super) autohide_collapsed_appearance: AtomicU8,
+    /// The view-header toolbar's size (Full / Compact)
+    pub(super) toolbar_style: AtomicU8,
     /// Whether the mini-player bar shows the volume slider (mini-player mode only)
     pub(super) mini_player_show_volume: AtomicBool,
     /// Whether the mini-player bar shows the mode toggles / kebab menu
@@ -127,6 +129,7 @@ pub(super) static UI_MODE: UiModeFlags = UiModeFlags {
     autohide_toolbar_height: AtomicU8::new(6),
     autohide_toolbar_grip: AtomicBool::new(true),
     autohide_collapsed_appearance: AtomicU8::new(CollapsedAppearance::Hairline as u8),
+    toolbar_style: AtomicU8::new(ToolbarStyle::Full as u8),
     mini_player_show_volume: AtomicBool::new(true),
     mini_player_show_modes: AtomicBool::new(true),
     mini_player_show_artwork: AtomicBool::new(true),
@@ -487,6 +490,37 @@ pub(crate) fn set_autohide_collapsed_appearance(mode: CollapsedAppearance) {
     UI_MODE
         .autohide_collapsed_appearance
         .store(mode.to_u8(), Ordering::Relaxed);
+}
+
+use nokkvi_data::types::player_settings::ToolbarStyle;
+
+atomic_u8_enum! {
+    ToolbarStyle {
+        Full,
+        Compact,
+    } default Full
+}
+
+/// Whether every view header is the one-line Compact toolbar: a strip of
+/// fixed height that carries the controls itself, so nothing collapses or
+/// reveals and Auto-hide does not apply.
+#[inline]
+pub(crate) fn is_toolbar_compact() -> bool {
+    ToolbarStyle::from_u8(UI_MODE.toolbar_style.load(Ordering::Relaxed)) == ToolbarStyle::Compact
+}
+
+/// The view-header toolbar's size.
+#[inline]
+pub(crate) fn toolbar_style() -> ToolbarStyle {
+    ToolbarStyle::from_u8(UI_MODE.toolbar_style.load(Ordering::Relaxed))
+}
+
+/// Set the view-header toolbar's size.
+#[inline]
+pub(crate) fn set_toolbar_style(style: ToolbarStyle) {
+    UI_MODE
+        .toolbar_style
+        .store(style.to_u8(), Ordering::Relaxed);
 }
 
 use nokkvi_data::types::player_settings::ScrollbarVisibility;

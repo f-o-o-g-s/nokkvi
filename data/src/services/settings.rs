@@ -754,6 +754,14 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_toolbar_style(
+        &mut self,
+        style: crate::types::player_settings::ToolbarStyle,
+    ) -> Result<()> {
+        self.settings.player.toolbar_style = style;
+        self.save()
+    }
+
     pub fn set_scrollbar_visibility(
         &mut self,
         mode: crate::types::player_settings::ScrollbarVisibility,
@@ -1761,6 +1769,7 @@ mod sentinel_roundtrip_tests {
             autohide_toolbar_grip: false,      // default true
             autohide_collapsed_appearance:
                 crate::types::player_settings::CollapsedAppearance::Hidden, // default Count strip
+            toolbar_style: crate::types::player_settings::ToolbarStyle::Compact, // default Full
             mini_player_show_volume: false,    // default true
             mini_player_show_modes: false,     // default true
             mini_player_show_artwork: false,   // default true
@@ -2085,6 +2094,7 @@ mod sentinel_roundtrip_tests {
             ui_ps1.autohide_collapsed_appearance,
             ui_ps2.autohide_collapsed_appearance
         );
+        assert_eq!(ui_ps1.toolbar_style, ui_ps2.toolbar_style);
         assert_eq!(
             ui_ps1.mini_player_show_volume,
             ui_ps2.mini_player_show_volume
