@@ -4143,27 +4143,96 @@ fn a_press_on_a_navigation_pane_item_switches_the_view() {
     // With a main pane the view opens in it.
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     let (artists, _) = crate::widgets::NavView::Artists.tab();
-    let press = app
+    let item = app
         .navigation_pane_items()
         .into_iter()
         .find(|item| item.label == artists)
-        .expect("the Artists item")
-        .on_press;
-    let _ = app.update(press);
+        .expect("the Artists item");
+    let open = crate::layout_view::nav_pane_actions().on_open;
+    let _ = app.update(open(item.target));
     assert_eq!(app.current_view, View::Artists);
     assert!(app.layout_active());
 
     // Without one it opens over the panes, and Harbour's item works too.
     let mut app = app_with_layout(View::Albums, "row(20, navigation, col(50, cover, lyrics))");
-    let press = app
+    let item = app
         .navigation_pane_items()
         .into_iter()
         .find(|item| item.label == "Harbour")
-        .expect("the Harbour item")
-        .on_press;
-    let _ = app.update(press);
+        .expect("the Harbour item");
+    let _ = app.update(open(item.target));
     assert_eq!(app.current_view, View::Harbour);
     assert!(app.main_view_zoomed());
+}
+
+/// The tabs a Navigation pane draws, in its order.
+fn nav_pane_tabs(app: &crate::Nokkvi) -> Vec<crate::widgets::NavView> {
+    use crate::widgets::nav_pane::NavPaneTarget;
+    app.navigation_pane_items()
+        .into_iter()
+        .filter_map(|item| match item.target {
+            NavPaneTarget::Tab(view) => Some(view),
+            NavPaneTarget::Button(_) => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_drag_in_a_navigation_pane_moves_the_tab_on_the_bars_too() {
+    use crate::widgets::NavView;
+
+    let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
+    assert_eq!(nav_pane_tabs(&app), NavView::ALL);
+    // Playlists dropped at the front of the pane's tabs.
+    let actions = crate::layout_view::nav_pane_actions();
+    let _ = app.update((actions.on_move)(NavView::Playlists, 0));
+    let moved = nav_pane_tabs(&app);
+    assert_eq!(
+        moved,
+        [
+            NavView::Playlists,
+            NavView::Queue,
+            NavView::Albums,
+            NavView::Artists,
+            NavView::Songs,
+            NavView::Genres,
+            NavView::Radios,
+        ]
+    );
+    // One order: the bars' tabs and the saved setting follow.
+    assert_eq!(app.shown_tabs().views(), &moved[..]);
+    assert_eq!(app.settings.nav_tab_order[0], NavView::Playlists.key());
+}
+
+#[test]
+fn a_drag_in_a_navigation_pane_counts_only_the_tabs_it_draws() {
+    use crate::widgets::{NavView, nav_bar::NavItem};
+
+    let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
+    app.set_nav_item_hidden(NavItem::Tab(NavView::Albums), true);
+    // Harbour first: a button the pane lists before its tabs is no place
+    // of the strip.
+    app.settings.nav_harbour_at_start = true;
+    let tabs = nav_pane_tabs(&app);
+    assert_eq!(tabs.len(), 6);
+    // The pane's last tab dropped on its second place.
+    let last = tabs[5];
+    let actions = crate::layout_view::nav_pane_actions();
+    let _ = app.update((actions.on_move)(last, 1));
+    let moved = nav_pane_tabs(&app);
+    assert_eq!(moved[1], last);
+    assert_eq!(moved[0], tabs[0]);
+    assert_eq!(moved[2..], tabs[1..5]);
+    // The hidden tab kept its place in the saved order.
+    assert_eq!(app.nav_tab_order().views()[1], NavView::Albums);
+}
+
+#[test]
+fn the_escape_that_drops_a_navigation_panes_dragged_tab_does_nothing_else() {
+    let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
+    let actions = crate::layout_view::nav_pane_actions();
+    let _ = app.update(actions.on_drag_cancelled);
+    assert!(app.tab_drag_took_escape);
 }
 
 fn nav_pane_item_menu(

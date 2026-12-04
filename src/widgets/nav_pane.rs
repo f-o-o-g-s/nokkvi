@@ -6,7 +6,8 @@
 //! ([`nav_pane_plan`]): a row of cells in a short, wide pane, a list of rows
 //! (icon and label) in a taller one, with text and icons that grow with the
 //! room up to a limit. It draws the items the bars draw (the shown tabs in
-//! the user's order, then the Harbour button), in the bars' own colours.
+//! the user's order, then the Harbour button), in the bars' own colours, and
+//! its tabs ride in the bars' `DragStrip`: a click opens one, a drag moves it.
 
 use iced::{
     Alignment, Element, Length, Widget as _,
@@ -19,6 +20,7 @@ use crate::{
     widgets::{
         NavView,
         context_menu::context_menu,
+        drag_strip::{DragStrip, StripAxis},
         hover_overlay::HoverOverlay,
         nav_bar::{NavButton, NavMenuEntry, nav_tab_colors},
     },
@@ -278,15 +280,26 @@ impl<Message> Clone for NavPaneMenus<Message> {
 }
 impl<Message> Copy for NavPaneMenus<Message> {}
 
+/// What a Navigation pane's items do under the left button.
+#[derive(Debug, Clone)]
+pub(crate) struct NavPaneActions<Message> {
+    /// A click on a tab or on the Harbour item. (The app menu's item opens
+    /// through its trigger.)
+    pub on_open: fn(NavPaneTarget) -> Message,
+    /// A tab dragged to index `to` among the tabs the pane draws.
+    pub on_move: fn(NavView, usize) -> Message,
+    /// The Escape being pressed dropped a dragged tab back.
+    pub on_drag_cancelled: Message,
+}
+
 /// One item of a Navigation pane.
 #[derive(Debug, Clone)]
-pub(crate) struct NavPaneItem<Message> {
+pub(crate) struct NavPaneItem {
     pub target: NavPaneTarget,
     pub label: &'static str,
     pub icon: NavPaneIcon,
     /// Whether this is the view the keyboard is on (the lit item).
     pub active: bool,
-    pub on_press: Message,
 }
 
 /// The application menu's item in a Navigation pane: a row like the views'
@@ -322,8 +335,17 @@ fn item_size(plan: NavPanePlan, width: f32, count: usize) -> (f32, f32) {
 /// asked for: it draws nothing itself and lies over the item's face, so the
 /// item looks like the rows around it. Every item sits under its
 /// right-click menu (`menus`).
+///
+/// The tabs ride in one `DragStrip`, as on the bars: a press and release
+/// opens a tab, a drag along the list (or the row) moves it. The two buttons
+/// stand outside it, each at the end its setting names.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the pane's items, its two menus, its actions and its size: each is one thing"
+)]
 pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
-    items: &[NavPaneItem<Message>],
+    items: &[NavPaneItem],
+    actions: NavPaneActions<Message>,
     menu: Option<NavPaneMenu>,
     trigger: impl Fn(f32, f32) -> Element<'a, Message>,
     menus: NavPaneMenus<Message>,
@@ -339,14 +361,24 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
     let bar = theme::scrollbar_visibility();
     let width = width - scroll_gutter(height, count, bar);
     let plan = nav_pane_plan(width, height, count, mode);
+    let (item_width, item_height) = item_size(plan, width, count);
+    // A button beside the strip: a list's row spans the pane, a row's cell
+    // takes one share of it (the strip takes the tabs' shares).
+    let button = |target: NavPaneTarget, cell: Element<'a, Message>| -> Element<'a, Message> {
+        let cell = with_item_menu(target, cell, menus);
+        if plan.vertical {
+            cell
+        } else {
+            container(cell).width(Length::Fixed(item_width)).boxed()
+        }
+    };
     let (first, last) = match menu {
         Some(menu) => {
-            let (item_width, item_height) = item_size(plan, width, count);
             let face = nav_pane_face("Menu", &NavPaneIcon::Path(menu.icon), menu.open, plan);
             let cell = iced::widget::stack![face, trigger(item_width, item_height)]
                 .width(Length::Fill)
                 .boxed();
-            let cell = with_item_menu(NavPaneTarget::Button(NavButton::Menu), cell, menus);
+            let cell = button(NavPaneTarget::Button(NavButton::Menu), cell);
             if menu.at_end {
                 (None, Some(cell))
             } else {
@@ -355,13 +387,56 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
         }
         None => (None, None),
     };
+    let NavPaneActions {
+        on_open,
+        on_move,
+        on_drag_cancelled,
+    } = actions;
+    let mut strip = DragStrip::new(
+        if plan.vertical {
+            StripAxis::Vertical
+        } else {
+            StripAxis::Horizontal
+        },
+        move |view| on_open(NavPaneTarget::Tab(view)),
+        on_move,
+        on_drag_cancelled,
+    )
+    .spacing(GAP)
+    .width(Length::Fill)
+    .align(Alignment::Center)
+    // An idle item has no fill of its own.
+    .backing(theme::bg0_hard(), theme::ui_radius_sm(), 0.0);
+    // The buttons the items list before its tabs, and after them.
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    let mut tabs = 0;
+    for item in items {
+        match item.target {
+            NavPaneTarget::Tab(view) => {
+                // No press of its own: the strip owns a tab's click.
+                let cell = with_item_menu(item.target, nav_pane_cell(item, plan, None), menus);
+                strip = strip.push(view, cell);
+                tabs += 1;
+            }
+            NavPaneTarget::Button(_) => {
+                let cell = nav_pane_cell(item, plan, Some(on_open(item.target)));
+                let cell = button(item.target, cell);
+                if tabs == 0 {
+                    before.push(cell);
+                } else {
+                    after.push(cell);
+                }
+            }
+        }
+    }
+    // With every tab hidden there is no strip: an empty one would still
+    // take a gap of the list (or the row).
+    let strip = (tabs > 0).then(|| strip.boxed());
     let cells = first
         .into_iter()
-        .chain(
-            items
-                .iter()
-                .map(|item| with_item_menu(item.target, nav_pane_cell(item, plan), menus)),
-        )
+        .chain(before)
+        .chain(strip)
+        .chain(after)
         .chain(last);
     let body: Element<'a, Message> = if plan.vertical {
         let list = Column::with_children(cells)
@@ -432,18 +507,24 @@ fn with_item_menu<'a, Message: Clone + 'a>(
     .boxed()
 }
 
+/// An item's cell. `on_press` is its click, or `None` for a tab, whose
+/// `DragStrip` owns it (a press there cannot tell a click from a drag yet);
+/// the pointer cursor is what the strip takes a press by.
 fn nav_pane_cell<'a, Message: Clone + 'a>(
-    item: &NavPaneItem<Message>,
+    item: &NavPaneItem,
     plan: NavPanePlan,
+    on_press: Option<Message>,
 ) -> Element<'a, Message> {
-    mouse_area(
+    let cell = mouse_area(
         HoverOverlay::new(nav_pane_face(item.label, &item.icon, item.active, plan))
             .border_radius(theme::ui_radius_sm())
             .on_accent_surface(item.active),
     )
-    .on_press(item.on_press.clone())
-    .interaction(iced::mouse::Interaction::Pointer)
-    .boxed()
+    .interaction(iced::mouse::Interaction::Pointer);
+    match on_press {
+        Some(message) => cell.on_press(message).boxed(),
+        None => cell.boxed(),
+    }
 }
 
 /// What an item looks like: its icon and label as `plan` says, on the lit

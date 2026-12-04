@@ -216,6 +216,36 @@ pub(crate) fn nav_pane_menu_message(action: crate::widgets::hamburger_menu::Menu
     crate::app_view::map_nav_bar_message(crate::widgets::NavBarMessage::from_menu_action(action))
 }
 
+/// What a click on a Navigation pane's item sends: what its twin on a bar
+/// sends, through the bars' own mapping. (The app menu's item opens through
+/// its trigger; a click that reached this opens the menu too.)
+pub(crate) fn nav_pane_open_message(target: crate::widgets::nav_pane::NavPaneTarget) -> Message {
+    use crate::widgets::{NavBarMessage, nav_bar::NavButton, nav_pane::NavPaneTarget};
+    match target {
+        NavPaneTarget::Tab(view) => {
+            crate::app_view::map_nav_bar_message(NavBarMessage::SwitchView(view))
+        }
+        NavPaneTarget::Button(NavButton::Harbour) => {
+            crate::app_view::map_nav_bar_message(NavBarMessage::SwitchToHarbour)
+        }
+        NavPaneTarget::Button(NavButton::Menu) => {
+            Message::SetOpenMenu(Some(crate::app_message::OpenMenu::NavPaneMenu))
+        }
+    }
+}
+
+/// What a Navigation pane's items do under the left button: a click opens
+/// the item, a drag moves a tab, both as on the bars (one tab order, saved
+/// through the bars' own `MoveTab`).
+pub(crate) fn nav_pane_actions() -> crate::widgets::nav_pane::NavPaneActions<Message> {
+    use crate::{app_view::map_nav_bar_message, widgets::NavBarMessage};
+    crate::widgets::nav_pane::NavPaneActions {
+        on_open: nav_pane_open_message,
+        on_move: |tab, to| map_nav_bar_message(NavBarMessage::MoveTab { tab, to }),
+        on_drag_cancelled: map_nav_bar_message(NavBarMessage::TabDragCancelled),
+    }
+}
+
 impl Nokkvi {
     /// The content area as a grid of panes (`layout_active`).
     ///
@@ -406,15 +436,10 @@ impl Nokkvi {
     /// `nav_harbour_at_start` says, as on the bars. An item is lit by the
     /// bars' own rule: its view has the keyboard and is drawn, outside
     /// Settings and the playlist editor.
-    pub(crate) fn navigation_pane_items(
-        &self,
-    ) -> Vec<crate::widgets::nav_pane::NavPaneItem<Message>> {
-        use crate::{
-            app_message::NavigationMessage,
-            widgets::{
-                nav_bar::{NavButton, NavFocus, harbour_icon_handle},
-                nav_pane::{NavPaneIcon, NavPaneItem, NavPaneTarget},
-            },
+    pub(crate) fn navigation_pane_items(&self) -> Vec<crate::widgets::nav_pane::NavPaneItem> {
+        use crate::widgets::{
+            nav_bar::{NavButton, NavFocus, harbour_icon_handle},
+            nav_pane::{NavPaneIcon, NavPaneItem, NavPaneTarget},
         };
         let lit = |view: View| self.current_view == view && self.keyboard_has_list();
         // The ring ends on Harbour; the setting can put it first.
@@ -446,7 +471,6 @@ impl Nokkvi {
                     label,
                     icon,
                     active: lit(view),
-                    on_press: Message::Navigation(NavigationMessage::SwitchView(view)),
                 }
             })
             .collect()
@@ -478,6 +502,7 @@ impl Nokkvi {
             },
         };
         let items = self.navigation_pane_items();
+        let actions = nav_pane_actions();
         let mode = theme::nav_display_mode();
         // The app menu's item, under its own open flag: a bar's button can
         // be on screen too, and one flag would open both menus.
@@ -527,6 +552,7 @@ impl Nokkvi {
             };
             nav_pane(
                 &items,
+                actions.clone(),
                 Some(menu),
                 trigger,
                 menus,
