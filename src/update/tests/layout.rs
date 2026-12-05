@@ -5566,3 +5566,59 @@ fn a_square_cover_works_with_a_layout_for_narrow_windows() {
     let cover = region(&app, PanelKind::Cover);
     assert_eq!(cover.width, cover.height);
 }
+
+// Three columns with a square cover.
+
+#[test]
+fn a_square_cover_beside_two_columns_leaves_each_list_its_room() {
+    use crate::update::layout::SQUARE_LIST_MIN_WIDTH;
+    // The square is a side of the outer split: the two lists share the rest.
+    let mut app = app_with_layout(View::Albums, "row(-square, row(50, main, queue), cover)");
+    let _ = app.handle_window_resized(1900.0, 700.0);
+    let side = app.layout_grid_size().height;
+    let cover = region(&app, PanelKind::Cover);
+    assert_eq!((cover.width, cover.height), (side, side));
+    assert!(region(&app, PanelKind::Main).width >= SQUARE_LIST_MIN_WIDTH);
+    assert!(region(&app, QUEUE).width >= SQUARE_LIST_MIN_WIDTH);
+
+    // It steps aside when EACH list would get under its room, not when the
+    // two together would.
+    let least = side + PANE_SPACING + 2.0 * SQUARE_LIST_MIN_WIDTH + PANE_SPACING;
+    let _ = app.handle_window_resized(least, 700.0);
+    assert!(app.panel_on_screen(PanelKind::Cover));
+    let _ = app.handle_window_resized(least - 1.0, 700.0);
+    assert!(!app.panel_on_screen(PanelKind::Cover));
+    let grid = app.layout_grid_size();
+    assert_eq!(
+        region(&app, PanelKind::Main).width + PANE_SPACING + region(&app, QUEUE).width,
+        grid.width - PANE_SPACING
+    );
+}
+
+#[test]
+fn a_square_cover_in_the_middle_column_follows_the_split_it_is_in() {
+    // Beside a column kept at a pixel size, the square and the last column
+    // share what is left: the cover is square and the queue has the rest.
+    let mut app = app_with_layout(View::Albums, "row(400px, main, row(square, cover, queue))");
+    let _ = app.handle_window_resized(1600.0, 700.0);
+    let side = app.layout_grid_size().height;
+    let cover = region(&app, PanelKind::Cover);
+    assert_eq!((cover.width, cover.height), (side, side));
+    assert_eq!(region(&app, PanelKind::Main).width, 400.0);
+    assert_eq!(
+        region(&app, QUEUE).width,
+        1600.0 - 400.0 - side - 2.0 * PANE_SPACING
+    );
+
+    // Inside a split that is a SHARE of the window, the square only has
+    // what that share gives it: 40% of 1600 px has no room for it beside a
+    // list, though the window as a whole would.
+    let mut app = app_with_layout(View::Albums, "row(60, main, row(-square, queue, cover))");
+    let _ = app.handle_window_resized(1600.0, 700.0);
+    assert!(!app.panel_on_screen(PanelKind::Cover));
+    // A wider window gives the share its room.
+    let _ = app.handle_window_resized(2600.0, 700.0);
+    assert!(app.panel_on_screen(PanelKind::Cover));
+    let cover = region(&app, PanelKind::Cover);
+    assert_eq!(cover.width, cover.height);
+}

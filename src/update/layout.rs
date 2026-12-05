@@ -687,30 +687,62 @@ impl Nokkvi {
     }
 
     /// The room the side beside a square one keeps along `axis` before the
-    /// square steps aside: its own minimum, and a list's usable size when
-    /// it holds a view.
+    /// square steps aside: each pane's own minimum, and a list's usable
+    /// size for a pane showing a view, added up along `axis` and the most
+    /// of them across it. So a square beside two columns of lists leaves
+    /// each of them a list's width, and one beside a list over a strip
+    /// leaves the list's.
     fn square_neighbour_room(&self, other: &pane_grid::Node, axis: Axis, editor: bool) -> f32 {
-        let least = self.node_min_size(other, editor);
-        let (least, list) = match axis {
-            Axis::Vertical => (least.width, SQUARE_LIST_MIN_WIDTH),
-            Axis::Horizontal => (least.height, SQUARE_LIST_MIN_HEIGHT),
-        };
-        if self.node_holds_view(other) {
-            least.max(list)
-        } else {
-            least
-        }
-    }
-
-    /// Whether a pane under `node` shows a view.
-    fn node_holds_view(&self, node: &pane_grid::Node) -> bool {
-        match node {
-            pane_grid::Node::Pane(pane) => matches!(
-                self.layout.grid.get(*pane),
-                Some(PanelKind::Main | PanelKind::View(_))
-            ),
-            pane_grid::Node::Split { a, b, .. } => {
-                self.node_holds_view(a) || self.node_holds_view(b)
+        match other {
+            pane_grid::Node::Pane(pane) => {
+                let least = self.pane_min_size(*pane, editor);
+                let (least, list) = match axis {
+                    Axis::Vertical => (least.width, SQUARE_LIST_MIN_WIDTH),
+                    Axis::Horizontal => (least.height, SQUARE_LIST_MIN_HEIGHT),
+                };
+                let shows_view = matches!(
+                    self.layout.grid.get(*pane),
+                    Some(PanelKind::Main | PanelKind::View(_))
+                );
+                if shows_view { least.max(list) } else { least }
+            }
+            pane_grid::Node::Split {
+                id,
+                axis: split_axis,
+                a,
+                b,
+                ..
+            } => {
+                let lock = self.layout.fixed.get(id).copied();
+                // A square side of its own that may step aside asks for
+                // nothing here either (`node_min_size`).
+                if !editor
+                    && let Some(side) = lock
+                    && side.is_square()
+                {
+                    let (kept, rest) = if side.first { (a, b) } else { (b, a) };
+                    if self.square_side_may_hide(kept) {
+                        return self.square_neighbour_room(rest, axis, editor);
+                    }
+                }
+                let (mut room_a, mut room_b) = (
+                    self.square_neighbour_room(a, axis, editor),
+                    self.square_neighbour_room(b, axis, editor),
+                );
+                if *split_axis != axis {
+                    return room_a.max(room_b);
+                }
+                // A side kept at a pixel size keeps it.
+                if let Some(side) = lock
+                    && let Some(px) = side.pixels()
+                {
+                    if side.first {
+                        room_a = room_a.max(px);
+                    } else {
+                        room_b = room_b.max(px);
+                    }
+                }
+                room_a + room_b + PANE_SPACING
             }
         }
     }
