@@ -891,7 +891,9 @@ impl Nokkvi {
                         self.player_bar_layout,
                     )
                 }),
-            ),
+            )
+            // The modes the user keeps in the kebab whatever the width.
+            .with_menu_modes(self.bar_menu_modes()),
             is_light_mode: crate::theme::is_light_mode(),
             show_close_to_tray: self.settings.show_tray_icon,
             private_mode: self.private_mode.is_on(),

@@ -458,6 +458,43 @@ impl Nokkvi {
         });
     }
 
+    /// The player bar's mode buttons the user keeps in its overflow menu
+    /// only, read from `settings.player_bar_menu_modes`.
+    pub(crate) fn bar_menu_modes(&self) -> crate::widgets::player_bar::MenuModes {
+        crate::widgets::player_bar::MenuModes::from_keys(&self.settings.player_bar_menu_modes)
+    }
+
+    /// Show one mode's button in the player bar, or keep it in the bar's
+    /// overflow menu only, and persist the choice
+    /// (`player_bar_menu_modes`): a badge of the two Mode Buttons rows.
+    pub(crate) fn set_bar_mode_shown(
+        &mut self,
+        mode: crate::widgets::player_bar::ModeId,
+        shown: bool,
+    ) {
+        let current = self.bar_menu_modes();
+        let next = current.with(mode, !shown);
+        if next == current {
+            return;
+        }
+        debug!(" [PLAYER BAR] {mode:?} button shown: {shown}");
+        let keys = next.keys();
+        self.settings.player_bar_menu_modes.clone_from(&keys);
+        // The overflow menu just gained or lost a row under an open menu.
+        if matches!(
+            self.open_menu,
+            Some(crate::app_message::OpenMenu::PlayerModes)
+        ) {
+            self.open_menu = None;
+        }
+        // The Mode Buttons badges show the choice.
+        self.settings_page.config_dirty = true;
+        self.refresh_settings_entries_if_dirty();
+        self.shell_spawn("persist_player_bar_menu_modes", move |shell| async move {
+            shell.settings().set_player_bar_menu_modes(keys).await
+        });
+    }
+
     /// Whether `key` is the Escape that just dropped a dragged tab back, so it
     /// does nothing else (a captured Escape still clears a search or leaves
     /// Settings). The strip's message always lands ahead of the key's own:

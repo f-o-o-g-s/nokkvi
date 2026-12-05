@@ -258,6 +258,39 @@ mod nav_hidden_items {
     }
 
     #[test]
+    fn a_mode_buttons_badge_sends_its_mode_to_the_bars_menu_and_back() {
+        use crate::widgets::player_bar::ModeId;
+        let mut app = test_app();
+        let badge = |app: &mut Nokkvi, mode: ModeId, on: bool| {
+            let _ =
+                app.handle_settings_general(mode.setting_key().to_string(), SettingValue::Bool(on));
+        };
+        assert!(app.bar_menu_modes().is_empty());
+
+        badge(&mut app, ModeId::Lyrics, false);
+        badge(&mut app, ModeId::Shuffle, false);
+        assert_eq!(
+            app.settings.player_bar_menu_modes,
+            keys(&["shuffle", "lyrics"])
+        );
+        assert!(app.bar_menu_modes().contains(ModeId::Lyrics));
+        // A badge already off stays off, and the list holds it once.
+        badge(&mut app, ModeId::Lyrics, false);
+        assert_eq!(
+            app.settings.player_bar_menu_modes,
+            keys(&["shuffle", "lyrics"])
+        );
+
+        badge(&mut app, ModeId::Shuffle, true);
+        assert_eq!(app.settings.player_bar_menu_modes, keys(&["lyrics"]));
+
+        // An open overflow menu closes: its rows just changed under it.
+        app.open_menu = Some(crate::app_message::OpenMenu::PlayerModes);
+        badge(&mut app, ModeId::Eq, false);
+        assert_eq!(app.open_menu, None);
+    }
+
+    #[test]
     fn a_settings_badge_hides_and_shows_its_item() {
         let mut app = test_app();
         badge(&mut app, NavItem::Tab(NavView::Genres), false);

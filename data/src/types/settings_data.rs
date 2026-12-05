@@ -105,6 +105,9 @@ pub struct InterfaceSettingsData {
     /// The nav items the bars leave out (tab keys, `harbour`, `libraries`):
     /// the badges that read off in Visible Tabs / Visible Buttons.
     pub nav_hidden_items: Vec<String>,
+    /// The player bar's mode buttons kept in its overflow menu only (mode
+    /// keys): the badges that read off in the two Mode Buttons rows.
+    pub player_bar_menu_modes: Vec<String>,
     /// Lock Pane Sizes toggle.
     pub lock_pane_sizes: bool,
     /// App Menu Button at End toggle.
@@ -170,6 +173,7 @@ impl InterfaceSettingsData {
             number_keys_follow_tab_order: live.number_keys_follow_tab_order,
             nav_tab_order: live.nav_tab_order.clone(),
             nav_hidden_items: live.nav_hidden_items.clone(),
+            player_bar_menu_modes: live.player_bar_menu_modes.clone(),
             lock_pane_sizes: live.lock_pane_sizes,
             nav_menu_at_end: live.nav_menu_at_end,
             scrollbar_visibility: live.scrollbar_visibility.as_label().into(),
@@ -221,6 +225,7 @@ impl Default for InterfaceSettingsData {
             number_keys_follow_tab_order: false,
             nav_tab_order: Vec::new(),
             nav_hidden_items: Vec::new(),
+            player_bar_menu_modes: Vec::new(),
             lock_pane_sizes: false,
             nav_menu_at_end: false,
             scrollbar_visibility: Cow::Borrowed("test-default"),

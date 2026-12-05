@@ -145,6 +145,10 @@ pub struct TomlSettings {
     /// empty = everything shows.
     #[serde(deserialize_with = "deserialize_string_list_lenient")]
     pub nav_hidden_items: Vec<String>,
+    /// The player bar's mode buttons kept in its overflow menu only (mode
+    /// keys); empty = every button shows while the bar has room.
+    #[serde(deserialize_with = "deserialize_string_list_lenient")]
+    pub player_bar_menu_modes: Vec<String>,
     /// Whether 1 to 7 open the tab in that place instead of a fixed view.
     pub number_keys_follow_tab_order: bool,
     /// The window's pane layout as a spec; empty = the main view alone.
@@ -467,6 +471,7 @@ impl Default for TomlSettings {
             icon_set: IconSet::default(),
             nav_tab_order: Vec::new(),
             nav_hidden_items: Vec::new(),
+            player_bar_menu_modes: Vec::new(),
             number_keys_follow_tab_order: false,
             pane_layout: String::new(),
             saved_layouts: Vec::new(),

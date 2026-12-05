@@ -227,6 +227,12 @@ impl SettingsService {
         Vec<String>
     );
     delegate_setter!(
+        /// Set the player bar's mode buttons kept in its overflow menu only
+        /// (mode keys)
+        set_player_bar_menu_modes,
+        Vec<String>
+    );
+    delegate_setter!(
         /// Set the window's pane layout (a spec, from the layout editor)
         set_pane_layout,
         String

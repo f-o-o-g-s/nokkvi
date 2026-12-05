@@ -83,6 +83,7 @@ impl Nokkvi {
             number_keys_follow_tab_order: self.settings.number_keys_follow_tab_order,
             nav_tab_order: self.settings.nav_tab_order.clone(),
             nav_hidden_items: self.settings.nav_hidden_items.clone(),
+            player_bar_menu_modes: self.settings.player_bar_menu_modes.clone(),
             lock_pane_sizes: self.settings.lock_pane_sizes,
             nav_menu_at_end: self.settings.nav_menu_at_end,
             scrollbar_visibility: crate::theme::scrollbar_visibility().as_label().into(),
@@ -856,6 +857,19 @@ impl Nokkvi {
         // together they are one list (`nav_hidden_items`), which
         // `set_nav_item_hidden` owns, the tab's Hide Tab menu entry beside
         // them.
+        // The same for the player bar's Mode Buttons badges
+        // (`player_bar_menu_modes`, `set_bar_mode_shown`).
+        if let Some(mode) = crate::widgets::player_bar::ModeId::from_setting_key(&key) {
+            match value {
+                crate::views::settings::items::SettingValue::Bool(shown) => {
+                    self.set_bar_mode_shown(mode, shown);
+                }
+                other => {
+                    tracing::warn!(" [SETTINGS] {key} takes on or off, got {other:?}");
+                }
+            }
+            return Task::none();
+        }
         if let Some(item) = crate::widgets::nav_bar::NavItem::from_setting_key(&key) {
             match value {
                 crate::views::settings::items::SettingValue::Bool(shown) => {

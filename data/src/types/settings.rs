@@ -143,6 +143,13 @@ crate::player_settings_schema! {
     /// a hidden tab keeps its place and an older build still reads the order.
     #[serde(default, deserialize_with = "deserialize_string_list_lenient")]
     same nav_hidden_items: Vec<String> = Vec::new(),
+    /// The player bar's mode buttons the user keeps in the bar's overflow
+    /// menu only (mode keys: `shuffle`, `repeat`, `consume`, `autoplay`,
+    /// `crossfade`, `bit_perfect`, `eq`, `visualizer`, `sfx`, `lyrics`).
+    /// Set in Settings → Interface → Player Bar. Empty = every button shows
+    /// while the bar has room; the UI drops unknown keys.
+    #[serde(default, deserialize_with = "deserialize_string_list_lenient")]
+    same player_bar_menu_modes: Vec<String> = Vec::new(),
     /// Whether the plain number keys open the tab in that place of the order
     /// shown, like workspace keys, instead of a fixed view (default: false).
     #[serde(default)]

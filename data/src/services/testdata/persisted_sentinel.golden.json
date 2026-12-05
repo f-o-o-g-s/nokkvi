@@ -35,6 +35,10 @@
     "genres",
     "harbour"
   ],
+  "player_bar_menu_modes": [
+    "lyrics",
+    "sfx"
+  ],
   "number_keys_follow_tab_order": true,
   "pane_layout": "row(62, main, queue)",
   "saved_layouts": [

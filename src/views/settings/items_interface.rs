@@ -19,8 +19,10 @@
 //! `general.mini_player_show_artwork` / `_show_volume` / `_show_modes`
 //! settings) is hand-inserted beneath the mini Seekbar Style row only when
 //! `TrackInfoDisplay::MiniPlayer` is the active strip mode. Section headers, the
-//! five ToggleSet rows (`__toggle_nav_tabs`, `__toggle_nav_buttons`,
-//! `__toggle_artwork_overlays`, `__toggle_strip_fields`,
+//! seven ToggleSet rows (`__toggle_nav_tabs`, `__toggle_nav_buttons`,
+//! `__toggle_bar_modes_queue`, `__toggle_bar_modes_audio` (the player bar's
+//! mode buttons: one list, `player_bar_menu_modes`, like the nav's hidden
+//! items), `__toggle_artwork_overlays`, `__toggle_strip_fields`,
 //! `__toggle_mini_player_controls`), the Reset Tab Order action row, the
 //! theme-routed `font_family` text row, and
 //! the conditional `general.artwork_column_stretch_fit` knob (shown when
@@ -38,7 +40,10 @@ use super::{
     items::{ActivateKind, MacroRows, SettingItem, SettingMeta, SettingsEntry},
     sentinel::SentinelKind,
 };
-use crate::widgets::nav_bar::{NavHidden, NavItem, NavTabOrder};
+use crate::widgets::{
+    nav_bar::{NavHidden, NavItem, NavTabOrder},
+    player_bar::{KEBAB_GROUPS, MenuModes, ModeId},
+};
 
 /// One badge of the Visible Tabs / Visible Buttons rows: the item's name, the
 /// key its click writes through (`NavItem::setting_key`), and on while the
@@ -49,6 +54,22 @@ fn nav_badge(item: NavItem, hidden: &NavHidden) -> (String, String, bool) {
         item.setting_key().to_string(),
         !hidden.hides(item),
     )
+}
+
+/// The badges of one Mode Buttons row: each mode's name, the key its click
+/// writes through (`ModeId::setting_key`), and on while the player bar shows
+/// its button (off = kept in the bar's overflow menu only).
+fn mode_badges(modes: &[ModeId], in_menu: MenuModes) -> Vec<(String, String, bool)> {
+    modes
+        .iter()
+        .map(|mode| {
+            (
+                mode.name().to_string(),
+                mode.setting_key().to_string(),
+                !in_menu.contains(*mode),
+            )
+        })
+        .collect()
 }
 
 /// Build settings entries for the Interface tab.
@@ -71,6 +92,8 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
     // The tabs' order and the hidden items as the bars read them.
     let nav_tab_order = NavTabOrder::from_keys(&data.nav_tab_order);
     let nav_hidden = NavHidden::from_keys(&data.nav_hidden_items);
+    // The mode buttons the player bar keeps in its overflow menu only.
+    let menu_modes = MenuModes::from_keys(&data.player_bar_menu_modes);
 
     let mut macro_rows = MacroRows::new(build_interface_tab_settings_items(data));
     // Reads `data.track_info_display` rather than the live theme atomic, so the
@@ -168,6 +191,38 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
             let mini = macro_rows.take("general.mini_player_seekbar_style");
             if is_mini_player { mini } else { bar }
         },
+        // The bar's mode buttons, one badge each, in the two groups its
+        // overflow menu lists them in (ten badges overrun the detail pane in
+        // a narrow window: the badges never wrap).
+        SettingItem::toggle_set(
+            SettingMeta::new(
+                "__toggle_bar_modes_queue",
+                "Queue Mode Buttons",
+                "Player Bar",
+            )
+            .with_subtitle(
+                "The player bar's buttons for Shuffle, Repeat, Consume and Autoplay. A \
+                     button turned off here leaves the bar and stays in the bar's overflow \
+                     menu (the three dots), where it still shows whether it is on and still \
+                     toggles. Turn every button off, in this row and the next, to keep only \
+                     the menu.",
+            ),
+            mode_badges(KEBAB_GROUPS[0], menu_modes),
+        ),
+        SettingItem::toggle_set(
+            SettingMeta::new(
+                "__toggle_bar_modes_audio",
+                "Audio Mode Buttons",
+                "Player Bar",
+            )
+            .with_subtitle(
+                "The same for Crossfade, Bit-Perfect, EQ, Visualizer, SFX and Lyrics. A \
+                     narrow bar still folds the buttons that are on into the menu, the \
+                     rightmost first; with fewer buttons on, the rest stay in the bar in a \
+                     narrower window.",
+            ),
+            mode_badges(KEBAB_GROUPS[1], menu_modes),
+        ),
         // The MiniPlayer-only "Visible Controls" ToggleSet is conditionally
         // appended below (only in MiniPlayer mode) — see the trailing block.
         // --- Font & Icons (font row theme-routed + hand-written; icon set is a
@@ -416,6 +471,58 @@ mod tests {
             panic!("{key} is a ToggleSet");
         };
         badges.clone()
+    }
+
+    #[test]
+    fn the_mode_buttons_rows_list_every_mode_with_the_menu_ones_off() {
+        let data = InterfaceSettingsData {
+            player_bar_menu_modes: strings(&["repeat", "sfx", "lyrics"]),
+            ..InterfaceSettingsData::default()
+        };
+        let items = build_interface_items(&data);
+        let row = |key: &str| -> Vec<(String, bool)> {
+            badges(&items, key)
+                .into_iter()
+                .map(|(label, _, on)| (label, on))
+                .collect()
+        };
+        let named = |pairs: &[(&str, bool)]| -> Vec<(String, bool)> {
+            pairs
+                .iter()
+                .map(|(l, on)| ((*l).to_string(), *on))
+                .collect()
+        };
+        assert_eq!(
+            row("__toggle_bar_modes_queue"),
+            named(&[
+                ("Shuffle", true),
+                ("Repeat", false),
+                ("Consume", true),
+                ("Autoplay", true)
+            ])
+        );
+        assert_eq!(
+            row("__toggle_bar_modes_audio"),
+            named(&[
+                ("Crossfade", true),
+                ("Bit-Perfect", true),
+                ("EQ", true),
+                ("Visualizer", true),
+                ("SFX", false),
+                ("Lyrics", false)
+            ])
+        );
+        // Each badge writes through its own mode's key.
+        for (_, key, _) in badges(&items, "__toggle_bar_modes_audio") {
+            assert!(
+                crate::widgets::player_bar::ModeId::from_setting_key(&key).is_some(),
+                "{key}"
+            );
+        }
+        // Both rows sit in the Player Bar section, after the Seekbar Style.
+        let style = key_pos(&items, "general.seekbar_style").expect("the Seekbar Style row");
+        assert_eq!(key_pos(&items, "__toggle_bar_modes_queue"), Some(style + 1));
+        assert_eq!(key_pos(&items, "__toggle_bar_modes_audio"), Some(style + 2));
     }
 
     fn strings(keys: &[&str]) -> Vec<String> {

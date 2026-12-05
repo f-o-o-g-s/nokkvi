@@ -85,16 +85,16 @@ pub(crate) fn transport_section_width() -> f32 {
 }
 
 /// Width of the mode-toggles section for the currently-rendered layout —
-/// `inline_count` mode buttons (`CULL_ORDER.len()` minus `kebab_mode_count`) plus a kebab
-/// when any modes are culled, plus the hamburger button in `NavLayout::None`.
+/// its inline mode buttons (`PlayerBarLayout::inline_mode_count`) plus a kebab
+/// when any mode is in it, plus the hamburger button in `NavLayout::None`.
 /// Returns 0 when no modes are inline and no kebab/hamburger renders.
 #[inline]
 pub(crate) fn mode_section_width(layout: PlayerBarLayout, has_hamburger: bool) -> f32 {
     let mode_btn_w = mode_button_width();
     let chrome_btn_w = super::sizes::TOOLBAR_BUTTON_SIZE;
 
-    let inline_count = (CULL_ORDER.len() as u8).saturating_sub(layout.kebab_mode_count);
-    let has_kebab = layout.kebab_mode_count > 0;
+    let inline_count = layout.inline_mode_count();
+    let has_kebab = layout.has_kebab();
 
     let mut widgets = inline_count as f32 * mode_btn_w;
     let mut count = inline_count as u32;
@@ -313,7 +313,7 @@ pub(crate) fn seekless_fold_credit() -> f32 {
         .map(|(culled, &width)| {
             let layout = PlayerBarLayout {
                 kebab_mode_count: culled as u8,
-                wide_for_three_section: false,
+                ..PlayerBarLayout::default()
             };
             let fixed = transport_section_width()
                 + mode_section_width(layout, has_hamburger)
@@ -429,6 +429,116 @@ pub(crate) enum ModeId {
     Consume,
     Shuffle,
     Repeat,
+}
+
+impl ModeId {
+    /// The key the mode is saved under (`player_bar_menu_modes` in
+    /// config.toml).
+    pub(crate) const fn key(self) -> &'static str {
+        match self {
+            Self::Lyrics => "lyrics",
+            Self::Visualizer => "visualizer",
+            Self::Crossfade => "crossfade",
+            Self::BitPerfect => "bit_perfect",
+            Self::Sfx => "sfx",
+            Self::Eq => "eq",
+            Self::Autoplay => "autoplay",
+            Self::Consume => "consume",
+            Self::Shuffle => "shuffle",
+            Self::Repeat => "repeat",
+        }
+    }
+
+    /// The mode a saved key names; `None` for a key that names none.
+    pub(crate) fn from_key(key: &str) -> Option<Self> {
+        CULL_ORDER.into_iter().find(|mode| mode.key() == key)
+    }
+
+    /// The mode's name on its Settings badge.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Lyrics => "Lyrics",
+            Self::Visualizer => "Visualizer",
+            Self::Crossfade => "Crossfade",
+            Self::BitPerfect => "Bit-Perfect",
+            Self::Sfx => "SFX",
+            Self::Eq => "EQ",
+            Self::Autoplay => "Autoplay",
+            Self::Consume => "Consume",
+            Self::Shuffle => "Shuffle",
+            Self::Repeat => "Repeat",
+        }
+    }
+
+    /// The key of the mode's Settings badge (on = the bar shows its button).
+    pub(crate) const fn setting_key(self) -> &'static str {
+        match self {
+            Self::Lyrics => "general.bar_mode_lyrics",
+            Self::Visualizer => "general.bar_mode_visualizer",
+            Self::Crossfade => "general.bar_mode_crossfade",
+            Self::BitPerfect => "general.bar_mode_bit_perfect",
+            Self::Sfx => "general.bar_mode_sfx",
+            Self::Eq => "general.bar_mode_eq",
+            Self::Autoplay => "general.bar_mode_autoplay",
+            Self::Consume => "general.bar_mode_consume",
+            Self::Shuffle => "general.bar_mode_shuffle",
+            Self::Repeat => "general.bar_mode_repeat",
+        }
+    }
+
+    /// The mode a Settings badge's key names.
+    pub(crate) fn from_setting_key(key: &str) -> Option<Self> {
+        CULL_ORDER
+            .into_iter()
+            .find(|mode| mode.setting_key() == key)
+    }
+}
+
+/// The modes whose buttons the user keeps in the bar's overflow menu only
+/// (`settings.player_bar_menu_modes`): there they still show their state
+/// and toggle. Empty by default; with all ten in it the bar carries the
+/// menu button alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct MenuModes(u16);
+
+impl MenuModes {
+    const fn bit(mode: ModeId) -> u16 {
+        1 << mode as u16
+    }
+
+    /// From saved keys; a key that names no mode is dropped.
+    pub(crate) fn from_keys(keys: &[String]) -> Self {
+        keys.iter()
+            .filter_map(|key| ModeId::from_key(key))
+            .fold(Self::default(), |set, mode| set.with(mode, true))
+    }
+
+    /// The keys to save, in the menu's own order.
+    pub(crate) fn keys(self) -> Vec<String> {
+        KEBAB_GROUPS
+            .iter()
+            .flat_map(|group| group.iter())
+            .filter(|mode| self.contains(**mode))
+            .map(|mode| mode.key().to_string())
+            .collect()
+    }
+
+    pub(crate) const fn contains(self, mode: ModeId) -> bool {
+        self.0 & Self::bit(mode) != 0
+    }
+
+    #[must_use]
+    pub(crate) const fn with(self, mode: ModeId, in_menu: bool) -> Self {
+        if in_menu {
+            Self(self.0 | Self::bit(mode))
+        } else {
+            Self(self.0 & !Self::bit(mode))
+        }
+    }
+
+    pub(crate) const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
 }
 
 /// How a mode's inline button looks.
@@ -694,7 +804,7 @@ fn mode_descriptor(mode: ModeId, data: &PlayerBarViewData) -> ModeDescriptor {
 /// Kebab display order: the queue-flow group, then the audio-output group
 /// (Lyrics trails it). A separator sits between the groups only when both
 /// hold folded-in modes, so it doesn't dangle while the kebab fills up.
-const KEBAB_GROUPS: [&[ModeId]; 2] = [
+pub(crate) const KEBAB_GROUPS: [&[ModeId]; 2] = [
     &[
         ModeId::Shuffle,
         ModeId::Repeat,
@@ -858,13 +968,61 @@ pub struct PlayerBarLayout {
     /// subtree. NOT an input to `player_bar_height()` — the bar is 78 px in both
     /// regimes (a horizontal-only change), so chrome math stays regime-blind.
     pub wide_for_three_section: bool,
+    /// The modes the user keeps in the kebab only, whatever the width
+    /// ([`MenuModes`]). Not width-driven: the view-data site sets it from
+    /// the setting ([`Self::with_menu_modes`]) and [`compute_layout`]
+    /// carries it through.
+    pub(crate) menu_modes: MenuModes,
 }
 
 impl PlayerBarLayout {
-    /// Whether the given mode is currently folded into the kebab menu.
+    /// The layout with the user's menu-only modes.
+    #[must_use]
+    pub(crate) const fn with_menu_modes(mut self, menu_modes: MenuModes) -> Self {
+        self.menu_modes = menu_modes;
+        self
+    }
+
+    /// How many of the modes the user shows the width folds into the kebab.
+    /// `kebab_mode_count` says how many of the ten buttons the width has no
+    /// room for; a mode the user keeps in the menu takes no room, so the
+    /// ones left fold only once THEY outnumber the room.
+    fn width_folded(self) -> usize {
+        let room = CULL_ORDER
+            .len()
+            .saturating_sub(self.kebab_mode_count as usize);
+        self.shown_mode_count().saturating_sub(room)
+    }
+
+    /// How many modes the user has not sent to the menu.
+    fn shown_mode_count(self) -> usize {
+        CULL_ORDER
+            .iter()
+            .filter(|mode| !self.menu_modes.contains(**mode))
+            .count()
+    }
+
+    /// How many mode buttons the bar keeps a place for in its row.
+    pub(crate) fn inline_mode_count(self) -> usize {
+        self.shown_mode_count() - self.width_folded()
+    }
+
+    /// Whether the bar carries the kebab: a mode is in it, by the user's
+    /// choice or for want of room.
+    pub(crate) fn has_kebab(self) -> bool {
+        !self.menu_modes.is_empty() || self.width_folded() > 0
+    }
+
+    /// Whether the given mode is in the kebab menu: the user keeps it
+    /// there, or the width folded it (the shown modes fold in
+    /// [`CULL_ORDER`]).
     pub(crate) fn is_in_kebab(self, mode: ModeId) -> bool {
-        let n = self.kebab_mode_count as usize;
-        CULL_ORDER.iter().take(n).any(|m| *m == mode)
+        self.menu_modes.contains(mode)
+            || CULL_ORDER
+                .iter()
+                .filter(|m| !self.menu_modes.contains(**m))
+                .take(self.width_folded())
+                .any(|m| *m == mode)
     }
 }
 
@@ -875,6 +1033,7 @@ pub(crate) fn compute_layout(width: f32, prev: PlayerBarLayout) -> PlayerBarLayo
     PlayerBarLayout {
         kebab_mode_count: update_kebab_count(width, prev.kebab_mode_count),
         wide_for_three_section: update_three_section(width, prev.wide_for_three_section),
+        menu_modes: prev.menu_modes,
     }
 }
 
@@ -941,6 +1100,7 @@ pub(crate) fn effective_player_bar_layout(base: PlayerBarLayout) -> PlayerBarLay
                 CULL_ORDER.len() as u8
             },
             wide_for_three_section: base.wide_for_three_section,
+            menu_modes: base.menu_modes,
         }
     } else {
         base
@@ -1708,7 +1868,7 @@ pub(crate) fn player_bar<'a>(
         }
     }
 
-    if layout.kebab_mode_count > 0 && !menu_only {
+    if layout.has_kebab() && !menu_only {
         use crate::widgets::player_modes_menu::PlayerModesMenu;
         let kebab_rows = kebab_rows(data);
         mode_toggles_row = mode_toggles_row.push(Element::from(
@@ -2219,6 +2379,7 @@ mod mini_player_layout_tests {
         PlayerBarLayout {
             kebab_mode_count: kebab,
             wide_for_three_section: wide,
+            ..PlayerBarLayout::default()
         }
     }
 
@@ -2487,6 +2648,7 @@ mod section_width_tests {
         PlayerBarLayout {
             kebab_mode_count: kebab,
             wide_for_three_section: false,
+            ..PlayerBarLayout::default()
         }
     }
 
@@ -2572,6 +2734,7 @@ mod layout_tests {
         PlayerBarLayout {
             kebab_mode_count: count,
             wide_for_three_section: wide,
+            ..PlayerBarLayout::default()
         }
     }
 
@@ -3321,6 +3484,85 @@ mod mode_descriptor_tests {
                 1,
                 "{mode:?} must sit in exactly one kebab group",
             );
+        }
+    }
+
+    fn menu_modes(modes: &[ModeId]) -> super::MenuModes {
+        modes.iter().fold(super::MenuModes::default(), |set, mode| {
+            set.with(*mode, true)
+        })
+    }
+
+    #[test]
+    fn a_mode_kept_in_the_menu_is_in_the_kebab_at_any_width() {
+        // A bar with room for all ten, two of them sent to the menu.
+        let layout =
+            layout_with_kebab(0).with_menu_modes(menu_modes(&[ModeId::Lyrics, ModeId::Eq]));
+        assert!(layout.has_kebab());
+        assert!(layout.is_in_kebab(ModeId::Lyrics));
+        assert!(layout.is_in_kebab(ModeId::Eq));
+        assert_eq!(layout.inline_mode_count(), 8);
+        for mode in CULL_ORDER {
+            if !matches!(mode, ModeId::Lyrics | ModeId::Eq) {
+                assert!(!layout.is_in_kebab(mode), "{mode:?} has room and is shown");
+            }
+        }
+        // With none sent there, nothing changes: no kebab at full width.
+        assert!(!layout_with_kebab(0).has_kebab());
+    }
+
+    #[test]
+    fn the_modes_left_in_the_bar_fold_later_once_some_are_in_the_menu() {
+        // The width has room for seven buttons. With all ten shown the
+        // first three in the fold order go; with Lyrics and Visualizer (the
+        // first two) kept in the menu, only one more has to.
+        let narrow = layout_with_kebab(3);
+        assert!(narrow.is_in_kebab(ModeId::Crossfade));
+        let trimmed = narrow.with_menu_modes(menu_modes(&[ModeId::Lyrics, ModeId::Visualizer]));
+        assert_eq!(trimmed.inline_mode_count(), 7);
+        assert!(trimmed.is_in_kebab(ModeId::Crossfade));
+        assert!(!trimmed.is_in_kebab(ModeId::BitPerfect));
+        // Room for eight: the eight left all fit.
+        let roomier =
+            layout_with_kebab(2).with_menu_modes(menu_modes(&[ModeId::Lyrics, ModeId::Visualizer]));
+        assert_eq!(roomier.inline_mode_count(), 8);
+        assert!(!roomier.is_in_kebab(ModeId::Crossfade));
+        // A mode kept in the menu that the width would have left inline
+        // makes room for one it would have folded.
+        let swapped = layout_with_kebab(1).with_menu_modes(menu_modes(&[ModeId::Repeat]));
+        assert!(!swapped.is_in_kebab(ModeId::Lyrics));
+        assert_eq!(swapped.inline_mode_count(), 9);
+    }
+
+    #[test]
+    fn with_every_mode_in_the_menu_the_bar_keeps_the_menu_alone() {
+        let all = menu_modes(&CULL_ORDER);
+        for count in [0, 4, CULL_ORDER.len() as u8] {
+            let mut data = sample_data();
+            data.sound_effects_enabled = true;
+            data.layout = layout_with_kebab(count).with_menu_modes(all);
+            assert_eq!(data.layout.inline_mode_count(), 0);
+            assert!(data.layout.has_kebab());
+            assert_eq!(inline_modes(&data).count(), 0);
+            // Every mode is a row of the menu, where it still toggles.
+            let rows = kebab_items(&data).into_iter().flatten().count();
+            assert_eq!(rows, CULL_ORDER.len());
+        }
+    }
+
+    #[test]
+    fn the_saved_menu_modes_read_back_and_drop_what_names_no_mode() {
+        let keys = |list: &[&str]| list.iter().map(|k| (*k).to_string()).collect::<Vec<_>>();
+        let set = super::MenuModes::from_keys(&keys(&["lyrics", "bogus", "shuffle", "sfx"]));
+        assert!(set.contains(ModeId::Lyrics) && set.contains(ModeId::Shuffle));
+        assert!(!set.contains(ModeId::Repeat));
+        // Saved in the menu's own order, each once.
+        assert_eq!(set.keys(), keys(&["shuffle", "sfx", "lyrics"]));
+        assert!(super::MenuModes::from_keys(&[]).is_empty());
+        // Every mode has a key and a Settings badge of its own.
+        for mode in CULL_ORDER {
+            assert_eq!(ModeId::from_key(mode.key()), Some(mode));
+            assert_eq!(ModeId::from_setting_key(mode.setting_key()), Some(mode));
         }
     }
 

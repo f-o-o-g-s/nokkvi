@@ -75,6 +75,9 @@ All notable changes to this project will be documented in this file.
 - A Metadata Strip panel puts the player bar's one-line metadata strip in a pane anywhere in the layout.
 - While a Metadata Strip pane is on screen the bars carry no strip; it returns to its bar in Settings and Theater Mode.
 - A Metadata Strip pane can be as short as the strip's one row.
+- Settings → Interface → Player Bar: Queue Mode Buttons and Audio Mode Buttons choose which mode buttons the player bar shows.
+- A mode button turned off stays in the player bar's overflow menu, where it still shows its state and toggles.
+- With every mode button turned off, the player bar keeps only its overflow menu.
 - A Seek Bar panel puts the seek bar in a pane of its own, as wide and as tall as the pane.
 - While a Seek Bar pane is on screen the player bar carries no seek bar; it returns in Settings and Theater Mode.
 - With its seek bar in a pane, the player bar keeps more mode buttons out of the overflow menu.

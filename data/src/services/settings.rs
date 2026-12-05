@@ -790,6 +790,11 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_player_bar_menu_modes(&mut self, modes: Vec<String>) -> Result<()> {
+        self.settings.player.player_bar_menu_modes = modes;
+        self.save()
+    }
+
     pub fn set_pane_layout(&mut self, spec: String) -> Result<()> {
         self.settings.player.pane_layout = spec;
         self.save()
@@ -1765,6 +1770,7 @@ mod sentinel_roundtrip_tests {
             icon_set: crate::types::player_settings::IconSet::Lucide, // default Phosphor
             nav_tab_order: vec!["radio".to_string(), "queue".to_string()], // default empty
             nav_hidden_items: vec!["genres".to_string(), "harbour".to_string()], // default empty
+            player_bar_menu_modes: vec!["lyrics".to_string(), "sfx".to_string()], // default empty
             number_keys_follow_tab_order: true,                       // default false
             pane_layout: "row(62, main, queue)".to_string(),          // default empty
             saved_layouts: vec!["Desk: row(62, main, queue)".to_string()], // default empty
@@ -3250,6 +3256,7 @@ q = 2
             "interface.artwork_column_width_pct",
             "interface.nav_tab_order",
             "interface.nav_hidden_items",
+            "interface.player_bar_menu_modes",
             "interface.pane_layout",
             "interface.saved_layouts",
             "interface.layout_rules",
@@ -3335,6 +3342,11 @@ q = 2
         assert_eq!(
             out.nav_hidden_items, src.nav_hidden_items,
             "nav_hidden_items residual"
+        );
+        // player_bar_menu_modes (Vec<String>, Interface).
+        assert_eq!(
+            out.player_bar_menu_modes, src.player_bar_menu_modes,
+            "player_bar_menu_modes residual"
         );
         // pane_layout (String, Interface).
         assert_eq!(out.pane_layout, src.pane_layout, "pane_layout residual");

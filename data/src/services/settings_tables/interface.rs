@@ -719,6 +719,15 @@ define_settings! {
             read: |src, out| out.nav_hidden_items = src.nav_hidden_items.clone(),
             write: |ps, ts| ts.nav_hidden_items = ps.nav_hidden_items.clone(),
         },
+        // `player_bar_menu_modes` persists from the two Mode Buttons rows
+        // (`ModeId`, UI crate): hand-written ToggleSets whose badges the UI
+        // handles itself, like the nav's.
+        PlayerBarMenuModes {
+            key: "interface.player_bar_menu_modes",
+            toml_apply: |ts, p| p.player_bar_menu_modes = ts.player_bar_menu_modes.clone(),
+            read: |src, out| out.player_bar_menu_modes = src.player_bar_menu_modes.clone(),
+            write: |ps, ts| ts.player_bar_menu_modes = ps.player_bar_menu_modes.clone(),
+        },
         // `pane_layout` persists from the layout editor (`LayoutMessage`): a
         // spec string, no Settings row.
         PaneLayout {
@@ -788,6 +797,7 @@ mod tests {
             number_keys_follow_tab_order: true,
             nav_tab_order: Vec::new(),
             nav_hidden_items: Vec::new(),
+            player_bar_menu_modes: Vec::new(),
             lock_pane_sizes: false,
             nav_menu_at_end: false,
             scrollbar_visibility: "Always".into(),
