@@ -79,6 +79,7 @@ All notable changes to this project will be documented in this file.
 - While a Seek Bar pane is on screen the player bar carries no seek bar; it returns in Settings and Theater Mode.
 - With its seek bar in a pane, the player bar keeps more mode buttons out of the overflow menu.
 - A Seek Bar pane's right-click menu sets the Seekbar Style.
+- A Seek Bar pane can be as thin as the Metadata Strip's one row.
 - A Track Info pane with room lists the playing song's details under its name, the rows Get Info shows.
 - The Track Info details follow the playing song and refresh when its rating, favorite or play count changes.
 - For a radio station, Track Info lists the stream's address, codec, bitrate and sample rate.

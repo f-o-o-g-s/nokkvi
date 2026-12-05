@@ -211,9 +211,10 @@ pub(crate) enum SideNavPlace {
 /// The least height of a Track Info pane: its three lines and the format
 /// at their smallest.
 const TRACK_INFO_MIN_HEIGHT: f32 = 72.0;
-/// The least a Seek Bar pane is tall: the bar at the height the player bar
-/// gives it, inside the pane's padding.
-pub(crate) const SEEK_PANE_MIN_HEIGHT: f32 = 32.0;
+/// The least a Seek Bar pane is tall: one row of the Metadata Strip, so the
+/// two can be the same thin band. The bar is then as tall as the mini
+/// player's scrub, which every Seekbar Style draws at.
+pub(crate) const SEEK_PANE_MIN_HEIGHT: f32 = STRIP_HEIGHT;
 
 /// The least height of a Track Info pane that lists the song's details
 /// under its name: the heading and a handful of rows. A shorter pane shows

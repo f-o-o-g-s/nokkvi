@@ -73,11 +73,11 @@ const BAR_ICON_SIZE: f32 = 14.0;
 /// Width of the ring around the pane the keyboard steers.
 const FOCUS_RING_WIDTH: f32 = 2.0;
 /// Room a Seek Bar pane keeps above and below its bar, and at its ends.
-const SEEK_PANE_PAD_Y: f32 = 4.0;
+const SEEK_PANE_PAD_Y: f32 = 2.0;
 const SEEK_PANE_PAD_X: f32 = 12.0;
 /// The least the bar in a Seek Bar pane is tall (a pane at its minimum,
-/// `SEEK_PANE_MIN_HEIGHT`, less the padding): the player bar's own.
-const SEEK_BAR_MIN_HEIGHT: f32 = 24.0;
+/// `SEEK_PANE_MIN_HEIGHT`, less the padding): the mini player's scrub's.
+const SEEK_BAR_MIN_HEIGHT: f32 = 20.0;
 
 /// The icon a panel's title and picker row carry.
 const fn panel_icon(kind: PanelKind) -> &'static str {
