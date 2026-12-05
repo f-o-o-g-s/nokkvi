@@ -719,6 +719,10 @@ pub(crate) const COMPACT_CELL_WIDTH: f32 = 24.0;
 /// Narrowest the Compact toolbar's search field is counted at when a caller
 /// fits other content beside it.
 const COMPACT_SEARCH_MIN_W: f32 = 96.0;
+/// The width the Compact toolbar's search field keeps while it is in use
+/// (focused, or holding a query). On a strip that cannot give it that beside
+/// the controls and the count, the controls step aside until the search ends.
+const COMPACT_SEARCH_ROOMY_W: f32 = 160.0;
 /// The Compact toolbar's sort control sits this far from the strip's edge.
 const COMPACT_SORT_LEAD: f32 = 6.0;
 /// The sort dropdown's own padding on each side of the name.
@@ -901,12 +905,18 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
     } else {
         (iced::widget::Space::new().width(Length::Fill).boxed(), 0.0)
     };
-    let strip_row = crate::widgets::tail_row::TailRow::new(
+    let mut strip_row = crate::widgets::tail_row::TailRow::new(
         controls.boxed(),
         search,
         strip_text(count).boxed(),
         search_min,
     );
+    if show_search {
+        // A search in progress on a strip with little room takes the
+        // controls' place and keeps the count: the query stays readable in a
+        // narrow pane. A strip with room keeps every control where it is.
+        strip_row = strip_row.lead_yields(COMPACT_SEARCH_ROOMY_W, !search_query.is_empty());
+    }
 
     let below = below.map(|detail| {
         iced::widget::column![

@@ -34,6 +34,7 @@ All notable changes to this project will be documented in this file.
 - The Compact toolbar never changes height, so the list under it never moves.
 - In the Compact toolbar, click the open stretch of the strip or press `/` to search.
 - The Compact toolbar's search field shows a box while it holds a query.
+- On a narrow Compact toolbar, a search in progress takes the buttons' room and keeps the count; the buttons return when the search ends.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.
