@@ -13,12 +13,13 @@ use crate::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
             CollapsedAppearance, CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
             LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsWordHighlight,
-            NavDisplayMode, NavLayout, NormalizationLevel, RatingReminderTrigger, RoundedMode,
-            ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification, StreamFormat,
-            StreamMaxBitrate, StripClickAction, TheaterControls, ToolbarStyle, TrackArtwork,
-            TrackInfoDisplay, VerboseConfig, VisualizationMode, VolumeNormalizationMode,
-            deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
-            deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
+            NavDisplayMode, NavLayout, NormalizationLevel, PlayerBarStyle, RatingReminderTrigger,
+            RoundedMode, ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification,
+            StreamFormat, StreamMaxBitrate, StripClickAction, TheaterControls, ToolbarStyle,
+            TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
+            VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
+            deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
+            deserialize_verbose_config_with_bool_compat,
         },
         view_columns::ViewColumns,
     },
@@ -185,6 +186,8 @@ pub struct TomlSettings {
     pub mini_player_show_artwork: bool,
     /// Seek bar look for every strip mode except MiniPlayer (default Classic).
     pub seekbar_style: SeekbarStyle,
+    /// The player bar's shape.
+    pub player_bar_style: PlayerBarStyle,
     /// Seek bar look in MiniPlayer mode (default Capsule).
     pub mini_player_seekbar_style: SeekbarStyle,
     /// Font family override. Empty = system default sans-serif.
@@ -492,6 +495,7 @@ impl Default for TomlSettings {
             mini_player_show_modes: true,
             mini_player_show_artwork: true,
             seekbar_style: SeekbarStyle::default(),
+            player_bar_style: PlayerBarStyle::default(),
             mini_player_seekbar_style: SeekbarStyle::MINI_PLAYER_DEFAULT,
             font_family: String::new(),
             strip_show_title: true,

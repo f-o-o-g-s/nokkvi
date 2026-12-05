@@ -78,6 +78,7 @@ impl Nokkvi {
             mini_player_show_modes: crate::theme::mini_player_show_modes(),
             mini_player_show_artwork: crate::theme::mini_player_show_artwork(),
             seekbar_style: crate::theme::seekbar_style().as_label().into(),
+            player_bar_style: crate::theme::player_bar_style().as_label().into(),
             mini_player_seekbar_style: crate::theme::mini_player_seekbar_style().as_label().into(),
             slot_text_links: crate::theme::is_slot_text_links(),
             number_keys_follow_tab_order: self.settings.number_keys_follow_tab_order,

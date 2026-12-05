@@ -25,9 +25,7 @@ use std::sync::LazyLock;
 
 use iced::Task;
 use nokkvi_data::types::{
-    pane_layout::PanelKind,
-    player_settings::{SeekbarStyle, TrackInfoDisplay, VisualizationMode},
-    settings::PersistedPlayerSettings,
+    pane_layout::PanelKind, player_settings::VisualizationMode, settings::PersistedPlayerSettings,
 };
 use tracing::warn;
 
@@ -66,6 +64,12 @@ pub enum PaneSetting {
     /// The mini player's own, which is the one in force (and so the Seek
     /// Bar pane's) in the Mini Player strip mode.
     MiniSeekbarStyle,
+    /// The player bar's shape: Standard or the mini player.
+    BarStyle,
+    /// The mini player's Visible Controls badges.
+    MiniShowArtwork,
+    MiniShowVolume,
+    MiniShowModes,
     /// Whether the player bar shows one mode's button (off: the button
     /// stays in the bar's overflow menu): a badge of the two Mode Buttons
     /// rows.
@@ -99,6 +103,10 @@ impl PaneSetting {
             Self::StripSeparator => Some("general.strip_separator"),
             Self::SeekbarStyle => Some("general.seekbar_style"),
             Self::MiniSeekbarStyle => Some("general.mini_player_seekbar_style"),
+            Self::BarStyle => Some("general.player_bar_style"),
+            Self::MiniShowArtwork => Some("general.mini_player_show_artwork"),
+            Self::MiniShowVolume => Some("general.mini_player_show_volume"),
+            Self::MiniShowModes => Some("general.mini_player_show_modes"),
             Self::BarMode(mode) => Some(mode.setting_key()),
             Self::BarShowActiveModes => Some("general.player_bar_show_active_modes"),
             Self::NavLayout => Some("general.nav_layout"),
@@ -210,16 +218,6 @@ fn settings_row_words(key: &str) -> Option<SettingWords> {
 }
 
 fn setting_words(setting: PaneSetting) -> Option<SettingWords> {
-    // The Settings view has one Seekbar Style row, which edits the mini
-    // player's style in its mode: the rows read here are the other modes',
-    // so the mini player's takes that row's words and its own default.
-    if setting == PaneSetting::MiniSeekbarStyle {
-        let mut words = setting_words(PaneSetting::SeekbarStyle)?;
-        words.default = Some(PaneSettingValue::Choice(
-            SeekbarStyle::MINI_PLAYER_DEFAULT.as_label(),
-        ));
-        return Some(words);
-    }
     match setting.settings_key() {
         Some(key) => settings_row_words(key),
         None => Some(SettingWords {
@@ -279,7 +277,7 @@ impl Nokkvi {
             ],
             // The style in force: the mini player has its own.
             PanelKind::SeekBar => {
-                if crate::theme::track_info_display() == TrackInfoDisplay::MiniPlayer {
+                if crate::theme::is_mini_player() {
                     &[Choices(S::MiniSeekbarStyle)]
                 } else {
                     &[Choices(S::SeekbarStyle)]
@@ -288,8 +286,10 @@ impl Nokkvi {
             // The player bar's own menu, docked or in a pane: its seek
             // bar's style and the mode buttons it shows.
             PanelKind::PlayerBar => {
-                if crate::theme::track_info_display() == TrackInfoDisplay::MiniPlayer {
+                if crate::theme::is_mini_player() {
                     &[
+                        Choices(S::BarStyle),
+                        Checks(&[S::MiniShowArtwork, S::MiniShowVolume, S::MiniShowModes]),
                         Choices(S::MiniSeekbarStyle),
                         Checks(QUEUE_MODE_BUTTONS),
                         Checks(AUDIO_MODE_BUTTONS),
@@ -297,6 +297,7 @@ impl Nokkvi {
                     ]
                 } else {
                     &[
+                        Choices(S::BarStyle),
                         Choices(S::SeekbarStyle),
                         Checks(QUEUE_MODE_BUTTONS),
                         Checks(AUDIO_MODE_BUTTONS),
@@ -366,6 +367,10 @@ impl Nokkvi {
             PaneSetting::MiniSeekbarStyle => {
                 Choice(crate::theme::mini_player_seekbar_style().as_label())
             }
+            PaneSetting::BarStyle => Choice(crate::theme::player_bar_style().as_label()),
+            PaneSetting::MiniShowArtwork => Toggle(crate::theme::mini_player_show_artwork()),
+            PaneSetting::MiniShowVolume => Toggle(crate::theme::mini_player_show_volume()),
+            PaneSetting::MiniShowModes => Toggle(crate::theme::mini_player_show_modes()),
             PaneSetting::BarMode(mode) => Toggle(!self.bar_menu_modes().contains(mode)),
             PaneSetting::BarShowActiveModes => Toggle(self.settings.player_bar_show_active_modes),
             PaneSetting::NavLayout => Choice(crate::theme::nav_layout().as_label()),

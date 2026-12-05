@@ -440,20 +440,20 @@ fn the_seek_bar_pane_lists_the_seekbar_style_in_force() {
     };
 
     // The player bar's style, in every strip mode but the mini player's.
-    crate::theme::set_track_info_display(TrackInfoDisplay::Off);
+    crate::theme::set_strip_or_mini(TrackInfoDisplay::Off);
     let bar = shown(&app);
     assert_eq!(
         crate::Nokkvi::pane_menu_settings(PanelKind::SeekBar),
         [PaneSetting::SeekbarStyle]
     );
     // The mini player has its own style, and its own default to reset to.
-    crate::theme::set_track_info_display(TrackInfoDisplay::MiniPlayer);
+    crate::theme::set_strip_or_mini(TrackInfoDisplay::MiniPlayer);
     let mini = shown(&app);
     let mini_settings = crate::Nokkvi::pane_menu_settings(PanelKind::SeekBar);
     let mini_default = crate::Nokkvi::pane_setting_default(PaneSetting::MiniSeekbarStyle);
     let bar_default = crate::Nokkvi::pane_setting_default(PaneSetting::SeekbarStyle);
 
-    crate::theme::set_track_info_display(saved.0);
+    crate::theme::set_strip_or_mini(saved.0);
     crate::theme::set_seekbar_style(saved.1);
     crate::theme::set_mini_player_seekbar_style(saved.2);
 
@@ -496,7 +496,7 @@ fn the_player_bars_menu_lists_its_style_and_its_mode_buttons() {
         crate::theme::track_info_display(),
         crate::theme::seekbar_style(),
     );
-    crate::theme::set_track_info_display(TrackInfoDisplay::Off);
+    crate::theme::set_strip_or_mini(TrackInfoDisplay::Off);
     crate::theme::set_seekbar_style(SeekbarStyle::Line);
     let mut app = test_app();
     app.settings.player_bar_menu_modes = vec!["repeat".to_string(), "lyrics".to_string()];
@@ -504,13 +504,14 @@ fn the_player_bars_menu_lists_its_style_and_its_mode_buttons() {
         app.pane_setting_menu(PanelKind::PlayerBar),
     ));
     let listed = crate::Nokkvi::pane_menu_settings(PanelKind::PlayerBar);
-    crate::theme::set_track_info_display(saved.0);
+    crate::theme::set_strip_or_mini(saved.0);
     crate::theme::set_seekbar_style(saved.1);
 
     assert_eq!(
         shown,
         menu(&[
-            &text(&["# Seekbar Style"]),
+            &text(&["# Player Bar Style", "[x] Standard", "[ ] Mini Player"]),
+            &text(&["---", "# Seekbar Style"]),
             &choices(SeekbarStyle::LABELS, "Line"),
             &text(&[
                 "---",
@@ -547,6 +548,45 @@ fn the_player_bars_menu_lists_its_style_and_its_mode_buttons() {
         .flat_map(|g| g.iter().copied())
         .collect();
     assert_eq!(modes, groups);
+}
+
+#[test]
+fn the_mini_players_menu_lists_its_visible_controls_and_its_own_style() {
+    use nokkvi_data::types::player_settings::{SeekbarStyle, TrackInfoDisplay};
+    let _theme = ThemeGuard::take();
+    let saved = (
+        crate::theme::track_info_display(),
+        crate::theme::mini_player_seekbar_style(),
+        crate::theme::mini_player_show_artwork(),
+    );
+    crate::theme::set_strip_or_mini(TrackInfoDisplay::MiniPlayer);
+    crate::theme::set_mini_player_seekbar_style(SeekbarStyle::Cells);
+    crate::theme::set_mini_player_show_artwork(false);
+    let app = test_app();
+    let shown = lines(&crate::widgets::context_menu::join_panel_groups(
+        app.pane_setting_menu(PanelKind::PlayerBar),
+    ));
+    crate::theme::set_strip_or_mini(saved.0);
+    crate::theme::set_mini_player_seekbar_style(saved.1);
+    crate::theme::set_mini_player_show_artwork(saved.2);
+
+    assert_eq!(
+        shown[..9],
+        text(&[
+            "# Player Bar Style",
+            "[ ] Standard",
+            "[x] Mini Player",
+            "---",
+            "# Visible Controls",
+            "[ ] Artwork",
+            "[x] Volume",
+            "[x] Mode Menu",
+            "---",
+        ])[..]
+    );
+    assert_eq!(shown[9], "# Seekbar Style");
+    assert!(shown.contains(&"[x] Cells".to_string()));
+    assert_eq!(shown.last().map(String::as_str), Some(RESET));
 }
 
 #[test]

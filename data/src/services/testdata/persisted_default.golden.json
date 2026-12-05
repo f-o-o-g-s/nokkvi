@@ -77,6 +77,7 @@
   "mini_player_show_volume": true,
   "mini_player_show_modes": true,
   "mini_player_show_artwork": true,
+  "player_bar_style": "standard",
   "seekbar_style": "classic",
   "mini_player_seekbar_style": "capsule",
   "font_family": "",

@@ -49,7 +49,7 @@ fn all_variants() -> Vec<SettingsViewData> {
     let expanded_interface = || InterfaceSettingsData {
         autohide_toolbar: true,
         autohide_collapsed_appearance: "Hairline".into(),
-        track_info_display: "Mini Player".into(),
+        player_bar_style: "Mini Player".into(),
         artwork_column_mode: "Always (Stretched)".into(),
         ..Default::default()
     };

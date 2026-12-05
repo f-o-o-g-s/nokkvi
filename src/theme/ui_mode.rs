@@ -26,6 +26,8 @@ pub(super) struct UiModeFlags {
     /// Whether a pane of the layout draws the metadata strip right now, so
     /// no bar carries it (see [`strip_in_pane`])
     pub(super) strip_in_pane: AtomicBool,
+    /// The player bar's shape (`PlayerBarStyle` discriminant)
+    pub(super) player_bar_style: AtomicU8,
     /// Whether a pane of the layout draws the seek bar right now, so the
     /// player bar carries none (see [`seek_in_pane`])
     pub(super) seek_in_pane: AtomicBool,
@@ -127,6 +129,7 @@ pub(super) static UI_MODE: UiModeFlags = UiModeFlags {
     rounded_mode: AtomicU8::new(RoundedMode::Off as u8),
     track_info_display: AtomicU8::new(TrackInfoDisplay::Off as u8),
     strip_in_pane: AtomicBool::new(false),
+    player_bar_style: AtomicU8::new(PlayerBarStyle::Standard as u8),
     seek_in_pane: AtomicBool::new(false),
     nav_layout: AtomicU8::new(NavLayout::Top as u8),
     nav_display_mode: AtomicU8::new(NavDisplayMode::TextOnly as u8),
@@ -203,6 +206,23 @@ pub(crate) fn set_track_info_display(mode: TrackInfoDisplay) {
     debug!(" Track info display changed: {}", mode);
 }
 
+/// Test shorthand for one of the six looks the bar had while the mini
+/// player was a choice of the strip's place: a place sets the strip there
+/// under the Standard bar, and `MiniPlayer` sets the Mini Player style with
+/// no strip (what the settings loader makes of that old value). Tests that
+/// walk the six, or that set one and put the old one back, use it, so each
+/// call leaves both globals agreeing.
+#[cfg(test)]
+pub(crate) fn set_strip_or_mini(mode: TrackInfoDisplay) {
+    if mode == TrackInfoDisplay::MiniPlayer {
+        set_track_info_display(TrackInfoDisplay::Off);
+        set_player_bar_style(PlayerBarStyle::MiniPlayer);
+    } else {
+        set_track_info_display(mode);
+        set_player_bar_style(PlayerBarStyle::Standard);
+    }
+}
+
 /// Whether a pane of the layout draws the metadata strip right now (the
 /// Metadata Strip panel, ui-layout.md). The strip is drawn in one place, so
 /// while this is set no bar carries it, whatever the strip mode says: the
@@ -243,12 +263,19 @@ pub(crate) fn set_seek_in_pane(in_pane: bool) {
 /// panes are drawn); everything that draws asks [`player_bar_strip_edge`].
 #[inline]
 pub(crate) fn player_bar_strip_mode_edge() -> Option<PlayerBarStripEdge> {
+    // The mini player names the song itself: it carries no strip, whatever
+    // the strip's place says.
+    if is_mini_player() {
+        return None;
+    }
     match track_info_display() {
         TrackInfoDisplay::PlayerBar => Some(PlayerBarStripEdge::Below),
         TrackInfoDisplay::PlayerBarAbove => Some(PlayerBarStripEdge::Above),
         TrackInfoDisplay::Off
         | TrackInfoDisplay::TopBar
         | TrackInfoDisplay::TopBarUnder
+        // Read only: the settings loader turns it into the Mini Player bar
+        // style and no strip (`settle_player_bar_style`).
         | TrackInfoDisplay::MiniPlayer => None,
     }
 }
@@ -265,6 +292,7 @@ pub(crate) fn top_strip_row_mode() -> bool {
         TrackInfoDisplay::Off
         | TrackInfoDisplay::PlayerBar
         | TrackInfoDisplay::PlayerBarAbove
+        // Read only, as above.
         | TrackInfoDisplay::MiniPlayer => false,
     }
 }
@@ -711,6 +739,42 @@ pub(crate) fn set_mini_player_show_artwork(shown: bool) {
 }
 
 // ============================================================================
+// Player Bar Style
+// ============================================================================
+
+use nokkvi_data::types::player_settings::PlayerBarStyle;
+
+atomic_u8_enum! {
+    PlayerBarStyle {
+        Standard,
+        MiniPlayer,
+    } default Standard
+}
+
+/// The player bar's shape (the Player Bar Style setting).
+#[inline]
+pub(crate) fn player_bar_style() -> PlayerBarStyle {
+    PlayerBarStyle::from_u8(UI_MODE.player_bar_style.load(Ordering::Relaxed))
+}
+
+#[inline]
+pub(crate) fn set_player_bar_style(style: PlayerBarStyle) {
+    UI_MODE
+        .player_bar_style
+        .store(style.to_u8(), Ordering::Relaxed);
+}
+
+/// Whether the player bar is the mini player: a cover and the song's three
+/// lines beside the transport, the seek bar a row of its own.
+///
+/// **Single source of truth**: the mini player was a choice of the Metadata
+/// Strip before, and `track_info_display() == MiniPlayer` no longer says so.
+#[inline]
+pub(crate) fn is_mini_player() -> bool {
+    player_bar_style() == PlayerBarStyle::MiniPlayer
+}
+
+// ============================================================================
 // Seek Bar Style
 // ============================================================================
 
@@ -755,10 +819,10 @@ pub(crate) fn set_mini_player_seekbar_style(style: SeekbarStyle) {
 }
 
 /// The seek bar look the player bar draws right now: the mini player's in
-/// MiniPlayer mode, the normal bar's everywhere else.
+/// the Mini Player bar style, the Standard bar's otherwise.
 #[inline]
 pub(crate) fn active_seekbar_style() -> SeekbarStyle {
-    if track_info_display() == TrackInfoDisplay::MiniPlayer {
+    if is_mini_player() {
         mini_player_seekbar_style()
     } else {
         seekbar_style()

@@ -3276,6 +3276,7 @@ impl Nokkvi {
         crate::theme::set_mini_player_show_artwork(settings.mini_player_show_artwork);
 
         // Apply the two seek bar looks (normal bar, mini player)
+        crate::theme::set_player_bar_style(settings.player_bar_style);
         crate::theme::set_seekbar_style(settings.seekbar_style);
         crate::theme::set_mini_player_seekbar_style(settings.mini_player_seekbar_style);
 

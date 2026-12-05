@@ -352,6 +352,15 @@ keyword_table! {
         ],
         "general.slot_row_height" => &["compact", "spacing", "list density"],
         "general.horizontal_volume" => &["volume layout", "slider orientation"],
+        "general.player_bar_style" => &[
+            "mini player",
+            "miniplayer",
+            "thumbnail",
+            "cover in player bar",
+            "album art in bar",
+            "compact bar",
+            "now playing bar",
+        ],
         "general.seekbar_style" | "general.mini_player_seekbar_style" => &[
             "progress bar",
             "scrub",

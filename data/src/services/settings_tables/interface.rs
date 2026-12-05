@@ -18,7 +18,7 @@ use crate::{
             ARTWORK_VERTICAL_HEIGHT_PCT_DEFAULT, ARTWORK_VERTICAL_HEIGHT_PCT_MAX,
             ARTWORK_VERTICAL_HEIGHT_PCT_MIN, AUTOHIDE_TOOLBAR_HEIGHT_MAX,
             AUTOHIDE_TOOLBAR_HEIGHT_MIN, ArtworkColumnMode, ArtworkCover, ArtworkStretchFit,
-            CollapsedAppearance, CoverPaneFit, IconSet, NavDisplayMode, NavLayout,
+            CollapsedAppearance, CoverPaneFit, IconSet, NavDisplayMode, NavLayout, PlayerBarStyle,
             ScrollbarVisibility, SeekbarStyle, SlotRowHeight, StripClickAction, StripSeparator,
             TheaterControls, ToolbarStyle, TrackInfoDisplay,
         },
@@ -164,7 +164,7 @@ define_settings! {
                 category: "Layout",
                 subtitle: Some("Where to show the now-playing metadata strip"),
                 default: "Player Bar Above",
-                options: TrackInfoDisplay::LABELS,
+                options: TrackInfoDisplay::PLACEMENT_LABELS,
                 read_field: |d| d.track_info_display.as_ref(),
             },
         },
@@ -357,6 +357,28 @@ define_settings! {
         },
         // The Player Bar section shows ONE "Seekbar Style" row: this one in
         // every strip mode except MiniPlayer, the mini player's below it there.
+        PlayerBarStyleSetting {
+            key: "general.player_bar_style",
+            value_type: Enum,
+            setter: |mgr, v: String| mgr.set_player_bar_style(PlayerBarStyle::from_label(&v)),
+            toml_apply: |ts, p| p.player_bar_style = ts.player_bar_style,
+            read: |src, out| out.player_bar_style = src.player_bar_style,
+            write: |ps, ts| ts.player_bar_style = ps.player_bar_style,
+            ui_meta: {
+                label: "Player Bar Style",
+                category: "Player Bar",
+                subtitle: Some(
+                    "Standard: the transport, the seek bar, the mode buttons and the volume in \
+                     one row. Mini Player: a cover with the title, artist and album beside the \
+                     transport, and the seek bar across the top. The mini player names the \
+                     song itself, so a Metadata Strip set to the player bar is not shown with \
+                     it.",
+                ),
+                default: "Standard",
+                options: PlayerBarStyle::LABELS,
+                read_field: |d| d.player_bar_style.as_ref(),
+            },
+        },
         SeekbarStyleSetting {
             key: "general.seekbar_style",
             value_type: Enum,
@@ -812,6 +834,7 @@ mod tests {
             mini_player_show_modes: true,
             mini_player_show_artwork: true,
             seekbar_style: "Classic".into(),
+            player_bar_style: "Standard".into(),
             mini_player_seekbar_style: "Capsule".into(),
             slot_text_links: true,
             number_keys_follow_tab_order: true,
@@ -849,18 +872,18 @@ mod tests {
 
     /// 27 entries get ui_meta — 7 Layout + 5 Slot List (autohide toggle +
     /// collapsed-appearance + hidden-height + grip + scrollbar visibility) +
-    /// 1 Views + 1 Appearance (icon set) + 3 Player Bar (the two seek bar
-    /// styles + Show Active Mode Buttons) + 4 Metadata Strip + 5 Artwork Column
+    /// 1 Views + 1 Appearance (icon set) + 4 Player Bar (the bar's style, the
+    /// two seek bar styles, Show Active Mode Buttons) + 4 Metadata Strip + 5 Artwork Column
     /// (mode dropdown + cover art dropdown + cover pane fit dropdown +
     /// auto-max-pct slider + vertical-height slider) + 2 Theater (controls + fills the screen). The
     /// mini-player show-volume/show-modes toggles and the 8 ToggleSet sub-keys
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_thirty_rows() {
+    fn build_interface_tab_settings_items_emits_thirty_one_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 30);
+        assert_eq!(entries.len(), 31);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1133,7 +1156,8 @@ mod tests {
         assert!(keys.contains(&"general.lock_pane_sizes"));
         assert!(keys.contains(&"general.nav_menu_at_end"));
         assert!(keys.contains(&"general.player_bar_show_active_modes"));
-        assert_eq!(keys.len(), 42);
+        assert!(keys.contains(&"general.player_bar_style"));
+        assert_eq!(keys.len(), 43);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated
@@ -1254,6 +1278,59 @@ mod tests {
     /// mini player's capsule) on every default path: the redb struct, a sparse
     /// config.toml, and the ui_meta "Restore Default" literal (held to the
     /// struct by the parity guard above).
+    /// A config from before the mini player was the player bar's own style
+    /// keeps its mini player: the strip's old choice becomes the style, with
+    /// no strip, from config.toml and from the saved state alike.
+    #[test]
+    fn a_mini_player_strip_mode_is_carried_over_to_the_player_bar_style() {
+        use crate::types::player_settings::PlayerBarStyle;
+        for wire in ["mini_player", "progress_track"] {
+            let text = format!("track_info_display = \"{wire}\"\n");
+            let ts: TomlSettings = toml::from_str(&text).expect(wire);
+            let mut p = PersistedPlayerSettings::default();
+            apply_toml_interface_tab(&ts, &mut p);
+            p.validate();
+            assert_eq!(p.player_bar_style, PlayerBarStyle::MiniPlayer, "{wire}");
+            assert_eq!(p.track_info_display, TrackInfoDisplay::Off, "{wire}");
+        }
+
+        // The saved state (JSON) from an older build.
+        let mut old: PersistedPlayerSettings =
+            serde_json::from_str(r#"{"track_info_display":"mini_player"}"#).unwrap();
+        assert_eq!(old.player_bar_style, PlayerBarStyle::Standard);
+        old.settle_player_bar_style();
+        assert_eq!(old.player_bar_style, PlayerBarStyle::MiniPlayer);
+        assert_eq!(old.track_info_display, TrackInfoDisplay::Off);
+
+        // A strip mode and a style of the new kind are left as they are, and
+        // the two can be combined.
+        let ts: TomlSettings = toml::from_str(
+            "track_info_display = \"top_bar\"\nplayer_bar_style = \"mini_player\"\n",
+        )
+        .unwrap();
+        let mut p = PersistedPlayerSettings::default();
+        apply_toml_interface_tab(&ts, &mut p);
+        p.validate();
+        assert_eq!(p.player_bar_style, PlayerBarStyle::MiniPlayer);
+        assert_eq!(p.track_info_display, TrackInfoDisplay::TopBar);
+
+        // The Metadata Strip row no longer offers it.
+        let rows = build_interface_tab_settings_items(&default_interface_data());
+        let strip_options = rows.iter().find_map(|entry| match entry {
+            SettingsEntry::Item(item) if item.key.as_ref() == "general.track_info_display" => {
+                match &item.value {
+                    SettingValue::Enum { options, .. } => Some(options.clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        });
+        assert_eq!(
+            strip_options.as_deref(),
+            Some(TrackInfoDisplay::PLACEMENT_LABELS)
+        );
+    }
+
     #[test]
     fn seekbar_styles_default_to_each_bars_shipped_look() {
         use crate::types::player_settings::SeekbarStyle;

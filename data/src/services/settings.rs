@@ -88,6 +88,9 @@ impl SettingsManager {
                     defaults
                 }
             };
+        let mut redb_settings = redb_settings;
+        // Saved state from before the mini player was the bar's own style.
+        redb_settings.player.settle_player_bar_style();
         let mut manager = Self {
             settings: redb_settings,
             visualizer: crate::types::visualizer_config::VisualizerConfig::default(),
@@ -447,6 +450,8 @@ impl SettingsManager {
 
     pub fn set_track_info_display(&mut self, mode: TrackInfoDisplay) -> Result<()> {
         self.settings.player.track_info_display = mode;
+        // The mini player is the bar's own style, never a place for the strip.
+        self.settings.player.settle_player_bar_style();
         self.save()
     }
 
@@ -837,6 +842,14 @@ impl SettingsManager {
 
     pub fn set_mini_player_show_artwork(&mut self, enabled: bool) -> Result<()> {
         self.settings.player.mini_player_show_artwork = enabled;
+        self.save()
+    }
+
+    pub fn set_player_bar_style(
+        &mut self,
+        style: crate::types::player_settings::PlayerBarStyle,
+    ) -> Result<()> {
+        self.settings.player.player_bar_style = style;
         self.save()
     }
 
@@ -1826,6 +1839,7 @@ mod sentinel_roundtrip_tests {
             mini_player_show_volume: false,    // default true
             mini_player_show_modes: false,     // default true
             mini_player_show_artwork: false,   // default true
+            player_bar_style: crate::types::player_settings::PlayerBarStyle::MiniPlayer, // default Standard
             seekbar_style: crate::types::player_settings::SeekbarStyle::Cells, // default Classic
             mini_player_seekbar_style: crate::types::player_settings::SeekbarStyle::Line, // default Capsule
             font_family: "Sentinel Mono".to_string(),

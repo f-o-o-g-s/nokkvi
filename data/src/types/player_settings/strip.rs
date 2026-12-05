@@ -39,7 +39,41 @@ define_labeled_enum! {
         /// rename (the variant used to be called `ProgressTrack` when
         /// it rendered as a scrolling overlay on the progress-bar
         /// track).
+        ///
+        /// **Read only**: the mini player is the player bar's own style now
+        /// ([`PlayerBarStyle::MiniPlayer`]), set apart from where the strip
+        /// goes. The variant stays so a config or saved state from before
+        /// the split still parses; `PersistedPlayerSettings::
+        /// settle_player_bar_style` turns it into the style plus `Off` on
+        /// every load, so nothing past the loader sees it and no Settings
+        /// row offers it ([`TrackInfoDisplay::PLACEMENT_LABELS`]).
         #[serde(alias = "progress_track")]
+        MiniPlayer { label: "Mini Player", wire: "mini_player" },
+    }
+}
+
+impl TrackInfoDisplay {
+    /// The choices of the Metadata Strip row: every place the strip can go,
+    /// without the read-only [`Self::MiniPlayer`] (the last variant).
+    pub const PLACEMENT_LABELS: &'static [&'static str] =
+        Self::LABELS.split_at(Self::LABELS.len() - 1).0;
+}
+
+define_labeled_enum! {
+    /// The player bar's shape.
+    ///
+    /// Serializes to snake_case strings in `config.toml` and the redb-backed
+    /// `PersistedPlayerSettings`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum PlayerBarStyle {
+        /// One row: the transport, the seek bar, the mode buttons, the
+        /// volume.
+        #[default]
+        Standard { label: "Standard", wire: "standard" },
+        /// A cover and the title, artist and album beside the transport,
+        /// with the seek bar across the top. It names the song itself, so
+        /// it carries no metadata strip.
         MiniPlayer { label: "Mini Player", wire: "mini_player" },
     }
 }
@@ -160,6 +194,27 @@ mod tests {
         assert_eq!(
             TrackInfoDisplay::from_label(TrackInfoDisplay::PlayerBarAbove.as_label()),
             TrackInfoDisplay::PlayerBarAbove,
+        );
+    }
+
+    /// The Metadata Strip row offers every place and not the mini player,
+    /// which is the Player Bar Style's.
+    #[test]
+    fn the_strip_rows_choices_leave_the_mini_player_out() {
+        assert_eq!(
+            TrackInfoDisplay::PLACEMENT_LABELS,
+            [
+                "Off",
+                "Player Bar",
+                "Player Bar Above",
+                "Top Bar",
+                "Top Bar Under"
+            ]
+        );
+        assert_eq!(PlayerBarStyle::LABELS, ["Standard", "Mini Player"]);
+        assert_eq!(
+            serde_json::to_string(&PlayerBarStyle::MiniPlayer).unwrap(),
+            "\"mini_player\""
         );
     }
 

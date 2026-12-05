@@ -95,6 +95,8 @@ pub struct InterfaceSettingsData {
     pub mini_player_show_artwork: bool,
     /// Seek bar style label for the normal bar (Classic / Line / Capsule / Cells / Waveform).
     pub seekbar_style: Cow<'static, str>,
+    /// Player Bar Style label (Standard / Mini Player).
+    pub player_bar_style: Cow<'static, str>,
     /// Seek bar style label for the mini player.
     pub mini_player_seekbar_style: Cow<'static, str>,
     pub slot_text_links: bool,
@@ -170,6 +172,7 @@ impl InterfaceSettingsData {
             mini_player_show_modes: live.mini_player_show_modes,
             mini_player_show_artwork: live.mini_player_show_artwork,
             seekbar_style: live.seekbar_style.as_label().into(),
+            player_bar_style: live.player_bar_style.as_label().into(),
             mini_player_seekbar_style: live.mini_player_seekbar_style.as_label().into(),
             slot_text_links: live.slot_text_links,
             number_keys_follow_tab_order: live.number_keys_follow_tab_order,
@@ -223,6 +226,7 @@ impl Default for InterfaceSettingsData {
             mini_player_show_modes: true,
             mini_player_show_artwork: true,
             seekbar_style: Cow::Borrowed("test-default"),
+            player_bar_style: Cow::Borrowed("test-default"),
             mini_player_seekbar_style: Cow::Borrowed("test-default"),
             slot_text_links: false,
             number_keys_follow_tab_order: false,

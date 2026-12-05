@@ -3830,14 +3830,14 @@ struct StripModeGuard(nokkvi_data::types::player_settings::TrackInfoDisplay);
 impl StripModeGuard {
     fn set(mode: nokkvi_data::types::player_settings::TrackInfoDisplay) -> Self {
         let saved = crate::theme::track_info_display();
-        crate::theme::set_track_info_display(mode);
+        crate::theme::set_strip_or_mini(mode);
         Self(saved)
     }
 }
 
 impl Drop for StripModeGuard {
     fn drop(&mut self) {
-        crate::theme::set_track_info_display(self.0);
+        crate::theme::set_strip_or_mini(self.0);
         crate::theme::set_strip_in_pane(false);
         crate::theme::set_seek_in_pane(false);
     }

@@ -364,7 +364,7 @@ fn player_settings_loaded_mirrors_all_theme_atomics() {
     crate::theme::set_rounded_mode(RoundedMode::On);
     crate::theme::set_nav_layout(NavLayout::Top);
     crate::theme::set_nav_display_mode(NavDisplayMode::TextOnly);
-    crate::theme::set_track_info_display(TrackInfoDisplay::Off);
+    crate::theme::set_strip_or_mini(TrackInfoDisplay::Off);
     crate::theme::set_slot_row_height(SlotRowHeight::Default);
     crate::theme::set_opacity_gradient(false);
     crate::theme::set_slot_text_links(false);
@@ -449,7 +449,7 @@ fn player_settings_loaded_mirrors_all_theme_atomics() {
     assert_eq!(
         crate::theme::track_info_display(),
         settings.track_info_display,
-        "track_info_display not mirrored (missing set_track_info_display)"
+        "track_info_display not mirrored (missing set_strip_or_mini)"
     );
     assert_eq!(
         crate::theme::slot_row_height_variant(),
@@ -576,7 +576,7 @@ fn player_settings_loaded_mirrors_all_theme_atomics() {
     crate::theme::set_rounded_mode(prior_rounded_mode);
     crate::theme::set_nav_layout(prior_nav_layout);
     crate::theme::set_nav_display_mode(prior_nav_display_mode);
-    crate::theme::set_track_info_display(prior_track_info_display);
+    crate::theme::set_strip_or_mini(prior_track_info_display);
     crate::theme::set_slot_row_height(prior_slot_row_height);
     crate::theme::set_opacity_gradient(prior_opacity_gradient);
     crate::theme::set_slot_text_links(prior_slot_text_links);

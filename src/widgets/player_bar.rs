@@ -226,9 +226,7 @@ pub(crate) fn show_mini_player_section(
     layout: PlayerBarLayout,
     private_mode: bool,
 ) -> bool {
-    use nokkvi_data::types::player_settings::TrackInfoDisplay;
-    theme::track_info_display() == TrackInfoDisplay::MiniPlayer
-        && width >= mini_player_min_width(width, layout, private_mode)
+    theme::is_mini_player() && width >= mini_player_min_width(width, layout, private_mode)
 }
 
 /// Volume change per scroll line (e.g. mouse wheel notch)
@@ -267,11 +265,10 @@ pub(crate) const PLAYER_BAR_STRIP_EXTENT: f32 = 1.0 + INFO_STRIP_WITH_SEPARATOR;
 /// separator between the strip and the controls, so the chrome math here must
 /// add 1 more px for the player-bar's own top separator.
 pub(crate) fn player_bar_height() -> f32 {
-    use nokkvi_data::types::player_settings::TrackInfoDisplay;
     let base = base_player_bar_height();
     if crate::theme::show_player_bar_strip() {
         base + PLAYER_BAR_STRIP_EXTENT
-    } else if theme::track_info_display() == TrackInfoDisplay::MiniPlayer {
+    } else if theme::is_mini_player() {
         if theme::seek_in_pane() {
             MINI_PLAYER_BAR_HEIGHT - MINI_SCRUB_EXTENT
         } else {
@@ -297,8 +294,7 @@ const SEEKLESS_GAP: f32 = 48.0;
 /// transport, modes and volume with the gap to spare at every stage. The
 /// MiniPlayer keeps no seek bar in its row and takes no credit.
 pub(crate) fn seekless_fold_credit() -> f32 {
-    use nokkvi_data::types::player_settings::TrackInfoDisplay;
-    if theme::track_info_display() == TrackInfoDisplay::MiniPlayer {
+    if theme::is_mini_player() {
         return 0.0;
     }
     let has_hamburger = theme::is_none_nav();
@@ -1111,8 +1107,7 @@ fn update_three_section(width: f32, prev: bool) -> bool {
 /// Applied at the view-data construction site so `compute_layout` stays
 /// width-only and mode-agnostic (and is not clobbered every resize).
 pub(crate) fn effective_player_bar_layout(base: PlayerBarLayout) -> PlayerBarLayout {
-    use nokkvi_data::types::player_settings::TrackInfoDisplay;
-    if theme::track_info_display() == TrackInfoDisplay::MiniPlayer {
+    if theme::is_mini_player() {
         PlayerBarLayout {
             kebab_mode_count: if base.wide_for_three_section {
                 base.kebab_mode_count
@@ -1809,8 +1804,7 @@ pub(crate) fn player_bar<'a>(
     // row across the top (built in the assembly below). Radio and a live
     // transcode are non-seekable, so they hide the handle and disable
     // interaction.
-    use nokkvi_data::types::player_settings::TrackInfoDisplay;
-    let is_mini_player_mode = theme::track_info_display() == TrackInfoDisplay::MiniPlayer;
+    let is_mini_player_mode = theme::is_mini_player();
 
     let bar_style = theme::seekbar_style();
     let seek_bar = widgets::progress_bar::progress_bar(position, duration, PlayerBarMessage::Seek)
@@ -2301,7 +2295,7 @@ mod player_bar_height_tests {
         super::track_info_strip::STRIP_HEIGHT_WITH_SEPARATOR, BASE_PLAYER_BAR_HEIGHT,
         player_bar_height,
     };
-    use crate::theme::{THEME_MODE_LOCK, set_track_info_display, track_info_display};
+    use crate::theme::{THEME_MODE_LOCK, set_strip_or_mini, track_info_display};
 
     /// A bar in a pane of its own grows to the pane's height while it keeps
     /// room to lay out in, and never shrinks.
@@ -2310,7 +2304,7 @@ mod player_bar_height_tests {
         use super::{PANE_SCALE_MAX, PANE_SCALE_MIN_WIDTH, pane_scale};
         let _guard = THEME_MODE_LOCK.lock();
         let saved = track_info_display();
-        set_track_info_display(TrackInfoDisplay::Off);
+        set_strip_or_mini(TrackInfoDisplay::Off);
         let bar = player_bar_height();
         // The pane's height decides while the width has room.
         let wide = pane_scale(2000.0, bar * 1.5);
@@ -2322,7 +2316,7 @@ mod player_bar_height_tests {
         let thin = pane_scale(PANE_SCALE_MIN_WIDTH * 0.5, bar * 4.0);
         let huge = pane_scale(10_000.0, 10_000.0);
         let none = pane_scale(0.0, 0.0);
-        set_track_info_display(saved);
+        set_strip_or_mini(saved);
         assert!((wide - 1.5).abs() < 1e-4, "{wide}");
         assert!((narrow - 1.25).abs() < 1e-4, "{narrow}");
         assert_eq!(short, 1.0);
@@ -2337,12 +2331,12 @@ mod player_bar_height_tests {
         use super::pane_scale;
         let _guard = THEME_MODE_LOCK.lock();
         let saved = track_info_display();
-        set_track_info_display(TrackInfoDisplay::Off);
+        set_strip_or_mini(TrackInfoDisplay::Off);
         let plain = pane_scale(4000.0, 120.0);
-        set_track_info_display(TrackInfoDisplay::PlayerBar);
+        set_strip_or_mini(TrackInfoDisplay::PlayerBar);
         let with_strip = pane_scale(4000.0, 120.0);
         let height = player_bar_height();
-        set_track_info_display(saved);
+        set_strip_or_mini(saved);
         assert!(with_strip < plain, "{with_strip} < {plain}");
         assert!((with_strip - 120.0 / height).abs() < 1e-4);
     }
@@ -2352,9 +2346,9 @@ mod player_bar_height_tests {
     fn player_bar_height_without_strip_is_base() {
         let _guard = THEME_MODE_LOCK.lock();
         let saved = track_info_display();
-        set_track_info_display(TrackInfoDisplay::Off);
+        set_strip_or_mini(TrackInfoDisplay::Off);
         let got = player_bar_height();
-        set_track_info_display(saved);
+        set_strip_or_mini(saved);
         assert!(
             (got - BASE_PLAYER_BAR_HEIGHT).abs() < f32::EPSILON,
             "strip-off height drifted: got {got}, expected {BASE_PLAYER_BAR_HEIGHT}",
@@ -2369,9 +2363,9 @@ mod player_bar_height_tests {
     fn player_bar_height_with_strip_includes_top_separator_and_strip_separator() {
         let _guard = THEME_MODE_LOCK.lock();
         let saved = track_info_display();
-        set_track_info_display(TrackInfoDisplay::PlayerBar);
+        set_strip_or_mini(TrackInfoDisplay::PlayerBar);
         let got = player_bar_height();
-        set_track_info_display(saved);
+        set_strip_or_mini(saved);
         let expected = BASE_PLAYER_BAR_HEIGHT + 1.0 + STRIP_HEIGHT_WITH_SEPARATOR;
         assert!(
             (got - expected).abs() < f32::EPSILON,
@@ -2389,7 +2383,7 @@ mod mini_player_layout_tests {
         effective_player_bar_layout, mini_modes_row, mini_player_min_width, player_bar_height,
         show_mini_player_section,
     };
-    use crate::theme::{THEME_MODE_LOCK, set_track_info_display, track_info_display};
+    use crate::theme::{THEME_MODE_LOCK, set_strip_or_mini, track_info_display};
 
     fn layout(kebab: u8) -> PlayerBarLayout {
         layout_w(kebab, false)
@@ -2407,17 +2401,52 @@ mod mini_player_layout_tests {
     /// MiniPlayer mode and the base height otherwise. The capsule scrub is a
     /// real layout row, so MiniPlayer is TALLER than the base bar — the chrome /
     /// slot-list / visualizer math keys off this, so the difference must hold.
+    /// The mini player is the bar's own style now, so the strip can have a
+    /// place of its own beside it: a place on the bar is not drawn (the mini
+    /// player names the song itself, and its height holds), and a place in
+    /// the top chrome is.
+    #[test]
+    fn the_mini_player_carries_no_strip_and_leaves_the_top_strip_alone() {
+        use nokkvi_data::types::player_settings::PlayerBarStyle;
+
+        use crate::theme::{
+            set_player_bar_style, set_track_info_display, show_player_bar_strip, top_strip_row_mode,
+        };
+        let _guard = THEME_MODE_LOCK.lock();
+        let saved = track_info_display();
+
+        set_strip_or_mini(TrackInfoDisplay::MiniPlayer);
+        let mini_h = player_bar_height();
+        set_player_bar_style(PlayerBarStyle::MiniPlayer);
+        set_track_info_display(TrackInfoDisplay::PlayerBarAbove);
+        let (on_bar, with_bar_place) = (show_player_bar_strip(), player_bar_height());
+        set_track_info_display(TrackInfoDisplay::TopBarUnder);
+        let (in_top_chrome, with_top_place, still_mini) = (
+            top_strip_row_mode(),
+            player_bar_height(),
+            crate::theme::is_mini_player(),
+        );
+
+        set_strip_or_mini(saved);
+
+        assert!(!on_bar, "the mini player carries no strip");
+        assert!((with_bar_place - mini_h).abs() < f32::EPSILON);
+        assert!(in_top_chrome, "the strip keeps its place in the top chrome");
+        assert!(still_mini);
+        assert!((with_top_place - mini_h).abs() < f32::EPSILON);
+    }
+
     #[test]
     fn player_bar_height_is_capsule_height_in_mini_player() {
         let _guard = THEME_MODE_LOCK.lock();
         let saved = track_info_display();
 
-        set_track_info_display(TrackInfoDisplay::MiniPlayer);
+        set_strip_or_mini(TrackInfoDisplay::MiniPlayer);
         let mini_h = player_bar_height();
-        set_track_info_display(TrackInfoDisplay::Off);
+        set_strip_or_mini(TrackInfoDisplay::Off);
         let base_h = player_bar_height();
 
-        set_track_info_display(saved);
+        set_strip_or_mini(saved);
 
         assert_eq!(mini_h, MINI_PLAYER_BAR_HEIGHT);
         assert!(
@@ -2433,13 +2462,13 @@ mod mini_player_layout_tests {
         let _guard = THEME_MODE_LOCK.lock();
         let saved = track_info_display();
 
-        set_track_info_display(TrackInfoDisplay::MiniPlayer);
+        set_strip_or_mini(TrackInfoDisplay::MiniPlayer);
         let compact = effective_player_bar_layout(layout_w(0, false));
 
-        set_track_info_display(TrackInfoDisplay::PlayerBar);
+        set_strip_or_mini(TrackInfoDisplay::PlayerBar);
         let other = effective_player_bar_layout(layout_w(3, false));
 
-        set_track_info_display(saved);
+        set_strip_or_mini(saved);
 
         assert_eq!(
             compact.kebab_mode_count,
@@ -2461,11 +2490,11 @@ mod mini_player_layout_tests {
         let _guard = THEME_MODE_LOCK.lock();
         let saved = track_info_display();
 
-        set_track_info_display(TrackInfoDisplay::MiniPlayer);
+        set_strip_or_mini(TrackInfoDisplay::MiniPlayer);
         let all_inline = effective_player_bar_layout(layout_w(0, true));
         let some_culled = effective_player_bar_layout(layout_w(2, true));
 
-        set_track_info_display(saved);
+        set_strip_or_mini(saved);
 
         assert_eq!(
             all_inline.kebab_mode_count, 0,
@@ -2485,11 +2514,11 @@ mod mini_player_layout_tests {
         let _guard = THEME_MODE_LOCK.lock();
         let saved = track_info_display();
 
-        set_track_info_display(TrackInfoDisplay::MiniPlayer);
+        set_strip_or_mini(TrackInfoDisplay::MiniPlayer);
         let wide = effective_player_bar_layout(layout_w(0, true));
         let compact = effective_player_bar_layout(layout_w(0, false));
 
-        set_track_info_display(saved);
+        set_strip_or_mini(saved);
 
         assert!(wide.wide_for_three_section);
         assert!(!compact.wide_for_three_section);
@@ -2507,7 +2536,7 @@ mod mini_player_layout_tests {
             TrackInfoDisplay::PlayerBar,
             TrackInfoDisplay::TopBar,
         ] {
-            set_track_info_display(mode);
+            set_strip_or_mini(mode);
             assert_eq!(
                 effective_player_bar_layout(layout_w(3, true)),
                 layout_w(3, true),
@@ -2520,7 +2549,7 @@ mod mini_player_layout_tests {
             );
         }
 
-        set_track_info_display(saved);
+        set_strip_or_mini(saved);
     }
 
     /// The metadata section shows at generous widths and hides only when it can
@@ -2530,14 +2559,14 @@ mod mini_player_layout_tests {
         let _guard = THEME_MODE_LOCK.lock();
         let saved = track_info_display();
 
-        set_track_info_display(TrackInfoDisplay::MiniPlayer);
+        set_strip_or_mini(TrackInfoDisplay::MiniPlayer);
         let wide = show_mini_player_section(4000.0, layout(7), false);
         let narrow = show_mini_player_section(120.0, layout(7), false);
 
-        set_track_info_display(TrackInfoDisplay::Off);
+        set_strip_or_mini(TrackInfoDisplay::Off);
         let off = show_mini_player_section(4000.0, layout(7), false);
 
-        set_track_info_display(saved);
+        set_strip_or_mini(saved);
 
         assert!(wide, "metadata should show when there is ample width");
         assert!(

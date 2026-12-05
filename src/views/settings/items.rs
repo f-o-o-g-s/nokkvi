@@ -636,6 +636,7 @@ mod tests {
                 "general.scrollbar_visibility",
                 "general.toolbar_style",
                 "general.autohide_toolbar",
+                "general.player_bar_style",
                 "general.horizontal_volume",
                 "general.seekbar_style",
                 "__toggle_bar_modes_queue",

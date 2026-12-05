@@ -408,7 +408,8 @@ fn every_interface_field_is_applied_on_settings_load() {
     let changed = LivePlayerSettings {
         nav_layout: NavLayout::Side,
         nav_display_mode: NavDisplayMode::IconsOnly,
-        track_info_display: TrackInfoDisplay::MiniPlayer,
+        track_info_display: TrackInfoDisplay::TopBar,
+        player_bar_style: nokkvi_data::types::player_settings::PlayerBarStyle::MiniPlayer,
         slot_row_height: SlotRowHeight::Spacious,
         horizontal_volume: !shipped.horizontal_volume,
         autohide_toolbar: !shipped.autohide_toolbar,

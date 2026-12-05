@@ -18,7 +18,7 @@
 //! ToggleSet (`__toggle_mini_player_controls` → the data-only
 //! `general.mini_player_show_artwork` / `_show_volume` / `_show_modes`
 //! settings) is hand-inserted beneath the mini Seekbar Style row only when
-//! `TrackInfoDisplay::MiniPlayer` is the active strip mode. Section headers, the
+//! the Player Bar Style is Mini Player. Section headers, the
 //! seven ToggleSet rows (`__toggle_nav_tabs`, `__toggle_nav_buttons`,
 //! `__toggle_bar_modes_queue`, `__toggle_bar_modes_audio` (the player bar's
 //! mode buttons: one list, `player_bar_menu_modes`, like the nav's hidden
@@ -33,7 +33,7 @@
 pub(crate) use nokkvi_data::types::settings_data::InterfaceSettingsData;
 use nokkvi_data::{
     services::settings_tables::interface::build_interface_tab_settings_items,
-    types::player_settings::{ArtworkColumnMode, ArtworkStretchFit, TrackInfoDisplay},
+    types::player_settings::{ArtworkColumnMode, ArtworkStretchFit, PlayerBarStyle},
 };
 
 use super::{
@@ -96,10 +96,10 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
     let menu_modes = MenuModes::from_keys(&data.player_bar_menu_modes);
 
     let mut macro_rows = MacroRows::new(build_interface_tab_settings_items(data));
-    // Reads `data.track_info_display` rather than the live theme atomic, so the
-    // MiniPlayer-only rows are deterministic in tests.
-    let is_mini_player = TrackInfoDisplay::from_label(data.track_info_display.as_ref())
-        == TrackInfoDisplay::MiniPlayer;
+    // Reads `data.player_bar_style` rather than the live theme atomic, so the
+    // mini player's rows are deterministic in tests.
+    let is_mini_player =
+        PlayerBarStyle::from_label(data.player_bar_style.as_ref()) == PlayerBarStyle::MiniPlayer;
 
     let mut items: Vec<SettingsEntry> = vec![
         // --- Navigation ---
@@ -182,9 +182,12 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
             label: "Player Bar",
             icon: PLAYER_BAR,
         },
+        // The bar's shape first: the mini player was a choice of the Metadata
+        // Strip row once, though it changes the bar and places no strip.
+        macro_rows.take("general.player_bar_style"),
         macro_rows.take("general.horizontal_volume"),
         // One "Seekbar Style" row, editing whichever bar is on screen: the mini
-        // player's value in MiniPlayer mode, the normal bar's otherwise. Both
+        // player's value in the Mini Player style, the Standard bar's otherwise. Both
         // rows are taken unconditionally so consumption stays data-independent.
         {
             let bar = macro_rows.take("general.seekbar_style");
@@ -334,11 +337,11 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
     // MiniPlayer-only controls: the volume slider and the mode-toggle / kebab
     // menu can each be hidden independently in the mini-player bar, so a
     // "Visible Controls" ToggleSet (mirroring the metadata strip's "Visible
-    // Fields") is shown only when MiniPlayer is the active metadata-strip mode.
+    // Fields") is shown only while the Player Bar Style is Mini Player.
     // Inserted directly beneath `horizontal_volume` in the Player Bar section.
     // The two settings are data-only (no standalone macro row); the ToggleSet
     // references their keys + current values directly. Reads
-    // `data.track_info_display` (mirroring the `artwork_column_mode` conditional
+    // `data.player_bar_style` (mirroring the `artwork_column_mode` conditional
     // below) rather than the live theme atomic, so the gate is deterministic in
     // tests.
     if is_mini_player {
@@ -438,7 +441,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
 
 #[cfg(test)]
 mod tests {
-    use nokkvi_data::types::player_settings::TrackInfoDisplay;
+    use nokkvi_data::types::player_settings::{PlayerBarStyle, TrackInfoDisplay};
 
     use super::{InterfaceSettingsData, SettingsEntry, build_interface_items};
     use crate::{
@@ -449,6 +452,14 @@ mod tests {
     fn data_for(mode: &'static str) -> InterfaceSettingsData {
         InterfaceSettingsData {
             track_info_display: mode.into(),
+            ..Default::default()
+        }
+    }
+
+    /// The Mini Player bar style, whatever the strip's place.
+    fn mini_data() -> InterfaceSettingsData {
+        InterfaceSettingsData {
+            player_bar_style: PlayerBarStyle::MiniPlayer.as_label().into(),
             ..Default::default()
         }
     }
@@ -651,7 +662,7 @@ mod tests {
     /// append-to-end if either key is ever renamed.
     #[test]
     fn visible_controls_toggleset_sits_after_the_mini_seekbar_style() {
-        let items = build_interface_items(&data_for(TrackInfoDisplay::MiniPlayer.as_label()));
+        let items = build_interface_items(&mini_data());
         let hv =
             key_pos(&items, "general.horizontal_volume").expect("horizontal_volume row present");
         let style = key_pos(&items, "general.mini_player_seekbar_style")
@@ -666,7 +677,7 @@ mod tests {
     /// player's value in MiniPlayer mode, the normal bar's in every other mode.
     #[test]
     fn seekbar_style_row_edits_the_bar_on_screen() {
-        let mini = build_interface_items(&data_for(TrackInfoDisplay::MiniPlayer.as_label()));
+        let mini = build_interface_items(&mini_data());
         assert!(key_pos(&mini, "general.mini_player_seekbar_style").is_some());
         assert!(key_pos(&mini, "general.seekbar_style").is_none());
         for mode in [
@@ -693,7 +704,7 @@ mod tests {
     #[test]
     fn visible_controls_offers_artwork_first() {
         use nokkvi_data::types::setting_value::SettingValue;
-        let items = build_interface_items(&data_for(TrackInfoDisplay::MiniPlayer.as_label()));
+        let items = build_interface_items(&mini_data());
         let row = items
             .iter()
             .find_map(|e| match e {
@@ -715,6 +726,37 @@ mod tests {
                 "general.mini_player_show_modes",
             ]
         );
+    }
+
+    /// The Player Bar section opens with the bar's style, and the Metadata
+    /// Strip row offers places only: the mini player is no place for a strip.
+    #[test]
+    fn the_mini_player_is_a_player_bar_style_not_a_strip_place() {
+        use nokkvi_data::types::setting_value::SettingValue;
+        let items = build_interface_items(&InterfaceSettingsData::default());
+        let style = key_pos(&items, "general.player_bar_style").expect("the style row");
+        let volume = key_pos(&items, "general.horizontal_volume").expect("the volume row");
+        assert_eq!(style + 1, volume, "the style opens the Player Bar section");
+        let strip = items
+            .iter()
+            .find_map(|e| match e {
+                SettingsEntry::Item(it) if it.key.as_ref() == "general.track_info_display" => {
+                    Some(it)
+                }
+                _ => None,
+            })
+            .expect("the Metadata Strip row");
+        let SettingValue::Enum { options, .. } = &strip.value else {
+            panic!("the Metadata Strip row is a choice");
+        };
+        assert!(!options.contains(&"Mini Player"), "{options:?}");
+        // A strip place and the mini player together: the mini rows show.
+        let both = InterfaceSettingsData {
+            track_info_display: TrackInfoDisplay::TopBar.as_label().into(),
+            ..mini_data()
+        };
+        let items = build_interface_items(&both);
+        assert!(key_pos(&items, "__toggle_mini_player_controls").is_some());
     }
 
     /// The ToggleSet appears ONLY in MiniPlayer mode.

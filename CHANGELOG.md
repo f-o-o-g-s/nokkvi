@@ -79,7 +79,7 @@ All notable changes to this project will be documented in this file.
 - A mode button turned off stays in the player bar's overflow menu, where it still shows its state and toggles.
 - With every mode button turned off, the player bar keeps only its overflow menu.
 - Show Active Mode Buttons brings a turned-off mode button back to the player bar while its mode is on.
-- Right-click the player bar to set its Seekbar Style and which mode buttons it shows.
+- Right-click the player bar to set its style, its Seekbar Style and which mode buttons it shows.
 - A Seek Bar panel puts the seek bar in a pane of its own, as wide and as tall as the pane.
 - While a Seek Bar pane is on screen the player bar carries no seek bar; it returns in Settings and Theater Mode.
 - With its seek bar in a pane, the player bar keeps more mode buttons out of the overflow menu.
@@ -145,6 +145,9 @@ All notable changes to this project will be documented in this file.
 - Split right and Split down on the player bar's handle turn the bar into a pane with a new pane beside or under it.
 
 ### Changed
+- The mini player is now its own Player Bar Style setting, no longer a choice of Metadata Strip.
+- A config that had Metadata Strip set to Mini Player keeps its mini player.
+- The mini player can be combined with a metadata strip in the top bar.
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.
 - A toast says an Instant Mix is being built until it plays.
 - An Instant Mix that is ready after you started something else is dropped, where it replaced what you had just played.

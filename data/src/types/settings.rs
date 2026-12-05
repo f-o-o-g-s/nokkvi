@@ -8,10 +8,10 @@ use crate::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
             CollapsedAppearance, CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
             LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsWordHighlight,
-            NavDisplayMode, NavLayout, NormalizationLevel, RatingReminderTrigger, RoundedMode,
-            ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification, StreamFormat,
-            StreamMaxBitrate, StripClickAction, StripSeparator, TheaterControls, ToolbarStyle,
-            TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
+            NavDisplayMode, NavLayout, NormalizationLevel, PlayerBarStyle, RatingReminderTrigger,
+            RoundedMode, ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification,
+            StreamFormat, StreamMaxBitrate, StripClickAction, StripSeparator, TheaterControls,
+            ToolbarStyle, TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
             VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
             deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
             deserialize_verbose_config_with_bool_compat,
@@ -345,7 +345,12 @@ crate::player_settings_schema! {
     /// true). Only affects `TrackInfoDisplay::MiniPlayer`.
     #[serde(default = "default_true")]
     same mini_player_show_artwork: bool = true,
-    /// How the seek bar is drawn in every strip mode except MiniPlayer
+    /// The player bar's shape (default: Standard). The mini player was a
+    /// choice of `track_info_display` before; `settle_player_bar_style`
+    /// carries such a config over.
+    #[serde(default)]
+    same player_bar_style: PlayerBarStyle = PlayerBarStyle::default(),
+    /// How the seek bar is drawn in the Standard player bar
     /// (default: Classic, the handle bar).
     #[serde(default)]
     same seekbar_style: SeekbarStyle = SeekbarStyle::default(),
@@ -578,7 +583,21 @@ impl PersistedPlayerSettings {
     /// hand-edited value never passes through a setter. Same pattern as
     /// `VisualizerConfig::validate`: NaN snaps to the low bound. The bounds are
     /// the shared constants the setters and sliders also use.
+    /// Carry a config from before the mini player became the player bar's
+    /// own style: `track_info_display = "mini_player"` reads as the Mini
+    /// Player style with no strip. Runs on every load (the saved state and
+    /// config.toml alike, and after the strip's setter), so the read-only
+    /// `TrackInfoDisplay::MiniPlayer` never reaches the app.
+    pub fn settle_player_bar_style(&mut self) {
+        if self.track_info_display == TrackInfoDisplay::MiniPlayer {
+            self.track_info_display = TrackInfoDisplay::Off;
+            self.player_bar_style = PlayerBarStyle::MiniPlayer;
+        }
+    }
+
     pub fn validate(&mut self) {
+        self.settle_player_bar_style();
+
         use crate::{
             types::player_settings::{
                 ARTWORK_AUTO_MAX_PCT_MAX, ARTWORK_AUTO_MAX_PCT_MIN, ARTWORK_COLUMN_WIDTH_PCT_MAX,

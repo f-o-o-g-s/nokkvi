@@ -55,9 +55,19 @@ pub(crate) fn interface_and_playback_rows() -> Vec<items::SettingItem> {
         items_interface::build_interface_items(&items_interface::InterfaceSettingsData::default());
     let playback =
         items_playback::build_playback_items(&items_playback::PlaybackSettingsData::default());
+    // The rows only the Mini Player bar style shows (its Visible Controls,
+    // its own Seekbar Style), after the rest: a key both hold is found in
+    // the default rows first.
+    let mini = items_interface::build_interface_items(&items_interface::InterfaceSettingsData {
+        player_bar_style: nokkvi_data::types::player_settings::PlayerBarStyle::MiniPlayer
+            .as_label()
+            .into(),
+        ..Default::default()
+    });
     interface
         .into_iter()
         .chain(playback)
+        .chain(mini)
         .filter_map(|entry| match entry {
             SettingsEntry::Item(item) => Some(item),
             SettingsEntry::Header { .. } => None,

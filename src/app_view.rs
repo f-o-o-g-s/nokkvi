@@ -480,8 +480,7 @@ impl Nokkvi {
     /// Otherwise returns the cached handle (large preferred, mini fallback so
     /// the thumbnail still appears while the full-size art is in flight).
     pub(crate) fn mini_player_artwork(&self) -> Option<iced::widget::image::Handle> {
-        use nokkvi_data::types::player_settings::TrackInfoDisplay;
-        if crate::theme::track_info_display() != TrackInfoDisplay::MiniPlayer {
+        if !crate::theme::is_mini_player() {
             return None;
         }
         // Radio: the playing station's cached art (uploaded logo / remembered

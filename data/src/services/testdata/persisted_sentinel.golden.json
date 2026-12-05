@@ -90,6 +90,7 @@
   "mini_player_show_volume": false,
   "mini_player_show_modes": false,
   "mini_player_show_artwork": false,
+  "player_bar_style": "mini_player",
   "seekbar_style": "cells",
   "mini_player_seekbar_style": "line",
   "font_family": "Sentinel Mono",

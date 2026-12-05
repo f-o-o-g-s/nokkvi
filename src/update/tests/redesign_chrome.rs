@@ -31,8 +31,8 @@ use crate::{
     test_helpers::{make_queue_song, test_app},
     theme::{
         THEME_MODE_LOCK, artwork_column_mode, is_rounded_for_player, is_rounded_mode, nav_layout,
-        rounded_mode, set_artwork_column_mode, set_nav_layout, set_rounded_mode,
-        set_track_info_display, track_info_display,
+        rounded_mode, set_artwork_column_mode, set_nav_layout, set_rounded_mode, set_strip_or_mini,
+        track_info_display,
     },
     widgets::{
         player_bar::player_bar_height,
@@ -64,7 +64,7 @@ impl UiModeGuard {
 
 impl Drop for UiModeGuard {
     fn drop(&mut self) {
-        set_track_info_display(self.saved_tid);
+        set_strip_or_mini(self.saved_tid);
         set_nav_layout(self.saved_nav);
         set_rounded_mode(self.saved_rounded);
         set_artwork_column_mode(self.saved_artwork);
@@ -126,7 +126,7 @@ fn chrome_matrix_flat_mode_pins_every_combination() {
     for layout in LAYOUTS {
         for mode in MODES {
             set_nav_layout(layout);
-            set_track_info_display(mode);
+            set_strip_or_mini(mode);
             let got = chrome_height_with_header(false);
             let expected = expected_chrome(mode, layout);
             assert!(
@@ -150,7 +150,7 @@ fn top_chrome_matrix_pins_every_combination() {
         for layout in LAYOUTS {
             for mode in MODES {
                 set_nav_layout(layout);
-                set_track_info_display(mode);
+                set_strip_or_mini(mode);
                 let got = top_chrome_height();
                 let expected = expected_top_chrome(mode, layout);
                 assert!(
@@ -173,7 +173,7 @@ fn chrome_matrix_rounded_mode_swaps_nav_height_only() {
     let _restore = UiModeGuard::snapshot();
 
     set_nav_layout(NavLayout::Top);
-    set_track_info_display(TrackInfoDisplay::Off);
+    set_strip_or_mini(TrackInfoDisplay::Off);
 
     set_rounded_mode(RoundedMode::On);
     let rounded = chrome_height_with_header(false);
@@ -236,9 +236,9 @@ fn top_bar_under_strip_only_adds_height_in_top_nav() {
     set_rounded_mode(RoundedMode::Off);
 
     set_nav_layout(NavLayout::Top);
-    set_track_info_display(TrackInfoDisplay::Off);
+    set_strip_or_mini(TrackInfoDisplay::Off);
     let top_off = chrome_height_with_header(false);
-    set_track_info_display(TrackInfoDisplay::TopBarUnder);
+    set_strip_or_mini(TrackInfoDisplay::TopBarUnder);
     let top_under = chrome_height_with_header(false);
     assert!(
         (top_under - top_off - STRIP_HEIGHT_WITH_SEPARATOR).abs() < f32::EPSILON,
@@ -247,9 +247,9 @@ fn top_bar_under_strip_only_adds_height_in_top_nav() {
     );
 
     set_nav_layout(NavLayout::Side);
-    set_track_info_display(TrackInfoDisplay::TopBar);
+    set_strip_or_mini(TrackInfoDisplay::TopBar);
     let side_top_bar = chrome_height_with_header(false);
-    set_track_info_display(TrackInfoDisplay::TopBarUnder);
+    set_strip_or_mini(TrackInfoDisplay::TopBarUnder);
     let side_top_under = chrome_height_with_header(false);
     assert!(
         (side_top_bar - side_top_under).abs() < f32::EPSILON,
@@ -264,9 +264,9 @@ fn player_bar_strip_adds_top_separator_plus_strip_with_separator() {
     // player_bar_height() by 1 (top separator) + STRIP_HEIGHT_WITH_SEPARATOR.
     let _guard = THEME_MODE_LOCK.lock();
     let _restore = UiModeGuard::snapshot();
-    set_track_info_display(TrackInfoDisplay::Off);
+    set_strip_or_mini(TrackInfoDisplay::Off);
     let off = player_bar_height();
-    set_track_info_display(TrackInfoDisplay::PlayerBar);
+    set_strip_or_mini(TrackInfoDisplay::PlayerBar);
     let on = player_bar_height();
     let expected = 1.0 + STRIP_HEIGHT_WITH_SEPARATOR;
     assert!(
@@ -284,10 +284,10 @@ fn player_bar_above_strip_reserves_the_same_height_as_player_bar() {
     // strip(STRIP_HEIGHT)]`. The top chrome stays as it is in Off.
     let _guard = THEME_MODE_LOCK.lock();
     let _restore = UiModeGuard::snapshot();
-    set_track_info_display(TrackInfoDisplay::Off);
+    set_strip_or_mini(TrackInfoDisplay::Off);
     let off = player_bar_height();
     let off_top = top_chrome_height();
-    set_track_info_display(TrackInfoDisplay::PlayerBarAbove);
+    set_strip_or_mini(TrackInfoDisplay::PlayerBarAbove);
     let above = player_bar_height();
     let expected = 1.0 + STRIP_HEIGHT_WITH_SEPARATOR;
     assert!(
@@ -321,7 +321,7 @@ fn mini_player_artwork_only_when_mini_player_mode_active() {
     app.artwork.large_artwork.put(album_id, handle);
 
     // Mini-player mode: resolver returns the cached handle.
-    set_track_info_display(TrackInfoDisplay::MiniPlayer);
+    set_strip_or_mini(TrackInfoDisplay::MiniPlayer);
     assert!(
         app.mini_player_artwork().is_some(),
         "MiniPlayer mode must surface the cached large artwork",
@@ -335,7 +335,7 @@ fn mini_player_artwork_only_when_mini_player_mode_active() {
         TrackInfoDisplay::TopBar,
         TrackInfoDisplay::TopBarUnder,
     ] {
-        set_track_info_display(mode);
+        set_strip_or_mini(mode);
         assert!(
             app.mini_player_artwork().is_none(),
             "{mode:?}: mini-player artwork must be gated on TrackInfoDisplay::MiniPlayer",
@@ -347,7 +347,7 @@ fn mini_player_artwork_only_when_mini_player_mode_active() {
 fn mini_player_artwork_none_without_current_song() {
     let _guard = THEME_MODE_LOCK.lock();
     let _restore = UiModeGuard::snapshot();
-    set_track_info_display(TrackInfoDisplay::MiniPlayer);
+    set_strip_or_mini(TrackInfoDisplay::MiniPlayer);
 
     let app = test_app();
     assert!(
@@ -364,7 +364,7 @@ fn mini_player_artwork_none_without_current_song() {
 fn mini_player_artwork_uses_playing_radio_station_art() {
     let _guard = THEME_MODE_LOCK.lock();
     let _restore = UiModeGuard::snapshot();
-    set_track_info_display(TrackInfoDisplay::MiniPlayer);
+    set_strip_or_mini(TrackInfoDisplay::MiniPlayer);
 
     let mut app = test_app();
     app.active_playback = crate::state::ActivePlayback::Radio(crate::state::RadioPlaybackState {
@@ -616,7 +616,7 @@ fn lowered_artwork_column_runs_the_full_window_height() {
         for layout in LAYOUTS {
             for mode in MODES {
                 set_nav_layout(layout);
-                set_track_info_display(mode);
+                set_strip_or_mini(mode);
                 let bar = app
                     .lowered_player_bar_width()
                     .expect("setup invariant: the queue's artwork column lowers the bar");
@@ -647,7 +647,7 @@ fn artwork_bleed_keeps_the_top_chrome_band_beside_the_lowered_artwork() {
     for layout in LAYOUTS {
         for mode in MODES {
             set_nav_layout(layout);
-            set_track_info_display(mode);
+            set_strip_or_mini(mode);
             let bleed = app.artwork_bleed();
             assert!(
                 bleed.bottom.is_some(),

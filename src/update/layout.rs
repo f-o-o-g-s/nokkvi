@@ -968,8 +968,7 @@ impl Nokkvi {
             Chrome::PlayerBar
                 if self.layout.has(PanelKind::SeekBar)
                     && !theme::seek_in_pane()
-                    && theme::track_info_display()
-                        == nokkvi_data::types::player_settings::TrackInfoDisplay::MiniPlayer =>
+                    && crate::theme::is_mini_player() =>
             {
                 crate::widgets::player_bar::MINI_SCRUB_EXTENT
             }
