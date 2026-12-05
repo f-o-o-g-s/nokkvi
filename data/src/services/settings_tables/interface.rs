@@ -97,6 +97,26 @@ define_settings! {
                 read_field: |d| d.number_keys_follow_tab_order,
             },
         },
+        PlayerBarShowActiveModes {
+            key: "general.player_bar_show_active_modes",
+            value_type: Bool,
+            setter: |mgr, v: bool| mgr.set_player_bar_show_active_modes(v),
+            toml_apply: |ts, p| p.player_bar_show_active_modes = ts.player_bar_show_active_modes,
+            read: |src, out| out.player_bar_show_active_modes = src.player_bar_show_active_modes,
+            write: |ps, ts| ts.player_bar_show_active_modes = ps.player_bar_show_active_modes,
+            ui_meta: {
+                label: "Show Active Mode Buttons",
+                category: "Player Bar",
+                subtitle: Some(
+                    "On: a mode button turned off in the two rows above comes back to the \
+                     player bar while its mode is on, and leaves again when the mode is \
+                     turned off. Off: it stays in the overflow menu, whose button shows a dot \
+                     while a mode in it is on.",
+                ),
+                default: false,
+                read_field: |d| d.player_bar_show_active_modes,
+            },
+        },
         LockPaneSizes {
             key: "general.lock_pane_sizes",
             value_type: Bool,
@@ -798,6 +818,7 @@ mod tests {
             nav_tab_order: Vec::new(),
             nav_hidden_items: Vec::new(),
             player_bar_menu_modes: Vec::new(),
+            player_bar_show_active_modes: false,
             lock_pane_sizes: false,
             nav_menu_at_end: false,
             scrollbar_visibility: "Always".into(),
@@ -828,18 +849,18 @@ mod tests {
 
     /// 27 entries get ui_meta — 7 Layout + 5 Slot List (autohide toggle +
     /// collapsed-appearance + hidden-height + grip + scrollbar visibility) +
-    /// 1 Views + 1 Appearance (icon set) + 2 Player Bar (the two seek bar
-    /// styles) + 4 Metadata Strip + 5 Artwork Column
+    /// 1 Views + 1 Appearance (icon set) + 3 Player Bar (the two seek bar
+    /// styles + Show Active Mode Buttons) + 4 Metadata Strip + 5 Artwork Column
     /// (mode dropdown + cover art dropdown + cover pane fit dropdown +
     /// auto-max-pct slider + vertical-height slider) + 2 Theater (controls + fills the screen). The
     /// mini-player show-volume/show-modes toggles and the 8 ToggleSet sub-keys
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_twenty_nine_rows() {
+    fn build_interface_tab_settings_items_emits_thirty_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 29);
+        assert_eq!(entries.len(), 30);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1111,7 +1132,8 @@ mod tests {
         assert!(keys.contains(&"general.cover_pane_fit"));
         assert!(keys.contains(&"general.lock_pane_sizes"));
         assert!(keys.contains(&"general.nav_menu_at_end"));
-        assert_eq!(keys.len(), 41);
+        assert!(keys.contains(&"general.player_bar_show_active_modes"));
+        assert_eq!(keys.len(), 42);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated

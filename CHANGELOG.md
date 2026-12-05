@@ -78,6 +78,7 @@ All notable changes to this project will be documented in this file.
 - Settings → Interface → Player Bar: Queue Mode Buttons and Audio Mode Buttons choose which mode buttons the player bar shows.
 - A mode button turned off stays in the player bar's overflow menu, where it still shows its state and toggles.
 - With every mode button turned off, the player bar keeps only its overflow menu.
+- Show Active Mode Buttons brings a turned-off mode button back to the player bar while its mode is on.
 - A Seek Bar panel puts the seek bar in a pane of its own, as wide and as tall as the pane.
 - While a Seek Bar pane is on screen the player bar carries no seek bar; it returns in Settings and Theater Mode.
 - With its seek bar in a pane, the player bar keeps more mode buttons out of the overflow menu.

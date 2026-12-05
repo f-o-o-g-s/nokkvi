@@ -39,6 +39,7 @@
     "lyrics",
     "sfx"
   ],
+  "player_bar_show_active_modes": true,
   "number_keys_follow_tab_order": true,
   "pane_layout": "row(62, main, queue)",
   "saved_layouts": [

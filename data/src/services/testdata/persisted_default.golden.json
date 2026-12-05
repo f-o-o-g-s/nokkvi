@@ -30,6 +30,7 @@
   "nav_tab_order": [],
   "nav_hidden_items": [],
   "player_bar_menu_modes": [],
+  "player_bar_show_active_modes": false,
   "number_keys_follow_tab_order": false,
   "pane_layout": "",
   "saved_layouts": [],

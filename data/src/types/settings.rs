@@ -150,6 +150,11 @@ crate::player_settings_schema! {
     /// while the bar has room; the UI drops unknown keys.
     #[serde(default, deserialize_with = "deserialize_string_list_lenient")]
     same player_bar_menu_modes: Vec<String> = Vec::new(),
+    /// Whether a mode button kept in the overflow menu comes back to the
+    /// player bar while its mode is on (default: false, it stays in the
+    /// menu).
+    #[serde(default)]
+    same player_bar_show_active_modes: bool = false,
     /// Whether the plain number keys open the tab in that place of the order
     /// shown, like workspace keys, instead of a fixed view (default: false).
     #[serde(default)]

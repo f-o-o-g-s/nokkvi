@@ -149,6 +149,9 @@ pub struct TomlSettings {
     /// keys); empty = every button shows while the bar has room.
     #[serde(deserialize_with = "deserialize_string_list_lenient")]
     pub player_bar_menu_modes: Vec<String>,
+    /// Whether a mode button kept in the menu shows in the bar while its
+    /// mode is on.
+    pub player_bar_show_active_modes: bool,
     /// Whether 1 to 7 open the tab in that place instead of a fixed view.
     pub number_keys_follow_tab_order: bool,
     /// The window's pane layout as a spec; empty = the main view alone.
@@ -472,6 +475,7 @@ impl Default for TomlSettings {
             nav_tab_order: Vec::new(),
             nav_hidden_items: Vec::new(),
             player_bar_menu_modes: Vec::new(),
+            player_bar_show_active_modes: false,
             number_keys_follow_tab_order: false,
             pane_layout: String::new(),
             saved_layouts: Vec::new(),

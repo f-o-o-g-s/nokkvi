@@ -541,6 +541,26 @@ impl MenuModes {
     }
 }
 
+/// The modes kept in the menu for the bar `data` describes: the user's own
+/// (`menu`), less, with Show Active Mode Buttons on (`show_active`), the
+/// ones whose mode is on right now. Such a button comes back to the bar
+/// while its mode is on and leaves when it is turned off, as the SFX button
+/// always has. "On" is the descriptor's `active`, the one the button's fill
+/// and the menu's check box read, so the three cannot disagree.
+pub(crate) fn menu_modes_in_force(
+    data: &PlayerBarViewData,
+    menu: MenuModes,
+    show_active: bool,
+) -> MenuModes {
+    if !show_active {
+        return menu;
+    }
+    CULL_ORDER
+        .into_iter()
+        .filter(|mode| menu.contains(*mode) && mode_descriptor(*mode, data).active)
+        .fold(menu, |menu, mode| menu.with(mode, false))
+}
+
 /// How a mode's inline button looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ModeFace {
@@ -3548,6 +3568,45 @@ mod mode_descriptor_tests {
             let rows = kebab_items(&data).into_iter().flatten().count();
             assert_eq!(rows, CULL_ORDER.len());
         }
+    }
+
+    #[test]
+    fn a_mode_kept_in_the_menu_comes_back_while_it_is_on_when_asked_to() {
+        use super::menu_modes_in_force;
+        let menu = menu_modes(&[ModeId::Shuffle, ModeId::Consume, ModeId::Lyrics]);
+        let mut data = sample_data();
+        data.is_random_mode = true;
+
+        // Off (the default): the menu keeps what the user sent there.
+        assert_eq!(menu_modes_in_force(&data, menu, false), menu);
+
+        // On: Shuffle is on, so its button is back; the two that are off
+        // stay in the menu.
+        let in_force = menu_modes_in_force(&data, menu, true);
+        assert!(!in_force.contains(ModeId::Shuffle));
+        assert!(in_force.contains(ModeId::Consume) && in_force.contains(ModeId::Lyrics));
+        data.layout = layout_with_kebab(0).with_menu_modes(in_force);
+        let shown = inline_modes(&data).count();
+        assert_eq!(
+            shown,
+            CULL_ORDER.len() - 3,
+            "seven it never hid (SFX is off) plus Shuffle"
+        );
+        assert!(data.layout.has_kebab());
+
+        // Turned off again, it leaves again.
+        data.is_random_mode = false;
+        assert_eq!(menu_modes_in_force(&data, menu, true), menu);
+
+        // With every mode in the menu and none on, the bar keeps the menu
+        // alone; each one turned on brings its own button back.
+        let all = menu_modes(&CULL_ORDER);
+        assert_eq!(menu_modes_in_force(&data, all, true), all);
+        data.is_consume_mode = true;
+        assert_eq!(
+            menu_modes_in_force(&data, all, true),
+            all.with(ModeId::Consume, false)
+        );
     }
 
     #[test]

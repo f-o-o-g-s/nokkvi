@@ -321,6 +321,14 @@ keyword_table! {
             "right side",
             "bottom of sidebar",
         ],
+        "general.player_bar_show_active_modes" => &[
+            "auto show mode",
+            "active modes",
+            "hidden mode button",
+            "appear when on",
+            "overflow menu",
+            "kebab",
+        ],
         "general.lock_pane_sizes" => &[
             "resize panes",
             "divider",

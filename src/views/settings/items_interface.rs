@@ -223,6 +223,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
             ),
             mode_badges(KEBAB_GROUPS[1], menu_modes),
         ),
+        macro_rows.take("general.player_bar_show_active_modes"),
         // The MiniPlayer-only "Visible Controls" ToggleSet is conditionally
         // appended below (only in MiniPlayer mode) — see the trailing block.
         // --- Font & Icons (font row theme-routed + hand-written; icon set is a

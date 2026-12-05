@@ -84,6 +84,7 @@ impl Nokkvi {
             nav_tab_order: self.settings.nav_tab_order.clone(),
             nav_hidden_items: self.settings.nav_hidden_items.clone(),
             player_bar_menu_modes: self.settings.player_bar_menu_modes.clone(),
+            player_bar_show_active_modes: self.settings.player_bar_show_active_modes,
             lock_pane_sizes: self.settings.lock_pane_sizes,
             nav_menu_at_end: self.settings.nav_menu_at_end,
             scrollbar_visibility: crate::theme::scrollbar_visibility().as_label().into(),

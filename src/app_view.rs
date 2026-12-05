@@ -850,7 +850,7 @@ impl Nokkvi {
         // modes short-circuit before walking the queue.
         let mini_player_artwork: Option<iced::widget::image::Handle> = self.mini_player_artwork();
 
-        let player_bar_data = widgets::PlayerBarViewData {
+        let mut player_bar_data = widgets::PlayerBarViewData {
             playback_position: self.playback.position,
             playback_duration: self.playback.duration,
             playback_playing: self.playback.playing,
@@ -891,9 +891,7 @@ impl Nokkvi {
                         self.player_bar_layout,
                     )
                 }),
-            )
-            // The modes the user keeps in the kebab whatever the width.
-            .with_menu_modes(self.bar_menu_modes()),
+            ),
             is_light_mode: crate::theme::is_light_mode(),
             show_close_to_tray: self.settings.show_tray_icon,
             private_mode: self.private_mode.is_on(),
@@ -935,6 +933,16 @@ impl Nokkvi {
                 Some(crate::app_message::OpenMenu::PlayerModes)
             ),
         };
+        // The modes the user keeps in the kebab whatever the width, less,
+        // with Show Active Mode Buttons on, the ones that are on right now
+        // (read off the finished view data, so it is the button's own "on").
+        player_bar_data.layout = player_bar_data.layout.with_menu_modes(
+            crate::widgets::player_bar::menu_modes_in_force(
+                &player_bar_data,
+                self.bar_menu_modes(),
+                self.settings.player_bar_show_active_modes,
+            ),
+        );
 
         // Shared strip data — borrows playback state, no clones needed.
         let strip_data = self.strip_data();
