@@ -3839,6 +3839,7 @@ impl Drop for StripModeGuard {
     fn drop(&mut self) {
         crate::theme::set_track_info_display(self.0);
         crate::theme::set_strip_in_pane(false);
+        crate::theme::set_seek_in_pane(false);
     }
 }
 
@@ -5199,4 +5200,155 @@ fn a_rule_can_put_the_plain_single_view_on_screen_and_give_the_panes_back() {
     resize_and_settle(&mut app, 1700.0, 900.0);
     assert_eq!(app.layout.layout().to_spec(), wide);
     assert_eq!(app.layout.auto.active, None);
+}
+
+// ============================================================================
+// The Seek Bar panel
+// ============================================================================
+
+const SEEK_ROW: &str = "col(99, row(60, main, queue), seek-bar)";
+
+#[test]
+fn the_seek_bar_pane_takes_the_seek_bar_from_the_player_bar() {
+    use nokkvi_data::types::player_settings::TrackInfoDisplay;
+
+    use crate::{update::layout::SEEK_PANE_MIN_HEIGHT, widgets::player_bar::player_bar_height};
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _mode = StripModeGuard::set(TrackInfoDisplay::Off);
+    let bar = player_bar_height();
+
+    let mut app = app_with_layout(View::Albums, SEEK_ROW);
+    assert!(app.panel_on_screen(PanelKind::SeekBar));
+    assert!(crate::theme::seek_in_pane());
+    // The normal bar carries its seek bar in the control row: no height
+    // goes with it.
+    assert_eq!(player_bar_height(), bar);
+    // Asked for at 1% of the height, the pane is the seek bar's slim row.
+    let seek = app.layout.regions(app.layout_grid_size())[&pane(&app, PanelKind::SeekBar)];
+    assert_eq!(seek.height, SEEK_PANE_MIN_HEIGHT);
+
+    // Closing the pane puts the seek bar back on the bar.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    let _ = app.update(Message::Layout(LayoutMessage::Close(pane(
+        &app,
+        PanelKind::SeekBar,
+    ))));
+    assert_eq!(app.settings.pane_layout, "row(60, main, queue)");
+    assert!(!crate::theme::seek_in_pane());
+}
+
+#[test]
+fn the_seek_bar_is_back_on_the_player_bar_wherever_the_panes_are_not_drawn() {
+    use nokkvi_data::types::player_settings::TrackInfoDisplay;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _mode = StripModeGuard::set(TrackInfoDisplay::Off);
+    let mut app = app_with_layout(View::Albums, SEEK_ROW);
+    assert!(crate::theme::seek_in_pane());
+
+    // Behind Settings.
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Settings),
+    ));
+    assert!(!crate::theme::seek_in_pane());
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Albums),
+    ));
+    assert!(crate::theme::seek_in_pane());
+
+    // In Theater Mode, where the bar is the only way to seek.
+    app.theater.active = true;
+    let _ = app.settle_pane_layout();
+    assert!(!crate::theme::seek_in_pane());
+    app.theater.active = false;
+    let _ = app.settle_pane_layout();
+    assert!(crate::theme::seek_in_pane());
+
+    // In a window too small for the panes.
+    let _ = app.update(Message::WindowResized(400.0, 200.0));
+    assert!(!app.layout_active());
+    assert!(!crate::theme::seek_in_pane());
+    let _ = app.update(Message::WindowResized(1200.0, 800.0));
+    assert!(app.layout_active());
+    assert!(crate::theme::seek_in_pane());
+
+    // Behind another tab of its pane.
+    let mut app = app_with_layout(
+        View::Albums,
+        "col(80, row(60, main, queue), tabs(seek-bar, track-info))",
+    );
+    assert!(crate::theme::seek_in_pane());
+    show_tab(&mut app, PanelKind::TrackInfo);
+    assert!(!crate::theme::seek_in_pane());
+    show_tab(&mut app, PanelKind::SeekBar);
+    assert!(crate::theme::seek_in_pane());
+}
+
+#[test]
+fn the_mini_player_gives_its_scrub_row_to_a_seek_bar_pane() {
+    use nokkvi_data::types::player_settings::TrackInfoDisplay;
+
+    use crate::{
+        update::layout::SEEK_PANE_MIN_HEIGHT,
+        widgets::player_bar::{MINI_SCRUB_EXTENT, player_bar_height},
+    };
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _mode = StripModeGuard::set(TrackInfoDisplay::MiniPlayer);
+    let with_scrub = player_bar_height();
+
+    let mut app = app_with_layout(View::Albums, SEEK_ROW);
+    assert!(crate::theme::seek_in_pane());
+    assert_eq!(player_bar_height(), with_scrub - MINI_SCRUB_EXTENT);
+
+    // Whether the panes fit does not depend on where the seek bar is drawn:
+    // the least window they fit in is measured with the scrub row off the
+    // bar, and behind Settings (the scrub row back, the bar taller) they
+    // still fit.
+    let least = crate::Nokkvi::chrome_height(Chrome::PlayerBar)
+        + crate::Nokkvi::chrome_height(Chrome::NavBar)
+        + 160.0
+        + PANE_SPACING
+        + SEEK_PANE_MIN_HEIGHT;
+    let _ = app.update(Message::WindowResized(1200.0, least));
+    assert!(app.layout_active());
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Settings),
+    ));
+    assert!(!crate::theme::seek_in_pane());
+    assert_eq!(player_bar_height(), with_scrub);
+    assert!(app.layout_fits());
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Albums),
+    ));
+    assert!(app.layout_active());
+    let _ = app.update(Message::WindowResized(1200.0, least - 1.0));
+    assert!(!app.layout_fits());
+}
+
+#[test]
+fn a_bar_without_its_seek_bar_keeps_more_modes_out_of_the_kebab() {
+    use nokkvi_data::types::player_settings::TrackInfoDisplay;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _mode = StripModeGuard::set(TrackInfoDisplay::Off);
+
+    // 900 px: the thresholds fold six modes away to leave the seek bar room.
+    let mut with_seek = app_with_layout(View::Albums, "row(60, main, queue)");
+    let _ = with_seek.update(Message::WindowResized(900.0, 800.0));
+    let folded = with_seek.player_bar_layout.kebab_mode_count;
+    assert!(folded > 0, "a 900 px bar folds modes");
+
+    // With the seek bar in a pane the bar has that room for its modes.
+    let mut app = app_with_layout(View::Albums, SEEK_ROW);
+    let _ = app.update(Message::WindowResized(900.0, 800.0));
+    assert!(crate::theme::seek_in_pane());
+    assert!(
+        app.player_bar_layout.kebab_mode_count < folded,
+        "the bar still folds {} modes beside the empty stretch",
+        app.player_bar_layout.kebab_mode_count
+    );
+
+    // And folds them again as soon as the seek bar is back (Settings).
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Settings),
+    ));
+    assert_eq!(app.player_bar_layout.kebab_mode_count, folded);
 }

@@ -111,6 +111,7 @@ impl PlayingSurface {
             | PanelKind::View(_)
             | PanelKind::TrackInfo
             | PanelKind::MetadataStrip
+            | PanelKind::SeekBar
             | PanelKind::PlayerBar
             | PanelKind::Navigation
             | PanelKind::Empty => None,
@@ -210,6 +211,9 @@ pub(crate) enum SideNavPlace {
 /// The least height of a Track Info pane: its three lines and the format
 /// at their smallest.
 const TRACK_INFO_MIN_HEIGHT: f32 = 72.0;
+/// The least a Seek Bar pane is tall: the bar at the height the player bar
+/// gives it, inside the pane's padding.
+pub(crate) const SEEK_PANE_MIN_HEIGHT: f32 = 32.0;
 
 /// The least height of a Track Info pane that lists the song's details
 /// under its name: the heading and a handful of rows. A shorter pane shows
@@ -396,8 +400,8 @@ impl Nokkvi {
     /// The least a panel's pane may be tall, and the least it keeps for the
     /// panel itself under bars docked on the pane. A view (and a cover,
     /// lyrics, a visualizer) needs room to be of use; Track Info is a few
-    /// lines of text, and the player bar and the metadata strip are exactly
-    /// their own height.
+    /// lines of text, the player bar and the metadata strip are exactly
+    /// their own height, and the seek bar is one slim row.
     fn panel_min_heights(&self, kind: PanelKind) -> (f32, f32) {
         match kind {
             PanelKind::PlayerBar => {
@@ -406,6 +410,7 @@ impl Nokkvi {
             }
             PanelKind::TrackInfo => (TRACK_INFO_MIN_HEIGHT, TRACK_INFO_MIN_HEIGHT),
             PanelKind::MetadataStrip => (STRIP_HEIGHT, STRIP_HEIGHT),
+            PanelKind::SeekBar => (SEEK_PANE_MIN_HEIGHT, SEEK_PANE_MIN_HEIGHT),
             // As short as the top bar it stands in for: a row of tabs.
             PanelKind::Navigation => {
                 let bar = theme::nav_bar_height();
@@ -757,17 +762,31 @@ impl Nokkvi {
     /// never depends on whether they are drawn.
     fn grid_chrome_height(&self, chrome: Chrome) -> f32 {
         let height = Self::chrome_height(chrome);
-        if !self.layout.has(PanelKind::MetadataStrip) || theme::strip_in_pane() {
-            return height;
-        }
-        let strip = match chrome {
-            Chrome::PlayerBar if theme::player_bar_strip_mode_edge().is_some() => {
-                crate::widgets::player_bar::PLAYER_BAR_STRIP_EXTENT
+        let strip = if !self.layout.has(PanelKind::MetadataStrip) || theme::strip_in_pane() {
+            0.0
+        } else {
+            match chrome {
+                Chrome::PlayerBar if theme::player_bar_strip_mode_edge().is_some() => {
+                    crate::widgets::player_bar::PLAYER_BAR_STRIP_EXTENT
+                }
+                Chrome::NavBar if theme::top_strip_row_mode() => STRIP_HEIGHT_WITH_SEPARATOR,
+                Chrome::PlayerBar | Chrome::NavBar => 0.0,
             }
-            Chrome::NavBar if theme::top_strip_row_mode() => STRIP_HEIGHT_WITH_SEPARATOR,
+        };
+        // The same for a Seek Bar panel and the mini player's scrub row,
+        // the one place the seek bar adds to a bar's height.
+        let scrub = match chrome {
+            Chrome::PlayerBar
+                if self.layout.has(PanelKind::SeekBar)
+                    && !theme::seek_in_pane()
+                    && theme::track_info_display()
+                        == nokkvi_data::types::player_settings::TrackInfoDisplay::MiniPlayer =>
+            {
+                crate::widgets::player_bar::MINI_SCRUB_EXTENT
+            }
             Chrome::PlayerBar | Chrome::NavBar => 0.0,
         };
-        (height - strip).max(0.0)
+        (height - strip - scrub).max(0.0)
     }
 
     /// Whether the Metadata Strip panel's pane is what draws the strip
@@ -800,13 +819,66 @@ impl Nokkvi {
         true
     }
 
+    /// Whether the Seek Bar panel's pane is what draws the seek bar right
+    /// now: a pane shows it and the panes are drawn.
+    fn seek_pane_drawn(&self) -> bool {
+        self.screen == crate::Screen::Home
+            && !self.theater.active
+            && self.panel_on_screen(PanelKind::SeekBar)
+    }
+
+    /// Tell the player bar whether a pane draws the seek bar
+    /// (`theme::seek_in_pane`), by the Metadata Strip's rule
+    /// ([`Self::sync_strip_host`]): the seek bar is drawn in one place, on
+    /// its pane while that is on screen and on the player bar everywhere
+    /// else. Returns whether that changed. The bar's modes are folded again
+    /// for the room the seek bar left or took back ([`Self::bar_fold_width`]);
+    /// the mini player changes height with its scrub row, which resizes
+    /// every page.
+    pub(crate) fn sync_seek_host(&mut self) -> bool {
+        let drawn = self.seek_pane_drawn();
+        if drawn == self.layout.seek_drawn {
+            return false;
+        }
+        debug!(" [LAYOUT] the seek bar is drawn by its pane: {drawn}");
+        self.layout.seek_drawn = drawn;
+        theme::set_seek_in_pane(drawn);
+        self.player_bar_layout = crate::widgets::player_bar::compute_layout(
+            Self::bar_fold_width(self.window.width),
+            self.player_bar_layout,
+        );
+        true
+    }
+
+    /// The width a player bar `width` wide folds its modes by: `width`,
+    /// plus the room its seek bar would have had while a pane draws the
+    /// seek bar (`player_bar::seekless_fold_credit`). Every caller of
+    /// `player_bar::compute_layout` passes its width through here.
+    pub(crate) fn bar_fold_width(width: f32) -> f32 {
+        if theme::seek_in_pane() {
+            width + crate::widgets::player_bar::seekless_fold_credit()
+        } else {
+            width
+        }
+    }
+
+    /// Both of the above: what the panes draw in place of the bars. Whether
+    /// either changed.
+    pub(crate) fn sync_pane_hosts(&mut self) -> bool {
+        let strip = self.sync_strip_host();
+        let seek = self.sync_seek_host();
+        strip || seek
+    }
+
     /// Put the panes back as `saved` held them (an edit taken back, a fit
-    /// only tried), with the strip's host as it is now told to the bars.
+    /// only tried), with the strip's and the seek bar's hosts as they are
+    /// now told to the bars.
     fn restore_layout(&mut self, saved: crate::state::LayoutState) {
-        let told = self.layout.strip_drawn;
+        let (strip, seek) = (self.layout.strip_drawn, self.layout.seek_drawn);
         self.layout = saved;
-        self.layout.strip_drawn = told;
-        self.sync_strip_host();
+        self.layout.strip_drawn = strip;
+        self.layout.seek_drawn = seek;
+        self.sync_pane_hosts();
     }
 
     /// Where `chrome` goes while the pane grid is drawn. The grid's own
@@ -1610,6 +1682,7 @@ impl Nokkvi {
                 | PanelKind::Lyrics
                 | PanelKind::TrackInfo
                 | PanelKind::MetadataStrip
+                | PanelKind::SeekBar
                 | PanelKind::PlayerBar
                 | PanelKind::Navigation
                 | PanelKind::Empty => None,
@@ -1656,6 +1729,7 @@ impl Nokkvi {
             | PanelKind::Lyrics
             | PanelKind::TrackInfo
             | PanelKind::MetadataStrip
+            | PanelKind::SeekBar
             | PanelKind::PlayerBar
             | PanelKind::Navigation
             | PanelKind::Empty => None,
@@ -2241,6 +2315,7 @@ impl Nokkvi {
                 | PanelKind::Lyrics
                 | PanelKind::TrackInfo
                 | PanelKind::MetadataStrip
+                | PanelKind::SeekBar
                 | PanelKind::PlayerBar
                 | PanelKind::Navigation
                 | PanelKind::Empty => None,
@@ -2861,9 +2936,10 @@ impl Nokkvi {
         self.layout.chrome = self.layout.layout().chrome();
         // The picker was for the pane as it was.
         self.layout.adding_tab = None;
-        // A Metadata Strip pane that came or went moves the strip off or
-        // back onto its bar, which resizes the grid read below.
-        self.sync_strip_host();
+        // A Metadata Strip or Seek Bar pane that came or went moves the
+        // strip or the seek bar off or back onto its bar, which resizes the
+        // grid read below.
+        self.sync_pane_hosts();
         // The panes' sizes are read below: fit them to their minimums first.
         self.fit_panes();
         self.sync_main_view();
@@ -3048,8 +3124,9 @@ impl Nokkvi {
     pub(crate) fn settle_pane_layout(&mut self) -> Option<Task<Message>> {
         // Whether the panes are drawn changes by routes all over the app
         // too (Settings, Theater Mode, the window's size), and the metadata
-        // strip goes back to its bar with them: the bars change height.
-        if self.sync_strip_host() {
+        // strip and the seek bar go back to their bar with them: the bars
+        // change height.
+        if self.sync_pane_hosts() {
             self.resync_slot_counts();
         }
         // The grid's size changes by routes all over the app (the window, a

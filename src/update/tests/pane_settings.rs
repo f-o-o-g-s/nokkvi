@@ -422,6 +422,71 @@ fn the_metadata_strip_pane_lists_the_strips_settings_under_the_song_actions() {
 }
 
 #[test]
+fn the_seek_bar_pane_lists_the_seekbar_style_in_force() {
+    use nokkvi_data::types::player_settings::{SeekbarStyle, TrackInfoDisplay};
+    let _theme = ThemeGuard::take();
+    let saved = (
+        crate::theme::track_info_display(),
+        crate::theme::seekbar_style(),
+        crate::theme::mini_player_seekbar_style(),
+    );
+    crate::theme::set_seekbar_style(SeekbarStyle::Waveform);
+    crate::theme::set_mini_player_seekbar_style(SeekbarStyle::Cells);
+    let app = test_app();
+    let shown = |app: &crate::Nokkvi| {
+        lines(&crate::widgets::context_menu::join_panel_groups(
+            app.pane_setting_menu(PanelKind::SeekBar),
+        ))
+    };
+
+    // The player bar's style, in every strip mode but the mini player's.
+    crate::theme::set_track_info_display(TrackInfoDisplay::Off);
+    let bar = shown(&app);
+    assert_eq!(
+        crate::Nokkvi::pane_menu_settings(PanelKind::SeekBar),
+        [PaneSetting::SeekbarStyle]
+    );
+    // The mini player has its own style, and its own default to reset to.
+    crate::theme::set_track_info_display(TrackInfoDisplay::MiniPlayer);
+    let mini = shown(&app);
+    let mini_settings = crate::Nokkvi::pane_menu_settings(PanelKind::SeekBar);
+    let mini_default = crate::Nokkvi::pane_setting_default(PaneSetting::MiniSeekbarStyle);
+    let bar_default = crate::Nokkvi::pane_setting_default(PaneSetting::SeekbarStyle);
+
+    crate::theme::set_track_info_display(saved.0);
+    crate::theme::set_seekbar_style(saved.1);
+    crate::theme::set_mini_player_seekbar_style(saved.2);
+
+    assert_eq!(
+        bar,
+        menu(&[
+            &text(&["# Seekbar Style"]),
+            &choices(SeekbarStyle::LABELS, "Waveform"),
+            &text(&["---", RESET]),
+        ])
+    );
+    assert_eq!(
+        mini,
+        menu(&[
+            &text(&["# Seekbar Style"]),
+            &choices(SeekbarStyle::LABELS, "Cells"),
+            &text(&["---", RESET]),
+        ])
+    );
+    assert_eq!(mini_settings, [PaneSetting::MiniSeekbarStyle]);
+    assert_eq!(
+        bar_default,
+        Some(PaneSettingValue::Choice(SeekbarStyle::default().as_label()))
+    );
+    assert_eq!(
+        mini_default,
+        Some(PaneSettingValue::Choice(
+            SeekbarStyle::MINI_PLAYER_DEFAULT.as_label()
+        ))
+    );
+}
+
+#[test]
 fn the_strips_settings_are_on_the_metadata_strip_pane_only() {
     let _theme = ThemeGuard::take();
     crate::theme::set_artwork_cover(ArtworkCover::Show);

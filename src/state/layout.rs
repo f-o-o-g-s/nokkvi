@@ -200,6 +200,9 @@ pub(crate) struct LayoutState {
     /// strip (`theme::strip_in_pane`, `Nokkvi::sync_strip_host`). Not part
     /// of the layout: it is what was said, kept across a layout taken back.
     pub strip_drawn: bool,
+    /// The same record for the seek bar (`theme::seek_in_pane`,
+    /// `Nokkvi::sync_seek_host`).
+    pub seek_drawn: bool,
     /// Whether the main view is up over the panes of a layout that has no
     /// main pane: a nav tab opened a view that has no pane of its own, and
     /// it fills the content area until the tab is pressed again, Escape, or
@@ -247,6 +250,7 @@ impl Default for LayoutState {
             saved_spec: String::new(),
             superseded: None,
             strip_drawn: false,
+            seek_drawn: false,
             main_zoomed: false,
             auto: AutoLayout::default(),
         }
@@ -536,6 +540,7 @@ impl LayoutState {
             | PanelKind::Lyrics
             | PanelKind::TrackInfo
             | PanelKind::MetadataStrip
+            | PanelKind::SeekBar
             | PanelKind::PlayerBar
             | PanelKind::Navigation
             | PanelKind::Empty => None,

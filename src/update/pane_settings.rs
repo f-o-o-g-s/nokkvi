@@ -25,7 +25,9 @@ use std::sync::LazyLock;
 
 use iced::Task;
 use nokkvi_data::types::{
-    pane_layout::PanelKind, player_settings::VisualizationMode, settings::PersistedPlayerSettings,
+    pane_layout::PanelKind,
+    player_settings::{SeekbarStyle, TrackInfoDisplay, VisualizationMode},
+    settings::PersistedPlayerSettings,
 };
 use tracing::warn;
 
@@ -56,6 +58,11 @@ pub enum PaneSetting {
     StripShowLabels,
     StripMergedMode,
     StripSeparator,
+    /// The look of the seek bar: the player bar's, on a Seek Bar pane.
+    SeekbarStyle,
+    /// The mini player's own, which is the one in force (and so the Seek
+    /// Bar pane's) in the Mini Player strip mode.
+    MiniSeekbarStyle,
     /// Where the navigation is: the top bar, the sidebar, or nowhere. On no
     /// pane's menu: the layout editor's banner lists it, so the navigation
     /// can be hidden (and brought back) while arranging the panes.
@@ -80,6 +87,8 @@ impl PaneSetting {
             Self::StripShowLabels => Some("general.strip_show_labels"),
             Self::StripMergedMode => Some("general.strip_merged_mode"),
             Self::StripSeparator => Some("general.strip_separator"),
+            Self::SeekbarStyle => Some("general.seekbar_style"),
+            Self::MiniSeekbarStyle => Some("general.mini_player_seekbar_style"),
             Self::NavLayout => Some("general.nav_layout"),
         }
     }
@@ -171,6 +180,16 @@ fn settings_row_words(key: &str) -> Option<SettingWords> {
 }
 
 fn setting_words(setting: PaneSetting) -> Option<SettingWords> {
+    // The Settings view has one Seekbar Style row, which edits the mini
+    // player's style in its mode: the rows read here are the other modes',
+    // so the mini player's takes that row's words and its own default.
+    if setting == PaneSetting::MiniSeekbarStyle {
+        let mut words = setting_words(PaneSetting::SeekbarStyle)?;
+        words.default = Some(PaneSettingValue::Choice(
+            SeekbarStyle::MINI_PLAYER_DEFAULT.as_label(),
+        ));
+        return Some(words);
+    }
     match setting.settings_key() {
         Some(key) => settings_row_words(key),
         None => Some(SettingWords {
@@ -228,6 +247,14 @@ impl Nokkvi {
                 Checks(&[S::StripShowLabels, S::StripMergedMode]),
                 Choices(S::StripSeparator),
             ],
+            // The style in force: the mini player has its own.
+            PanelKind::SeekBar => {
+                if crate::theme::track_info_display() == TrackInfoDisplay::MiniPlayer {
+                    &[Choices(S::MiniSeekbarStyle)]
+                } else {
+                    &[Choices(S::SeekbarStyle)]
+                }
+            }
             // Track Info shares the strip's menu and lists none of the
             // strip's settings: they shape the strip, not its three lines.
             PanelKind::Main
@@ -287,6 +314,10 @@ impl Nokkvi {
             PaneSetting::StripShowLabels => Toggle(crate::theme::strip_show_labels()),
             PaneSetting::StripMergedMode => Toggle(crate::theme::strip_merged_mode()),
             PaneSetting::StripSeparator => Choice(crate::theme::strip_separator().as_label()),
+            PaneSetting::SeekbarStyle => Choice(crate::theme::seekbar_style().as_label()),
+            PaneSetting::MiniSeekbarStyle => {
+                Choice(crate::theme::mini_player_seekbar_style().as_label())
+            }
             PaneSetting::NavLayout => Choice(crate::theme::nav_layout().as_label()),
         }
     }

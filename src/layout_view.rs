@@ -72,6 +72,12 @@ const BAR_BUTTON_SIZE: f32 = 24.0;
 const BAR_ICON_SIZE: f32 = 14.0;
 /// Width of the ring around the pane the keyboard steers.
 const FOCUS_RING_WIDTH: f32 = 2.0;
+/// Room a Seek Bar pane keeps above and below its bar, and at its ends.
+const SEEK_PANE_PAD_Y: f32 = 4.0;
+const SEEK_PANE_PAD_X: f32 = 12.0;
+/// The least the bar in a Seek Bar pane is tall (a pane at its minimum,
+/// `SEEK_PANE_MIN_HEIGHT`, less the padding): the player bar's own.
+const SEEK_BAR_MIN_HEIGHT: f32 = 24.0;
 
 /// The icon a panel's title and picker row carry.
 const fn panel_icon(kind: PanelKind) -> &'static str {
@@ -91,6 +97,7 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
         PanelKind::Lyrics => "assets/icons/captions.svg",
         PanelKind::TrackInfo => "assets/icons/info.svg",
         PanelKind::MetadataStrip => "assets/icons/type.svg",
+        PanelKind::SeekBar => "assets/icons/sliders-horizontal.svg",
         PanelKind::PlayerBar => "assets/icons/play.svg",
         PanelKind::Navigation => "assets/icons/compass.svg",
         PanelKind::Empty => "assets/icons/plus.svg",
@@ -110,6 +117,7 @@ fn picker_kinds() -> impl Iterator<Item = PanelKind> {
             PanelKind::Lyrics,
             PanelKind::TrackInfo,
             PanelKind::MetadataStrip,
+            PanelKind::SeekBar,
             PanelKind::PlayerBar,
             PanelKind::Navigation,
         ])
@@ -333,6 +341,7 @@ impl Nokkvi {
                 | PanelKind::Lyrics
                 | PanelKind::TrackInfo
                 | PanelKind::MetadataStrip
+                | PanelKind::SeekBar
                 | PanelKind::PlayerBar
                 | PanelKind::Navigation
                 | PanelKind::Empty => self.panel_content(pane, *kind, &placeable),
@@ -605,6 +614,7 @@ impl Nokkvi {
             },
             PanelKind::TrackInfo => self.track_info_pane(),
             PanelKind::MetadataStrip => self.metadata_strip_pane(),
+            PanelKind::SeekBar => self.seek_bar_pane(),
             // The grid hands this pane the player bar `home_view` built
             // (`player_bar_pane`); nothing else draws here.
             PanelKind::PlayerBar => player_bar_pane(None),
@@ -812,6 +822,66 @@ impl Nokkvi {
             // pane's menu alone lists.
             self.pane_setting_menu(PanelKind::MetadataStrip),
         )
+    }
+
+    /// The Seek Bar panel: the seek bar the player bar carries
+    /// (`player_bar::seek_bar_panel`: the Seekbar Style in force, the
+    /// elapsed time and the duration as its labels), as wide and as tall as
+    /// its pane, so a Waveform or a Capsule can be made as large as the user
+    /// likes. While this pane is drawn the player bar carries no seek bar
+    /// (`Nokkvi::sync_seek_host`). Its right-click menu lists the style.
+    fn seek_bar_pane(&self) -> Element<'_, Message> {
+        use crate::{
+            app_message::ContextMenuId,
+            widgets::{context_menu, player_bar},
+        };
+        let data = player_bar::SeekPanelData {
+            position: self.playback.position,
+            duration: self.playback.duration,
+            playing: self.playback.playing && !self.playback.paused,
+            is_radio: self.active_playback.is_radio(),
+            seekable: self.seek_available(),
+            waveform: self.waveform_for_bar(),
+        };
+        // The bar takes a fixed height, so it is built where its pane's is
+        // known.
+        let bar = iced::widget::responsive(move |size| {
+            let height = (size.height - 2.0 * SEEK_PANE_PAD_Y).max(SEEK_BAR_MIN_HEIGHT);
+            container(
+                player_bar::seek_bar_panel(&data, height)
+                    .map(Message::PlayerBar)
+                    .boxed(),
+            )
+            .center_y(Length::Fill)
+            .padding([0.0, SEEK_PANE_PAD_X])
+            .boxed()
+        });
+        let surface = container(bar)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_theme| container::Style {
+                background: Some(theme::bg0_hard().into()),
+                ..Default::default()
+            })
+            .boxed();
+        let entries = context_menu::join_panel_groups(self.pane_setting_menu(PanelKind::SeekBar));
+        if entries.is_empty() {
+            return surface;
+        }
+        let (is_open, position, on_change) = context_menu::panel_menu_open_state(
+            ContextMenuId::LayoutPanel(PanelKind::SeekBar),
+            self.open_menu.as_ref(),
+            Message::SetOpenMenu,
+        );
+        context_menu::context_menu(
+            surface,
+            entries,
+            |entry, _length| entry.view(),
+            is_open,
+            position,
+            on_change,
+        )
+        .boxed()
     }
 
     /// A view's page inside a pane. The queue brings the browsing panel with
@@ -1237,6 +1307,7 @@ impl Nokkvi {
             | PanelKind::Lyrics
             | PanelKind::TrackInfo
             | PanelKind::MetadataStrip
+            | PanelKind::SeekBar
             | PanelKind::PlayerBar
             | PanelKind::Navigation => {
                 controls = controls
@@ -1427,6 +1498,7 @@ const fn panel_title(kind: PanelKind) -> &'static str {
         | PanelKind::Lyrics
         | PanelKind::TrackInfo
         | PanelKind::MetadataStrip
+        | PanelKind::SeekBar
         | PanelKind::PlayerBar
         | PanelKind::Navigation
         | PanelKind::Empty => kind.label(),

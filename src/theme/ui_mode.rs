@@ -26,6 +26,9 @@ pub(super) struct UiModeFlags {
     /// Whether a pane of the layout draws the metadata strip right now, so
     /// no bar carries it (see [`strip_in_pane`])
     pub(super) strip_in_pane: AtomicBool,
+    /// Whether a pane of the layout draws the seek bar right now, so the
+    /// player bar carries none (see [`seek_in_pane`])
+    pub(super) seek_in_pane: AtomicBool,
     /// Navigation layout (`NavLayout` discriminant: Top / Side / None)
     pub(super) nav_layout: AtomicU8,
     /// Navigation display (`NavDisplayMode` discriminant)
@@ -124,6 +127,7 @@ pub(super) static UI_MODE: UiModeFlags = UiModeFlags {
     rounded_mode: AtomicU8::new(RoundedMode::Off as u8),
     track_info_display: AtomicU8::new(TrackInfoDisplay::Off as u8),
     strip_in_pane: AtomicBool::new(false),
+    seek_in_pane: AtomicBool::new(false),
     nav_layout: AtomicU8::new(NavLayout::Top as u8),
     nav_display_mode: AtomicU8::new(NavDisplayMode::TextOnly as u8),
     slot_row_height: AtomicU8::new(SlotRowHeight::Default as u8),
@@ -214,6 +218,23 @@ pub(crate) fn strip_in_pane() -> bool {
 #[inline]
 pub(crate) fn set_strip_in_pane(in_pane: bool) {
     UI_MODE.strip_in_pane.store(in_pane, Ordering::Relaxed);
+}
+
+/// Whether a pane of the pane layout draws the seek bar right now (its Seek
+/// Bar panel is on screen). The seek bar is drawn in one place, so the player
+/// bar then carries none: its row keeps the transport and the modes, and the
+/// mini player loses the scrub row and its height
+/// (`widgets::player_bar::player_bar_height`).
+#[inline]
+pub(crate) fn seek_in_pane() -> bool {
+    UI_MODE.seek_in_pane.load(Ordering::Relaxed)
+}
+
+/// Say whether a pane draws the seek bar. `Nokkvi::sync_seek_host` is the one
+/// caller: it knows when the panel's pane is on screen.
+#[inline]
+pub(crate) fn set_seek_in_pane(in_pane: bool) {
+    UI_MODE.seek_in_pane.store(in_pane, Ordering::Relaxed);
 }
 
 /// The edge of the player bar the strip mode puts the metadata strip on,

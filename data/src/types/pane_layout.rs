@@ -104,6 +104,10 @@ pub enum PanelKind {
     /// can carry: format, title, artist, album, bitrate) as a pane's panel.
     /// While its pane is drawn, no bar carries the strip.
     MetadataStrip,
+    /// The seek bar (the track the player bar carries, with the elapsed
+    /// time and the duration) as a pane's panel, as wide and as tall as its
+    /// pane. While its pane is drawn, the player bar carries no seek bar.
+    SeekBar,
     /// The player bar as a pane's panel, in place of the bar docked on an
     /// edge: it can then sit beside another pane (Track Info to its left).
     /// While a pane shows it, no docked player bar is drawn.
@@ -129,6 +133,7 @@ impl PanelKind {
             PanelKind::Lyrics => "lyrics",
             PanelKind::TrackInfo => "track-info",
             PanelKind::MetadataStrip => "metadata-strip",
+            PanelKind::SeekBar => "seek-bar",
             PanelKind::PlayerBar => "player-bar",
             PanelKind::Navigation => "navigation",
             PanelKind::Empty => "empty",
@@ -146,6 +151,7 @@ impl PanelKind {
             PanelKind::Lyrics => "Lyrics",
             PanelKind::TrackInfo => "Track Info",
             PanelKind::MetadataStrip => "Metadata Strip",
+            PanelKind::SeekBar => "Seek Bar",
             PanelKind::PlayerBar => "Player Bar",
             PanelKind::Navigation => "Navigation",
             PanelKind::Empty => "Empty",
@@ -164,6 +170,7 @@ impl PanelKind {
             "lyrics" => Some(PanelKind::Lyrics),
             "track-info" | "trackinfo" | "info" | "metadata" => Some(PanelKind::TrackInfo),
             "metadata-strip" | "metadatastrip" | "strip" => Some(PanelKind::MetadataStrip),
+            "seek-bar" | "seekbar" | "seek" => Some(PanelKind::SeekBar),
             "player-bar" | "playerbar" | "player" => Some(PanelKind::PlayerBar),
             // Not `nav`: that names the docked bar in `over(queue, nav)`.
             "navigation" | "nav-panel" | "tabs-panel" => Some(PanelKind::Navigation),
@@ -2788,6 +2795,29 @@ mod tests {
         assert_eq!(
             docked.chrome().player_bar,
             ChromeDock::Pane(PanelKind::View(PaneView::Queue), ChromeEdge::Bottom)
+        );
+    }
+
+    #[test]
+    fn the_seek_bar_panel_is_a_panel_of_its_own() {
+        let spec = "col(90, row(60, main, queue), seek-bar)";
+        let layout = PaneLayout::parse(spec).unwrap();
+        assert!(layout.contains(PanelKind::SeekBar));
+        assert_eq!(layout.to_spec(), spec);
+        assert_eq!(
+            PaneLayout::parse("col(90, main, seekbar)")
+                .unwrap()
+                .to_spec(),
+            "col(90, main, seek-bar)"
+        );
+        // Beside the player bar's own panel, and one of it like every named
+        // panel.
+        let both = PaneLayout::parse("col(80, main, row(50, player-bar, seek-bar))").unwrap();
+        assert!(both.contains(PanelKind::PlayerBar));
+        assert!(both.contains(PanelKind::SeekBar));
+        assert_eq!(
+            layout.can_place(PanelKind::SeekBar, PanelKind::Empty),
+            Err(PlaceError::AlreadyShown)
         );
     }
 

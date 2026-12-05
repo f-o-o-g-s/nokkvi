@@ -886,7 +886,10 @@ impl Nokkvi {
             // render-only override.
             layout: crate::widgets::player_bar::effective_player_bar_layout(
                 player_bar_width.map_or(self.player_bar_layout, |width| {
-                    crate::widgets::player_bar::compute_layout(width, self.player_bar_layout)
+                    crate::widgets::player_bar::compute_layout(
+                        Self::bar_fold_width(width),
+                        self.player_bar_layout,
+                    )
                 }),
             ),
             is_light_mode: crate::theme::is_light_mode(),
