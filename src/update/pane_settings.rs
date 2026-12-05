@@ -1,0 +1,466 @@
+//! The settings a pane's right-click menu lists.
+//!
+//! A pane of the pane layout lists, on its right-click menu, the settings
+//! that shape what it shows: the cover's fit on the Cover and Now Playing
+//! panes, the lyrics' look on the Lyrics pane, the visualizer's mode on the
+//! Visualizer pane, the strip's fields on the Metadata Strip pane. Each is
+//! the Settings view's own setting, global like every other, so the menu is
+//! a second door to one value:
+//!
+//! - **the words** (a row's label, a setting's choices) are read from the
+//!   Settings view's rows ([`SETTINGS_ROWS`]), never typed again here;
+//! - **the tick** is the live value the pane draws from
+//!   ([`Nokkvi::pane_setting_now`]);
+//! - **a write** goes through `handle_settings_general`, the Settings row's
+//!   own path (saved, mirrored into the theme, side effects run);
+//! - **Reset to Defaults** writes each listed setting's `default`, the value
+//!   the Settings view's own reset writes.
+//!
+//! The visualizer mode is the one listed setting with no Settings row: the
+//! player bar's button owns it, so the menu names its modes with
+//! `VisualizationMode::label` and writes through the button's path
+//! (`Nokkvi::set_visualization_mode`).
+
+use std::sync::LazyLock;
+
+use iced::Task;
+use nokkvi_data::types::{
+    pane_layout::PanelKind,
+    player_settings::{SeekbarStyle, TrackInfoDisplay, VisualizationMode},
+    settings::PersistedPlayerSettings,
+};
+use tracing::warn;
+
+use crate::{
+    Nokkvi,
+    app_message::{LayoutMessage, Message},
+    update::layout::PlayingSurface,
+    views::settings::items::{SettingItem, SettingValue},
+    widgets::context_menu::{PanelMenuEntry, PanelMenuLead},
+};
+
+/// A setting a pane's right-click menu lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneSetting {
+    /// How the Cover and Now Playing panes size the cover.
+    CoverFit,
+    LyricsAlignment,
+    LyricsWordHighlight,
+    LyricsBackdropBlur,
+    /// The visualizer's mode (Off, Bars, …): the player bar's button, not a
+    /// Settings row.
+    VisualizerMode,
+    /// The four badges of the Metadata Strip's Visible Fields row.
+    StripShowTitle,
+    StripShowArtist,
+    StripShowAlbum,
+    StripShowFormatInfo,
+    StripShowLabels,
+    StripMergedMode,
+    StripSeparator,
+    /// The look of the seek bar: the player bar's, on a Seek Bar pane.
+    SeekbarStyle,
+    /// The mini player's own, which is the one in force (and so the Seek
+    /// Bar pane's) in the Mini Player strip mode.
+    MiniSeekbarStyle,
+    /// Where the navigation is: the top bar, the sidebar, or nowhere. On no
+    /// pane's menu: the layout editor's banner lists it, so the navigation
+    /// can be hidden (and brought back) while arranging the panes.
+    NavLayout,
+}
+
+impl PaneSetting {
+    /// The setting's key in the Settings tables: a row's, or a badge's of a
+    /// row that holds several. `None` for the visualizer mode, which has no
+    /// row.
+    pub(crate) const fn settings_key(self) -> Option<&'static str> {
+        match self {
+            Self::CoverFit => Some("general.cover_pane_fit"),
+            Self::LyricsAlignment => Some("general.lyrics_alignment"),
+            Self::LyricsWordHighlight => Some("general.lyrics_word_highlight"),
+            Self::LyricsBackdropBlur => Some("general.lyrics_backdrop_blur"),
+            Self::VisualizerMode => None,
+            Self::StripShowTitle => Some("general.strip_show_title"),
+            Self::StripShowArtist => Some("general.strip_show_artist"),
+            Self::StripShowAlbum => Some("general.strip_show_album"),
+            Self::StripShowFormatInfo => Some("general.strip_show_format_info"),
+            Self::StripShowLabels => Some("general.strip_show_labels"),
+            Self::StripMergedMode => Some("general.strip_merged_mode"),
+            Self::StripSeparator => Some("general.strip_separator"),
+            Self::SeekbarStyle => Some("general.seekbar_style"),
+            Self::MiniSeekbarStyle => Some("general.mini_player_seekbar_style"),
+            Self::NavLayout => Some("general.nav_layout"),
+        }
+    }
+}
+
+/// What a pane-menu row sets its setting to, and what a setting holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneSettingValue {
+    /// One of a setting's choices, by the label its Settings row shows.
+    Choice(&'static str),
+    /// An on/off setting's state.
+    Toggle(bool),
+}
+
+/// One group of the settings a pane's menu lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PaneSettingGroup {
+    /// A setting's choices under its name, the one in force ticked.
+    Choices(PaneSetting),
+    /// On/off settings as check rows. Badges of one Settings row sit under
+    /// that row's name.
+    Checks(&'static [PaneSetting]),
+}
+
+/// The title of the Visualizer pane's group of modes. The mode has no
+/// Settings row to take a name from.
+const VISUALIZER_MODE_TITLE: &str = "Mode";
+
+/// The Settings view's Interface and Playback rows, built once: the pane
+/// menus read each listed setting's label, choices and reset value here.
+static SETTINGS_ROWS: LazyLock<Vec<SettingItem>> =
+    LazyLock::new(crate::views::settings::interface_and_playback_rows);
+
+/// The visualizer mode a fresh install starts in.
+static SHIPPED_VISUALIZER_MODE: LazyLock<VisualizationMode> =
+    LazyLock::new(|| PersistedPlayerSettings::default().visualization_mode);
+
+/// What the Settings view says of a setting.
+struct SettingWords {
+    /// The row's label, or the badge's.
+    label: &'static str,
+    /// For a badge: the label of the row it sits in.
+    row: Option<&'static str>,
+    /// The setting's choices, in the row's order; empty for an on/off one.
+    choices: &'static [&'static str],
+    /// What the row's reset writes.
+    default: Option<PaneSettingValue>,
+}
+
+/// The Settings row for `key`, or the row holding a badge with that key.
+fn settings_row_words(key: &str) -> Option<SettingWords> {
+    SETTINGS_ROWS.iter().find_map(|item| {
+        if item.key.as_ref() == key {
+            let (choices, default) = match &item.default {
+                SettingValue::Enum { val, options } => (
+                    options.as_slice(),
+                    Some(PaneSettingValue::Choice(val.as_str())),
+                ),
+                SettingValue::Bool(on) => (&[][..], Some(PaneSettingValue::Toggle(*on))),
+                // A pane menu lists choices and on/off settings only.
+                SettingValue::Float { .. }
+                | SettingValue::Int { .. }
+                | SettingValue::HexColor(_)
+                | SettingValue::ColorArray(_)
+                | SettingValue::Text(_)
+                | SettingValue::Hotkey(_)
+                | SettingValue::ToggleSet(_) => (&[][..], None),
+            };
+            return Some(SettingWords {
+                label: item.label.as_str(),
+                row: None,
+                choices,
+                default,
+            });
+        }
+        let SettingValue::ToggleSet(badges) = &item.default else {
+            return None;
+        };
+        badges
+            .iter()
+            .find(|(_, badge_key, _)| badge_key == key)
+            .map(|(label, _, on)| SettingWords {
+                label: label.as_str(),
+                row: Some(item.label.as_str()),
+                choices: &[],
+                default: Some(PaneSettingValue::Toggle(*on)),
+            })
+    })
+}
+
+fn setting_words(setting: PaneSetting) -> Option<SettingWords> {
+    // The Settings view has one Seekbar Style row, which edits the mini
+    // player's style in its mode: the rows read here are the other modes',
+    // so the mini player's takes that row's words and its own default.
+    if setting == PaneSetting::MiniSeekbarStyle {
+        let mut words = setting_words(PaneSetting::SeekbarStyle)?;
+        words.default = Some(PaneSettingValue::Choice(
+            SeekbarStyle::MINI_PLAYER_DEFAULT.as_label(),
+        ));
+        return Some(words);
+    }
+    match setting.settings_key() {
+        Some(key) => settings_row_words(key),
+        None => Some(SettingWords {
+            label: VISUALIZER_MODE_TITLE,
+            row: None,
+            choices: VisualizationMode::LABELS,
+            default: Some(PaneSettingValue::Choice(SHIPPED_VISUALIZER_MODE.label())),
+        }),
+    }
+}
+
+/// `entries` under `title`, when there is one.
+fn titled(
+    mut entries: Vec<PanelMenuEntry<Message>>,
+    title: Option<&'static str>,
+) -> Vec<PanelMenuEntry<Message>> {
+    if let (Some(title), Some(first)) = (title, entries.first_mut()) {
+        first.lead = PanelMenuLead::Title(title);
+    }
+    entries
+}
+
+impl Nokkvi {
+    /// The groups of settings `panel`'s right-click menu lists; none for a
+    /// panel that lists no setting. The one table the menu's rows and its
+    /// Reset to Defaults both read.
+    fn pane_setting_groups(panel: PanelKind) -> &'static [PaneSettingGroup] {
+        use PaneSetting as S;
+        use PaneSettingGroup::{Checks, Choices};
+        match panel {
+            // The cover's fit, on a pane that shows the cover as a picture:
+            // a Now Playing pane with Cover Art hidden has none to fit.
+            PanelKind::NowPlaying | PanelKind::Cover => {
+                let shows_cover = PlayingSurface::of_panel(panel)
+                    .is_some_and(|surface| !Self::playing_cover_hidden(surface));
+                if shows_cover {
+                    &[Choices(S::CoverFit)]
+                } else {
+                    &[]
+                }
+            }
+            PanelKind::Lyrics => &[
+                Choices(S::LyricsAlignment),
+                Choices(S::LyricsWordHighlight),
+                Choices(S::LyricsBackdropBlur),
+            ],
+            PanelKind::Visualizer => &[Choices(S::VisualizerMode)],
+            PanelKind::MetadataStrip => &[
+                Checks(&[
+                    S::StripShowTitle,
+                    S::StripShowArtist,
+                    S::StripShowAlbum,
+                    S::StripShowFormatInfo,
+                ]),
+                Checks(&[S::StripShowLabels, S::StripMergedMode]),
+                Choices(S::StripSeparator),
+            ],
+            // The style in force: the mini player has its own.
+            PanelKind::SeekBar => {
+                if crate::theme::track_info_display() == TrackInfoDisplay::MiniPlayer {
+                    &[Choices(S::MiniSeekbarStyle)]
+                } else {
+                    &[Choices(S::SeekbarStyle)]
+                }
+            }
+            // Track Info shares the strip's menu and lists none of the
+            // strip's settings: they shape the strip, not its three lines.
+            PanelKind::Main
+            | PanelKind::View(_)
+            | PanelKind::TrackInfo
+            | PanelKind::PlayerBar
+            | PanelKind::Navigation
+            | PanelKind::Empty => &[],
+        }
+    }
+
+    /// Every setting `panel`'s right-click menu lists, in menu order: what
+    /// its Reset to Defaults puts back.
+    pub(crate) fn pane_menu_settings(panel: PanelKind) -> Vec<PaneSetting> {
+        Self::pane_setting_groups(panel)
+            .iter()
+            .flat_map(|group| match group {
+                PaneSettingGroup::Choices(setting) => std::slice::from_ref(setting),
+                PaneSettingGroup::Checks(settings) => *settings,
+            })
+            .copied()
+            .collect()
+    }
+
+    /// The choices of a setting, as its Settings row lists them; empty for
+    /// an on/off setting.
+    pub(crate) fn pane_setting_choices(setting: PaneSetting) -> &'static [&'static str] {
+        setting_words(setting).map_or(&[], |words| words.choices)
+    }
+
+    /// What a setting's reset writes: the `default` of its Settings row (the
+    /// value the Settings view's own reset writes), or, for the visualizer
+    /// mode, the mode a fresh install starts in.
+    pub(crate) fn pane_setting_default(setting: PaneSetting) -> Option<PaneSettingValue> {
+        setting_words(setting).and_then(|words| words.default)
+    }
+
+    /// What a setting holds right now, read where the pane that shows it
+    /// reads it: `settings`, or the theme's mirror of it for what the
+    /// widgets draw from without view data.
+    pub(crate) fn pane_setting_now(&self, setting: PaneSetting) -> PaneSettingValue {
+        use PaneSettingValue::{Choice, Toggle};
+        match setting {
+            PaneSetting::CoverFit => Choice(crate::theme::cover_pane_fit().as_label()),
+            PaneSetting::LyricsAlignment => Choice(self.settings.lyrics_alignment.as_label()),
+            PaneSetting::LyricsWordHighlight => {
+                Choice(self.settings.lyrics_word_highlight.as_label())
+            }
+            PaneSetting::LyricsBackdropBlur => {
+                Choice(self.settings.lyrics_backdrop_blur.as_label())
+            }
+            PaneSetting::VisualizerMode => Choice(self.settings.visualization_mode.label()),
+            PaneSetting::StripShowTitle => Toggle(crate::theme::strip_show_title()),
+            PaneSetting::StripShowArtist => Toggle(crate::theme::strip_show_artist()),
+            PaneSetting::StripShowAlbum => Toggle(crate::theme::strip_show_album()),
+            PaneSetting::StripShowFormatInfo => Toggle(crate::theme::strip_show_format_info()),
+            PaneSetting::StripShowLabels => Toggle(crate::theme::strip_show_labels()),
+            PaneSetting::StripMergedMode => Toggle(crate::theme::strip_merged_mode()),
+            PaneSetting::StripSeparator => Choice(crate::theme::strip_separator().as_label()),
+            PaneSetting::SeekbarStyle => Choice(crate::theme::seekbar_style().as_label()),
+            PaneSetting::MiniSeekbarStyle => {
+                Choice(crate::theme::mini_player_seekbar_style().as_label())
+            }
+            PaneSetting::NavLayout => Choice(crate::theme::nav_layout().as_label()),
+        }
+    }
+
+    /// The settings part of `panel`'s right-click menu, as the groups
+    /// `join_panel_groups` takes: one group per setting (the badges of one
+    /// Settings row share a group), then Reset to Defaults alone. Empty for
+    /// a panel that lists no setting.
+    pub(crate) fn pane_setting_menu(&self, panel: PanelKind) -> Vec<Vec<PanelMenuEntry<Message>>> {
+        let mut groups: Vec<Vec<PanelMenuEntry<Message>>> = Self::pane_setting_groups(panel)
+            .iter()
+            .map(|group| match *group {
+                PaneSettingGroup::Choices(setting) => self.pane_choice_rows(panel, setting),
+                PaneSettingGroup::Checks(settings) => self.pane_check_rows(settings),
+            })
+            .filter(|group| !group.is_empty())
+            .collect();
+        if !groups.is_empty() {
+            groups.push(vec![PanelMenuEntry::reset_to_defaults(Message::Layout(
+                LayoutMessage::ResetPaneSettings(panel),
+            ))]);
+        }
+        groups
+    }
+
+    /// A setting's choices as check rows under its name, the one in force
+    /// ticked.
+    fn pane_choice_rows(
+        &self,
+        panel: PanelKind,
+        setting: PaneSetting,
+    ) -> Vec<PanelMenuEntry<Message>> {
+        // The cover's fit keeps the rows its panes have always listed.
+        if setting == PaneSetting::CoverFit {
+            return Self::cover_fit_rows();
+        }
+        let Some(words) = setting_words(setting) else {
+            return Vec::new();
+        };
+        let now = self.pane_setting_now(setting);
+        let entries = words
+            .choices
+            .iter()
+            .map(|&choice| {
+                let value = PaneSettingValue::Choice(choice);
+                PanelMenuEntry::check(
+                    choice,
+                    now == value,
+                    Message::Layout(LayoutMessage::SetPaneSetting(setting, value)),
+                )
+            })
+            .collect();
+        // "Lyrics: Alignment" is "Alignment" on the Lyrics pane's own menu.
+        let title = words
+            .label
+            .strip_prefix(panel.label())
+            .and_then(|rest| rest.strip_prefix(": "))
+            .unwrap_or(words.label);
+        titled(entries, Some(title))
+    }
+
+    /// On/off settings as check rows, each sending the other state. The
+    /// badges of one Settings row go under that row's name.
+    fn pane_check_rows(&self, settings: &[PaneSetting]) -> Vec<PanelMenuEntry<Message>> {
+        let mut title = None;
+        let entries = settings
+            .iter()
+            .filter_map(|&setting| {
+                let words = setting_words(setting)?;
+                title = title.or(words.row);
+                let on = self.pane_setting_now(setting) == PaneSettingValue::Toggle(true);
+                Some(PanelMenuEntry::check(
+                    words.label,
+                    on,
+                    Message::Layout(LayoutMessage::SetPaneSetting(
+                        setting,
+                        PaneSettingValue::Toggle(!on),
+                    )),
+                ))
+            })
+            .collect();
+        titled(entries, title)
+    }
+
+    /// A row of a pane's menu set `setting`: close the menu and write it.
+    pub(crate) fn handle_set_pane_setting(
+        &mut self,
+        setting: PaneSetting,
+        value: PaneSettingValue,
+    ) -> Task<Message> {
+        self.open_menu = None;
+        self.write_pane_setting(setting, value)
+    }
+
+    /// A pane menu's Reset to Defaults: every setting `panel`'s menu lists
+    /// goes back to its default, each through its own write path. A setting
+    /// already there is left alone, as the Settings view's reset leaves it.
+    pub(crate) fn handle_reset_pane_settings(&mut self, panel: PanelKind) -> Task<Message> {
+        self.open_menu = None;
+        let mut tasks = Vec::new();
+        for setting in Self::pane_menu_settings(panel) {
+            let Some(default) = Self::pane_setting_default(setting) else {
+                continue;
+            };
+            if self.pane_setting_now(setting) != default {
+                tasks.push(self.write_pane_setting(setting, default));
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    /// Write one listed setting: through `handle_settings_general` for a
+    /// Settings row (saved, mirrored into the theme the panes draw from and
+    /// its side effects run, on this frame), through the player bar
+    /// button's path for the visualizer mode.
+    fn write_pane_setting(
+        &mut self,
+        setting: PaneSetting,
+        value: PaneSettingValue,
+    ) -> Task<Message> {
+        let Some(key) = setting.settings_key() else {
+            let mode = match value {
+                PaneSettingValue::Choice(label) => VisualizationMode::from_label(label),
+                PaneSettingValue::Toggle(_) => None,
+            };
+            return match mode {
+                Some(mode) => self.set_visualization_mode(mode),
+                None => {
+                    warn!(" [LAYOUT] {value:?} is no visualizer mode");
+                    Task::none()
+                }
+            };
+        };
+        let value = match value {
+            PaneSettingValue::Choice(label) => SettingValue::Enum {
+                val: label.to_string(),
+                options: Self::pane_setting_choices(setting).to_vec(),
+            },
+            PaneSettingValue::Toggle(on) => SettingValue::Bool(on),
+        };
+        // The Settings rows show the same value: rebuild them on the next
+        // visit.
+        self.settings_page.config_dirty = true;
+        self.handle_settings_general(key.to_string(), value)
+    }
+}

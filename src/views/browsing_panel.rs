@@ -85,9 +85,13 @@ impl BrowsingPanel {
         &self,
         similar_source: Option<&crate::state::SimilarSource>,
         is_editing: bool,
+        allowed: impl Fn(BrowsingView) -> bool,
     ) -> Element<'_, BrowsingPanelMessage> {
         let tabs = BrowsingView::ALL
             .iter()
+            // A tab whose view is on screen in a pane of the layout already
+            // (`Nokkvi::browsing_tab_allowed`).
+            .filter(|&&view| allowed(view))
             // Hide "Similar" while editing a playlist: the editor's track menu
             // offers no "Find Similar", so the tab has no way to be populated
             // from here (it only ever shows its empty prompt). The panel always

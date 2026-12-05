@@ -14,8 +14,14 @@ use crate::{
 
 impl Nokkvi {
     pub(crate) fn handle_window_resized(&mut self, width: f32, height: f32) -> Task<Message> {
+        // A window that grows back to the pane layout's size uncovers its
+        // panes (`layout_fits`), and their views load like any that come on
+        // screen.
+        let before = self.on_screen();
         self.window.width = width;
         self.window.height = height;
+        // The panes are read below: fit them to their minimums at this size.
+        self.fit_panes();
         // Anchored overlays (context menus, checkbox dropdowns) point at
         // pixel positions captured pre-resize; close them so they don't end
         // up in the wrong spot.
@@ -24,17 +30,22 @@ impl Nokkvi {
         // Recompute the player bar's responsive layout with per-mode
         // hysteresis. Done here (not in view()) so view() stays pure — it
         // just reads the already-computed layout off self.
-        self.player_bar_layout =
-            crate::widgets::player_bar::compute_layout(width, self.player_bar_layout);
+        self.player_bar_layout = crate::widgets::player_bar::compute_layout(
+            Self::bar_fold_width(width),
+            self.player_bar_layout,
+        );
 
         // Recompute dynamic slot count for the new window size and sync it
         // to every view's SlotListView. Without this, prefetch_indices() uses
         // a stale slot_count (default 9) and under-fetches artwork for tall windows.
         self.resync_slot_counts();
 
-        // Re-prefetch mini artwork for the active view since more slots may
-        // now be visible.
-        self.prefetch_viewport_artwork()
+        // Re-prefetch mini artwork for the views on screen since more slots
+        // may now be visible.
+        let uncovered = self.came_on_screen_task(&before, None);
+        // The layout rules read the new size once it has stopped changing.
+        let ruled = self.auto_layout_timer();
+        Task::batch([uncovered, self.prefetch_on_screen_artwork(), ruled])
     }
 
     /// Recompute every page's stored `slot_count` so it equals the count the
@@ -74,7 +85,7 @@ impl Nokkvi {
         let queue_chrome =
             crate::views::queue::view::queue_effective_chrome(&self.queue_chrome_inputs());
         self.queue_page.common.slot_list.slot_count =
-            SlotListConfig::with_dynamic_slots(window_height, queue_chrome).slot_count;
+            SlotListConfig::with_dynamic_slots(self.queue_pane_height(), queue_chrome).slot_count;
 
         // The playlist editor is NOT one of the pooled pages: it renders in
         // place of the view header (its edit bar instead) at the narrower
@@ -103,8 +114,20 @@ impl Nokkvi {
         }
     }
 
-    /// Prefetch mini artwork for whatever slots are currently visible in the
-    /// active view, plus the centered slot's large artwork. Called on window
+    /// [`Self::prefetch_view_artwork`] for every view on screen: the one
+    /// filling the content area, or each pane's. For the edges that resize
+    /// them all at once (the window, the pane layout).
+    pub(crate) fn prefetch_on_screen_artwork(&mut self) -> Task<Message> {
+        let tasks: Vec<Task<Message>> = self
+            .views_on_screen()
+            .into_iter()
+            .map(|view| self.prefetch_view_artwork(view))
+            .collect();
+        Task::batch(tasks)
+    }
+
+    /// Prefetch mini artwork for whatever slots are currently visible in
+    /// `view`, plus the centered slot's large artwork. Called on window
     /// resize (slot_count change), on view switch, and on every roulette tick
     /// once the spin advances to a new offset (throttled at the call site).
     ///
@@ -114,13 +137,13 @@ impl Nokkvi {
     /// Albums/Artists/Songs/Queue would show whatever was cached when the
     /// spin started, since their normal-flow `LoadLargeArtwork` is wired to
     /// `NavigateUp/Down`/`SetOffset` actions, not to viewport prefetch.
-    pub(crate) fn prefetch_viewport_artwork(&mut self) -> Task<Message> {
+    pub(crate) fn prefetch_view_artwork(&mut self, view: View) -> Task<Message> {
         let shell = match &self.app_service {
             Some(s) => s,
             None => return Task::none(),
         };
 
-        match self.current_view {
+        match view {
             View::Albums => {
                 let albums_vm = shell.albums().clone();
                 let gate = ArtworkGate::new(&self.artwork);
@@ -233,7 +256,7 @@ impl Nokkvi {
     /// `SetOffset` action emits. Returns `None` when the view doesn't have
     /// a per-slot large-artwork concept (Genres/Playlists drive their
     /// collage panel through a separate `LoadArtwork` action that
-    /// `prefetch_viewport_artwork` re-synthesizes via `SetOffset`), when
+    /// `prefetch_view_artwork` re-synthesizes via `SetOffset`), when
     /// the centered item's artwork is already cached (the Albums and Artists
     /// arms still start their info settle timer then), or when there is no
     /// active session.
@@ -273,6 +296,11 @@ impl Nokkvi {
                 ))))
             }
             View::Queue => {
+                // A queue that is the list alone (in a pane beside other
+                // panes) has no panel to draw a full-size cover in.
+                if !self.queue_has_artwork_panel() {
+                    return None;
+                }
                 // queue/view.rs falls back to the centered song's artwork
                 // whenever the playing song's isn't cached, so we always
                 // want the centered slot's large artwork ready (matches
@@ -372,7 +400,7 @@ impl Nokkvi {
     /// `ArtworkMessage::Loaded`.
     ///
     /// Shared by: `handle_artists_loaded`, `handle_artists` (slot list change),
-    /// and `prefetch_viewport_artwork` (window resize / view switch).
+    /// and `prefetch_view_artwork` (window resize / view switch).
     pub(crate) fn prefetch_artist_mini_artwork_tasks(&mut self) -> Task<Message> {
         let albums_vm = match self.app_service.as_ref() {
             Some(svc) => svc.albums().clone(),

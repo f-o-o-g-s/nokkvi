@@ -142,6 +142,18 @@
 //! | `switch-view` | act_str   | `{"view":name}`; arg `view`, any name that     |
 //! |               |           | `switchable_view_names()` yields (`--help`     |
 //! |               |           | lists them). Invalid → `invalid_args`.         |
+//! | `layout`      | act_str   | `{layout,editing,active,focus,main,panes:[..]}`|
+//! |               |           | arg `layout`: a built-in layout's key, a spec  |
+//! |               |           | (`row(60, main, queue)`), `edit` (toggle the   |
+//! |               |           | editor) or `show`. Each pane lists its panel,  |
+//! |               |           | view, focus and window rectangle; `panes` is   |
+//! |               |           | empty while one view fills the content area.   |
+//! |               |           | `unavailable` on Login; a spec that can't be   |
+//! |               |           | read → `invalid_args` with the reason.         |
+//! | `focus-pane`  | act_str   | the `layout` reply; arg `direction`: `left`,   |
+//! |               |           | `right`, `up`, `down` (the Ctrl+Arrow keys).   |
+//! | `pane-tab`    | act_str   | the `layout` reply; arg `direction`: `next`,   |
+//! |               |           | `prev` (Ctrl+Tab, Ctrl+Shift+Tab).             |
 //! | `nav-up`      | act       | `{"ok":true}`; move focused list up (async). ‡ |
 //! | `nav-down`    | act       | `{"ok":true}`; move focused list down (async).‡|
 //! | `enter`       | act       | `{"ok":true}`; activate centered item. ‡       |
@@ -652,6 +664,97 @@ define_commands! {
         let task = Task::done(Message::Navigation(NavigationMessage::SwitchView(view)));
         Ok((task, json!({ "view": raw })))
     }), help ("<v>", "Switch the top pane to <v>");
+    // The pane layout. `show` reads it, `edit` toggles the layout editor, and
+    // anything else is a built-in layout's key or a spec. The reply lists each
+    // pane with its rectangle in window coordinates.
+    "layout"      => act_str ("layout", |app: &mut Nokkvi, raw: &str| {
+        if app.screen != Screen::Home {
+            return Err(("unavailable", "the layout needs a signed-in session".to_string()));
+        }
+        let wanted = raw.trim();
+        // `save <name>` keeps the layout on screen under a name, `delete
+        // <name>` forgets one; a refused name is the caller's error.
+        if let Some(name) = wanted.strip_prefix("save ") {
+            let stored = app.save_layout_as(name).ok_or_else(|| {
+                ("invalid_args", format!("can't save a layout as {:?}", name.trim()))
+            })?;
+            let mut reply = app.pane_layout_json();
+            reply["saved_as"] = json!(stored);
+            return Ok((Task::none(), reply));
+        }
+        if let Some(name) = wanted.strip_prefix("delete ") {
+            if !app.delete_saved_layout(name) {
+                return Err((
+                    "invalid_args",
+                    format!("no saved layout is named {:?}", name.trim()),
+                ));
+            }
+            return Ok((Task::none(), app.pane_layout_json()));
+        }
+        // `rule <conditions>: <name>` adds a size rule (in place of one with
+        // the same conditions); `rule clear <name>` drops that layout's.
+        if let Some(rule) = wanted.strip_prefix("rule ") {
+            let mut rules = app.layout_rules();
+            let changed = match rule.trim().strip_prefix("clear ") {
+                Some(name) => rules.clear(name),
+                None => rules.put_entry(rule),
+            };
+            if !changed {
+                return Err((
+                    "invalid_args",
+                    format!("not a layout rule, or no rule to clear: {:?}", rule.trim()),
+                ));
+            }
+            app.store_layout_rules(&rules);
+            let task = app.settle_auto_layout();
+            return Ok((task, app.pane_layout_json()));
+        }
+        let task = match wanted {
+            "show" | "list" => Task::none(),
+            "edit" => app.handle_toggle_layout_editor(),
+            wanted => {
+                let layout = app
+                    .layout_named(wanted)
+                    .map_err(|error| ("invalid_args", error.to_string()))?;
+                app.apply_pane_layout(&layout)
+            }
+        };
+        Ok((task, app.pane_layout_json()))
+    }), help ("<l>", "Set the pane layout: classic, queue-side, now-playing-side,\nstack, columns, browser, stage or blank (one empty pane); the name of a\nlayout you saved (save <name> keeps the one on screen, delete <name>\nforgets one; rule 'w<=900: <name>' uses it at that window size, rule clear\n<name> stops); a spec like 'row(60, main, queue)',\nwhere tabs(lyrics, *cover, albums) puts panels in one pane as tabs and over(<pane>, player-bar), under(<pane>, nav) or\nright(<pane>, side-nav) docks a bar on a pane's edge (around the\nwhole spec: the window's edge);\n'edit' opens the layout editor, 'show' prints the layout");
+    // Move the keyboard to the pane next to the focused one (the Ctrl+Arrow keys).
+    "focus-pane"  => act_str ("direction", |app: &mut Nokkvi, raw: &str| {
+        use iced::widget::pane_grid::Direction;
+        let direction = match raw.trim() {
+            "left" => Direction::Left,
+            "right" => Direction::Right,
+            "up" => Direction::Up,
+            "down" => Direction::Down,
+            other => {
+                return Err((
+                    "invalid_args",
+                    format!("unknown direction: {other} (left, right, up or down)"),
+                ));
+            }
+        };
+        let task = app.handle_layout(crate::app_message::LayoutMessage::FocusNeighbour(direction));
+        Ok((task, app.pane_layout_json()))
+    }), help ("<d>", "Move the keyboard to the pane left, right, up or down\nof the focused one (pane layouts)");
+    // Step through the tabs of a pane that holds several panels (Ctrl+Tab).
+    "pane-tab"    => act_str ("direction", |app: &mut Nokkvi, raw: &str| {
+        let forward = match raw.trim() {
+            "next" => true,
+            "prev" | "previous" => false,
+            other => {
+                return Err((
+                    "invalid_args",
+                    format!("unknown direction: {other} (next or prev)"),
+                ));
+            }
+        };
+        let task = app.handle_layout(crate::app_message::LayoutMessage::CycleTab(forward));
+        Ok((task, app.pane_layout_json()))
+    }), help ("<d>", "Show the next or prev tab of a pane that holds several
+panels (pane layouts)");
     // Slot-list navigation — the in-app Backspace/Tab/Enter hotkeys, exposed so
     // a WM keybind or script can drive the focused list without focusing the
     // window. Routed through Message::SlotList so the existing handler resolves
@@ -947,7 +1050,10 @@ pub(super) fn key_gate_instead(
         return (!routed_to_modal).then(|| (Task::none(), idle));
     }
     if !app.theater.active {
-        return None;
+        // No pane shows the focused view (a layout without a main pane):
+        // the verb does nothing, as its key does.
+        let blind = crate::update::layout::needs_a_drawn_list(twin) && !app.keyboard_has_list();
+        return blind.then(|| (Task::none(), idle));
     }
     match app.theater_key_policy_here(twin) {
         TheaterKeyPolicy::ExitOnly => {

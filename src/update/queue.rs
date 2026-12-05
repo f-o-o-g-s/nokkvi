@@ -170,7 +170,7 @@ impl Nokkvi {
                 // lock, so it identifies the right duplicate even across the
                 // post-reload re-stamp.
                 if self.settings.auto_follow_playing
-                    && self.current_view == View::Queue
+                    && self.view_on_screen(View::Queue)
                     && let Some(entry_id) = self.queue_current.entry_id
                 {
                     tasks.push(Task::done(Message::Queue(
@@ -996,8 +996,12 @@ impl Nokkvi {
             queued_ids = queued;
             tasks.extend(prefetch);
 
-            // Load large artwork for center song
-            if let Some(center_idx) = self.queue_page.common.get_center_item_index(total)
+            // Load large artwork for center song, where the queue has a
+            // panel to show it in: a queue that is the list alone (in a pane
+            // beside other panes) would fetch a full-size cover per step for
+            // nothing.
+            if self.queue_has_artwork_panel()
+                && let Some(center_idx) = self.queue_page.common.get_center_item_index(total)
                 && let Some(key) = rows.get(center_idx).and_then(|song| song.cover_key(mode))
             {
                 // A step: through the big panel's gate, cached rows included,

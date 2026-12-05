@@ -11,11 +11,11 @@ use crate::{
         hotkey_config::{HotkeyAction, HotkeyConfig, KeyCombo},
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
-            EnterBehavior, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsWordHighlight,
-            NavDisplayMode, NavLayout, NormalizationLevel, RatingReminderTrigger, RoundedMode,
-            SlotRowHeight, SongChangeNotification, StreamFormat, StreamMaxBitrate,
-            StripClickAction, TheaterControls, TrackArtwork, TrackInfoDisplay,
-            VolumeNormalizationMode,
+            CoverPaneFit, EnterBehavior, LyricsAlignment, LyricsBackdropBlur, LyricsMode,
+            LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel,
+            RatingReminderTrigger, RoundedMode, SlotRowHeight, SongChangeNotification,
+            StreamFormat, StreamMaxBitrate, StripClickAction, TheaterControls, TrackArtwork,
+            TrackInfoDisplay, VolumeNormalizationMode,
         },
         queue::{QueueSortPreferences, SortPreferences},
         queue_sort_mode::QueueSortMode,
@@ -785,6 +785,36 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_nav_hidden_items(&mut self, hidden: Vec<String>) -> Result<()> {
+        self.settings.player.nav_hidden_items = hidden;
+        self.save()
+    }
+
+    pub fn set_pane_layout(&mut self, spec: String) -> Result<()> {
+        self.settings.player.pane_layout = spec;
+        self.save()
+    }
+
+    pub fn set_saved_layouts(&mut self, entries: Vec<String>) -> Result<()> {
+        self.settings.player.saved_layouts = entries;
+        self.save()
+    }
+
+    pub fn set_layout_rules(&mut self, entries: Vec<String>) -> Result<()> {
+        self.settings.player.layout_rules = entries;
+        self.save()
+    }
+
+    pub fn set_lock_pane_sizes(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.lock_pane_sizes = enabled;
+        self.save()
+    }
+
+    pub fn set_nav_menu_at_end(&mut self, at_end: bool) -> Result<()> {
+        self.settings.player.nav_menu_at_end = at_end;
+        self.save()
+    }
+
     pub fn set_mini_player_show_volume(&mut self, enabled: bool) -> Result<()> {
         self.settings.player.mini_player_show_volume = enabled;
         self.save()
@@ -922,6 +952,11 @@ impl SettingsManager {
 
     pub fn set_artwork_cover(&mut self, cover: ArtworkCover) -> Result<()> {
         self.settings.player.artwork_cover = cover;
+        self.save()
+    }
+
+    pub fn set_cover_pane_fit(&mut self, fit: CoverPaneFit) -> Result<()> {
+        self.settings.player.cover_pane_fit = fit;
         self.save()
     }
 
@@ -1729,7 +1764,13 @@ mod sentinel_roundtrip_tests {
             scrollbar_visibility: crate::types::player_settings::ScrollbarVisibility::Hidden, // default Always
             icon_set: crate::types::player_settings::IconSet::Lucide, // default Phosphor
             nav_tab_order: vec!["radio".to_string(), "queue".to_string()], // default empty
+            nav_hidden_items: vec!["genres".to_string(), "harbour".to_string()], // default empty
             number_keys_follow_tab_order: true,                       // default false
+            pane_layout: "row(62, main, queue)".to_string(),          // default empty
+            saved_layouts: vec!["Desk: row(62, main, queue)".to_string()], // default empty
+            layout_rules: vec!["w<=900: Desk".to_string()],           // default empty
+            lock_pane_sizes: true,                                    // default false
+            nav_menu_at_end: true,                                    // default false
 
             // Playback / crossfade
             crossfade_enabled: true,                          // default false
@@ -1913,6 +1954,7 @@ mod sentinel_roundtrip_tests {
             artwork_column_mode: ArtworkColumnMode::AlwaysStretched, // default Auto
             artwork_column_stretch_fit: ArtworkStretchFit::Fill,     // default Cover
             artwork_cover: ArtworkCover::HideEverywhere,             // default Show
+            cover_pane_fit: CoverPaneFit::Stretch,                   // default Native
             theater_controls: TheaterControls::AlwaysHidden,         // default AutoHide
             theater_window_fullscreen: true,                         // default false
             artwork_column_width_pct: 0.6543,
@@ -3207,6 +3249,10 @@ q = 2
             "interface.font_family",
             "interface.artwork_column_width_pct",
             "interface.nav_tab_order",
+            "interface.nav_hidden_items",
+            "interface.pane_layout",
+            "interface.saved_layouts",
+            "interface.layout_rules",
             "playback.visualization_mode",
             "playback.sound_effects_enabled",
             "playback.sfx_volume",
@@ -3285,6 +3331,20 @@ q = 2
             out.nav_tab_order, src.nav_tab_order,
             "nav_tab_order residual"
         );
+        // nav_hidden_items (Vec<String>, Interface).
+        assert_eq!(
+            out.nav_hidden_items, src.nav_hidden_items,
+            "nav_hidden_items residual"
+        );
+        // pane_layout (String, Interface).
+        assert_eq!(out.pane_layout, src.pane_layout, "pane_layout residual");
+        // saved_layouts (Vec<String>, Interface).
+        assert_eq!(
+            out.saved_layouts, src.saved_layouts,
+            "saved_layouts residual"
+        );
+        // layout_rules (Vec<String>, Interface).
+        assert_eq!(out.layout_rules, src.layout_rules, "layout_rules residual");
         // 3. visualization_mode (Copy enum, Playback).
         assert_eq!(
             out.visualization_mode, src.visualization_mode,

@@ -1116,7 +1116,7 @@ impl Nokkvi {
                 // Theater Mode shows the playing cover full-window, and only
                 // the Queue's centered-row prefetch loads large art; load the
                 // landed album's large cover here while theater is active.
-                if self.theater.active
+                if (self.theater.active || self.playing_art_panel_on_screen())
                     && let Some(task) = self.theater_large_art_task()
                 {
                     tasks.push(task);
@@ -1330,6 +1330,12 @@ impl Nokkvi {
         // follows the transport and the play cursor this tick just applied:
         // warm the centred row's cover when it changed under it.
         if let Some(task) = self.instant_mix_cover_tick() {
+            tasks.push(task);
+        }
+
+        // The Track Info panel lists the playing song's details: ask for
+        // them when the song changed under it or the panel just got room.
+        if let Some(task) = self.track_info_tick() {
             tasks.push(task);
         }
 
@@ -1569,7 +1575,7 @@ impl Nokkvi {
         // Focus by per-row entry_id (drift-immune across the
         // optimistic-mutation window — see QueueAction::FocusOnSong).
         if let Some(entry_id) = current_entry_id
-            && self.current_view == View::Queue
+            && self.view_on_screen(View::Queue)
             && self.settings.auto_follow_playing
         {
             trace!(
@@ -1956,7 +1962,7 @@ impl Nokkvi {
             let mut tasks = vec![];
 
             // Auto follow for Radios page
-            if self.current_view == crate::View::Radios && self.settings.auto_follow_playing {
+            if self.view_on_screen(crate::View::Radios) && self.settings.auto_follow_playing {
                 tasks.push(Task::done(Message::Radios(
                     crate::views::RadiosMessage::FocusCurrentPlaying(station_id),
                 )));
@@ -2457,10 +2463,21 @@ impl Nokkvi {
     }
 
     pub(crate) fn handle_cycle_visualization(&mut self) -> Task<Message> {
-        let prev = self.settings.visualization_mode;
-        self.settings.visualization_mode = prev.next();
+        self.set_visualization_mode(self.settings.visualization_mode.next())
+    }
 
-        let mode = self.settings.visualization_mode;
+    /// Switch the visualizer to `mode`, on this frame, and save it: the one
+    /// writer behind the player bar's button, its key and the Visualizer
+    /// pane's menu. Nothing for the mode already in force.
+    pub(crate) fn set_visualization_mode(
+        &mut self,
+        mode: nokkvi_data::types::player_settings::VisualizationMode,
+    ) -> Task<Message> {
+        let prev = self.settings.visualization_mode;
+        if prev == mode {
+            return Task::none();
+        }
+        self.settings.visualization_mode = mode;
         self.milkdrop_mode_edge(prev, mode);
         let active = self.visualizer_feed_wanted();
 
@@ -2930,9 +2947,9 @@ impl Nokkvi {
     /// song's, Theater's large one). The accent, MilkDrop and the lyrics
     /// frost follow on the tick, through the new cover key.
     pub(crate) fn track_artwork_changed(&mut self) -> Task<Message> {
-        let mut tasks = vec![self.prefetch_viewport_artwork()];
+        let mut tasks = vec![self.prefetch_on_screen_artwork()];
         tasks.extend(self.now_playing_warm_task());
-        if self.theater.active {
+        if self.theater.active || self.playing_art_panel_on_screen() {
             tasks.extend(self.theater_large_art_task());
         }
         Task::batch(tasks)
@@ -2982,6 +2999,9 @@ impl Nokkvi {
         &mut self,
         mut settings: crate::app_message::LivePlayerSettings,
     ) -> Task<Message> {
+        // What the pane layout shows before this load changes anything
+        // (`pane_layout_setting_loaded`).
+        let panes_before = self.on_screen();
         // Also runs on every config hot reload: the edge compares against the
         // previous mode, so re-delivering the same one fires nothing. The mode
         // is written ahead of the wholesale `self.settings` replacement below
@@ -3070,6 +3090,8 @@ impl Nokkvi {
         let previous_track_artwork = self.settings.track_artwork;
         let previous_rec_sources = self.rec_sources();
         self.settings = settings.clone();
+        // A hand edit of `nav_hidden_items` can hide an item mid-use.
+        self.settle_hidden_nav_items();
         let rec_sources_task = self.rec_sources_changed(previous_rec_sources);
         self.artists_page
             .set_grouping(self.settings.group_artist_albums, &self.library.artists);
@@ -3149,6 +3171,7 @@ impl Nokkvi {
 
         // Apply start_view on first load (one-shot: only before first application)
         let mut start_view_task = Task::none();
+        let session_start = !self.start_view_applied;
         if !self.start_view_applied {
             self.start_view_applied = true;
             // Unknown / ineligible names fall back to Queue.
@@ -3183,6 +3206,12 @@ impl Nokkvi {
                     Task::batch([start_view_task, Task::done(Message::LoadPlaylists)]);
             }
         }
+        // The pane layout, after the start view: a start view the layout pins
+        // takes the keyboard in its own pane, and the main pane shows (and
+        // loads) another. Also runs on a config hot reload.
+        let pane_layout_task =
+            self.pane_layout_setting_loaded(&settings.pane_layout, session_start, panes_before);
+        self.sync_main_view();
 
         // Apply settings to engines
         self.sfx_engine
@@ -3273,6 +3302,7 @@ impl Nokkvi {
         crate::theme::set_artwork_column_mode(settings.artwork_column_mode);
         crate::theme::set_artwork_column_stretch_fit(settings.artwork_column_stretch_fit);
         crate::theme::set_artwork_cover(settings.artwork_cover);
+        crate::theme::set_cover_pane_fit(settings.cover_pane_fit);
         crate::theme::set_artwork_column_width_pct(settings.artwork_column_width_pct);
         crate::theme::set_artwork_auto_max_pct(settings.artwork_auto_max_pct);
         crate::theme::set_artwork_vertical_height_pct(settings.artwork_vertical_height_pct);
@@ -3307,6 +3337,7 @@ impl Nokkvi {
 
         Task::batch([
             start_view_task,
+            pane_layout_task,
             crossfade_task,
             active_playlist_cover_task,
             lyrics_task,

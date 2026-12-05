@@ -224,8 +224,21 @@ mod nav_focus {
     use crate::{
         View,
         update::hotkeys::navigation::{NavFocusKey, nav_focus_key},
-        widgets::nav_bar::{NavFocus, NavTabOrder, NavView},
+        widgets::nav_bar::{NavFocus, NavHidden, NavItem, NavTabOrder, NavView},
     };
+
+    /// The highlight's ring for `order` with nothing hidden.
+    fn ring(order: &NavTabOrder) -> Vec<NavFocus> {
+        let hidden = NavHidden::default();
+        NavFocus::ring(&order.shown(&hidden), &hidden)
+    }
+
+    /// Hides `items` in both bars, as their Settings badges do.
+    fn hide(app: &mut crate::Nokkvi, items: &[NavItem]) {
+        for item in items {
+            app.set_nav_item_hidden(*item, true);
+        }
+    }
 
     /// Runs `check` with the nav layout set to `layout` (`NavLayoutGuard`).
     fn with_layout(layout: NavLayout, check: impl FnOnce()) {
@@ -456,7 +469,7 @@ mod nav_focus {
 
     #[test]
     fn the_highlight_stops_at_either_end() {
-        let order = NavTabOrder::default();
+        let order = ring(&NavTabOrder::default());
         assert_eq!(
             NavFocus::Tab(NavView::Queue).step(false, &order),
             NavFocus::Tab(NavView::Queue)
@@ -475,7 +488,8 @@ mod nav_focus {
     #[test]
     fn the_highlight_walks_the_tabs_in_their_dragged_order() {
         // Radio dragged to the front: Radio, Queue, Albums, …, Playlists.
-        let order = NavTabOrder::default().moved(NavView::Radios, 0);
+        let order =
+            ring(&NavTabOrder::default().moved_shown(NavView::Radios, 0, &NavHidden::default()));
         assert_eq!(
             NavFocus::Tab(NavView::Radios).step(true, &order),
             NavFocus::Tab(NavView::Queue)
@@ -490,23 +504,133 @@ mod nav_focus {
         );
     }
 
+    /// Albums and the Harbour button hidden: the arrows step over Albums, and
+    /// the last tab is the end of the bar.
+    #[test]
+    fn the_arrows_skip_hidden_tabs_and_a_hidden_harbour() {
+        with_layout(NavLayout::Top, || {
+            let mut app = home_app(View::Queue);
+            hide(&mut app, &[NavItem::Tab(NavView::Albums), NavItem::Harbour]);
+            menu(&mut app);
+            assert_eq!(app.nav_focus, Some(NavFocus::Tab(NavView::Queue)));
+            named(&mut app, Named::ArrowRight);
+            assert_eq!(app.nav_focus, Some(NavFocus::Tab(NavView::Artists)));
+            named(&mut app, Named::ArrowLeft);
+            assert_eq!(app.nav_focus, Some(NavFocus::Tab(NavView::Queue)));
+            for _ in 0..9 {
+                named(&mut app, Named::ArrowRight);
+            }
+            assert_eq!(app.nav_focus, Some(NavFocus::Tab(NavView::Radios)));
+            named(&mut app, Named::Enter);
+            assert_eq!(app.current_view, View::Radios);
+        });
+    }
+
+    /// A view whose own item the bar does not draw starts the highlight on
+    /// the bar's first item, in the user's order.
+    #[test]
+    fn menu_on_a_view_whose_item_is_hidden_starts_on_the_first_item() {
+        with_layout(NavLayout::Top, || {
+            let mut app = home_app(View::Genres);
+            app.settings.nav_tab_order = vec!["songs".to_string()];
+            hide(&mut app, &[NavItem::Tab(NavView::Genres)]);
+            menu(&mut app);
+            assert_eq!(app.nav_focus, Some(NavFocus::Tab(NavView::Songs)));
+            // Every other item is one way from there.
+            named(&mut app, Named::ArrowRight);
+            assert_eq!(app.nav_focus, Some(NavFocus::Tab(NavView::Queue)));
+
+            // The Harbour view with its button hidden.
+            let mut app = home_app(View::Harbour);
+            hide(&mut app, &[NavItem::Harbour]);
+            menu(&mut app);
+            assert_eq!(app.nav_focus, Some(NavFocus::Tab(NavView::Queue)));
+
+            // Settings stands for the Queue tab; hidden, the first that shows.
+            let mut app = home_app(View::Settings);
+            hide(&mut app, &[NavItem::Tab(NavView::Queue)]);
+            menu(&mut app);
+            assert_eq!(app.nav_focus, Some(NavFocus::Tab(NavView::Albums)));
+        });
+    }
+
+    #[test]
+    fn with_every_tab_hidden_the_highlight_is_the_harbour_button() {
+        with_layout(NavLayout::Side, || {
+            let mut app = home_app(View::Albums);
+            hide(&mut app, &NavView::ALL.map(NavItem::Tab));
+            menu(&mut app);
+            assert_eq!(app.nav_focus, Some(NavFocus::Harbour));
+            named(&mut app, Named::ArrowUp);
+            named(&mut app, Named::ArrowDown);
+            assert_eq!(app.nav_focus, Some(NavFocus::Harbour));
+            named(&mut app, Named::Enter);
+            assert_eq!(app.current_view, View::Harbour);
+        });
+    }
+
+    #[test]
+    fn menu_with_nothing_to_highlight_says_so() {
+        with_layout(NavLayout::Top, || {
+            let mut app = home_app(View::Albums);
+            hide(&mut app, &NavView::ALL.map(NavItem::Tab));
+            hide(&mut app, &[NavItem::Harbour]);
+            menu(&mut app);
+            assert_eq!(app.nav_focus, None);
+            let toast = app.toast.toasts.back().map(|t| t.message.clone());
+            assert_eq!(
+                toast.as_deref(),
+                Some(
+                    "Nothing to highlight: every tab and the Harbour button are hidden \
+                     (Settings → Interface → Navigation)"
+                )
+            );
+        });
+    }
+
+    /// Hiding the highlighted item takes the highlight with it.
+    #[test]
+    fn hiding_the_highlighted_item_drops_the_highlight() {
+        with_layout(NavLayout::Top, || {
+            let mut app = home_app(View::Albums);
+            menu(&mut app);
+            hide(&mut app, &[NavItem::Tab(NavView::Songs)]);
+            assert_eq!(
+                app.nav_focus,
+                Some(NavFocus::Tab(NavView::Albums)),
+                "another item's highlight stays"
+            );
+            hide(&mut app, &[NavItem::Tab(NavView::Albums)]);
+            assert_eq!(app.nav_focus, None);
+        });
+    }
+
     #[test]
     fn each_bar_runs_along_its_own_arrows() {
         use NavFocusKey::{Leave, Move, Open, Stay};
-        let top = |k| nav_focus_key(k, false);
+        let top = |k| nav_focus_key(k, false, false);
         assert_eq!(top(Named::ArrowLeft), Some(Move(false)));
         assert_eq!(top(Named::ArrowRight), Some(Move(true)));
         assert_eq!(top(Named::ArrowDown), Some(Leave));
         assert_eq!(top(Named::ArrowUp), Some(Stay));
-        let side = |k| nav_focus_key(k, true);
+        // Docked on the far edge, the list is the other way.
+        let bottom = |k| nav_focus_key(k, false, true);
+        assert_eq!(bottom(Named::ArrowUp), Some(Leave));
+        assert_eq!(bottom(Named::ArrowDown), Some(Stay));
+        assert_eq!(bottom(Named::ArrowLeft), Some(Move(false)));
+        let right = |k| nav_focus_key(k, true, true);
+        assert_eq!(right(Named::ArrowLeft), Some(Leave));
+        assert_eq!(right(Named::ArrowRight), Some(Stay));
+        assert_eq!(right(Named::ArrowDown), Some(Move(true)));
+        let side = |k| nav_focus_key(k, true, false);
         assert_eq!(side(Named::ArrowUp), Some(Move(false)));
         assert_eq!(side(Named::ArrowDown), Some(Move(true)));
         assert_eq!(side(Named::ArrowRight), Some(Leave));
         assert_eq!(side(Named::ArrowLeft), Some(Stay));
         for side_nav in [false, true] {
-            assert_eq!(nav_focus_key(Named::Enter, side_nav), Some(Open));
-            assert_eq!(nav_focus_key(Named::Escape, side_nav), Some(Leave));
-            assert_eq!(nav_focus_key(Named::Space, side_nav), None);
+            assert_eq!(nav_focus_key(Named::Enter, side_nav, false), Some(Open));
+            assert_eq!(nav_focus_key(Named::Escape, side_nav, false), Some(Leave));
+            assert_eq!(nav_focus_key(Named::Space, side_nav, false), None);
         }
     }
 }

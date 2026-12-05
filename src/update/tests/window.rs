@@ -83,6 +83,7 @@ fn resync_slot_counts_uses_collapsed_header_under_active_autohide() {
             show_artwork_column: true,
             slot_list_chrome: chrome_height_with_header(false),
             bleed: crate::widgets::base_slot_list_layout::ArtworkBleed::NONE,
+            in_pane: false,
         })
     };
     let sc = |h: f32, collapsed: bool| {
@@ -404,6 +405,7 @@ mod queue_resync_parity {
                 show_artwork_column: true,
                 slot_list_chrome: 0.0,
                 bleed: crate::widgets::base_slot_list_layout::ArtworkBleed::NONE,
+                in_pane: false,
             })
             .map(|layout| layout.orientation)
         };

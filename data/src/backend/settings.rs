@@ -221,6 +221,28 @@ impl SettingsService {
         Vec<String>
     );
     delegate_setter!(
+        /// Set the nav items the bars leave out (tab keys, `harbour`,
+        /// `libraries`)
+        set_nav_hidden_items,
+        Vec<String>
+    );
+    delegate_setter!(
+        /// Set the window's pane layout (a spec, from the layout editor)
+        set_pane_layout,
+        String
+    );
+    delegate_setter!(
+        /// Set the layouts saved under a name (`"<name>: <spec>"` entries)
+        set_saved_layouts,
+        Vec<String>
+    );
+    delegate_setter!(
+        /// Set which saved layout a window size asks for
+        /// (`"<conditions>: <name>"` entries)
+        set_layout_rules,
+        Vec<String>
+    );
+    delegate_setter!(
         /// Set the artwork column width fraction (0.05..=0.80)
         set_artwork_column_width_pct,
         f32

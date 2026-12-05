@@ -1,0 +1,760 @@
+//! The window's pane layout as the UI holds it: an iced `pane_grid` whose
+//! panes each show one [`PanelKind`]. The persisted form is
+//! [`PaneLayout`] (`nokkvi_data::types::pane_layout`), one config.toml
+//! string; this state is rebuilt from it and written back as it.
+
+use std::collections::BTreeMap;
+
+use iced::{
+    Rectangle, Size,
+    widget::pane_grid::{self, Axis, Configuration, Node, Pane},
+};
+use nokkvi_data::types::pane_layout::{
+    Chrome, ChromeDocks, FixedSide, PaneLayout, PaneNode, PaneView, PanelKind, SplitAxis,
+};
+
+use crate::View;
+
+/// The gap between two panes. It is also the whole grab strip of the divider
+/// between them (no leeway into the panes, whose edge holds a scrollbar).
+pub(crate) const PANE_SPACING: f32 = 4.0;
+/// The least width of any pane, and the least height of a pane showing a
+/// view (or a cover, lyrics, a visualizer). Panels that are a line or a bar
+/// (Track Info, the player bar) have a lower one of their own
+/// (`Nokkvi::pane_min_size`).
+pub(crate) const PANE_MIN_SIZE: f32 = 160.0;
+/// The minimum the `pane_grid` widget itself holds every pane to. Kept far
+/// under any real one: the widget knows one minimum for every pane and both
+/// axes, so the real, per-pane minimums are applied to the splits' ratios
+/// before it lays out (`Nokkvi::fit_panes`).
+pub(crate) const PANE_GRID_MIN: f32 = 24.0;
+/// Height of the banner the layout editor docks above the panes.
+pub(crate) const EDIT_BANNER_HEIGHT: f32 = 44.0;
+/// Height of the title bar each pane carries while the editor is open.
+pub(crate) const PANE_TITLE_HEIGHT: f32 = 32.0;
+
+/// Height of the strip of tabs a pane with several panels carries above the
+/// one it shows.
+pub(crate) const TAB_STRIP_HEIGHT: f32 = 30.0;
+/// How long the ring around the pane the keyboard steers stays up after the
+/// last key press or pane click. Long enough to see where the keyboard went,
+/// short enough that an idle window (a screenshot) shows no ring.
+pub(crate) const FOCUS_RING_LINGER: std::time::Duration = std::time::Duration::from_millis(2500);
+/// How far the cursor travels from where a pane was picked up before the
+/// pane counts as carried. `pane_grid`'s own deadband: a release inside it
+/// drops nothing.
+pub(crate) const PANE_LIFT_DISTANCE: f32 = 10.0;
+/// The least height a pane keeps for its panel once the bars docked on it
+/// (and its title bar) have theirs.
+pub(crate) const PANE_BODY_MIN: f32 = 96.0;
+/// How near an edge of the grid a carried bar must be dropped to dock on
+/// the window's edge and not on the pane under the cursor.
+pub(crate) const WINDOW_EDGE_DROP_ZONE: f32 = 36.0;
+
+/// A bar held by its handle in the layout editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Carried {
+    /// The player bar or the top navigation bar.
+    Bar(Chrome),
+    /// The sidebar.
+    SideNav,
+}
+
+/// How long after a save a settings load carrying the value it replaced is
+/// read as older than the save (`LayoutState::superseded`).
+pub(crate) const STALE_LOAD_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How long the window's size must rest before the layout rules read it
+/// (`Nokkvi::auto_layout_timer`): a window dragged across a rule's limit
+/// switches layout once, where it stops.
+pub(crate) const AUTO_LAYOUT_SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The size a page lays out against inside a pane.
+///
+/// `height` is a virtual window height: the pane's own height plus the chrome
+/// docked above and below the content area, because the slot-list arithmetic
+/// (`chrome_height_with_header`) subtracts that chrome itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PaneBox {
+    pub width: f32,
+    pub height: f32,
+    /// Whether the box is a pane of a custom layout, beside other panes.
+    /// `false` for a page that fills the content area, and for the default
+    /// layout's only pane while its editor is open (the grid is drawn then,
+    /// around the one view the window showed anyway). Carried here so the
+    /// size and this fact come from one read: Auto's artwork column never
+    /// stacks over a list in such a pane
+    /// (`BaseSlotListLayoutConfig::in_pane`).
+    pub in_pane: bool,
+}
+
+/// The view a pinnable pane view names.
+pub(crate) const fn view_of(pane_view: PaneView) -> View {
+    match pane_view {
+        PaneView::Queue => View::Queue,
+        PaneView::Albums => View::Albums,
+        PaneView::Artists => View::Artists,
+        PaneView::Songs => View::Songs,
+        PaneView::Genres => View::Genres,
+        PaneView::Playlists => View::Playlists,
+        PaneView::Radios => View::Radios,
+        PaneView::Harbour => View::Harbour,
+    }
+}
+
+/// The pinnable pane view of a view; `None` for Settings and the playlist
+/// editor, which always render full-size.
+pub(crate) const fn pane_view_of(view: View) -> Option<PaneView> {
+    match view {
+        View::Queue => Some(PaneView::Queue),
+        View::Albums => Some(PaneView::Albums),
+        View::Artists => Some(PaneView::Artists),
+        View::Songs => Some(PaneView::Songs),
+        View::Genres => Some(PaneView::Genres),
+        View::Playlists => Some(PaneView::Playlists),
+        View::Radios => Some(PaneView::Radios),
+        View::Harbour => Some(PaneView::Harbour),
+        View::Settings | View::PlaylistEditor => None,
+    }
+}
+
+/// The order the main pane looks for a view to show in, when the one it
+/// showed gets pinned elsewhere.
+const MAIN_VIEW_FALLBACKS: [View; 8] = [
+    View::Harbour,
+    View::Albums,
+    View::Artists,
+    View::Songs,
+    View::Genres,
+    View::Playlists,
+    View::Queue,
+    View::Radios,
+];
+
+/// The pane layout and its editor's state.
+#[derive(Debug, Clone)]
+pub(crate) struct LayoutState {
+    /// The panes and the split tree between them. Each pane's value is the
+    /// panel it SHOWS.
+    pub grid: pane_grid::State<PanelKind>,
+    /// The panes that hold several panels as tabs: every tab in order, the
+    /// shown one (the grid's value) among them. A pane with one panel has no
+    /// entry. `pane_grid` keeps a pane's id through moves and swaps, so an
+    /// entry follows its pane.
+    pub stacks: BTreeMap<Pane, Vec<PanelKind>>,
+    /// The pane whose tabs were last switched or added to: the one the
+    /// tab keys step through while the keyboard is in a pane without tabs.
+    pub last_stack: Option<Pane>,
+    /// Until when the focus ring is up; `None` while it is hidden. Set by
+    /// every key press and pane click, cleared by the ring's timer.
+    pub ring_until: Option<std::time::Instant>,
+    /// Whether the ring's timer is running (one at a time: it re-arms
+    /// itself for what is left when the ring was extended meanwhile).
+    pub ring_timer: bool,
+    /// The pane whose body is the "add a tab" picker, in the editor.
+    pub adding_tab: Option<Pane>,
+    /// The view the main pane shows. Never a pinned view, Settings or the
+    /// playlist editor. With the default layout it follows `current_view`.
+    pub main_view: View,
+    /// Whether the layout editor is open (banner + pane title bars).
+    pub editing: bool,
+    /// Bumped by every divider drag step. The settle timer started by a step
+    /// saves the layout only if no later step came.
+    pub resize_generation: u64,
+    /// The ratio the user (or the saved layout) gave each split. The grid's
+    /// own ratios are these fitted to the panes' minimum sizes for the
+    /// window as it is now (`Nokkvi::fit_panes`), so a small window squeezes
+    /// a split without changing what is saved, and growing it back restores
+    /// the split.
+    pub intent: std::collections::HashMap<pane_grid::Split, f32>,
+    /// The splits that keep one side at a pixel size (`FixedSide`): the
+    /// fit gives that side its pixels in place of the split's share, so a
+    /// sidebar stays as wide as it was set whatever the window's size.
+    pub fixed: std::collections::HashMap<pane_grid::Split, FixedSide>,
+    /// The pane held by its title bar, from the press until the drop or the
+    /// release. It draws as a plain slab meanwhile: `pane_grid` draws a
+    /// carried pane clipped to a box anchored where it was grabbed, which
+    /// cuts a live page into an odd slice.
+    pub dragging: Option<Pane>,
+    /// Where the cursor was when the pane was picked up. The pane counts as
+    /// carried (its tag shows) once the cursor is [`PANE_LIFT_DISTANCE`]
+    /// from here.
+    pub drag_origin: iced::Point,
+    /// Where the player bar and the navigation (the top bar, the sidebar)
+    /// are docked. Kept within what the panes allow by
+    /// `pane_layout_changed`.
+    pub chrome: ChromeDocks,
+    /// The bar held by its handle in the editor, from the press until the
+    /// release: the release docks it on the edge under the cursor.
+    pub carrying: Option<Carried>,
+    /// The `pane_layout` value the settings store is known to hold: the last
+    /// load's, or the last one saved from here. A load carrying it again is
+    /// no news, and a save of it is no change.
+    pub saved_spec: String,
+    /// The value the last save from here replaced, and when. A settings load
+    /// that was already on its way when the save went out still carries it:
+    /// for [`STALE_LOAD_WINDOW`] after the save, that value is taken for
+    /// such a load and not for a hand edit back to it.
+    pub superseded: Option<(String, std::time::Instant)>,
+    /// Whether this app last told the bars that a pane draws the metadata
+    /// strip (`theme::strip_in_pane`, `Nokkvi::sync_strip_host`). Not part
+    /// of the layout: it is what was said, kept across a layout taken back.
+    pub strip_drawn: bool,
+    /// The same record for the seek bar (`theme::seek_in_pane`,
+    /// `Nokkvi::sync_seek_host`).
+    pub seek_drawn: bool,
+    /// Whether the main view is up over the panes of a layout that has no
+    /// main pane: a nav tab opened a view that has no pane of its own, and
+    /// it fills the content area until the tab is pressed again, Escape, or
+    /// the keyboard goes to a pane. Read through
+    /// `Nokkvi::main_view_zoomed`, which also asks that the layout still
+    /// has no main pane and the focused view no pane.
+    pub main_zoomed: bool,
+    /// The layout rules' say: which saved layout the window's size put on
+    /// screen, and what to go back to (`Nokkvi::settle_auto_layout`).
+    pub auto: AutoLayout,
+}
+
+/// What the layout rules (`settings.layout_rules`) have done.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AutoLayout {
+    /// The saved layout a rule put on screen; `None` while no rule holds.
+    pub active: Option<String>,
+    /// The layout that was on screen before a rule first took over: what
+    /// comes back when no rule holds any more. `None` once the user changed
+    /// the panes by hand under a rule (their change is then the layout).
+    pub return_to: Option<PaneLayout>,
+    /// Bumped by every window resize: the settle timer a resize starts
+    /// reads the rules only if no later resize came.
+    pub generation: u64,
+}
+
+impl Default for LayoutState {
+    fn default() -> Self {
+        Self {
+            grid: grid_from(&PaneLayout::default()),
+            intent: std::collections::HashMap::new(),
+            fixed: std::collections::HashMap::new(),
+            stacks: BTreeMap::new(),
+            last_stack: None,
+            ring_until: None,
+            ring_timer: false,
+            adding_tab: None,
+            main_view: View::Harbour,
+            editing: false,
+            resize_generation: 0,
+            dragging: None,
+            drag_origin: iced::Point::ORIGIN,
+            chrome: ChromeDocks::default(),
+            carrying: None,
+            saved_spec: String::new(),
+            superseded: None,
+            strip_drawn: false,
+            seek_drawn: false,
+            main_zoomed: false,
+            auto: AutoLayout::default(),
+        }
+    }
+}
+
+fn configuration_of(node: &PaneNode) -> Configuration<PanelKind> {
+    match node {
+        PaneNode::Leaf(kind) => Configuration::Pane(*kind),
+        PaneNode::Tabs { .. } => Configuration::Pane(node.shown().unwrap_or(PanelKind::Empty)),
+        PaneNode::Split {
+            axis, ratio, a, b, ..
+        } => Configuration::Split {
+            axis: match axis {
+                // iced names a split by its divider line: side-by-side panes
+                // are split by a vertical one.
+                SplitAxis::Row => Axis::Vertical,
+                SplitAxis::Column => Axis::Horizontal,
+            },
+            ratio: *ratio,
+            a: Box::new(configuration_of(a)),
+            b: Box::new(configuration_of(b)),
+        },
+    }
+}
+
+fn grid_from(layout: &PaneLayout) -> pane_grid::State<PanelKind> {
+    pane_grid::State::with_configuration(configuration_of(layout.root()))
+}
+
+/// The fixed sides of `node`'s splits, keyed by the id the grid gave each:
+/// `grid` is the tree built from `node`, so the two have one shape.
+fn collect_fixed(
+    node: &PaneNode,
+    grid: &Node,
+    out: &mut std::collections::HashMap<pane_grid::Split, FixedSide>,
+) {
+    if let (
+        PaneNode::Split { fixed, a, b, .. },
+        Node::Split {
+            id,
+            a: grid_a,
+            b: grid_b,
+            ..
+        },
+    ) = (node, grid)
+    {
+        if let Some(side) = fixed {
+            out.insert(*id, *side);
+        }
+        collect_fixed(a, grid_a, out);
+        collect_fixed(b, grid_b, out);
+    }
+}
+
+/// Every stack of tabs in `node`, left to right.
+fn collect_stacks<'a>(node: &'a PaneNode, out: &mut Vec<&'a [PanelKind]>) {
+    match node {
+        PaneNode::Leaf(_) => {}
+        PaneNode::Tabs { panels, .. } => out.push(panels),
+        PaneNode::Split { a, b, .. } => {
+            collect_stacks(a, out);
+            collect_stacks(b, out);
+        }
+    }
+}
+
+impl LayoutState {
+    /// Replace the panes with `layout`'s. Every pane gets a new id, so the
+    /// widget state inside the panes starts over.
+    pub(crate) fn set_layout(&mut self, layout: &PaneLayout) {
+        self.grid = grid_from(layout);
+        self.intent.clear();
+        self.sync_intent();
+        // The grid is the layout's own tree: walk the two together to give
+        // each fixed side its split's id.
+        self.fixed.clear();
+        collect_fixed(layout.root(), self.grid.layout(), &mut self.fixed);
+        // A stack's pane is the one showing one of its tabs (a panel is in
+        // the layout once, so there is one such pane).
+        let mut stacks = Vec::new();
+        collect_stacks(layout.root(), &mut stacks);
+        self.stacks = stacks
+            .into_iter()
+            .filter_map(|panels| {
+                let pane = self
+                    .grid
+                    .iter()
+                    .find_map(|(pane, shown)| panels.contains(shown).then_some(*pane))?;
+                Some((pane, panels.to_vec()))
+            })
+            .collect();
+        self.adding_tab = None;
+        self.last_stack = None;
+        self.chrome = layout.chrome();
+        // The old panes' ids mean nothing in the new grid.
+        self.dragging = None;
+        self.carrying = None;
+    }
+
+    /// The layout the panes and the bars form now, within the invariants.
+    pub(crate) fn layout(&self) -> PaneLayout {
+        PaneLayout::from_parts(self.node_of(self.grid.layout()), self.chrome)
+    }
+
+    /// The ratio the user gave the split `split` (not the fitted one the
+    /// grid lays out with).
+    #[cfg(test)]
+    pub(crate) fn split_ratio(&self, split: pane_grid::Split) -> Option<f32> {
+        self.intent.get(&split).copied()
+    }
+
+    /// Bring `intent` in step with the grid after its structure changed:
+    /// splits that are gone are forgotten, and a new split's ratio (the
+    /// grid's own, as made) becomes its intent.
+    pub(crate) fn sync_intent(&mut self) {
+        fn collect(node: &Node, out: &mut Vec<(pane_grid::Split, f32)>) {
+            if let Node::Split {
+                id, ratio, a, b, ..
+            } = node
+            {
+                out.push((*id, *ratio));
+                collect(a, out);
+                collect(b, out);
+            }
+        }
+        let mut splits = Vec::new();
+        collect(self.grid.layout(), &mut splits);
+        self.intent
+            .retain(|id, _| splits.iter().any(|(split, _)| split == id));
+        self.fixed
+            .retain(|id, _| splits.iter().any(|(split, _)| split == id));
+        for (id, ratio) in splits {
+            self.intent.entry(id).or_insert(ratio);
+        }
+    }
+
+    fn node_of(&self, node: &Node) -> PaneNode {
+        match node {
+            Node::Pane(pane) => {
+                let shown = self.grid.get(*pane).copied().unwrap_or(PanelKind::Empty);
+                match self.stacks.get(pane) {
+                    Some(panels) => PaneNode::Tabs {
+                        active: panels.iter().position(|kind| *kind == shown).unwrap_or(0),
+                        panels: panels.clone(),
+                    },
+                    None => PaneNode::Leaf(shown),
+                }
+            }
+            Node::Split {
+                id,
+                axis,
+                ratio,
+                a,
+                b,
+                ..
+            } => PaneNode::Split {
+                axis: match axis {
+                    Axis::Vertical => SplitAxis::Row,
+                    Axis::Horizontal => SplitAxis::Column,
+                },
+                // What the user set, not what this window squeezed it to.
+                ratio: self.intent.get(id).copied().unwrap_or(*ratio),
+                fixed: self.fixed.get(id).copied(),
+                a: Box::new(self.node_of(a)),
+                b: Box::new(self.node_of(b)),
+            },
+        }
+    }
+
+    /// Whether the layout is one pane, whatever it shows.
+    pub(crate) fn is_single(&self) -> bool {
+        self.grid.len() <= 1
+    }
+
+    /// Whether a pane shows the main view (the one that follows the nav
+    /// tabs). The main view is never a tab, so a pane that holds it shows
+    /// it.
+    pub(crate) fn has_main(&self) -> bool {
+        self.has(PanelKind::Main)
+    }
+
+    /// Whether the panes are the default arrangement: the main view alone,
+    /// which draws as the one view filling the content area. One pane that
+    /// shows anything else (a pinned view, a cover, the blank canvas's
+    /// empty pane) is drawn as a pane.
+    pub(crate) fn is_classic(&self) -> bool {
+        self.is_single() && self.has_main()
+    }
+
+    /// The pane that holds `kind`: the one showing it, or the one with it
+    /// among its tabs. Where `kind` is drawn, or would be once its tab is up.
+    pub(crate) fn pane_of(&self, kind: PanelKind) -> Option<Pane> {
+        self.grid
+            .iter()
+            .find_map(|(pane, shown)| (*shown == kind).then_some(*pane))
+            .or_else(|| {
+                self.stacks
+                    .iter()
+                    .find_map(|(pane, panels)| panels.contains(&kind).then_some(*pane))
+            })
+    }
+
+    /// Whether some pane SHOWS `kind` (a tab that is not up does not count).
+    pub(crate) fn has(&self, kind: PanelKind) -> bool {
+        self.grid.iter().any(|(_, shown)| *shown == kind)
+    }
+
+    /// Whether `view` is pinned: it has a pane of its own or a tab in one,
+    /// shown or not. A pinned view never shows in the main pane.
+    pub(crate) fn is_pinned(&self, view: View) -> bool {
+        pane_view_of(view)
+            .is_some_and(|pane_view| self.pane_of(PanelKind::View(pane_view)).is_some())
+    }
+
+    /// Whether a pane shows `view` as its pinned panel.
+    pub(crate) fn shows_pinned(&self, view: View) -> bool {
+        pane_view_of(view).is_some_and(|pane_view| self.has(PanelKind::View(pane_view)))
+    }
+
+    /// The tabs of `pane`, when it holds several panels.
+    pub(crate) fn tabs(&self, pane: Pane) -> Option<&[PanelKind]> {
+        self.stacks.get(&pane).map(Vec::as_slice)
+    }
+
+    /// Bring the tab `kind` of `pane` up. Returns whether that changed what
+    /// the pane shows.
+    pub(crate) fn show_tab(&mut self, pane: Pane, kind: PanelKind) -> bool {
+        if !self.tabs(pane).is_some_and(|tabs| tabs.contains(&kind)) {
+            return false;
+        }
+        match self.grid.get_mut(pane) {
+            Some(shown) if *shown != kind => {
+                *shown = kind;
+                true
+            }
+            Some(_) | None => false,
+        }
+    }
+
+    /// Add `kind` to `pane` as a new last tab and bring it up. The caller
+    /// has checked the layout may hold it.
+    pub(crate) fn add_tab(&mut self, pane: Pane, kind: PanelKind) {
+        let Some(shown) = self.grid.get_mut(pane) else {
+            return;
+        };
+        let before = *shown;
+        *shown = kind;
+        self.stacks
+            .entry(pane)
+            .or_insert_with(|| vec![before])
+            .push(kind);
+    }
+
+    /// Take the tab `kind` out of `pane`. The tab after it (else the one
+    /// before) comes up if it was the one shown, and a pane left with one
+    /// tab is a plain pane again. Returns whether a tab was removed.
+    pub(crate) fn remove_tab(&mut self, pane: Pane, kind: PanelKind) -> bool {
+        let Some(panels) = self.stacks.get_mut(&pane) else {
+            return false;
+        };
+        let Some(index) = panels.iter().position(|tab| *tab == kind) else {
+            return false;
+        };
+        panels.remove(index);
+        let next = panels.get(index).or_else(|| panels.last()).copied();
+        if let (Some(next), Some(shown)) = (next, self.grid.get_mut(pane))
+            && *shown == kind
+        {
+            *shown = next;
+        }
+        if panels.len() < 2 {
+            self.stacks.remove(&pane);
+        }
+        true
+    }
+
+    /// Every pinned view that is SHOWN (a pane's own panel, or the tab that
+    /// is up).
+    pub(crate) fn pinned_views(&self) -> impl Iterator<Item = View> + '_ {
+        self.grid.iter().filter_map(|(_, kind)| match kind {
+            PanelKind::View(pane_view) => Some(view_of(*pane_view)),
+            PanelKind::Main
+            | PanelKind::NowPlaying
+            | PanelKind::Cover
+            | PanelKind::Visualizer
+            | PanelKind::Lyrics
+            | PanelKind::TrackInfo
+            | PanelKind::MetadataStrip
+            | PanelKind::SeekBar
+            | PanelKind::PlayerBar
+            | PanelKind::Navigation
+            | PanelKind::Empty => None,
+        })
+    }
+
+    /// The view the main pane should show: `wanted` unless it is pinned or
+    /// never renders in a pane, else the first unpinned fallback.
+    pub(crate) fn main_view_for(&self, wanted: View) -> View {
+        if pane_view_of(wanted).is_some() && !self.is_pinned(wanted) {
+            return wanted;
+        }
+        MAIN_VIEW_FALLBACKS
+            .into_iter()
+            .find(|view| !self.is_pinned(*view))
+            // Every view pinned, which only a layout with no main pane
+            // allows: nothing draws the main view there, and no view is
+            // left to open over the panes.
+            .unwrap_or(View::Harbour)
+    }
+
+    /// Each pane's rectangle inside a grid of `size`, from the same call the
+    /// `pane_grid` widget lays out with.
+    pub(crate) fn regions(&self, size: Size) -> BTreeMap<Pane, Rectangle> {
+        self.grid
+            .layout()
+            .pane_regions(PANE_SPACING, PANE_GRID_MIN, size)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state_of(spec: &str) -> LayoutState {
+        let mut state = LayoutState::default();
+        state.set_layout(&PaneLayout::parse(spec).unwrap());
+        state
+    }
+
+    #[test]
+    fn the_default_layout_is_the_main_view_alone() {
+        let state = LayoutState::default();
+        assert!(state.is_single());
+        assert!(state.has(PanelKind::Main));
+        assert!(state.layout().is_default());
+        assert!(!state.editing);
+    }
+
+    #[test]
+    fn a_layout_survives_the_grid_and_back() {
+        for spec in [
+            "row(62, main, queue)",
+            "row(60, main, col(50, now-playing, queue))",
+            "col(30, albums, row(40, main, empty))",
+            "row(26, artists, row(46, main, col(50, now-playing, queue)))",
+        ] {
+            assert_eq!(state_of(spec).layout().to_spec(), spec);
+        }
+    }
+
+    #[test]
+    fn the_bars_docks_survive_the_grid_and_back() {
+        for spec in [
+            "over(row(62, main, queue), player-bar)",
+            "row(60, main, col(50, now-playing, under(over(queue, nav), player-bar)))",
+        ] {
+            assert_eq!(state_of(spec).layout().to_spec(), spec);
+        }
+    }
+
+    #[test]
+    fn a_split_reports_its_ratio() {
+        let state = state_of("row(62, main, queue)");
+        let Node::Split { id, .. } = state.grid.layout() else {
+            panic!("a two-pane layout is one split");
+        };
+        assert_eq!(state.split_ratio(*id), Some(0.62));
+    }
+
+    #[test]
+    fn the_saved_ratio_is_the_users_not_the_fitted_one() {
+        let mut state = state_of("row(62, main, queue)");
+        let Node::Split { id, .. } = state.grid.layout().clone() else {
+            panic!("a two-pane layout is one split");
+        };
+        // A small window squeezed the split; the layout still says 62.
+        state.grid.resize(id, 0.4);
+        assert_eq!(state.layout().to_spec(), "row(62, main, queue)");
+        // The user moving it is what changes it.
+        let _ = state.intent.insert(id, 0.7);
+        assert_eq!(state.layout().to_spec(), "row(70, main, queue)");
+        // A split made later takes the grid's ratio as its intent.
+        let queue = state.pane_of(PanelKind::View(PaneView::Queue)).unwrap();
+        let _ = state.grid.split(Axis::Horizontal, queue, PanelKind::Empty);
+        state.sync_intent();
+        assert_eq!(
+            state.layout().to_spec(),
+            "row(70, main, col(50, queue, empty))"
+        );
+    }
+
+    #[test]
+    fn a_stack_of_tabs_survives_the_grid_and_back() {
+        for spec in [
+            "row(60, main, tabs(lyrics, cover, albums))",
+            "row(60, main, col(50, queue, tabs(lyrics, *cover, albums)))",
+            "row(60, main, under(tabs(lyrics, *cover), player-bar))",
+        ] {
+            assert_eq!(state_of(spec).layout().to_spec(), spec);
+        }
+    }
+
+    #[test]
+    fn a_hidden_tab_is_held_but_not_shown() {
+        let mut state = state_of("row(60, main, tabs(lyrics, cover, albums))");
+        let albums = PanelKind::View(PaneView::Albums);
+        let pane = state.pane_of(PanelKind::Lyrics).unwrap();
+        assert_eq!(state.tabs(pane).map(<[_]>::len), Some(3));
+
+        assert!(state.has(PanelKind::Lyrics));
+        assert!(!state.has(albums));
+        assert_eq!(state.pane_of(albums), Some(pane));
+        // Pinned all the same: the main pane never shows it.
+        assert!(state.is_pinned(View::Albums));
+        assert!(!state.shows_pinned(View::Albums));
+        assert_eq!(state.pinned_views().count(), 0);
+        assert_eq!(state.main_view_for(View::Albums), View::Harbour);
+
+        assert!(state.show_tab(pane, albums));
+        assert!(!state.show_tab(pane, albums), "already up");
+        assert!(state.has(albums));
+        assert!(!state.has(PanelKind::Lyrics));
+        assert!(state.shows_pinned(View::Albums));
+        assert_eq!(
+            state.layout().to_spec(),
+            "row(60, main, tabs(lyrics, cover, *albums))"
+        );
+        // A panel that is no tab of the pane is refused.
+        assert!(!state.show_tab(pane, PanelKind::Visualizer));
+    }
+
+    #[test]
+    fn tabs_are_added_and_removed() {
+        let mut state = state_of("row(60, main, lyrics)");
+        let pane = state.pane_of(PanelKind::Lyrics).unwrap();
+        assert!(state.tabs(pane).is_none());
+
+        state.add_tab(pane, PanelKind::Cover);
+        state.add_tab(pane, PanelKind::Visualizer);
+        assert_eq!(
+            state.layout().to_spec(),
+            "row(60, main, tabs(lyrics, cover, *visualizer))"
+        );
+
+        // The shown tab goes: the one before it comes up (it was the last).
+        assert!(state.remove_tab(pane, PanelKind::Visualizer));
+        assert_eq!(
+            state.layout().to_spec(),
+            "row(60, main, tabs(lyrics, *cover))"
+        );
+        // A hidden tab goes: the shown one stays, and one tab is a pane.
+        assert!(state.remove_tab(pane, PanelKind::Lyrics));
+        assert_eq!(state.layout().to_spec(), "row(60, main, cover)");
+        assert!(state.tabs(pane).is_none());
+        assert!(!state.remove_tab(pane, PanelKind::Cover));
+    }
+
+    #[test]
+    fn pinned_views_are_found() {
+        let state = state_of("row(26, artists, row(46, main, col(50, now-playing, queue)))");
+        assert!(state.is_pinned(View::Artists));
+        assert!(state.is_pinned(View::Queue));
+        assert!(!state.is_pinned(View::Albums));
+        assert!(!state.is_pinned(View::Settings));
+        let mut pinned: Vec<View> = state.pinned_views().collect();
+        pinned.sort_by_key(|view| format!("{view:?}"));
+        assert_eq!(pinned, vec![View::Artists, View::Queue]);
+        assert!(state.has(PanelKind::NowPlaying));
+        assert!(!state.has(PanelKind::Empty));
+    }
+
+    #[test]
+    fn the_main_view_never_lands_on_a_pinned_view() {
+        let state = state_of("row(50, main, row(50, harbour, queue))");
+        assert_eq!(state.main_view_for(View::Albums), View::Albums);
+        // Pinned: the first unpinned fallback instead.
+        assert_eq!(state.main_view_for(View::Harbour), View::Albums);
+        assert_eq!(state.main_view_for(View::Queue), View::Albums);
+        // Settings and the editor never render in a pane.
+        assert_eq!(state.main_view_for(View::Settings), View::Albums);
+        assert_eq!(
+            LayoutState::default().main_view_for(View::PlaylistEditor),
+            View::Harbour
+        );
+    }
+
+    #[test]
+    fn regions_split_the_grid_and_leave_the_gap() {
+        let state = state_of("row(50, main, queue)");
+        let regions = state.regions(Size::new(1004.0, 600.0));
+        let main = regions[&state.pane_of(PanelKind::Main).unwrap()];
+        let queue = regions[&state.pane_of(PanelKind::View(PaneView::Queue)).unwrap()];
+        assert_eq!(main.x, 0.0);
+        assert_eq!(main.width, 500.0);
+        assert_eq!(queue.x, 500.0 + PANE_SPACING);
+        assert_eq!(queue.width, 500.0);
+        assert_eq!(main.height, 600.0);
+    }
+
+    #[test]
+    fn every_pane_view_maps_to_a_view_and_back() {
+        for pane_view in PaneView::ALL {
+            assert_eq!(pane_view_of(view_of(pane_view)), Some(pane_view));
+        }
+    }
+}

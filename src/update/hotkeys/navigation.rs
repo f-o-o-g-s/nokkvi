@@ -31,8 +31,10 @@ pub(crate) enum NavFocusKey {
 
 /// The nav-highlight meaning of a named key, or `None` for a key it doesn't
 /// own. The bar runs along the arrows that walk it: Left/Right on the top bar,
-/// Up/Down on the sidebar; the arrow toward the list leaves.
-pub(crate) fn nav_focus_key(key: Named, side_nav: bool) -> Option<NavFocusKey> {
+/// Up/Down on the sidebar; the arrow toward the list leaves. `far_edge` says
+/// the pane layout docked the bar on the bottom edge (the top bar) or the
+/// right edge (the sidebar), which turns "toward the list" around.
+pub(crate) fn nav_focus_key(key: Named, side_nav: bool, far_edge: bool) -> Option<NavFocusKey> {
     let (back, forward, toward_list, away) = if side_nav {
         (
             Named::ArrowUp,
@@ -47,6 +49,11 @@ pub(crate) fn nav_focus_key(key: Named, side_nav: bool) -> Option<NavFocusKey> {
             Named::ArrowDown,
             Named::ArrowUp,
         )
+    };
+    let (toward_list, away) = if far_edge {
+        (away, toward_list)
+    } else {
+        (toward_list, away)
     };
     match key {
         k if k == back => Some(NavFocusKey::Move(false)),
@@ -71,6 +78,8 @@ pub(crate) enum EditValueRoute {
 
 /// The nav item that stands for `view`: its tab, the Harbour longship, or the
 /// Queue tab for the views with no item of their own (Settings, the editor).
+/// The bar may not draw it (a hidden tab): [`NavFocus::landing`] then picks
+/// the item the highlight starts on.
 fn nav_focus_for(view: View) -> NavFocus {
     if view == View::Harbour {
         return NavFocus::Harbour;
@@ -168,6 +177,19 @@ impl Nokkvi {
             return Task::done(Message::Settings(views::SettingsMessage::Escape));
         }
 
+        // The layout editor is a mode over the views: Escape leaves it before
+        // it reaches the focused view's panel, expansion or search.
+        if self.layout.editing {
+            return self.handle_toggle_layout_editor();
+        }
+
+        // The panes are up and none shows the focused view (a layout without
+        // a main pane): there is no list for Escape to back out of, and it
+        // must not clear, collapse or reload one the window does not show.
+        if !self.keyboard_has_list() {
+            return Task::none();
+        }
+
         // In playlist edit mode: Escape exits edit mode when search is empty
         // and no expansion is active (i.e. there's nothing else to dismiss).
         // In standalone browsing panel: Escape closes the panel.
@@ -184,6 +206,9 @@ impl Nokkvi {
             }
         }
 
+        // A view opened over the panes of a layout without a main pane gives
+        // them back once it has nothing of its own left to back out of.
+        let zoomed = self.main_view_zoomed();
         if let Some(page) = self.current_view_page_mut() {
             // If there's an active multi-selection, Escape clears it first
             if !page.common().slot_list.selected_indices.is_empty() {
@@ -204,6 +229,9 @@ impl Nokkvi {
             page.common_mut().search_input_focused = false;
             if remote && was_typing {
                 return crate::update::components::unfocus_all();
+            }
+            if zoomed {
+                return self.unzoom_main_view();
             }
             if !remote || theme::is_none_nav() {
                 // If search is empty, reload to ensure full list is shown
@@ -235,7 +263,14 @@ impl Nokkvi {
             self.toast_info("No navigation bar to highlight: Nav Layout is set to None");
             return Task::none();
         }
-        self.nav_focus = Some(nav_focus_for(self.current_view));
+        let Some(focus) = nav_focus_for(self.current_view).landing(&self.nav_focus_ring()) else {
+            self.toast_info(
+                "Nothing to highlight: every tab and the Harbour button are hidden \
+                 (Settings → Interface → Navigation)",
+            );
+            return Task::none();
+        };
+        self.nav_focus = Some(focus);
         debug!(" [NAV] Tabs highlighted on {:?}", self.nav_focus);
         self.sfx_engine.play(audio::SfxType::Tab);
         // A focused search field would keep the arrows for its caret.
@@ -267,7 +302,9 @@ impl Nokkvi {
             return None;
         }
         let action = match key {
-            Key::Named(named) => nav_focus_key(*named, theme::is_side_nav()),
+            Key::Named(named) => {
+                nav_focus_key(*named, theme::is_side_nav(), self.nav_on_far_edge())
+            }
             Key::Character(_) | Key::Unidentified => None,
         };
         let Some(action) = action else {
@@ -278,7 +315,7 @@ impl Nokkvi {
         debug!(" [NAV] {key:?} on the highlighted {focus:?}: {action:?}");
         match action {
             NavFocusKey::Move(forward) => {
-                let next = focus.step(forward, &self.nav_tab_order());
+                let next = focus.step(forward, &self.nav_focus_ring());
                 if next != focus {
                     self.sfx_engine.play(audio::SfxType::Tab);
                 }
@@ -647,6 +684,19 @@ impl Nokkvi {
         }
     }
 
+    /// Close the open menu when it hangs from a view header's toolbar (the
+    /// columns cog, the Playlists create menu, the queue's server sync:
+    /// `MenuAnchor::Header`). Any other menu stays.
+    pub(crate) fn close_header_menu(&mut self) {
+        if self
+            .open_menu
+            .as_ref()
+            .is_some_and(|menu| matches!(menu.anchor(), crate::app_message::MenuAnchor::Header(_)))
+        {
+            self.open_menu = None;
+        }
+    }
+
     pub(crate) fn handle_focus_search(&mut self) -> Task<Message> {
         trace!(" FocusSearch (/) hotkey pressed - focusing search field");
         // Trawl modal open — `/` returns the keyboard to its search field
@@ -667,6 +717,13 @@ impl Nokkvi {
                 crate::widgets::trawl_modal::TRAWL_SEARCH_INPUT_ID,
             );
         }
+
+        // A dropdown hanging from the header closes: on a narrow Compact
+        // toolbar the search takes the controls' room, and a dropdown left
+        // open would vanish with its trigger while staying open in state,
+        // out of reach of the press that dismisses it (and come back open
+        // when the controls do).
+        self.close_header_menu();
 
         // Surface the auto-hide toolbar so the search field exists to receive
         // focus (the focus operation below targets a widget that only renders

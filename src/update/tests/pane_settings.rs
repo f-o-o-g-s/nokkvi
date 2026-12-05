@@ -1,0 +1,867 @@
+//! The settings a pane's right-click menu lists (`update/pane_settings.rs`):
+//! which rows each panel's menu shows, that a row writes through the Settings
+//! row's own path, and Reset to Defaults.
+
+use nokkvi_data::types::{
+    pane_layout::{PaneView, PanelKind},
+    player_settings::{
+        ArtworkCover, CoverPaneFit, LyricsAlignment, LyricsBackdropBlur, LyricsWordHighlight,
+        StripSeparator, VisualizationMode,
+    },
+};
+
+use crate::{
+    app_message::{LayoutMessage, Message},
+    test_helpers::*,
+    update::{
+        layout::PlayingSurface,
+        pane_settings::{PaneSetting, PaneSettingValue},
+    },
+    widgets::context_menu::{
+        PanelMenuEntry, PanelMenuLead, PanelMenuMark, StripContextEntry, StripMenuRow,
+    },
+};
+
+// ============================================================================
+// Scaffolding
+// ============================================================================
+
+/// The theme globals the pane menus read, set for the length of a test and
+/// put back after it. Holds `THEME_MODE_LOCK`: the whole test binary reads
+/// them.
+struct ThemeGuard {
+    _lock: parking_lot::MutexGuard<'static, ()>,
+    cover_fit: CoverPaneFit,
+    cover: ArtworkCover,
+    strip: StripLook,
+}
+
+/// The Metadata Strip's settings as the theme holds them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StripLook {
+    title: bool,
+    artist: bool,
+    album: bool,
+    format_info: bool,
+    labels: bool,
+    merged: bool,
+    separator: StripSeparator,
+}
+
+impl StripLook {
+    fn live() -> Self {
+        Self {
+            title: crate::theme::strip_show_title(),
+            artist: crate::theme::strip_show_artist(),
+            album: crate::theme::strip_show_album(),
+            format_info: crate::theme::strip_show_format_info(),
+            labels: crate::theme::strip_show_labels(),
+            merged: crate::theme::strip_merged_mode(),
+            separator: crate::theme::strip_separator(),
+        }
+    }
+
+    fn apply(self) {
+        crate::theme::set_strip_show_title(self.title);
+        crate::theme::set_strip_show_artist(self.artist);
+        crate::theme::set_strip_show_album(self.album);
+        crate::theme::set_strip_show_format_info(self.format_info);
+        crate::theme::set_strip_show_labels(self.labels);
+        crate::theme::set_strip_merged_mode(self.merged);
+        crate::theme::set_strip_separator(self.separator);
+    }
+}
+
+impl ThemeGuard {
+    fn take() -> Self {
+        Self {
+            _lock: crate::theme::THEME_MODE_LOCK.lock(),
+            cover_fit: crate::theme::cover_pane_fit(),
+            cover: crate::theme::artwork_cover(),
+            strip: StripLook::live(),
+        }
+    }
+}
+
+impl Drop for ThemeGuard {
+    fn drop(&mut self) {
+        crate::theme::set_cover_pane_fit(self.cover_fit);
+        crate::theme::set_artwork_cover(self.cover);
+        self.strip.apply();
+    }
+}
+
+/// A panel menu as text, one line per row: `---` for a divider, `# Title`
+/// for a group's title, `[x]` / `[ ]` for a check row.
+fn lines(entries: &[PanelMenuEntry<Message>]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for entry in entries {
+        match entry.lead {
+            PanelMenuLead::None => {}
+            PanelMenuLead::Divider => lines.push("---".to_string()),
+            PanelMenuLead::Title(title) => {
+                lines.push("---".to_string());
+                lines.push(format!("# {title}"));
+            }
+            PanelMenuLead::Heading(title) => lines.push(format!("# {title}")),
+        }
+        lines.push(match entry.mark {
+            PanelMenuMark::Icon => entry.label.to_string(),
+            PanelMenuMark::Choice(true) => format!("[x] {}", entry.label),
+            PanelMenuMark::Choice(false) => format!("[ ] {}", entry.label),
+        });
+    }
+    lines
+}
+
+/// A setting's choices as check rows, `checked` ticked.
+fn choices(labels: &[&str], checked: &str) -> Vec<String> {
+    assert!(labels.contains(&checked), "{checked} is one of {labels:?}");
+    labels
+        .iter()
+        .map(|label| {
+            if *label == checked {
+                format!("[x] {label}")
+            } else {
+                format!("[ ] {label}")
+            }
+        })
+        .collect()
+}
+
+/// `parts` as one list of lines.
+fn menu(parts: &[&[String]]) -> Vec<String> {
+    parts.concat()
+}
+
+fn text(lines: &[&str]) -> Vec<String> {
+    lines.iter().map(ToString::to_string).collect()
+}
+
+/// The Metadata Strip pane's menu rows under the song's actions (or, for a
+/// station, the whole menu).
+fn strip_pane_settings(app: &crate::Nokkvi, is_radio: bool) -> Vec<PanelMenuEntry<Message>> {
+    crate::widgets::context_menu::strip_menu_rows(
+        is_radio,
+        false,
+        app.pane_setting_menu(PanelKind::MetadataStrip),
+    )
+    .into_iter()
+    .filter_map(|row| match row {
+        StripMenuRow::Action(_) => None,
+        StripMenuRow::Setting(entry) => Some(entry),
+    })
+    .collect()
+}
+
+/// An app with a real backend on a throwaway store, and the runtime it was
+/// built on. A pane menu's write goes through `handle_settings_general`,
+/// which locks the settings with `blocking_lock`: that panics inside a
+/// `#[tokio::test]` body, so these tests run outside the runtime and only
+/// enter it (the tasks the handlers spawn need its handle).
+fn app_with_backend() -> (crate::Nokkvi, tokio::runtime::Runtime, std::path::PathBuf) {
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let (mut app, path) = runtime.block_on(super::library::test_app_with_shell());
+    // The start view was applied long before a menu could be clicked; a
+    // settings load would otherwise switch views mid-test.
+    app.start_view_applied = true;
+    (app, runtime, path)
+}
+
+/// Bring `app` in step with its backend (the settings a launch would load:
+/// whatever an earlier test of this process left in the test config), then
+/// put every listed setting on its default.
+fn start_from_the_defaults(app: &mut crate::Nokkvi) {
+    let loaded = app
+        .app_service
+        .as_ref()
+        .expect("a backend")
+        .settings()
+        .settings_manager()
+        .blocking_lock()
+        .get_player_settings();
+    let _ = app.handle_player_settings_loaded(loaded);
+    for panel in PANELS {
+        reset(app, panel);
+    }
+}
+
+/// Leave the test config as a fresh install has it, for the tests after
+/// this one: every listed setting reset, and Merged Mode, whose reset value
+/// is not its shipped one, back on the shipped one.
+fn leave_the_shipped_settings(app: &mut crate::Nokkvi) {
+    for panel in PANELS {
+        reset(app, panel);
+    }
+    let shipped = nokkvi_data::types::settings::PersistedPlayerSettings::default();
+    set(
+        app,
+        PaneSetting::StripMergedMode,
+        PaneSettingValue::Toggle(shipped.strip_merged_mode),
+    );
+}
+
+fn set(app: &mut crate::Nokkvi, setting: PaneSetting, value: PaneSettingValue) {
+    let _ = app.update(Message::Layout(LayoutMessage::SetPaneSetting(
+        setting, value,
+    )));
+}
+
+fn reset(app: &mut crate::Nokkvi, panel: PanelKind) {
+    let _ = app.update(Message::Layout(LayoutMessage::ResetPaneSettings(panel)));
+}
+
+/// Every panel a layout can hold, one of each kind of leaf.
+const PANELS: [PanelKind; 10] = [
+    PanelKind::Main,
+    PanelKind::View(PaneView::Queue),
+    PanelKind::NowPlaying,
+    PanelKind::Cover,
+    PanelKind::Visualizer,
+    PanelKind::Lyrics,
+    PanelKind::TrackInfo,
+    PanelKind::MetadataStrip,
+    PanelKind::PlayerBar,
+    PanelKind::Empty,
+];
+
+const RESET: &str = "Reset to Defaults";
+
+// ============================================================================
+// What each pane's menu lists
+// ============================================================================
+
+#[test]
+fn the_lyrics_pane_lists_its_three_settings_with_the_live_choice_checked() {
+    let _theme = ThemeGuard::take();
+    let mut app = test_app();
+    app.settings.lyrics_alignment = LyricsAlignment::Right;
+    app.settings.lyrics_word_highlight = LyricsWordHighlight::Word;
+    app.settings.lyrics_backdrop_blur = LyricsBackdropBlur::Heavy;
+
+    let shown = lines(&app.playing_panel_menu(PlayingSurface::Lyrics, false));
+
+    assert_eq!(
+        shown,
+        menu(&[
+            &text(&["Enter Theater Mode", "---", "# Alignment"]),
+            &choices(LyricsAlignment::LABELS, "Right"),
+            &text(&["---", "# Word Highlight"]),
+            &choices(LyricsWordHighlight::LABELS, "Word"),
+            &text(&["---", "# Cover Blur"]),
+            &choices(LyricsBackdropBlur::LABELS, "Heavy"),
+            &text(&["---", RESET]),
+        ])
+    );
+}
+
+#[test]
+fn the_visualizer_pane_lists_the_modes_beside_the_preset_rows() {
+    let _theme = ThemeGuard::take();
+    let mut app = test_app();
+    app.settings.visualization_mode = VisualizationMode::Scope;
+
+    let shown = lines(&app.playing_panel_menu(PlayingSurface::Visualizer, true));
+    assert_eq!(
+        shown,
+        menu(&[
+            &text(&["Enter Theater Mode", "---", "# Mode"]),
+            &choices(VisualizationMode::LABELS, "Scope"),
+            &text(&["---", RESET]),
+        ])
+    );
+
+    // In MilkDrop mode the preset rows follow, as they did.
+    app.settings.visualization_mode = VisualizationMode::Milkdrop;
+    let shown = lines(&app.playing_panel_menu(PlayingSurface::Visualizer, true));
+    assert_eq!(
+        shown,
+        menu(&[
+            &text(&["Enter Theater Mode", "---", "# Mode"]),
+            &choices(VisualizationMode::LABELS, "MilkDrop"),
+            &text(&[
+                "---",
+                RESET,
+                "---",
+                "Next Preset",
+                "Previous Preset",
+                "Choose Preset…",
+                "Lock Preset",
+                "Favorite Preset",
+                "Never Show This Preset",
+            ]),
+        ])
+    );
+}
+
+#[test]
+fn the_cover_panes_keep_their_fit_rows_and_gain_the_reset() {
+    let _theme = ThemeGuard::take();
+    crate::theme::set_cover_pane_fit(CoverPaneFit::Crop);
+    crate::theme::set_artwork_cover(ArtworkCover::Show);
+    let app = test_app();
+
+    let fit = text(&[
+        "Enter Theater Mode",
+        "---",
+        "# Cover Fit",
+        "[ ] Native Shape",
+        "[x] Crop to Fill",
+        "[ ] Stretch to Fill",
+        "---",
+        RESET,
+    ]);
+    for surface in [PlayingSurface::Cover, PlayingSurface::NowPlaying] {
+        assert_eq!(
+            lines(&app.playing_panel_menu(surface, false)),
+            fit,
+            "{surface:?}"
+        );
+    }
+
+    // A Now Playing pane with its cover hidden lists no setting, so it has
+    // nothing to reset either; the Cover pane always shows its cover.
+    crate::theme::set_artwork_cover(ArtworkCover::HideEverywhere);
+    assert_eq!(
+        lines(&app.playing_panel_menu(PlayingSurface::NowPlaying, false)),
+        ["Enter Theater Mode"]
+    );
+    assert_eq!(
+        lines(&app.playing_panel_menu(PlayingSurface::Cover, false)),
+        fit
+    );
+}
+
+#[test]
+fn theaters_menu_is_unchanged() {
+    let _theme = ThemeGuard::take();
+    crate::theme::set_artwork_cover(ArtworkCover::Show);
+    let mut app = test_app();
+    // Non-default values everywhere: none of them may add a row.
+    app.settings.lyrics_alignment = LyricsAlignment::Left;
+    app.settings.visualization_mode = VisualizationMode::Scope;
+
+    assert_eq!(
+        lines(&app.playing_panel_menu(PlayingSurface::Theater, true)),
+        ["Exit Theater Mode"]
+    );
+
+    app.settings.visualization_mode = VisualizationMode::Milkdrop;
+    assert_eq!(
+        lines(&app.playing_panel_menu(PlayingSurface::Theater, true)),
+        [
+            "Exit Theater Mode",
+            "---",
+            "Next Preset",
+            "Previous Preset",
+            "Choose Preset…",
+            "Lock Preset",
+            "Favorite Preset",
+            "Never Show This Preset",
+        ]
+    );
+}
+
+#[test]
+fn the_metadata_strip_pane_lists_the_strips_settings_under_the_song_actions() {
+    let _theme = ThemeGuard::take();
+    StripLook {
+        title: true,
+        artist: false,
+        album: true,
+        format_info: false,
+        labels: false,
+        merged: true,
+        separator: StripSeparator::Pipe,
+    }
+    .apply();
+    let app = test_app();
+
+    let settings = menu(&[
+        &text(&[
+            "# Visible Fields",
+            "[x] Title",
+            "[ ] Artist",
+            "[x] Album",
+            "[ ] Format Info",
+            "---",
+            "[ ] Show Labels",
+            "[x] Merged Mode",
+            "---",
+            "# Field Separator",
+        ]),
+        &choices(StripSeparator::LABELS, "Pipe |"),
+        &text(&["---", RESET]),
+    ]);
+
+    // Under the song's actions, divided from them.
+    let rows = crate::widgets::context_menu::strip_menu_rows(
+        false,
+        true,
+        app.pane_setting_menu(PanelKind::MetadataStrip),
+    );
+    let actions = crate::widgets::context_menu::strip_entries(true).len();
+    assert!(
+        rows[..actions]
+            .iter()
+            .all(|row| matches!(row, StripMenuRow::Action(_))),
+        "the song's actions come first"
+    );
+    assert!(matches!(
+        rows[actions - 1],
+        StripMenuRow::Action(StripContextEntry::ShowInFolder)
+    ));
+    assert_eq!(
+        lines(&strip_pane_settings(&app, false)),
+        menu(&[&text(&["---"]), &settings])
+    );
+
+    // A station has no song actions: the pane keeps its settings, which
+    // then open the menu.
+    assert_eq!(lines(&strip_pane_settings(&app, true)), settings);
+}
+
+#[test]
+fn the_seek_bar_pane_lists_the_seekbar_style_in_force() {
+    use nokkvi_data::types::player_settings::{SeekbarStyle, TrackInfoDisplay};
+    let _theme = ThemeGuard::take();
+    let saved = (
+        crate::theme::track_info_display(),
+        crate::theme::seekbar_style(),
+        crate::theme::mini_player_seekbar_style(),
+    );
+    crate::theme::set_seekbar_style(SeekbarStyle::Waveform);
+    crate::theme::set_mini_player_seekbar_style(SeekbarStyle::Cells);
+    let app = test_app();
+    let shown = |app: &crate::Nokkvi| {
+        lines(&crate::widgets::context_menu::join_panel_groups(
+            app.pane_setting_menu(PanelKind::SeekBar),
+        ))
+    };
+
+    // The player bar's style, in every strip mode but the mini player's.
+    crate::theme::set_track_info_display(TrackInfoDisplay::Off);
+    let bar = shown(&app);
+    assert_eq!(
+        crate::Nokkvi::pane_menu_settings(PanelKind::SeekBar),
+        [PaneSetting::SeekbarStyle]
+    );
+    // The mini player has its own style, and its own default to reset to.
+    crate::theme::set_track_info_display(TrackInfoDisplay::MiniPlayer);
+    let mini = shown(&app);
+    let mini_settings = crate::Nokkvi::pane_menu_settings(PanelKind::SeekBar);
+    let mini_default = crate::Nokkvi::pane_setting_default(PaneSetting::MiniSeekbarStyle);
+    let bar_default = crate::Nokkvi::pane_setting_default(PaneSetting::SeekbarStyle);
+
+    crate::theme::set_track_info_display(saved.0);
+    crate::theme::set_seekbar_style(saved.1);
+    crate::theme::set_mini_player_seekbar_style(saved.2);
+
+    assert_eq!(
+        bar,
+        menu(&[
+            &text(&["# Seekbar Style"]),
+            &choices(SeekbarStyle::LABELS, "Waveform"),
+            &text(&["---", RESET]),
+        ])
+    );
+    assert_eq!(
+        mini,
+        menu(&[
+            &text(&["# Seekbar Style"]),
+            &choices(SeekbarStyle::LABELS, "Cells"),
+            &text(&["---", RESET]),
+        ])
+    );
+    assert_eq!(mini_settings, [PaneSetting::MiniSeekbarStyle]);
+    assert_eq!(
+        bar_default,
+        Some(PaneSettingValue::Choice(SeekbarStyle::default().as_label()))
+    );
+    assert_eq!(
+        mini_default,
+        Some(PaneSettingValue::Choice(
+            SeekbarStyle::MINI_PLAYER_DEFAULT.as_label()
+        ))
+    );
+}
+
+#[test]
+fn the_strips_settings_are_on_the_metadata_strip_pane_only() {
+    let _theme = ThemeGuard::take();
+    crate::theme::set_artwork_cover(ArtworkCover::Show);
+    let app = test_app();
+
+    // The strip on a bar: the song's actions and nothing else.
+    for (is_radio, has_local_path) in [(false, false), (false, true), (true, true)] {
+        let bar = crate::widgets::context_menu::strip_menu_rows::<Message>(
+            is_radio,
+            has_local_path,
+            Vec::new(),
+        );
+        assert!(
+            bar.iter().all(|row| matches!(row, StripMenuRow::Action(_))),
+            "the bar's strip menu lists no setting"
+        );
+        assert_eq!(bar.is_empty(), is_radio, "a station's strip has no menu");
+    }
+
+    // Which panels list settings at all: Track Info shares the strip's menu
+    // and lists none.
+    let listing: Vec<PanelKind> = PANELS
+        .into_iter()
+        .filter(|panel| !app.pane_setting_menu(*panel).is_empty())
+        .collect();
+    assert_eq!(
+        listing,
+        [
+            PanelKind::NowPlaying,
+            PanelKind::Cover,
+            PanelKind::Visualizer,
+            PanelKind::Lyrics,
+            PanelKind::MetadataStrip,
+        ]
+    );
+    assert!(app.pane_setting_menu(PanelKind::TrackInfo).is_empty());
+}
+
+/// Every menu that lists settings ends them with Reset to Defaults, alone
+/// in its group, and reads as clean groups: no menu starts or ends with a
+/// divider, and every title sits over at least one row.
+#[test]
+fn every_pane_menu_ends_its_settings_with_the_reset() {
+    let _theme = ThemeGuard::take();
+    crate::theme::set_artwork_cover(ArtworkCover::Show);
+    let app = test_app();
+
+    for panel in PANELS {
+        let groups = app.pane_setting_menu(panel);
+        let listed = crate::Nokkvi::pane_menu_settings(panel);
+        assert_eq!(groups.is_empty(), listed.is_empty(), "{panel:?}");
+        let Some(last) = groups.last() else {
+            continue;
+        };
+        assert!(
+            groups.iter().all(|group| !group.is_empty()),
+            "{panel:?}: no empty group"
+        );
+        assert_eq!(last.len(), 1, "{panel:?}: the reset is alone in its group");
+        assert_eq!(last[0].label, RESET);
+        assert_eq!(last[0].mark, PanelMenuMark::Icon);
+        assert!(
+            matches!(
+                last[0].message,
+                Message::Layout(LayoutMessage::ResetPaneSettings(of)) if of == panel
+            ),
+            "{panel:?}: the reset names its own panel"
+        );
+        // Every other row is a check row that writes one of the listed
+        // settings.
+        for entry in groups[..groups.len() - 1].iter().flatten() {
+            assert!(matches!(entry.mark, PanelMenuMark::Choice(_)), "{panel:?}");
+            let Message::Layout(LayoutMessage::SetPaneSetting(setting, _)) = entry.message else {
+                panic!("{panel:?}: {} sends {:?}", entry.label, entry.message);
+            };
+            assert!(listed.contains(&setting), "{panel:?}: {setting:?}");
+        }
+    }
+}
+
+/// A check row sends the other state; a choice row sends its own choice,
+/// under the Settings row's own word for it.
+#[test]
+fn a_menu_row_sends_what_it_shows() {
+    let _theme = ThemeGuard::take();
+    crate::theme::set_strip_show_title(true);
+    crate::theme::set_strip_merged_mode(false);
+    let app = test_app();
+
+    let sent = |label: &str| -> (PaneSetting, PaneSettingValue) {
+        let entry = [PanelKind::MetadataStrip, PanelKind::Lyrics]
+            .into_iter()
+            .flat_map(|panel| app.pane_setting_menu(panel))
+            .flatten()
+            .find(|entry| entry.label == label)
+            .unwrap_or_else(|| panic!("no row {label}"));
+        match entry.message {
+            Message::Layout(LayoutMessage::SetPaneSetting(setting, value)) => (setting, value),
+            other => panic!("{label} sends {other:?}"),
+        }
+    };
+    assert_eq!(
+        sent("Title"),
+        (PaneSetting::StripShowTitle, PaneSettingValue::Toggle(false))
+    );
+    assert_eq!(
+        sent("Merged Mode"),
+        (PaneSetting::StripMergedMode, PaneSettingValue::Toggle(true))
+    );
+    assert_eq!(
+        sent("Bullet •"),
+        (
+            PaneSetting::StripSeparator,
+            PaneSettingValue::Choice("Bullet •")
+        )
+    );
+    assert_eq!(
+        sent("Left"),
+        (
+            PaneSetting::LyricsAlignment,
+            PaneSettingValue::Choice("Left")
+        )
+    );
+}
+
+// ============================================================================
+// Writing a setting
+// ============================================================================
+
+/// The visualizer mode has no Settings row: the menu sets it the way the
+/// player bar's button does, on this frame.
+#[test]
+fn the_visualizer_menu_sets_the_mode() {
+    use crate::app_message::{ContextMenuId, OpenMenu};
+    let mut app = test_app();
+    app.settings.visualization_mode = VisualizationMode::Bars;
+    app.open_menu = Some(OpenMenu::Context {
+        id: ContextMenuId::LayoutPanel(PanelKind::Visualizer),
+        position: iced::Point::ORIGIN,
+    });
+
+    set(
+        &mut app,
+        PaneSetting::VisualizerMode,
+        PaneSettingValue::Choice(VisualizationMode::Scope.label()),
+    );
+
+    assert_eq!(app.settings.visualization_mode, VisualizationMode::Scope);
+    assert_eq!(
+        app.pane_setting_now(PaneSetting::VisualizerMode),
+        PaneSettingValue::Choice("Scope")
+    );
+    assert!(app.open_menu.is_none(), "the menu closes");
+
+    // Back to the shipped mode, and nothing but the mode moved.
+    reset(&mut app, PanelKind::Visualizer);
+    assert_eq!(
+        app.settings.visualization_mode,
+        nokkvi_data::types::settings::PersistedPlayerSettings::default().visualization_mode
+    );
+}
+
+/// One setting of each group, through the message a menu row sends: saved
+/// by the Settings row's own path, so `settings` and the theme the panes
+/// draw from both hold it on this frame.
+#[test]
+fn a_menu_row_writes_its_setting_through_the_settings_path() {
+    let _theme = ThemeGuard::take();
+    let (mut app, runtime, path) = app_with_backend();
+    let _entered = runtime.enter();
+    start_from_the_defaults(&mut app);
+    use PaneSettingValue::{Choice, Toggle};
+
+    set(&mut app, PaneSetting::CoverFit, Choice("Stretch"));
+    assert_eq!(app.settings.cover_pane_fit, CoverPaneFit::Stretch);
+    assert_eq!(crate::theme::cover_pane_fit(), CoverPaneFit::Stretch);
+
+    set(&mut app, PaneSetting::LyricsAlignment, Choice("Left"));
+    assert_eq!(app.settings.lyrics_alignment, LyricsAlignment::Left);
+    set(&mut app, PaneSetting::LyricsWordHighlight, Choice("Word"));
+    assert_eq!(
+        app.settings.lyrics_word_highlight,
+        LyricsWordHighlight::Word
+    );
+    set(&mut app, PaneSetting::LyricsBackdropBlur, Choice("Medium"));
+    assert_eq!(
+        app.settings.lyrics_backdrop_blur,
+        LyricsBackdropBlur::Medium
+    );
+
+    // A badge of the Visible Fields row, an on/off row, a choice row.
+    set(&mut app, PaneSetting::StripShowArtist, Toggle(false));
+    assert!(!app.settings.strip_show_artist);
+    assert!(!crate::theme::strip_show_artist());
+    set(&mut app, PaneSetting::StripShowLabels, Toggle(false));
+    assert!(!app.settings.strip_show_labels);
+    set(&mut app, PaneSetting::StripSeparator, Choice("Bullet •"));
+    assert_eq!(app.settings.strip_separator, StripSeparator::Bullet);
+    assert_eq!(crate::theme::strip_separator(), StripSeparator::Bullet);
+
+    // What the menu ticks is what was written.
+    assert_eq!(
+        app.pane_setting_now(PaneSetting::StripSeparator),
+        Choice("Bullet •")
+    );
+    assert_eq!(
+        app.pane_setting_now(PaneSetting::StripShowArtist),
+        Toggle(false)
+    );
+    assert!(
+        app.settings_page.config_dirty,
+        "the Settings rows are rebuilt"
+    );
+
+    // Saved, not only shown: the backend holds the same values.
+    let saved = app
+        .app_service
+        .as_ref()
+        .expect("a backend")
+        .settings()
+        .settings_manager()
+        .blocking_lock()
+        .get_player_settings();
+    assert_eq!(saved.strip_separator, StripSeparator::Bullet);
+    assert_eq!(saved.lyrics_alignment, LyricsAlignment::Left);
+    assert!(!saved.strip_show_artist);
+
+    leave_the_shipped_settings(&mut app);
+    drop(app);
+    let _ = std::fs::remove_file(path);
+}
+
+/// Reset to Defaults puts back every setting its menu lists, and only
+/// those: the other panes' settings keep what they were set to.
+#[test]
+fn the_reset_restores_the_settings_its_menu_lists_and_only_those() {
+    let _theme = ThemeGuard::take();
+    let (mut app, runtime, path) = app_with_backend();
+    let _entered = runtime.enter();
+    start_from_the_defaults(&mut app);
+    use PaneSettingValue::{Choice, Toggle};
+
+    const ALL: [PaneSetting; 12] = [
+        PaneSetting::CoverFit,
+        PaneSetting::LyricsAlignment,
+        PaneSetting::LyricsWordHighlight,
+        PaneSetting::LyricsBackdropBlur,
+        PaneSetting::VisualizerMode,
+        PaneSetting::StripShowTitle,
+        PaneSetting::StripShowArtist,
+        PaneSetting::StripShowAlbum,
+        PaneSetting::StripShowFormatInfo,
+        PaneSetting::StripShowLabels,
+        PaneSetting::StripMergedMode,
+        PaneSetting::StripSeparator,
+    ];
+    let defaults: Vec<PaneSettingValue> = ALL
+        .into_iter()
+        .map(|setting| {
+            crate::Nokkvi::pane_setting_default(setting)
+                .unwrap_or_else(|| panic!("{setting:?} has a default"))
+        })
+        .collect();
+    let now = |app: &crate::Nokkvi| -> Vec<PaneSettingValue> {
+        ALL.map(|s| app.pane_setting_now(s)).to_vec()
+    };
+    assert_eq!(
+        now(&app),
+        defaults,
+        "every listed setting starts on its default"
+    );
+
+    // Every setting off its default.
+    let changed: Vec<PaneSettingValue> = ALL
+        .into_iter()
+        .zip(&defaults)
+        .map(|(setting, default)| match *default {
+            Toggle(on) => Toggle(!on),
+            Choice(label) => {
+                let other = crate::Nokkvi::pane_setting_choices(setting)
+                    .iter()
+                    .copied()
+                    .find(|choice| *choice != label)
+                    .unwrap_or_else(|| panic!("{setting:?} has another choice"));
+                Choice(other)
+            }
+        })
+        .collect();
+    let change_all = |app: &mut crate::Nokkvi| {
+        for (setting, value) in ALL.into_iter().zip(&changed) {
+            set(app, setting, *value);
+        }
+    };
+    change_all(&mut app);
+    assert_eq!(now(&app), changed);
+    assert!(
+        defaults.iter().zip(&changed).all(|(a, b)| a != b),
+        "every setting moved"
+    );
+
+    for panel in [
+        PanelKind::Cover,
+        PanelKind::NowPlaying,
+        PanelKind::Lyrics,
+        PanelKind::Visualizer,
+        PanelKind::MetadataStrip,
+    ] {
+        change_all(&mut app);
+        let listed = crate::Nokkvi::pane_menu_settings(panel);
+        assert!(!listed.is_empty(), "{panel:?} lists settings");
+
+        reset(&mut app, panel);
+
+        for ((setting, default), changed) in ALL.into_iter().zip(&defaults).zip(&changed) {
+            let expected = if listed.contains(&setting) {
+                default
+            } else {
+                changed
+            };
+            assert_eq!(
+                app.pane_setting_now(setting),
+                *expected,
+                "{panel:?}: {setting:?}"
+            );
+        }
+    }
+
+    // A panel that lists nothing resets nothing.
+    change_all(&mut app);
+    reset(&mut app, PanelKind::TrackInfo);
+    reset(&mut app, PanelKind::Main);
+    assert_eq!(now(&app), changed);
+
+    leave_the_shipped_settings(&mut app);
+    drop(app);
+    let _ = std::fs::remove_file(path);
+}
+
+/// The reset writes what the Settings view's own reset would: the row's
+/// default, which the menu never retypes. Pinned here against the shipped
+/// settings so a change of either shows.
+#[test]
+fn the_resets_defaults_are_the_settings_rows_own() {
+    use PaneSettingValue::{Choice, Toggle};
+    let default = |setting| crate::Nokkvi::pane_setting_default(setting);
+    assert_eq!(default(PaneSetting::CoverFit), Some(Choice("Native")));
+    assert_eq!(
+        default(PaneSetting::LyricsAlignment),
+        Some(Choice("Center"))
+    );
+    assert_eq!(
+        default(PaneSetting::LyricsWordHighlight),
+        Some(Choice("Sweep"))
+    );
+    assert_eq!(
+        default(PaneSetting::LyricsBackdropBlur),
+        Some(Choice("Off"))
+    );
+    assert_eq!(default(PaneSetting::VisualizerMode), Some(Choice("Bars")));
+    for badge in [
+        PaneSetting::StripShowTitle,
+        PaneSetting::StripShowArtist,
+        PaneSetting::StripShowAlbum,
+        PaneSetting::StripShowFormatInfo,
+    ] {
+        assert_eq!(default(badge), Some(Toggle(true)), "{badge:?}");
+    }
+    assert_eq!(default(PaneSetting::StripShowLabels), Some(Toggle(true)));
+    assert_eq!(
+        default(PaneSetting::StripSeparator),
+        Some(Choice("Slash /"))
+    );
+    // The Merged Mode row resets to off, as its Settings row does, while a
+    // fresh install starts with it on: the data crate pins that split
+    // (`ui_meta_defaults_match_persisted_player_settings_defaults`) until
+    // the owner rules on it, and the menu follows the row either way.
+    assert_eq!(default(PaneSetting::StripMergedMode), Some(Toggle(false)));
+}

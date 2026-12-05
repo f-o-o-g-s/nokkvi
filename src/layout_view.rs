@@ -1,0 +1,2168 @@
+//! The pane layout's rendering: the `pane_grid` of panels, and the layout
+//! editor's chrome (the banner above the panes, each pane's title bar, the
+//! picker an empty pane draws). State and handlers: `update/layout.rs`.
+
+use std::borrow::Cow;
+
+use iced::{
+    Alignment, Element, Length, Widget as _,
+    widget::{
+        Space, column, container, mouse_area,
+        pane_grid::{self, PaneGrid},
+        row, scrollable, stack, svg, text, tooltip,
+    },
+};
+use nokkvi_data::types::{
+    pane_layout::{
+        Chrome, ChromeDock, ChromeEdge, LAYOUT_PRESETS, LayoutRules, PaneView, PanelKind,
+        SavedLayouts, SideDock, SideEdge, SplitAxis,
+    },
+    player_settings::NavLayout,
+};
+
+use crate::{
+    Nokkvi, View,
+    app_message::{LayoutMessage, Message},
+    embedded_svg,
+    state::{
+        Carried, EDIT_BANNER_HEIGHT, PANE_GRID_MIN, PANE_SPACING, PANE_TITLE_HEIGHT,
+        TAB_STRIP_HEIGHT, view_of,
+    },
+    theme,
+    update::{
+        layout::PlayingSurface,
+        pane_settings::{PaneSetting, PaneSettingValue},
+    },
+    widgets::{
+        base_slot_list_layout::{ArtworkBleed, artwork_outer_bg, cover_backdrop},
+        hover_overlay::HoverOverlay,
+        press_first::PressFirst,
+    },
+};
+
+/// A bar docked on one edge of a pane, built by `home_view` and drawn by the
+/// grid inside that pane.
+pub(crate) struct PaneChrome<'a> {
+    pub pane: pane_grid::Pane,
+    pub edge: ChromeEdge,
+    pub bar: Element<'a, Message>,
+}
+
+/// The sidebar docked on one side of a pane.
+pub(crate) struct PaneSideNav<'a> {
+    pub pane: pane_grid::Pane,
+    pub edge: SideEdge,
+    pub nav: Element<'a, Message>,
+}
+
+/// Everything `home_view` built that the grid draws inside panes.
+pub(crate) struct PaneDocked<'a> {
+    pub bars: Vec<PaneChrome<'a>>,
+    pub side_nav: Option<PaneSideNav<'a>>,
+    /// The player bar, for the pane whose panel it is (`PanelKind::PlayerBar`).
+    pub panel_bar: Option<Element<'a, Message>>,
+}
+
+/// The most bars one edge of a pane holds.
+const BARS_PER_EDGE: usize = Chrome::ALL.len();
+
+/// Side of a title-bar icon button.
+const BAR_BUTTON_SIZE: f32 = 24.0;
+/// Side of the glyph inside it.
+const BAR_ICON_SIZE: f32 = 14.0;
+/// Width of the ring around the pane the keyboard steers.
+const FOCUS_RING_WIDTH: f32 = 2.0;
+/// Room a Seek Bar pane keeps above and below its bar, and at its ends.
+const SEEK_PANE_PAD_Y: f32 = 2.0;
+const SEEK_PANE_PAD_X: f32 = 12.0;
+/// The least the bar in a Seek Bar pane is tall (a pane at its minimum,
+/// `SEEK_PANE_MIN_HEIGHT`, less the padding): the mini player's scrub's.
+const SEEK_BAR_MIN_HEIGHT: f32 = 20.0;
+
+/// The icon a panel's title and picker row carry.
+const fn panel_icon(kind: PanelKind) -> &'static str {
+    match kind {
+        PanelKind::Main => "assets/icons/panels-top-left.svg",
+        PanelKind::View(PaneView::Queue) => "assets/icons/list-music.svg",
+        PanelKind::View(PaneView::Albums) => "assets/icons/library-big.svg",
+        PanelKind::View(PaneView::Artists) => "assets/icons/mic.svg",
+        PanelKind::View(PaneView::Songs) => "assets/icons/music.svg",
+        PanelKind::View(PaneView::Genres) => "assets/icons/tags.svg",
+        PanelKind::View(PaneView::Playlists) => "assets/icons/list-video.svg",
+        PanelKind::View(PaneView::Radios) => "assets/icons/radio-tower.svg",
+        PanelKind::View(PaneView::Harbour) => "assets/icons/anchor.svg",
+        PanelKind::NowPlaying => "assets/icons/circle-play.svg",
+        PanelKind::Cover => "assets/icons/disc-3.svg",
+        PanelKind::Visualizer => "assets/icons/audio-lines.svg",
+        PanelKind::Lyrics => "assets/icons/captions.svg",
+        PanelKind::TrackInfo => "assets/icons/info.svg",
+        PanelKind::MetadataStrip => "assets/icons/type.svg",
+        PanelKind::SeekBar => "assets/icons/sliders-horizontal.svg",
+        PanelKind::PlayerBar => "assets/icons/play.svg",
+        PanelKind::Navigation => "assets/icons/compass.svg",
+        PanelKind::Empty => "assets/icons/plus.svg",
+    }
+}
+
+/// The panels a picker offers, in its order: the main view (placeable only
+/// in a layout that has none), every view, then Now Playing and its three
+/// layers as panels of their own.
+fn picker_kinds() -> impl Iterator<Item = PanelKind> {
+    std::iter::once(PanelKind::Main)
+        .chain(PaneView::ALL.into_iter().map(PanelKind::View))
+        .chain([
+            PanelKind::NowPlaying,
+            PanelKind::Cover,
+            PanelKind::Visualizer,
+            PanelKind::Lyrics,
+            PanelKind::TrackInfo,
+            PanelKind::MetadataStrip,
+            PanelKind::SeekBar,
+            PanelKind::PlayerBar,
+            PanelKind::Navigation,
+        ])
+}
+
+fn tinted_icon<'a>(path: &'static str, size: f32, color: iced::Color) -> svg::Svg<'a> {
+    embedded_svg::svg_widget(path)
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .style(move |_theme, _status| svg::Style { color: Some(color) })
+}
+
+fn hint<'a>(content: Element<'a, Message>, label: &'static str) -> Element<'a, Message> {
+    tooltip(
+        content,
+        container(text(label).size(11.0).font(theme::ui_font())).padding(4),
+        tooltip::Position::Bottom,
+    )
+    .gap(4)
+    .style(theme::container_tooltip)
+    .boxed()
+}
+
+/// A title-bar icon button. `quarter_turn` draws the glyph rotated 90°
+/// clockwise (the split-right icon doubles as split-down).
+fn bar_button<'a>(
+    icon: &'static str,
+    quarter_turn: bool,
+    label: &'static str,
+    on_press: Message,
+) -> Element<'a, Message> {
+    let mut glyph = tinted_icon(icon, BAR_ICON_SIZE, theme::fg2());
+    if quarter_turn {
+        glyph = glyph.rotation(iced::Radians(std::f32::consts::FRAC_PI_2));
+    }
+    let button = mouse_area(
+        HoverOverlay::new(
+            container(glyph)
+                .width(Length::Fixed(BAR_BUTTON_SIZE))
+                .height(Length::Fixed(BAR_BUTTON_SIZE))
+                .center(Length::Fixed(BAR_BUTTON_SIZE)),
+        )
+        .border_radius(theme::ui_radius_sm()),
+    )
+    .on_press(on_press)
+    .interaction(iced::mouse::Interaction::Pointer)
+    .boxed();
+    hint(button, label)
+}
+
+/// A text chip: the banner's presets and Done, the picker's rows.
+fn chip<'a>(
+    icon: Option<&'static str>,
+    label: impl iced::widget::text::IntoFragment<'a>,
+    active: bool,
+    fill_width: bool,
+    on_press: Message,
+) -> Element<'a, Message> {
+    let (ink, fill, edge) = if active {
+        (
+            theme::on_accent_fill(),
+            theme::accent_fill(),
+            theme::accent_fill(),
+        )
+    } else {
+        (theme::fg1(), theme::bg1(), theme::border())
+    };
+    let label = text(label)
+        .size(12.0)
+        .font(theme::weighted_ui_font(iced::font::Weight::Medium))
+        .color(ink);
+    let content: Element<'a, Message> = match icon {
+        Some(path) => row![tinted_icon(path, 14.0, ink), label]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .boxed(),
+        None => label.boxed(),
+    };
+    let width = if fill_width {
+        Length::Fill
+    } else {
+        Length::Shrink
+    };
+    mouse_area(
+        HoverOverlay::new(
+            container(content)
+                .width(width)
+                .padding([5, 11])
+                .style(move |_theme| container::Style {
+                    background: Some(fill.into()),
+                    border: iced::Border {
+                        color: edge,
+                        width: 1.0,
+                        radius: theme::ui_radius_sm(),
+                    },
+                    ..Default::default()
+                }),
+        )
+        .border_radius(theme::ui_radius_sm())
+        .on_accent_surface(active),
+    )
+    .on_press(on_press)
+    .interaction(iced::mouse::Interaction::Pointer)
+    .boxed()
+}
+
+/// What an entry of the app menu sends from a Navigation pane: what it sends
+/// from a bar's button, through the bars' own mapping.
+pub(crate) fn nav_pane_menu_message(action: crate::widgets::hamburger_menu::MenuAction) -> Message {
+    crate::app_view::map_nav_bar_message(crate::widgets::NavBarMessage::from_menu_action(action))
+}
+
+/// What a click on a Navigation pane's item sends: what its twin on a bar
+/// sends, through the bars' own mapping. (The app menu's item opens through
+/// its trigger; a click that reached this opens the menu too.)
+pub(crate) fn nav_pane_open_message(target: crate::widgets::nav_pane::NavPaneTarget) -> Message {
+    use crate::widgets::{NavBarMessage, nav_bar::NavButton, nav_pane::NavPaneTarget};
+    match target {
+        NavPaneTarget::Tab(view) => {
+            crate::app_view::map_nav_bar_message(NavBarMessage::SwitchView(view))
+        }
+        NavPaneTarget::Button(NavButton::Harbour) => {
+            crate::app_view::map_nav_bar_message(NavBarMessage::SwitchToHarbour)
+        }
+        NavPaneTarget::Button(NavButton::Menu) => {
+            Message::SetOpenMenu(Some(crate::app_message::OpenMenu::NavPaneMenu))
+        }
+    }
+}
+
+/// What a Navigation pane's items do under the left button: a click opens
+/// the item as on the bars, a drag moves it in the order the bars share
+/// (`MoveNavItem`: the pane's strip holds Harbour beside the tabs, so its
+/// index counts one more item than a bar's `MoveTab`).
+pub(crate) fn nav_pane_actions() -> crate::widgets::nav_pane::NavPaneActions<Message> {
+    use crate::{app_view::map_nav_bar_message, widgets::NavBarMessage};
+    crate::widgets::nav_pane::NavPaneActions {
+        on_open: nav_pane_open_message,
+        on_move: |item, to| {
+            Message::Navigation(crate::app_message::NavigationMessage::MoveNavItem { item, to })
+        },
+        on_drag_cancelled: map_nav_bar_message(NavBarMessage::TabDragCancelled),
+    }
+}
+
+impl Nokkvi {
+    /// The content area as a grid of panes (`layout_active`).
+    ///
+    /// One shape whether the editor is open or not: a banner slot (empty
+    /// while closed) over the grid, and a title bar on every pane (zero-high
+    /// while closed), so opening the editor rebuilds no pane's widgets.
+    ///
+    /// `docked` holds the bars and the sidebar docked on panes; each pane
+    /// stacks its own bars above and below its panel, beside its sidebar.
+    pub(crate) fn layout_content<'a>(&'a self, docked: PaneDocked<'a>) -> Element<'a, Message> {
+        // The grid calls its closure once per pane, here and now; each call
+        // takes that pane's bars out.
+        let pane_chrome = std::cell::RefCell::new(docked.bars);
+        let pane_side_nav = std::cell::RefCell::new(docked.side_nav);
+        let panel_bar = std::cell::RefCell::new(docked.panel_bar);
+        let editing = self.layout.editing;
+        let focused = self.focused_pane();
+        // The ring says which pane has the keyboard; with one view on screen
+        // there is nothing to tell apart.
+        let several_views = self
+            .layout
+            .grid
+            .iter()
+            .filter(|(_, kind)| matches!(kind, PanelKind::Main | PanelKind::View(_)))
+            .count()
+            > 1;
+        // What an empty pane may become, worked out once for every picker.
+        let layout = self.layout.layout();
+        let placeable: Vec<PanelKind> = picker_kinds()
+            .filter(|kind| layout.can_place(*kind, PanelKind::Empty).is_ok())
+            .collect();
+
+        // The ring shows after a key or a click and goes again when the
+        // window is left alone.
+        let ring_shown = self.focus_ring_shown();
+        // Each pane's rectangle, for a strip of tabs to fit itself to.
+        let regions = self.layout.regions(self.layout_grid_size());
+
+        // A pane held by its title bar draws nothing in the grid, from the
+        // press on: `pane_grid` paints a picked pane as an overlay clipped
+        // to a box that starts at the grab point, so whatever it drew showed
+        // as a sliver. `pane_drag_layers` draws its place and a tag instead.
+        let lifted = self.lifted_pane();
+
+        let mut grid = PaneGrid::new(&self.layout.grid, |pane, kind, _maximized| {
+            if lifted == Some(pane) {
+                return pane_grid::Content::new(
+                    Space::new()
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .boxed(),
+                )
+                .title_bar(pane_grid::TitleBar::new(
+                    Space::new()
+                        .width(Length::Fill)
+                        .height(Length::Fixed(PANE_TITLE_HEIGHT))
+                        .boxed(),
+                ));
+            }
+            let ringed = several_views && focused == Some(pane) && ring_shown;
+            // The press that lands in a pane focuses it first, so the row or
+            // button under it is handled with the keyboard already there.
+            // A bar docked on the pane sits outside that: a press on the
+            // player bar is not a press on the pane's view.
+            let panel = match kind {
+                // The player bar as this pane's panel, unless the pane is
+                // picking a tab to add.
+                PanelKind::PlayerBar if self.layout.adding_tab != Some(pane) => {
+                    player_bar_pane(panel_bar.borrow_mut().take())
+                }
+                PanelKind::Main
+                | PanelKind::View(_)
+                | PanelKind::NowPlaying
+                | PanelKind::Cover
+                | PanelKind::Visualizer
+                | PanelKind::Lyrics
+                | PanelKind::TrackInfo
+                | PanelKind::MetadataStrip
+                | PanelKind::SeekBar
+                | PanelKind::PlayerBar
+                | PanelKind::Navigation
+                | PanelKind::Empty => self.panel_content(pane, *kind, &placeable),
+            };
+            let body = PressFirst::new(
+                stack![panel, focus_ring(ringed)],
+                Message::Layout(LayoutMessage::PaneClicked(pane)),
+            )
+            .boxed();
+            let (mut above, mut below) = (Vec::new(), Vec::new());
+            let mut waiting = pane_chrome.borrow_mut();
+            for docked in std::mem::take(&mut *waiting) {
+                if docked.pane != pane {
+                    waiting.push(docked);
+                } else {
+                    match docked.edge {
+                        ChromeEdge::Top => above.push(docked.bar),
+                        // The navigation, which comes first, is the outer one.
+                        ChromeEdge::Bottom => below.insert(0, docked.bar),
+                    }
+                }
+            }
+            let side_nav = pane_side_nav
+                .borrow_mut()
+                .take_if(|docked| docked.pane == pane)
+                .map(|docked| (docked.edge, docked.nav));
+            let tabs = self.layout.tabs(pane).map(|tabs| {
+                let width = regions
+                    .get(&pane)
+                    .map_or(0.0, |region| self.pane_body_width(pane, region));
+                tab_strip(
+                    pane,
+                    tabs,
+                    *kind,
+                    TabStripFit::for_width(tabs, editing, width),
+                )
+            });
+            pane_grid::Content::new(pane_with_bars(above, tabs, body, below, side_nav))
+                .title_bar(self.pane_title_bar(pane, *kind))
+        })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .spacing(PANE_SPACING)
+        // The real minimums are per pane, already in the splits' ratios
+        // (`fit_panes`); the widget's own is only a floor.
+        .min_size(PANE_GRID_MIN)
+        .style(|_theme| pane_grid::Style {
+            hovered_region: pane_grid::Highlight {
+                background: iced::Color {
+                    a: 0.25,
+                    ..theme::accent()
+                }
+                .into(),
+                border: iced::Border {
+                    color: theme::accent_bright(),
+                    width: 2.0,
+                    radius: theme::ui_border_radius(),
+                },
+            },
+            hovered_split: pane_grid::Line {
+                color: theme::accent(),
+                width: PANE_SPACING,
+            },
+            picked_split: pane_grid::Line {
+                color: theme::accent_bright(),
+                width: PANE_SPACING,
+            },
+        });
+        // With Lock Pane Sizes on, a gap resizes only while the editor is
+        // open: without the handler the widget draws no split highlight,
+        // shows no resize cursor and picks no split. It is a property of the
+        // grid, so the lock rebuilds no pane's widgets.
+        if self.pane_gaps_resize() {
+            // No leeway: the gap between two panes is the whole grab strip,
+            // so a press on a pane's own edge (its scrollbar) never starts a
+            // resize.
+            grid = grid.on_resize(0.0, |event| Message::Layout(LayoutMessage::Resized(event)));
+        }
+        if editing {
+            grid = grid.on_drag(|event| Message::Layout(LayoutMessage::Dragged(event)));
+        }
+
+        let banner: Element<'_, Message> = if editing {
+            layout_edit_banner(
+                &layout.panes_spec(),
+                &self.saved_layouts(),
+                &self.layout_rules(),
+                self.active_saved_layout().as_deref(),
+                self.editor_nav_choices(),
+                self.layout_grid_size().width >= BANNER_HINT_MIN_WIDTH,
+            )
+        } else {
+            Space::new().width(Length::Fill).height(0.0).boxed()
+        };
+        // The gaps between the panes show this background.
+        let grid = container(grid)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_theme| container::Style {
+                background: Some(theme::bg0_hard().into()),
+                ..Default::default()
+            });
+        column![banner, grid]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .boxed()
+    }
+
+    /// The items a Navigation pane lists: the tabs the bars draw and the
+    /// Harbour button while it shows, in the user's order
+    /// (`NavTabOrder::items`: Harbour at its own place among the tabs, where
+    /// the bars keep it at an end). An item is lit by the bars' own rule:
+    /// its view has the keyboard and is drawn, outside Settings and the
+    /// playlist editor.
+    pub(crate) fn navigation_pane_items(&self) -> Vec<crate::widgets::nav_pane::NavPaneItem> {
+        use crate::widgets::{
+            nav_bar::{NavButton, NavFocus, harbour_icon_handle},
+            nav_pane::{NavPaneIcon, NavPaneItem, NavPaneTarget},
+        };
+        let lit = |view: View| self.current_view == view && self.keyboard_has_list();
+        self.nav_tab_order()
+            .items(&self.nav_hidden())
+            .into_iter()
+            .map(|item| {
+                let (target, label, icon, view) = match item {
+                    NavFocus::Tab(tab) => {
+                        let (label, icon) = tab.tab();
+                        (
+                            NavPaneTarget::Tab(tab),
+                            label,
+                            NavPaneIcon::Path(icon),
+                            View::from(tab),
+                        )
+                    }
+                    NavFocus::Harbour => (
+                        NavPaneTarget::Button(NavButton::Harbour),
+                        "Harbour",
+                        NavPaneIcon::Handle(harbour_icon_handle()),
+                        View::Harbour,
+                    ),
+                };
+                NavPaneItem {
+                    target,
+                    label,
+                    icon,
+                    active: lit(view),
+                }
+            })
+            .collect()
+    }
+
+    /// The Navigation pane's item whose right-click menu is open, and where
+    /// it opened.
+    pub(crate) fn nav_pane_item_menu(
+        &self,
+    ) -> Option<(crate::widgets::nav_pane::NavPaneTarget, iced::Point)> {
+        use crate::app_message::{ContextMenuId, OpenMenu};
+        match &self.open_menu {
+            Some(OpenMenu::Context {
+                id: ContextMenuId::NavPaneItem(target),
+                position,
+            }) => Some((*target, *position)),
+            _ => None,
+        }
+    }
+
+    /// The navigation as a pane's panel: the bars' items laid out to fit
+    /// the pane, measured where it is drawn (`widgets::nav_pane`).
+    fn navigation_pane(&self) -> Element<'_, Message> {
+        use crate::{
+            app_message::OpenMenu,
+            widgets::{
+                hamburger_menu::HamburgerMenu,
+                nav_pane::{NavPaneMenu, NavPaneMenus, nav_pane},
+            },
+        };
+        let items = self.navigation_pane_items();
+        let actions = nav_pane_actions();
+        let mode = theme::nav_display_mode();
+        // The app menu's item, under its own open flag: a bar's button can
+        // be on screen too, and one flag would open both menus.
+        let open = self.open_menu == Some(OpenMenu::NavPaneMenu);
+        let light = theme::is_light_mode();
+        let tray = self.settings.show_tray_icon;
+        let private = self.private_mode.is_on();
+        let menu = NavPaneMenu {
+            // Private mode shows in the menu's icon, as on the bars.
+            icon: if private {
+                "assets/icons/hat-glasses.svg"
+            } else {
+                "assets/icons/menu.svg"
+            },
+            open,
+            at_end: self.settings.nav_menu_at_end,
+        };
+        // Each item's right-click menu, under the pane's own ids.
+        let menus = NavPaneMenus {
+            open: self.nav_pane_item_menu(),
+            on_toggle: |target, position| {
+                Message::SetOpenMenu(position.map(|position| OpenMenu::Context {
+                    id: crate::app_message::ContextMenuId::NavPaneItem(target),
+                    position,
+                }))
+            },
+            on_entry: |entry| crate::app_view::map_nav_bar_message(entry.message()),
+        };
+        iced::widget::responsive(move |size| {
+            // The press target and the menu's anchor, over the item's face.
+            let trigger = move |width: f32, height: f32| -> Element<'_, Message> {
+                HoverOverlay::new(
+                    HamburgerMenu::new(
+                        nav_pane_menu_message,
+                        |open| Message::SetOpenMenu(open.then_some(OpenMenu::NavPaneMenu)),
+                        open,
+                        light,
+                    )
+                    .close_to_tray(tray)
+                    .private_mode(private)
+                    .bare()
+                    .chassis(width, height),
+                )
+                .border_radius(theme::ui_radius_sm())
+                .on_accent_surface(open)
+                .boxed()
+            };
+            nav_pane(
+                &items,
+                actions.clone(),
+                Some(menu),
+                trigger,
+                menus,
+                size.width,
+                size.height,
+                mode,
+            )
+        })
+        .boxed()
+    }
+
+    /// What one pane shows.
+    fn panel_content(
+        &self,
+        pane: pane_grid::Pane,
+        kind: PanelKind,
+        placeable: &[PanelKind],
+    ) -> Element<'_, Message> {
+        if self.layout.adding_tab == Some(pane) {
+            // The main view keeps a pane to itself: it is never a tab.
+            let tabbable = placeable
+                .strip_prefix(&[PanelKind::Main])
+                .unwrap_or(placeable);
+            return pane_picker(
+                "Add a tab",
+                "Choose what shares this pane",
+                tabbable,
+                |kind| Message::Layout(LayoutMessage::AddTab(pane, kind)),
+                Some(Message::Layout(LayoutMessage::PickTab(pane))),
+            );
+        }
+        match kind {
+            PanelKind::Main => self.view_panel(self.layout.main_view),
+            PanelKind::View(pane_view) => self.view_panel(view_of(pane_view)),
+            PanelKind::NowPlaying
+            | PanelKind::Cover
+            | PanelKind::Visualizer
+            | PanelKind::Lyrics => match PlayingSurface::of_panel(kind) {
+                Some(surface) => self.playing_pane(surface),
+                // Unreachable: the four panels above each have a surface.
+                None => empty_pane_picker(pane, placeable),
+            },
+            PanelKind::TrackInfo => self.track_info_pane(),
+            PanelKind::MetadataStrip => self.metadata_strip_pane(),
+            PanelKind::SeekBar => self.seek_bar_pane(),
+            // The grid hands this pane the player bar `home_view` built
+            // (`player_bar_pane`); nothing else draws here.
+            PanelKind::PlayerBar => player_bar_pane(None),
+            PanelKind::Navigation => self.navigation_pane(),
+            PanelKind::Empty => empty_pane_picker(pane, placeable),
+        }
+    }
+
+    /// A panel showing the playing song ([`Nokkvi::playing_panel`]), centred
+    /// on its field as Theater Mode centres it: a cover is a square and its
+    /// pane rarely is. A Visualizer or Lyrics pane with nothing to draw says
+    /// why (`playing_panel_hint`).
+    fn playing_pane(&self, surface: PlayingSurface) -> Element<'_, Message> {
+        let field = if Self::playing_cover_hidden(surface) {
+            cover_backdrop()
+        } else {
+            artwork_outer_bg()
+        };
+        let panel = container(self.playing_panel(surface))
+            .center(Length::Fill)
+            .style(move |_theme| container::Style {
+                background: Some(field.into()),
+                ..Default::default()
+            });
+        // Always two layers, so a hint coming or going rebuilds nothing.
+        let hint: Element<'_, Message> = match self.playing_panel_hint(surface) {
+            Some(message) => container(
+                text(message)
+                    .size(12.0)
+                    .font(theme::ui_font())
+                    .color(theme::fg3()),
+            )
+            .center(Length::Fill)
+            .boxed(),
+            None => Space::new()
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .boxed(),
+        };
+        stack![panel, hint].boxed()
+    }
+
+    /// The Track Info panel: the playing song's title, artist and album over
+    /// its format, and, in a pane with room for them
+    /// (`track_info_lists_details`), the song's details under that heading:
+    /// the rows Get Info lists (`TrackInfoState`), in a table that scrolls.
+    /// A shorter pane shows the heading alone, centred and scaled to it. A
+    /// click on the heading does what a click on the metadata strip does,
+    /// and a right-click anywhere opens the strip's menu.
+    fn track_info_pane(&self) -> Element<'_, Message> {
+        use crate::app_message::ContextMenuId;
+        let Some(lines) = self.track_info_lines() else {
+            return container(
+                text("Nothing playing")
+                    .size(12.0)
+                    .font(theme::ui_font())
+                    .color(theme::fg3()),
+            )
+            .center(Length::Fill)
+            .style(|_theme| container::Style {
+                background: Some(theme::bg0_hard().into()),
+                ..Default::default()
+            })
+            .boxed();
+        };
+        let is_radio = lines.is_radio;
+        let body: Element<'_, Message> = if self.track_info_lists_details() {
+            // The heading at its own height, the details in what is left.
+            let heading = mouse_area(
+                container(track_info_heading(&lines, 1.0))
+                    .width(Length::Fill)
+                    .padding([14.0, 14.0]),
+            )
+            .on_press(Message::StripClicked);
+            column![
+                heading,
+                theme::horizontal_separator::<Message>(1.0),
+                track_info_table(self.track_info_details()),
+            ]
+            .boxed()
+        } else {
+            let block = iced::widget::responsive(move |size| {
+                // One scale from the pane's size: the block is about 360 x
+                // 150 at scale 1, and never smaller than the strip's own
+                // text.
+                let scale = (size.width / 360.0)
+                    .min(size.height / 150.0)
+                    .clamp(0.85, 2.4);
+                container(track_info_heading(&lines, scale))
+                    .center(Length::Fill)
+                    .padding([0.0, 14.0 * scale])
+                    .boxed()
+            });
+            mouse_area(container(block).width(Length::Fill).height(Length::Fill))
+                .on_press(Message::StripClicked)
+                .boxed()
+        };
+        let surface = container(body)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_theme| container::Style {
+                background: Some(theme::bg0_hard().into()),
+                ..Default::default()
+            })
+            .boxed();
+        let id = ContextMenuId::LayoutPanel(PanelKind::TrackInfo);
+        let open_state = crate::widgets::context_menu::open_state_for(self.open_menu.as_ref(), &id);
+        crate::widgets::context_menu::wrap_strip_context_menu_as(
+            id,
+            surface,
+            is_radio,
+            !self.settings.local_music_path.is_empty(),
+            self.is_current_track_starred(),
+            open_state,
+            Message::StripContextAction,
+            Message::SetOpenMenu,
+            // The strip's menu as it is on the bars: this panel lists no
+            // settings.
+            self.pane_setting_menu(PanelKind::TrackInfo),
+        )
+    }
+
+    /// The rows under the Track Info panel's heading. A queue song: what
+    /// Get Info lists for it, less the three lines the heading already
+    /// shows; empty while they are on their way. A station: its address and
+    /// what the stream is, which is all there is to know of one.
+    pub(crate) fn track_info_details(&self) -> Vec<(Cow<'_, str>, Cow<'_, str>)> {
+        if let crate::state::ActivePlayback::Radio(state) = &self.active_playback {
+            let playback = &self.playback;
+            let mut rows = vec![(
+                Cow::Borrowed("Stream URL"),
+                Cow::Borrowed(state.station.stream_url.as_str()),
+            )];
+            if !playback.format_suffix.is_empty() {
+                rows.push((
+                    Cow::Borrowed("Codec"),
+                    Cow::Owned(playback.format_suffix.to_uppercase()),
+                ));
+            }
+            if playback.bitrate > 0 {
+                rows.push((
+                    Cow::Borrowed("Bitrate"),
+                    Cow::Owned(format!("{} kbps", playback.bitrate)),
+                ));
+            }
+            if playback.sample_rate > 0 {
+                rows.push((
+                    Cow::Borrowed("Sample Rate"),
+                    Cow::Owned(playback.sample_rate.to_string()),
+                ));
+            }
+            return rows;
+        }
+        let mut in_heading = TRACK_INFO_HEADING_ROWS.to_vec();
+        self.track_info
+            .rows_for(self.track_info_song())
+            .iter()
+            .filter(|(label, _)| {
+                // Each of the heading's rows once: a tag further down can
+                // carry the same name.
+                match in_heading.iter().position(|shown| shown == label) {
+                    Some(at) => {
+                        let _ = in_heading.swap_remove(at);
+                        false
+                    }
+                    None => true,
+                }
+            })
+            .map(|(label, value)| (Cow::Borrowed(label.as_str()), track_info_value(value)))
+            .collect()
+    }
+
+    /// The Metadata Strip panel: the strip the player bar or the top bar
+    /// carries in the strip modes (`widgets::track_info_strip`, with the
+    /// user's fields, labels, separator and click action), across its pane.
+    /// The strip is one row high; a taller pane centres it on the strip's
+    /// own surface. While this pane is drawn no bar carries the strip
+    /// (`Nokkvi::sync_strip_host`), whatever the Metadata Strip setting says.
+    fn metadata_strip_pane(&self) -> Element<'_, Message> {
+        use crate::app_message::ContextMenuId;
+        let data = self.strip_data();
+        let strip =
+            crate::widgets::track_info_strip::track_info_strip(&data, Some(Message::StripClicked));
+        let surface = container(strip)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
+            .style(|_theme| container::Style {
+                background: Some(theme::status_strip_bg().into()),
+                ..Default::default()
+            })
+            .boxed();
+        let id = ContextMenuId::LayoutPanel(PanelKind::MetadataStrip);
+        let open_state = crate::widgets::context_menu::open_state_for(self.open_menu.as_ref(), &id);
+        crate::widgets::context_menu::wrap_strip_context_menu_as(
+            id,
+            surface,
+            data.radio_name.is_some(),
+            !self.settings.local_music_path.is_empty(),
+            self.is_current_track_starred(),
+            open_state,
+            Message::StripContextAction,
+            Message::SetOpenMenu,
+            // Under the song's actions: the strip's own settings, which this
+            // pane's menu alone lists.
+            self.pane_setting_menu(PanelKind::MetadataStrip),
+        )
+    }
+
+    /// The Seek Bar panel: the seek bar the player bar carries
+    /// (`player_bar::seek_bar_panel`: the Seekbar Style in force, the
+    /// elapsed time and the duration as its labels), as wide and as tall as
+    /// its pane, so a Waveform or a Capsule can be made as large as the user
+    /// likes. While this pane is drawn the player bar carries no seek bar
+    /// (`Nokkvi::sync_seek_host`). Its right-click menu lists the style.
+    fn seek_bar_pane(&self) -> Element<'_, Message> {
+        use crate::{
+            app_message::ContextMenuId,
+            widgets::{context_menu, player_bar},
+        };
+        let data = player_bar::SeekPanelData {
+            position: self.playback.position,
+            duration: self.playback.duration,
+            playing: self.playback.playing && !self.playback.paused,
+            is_radio: self.active_playback.is_radio(),
+            seekable: self.seek_available(),
+            waveform: self.waveform_for_bar(),
+        };
+        // The bar takes a fixed height, so it is built where its pane's is
+        // known.
+        let bar = iced::widget::responsive(move |size| {
+            let height = (size.height - 2.0 * SEEK_PANE_PAD_Y).max(SEEK_BAR_MIN_HEIGHT);
+            container(
+                player_bar::seek_bar_panel(&data, height)
+                    .map(Message::PlayerBar)
+                    .boxed(),
+            )
+            .center_y(Length::Fill)
+            .padding([0.0, SEEK_PANE_PAD_X])
+            .boxed()
+        });
+        let surface = container(bar)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_theme| container::Style {
+                background: Some(theme::bg0_hard().into()),
+                ..Default::default()
+            })
+            .boxed();
+        let entries = context_menu::join_panel_groups(self.pane_setting_menu(PanelKind::SeekBar));
+        if entries.is_empty() {
+            return surface;
+        }
+        let (is_open, position, on_change) = context_menu::panel_menu_open_state(
+            ContextMenuId::LayoutPanel(PanelKind::SeekBar),
+            self.open_menu.as_ref(),
+            Message::SetOpenMenu,
+        );
+        context_menu::context_menu(
+            surface,
+            entries,
+            |entry, _length| entry.view(),
+            is_open,
+            position,
+            on_change,
+        )
+        .boxed()
+    }
+
+    /// A view's page inside a pane. The queue brings the browsing panel with
+    /// it when that is open.
+    fn view_panel(&self, view: View) -> Element<'_, Message> {
+        if view == View::Queue && self.split_view_active() {
+            self.split_view_content()
+        } else {
+            self.page_content(view, ArtworkBleed::NONE)
+        }
+    }
+
+    /// `bar` under the handle the layout editor moves it by; `bar` alone
+    /// while the editor is closed or for a bar the layout cannot move.
+    pub(crate) fn chrome_with_handle<'a>(
+        &self,
+        chrome: Chrome,
+        bar: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        if self.chrome_handle_height(chrome) <= 0.0 {
+            return bar;
+        }
+        let carried = self.layout.carrying == Some(Carried::Bar(chrome));
+        let moved = self.layout.chrome.of(chrome) != ChromeDock::Default;
+        column![
+            chrome_handle(chrome, carried, moved, self.chrome_handle_actions(chrome)),
+            bar
+        ]
+        .boxed()
+    }
+
+    /// What the handle over `chrome` offers beside the drag: the docked
+    /// player bar splits into a pane of its own, with room beside it or
+    /// under it (while no pane holds the Player Bar panel, whose title bar
+    /// then does that); the navigation hides.
+    fn chrome_handle_actions(&self, chrome: Chrome) -> Vec<HandleAction> {
+        match chrome {
+            Chrome::PlayerBar if self.layout.pane_of(PanelKind::PlayerBar).is_none() => vec![
+                HandleAction {
+                    icon: "assets/icons/panel-right-open.svg",
+                    quarter_turn: false,
+                    label: "Split right: the bar becomes a pane, with a new one beside it",
+                    message: Message::Layout(LayoutMessage::SplitPlayerBar(SplitAxis::Row)),
+                },
+                HandleAction {
+                    icon: "assets/icons/panel-right-open.svg",
+                    quarter_turn: true,
+                    label: "Split down: the bar becomes a pane, with a new one under it",
+                    message: Message::Layout(LayoutMessage::SplitPlayerBar(SplitAxis::Column)),
+                },
+            ],
+            Chrome::PlayerBar => Vec::new(),
+            Chrome::NavBar => vec![HandleAction {
+                icon: "assets/icons/eye-off.svg",
+                quarter_turn: false,
+                label: "Hide the navigation (the Layout bar's Navigation choices bring it back)",
+                message: Self::nav_layout_message(NavLayout::None.as_label()),
+            }],
+        }
+    }
+
+    /// What picking `label` (one of the Navigation Layout row's choices)
+    /// sends from the layout editor: the Settings row's own write.
+    fn nav_layout_message(label: &'static str) -> Message {
+        Message::Layout(LayoutMessage::SetPaneSetting(
+            PaneSetting::NavLayout,
+            PaneSettingValue::Choice(label),
+        ))
+    }
+
+    /// The Navigation Layout setting as the editor's banner lists it: each
+    /// of the Settings row's choices, whether it is the one in force, and
+    /// what picking it sends. The navigation is hidden (None) and brought
+    /// back here, so arranging the panes never needs the Settings view.
+    pub(crate) fn editor_nav_choices(&self) -> Vec<(&'static str, bool, Message)> {
+        let now = self.pane_setting_now(PaneSetting::NavLayout);
+        Self::pane_setting_choices(PaneSetting::NavLayout)
+            .iter()
+            .map(|&label| {
+                (
+                    label,
+                    now == PaneSettingValue::Choice(label),
+                    Self::nav_layout_message(label),
+                )
+            })
+            .collect()
+    }
+
+    /// The sidebar under the handle the layout editor moves it by; the
+    /// sidebar alone while the editor is closed.
+    pub(crate) fn side_nav_with_handle<'a>(
+        &self,
+        side_nav: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        if !self.chrome_handles_shown() {
+            return side_nav;
+        }
+        let carried = self.layout.carrying == Some(Carried::SideNav);
+        column![side_nav_handle(carried), side_nav]
+            .width(Length::Shrink)
+            .height(Length::Fill)
+            .boxed()
+    }
+
+    /// What a pane held by its title bar looks like, as window-sized layers
+    /// over the grid (which draws nothing for it): its place, marked and
+    /// named where it was picked up, and, once it is carried past the
+    /// deadband, a tag with its name at the cursor. Under them the grid
+    /// still lights the region a drop would take. Empty with no pane held.
+    pub(crate) fn pane_drag_layers(&self) -> Vec<Element<'_, Message>> {
+        let Some(pane) = self.lifted_pane() else {
+            return Vec::new();
+        };
+        let Some(kind) = self.layout.grid.get(pane).copied() else {
+            return Vec::new();
+        };
+        let origin = self.layout_grid_origin();
+        let Some(region) = self
+            .layout
+            .regions(self.layout_grid_size())
+            .get(&pane)
+            .copied()
+        else {
+            return Vec::new();
+        };
+        let name = || {
+            row![
+                tinted_icon(panel_icon(kind), 14.0, theme::fg1()),
+                text(panel_title(kind))
+                    .size(12.0)
+                    .font(theme::weighted_ui_font(iced::font::Weight::Medium))
+                    .color(theme::fg1()),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+        };
+
+        // Where it was: a quiet slab, so the gap reads as "this one is in
+        // your hand" and not as a pane that failed to draw.
+        let fill = iced::Color {
+            a: 0.12,
+            ..theme::accent()
+        };
+        let edge = iced::Color {
+            a: 0.55,
+            ..theme::accent()
+        };
+        let place = container(
+            container(
+                column![
+                    name(),
+                    text("Drop on a pane's middle to swap, on an edge to split")
+                        .size(11.0)
+                        .font(theme::ui_font())
+                        .color(theme::fg3()),
+                ]
+                .spacing(6)
+                .align_x(Alignment::Center),
+            )
+            .width(Length::Fixed(region.width))
+            .height(Length::Fixed(region.height))
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .clip(true)
+            .style(move |_theme| container::Style {
+                background: Some(fill.into()),
+                border: iced::Border {
+                    color: edge,
+                    width: 1.0,
+                    radius: 0.0.into(),
+                },
+                ..Default::default()
+            }),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(iced::Padding {
+            top: origin.y + region.y,
+            left: origin.x + region.x,
+            ..iced::Padding::ZERO
+        })
+        .boxed();
+
+        // At the cursor: the pane's name on a tag, below and right of the
+        // pointer, kept inside the window.
+        const TAG_WIDTH: f32 = 170.0;
+        const TAG_HEIGHT: f32 = 30.0;
+        let cursor = self.cross_pane_drag.last_cursor_position;
+        let left = (cursor.x + 14.0).clamp(0.0, (self.window.width - TAG_WIDTH).max(0.0));
+        let top = (cursor.y + 16.0).clamp(0.0, (self.window.height - TAG_HEIGHT).max(0.0));
+        let tag = container(
+            container(name())
+                .height(Length::Fixed(TAG_HEIGHT))
+                .padding([0, 12])
+                .align_y(Alignment::Center)
+                .style(|_theme| container::Style {
+                    background: Some(theme::bg1().into()),
+                    border: iced::Border {
+                        color: theme::accent(),
+                        width: 1.0,
+                        radius: theme::ui_radius_sm(),
+                    },
+                    ..Default::default()
+                }),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(iced::Padding {
+            top,
+            left,
+            ..iced::Padding::ZERO
+        })
+        .boxed();
+
+        if self.pane_carried() {
+            vec![place, tag]
+        } else {
+            vec![place]
+        }
+    }
+
+    /// The band showing where the bar carried in the layout editor would
+    /// dock if it were let go now, as a window-sized layer. `None` when no
+    /// bar is carried or the cursor is over no edge.
+    pub(crate) fn chrome_drop_highlight(&self) -> Option<Element<'_, Message>> {
+        let cursor = self.cross_pane_drag.last_cursor_position;
+        let (name, band, onto) = match self.layout.carrying? {
+            Carried::Bar(chrome) => {
+                let dock = self.chrome_drop_target(cursor)?;
+                let onto = match dock {
+                    ChromeDock::Default => return None,
+                    ChromeDock::Window(ChromeEdge::Top) => "the top of the window".to_string(),
+                    ChromeDock::Window(ChromeEdge::Bottom) => {
+                        "the bottom of the window".to_string()
+                    }
+                    ChromeDock::Pane(kind, edge) => format!(
+                        "the {} of {}",
+                        match edge {
+                            ChromeEdge::Top => "top",
+                            ChromeEdge::Bottom => "bottom",
+                        },
+                        panel_title(kind)
+                    ),
+                };
+                (chrome.label(), self.chrome_drop_band(dock)?, onto)
+            }
+            Carried::SideNav => {
+                let dock = self.side_nav_drop_target(cursor)?;
+                let side = |edge| match edge {
+                    SideEdge::Left => "left",
+                    SideEdge::Right => "right",
+                };
+                let onto = match dock {
+                    SideDock::Window(edge) => format!("the {} of the window", side(edge)),
+                    SideDock::Pane(kind, edge) => {
+                        format!("the {} of {}", side(edge), panel_title(kind))
+                    }
+                };
+                ("Navigation", self.side_nav_drop_band(dock)?, onto)
+            }
+        };
+        // A band down a side is too narrow for a line of text: the label
+        // sits beside it, inside the area the sidebar would border.
+        let upright = band.height > band.width;
+        let fill = iced::Color {
+            a: 0.5,
+            ..theme::accent()
+        };
+        let label = container(
+            text(format!("{name} to {onto}"))
+                .size(12.0)
+                .font(theme::weighted_ui_font(iced::font::Weight::Bold))
+                .color(theme::fg0()),
+        )
+        .padding([3, 10])
+        .style(|_theme| container::Style {
+            background: Some(theme::bg0_hard().into()),
+            border: iced::Border {
+                radius: theme::ui_radius_sm(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let slab_style = move |_theme: &iced::Theme| container::Style {
+            background: Some(fill.into()),
+            border: iced::Border {
+                color: theme::accent_bright(),
+                width: 2.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        };
+        if !upright {
+            let slab = container(label)
+                .width(Length::Fixed(band.width))
+                .height(Length::Fixed(band.height))
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center)
+                .style(slab_style);
+            return Some(
+                container(slab)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .padding(iced::Padding {
+                        top: band.y,
+                        left: band.x,
+                        ..iced::Padding::ZERO
+                    })
+                    .boxed(),
+            );
+        }
+        let slab = container(Space::new())
+            .width(Length::Fixed(band.width))
+            .height(Length::Fixed(band.height))
+            .style(slab_style);
+        // On the window's (or a pane's) right side the label goes left of
+        // the band, where there is room for it.
+        let label_on_left = band.x + band.width / 2.0 > self.window.width / 2.0;
+        let label = container(label)
+            .height(Length::Fixed(band.height))
+            .align_y(Alignment::Center)
+            .padding([0, 8]);
+        let (cells, left) = if label_on_left {
+            // Right-align the pair against the band's right edge.
+            (
+                row![
+                    container(label)
+                        .width(Length::Fixed(band.x))
+                        .align_x(Alignment::End),
+                    slab
+                ],
+                0.0,
+            )
+        } else {
+            (row![slab, label], band.x)
+        };
+        Some(
+            container(cells)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(iced::Padding {
+                    top: band.y,
+                    left,
+                    ..iced::Padding::ZERO
+                })
+                .boxed(),
+        )
+    }
+
+    /// A pane's title bar: the panel's name, and the editor's controls. The
+    /// bar's empty stretch between the two is the handle a pane is dragged
+    /// by. Zero-high while the editor is closed.
+    fn pane_title_bar(
+        &self,
+        pane: pane_grid::Pane,
+        kind: PanelKind,
+    ) -> pane_grid::TitleBar<'_, Message, Element<'_, Message>> {
+        if !self.layout.editing {
+            return pane_grid::TitleBar::new(Space::new().width(0.0).height(0.0).boxed());
+        }
+        let label = panel_title(kind);
+        let title = container(
+            row![
+                tinted_icon(panel_icon(kind), 14.0, theme::fg2()),
+                text(label)
+                    .size(12.0)
+                    .font(theme::weighted_ui_font(iced::font::Weight::Medium))
+                    .color(theme::fg1()),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .height(Length::Fixed(PANE_TITLE_HEIGHT))
+        .padding([0, 10])
+        .align_y(Alignment::Center)
+        .boxed();
+
+        let mut controls = row![
+            bar_button(
+                "assets/icons/panel-right-open.svg",
+                false,
+                "Split right",
+                Message::Layout(LayoutMessage::Split(pane, SplitAxis::Row)),
+            ),
+            bar_button(
+                "assets/icons/panel-right-open.svg",
+                true,
+                "Split down",
+                Message::Layout(LayoutMessage::Split(pane, SplitAxis::Column)),
+            ),
+        ]
+        .spacing(2)
+        .align_y(Alignment::Center);
+        // Keep Size: the pane's width beside its sibling, or its height
+        // above or below it, in pixels whatever the window's size. The
+        // only pane has no sibling to take the rest.
+        if let Some((axis, kept)) = self.pane_fixed_state(pane) {
+            let across = axis == pane_grid::Axis::Vertical;
+            controls = controls.push(bar_button(
+                if kept {
+                    "assets/icons/lock.svg"
+                } else {
+                    "assets/icons/lock-open.svg"
+                },
+                false,
+                match (kept, across) {
+                    (true, true) => "Width kept: let it follow the window again",
+                    (true, false) => "Height kept: let it follow the window again",
+                    (false, true) => "Keep this width when the window resizes",
+                    (false, false) => "Keep this height when the window resizes",
+                },
+                Message::Layout(LayoutMessage::ToggleFixed(pane)),
+            ));
+        }
+        // What a pane can hold tabs of, or be swapped for: a named panel.
+        // The main view is swapped like the rest and keeps a pane to
+        // itself (no tabs); an empty pane has its picker.
+        match kind {
+            PanelKind::View(_)
+            | PanelKind::NowPlaying
+            | PanelKind::Cover
+            | PanelKind::Visualizer
+            | PanelKind::Lyrics
+            | PanelKind::TrackInfo
+            | PanelKind::MetadataStrip
+            | PanelKind::SeekBar
+            | PanelKind::PlayerBar
+            | PanelKind::Navigation => {
+                controls = controls
+                    .push(bar_button(
+                        "assets/icons/plus.svg",
+                        false,
+                        "Add a tab",
+                        Message::Layout(LayoutMessage::PickTab(pane)),
+                    ))
+                    .push(bar_button(
+                        "assets/icons/rotate-ccw.svg",
+                        false,
+                        "Choose another panel",
+                        Message::Layout(LayoutMessage::SetPanel(pane, PanelKind::Empty)),
+                    ));
+            }
+            PanelKind::Main => {
+                controls = controls.push(bar_button(
+                    "assets/icons/rotate-ccw.svg",
+                    false,
+                    "Choose another panel",
+                    Message::Layout(LayoutMessage::SetPanel(pane, PanelKind::Empty)),
+                ));
+            }
+            PanelKind::Empty => {}
+        }
+        // Every pane closes. Closing the main pane hands the nav tabs to a
+        // pane showing a pinned view (`close_main_pane`), or leaves the
+        // layout without a main pane when there is none.
+        controls = controls.push(bar_button(
+            "assets/icons/x.svg",
+            false,
+            "Close pane",
+            Message::Layout(LayoutMessage::Close(pane)),
+        ));
+        let controls = container(controls)
+            .height(Length::Fixed(PANE_TITLE_HEIGHT))
+            .padding([0, 6])
+            .align_y(Alignment::Center)
+            .boxed();
+
+        pane_grid::TitleBar::new(title)
+            .controls(pane_grid::Controls::new(controls))
+            .always_show_controls()
+            .style(|_theme| container::Style {
+                background: Some(theme::bg1().into()),
+                ..Default::default()
+            })
+    }
+}
+
+/// The Player Bar panel: the bar across the pane, centred in its height on
+/// the bar's own background. `None` (the bar is drawn elsewhere this frame)
+/// leaves the background.
+fn player_bar_pane<'a>(bar: Option<Element<'a, Message>>) -> Element<'a, Message> {
+    let bar = bar.unwrap_or_else(|| Space::new().width(Length::Fill).height(0.0).boxed());
+    container(bar)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_y(Alignment::Center)
+        .style(|_theme| container::Style {
+            background: Some(theme::bg0_hard().into()),
+            ..Default::default()
+        })
+        .boxed()
+}
+
+/// The rows of a song's Get Info that the Track Info panel's heading
+/// already shows.
+const TRACK_INFO_HEADING_ROWS: [&str; 3] = ["Title", "Artist", "Album"];
+
+/// Width of the label column in the Track Info panel's table.
+const TRACK_INFO_LABEL_WIDTH: f32 = 112.0;
+
+/// The Track Info panel's heading: the playing song as three lines (title,
+/// artist, album; a station's name and what it announces) over the
+/// stream's format, centred, at `scale`.
+fn track_info_heading<'a>(
+    lines: &crate::update::layout::TrackInfoLines,
+    scale: f32,
+) -> Element<'a, Message> {
+    let line = |value: &str, points: f32, weight, color: iced::Color| {
+        text(value.to_string())
+            .size(points * scale)
+            .font(theme::weighted_ui_font(weight))
+            .color(color)
+            .width(Length::Fill)
+            .align_x(Alignment::Center)
+            .wrapping(iced::widget::text::Wrapping::None)
+            .ellipsis(iced::widget::text::Ellipsis::End)
+            .boxed()
+    };
+    let mut block = column![line(
+        &lines.first,
+        17.0,
+        iced::font::Weight::Bold,
+        theme::fg0()
+    )]
+    .spacing(4.0 * scale)
+    .align_x(Alignment::Center);
+    for (value, color) in [(&lines.second, theme::fg1()), (&lines.third, theme::fg3())] {
+        if !value.is_empty() {
+            block = block.push(line(value, 13.0, iced::font::Weight::Medium, color));
+        }
+    }
+    if let Some(format) = &lines.format {
+        block = block
+            .push(Space::new().height(4.0 * scale).boxed())
+            .push(line(format, 10.5, iced::font::Weight::Medium, theme::fg4()));
+    }
+    block.boxed()
+}
+
+/// A value as the Track Info table shows it: a long one (a comment, an
+/// embedded lyric sheet) cut at a word, as Get Info shows it before "Show
+/// more". The whole text is in Get Info.
+fn track_info_value(value: &str) -> Cow<'_, str> {
+    use crate::widgets::info_modal::{LONG_VALUE_THRESHOLD, truncate_to_word_boundary};
+    let first_line = value.lines().next().unwrap_or_default();
+    if value.len() > LONG_VALUE_THRESHOLD || first_line.len() < value.len() {
+        let cut = truncate_to_word_boundary(first_line, LONG_VALUE_THRESHOLD);
+        Cow::Owned(format!("{cut}\u{2026}"))
+    } else {
+        Cow::Borrowed(value)
+    }
+}
+
+/// The Track Info panel's table: one row per detail, a dimmed label beside
+/// its value, hairlines between rows, scrolling when the pane is shorter
+/// than the list. The look of Get Info's table, read-only.
+fn track_info_table<'a>(rows: Vec<(Cow<'a, str>, Cow<'a, str>)>) -> Element<'a, Message> {
+    let count = rows.len();
+    let mut table = iced::widget::Column::<Element<'_, Message>>::new().width(Length::Fill);
+    for (index, (label, value)) in rows.into_iter().enumerate() {
+        let label = text(label)
+            .size(11.0)
+            .font(theme::ui_font())
+            .color(theme::fg4())
+            .width(Length::Fixed(TRACK_INFO_LABEL_WIDTH));
+        // The check and cross Get Info draws a yes or no with.
+        let value = match value.as_ref() {
+            "\u{2713}" => text(value)
+                .size(14.0)
+                .font(theme::weighted_ui_font(iced::font::Weight::Bold))
+                .color(theme::success()),
+            "\u{2717}" => text(value)
+                .size(14.0)
+                .font(theme::weighted_ui_font(iced::font::Weight::Bold))
+                .color(theme::warning()),
+            _ => text(value)
+                .size(12.0)
+                .font(theme::ui_font())
+                .color(theme::fg1()),
+        }
+        .width(Length::Fill)
+        .wrapping(iced::widget::text::Wrapping::WordOrGlyph);
+        table = table.push(
+            row![label, value]
+                .spacing(8.0)
+                .padding([5.0, 0.0])
+                .align_y(Alignment::Start)
+                .boxed(),
+        );
+        if index + 1 < count {
+            table = table.push(theme::modal_row_separator());
+        }
+    }
+    scrollable(container(table).padding(iced::Padding {
+        top: 6.0,
+        bottom: 10.0,
+        left: 14.0,
+        right: 18.0,
+    }))
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(crate::widgets::info_modal::table_scrollable_style)
+    .boxed()
+}
+
+/// The name a pane's title bar shows for its panel.
+const fn panel_title(kind: PanelKind) -> &'static str {
+    match kind {
+        PanelKind::Main => "Main View",
+        PanelKind::View(_)
+        | PanelKind::NowPlaying
+        | PanelKind::Cover
+        | PanelKind::Visualizer
+        | PanelKind::Lyrics
+        | PanelKind::TrackInfo
+        | PanelKind::MetadataStrip
+        | PanelKind::SeekBar
+        | PanelKind::PlayerBar
+        | PanelKind::Navigation
+        | PanelKind::Empty => kind.label(),
+    }
+}
+
+/// A pane's panel between the bars docked on the pane, beside the sidebar
+/// docked on it. Always the same shape: a row of three (a sidebar slot, the
+/// column, a sidebar slot) whose column has six children (two slots above,
+/// the strip of tabs, the panel, two below); an unused slot is a zero-size
+/// spacer. So the
+/// panel keeps its place in the tree, and with it its widgets' state, when
+/// a bar docks on the pane or leaves it.
+fn pane_with_bars<'a>(
+    above: Vec<Element<'a, Message>>,
+    tabs: Option<Element<'a, Message>>,
+    body: Element<'a, Message>,
+    below: Vec<Element<'a, Message>>,
+    side_nav: Option<(SideEdge, Element<'a, Message>)>,
+) -> Element<'a, Message> {
+    fn slots<'a>(bars: Vec<Element<'a, Message>>) -> impl Iterator<Item = Element<'a, Message>> {
+        let unused = BARS_PER_EDGE.saturating_sub(bars.len());
+        bars.into_iter()
+            .chain((0..unused).map(|_| Space::new().width(Length::Fill).height(0.0).boxed()))
+    }
+    // The strip of tabs sits on the panel, inside the bars docked on the
+    // pane; its slot is there (zero-high) for a pane with one panel too.
+    let tabs = tabs.unwrap_or_else(|| Space::new().width(Length::Fill).height(0.0).boxed());
+    let column = iced::widget::Column::with_children(
+        slots(above)
+            .chain(std::iter::once(tabs))
+            .chain(std::iter::once(
+                // Clipped to the pane: a view header's text keeps its
+                // natural width, and in a narrow pane it ran on over the
+                // next pane's header (the album count over the queue's
+                // "Unsorted" at 700 px). `clip` bounds text and images,
+                // which is what overflows here.
+                container(body)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .clip(true)
+                    .boxed(),
+            ))
+            .chain(slots(below)),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill);
+    let unused = || Space::new().width(0.0).height(Length::Fill).boxed();
+    let (left, right) = match side_nav {
+        Some((SideEdge::Left, nav)) => (nav, unused()),
+        Some((SideEdge::Right, nav)) => (unused(), nav),
+        None => (unused(), unused()),
+    };
+    row![left, column, right]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .boxed()
+}
+
+/// The handle the sidebar carries above it in the layout editor: as wide as
+/// the sidebar, so a grip and a tooltip.
+fn side_nav_handle<'a>(carried: bool) -> Element<'a, Message> {
+    let (fill, ink) = if carried {
+        (theme::accent_fill(), theme::on_accent_fill())
+    } else {
+        (theme::bg1(), theme::fg1())
+    };
+    let width = crate::widgets::side_nav_bar::side_nav_total_width();
+    let grip = mouse_area(
+        container(
+            tinted_icon("assets/icons/arrow-down-up.svg", 14.0, ink)
+                .rotation(iced::Radians(std::f32::consts::FRAC_PI_2)),
+        )
+        .width(Length::Fixed(width))
+        .height(Length::Fixed(PANE_TITLE_HEIGHT))
+        .center(Length::Fixed(width))
+        .style(move |_theme| container::Style {
+            background: Some(fill.into()),
+            ..Default::default()
+        }),
+    )
+    .on_press(Message::Layout(LayoutMessage::SideNavGrabbed))
+    .interaction(if carried {
+        iced::mouse::Interaction::Grabbing
+    } else {
+        iced::mouse::Interaction::Grab
+    })
+    .boxed();
+    hint(
+        grip,
+        "Navigation: drag to the left or right of a pane, or of the window",
+    )
+}
+
+/// Gap between two tabs of a strip.
+const TAB_GAP: f32 = 2.0;
+/// Padding on each side of a tab's content.
+const TAB_PAD: f32 = 10.0;
+/// Side of a tab's icon.
+const TAB_ICON: f32 = 13.0;
+/// Gap between a tab's icon and its name.
+const TAB_LABEL_GAP: f32 = 6.0;
+/// Padding on each side of the strip.
+const STRIP_PAD: f32 = 4.0;
+/// Width a character of a tab's name is allowed (11 px UI font, on the
+/// generous side so a wide theme font still fits).
+const TAB_CHAR: f32 = 7.0;
+
+/// How a strip of tabs draws in the width its pane has: named tabs while
+/// they fit, icons (each with its name as a tooltip) in a narrower pane,
+/// and in the editor a remove button on every tab, or on the shown one
+/// alone where every tab's would not fit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TabStripFit {
+    labels: bool,
+    remove: TabRemove,
+}
+
+/// Which tabs of a strip carry a remove button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TabRemove {
+    /// None: the editor is closed.
+    Hidden,
+    /// The shown tab's only.
+    Shown,
+    All,
+}
+
+impl TabStripFit {
+    /// The fullest strip of `tabs` that fits `width`: names before icons,
+    /// then every remove button before the shown tab's alone.
+    pub(crate) fn for_width(tabs: &[PanelKind], editing: bool, width: f32) -> Self {
+        let count = tabs.len() as f32;
+        let gaps = TAB_GAP * (count - 1.0).max(0.0) + 2.0 * STRIP_PAD;
+        let icons = count * (TAB_ICON + 2.0 * TAB_PAD) + gaps;
+        let names: f32 = tabs
+            .iter()
+            .map(|kind| TAB_LABEL_GAP + TAB_CHAR * kind.label().chars().count() as f32)
+            .sum();
+        let button = BAR_BUTTON_SIZE + TAB_GAP;
+        let removes: &[TabRemove] = if editing {
+            &[TabRemove::All, TabRemove::Shown]
+        } else {
+            &[TabRemove::Hidden]
+        };
+        let mut fallback = Self {
+            labels: false,
+            remove: TabRemove::Hidden,
+        };
+        for labels in [true, false] {
+            for remove in removes {
+                let buttons = match remove {
+                    TabRemove::Hidden => 0.0,
+                    TabRemove::Shown => button,
+                    TabRemove::All => count * button,
+                };
+                let needed = icons + if labels { names } else { 0.0 } + buttons;
+                let fit = Self {
+                    labels,
+                    remove: *remove,
+                };
+                if needed <= width {
+                    return fit;
+                }
+                // Nothing fits a pane this narrow: the leanest strip, clipped.
+                fallback = fit;
+            }
+        }
+        fallback
+    }
+}
+
+/// The strip of tabs over a pane that holds several panels: one tab per
+/// panel, the shown one lit, drawn as `fit` says the pane has room for.
+fn tab_strip<'a>(
+    pane: pane_grid::Pane,
+    tabs: &[PanelKind],
+    shown: PanelKind,
+    fit: TabStripFit,
+) -> Element<'a, Message> {
+    let labels = fit.labels;
+    let mut strip = row![].spacing(TAB_GAP).align_y(Alignment::Center);
+    for kind in tabs {
+        let active = *kind == shown;
+        // The nav bar's own tab colours: the theme's accent fill for the
+        // tab that is up, so a pane's tabs read as the nav's small kin in
+        // every theme, light mode and flat mode included.
+        let (fill, ink) =
+            crate::widgets::nav_bar::nav_tab_colors(active, false, None, theme::fg3());
+        let fill = fill.unwrap_or(iced::Color::TRANSPARENT);
+        let mut content = row![tinted_icon(panel_icon(*kind), TAB_ICON, ink).boxed()]
+            .spacing(TAB_LABEL_GAP)
+            .align_y(Alignment::Center);
+        if labels {
+            content = content.push(
+                text(kind.label())
+                    .size(11.0)
+                    .font(theme::weighted_ui_font(if active {
+                        iced::font::Weight::Bold
+                    } else {
+                        iced::font::Weight::Medium
+                    }))
+                    .color(ink)
+                    .boxed(),
+            );
+        }
+        let tab = mouse_area(
+            HoverOverlay::new(
+                container(content)
+                    .height(Length::Fixed(TAB_STRIP_HEIGHT - 6.0))
+                    .padding([0.0, TAB_PAD])
+                    .align_y(Alignment::Center)
+                    .style(move |_theme| container::Style {
+                        background: Some(fill.into()),
+                        border: iced::Border {
+                            radius: theme::ui_radius_sm(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }),
+            )
+            .border_radius(theme::ui_radius_sm())
+            .on_accent_surface(active),
+        )
+        .on_press(Message::Layout(LayoutMessage::ShowTab(pane, *kind)))
+        .interaction(iced::mouse::Interaction::Pointer)
+        .boxed();
+        strip = strip.push(if labels { tab } else { hint(tab, kind.label()) });
+        let removable = match fit.remove {
+            TabRemove::Hidden => false,
+            TabRemove::Shown => active,
+            TabRemove::All => true,
+        };
+        if removable {
+            strip = strip.push(bar_button(
+                "assets/icons/x.svg",
+                false,
+                "Remove this tab",
+                Message::Layout(LayoutMessage::RemoveTab(pane, *kind)),
+            ));
+        }
+    }
+    container(strip)
+        .width(Length::Fill)
+        .height(Length::Fixed(TAB_STRIP_HEIGHT))
+        .padding([0.0, STRIP_PAD])
+        .align_y(Alignment::Center)
+        .clip(true)
+        .style(|_theme| container::Style {
+            background: Some(theme::bg0_hard().into()),
+            ..Default::default()
+        })
+        .boxed()
+}
+
+/// A button on a bar's handle in the layout editor.
+struct HandleAction {
+    icon: &'static str,
+    /// Draw the glyph rotated 90° clockwise ([`bar_button`]).
+    quarter_turn: bool,
+    label: &'static str,
+    message: Message,
+}
+
+/// The handle a bar carries above it in the layout editor: its name, a
+/// stretch to drag it by, and `actions` as buttons. `moved` adds the button
+/// that puts it back.
+fn chrome_handle<'a>(
+    chrome: Chrome,
+    carried: bool,
+    moved: bool,
+    actions: Vec<HandleAction>,
+) -> Element<'a, Message> {
+    let (fill, ink) = if carried {
+        (theme::accent_fill(), theme::on_accent_fill())
+    } else {
+        (theme::bg1(), theme::fg1())
+    };
+    let grip = mouse_area(
+        container(
+            row![
+                tinted_icon("assets/icons/arrow-down-up.svg", 14.0, ink),
+                text(chrome.label())
+                    .size(12.0)
+                    .font(theme::weighted_ui_font(iced::font::Weight::Medium))
+                    .color(ink),
+                text("Drag to the top or bottom of a pane, or of the window")
+                    .size(11.0)
+                    .font(theme::ui_font())
+                    .color(if carried { ink } else { theme::fg3() }),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .height(Length::Fixed(PANE_TITLE_HEIGHT))
+        .padding([0, 10])
+        .align_y(Alignment::Center)
+        .clip(true),
+    )
+    .on_press(Message::Layout(LayoutMessage::ChromeGrabbed(chrome)))
+    .interaction(if carried {
+        iced::mouse::Interaction::Grabbing
+    } else {
+        iced::mouse::Interaction::Grab
+    });
+    let mut buttons = row![].spacing(2).align_y(Alignment::Center);
+    for action in actions {
+        buttons = buttons.push(bar_button(
+            action.icon,
+            action.quarter_turn,
+            action.label,
+            action.message,
+        ));
+    }
+    if moved {
+        buttons = buttons.push(bar_button(
+            "assets/icons/rotate-ccw.svg",
+            false,
+            "Put it back",
+            Message::Layout(LayoutMessage::DockChrome(chrome, ChromeDock::Default)),
+        ));
+    }
+    let bar =
+        row![grip.boxed(), container(buttons).padding([0, 6]).boxed()].align_y(Alignment::Center);
+    container(bar)
+        .width(Length::Fill)
+        .height(Length::Fixed(PANE_TITLE_HEIGHT))
+        .style(move |_theme| container::Style {
+            background: Some(fill.into()),
+            ..Default::default()
+        })
+        .boxed()
+}
+
+/// The narrowest pane grid whose banner still spells out how to edit: the
+/// width at which the line fits beside Save, every built-in layout's chip
+/// and the Navigation choices (measured live, 2026-12-05: at 1587 px the
+/// line pushed Stage and Blank out of the layouts' row). Under it the line
+/// gives its room to the layouts.
+const BANNER_HINT_MIN_WIDTH: f32 = 1880.0;
+
+/// The banner the editor docks above the panes: the built-in layouts, the
+/// user's saved ones behind a Save chip, a line on how to edit, where the
+/// navigation is (`nav_choices`, [`Nokkvi::editor_nav_choices`]), and Done.
+/// `spec` is the panes on screen, `active_saved` the saved layout they are.
+fn layout_edit_banner<'a>(
+    spec: &str,
+    saved: &SavedLayouts,
+    rules: &LayoutRules,
+    active_saved: Option<&str>,
+    nav_choices: Vec<(&'static str, bool, Message)>,
+    roomy: bool,
+) -> Element<'a, Message> {
+    let mut presets = row![].spacing(6).align_y(Alignment::Center);
+    // The user's own first: Save and the saved layouts stay in reach in a
+    // narrow window, which is where a layout for that width gets its rule.
+    presets = presets.push(hint(
+        chip(
+            Some("assets/icons/save.svg"),
+            "Save",
+            false,
+            false,
+            Message::Layout(LayoutMessage::SaveAs),
+        ),
+        "Save this layout under a name",
+    ));
+    for layout in saved.iter() {
+        // A layout the window's width switches to says at what width.
+        let limit = rules.width_limit(&layout.name);
+        let label = match limit {
+            Some(width) => format!("{}  \u{2264}{width}", layout.name),
+            None => layout.name.clone(),
+        };
+        presets = presets.push(
+            row![
+                chip(
+                    None,
+                    label,
+                    active_saved == Some(layout.name.as_str()),
+                    false,
+                    Message::Layout(LayoutMessage::ApplySaved(layout.name.clone())),
+                ),
+                bar_button(
+                    "assets/icons/monitor.svg",
+                    false,
+                    if limit.is_some() {
+                        "Stop switching to this layout by the window's width"
+                    } else {
+                        "Use this layout while the window is this narrow or narrower"
+                    },
+                    Message::Layout(LayoutMessage::ToggleAutoWidth(layout.name.clone())),
+                ),
+                bar_button(
+                    "assets/icons/x.svg",
+                    false,
+                    "Delete this saved layout",
+                    Message::Layout(LayoutMessage::DeleteSaved(layout.name.clone())),
+                ),
+            ]
+            .spacing(1)
+            .align_y(Alignment::Center)
+            .boxed(),
+        );
+    }
+    presets = presets.push(
+        container(Space::new().width(1.0).height(16.0))
+            .style(|_theme| container::Style {
+                background: Some(theme::border().into()),
+                ..Default::default()
+            })
+            .boxed(),
+    );
+    for preset in LAYOUT_PRESETS {
+        presets = presets.push(chip(
+            None,
+            preset.label,
+            preset.spec == spec,
+            false,
+            Message::Layout(LayoutMessage::ApplyPreset(preset.key)),
+        ));
+    }
+    let title = row![
+        tinted_icon("assets/icons/panels-top-left.svg", 16.0, theme::accent()),
+        text("Layout")
+            .size(13.0)
+            .font(theme::weighted_ui_font(iced::font::Weight::Bold))
+            .color(theme::fg0()),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    // Where the navigation is (the Settings row's choices): None hides it,
+    // which a layout with a Navigation pane, or none at all, wants.
+    let mut navigation = row![
+        text("Navigation")
+            .size(11.0)
+            .font(theme::ui_font())
+            .color(theme::fg3()),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+    for (label, active, message) in nav_choices {
+        navigation = navigation.push(chip(None, label, active, false, message));
+    }
+    // The line on how to edit makes way for the user's own layouts, and
+    // for the layouts' chips in a window with little room for them.
+    let how: Element<'a, Message> = if saved.is_empty() && roomy {
+        text("Drag a title bar to move a pane or a bar, a gap to resize")
+            .size(11.0)
+            .font(theme::ui_font())
+            .color(theme::fg3())
+            .boxed()
+    } else {
+        iced::widget::void().boxed()
+    };
+    // The layouts scroll sideways where they run past the banner (a narrow
+    // window, many saved ones): every chip stays in reach, and Done stays.
+    let layouts = scrollable(presets)
+        .direction(iced::widget::scrollable::Direction::Horizontal(
+            iced::widget::scrollable::Scrollbar::new()
+                .width(3)
+                .scroller_width(3)
+                .margin(0),
+        ))
+        .width(Length::Fill)
+        .style(theme::settings_scrollable_style);
+    let bar = row![
+        title,
+        layouts,
+        how,
+        navigation,
+        chip(
+            Some("assets/icons/check.svg"),
+            "Done",
+            true,
+            false,
+            Message::Layout(LayoutMessage::ToggleEdit),
+        ),
+    ]
+    .spacing(14)
+    .align_y(Alignment::Center);
+    container(bar)
+        .width(Length::Fill)
+        .height(Length::Fixed(EDIT_BANNER_HEIGHT))
+        .padding([0, 12])
+        .align_y(Alignment::Center)
+        .style(|_theme| container::Style {
+            background: Some(theme::bg0_soft().into()),
+            border: iced::Border {
+                color: theme::accent(),
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        })
+        .boxed()
+}
+
+/// The ring over the pane the keyboard steers. Always a layer of the pane's
+/// stack (transparent when off), drawing no fill and taking no pointer.
+fn focus_ring<'a>(on: bool) -> Element<'a, Message> {
+    let color = if on {
+        theme::accent()
+    } else {
+        iced::Color::TRANSPARENT
+    };
+    container(Space::new().width(Length::Fill).height(Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_theme| container::Style {
+            border: iced::Border {
+                color,
+                width: FOCUS_RING_WIDTH,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        })
+        .boxed()
+}
+
+/// Width of one picker chip.
+const PICKER_CHIP_WIDTH: f32 = 150.0;
+/// Gap between two picker chips.
+const PICKER_CHIP_GAP: f32 = 6.0;
+/// The most chips the picker puts side by side.
+const PICKER_COLUMNS: f32 = 3.0;
+
+/// What an empty pane draws: one chip per panel it may become
+/// ([`pane_picker`]).
+fn empty_pane_picker<'a>(pane: pane_grid::Pane, placeable: &[PanelKind]) -> Element<'a, Message> {
+    pane_picker(
+        "Empty pane",
+        "Choose what goes here",
+        placeable,
+        |kind| Message::Layout(LayoutMessage::SetPanel(pane, kind)),
+        None,
+    )
+}
+
+/// A pane's picker: one chip per panel in `placeable`, wrapped into as many
+/// columns as the pane has room for (three at most), and scrolling when
+/// even one column is taller than the pane. `cancel` adds a chip that
+/// leaves the picker.
+fn pane_picker<'a>(
+    title: &'static str,
+    subtitle: &'static str,
+    placeable: &[PanelKind],
+    pick: impl Fn(PanelKind) -> Message,
+    cancel: Option<Message>,
+) -> Element<'a, Message> {
+    let mut chips = row![].spacing(PICKER_CHIP_GAP);
+    for kind in placeable {
+        chips = chips.push(
+            container(chip(
+                Some(panel_icon(*kind)),
+                kind.label(),
+                false,
+                true,
+                pick(*kind),
+            ))
+            .width(Length::Fixed(PICKER_CHIP_WIDTH)),
+        );
+    }
+    if let Some(cancel) = cancel {
+        chips = chips.push(
+            container(chip(
+                Some("assets/icons/x.svg"),
+                "Cancel",
+                false,
+                true,
+                cancel,
+            ))
+            .width(Length::Fixed(PICKER_CHIP_WIDTH)),
+        );
+    }
+    let chips = chips
+        .wrap()
+        .vertical_spacing(PICKER_CHIP_GAP)
+        .align_x(iced::alignment::Horizontal::Center);
+    let picker = column![
+        text(title)
+            .size(14.0)
+            .font(theme::weighted_ui_font(iced::font::Weight::Bold))
+            .color(theme::fg1()),
+        text(subtitle)
+            .size(11.0)
+            .font(theme::ui_font())
+            .color(theme::fg3()),
+        Space::new().height(6.0),
+        chips,
+    ]
+    .spacing(6)
+    .width(
+        Length::Fill
+            .max(PICKER_COLUMNS * PICKER_CHIP_WIDTH + (PICKER_COLUMNS - 1.0) * PICKER_CHIP_GAP),
+    )
+    .align_x(Alignment::Center);
+    container(
+        scrollable(container(picker).padding(12).center_x(Length::Fill))
+            .style(theme::settings_scrollable_style),
+    )
+    .center(Length::Fill)
+    .style(|_theme| container::Style {
+        background: Some(theme::bg0_soft().into()),
+        ..Default::default()
+    })
+    .boxed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FOUR: [PanelKind; 4] = [
+        PanelKind::Lyrics,
+        PanelKind::Cover,
+        PanelKind::Visualizer,
+        PanelKind::View(PaneView::Albums),
+    ];
+
+    fn fit(labels: bool, remove: TabRemove) -> TabStripFit {
+        TabStripFit { labels, remove }
+    }
+
+    #[test]
+    fn a_strip_names_its_tabs_while_the_pane_is_wide_enough() {
+        assert_eq!(
+            TabStripFit::for_width(&FOUR, false, 600.0),
+            fit(true, TabRemove::Hidden)
+        );
+        // A pane at its minimum width has room for the icons.
+        assert_eq!(
+            TabStripFit::for_width(&FOUR, false, 160.0),
+            fit(false, TabRemove::Hidden)
+        );
+        // Two short names fit where four do not.
+        assert_eq!(
+            TabStripFit::for_width(&FOUR[..2], false, 170.0),
+            fit(true, TabRemove::Hidden)
+        );
+    }
+
+    #[test]
+    fn the_editor_keeps_names_before_every_remove_button() {
+        assert_eq!(
+            TabStripFit::for_width(&FOUR, true, 600.0),
+            fit(true, TabRemove::All)
+        );
+        // Names and one button fit where names and four buttons do not.
+        let named = TabStripFit::for_width(&FOUR, true, 400.0);
+        assert_eq!(named, fit(true, TabRemove::Shown));
+        // Narrower: icons, with every button while those fit.
+        assert_eq!(
+            TabStripFit::for_width(&FOUR, true, 260.0),
+            fit(false, TabRemove::All)
+        );
+        assert_eq!(
+            TabStripFit::for_width(&FOUR, true, 180.0),
+            fit(false, TabRemove::Shown)
+        );
+        // Too narrow for anything: the leanest strip.
+        assert_eq!(
+            TabStripFit::for_width(&FOUR, true, 40.0),
+            fit(false, TabRemove::Shown)
+        );
+    }
+}

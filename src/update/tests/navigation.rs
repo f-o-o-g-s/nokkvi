@@ -192,6 +192,407 @@ mod nav_tab_order {
     }
 }
 
+/// The nav items the user hides (`nav_hidden_items`): the Visible Tabs /
+/// Visible Buttons badges, a tab's Hide Tab menu entry, and what both bars
+/// draw afterwards.
+mod nav_hidden_items {
+    use iced::Point;
+
+    use crate::{
+        Nokkvi, Screen, View,
+        app_message::{ContextMenuId, Message, NavigationMessage, OpenMenu},
+        test_helpers::test_app,
+        views::settings::items::SettingValue,
+        widgets::nav_bar::{NavHidden, NavItem, NavTabOrder, NavView},
+    };
+
+    fn keys(keys: &[&str]) -> Vec<String> {
+        keys.iter().map(|key| (*key).to_string()).collect()
+    }
+
+    /// A click on `item`'s badge in Settings, turning it on or off.
+    fn badge(app: &mut Nokkvi, item: NavItem, on: bool) {
+        let _ = app.handle_settings_general(item.setting_key().to_string(), SettingValue::Bool(on));
+    }
+
+    fn move_tab(app: &mut Nokkvi, tab: NavView, to: usize) {
+        let _ = app.update(Message::Navigation(NavigationMessage::MoveTab { tab, to }));
+    }
+
+    fn last_toast(app: &Nokkvi) -> Option<String> {
+        app.toast.toasts.back().map(|t| t.message.clone())
+    }
+
+    /// Both bars' tabs, which must agree: the top bar's, then the sidebar's.
+    fn bar_tabs(app: &Nokkvi) -> Vec<NavView> {
+        let top = app.nav_bar_view_data(1200.0).tabs.views().to_vec();
+        let side = app.side_nav_view_data(false).tabs.views().to_vec();
+        assert_eq!(top, side, "the two bars draw the same tabs");
+        top
+    }
+
+    #[test]
+    fn nothing_is_hidden_until_the_user_hides_it() {
+        let app = test_app();
+        assert!(app.settings.nav_hidden_items.is_empty());
+        assert_eq!(app.nav_hidden(), NavHidden::default());
+        assert_eq!(bar_tabs(&app), NavView::ALL);
+        assert!(app.nav_bar_view_data(1200.0).show_harbour);
+        assert!(app.nav_bar_view_data(1200.0).show_library_picker);
+        assert!(app.side_nav_view_data(false).show_harbour);
+        assert!(app.side_nav_view_data(false).show_library_picker);
+    }
+
+    #[test]
+    fn a_hidden_item_is_kept_in_settings_and_comes_back_when_shown() {
+        for item in NavItem::ALL {
+            let mut app = test_app();
+            app.set_nav_item_hidden(item, true);
+            assert_eq!(app.settings.nav_hidden_items, keys(&[item.key()]));
+            assert!(app.nav_hidden().hides(item), "{item:?}");
+
+            app.set_nav_item_hidden(item, false);
+            assert!(app.settings.nav_hidden_items.is_empty(), "{item:?}");
+            assert_eq!(app.nav_hidden(), NavHidden::default(), "{item:?}");
+        }
+    }
+
+    #[test]
+    fn a_settings_badge_hides_and_shows_its_item() {
+        let mut app = test_app();
+        badge(&mut app, NavItem::Tab(NavView::Genres), false);
+        badge(&mut app, NavItem::Harbour, false);
+        assert_eq!(app.settings.nav_hidden_items, keys(&["genres", "harbour"]));
+
+        // A badge already off stays off, and the list holds it once.
+        badge(&mut app, NavItem::Tab(NavView::Genres), false);
+        assert_eq!(app.settings.nav_hidden_items, keys(&["genres", "harbour"]));
+
+        badge(&mut app, NavItem::Tab(NavView::Genres), true);
+        assert_eq!(app.settings.nav_hidden_items, keys(&["harbour"]));
+    }
+
+    #[test]
+    fn both_bars_leave_a_hidden_tab_out_and_keep_the_order() {
+        let mut app = test_app();
+        app.settings.nav_tab_order = keys(&["radio", "albums", "queue"]);
+        badge(&mut app, NavItem::Tab(NavView::Albums), false);
+        badge(&mut app, NavItem::Tab(NavView::Songs), false);
+        assert_eq!(
+            bar_tabs(&app),
+            [
+                NavView::Radios,
+                NavView::Queue,
+                NavView::Artists,
+                NavView::Genres,
+                NavView::Playlists,
+            ]
+        );
+        // The order itself still holds every tab.
+        assert_eq!(
+            app.settings.nav_tab_order,
+            keys(&["radio", "albums", "queue"])
+        );
+        assert_eq!(app.nav_tab_order().views().len(), 7);
+    }
+
+    #[test]
+    fn both_bars_leave_the_hidden_buttons_out() {
+        let mut app = test_app();
+        badge(&mut app, NavItem::Harbour, false);
+        assert!(!app.nav_bar_view_data(1200.0).show_harbour);
+        assert!(!app.side_nav_view_data(false).show_harbour);
+        assert!(app.nav_bar_view_data(1200.0).show_library_picker);
+
+        badge(&mut app, NavItem::Libraries, false);
+        assert!(!app.nav_bar_view_data(1200.0).show_library_picker);
+        assert!(!app.side_nav_view_data(false).show_library_picker);
+        // Neither button is a tab.
+        assert_eq!(bar_tabs(&app), NavView::ALL);
+    }
+
+    #[test]
+    fn hiding_all_seven_tabs_is_allowed() {
+        let mut app = test_app();
+        for view in NavView::ALL {
+            badge(&mut app, NavItem::Tab(view), false);
+        }
+        assert!(bar_tabs(&app).is_empty());
+        assert_eq!(
+            app.settings.nav_hidden_items,
+            keys(&[
+                "queue",
+                "albums",
+                "artists",
+                "songs",
+                "genres",
+                "playlists",
+                "radio"
+            ])
+        );
+        // The buttons are their own choice.
+        assert!(app.nav_bar_view_data(1200.0).show_harbour);
+        // Every view still opens.
+        app.screen = Screen::Home;
+        for view in NavView::ALL {
+            let _ = app.handle_switch_view(view.into());
+            assert_eq!(app.current_view, View::from(view));
+        }
+    }
+
+    /// Queue, Songs and Radios hidden: the strip holds Albums, Artists,
+    /// Genres, Playlists, and a drop names an index among those four.
+    #[test]
+    fn a_drop_counts_only_the_tabs_on_the_strip() {
+        let mut app = test_app();
+        for view in [NavView::Queue, NavView::Songs, NavView::Radios] {
+            badge(&mut app, NavItem::Tab(view), false);
+        }
+        move_tab(&mut app, NavView::Playlists, 0);
+        assert_eq!(
+            bar_tabs(&app),
+            [
+                NavView::Playlists,
+                NavView::Albums,
+                NavView::Artists,
+                NavView::Genres
+            ]
+        );
+        // Each hidden tab is where it was: first, fourth and last.
+        assert_eq!(
+            app.settings.nav_tab_order,
+            keys(&[
+                "queue",
+                "playlists",
+                "albums",
+                "songs",
+                "artists",
+                "genres",
+                "radio"
+            ])
+        );
+
+        // Index 4 is past the four tabs on the strip.
+        let before = app.settings.nav_tab_order.clone();
+        move_tab(&mut app, NavView::Albums, 4);
+        assert_eq!(app.settings.nav_tab_order, before);
+
+        // Shown again, the hidden tabs are back in their old places.
+        for view in [NavView::Queue, NavView::Songs, NavView::Radios] {
+            badge(&mut app, NavItem::Tab(view), true);
+        }
+        assert_eq!(
+            bar_tabs(&app),
+            [
+                NavView::Queue,
+                NavView::Playlists,
+                NavView::Albums,
+                NavView::Songs,
+                NavView::Artists,
+                NavView::Genres,
+                NavView::Radios,
+            ]
+        );
+    }
+
+    #[test]
+    fn reset_tab_order_keeps_the_hidden_tabs_hidden() {
+        let mut app = test_app();
+        badge(&mut app, NavItem::Tab(NavView::Genres), false);
+        move_tab(&mut app, NavView::Radios, 0);
+        app.handle_reset_nav_tab_order();
+        assert_eq!(app.nav_tab_order(), NavTabOrder::default());
+        assert_eq!(app.settings.nav_hidden_items, keys(&["genres"]));
+        assert!(!bar_tabs(&app).contains(&NavView::Genres));
+    }
+
+    #[test]
+    fn a_hidden_tabs_view_still_opens_and_lights_no_tab() {
+        let mut app = test_app();
+        app.screen = Screen::Home;
+        badge(&mut app, NavItem::Tab(NavView::Genres), false);
+        let _ = app.handle_switch_view(View::Genres);
+        assert_eq!(app.current_view, View::Genres);
+        // The bar's current view names a tab it does not draw.
+        let data = app.nav_bar_view_data(1200.0);
+        assert_eq!(data.current_view, NavView::Genres);
+        assert!(!data.tabs.views().contains(&NavView::Genres));
+    }
+
+    #[test]
+    fn hide_tab_on_the_menu_hides_it_closes_the_menu_and_says_where_it_went() {
+        let mut app = test_app();
+        app.open_menu = Some(OpenMenu::Context {
+            id: ContextMenuId::NavTab(NavView::Songs),
+            position: Point::new(40.0, 40.0),
+        });
+        assert_eq!(
+            app.nav_bar_view_data(1200.0).tab_menu,
+            Some((NavView::Songs, Point::new(40.0, 40.0)))
+        );
+        assert_eq!(
+            app.side_nav_view_data(false).tab_menu,
+            Some((NavView::Songs, Point::new(40.0, 40.0)))
+        );
+
+        let _ = app.update(Message::Navigation(NavigationMessage::HideNavItem(
+            NavItem::Tab(NavView::Songs),
+        )));
+        assert_eq!(app.settings.nav_hidden_items, keys(&["songs"]));
+        assert_eq!(app.open_menu, None);
+        assert_eq!(app.nav_bar_view_data(1200.0).tab_menu, None);
+        assert_eq!(
+            last_toast(&app).as_deref(),
+            Some("Songs tab hidden. Show it again in Settings → Interface → Navigation.")
+        );
+    }
+
+    /// Another menu is not the hidden item's to close.
+    #[test]
+    fn hiding_an_item_closes_only_its_own_menu() {
+        let mut app = test_app();
+        app.open_menu = Some(OpenMenu::Hamburger);
+        app.set_nav_item_hidden(NavItem::Tab(NavView::Songs), true);
+        assert_eq!(app.open_menu, Some(OpenMenu::Hamburger));
+
+        let bounds = iced::Rectangle::new(Point::ORIGIN, iced::Size::new(32.0, 32.0));
+        app.open_menu = Some(OpenMenu::LibrarySelector {
+            trigger_bounds: bounds,
+        });
+        app.set_nav_item_hidden(NavItem::Harbour, true);
+        assert!(app.open_menu.is_some(), "the picker is still on the bar");
+        app.set_nav_item_hidden(NavItem::Libraries, true);
+        assert_eq!(app.open_menu, None, "its trigger left the bar");
+    }
+
+    #[test]
+    fn loaded_settings_bring_the_hidden_items() {
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let mut app = test_app();
+        let _ = app.handle_player_settings_loaded(crate::app_message::LivePlayerSettings {
+            nav_hidden_items: keys(&["songs", "bogus", "Harbour"]),
+            ..Default::default()
+        });
+        assert!(app.nav_hidden().hides(NavItem::Tab(NavView::Songs)));
+        assert!(app.nav_hidden().hides(NavItem::Harbour));
+        assert!(!bar_tabs(&app).contains(&NavView::Songs));
+        assert_eq!(bar_tabs(&app).len(), 6);
+        // The next change saves the items it knows, dropping the stray key.
+        app.set_nav_item_hidden(NavItem::Libraries, true);
+        assert_eq!(
+            app.settings.nav_hidden_items,
+            keys(&["songs", "harbour", "libraries"])
+        );
+    }
+
+    /// A config.toml edit that hides an item lets go of its menu and of the
+    /// keyboard highlight sitting on it, as hiding it in the app does.
+    #[test]
+    fn a_settings_load_that_hides_an_item_lets_go_of_its_menu_and_highlight() {
+        use crate::widgets::nav_bar::NavFocus;
+
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let hiding = |keys_hidden: &[&str]| crate::app_message::LivePlayerSettings {
+            nav_hidden_items: keys(keys_hidden),
+            ..Default::default()
+        };
+        let menu = OpenMenu::Context {
+            id: ContextMenuId::NavTab(NavView::Songs),
+            position: Point::new(40.0, 40.0),
+        };
+
+        let mut app = test_app();
+        app.open_menu = Some(menu.clone());
+        app.nav_focus = Some(NavFocus::Harbour);
+        let _ = app.handle_player_settings_loaded(hiding(&["albums"]));
+        assert_eq!(app.open_menu, Some(menu), "another tab was hidden");
+        assert_eq!(app.nav_focus, Some(NavFocus::Harbour));
+
+        let _ = app.handle_player_settings_loaded(hiding(&["songs", "harbour"]));
+        assert_eq!(app.open_menu, None);
+        assert_eq!(app.nav_focus, None);
+    }
+
+    /// The on/off of each badge of the Settings row `key`, as drawn.
+    fn row_badges(app: &Nokkvi, key: &str) -> Vec<(String, bool)> {
+        use crate::views::settings::items::SettingsEntry;
+        let row = app
+            .settings_page
+            .cached_entries
+            .iter()
+            .find_map(|entry| match entry {
+                SettingsEntry::Item(item) if item.key == key => Some(item),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the {key} row"));
+        let SettingValue::ToggleSet(badges) = &row.value else {
+            panic!("{key} is a ToggleSet");
+        };
+        badges
+            .iter()
+            .map(|(label, _, on)| (label.clone(), *on))
+            .collect()
+    }
+
+    /// Settings → Interface with the rows built from the app's live state.
+    fn app_on_interface_settings() -> Nokkvi {
+        let mut app = test_app();
+        app.screen = Screen::Home;
+        app.current_view = View::Settings;
+        app.settings_page.active_category = crate::views::settings::SettingsTab::Interface;
+        app.settings_page.config_dirty = true;
+        app.refresh_settings_entries_if_dirty();
+        app
+    }
+
+    #[test]
+    fn the_settings_rows_show_the_live_order_and_hidden_items() {
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let mut app = app_on_interface_settings();
+        let all_on = |badges: Vec<(String, bool)>| badges.iter().all(|(_, on)| *on);
+        assert_eq!(row_badges(&app, "__toggle_nav_tabs").len(), 7);
+        assert!(all_on(row_badges(&app, "__toggle_nav_tabs")));
+        assert_eq!(row_badges(&app, "__toggle_nav_buttons").len(), 2);
+        assert!(all_on(row_badges(&app, "__toggle_nav_buttons")));
+
+        // A change made while the rows are on screen redraws them.
+        move_tab(&mut app, NavView::Radios, 0);
+        badge(&mut app, NavItem::Tab(NavView::Albums), false);
+        badge(&mut app, NavItem::Libraries, false);
+        let expect = [
+            ("Radio", true),
+            ("Queue", true),
+            ("Albums", false),
+            ("Artists", true),
+            ("Songs", true),
+            ("Genres", true),
+            ("Playlists", true),
+        ]
+        .map(|(label, on)| (label.to_string(), on));
+        assert_eq!(row_badges(&app, "__toggle_nav_tabs"), expect);
+        assert_eq!(
+            row_badges(&app, "__toggle_nav_buttons"),
+            [("Harbour", true), ("Library Picker", false)].map(|(l, on)| (l.to_string(), on))
+        );
+    }
+
+    /// Settings draws cached rows: a change of the hidden items marks them
+    /// stale, so the badges (and the Hotkeys notes that count the tabs)
+    /// follow.
+    #[test]
+    fn a_change_marks_the_settings_rows_stale() {
+        let mut app = test_app();
+        app.settings_page.config_dirty = false;
+        app.set_nav_item_hidden(NavItem::Tab(NavView::Songs), true);
+        assert!(app.settings_page.config_dirty);
+
+        // Hiding what is already hidden is no change.
+        app.settings_page.config_dirty = false;
+        app.set_nav_item_hidden(NavItem::Tab(NavView::Songs), true);
+        assert!(!app.settings_page.config_dirty);
+    }
+}
+
 #[test]
 fn switch_view_updates_current_view() {
     let mut app = test_app();
@@ -2267,4 +2668,158 @@ fn a_refetch_for_the_open_artist_replaces_its_rows() {
     ));
 
     assert_eq!(app.artists_page.expansion.children.len(), 2);
+}
+
+mod nav_button_ends {
+    //! The app menu button and the Harbour button each sit at one end of
+    //! the navigation: the two settings, and the buttons' right-click menu.
+    use iced::Point;
+
+    use crate::{
+        app_message::{ContextMenuId, Message, NavigationMessage, OpenMenu},
+        test_helpers::*,
+        widgets::nav_bar::NavButton,
+    };
+
+    fn button_menu(button: NavButton) -> OpenMenu {
+        OpenMenu::Context {
+            id: ContextMenuId::NavButton(button),
+            position: Point::new(12.0, 8.0),
+        }
+    }
+
+    #[test]
+    fn both_bars_place_the_buttons_where_the_settings_say() {
+        let mut app = test_app();
+        // As shipped: the app menu at the start, Harbour at the end.
+        let (top, side) = (app.nav_bar_view_data(1200.0), app.side_nav_view_data(false));
+        assert!(!top.menu_at_end && !top.harbour_at_start);
+        assert!(!side.menu_at_end && !side.harbour_at_start);
+
+        // The app menu's end is a setting; Harbour's is its place in the
+        // order: at the start when it leads the tabs.
+        app.settings.nav_menu_at_end = true;
+        app.settings.nav_tab_order = vec!["harbour".to_string()];
+        let (top, side) = (app.nav_bar_view_data(1200.0), app.side_nav_view_data(false));
+        assert!(top.menu_at_end && top.harbour_at_start);
+        assert!(side.menu_at_end && side.harbour_at_start);
+
+        // Anywhere behind a tab that shows, a bar keeps it at its end.
+        app.settings.nav_tab_order = vec!["queue".to_string(), "harbour".to_string()];
+        let (top, side) = (app.nav_bar_view_data(1200.0), app.side_nav_view_data(false));
+        assert!(!top.harbour_at_start && !side.harbour_at_start);
+    }
+
+    #[test]
+    fn a_buttons_open_menu_reaches_both_bars() {
+        let mut app = test_app();
+        assert_eq!(app.nav_bar_view_data(1200.0).button_menu, None);
+
+        app.open_menu = Some(button_menu(NavButton::Harbour));
+        let at = Point::new(12.0, 8.0);
+        assert_eq!(
+            app.nav_bar_view_data(1200.0).button_menu,
+            Some((NavButton::Harbour, at))
+        );
+        assert_eq!(
+            app.side_nav_view_data(false).button_menu,
+            Some((NavButton::Harbour, at))
+        );
+        // Another menu is not a button's.
+        app.open_menu = Some(OpenMenu::Hamburger);
+        assert_eq!(app.nav_bar_view_data(1200.0).button_menu, None);
+    }
+
+    #[test]
+    fn hiding_the_harbour_button_closes_its_menu_and_leaves_the_app_menus() {
+        let mut app = test_app();
+        app.open_menu = Some(button_menu(NavButton::Harbour));
+        app.settings.nav_hidden_items = vec!["harbour".to_string()];
+        app.settle_hidden_nav_items();
+        assert_eq!(app.open_menu, None);
+
+        app.open_menu = Some(button_menu(NavButton::Menu));
+        app.settle_hidden_nav_items();
+        assert_eq!(app.open_menu, Some(button_menu(NavButton::Menu)));
+    }
+
+    #[test]
+    fn hide_button_on_harbours_menu_hides_it_closes_the_menu_and_says_where_it_went() {
+        use crate::widgets::nav_bar::{NavItem, NavMenuEntry};
+
+        // The Harbour button's menu moves it or hides it; the app menu's
+        // button only moves: it always stays.
+        assert_eq!(
+            NavMenuEntry::for_button(NavButton::Harbour),
+            [
+                NavMenuEntry::MoveToOtherEnd(NavButton::Harbour),
+                NavMenuEntry::Hide(NavItem::Harbour)
+            ]
+        );
+        assert_eq!(
+            NavMenuEntry::for_button(NavButton::Menu),
+            [NavMenuEntry::MoveToOtherEnd(NavButton::Menu)]
+        );
+
+        let mut app = test_app();
+        app.open_menu = Some(button_menu(NavButton::Harbour));
+        let _ = app.update(Message::Navigation(NavigationMessage::HideNavItem(
+            NavItem::Harbour,
+        )));
+        assert_eq!(app.settings.nav_hidden_items, vec!["harbour".to_string()]);
+        assert_eq!(app.open_menu, None);
+        assert!(!app.nav_bar_view_data(1200.0).show_harbour);
+        assert_eq!(
+            app.toast.toasts.back().map(|toast| toast.message.as_str()),
+            Some("Harbour button hidden. Show it again in Settings → Interface → Navigation.")
+        );
+    }
+
+    /// The app menu's move writes through its Settings row's own path, which
+    /// locks the settings with `blocking_lock`: not inside a `#[tokio::test]`.
+    #[test]
+    fn move_to_other_end_flips_the_app_menus_setting_and_closes_the_menu() {
+        let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+        let (mut app, _path) = runtime.block_on(super::super::library::test_app_with_shell());
+        app.start_view_applied = true;
+        let _entered = runtime.enter();
+        let shipped = app.settings.nav_menu_at_end;
+
+        app.open_menu = Some(button_menu(NavButton::Menu));
+        let _ = app.update(Message::Navigation(NavigationMessage::MoveNavButton(
+            NavButton::Menu,
+        )));
+        assert_eq!(app.open_menu, None);
+        assert_eq!(app.settings.nav_menu_at_end, !shipped);
+        // And back, which also leaves the test config as it was.
+        let _ = app.update(Message::Navigation(NavigationMessage::MoveNavButton(
+            NavButton::Menu,
+        )));
+        assert_eq!(app.settings.nav_menu_at_end, shipped);
+    }
+
+    /// Harbour's move takes it to the other end of the order: before every
+    /// tab, or after them all.
+    #[test]
+    fn move_to_other_end_takes_harbour_to_the_orders_other_end() {
+        let mut app = test_app();
+        let leads = |app: &crate::Nokkvi| app.nav_tab_order().harbour_leads(&app.nav_hidden());
+        let harbour = Message::Navigation(NavigationMessage::MoveNavButton(NavButton::Harbour));
+        assert!(!leads(&app));
+
+        app.open_menu = Some(button_menu(NavButton::Harbour));
+        let _ = app.update(harbour.clone());
+        assert_eq!(app.open_menu, None);
+        assert!(leads(&app));
+        assert_eq!(app.settings.nav_tab_order[0], "harbour");
+        // And back: the shipped order, saved as no list at all.
+        let _ = app.update(harbour.clone());
+        assert!(!leads(&app));
+        assert!(app.settings.nav_tab_order.is_empty());
+
+        // From a place among the tabs it goes to the start first.
+        app.settings.nav_tab_order = vec!["queue".to_string(), "harbour".to_string()];
+        let _ = app.update(harbour);
+        assert!(leads(&app));
+    }
 }

@@ -141,12 +141,22 @@ impl Nokkvi {
         // the Artists list is back).
         let recs_task = self.reask_artist_recs();
 
-        // Refetch the currently-visible view eagerly. Queue / Radios /
-        // Settings have no library-scoped paged buffer, so they
-        // contribute no task. The other views' `handle_load_*` build
-        // tasks that pick up `active_library_ids_vec()` through their
-        // `_with_libraries` plumbing.
-        let view_task = match self.current_view {
+        // Refetch every view on screen eagerly (the one filling the content
+        // area, or each pane's). Queue / Radios / Settings have no
+        // library-scoped paged buffer, so they contribute no task. The other
+        // views' `handle_load_*` build tasks that pick up
+        // `active_library_ids_vec()` through their `_with_libraries` plumbing.
+        let view_tasks: Vec<Task<Message>> = self
+            .views_on_screen()
+            .into_iter()
+            .map(|view| self.library_scope_reload_task(view))
+            .collect();
+        Task::batch([recs_task, Task::batch(view_tasks)])
+    }
+
+    /// Reload `view`'s list for a changed library scope.
+    fn library_scope_reload_task(&mut self, view: View) -> Task<Message> {
+        match view {
             View::Albums => self.handle_load_albums(None),
             View::Artists => self.handle_load_artists(None),
             View::Songs => self.handle_load_songs(None),
@@ -168,8 +178,7 @@ impl Nokkvi {
                 }
             }
             View::Queue | View::Radios | View::Settings | View::PlaylistEditor => Task::none(),
-        };
-        Task::batch([recs_task, view_task])
+        }
     }
 
     /// Apply a freshly-fetched library list. The backend handles

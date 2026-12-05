@@ -350,6 +350,18 @@ impl Nokkvi {
                 self.text_input_dialog.close();
                 self.handle_settings_reset_all_hotkeys()
             }
+            Some(TextInputDialogAction::SaveLayout) => {
+                // A name that can't be used keeps the dialog open under its
+                // toast, so the typed text is still there to fix.
+                let name = self.text_input_dialog.value.clone();
+                if self.save_layout_as(&name).is_some() {
+                    self.text_input_dialog.close();
+                } else {
+                    // The submit took the action: put it back for the retry.
+                    self.text_input_dialog.action = Some(TextInputDialogAction::SaveLayout);
+                }
+                Task::none()
+            }
             Some(TextInputDialogAction::ResetVisualizerSettings) => {
                 self.text_input_dialog.close();
                 if let Err(e) = crate::config_writer::reset_visualizer_defaults_preserving_colors()

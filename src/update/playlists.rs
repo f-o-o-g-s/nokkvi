@@ -371,8 +371,7 @@ impl Nokkvi {
     }
 
     pub(crate) fn handle_playlists(&mut self, msg: views::PlaylistsMessage) -> Task<Message> {
-        if let Some(task) = crate::update::dispatch_view_chrome(self, &msg, crate::View::Playlists)
-        {
+        if let Some(task) = crate::update::dispatch_view_chrome(self, &msg, View::Playlists) {
             return task;
         }
         let (cmd, action) =
@@ -399,7 +398,7 @@ impl Nokkvi {
                 // unconditional (we do NOT consume
                 // `cross_pane_drag.pending_queue_insert_position` to preserve
                 // the pre-helper behavior).
-                if self.library_play_adds_to_queue() {
+                if self.library_play_adds_to_queue(View::Playlists) {
                     let name = self
                         .library
                         .playlists
@@ -452,7 +451,7 @@ impl Nokkvi {
                     move |shell, shuffle| async move {
                         shell.play_playlist(&playlist_id, shuffle).await
                     },
-                    || Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+                    || Message::Navigation(NavigationMessage::QueueAfterPlay),
                     "Failed to play playlist".into(),
                 );
             }
@@ -468,7 +467,7 @@ impl Nokkvi {
                     .common
                     .slot_list
                     .clear_selection_indices_only();
-                return self.play_selection_task(payload, force);
+                return self.play_selection_task(View::Playlists, payload, force);
             }
             views::PlaylistsAction::AddBatchToMix(seeds) => {
                 return self.add_seeds_to_mix(seeds);
@@ -519,7 +518,7 @@ impl Nokkvi {
                             .play_playlist_from_track(&playlist_id, track_idx, shuffle)
                             .await
                     },
-                    || Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+                    || Message::Navigation(NavigationMessage::QueueAfterPlay),
                     "Failed to play playlist from track".into(),
                 );
             }

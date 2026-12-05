@@ -30,10 +30,112 @@ All notable changes to this project will be documented in this file.
 - Album rows offer Find Similar in their right-click menu.
 - Ctrl+M plays an Instant Mix like the focused row, or like the ticked rows as one mix.
 - `nokkvi instant-mix` plays an Instant Mix like the focused row from the command line.
+- Edit Layout in the app menu splits the window into panes, each showing a view or a panel of your choice.
+- The main view keeps following the nav tabs, while a view pinned to a pane of its own stays on screen.
+- Queue, Albums, Artists, Songs, Genres, Playlists, Radios and Harbour can each be pinned to a pane.
+- A Now Playing panel shows the playing cover, the over-cover visualizer and the lyrics in a pane.
+- The layout editor offers six built-in layouts: Classic, Queue Sidebar, Now Playing Sidebar, Stack, Three Columns and Browser.
+- In the layout editor, a pane's title bar splits it, closes it, picks another panel for it, or drags it to a new place.
+- Dragging the gap between two panes resizes them.
+- A click in a pane moves the keyboard to it, and a nav tab or view key moves it to that view's pane.
+- Ctrl+L opens the layout editor, and Ctrl+Arrow moves the keyboard to the neighbouring pane.
+- The layout is saved as `pane_layout` in config.toml, a line you can write by hand.
+- `nokkvi layout` sets a built-in layout or a written one, and `nokkvi focus-pane` moves the keyboard between panes.
+- In a window too small for its panes, the focused view fills the window until it grows.
+- A play started from a pane beside the queue keeps the keyboard in that pane.
+- Settings → Interface → Edit Layout… opens the layout editor.
+- With the queue in a narrow pane, the library browser and Find Similar open full-size, and the panes return when it closes.
+- A row dragged from a Songs, Albums, Artists or Genres pane drops into the queue's pane at the row under the pointer.
+- Escape closes the layout editor.
+- Cover, Visualizer and Lyrics are panels of their own, so the three layers of Now Playing can each sit in a separate pane.
+- A Visualizer pane draws the visualizer at the pane's full size, and takes it from the bottom band and the cover.
+- A Lyrics pane shows the lyrics over the frosted cover, and keeps that backdrop in MilkDrop mode.
+- Beside a Cover or Now Playing pane, a Lyrics pane drops the frosted cover for a plain backdrop.
+- The Stage layout puts the cover over the queue, the lyrics beside the main view and the visualizer along the bottom.
+- In the layout editor, the player bar and the top navigation bar drag to the top or bottom of the window or of any pane.
+- A bar docked on a pane is as wide as that pane, and the bottom-band visualizer and toasts follow the player bar there.
+- With the side navigation, the sidebar drags to the left or right of the window or of any pane.
+- A pane can hold several panels as tabs, such as Lyrics, Cover, Visualizer and Albums, and shows one at a time.
+- Clicking a nav tab for a view kept as a pane tab brings that tab up.
+- Ctrl+Tab and Ctrl+Shift+Tab step through a pane's tabs.
+- A layout edit that would leave a pane without room is refused with a toast.
+- A pane's tabs show their names while the pane is wide enough, and icons in a narrower one.
+- The main view's pane can be closed: the largest pane showing a pinned view takes over the nav tabs.
+- Cover Pane Fit sets how Cover and Now Playing panes size the cover: its own shape, cropped to fill, or stretched.
+- A cover pane's right-click menu sets its fit, whatever the artwork column's display mode.
+- Ctrl+Arrow reaches every pane that shows a list, wherever it sits in the next column or row.
+- The ring around the focused pane shows after a key press or a pane click and goes a few seconds later.
+- A pane dragged in the layout editor leaves a marked place and carries a name tag at the cursor.
+- A Track Info panel shows the playing song's title, artist, album and format, sized to its pane.
+- The player bar can be a pane of its own, so it can sit beside another pane such as Track Info.
+- The layout editor opens on any layout, including one whose panes have no room to spare.
+- A Player Bar pane can be as short as the bar, and a Track Info pane a few lines tall.
+- A pane grows to make room for a bar, the sidebar or tabs added to it.
+- A gap dragged past a pane's minimum size stops exactly at that minimum.
+- A Metadata Strip panel puts the player bar's one-line metadata strip in a pane anywhere in the layout.
+- While a Metadata Strip pane is on screen the bars carry no strip; it returns to its bar in Settings and Theater Mode.
+- A Metadata Strip pane can be as short as the strip's one row.
+- A Seek Bar panel puts the seek bar in a pane of its own, as wide and as tall as the pane.
+- While a Seek Bar pane is on screen the player bar carries no seek bar; it returns in Settings and Theater Mode.
+- With its seek bar in a pane, the player bar keeps more mode buttons out of the overflow menu.
+- A Seek Bar pane's right-click menu sets the Seekbar Style.
+- A Seek Bar pane can be as thin as the Metadata Strip's one row.
+- A Track Info pane with room lists the playing song's details under its name, the rows Get Info shows.
+- The Track Info details follow the playing song and refresh when its rating, favorite or play count changes.
+- For a radio station, Track Info lists the stream's address, codec, bitrate and sample rate.
+- In a pane, the Auto artwork column shows beside the list when there is room, and is never stacked above it.
+- The Blank layout starts from one empty pane, and the main view is a panel you place like any other, or leave out.
+- In a layout without a main view, a nav tab opens its view in the largest view pane, which becomes the main view's pane.
+- In a layout with no view pane at all, a nav tab opens its view over the panes.
+- The same tab again, or Escape, brings the panes back from a view opened over them.
+- With no list on screen, the list keys do nothing and no nav tab is lit, while the playback keys work as usual.
+- A Navigation panel puts the view tabs and the Harbour button in a pane of any size.
+- The layout editor's Save chip keeps the layout on screen under a name, and each saved layout gets a chip beside the built-in ones.
+- A saved layout brings back its panes and where the bars were docked.
+- `nokkvi layout <name>` applies a saved layout, `layout save <name>` saves the one on screen and `layout delete <name>` forgets one.
+- Saved layouts live in config.toml as `saved_layouts`, one line each that can be written by hand.
+- A saved layout's size toggle in the layout editor makes it the layout while the window is that narrow or narrower.
+- When the window grows past a layout rule's width, the layout you had before comes back.
+- Layout rules wait for a resize to settle and for the layout editor to close before they switch layouts.
+- `layout_rules` in config.toml and `nokkvi layout rule` take width, height, portrait and landscape conditions.
+- A pane's lock button in the layout editor keeps its width or height in pixels when the window resizes.
+- The player bar in a pane of its own grows with the pane, up to twice its size.
+- The app menu button and the Harbour button can each sit at either end of the top bar or the sidebar.
+- Right-click either button for Move to Other End; the app menu's end is also a switch under Settings → Interface → Navigation.
+- A Navigation pane lists the app menu as a Menu item beside the views, at the end the setting names.
+- A Navigation pane's items have the right-click menus of the bars' tabs and buttons: Hide Tab, Hide Button and Move to Other End.
+- A Navigation pane's tabs reorder by dragging, as on the top bar and the sidebar, and all three share one order.
+- Harbour drags among a Navigation pane's tabs; the top bar and the sidebar show it at their start when it comes first.
+- A written layout takes a pixel size for one side of a split, as in `row(300px, queue, main)`.
+- A short Navigation pane shows its items as a row, and a taller one as a list with icons and labels.
+- A Navigation pane's text and icons grow with the pane, and it follows the tab order, the hidden tabs and Nav Display.
+- Settings → Interface → Lock Pane Sizes makes the gaps between panes resize them only while the layout editor is open, off by default.
+- A Lyrics pane's right-click menu sets the lyrics' alignment, word highlight and cover blur.
+- A Visualizer pane's right-click menu picks the visualizer mode: Off, Bars, Waveform, Scope or MilkDrop.
+- A Metadata Strip pane's right-click menu sets the strip's visible fields, labels, merged mode and field separator.
+- A pane menu that lists settings ends them with Reset to Defaults, which puts that menu's settings back to their defaults.
+- Settings → Interface → Visible Tabs hides any of the seven tabs from the top bar and the sidebar.
+- A hidden tab keeps its place in the tab order, so showing it again puts it back where it was.
+- Right-clicking a tab offers Hide Tab.
+- Right-clicking the Harbour button offers Hide Button.
+- A hidden tab's view still opens from its hotkey and from `nokkvi switch-view`.
+- Settings → Interface → Visible Buttons hides the Harbour button and the library picker.
+- The app menu button can't be hidden.
+- With number keys following the tab order, the numbers count only the tabs that show.
+- Focus Navigation's highlight skips hidden tabs and a hidden Harbour button.
+- With fewer tabs showing, the top bar's tab labels stay full size in a narrower window.
+- With tabs hidden, the top bar's title, artist and album stay visible in a narrower window.
+- The hidden items are saved as `nav_hidden_items` in config.toml.
 - Settings → Interface → Toolbar Style: Compact makes the sort and search bar a one-line strip whose sort menu, buttons and search work in place.
 - The Compact toolbar never changes height, so the list under it never moves.
 - In the Compact toolbar, click the open stretch of the strip or press `/` to search.
 - The Compact toolbar's search field shows a box while it holds a query.
+- On a narrow Compact toolbar, a search in progress takes the buttons' room and keeps the count; the buttons return when the search ends.
+- A narrow Compact toolbar keeps its count beside the resting search icon, and drops the total duration before the count.
+- A Queue in a pane beside other panes shows the list alone, without the cover, lyrics and visualizer column.
+- The layout editor's bar sets where the navigation is (Top, Side or None), so hiding it needs no trip to Settings.
+- In the layout editor, the top navigation's handle has a Hide button.
+- Split right and Split down on the player bar's handle turn the bar into a pane with a new pane beside or under it.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

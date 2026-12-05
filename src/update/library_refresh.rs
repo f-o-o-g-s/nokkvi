@@ -76,6 +76,10 @@ impl Nokkvi {
         // view stays there, or keeps its rows when scrolled too deep.
         let affects_albums = is_wildcard || !album_ids.is_empty();
         let affects_artists = is_wildcard || !artist_ids.is_empty();
+        // The Track Info panel lists the playing song's rating, play count
+        // and tags: read them again when the server says they changed.
+        self.track_info.server_changed(&song_ids, is_wildcard);
+
         let affects_songs = is_wildcard || !song_ids.is_empty();
         let affects_playlists = is_wildcard || !playlist_ids.is_empty();
         let affects_genres = is_wildcard || !genre_ids.is_empty();

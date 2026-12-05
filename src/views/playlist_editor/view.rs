@@ -90,6 +90,7 @@ pub(crate) fn editor_effective_chrome(
         show_artwork_column: true,
         slot_list_chrome: chrome,
         bleed: crate::widgets::base_slot_list_layout::ArtworkBleed::NONE,
+        in_pane: false,
     };
     chrome + vertical_artwork_chrome(&layout)
 }
@@ -131,6 +132,7 @@ impl PlaylistEditorState {
             show_artwork_column: true,
             slot_list_chrome: chrome_height,
             bleed: crate::widgets::base_slot_list_layout::ArtworkBleed::NONE,
+            in_pane: false,
         };
 
         // Empty state: keep the same root widget type as the populated path

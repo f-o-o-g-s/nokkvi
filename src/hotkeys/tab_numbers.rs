@@ -4,13 +4,15 @@
 
 use nokkvi_data::types::hotkey_config::{HotkeyAction, KeyCode, KeyCombo};
 
-use crate::widgets::nav_bar::{NavTabOrder, NavView};
+use crate::widgets::nav_bar::{NavView, ShownTabs};
 
-/// The tab a plain number key opens by its place in `order`: `1` the first.
-/// `None` for a chord, a number past the tabs, or any other key.
-pub(crate) fn numbered_tab(combo: &KeyCombo, order: &NavTabOrder) -> Option<NavView> {
+/// The tab a plain number key opens by its place among the tabs on screen
+/// (`tabs`, the user's order less the hidden ones): `1` the first that
+/// shows. `None` for a chord, a number past the last shown tab, or any other
+/// key.
+pub(crate) fn numbered_tab(combo: &KeyCombo, tabs: &ShownTabs) -> Option<NavView> {
     let place = (1..)
-        .zip(order.views())
+        .zip(tabs.views())
         .find(|(number, _)| *combo == number_key(*number));
     place.map(|(_, view)| *view)
 }
@@ -24,18 +26,20 @@ pub(crate) fn number_key(number: u32) -> KeyCombo {
 
 /// `action` (what `combo` is bound to, if anything) with the tab order
 /// applied: a plain number that is free or opens a tab opens the tab in that
-/// place. A number given to any other action keeps it, and a tab on any other
-/// key keeps its view. Bindings themselves never change.
+/// place on screen. A number given to any other action keeps it, and so do a
+/// tab on any other key and a number past the last shown tab (with five tabs
+/// showing, `6` and `7` open the views they are bound to, hidden or not).
+/// Bindings themselves never change.
 ///
 /// Swaps the ACTION, ahead of everything that reads it (the modal gate,
 /// theater's key policy, the rules editor), so each of them sees a view switch.
 pub(crate) fn by_tab_order(
     combo: &KeyCombo,
     action: Option<HotkeyAction>,
-    order: &NavTabOrder,
+    tabs: &ShownTabs,
 ) -> Option<HotkeyAction> {
     let follows = action.is_none_or(|a| NavView::from_hotkey_action(a).is_some());
-    match numbered_tab(combo, order) {
+    match numbered_tab(combo, tabs) {
         Some(tab) if follows => Some(tab.hotkey_action()),
         Some(_) | None => action,
     }
@@ -44,10 +48,19 @@ pub(crate) fn by_tab_order(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::widgets::nav_bar::{NavHidden, NavItem, NavTabOrder};
 
     /// Radios first, Queue third: radio, albums, queue, artists, ...
-    fn dragged() -> NavTabOrder {
-        NavTabOrder::from_keys(&["radio", "albums", "queue"].map(str::to_string))
+    fn dragged() -> ShownTabs {
+        dragged_hiding(&[])
+    }
+
+    /// [`dragged`] with `hidden` left out.
+    fn dragged_hiding(hidden: &[NavView]) -> ShownTabs {
+        let hidden = hidden.iter().fold(NavHidden::default(), |set, view| {
+            set.with(NavItem::Tab(*view), true)
+        });
+        NavTabOrder::from_keys(&["radio", "albums", "queue"].map(str::to_string)).shown(&hidden)
     }
 
     fn bare(c: char) -> KeyCombo {
@@ -61,7 +74,55 @@ mod tests {
             .chars()
             .map(|c| numbered_tab(&bare(c), &order))
             .collect();
-        assert_eq!(tabs, order.views().map(Some).to_vec());
+        let wanted: Vec<_> = order.views().iter().copied().map(Some).collect();
+        assert_eq!(tabs, wanted);
+    }
+
+    /// Radios and Queue hidden: albums, artists, songs, genres, playlists.
+    #[test]
+    fn the_numbers_count_only_the_tabs_that_show() {
+        let tabs = dragged_hiding(&[NavView::Radios, NavView::Queue]);
+        let opened: Vec<_> = "1234567"
+            .chars()
+            .map(|c| numbered_tab(&bare(c), &tabs))
+            .collect();
+        assert_eq!(
+            opened,
+            [
+                Some(NavView::Albums),
+                Some(NavView::Artists),
+                Some(NavView::Songs),
+                Some(NavView::Genres),
+                Some(NavView::Playlists),
+                None,
+                None,
+            ]
+        );
+    }
+
+    /// A number past the last shown tab is a number with no tab: it keeps
+    /// what it is bound to, a hidden tab's view included.
+    #[test]
+    fn a_number_past_the_shown_tabs_keeps_its_binding() {
+        let tabs = dragged_hiding(&[NavView::Radios, NavView::Queue]);
+        let radios = Some(HotkeyAction::SwitchToRadios);
+        assert_eq!(by_tab_order(&bare('7'), radios, &tabs), radios);
+        assert_eq!(by_tab_order(&bare('6'), None, &tabs), None);
+        // Inside the shown tabs the place still wins.
+        assert_eq!(
+            by_tab_order(&bare('1'), Some(HotkeyAction::SwitchToQueue), &tabs),
+            Some(HotkeyAction::SwitchToAlbums)
+        );
+    }
+
+    #[test]
+    fn with_every_tab_hidden_no_number_follows_a_place() {
+        let tabs = dragged_hiding(&NavView::ALL);
+        for (c, view) in "1234567".chars().zip(NavView::ALL) {
+            assert_eq!(numbered_tab(&bare(c), &tabs), None, "{c}");
+            let bound = Some(view.hotkey_action());
+            assert_eq!(by_tab_order(&bare(c), bound, &tabs), bound, "{c}");
+        }
     }
 
     #[test]

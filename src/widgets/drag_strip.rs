@@ -1,5 +1,5 @@
-//! Press-and-drag reorder strip for a short, fully visible run of children
-//! (the nav tabs): a row or column whose children move by dragging.
+//! Press-and-drag reorder strip for a short run of children (the nav tabs): a
+//! row or column whose children move by dragging.
 //!
 //! Unlike [`super::drag_column::DragColumn`] (a virtualized slot window, so its
 //! ghost is rendered app-side from data), every child here is on screen, so the
@@ -18,6 +18,12 @@
 //!
 //! A gesture names its child by key: the order can change under it (a config
 //! hot reload), and an index would then move whichever child sits there now.
+//!
+//! The strip may sit in a scrolling list (a Navigation pane too short for its
+//! rows). There its layout and the cursor it is handed are in the list's
+//! coordinates while a pointer event still carries the window's, so it reads
+//! every event's point through the translation its `overlay` call is handed;
+//! and a dragged child stays in the part of the strip that is on screen.
 
 use iced::{
     Color, Element, Length, Padding, Pixels, Point, Rectangle, Size, Theme, Vector,
@@ -161,6 +167,10 @@ impl<K: Copy> Drag<K> {
 struct State<K> {
     drag: Drag<K>,
     flex: layout::flex::Cache,
+    /// From the strip's layout to the window: zero unless something the
+    /// strip sits in scrolls. iced hands it to `overlay`, which it calls
+    /// ahead of every batch of events.
+    translation: Vector,
 }
 
 impl<K> Default for State<K> {
@@ -168,8 +178,20 @@ impl<K> Default for State<K> {
         Self {
             drag: Drag::Idle,
             flex: layout::flex::Cache::default(),
+            translation: Vector::ZERO,
         }
     }
+}
+
+/// `delta` held to where a child at `span` (`(start, length)`) stays inside
+/// `visible` (`(start, end)`), the stretch of the strip's axis on screen. A
+/// child that rests partly out of sight is never pulled further in than it
+/// rests: a drag starts from where the child is.
+fn within_sight(span: (f32, f32), visible: (f32, f32), delta: f32) -> f32 {
+    let (start, len) = span;
+    let back = (visible.0 - start).min(0.0);
+    let on = (visible.1 - start - len).max(0.0);
+    delta.min(on).max(back)
 }
 
 /// A drag laid out along the axis.
@@ -383,7 +405,8 @@ where
         (interaction == mouse::Interaction::Pointer).then_some((*self.keys.get(index)?, origin))
     }
 
-    /// The drag of child `index` from `origin` to `at`, laid out.
+    /// The drag of child `index` from `origin` to `at`, laid out. The child
+    /// stays in the part of the strip `viewport` shows.
     fn arrangement(
         &self,
         layout: Layout,
@@ -391,18 +414,19 @@ where
         index: usize,
         origin: Point,
         at: Point,
+        viewport: &Rectangle,
     ) -> Arrangement {
         let axis = self.axis;
         let spans: Vec<_> = layout
             .iter(&tree.children)
             .map(|(child, _)| axis.span(child.bounds()))
             .collect();
-        arrange(
-            &spans,
-            self.spacing,
-            index,
-            axis.main(at) - axis.main(origin),
-        )
+        let delta = axis.main(at) - axis.main(origin);
+        let delta = spans.get(index).map_or(delta, |span| {
+            let (start, length) = axis.span(*viewport);
+            within_sight(*span, (start, start + length), delta)
+        });
+        arrange(&spans, self.spacing, index, delta)
     }
 }
 
@@ -483,9 +507,16 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let drag = tree.state.downcast_ref::<State<K>>().drag;
+        let State {
+            drag, translation, ..
+        } = *tree.state.downcast_ref::<State<K>>();
         let dragging = matches!(drag, Drag::Dragging { .. });
-        let pointer = pointer_event(event);
+        // An event's point is the window's; the layout may be a scrolled
+        // list's.
+        let pointer = pointer_event(event).map(|(by, phase)| match phase {
+            Phase::Move(at) => (by, Phase::Move(at - translation)),
+            Phase::Press | Phase::Release | Phase::Lost => (by, phase),
+        });
 
         // A live drag keeps the pointer from the children. Everything else
         // reaches them: redraws, keys, and every event outside a drag.
@@ -629,7 +660,9 @@ where
                 },
             ) => {
                 if let Some(index) = self.index_of(key) {
-                    let to = self.arrangement(layout, tree, index, origin, at).to;
+                    let to = self
+                        .arrangement(layout, tree, index, origin, at, viewport)
+                        .to;
                     if to != index {
                         shell.publish((self.on_reorder)(key, to));
                     } else if reach < CLICK_SLOP && Self::child_at(layout, tree, at) == Some(index)
@@ -695,7 +728,8 @@ where
         };
 
         let axis = self.axis;
-        let Arrangement { offsets, .. } = self.arrangement(layout, tree, index, origin, at);
+        let Arrangement { offsets, .. } =
+            self.arrangement(layout, tree, index, origin, at, viewport);
         let cells = || {
             self.children
                 .iter()
@@ -762,6 +796,7 @@ where
         translation: Vector,
         window: Size,
     ) -> Vec<overlay::Element<'b, Message, Theme, Renderer>> {
+        tree.state.downcast_mut::<State<K>>().translation = translation;
         overlay::from_children(
             &mut self.children,
             tree,
@@ -887,6 +922,11 @@ mod tests {
         log: Log,
         tree: Tree,
         cursor: mouse::Cursor,
+        /// How far a list the strip sits in is scrolled along the axis: the
+        /// strip's layout and cursor are that far from the window's points.
+        scroll: f32,
+        /// The part of the strip on screen, in its own coordinates.
+        viewport: Rectangle,
     }
 
     impl Mounted {
@@ -899,6 +939,8 @@ mod tests {
                 log: Log::default(),
                 tree: Tree::empty(),
                 cursor: mouse::Cursor::Unavailable,
+                scroll: 0.0,
+                viewport: Rectangle::with_size(Size::new(1000.0, 1000.0)),
             };
             let strip = mounted.strip();
             mounted.tree = Tree {
@@ -959,7 +1001,7 @@ mod tests {
                 self.cursor,
                 &(),
                 &mut shell,
-                &Rectangle::with_size(Size::new(1000.0, 1000.0)),
+                &self.viewport,
             );
             let captured = shell.is_event_captured();
             let redraw = shell.redraw_request() != window::RedrawRequest::Wait;
@@ -979,9 +1021,40 @@ mod tests {
             self.move_point(self.at(along))
         }
 
+        /// The pointer moved to `position` of the strip's layout: the event
+        /// names the window's point for it.
         fn move_point(&mut self, position: Point) -> Effect {
             self.cursor = mouse::Cursor::Available(position);
+            let position = position - self.axis.vector(self.scroll);
             self.send(&Event::Mouse(mouse::Event::CursorMoved { position }))
+        }
+
+        /// Put the strip in a list scrolled `by` px along its axis that
+        /// shows `visible` (start, end) of it, as a scrollable hands them
+        /// down: the translation through `overlay`, the stretch as the
+        /// viewport.
+        fn scrolled(&mut self, by: f32, visible: (f32, f32)) {
+            self.scroll = by;
+            let (start, end) = visible;
+            self.viewport = match self.axis {
+                StripAxis::Horizontal => {
+                    Rectangle::new(Point::new(start, 0.0), Size::new(end - start, 1000.0))
+                }
+                StripAxis::Vertical => {
+                    Rectangle::new(Point::new(0.0, start), Size::new(1000.0, end - start))
+                }
+            };
+            let mut strip = self.strip();
+            let size = self.tree.size;
+            let overlays = strip.overlay(
+                &mut self.tree,
+                Layout::new(size),
+                &(),
+                &self.viewport,
+                Vector::ZERO - self.axis.vector(by),
+                Size::new(1000.0, 1000.0),
+            );
+            assert!(overlays.is_empty());
         }
 
         fn release(&mut self) -> Vec<Out> {
@@ -1104,6 +1177,46 @@ mod tests {
         strip.press(150.0);
         strip.captures = false;
         assert_eq!(strip.release(), vec![]);
+    }
+
+    /// A child with a right-click menu of its own (the nav tabs' Hide Tab):
+    /// the right button reaches the child, the strip starts no gesture on it,
+    /// and the child taking it leaves the next click a click.
+    #[test]
+    fn a_right_press_is_the_childs_and_starts_no_gesture() {
+        let right = |pressed: bool| {
+            Event::Mouse(if pressed {
+                mouse::Event::ButtonPressed(mouse::Button::Right)
+            } else {
+                mouse::Event::ButtonReleased(mouse::Button::Right)
+            })
+        };
+        for axis in BOTH {
+            let mut strip = Mounted::new(axis);
+            strip.cursor = mouse::Cursor::Available(strip.at(150.0));
+            strip.seen();
+            let pressed = strip.send(&right(true));
+            assert_eq!(strip.seen(), vec![right(true)], "{axis:?}");
+            assert_eq!((pressed.out, pressed.captured), (vec![], false), "{axis:?}");
+            // Nothing is held: a move past the threshold drags nothing, and
+            // neither release selects or reorders.
+            assert_eq!(strip.move_to(250.0).out, vec![], "{axis:?}");
+            assert_ne!(strip.interaction(), mouse::Interaction::Grabbing);
+            assert_eq!(strip.send(&right(false)).out, vec![], "{axis:?}");
+            assert_eq!(strip.release(), vec![], "{axis:?}");
+
+            // The child takes the press (it opens its menu).
+            strip.cursor = mouse::Cursor::Available(strip.at(150.0));
+            strip.captures = true;
+            let taken = strip.send(&right(true));
+            strip.captures = false;
+            assert!(taken.captured, "{axis:?}");
+            assert!(taken.out.iter().all(|out| *out == Out::Child), "{axis:?}");
+            assert_eq!(strip.send(&right(false)).out, vec![], "{axis:?}");
+            // The next click on it is still a click.
+            strip.press(150.0);
+            assert_eq!(strip.release(), vec![Out::Select('b')], "{axis:?}");
+        }
     }
 
     #[test]
@@ -1326,6 +1439,56 @@ mod tests {
         assert!(strip.touch(2, 150.0, down).captured);
         assert_eq!(strip.touch(2, 150.0, lift).out, vec![]);
         assert_eq!(strip.touch(1, 900.0, lift).out, vec![Out::Reorder('a', 3)]);
+    }
+
+    // --- in a scrolling list ---
+
+    #[test]
+    fn in_a_scrolled_list_a_click_and_a_drag_take_the_child_under_the_pointer() {
+        for axis in BOTH {
+            let mut strip = Mounted::new(axis);
+            // Scrolled 150 px: the window's points are 150 short of the
+            // strip's own.
+            strip.scrolled(150.0, (150.0, 470.0));
+            strip.press(340.0);
+            strip.move_to(342.0);
+            assert_eq!(strip.release(), vec![Out::Select('c')], "{axis:?}");
+            // `c` (320..380) back 140 px: past b's middle (210), not a's.
+            strip.press(340.0);
+            strip.move_to(200.0);
+            assert_eq!(strip.release(), vec![Out::Reorder('c', 1)], "{axis:?}");
+        }
+    }
+
+    #[test]
+    fn a_dragged_child_stays_in_the_part_of_the_strip_on_screen() {
+        for axis in BOTH {
+            // 100..350 of the strip shows: `a` ends at its top edge, `c`
+            // (320..380) rests half out of it.
+            let mut strip = Mounted::new(axis);
+            strip.scrolled(100.0, (100.0, 350.0));
+            strip.press(340.0);
+            // Pulled far past the top: it stops at 100, past b's middle
+            // only, so it lands second and not first.
+            strip.move_to(-500.0);
+            assert_eq!(strip.release(), vec![Out::Reorder('c', 1)], "{axis:?}");
+            // Pushed on, toward what is out of sight: it stays.
+            strip.press(340.0);
+            strip.move_to(900.0);
+            assert_eq!(strip.release(), vec![], "{axis:?}");
+        }
+    }
+
+    #[test]
+    fn a_child_is_held_to_the_stretch_on_screen_from_where_it_rests() {
+        // In sight with room both ways.
+        assert_eq!(within_sight((320.0, 60.0), (100.0, 500.0), -500.0), -220.0);
+        assert_eq!(within_sight((320.0, 60.0), (100.0, 500.0), 500.0), 120.0);
+        assert_eq!(within_sight((320.0, 60.0), (100.0, 500.0), 30.0), 30.0);
+        // Resting past an edge: never pulled in, free the other way.
+        assert_eq!(within_sight((320.0, 60.0), (100.0, 350.0), 500.0), 0.0);
+        assert_eq!(within_sight((80.0, 60.0), (100.0, 350.0), -500.0), 0.0);
+        assert_eq!(within_sight((80.0, 60.0), (100.0, 350.0), 50.0), 50.0);
     }
 
     // --- where a drag lands ---

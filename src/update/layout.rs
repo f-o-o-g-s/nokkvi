@@ -1,0 +1,3281 @@
+//! The pane layout: where each panel sits, which views are on screen, and
+//! the layout editor's handlers.
+//!
+//! The content area (under the top chrome, above the player bar, right of the
+//! side nav) is either one view, as it always was, or a `pane_grid` of
+//! panels: the main pane, which follows the nav tabs, and the views and
+//! panels pinned around it. `current_view` stays "the view the keyboard
+//! steers"; with panes up that is the focused pane's view, and
+//! `layout.main_view` is what the main pane shows.
+
+use std::time::Duration;
+
+use iced::{
+    Point, Rectangle, Size, Task,
+    widget::pane_grid::{self, Axis, Direction, Pane},
+};
+use nokkvi_data::types::{
+    hotkey_config::HotkeyAction,
+    pane_layout::{
+        Chrome, ChromeDock, ChromeEdge, FixedSide, LayoutRules, MAX_PANES, PaneLayout, PaneView,
+        PanelKind, SIDE_NAV_KEY, SavedLayouts, SideDock, SideEdge, SplitAxis,
+    },
+};
+use tracing::{debug, warn};
+
+use crate::{
+    Nokkvi, View,
+    app_message::{LayoutMessage, Message},
+    state::{
+        AUTO_LAYOUT_SETTLE, Carried, EDIT_BANNER_HEIGHT, FOCUS_RING_LINGER, PANE_BODY_MIN,
+        PANE_MIN_SIZE, PANE_SPACING, PANE_TITLE_HEIGHT, PaneBox, STALE_LOAD_WINDOW,
+        TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE, pane_view_of, view_of,
+    },
+    theme,
+    widgets::{
+        player_bar::player_bar_height,
+        side_nav_bar::side_nav_total_width,
+        slot_list::top_chrome_height,
+        track_info_strip::{STRIP_HEIGHT, STRIP_HEIGHT_WITH_SEPARATOR},
+    },
+};
+
+/// What was on screen at one moment: the views drawn, and the panels that
+/// show the playing song (Now Playing, Cover, Visualizer, Lyrics). Taken
+/// before a change so the change can load what it brought on screen
+/// ([`Nokkvi::came_on_screen_task`]).
+#[derive(Debug, Clone)]
+pub(crate) struct OnScreen {
+    pub views: Vec<View>,
+    pub playing_panels: Vec<PanelKind>,
+    /// Whether the queue drew its artwork panel
+    /// (`Nokkvi::queue_artwork_on_screen`): it can come up under a queue
+    /// that stays on screen.
+    pub queue_panel: bool,
+}
+
+/// The panels that show the playing song, whole or one layer of it.
+const PLAYING_PANELS: [PanelKind; 4] = [
+    PanelKind::NowPlaying,
+    PanelKind::Cover,
+    PanelKind::Visualizer,
+    PanelKind::Lyrics,
+];
+
+/// Whether a hotkey acts on the focused list: its rows, its search box, its
+/// sort. With the panes up and no pane showing the focused view
+/// ([`Nokkvi::keyboard_has_list`]) such a key does nothing, as it only leaves
+/// in Theater Mode, whose table this reads so a new action is sorted once.
+/// Transport, modes, the view switches and whatever opens a modal or the
+/// layout editor still work.
+pub(crate) fn needs_a_drawn_list(action: HotkeyAction) -> bool {
+    use crate::update::theater::{TheaterKeyPolicy, theater_key_policy};
+    match theater_key_policy(action) {
+        TheaterKeyPolicy::ExitOnly => true,
+        // These leave Theater Mode and then run against the view it hid;
+        // here there is no view to run against.
+        TheaterKeyPolicy::ExitThenPerform => matches!(
+            action,
+            HotkeyAction::FocusSearch
+                | HotkeyAction::CenterOnPlaying
+                | HotkeyAction::Roulette
+                | HotkeyAction::RefreshView
+        ),
+        TheaterKeyPolicy::Passthrough => false,
+    }
+}
+
+/// A surface that draws the playing song outside a view's own artwork panel:
+/// Theater Mode, and the pane layout's four panels. Now Playing stacks the
+/// cover, the visualizer and the lyrics; Cover, Visualizer and Lyrics draw
+/// one layer each ([`Nokkvi::playing_panel`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlayingSurface {
+    Theater,
+    NowPlaying,
+    Cover,
+    Visualizer,
+    Lyrics,
+}
+
+impl PlayingSurface {
+    /// The surface a pane-layout panel draws; `None` for a panel that does
+    /// not show the playing song.
+    pub(crate) const fn of_panel(kind: PanelKind) -> Option<Self> {
+        match kind {
+            PanelKind::NowPlaying => Some(Self::NowPlaying),
+            PanelKind::Cover => Some(Self::Cover),
+            PanelKind::Visualizer => Some(Self::Visualizer),
+            PanelKind::Lyrics => Some(Self::Lyrics),
+            PanelKind::Main
+            | PanelKind::View(_)
+            | PanelKind::TrackInfo
+            | PanelKind::MetadataStrip
+            | PanelKind::SeekBar
+            | PanelKind::PlayerBar
+            | PanelKind::Navigation
+            | PanelKind::Empty => None,
+        }
+    }
+
+    /// The pane-layout panel this surface is; `None` for Theater Mode.
+    pub(crate) const fn panel(self) -> Option<PanelKind> {
+        match self {
+            Self::Theater => None,
+            Self::NowPlaying => Some(PanelKind::NowPlaying),
+            Self::Cover => Some(PanelKind::Cover),
+            Self::Visualizer => Some(PanelKind::Visualizer),
+            Self::Lyrics => Some(PanelKind::Lyrics),
+        }
+    }
+
+    /// Whether the surface ever shows the cover as a picture (the Lyrics
+    /// panel's frosted backdrop aside).
+    pub(crate) const fn shows_cover(self) -> bool {
+        matches!(self, Self::Theater | Self::NowPlaying | Self::Cover)
+    }
+}
+
+/// What the Track Info panel shows: the playing song as three lines (for a
+/// station: its name, then the title and artist it announces), and the
+/// stream's format.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TrackInfoLines {
+    pub first: String,
+    pub second: String,
+    pub third: String,
+    /// "FLAC 44.1kHz · 1411kbps"; `None` when the format is not known.
+    pub format: Option<String>,
+    pub is_radio: bool,
+}
+
+/// A panel that can draw the playing song's lyrics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LyricsHost {
+    /// The Lyrics panel.
+    Lyrics,
+    NowPlaying,
+    /// The queue's artwork panel.
+    Queue,
+}
+
+/// A panel that can draw the over-cover visualizer (and MilkDrop).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OverCoverHost {
+    /// The Visualizer panel, which draws nothing else.
+    Visualizer,
+    NowPlaying,
+    Queue,
+    Radios,
+}
+
+/// Where a bar is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChromePlace {
+    /// Along the window's top or bottom edge, across the content column.
+    Window(ChromeEdge),
+    /// On the top or bottom edge of a pane of the grid, across that pane.
+    Pane(Pane, ChromeEdge),
+    /// As a pane's own panel (`PanelKind::PlayerBar`): the bar fills the
+    /// pane's width, centred in its height.
+    Panel(Pane),
+}
+
+const fn side_name(edge: SideEdge) -> &'static str {
+    match edge {
+        SideEdge::Left => "left",
+        SideEdge::Right => "right",
+    }
+}
+
+impl ChromePlace {
+    /// The edge the bar sits on. A bar that is a pane's panel counts as on
+    /// a bottom edge: what rides on the player bar rides over it there.
+    pub(crate) const fn edge(self) -> ChromeEdge {
+        match self {
+            Self::Window(edge) | Self::Pane(_, edge) => edge,
+            Self::Panel(_) => ChromeEdge::Bottom,
+        }
+    }
+}
+
+/// Where the sidebar is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SideNavPlace {
+    /// Along the window's left or right edge, the window's full height.
+    Window(SideEdge),
+    /// On the left or right edge of a pane of the grid, that pane's height.
+    Pane(Pane, SideEdge),
+}
+
+/// The least height of a Track Info pane: its three lines and the format
+/// at their smallest.
+const TRACK_INFO_MIN_HEIGHT: f32 = 72.0;
+/// The least a Seek Bar pane is tall: one row of the Metadata Strip, so the
+/// two can be the same thin band. The bar is then as tall as the mini
+/// player's scrub, which every Seekbar Style draws at.
+pub(crate) const SEEK_PANE_MIN_HEIGHT: f32 = STRIP_HEIGHT;
+
+/// The least height of a Track Info pane that lists the song's details
+/// under its name: the heading and a handful of rows. A shorter pane shows
+/// the heading alone, scaled to it.
+const TRACK_INFO_TABLE_MIN_HEIGHT: f32 = 230.0;
+
+/// Thickness of the band the drop highlight draws along an edge.
+const DROP_BAND: f32 = 44.0;
+
+/// The edge of the window a bar sits on unless the layout moves it.
+const fn chrome_home(chrome: Chrome) -> ChromePlace {
+    match chrome {
+        Chrome::NavBar => ChromePlace::Window(ChromeEdge::Top),
+        Chrome::PlayerBar => ChromePlace::Window(ChromeEdge::Bottom),
+    }
+}
+
+/// The panes before an editor action, to take the action back to when it
+/// leaves a pane without room ([`Nokkvi::panes_keep_room`]).
+struct PaneGuard {
+    saved: crate::state::LayoutState,
+    /// Whether the panes had their room before the action. Where they did
+    /// not (a window already too small), nothing is taken back.
+    fitted: bool,
+}
+
+/// The narrowest pane the queue shares with the browsing panel. Below it the
+/// two would get a few hundred pixels between them, so the split view opens
+/// over the panes instead ([`Nokkvi::split_zoomed`]).
+pub(crate) const SPLIT_IN_PANE_MIN_WIDTH: f32 = 900.0;
+
+/// How long a divider must rest before its drag is saved and the panes'
+/// artwork is fetched for their new sizes.
+const RESIZE_SETTLE: Duration = Duration::from_millis(350);
+
+impl Nokkvi {
+    // =========================================================================
+    // Geometry and visibility
+    // =========================================================================
+
+    /// Whether the content area renders through the pane grid: the layout
+    /// holds more than the main pane, or its editor is open. Settings and the
+    /// playlist editor always take the whole content area instead, and so
+    /// does the focused view in a window too small for the panes
+    /// ([`Self::layout_fits`]).
+    ///
+    /// The open editor always draws the grid, fit or not: it is where a
+    /// layout that does not fit gets fixed, so it can never be the thing
+    /// that hides the panes.
+    pub(crate) fn layout_active(&self) -> bool {
+        (!self.layout.is_classic() || self.layout.editing)
+            && !matches!(self.current_view, View::Settings | View::PlaylistEditor)
+            && (self.layout.editing || self.layout_fits())
+            && !self.split_zoomed()
+            && !self.main_view_zoomed()
+    }
+
+    /// Whether a view fills the content area over the panes of a layout
+    /// that has no main pane: a nav tab (or a view key) opened a view with
+    /// no pane of its own, and there is no main pane for it to open in.
+    /// The panes come back when that tab is pressed again, on Escape with
+    /// nothing else to back out of, when the keyboard goes to a pinned
+    /// view, and under the layout editor ([`Self::unzoom_main_view`]).
+    pub(crate) fn main_view_zoomed(&self) -> bool {
+        self.layout.main_zoomed
+            && !self.layout.has_main()
+            && !self.layout.editing
+            && pane_view_of(self.current_view).is_some()
+            && !self.layout.is_pinned(self.current_view)
+    }
+
+    /// Whether the keys that act on a list have one to act on: the focused
+    /// view is drawn. False only while the panes are up and none of them
+    /// shows the focused view, which a layout without a main pane allows
+    /// (a cover and the lyrics alone, the blank canvas). The list keys then
+    /// do nothing, as in Theater Mode ([`needs_a_drawn_list`]).
+    pub(crate) fn keyboard_has_list(&self) -> bool {
+        !self.layout_active() || self.view_on_screen(self.current_view)
+    }
+
+    /// Bring the panes back from under a view opened over them
+    /// ([`Self::main_view_zoomed`]). The keyboard goes to a pinned view on
+    /// screen when there is one. Nothing when no view is zoomed.
+    pub(crate) fn unzoom_main_view(&mut self) -> Task<Message> {
+        if !self.main_view_zoomed() {
+            return Task::none();
+        }
+        debug!(
+            " [LAYOUT] {:?} leaves the content area: the panes are back",
+            self.current_view
+        );
+        let before = self.on_screen();
+        // The view's header and its menus unmount, as on a view switch.
+        self.open_menu = None;
+        self.nav_focus = None;
+        self.clear_all_toolbar_reveal_locks();
+        self.clear_stranded_within_list_drag();
+        // A split view open on the zoomed queue would keep the content area.
+        if self.browsing_panel.is_some() && self.playlist_editor.is_none() {
+            self.close_browsing_panel();
+        }
+        self.layout.main_zoomed = false;
+        self.sync_main_view();
+        self.stop_work_on_hidden_lists();
+        let reconcile = self.reconcile_browsing_tab();
+        let uncovered = self.came_on_screen_task(&before, None);
+        let ring = self.show_focus_ring();
+        Task::batch([reconcile, uncovered, ring])
+    }
+
+    /// Width of the pane the queue shows in under the layout: its own when it
+    /// is pinned, else the main pane's. Read straight off the grid, so it
+    /// holds whether or not the grid is what is drawn right now.
+    fn queue_pane_region_width(&self) -> Option<f32> {
+        let pane = self.layout.pane_of(self.view_panel_kind(View::Queue))?;
+        self.layout
+            .regions(self.layout_grid_size())
+            .get(&pane)
+            .map(|region| self.pane_body_width(pane, region))
+    }
+
+    /// Whether the queue's pane is wide enough to share with the browsing
+    /// panel ([`SPLIT_IN_PANE_MIN_WIDTH`]).
+    pub(crate) fn queue_pane_fits_split(&self) -> bool {
+        self.queue_pane_region_width()
+            .is_some_and(|width| width >= SPLIT_IN_PANE_MIN_WIDTH)
+    }
+
+    /// Whether the split view has taken the whole content area from the
+    /// panes: the browsing panel is open, the keyboard is on the queue, and
+    /// the queue's pane is too narrow to hold both. The library browser then
+    /// opens full-size, as it does without panes, and the panes come back
+    /// when it closes or the keyboard leaves the queue
+    /// ([`Self::close_zoomed_split`]).
+    pub(crate) fn split_zoomed(&self) -> bool {
+        self.browsing_panel.is_some()
+            && self.playlist_editor.is_none()
+            && self.current_view == View::Queue
+            && (!self.layout.is_classic() || self.layout.editing)
+            && !self.queue_pane_fits_split()
+    }
+
+    /// The keyboard left the queue while the split view was zoomed over the
+    /// panes (`was_zoomed` is [`Self::split_zoomed`] from before the move):
+    /// close the browsing panel, so coming back to the queue shows the panes
+    /// and not the full-size split again.
+    pub(crate) fn close_zoomed_split(&mut self, was_zoomed: bool) {
+        if was_zoomed && !self.split_zoomed() && self.browsing_panel.is_some() {
+            debug!(" [LAYOUT] the zoomed split view closes with the queue's focus");
+            self.close_browsing_panel();
+        }
+    }
+
+    /// Whether the content area has room for every pane's minimum size
+    /// ([`Self::pane_min_size`]). In a window too small for that (a narrow
+    /// tile) the focused view fills the content area until it grows.
+    ///
+    /// A question about the layout's SHAPE, not its ratios: where the
+    /// minimums fit, `fit_panes` gives every pane its own whatever the
+    /// splits were set to.
+    ///
+    /// Measured WITHOUT the layout editor's own chrome (its banner, the
+    /// title bar on every pane, the handle on each bar), open or not. The
+    /// editor's chrome used to count, so a layout that fit with a few
+    /// pixels to spare did not fit "with the editor open", and the editor
+    /// refused to open on the one layout that needed it (the owner's,
+    /// 2026-12-02: a small pane under the player bar, and no way back).
+    /// While it is open the panes are simply that much shorter.
+    pub(crate) fn layout_fits(&self) -> bool {
+        let window_bars: f32 = Chrome::ALL
+            .into_iter()
+            .filter(|chrome| matches!(self.grid_chrome_place(*chrome), ChromePlace::Window(_)))
+            .map(|chrome| self.grid_chrome_height(chrome))
+            .sum();
+        let have = Size::new(
+            self.grid_content_width(),
+            (self.window.height - window_bars).max(0.0),
+        );
+        let need = self.node_min_size(self.layout.grid.layout(), false);
+        // Half a pixel of slack: the regions are rounded to whole pixels.
+        need.width <= have.width + 0.5 && need.height <= have.height + 0.5
+    }
+
+    /// The least a panel's pane may be tall, and the least it keeps for the
+    /// panel itself under bars docked on the pane. A view (and a cover,
+    /// lyrics, a visualizer) needs room to be of use; Track Info is a few
+    /// lines of text, the player bar and the metadata strip are exactly
+    /// their own height, and the seek bar is one slim row.
+    fn panel_min_heights(&self, kind: PanelKind) -> (f32, f32) {
+        match kind {
+            PanelKind::PlayerBar => {
+                let bar = self.grid_chrome_height(Chrome::PlayerBar);
+                (bar, bar)
+            }
+            PanelKind::TrackInfo => (TRACK_INFO_MIN_HEIGHT, TRACK_INFO_MIN_HEIGHT),
+            PanelKind::MetadataStrip => (STRIP_HEIGHT, STRIP_HEIGHT),
+            PanelKind::SeekBar => (SEEK_PANE_MIN_HEIGHT, SEEK_PANE_MIN_HEIGHT),
+            // As short as the top bar it stands in for: a row of tabs.
+            PanelKind::Navigation => {
+                let bar = theme::nav_bar_height();
+                (bar, bar)
+            }
+            PanelKind::Main
+            | PanelKind::View(_)
+            | PanelKind::NowPlaying
+            | PanelKind::Cover
+            | PanelKind::Visualizer
+            | PanelKind::Lyrics
+            | PanelKind::Empty => (PANE_MIN_SIZE, PANE_BODY_MIN),
+        }
+    }
+
+    /// The least size `pane` may have: its panel's own minimum (the largest
+    /// among its tabs), plus its strip of tabs, the bars docked on it and
+    /// the sidebar docked on it. `editor` adds the layout editor's chrome
+    /// (the pane's title bar, the bars' handles).
+    fn pane_min_size(&self, pane: Pane, editor: bool) -> Size {
+        let shown = self.layout.grid.get(pane).copied();
+        let (region, body) = self
+            .layout
+            .tabs(pane)
+            .map(<[PanelKind]>::to_vec)
+            .or_else(|| shown.map(|kind| vec![kind]))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|kind| self.panel_min_heights(kind))
+            .fold((0.0_f32, 0.0_f32), |most, each| {
+                (most.0.max(each.0), most.1.max(each.1))
+            });
+        let handle = |chrome: Chrome| {
+            if editor && Self::chrome_movable(chrome) {
+                PANE_TITLE_HEIGHT
+            } else {
+                0.0
+            }
+        };
+        let docked: f32 = Chrome::ALL
+            .into_iter()
+            .filter(|chrome| {
+                matches!(self.grid_chrome_place(*chrome), ChromePlace::Pane(on, _) if on == pane)
+            })
+            .map(|chrome| self.grid_chrome_height(chrome) + handle(chrome))
+            .sum();
+        let title = if editor { PANE_TITLE_HEIGHT } else { 0.0 };
+        let sidebar = if self.pane_side_nav(pane).is_some() {
+            side_nav_total_width()
+        } else {
+            0.0
+        };
+        Size::new(
+            PANE_MIN_SIZE + sidebar,
+            region.max(body + self.pane_tabs_height(pane) + docked + title),
+        )
+    }
+
+    /// The least size the panes under `node` need together.
+    fn node_min_size(&self, node: &pane_grid::Node, editor: bool) -> Size {
+        match node {
+            pane_grid::Node::Pane(pane) => self.pane_min_size(*pane, editor),
+            pane_grid::Node::Split { axis, a, b, .. } => {
+                let (a, b) = (self.node_min_size(a, editor), self.node_min_size(b, editor));
+                match axis {
+                    // A vertical divider: the two sit side by side.
+                    Axis::Vertical => {
+                        Size::new(a.width + b.width + PANE_SPACING, a.height.max(b.height))
+                    }
+                    Axis::Horizontal => {
+                        Size::new(a.width.max(b.width), a.height + b.height + PANE_SPACING)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fit the splits to the panes' minimum sizes for the grid as it is now:
+    /// each split sits where the user put it (`LayoutState::intent`) unless
+    /// that leaves a side under its minimum, and then as near as the
+    /// minimums allow. `pane_grid` does this itself, but with one minimum
+    /// for every pane and both axes; here a player bar's pane may be as
+    /// short as the bar while a list keeps its 160 px.
+    ///
+    /// Runs after every message (`settle_pane_layout`) and wherever the
+    /// grid's size or shape just changed and is read again in the same
+    /// handler. It never touches what is saved: the saved ratios are the
+    /// intent.
+    pub(crate) fn fit_panes(&mut self) {
+        let mut fitted = Vec::new();
+        self.fit_node(
+            self.layout.grid.layout(),
+            self.layout_grid_size(),
+            self.layout.editing,
+            &mut fitted,
+        );
+        for (split, ratio) in fitted {
+            self.layout.grid.resize(split, ratio);
+        }
+    }
+
+    fn fit_node(
+        &self,
+        node: &pane_grid::Node,
+        size: Size,
+        editor: bool,
+        out: &mut Vec<(pane_grid::Split, f32)>,
+    ) {
+        let pane_grid::Node::Split {
+            id,
+            axis,
+            ratio,
+            a,
+            b,
+        } = node
+        else {
+            return;
+        };
+        let (min_a, min_b) = (self.node_min_size(a, editor), self.node_min_size(b, editor));
+        let (length, need_a, need_b) = match axis {
+            Axis::Vertical => (size.width, min_a.width, min_b.width),
+            Axis::Horizontal => (size.height, min_a.height, min_b.height),
+        };
+        let wanted = self.layout.intent.get(id).copied().unwrap_or(*ratio);
+        let most = length - need_b - PANE_SPACING;
+        let first = if most >= need_a {
+            // A side kept at a pixel size takes its pixels; the share is
+            // for a split without one. Both give way to the minimums.
+            let asked = match self.layout.fixed.get(id) {
+                Some(side) if side.first => side.px,
+                Some(side) => length - PANE_SPACING - side.px,
+                None => length * wanted - PANE_SPACING / 2.0,
+            };
+            asked.clamp(need_a, most)
+        } else {
+            // No room for both minimums (a cramped editor, a window being
+            // dragged small): share what there is by need.
+            (length - PANE_SPACING).max(0.0) * need_a / (need_a + need_b).max(1.0)
+        }
+        .round()
+        .max(0.0);
+        // The ratio the widget turns back into exactly `first`.
+        let fitted = if length > 0.0 {
+            ((first + PANE_SPACING / 2.0) / length).clamp(0.0, 1.0)
+        } else {
+            wanted
+        };
+        out.push((*id, fitted));
+        let second = (length - first - PANE_SPACING).max(0.0);
+        let (size_a, size_b) = match axis {
+            Axis::Vertical => (
+                Size::new(first, size.height),
+                Size::new(second, size.height),
+            ),
+            Axis::Horizontal => (Size::new(size.width, first), Size::new(size.width, second)),
+        };
+        self.fit_node(a, size_a, editor, out);
+        self.fit_node(b, size_b, editor, out);
+    }
+
+    // -------------------------------------------------------------------------
+    // The sidebar (the navigation in the side-nav layout)
+    // -------------------------------------------------------------------------
+
+    /// Where the sidebar goes while the pane grid is drawn; `None` when the
+    /// navigation is not a sidebar. Like [`Self::grid_chrome_place`], the
+    /// grid's own geometry is built on this.
+    fn grid_side_nav_place(&self) -> Option<SideNavPlace> {
+        if !crate::theme::is_side_nav() {
+            return None;
+        }
+        Some(match self.layout.chrome.side_nav {
+            SideDock::Window(edge) => SideNavPlace::Window(edge),
+            // A dock on a panel the panes do not hold is settled by
+            // `pane_layout_changed`; until then the sidebar is at home.
+            SideDock::Pane(kind, edge) => self
+                .layout
+                .pane_of(kind)
+                .map_or(SideNavPlace::Window(SideEdge::Left), |pane| {
+                    SideNavPlace::Pane(pane, edge)
+                }),
+        })
+    }
+
+    /// Whether the sidebar takes its width from the window: it is the
+    /// navigation, and it is docked along a window edge or its pane is not
+    /// drawn (it is then at home, along the left edge). Whatever the screen,
+    /// as `content_pane_width` always was.
+    pub(crate) fn side_nav_on_window(&self) -> bool {
+        match self.grid_side_nav_place() {
+            None => false,
+            Some(SideNavPlace::Window(_)) => true,
+            Some(SideNavPlace::Pane(..)) => !self.layout_active(),
+        }
+    }
+
+    /// Where the sidebar is drawn right now; `None` when none is (another
+    /// nav layout, Theater Mode, the login screen).
+    pub(crate) fn side_nav_place(&self) -> Option<SideNavPlace> {
+        if self.screen != crate::Screen::Home || self.theater.active {
+            return None;
+        }
+        match self.grid_side_nav_place()? {
+            SideNavPlace::Pane(..) if !self.layout_active() => {
+                Some(SideNavPlace::Window(SideEdge::Left))
+            }
+            place @ (SideNavPlace::Window(_) | SideNavPlace::Pane(..)) => Some(place),
+        }
+    }
+
+    /// Whether the navigation is docked on the far edge of what it sits on:
+    /// the top bar on a bottom edge, the sidebar on a right edge. The list
+    /// it leads to is then the other way (`nav_focus_key`).
+    pub(crate) fn nav_on_far_edge(&self) -> bool {
+        match self.side_nav_place() {
+            Some(SideNavPlace::Window(edge) | SideNavPlace::Pane(_, edge)) => {
+                edge == SideEdge::Right
+            }
+            None => self.chrome_place(Chrome::NavBar).edge() == ChromeEdge::Bottom,
+        }
+    }
+
+    /// Width of the content column while the pane grid is drawn: the window
+    /// less a sidebar docked along one of its edges.
+    fn grid_content_width(&self) -> f32 {
+        let sidebar = match self.grid_side_nav_place() {
+            Some(SideNavPlace::Window(_)) => side_nav_total_width(),
+            Some(SideNavPlace::Pane(..)) | None => 0.0,
+        };
+        (self.window.width - sidebar).max(0.0)
+    }
+
+    /// The side of `pane` the sidebar is docked on, if it is docked there.
+    fn pane_side_nav(&self, pane: Pane) -> Option<SideEdge> {
+        match self.grid_side_nav_place()? {
+            SideNavPlace::Pane(on, edge) if on == pane => Some(edge),
+            SideNavPlace::Pane(..) | SideNavPlace::Window(_) => None,
+        }
+    }
+
+    /// Width a pane has left for its panel and bars: its region less the
+    /// sidebar docked on it.
+    pub(crate) fn pane_body_width(&self, pane: Pane, region: &Rectangle) -> f32 {
+        let sidebar = if self.pane_side_nav(pane).is_some() {
+            side_nav_total_width()
+        } else {
+            0.0
+        };
+        (region.width - sidebar).max(0.0)
+    }
+
+    /// The dock the sidebar carried to `cursor` (a window position) would
+    /// take: the window's side within [`WINDOW_EDGE_DROP_ZONE`] of the
+    /// grid's left or right edge (and anywhere beyond), else the nearer side
+    /// of the pane under the cursor. `None` over a gap or an empty pane.
+    pub(crate) fn side_nav_drop_target(&self, cursor: Point) -> Option<SideDock> {
+        let origin = self.layout_grid_origin();
+        let size = self.layout_grid_size();
+        if cursor.x < origin.x + WINDOW_EDGE_DROP_ZONE {
+            return Some(SideDock::Window(SideEdge::Left));
+        }
+        if cursor.x > origin.x + size.width - WINDOW_EDGE_DROP_ZONE {
+            return Some(SideDock::Window(SideEdge::Right));
+        }
+        let local = Point::new(cursor.x - origin.x, cursor.y - origin.y);
+        let regions = self.layout.regions(size);
+        let (pane, region) = regions.iter().find(|(_, region)| region.contains(local))?;
+        let kind = self.layout.grid.get(*pane).copied()?;
+        if kind.repeats() {
+            return None;
+        }
+        let edge = if local.x < region.center_x() {
+            SideEdge::Left
+        } else {
+            SideEdge::Right
+        };
+        Some(SideDock::Pane(kind, edge))
+    }
+
+    /// The window rectangle the drop highlight draws for the sidebar carried
+    /// to `dock`: a band down the side it would take.
+    pub(crate) fn side_nav_drop_band(&self, dock: SideDock) -> Option<Rectangle> {
+        let origin = self.layout_grid_origin();
+        let size = self.layout_grid_size();
+        let (area, edge) = match dock {
+            // The window's side, not the grid's: the sidebar runs the
+            // window's full height beside the bars.
+            SideDock::Window(edge) => (
+                Rectangle {
+                    x: origin.x,
+                    y: 0.0,
+                    width: size.width,
+                    height: self.window.height,
+                },
+                edge,
+            ),
+            SideDock::Pane(kind, edge) => {
+                let pane = self.layout.pane_of(kind)?;
+                let region = *self.layout.regions(size).get(&pane)?;
+                (
+                    Rectangle {
+                        x: origin.x + region.x,
+                        y: origin.y + region.y,
+                        ..region
+                    },
+                    edge,
+                )
+            }
+        };
+        let width = DROP_BAND.min(area.width);
+        Some(Rectangle {
+            x: match edge {
+                SideEdge::Left => area.x,
+                SideEdge::Right => area.x + area.width - width,
+            },
+            width,
+            ..area
+        })
+    }
+
+    // -------------------------------------------------------------------------
+    // The bars (the player bar, the top navigation)
+    // -------------------------------------------------------------------------
+
+    /// Whether the layout can move `chrome`. The navigation moves only as
+    /// the top bar: the sidebar and the no-nav layout stay what Settings
+    /// says (their strip row stays along the window's top edge).
+    pub(crate) fn chrome_movable(chrome: Chrome) -> bool {
+        match chrome {
+            Chrome::PlayerBar => true,
+            Chrome::NavBar => crate::theme::is_top_nav(),
+        }
+    }
+
+    /// Height of a bar: the player bar with the strip it carries, or the
+    /// chrome above the page (the top nav bar and the strip row under it).
+    pub(crate) fn chrome_height(chrome: Chrome) -> f32 {
+        match chrome {
+            Chrome::PlayerBar => player_bar_height(),
+            Chrome::NavBar => top_chrome_height(),
+        }
+    }
+
+    /// Height of `chrome` while the pane grid is drawn. That is its height
+    /// right now, except where a pane shows the Metadata Strip panel and
+    /// the panes are not what is drawn: the strip is then back on its bar
+    /// ([`Self::sync_strip_host`]), and comes off it again with the grid.
+    /// The grid's fit is measured with this one, so whether the panes fit
+    /// never depends on whether they are drawn.
+    fn grid_chrome_height(&self, chrome: Chrome) -> f32 {
+        let height = Self::chrome_height(chrome);
+        let strip = if !self.layout.has(PanelKind::MetadataStrip) || theme::strip_in_pane() {
+            0.0
+        } else {
+            match chrome {
+                Chrome::PlayerBar if theme::player_bar_strip_mode_edge().is_some() => {
+                    crate::widgets::player_bar::PLAYER_BAR_STRIP_EXTENT
+                }
+                Chrome::NavBar if theme::top_strip_row_mode() => STRIP_HEIGHT_WITH_SEPARATOR,
+                Chrome::PlayerBar | Chrome::NavBar => 0.0,
+            }
+        };
+        // The same for a Seek Bar panel and the mini player's scrub row,
+        // the one place the seek bar adds to a bar's height.
+        let scrub = match chrome {
+            Chrome::PlayerBar
+                if self.layout.has(PanelKind::SeekBar)
+                    && !theme::seek_in_pane()
+                    && theme::track_info_display()
+                        == nokkvi_data::types::player_settings::TrackInfoDisplay::MiniPlayer =>
+            {
+                crate::widgets::player_bar::MINI_SCRUB_EXTENT
+            }
+            Chrome::PlayerBar | Chrome::NavBar => 0.0,
+        };
+        (height - strip - scrub).max(0.0)
+    }
+
+    /// Whether the Metadata Strip panel's pane is what draws the strip
+    /// right now: a pane shows it and the panes are drawn.
+    fn strip_pane_drawn(&self) -> bool {
+        self.screen == crate::Screen::Home
+            && !self.theater.active
+            && self.panel_on_screen(PanelKind::MetadataStrip)
+    }
+
+    /// Tell the bars whether a pane draws the metadata strip
+    /// (`theme::strip_in_pane`): the strip is drawn in one place, so while
+    /// its pane is on screen no bar carries it, and it is back on its bar
+    /// wherever the panes are not drawn (Settings, the playlist editor, a
+    /// window too small for them, Theater Mode, the login screen), like a
+    /// bar docked on a pane. Returns whether that changed, which resizes
+    /// the bars and with them every page.
+    ///
+    /// The flag is a global the widgets read; `LayoutState::strip_drawn` is
+    /// this app's own record of what it last said, so an app that never
+    /// hosts the strip never writes it (the test binary runs many apps).
+    pub(crate) fn sync_strip_host(&mut self) -> bool {
+        let drawn = self.strip_pane_drawn();
+        if drawn == self.layout.strip_drawn {
+            return false;
+        }
+        debug!(" [LAYOUT] the metadata strip is drawn by its pane: {drawn}");
+        self.layout.strip_drawn = drawn;
+        theme::set_strip_in_pane(drawn);
+        true
+    }
+
+    /// Whether the Seek Bar panel's pane is what draws the seek bar right
+    /// now: a pane shows it and the panes are drawn.
+    fn seek_pane_drawn(&self) -> bool {
+        self.screen == crate::Screen::Home
+            && !self.theater.active
+            && self.panel_on_screen(PanelKind::SeekBar)
+    }
+
+    /// Tell the player bar whether a pane draws the seek bar
+    /// (`theme::seek_in_pane`), by the Metadata Strip's rule
+    /// ([`Self::sync_strip_host`]): the seek bar is drawn in one place, on
+    /// its pane while that is on screen and on the player bar everywhere
+    /// else. Returns whether that changed. The bar's modes are folded again
+    /// for the room the seek bar left or took back ([`Self::bar_fold_width`]);
+    /// the mini player changes height with its scrub row, which resizes
+    /// every page.
+    pub(crate) fn sync_seek_host(&mut self) -> bool {
+        let drawn = self.seek_pane_drawn();
+        if drawn == self.layout.seek_drawn {
+            return false;
+        }
+        debug!(" [LAYOUT] the seek bar is drawn by its pane: {drawn}");
+        self.layout.seek_drawn = drawn;
+        theme::set_seek_in_pane(drawn);
+        self.player_bar_layout = crate::widgets::player_bar::compute_layout(
+            Self::bar_fold_width(self.window.width),
+            self.player_bar_layout,
+        );
+        true
+    }
+
+    /// The width a player bar `width` wide folds its modes by: `width`,
+    /// plus the room its seek bar would have had while a pane draws the
+    /// seek bar (`player_bar::seekless_fold_credit`). Every caller of
+    /// `player_bar::compute_layout` passes its width through here.
+    pub(crate) fn bar_fold_width(width: f32) -> f32 {
+        if theme::seek_in_pane() {
+            width + crate::widgets::player_bar::seekless_fold_credit()
+        } else {
+            width
+        }
+    }
+
+    /// Both of the above: what the panes draw in place of the bars. Whether
+    /// either changed.
+    pub(crate) fn sync_pane_hosts(&mut self) -> bool {
+        let strip = self.sync_strip_host();
+        let seek = self.sync_seek_host();
+        strip || seek
+    }
+
+    /// Put the panes back as `saved` held them (an edit taken back, a fit
+    /// only tried), with the strip's and the seek bar's hosts as they are
+    /// now told to the bars.
+    fn restore_layout(&mut self, saved: crate::state::LayoutState) {
+        let (strip, seek) = (self.layout.strip_drawn, self.layout.seek_drawn);
+        self.layout = saved;
+        self.layout.strip_drawn = strip;
+        self.layout.seek_drawn = seek;
+        self.sync_pane_hosts();
+    }
+
+    /// Where `chrome` goes while the pane grid is drawn. The grid's own
+    /// geometry is worked out from this, whether or not the grid is what is
+    /// drawn right now (it decides that: [`Self::layout_fits`]).
+    fn grid_chrome_place(&self, chrome: Chrome) -> ChromePlace {
+        let home = chrome_home(chrome);
+        if !Self::chrome_movable(chrome) {
+            return home;
+        }
+        // A pane showing the Player Bar panel IS the player bar (a tab of
+        // it that is not up is not: the bar is then docked as usual).
+        if chrome == Chrome::PlayerBar
+            && self.layout.has(PanelKind::PlayerBar)
+            && let Some(pane) = self.layout.pane_of(PanelKind::PlayerBar)
+        {
+            return ChromePlace::Panel(pane);
+        }
+        match self.layout.chrome.of(chrome) {
+            ChromeDock::Default => home,
+            ChromeDock::Window(edge) => ChromePlace::Window(edge),
+            // A dock on a panel the panes do not hold is settled by
+            // `pane_layout_changed`; until then the bar is at home.
+            ChromeDock::Pane(kind, edge) => self
+                .layout
+                .pane_of(kind)
+                .map_or(home, |pane| ChromePlace::Pane(pane, edge)),
+        }
+    }
+
+    /// Height of the handle `chrome` carries above it while the pane grid is
+    /// drawn with the editor open.
+    fn grid_chrome_handle(&self, chrome: Chrome) -> f32 {
+        if self.layout.editing && Self::chrome_movable(chrome) {
+            PANE_TITLE_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    /// Height `chrome` takes from where it is docked while the pane grid is
+    /// drawn: the bar and its handle.
+    fn grid_chrome_extent(&self, chrome: Chrome) -> f32 {
+        self.grid_chrome_height(chrome) + self.grid_chrome_handle(chrome)
+    }
+
+    /// Height of the bars docked along a window edge while the pane grid is
+    /// drawn.
+    fn grid_window_chrome(&self, edge: ChromeEdge) -> f32 {
+        Chrome::ALL
+            .into_iter()
+            .filter(|chrome| self.grid_chrome_place(*chrome) == ChromePlace::Window(edge))
+            .map(|chrome| self.grid_chrome_extent(chrome))
+            .sum()
+    }
+
+    /// Height of the bars docked on one edge of `pane`.
+    fn grid_pane_chrome(&self, pane: Pane, edge: ChromeEdge) -> f32 {
+        Chrome::ALL
+            .into_iter()
+            .filter(|chrome| self.grid_chrome_place(*chrome) == ChromePlace::Pane(pane, edge))
+            .map(|chrome| self.grid_chrome_extent(chrome))
+            .sum()
+    }
+
+    /// Height of the editor's title bar on every pane.
+    fn pane_title_height(&self) -> f32 {
+        if self.layout.editing {
+            PANE_TITLE_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    /// Height of the editor's banner over the grid.
+    fn edit_banner_height(&self) -> f32 {
+        if self.layout.editing {
+            EDIT_BANNER_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    /// Height of the strip of tabs over `pane`'s panel: a pane holding
+    /// several panels has one.
+    fn pane_tabs_height(&self, pane: Pane) -> f32 {
+        if self.layout.tabs(pane).is_some() {
+            TAB_STRIP_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    /// Height a pane has left for its panel: its region less the editor's
+    /// title bar, its strip of tabs and the bars docked on it.
+    fn pane_body_height(&self, pane: Pane, region: &Rectangle) -> f32 {
+        (region.height
+            - self.pane_title_height()
+            - self.pane_tabs_height(pane)
+            - self.grid_pane_chrome(pane, ChromeEdge::Top)
+            - self.grid_pane_chrome(pane, ChromeEdge::Bottom))
+        .max(0.0)
+    }
+
+    /// The window position of the pane grid's top-left corner: right of the
+    /// sidebar, under the bars docked along the window's top edge and the
+    /// editor's banner.
+    pub(crate) fn layout_grid_origin(&self) -> Point {
+        Point::new(
+            self.side_nav_inset(),
+            self.grid_window_chrome(ChromeEdge::Top) + self.edit_banner_height(),
+        )
+    }
+
+    /// Where `chrome` is drawn right now. A bar docked on a pane is at home
+    /// whenever the panes are not what is drawn (Settings, the playlist
+    /// editor, a window too small for them, Theater Mode, the login screen).
+    pub(crate) fn chrome_place(&self, chrome: Chrome) -> ChromePlace {
+        let home = chrome_home(chrome);
+        if self.screen != crate::Screen::Home || self.theater.active {
+            return home;
+        }
+        match self.grid_chrome_place(chrome) {
+            ChromePlace::Pane(..) | ChromePlace::Panel(_) if !self.layout_active() => home,
+            place @ (ChromePlace::Window(_) | ChromePlace::Pane(..) | ChromePlace::Panel(_)) => {
+                place
+            }
+        }
+    }
+
+    /// Whether both bars are drawn where they always were.
+    pub(crate) fn chrome_at_home(&self) -> bool {
+        Chrome::ALL
+            .into_iter()
+            .all(|chrome| self.chrome_place(chrome) == chrome_home(chrome))
+    }
+
+    /// Whether a drag on the gap between two panes resizes them: always,
+    /// or, with Lock Pane Sizes on, only while the layout editor is open.
+    /// The grid's `on_resize` and the `Resized` handler both read it.
+    pub(crate) fn pane_gaps_resize(&self) -> bool {
+        self.layout.editing || !self.settings.lock_pane_sizes
+    }
+
+    /// Whether the bars carry their drag handles: the editor is open and the
+    /// pane grid is what is drawn.
+    pub(crate) fn chrome_handles_shown(&self) -> bool {
+        self.layout.editing
+            && self.screen == crate::Screen::Home
+            && !self.theater.active
+            && self.layout_active()
+    }
+
+    /// Height of the handle drawn above `chrome` right now.
+    pub(crate) fn chrome_handle_height(&self, chrome: Chrome) -> f32 {
+        // A bar that is a pane's panel has the pane's title bar, no handle.
+        if self.chrome_handles_shown()
+            && Self::chrome_movable(chrome)
+            && !matches!(self.chrome_place(chrome), ChromePlace::Panel(_))
+        {
+            PANE_TITLE_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    /// Height `chrome` takes right now: the bar and its handle.
+    fn chrome_extent(&self, chrome: Chrome) -> f32 {
+        Self::chrome_height(chrome) + self.chrome_handle_height(chrome)
+    }
+
+    /// Height of the bars drawn along a window edge right now.
+    pub(crate) fn window_chrome_height(&self, edge: ChromeEdge) -> f32 {
+        Chrome::ALL
+            .into_iter()
+            .filter(|chrome| self.chrome_place(*chrome) == ChromePlace::Window(edge))
+            .map(|chrome| self.chrome_extent(chrome))
+            .sum()
+    }
+
+    /// The window rectangle `chrome` is drawn in right now (the bar itself;
+    /// its handle sits above it). Two bars on one edge stack with the
+    /// navigation the outer one: over the player bar on a top edge, under it
+    /// on a bottom edge.
+    pub(crate) fn chrome_rect(&self, chrome: Chrome) -> Rectangle {
+        let place = self.chrome_place(chrome);
+        let outside = match chrome {
+            Chrome::NavBar => 0.0,
+            Chrome::PlayerBar => {
+                if self.chrome_place(Chrome::NavBar) == place {
+                    self.chrome_extent(Chrome::NavBar)
+                } else {
+                    0.0
+                }
+            }
+        };
+        if let ChromePlace::Panel(pane) = place {
+            // The pane's own panel: across its body, centred in its height.
+            let origin = self.layout_grid_origin();
+            let region = self
+                .layout
+                .regions(self.layout_grid_size())
+                .get(&pane)
+                .copied()
+                .unwrap_or_default();
+            let width = self.pane_body_width(pane, &region);
+            let left = match self.pane_side_nav(pane) {
+                Some(SideEdge::Left) => region.width - width,
+                Some(SideEdge::Right) | None => 0.0,
+            };
+            let body_top = origin.y
+                + region.y
+                + self.pane_title_height()
+                + self.pane_tabs_height(pane)
+                + self.grid_pane_chrome(pane, ChromeEdge::Top);
+            // Drawn as large as the pane has room for (`pane_scale`).
+            let body_height = self.pane_body_height(pane, &region);
+            let height =
+                Self::chrome_height(chrome) * Self::panel_scale(chrome, width, body_height);
+            let spare = (body_height - height).max(0.0);
+            return Rectangle {
+                x: origin.x + region.x + left,
+                y: body_top + spare / 2.0,
+                width,
+                height,
+            };
+        }
+        let (x, width, top, bottom) = match place {
+            ChromePlace::Window(_) => (
+                self.side_nav_inset(),
+                self.content_pane_width(),
+                0.0,
+                self.window.height,
+            ),
+            // Handled above.
+            ChromePlace::Panel(_) => (0.0, 0.0, 0.0, 0.0),
+            ChromePlace::Pane(pane, _) => {
+                let origin = self.layout_grid_origin();
+                let region = self
+                    .layout
+                    .regions(self.layout_grid_size())
+                    .get(&pane)
+                    .copied()
+                    .unwrap_or_default();
+                // Beside a sidebar docked on the same pane, which runs the
+                // pane's height.
+                let width = self.pane_body_width(pane, &region);
+                let left = match self.pane_side_nav(pane) {
+                    Some(SideEdge::Left) => region.width - width,
+                    Some(SideEdge::Right) | None => 0.0,
+                };
+                (
+                    origin.x + region.x + left,
+                    width,
+                    origin.y + region.y + self.pane_title_height(),
+                    origin.y + region.y + region.height,
+                )
+            }
+        };
+        let height = Self::chrome_height(chrome);
+        let y = match place.edge() {
+            ChromeEdge::Top => top + outside + self.chrome_handle_height(chrome),
+            ChromeEdge::Bottom => bottom - outside - height,
+        };
+        Rectangle {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// How many times its own size a bar is drawn as the panel of a pane
+    /// whose body is `width` by `height`: the player bar grows with its pane
+    /// (`player_bar::pane_scale`), the navigation keeps its size.
+    fn panel_scale(chrome: Chrome, width: f32, height: f32) -> f32 {
+        match chrome {
+            Chrome::PlayerBar => crate::widgets::player_bar::pane_scale(width, height),
+            Chrome::NavBar => 1.0,
+        }
+    }
+
+    /// How many times its own size the player bar is drawn: 1 on an edge,
+    /// and what its pane has room for where it is a pane's own panel.
+    pub(crate) fn player_bar_scale(&self) -> f32 {
+        let ChromePlace::Panel(pane) = self.chrome_place(Chrome::PlayerBar) else {
+            return 1.0;
+        };
+        let regions = self.layout.regions(self.layout_grid_size());
+        let Some(region) = regions.get(&pane) else {
+            return 1.0;
+        };
+        Self::panel_scale(
+            Chrome::PlayerBar,
+            self.pane_body_width(pane, region),
+            self.pane_body_height(pane, region),
+        )
+    }
+
+    /// Width `chrome` lays out against when it is docked on a pane; `None`
+    /// along a window edge, where it has the content column's.
+    pub(crate) fn chrome_pane_width(&self, chrome: Chrome) -> Option<f32> {
+        match self.chrome_place(chrome) {
+            ChromePlace::Window(_) => None,
+            ChromePlace::Pane(..) | ChromePlace::Panel(_) => Some(self.chrome_rect(chrome).width),
+        }
+    }
+
+    /// Height kept free at the window's bottom under what rides on the
+    /// player bar (the bottom-band visualizer and its boat, the toast
+    /// strip): up to the top of the player bar where it sits on a bottom
+    /// edge, the window's or a pane's. With the bar on a top edge they ride
+    /// on the window's bottom edge, over whatever is docked there.
+    pub(crate) fn bottom_chrome_reserve(&self) -> f32 {
+        match self.chrome_place(Chrome::PlayerBar).edge() {
+            ChromeEdge::Bottom => {
+                let bar_top = self.chrome_rect(Chrome::PlayerBar).y
+                    - self.chrome_handle_height(Chrome::PlayerBar);
+                (self.window.height - bar_top).max(0.0)
+            }
+            ChromeEdge::Top => self.window_chrome_height(ChromeEdge::Bottom),
+        }
+    }
+
+    /// The dock a bar carried to `cursor` (a window position) would take:
+    /// the window's edge within [`WINDOW_EDGE_DROP_ZONE`] of the grid's top
+    /// or bottom (and anywhere above or below the grid), else the nearer
+    /// edge of the pane under the cursor. `None` over a gap, the sidebar or
+    /// an empty pane, which no saved layout can name.
+    pub(crate) fn chrome_drop_target(&self, cursor: Point) -> Option<ChromeDock> {
+        let origin = self.layout_grid_origin();
+        let size = self.layout_grid_size();
+        if cursor.x < origin.x || cursor.x > origin.x + size.width {
+            return None;
+        }
+        if cursor.y < origin.y + WINDOW_EDGE_DROP_ZONE {
+            return Some(ChromeDock::Window(ChromeEdge::Top));
+        }
+        if cursor.y > origin.y + size.height - WINDOW_EDGE_DROP_ZONE {
+            return Some(ChromeDock::Window(ChromeEdge::Bottom));
+        }
+        let local = Point::new(cursor.x - origin.x, cursor.y - origin.y);
+        let regions = self.layout.regions(size);
+        let (pane, region) = regions.iter().find(|(_, region)| region.contains(local))?;
+        let kind = self.layout.grid.get(*pane).copied()?;
+        if kind.repeats() {
+            return None;
+        }
+        let edge = if local.y < region.center_y() {
+            ChromeEdge::Top
+        } else {
+            ChromeEdge::Bottom
+        };
+        Some(ChromeDock::Pane(kind, edge))
+    }
+
+    /// The window rectangle the drop highlight draws for a bar carried to
+    /// `dock`: a band along the edge it would take.
+    pub(crate) fn chrome_drop_band(&self, dock: ChromeDock) -> Option<Rectangle> {
+        let origin = self.layout_grid_origin();
+        let size = self.layout_grid_size();
+        let (area, edge) = match dock {
+            ChromeDock::Default => return None,
+            ChromeDock::Window(edge) => (Rectangle::new(origin, size), edge),
+            ChromeDock::Pane(kind, edge) => {
+                let pane = self.layout.pane_of(kind)?;
+                let region = *self.layout.regions(size).get(&pane)?;
+                (
+                    Rectangle {
+                        x: origin.x + region.x,
+                        y: origin.y + region.y,
+                        ..region
+                    },
+                    edge,
+                )
+            }
+        };
+        let height = DROP_BAND.min(area.height);
+        Some(Rectangle {
+            y: match edge {
+                ChromeEdge::Top => area.y,
+                ChromeEdge::Bottom => area.y + area.height - height,
+            },
+            height,
+            ..area
+        })
+    }
+
+    /// Height of the two bars together, which the slot-list arithmetic
+    /// subtracts from a page's height itself, wherever they are docked.
+    fn docked_chrome_height() -> f32 {
+        top_chrome_height() + player_bar_height()
+    }
+
+    /// The pane grid's size: the content area between the bars docked along
+    /// the window's edges, less the editor's banner.
+    pub(crate) fn layout_grid_size(&self) -> Size {
+        Size::new(
+            self.grid_content_width(),
+            (self.window.height
+                - self.grid_window_chrome(ChromeEdge::Top)
+                - self.grid_window_chrome(ChromeEdge::Bottom)
+                - self.edit_banner_height())
+            .max(0.0),
+        )
+    }
+
+    /// The box a pane's body lays out against (see [`PaneBox`]): the pane's
+    /// rectangle, less its title bar while the editor is open and the bars
+    /// docked on it. The virtual height adds both bars back wherever they
+    /// are docked, because the slot-list arithmetic subtracts both.
+    fn pane_box(&self, pane: Pane) -> Option<PaneBox> {
+        let regions = self.layout.regions(self.layout_grid_size());
+        let region = regions.get(&pane)?;
+        Some(PaneBox {
+            width: self.pane_body_width(pane, region),
+            height: self.pane_body_height(pane, region) + Self::docked_chrome_height(),
+            // The default layout's one pane, drawn only under its open
+            // editor, is still the whole content area's view.
+            in_pane: !self.layout.is_single(),
+        })
+    }
+
+    /// The panel `view`'s page renders in under the layout: its own when it
+    /// is pinned, else the main pane (where it shows, or would after a
+    /// switch to it).
+    fn view_panel_kind(&self, view: View) -> PanelKind {
+        // A view behind another tab of its pane is sized for that pane,
+        // where its tab would bring it up.
+        pane_view_of(view)
+            .map(PanelKind::View)
+            .filter(|kind| self.layout.pane_of(*kind).is_some())
+            .unwrap_or(PanelKind::Main)
+    }
+
+    /// The pane `view`'s page renders in while the pane grid is up
+    /// ([`Self::view_panel_kind`]). `None` while one view fills the content
+    /// area.
+    pub(crate) fn view_pane_box(&self, view: View) -> Option<PaneBox> {
+        if !self.layout_active() {
+            return None;
+        }
+        let pane = self.layout.pane_of(self.view_panel_kind(view))?;
+        self.pane_box(pane)
+    }
+
+    /// The box a page that fills the content area lays out against.
+    pub(crate) fn full_content_box(&self) -> PaneBox {
+        PaneBox {
+            width: self.content_pane_width(),
+            height: self.window.height,
+            in_pane: false,
+        }
+    }
+
+    /// The box `view`'s page lays out against, panes or not.
+    pub(crate) fn view_box(&self, view: View) -> PaneBox {
+        self.view_pane_box(view)
+            .unwrap_or_else(|| self.full_content_box())
+    }
+
+    /// Whether `view`'s page is drawn right now: in a pane of the grid, or as
+    /// the one view filling the content area. Theater Mode covers both and is
+    /// the caller's to check, as it was with `current_view == view`.
+    pub(crate) fn view_on_screen(&self, view: View) -> bool {
+        if self.layout_active() {
+            // A pinned view behind another tab of its pane is not drawn.
+            // The main view is drawn only where a pane shows it.
+            (self.layout.has_main() && self.layout.main_view == view)
+                || self.layout.shows_pinned(view)
+        } else {
+            self.current_view == view
+        }
+    }
+
+    /// Every view drawn right now (see [`Self::view_on_screen`]).
+    pub(crate) fn views_on_screen(&self) -> Vec<View> {
+        if self.layout_active() {
+            let mut views = Vec::new();
+            if self.layout.has_main() {
+                views.push(self.layout.main_view);
+            }
+            views.extend(self.layout.pinned_views());
+            views
+        } else {
+            vec![self.current_view]
+        }
+    }
+
+    /// Whether a pane of the grid draws `kind` right now.
+    pub(crate) fn panel_on_screen(&self, kind: PanelKind) -> bool {
+        self.layout_active() && self.layout.has(kind)
+    }
+
+    /// Whether the Now Playing panel is drawn right now.
+    pub(crate) fn now_playing_panel_on_screen(&self) -> bool {
+        self.panel_on_screen(PanelKind::NowPlaying)
+    }
+
+    /// Whether a panel shows the playing cover in a pane of its own (Now
+    /// Playing, or Cover): the Lyrics panel then keeps its frosted copy of
+    /// that cover off the screen (`surface_cover`).
+    pub(crate) fn playing_cover_panel_on_screen(&self) -> bool {
+        self.now_playing_panel_on_screen() || self.panel_on_screen(PanelKind::Cover)
+    }
+
+    /// Whether a panel on screen needs the playing cover at full size: the
+    /// two that show it, and Lyrics, whose backdrop is that cover frosted.
+    /// Without the Queue view's centred-row prefetch nothing else loads it.
+    pub(crate) fn playing_art_panel_on_screen(&self) -> bool {
+        self.playing_cover_panel_on_screen() || self.panel_on_screen(PanelKind::Lyrics)
+    }
+
+    /// The panels showing the playing song that are drawn right now.
+    fn playing_panels_on_screen(&self) -> Vec<PanelKind> {
+        if !self.layout_active() {
+            return Vec::new();
+        }
+        PLAYING_PANELS
+            .into_iter()
+            .filter(|kind| self.layout.has(*kind))
+            .collect()
+    }
+
+    /// Whether the queue's page has its artwork panel (the playing cover
+    /// with the lyrics and the visualizer over it) beside its list, where it
+    /// is drawn or would be.
+    ///
+    /// Only where the queue fills the content area: the default layout, the
+    /// only pane of a layout, the focused view of a window too small for
+    /// the panes, the zoomed split view. In a pane beside other panes
+    /// (`PaneBox::in_pane`), pinned or as the main view, it is the list
+    /// alone: the cover, the lyrics and the visualizer are panels to put
+    /// beside it, at the size the user gives them, and a pane added for the
+    /// queue once grew a second column whenever the window made it wide
+    /// enough. The main pane follows the same rule so that a pane looks the
+    /// same before and after it takes the main role
+    /// ([`Self::adopt_main_pane`]). A Now Playing or Cover panel needs
+    /// another pane, so the queue never draws its panel beside one.
+    pub(crate) fn queue_has_artwork_panel(&self) -> bool {
+        !self.view_box(View::Queue).in_pane
+    }
+
+    /// Whether the queue's artwork panel is drawn right now
+    /// ([`Self::queue_has_artwork_panel`]). Whether it has room there is the
+    /// artwork column's own question.
+    pub(crate) fn queue_artwork_on_screen(&self) -> bool {
+        self.view_on_screen(View::Queue) && self.queue_has_artwork_panel()
+    }
+
+    /// The one panel that draws the over-cover visualizer while the pane
+    /// grid is up: the Visualizer panel, else Now Playing, else the queue's
+    /// artwork panel, else the Radios view (every place that slot renders,
+    /// in that order). `None` while one view fills the content area, or
+    /// with none of them in a pane.
+    fn over_cover_host(&self) -> Option<OverCoverHost> {
+        // Theater Mode draws its own panel alone, over the panes.
+        if self.theater.active || !self.layout_active() {
+            return None;
+        }
+        if self.layout.has(PanelKind::Visualizer) {
+            Some(OverCoverHost::Visualizer)
+        } else if self.layout.has(PanelKind::NowPlaying) {
+            Some(OverCoverHost::NowPlaying)
+        } else if self.queue_artwork_on_screen() {
+            Some(OverCoverHost::Queue)
+        } else if self.view_on_screen(View::Radios) {
+            Some(OverCoverHost::Radios)
+        } else {
+            None
+        }
+    }
+
+    /// Whether the Visualizer panel has the visualizer: it is on screen and
+    /// Theater Mode is not covering it. The panel takes whatever mode is
+    /// active, a Bars or Lines placed in the bottom band included (a pane
+    /// made for the visualizer is where it goes), at the pane's full height.
+    pub(crate) fn visualizer_panel_hosts(&self) -> bool {
+        self.over_cover_host() == Some(OverCoverHost::Visualizer)
+    }
+
+    /// The one panel that draws the lyrics while the pane grid is up: the
+    /// Lyrics panel, else Now Playing, else the queue's artwork panel. The
+    /// sheet's scroll and sweep are one state, so it draws in one place.
+    /// `None` while one view fills the content area or in Theater Mode.
+    fn lyrics_host(&self) -> Option<LyricsHost> {
+        if self.theater.active || !self.layout_active() {
+            return None;
+        }
+        if self.layout.has(PanelKind::Lyrics) {
+            Some(LyricsHost::Lyrics)
+        } else if self.layout.has(PanelKind::NowPlaying) {
+            Some(LyricsHost::NowPlaying)
+        } else if self.queue_artwork_on_screen() {
+            Some(LyricsHost::Queue)
+        } else {
+            None
+        }
+    }
+
+    /// Whether the Track Info panel is on screen with room for the song's
+    /// details under its name. The panel draws by this and the tick fetches
+    /// by it, so a pane too short for the table costs no request.
+    pub(crate) fn track_info_lists_details(&self) -> bool {
+        if self.theater.active || !self.panel_on_screen(PanelKind::TrackInfo) {
+            return false;
+        }
+        let Some(pane) = self.layout.pane_of(PanelKind::TrackInfo) else {
+            return false;
+        };
+        self.layout
+            .regions(self.layout_grid_size())
+            .get(&pane)
+            .is_some_and(|region| {
+                self.pane_body_height(pane, region) >= TRACK_INFO_TABLE_MIN_HEIGHT
+            })
+    }
+
+    /// The queue song the Track Info panel names, by id; `None` for a
+    /// station or with nothing loaded.
+    pub(crate) fn track_info_song(&self) -> Option<&str> {
+        if self.active_playback.is_radio() || self.playback.title.is_empty() {
+            return None;
+        }
+        self.scrobble.current_song_id.as_deref()
+    }
+
+    /// Ask for the playing song's details when the Track Info panel lists
+    /// them and does not have them (`TrackInfoState::plan`). Run from the
+    /// playback tick, so a song change, the panel coming on screen and a
+    /// pane dragged tall enough all get there with no hook of their own.
+    ///
+    /// The rows are the ones Get Info shows, read fresh from the server
+    /// like the queue's Get Info: the queue's own copy of a song can
+    /// predate fields the table lists.
+    pub(crate) fn track_info_tick(&mut self) -> Option<Task<Message>> {
+        self.app_service.as_ref()?;
+        let song = self
+            .track_info_lists_details()
+            .then(|| self.track_info_song().map(str::to_string))
+            .flatten();
+        let song_id = self.track_info.plan(song.as_deref())?;
+        let asked = song_id.clone();
+        Some(self.shell_task(
+            move |shell| async move {
+                let api = shell.songs_api().await?;
+                let song = api.load_song_by_id(&song_id).await?;
+                Ok(nokkvi_data::types::info_modal::InfoModalItem::from_song(&song).properties())
+            },
+            move |result: Result<Vec<(String, String)>, anyhow::Error>| match result {
+                Ok(rows) => Message::Layout(LayoutMessage::TrackInfoLoaded(asked, Some(rows))),
+                Err(error) => {
+                    crate::update::components::session_expired_message(&error).unwrap_or_else(
+                        || {
+                            warn!(" [LAYOUT] Track Info: the song's details did not load: {error}");
+                            Message::Layout(LayoutMessage::TrackInfoLoaded(asked, None))
+                        },
+                    )
+                }
+            },
+        ))
+    }
+
+    /// What the Track Info panel has to show; `None` with nothing loaded
+    /// (the panel then says so).
+    pub(crate) fn track_info_lines(&self) -> Option<TrackInfoLines> {
+        let playback = &self.playback;
+        let (first, second, third, is_radio) = match &self.active_playback {
+            crate::state::ActivePlayback::Radio(state) => (
+                state.station.name.clone(),
+                state.icy_title.clone().unwrap_or_default(),
+                state.icy_artist.clone().unwrap_or_default(),
+                true,
+            ),
+            crate::state::ActivePlayback::Queue => (
+                playback.title.clone(),
+                playback.artist.clone(),
+                playback.album.clone(),
+                false,
+            ),
+        };
+        if first.is_empty() {
+            return None;
+        }
+        let format = crate::widgets::format_info::format_audio_info_split(
+            &playback.format_suffix,
+            playback.sample_rate as f32 / 1000.0,
+            playback.bitrate,
+        )
+        .map(|(codec, kbps)| match kbps {
+            Some(kbps) => format!("{codec} \u{b7} {kbps}"),
+            None => codec,
+        });
+        Some(TrackInfoLines {
+            first,
+            second,
+            third,
+            format,
+            is_radio,
+        })
+    }
+
+    /// Whether the lyrics draw on the surface the over-cover visualizer
+    /// draws on. Always in Theater Mode and without panes (one panel draws
+    /// both); with panes up only where one panel hosts both. MilkDrop
+    /// replaces the cover it draws over, which costs the lyrics their
+    /// frosted backdrop only where the two share a surface.
+    pub(crate) fn lyrics_share_the_visualizer(&self) -> bool {
+        if self.theater.active || !self.layout_active() {
+            return true;
+        }
+        matches!(
+            (self.lyrics_host(), self.over_cover_host()),
+            (
+                Some(LyricsHost::NowPlaying),
+                Some(OverCoverHost::NowPlaying)
+            ) | (Some(LyricsHost::Queue), Some(OverCoverHost::Queue))
+        )
+    }
+
+    /// Whether `panel` leaves the lyrics to another panel on screen
+    /// ([`Self::lyrics_host`]). Never without panes.
+    pub(crate) fn lyrics_yields(&self, panel: LyricsHost) -> bool {
+        self.lyrics_host().is_some_and(|host| host != panel)
+    }
+
+    /// Whether `panel` leaves the over-cover visualizer to another panel on
+    /// screen ([`Self::over_cover_host`]). Never without panes, where only
+    /// one of them is drawn at a time.
+    pub(crate) fn over_cover_yields(&self, panel: OverCoverHost) -> bool {
+        self.over_cover_host().is_some_and(|host| host != panel)
+    }
+
+    /// The window y of the bottom edge of the pane that draws the over-cover
+    /// visualizer ([`Self::over_cover_host`]). `None` while one view fills
+    /// the content area.
+    pub(crate) fn over_cover_pane_floor(&self) -> Option<f32> {
+        let host = match self.over_cover_host()? {
+            OverCoverHost::Visualizer => PanelKind::Visualizer,
+            OverCoverHost::NowPlaying => PanelKind::NowPlaying,
+            OverCoverHost::Queue => self.view_panel_kind(View::Queue),
+            OverCoverHost::Radios => self.view_panel_kind(View::Radios),
+        };
+        let pane = self.layout.pane_of(host)?;
+        let regions = self.layout.regions(self.layout_grid_size());
+        let region = regions.get(&pane)?;
+        // A bar docked on the pane's bottom edge is under the panel.
+        Some(
+            self.layout_grid_origin().y + region.y + region.height
+                - self.grid_pane_chrome(pane, ChromeEdge::Bottom),
+        )
+    }
+
+    /// Bring `layout.main_view` in step after `current_view` or the panes
+    /// changed: a view that is not pinned (and renders in a pane at all)
+    /// shows in the main pane, and the main pane never keeps a pinned one.
+    pub(crate) fn sync_main_view(&mut self) {
+        let wanted = if pane_view_of(self.current_view).is_some()
+            && !self.layout.is_pinned(self.current_view)
+        {
+            self.current_view
+        } else {
+            self.layout.main_view
+        };
+        self.layout.main_view = self.layout.main_view_for(wanted);
+        // The keyboard steers a list that is drawn: a pinned view behind
+        // another tab of its pane hands it to the main pane's.
+        if self.layout.is_pinned(self.current_view) && !self.layout.shows_pinned(self.current_view)
+        {
+            self.current_view = self.layout.main_view;
+        }
+        if self.layout.has_main() {
+            // The main view has its pane: nothing opens over the panes.
+            self.layout.main_zoomed = false;
+        } else if pane_view_of(self.current_view).is_some()
+            && !self.layout.is_pinned(self.current_view)
+            && !self.main_view_zoomed()
+            && let Some(view) = self.first_pinned_view_on_screen()
+        {
+            // No main pane, and the focused view is not up over the panes:
+            // the keyboard goes to a list that is drawn, when there is one.
+            self.current_view = view;
+        }
+    }
+
+    /// The pinned view shown in the first pane in reading order (top to
+    /// bottom, then left to right); `None` when no pane shows a view.
+    fn first_pinned_view_on_screen(&self) -> Option<View> {
+        let regions = self.layout.regions(self.layout_grid_size());
+        self.layout
+            .grid
+            .iter()
+            .filter_map(|(pane, kind)| match kind {
+                PanelKind::View(pane_view) => regions
+                    .get(pane)
+                    .map(|region| (view_of(*pane_view), *region)),
+                PanelKind::Main
+                | PanelKind::NowPlaying
+                | PanelKind::Cover
+                | PanelKind::Visualizer
+                | PanelKind::Lyrics
+                | PanelKind::TrackInfo
+                | PanelKind::MetadataStrip
+                | PanelKind::SeekBar
+                | PanelKind::PlayerBar
+                | PanelKind::Navigation
+                | PanelKind::Empty => None,
+            })
+            .min_by(|(_, a), (_, b)| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)))
+            .map(|(view, _)| view)
+    }
+
+    /// `view` took the keyboard: when it is kept as a tab of a pane behind
+    /// another tab, bring its tab up (and save which tab is up).
+    pub(crate) fn reveal_view_tab(&mut self, view: View) {
+        let Some(kind) = pane_view_of(view).map(PanelKind::View) else {
+            return;
+        };
+        if self.layout.has(kind) {
+            return;
+        }
+        if let Some(pane) = self.layout.pane_of(kind)
+            && self.layout.show_tab(pane, kind)
+        {
+            debug!(" [LAYOUT] tab {kind:?} comes up for the view switch");
+            self.persist_pane_layout();
+        }
+    }
+
+    /// Move the docks saved under the panel `from` to `to`: the pane they
+    /// are on is about to hold `to` and no longer `from`.
+    fn retarget_docks(&mut self, from: PanelKind, to: PanelKind) {
+        self.layout.chrome.retarget(from, to);
+    }
+
+    // =========================================================================
+    // Focus
+    // =========================================================================
+
+    /// The view a pane shows; `None` for a pane that shows no view.
+    fn pane_view(&self, pane: Pane) -> Option<View> {
+        match self.layout.grid.get(pane)? {
+            PanelKind::Main => Some(self.layout.main_view),
+            PanelKind::View(pane_view) => Some(view_of(*pane_view)),
+            PanelKind::NowPlaying
+            | PanelKind::Cover
+            | PanelKind::Visualizer
+            | PanelKind::Lyrics
+            | PanelKind::TrackInfo
+            | PanelKind::MetadataStrip
+            | PanelKind::SeekBar
+            | PanelKind::PlayerBar
+            | PanelKind::Navigation
+            | PanelKind::Empty => None,
+        }
+    }
+
+    /// The pane the keyboard steers: the one showing `current_view`. `None`
+    /// while the pane grid is down.
+    pub(crate) fn focused_pane(&self) -> Option<Pane> {
+        if !self.layout_active() {
+            return None;
+        }
+        self.layout.pane_of(self.view_panel_kind(self.current_view))
+    }
+
+    /// Hand the keyboard to `view`, which is on screen in a pane. Nothing
+    /// leaves the screen, so none of a view switch's unmount work runs.
+    fn focus_view(&mut self, view: View) {
+        if self.current_view != view {
+            debug!(" [LAYOUT] focus {:?} -> {view:?}", self.current_view);
+            self.current_view = view;
+            self.nav_focus = None;
+        }
+    }
+
+    fn handle_pane_clicked(&mut self, pane: Pane) -> Task<Message> {
+        if let Some(view) = self.pane_view(pane) {
+            self.focus_view(view);
+        }
+        self.show_focus_ring()
+    }
+
+    /// The pane held by its title bar, from the press on. `pane_grid` stops
+    /// drawing a pane in the grid the moment it is picked and paints it as
+    /// an overlay clipped to a box that starts at the grab point (a TODO in
+    /// the widget), so even a pane held still shows only what lies right of
+    /// and below the cursor. The grid therefore draws nothing for a held
+    /// pane, and `pane_drag_layers` draws its place (and, once it moves,
+    /// a tag at the cursor).
+    pub(crate) fn lifted_pane(&self) -> Option<Pane> {
+        self.layout.dragging
+    }
+
+    /// Whether the held pane has been carried past the deadband: a press
+    /// and release in place moves nothing, and shows no tag.
+    pub(crate) fn pane_carried(&self) -> bool {
+        let cursor = self.cross_pane_drag.last_cursor_position;
+        self.layout.dragging.is_some()
+            && cursor.distance(self.layout.drag_origin) > crate::state::PANE_LIFT_DISTANCE
+    }
+
+    /// Whether the ring around the focused pane is drawn: for a while after
+    /// a key press or a pane click ([`FOCUS_RING_LINGER`]), and all the
+    /// time in the layout editor. An idle window shows none.
+    pub(crate) fn focus_ring_shown(&self) -> bool {
+        self.layout.editing || self.layout.ring_until.is_some()
+    }
+
+    /// The user pressed a key or clicked in a pane: bring the focus ring up
+    /// (or keep it up) for [`FOCUS_RING_LINGER`]. Nothing without panes.
+    pub(crate) fn show_focus_ring(&mut self) -> Task<Message> {
+        if self.layout.is_single() {
+            return Task::none();
+        }
+        self.layout.ring_until = Some(std::time::Instant::now() + FOCUS_RING_LINGER);
+        if self.layout.ring_timer {
+            // The running timer finds the later deadline and re-arms.
+            return Task::none();
+        }
+        self.layout.ring_timer = true;
+        Self::focus_ring_timer(FOCUS_RING_LINGER)
+    }
+
+    fn focus_ring_timer(wait: Duration) -> Task<Message> {
+        Task::perform(async move { tokio::time::sleep(wait).await }, |()| {
+            Message::Layout(LayoutMessage::FocusRingTick)
+        })
+    }
+
+    /// The focus ring's timer ran out: hide the ring, or wait out what an
+    /// interaction since then added.
+    fn handle_focus_ring_tick(&mut self) -> Task<Message> {
+        let now = std::time::Instant::now();
+        match self.layout.ring_until {
+            Some(until) if until > now => Self::focus_ring_timer(until - now),
+            Some(_) | None => {
+                self.layout.ring_until = None;
+                self.layout.ring_timer = false;
+                Task::none()
+            }
+        }
+    }
+
+    /// Move the keyboard to the nearest pane showing a view in `direction`
+    /// ([`Self::view_pane_towards`]).
+    fn handle_focus_neighbour(&mut self, direction: Direction) -> Task<Message> {
+        // Theater Mode hides the panes: the keyboard does not move unseen.
+        if self.theater.active {
+            return Task::none();
+        }
+        let Some(pane) = self.focused_pane() else {
+            return Task::none();
+        };
+        if let Some(view) = self
+            .view_pane_towards(pane, direction)
+            .and_then(|next| self.pane_view(next))
+        {
+            self.focus_view(view);
+        }
+        // Up even when nothing lay that way: it says where the keyboard is.
+        self.show_focus_ring()
+    }
+
+    /// The pane showing a view that lies in `direction` of `from`, by where
+    /// the panes are on screen: of the panes wholly on that side, one
+    /// straight across (sharing some of `from`'s extent on the other axis)
+    /// before one that is only diagonal, then the nearest, then the one
+    /// whose centre is nearest `from`'s, then reading order.
+    ///
+    /// Panes with no list (Cover, Lyrics, Visualizer, Now Playing, an empty
+    /// pane) are never candidates and never in the way. `pane_grid`'s own
+    /// `adjacent` is not used: it answers with the one pane touching the
+    /// corner of `from`, so a walk along it runs along that edge only, and
+    /// a list further down the next column was never reached.
+    fn view_pane_towards(&self, from: Pane, direction: Direction) -> Option<Pane> {
+        let regions = self.layout.regions(self.layout_grid_size());
+        let here = *regions.get(&from)?;
+        // (start, length) of a rectangle along the axis of travel, and
+        // across it.
+        let spans = |rect: &Rectangle| match direction {
+            Direction::Left | Direction::Right => ((rect.x, rect.width), (rect.y, rect.height)),
+            Direction::Up | Direction::Down => ((rect.y, rect.height), (rect.x, rect.width)),
+        };
+        let ((here_at, here_len), (here_side, here_side_len)) = spans(&here);
+        regions
+            .iter()
+            .filter(|(pane, _)| **pane != from && self.pane_view(**pane).is_some())
+            .filter_map(|(pane, rect)| {
+                let ((at, len), (side, side_len)) = spans(rect);
+                // How far past `from`'s edge the pane starts. Half a pixel
+                // of slack: the regions are rounded to whole pixels.
+                let gap = match direction {
+                    Direction::Right | Direction::Down => at - (here_at + here_len),
+                    Direction::Left | Direction::Up => here_at - (at + len),
+                };
+                if gap < -0.5 {
+                    return None;
+                }
+                // How far apart the two are across the axis of travel: none
+                // when they share some of it.
+                let shared = (here_side + here_side_len).min(side + side_len) - here_side.max(side);
+                let apart = (-shared).max(0.0);
+                let off_centre =
+                    ((side + side_len / 2.0) - (here_side + here_side_len / 2.0)).abs();
+                Some((
+                    *pane,
+                    [
+                        apart.min(1.0).ceil(),
+                        gap,
+                        apart,
+                        off_centre,
+                        rect.y,
+                        rect.x,
+                    ],
+                ))
+            })
+            .min_by(|(_, a), (_, b)| {
+                a.iter()
+                    .zip(b)
+                    .map(|(a, b)| a.total_cmp(b))
+                    .find(|order| order.is_ne())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map(|(pane, _)| pane)
+    }
+
+    // =========================================================================
+    // Editing
+    // =========================================================================
+
+    pub(crate) fn handle_layout(&mut self, msg: LayoutMessage) -> Task<Message> {
+        // The panes as they are, for an edit to be taken back to
+        // (`Self::panes_keep_room`).
+        let guard = PaneGuard {
+            fitted: self.layout_fits(),
+            saved: self.layout.clone(),
+        };
+        match msg {
+            LayoutMessage::PaneClicked(pane) => self.handle_pane_clicked(pane),
+            LayoutMessage::FocusNeighbour(direction) => self.handle_focus_neighbour(direction),
+            LayoutMessage::Resized(event) => {
+                // A step of a drag that began before the lock went on (or
+                // before the editor closed) moves nothing and arms no save.
+                if !self.pane_gaps_resize() {
+                    return Task::none();
+                }
+                // Where the user put the divider is the split's intent; the
+                // panes' minimums hold it back where it would squeeze one
+                // (`fit_panes`), so it stops at the limit and no further.
+                let _ = self.layout.intent.insert(event.split, event.ratio);
+                // A side kept at a pixel size is dragged to a new size.
+                if let Some(side) = self.layout.fixed.get(&event.split).copied()
+                    && let Some(length) = self.split_length(event.split)
+                {
+                    let first = length * event.ratio - PANE_SPACING / 2.0;
+                    let px = if side.first {
+                        first
+                    } else {
+                        length - PANE_SPACING - first
+                    };
+                    let kept = FixedSide {
+                        first: side.first,
+                        px,
+                    }
+                    .clamped();
+                    let _ = self.layout.fixed.insert(event.split, kept);
+                }
+                self.fit_panes();
+                self.layout.resize_generation = self.layout.resize_generation.wrapping_add(1);
+                let generation = self.layout.resize_generation;
+                Task::perform(
+                    async move {
+                        tokio::time::sleep(RESIZE_SETTLE).await;
+                        generation
+                    },
+                    |generation| Message::Layout(LayoutMessage::ResizeSettled(generation)),
+                )
+            }
+            LayoutMessage::ResizeSettled(generation) => {
+                if generation != self.layout.resize_generation {
+                    return Task::none();
+                }
+                self.persist_pane_layout();
+                self.prefetch_on_screen_artwork()
+            }
+            LayoutMessage::Dragged(event) => match event {
+                pane_grid::DragEvent::Picked { pane } => {
+                    self.layout.dragging = Some(pane);
+                    self.layout.drag_origin = self.cross_pane_drag.last_cursor_position;
+                    Task::none()
+                }
+                pane_grid::DragEvent::Dropped { pane, target } => {
+                    self.layout.dragging = None;
+                    let before = self.on_screen();
+                    self.layout.grid.drop(pane, target);
+                    if !self.panes_keep_room(guard) {
+                        // Put back as it was, with nothing carried.
+                        self.layout.dragging = None;
+                        return Task::none();
+                    }
+                    self.pane_layout_changed(&before)
+                }
+                pane_grid::DragEvent::Canceled { .. } => {
+                    self.layout.dragging = None;
+                    Task::none()
+                }
+            },
+            LayoutMessage::Split(pane, axis) => {
+                if self.layout_is_full() {
+                    return Task::none();
+                }
+                let before = self.on_screen();
+                let axis = match axis {
+                    SplitAxis::Row => Axis::Vertical,
+                    SplitAxis::Column => Axis::Horizontal,
+                };
+                if self
+                    .layout
+                    .grid
+                    .split(axis, pane, PanelKind::Empty)
+                    .is_none()
+                {
+                    return Task::none();
+                }
+                if !self.panes_keep_room(guard) {
+                    return Task::none();
+                }
+                self.pane_layout_changed(&before)
+            }
+            LayoutMessage::SplitPlayerBar(axis) => {
+                // Only the docked bar under its handle: a bar that is a
+                // pane already (shown, or behind a tab) has that pane's
+                // title bar to split it by.
+                if !self.chrome_handles_shown()
+                    || self.layout.pane_of(PanelKind::PlayerBar).is_some()
+                {
+                    return Task::none();
+                }
+                let now = self.layout.layout();
+                // Two more panels: the bar's own, and the split's.
+                if now.leaves().len() + 2 > MAX_PANES {
+                    self.toast_warn(format!("A layout holds at most {MAX_PANES} panels"));
+                    return Task::none();
+                }
+                // As high as the bar is while the grid is drawn, so it
+                // looks as it did on its edge.
+                let layout = now.with_player_bar_split(
+                    axis,
+                    self.grid_chrome_height(Chrome::PlayerBar),
+                    PANE_SPACING,
+                );
+                let before = self.on_screen();
+                self.layout.set_layout(&layout);
+                if !self.panes_keep_room(guard) {
+                    return Task::none();
+                }
+                self.pane_layout_changed(&before)
+            }
+            LayoutMessage::Close(pane) => {
+                let Some(kind) = self.layout.grid.get(pane).copied() else {
+                    return Task::none();
+                };
+                if kind == PanelKind::Main
+                    && let Some((heir, pane_view)) = self.main_pane_heir()
+                {
+                    return self.close_main_pane(pane, heir, pane_view, guard);
+                }
+                let before = self.on_screen();
+                if self.layout.grid.close(pane).is_none() {
+                    return Task::none();
+                }
+                // The tabs behind the one shown go with their pane.
+                self.layout.stacks.remove(&pane);
+                // A bar that was docked on the pane goes back to the
+                // window's edge, which takes its height from every pane.
+                if !self.panes_keep_room(guard) {
+                    return Task::none();
+                }
+                self.release_focus_from(kind);
+                self.pane_layout_changed(&before)
+            }
+            LayoutMessage::ShowTab(pane, kind) => self.show_pane_tab(pane, kind),
+            LayoutMessage::CycleTab(forward) => {
+                // Theater Mode and a single view hide the panes: nothing
+                // changes unseen.
+                if self.theater.active || !self.layout_active() {
+                    return Task::none();
+                }
+                let Some(pane) = self.tab_keys_pane() else {
+                    return Task::none();
+                };
+                let (Some(tabs), Some(shown)) =
+                    (self.layout.tabs(pane), self.layout.grid.get(pane).copied())
+                else {
+                    return Task::none();
+                };
+                let at = tabs.iter().position(|tab| *tab == shown).unwrap_or(0);
+                let step = if forward { 1 } else { tabs.len() - 1 };
+                let next = tabs[(at + step) % tabs.len()];
+                self.show_pane_tab(pane, next)
+            }
+            LayoutMessage::PickTab(pane) => {
+                self.layout.adding_tab = if self.layout.adding_tab == Some(pane) {
+                    None
+                } else {
+                    (self.layout.editing && self.layout.grid.get(pane).is_some()).then_some(pane)
+                };
+                Task::none()
+            }
+            LayoutMessage::AddTab(pane, kind) => {
+                let Some(shown) = self.layout.grid.get(pane).copied() else {
+                    return Task::none();
+                };
+                // The main view keeps a pane to itself (it is never a tab),
+                // and an empty pane is filled, not stacked.
+                if shown == PanelKind::Main
+                    || kind == PanelKind::Main
+                    || shown.repeats()
+                    || kind.repeats()
+                {
+                    return Task::none();
+                }
+                if let Err(reason) = self.layout.layout().can_place(kind, PanelKind::Empty) {
+                    self.toast_warn(reason.to_string());
+                    return Task::none();
+                }
+                if self.layout_is_full() {
+                    return Task::none();
+                }
+                let before = self.on_screen();
+                self.layout.add_tab(pane, kind);
+                // The strip of tabs a first second tab brings needs a row.
+                if !self.panes_keep_room(guard) {
+                    return Task::none();
+                }
+                self.layout.last_stack = Some(pane);
+                self.tab_took_over(shown, kind);
+                self.pane_layout_changed(&before)
+            }
+            LayoutMessage::RemoveTab(pane, kind) => {
+                let Some(shown) = self.layout.grid.get(pane).copied() else {
+                    return Task::none();
+                };
+                let before = self.on_screen();
+                // A bar docked on the pane is saved under its first tab.
+                let first = self
+                    .layout
+                    .tabs(pane)
+                    .and_then(|tabs| tabs.first().copied());
+                if !self.layout.remove_tab(pane, kind) {
+                    return Task::none();
+                }
+                if first == Some(kind)
+                    && let Some(now_first) = self
+                        .layout
+                        .tabs(pane)
+                        .and_then(|tabs| tabs.first().copied())
+                        .or_else(|| self.layout.grid.get(pane).copied())
+                {
+                    self.retarget_docks(kind, now_first);
+                }
+                if shown == kind {
+                    self.release_focus_from(kind);
+                }
+                self.pane_layout_changed(&before)
+            }
+            LayoutMessage::SetPanel(pane, kind) => {
+                let Some(current) = self.layout.grid.get(pane).copied() else {
+                    return Task::none();
+                };
+                if current == kind {
+                    return Task::none();
+                }
+                if let Err(reason) = self.layout.layout().can_place(kind, current) {
+                    self.toast_warn(reason.to_string());
+                    return Task::none();
+                }
+                let before = self.on_screen();
+                if let Some(slot) = self.layout.grid.get_mut(pane) {
+                    *slot = kind;
+                }
+                // The pane starts over with one panel: its other tabs go.
+                self.layout.stacks.remove(&pane);
+                // A bar docked on this pane stays on it under its new panel
+                // (an empty pane has no name to dock on: the bar goes back).
+                if !kind.repeats() {
+                    self.retarget_docks(current, kind);
+                }
+                if !self.panes_keep_room(guard) {
+                    return Task::none();
+                }
+                self.release_focus_from(current);
+                self.pane_layout_changed(&before)
+            }
+            LayoutMessage::ApplyPreset(key) => match self.layout_named(key) {
+                Ok(layout) => {
+                    if guard.fitted && !self.layout_would_fit(&layout) {
+                        self.toast_warn("The window is too small for that layout");
+                        return Task::none();
+                    }
+                    self.apply_pane_layout(&layout)
+                }
+                Err(error) => {
+                    warn!(" [LAYOUT] preset {key:?} did not parse: {error}");
+                    Task::none()
+                }
+            },
+            LayoutMessage::ApplySaved(name) => {
+                let Some(layout) = self.saved_layouts().get(&name).map(|s| s.layout.clone()) else {
+                    return Task::none();
+                };
+                if guard.fitted && !self.layout_would_fit(&layout) {
+                    self.toast_warn("The window is too small for that layout");
+                    return Task::none();
+                }
+                self.apply_pane_layout(&layout)
+            }
+            LayoutMessage::SaveAs => {
+                // Offer the name of the saved layout on screen, so saving
+                // again after an edit updates it. Only a layout that is what
+                // is saved under the name: one whose view pane took the main
+                // role since keeps its chip lit, but Enter on its name would
+                // replace the saved layout with what a nav click made of it.
+                let current = self.exact_saved_layout().unwrap_or_default();
+                self.text_input_dialog.open(
+                    "Save Layout",
+                    current,
+                    "A name for this layout",
+                    crate::widgets::text_input_dialog::TextInputDialogAction::SaveLayout,
+                );
+                // Straight into the name: the chip was the click.
+                crate::widgets::focus_text_input(crate::widgets::text_input_dialog::DIALOG_INPUT_ID)
+            }
+            LayoutMessage::SaveNamed(name) => {
+                let _stored = self.save_layout_as(&name);
+                Task::none()
+            }
+            LayoutMessage::DeleteSaved(name) => {
+                self.delete_saved_layout(&name);
+                Task::none()
+            }
+            LayoutMessage::ToggleFixed(pane) => {
+                let Some((split, axis, first)) = self.pane_parent_split(pane) else {
+                    return Task::none();
+                };
+                let kept = self
+                    .layout
+                    .fixed
+                    .get(&split)
+                    .is_some_and(|side| side.first == first);
+                if kept {
+                    let _ = self.layout.fixed.remove(&split);
+                    // The share it now follows is the one it has on screen.
+                    if let Some(length) = self.split_length(split)
+                        && length > 0.0
+                        && let Some(size) = self.pane_extent(pane, axis)
+                    {
+                        let first_px = if first {
+                            size
+                        } else {
+                            length - PANE_SPACING - size
+                        };
+                        let ratio = (first_px + PANE_SPACING / 2.0) / length;
+                        let _ = self.layout.intent.insert(split, ratio);
+                    }
+                } else if let Some(px) = self.pane_extent(pane, axis) {
+                    let side = FixedSide { first, px }.clamped();
+                    let _ = self.layout.fixed.insert(split, side);
+                }
+                self.fit_panes();
+                self.persist_pane_layout();
+                Task::none()
+            }
+            LayoutMessage::ToggleAutoWidth(name) => {
+                self.toggle_auto_width(&name);
+                Task::none()
+            }
+            LayoutMessage::AutoLayoutSettled(generation) => {
+                if generation != self.layout.auto.generation {
+                    return Task::none();
+                }
+                self.settle_auto_layout()
+            }
+            LayoutMessage::ToggleEdit => self.handle_toggle_layout_editor(),
+            LayoutMessage::FocusRingTick => self.handle_focus_ring_tick(),
+            LayoutMessage::TrackInfoLoaded(song_id, rows) => {
+                self.track_info.land(&song_id, rows);
+                Task::none()
+            }
+            LayoutMessage::SetPaneSetting(setting, value) => {
+                self.handle_set_pane_setting(setting, value)
+            }
+            LayoutMessage::ResetPaneSettings(panel) => self.handle_reset_pane_settings(panel),
+            LayoutMessage::ChromeGrabbed(chrome) => {
+                if self.chrome_handles_shown() && Self::chrome_movable(chrome) {
+                    self.layout.carrying = Some(Carried::Bar(chrome));
+                    self.open_menu = None;
+                }
+                Task::none()
+            }
+            LayoutMessage::SideNavGrabbed => {
+                if self.chrome_handles_shown() && self.side_nav_place().is_some() {
+                    self.layout.carrying = Some(Carried::SideNav);
+                    self.open_menu = None;
+                }
+                Task::none()
+            }
+            LayoutMessage::DockSideNav(dock) => self.dock_side_nav_at(dock),
+            LayoutMessage::DockChrome(chrome, dock) => self.dock_chrome_at(chrome, dock),
+        }
+    }
+
+    /// The pane that takes the nav tabs over when the main pane closes: the
+    /// largest pane showing a pinned view (one with no tabs behind it, as
+    /// the main view keeps a pane to itself). `None` when no pane could:
+    /// the main pane then closes like any other, and the layout is left
+    /// without one.
+    fn main_pane_heir(&self) -> Option<(Pane, PaneView)> {
+        let regions = self.layout.regions(self.layout_grid_size());
+        self.layout
+            .grid
+            .iter()
+            .filter(|(pane, _)| self.layout.tabs(**pane).is_none())
+            .filter_map(|(pane, kind)| match kind {
+                PanelKind::View(pane_view) => {
+                    let region = regions.get(pane)?;
+                    Some((*pane, *pane_view, region.width * region.height, *region))
+                }
+                PanelKind::Main
+                | PanelKind::NowPlaying
+                | PanelKind::Cover
+                | PanelKind::Visualizer
+                | PanelKind::Lyrics
+                | PanelKind::TrackInfo
+                | PanelKind::MetadataStrip
+                | PanelKind::SeekBar
+                | PanelKind::PlayerBar
+                | PanelKind::Navigation
+                | PanelKind::Empty => None,
+            })
+            // The largest; of equals, the first in reading order.
+            .max_by(|(_, _, a, at), (_, _, b, bt)| {
+                a.total_cmp(b)
+                    .then(bt.y.total_cmp(&at.y))
+                    .then(bt.x.total_cmp(&at.x))
+            })
+            .map(|(pane, pane_view, ..)| (pane, pane_view))
+    }
+
+    /// Give a layout without a main pane one: the pane
+    /// [`Self::main_pane_heir`] names (the largest showing a pinned view,
+    /// with no tabs behind it) takes the role, its view no longer pinned,
+    /// and keeps the bars docked on it. Returns whether a pane did.
+    ///
+    /// A view switch calls it for a view that has no pane to open in, so
+    /// the nav tabs change what a view pane shows and every other pane
+    /// stays where it is. Opened over the panes instead (which is what is
+    /// left for a layout with no pane to take the role), the view took a
+    /// Navigation pane and everything else off screen with it (the owner's
+    /// `col(navigation, queue)`, 2026-12-05). The pane looks the same
+    /// before and after: a pinned view and the main view draw alike.
+    ///
+    /// The caller settles the change (`pane_layout_changed`).
+    pub(crate) fn adopt_main_pane(&mut self) -> bool {
+        if self.layout.has_main() {
+            return false;
+        }
+        let Some((heir, pane_view)) = self.main_pane_heir() else {
+            return false;
+        };
+        let Some(slot) = self.layout.grid.get_mut(heir) else {
+            return false;
+        };
+        *slot = PanelKind::Main;
+        self.retarget_docks(PanelKind::View(pane_view), PanelKind::Main);
+        debug!(
+            " [LAYOUT] {:?}'s pane is the main pane now: a view with no pane opened",
+            view_of(pane_view)
+        );
+        true
+    }
+
+    /// Close the main pane and hand the nav tabs to `heir`
+    /// ([`Self::main_pane_heir`]): it becomes the main pane, still showing
+    /// its view, which is then no longer pinned. Closing the left pane of
+    /// `row(main, queue)` so leaves the one view the window always showed,
+    /// with the tabs working as ever.
+    fn close_main_pane(
+        &mut self,
+        main: Pane,
+        heir: Pane,
+        pane_view: PaneView,
+        guard: PaneGuard,
+    ) -> Task<Message> {
+        let before = self.on_screen();
+        let view = view_of(pane_view);
+        if self.layout.grid.close(main).is_none() {
+            return Task::none();
+        }
+        // A bar docked on the closed pane goes back to the window's edge;
+        // one docked on the heir stays on it under its new name.
+        for chrome in Chrome::ALL {
+            if matches!(
+                self.layout.chrome.of(chrome),
+                ChromeDock::Pane(PanelKind::Main, _)
+            ) {
+                self.layout.chrome.set(chrome, ChromeDock::Default);
+            }
+        }
+        if matches!(
+            self.layout.chrome.side_nav,
+            SideDock::Pane(PanelKind::Main, _)
+        ) {
+            self.layout.chrome.side_nav = SideDock::default();
+        }
+        if let Some(slot) = self.layout.grid.get_mut(heir) {
+            *slot = PanelKind::Main;
+        }
+        self.retarget_docks(PanelKind::View(pane_view), PanelKind::Main);
+        if !self.panes_keep_room(guard) {
+            return Task::none();
+        }
+        debug!(" [LAYOUT] the main pane closed; {view:?}'s pane is the main pane now");
+        // The heir keeps showing its view. The keyboard stays on a pinned
+        // view that is still on screen, and otherwise goes to the heir (it
+        // was on the view the closed pane showed).
+        self.layout.main_view = view;
+        if !self.layout.shows_pinned(self.current_view) {
+            self.current_view = view;
+        }
+        self.pane_layout_changed(&before)
+    }
+
+    /// Whether the layout holds as many panels as a saved layout may
+    /// (`MAX_PANES`: every pane's panel and every tab behind one), saying
+    /// so when it does. One more, by a split or a tab, would save a spec
+    /// the next launch refuses to read.
+    fn layout_is_full(&mut self) -> bool {
+        let full = self.layout.layout().leaves().len() >= MAX_PANES;
+        if full {
+            self.toast_warn(format!("A layout holds at most {MAX_PANES} panels"));
+        }
+        full
+    }
+
+    /// An editor action just changed the panes (`guard` holds them as they
+    /// were). Keep the change when every pane still has its room; when it
+    /// left one without (a pane with a bar dropped into a short slot, a
+    /// split of a pane already near its minimum, a bar sent back to the
+    /// window's edge by its pane closing), put the panes back and say so.
+    /// Without this the grid would stop being drawn mid-edit, as it does in
+    /// a window too small for it ([`Self::layout_fits`]). Returns whether
+    /// the change stays.
+    fn panes_keep_room(&mut self, guard: PaneGuard) -> bool {
+        // What `pane_layout_changed` is about to settle: the new splits'
+        // ratios, and a bar docked on a panel that just left goes back.
+        self.layout.sync_intent();
+        self.layout.chrome = self.layout.layout().chrome();
+        if !guard.fitted || self.layout_fits() {
+            return true;
+        }
+        debug!(" [LAYOUT] an edit left a pane without room; taken back");
+        self.restore_layout(guard.saved);
+        self.toast_warn("There is not enough room for that here");
+        false
+    }
+
+    /// Whether the panes of `layout` would all have their room in this
+    /// window, without applying it.
+    fn layout_would_fit(&mut self, layout: &PaneLayout) -> bool {
+        let saved = self.layout.clone();
+        self.layout.set_layout(layout);
+        let fits = self.layout_fits();
+        self.restore_layout(saved);
+        fits
+    }
+
+    /// The layout `text` names: a built-in one by its key, which arranges
+    /// the panes and leaves the bars where they are (as far as its panes
+    /// allow), or a spec, taken as written.
+    pub(crate) fn layout_named(
+        &self,
+        text: &str,
+    ) -> Result<PaneLayout, nokkvi_data::types::pane_layout::PaneLayoutError> {
+        if let Some(preset) = PaneLayout::preset(text) {
+            return Ok(PaneLayout::parse(preset.spec)?.with_chrome(self.layout.chrome));
+        }
+        // A layout the user saved comes back whole, bars included: it is
+        // what they arranged.
+        if let Some(saved) = self.saved_layouts().get(text) {
+            return Ok(saved.layout.clone());
+        }
+        PaneLayout::parse(text)
+    }
+
+    /// The layouts the user saved under a name (`settings.saved_layouts`).
+    pub(crate) fn saved_layouts(&self) -> SavedLayouts {
+        SavedLayouts::from_entries(&self.settings.saved_layouts)
+    }
+
+    /// The saved layout the panes on screen are, bars included; `None` when
+    /// they are none of them (or were changed since). What the editor's
+    /// banner lights.
+    pub(crate) fn active_saved_layout(&self) -> Option<String> {
+        self.exact_saved_layout().or_else(|| {
+            // One whose view pane has since taken the main role
+            // (`adopt_main_pane`) is still that layout in use.
+            let now = self.layout.layout();
+            self.saved_layouts()
+                .iter()
+                .find(|saved| saved.layout.adopted_as(&now))
+                .map(|saved| saved.name.clone())
+        })
+    }
+
+    /// The saved layout whose saved panes are exactly the ones on screen.
+    fn exact_saved_layout(&self) -> Option<String> {
+        let now = self.layout.layout();
+        self.saved_layouts()
+            .iter()
+            .find(|saved| saved.layout == now)
+            .map(|saved| saved.name.clone())
+    }
+
+    /// Keep `saved` as the list of saved layouts, here and in config.toml.
+    fn store_saved_layouts(&mut self, saved: &SavedLayouts) {
+        let entries = saved.entries();
+        if self.settings.saved_layouts == entries {
+            return;
+        }
+        self.settings.saved_layouts.clone_from(&entries);
+        self.shell_spawn("persist_saved_layouts", move |shell| async move {
+            shell.settings().set_saved_layouts(entries).await
+        });
+    }
+
+    /// Save the layout on screen under `name`, in place of the layout that
+    /// name already holds. Returns the name as stored; a name that can't be
+    /// used toasts why and saves nothing.
+    pub(crate) fn save_layout_as(&mut self, name: &str) -> Option<String> {
+        let mut saved = self.saved_layouts();
+        let replaces = saved.get(name).is_some();
+        match saved.put(name, self.layout.layout()) {
+            Ok(stored) => {
+                self.store_saved_layouts(&saved);
+                self.toast_success(if replaces {
+                    format!("Layout \"{stored}\" updated")
+                } else {
+                    format!("Layout saved as \"{stored}\"")
+                });
+                Some(stored)
+            }
+            Err(reason) => {
+                self.toast_warn(reason.to_string());
+                None
+            }
+        }
+    }
+
+    /// Forget the layout saved under `name`. The panes stay as they are.
+    pub(crate) fn delete_saved_layout(&mut self, name: &str) -> bool {
+        let mut saved = self.saved_layouts();
+        let stored = saved.get(name).map(|layout| layout.name.clone());
+        let Some(stored) = stored else {
+            self.toast_warn(format!("No saved layout is named \"{}\"", name.trim()));
+            return false;
+        };
+        saved.remove(&stored);
+        self.store_saved_layouts(&saved);
+        // Its rules name nothing now.
+        let mut rules = self.layout_rules();
+        if rules.clear(&stored) {
+            self.store_layout_rules(&rules);
+        }
+        self.toast_info(format!("Layout \"{stored}\" deleted"));
+        true
+    }
+
+    /// The split `pane` is a child of, its axis, and whether the pane is
+    /// its first child: the split a pane's Keep Size toggle sets. `None`
+    /// for the only pane.
+    pub(crate) fn pane_parent_split(&self, pane: Pane) -> Option<(pane_grid::Split, Axis, bool)> {
+        fn find(node: &pane_grid::Node, pane: Pane) -> Option<(pane_grid::Split, Axis, bool)> {
+            let pane_grid::Node::Split { id, axis, a, b, .. } = node else {
+                return None;
+            };
+            let is =
+                |child: &pane_grid::Node| matches!(child, pane_grid::Node::Pane(p) if *p == pane);
+            if is(a) {
+                return Some((*id, *axis, true));
+            }
+            if is(b) {
+                return Some((*id, *axis, false));
+            }
+            find(a, pane).or_else(|| find(b, pane))
+        }
+        find(self.layout.grid.layout(), pane)
+    }
+
+    /// Whether `pane` is kept at a pixel size by its split
+    /// ([`Self::pane_parent_split`]), and along which axis that split runs.
+    pub(crate) fn pane_fixed_state(&self, pane: Pane) -> Option<(Axis, bool)> {
+        let (split, axis, first) = self.pane_parent_split(pane)?;
+        let kept = self
+            .layout
+            .fixed
+            .get(&split)
+            .is_some_and(|side| side.first == first);
+        Some((axis, kept))
+    }
+
+    /// The length a split shares out along its axis, in the grid as laid
+    /// out now.
+    fn split_length(&self, split: pane_grid::Split) -> Option<f32> {
+        let regions = self.layout.grid.layout().split_regions(
+            PANE_SPACING,
+            crate::state::PANE_GRID_MIN,
+            self.layout_grid_size(),
+        );
+        regions.get(&split).map(|(axis, region, _)| match axis {
+            Axis::Vertical => region.width,
+            Axis::Horizontal => region.height,
+        })
+    }
+
+    /// `pane`'s size along a split of `axis`: its width beside its sibling,
+    /// its height above or below it.
+    fn pane_extent(&self, pane: Pane, axis: Axis) -> Option<f32> {
+        let regions = self.layout.regions(self.layout_grid_size());
+        regions.get(&pane).map(|region| match axis {
+            Axis::Vertical => region.width,
+            Axis::Horizontal => region.height,
+        })
+    }
+
+    /// Which saved layout a window size asks for (`settings.layout_rules`).
+    pub(crate) fn layout_rules(&self) -> LayoutRules {
+        LayoutRules::from_entries(&self.settings.layout_rules)
+    }
+
+    /// Keep `rules` as the layout rules, here and in config.toml.
+    pub(crate) fn store_layout_rules(&mut self, rules: &LayoutRules) {
+        let entries = rules.entries();
+        if self.settings.layout_rules == entries {
+            return;
+        }
+        self.settings.layout_rules.clone_from(&entries);
+        self.shell_spawn("persist_layout_rules", move |shell| async move {
+            shell.settings().set_layout_rules(entries).await
+        });
+    }
+
+    /// A saved layout's size toggle: use it while the window is as narrow
+    /// as it is now or narrower, or, when it already has such a rule, stop.
+    /// Nothing switches while the editor is open; the rules are read when
+    /// it closes.
+    pub(crate) fn toggle_auto_width(&mut self, name: &str) {
+        let Some(stored) = self.saved_layouts().get(name).map(|s| s.name.clone()) else {
+            return;
+        };
+        let mut rules = self.layout_rules();
+        if rules.clear_width_limit(&stored) {
+            self.toast_info(format!(
+                "\"{stored}\" is no longer switched to by the window's width"
+            ));
+        } else {
+            let width = self.window.width.round();
+            rules.set_width_limit(&stored, width);
+            self.toast_success(format!(
+                "\"{stored}\" is used while the window is {width} px wide or narrower"
+            ));
+        }
+        self.store_layout_rules(&rules);
+    }
+
+    /// Start the wait after which the layout rules read the window's size
+    /// ([`AUTO_LAYOUT_SETTLE`]): a resize in between starts it over, so a
+    /// window dragged across a rule's limit switches once, where it rests.
+    /// Nothing without rules (and none in force).
+    pub(crate) fn auto_layout_timer(&mut self) -> Task<Message> {
+        if self.settings.layout_rules.is_empty() && self.layout.auto.active.is_none() {
+            return Task::none();
+        }
+        self.layout.auto.generation = self.layout.auto.generation.wrapping_add(1);
+        let generation = self.layout.auto.generation;
+        Task::perform(
+            async move {
+                tokio::time::sleep(AUTO_LAYOUT_SETTLE).await;
+                generation
+            },
+            |generation| Message::Layout(LayoutMessage::AutoLayoutSettled(generation)),
+        )
+    }
+
+    /// Let the layout rules pick the layout for the window's size: the
+    /// first rule that holds puts its saved layout on screen (remembering
+    /// what was there, the first time), and when none holds any more that
+    /// layout comes back. A layout the user picked by hand under a rule
+    /// stays until the rules name another one. Never under the open editor,
+    /// and a rule's layout the window has no room for is passed over.
+    pub(crate) fn settle_auto_layout(&mut self) -> Task<Message> {
+        if self.layout.editing || self.screen != crate::Screen::Home {
+            return Task::none();
+        }
+        let saved = self.saved_layouts();
+        let target = self
+            .layout_rules()
+            .first_match(self.window.width, self.window.height, &saved)
+            .cloned();
+        match target {
+            Some(wanted) => {
+                let in_force = self
+                    .layout
+                    .auto
+                    .active
+                    .as_deref()
+                    .is_some_and(|name| name.to_lowercase() == wanted.name.to_lowercase());
+                if in_force || !self.layout_would_fit(&wanted.layout) {
+                    return Task::none();
+                }
+                debug!(" [LAYOUT] the window's size asks for {:?}", wanted.name);
+                if self.layout.auto.active.is_none() {
+                    self.layout.auto.return_to = Some(self.layout.layout());
+                }
+                self.layout.auto.active = Some(wanted.name);
+                self.apply_pane_layout(&wanted.layout)
+            }
+            None => {
+                if self.layout.auto.active.take().is_none() {
+                    return Task::none();
+                }
+                match self.layout.auto.return_to.take() {
+                    Some(back) => {
+                        debug!(" [LAYOUT] no rule holds: back to the layout before them");
+                        self.apply_pane_layout(&back)
+                    }
+                    None => Task::none(),
+                }
+            }
+        }
+    }
+
+    /// The left button came up with a bar carried: dock it on the edge under
+    /// the cursor (`position`). A release over no edge leaves it where it
+    /// was. Returns `None` when no bar was carried.
+    pub(crate) fn release_carried_chrome(&mut self, position: Point) -> Option<Task<Message>> {
+        let carried = self.layout.carrying.take()?;
+        if !self.chrome_handles_shown() {
+            return Some(Task::none());
+        }
+        Some(match carried {
+            Carried::Bar(chrome) => match self.chrome_drop_target(position) {
+                Some(dock) => self.dock_chrome_at(chrome, dock),
+                None => Task::none(),
+            },
+            Carried::SideNav => match self.side_nav_drop_target(position) {
+                Some(dock) => self.dock_side_nav_at(dock),
+                None => Task::none(),
+            },
+        })
+    }
+
+    /// Dock the sidebar at `dock`, where the pane has the room.
+    fn dock_side_nav_at(&mut self, dock: SideDock) -> Task<Message> {
+        if !crate::theme::is_side_nav() {
+            return Task::none();
+        }
+        let before = self.on_screen();
+        let previous = self.layout.chrome;
+        self.layout.chrome.side_nav = dock;
+        self.layout.chrome = self.layout.layout().chrome();
+        if self.layout.chrome == previous {
+            return Task::none();
+        }
+        if !self.layout_fits() {
+            self.layout.chrome = previous;
+            self.toast_warn("That pane is too narrow for the sidebar");
+            return Task::none();
+        }
+        debug!(
+            " [LAYOUT] sidebar docked at {:?}",
+            self.layout.chrome.side_nav
+        );
+        self.pane_layout_changed(&before)
+    }
+
+    /// Dock `chrome` at `dock`, where the panes have the room.
+    fn dock_chrome_at(&mut self, chrome: Chrome, dock: ChromeDock) -> Task<Message> {
+        if !Self::chrome_movable(chrome) {
+            return Task::none();
+        }
+        let before = self.on_screen();
+        let previous = self.layout.chrome;
+        self.layout.chrome.set(chrome, dock);
+        // The same dock under another name (the window's bottom edge for the
+        // player bar) is no change.
+        self.layout.chrome = self.layout.layout().chrome();
+        if self.layout.chrome == previous {
+            return Task::none();
+        }
+        if !self.layout_fits() {
+            self.layout.chrome = previous;
+            self.toast_warn(format!(
+                "That pane is too small for the {}",
+                chrome.label().to_lowercase()
+            ));
+            return Task::none();
+        }
+        debug!(
+            " [LAYOUT] {chrome:?} docked at {:?}",
+            self.layout.chrome.of(chrome)
+        );
+        self.pane_layout_changed(&before)
+    }
+
+    /// Bring the tab `kind` of `pane` up.
+    fn show_pane_tab(&mut self, pane: Pane, kind: PanelKind) -> Task<Message> {
+        let Some(shown) = self.layout.grid.get(pane).copied() else {
+            return Task::none();
+        };
+        let before = self.on_screen();
+        if !self.layout.show_tab(pane, kind) {
+            return Task::none();
+        }
+        self.layout.last_stack = Some(pane);
+        self.tab_took_over(shown, kind);
+        Task::batch([self.pane_layout_changed(&before), self.show_focus_ring()])
+    }
+
+    /// The pane the tab keys step through: the one the keyboard is in when
+    /// it holds tabs, else the one whose tabs were used last, else the first
+    /// pane with tabs in reading order.
+    fn tab_keys_pane(&self) -> Option<Pane> {
+        if let Some(focused) = self.focused_pane()
+            && self.layout.tabs(focused).is_some()
+        {
+            return Some(focused);
+        }
+        if let Some(last) = self.layout.last_stack
+            && self.layout.tabs(last).is_some()
+        {
+            return Some(last);
+        }
+        let regions = self.layout.regions(self.layout_grid_size());
+        self.layout
+            .stacks
+            .keys()
+            .filter_map(|pane| regions.get(pane).map(|region| (*pane, *region)))
+            .min_by(|(_, a), (_, b)| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)))
+            .map(|(pane, _)| pane)
+    }
+
+    /// The tab `now` came up over `was` in one pane: the keyboard follows
+    /// to a view, and leaves a view that went behind.
+    fn tab_took_over(&mut self, was: PanelKind, now: PanelKind) {
+        if let PanelKind::View(pane_view) = now {
+            self.focus_view(view_of(pane_view));
+        } else {
+            self.release_focus_from(was);
+        }
+    }
+
+    /// The keyboard leaves a panel that is about to go: focus on a pinned
+    /// view falls back to the main pane's view.
+    fn release_focus_from(&mut self, kind: PanelKind) {
+        if let PanelKind::View(pane_view) = kind
+            && self.current_view == view_of(pane_view)
+        {
+            self.current_view = self.layout.main_view;
+        }
+    }
+
+    /// Open the layout editor (the Settings row). Already open behind
+    /// Settings, it only needs Settings out of the way.
+    pub(crate) fn open_layout_editor(&mut self) -> Task<Message> {
+        if self.layout.editing && self.current_view == View::Settings {
+            return self.handle_close_settings();
+        }
+        if self.layout.editing {
+            return Task::none();
+        }
+        self.handle_toggle_layout_editor()
+    }
+
+    /// Open or close the layout editor. Settings closes first (the panes are
+    /// behind it); the playlist editor keeps the content area to itself.
+    pub(crate) fn handle_toggle_layout_editor(&mut self) -> Task<Message> {
+        if self.layout.editing {
+            self.layout.editing = false;
+            self.layout.dragging = None;
+            self.layout.carrying = None;
+            self.layout.adding_tab = None;
+            self.fit_panes();
+            self.open_menu = None;
+            self.persist_pane_layout();
+            // The rules held off while the panes were being edited.
+            let ruled = self.settle_auto_layout();
+            return Task::batch([ruled, self.prefetch_on_screen_artwork()]);
+        }
+        if self.screen != crate::Screen::Home {
+            return Task::none();
+        }
+        let leave_settings = if self.current_view == View::Settings {
+            self.handle_close_settings()
+        } else {
+            Task::none()
+        };
+        // Checked after Settings closed: Settings opened over the playlist
+        // editor goes back to it, and the layout editor would open unseen
+        // behind it.
+        if self.current_view == View::PlaylistEditor {
+            self.toast_info("Finish editing the playlist to change the layout");
+            return leave_settings;
+        }
+        // A split view zoomed over the panes would hide the editor.
+        if self.split_zoomed() {
+            self.close_browsing_panel();
+        }
+        // So would a view opened over a layout without a main pane.
+        let unzoom = self.unzoom_main_view();
+        // Never refused for want of room: the editor is where a layout that
+        // has outgrown its window is fixed (`layout_active` draws the grid
+        // for it regardless).
+        self.layout.editing = true;
+        self.open_menu = None;
+        // The panes make room for their title bars and the bars' handles.
+        self.fit_panes();
+        Task::batch([leave_settings, unzoom])
+    }
+
+    /// Replace the panes with `layout`, save it, and bring the views it put
+    /// on screen up to date.
+    pub(crate) fn apply_pane_layout(&mut self, layout: &PaneLayout) -> Task<Message> {
+        let before = self.on_screen();
+        self.layout.set_layout(layout);
+        self.pane_layout_changed(&before)
+    }
+
+    /// The panes changed shape or content: settle everything that depended
+    /// on the old ones, load what the change put on screen, and save.
+    /// `before` is [`Self::on_screen`] from before the change.
+    pub(crate) fn pane_layout_changed(&mut self, before: &OnScreen) -> Task<Message> {
+        // Anchored menus point at the old geometry, and a pane that moved in
+        // the tree is rebuilt, so its header's hover and dropdown flags can't
+        // be cleared by the widgets that set them (as on a view switch).
+        self.open_menu = None;
+        self.clear_all_toolbar_reveal_locks();
+        self.clear_stranded_within_list_drag();
+        // A drag between panes was aimed at the old ones.
+        self.cancel_cross_pane_drag();
+        // A split the change made has the ratio it was made with.
+        self.layout.sync_intent();
+        // A bar docked on a panel that just left the panes goes back.
+        self.layout.chrome = self.layout.layout().chrome();
+        // The picker was for the pane as it was.
+        self.layout.adding_tab = None;
+        // A Metadata Strip or Seek Bar pane that came or went moves the
+        // strip or the seek bar off or back onto its bar, which resizes the
+        // grid read below.
+        self.sync_pane_hosts();
+        // The panes' sizes are read below: fit them to their minimums first.
+        self.fit_panes();
+        self.sync_main_view();
+        // A pane that closed takes its list off screen like a view switch.
+        self.stop_work_on_hidden_lists();
+        self.resync_slot_counts();
+        self.persist_pane_layout();
+
+        let mut tasks = vec![self.reconcile_browsing_tab()];
+        // The views that stayed changed size: their rows need artwork.
+        for view in self.views_on_screen() {
+            if before.views.contains(&view) {
+                tasks.push(self.prefetch_view_artwork(view));
+            }
+        }
+        tasks.push(self.came_on_screen_task(before, None));
+        Task::batch(tasks)
+    }
+
+    /// What is on screen now, to compare against after a change
+    /// ([`Self::came_on_screen_task`]).
+    pub(crate) fn on_screen(&self) -> OnScreen {
+        OnScreen {
+            views: self.views_on_screen(),
+            playing_panels: self.playing_panels_on_screen(),
+            queue_panel: self.queue_artwork_on_screen(),
+        }
+    }
+
+    /// Bring up to date whatever came on screen since `before`: each view
+    /// runs what a switch to it runs ([`Self::view_entered_task`]), and a
+    /// panel showing the playing song (Now Playing, Cover, Visualizer,
+    /// Lyrics) asks for the playing cover at full size and the playing
+    /// song's lyrics (which otherwise only the Queue view and Theater Mode
+    /// ask for). Panes come on screen by more routes than an edit of the
+    /// layout: Settings closing over them, the window growing back to their
+    /// size, a session starting with a saved layout. `skip` names a view the
+    /// caller enters itself.
+    pub(crate) fn came_on_screen_task(
+        &mut self,
+        before: &OnScreen,
+        skip: Option<View>,
+    ) -> Task<Message> {
+        let mut tasks = Vec::new();
+        for view in self.views_on_screen() {
+            if !before.views.contains(&view) && Some(view) != skip {
+                tasks.push(self.view_entered_task(view));
+            }
+        }
+        let appeared = self
+            .playing_panels_on_screen()
+            .into_iter()
+            .any(|kind| !before.playing_panels.contains(&kind));
+        if appeared {
+            if self.playing_art_panel_on_screen() {
+                tasks.extend(self.theater_large_art_task());
+            }
+            tasks.push(self.lyrics_kick_if_unresolved());
+        }
+        // The queue's artwork panel can come up under a queue that stayed
+        // on screen (the window shrank under the panes, the pane beside it
+        // closed): no view entered, yet a lyrics surface appeared. A queue
+        // in a pane is none, so a song that changed there resolved nothing
+        // and loaded no full-size cover.
+        if self.queue_artwork_on_screen() && !before.queue_panel {
+            tasks.extend(self.theater_large_art_task());
+            tasks.extend(self.center_large_artwork_load_task(View::Queue));
+            tasks.push(self.lyrics_kick_if_unresolved());
+        }
+        Task::batch(tasks)
+    }
+
+    /// Save the panes as `settings.pane_layout`, unless that is what the
+    /// store holds (`LayoutState::saved_spec`; `settings.pane_layout` itself
+    /// is replaced by every settings load, a stale one included).
+    fn persist_pane_layout(&mut self) {
+        // A layout a rule put on screen is not the user's choice of layout:
+        // `pane_layout` keeps the one to go back to. Panes changed by hand
+        // under a rule are, and there is then nothing to go back to.
+        if let Some(name) = self.layout.auto.active.clone() {
+            // A view pane of it that took the main role (a nav tab opened a
+            // view with no pane) is the rule's layout in use, not a layout
+            // picked by hand.
+            let now = self.layout.layout();
+            let ruled = self
+                .saved_layouts()
+                .get(&name)
+                .is_some_and(|saved| saved.layout == now || saved.layout.adopted_as(&now));
+            if !ruled {
+                self.layout.auto.return_to = None;
+            } else if self.layout.auto.return_to.is_some() {
+                return;
+            }
+        }
+        let spec = self.layout.layout().to_setting();
+        if self.layout.saved_spec == spec {
+            return;
+        }
+        debug!(" [LAYOUT] saving {spec:?}");
+        let replaced = std::mem::replace(&mut self.layout.saved_spec, spec.clone());
+        self.layout.superseded = Some((replaced, std::time::Instant::now()));
+        self.settings.pane_layout.clone_from(&spec);
+        self.shell_spawn("persist_pane_layout", move |shell| async move {
+            shell.settings().set_pane_layout(spec).await
+        });
+    }
+
+    /// A settings load arrived carrying `spec` (a launch, a config.toml hot
+    /// reload). Rebuild the panes only when the value is news
+    /// ([`Self::rebuild_panes_if_news`]). A spec that can't be read keeps the
+    /// panes as they are.
+    ///
+    /// `before` is [`Self::on_screen`] from the top of the settings load,
+    /// ahead of everything else it applied: the same load can change the
+    /// size of the content area under the panes (the nav layout, the strip,
+    /// rounded corners), which can uncover them (`layout_fits`).
+    ///
+    /// `session_start` marks the load that follows a login: the library was
+    /// just emptied, so every pane's view counts as coming on screen and
+    /// loads, whether or not the layout itself is news.
+    pub(crate) fn pane_layout_setting_loaded(
+        &mut self,
+        spec: &str,
+        session_start: bool,
+        before: OnScreen,
+    ) -> Task<Message> {
+        let loaded = self.load_pane_layout_setting(spec, session_start, before);
+        // The load can bring rules, saved layouts or a session: the rules
+        // read the window's size once it has settled.
+        Task::batch([loaded, self.auto_layout_timer()])
+    }
+
+    fn load_pane_layout_setting(
+        &mut self,
+        spec: &str,
+        session_start: bool,
+        before: OnScreen,
+    ) -> Task<Message> {
+        let before = if session_start {
+            // Only the start view is loaded by its own path.
+            OnScreen {
+                views: vec![self.current_view],
+                playing_panels: Vec::new(),
+                queue_panel: false,
+            }
+        } else {
+            before
+        };
+        let rebuilt = self.rebuild_panes_if_news(spec);
+        // A session that starts on the default layout has no pane to load.
+        if rebuilt || (session_start && !self.layout.is_single()) {
+            return self.pane_layout_changed(&before);
+        }
+        // The panes are the panes they were. What the rest of the load
+        // uncovered still loads, and panes it resized fetch their artwork.
+        let uncovered = self.came_on_screen_task(&before, None);
+        if self.layout_active() {
+            Task::batch([uncovered, self.prefetch_on_screen_artwork()])
+        } else {
+            uncovered
+        }
+    }
+
+    /// Whether the browsing panel is on a tab it may not show
+    /// ([`Self::browsing_tab_allowed`]).
+    fn browsing_tab_out_of_place(&self) -> bool {
+        self.browsing_panel
+            .as_ref()
+            .is_some_and(|panel| !self.browsing_tab_allowed(panel.active_view))
+    }
+
+    /// Hold what must be true of the panes after every message, whatever
+    /// route changed what is on screen (the root `update` calls this, like
+    /// `resync_slot_counts`):
+    /// - the browsing panel shows no view that has a pane of its own. The
+    ///   panes can come back under a tab picked while they were off screen
+    ///   (a window grown back to their size, a zoomed split view closing),
+    ///   and a page drawn twice shares one state and one search-input id;
+    /// - no pane or bar stays "carried" once the grid that would see its
+    ///   drop is no longer drawn (Settings, Theater Mode, a small window, a
+    ///   logout).
+    pub(crate) fn settle_pane_layout(&mut self) -> Option<Task<Message>> {
+        // Whether the panes are drawn changes by routes all over the app
+        // too (Settings, Theater Mode, the window's size), and the metadata
+        // strip and the seek bar go back to their bar with them: the bars
+        // change height.
+        if self.sync_pane_hosts() {
+            self.resync_slot_counts();
+        }
+        // The grid's size changes by routes all over the app (the window, a
+        // strip or nav setting, the editor): keep every pane at its minimum.
+        self.fit_panes();
+        if (self.layout.dragging.is_some() || self.layout.carrying.is_some())
+            && !self.chrome_handles_shown()
+        {
+            self.layout.dragging = None;
+            self.layout.carrying = None;
+        }
+        self.browsing_tab_out_of_place()
+            .then(|| self.reconcile_browsing_tab())
+    }
+
+    /// Rebuild the panes from a loaded `pane_layout` value when it is news
+    /// (not what the store was known to hold, and not the value a save from
+    /// here replaced moments ago) and differs from the panes. Returns
+    /// whether it did.
+    fn rebuild_panes_if_news(&mut self, spec: &str) -> bool {
+        if spec == self.layout.saved_spec {
+            return false;
+        }
+        if let Some((replaced, at)) = &self.layout.superseded
+            && spec == replaced
+            && at.elapsed() < STALE_LOAD_WINDOW
+        {
+            debug!(" [LAYOUT] a load older than the last save carried {spec:?}; ignored");
+            return false;
+        }
+        self.layout.saved_spec = spec.to_string();
+        self.layout.superseded = None;
+        if spec == self.layout.layout().to_setting() {
+            return false;
+        }
+        match PaneLayout::parse(spec) {
+            Ok(layout) => {
+                debug!(" [LAYOUT] loaded {spec:?}");
+                self.layout.set_layout(&layout);
+                // Loaded, not made here: the setting already holds it.
+                self.settings.pane_layout = self.layout.layout().to_setting();
+                true
+            }
+            Err(error) => {
+                warn!(" [LAYOUT] pane_layout {spec:?} can't be read: {error}");
+                self.toast_warn(format!("The saved layout can't be read: {error}"));
+                false
+            }
+        }
+    }
+
+    /// The layout as the `layout` CLI verb reports it: the spec, the editor's
+    /// state, the focused and main views, and every pane's panel and
+    /// rectangle in window coordinates (empty while one view fills the
+    /// content area).
+    pub(crate) fn pane_layout_json(&self) -> serde_json::Value {
+        let active = self.layout_active();
+        let panes: Vec<serde_json::Value> = if active {
+            let origin = self.layout_grid_origin();
+            let (origin_x, origin_y) = (origin.x, origin.y);
+            let focused = self.focused_pane();
+            self.layout
+                .regions(self.layout_grid_size())
+                .into_iter()
+                .map(|(pane, region)| {
+                    let kind = self
+                        .layout
+                        .grid
+                        .get(pane)
+                        .copied()
+                        .unwrap_or(PanelKind::Empty);
+                    serde_json::json!({
+                        "panel": kind.key(),
+                        "view": self.pane_view(pane).map(|view| format!("{view:?}")),
+                        "focused": focused == Some(pane),
+                        "x": origin_x + region.x,
+                        "y": origin_y + region.y,
+                        "width": region.width,
+                        "height": region.height,
+                        "body_height": self.pane_body_height(pane, &region),
+                        "tabs": self
+                            .layout
+                            .tabs(pane)
+                            .map(|tabs| tabs.iter().map(|tab| tab.key()).collect::<Vec<_>>()),
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let bars: Vec<serde_json::Value> = Chrome::ALL
+            .into_iter()
+            .map(|chrome| {
+                let rect = self.chrome_rect(chrome);
+                let on = match self.chrome_place(chrome) {
+                    ChromePlace::Window(_) => "window".to_string(),
+                    ChromePlace::Pane(pane, _) => self
+                        .layout
+                        .grid
+                        .get(pane)
+                        .map_or_else(String::new, |kind| kind.key().to_string()),
+                    ChromePlace::Panel(_) => "its own pane".to_string(),
+                };
+                serde_json::json!({
+                    "bar": chrome.key(),
+                    "on": on,
+                    "edge": match self.chrome_place(chrome).edge() {
+                        ChromeEdge::Top => "top",
+                        ChromeEdge::Bottom => "bottom",
+                    },
+                    "movable": Self::chrome_movable(chrome),
+                    "x": rect.x,
+                    "y": rect.y,
+                    "width": rect.width,
+                    "height": rect.height,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "layout": self.layout.layout().to_spec(),
+            "bars": bars,
+            "side_nav": self.side_nav_place().map(|place| match place {
+                SideNavPlace::Window(edge) => serde_json::json!({
+                    "on": "window",
+                    "edge": side_name(edge),
+                }),
+                SideNavPlace::Pane(pane, edge) => serde_json::json!({
+                    "on": self.layout.grid.get(pane).map(|kind| kind.key()),
+                    "edge": side_name(edge),
+                }),
+            }),
+            "carrying": self.layout.carrying.map(|carried| match carried {
+                Carried::Bar(chrome) => chrome.key(),
+                Carried::SideNav => SIDE_NAV_KEY,
+            }),
+            "editing": self.layout.editing,
+            "active": active,
+            "focus": format!("{:?}", self.current_view),
+            "main": format!("{:?}", self.layout.main_view),
+            "panes": panes,
+            "saved": self
+                .saved_layouts()
+                .iter()
+                .map(|saved| saved.name.clone())
+                .collect::<Vec<_>>(),
+            "saved_active": self.active_saved_layout(),
+            "rules": self.layout_rules().entries(),
+            "rule_in_force": self.layout.auto.active,
+        })
+    }
+}

@@ -891,8 +891,25 @@ pub enum NavigationMessage {
         tab: crate::widgets::NavView,
         to: usize,
     },
+    /// A nav item (a tab, or Harbour) was dragged to index `to` among the
+    /// items a Navigation pane draws, whose strip holds Harbour beside the
+    /// tabs; persists `nav_tab_order`.
+    MoveNavItem {
+        item: crate::widgets::nav_bar::NavFocus,
+        to: usize,
+    },
     /// The Escape being pressed dropped a dragged tab back.
     TabDragCancelled,
+    /// A nav item's right-click menu (a tab's, the Harbour button's): hide
+    /// the item wherever the navigation is drawn (persists
+    /// `nav_hidden_items`).
+    HideNavItem(crate::widgets::nav_bar::NavItem),
+    /// A nav button's right-click menu: move it to its bar's other end.
+    MoveNavButton(crate::widgets::nav_bar::NavButton),
+    /// A play just replaced the queue: show the Queue view, as a switch to
+    /// it does. With the queue already on screen in a pane of the layout,
+    /// the keyboard stays where the play was started and the queue reloads.
+    QueueAfterPlay,
     /// Navigate to a view and populate its active filter. `for_browsing_pane`
     /// routes the change into the browsing panel's internal tab instead of
     /// the top pane (Queue stays put in split-view).
@@ -1111,6 +1128,113 @@ pub enum InstantMixMessage {
         ticket: MixTicket,
         outcome: MixOutcome,
     },
+}
+
+/// The pane layout and its editor (`update/layout.rs`): the `pane_grid`'s own
+/// events, the editor's controls on each pane's title bar and in the banner,
+/// and focus moves between panes.
+#[derive(Debug, Clone)]
+pub enum LayoutMessage {
+    /// A press landed in a pane: its view takes the keyboard.
+    PaneClicked(iced::widget::pane_grid::Pane),
+    /// A divider drag step.
+    Resized(iced::widget::pane_grid::ResizeEvent),
+    /// The settle timer of the divider drag step with this generation ran
+    /// out: save the layout unless a later step came.
+    ResizeSettled(u64),
+    /// A pane picked up, dropped or let go by its title bar.
+    Dragged(iced::widget::pane_grid::DragEvent),
+    /// Split a pane in two; the new half starts empty.
+    Split(
+        iced::widget::pane_grid::Pane,
+        nokkvi_data::types::pane_layout::SplitAxis,
+    ),
+    /// Close a pane; its neighbour takes the room.
+    Close(iced::widget::pane_grid::Pane),
+    /// Split the docked player bar: the bar becomes a pane of its own where
+    /// it was docked, with an empty pane beside it (`Row`) or under it
+    /// (`Column`).
+    SplitPlayerBar(nokkvi_data::types::pane_layout::SplitAxis),
+    /// Put a panel into a pane (`Empty` clears it).
+    SetPanel(
+        iced::widget::pane_grid::Pane,
+        nokkvi_data::types::pane_layout::PanelKind,
+    ),
+    /// Bring a tab of a pane that holds several panels up.
+    ShowTab(
+        iced::widget::pane_grid::Pane,
+        nokkvi_data::types::pane_layout::PanelKind,
+    ),
+    /// Step to the next (`true`) or previous tab of the pane the keyboard
+    /// is in, or of the pane whose tabs were used last.
+    CycleTab(bool),
+    /// Open or close the "add a tab" picker in a pane (the editor).
+    PickTab(iced::widget::pane_grid::Pane),
+    /// Add a panel to a pane as a new tab, and bring it up.
+    AddTab(
+        iced::widget::pane_grid::Pane,
+        nokkvi_data::types::pane_layout::PanelKind,
+    ),
+    /// Take a tab out of a pane.
+    RemoveTab(
+        iced::widget::pane_grid::Pane,
+        nokkvi_data::types::pane_layout::PanelKind,
+    ),
+    /// A row of a pane's right-click menu set one of the settings the menu
+    /// lists (`update/pane_settings.rs`): the cover's fit, the lyrics' look,
+    /// the visualizer's mode, the strip's fields.
+    SetPaneSetting(
+        crate::update::pane_settings::PaneSetting,
+        crate::update::pane_settings::PaneSettingValue,
+    ),
+    /// A pane menu's "Reset to Defaults": every setting that panel's menu
+    /// lists goes back to its default.
+    ResetPaneSettings(nokkvi_data::types::pane_layout::PanelKind),
+    /// Replace the layout with a built-in one, by its key.
+    ApplyPreset(&'static str),
+    /// Replace the layout with one the user saved, by its name.
+    ApplySaved(String),
+    /// Ask for a name to save the layout on screen under (the editor's Save
+    /// chip): opens the text-input dialog.
+    SaveAs,
+    /// Save the layout on screen under this name, in place of the layout
+    /// the name already holds.
+    SaveNamed(String),
+    /// Forget the layout saved under this name.
+    DeleteSaved(String),
+    /// A pane's Keep Size toggle in the editor: keep its width (in a row) or
+    /// height (in a column) in pixels whatever the window's size, or let it
+    /// follow its share again.
+    ToggleFixed(iced::widget::pane_grid::Pane),
+    /// A saved layout's size toggle in the editor: use it while the window
+    /// is as narrow as it is now or narrower, or stop doing so.
+    ToggleAutoWidth(String),
+    /// The window's size has been still for a moment since this resize
+    /// (its number): let the layout rules pick the layout for it.
+    AutoLayoutSettled(u64),
+    /// Open or close the layout editor.
+    ToggleEdit,
+    /// The focus ring's timer ran out: hide the ring unless it was extended
+    /// meanwhile.
+    FocusRingTick,
+    /// The Track Info panel's rows for a song landed (`None`: the fetch
+    /// failed).
+    TrackInfoLoaded(String, Option<Vec<(String, String)>>),
+    /// A bar picked up by its handle in the editor. The release that follows
+    /// (the window-level one the cross-pane drag listens to) docks it on the
+    /// edge under the cursor.
+    ChromeGrabbed(nokkvi_data::types::pane_layout::Chrome),
+    /// The sidebar picked up by its handle in the editor, as a bar is.
+    SideNavGrabbed,
+    /// Dock the sidebar somewhere.
+    DockSideNav(nokkvi_data::types::pane_layout::SideDock),
+    /// Dock a bar somewhere (`ChromeDock::Default` puts it back).
+    DockChrome(
+        nokkvi_data::types::pane_layout::Chrome,
+        nokkvi_data::types::pane_layout::ChromeDock,
+    ),
+    /// Move the keyboard to the pane next to the focused one.
+    FocusNeighbour(iced::widget::pane_grid::Direction),
 }
 
 /// Cross-cutting split-view shell control messages — playlist edit mode,
@@ -1785,6 +1909,10 @@ pub enum OpenMenu {
     /// Application hamburger menu. Only one is rendered per layout (top nav vs
     /// player bar), so no disambiguator is needed.
     Hamburger,
+    /// The application menu opened from a Navigation pane's own button
+    /// (`PanelKind::Navigation`). Its own variant: the pane's button can be
+    /// on screen beside a bar's, and one open flag would open both menus.
+    NavPaneMenu,
     /// Player-bar kebab "modes" menu.
     PlayerModes,
     /// View-header checkbox dropdown (column visibility toggles). The
@@ -1841,15 +1969,23 @@ impl OpenMenu {
             Self::Hamburger | Self::PlayerModes | Self::LibrarySelector { .. } => {
                 MenuAnchor::Chrome
             }
+            // In a pane of the content area, like a panel's own menu.
+            Self::NavPaneMenu => MenuAnchor::Content,
             Self::Context { id, .. } => match id {
-                ContextMenuId::Strip => MenuAnchor::Chrome,
+                // The nav bars are chrome, like the strip they can carry.
+                ContextMenuId::Strip | ContextMenuId::NavTab(_) | ContextMenuId::NavButton(_) => {
+                    MenuAnchor::Chrome
+                }
                 ContextMenuId::LibraryRow { .. }
                 | ContextMenuId::QueueRow(_)
                 | ContextMenuId::EditorRow(_)
                 | ContextMenuId::RadioRow(_)
                 | ContextMenuId::SimilarRow(_)
                 | ContextMenuId::ArtworkPanel(_)
-                | ContextMenuId::TheaterPanel => MenuAnchor::Content,
+                | ContextMenuId::TheaterPanel
+                | ContextMenuId::LayoutPanel(_)
+                // In a pane of the content area, like the pane's app menu.
+                | ContextMenuId::NavPaneItem(_) => MenuAnchor::Content,
             },
         }
     }
@@ -1910,6 +2046,51 @@ pub enum ContextMenuId {
     /// The now-playing panel shown by Theater Mode (one at most; it replaces
     /// every view's panel while active).
     TheaterPanel,
+    /// A pane-layout panel that shows the playing song (Now Playing, Cover,
+    /// Visualizer, Lyrics): each at most once, so its kind names it.
+    LayoutPanel(nokkvi_data::types::pane_layout::PanelKind),
+    /// A nav tab (top bar or sidebar, one bar on screen at a time): its
+    /// one-entry menu hides the tab.
+    NavTab(crate::widgets::NavView),
+    /// The app menu button or the Harbour button on a bar: its one-entry
+    /// menu moves it to the bar's other end.
+    NavButton(crate::widgets::nav_bar::NavButton),
+    /// An item of a Navigation pane (a tab, the Harbour item, the app
+    /// menu's): the menu its bar twin has, under an id of its own, since a
+    /// bar can be on screen beside the pane and one id would open both.
+    NavPaneItem(crate::widgets::nav_pane::NavPaneTarget),
+}
+
+impl ContextMenuId {
+    /// The hideable nav item this menu hangs from (a bar's or a Navigation
+    /// pane's), so the menu goes when the item is hidden.
+    pub(crate) fn nav_item(&self) -> Option<crate::widgets::nav_bar::NavItem> {
+        use crate::widgets::{
+            nav_bar::{NavButton, NavItem},
+            nav_pane::NavPaneTarget,
+        };
+        match self {
+            Self::NavTab(tab) | Self::NavPaneItem(NavPaneTarget::Tab(tab)) => {
+                Some(NavItem::Tab(*tab))
+            }
+            Self::NavButton(NavButton::Harbour)
+            | Self::NavPaneItem(NavPaneTarget::Button(NavButton::Harbour)) => {
+                Some(NavItem::Harbour)
+            }
+            // The app menu's button always stays.
+            Self::NavButton(NavButton::Menu)
+            | Self::NavPaneItem(NavPaneTarget::Button(NavButton::Menu))
+            | Self::Strip
+            | Self::LibraryRow { .. }
+            | Self::QueueRow(_)
+            | Self::EditorRow(_)
+            | Self::RadioRow(_)
+            | Self::SimilarRow(_)
+            | Self::ArtworkPanel(_)
+            | Self::TheaterPanel
+            | Self::LayoutPanel(_) => None,
+        }
+    }
 }
 
 ///
@@ -2128,7 +2309,6 @@ pub enum Message {
     // --- Component Message Bubbling ---
     Login(views::LoginMessage),
     PlayerBar(widgets::PlayerBarMessage),
-    NavBar(widgets::NavBarMessage),
     Albums(views::AlbumsMessage),
     Artists(views::ArtistsMessage),
     Queue(views::QueueMessage),
@@ -2234,6 +2414,8 @@ pub enum Message {
     // --- Playlist Edit Mode (split-view) ---
     BrowsingPanel(views::BrowsingPanelMessage),
     SplitView(SplitViewMessage),
+    /// The pane layout and its editor.
+    Layout(LayoutMessage),
     /// Rules-editor session messages (`EditorSessionKind::Rules`).
     RulesEditor(RulesEditorMessage),
     /// Playlist editor (owns its own buffer; decoupled from the live queue).
@@ -2330,6 +2512,7 @@ mod tests {
                 MenuAnchor::Header(MenuHeader::View(View::Queue)),
             ),
             (OpenMenu::Hamburger, MenuAnchor::Chrome),
+            (OpenMenu::NavPaneMenu, MenuAnchor::Content),
             (OpenMenu::PlayerModes, MenuAnchor::Chrome),
             (
                 OpenMenu::LibrarySelector {
@@ -2338,8 +2521,18 @@ mod tests {
                 MenuAnchor::Chrome,
             ),
             (at(ContextMenuId::Strip), MenuAnchor::Chrome),
+            (
+                at(ContextMenuId::NavTab(crate::widgets::NavView::Songs)),
+                MenuAnchor::Chrome,
+            ),
             (at(ContextMenuId::QueueRow(0)), MenuAnchor::Content),
             (at(ContextMenuId::TheaterPanel), MenuAnchor::Content),
+            (
+                at(ContextMenuId::NavPaneItem(
+                    crate::widgets::nav_pane::NavPaneTarget::Tab(crate::widgets::NavView::Songs),
+                )),
+                MenuAnchor::Content,
+            ),
         ] {
             assert_eq!(menu.anchor(), expected, "{menu:?}");
         }

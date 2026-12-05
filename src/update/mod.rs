@@ -63,6 +63,7 @@ mod hotkeys;
 mod info_modal;
 pub(crate) mod instant_mix;
 mod ipc;
+pub(crate) mod layout;
 mod library_filter;
 mod library_refresh;
 mod loader_target;
@@ -75,6 +76,7 @@ mod mpris;
 mod navigation;
 mod notifications;
 pub(crate) mod nsp_import;
+pub(crate) mod pane_settings;
 mod pending_expand_resolve;
 mod playback;
 mod player_bar;
@@ -161,6 +163,12 @@ impl Nokkvi {
         // covers every writer. It reads no rows, so the pointer-motion
         // messages stay O(1) in the queue length.
         self.resync_slot_counts();
+        // The pane layout's own invariants, for the same reason: what is on
+        // screen changes by routes all over the app.
+        if let Some(settle) = self.settle_pane_layout() {
+            task = Task::batch([task, settle]);
+            self.resync_slot_counts();
+        }
         self.sync_harbour_feed();
         task
     }
@@ -568,11 +576,7 @@ impl Nokkvi {
                 // stranded within-list drag on focus loss too.
                 self.clear_stranded_within_list_drag();
                 self.clear_all_search_input_focus();
-                if self.open_menu.as_ref().is_some_and(|menu| {
-                    matches!(menu.anchor(), crate::app_message::MenuAnchor::Header(_))
-                }) {
-                    self.open_menu = None;
-                }
+                self.close_header_menu();
                 Task::none()
             }
             Message::UserActivity => {
@@ -612,12 +616,6 @@ impl Nokkvi {
             // Component Message Bubbling
             // -----------------------------------------------------------------
             Message::PlayerBar(msg) => self.handle_player_bar(msg),
-            Message::NavBar(_msg) => {
-                // NavBar messages are handled via map() in navigation_bar()
-                // SwitchView -> Message::Navigation(NavigationMessage::SwitchView(..)),
-                // ToggleLightMode -> Message::ToggleLightMode, etc.
-                Task::none()
-            }
             Message::ToggleLightMode => self.handle_toggle_light_mode(),
             Message::Albums(msg) => {
                 dispatch_view_with_seek!(
@@ -752,12 +750,15 @@ impl Nokkvi {
                     {
                         return Task::none();
                     }
-                    return self.handle_raw_key_event(key, unnamed, modifiers, status);
+                    let task = self.handle_raw_key_event(key, unnamed, modifiers, status);
+                    return Task::batch([task, self.show_focus_ring()]);
                 }
                 let highlighted_before = self.nav_focus.is_some();
                 let task = self.handle_raw_key_event(key, unnamed, modifiers, status);
                 self.nav_press_held = highlighted_before || self.nav_focus.is_some();
-                task
+                // A key says the keyboard is in use: the pane it steers
+                // shows its ring for a while (pane layouts).
+                Task::batch([task, self.show_focus_ring()])
             }
             Message::ModifiersChanged(modifiers) => self.handle_modifiers_changed(modifiers),
             Message::KeyReleased => self.handle_key_released(),
@@ -784,6 +785,7 @@ impl Nokkvi {
             // -----------------------------------------------------------------
             Message::BrowsingPanel(msg) => self.handle_browsing_panel_message(msg),
             Message::SplitView(msg) => self.handle_split_view_message(msg),
+            Message::Layout(msg) => self.handle_layout(msg),
             Message::RulesEditor(msg) => self.handle_rules_editor(msg),
             // Phase 1: no-op stub; real handling lands in Phase 3+.
             Message::Editor(msg) => self.handle_editor_message(msg),

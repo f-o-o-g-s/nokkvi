@@ -95,18 +95,72 @@ impl Nokkvi {
             }
         }
     }
-    /// Look up the currently-hovered slot for the browsing panel's active
-    /// view. Returns `None` when no browsing panel is open or the cursor
-    /// is not over any slot in the active view (chrome, gaps, queue pane).
-    fn browsing_pane_hovered_slot(&self) -> Option<HoveredSlot> {
-        let panel = self.browsing_panel.as_ref()?;
-        match panel.active_view {
-            views::BrowsingView::Albums => self.albums_page.common.slot_list.hovered_slot,
-            views::BrowsingView::Songs => self.songs_page.common.slot_list.hovered_slot,
-            views::BrowsingView::Artists => self.artists_page.common.slot_list.hovered_slot,
-            views::BrowsingView::Genres => self.genres_page.common.slot_list.hovered_slot,
-            views::BrowsingView::Similar => self.similar_page.common.slot_list.hovered_slot,
+    /// The slot-list state of a list rows are dragged from.
+    fn drag_source_common(
+        &self,
+        source: views::BrowsingView,
+    ) -> &crate::widgets::SlotListPageState {
+        match source {
+            views::BrowsingView::Albums => &self.albums_page.common,
+            views::BrowsingView::Songs => &self.songs_page.common,
+            views::BrowsingView::Artists => &self.artists_page.common,
+            views::BrowsingView::Genres => &self.genres_page.common,
+            views::BrowsingView::Similar => &self.similar_page.common,
         }
+    }
+
+    /// Mutable twin of [`Self::drag_source_common`].
+    fn drag_source_common_mut(
+        &mut self,
+        source: views::BrowsingView,
+    ) -> &mut crate::widgets::SlotListPageState {
+        match source {
+            views::BrowsingView::Albums => &mut self.albums_page.common,
+            views::BrowsingView::Songs => &mut self.songs_page.common,
+            views::BrowsingView::Artists => &mut self.artists_page.common,
+            views::BrowsingView::Genres => &mut self.genres_page.common,
+            views::BrowsingView::Similar => &mut self.similar_page.common,
+        }
+    }
+
+    /// The library panes of the pane layout a row can be dragged out of into
+    /// the queue: Songs, Albums, Artists and Genres, wherever one is on
+    /// screen beside the queue. Empty without panes, or with the queue
+    /// nowhere on screen to drop on.
+    fn library_pane_drag_sources(&self) -> Vec<views::BrowsingView> {
+        if !self.layout_active() || !self.view_on_screen(crate::View::Queue) {
+            return Vec::new();
+        }
+        views::BrowsingView::ALL
+            .iter()
+            .copied()
+            .filter(|tab| tab.view().is_some_and(|view| self.view_on_screen(view)))
+            .collect()
+    }
+
+    /// The list under the cursor that a press would drag a row out of, and
+    /// the slot hovered there: the browsing panel's active tab, or a library
+    /// pane of the layout. `None` over chrome, gaps, an empty area or the
+    /// queue itself.
+    fn hovered_drag_source(&self) -> Option<(views::BrowsingView, HoveredSlot)> {
+        let panel_tab = self.browsing_panel.as_ref().map(|panel| panel.active_view);
+        panel_tab
+            .into_iter()
+            .chain(self.library_pane_drag_sources())
+            .find_map(|source| {
+                self.drag_source_common(source)
+                    .slot_list
+                    .hovered_slot
+                    .map(|slot| (source, slot))
+            })
+    }
+
+    /// The list the drag in progress picks its rows from: the one its press
+    /// recorded, else the browsing panel's active tab.
+    fn drag_source(&self) -> Option<views::BrowsingView> {
+        self.cross_pane_drag
+            .source
+            .or_else(|| self.browsing_panel.as_ref().map(|panel| panel.active_view))
     }
 
     /// Mouse pressed — record origin for threshold detection.
@@ -135,11 +189,15 @@ impl Nokkvi {
         //   - cursor over a trailing empty browser slot → no item to drag,
         //     no drag armed.
         //   - cursor over a populated slot → arm with that item index.
-        let pressed_index = match self.browsing_pane_hovered_slot() {
-            Some(HoveredSlot::Item { item_index, .. }) => item_index,
-            Some(HoveredSlot::Empty { .. }) | None => return Task::none(),
+        // Every press names its own list afresh: the last drag's must not
+        // outlive it.
+        self.cross_pane_drag.source = None;
+        let (source, pressed_index) = match self.hovered_drag_source() {
+            Some((source, HoveredSlot::Item { item_index, .. })) => (source, item_index),
+            Some((_, HoveredSlot::Empty { .. })) | None => return Task::none(),
         };
 
+        self.cross_pane_drag.source = Some(source);
         self.cross_pane_drag.press_origin = Some(self.cross_pane_drag.last_cursor_position);
         self.cross_pane_drag.pressed_item = Some(pressed_index);
 
@@ -190,17 +248,10 @@ impl Nokkvi {
                     // selection, the whole batch is dragged. Otherwise,
                     // clear and select only the pressed item (matching
                     // evaluate_context_menu semantics).
-                    let selection_count = if let (Some(panel), Some(pressed_index)) = (
-                        self.browsing_panel.as_ref().map(|p| p.active_view),
-                        self.cross_pane_drag.pressed_item,
-                    ) {
-                        let common: &mut crate::widgets::SlotListPageState = match panel {
-                            views::BrowsingView::Albums => &mut self.albums_page.common,
-                            views::BrowsingView::Songs => &mut self.songs_page.common,
-                            views::BrowsingView::Artists => &mut self.artists_page.common,
-                            views::BrowsingView::Genres => &mut self.genres_page.common,
-                            views::BrowsingView::Similar => &mut self.similar_page.common,
-                        };
+                    let selection_count = if let (Some(source), Some(pressed_index)) =
+                        (self.drag_source(), self.cross_pane_drag.pressed_item)
+                    {
+                        let common = self.drag_source_common_mut(source);
                         if common.slot_list.selected_indices.contains(&pressed_index) {
                             common.slot_list.selected_indices.len()
                         } else {
@@ -235,6 +286,13 @@ impl Nokkvi {
 
     /// Mouse released — check if drop is over queue pane, trigger add-to-queue at drop position.
     pub(crate) fn handle_cross_pane_drag_released(&mut self) -> Task<Message> {
+        // A bar carried by its handle in the layout editor lands here too:
+        // this is the one window-level release the app listens to.
+        if let Some(task) = self.release_carried_chrome(self.cross_pane_drag.last_cursor_position) {
+            self.cross_pane_drag.clear_press_tracking();
+            self.cross_pane_drag.active = None;
+            return task;
+        }
         // Clear press state regardless
         self.cross_pane_drag.clear_press_tracking();
 
@@ -291,10 +349,9 @@ impl Nokkvi {
         // selected_indices are already populated from handle_cross_pane_drag_pressed
         // and AddCenterToQueue will resolve the batch from them.
         if drag.selection_count <= 1
-            && let (Some(center_idx), Some(panel)) =
-                (drag.center_index, self.browsing_panel.as_ref())
+            && let (Some(center_idx), Some(source)) = (drag.center_index, self.drag_source())
         {
-            match panel.active_view {
+            match source {
                 views::BrowsingView::Albums => {
                     let total = self
                         .albums_page
@@ -362,15 +419,15 @@ impl Nokkvi {
         self.cross_pane_drag.clear_press_tracking();
     }
 
-    /// Dispatch the browsing panel's active view's AddCenterToQueue message.
+    /// Dispatch the drag source's AddCenterToQueue message (the browsing
+    /// panel's active tab, or the library pane the row came from).
     /// This reuses the exact same code path as the Shift+A hotkey.
     fn dispatch_browser_add_to_queue(&self) -> Task<Message> {
-        let panel = match self.browsing_panel.as_ref() {
-            Some(p) => p,
-            None => return Task::none(),
+        let Some(source) = self.drag_source() else {
+            return Task::none();
         };
 
-        let msg = match panel.active_view {
+        let msg = match source {
             views::BrowsingView::Albums => Message::Albums(views::AlbumsMessage::SlotList(
                 crate::widgets::SlotListPageMessage::AddCenterToQueue,
             )),
@@ -414,7 +471,7 @@ impl Nokkvi {
     pub(crate) fn drag_preview_row(&self) -> Option<DragPreviewRow<'_>> {
         use crate::views::{artists::discography::DiscographyRow, expansion::SlotListEntry};
 
-        let panel = self.browsing_panel.as_ref()?;
+        let source = self.drag_source()?;
         let idx = self.cross_pane_drag.active.as_ref()?.center_index?;
         let mode = self.settings.track_artwork;
         let minis = &self.artwork.album_art.snapshot;
@@ -432,7 +489,7 @@ impl Nokkvi {
             meta: s.album.clone(),
         };
 
-        match panel.active_view {
+        match source {
             views::BrowsingView::Albums => {
                 let albums = &self.library.albums;
                 let entry = self

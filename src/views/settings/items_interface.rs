@@ -1,11 +1,11 @@
 //! Interface tab setting entries — navigation, lists, player bar, font, and
 //! metadata strip.
 //!
-//! 25 rows come from `define_settings!` via `build_interface_tab_settings_items`
-//! (3 Navigation + 7 Slot List + 3 Player Bar + 1 Font & Icons (`icon_set`) +
-//! 5 Metadata Strip + 4 Artwork Column: mode dropdown, `artwork_cover`
-//! dropdown, `artwork_auto_max_pct` slider, `artwork_vertical_height_pct`
-//! slider + 2 Theater: `theater_controls` dropdown,
+//! 27 rows come from `define_settings!` via `build_interface_tab_settings_items`
+//! (4 Navigation + 7 Slot List + 3 Player Bar + 1 Font & Icons (`icon_set`) +
+//! 5 Metadata Strip + 5 Artwork Column: mode dropdown, `artwork_cover`
+//! dropdown, `cover_pane_fit` dropdown, `artwork_auto_max_pct` slider,
+//! `artwork_vertical_height_pct` slider + 2 Theater: `theater_controls` dropdown,
 //! `theater_window_fullscreen` toggle). The Slot List count includes the
 //! `scrollbar_visibility` dropdown plus the three auto-hide sub-controls
 //! (`autohide_collapsed_appearance` / `autohide_toolbar_height` /
@@ -19,7 +19,8 @@
 //! `general.mini_player_show_artwork` / `_show_volume` / `_show_modes`
 //! settings) is hand-inserted beneath the mini Seekbar Style row only when
 //! `TrackInfoDisplay::MiniPlayer` is the active strip mode. Section headers, the
-//! three ToggleSet rows (`__toggle_artwork_overlays`, `__toggle_strip_fields`,
+//! five ToggleSet rows (`__toggle_nav_tabs`, `__toggle_nav_buttons`,
+//! `__toggle_artwork_overlays`, `__toggle_strip_fields`,
 //! `__toggle_mini_player_controls`), the Reset Tab Order action row, the
 //! theme-routed `font_family` text row, and
 //! the conditional `general.artwork_column_stretch_fit` knob (shown when
@@ -37,6 +38,18 @@ use super::{
     items::{ActivateKind, MacroRows, SettingItem, SettingMeta, SettingsEntry},
     sentinel::SentinelKind,
 };
+use crate::widgets::nav_bar::{NavHidden, NavItem, NavTabOrder};
+
+/// One badge of the Visible Tabs / Visible Buttons rows: the item's name, the
+/// key its click writes through (`NavItem::setting_key`), and on while the
+/// bars show the item.
+fn nav_badge(item: NavItem, hidden: &NavHidden) -> (String, String, bool) {
+    (
+        item.label().to_string(),
+        item.setting_key().to_string(),
+        !hidden.hides(item),
+    )
+}
 
 /// Build settings entries for the Interface tab.
 pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<SettingsEntry> {
@@ -55,6 +68,10 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         data.font_family.as_ref()
     };
 
+    // The tabs' order and the hidden items as the bars read them.
+    let nav_tab_order = NavTabOrder::from_keys(&data.nav_tab_order);
+    let nav_hidden = NavHidden::from_keys(&data.nav_hidden_items);
+
     let mut macro_rows = MacroRows::new(build_interface_tab_settings_items(data));
     // Reads `data.track_info_display` rather than the live theme atomic, so the
     // MiniPlayer-only rows are deterministic in tests.
@@ -69,6 +86,36 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         },
         macro_rows.take("general.nav_layout"),
         macro_rows.take("general.nav_display_mode"),
+        // One badge per tab, in the order the bars draw them; the two
+        // buttons get a row of their own, since nine badges overrun the
+        // detail pane in a narrow window (the badges never wrap).
+        SettingItem::toggle_set(
+            SettingMeta::new("__toggle_nav_tabs", "Visible Tabs", "Navigation").with_subtitle(
+                "The tabs the top bar, the sidebar and a Navigation pane show. A hidden tab \
+                 keeps its place in the order, and its view still opens from its hotkey. \
+                 Right-click a tab to hide it.",
+            ),
+            nav_tab_order
+                .views()
+                .iter()
+                .map(|view| nav_badge(NavItem::Tab(*view), &nav_hidden))
+                .collect(),
+        ),
+        SettingItem::toggle_set(
+            SettingMeta::new("__toggle_nav_buttons", "Visible Buttons", "Navigation")
+                .with_subtitle(
+                    "Harbour: the longship button that opens Harbour · Library Picker: chooses \
+                     which libraries are listed, on servers with more than one; hiding it \
+                     keeps the libraries chosen. The app menu button always stays. Right-click \
+                     the Harbour button to hide it or to move it to the other end; in a \
+                     Navigation pane, drag it among the tabs.",
+                ),
+            vec![
+                nav_badge(NavItem::Harbour, &nav_hidden),
+                nav_badge(NavItem::Libraries, &nav_hidden),
+            ],
+        ),
+        macro_rows.take("general.nav_menu_at_end"),
         macro_rows.take("general.number_keys_follow_tab_order"),
         SettingItem::text(
             SettingMeta::new(
@@ -77,12 +124,27 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
                 "Navigation",
             )
             .with_subtitle(
-                "Puts the tabs back in their original order. Drag a tab along the top bar or \
-                 sidebar to move it.",
+                "Puts the tabs back in their original order, with Harbour after them. Drag a \
+                 tab along the top bar, the sidebar or a Navigation pane to move it.",
             ),
             "Press Enter",
             "Press Enter",
         ),
+        SettingItem::text(
+            SettingMeta::new(
+                SentinelKind::EditLayout.to_key(),
+                "Edit Layout…",
+                "Navigation",
+            )
+            .with_subtitle(
+                "Splits the window into panes. The main view keeps following the tabs; the \
+                 queue, a library view or Now Playing can be pinned beside it, or pick a \
+                 built-in layout. Ctrl+L opens it from any view.",
+            ),
+            "Press Enter",
+            "Press Enter",
+        ),
+        macro_rows.take("general.lock_pane_sizes"),
         // --- Slot List ---
         SettingsEntry::Header {
             label: "Slot List",
@@ -201,6 +263,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         },
         macro_rows.take("general.artwork_column_mode"),
         macro_rows.take("general.artwork_cover"),
+        macro_rows.take("general.cover_pane_fit"),
         macro_rows.take("general.artwork_auto_max_pct"),
         macro_rows.take("general.artwork_vertical_height_pct"),
         // --- Theater ---
@@ -322,6 +385,10 @@ mod tests {
     use nokkvi_data::types::player_settings::TrackInfoDisplay;
 
     use super::{InterfaceSettingsData, SettingsEntry, build_interface_items};
+    use crate::{
+        views::settings::items::SettingValue,
+        widgets::nav_bar::{NavItem, NavView},
+    };
 
     fn data_for(mode: &'static str) -> InterfaceSettingsData {
         InterfaceSettingsData {
@@ -334,6 +401,140 @@ mod tests {
         items
             .iter()
             .position(|e| matches!(e, SettingsEntry::Item(it) if it.key.as_ref() == key))
+    }
+
+    /// The badges of the ToggleSet row `key`: `(label, badge key, on)`.
+    fn badges(items: &[SettingsEntry], key: &str) -> Vec<(String, String, bool)> {
+        let row = items
+            .iter()
+            .find_map(|e| match e {
+                SettingsEntry::Item(it) if it.key.as_ref() == key => Some(it),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the {key} row"));
+        let SettingValue::ToggleSet(badges) = &row.value else {
+            panic!("{key} is a ToggleSet");
+        };
+        badges.clone()
+    }
+
+    fn strings(keys: &[&str]) -> Vec<String> {
+        keys.iter().map(|key| (*key).to_string()).collect()
+    }
+
+    /// Visible Tabs: one badge per tab, every one on, in the built-in order
+    /// until the user drags a tab.
+    #[test]
+    fn visible_tabs_has_a_badge_per_tab_all_on_by_default() {
+        let items = build_interface_items(&InterfaceSettingsData::default());
+        let badges = badges(&items, "__toggle_nav_tabs");
+        let labels: Vec<&str> = badges.iter().map(|(label, _, _)| label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Queue",
+                "Albums",
+                "Artists",
+                "Songs",
+                "Genres",
+                "Playlists",
+                "Radio"
+            ]
+        );
+        assert!(badges.iter().all(|(_, _, on)| *on));
+        for ((_, key, _), view) in badges.iter().zip(NavView::ALL) {
+            assert_eq!(key, NavItem::Tab(view).setting_key());
+        }
+    }
+
+    /// The badges follow the user's tab order, and a hidden tab's reads off
+    /// in its place.
+    #[test]
+    fn visible_tabs_follows_the_users_order_and_the_hidden_list() {
+        let items = build_interface_items(&InterfaceSettingsData {
+            nav_tab_order: strings(&["radio", "albums", "queue"]),
+            nav_hidden_items: strings(&["albums", "genres", "harbour"]),
+            ..Default::default()
+        });
+        let shown: Vec<(String, bool)> = badges(&items, "__toggle_nav_tabs")
+            .into_iter()
+            .map(|(label, _, on)| (label, on))
+            .collect();
+        let expect = [
+            ("Radio", true),
+            ("Albums", false),
+            ("Queue", true),
+            ("Artists", true),
+            ("Songs", true),
+            ("Genres", false),
+            ("Playlists", true),
+        ]
+        .map(|(label, on)| (label.to_string(), on));
+        assert_eq!(shown, expect);
+    }
+
+    /// Visible Buttons: the Harbour button and the library picker, and never
+    /// the app menu, which always stays.
+    #[test]
+    fn visible_buttons_lists_harbour_and_the_library_picker() {
+        let items = build_interface_items(&InterfaceSettingsData::default());
+        assert_eq!(
+            badges(&items, "__toggle_nav_buttons"),
+            [
+                (
+                    "Harbour".to_string(),
+                    NavItem::Harbour.setting_key().to_string(),
+                    true
+                ),
+                (
+                    "Library Picker".to_string(),
+                    NavItem::Libraries.setting_key().to_string(),
+                    true
+                ),
+            ]
+        );
+        let items = build_interface_items(&InterfaceSettingsData {
+            nav_hidden_items: strings(&["libraries", "queue"]),
+            ..Default::default()
+        });
+        let on: Vec<bool> = badges(&items, "__toggle_nav_buttons")
+            .into_iter()
+            .map(|(_, _, on)| on)
+            .collect();
+        assert_eq!(on, [true, false]);
+    }
+
+    /// Between them the two rows hold a badge for every item, each once.
+    #[test]
+    fn the_two_rows_cover_every_nav_item_once() {
+        let items = build_interface_items(&InterfaceSettingsData::default());
+        let mut keys: Vec<String> = badges(&items, "__toggle_nav_tabs")
+            .into_iter()
+            .chain(badges(&items, "__toggle_nav_buttons"))
+            .map(|(_, key, _)| key)
+            .collect();
+        keys.sort();
+        let mut all: Vec<String> = NavItem::ALL
+            .map(|item| item.setting_key().to_string())
+            .to_vec();
+        all.sort();
+        assert_eq!(keys, all);
+    }
+
+    /// The rows sit under the bar's layout and style, above the rows about
+    /// the tabs' order.
+    #[test]
+    fn the_visibility_rows_sit_in_the_navigation_section() {
+        let items = build_interface_items(&InterfaceSettingsData::default());
+        let mode = key_pos(&items, "general.nav_display_mode").expect("display mode row");
+        assert_eq!(key_pos(&items, "__toggle_nav_tabs"), Some(mode + 1));
+        assert_eq!(key_pos(&items, "__toggle_nav_buttons"), Some(mode + 2));
+        // Where the two buttons sit, right under which of them show.
+        assert_eq!(key_pos(&items, "general.nav_menu_at_end"), Some(mode + 3));
+        assert_eq!(
+            key_pos(&items, "general.number_keys_follow_tab_order"),
+            Some(mode + 4)
+        );
     }
 
     /// The MiniPlayer-only "Visible Controls" ToggleSet renders directly after

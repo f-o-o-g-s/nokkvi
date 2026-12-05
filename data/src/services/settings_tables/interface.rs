@@ -7,8 +7,8 @@
 //!
 //! `font_family` is intentionally absent — it routes through `SettingsAction::WriteFontFamily`,
 //! not `handle_settings_general`. The pixel-drag-driven `artwork_column_width_pct`
-//! and the drag-driven `nav_tab_order` are also absent: each has a setter but no
-//! UI dispatch arm.
+//! the drag-driven `nav_tab_order` and the badge-driven `nav_hidden_items` are
+//! also absent: each has a setter but no UI dispatch arm.
 
 use crate::{
     define_settings,
@@ -18,9 +18,9 @@ use crate::{
             ARTWORK_VERTICAL_HEIGHT_PCT_DEFAULT, ARTWORK_VERTICAL_HEIGHT_PCT_MAX,
             ARTWORK_VERTICAL_HEIGHT_PCT_MIN, AUTOHIDE_TOOLBAR_HEIGHT_MAX,
             AUTOHIDE_TOOLBAR_HEIGHT_MIN, ArtworkColumnMode, ArtworkCover, ArtworkStretchFit,
-            CollapsedAppearance, IconSet, NavDisplayMode, NavLayout, ScrollbarVisibility,
-            SeekbarStyle, SlotRowHeight, StripClickAction, StripSeparator, TheaterControls,
-            ToolbarStyle, TrackInfoDisplay,
+            CollapsedAppearance, CoverPaneFit, IconSet, NavDisplayMode, NavLayout,
+            ScrollbarVisibility, SeekbarStyle, SlotRowHeight, StripClickAction, StripSeparator,
+            TheaterControls, ToolbarStyle, TrackInfoDisplay,
         },
         setting_def::Tab,
         settings_data::InterfaceSettingsData,
@@ -95,6 +95,41 @@ define_settings! {
                 ),
                 default: false,
                 read_field: |d| d.number_keys_follow_tab_order,
+            },
+        },
+        LockPaneSizes {
+            key: "general.lock_pane_sizes",
+            value_type: Bool,
+            setter: |mgr, v: bool| mgr.set_lock_pane_sizes(v),
+            toml_apply: |ts, p| p.lock_pane_sizes = ts.lock_pane_sizes,
+            read: |src, out| out.lock_pane_sizes = src.lock_pane_sizes,
+            write: |ps, ts| ts.lock_pane_sizes = ps.lock_pane_sizes,
+            ui_meta: {
+                label: "Lock Pane Sizes",
+                category: "Layout",
+                subtitle: Some(
+                    "On: the gaps between panes resize them only while the layout editor is \
+                     open. Off: drag a gap at any time.",
+                ),
+                default: false,
+                read_field: |d| d.lock_pane_sizes,
+            },
+        },
+        NavMenuAtEnd {
+            key: "general.nav_menu_at_end",
+            value_type: Bool,
+            setter: |mgr, v: bool| mgr.set_nav_menu_at_end(v),
+            toml_apply: |ts, p| p.nav_menu_at_end = ts.nav_menu_at_end,
+            read: |src, out| out.nav_menu_at_end = src.nav_menu_at_end,
+            write: |ps, ts| ts.nav_menu_at_end = ps.nav_menu_at_end,
+            ui_meta: {
+                label: "App Menu Button at End",
+                category: "Navigation",
+                subtitle: Some(
+                    "On: the app menu button sits at the right end of the top bar, or the                      bottom of the sidebar. Off: at the left end, or the top.",
+                ),
+                default: false,
+                read_field: |d| d.nav_menu_at_end,
             },
         },
         TrackInfoDisplaySetting {
@@ -541,6 +576,27 @@ define_settings! {
                 read_field: |d| d.artwork_cover.as_ref(),
             },
         },
+        CoverPaneFitSetting {
+            key: "general.cover_pane_fit",
+            value_type: Enum,
+            setter: |mgr, v: String| mgr.set_cover_pane_fit(CoverPaneFit::from_label(&v)),
+            toml_apply: |ts, p| p.cover_pane_fit = ts.cover_pane_fit,
+            read: |src, out| out.cover_pane_fit = src.cover_pane_fit,
+            write: |ps, ts| ts.cover_pane_fit = ps.cover_pane_fit,
+            ui_meta: {
+                label: "Cover Pane Fit",
+                category: "Artwork Column",
+                subtitle: Some(
+                    "How the Cover and Now Playing panes of a pane layout size the cover, \
+                     whatever the artwork column's mode · Native keeps its shape with the \
+                     backdrop beside it, Crop to Fill fills the pane and cuts off what does \
+                     not fit, Stretch fills it edge to edge · also in the cover's right-click menu",
+                ),
+                default: "Native",
+                options: CoverPaneFit::LABELS,
+                read_field: |d| d.cover_pane_fit.as_ref(),
+            },
+        },
         TheaterControlsSetting {
             key: "general.theater_controls",
             value_type: Enum,
@@ -654,6 +710,39 @@ define_settings! {
             read: |src, out| out.nav_tab_order = src.nav_tab_order.clone(),
             write: |ps, ts| ts.nav_tab_order = ps.nav_tab_order.clone(),
         },
+        // `nav_hidden_items` persists from the Visible Tabs / Visible Buttons
+        // rows and a tab's Hide Tab menu entry (`NavItem`, UI crate). The rows
+        // are hand-written ToggleSets whose badges the UI handles itself.
+        NavHiddenItems {
+            key: "interface.nav_hidden_items",
+            toml_apply: |ts, p| p.nav_hidden_items = ts.nav_hidden_items.clone(),
+            read: |src, out| out.nav_hidden_items = src.nav_hidden_items.clone(),
+            write: |ps, ts| ts.nav_hidden_items = ps.nav_hidden_items.clone(),
+        },
+        // `pane_layout` persists from the layout editor (`LayoutMessage`): a
+        // spec string, no Settings row.
+        PaneLayout {
+            key: "interface.pane_layout",
+            toml_apply: |ts, p| p.pane_layout = ts.pane_layout.clone(),
+            read: |src, out| out.pane_layout = src.pane_layout.clone(),
+            write: |ps, ts| ts.pane_layout = ps.pane_layout.clone(),
+        },
+        // `saved_layouts` persists from the layout editor's Save chip and the
+        // `layout save` verb: `"<name>: <spec>"` entries, no Settings row.
+        SavedLayouts {
+            key: "interface.saved_layouts",
+            toml_apply: |ts, p| p.saved_layouts = ts.saved_layouts.clone(),
+            read: |src, out| out.saved_layouts = src.saved_layouts.clone(),
+            write: |ps, ts| ts.saved_layouts = ps.saved_layouts.clone(),
+        },
+        // `layout_rules` persists from a saved layout's size toggle in the
+        // layout editor and the `layout rule` verb: no Settings row.
+        LayoutRules {
+            key: "interface.layout_rules",
+            toml_apply: |ts, p| p.layout_rules = ts.layout_rules.clone(),
+            read: |src, out| out.layout_rules = src.layout_rules.clone(),
+            write: |ps, ts| ts.layout_rules = ps.layout_rules.clone(),
+        },
     ]
 }
 
@@ -697,6 +786,10 @@ mod tests {
             mini_player_seekbar_style: "Capsule".into(),
             slot_text_links: true,
             number_keys_follow_tab_order: true,
+            nav_tab_order: Vec::new(),
+            nav_hidden_items: Vec::new(),
+            lock_pane_sizes: false,
+            nav_menu_at_end: false,
             scrollbar_visibility: "Always".into(),
             icon_set: "Phosphor".into(),
             font_family: "".into(),
@@ -715,6 +808,7 @@ mod tests {
             artwork_column_mode: "Auto".into(),
             artwork_column_stretch_fit: "Cover".into(),
             artwork_cover: "Show".into(),
+            cover_pane_fit: "Native".into(),
             theater_controls: "Auto-hide".into(),
             theater_window_fullscreen: false,
             artwork_auto_max_pct: 0.40,
@@ -722,19 +816,20 @@ mod tests {
         }
     }
 
-    /// 22 entries get ui_meta — 5 Layout + 5 Slot List (autohide toggle +
+    /// 27 entries get ui_meta — 7 Layout + 5 Slot List (autohide toggle +
     /// collapsed-appearance + hidden-height + grip + scrollbar visibility) +
-    /// 1 Views + 1 Appearance (icon set) + 4 Metadata Strip + 4 Artwork Column
-    /// (mode dropdown + cover art dropdown + auto-max-pct slider +
-    /// vertical-height slider) + 2 Theater (controls + fills the screen). The
+    /// 1 Views + 1 Appearance (icon set) + 2 Player Bar (the two seek bar
+    /// styles) + 4 Metadata Strip + 5 Artwork Column
+    /// (mode dropdown + cover art dropdown + cover pane fit dropdown +
+    /// auto-max-pct slider + vertical-height slider) + 2 Theater (controls + fills the screen). The
     /// mini-player show-volume/show-modes toggles and the 8 ToggleSet sub-keys
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_twenty_six_rows() {
+    fn build_interface_tab_settings_items_emits_twenty_nine_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 26);
+        assert_eq!(entries.len(), 29);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -808,6 +903,38 @@ mod tests {
             ))
         ));
         assert!(!mgr.get_player_settings().strip_show_title);
+    }
+
+    #[test]
+    fn dispatch_interface_cover_pane_fit_persists_via_setter() {
+        use crate::types::player_settings::CoverPaneFit;
+        let (mut mgr, _tmp) = make_test_manager();
+        assert_eq!(
+            mgr.get_player_settings().cover_pane_fit,
+            CoverPaneFit::Native
+        );
+
+        let result = dispatch_interface_tab_setting(
+            "general.cover_pane_fit",
+            SettingValue::Enum {
+                val: "Crop to Fill".to_string(),
+                options: CoverPaneFit::LABELS.to_vec(),
+            },
+            &mut mgr,
+        );
+
+        assert!(matches!(
+            result,
+            Some(Ok(
+                crate::types::settings_side_effect::SettingsSideEffect::None
+            ))
+        ));
+        assert_eq!(mgr.get_player_settings().cover_pane_fit, CoverPaneFit::Crop);
+        // The artwork column's mode is its own setting and stays put.
+        assert_eq!(
+            mgr.get_player_settings().artwork_column_mode,
+            ArtworkColumnMode::default()
+        );
     }
 
     #[test]
@@ -971,7 +1098,10 @@ mod tests {
         assert!(keys.contains(&"general.mini_player_seekbar_style"));
         assert!(keys.contains(&"general.mini_player_show_artwork"));
         assert!(keys.contains(&"general.number_keys_follow_tab_order"));
-        assert_eq!(keys.len(), 38);
+        assert!(keys.contains(&"general.cover_pane_fit"));
+        assert!(keys.contains(&"general.lock_pane_sizes"));
+        assert!(keys.contains(&"general.nav_menu_at_end"));
+        assert_eq!(keys.len(), 41);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated

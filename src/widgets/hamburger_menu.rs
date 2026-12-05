@@ -44,6 +44,8 @@ pub(crate) enum MenuAction {
     /// Turn private mode on or off.
     TogglePrivateMode,
     OpenSettings,
+    /// Open the layout editor (panes, pinned views, presets).
+    EditLayout,
     About,
     /// Close the window to the tray (listed only while the tray icon is on).
     CloseToTray,
@@ -71,6 +73,7 @@ impl MenuAction {
                 }
             }
             Self::OpenSettings => "Settings",
+            Self::EditLayout => "Edit Layout…",
             Self::About => "About",
             Self::CloseToTray => "Close to Tray",
             Self::Quit => "Quit",
@@ -104,6 +107,8 @@ pub(crate) struct HamburgerMenu<Message> {
     /// Whether the menu lists Close to Tray (the tray icon is on).
     close_to_tray: bool,
     /// Icon button chassis width
+    /// Whether the trigger draws nothing itself ([`Self::bare`]).
+    bare: bool,
     button_width: f32,
     /// Icon button chassis height
     button_height: f32,
@@ -131,6 +136,7 @@ impl<Message: Clone> HamburgerMenu<Message> {
             is_light_mode,
             private_mode: false,
             close_to_tray: false,
+            bare: false,
             button_width: 28.0,
             button_height: 28.0,
             icon_size: 18.0,
@@ -144,6 +150,14 @@ impl<Message: Clone> HamburgerMenu<Message> {
     pub(crate) fn chassis(mut self, width: f32, height: f32) -> Self {
         self.button_width = width;
         self.button_height = height;
+        self
+    }
+
+    /// Draw nothing for the trigger: the caller draws its own face under it
+    /// (a Navigation pane's "Menu" row, laid out like the rows around it)
+    /// and this widget is the press target and the menu's anchor over it.
+    pub(crate) fn bare(mut self) -> Self {
+        self.bare = true;
         self
     }
 
@@ -234,6 +248,10 @@ impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for Hambur
     ) {
         use iced::advanced::{Renderer, svg::Renderer as SvgRenderer};
 
+        // A bare trigger is drawn by its caller.
+        if self.bare {
+            return;
+        }
         let bounds = layout.bounds();
 
         // Open = `accent_fill()` filled chrome with `on_accent_fill()` icon
@@ -374,7 +392,11 @@ const GROUPS: Groups = &[
         MenuAction::SwitchAccount,
         MenuAction::TogglePrivateMode,
     ],
-    &[MenuAction::OpenSettings, MenuAction::About],
+    &[
+        MenuAction::OpenSettings,
+        MenuAction::EditLayout,
+        MenuAction::About,
+    ],
     &[MenuAction::Quit],
 ];
 
@@ -385,7 +407,11 @@ const GROUPS_WITH_TRAY: Groups = &[
         MenuAction::SwitchAccount,
         MenuAction::TogglePrivateMode,
     ],
-    &[MenuAction::OpenSettings, MenuAction::About],
+    &[
+        MenuAction::OpenSettings,
+        MenuAction::EditLayout,
+        MenuAction::About,
+    ],
     &[MenuAction::CloseToTray, MenuAction::Quit],
 ];
 
@@ -734,23 +760,24 @@ mod tests {
     #[test]
     fn the_rows_come_in_three_groups() {
         use MenuAction::{
-            About, CloseToTray, OpenSettings, Quit, SwitchAccount, ToggleLightMode,
+            About, CloseToTray, EditLayout, OpenSettings, Quit, SwitchAccount, ToggleLightMode,
             TogglePrivateMode,
         };
         let expected: [&[MenuAction]; 3] = [
             &[ToggleLightMode, SwitchAccount, TogglePrivateMode],
-            &[OpenSettings, About],
+            &[OpenSettings, EditLayout, About],
             &[Quit],
         ];
         assert_eq!(menu_groups(false), expected);
         let expected: [&[MenuAction]; 3] = [
             &[ToggleLightMode, SwitchAccount, TogglePrivateMode],
-            &[OpenSettings, About],
+            &[OpenSettings, EditLayout, About],
             &[CloseToTray, Quit],
         ];
         assert_eq!(menu_groups(true), expected);
         assert_eq!(SwitchAccount.label(false, false), "Switch Account…");
         assert_eq!(CloseToTray.label(false, false), "Close to Tray");
+        assert_eq!(EditLayout.label(false, false), "Edit Layout…");
         assert_eq!(TogglePrivateMode.label(false, false), "Private Mode");
         assert_eq!(TogglePrivateMode.label(false, true), "Leave Private Mode");
     }

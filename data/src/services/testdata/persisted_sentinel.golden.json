@@ -31,7 +31,20 @@
     "radio",
     "queue"
   ],
+  "nav_hidden_items": [
+    "genres",
+    "harbour"
+  ],
   "number_keys_follow_tab_order": true,
+  "pane_layout": "row(62, main, queue)",
+  "saved_layouts": [
+    "Desk: row(62, main, queue)"
+  ],
+  "layout_rules": [
+    "w<=900: Desk"
+  ],
+  "lock_pane_sizes": true,
+  "nav_menu_at_end": true,
   "crossfade_enabled": true,
   "lyrics_enabled": true,
   "lyrics_fetch_online": false,
@@ -244,6 +257,7 @@
   "artwork_column_mode": "always_stretched",
   "artwork_column_stretch_fit": "fill",
   "artwork_cover": "hide_everywhere",
+  "cover_pane_fit": "stretch",
   "theater_controls": "always_hidden",
   "theater_window_fullscreen": true,
   "artwork_column_width_pct": 0.6543,

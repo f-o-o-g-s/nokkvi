@@ -217,6 +217,12 @@ fn policy_table_is_pinned() {
         A::MediaNextTrack,
         A::MediaPreviousTrack,
         A::SwitchAccount,
+        A::FocusPaneLeft,
+        A::FocusPaneRight,
+        A::FocusPaneUp,
+        A::FocusPaneDown,
+        A::NextPaneTab,
+        A::PrevPaneTab,
     ];
     let exit_then_perform = [
         A::SwitchToQueue,
@@ -231,6 +237,7 @@ fn policy_table_is_pinned() {
         A::SwitchToSettings,
         A::FocusSearch,
         A::ToggleBrowsingPanel,
+        A::EditLayout,
         A::CenterOnPlaying,
         A::OpenTrawl,
         A::Roulette,
@@ -480,6 +487,54 @@ fn theater_cover_prefers_blur_only_with_lyrics_then_large_then_mini() {
 }
 
 #[test]
+fn a_lyrics_pane_is_frosted_only_while_no_pane_shows_the_cover() {
+    use nokkvi_data::types::{pane_layout::PaneLayout, player_settings::LyricsBackdropBlur};
+
+    use crate::update::layout::PlayingSurface;
+
+    let mut app = home_app();
+    app.current_view = crate::View::Albums;
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")];
+    app.scrobble.current_song_id = Some("s1".to_string());
+    app.settings.lyrics_mode = LyricsMode::On;
+    app.settings.lyrics_backdrop_blur = LyricsBackdropBlur::Medium;
+    app.playback.playing = true;
+    let sharp = byte_handle(1);
+    let frost = byte_handle(9);
+    let frost_id = frost.id();
+    app.artwork.lyrics_blurred = Some(crate::state::LyricsBlurredCover {
+        album_id: "album_s1".to_string(),
+        source_id: sharp.id(),
+        level: LyricsBackdropBlur::Medium,
+        handle: Some(frost),
+        frosted_ready: true,
+        allocations: Vec::new(),
+    });
+    app.artwork.large_artwork.put("album_s1".to_string(), sharp);
+    let show = |app: &mut crate::Nokkvi, spec: &str| {
+        let _ = app.apply_pane_layout(&PaneLayout::parse(spec).unwrap());
+        app.surface_cover(PlayingSurface::Lyrics).map(Handle::id)
+    };
+
+    // On its own the pane fills with the frosted cover.
+    assert_eq!(show(&mut app, "row(50, main, lyrics)"), Some(frost_id));
+    // Beside the cover itself, a blur of it is a second, worse copy.
+    assert_eq!(
+        show(&mut app, "row(50, main, col(50, cover, lyrics))"),
+        None
+    );
+    assert_eq!(
+        show(&mut app, "row(50, main, col(50, now-playing, lyrics))"),
+        None
+    );
+    // The queue's own artwork panel is not a pane of the layout.
+    assert_eq!(
+        show(&mut app, "row(50, main, col(50, queue, lyrics))"),
+        Some(frost_id)
+    );
+}
+
+#[test]
 fn stopped_queue_shows_sharp_cursor_cover_without_blur() {
     use nokkvi_data::types::player_settings::LyricsBackdropBlur;
 
@@ -503,7 +558,8 @@ fn stopped_queue_shows_sharp_cursor_cover_without_blur() {
     // show even though a matching blur is cached.
     assert!(app.queue_lyrics_panel_data().is_none());
     assert_eq!(
-        app.theater_now_playing_cover().map(Handle::id),
+        app.surface_cover(crate::update::layout::PlayingSurface::Theater)
+            .map(Handle::id),
         Some(sharp_id)
     );
 
@@ -511,7 +567,8 @@ fn stopped_queue_shows_sharp_cursor_cover_without_blur() {
     app.playback.playing = true;
     assert!(app.queue_lyrics_panel_data().is_some());
     assert_ne!(
-        app.theater_now_playing_cover().map(Handle::id),
+        app.surface_cover(crate::update::layout::PlayingSurface::Theater)
+            .map(Handle::id),
         Some(sharp_id)
     );
 }
@@ -533,14 +590,16 @@ fn radio_uses_station_art() {
         icy_url: None,
     });
     assert!(
-        app.theater_now_playing_cover().is_none(),
+        app.surface_cover(crate::update::layout::PlayingSurface::Theater)
+            .is_none(),
         "tower placeholder"
     );
     let mini = byte_handle(3);
     let mini_id = mini.id();
     app.artwork.radio_art.put("radio_1".to_string(), mini);
     assert_eq!(
-        app.theater_now_playing_cover().map(Handle::id),
+        app.surface_cover(crate::update::layout::PlayingSurface::Theater)
+            .map(Handle::id),
         Some(mini_id)
     );
     let large = byte_handle(4);
@@ -549,7 +608,8 @@ fn radio_uses_station_art() {
         .radio_large_art
         .put("radio_1".to_string(), large);
     assert_eq!(
-        app.theater_now_playing_cover().map(Handle::id),
+        app.surface_cover(crate::update::layout::PlayingSurface::Theater)
+            .map(Handle::id),
         Some(large_id)
     );
 }
@@ -558,7 +618,10 @@ fn radio_uses_station_art() {
 fn stopped_empty_queue_yields_none_without_panic() {
     let mut app = home_app();
     let _ = app.enter_theater();
-    assert!(app.theater_now_playing_cover().is_none());
+    assert!(
+        app.surface_cover(crate::update::layout::PlayingSurface::Theater)
+            .is_none()
+    );
     let _ = app.view(iced::window::Id::unique());
 }
 
@@ -987,14 +1050,20 @@ mod cover_art {
 
         crate::theme::set_artwork_cover(ArtworkCover::Show);
         assert!(!crate::Nokkvi::theater_cover_hidden());
-        assert!(app.theater_now_playing_cover().is_some());
+        assert!(
+            app.surface_cover(crate::update::layout::PlayingSurface::Theater)
+                .is_some()
+        );
 
         crate::theme::set_artwork_cover(ArtworkCover::HideInTheater);
         assert!(
             crate::Nokkvi::theater_cover_hidden(),
             "theater hides the cover"
         );
-        assert!(app.theater_now_playing_cover().is_none());
+        assert!(
+            app.surface_cover(crate::update::layout::PlayingSurface::Theater)
+                .is_none()
+        );
 
         crate::theme::set_artwork_cover(ArtworkCover::HideEverywhere);
         assert!(crate::Nokkvi::theater_cover_hidden());

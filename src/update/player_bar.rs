@@ -89,6 +89,7 @@ impl Nokkvi {
             // nothing.
             PlayerBarMessage::SwitchAccount => self
                 .handle_account_picker(crate::widgets::account_picker::AccountPickerMessage::Open),
+            PlayerBarMessage::EditLayout => self.handle_toggle_layout_editor(),
             PlayerBarMessage::About => Task::done(Message::AboutModal(
                 crate::widgets::about_modal::AboutModalMessage::Open,
             )),

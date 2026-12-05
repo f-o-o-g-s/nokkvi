@@ -291,6 +291,61 @@ fn every_menu_divider_separates_two_groups() {
             "radio ({flag}): {radio:?}"
         );
     }
+
+    // The panel menus draw a divider as the lead of a group's first row: a
+    // row is `[divider] row` here, `true` standing for the divider.
+    use nokkvi_data::types::pane_layout::PanelKind;
+
+    use crate::{
+        update::layout::PlayingSurface,
+        widgets::context_menu::{PanelMenuEntry, PanelMenuLead, StripMenuRow, strip_menu_rows},
+    };
+    fn panel_row(entry: &PanelMenuEntry<Message>) -> Vec<bool> {
+        match entry.lead {
+            PanelMenuLead::Divider | PanelMenuLead::Title(_) => vec![true, false],
+            PanelMenuLead::None | PanelMenuLead::Heading(_) => vec![false],
+        }
+    }
+    let mut app = test_app();
+    for mode in nokkvi_data::types::player_settings::VisualizationMode::ALL {
+        app.settings.visualization_mode = mode;
+        for surface in [
+            PlayingSurface::Theater,
+            PlayingSurface::NowPlaying,
+            PlayingSurface::Cover,
+            PlayingSurface::Visualizer,
+            PlayingSurface::Lyrics,
+        ] {
+            let rows: Vec<bool> = app
+                .playing_panel_menu(surface, true)
+                .iter()
+                .flat_map(panel_row)
+                .collect();
+            assert!(
+                dividers_are_clean(&rows, |divider| *divider),
+                "{surface:?} panel in {mode:?}: {rows:?}"
+            );
+        }
+    }
+    // The Metadata Strip pane: the strip's song actions, then its settings.
+    for (is_radio, has_local_path) in [(false, false), (false, true), (true, false)] {
+        let rows: Vec<bool> = strip_menu_rows(
+            is_radio,
+            has_local_path,
+            app.pane_setting_menu(PanelKind::MetadataStrip),
+        )
+        .iter()
+        .flat_map(|row| match row {
+            StripMenuRow::Action(StripContextEntry::Separator) => vec![true],
+            StripMenuRow::Action(_) => vec![false],
+            StripMenuRow::Setting(entry) => panel_row(entry),
+        })
+        .collect();
+        assert!(
+            rows.len() > 10 && dividers_are_clean(&rows, |divider| *divider),
+            "metadata strip pane (radio {is_radio}): {rows:?}"
+        );
+    }
 }
 
 #[test]

@@ -130,7 +130,7 @@ impl Nokkvi {
     }
 
     pub(crate) fn handle_genres(&mut self, msg: views::GenresMessage) -> Task<Message> {
-        if let Some(task) = crate::update::dispatch_view_chrome(self, &msg, crate::View::Genres) {
+        if let Some(task) = crate::update::dispatch_view_chrome(self, &msg, View::Genres) {
             return task;
         }
         // Capture child album ids before consuming `msg` so we can fan out
@@ -199,6 +199,7 @@ impl Nokkvi {
                 // add, so it runs before the play prologue.
                 let genre_ref = &genre;
                 if let Some(task) = self.redirect_play_to_queue_in_browsing_panel(
+                    View::Genres,
                     |app| {
                         let label = format!("Added '{}' to queue", genre_ref.name);
                         let genre = genre_ref.clone();
@@ -242,7 +243,7 @@ impl Nokkvi {
                 let shuffle = self.activate_shuffle_directive(force, false);
                 return self.queue_play_task(
                     move |shell| async move { shell.play_genre(&genre, shuffle).await },
-                    || Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+                    || Message::Navigation(NavigationMessage::QueueAfterPlay),
                     "Failed to play genre".into(),
                 );
             }
@@ -258,7 +259,7 @@ impl Nokkvi {
                     .common
                     .slot_list
                     .clear_selection_indices_only();
-                return self.play_selection_task(payload, force);
+                return self.play_selection_task(View::Genres, payload, force);
             }
             GenresAction::AddBatchToQueue(payload) => {
                 return self.add_or_insert_batch_to_queue_task(payload);
@@ -266,7 +267,7 @@ impl Nokkvi {
             GenresAction::PlayAlbum(album_id, force) => {
                 // Browsing panel: redirect play → add to queue, before the
                 // play prologue since it is an add.
-                if self.library_play_adds_to_queue() {
+                if self.library_play_adds_to_queue(View::Genres) {
                     let name = self
                         .genres_page
                         .expansion
@@ -283,7 +284,7 @@ impl Nokkvi {
                 let shuffle = self.activate_shuffle_directive(force, false);
                 return self.queue_play_task(
                     move |shell| async move { shell.play_album(&album_id, shuffle).await },
-                    || Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+                    || Message::Navigation(NavigationMessage::QueueAfterPlay),
                     "Failed to play album from genre".into(),
                 );
             }

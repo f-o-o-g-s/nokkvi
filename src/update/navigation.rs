@@ -8,9 +8,14 @@ use tracing::{debug, error, info, warn};
 
 use crate::{
     Nokkvi, Screen, View,
-    app_message::{LoginFailure, LoginProgress, Message, NavigationMessage, PlaybackMessage},
+    app_message::{
+        LoginFailure, LoginProgress, Message, NavigationMessage, OpenMenu, PlaybackMessage,
+    },
     services, views,
-    widgets::{self, nav_bar::NavTabOrder},
+    widgets::{
+        self,
+        nav_bar::{NavFocus, NavHidden, NavItem, NavTabOrder, ShownTabs},
+    },
 };
 
 // === pending-expand helpers ===
@@ -103,6 +108,18 @@ pub(crate) fn prime_expand_target(app: &mut Nokkvi, pending: crate::state::Pendi
     }
     app.pending_expand.center_only = false;
     app.pending_expand.target = Some(pending);
+}
+
+/// What a view switch does about a view opened over the panes of a layout
+/// without a main pane (`LayoutState::main_zoomed`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ZoomRule {
+    /// The user asked for the view: it opens over the panes when it has no
+    /// pane of its own and the layout no main pane.
+    Open,
+    /// A way back from Settings or the playlist editor, or into the editor:
+    /// the window shows what it showed before.
+    Keep,
 }
 
 // === login tail ===
@@ -304,22 +321,141 @@ impl Nokkvi {
         NavTabOrder::from_keys(&self.settings.nav_tab_order)
     }
 
-    /// The order the number keys follow, `None` while each keeps its view
-    /// ("Number Keys Follow Tab Order", off by default).
-    pub(crate) fn tab_numbers(&self) -> Option<NavTabOrder> {
-        self.settings
-            .number_keys_follow_tab_order
-            .then(|| self.nav_tab_order())
+    /// The nav items the user hid, read from `settings.nav_hidden_items`.
+    pub(crate) fn nav_hidden(&self) -> NavHidden {
+        NavHidden::from_keys(&self.settings.nav_hidden_items)
     }
 
-    /// Move a dragged nav tab to index `to` and persist the new order.
+    /// The tabs both bars draw, in order: the user's order less the hidden
+    /// tabs.
+    pub(crate) fn shown_tabs(&self) -> ShownTabs {
+        self.nav_tab_order().shown(&self.nav_hidden())
+    }
+
+    /// The items the keyboard highlight walks (Focus Navigation): the shown
+    /// tabs, then the Harbour button while it shows.
+    pub(crate) fn nav_focus_ring(&self) -> Vec<NavFocus> {
+        NavFocus::ring(&self.shown_tabs(), &self.nav_hidden())
+    }
+
+    /// The tabs the number keys count, `None` while each key keeps its view
+    /// ("Number Keys Follow Tab Order", off by default): the tabs on screen,
+    /// so `1` is the first tab that shows.
+    pub(crate) fn tab_numbers(&self) -> Option<ShownTabs> {
+        self.settings
+            .number_keys_follow_tab_order
+            .then(|| self.shown_tabs())
+    }
+
+    /// Move a dragged nav tab to index `to` among the tabs on screen and
+    /// persist the new order.
     fn handle_move_nav_tab(&mut self, tab: widgets::NavView, to: usize) {
         let current = self.nav_tab_order();
-        let order = current.moved(tab, to);
+        let order = current.moved_shown(tab, to, &self.nav_hidden());
         if order != current {
             debug!(" [NAV] {tab:?} moved to {to}: {:?}", order.views());
             self.save_nav_tab_order(order);
         }
+    }
+
+    /// A nav item's right-click menu entry (a tab's, the Harbour button's):
+    /// hide it wherever the navigation is drawn and say where it comes back
+    /// from (the menu has no way to show it again).
+    fn handle_hide_nav_item(&mut self, item: NavItem) {
+        self.set_nav_item_hidden(item, true);
+        let what = match item {
+            NavItem::Tab(_) => format!("{} tab", item.label()),
+            NavItem::Harbour => format!("{} button", item.label()),
+            NavItem::Libraries => item.label().to_string(),
+        };
+        self.toast_info(format!(
+            "{what} hidden. Show it again in Settings → Interface → Navigation."
+        ));
+    }
+
+    /// Move a nav item dragged in a Navigation pane (a tab, or Harbour) to
+    /// index `to` among the items the pane draws, and persist the new order.
+    fn handle_move_nav_item(&mut self, item: NavFocus, to: usize) {
+        let current = self.nav_tab_order();
+        let order = current.moved_item(item, to, &self.nav_hidden());
+        if order != current {
+            debug!(" [NAV] {item:?} moved to {to}: {:?}", order.keys());
+            self.save_nav_tab_order(order);
+        }
+    }
+
+    /// A nav button's "Move to Other End". The app menu's flips the setting
+    /// that says which end it sits at, through the Settings row's own path;
+    /// Harbour's moves it to the other end of the order (before every tab,
+    /// or after them all).
+    pub(crate) fn handle_move_nav_button(
+        &mut self,
+        button: crate::widgets::nav_bar::NavButton,
+    ) -> Task<Message> {
+        use crate::{views::settings::items::SettingValue, widgets::nav_bar::NavButton};
+        self.open_menu = None;
+        match button {
+            NavButton::Menu => self.handle_settings_general(
+                "general.nav_menu_at_end".to_string(),
+                SettingValue::Bool(!self.settings.nav_menu_at_end),
+            ),
+            NavButton::Harbour => {
+                let order = self.nav_tab_order();
+                let leads = order.harbour_leads(&self.nav_hidden());
+                self.save_nav_tab_order(order.with_harbour_leading(!leads));
+                Task::none()
+            }
+        }
+    }
+
+    /// Let go of what hung from a nav item the navigation no longer draws:
+    /// its open menu (the item's own on a bar or in a Navigation pane, which
+    /// is how Hide closes itself; the library picker's popover) and the
+    /// keyboard highlight, which has nowhere to sit. Runs wherever the
+    /// hidden items change: `set_nav_item_hidden` and a settings load (a
+    /// config.toml edit).
+    pub(crate) fn settle_hidden_nav_items(&mut self) {
+        let hidden = self.nav_hidden();
+        let menu_left = match &self.open_menu {
+            // An item's own menu (on a bar, in a Navigation pane) goes with
+            // the item.
+            Some(OpenMenu::Context { id, .. }) => {
+                id.nav_item().is_some_and(|item| hidden.hides(item))
+            }
+            Some(OpenMenu::LibrarySelector { .. }) => hidden.hides(NavItem::Libraries),
+            _ => false,
+        };
+        if menu_left {
+            self.open_menu = None;
+        }
+        if self
+            .nav_focus
+            .is_some_and(|focus| !self.nav_focus_ring().contains(&focus))
+        {
+            self.nav_focus = None;
+        }
+    }
+
+    /// Show or hide one nav item in both bars and persist the choice
+    /// (`nav_hidden_items`): a badge of the Visible Tabs / Visible Buttons
+    /// rows, or a tab's Hide Tab menu entry.
+    pub(crate) fn set_nav_item_hidden(&mut self, item: NavItem, hidden: bool) {
+        let current = self.nav_hidden();
+        let next = current.with(item, hidden);
+        if next == current {
+            return;
+        }
+        debug!(" [NAV] {item:?} hidden: {hidden}");
+        let keys = next.keys();
+        self.settings.nav_hidden_items.clone_from(&keys);
+        self.settle_hidden_nav_items();
+        // The Visible Tabs / Visible Buttons badges show the choice, and the
+        // Hotkeys rows name the tabs the number keys count.
+        self.settings_page.config_dirty = true;
+        self.refresh_settings_entries_if_dirty();
+        self.shell_spawn("persist_nav_hidden_items", move |shell| async move {
+            shell.settings().set_nav_hidden_items(keys).await
+        });
     }
 
     /// Whether `key` is the Escape that just dropped a dragged tab back, so it
@@ -376,10 +512,20 @@ impl Nokkvi {
                 self.handle_move_nav_tab(tab, to);
                 Task::none()
             }
+            NavigationMessage::MoveNavItem { item, to } => {
+                self.handle_move_nav_item(item, to);
+                Task::none()
+            }
             NavigationMessage::TabDragCancelled => {
                 self.tab_drag_took_escape = true;
                 Task::none()
             }
+            NavigationMessage::HideNavItem(item) => {
+                self.handle_hide_nav_item(item);
+                Task::none()
+            }
+            NavigationMessage::MoveNavButton(button) => self.handle_move_nav_button(button),
+            NavigationMessage::QueueAfterPlay => self.handle_queue_after_play(),
             NavigationMessage::NavigateAndFilter {
                 view,
                 filter,
@@ -556,7 +702,21 @@ impl Nokkvi {
         // The gear button, a strip click and every other mouse route that
         // switches the view must never do it invisibly behind Theater Mode.
         let exit_theater = self.exit_theater();
-        Task::batch([exit_theater, self.switch_view_inner(view)])
+        // A layout without a main pane opens a view that has no pane over
+        // the panes; its tab (or key) pressed again gives them back.
+        if self.main_view_zoomed() && view == self.current_view {
+            return Task::batch([exit_theater, self.unzoom_main_view()]);
+        }
+        Task::batch([exit_theater, self.switch_view_inner(view, ZoomRule::Open)])
+    }
+
+    /// Go back to `view` from a surface that covered everything (Settings,
+    /// the playlist editor): what the window showed before comes back as it
+    /// was, a view opened over the panes still over them and the panes of a
+    /// layout without a main pane still the panes.
+    pub(crate) fn return_to_view(&mut self, view: View) -> Task<Message> {
+        let exit_theater = self.exit_theater();
+        Task::batch([exit_theater, self.switch_view_inner(view, ZoomRule::Keep)])
     }
 
     /// Show the playlist editor for the session just installed in
@@ -574,10 +734,14 @@ impl Nokkvi {
         } else {
             self.current_view
         };
-        self.switch_view_inner(View::PlaylistEditor)
+        self.switch_view_inner(View::PlaylistEditor, ZoomRule::Keep)
     }
 
-    fn switch_view_inner(&mut self, view: View) -> Task<Message> {
+    fn switch_view_inner(&mut self, view: View, zoom: ZoomRule) -> Task<Message> {
+        // What the switch brings on screen besides `view` loads too: leaving
+        // Settings uncovers every pane of the layout at once.
+        let before = self.on_screen();
+        let was_zoomed = self.split_zoomed();
         // Close any open overlay menu — its anchor (cursor position, trigger
         // bounds) is tied to the previous view's layout.
         self.open_menu = None;
@@ -595,17 +759,6 @@ impl Nokkvi {
         // within-list drag (floating ghost + edge auto-scroll) on the same edge.
         self.clear_stranded_within_list_drag();
 
-        // Cancel any in-progress roulette when leaving its host view —
-        // continuing the spin on a different view's slot list would scroll
-        // through unrelated rows and dispatch a play action against an
-        // index that no longer corresponds to anything visible.
-        if self
-            .roulette
-            .as_ref()
-            .is_some_and(|state| state.view != view)
-        {
-            self.cancel_roulette_restoring_offset();
-        }
         // Save current view before entering Settings so we can restore it on close
         if view == View::Settings && self.current_view != View::Settings {
             self.pre_settings_view = self.current_view;
@@ -622,33 +775,90 @@ impl Nokkvi {
         } else {
             view
         };
-        // Cancel any in-flight find-and-expand chain when navigating away
-        // from its host view. PendingExpand::host_view() collapses the
-        // per-kind logic — top-pane chains host on Albums/Artists/Genres,
-        // browsing-pane chains all host on Queue (the panel is destroyed
-        // when leaving Queue).
+        // Play view select SFX for tab/hotkey switching
+        self.sfx_engine.play(audio::SfxType::ViewSelect);
+        self.current_view = view;
+        // A view kept as a tab of a pane comes up in that pane.
+        self.reveal_view_tab(view);
+        // In a layout without a main pane a view with no pane of its own
+        // takes the largest view pane, which becomes the main pane
+        // (`adopt_main_pane`), and opens over the panes only where no pane
+        // can take that role; a view with a pane only takes the keyboard.
+        // Settings and the playlist editor cover everything and leave the
+        // flag for the way back.
+        let mut adopted = false;
+        if zoom == ZoomRule::Open && crate::state::pane_view_of(view).is_some() {
+            let homeless = !self.layout.has_main() && !self.layout.is_pinned(view);
+            adopted = homeless && self.adopt_main_pane();
+            self.layout.main_zoomed = homeless && !adopted;
+        }
+        self.close_zoomed_split(was_zoomed);
+        if adopted {
+            // The panes changed: settled and saved as an edit is, which
+            // also loads the view the main pane now shows.
+            let changed = self.pane_layout_changed(&before);
+            let ring = self.show_focus_ring();
+            return Task::batch([changed, ring]);
+        }
+        // With panes up, a view that is not pinned opens in the main pane; a
+        // pinned one only took the keyboard. Either way the browsing panel's
+        // tab must not show a view that is now on screen elsewhere.
+        self.sync_main_view();
+        // A roulette spin or a find-and-expand chain on a list the switch
+        // took off screen stops with it. One that runs in a pane which stays
+        // on screen keeps going.
+        self.stop_work_on_hidden_lists();
+        let reconcile = self.reconcile_browsing_tab();
+        let uncovered = self.came_on_screen_task(&before, Some(view));
+        // A nav tab's click can move the keyboard to another pane.
+        let ring = self.show_focus_ring();
+        Task::batch([reconcile, uncovered, ring, self.view_entered_task(view)])
+    }
+
+    /// Stop the work that follows a list which is no longer on screen: a
+    /// roulette spin (continuing it would scroll rows nobody sees and play
+    /// one of them on the next Enter), a find-and-expand chain, and the
+    /// top-pin a chain leaves behind. Runs wherever a view can leave the
+    /// screen: a view switch and a pane-layout change.
+    ///
+    /// `PendingExpand::host_view()` names where a chain shows its result:
+    /// top-pane chains host on Albums / Artists / Genres / Songs,
+    /// browsing-pane chains on Queue (the panel shows only beside it).
+    pub(crate) fn stop_work_on_hidden_lists(&mut self) {
+        if self
+            .roulette
+            .as_ref()
+            .is_some_and(|state| !self.view_on_screen(state.view))
+        {
+            self.cancel_roulette_restoring_offset();
+        }
         if let Some(host_view) = self.pending_expand.target.as_ref().map(|p| p.host_view())
-            && view != host_view
+            && !self.view_on_screen(host_view)
         {
             self.cancel_pending_expand();
         }
         // The top-pin can outlive the target by the brief window between
-        // try_resolve_*  consuming the target and TracksLoaded/AlbumsLoaded
-        // re-pinning. Drop it on the same navigate-away condition.
+        // try_resolve_* consuming the target and TracksLoaded/AlbumsLoaded
+        // re-pinning. Drop it on the same condition.
         if let Some(pin) = self.pending_expand.top_pin.as_ref() {
             let host_view = match pin {
                 crate::state::PendingTopPin::Album(_) => View::Albums,
                 crate::state::PendingTopPin::Artist(_) => View::Artists,
                 crate::state::PendingTopPin::Genre(_) => View::Genres,
             };
-            let in_browsing_pane = self.browsing_panel.is_some() && view == View::Queue;
-            if view != host_view && !in_browsing_pane {
+            let in_browsing_pane =
+                self.browsing_panel.is_some() && self.view_on_screen(View::Queue);
+            if !self.view_on_screen(host_view) && !in_browsing_pane {
                 self.pending_expand.top_pin = None;
             }
         }
-        // Play view select SFX for tab/hotkey switching
-        self.sfx_engine.play(audio::SfxType::ViewSelect);
-        self.current_view = view;
+    }
+
+    /// What a view loads as it comes on screen: its first page when it has
+    /// none, a fresh Harbour, the queue, and the artwork of the rows it shows.
+    /// A view switch runs it for the view switched to, and a pane-layout
+    /// change for every view the change put on screen.
+    pub(crate) fn view_entered_task(&mut self, view: View) -> Task<Message> {
         match view {
             View::Albums if self.library.albums.is_empty() => Task::done(Message::LoadAlbums),
             View::Artists if self.library.artists.is_empty() => Task::done(Message::LoadArtists),
@@ -661,7 +871,7 @@ impl Nokkvi {
                 Task::done(Message::LoadRadioStations)
             }
             // Harbour's artwork warm-up is loader-driven, not slot-list-viewport
-            // driven, so it doesn't join the `prefetch_viewport_artwork` group
+            // driven, so it doesn't join the `prefetch_view_artwork` group
             // below — it re-warms explicitly on every entry instead (the LRUs
             // may have evicted its covers while the user browsed other views;
             // every warm is cache/pending/failed-gated, so a warm cache re-runs
@@ -726,14 +936,31 @@ impl Nokkvi {
             | View::Songs
             | View::Genres
             | View::Playlists
-            | View::Radios => self.prefetch_viewport_artwork(),
+            | View::Radios => self.prefetch_view_artwork(view),
         }
+    }
+
+    /// A play replaced the queue ([`NavigationMessage::QueueAfterPlay`]).
+    /// The Queue view takes the screen as it always did, except where the
+    /// pane layout already shows it beside the view the play came from: then
+    /// nothing moves, and the queue only reloads.
+    pub(crate) fn handle_queue_after_play(&mut self) -> Task<Message> {
+        // A queue kept behind another tab of its pane stays there too: the
+        // tab that is up was the user's pick, and a play is no reason to
+        // flip it.
+        if self.layout_active()
+            && (self.view_on_screen(View::Queue) || self.layout.is_pinned(View::Queue))
+            && self.current_view != View::Queue
+        {
+            return Task::done(Message::LoadQueue);
+        }
+        self.handle_switch_view(View::Queue)
     }
 
     /// Close Settings and return to the view that was active before Settings was opened.
     pub(crate) fn handle_close_settings(&mut self) -> Task<Message> {
         let target = self.pre_settings_view;
-        self.handle_switch_view(target)
+        self.return_to_view(target)
     }
 
     pub(crate) fn handle_login(&mut self, login_msg: views::LoginMessage) -> Task<Message> {

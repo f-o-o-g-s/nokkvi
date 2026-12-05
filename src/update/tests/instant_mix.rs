@@ -433,7 +433,7 @@ fn the_landing_goes_to_the_queue_only_while_the_user_stayed() {
     assert_eq!(toast.level, ToastLevel::Success);
     assert!(matches!(
         *next,
-        Message::Navigation(NavigationMessage::SwitchView(View::Queue))
+        Message::Navigation(NavigationMessage::QueueAfterPlay)
     ));
 
     let moved_on = ticket.landed_message(View::Settings, false);

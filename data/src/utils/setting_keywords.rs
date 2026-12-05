@@ -152,6 +152,29 @@ keyword_table! {
         "hotkey.shuffle_play" => &["random", "randomize", "mix"],
         "hotkey.focus_navigation" => &["tv remote", "d-pad", "tabs", "menu button", "views"],
         "hotkey.toggle_browsing_panel" => &["split view", "side by side", "browser", "panel"],
+        "hotkey.edit_layout" => &[
+            "panes",
+            "panels",
+            "split",
+            "tiling",
+            "customize",
+            "arrange",
+            "presets",
+            "sidebar",
+        ],
+        "hotkey.focus_pane_left"
+        | "hotkey.focus_pane_right"
+        | "hotkey.focus_pane_up"
+        | "hotkey.focus_pane_down" => &["switch pane", "move focus", "tiling", "panels", "split"],
+        "hotkey.next_pane_tab" | "hotkey.prev_pane_tab" => &[
+            "cycle tabs",
+            "switch tab",
+            "tab stack",
+            "panels",
+            "lyrics",
+            "cover",
+            "visualizer",
+        ],
         "hotkey.center_playing" => &["scroll to", "jump to current", "find playing", "locate"],
         "hotkey.focus_search" => &["find", "filter", "query", "type"],
         "hotkey.settings_category_next" | "hotkey.settings_category_prev" => {
@@ -242,6 +265,56 @@ keyword_table! {
             &["hotkeys", "shortcuts", "digits", "position", "workspace", "rearrange"]
         },
         "__reset_tab_order" => &["rearrange", "reorder", "move tabs", "sort tabs", "default order"],
+        // The badges are fields INSIDE these ToggleSets (a tab each; the
+        // Harbour button and the library picker), so their words live here.
+        "__toggle_nav_tabs" => &[
+            "hide tab",
+            "show tab",
+            "remove tab",
+            "hidden tabs",
+            "declutter",
+            "queue albums artists songs genres playlists radio",
+        ],
+        "__toggle_nav_buttons" => &[
+            "hide harbour",
+            "move harbour",
+            "harbour position",
+            "home button",
+            "longship",
+            "boat",
+            "library selector",
+            "library filter",
+            "music folders",
+            "multi-library",
+        ],
+        "general.nav_menu_at_end" => &[
+            "hamburger",
+            "menu position",
+            "move menu button",
+            "right side",
+            "bottom of sidebar",
+        ],
+        "general.lock_pane_sizes" => &[
+            "resize panes",
+            "divider",
+            "splitter",
+            "drag gap",
+            "pane width",
+            "freeze layout",
+            "accidental resize",
+        ],
+        "__edit_layout" => &[
+            "panes",
+            "panels",
+            "split",
+            "tiling",
+            "customize",
+            "arrange",
+            "presets",
+            "sidebar",
+            "blank canvas",
+            "now playing",
+        ],
         "general.slot_row_height" => &["compact", "spacing", "list density"],
         "general.horizontal_volume" => &["volume layout", "slider orientation"],
         "general.seekbar_style" | "general.mini_player_seekbar_style" => &[
@@ -303,6 +376,15 @@ keyword_table! {
             "full screen",
             "immersive",
             "fullscreen player",
+        ],
+        "general.cover_pane_fit" => &[
+            "cover pane",
+            "now playing pane",
+            "stretch cover",
+            "crop cover",
+            "aspect ratio",
+            "fill pane",
+            "layout",
         ],
         "general.artwork_cover" => &[
             "hide cover",

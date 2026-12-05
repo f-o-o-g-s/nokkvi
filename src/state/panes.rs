@@ -51,6 +51,10 @@ pub struct CrossPaneDragUi {
     pub pressed_item: Option<usize>,
     /// Snapshotted selection count at press time. 1 = single item, >1 = batch.
     pub selection_count: usize,
+    /// The list the press picked its row from, when that is a library pane of
+    /// the pane layout and not the browsing panel's active tab (`None`: the
+    /// tab, as before panes). Set by every press, read until the drop.
+    pub source: Option<crate::views::BrowsingView>,
     /// Pending queue insertion position for cross-pane drag drop.
     /// Set by `handle_cross_pane_drag_released` before dispatching the
     /// `AddCenterToQueue` message; consumed by the update handler to
@@ -68,6 +72,7 @@ impl Default for CrossPaneDragUi {
             press_origin: None,
             pressed_item: None,
             selection_count: 1,
+            source: None,
             pending_queue_insert_position: None,
         }
     }
@@ -112,6 +117,7 @@ mod tests {
             press_origin: Some(iced::Point::new(1.0, 2.0)),
             pressed_item: Some(7),
             selection_count: 4,
+            source: None,
             pending_queue_insert_position: Some(5),
         };
 

@@ -11,7 +11,7 @@ use crate::{
     types::{
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
-            CollapsedAppearance, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
+            CollapsedAppearance, CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
             LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsWordHighlight,
             NavDisplayMode, NavLayout, NormalizationLevel, RatingReminderTrigger, RoundedMode,
             ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification, StreamFormat,
@@ -80,6 +80,8 @@ pub struct TomlSettings {
     #[serde(default)]
     pub artwork_cover: ArtworkCover,
     #[serde(default)]
+    pub cover_pane_fit: CoverPaneFit,
+    #[serde(default)]
     pub theater_controls: TheaterControls,
     #[serde(default)]
     pub theater_window_fullscreen: bool,
@@ -139,8 +141,24 @@ pub struct TomlSettings {
     /// The nav tabs' order (tab keys); empty = the built-in order.
     #[serde(deserialize_with = "deserialize_string_list_lenient")]
     pub nav_tab_order: Vec<String>,
+    /// The nav items the bars leave out (tab keys, `harbour`, `libraries`);
+    /// empty = everything shows.
+    #[serde(deserialize_with = "deserialize_string_list_lenient")]
+    pub nav_hidden_items: Vec<String>,
     /// Whether 1 to 7 open the tab in that place instead of a fixed view.
     pub number_keys_follow_tab_order: bool,
+    /// The window's pane layout as a spec; empty = the main view alone.
+    pub pane_layout: String,
+    /// The layouts saved under a name, one `"<name>: <spec>"` entry each.
+    #[serde(deserialize_with = "deserialize_string_list_lenient")]
+    pub saved_layouts: Vec<String>,
+    /// Which saved layout a window size asks for: `"w<=900: Name"` entries.
+    #[serde(deserialize_with = "deserialize_string_list_lenient")]
+    pub layout_rules: Vec<String>,
+    /// Whether the gaps between panes resize them only in the layout editor.
+    pub lock_pane_sizes: bool,
+    /// Whether the app menu button sits at the navigation's end.
+    pub nav_menu_at_end: bool,
     pub horizontal_volume: bool,
     /// Whether the view-header toolbar auto-hides to a thin line until hovered
     /// or a sort/search shortcut is used (default false). Missing keys fill from
@@ -426,6 +444,7 @@ impl Default for TomlSettings {
             artwork_column_mode: ArtworkColumnMode::default(),
             artwork_column_stretch_fit: ArtworkStretchFit::default(),
             artwork_cover: ArtworkCover::default(),
+            cover_pane_fit: CoverPaneFit::default(),
             theater_controls: TheaterControls::default(),
             theater_window_fullscreen: false,
             artwork_column_width_pct: default_artwork_column_width_pct(),
@@ -447,7 +466,13 @@ impl Default for TomlSettings {
             scrollbar_visibility: ScrollbarVisibility::default(),
             icon_set: IconSet::default(),
             nav_tab_order: Vec::new(),
+            nav_hidden_items: Vec::new(),
             number_keys_follow_tab_order: false,
+            pane_layout: String::new(),
+            saved_layouts: Vec::new(),
+            layout_rules: Vec::new(),
+            lock_pane_sizes: false,
+            nav_menu_at_end: false,
             horizontal_volume: false,
             autohide_toolbar: false,
             autohide_toolbar_height: 4,
@@ -614,6 +639,31 @@ mod tests {
             let text = format!("crossfade_duration_secs = 11\nnav_tab_order = {written}\n");
             let parsed: TomlSettings = toml::from_str(&text).expect(written);
             assert_eq!(parsed.nav_tab_order, read, "{written}");
+            assert_eq!(parsed.crossfade_duration_secs, 11, "{written}");
+        }
+    }
+
+    /// The same for `nav_hidden_items`: a wrongly typed list hides nothing,
+    /// a wrongly typed entry is skipped, and an unknown key is kept as text
+    /// for the UI to drop (it knows the items).
+    #[test]
+    fn a_wrongly_typed_hidden_list_keeps_the_rest_of_the_section() {
+        for (written, read) in [
+            ("\"radio, queue\"", vec![]),
+            ("true", vec![]),
+            ("7", vec![]),
+            ("[1, 2]", vec![]),
+            ("[\"radio\", 3, false]", vec!["radio"]),
+            ("[\"harbour\", \"bogus\"]", vec!["harbour", "bogus"]),
+            ("[\"radio\", \"libraries\"]", vec!["radio", "libraries"]),
+        ] {
+            let text = format!(
+                "crossfade_duration_secs = 11\nnav_hidden_items = {written}\n\
+                 nav_tab_order = [\"songs\"]\n"
+            );
+            let parsed: TomlSettings = toml::from_str(&text).expect(written);
+            assert_eq!(parsed.nav_hidden_items, read, "{written}");
+            assert_eq!(parsed.nav_tab_order, ["songs"], "{written}");
             assert_eq!(parsed.crossfade_duration_secs, 11, "{written}");
         }
     }

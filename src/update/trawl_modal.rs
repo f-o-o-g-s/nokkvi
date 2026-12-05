@@ -183,7 +183,7 @@ impl Nokkvi {
             TrawlModalMessage::PlayMixPlayed => {
                 self.trawl.modal = None;
                 Task::done(Message::Navigation(
-                    crate::app_message::NavigationMessage::SwitchView(crate::View::Queue),
+                    crate::app_message::NavigationMessage::QueueAfterPlay,
                 ))
             }
             TrawlModalMessage::AddMixToQueue => {

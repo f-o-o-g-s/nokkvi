@@ -28,7 +28,14 @@ impl Nokkvi {
     /// outlive the split view (another nav view), so the split view being up
     /// is part of the test. Every pane-aware resolver below starts here.
     pub(crate) fn focused_browsing_tab(&self) -> Option<views::BrowsingView> {
-        if self.split_view_active() && self.pane_focus == crate::state::PaneFocus::Browser {
+        // With panes up the split view can be on screen while the keyboard
+        // steers another pane: the browser has the keys only from the pane
+        // the split is in (the queue's, or the editor).
+        let on_split_host = matches!(self.current_view, View::Queue | View::PlaylistEditor);
+        if on_split_host
+            && self.split_view_active()
+            && self.pane_focus == crate::state::PaneFocus::Browser
+        {
             self.browsing_panel.as_ref().map(|panel| panel.active_view)
         } else {
             None
@@ -851,6 +858,22 @@ impl Nokkvi {
         // Look up the key event against the user's hotkey config once — reused
         // by the modal-open guard below and the final dispatch.
         let resolved_action = self.resolve_hotkey(&key, unnamed, modifiers);
+        // A Ctrl chord a text field took for itself stays the field's: the
+        // pane-focus keys default to Ctrl+Arrow, which in a search box jumps
+        // a word, and must not move the keyboard to another pane as well.
+        if status == iced::event::Status::Captured
+            && resolved_action.is_some_and(|action| {
+                matches!(
+                    action,
+                    HotkeyAction::FocusPaneLeft
+                        | HotkeyAction::FocusPaneRight
+                        | HotkeyAction::FocusPaneUp
+                        | HotkeyAction::FocusPaneDown
+                )
+            })
+        {
+            return Task::none();
+        }
         let resolved = resolved_action.map(crate::hotkeys::action_to_message);
 
         // The modal on top owns the keyboard (`ActiveModal::STACK`). One
@@ -970,6 +993,16 @@ impl Nokkvi {
                 }
                 Some(crate::update::theater::TheaterKeyPolicy::Passthrough) | None => {}
             }
+        }
+
+        // The panes are up and none shows the focused view (a layout without
+        // a main pane): a key aimed at that view's list does nothing. A
+        // modal on top keeps its own keys (the gate above).
+        if top_modal.is_none()
+            && resolved_action.is_some_and(crate::update::layout::needs_a_drawn_list)
+            && !self.keyboard_has_list()
+        {
+            return Task::none();
         }
 
         // Dispatch the resolved hotkey (Escape + allowed picker nav fall here).

@@ -35,7 +35,7 @@ use crate::{
 // =============================================================================
 
 /// Values longer than this (in chars) get truncated and a chevron toggle.
-const LONG_VALUE_THRESHOLD: usize = 120;
+pub(crate) const LONG_VALUE_THRESHOLD: usize = 120;
 /// How many chars to show when a long value is collapsed.
 const TRUNCATED_LENGTH: usize = 120;
 
@@ -118,7 +118,7 @@ impl InfoModalState {
 }
 
 /// Truncate a string to at most `max_chars` characters, breaking at a word boundary.
-fn truncate_to_word_boundary(s: &str, max_chars: usize) -> &str {
+pub(crate) fn truncate_to_word_boundary(s: &str, max_chars: usize) -> &str {
     if s.len() <= max_chars {
         return s;
     }
@@ -168,6 +168,100 @@ pub enum InfoModalMessage {
 fn is_url(value: &str) -> bool {
     let v = value.trim();
     (v.starts_with("http://") || v.starts_with("https://")) && !v.contains('\n') && !v.contains(' ')
+}
+
+/// The scrollbar of a property table: a quiet rail whose thumb takes the
+/// accent while the pointer is on it. Shared by the Get Info modal and the
+/// pane layout's Track Info panel, which lists the same rows.
+pub(crate) fn table_scrollable_style(
+    _theme: &iced::Theme,
+    status: scrollable::Status,
+) -> scrollable::Style {
+    let rail = scrollable::Rail {
+        background: Some(theme::bg2().into()),
+        border: iced::Border {
+            radius: theme::ui_border_radius(),
+            ..Default::default()
+        },
+        scroller: scrollable::Scroller {
+            background: theme::fg4().into(),
+            border: iced::Border {
+                radius: theme::ui_border_radius(),
+                ..Default::default()
+            },
+        },
+    };
+
+    let hovered_rail = scrollable::Rail {
+        scroller: scrollable::Scroller {
+            background: theme::accent_bright().into(),
+            ..rail.scroller
+        },
+        ..rail
+    };
+
+    match status {
+        scrollable::Status::Active { .. } => scrollable::Style {
+            container: container::Style::default(),
+            vertical_rail: rail,
+            horizontal_rail: rail,
+            gap: None,
+            auto_scroll: scrollable::AutoScroll {
+                background: iced::Color::TRANSPARENT.into(),
+                border: Default::default(),
+                shadow: Default::default(),
+                icon: iced::Color::TRANSPARENT,
+            },
+        },
+        scrollable::Status::Hovered {
+            is_vertical_scrollbar_hovered,
+            is_horizontal_scrollbar_hovered,
+            ..
+        } => scrollable::Style {
+            container: container::Style::default(),
+            vertical_rail: if is_vertical_scrollbar_hovered {
+                hovered_rail
+            } else {
+                rail
+            },
+            horizontal_rail: if is_horizontal_scrollbar_hovered {
+                hovered_rail
+            } else {
+                rail
+            },
+            gap: None,
+            auto_scroll: scrollable::AutoScroll {
+                background: iced::Color::TRANSPARENT.into(),
+                border: Default::default(),
+                shadow: Default::default(),
+                icon: iced::Color::TRANSPARENT,
+            },
+        },
+        scrollable::Status::Dragged {
+            is_vertical_scrollbar_dragged,
+            is_horizontal_scrollbar_dragged,
+            ..
+        } => scrollable::Style {
+            container: container::Style::default(),
+            vertical_rail: if is_vertical_scrollbar_dragged {
+                hovered_rail
+            } else {
+                rail
+            },
+            horizontal_rail: if is_horizontal_scrollbar_dragged {
+                hovered_rail
+            } else {
+                rail
+            },
+            gap: None,
+            auto_scroll: scrollable::AutoScroll {
+                background: iced::Color::TRANSPARENT.into(),
+                border: Default::default(),
+                shadow: Default::default(),
+                icon: iced::Color::TRANSPARENT,
+            },
+        },
+    }
 }
 
 // =============================================================================
@@ -506,93 +600,7 @@ pub(crate) fn info_modal_overlay<'a>(
     // ── Scrollable table ─────────────────────────────────────────
     let scrollable_table = scrollable(table)
         .height(Length::Shrink)
-        .style(|_theme, status| {
-            let rail = scrollable::Rail {
-                background: Some(theme::bg2().into()),
-                border: iced::Border {
-                    radius: theme::ui_border_radius(),
-                    ..Default::default()
-                },
-                scroller: scrollable::Scroller {
-                    background: theme::fg4().into(),
-                    border: iced::Border {
-                        radius: theme::ui_border_radius(),
-                        ..Default::default()
-                    },
-                },
-            };
-
-            let hovered_rail = scrollable::Rail {
-                scroller: scrollable::Scroller {
-                    background: theme::accent_bright().into(),
-                    ..rail.scroller
-                },
-                ..rail
-            };
-
-            match status {
-                scrollable::Status::Active { .. } => scrollable::Style {
-                    container: container::Style::default(),
-                    vertical_rail: rail,
-                    horizontal_rail: rail,
-                    gap: None,
-                    auto_scroll: scrollable::AutoScroll {
-                        background: iced::Color::TRANSPARENT.into(),
-                        border: Default::default(),
-                        shadow: Default::default(),
-                        icon: iced::Color::TRANSPARENT,
-                    },
-                },
-                scrollable::Status::Hovered {
-                    is_vertical_scrollbar_hovered,
-                    is_horizontal_scrollbar_hovered,
-                    ..
-                } => scrollable::Style {
-                    container: container::Style::default(),
-                    vertical_rail: if is_vertical_scrollbar_hovered {
-                        hovered_rail
-                    } else {
-                        rail
-                    },
-                    horizontal_rail: if is_horizontal_scrollbar_hovered {
-                        hovered_rail
-                    } else {
-                        rail
-                    },
-                    gap: None,
-                    auto_scroll: scrollable::AutoScroll {
-                        background: iced::Color::TRANSPARENT.into(),
-                        border: Default::default(),
-                        shadow: Default::default(),
-                        icon: iced::Color::TRANSPARENT,
-                    },
-                },
-                scrollable::Status::Dragged {
-                    is_vertical_scrollbar_dragged,
-                    is_horizontal_scrollbar_dragged,
-                    ..
-                } => scrollable::Style {
-                    container: container::Style::default(),
-                    vertical_rail: if is_vertical_scrollbar_dragged {
-                        hovered_rail
-                    } else {
-                        rail
-                    },
-                    horizontal_rail: if is_horizontal_scrollbar_dragged {
-                        hovered_rail
-                    } else {
-                        rail
-                    },
-                    gap: None,
-                    auto_scroll: scrollable::AutoScroll {
-                        background: iced::Color::TRANSPARENT.into(),
-                        border: Default::default(),
-                        shadow: Default::default(),
-                        icon: iced::Color::TRANSPARENT,
-                    },
-                },
-            }
-        });
+        .style(table_scrollable_style);
 
     // ── Dialog content ───────────────────────────────────────────
     let content = column![header, header_sep, scrollable_table]

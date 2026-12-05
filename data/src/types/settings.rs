@@ -6,7 +6,7 @@ use crate::{
         hotkey_config::HotkeyConfig,
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
-            CollapsedAppearance, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
+            CollapsedAppearance, CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
             LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsWordHighlight,
             NavDisplayMode, NavLayout, NormalizationLevel, RatingReminderTrigger, RoundedMode,
             ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification, StreamFormat,
@@ -135,10 +135,41 @@ crate::player_settings_schema! {
     /// unknown keys and appends any tab the list misses.
     #[serde(default, deserialize_with = "deserialize_string_list_lenient")]
     same nav_tab_order: Vec<String> = Vec::new(),
+    /// The nav items the bars leave out, as their keys: a tab's key (`queue`,
+    /// `albums`, …), `harbour` for the Harbour button, `libraries` for the
+    /// library picker. Set in Settings → Interface → Navigation or from a
+    /// tab's right-click menu. Empty = everything shows; the UI drops unknown
+    /// keys. Its own key beside `nav_tab_order`, which stays a full order, so
+    /// a hidden tab keeps its place and an older build still reads the order.
+    #[serde(default, deserialize_with = "deserialize_string_list_lenient")]
+    same nav_hidden_items: Vec<String> = Vec::new(),
     /// Whether the plain number keys open the tab in that place of the order
     /// shown, like workspace keys, instead of a fixed view (default: false).
     #[serde(default)]
     same number_keys_follow_tab_order: bool = false,
+    /// The window's pane layout as a spec (`row(62, main, queue)`, see
+    /// `types::pane_layout`), set by the layout editor. Empty = the default
+    /// layout, the main view alone; the UI falls back to it on a spec it
+    /// can't read.
+    #[serde(default)]
+    same pane_layout: String = String::new(),
+    /// The layouts the user saved under a name, one `"<name>: <spec>"` entry
+    /// each (`types::pane_layout::SavedLayouts`, which reads it leniently).
+    #[serde(default, deserialize_with = "deserialize_string_list_lenient")]
+    same saved_layouts: Vec<String> = Vec::new(),
+    /// Which saved layout the window's size asks for, one
+    /// `"<conditions>: <name>"` entry each, first match first
+    /// (`types::pane_layout::LayoutRules`, which reads it leniently).
+    #[serde(default, deserialize_with = "deserialize_string_list_lenient")]
+    same layout_rules: Vec<String> = Vec::new(),
+    /// Whether the gaps between a pane layout's panes resize them only while
+    /// the layout editor is open (default: false, a gap drags at any time).
+    #[serde(default)]
+    same lock_pane_sizes: bool = false,
+    /// Whether the app menu button sits at the END of the navigation (the
+    /// top bar's right, the sidebar's bottom) instead of its start.
+    #[serde(default)]
+    same nav_menu_at_end: bool = false,
     /// Whether crossfade between tracks is enabled (default: true)
     #[serde(default = "default_true")]
     same crossfade_enabled: bool = true,
@@ -463,6 +494,9 @@ crate::player_settings_schema! {
     /// Cover picture or black backdrop on the now-playing panels.
     #[serde(default)]
     same artwork_cover: ArtworkCover = ArtworkCover::default(),
+    /// How a pane layout's Cover and Now Playing panes size the cover.
+    #[serde(default)]
+    same cover_pane_fit: CoverPaneFit = CoverPaneFit::default(),
     /// How Theater Mode shows the player bar (auto-hide / always / never).
     #[serde(default)]
     same theater_controls: TheaterControls = TheaterControls::default(),
