@@ -463,6 +463,47 @@ impl PaneNode {
         }
     }
 
+    /// `bar` stacked on `edge` of `content`, kept `px` high.
+    fn stacked(content: PaneNode, bar: PaneNode, edge: ChromeEdge, px: f32) -> PaneNode {
+        let first = edge == ChromeEdge::Top;
+        let (a, b, ratio) = if first {
+            (bar, content, 0.2)
+        } else {
+            (content, bar, 0.8)
+        };
+        PaneNode::Split {
+            axis: SplitAxis::Column,
+            ratio,
+            fixed: Some(FixedSide { first, px }),
+            a: Box::new(a),
+            b: Box::new(b),
+        }
+    }
+
+    /// Stack `bar` on `edge` of the pane holding `kind` (its own panel, or
+    /// one of its tabs), kept `px` high. Takes `bar` only when a pane does.
+    fn stack_on_pane(
+        &mut self,
+        kind: PanelKind,
+        edge: ChromeEdge,
+        px: f32,
+        bar: &mut Option<PaneNode>,
+    ) {
+        let holds = match self {
+            PaneNode::Leaf(leaf) => *leaf == kind,
+            PaneNode::Tabs { panels, .. } => panels.contains(&kind),
+            PaneNode::Split { a, b, .. } => {
+                a.stack_on_pane(kind, edge, px, bar);
+                b.stack_on_pane(kind, edge, px, bar);
+                false
+            }
+        };
+        if holds && let Some(bar) = bar.take() {
+            let content = std::mem::replace(self, PaneNode::Leaf(PanelKind::Empty));
+            *self = PaneNode::stacked(content, bar, edge, px);
+        }
+    }
+
     fn clamp_ratios(&mut self) {
         if let PaneNode::Split {
             ratio, fixed, a, b, ..
@@ -767,6 +808,62 @@ impl PaneLayout {
     pub fn with_chrome(mut self, chrome: ChromeDocks) -> Self {
         self.chrome = chrome;
         self.sanitized()
+    }
+
+    /// This layout with the player bar as a pane of its own, split in two
+    /// along `axis` (the bar first, an empty pane after it): what the
+    /// editor's split buttons on the docked bar do, so something can sit
+    /// beside the bar or under it without building its pane by hand.
+    ///
+    /// The bar's pane takes the place of the dock: along the window edge the
+    /// bar was docked on (the bottom one by default), or stacked on that
+    /// edge of the pane it was docked on, kept at `bar_px` high (a split's
+    /// fixed side), so the bar looks as it did. Split down, the empty pane
+    /// under the bar starts as tall as the bar, `gap_px` being the gap
+    /// between two panes. A layout that already holds the Player Bar panel
+    /// is returned as it is.
+    #[must_use]
+    pub fn with_player_bar_split(&self, axis: SplitAxis, bar_px: f32, gap_px: f32) -> Self {
+        if self.contains(PanelKind::PlayerBar) {
+            return self.clone();
+        }
+        let bar = PaneNode::Leaf(PanelKind::PlayerBar);
+        let empty = PaneNode::Leaf(PanelKind::Empty);
+        // The bar and the pane the split adds, and the height the two take
+        // from where the bar was docked.
+        let (halves, px) = match axis {
+            SplitAxis::Row => (PaneNode::split(SplitAxis::Row, 0.5, bar, empty), bar_px),
+            SplitAxis::Column => (
+                PaneNode::Split {
+                    axis: SplitAxis::Column,
+                    ratio: 0.5,
+                    fixed: Some(FixedSide {
+                        first: true,
+                        px: bar_px,
+                    }),
+                    a: Box::new(bar),
+                    b: Box::new(empty),
+                },
+                bar_px * 2.0 + gap_px,
+            ),
+        };
+        let mut root = self.root.clone();
+        let mut halves = Some(halves);
+        if let ChromeDock::Pane(kind, edge) = self.chrome.player_bar {
+            root.stack_on_pane(kind, edge, px, &mut halves);
+        }
+        // Along a window edge, or on a pane the tree does not hold: across
+        // the whole grid.
+        if let Some(halves) = halves {
+            let edge = match self.chrome.player_bar {
+                ChromeDock::Window(edge) => edge,
+                ChromeDock::Default | ChromeDock::Pane(..) => ChromeEdge::Bottom,
+            };
+            root = PaneNode::stacked(root, halves, edge, px);
+        }
+        let mut chrome = self.chrome;
+        chrome.player_bar = ChromeDock::Default;
+        Self::from_parts(root, chrome)
     }
 
     /// Whether this is the default layout: the main view alone, the bars
@@ -1737,6 +1834,58 @@ mod tests {
             out.put(name, PaneLayout::parse(spec).unwrap()).unwrap();
         }
         out
+    }
+
+    #[test]
+    fn the_docked_player_bar_splits_into_a_pane_where_it_was_docked() {
+        let split = |spec: &str, axis| {
+            PaneLayout::parse(spec)
+                .unwrap()
+                .with_player_bar_split(axis, 72.0, 4.0)
+                .to_spec()
+        };
+        // At home, along the window's bottom edge: a row under the panes,
+        // as high as the bar.
+        assert_eq!(
+            split("empty", SplitAxis::Row),
+            "col(-72px, empty, row(50, player-bar, empty))"
+        );
+        assert_eq!(
+            split("row(60, main, queue)", SplitAxis::Row),
+            "col(-72px, row(60, main, queue), row(50, player-bar, empty))"
+        );
+        // Split down, the new pane goes under the bar, as tall as the bar.
+        assert_eq!(
+            split("empty", SplitAxis::Column),
+            "col(-148px, empty, col(72px, player-bar, empty))"
+        );
+        // Along the window's top edge it stays on top.
+        assert_eq!(
+            split("over(main, player-bar)", SplitAxis::Row),
+            "col(72px, row(50, player-bar, empty), main)"
+        );
+        // On a pane's edge it stacks on that pane alone.
+        assert_eq!(
+            split("row(50, main, under(queue, player-bar))", SplitAxis::Row),
+            "row(50, main, col(-72px, queue, row(50, player-bar, empty)))"
+        );
+        assert_eq!(
+            split(
+                "row(50, over(tabs(lyrics, *cover), player-bar), main)",
+                SplitAxis::Row
+            ),
+            "row(50, col(72px, row(50, player-bar, empty), tabs(lyrics, *cover)), main)"
+        );
+        // The navigation keeps its dock.
+        assert_eq!(
+            split("under(queue, nav)", SplitAxis::Row),
+            "under(col(-72px, queue, row(50, player-bar, empty)), nav)"
+        );
+        // A layout that holds the panel already has nothing to split off.
+        assert_eq!(
+            split("col(-72px, main, player-bar)", SplitAxis::Row),
+            "col(-72px, main, player-bar)"
+        );
     }
 
     #[test]

@@ -125,6 +125,9 @@ All notable changes to this project will be documented in this file.
 - The Compact toolbar's search field shows a box while it holds a query.
 - On a narrow Compact toolbar, a search in progress takes the buttons' room and keeps the count; the buttons return when the search ends.
 - A Queue pinned to a pane of its own shows the list alone, without the cover, lyrics and visualizer column.
+- The layout editor's bar sets where the navigation is (Top, Side or None), so hiding it needs no trip to Settings.
+- In the layout editor, the top navigation's handle has a Hide button.
+- Split right and Split down on the player bar's handle turn the bar into a pane with a new pane beside or under it.
 
 ### Changed
 - Harbour's Instant Mix leaves the queue, the Playing From header and a playing station alone until the mix is ready to play.

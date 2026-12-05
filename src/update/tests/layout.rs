@@ -531,6 +531,109 @@ fn a_split_adds_an_empty_pane() {
 }
 
 #[test]
+fn the_docked_player_bars_handle_splits_it_into_a_pane() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "empty");
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert!(matches!(
+        app.chrome_place(Chrome::PlayerBar),
+        ChromePlace::Window(ChromeEdge::Bottom)
+    ));
+    let bar = bar_height(Chrome::PlayerBar);
+
+    let _ = app.update(Message::Layout(LayoutMessage::SplitPlayerBar(
+        SplitAxis::Row,
+    )));
+
+    // The bar is a pane now, along the edge it was docked on and as high
+    // as it was, with an empty pane to its right.
+    assert_eq!(
+        app.settings.pane_layout,
+        format!("col(-{bar}px, empty, row(50, player-bar, empty))")
+    );
+    assert!(matches!(
+        app.chrome_place(Chrome::PlayerBar),
+        ChromePlace::Panel(_)
+    ));
+    assert!(app.layout.editing);
+
+    // It has its pane's title bar from here on: there is no docked bar
+    // left to split.
+    let spec = app.settings.pane_layout.clone();
+    let _ = app.update(Message::Layout(LayoutMessage::SplitPlayerBar(
+        SplitAxis::Column,
+    )));
+    assert_eq!(app.settings.pane_layout, spec);
+}
+
+#[test]
+fn the_player_bar_is_not_split_into_a_full_layout() {
+    use nokkvi_data::types::pane_layout::MAX_PANES;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    // Eleven panels: the bar's pane and the empty one would make thirteen.
+    let mut app = wide_app_with_layout(
+        View::Albums,
+        "row(50, col(50, main, tabs(queue, artists, songs, genres, playlists)), \
+         col(50, tabs(cover, lyrics, visualizer), tabs(track-info, radios)))",
+    );
+    assert_eq!(app.layout.layout().leaves().len(), MAX_PANES - 1);
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    let (spec, toasts) = spec_and_toasts(&app);
+
+    let _ = app.update(Message::Layout(LayoutMessage::SplitPlayerBar(
+        SplitAxis::Row,
+    )));
+    assert_eq!(spec_and_toasts(&app), (spec, toasts + 1));
+}
+
+#[test]
+fn the_editors_banner_hides_the_navigation_and_brings_it_back() {
+    use nokkvi_data::types::player_settings::NavLayout;
+
+    use crate::update::pane_settings::{PaneSetting, PaneSettingValue};
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let before = crate::theme::nav_layout();
+    crate::theme::set_nav_layout(NavLayout::Top);
+    let app = app_with_layout(View::Albums, "empty");
+
+    // The banner lists the Settings row's own choices, the one in force
+    // lit, and each sends the row's own write (which needs a session, so
+    // the write itself is the Settings view's to test).
+    let choices = |app: &crate::Nokkvi| -> Vec<(&'static str, bool)> {
+        app.editor_nav_choices()
+            .into_iter()
+            .map(|(label, lit, message)| {
+                assert!(matches!(
+                    message,
+                    Message::Layout(LayoutMessage::SetPaneSetting(
+                        PaneSetting::NavLayout,
+                        PaneSettingValue::Choice(sent),
+                    )) if sent == label
+                ));
+                (label, lit)
+            })
+            .collect()
+    };
+    assert_eq!(
+        choices(&app),
+        [("Top", true), ("Side", false), ("None", false)]
+    );
+    assert_eq!(
+        crate::Nokkvi::pane_setting_choices(PaneSetting::NavLayout),
+        NavLayout::LABELS
+    );
+
+    // Hidden, None is the lit one: where the navigation comes back from.
+    crate::theme::set_nav_layout(NavLayout::None);
+    assert_eq!(
+        choices(&app),
+        [("Top", false), ("Side", false), ("None", true)]
+    );
+
+    crate::theme::set_nav_layout(before);
+}
+
+#[test]
 fn a_panel_goes_into_an_empty_pane() {
     let mut app = app_with_layout(View::Songs, "row(50, main, empty)");
     let empty = pane(&app, PanelKind::Empty);

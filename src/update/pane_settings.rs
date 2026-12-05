@@ -56,6 +56,10 @@ pub enum PaneSetting {
     StripShowLabels,
     StripMergedMode,
     StripSeparator,
+    /// Where the navigation is: the top bar, the sidebar, or nowhere. On no
+    /// pane's menu: the layout editor's banner lists it, so the navigation
+    /// can be hidden (and brought back) while arranging the panes.
+    NavLayout,
 }
 
 impl PaneSetting {
@@ -76,6 +80,7 @@ impl PaneSetting {
             Self::StripShowLabels => Some("general.strip_show_labels"),
             Self::StripMergedMode => Some("general.strip_merged_mode"),
             Self::StripSeparator => Some("general.strip_separator"),
+            Self::NavLayout => Some("general.nav_layout"),
         }
     }
 }
@@ -282,6 +287,7 @@ impl Nokkvi {
             PaneSetting::StripShowLabels => Toggle(crate::theme::strip_show_labels()),
             PaneSetting::StripMergedMode => Toggle(crate::theme::strip_merged_mode()),
             PaneSetting::StripSeparator => Choice(crate::theme::strip_separator().as_label()),
+            PaneSetting::NavLayout => Choice(crate::theme::nav_layout().as_label()),
         }
     }
 

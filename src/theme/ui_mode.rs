@@ -346,10 +346,10 @@ pub(crate) fn is_top_nav() -> bool {
 /// (unknown bytes fall back to `Top`, the declared default; see the
 /// `atomic_u8_enum!` macro's defensive-fallback contract).
 ///
-/// Test-only: production code uses `is_top_nav()` / `is_side_nav()` /
-/// `is_none_nav()` directly; the enum-shaped reader is here so chrome-math
-/// tests can save/restore the active variant in a single hop.
-#[cfg(test)]
+/// Layout code asks `is_top_nav()` / `is_side_nav()` / `is_none_nav()`; the
+/// enum-shaped reader is for what names the variant: the layout editor's
+/// Navigation choices (`PaneSetting::NavLayout`), and chrome-math tests
+/// saving and restoring it in a single hop.
 #[inline]
 pub(crate) fn nav_layout() -> NavLayout {
     NavLayout::from_u8(UI_MODE.nav_layout.load(Ordering::Relaxed))

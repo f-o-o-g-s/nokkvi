@@ -1151,6 +1151,10 @@ pub enum LayoutMessage {
     ),
     /// Close a pane; its neighbour takes the room.
     Close(iced::widget::pane_grid::Pane),
+    /// Split the docked player bar: the bar becomes a pane of its own where
+    /// it was docked, with an empty pane beside it (`Row`) or under it
+    /// (`Column`).
+    SplitPlayerBar(nokkvi_data::types::pane_layout::SplitAxis),
     /// Put a panel into a pane (`Empty` clears it).
     SetPanel(
         iced::widget::pane_grid::Pane,

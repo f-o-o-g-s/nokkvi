@@ -1939,6 +1939,35 @@ impl Nokkvi {
                 }
                 self.pane_layout_changed(&before)
             }
+            LayoutMessage::SplitPlayerBar(axis) => {
+                // Only the docked bar under its handle: a bar that is a
+                // pane already (shown, or behind a tab) has that pane's
+                // title bar to split it by.
+                if !self.chrome_handles_shown()
+                    || self.layout.pane_of(PanelKind::PlayerBar).is_some()
+                {
+                    return Task::none();
+                }
+                let now = self.layout.layout();
+                // Two more panels: the bar's own, and the split's.
+                if now.leaves().len() + 2 > MAX_PANES {
+                    self.toast_warn(format!("A layout holds at most {MAX_PANES} panels"));
+                    return Task::none();
+                }
+                // As high as the bar is while the grid is drawn, so it
+                // looks as it did on its edge.
+                let layout = now.with_player_bar_split(
+                    axis,
+                    self.grid_chrome_height(Chrome::PlayerBar),
+                    PANE_SPACING,
+                );
+                let before = self.on_screen();
+                self.layout.set_layout(&layout);
+                if !self.panes_keep_room(guard) {
+                    return Task::none();
+                }
+                self.pane_layout_changed(&before)
+            }
             LayoutMessage::Close(pane) => {
                 let Some(kind) = self.layout.grid.get(pane).copied() else {
                     return Task::none();

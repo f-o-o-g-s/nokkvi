@@ -12,9 +12,12 @@ use iced::{
         row, scrollable, stack, svg, text, tooltip,
     },
 };
-use nokkvi_data::types::pane_layout::{
-    Chrome, ChromeDock, ChromeEdge, LAYOUT_PRESETS, LayoutRules, PaneView, PanelKind, SavedLayouts,
-    SideDock, SideEdge, SplitAxis,
+use nokkvi_data::types::{
+    pane_layout::{
+        Chrome, ChromeDock, ChromeEdge, LAYOUT_PRESETS, LayoutRules, PaneView, PanelKind,
+        SavedLayouts, SideDock, SideEdge, SplitAxis,
+    },
+    player_settings::NavLayout,
 };
 
 use crate::{
@@ -26,7 +29,10 @@ use crate::{
         TAB_STRIP_HEIGHT, view_of,
     },
     theme,
-    update::layout::PlayingSurface,
+    update::{
+        layout::PlayingSurface,
+        pane_settings::{PaneSetting, PaneSettingValue},
+    },
     widgets::{
         base_slot_list_layout::{ArtworkBleed, artwork_outer_bg, cover_backdrop},
         hover_overlay::HoverOverlay,
@@ -415,6 +421,8 @@ impl Nokkvi {
                 &self.saved_layouts(),
                 &self.layout_rules(),
                 self.active_saved_layout().as_deref(),
+                self.editor_nav_choices(),
+                self.layout_grid_size().width >= BANNER_HINT_MIN_WIDTH,
             )
         } else {
             Space::new().width(Length::Fill).height(0.0).boxed()
@@ -828,7 +836,68 @@ impl Nokkvi {
         }
         let carried = self.layout.carrying == Some(Carried::Bar(chrome));
         let moved = self.layout.chrome.of(chrome) != ChromeDock::Default;
-        column![chrome_handle(chrome, carried, moved), bar].boxed()
+        column![
+            chrome_handle(chrome, carried, moved, self.chrome_handle_actions(chrome)),
+            bar
+        ]
+        .boxed()
+    }
+
+    /// What the handle over `chrome` offers beside the drag: the docked
+    /// player bar splits into a pane of its own, with room beside it or
+    /// under it (while no pane holds the Player Bar panel, whose title bar
+    /// then does that); the navigation hides.
+    fn chrome_handle_actions(&self, chrome: Chrome) -> Vec<HandleAction> {
+        match chrome {
+            Chrome::PlayerBar if self.layout.pane_of(PanelKind::PlayerBar).is_none() => vec![
+                HandleAction {
+                    icon: "assets/icons/panel-right-open.svg",
+                    quarter_turn: false,
+                    label: "Split right: the bar becomes a pane, with a new one beside it",
+                    message: Message::Layout(LayoutMessage::SplitPlayerBar(SplitAxis::Row)),
+                },
+                HandleAction {
+                    icon: "assets/icons/panel-right-open.svg",
+                    quarter_turn: true,
+                    label: "Split down: the bar becomes a pane, with a new one under it",
+                    message: Message::Layout(LayoutMessage::SplitPlayerBar(SplitAxis::Column)),
+                },
+            ],
+            Chrome::PlayerBar => Vec::new(),
+            Chrome::NavBar => vec![HandleAction {
+                icon: "assets/icons/eye-off.svg",
+                quarter_turn: false,
+                label: "Hide the navigation (the Layout bar's Navigation choices bring it back)",
+                message: Self::nav_layout_message(NavLayout::None.as_label()),
+            }],
+        }
+    }
+
+    /// What picking `label` (one of the Navigation Layout row's choices)
+    /// sends from the layout editor: the Settings row's own write.
+    fn nav_layout_message(label: &'static str) -> Message {
+        Message::Layout(LayoutMessage::SetPaneSetting(
+            PaneSetting::NavLayout,
+            PaneSettingValue::Choice(label),
+        ))
+    }
+
+    /// The Navigation Layout setting as the editor's banner lists it: each
+    /// of the Settings row's choices, whether it is the one in force, and
+    /// what picking it sends. The navigation is hidden (None) and brought
+    /// back here, so arranging the panes never needs the Settings view.
+    pub(crate) fn editor_nav_choices(&self) -> Vec<(&'static str, bool, Message)> {
+        let now = self.pane_setting_now(PaneSetting::NavLayout);
+        Self::pane_setting_choices(PaneSetting::NavLayout)
+            .iter()
+            .map(|&label| {
+                (
+                    label,
+                    now == PaneSettingValue::Choice(label),
+                    Self::nav_layout_message(label),
+                )
+            })
+            .collect()
     }
 
     /// The sidebar under the handle the layout editor moves it by; the
@@ -1613,9 +1682,24 @@ fn tab_strip<'a>(
         .boxed()
 }
 
-/// The handle a bar carries above it in the layout editor: its name, and a
-/// stretch to drag it by. `moved` adds the button that puts it back.
-fn chrome_handle<'a>(chrome: Chrome, carried: bool, moved: bool) -> Element<'a, Message> {
+/// A button on a bar's handle in the layout editor.
+struct HandleAction {
+    icon: &'static str,
+    /// Draw the glyph rotated 90° clockwise ([`bar_button`]).
+    quarter_turn: bool,
+    label: &'static str,
+    message: Message,
+}
+
+/// The handle a bar carries above it in the layout editor: its name, a
+/// stretch to drag it by, and `actions` as buttons. `moved` adds the button
+/// that puts it back.
+fn chrome_handle<'a>(
+    chrome: Chrome,
+    carried: bool,
+    moved: bool,
+    actions: Vec<HandleAction>,
+) -> Element<'a, Message> {
     let (fill, ink) = if carried {
         (theme::accent_fill(), theme::on_accent_fill())
     } else {
@@ -1649,19 +1733,25 @@ fn chrome_handle<'a>(chrome: Chrome, carried: bool, moved: bool) -> Element<'a, 
     } else {
         iced::mouse::Interaction::Grab
     });
-    let mut bar = row![grip.boxed()].align_y(Alignment::Center);
-    if moved {
-        bar = bar.push(
-            container(bar_button(
-                "assets/icons/rotate-ccw.svg",
-                false,
-                "Put it back",
-                Message::Layout(LayoutMessage::DockChrome(chrome, ChromeDock::Default)),
-            ))
-            .padding([0, 6])
-            .boxed(),
-        );
+    let mut buttons = row![].spacing(2).align_y(Alignment::Center);
+    for action in actions {
+        buttons = buttons.push(bar_button(
+            action.icon,
+            action.quarter_turn,
+            action.label,
+            action.message,
+        ));
     }
+    if moved {
+        buttons = buttons.push(bar_button(
+            "assets/icons/rotate-ccw.svg",
+            false,
+            "Put it back",
+            Message::Layout(LayoutMessage::DockChrome(chrome, ChromeDock::Default)),
+        ));
+    }
+    let bar =
+        row![grip.boxed(), container(buttons).padding([0, 6]).boxed()].align_y(Alignment::Center);
     container(bar)
         .width(Length::Fill)
         .height(Length::Fixed(PANE_TITLE_HEIGHT))
@@ -1672,14 +1762,22 @@ fn chrome_handle<'a>(chrome: Chrome, carried: bool, moved: bool) -> Element<'a, 
         .boxed()
 }
 
+/// The narrowest pane grid whose banner still spells out how to edit: under
+/// it the line would leave the layouts' chips a sliver beside the
+/// Navigation choices.
+const BANNER_HINT_MIN_WIDTH: f32 = 1400.0;
+
 /// The banner the editor docks above the panes: the built-in layouts, the
-/// user's saved ones behind a Save chip, a line on how to edit, and Done.
+/// user's saved ones behind a Save chip, a line on how to edit, where the
+/// navigation is (`nav_choices`, [`Nokkvi::editor_nav_choices`]), and Done.
 /// `spec` is the panes on screen, `active_saved` the saved layout they are.
 fn layout_edit_banner<'a>(
     spec: &str,
     saved: &SavedLayouts,
     rules: &LayoutRules,
     active_saved: Option<&str>,
+    nav_choices: Vec<(&'static str, bool, Message)>,
+    roomy: bool,
 ) -> Element<'a, Message> {
     let mut presets = row![].spacing(6).align_y(Alignment::Center);
     // The user's own first: Save and the saved layouts stay in reach in a
@@ -1758,8 +1856,22 @@ fn layout_edit_banner<'a>(
     ]
     .spacing(8)
     .align_y(Alignment::Center);
-    // The line on how to edit makes way for the user's own layouts.
-    let how: Element<'a, Message> = if saved.is_empty() {
+    // Where the navigation is (the Settings row's choices): None hides it,
+    // which a layout with a Navigation pane, or none at all, wants.
+    let mut navigation = row![
+        text("Navigation")
+            .size(11.0)
+            .font(theme::ui_font())
+            .color(theme::fg3()),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+    for (label, active, message) in nav_choices {
+        navigation = navigation.push(chip(None, label, active, false, message));
+    }
+    // The line on how to edit makes way for the user's own layouts, and
+    // for the layouts' chips in a window with little room for them.
+    let how: Element<'a, Message> = if saved.is_empty() && roomy {
         text("Drag a title bar to move a pane or a bar, a gap to resize")
             .size(11.0)
             .font(theme::ui_font())
@@ -1783,6 +1895,7 @@ fn layout_edit_banner<'a>(
         title,
         layouts,
         how,
+        navigation,
         chip(
             Some("assets/icons/check.svg"),
             "Done",
