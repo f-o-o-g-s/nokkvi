@@ -576,11 +576,7 @@ impl Nokkvi {
                 // stranded within-list drag on focus loss too.
                 self.clear_stranded_within_list_drag();
                 self.clear_all_search_input_focus();
-                if self.open_menu.as_ref().is_some_and(|menu| {
-                    matches!(menu.anchor(), crate::app_message::MenuAnchor::Header(_))
-                }) {
-                    self.open_menu = None;
-                }
+                self.close_header_menu();
                 Task::none()
             }
             Message::UserActivity => {

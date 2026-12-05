@@ -226,14 +226,25 @@ where
         };
         let centred = |child: &Tree| (height - child.size.height) / 2.0;
         // A part left out keeps its natural layout: it is neither drawn nor
-        // reached, and its state is whole when it comes back.
+        // reached. The tail's state is whole when it comes back; the lead
+        // starts over (below).
         tree.children[LEAD].translation = Vector::new(0.0, centred(&tree.children[LEAD]));
         tree.children[MIDDLE].translation = Vector::new(middle_x, centred(&tree.children[MIDDLE]));
         tree.children[TAIL].translation =
             Vector::new(tail_x.unwrap_or(0.0), centred(&tree.children[TAIL]));
         let state = tree.state.downcast_mut::<State>();
+        let lead_left = !lead_shows && !state.lead_hidden;
         state.lead_hidden = !lead_shows;
         state.tail_hidden = tail_x.is_none();
+        // A lead that just gave its room up starts over: a dropdown of it
+        // left open (the sort menu keeps its open flag in its widget state)
+        // would otherwise vanish with it and come back open, with no press
+        // able to reach it in between. Its layout is redone when it shows.
+        if lead_left {
+            let mut fresh = Tree::new(&self.children[LEAD]);
+            fresh.diff(&mut self.children[LEAD]);
+            tree.children[LEAD] = fresh;
+        }
 
         tree.size = limits.resolve(Length::Fill, Length::Fill, Size::new(max.width, height));
     }

@@ -684,6 +684,19 @@ impl Nokkvi {
         }
     }
 
+    /// Close the open menu when it hangs from a view header's toolbar (the
+    /// columns cog, the Playlists create menu, the queue's server sync:
+    /// `MenuAnchor::Header`). Any other menu stays.
+    pub(crate) fn close_header_menu(&mut self) {
+        if self
+            .open_menu
+            .as_ref()
+            .is_some_and(|menu| matches!(menu.anchor(), crate::app_message::MenuAnchor::Header(_)))
+        {
+            self.open_menu = None;
+        }
+    }
+
     pub(crate) fn handle_focus_search(&mut self) -> Task<Message> {
         trace!(" FocusSearch (/) hotkey pressed - focusing search field");
         // Trawl modal open — `/` returns the keyboard to its search field
@@ -704,6 +717,13 @@ impl Nokkvi {
                 crate::widgets::trawl_modal::TRAWL_SEARCH_INPUT_ID,
             );
         }
+
+        // A dropdown hanging from the header closes: on a narrow Compact
+        // toolbar the search takes the controls' room, and a dropdown left
+        // open would vanish with its trigger while staying open in state,
+        // out of reach of the press that dismisses it (and come back open
+        // when the controls do).
+        self.close_header_menu();
 
         // Surface the auto-hide toolbar so the search field exists to receive
         // focus (the focus operation below targets a widget that only renders
