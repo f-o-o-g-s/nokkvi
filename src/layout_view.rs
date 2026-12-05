@@ -322,6 +322,13 @@ impl Nokkvi {
                         .boxed(),
                 ));
             }
+            // A pane kept square with no room has no size: it draws nothing
+            // (`LayoutState::collapsed`; never under the open editor, so the
+            // title bar is the closed one's).
+            if self.layout.collapsed.contains(&pane) {
+                return pane_grid::Content::new(Space::new().boxed())
+                    .title_bar(self.pane_title_bar(pane, *kind));
+            }
             let ringed = several_views && focused == Some(pane) && ring_shown;
             // The press that lands in a pane focuses it first, so the row or
             // button under it is handled with the keyboard already there.
@@ -1294,6 +1301,28 @@ impl Nokkvi {
                     (false, false) => "Keep this height when the window resizes",
                 },
                 Message::Layout(LayoutMessage::ToggleFixed(pane)),
+            ));
+        }
+        // Keep Square, on a pane that shows the cover: the pane takes the
+        // cover's own shape from its split and steps aside where that
+        // leaves its sibling too little room, like the views' artwork
+        // column.
+        if matches!(kind, PanelKind::Cover | PanelKind::NowPlaying)
+            && let Some(square) = self.pane_square_state(pane)
+        {
+            controls = controls.push(bar_button(
+                if square {
+                    "assets/icons/square.svg"
+                } else {
+                    "assets/icons/proportions.svg"
+                },
+                false,
+                if square {
+                    "Kept square: let it follow the window again"
+                } else {
+                    "Keep this pane square (it hides when there is no room)"
+                },
+                Message::Layout(LayoutMessage::ToggleSquare(pane)),
             ));
         }
         // What a pane can hold tabs of, or be swapped for: a named panel.

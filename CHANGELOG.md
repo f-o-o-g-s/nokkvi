@@ -80,6 +80,8 @@ All notable changes to this project will be documented in this file.
 - With its seek bar in a pane, the player bar keeps more mode buttons out of the overflow menu.
 - A Seek Bar pane's right-click menu sets the Seekbar Style.
 - A Seek Bar pane can be as thin as the Metadata Strip's one row.
+- Keep Square on a Cover or Now Playing pane sizes the pane to the cover's own shape, with nothing padded or cropped.
+- A square cover pane steps aside when the list beside it would be squeezed, and returns when the window grows.
 - A Track Info pane with room lists the playing song's details under its name, the rows Get Info shows.
 - The Track Info details follow the playing song and refresh when its rating, favorite or play count changes.
 - For a radio station, Track Info lists the stream's address, codec, bitrate and sample rate.

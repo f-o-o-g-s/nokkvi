@@ -1206,6 +1206,11 @@ pub enum LayoutMessage {
     /// height (in a column) in pixels whatever the window's size, or let it
     /// follow its share again.
     ToggleFixed(iced::widget::pane_grid::Pane),
+    /// A cover pane's Keep Square toggle in the editor: keep the pane the
+    /// cover's own shape (as wide as it is tall beside its sibling, as tall
+    /// as it is wide above or below it), stepping aside where that leaves
+    /// the sibling too little room, or let it follow its share again.
+    ToggleSquare(iced::widget::pane_grid::Pane),
     /// A saved layout's size toggle in the editor: use it while the window
     /// is as narrow as it is now or narrower, or stop doing so.
     ToggleAutoWidth(String),

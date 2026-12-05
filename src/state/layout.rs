@@ -23,11 +23,13 @@ pub(crate) const PANE_SPACING: f32 = 4.0;
 /// (Track Info, the player bar) have a lower one of their own
 /// (`Nokkvi::pane_min_size`).
 pub(crate) const PANE_MIN_SIZE: f32 = 160.0;
-/// The minimum the `pane_grid` widget itself holds every pane to. Kept far
-/// under any real one: the widget knows one minimum for every pane and both
-/// axes, so the real, per-pane minimums are applied to the splits' ratios
-/// before it lays out (`Nokkvi::fit_panes`).
-pub(crate) const PANE_GRID_MIN: f32 = 24.0;
+/// The minimum the `pane_grid` widget itself holds every pane to: none. The
+/// widget knows one minimum for every pane and both axes, so the real,
+/// per-pane minimums are applied to the splits' ratios before it lays out
+/// (`Nokkvi::fit_panes`), and a pane kept square that has no room is given
+/// no size at all (`LayoutState::collapsed`), which any floor here would
+/// turn into a sliver.
+pub(crate) const PANE_GRID_MIN: f32 = 0.0;
 /// Height of the banner the layout editor docks above the panes.
 pub(crate) const EDIT_BANNER_HEIGHT: f32 = 44.0;
 /// Height of the title bar each pane carries while the editor is open.
@@ -171,6 +173,17 @@ pub(crate) struct LayoutState {
     /// fit gives that side its pixels in place of the split's share, so a
     /// sidebar stays as wide as it was set whatever the window's size.
     pub fixed: std::collections::HashMap<pane_grid::Split, FixedSide>,
+    /// The panes a square side lock keeps off screen right now: the square
+    /// would leave the other side too little room, so the pane has no size
+    /// and draws nothing, as the views' artwork column steps aside in a
+    /// narrow window (`Nokkvi::fit_panes` writes it at every fit). Not part
+    /// of the layout: what is saved keeps the pane and its lock. [`Self::has`]
+    /// leaves these panes out, so nothing treats their panels as on screen.
+    pub collapsed: Vec<pane_grid::Pane>,
+    /// A pane left `collapsed` since the last settle: what it shows came on
+    /// screen by no route that loads for it (`Nokkvi::settle_pane_layout`
+    /// takes the flag and warms the playing panels).
+    pub uncollapsed: bool,
     /// The pane held by its title bar, from the press until the drop or the
     /// release. It draws as a plain slab meanwhile: `pane_grid` draws a
     /// carried pane clipped to a box anchored where it was grabbed, which
@@ -235,6 +248,8 @@ impl Default for LayoutState {
             grid: grid_from(&PaneLayout::default()),
             intent: std::collections::HashMap::new(),
             fixed: std::collections::HashMap::new(),
+            collapsed: Vec::new(),
+            uncollapsed: false,
             stacks: BTreeMap::new(),
             last_stack: None,
             ring_until: None,
@@ -454,9 +469,12 @@ impl LayoutState {
             })
     }
 
-    /// Whether some pane SHOWS `kind` (a tab that is not up does not count).
+    /// Whether some pane SHOWS `kind` (a tab that is not up does not count,
+    /// nor does a pane a square lock keeps off screen).
     pub(crate) fn has(&self, kind: PanelKind) -> bool {
-        self.grid.iter().any(|(_, shown)| *shown == kind)
+        self.grid
+            .iter()
+            .any(|(pane, shown)| *shown == kind && !self.collapsed.contains(pane))
     }
 
     /// Whether `view` is pinned: it has a pane of its own or a tab in one,

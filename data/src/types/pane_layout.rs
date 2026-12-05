@@ -357,30 +357,68 @@ impl SplitAxis {
 pub const FIXED_PX_MIN: f32 = 24.0;
 pub const FIXED_PX_MAX: f32 = 8000.0;
 
-/// One side of a split kept at a size in logical pixels (its width in a
-/// row, its height in a column) whatever the window's size: the other side
-/// takes the rest. Written `row(300px, queue, main)` for the first side and
-/// `row(-300px, main, queue)` for the second.
+/// One side of a split kept at a size of its own whatever the window's
+/// size, the other side taking the rest: a size in logical pixels (its
+/// width in a row, its height in a column), written `row(300px, queue,
+/// main)` for the first side and `row(-300px, main, queue)` for the second,
+/// or a square (`row(square, cover, main)`, `row(-square, main, cover)`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FixedSide {
     /// Whether it is the split's first child (left, or top) that is kept.
     pub first: bool,
-    pub px: f32,
+    pub size: SideSize,
+}
+
+/// The size a [`FixedSide`] keeps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SideSize {
+    /// So many logical pixels along the split.
+    Px(f32),
+    /// As long along the split as the split is across it, so the side is a
+    /// square: a cover's own shape. Where the other side would be left too
+    /// little room the side is not drawn at all, as the views' artwork
+    /// column is not (the app decides; the saved layout keeps the side).
+    Square,
 }
 
 impl FixedSide {
-    /// Within [`FIXED_PX_MIN`]..=[`FIXED_PX_MAX`], to a whole pixel.
+    /// A side kept `px` logical pixels long.
+    pub const fn px(first: bool, px: f32) -> Self {
+        Self {
+            first,
+            size: SideSize::Px(px),
+        }
+    }
+
+    /// A side kept square.
+    pub const fn square(first: bool) -> Self {
+        Self {
+            first,
+            size: SideSize::Square,
+        }
+    }
+
+    /// The pixel size kept; `None` for a square side.
+    pub const fn pixels(self) -> Option<f32> {
+        match self.size {
+            SideSize::Px(px) => Some(px),
+            SideSize::Square => None,
+        }
+    }
+
+    pub const fn is_square(self) -> bool {
+        matches!(self.size, SideSize::Square)
+    }
+
+    /// A pixel size within [`FIXED_PX_MIN`]..=[`FIXED_PX_MAX`], to a whole
+    /// pixel. A square side is itself.
     #[must_use]
     pub fn clamped(self) -> Self {
-        let px = if self.px.is_finite() {
-            self.px
-        } else {
-            FIXED_PX_MIN
+        let SideSize::Px(px) = self.size else {
+            return self;
         };
-        Self {
-            first: self.first,
-            px: px.clamp(FIXED_PX_MIN, FIXED_PX_MAX).round(),
-        }
+        let px = if px.is_finite() { px } else { FIXED_PX_MIN };
+        Self::px(self.first, px.clamp(FIXED_PX_MIN, FIXED_PX_MAX).round())
     }
 }
 
@@ -511,7 +549,7 @@ impl PaneNode {
         PaneNode::Split {
             axis: SplitAxis::Column,
             ratio,
-            fixed: Some(FixedSide { first, px }),
+            fixed: Some(FixedSide::px(first, px)),
             a: Box::new(a),
             b: Box::new(b),
         }
@@ -602,12 +640,16 @@ impl PaneNode {
                 out.push_str(axis.key());
                 out.push('(');
                 match fixed {
-                    // A pixel size: the second side's is written negative.
+                    // A size of the side's own: the second side's is
+                    // written negative.
                     Some(side) => {
                         if !side.first {
                             out.push('-');
                         }
-                        out.push_str(&format!("{}px", side.px));
+                        match side.size {
+                            SideSize::Px(px) => out.push_str(&format!("{px}px")),
+                            SideSize::Square => out.push_str("square"),
+                        }
                     }
                     None => out.push_str(&format_percent(*ratio)),
                 }
@@ -874,10 +916,7 @@ impl PaneLayout {
                 PaneNode::Split {
                     axis: SplitAxis::Column,
                     ratio: 0.5,
-                    fixed: Some(FixedSide {
-                        first: true,
-                        px: bar_px,
-                    }),
+                    fixed: Some(FixedSide::px(true, bar_px)),
                     a: Box::new(bar),
                     b: Box::new(empty),
                 },
@@ -1192,8 +1231,9 @@ impl<'a> Parser<'a> {
         Ok(number / 100.0)
     }
 
-    /// A split's size: the first side's share (`62`, `62%`), or one side's
-    /// size in pixels (`300px` the first side's, `-300px` the second's).
+    /// A split's size: the first side's share (`62`, `62%`), one side's
+    /// size in pixels (`300px` the first side's, `-300px` the second's), or
+    /// one side kept square (`square`, `-square`).
     fn split_size(&mut self) -> Result<(f32, Option<FixedSide>), PaneLayoutError> {
         self.skip_space();
         let at = self.pos;
@@ -1201,16 +1241,21 @@ impl<'a> Parser<'a> {
         if second {
             self.pos += 1;
         }
+        self.skip_space();
+        const SQUARE: &str = "square";
+        if self.text[self.pos..]
+            .get(..SQUARE.len())
+            .is_some_and(|word| word.eq_ignore_ascii_case(SQUARE))
+        {
+            self.pos += SQUARE.len();
+            return Ok((0.5, Some(FixedSide::square(!second))));
+        }
         let share = self.percent()?;
         self.skip_space();
         let rest = &self.text[self.pos..];
         if rest.len() >= 2 && rest[..2].eq_ignore_ascii_case("px") {
             self.pos += 2;
-            let side = FixedSide {
-                first: !second,
-                px: share * 100.0,
-            };
-            return Ok((0.5, Some(side)));
+            return Ok((0.5, Some(FixedSide::px(!second, share * 100.0))));
         }
         if second {
             return Err(PaneLayoutError::Syntax {
@@ -2002,13 +2047,7 @@ mod tests {
         let PaneNode::Split { fixed, .. } = layout.root() else {
             panic!("a split");
         };
-        assert_eq!(
-            *fixed,
-            Some(FixedSide {
-                first: false,
-                px: 320.0
-            })
-        );
+        assert_eq!(*fixed, Some(FixedSide::px(false, 320.0)));
         // Clamped and rounded like a ratio is.
         assert_eq!(
             PaneLayout::parse("row(3px, queue, main)")
@@ -2024,6 +2063,21 @@ mod tests {
         );
         // A share is never negative.
         assert!(PaneLayout::parse("row(-30, main, queue)").is_err());
+        // A side kept square, either one.
+        for spec in [
+            "row(square, cover, main)",
+            "row(-square, main, cover)",
+            "row(60, main, col(square, now-playing, queue))",
+        ] {
+            assert_eq!(PaneLayout::parse(spec).unwrap().to_spec(), spec, "{spec}");
+        }
+        let layout = PaneLayout::parse("row( - SQUARE , main, cover)").unwrap();
+        assert_eq!(layout.to_spec(), "row(-square, main, cover)");
+        let PaneNode::Split { fixed, .. } = layout.root() else {
+            panic!("a split");
+        };
+        assert_eq!(*fixed, Some(FixedSide::square(false)));
+        assert_eq!(FixedSide::square(false).clamped().pixels(), None);
         // A plain split has no fixed side.
         let PaneNode::Split { fixed, .. } = PaneLayout::parse("row(60, main, queue)")
             .unwrap()

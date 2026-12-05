@@ -161,6 +161,10 @@ const NAME_MAP: &[(&str, &str)] = &[
     ("pin", "assets/icons-phosphor/push-pin-regular.svg"),
     ("play", "assets/icons-phosphor/play-fill.svg"),
     ("plus", "assets/icons-phosphor/plus-regular.svg"),
+    (
+        "proportions",
+        "assets/icons-phosphor/frame-corners-regular.svg",
+    ),
     ("radar", "assets/icons-phosphor/target-regular.svg"),
     (
         "radio-tower",
@@ -197,6 +201,7 @@ const NAME_MAP: &[(&str, &str)] = &[
         "assets/icons-phosphor/faders-regular.svg",
     ),
     ("sparkles", "assets/icons-phosphor/sparkle-regular.svg"),
+    ("square", "assets/icons-phosphor/square-regular.svg"),
     (
         "squares-unite",
         "assets/icons-phosphor/unite-square-regular.svg",

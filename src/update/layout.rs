@@ -215,6 +215,20 @@ const TRACK_INFO_MIN_HEIGHT: f32 = 72.0;
 /// two can be the same thin band. The bar is then as tall as the mini
 /// player's scrub, which every Seekbar Style draws at.
 pub(crate) const SEEK_PANE_MIN_HEIGHT: f32 = STRIP_HEIGHT;
+/// The width a list keeps beside a pane kept square, and the height one
+/// keeps above or below it: with less left for it the square pane steps
+/// aside (`Nokkvi::square_side_hides`). Lower than the views' own artwork
+/// column asks of a whole window: a pane layout's lists are narrower.
+pub(crate) const SQUARE_LIST_MIN_WIDTH: f32 = 400.0;
+pub(crate) const SQUARE_LIST_MIN_HEIGHT: f32 = 240.0;
+
+/// What a fit of the panes comes to: each split's ratio, and the panes a
+/// square lock leaves no room for.
+#[derive(Default)]
+struct Fit {
+    ratios: Vec<(pane_grid::Split, f32)>,
+    collapsed: Vec<Pane>,
+}
 
 /// The least height of a Track Info pane that lists the song's details
 /// under its name: the heading and a handful of rows. A shorter pane shows
@@ -384,18 +398,25 @@ impl Nokkvi {
     /// 2026-12-02: a small pane under the player bar, and no way back).
     /// While it is open the panes are simply that much shorter.
     pub(crate) fn layout_fits(&self) -> bool {
+        let have = self.closed_grid_size();
+        let need = self.node_min_size(self.layout.grid.layout(), false);
+        // Half a pixel of slack: the regions are rounded to whole pixels.
+        need.width <= have.width + 0.5 && need.height <= have.height + 0.5
+    }
+
+    /// The grid's size with the layout editor closed, whether it is open or
+    /// not: the content area less the bars docked on the window's edges,
+    /// without the editor's banner and the bars' handles.
+    fn closed_grid_size(&self) -> Size {
         let window_bars: f32 = Chrome::ALL
             .into_iter()
             .filter(|chrome| matches!(self.grid_chrome_place(*chrome), ChromePlace::Window(_)))
             .map(|chrome| self.grid_chrome_height(chrome))
             .sum();
-        let have = Size::new(
+        Size::new(
             self.grid_content_width(),
             (self.window.height - window_bars).max(0.0),
-        );
-        let need = self.node_min_size(self.layout.grid.layout(), false);
-        // Half a pixel of slack: the regions are rounded to whole pixels.
-        need.width <= have.width + 0.5 && need.height <= have.height + 0.5
+        )
     }
 
     /// The least a panel's pane may be tall, and the least it keeps for the
@@ -474,7 +495,18 @@ impl Nokkvi {
     fn node_min_size(&self, node: &pane_grid::Node, editor: bool) -> Size {
         match node {
             pane_grid::Node::Pane(pane) => self.pane_min_size(*pane, editor),
-            pane_grid::Node::Split { axis, a, b, .. } => {
+            pane_grid::Node::Split { id, axis, a, b, .. } => {
+                // A side that steps aside when it has no room asks for
+                // none: the split needs what its other side needs.
+                if !editor
+                    && let Some(side) = self.layout.fixed.get(id)
+                    && side.is_square()
+                {
+                    let (kept, other) = if side.first { (a, b) } else { (b, a) };
+                    if self.square_side_may_hide(kept) {
+                        return self.node_min_size(other, editor);
+                    }
+                }
                 let (a, b) = (self.node_min_size(a, editor), self.node_min_size(b, editor));
                 match axis {
                     // A vertical divider: the two sit side by side.
@@ -501,25 +533,34 @@ impl Nokkvi {
     /// handler. It never touches what is saved: the saved ratios are the
     /// intent.
     pub(crate) fn fit_panes(&mut self) {
-        let mut fitted = Vec::new();
+        let mut fit = Fit::default();
         self.fit_node(
             self.layout.grid.layout(),
             self.layout_grid_size(),
             self.layout.editing,
-            &mut fitted,
+            &mut fit,
         );
-        for (split, ratio) in fitted {
+        for (split, ratio) in fit.ratios {
             self.layout.grid.resize(split, ratio);
+        }
+        if fit.collapsed != self.layout.collapsed {
+            if self
+                .layout
+                .collapsed
+                .iter()
+                .any(|pane| !fit.collapsed.contains(pane))
+            {
+                self.layout.uncollapsed = true;
+            }
+            debug!(
+                " [LAYOUT] {} square pane(s) without room stepped aside",
+                fit.collapsed.len()
+            );
+            self.layout.collapsed = fit.collapsed;
         }
     }
 
-    fn fit_node(
-        &self,
-        node: &pane_grid::Node,
-        size: Size,
-        editor: bool,
-        out: &mut Vec<(pane_grid::Split, f32)>,
-    ) {
+    fn fit_node(&self, node: &pane_grid::Node, size: Size, editor: bool, out: &mut Fit) {
         let pane_grid::Node::Split {
             id,
             axis,
@@ -531,19 +572,48 @@ impl Nokkvi {
             return;
         };
         let (min_a, min_b) = (self.node_min_size(a, editor), self.node_min_size(b, editor));
-        let (length, need_a, need_b) = match axis {
-            Axis::Vertical => (size.width, min_a.width, min_b.width),
-            Axis::Horizontal => (size.height, min_a.height, min_b.height),
+        let (length, across, need_a, need_b) = match axis {
+            Axis::Vertical => (size.width, size.height, min_a.width, min_b.width),
+            Axis::Horizontal => (size.height, size.width, min_a.height, min_b.height),
         };
         let wanted = self.layout.intent.get(id).copied().unwrap_or(*ratio);
         let most = length - need_b - PANE_SPACING;
-        let first = if most >= need_a {
-            // A side kept at a pixel size takes its pixels; the share is
-            // for a split without one. Both give way to the minimums.
-            let asked = match self.layout.fixed.get(id) {
-                Some(side) if side.first => side.px,
-                Some(side) => length - PANE_SPACING - side.px,
-                None => length * wanted - PANE_SPACING / 2.0,
+        let lock = self.layout.fixed.get(id).copied();
+        // A side kept square is as long as the split is across.
+        let square = lock.filter(|side| side.is_square()).map(|side| {
+            let kept = if side.first { a } else { b };
+            (side.first, self.square_length(kept, *axis, across, editor))
+        });
+        let hidden = square.filter(|(first, kept)| {
+            let (kept_node, other) = if *first { (a, b) } else { (b, a) };
+            !editor
+                && self.square_side_may_hide(kept_node)
+                && length - PANE_SPACING - kept < self.square_neighbour_room(other, *axis, editor)
+        });
+        let first = if let Some((first_hidden, _)) = hidden {
+            // No room for the square beside its neighbour: it steps aside
+            // and the neighbour has the split.
+            if let pane_grid::Node::Pane(pane) = if first_hidden { a } else { b }.as_ref() {
+                out.collapsed.push(*pane);
+            }
+            if first_hidden {
+                0.0
+            } else {
+                length - PANE_SPACING
+            }
+        } else if most >= need_a {
+            // A side kept at a size of its own takes it (its pixels, or its
+            // square); the share is for a split without one. All give way to
+            // the minimums.
+            let asked = match (lock, square) {
+                (_, Some((true, kept))) => kept,
+                (_, Some((false, kept))) => length - PANE_SPACING - kept,
+                (Some(side), None) => match side.pixels() {
+                    Some(px) if side.first => px,
+                    Some(px) => length - PANE_SPACING - px,
+                    None => length * wanted - PANE_SPACING / 2.0,
+                },
+                (None, None) => length * wanted - PANE_SPACING / 2.0,
             };
             asked.clamp(need_a, most)
         } else {
@@ -559,7 +629,7 @@ impl Nokkvi {
         } else {
             wanted
         };
-        out.push((*id, fitted));
+        out.ratios.push((*id, fitted));
         let second = (length - first - PANE_SPACING).max(0.0);
         let (size_a, size_b) = match axis {
             Axis::Vertical => (
@@ -570,6 +640,92 @@ impl Nokkvi {
         };
         self.fit_node(a, size_a, editor, out);
         self.fit_node(b, size_b, editor, out);
+    }
+
+    /// How long a side kept square is along a split of `axis` that is
+    /// `across` across: `across`, so its box is a square. For a single pane
+    /// it is the pane's BODY that is square (what the cover fills), so the
+    /// strip of tabs, the bars and the sidebar docked on it and the
+    /// editor's title bar are counted on their own axis.
+    fn square_length(&self, kept: &pane_grid::Node, axis: Axis, across: f32, editor: bool) -> f32 {
+        let pane_grid::Node::Pane(pane) = kept else {
+            return across;
+        };
+        // What the pane's own chrome takes of each axis. The title bar is
+        // counted for the fit asked for, which need not be the open one.
+        let probe = Rectangle::new(iced::Point::ORIGIN, Size::new(10_000.0, 10_000.0));
+        let beside = probe.width - self.pane_body_width(*pane, &probe);
+        let title = if editor { PANE_TITLE_HEIGHT } else { 0.0 };
+        let above =
+            probe.height - self.pane_body_height(*pane, &probe) - self.pane_title_height() + title;
+        match axis {
+            // Side by side: the height is given, the width follows.
+            Axis::Vertical => (across - above).max(0.0) + beside,
+            // Stacked: the width is given, the height follows.
+            Axis::Horizontal => (across - beside).max(0.0) + above,
+        }
+    }
+
+    /// Whether the side `kept` of a square lock may step aside: a single
+    /// pane showing the cover (Cover, Now Playing; the lock is theirs),
+    /// with nothing docked on it that would go with it and no strip of
+    /// tabs to leave unreachable. Anything else kept square gives way to
+    /// the minimums like a pixel size.
+    fn square_side_may_hide(&self, kept: &pane_grid::Node) -> bool {
+        let pane_grid::Node::Pane(pane) = kept else {
+            return false;
+        };
+        let shows_cover = matches!(
+            self.layout.grid.get(*pane),
+            Some(PanelKind::Cover | PanelKind::NowPlaying)
+        );
+        shows_cover
+            && self.layout.tabs(*pane).is_none()
+            && self.pane_side_nav(*pane).is_none()
+            && self.grid_pane_chrome(*pane, ChromeEdge::Top) <= 0.0
+            && self.grid_pane_chrome(*pane, ChromeEdge::Bottom) <= 0.0
+    }
+
+    /// The room the side beside a square one keeps along `axis` before the
+    /// square steps aside: its own minimum, and a list's usable size when
+    /// it holds a view.
+    fn square_neighbour_room(&self, other: &pane_grid::Node, axis: Axis, editor: bool) -> f32 {
+        let least = self.node_min_size(other, editor);
+        let (least, list) = match axis {
+            Axis::Vertical => (least.width, SQUARE_LIST_MIN_WIDTH),
+            Axis::Horizontal => (least.height, SQUARE_LIST_MIN_HEIGHT),
+        };
+        if self.node_holds_view(other) {
+            least.max(list)
+        } else {
+            least
+        }
+    }
+
+    /// Whether a pane under `node` shows a view.
+    fn node_holds_view(&self, node: &pane_grid::Node) -> bool {
+        match node {
+            pane_grid::Node::Pane(pane) => matches!(
+                self.layout.grid.get(*pane),
+                Some(PanelKind::Main | PanelKind::View(_))
+            ),
+            pane_grid::Node::Split { a, b, .. } => {
+                self.node_holds_view(a) || self.node_holds_view(b)
+            }
+        }
+    }
+
+    /// Whether `pane`, kept square, has no room in this window once the
+    /// editor is closed: what its toggle warns of.
+    fn square_pane_would_hide(&self, pane: Pane) -> bool {
+        let mut fit = Fit::default();
+        self.fit_node(
+            self.layout.grid.layout(),
+            self.closed_grid_size(),
+            false,
+            &mut fit,
+        );
+        fit.collapsed.contains(&pane)
     }
 
     // -------------------------------------------------------------------------
@@ -1927,12 +2083,23 @@ impl Nokkvi {
                 if !self.pane_gaps_resize() {
                     return Task::none();
                 }
+                // A side kept square has the size its shape gives it: its
+                // divider is not the user's to drag.
+                if self
+                    .layout
+                    .fixed
+                    .get(&event.split)
+                    .is_some_and(|side| side.is_square())
+                {
+                    return Task::none();
+                }
                 // Where the user put the divider is the split's intent; the
                 // panes' minimums hold it back where it would squeeze one
                 // (`fit_panes`), so it stops at the limit and no further.
                 let _ = self.layout.intent.insert(event.split, event.ratio);
                 // A side kept at a pixel size is dragged to a new size.
                 if let Some(side) = self.layout.fixed.get(&event.split).copied()
+                    && side.pixels().is_some()
                     && let Some(length) = self.split_length(event.split)
                 {
                     let first = length * event.ratio - PANE_SPACING / 2.0;
@@ -1941,11 +2108,7 @@ impl Nokkvi {
                     } else {
                         length - PANE_SPACING - first
                     };
-                    let kept = FixedSide {
-                        first: side.first,
-                        px,
-                    }
-                    .clamped();
+                    let kept = FixedSide::px(side.first, px).clamped();
                     let _ = self.layout.fixed.insert(event.split, kept);
                 }
                 self.fit_panes();
@@ -2230,28 +2393,40 @@ impl Nokkvi {
                     .layout
                     .fixed
                     .get(&split)
-                    .is_some_and(|side| side.first == first);
+                    .is_some_and(|side| side.first == first && side.pixels().is_some());
                 if kept {
-                    let _ = self.layout.fixed.remove(&split);
-                    // The share it now follows is the one it has on screen.
-                    if let Some(length) = self.split_length(split)
-                        && length > 0.0
-                        && let Some(size) = self.pane_extent(pane, axis)
-                    {
-                        let first_px = if first {
-                            size
-                        } else {
-                            length - PANE_SPACING - size
-                        };
-                        let ratio = (first_px + PANE_SPACING / 2.0) / length;
-                        let _ = self.layout.intent.insert(split, ratio);
-                    }
+                    self.release_side_lock(split, pane, axis, first);
                 } else if let Some(px) = self.pane_extent(pane, axis) {
-                    let side = FixedSide { first, px }.clamped();
+                    let side = FixedSide::px(first, px).clamped();
                     let _ = self.layout.fixed.insert(split, side);
                 }
                 self.fit_panes();
                 self.persist_pane_layout();
+                Task::none()
+            }
+            LayoutMessage::ToggleSquare(pane) => {
+                let Some((split, axis, first)) = self.pane_parent_split(pane) else {
+                    return Task::none();
+                };
+                let square = self
+                    .layout
+                    .fixed
+                    .get(&split)
+                    .is_some_and(|side| side.first == first && side.is_square());
+                if square {
+                    self.release_side_lock(split, pane, axis, first);
+                } else {
+                    let _ = self.layout.fixed.insert(split, FixedSide::square(first));
+                }
+                self.fit_panes();
+                self.persist_pane_layout();
+                // The editor keeps every pane on screen: say so when this
+                // one will not be once it closes.
+                if !square && self.square_pane_would_hide(pane) {
+                    self.toast_info(
+                        "No room for a square here: this pane hides until its neighbour has room",
+                    );
+                }
                 Task::none()
             }
             LayoutMessage::ToggleAutoWidth(name) => {
@@ -2588,8 +2763,38 @@ impl Nokkvi {
             .layout
             .fixed
             .get(&split)
-            .is_some_and(|side| side.first == first);
+            .is_some_and(|side| side.first == first && side.pixels().is_some());
         Some((axis, kept))
+    }
+
+    /// Whether `pane` is kept square by its split; `None` for the only
+    /// pane, which has no split to keep it.
+    pub(crate) fn pane_square_state(&self, pane: Pane) -> Option<bool> {
+        let (split, _, first) = self.pane_parent_split(pane)?;
+        Some(
+            self.layout
+                .fixed
+                .get(&split)
+                .is_some_and(|side| side.first == first && side.is_square()),
+        )
+    }
+
+    /// Let `pane`'s side of `split` follow its share again: the share it
+    /// has on screen.
+    fn release_side_lock(&mut self, split: pane_grid::Split, pane: Pane, axis: Axis, first: bool) {
+        let _ = self.layout.fixed.remove(&split);
+        if let Some(length) = self.split_length(split)
+            && length > 0.0
+            && let Some(size) = self.pane_extent(pane, axis)
+        {
+            let first_px = if first {
+                size
+            } else {
+                length - PANE_SPACING - size
+            };
+            let ratio = (first_px + PANE_SPACING / 2.0) / length;
+            let _ = self.layout.intent.insert(split, ratio);
+        }
     }
 
     /// The length a split shares out along its axis, in the grid as laid
@@ -3139,8 +3344,21 @@ impl Nokkvi {
             self.layout.dragging = None;
             self.layout.carrying = None;
         }
-        self.browsing_tab_out_of_place()
-            .then(|| self.reconcile_browsing_tab())
+        // A pane kept square that got its room back shows the playing song
+        // again, by a route with no snapshot of its own (a divider dragged,
+        // the editor): warm it as a panel that came on screen.
+        let warm = std::mem::take(&mut self.layout.uncollapsed).then(|| {
+            let mut before = self.on_screen();
+            before.playing_panels.clear();
+            self.came_on_screen_task(&before, None)
+        });
+        let reconcile = self
+            .browsing_tab_out_of_place()
+            .then(|| self.reconcile_browsing_tab());
+        match (warm, reconcile) {
+            (Some(warm), Some(reconcile)) => Some(Task::batch([warm, reconcile])),
+            (warm, reconcile) => warm.or(reconcile),
+        }
     }
 
     /// Rebuild the panes from a loaded `pane_layout` value when it is news

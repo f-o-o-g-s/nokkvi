@@ -5352,3 +5352,173 @@ fn a_bar_without_its_seek_bar_keeps_more_modes_out_of_the_kebab() {
     ));
     assert_eq!(app.player_bar_layout.kebab_mode_count, folded);
 }
+
+// ============================================================================
+// A cover pane kept square
+// ============================================================================
+
+const SQUARE_COVER: &str = "row(-square, main, cover)";
+
+#[test]
+fn a_cover_pane_kept_square_is_as_wide_as_it_is_tall() {
+    let mut app = app_with_layout(View::Albums, SQUARE_COVER);
+    for (width, height) in [(1600.0, 700.0), (1600.0, 900.0), (2200.0, 1000.0)] {
+        let _ = app.handle_window_resized(width, height);
+        let grid = app.layout_grid_size();
+        let cover = region(&app, PanelKind::Cover);
+        assert_eq!(cover.height, grid.height);
+        assert_eq!(cover.width, cover.height, "at {width}x{height}");
+        // The list has the rest.
+        assert_eq!(
+            region(&app, PanelKind::Main).width,
+            grid.width - cover.width - PANE_SPACING
+        );
+        assert!(app.panel_on_screen(PanelKind::Cover));
+    }
+    // What is saved is the lock, whatever the window made of it.
+    assert_eq!(app.layout.layout().to_spec(), SQUARE_COVER);
+}
+
+#[test]
+fn a_square_cover_pane_steps_aside_where_the_list_would_be_squeezed() {
+    use crate::update::layout::SQUARE_LIST_MIN_WIDTH;
+    let mut app = app_with_layout(View::Albums, SQUARE_COVER);
+    let _ = app.handle_window_resized(1600.0, 700.0);
+    let side = app.layout_grid_size().height;
+    assert!(app.panel_on_screen(PanelKind::Cover));
+
+    // The narrowest window the square fits beside a list with its room.
+    let least = side + PANE_SPACING + SQUARE_LIST_MIN_WIDTH;
+    let _ = app.handle_window_resized(least, 700.0);
+    assert_eq!(region(&app, PanelKind::Cover).width, side);
+    assert_eq!(region(&app, PanelKind::Main).width, SQUARE_LIST_MIN_WIDTH);
+
+    // One pixel less: the pane steps aside, like the views' artwork column,
+    // and the list has the grid.
+    let _ = app.handle_window_resized(least - 1.0, 700.0);
+    let grid = app.layout_grid_size();
+    assert_eq!(region(&app, PanelKind::Cover).width, 0.0);
+    assert_eq!(
+        region(&app, PanelKind::Main).width,
+        grid.width - PANE_SPACING
+    );
+    assert!(!app.panel_on_screen(PanelKind::Cover));
+    // The panes are still what is drawn, and the layout is still the layout.
+    assert!(app.layout_active());
+    assert_eq!(app.layout.layout().to_spec(), SQUARE_COVER);
+    // A window far too small for a cover and a list still fits the list.
+    let _ = app.handle_window_resized(500.0, 700.0);
+    assert!(app.layout_fits());
+    assert!(!app.panel_on_screen(PanelKind::Cover));
+
+    // With room again it is back, square.
+    let _ = app.handle_window_resized(1600.0, 700.0);
+    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert_eq!(region(&app, PanelKind::Cover).width, side);
+}
+
+#[test]
+fn the_open_editor_keeps_a_square_pane_on_screen() {
+    let mut app = app_with_layout(View::Albums, SQUARE_COVER);
+    let _ = app.handle_window_resized(800.0, 700.0);
+    assert!(!app.panel_on_screen(PanelKind::Cover));
+
+    // The editor is where the lock is taken off: the pane gives way to the
+    // list's minimum there, and stays.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert!(region(&app, PanelKind::Cover).width >= 160.0);
+
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert!(!app.panel_on_screen(PanelKind::Cover));
+    assert_eq!(region(&app, PanelKind::Cover).width, 0.0);
+}
+
+#[test]
+fn a_square_cover_above_a_list_is_as_tall_as_its_column_is_wide() {
+    use crate::update::layout::SQUARE_LIST_MIN_HEIGHT;
+    // A 300 px column: the cover is 300 px tall and the queue has the rest.
+    let mut app = app_with_layout(View::Albums, "row(-300px, main, col(square, cover, queue))");
+    let _ = app.handle_window_resized(1600.0, 900.0);
+    let cover = region(&app, PanelKind::Cover);
+    assert_eq!((cover.width, cover.height), (300.0, 300.0));
+    assert!(region(&app, QUEUE).height >= SQUARE_LIST_MIN_HEIGHT);
+
+    // A column wider than the queue can spare: the cover steps aside.
+    let mut app = app_with_layout(View::Albums, "row(-500px, main, col(square, cover, queue))");
+    let _ = app.handle_window_resized(1600.0, 700.0);
+    assert!(!app.panel_on_screen(PanelKind::Cover));
+    assert_eq!(region(&app, PanelKind::Cover).height, 0.0);
+    assert_eq!(
+        region(&app, QUEUE).height,
+        app.layout_grid_size().height - PANE_SPACING
+    );
+}
+
+#[test]
+fn a_square_pane_that_carries_a_bar_gives_way_and_stays() {
+    // The player bar docked under the cover would go with it.
+    let mut app = app_with_layout(View::Albums, "row(-square, main, under(cover, player-bar))");
+    let _ = app.handle_window_resized(800.0, 700.0);
+    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert!(region(&app, PanelKind::Cover).width >= 160.0);
+}
+
+#[test]
+fn keep_square_sets_the_lock_and_lets_it_go_again() {
+    let mut app = app_with_layout(View::Albums, "row(60, main, cover)");
+    let _ = app.handle_window_resized(1600.0, 700.0);
+    let cover = pane(&app, PanelKind::Cover);
+    assert_eq!(app.pane_square_state(cover), Some(false));
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleSquare(cover)));
+    assert_eq!(app.pane_square_state(cover), Some(true));
+    assert_eq!(app.settings.pane_layout, SQUARE_COVER);
+    // Not a pixel size: the Keep Size lock reads open.
+    assert_eq!(
+        app.pane_fixed_state(cover),
+        Some((iced::widget::pane_grid::Axis::Vertical, false))
+    );
+
+    // Its divider is not dragged: the shape gives the size.
+    let (split, _, _) = app.pane_parent_split(cover).expect("the cover has a split");
+    let width = region(&app, PanelKind::Cover).width;
+    let _ = app.update(Message::Layout(LayoutMessage::Resized(ResizeEvent {
+        split,
+        ratio: 0.3,
+    })));
+    assert_eq!(region(&app, PanelKind::Cover).width, width);
+    assert_eq!(app.pane_square_state(cover), Some(true));
+
+    // Let go: it keeps the share it has on screen.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleSquare(cover)));
+    assert_eq!(app.pane_square_state(cover), Some(false));
+    assert!(!app.settings.pane_layout.contains("square"));
+    assert_eq!(region(&app, PanelKind::Cover).width, width);
+}
+
+#[test]
+fn keep_square_says_so_when_the_pane_will_hide_once_the_editor_closes() {
+    let mut app = app_with_layout(View::Albums, "row(60, main, cover)");
+    let cover = pane(&app, PanelKind::Cover);
+    let toasts = |app: &crate::Nokkvi| app.toast.toasts.len();
+
+    // Room for the square beside the list: nothing to say.
+    let _ = app.handle_window_resized(1600.0, 700.0);
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    let before = toasts(&app);
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleSquare(cover)));
+    assert_eq!(toasts(&app), before);
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleSquare(cover)));
+
+    // A window where the square leaves the list too little. Under the open
+    // editor the panes are shorter and the square would fit: the question is
+    // about the window with the editor closed.
+    let _ = app.handle_window_resized(900.0, 700.0);
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleSquare(cover)));
+    assert_eq!(toasts(&app), before + 1);
+    assert!(app.panel_on_screen(PanelKind::Cover));
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert!(!app.panel_on_screen(PanelKind::Cover));
+}
