@@ -71,8 +71,8 @@ impl Nokkvi {
     /// panel, Theater Mode's panel, or the pane layout's Now Playing or
     /// Lyrics panel. Resolves, next-track prefetch and the backdrop blur run
     /// only while one is, so no network work happens off-surface. A queue
-    /// that draws no artwork panel (pinned in a pane of its own, or beside a
-    /// Cover panel) is no surface.
+    /// that draws no artwork panel (in a pane beside other panes) is no
+    /// surface.
     pub(crate) fn lyrics_surface_visible(&self) -> bool {
         self.queue_artwork_on_screen()
             || self.theater.active

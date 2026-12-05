@@ -80,7 +80,9 @@ All notable changes to this project will be documented in this file.
 - For a radio station, Track Info lists the stream's address, codec, bitrate and sample rate.
 - In a pane, the Auto artwork column shows beside the list when there is room, and is never stacked above it.
 - The Blank layout starts from one empty pane, and the main view is a panel you place like any other, or leave out.
-- In a layout without a main view, a nav tab opens its view over the panes; the same tab again or Escape brings them back.
+- In a layout without a main view, a nav tab opens its view in the largest view pane, which becomes the main view's pane.
+- In a layout with no view pane at all, a nav tab opens its view over the panes.
+- The same tab again, or Escape, brings the panes back from a view opened over them.
 - With no list on screen, the list keys do nothing and no nav tab is lit, while the playback keys work as usual.
 - A Navigation panel puts the view tabs and the Harbour button in a pane of any size.
 - The layout editor's Save chip keeps the layout on screen under a name, and each saved layout gets a chip beside the built-in ones.
@@ -124,7 +126,7 @@ All notable changes to this project will be documented in this file.
 - In the Compact toolbar, click the open stretch of the strip or press `/` to search.
 - The Compact toolbar's search field shows a box while it holds a query.
 - On a narrow Compact toolbar, a search in progress takes the buttons' room and keeps the count; the buttons return when the search ends.
-- A Queue pinned to a pane of its own shows the list alone, without the cover, lyrics and visualizer column.
+- A Queue in a pane beside other panes shows the list alone, without the cover, lyrics and visualizer column.
 - The layout editor's bar sets where the navigation is (Top, Side or None), so hiding it needs no trip to Settings.
 - In the layout editor, the top navigation's handle has a Hide button.
 - Split right and Split down on the player bar's handle turn the bar into a pane with a new pane beside or under it.

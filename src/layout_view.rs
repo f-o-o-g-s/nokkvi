@@ -1762,10 +1762,12 @@ fn chrome_handle<'a>(
         .boxed()
 }
 
-/// The narrowest pane grid whose banner still spells out how to edit: under
-/// it the line would leave the layouts' chips a sliver beside the
-/// Navigation choices.
-const BANNER_HINT_MIN_WIDTH: f32 = 1400.0;
+/// The narrowest pane grid whose banner still spells out how to edit: the
+/// width at which the line fits beside Save, every built-in layout's chip
+/// and the Navigation choices (measured live, 2026-12-05: at 1587 px the
+/// line pushed Stage and Blank out of the layouts' row). Under it the line
+/// gives its room to the layouts.
+const BANNER_HINT_MIN_WIDTH: f32 = 1880.0;
 
 /// The banner the editor docks above the panes: the built-in layouts, the
 /// user's saved ones behind a Save chip, a line on how to edit, where the

@@ -1303,8 +1303,8 @@ impl Nokkvi {
     }
 
     /// Whether a panel shows the playing cover in a pane of its own (Now
-    /// Playing, or Cover). The queue's artwork panel is that cover beside the
-    /// queue's list, so with one of them on screen the queue draws none.
+    /// Playing, or Cover): the Lyrics panel then keeps its frosted copy of
+    /// that cover off the screen (`surface_cover`).
     pub(crate) fn playing_cover_panel_on_screen(&self) -> bool {
         self.now_playing_panel_on_screen() || self.panel_on_screen(PanelKind::Cover)
     }
@@ -1331,16 +1331,19 @@ impl Nokkvi {
     /// with the lyrics and the visualizer over it) beside its list, where it
     /// is drawn or would be.
     ///
-    /// Only as the view it always was: filling the content area, or in the
-    /// main pane. A queue pinned in a pane of its own is the list alone: the
-    /// cover, the lyrics and the visualizer are panels to put beside it, at
-    /// the size the user gives them, and a pane added for the queue once
-    /// grew a second column whenever the window made it wide enough. Nor
-    /// beside a panel that shows the playing cover in a pane of its own.
+    /// Only where the queue fills the content area: the default layout, the
+    /// only pane of a layout, the focused view of a window too small for
+    /// the panes, the zoomed split view. In a pane beside other panes
+    /// (`PaneBox::in_pane`), pinned or as the main view, it is the list
+    /// alone: the cover, the lyrics and the visualizer are panels to put
+    /// beside it, at the size the user gives them, and a pane added for the
+    /// queue once grew a second column whenever the window made it wide
+    /// enough. The main pane follows the same rule so that a pane looks the
+    /// same before and after it takes the main role
+    /// ([`Self::adopt_main_pane`]). A Now Playing or Cover panel needs
+    /// another pane, so the queue never draws its panel beside one.
     pub(crate) fn queue_has_artwork_panel(&self) -> bool {
-        // A tab that is not up is sized for the pane it would come up in.
-        let own_pane = self.layout_active() && self.layout.is_pinned(View::Queue);
-        !own_pane && !self.playing_cover_panel_on_screen()
+        !self.view_box(View::Queue).in_pane
     }
 
     /// Whether the queue's artwork panel is drawn right now
@@ -1631,18 +1634,7 @@ impl Nokkvi {
     /// Move the docks saved under the panel `from` to `to`: the pane they
     /// are on is about to hold `to` and no longer `from`.
     fn retarget_docks(&mut self, from: PanelKind, to: PanelKind) {
-        for chrome in Chrome::ALL {
-            if let ChromeDock::Pane(on, edge) = self.layout.chrome.of(chrome)
-                && on == from
-            {
-                self.layout.chrome.set(chrome, ChromeDock::Pane(to, edge));
-            }
-        }
-        if let SideDock::Pane(on, edge) = self.layout.chrome.side_nav
-            && on == from
-        {
-            self.layout.chrome.side_nav = SideDock::Pane(to, edge);
-        }
+        self.layout.chrome.retarget(from, to);
     }
 
     // =========================================================================
@@ -2255,6 +2247,39 @@ impl Nokkvi {
             .map(|(pane, pane_view, ..)| (pane, pane_view))
     }
 
+    /// Give a layout without a main pane one: the pane
+    /// [`Self::main_pane_heir`] names (the largest showing a pinned view,
+    /// with no tabs behind it) takes the role, its view no longer pinned,
+    /// and keeps the bars docked on it. Returns whether a pane did.
+    ///
+    /// A view switch calls it for a view that has no pane to open in, so
+    /// the nav tabs change what a view pane shows and every other pane
+    /// stays where it is. Opened over the panes instead (which is what is
+    /// left for a layout with no pane to take the role), the view took a
+    /// Navigation pane and everything else off screen with it (the owner's
+    /// `col(navigation, queue)`, 2026-12-05). The pane looks the same
+    /// before and after: a pinned view and the main view draw alike.
+    ///
+    /// The caller settles the change (`pane_layout_changed`).
+    pub(crate) fn adopt_main_pane(&mut self) -> bool {
+        if self.layout.has_main() {
+            return false;
+        }
+        let Some((heir, pane_view)) = self.main_pane_heir() else {
+            return false;
+        };
+        let Some(slot) = self.layout.grid.get_mut(heir) else {
+            return false;
+        };
+        *slot = PanelKind::Main;
+        self.retarget_docks(PanelKind::View(pane_view), PanelKind::Main);
+        debug!(
+            " [LAYOUT] {:?}'s pane is the main pane now: a view with no pane opened",
+            view_of(pane_view)
+        );
+        true
+    }
+
     /// Close the main pane and hand the nav tabs to `heir`
     /// ([`Self::main_pane_heir`]): it becomes the main pane, still showing
     /// its view, which is then no longer pinned. Closing the left pane of
@@ -2377,9 +2402,13 @@ impl Nokkvi {
     /// they are none of them (or were changed since).
     pub(crate) fn active_saved_layout(&self) -> Option<String> {
         let now = self.layout.layout();
-        self.saved_layouts()
+        let saved = self.saved_layouts();
+        // The layout itself first; else one whose view pane has since taken
+        // the main role (`adopt_main_pane`), which is still that layout.
+        saved
             .iter()
             .find(|saved| saved.layout == now)
+            .or_else(|| saved.iter().find(|saved| saved.layout.adopted_as(&now)))
             .map(|saved| saved.name.clone())
     }
 
@@ -2800,7 +2829,7 @@ impl Nokkvi {
     /// The panes changed shape or content: settle everything that depended
     /// on the old ones, load what the change put on screen, and save.
     /// `before` is [`Self::on_screen`] from before the change.
-    fn pane_layout_changed(&mut self, before: &OnScreen) -> Task<Message> {
+    pub(crate) fn pane_layout_changed(&mut self, before: &OnScreen) -> Task<Message> {
         // Anchored menus point at the old geometry, and a pane that moved in
         // the tree is rebuilt, so its header's hover and dropdown flags can't
         // be cleared by the widgets that set them (as on a view switch).
@@ -2887,10 +2916,14 @@ impl Nokkvi {
         // `pane_layout` keeps the one to go back to. Panes changed by hand
         // under a rule are, and there is then nothing to go back to.
         if let Some(name) = self.layout.auto.active.clone() {
+            // A view pane of it that took the main role (a nav tab opened a
+            // view with no pane) is the rule's layout in use, not a layout
+            // picked by hand.
+            let now = self.layout.layout();
             let ruled = self
                 .saved_layouts()
                 .get(&name)
-                .is_some_and(|saved| saved.layout == self.layout.layout());
+                .is_some_and(|saved| saved.layout == now || saved.layout.adopted_as(&now));
             if !ruled {
                 self.layout.auto.return_to = None;
             } else if self.layout.auto.return_to.is_some() {

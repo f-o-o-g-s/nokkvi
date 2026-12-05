@@ -297,6 +297,23 @@ impl ChromeDocks {
         }
     }
 
+    /// Move the docks saved under the panel `from` to `to`: the pane they
+    /// are on now holds `to` in its place.
+    pub fn retarget(&mut self, from: PanelKind, to: PanelKind) {
+        for chrome in Chrome::ALL {
+            if let ChromeDock::Pane(on, edge) = self.of(chrome)
+                && on == from
+            {
+                self.set(chrome, ChromeDock::Pane(to, edge));
+            }
+        }
+        if let SideDock::Pane(on, edge) = self.side_nav
+            && on == from
+        {
+            self.side_nav = SideDock::Pane(to, edge);
+        }
+    }
+
     /// Dock `chrome` at `dock`.
     pub fn set(&mut self, chrome: Chrome, dock: ChromeDock) {
         match chrome {
@@ -460,6 +477,19 @@ impl PaneNode {
                 .then(|| panels.first().copied())
                 .flatten(),
             PaneNode::Split { a, b, .. } => a.dock_anchor(kind).or_else(|| b.dock_anchor(kind)),
+        }
+    }
+
+    /// Put `to` into the pane whose own panel is `from` (a pane with tabs
+    /// is left alone). Returns whether a pane took it.
+    fn replace_pane(&mut self, from: PanelKind, to: PanelKind) -> bool {
+        match self {
+            PaneNode::Leaf(leaf) if *leaf == from => {
+                *leaf = to;
+                true
+            }
+            PaneNode::Leaf(_) | PaneNode::Tabs { .. } => false,
+            PaneNode::Split { a, b, .. } => a.replace_pane(from, to) || b.replace_pane(from, to),
         }
     }
 
@@ -864,6 +894,32 @@ impl PaneLayout {
         let mut chrome = self.chrome;
         chrome.player_bar = ChromeDock::Default;
         Self::from_parts(root, chrome)
+    }
+
+    /// Whether `shown` is this layout after one of its view panes took the
+    /// main role: the same tree, but for one pane that holds a pinned view
+    /// here and the main view there, with the bars docked on that pane
+    /// still on it. A layout with no main pane gets one that way the first
+    /// time a view with no pane is opened, so the panes on screen are still
+    /// this layout to whoever asks "is this saved layout up?".
+    pub fn adopted_as(&self, shown: &PaneLayout) -> bool {
+        if self.has_main() || !shown.has_main() {
+            return false;
+        }
+        self.leaves()
+            .into_iter()
+            .filter(|kind| matches!(kind, PanelKind::View(_)))
+            .any(|kind| {
+                let mut root = self.root.clone();
+                // A view behind a tab keeps its pane: the main view has
+                // one to itself.
+                if !root.replace_pane(kind, PanelKind::Main) {
+                    return false;
+                }
+                let mut chrome = self.chrome;
+                chrome.retarget(kind, PanelKind::Main);
+                Self::from_parts(root, chrome) == *shown
+            })
     }
 
     /// Whether this is the default layout: the main view alone, the bars
@@ -1886,6 +1942,42 @@ mod tests {
             split("col(-72px, main, player-bar)", SplitAxis::Row),
             "col(-72px, main, player-bar)"
         );
+    }
+
+    #[test]
+    fn a_layout_is_still_itself_after_a_view_pane_took_the_main_role() {
+        let adopted = |saved: &str, shown: &str| {
+            PaneLayout::parse(saved)
+                .unwrap()
+                .adopted_as(&PaneLayout::parse(shown).unwrap())
+        };
+        assert!(adopted(
+            "col(10, navigation, queue)",
+            "col(10, navigation, main)"
+        ));
+        // Either of two view panes can be the one that took it.
+        assert!(adopted("row(30, queue, albums)", "row(30, queue, main)"));
+        assert!(adopted("row(30, queue, albums)", "row(30, main, albums)"));
+        // The bars docked on the pane stay on it.
+        assert!(adopted(
+            "row(30, queue, under(albums, player-bar))",
+            "row(30, queue, under(main, player-bar))"
+        ));
+        assert!(!adopted(
+            "row(30, queue, under(albums, player-bar))",
+            "row(30, queue, main)"
+        ));
+        // Not itself, not another shape, not two panes changed, and never a
+        // layout that had its main pane all along.
+        assert!(!adopted("row(30, queue, albums)", "row(30, queue, albums)"));
+        assert!(!adopted("row(30, queue, albums)", "row(40, queue, main)"));
+        assert!(!adopted("row(30, queue, albums)", "row(30, cover, main)"));
+        assert!(!adopted("row(30, main, albums)", "row(30, main, albums)"));
+        // A view behind a tab keeps its pane: the main view has no tabs.
+        assert!(!adopted(
+            "row(30, cover, tabs(queue, albums))",
+            "row(30, cover, main)"
+        ));
     }
 
     #[test]

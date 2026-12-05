@@ -781,13 +781,25 @@ impl Nokkvi {
         // A view kept as a tab of a pane comes up in that pane.
         self.reveal_view_tab(view);
         // In a layout without a main pane a view with no pane of its own
-        // opens over the panes; one with a pane only takes the keyboard.
+        // takes the largest view pane, which becomes the main pane
+        // (`adopt_main_pane`), and opens over the panes only where no pane
+        // can take that role; a view with a pane only takes the keyboard.
         // Settings and the playlist editor cover everything and leave the
         // flag for the way back.
+        let mut adopted = false;
         if zoom == ZoomRule::Open && crate::state::pane_view_of(view).is_some() {
-            self.layout.main_zoomed = !self.layout.has_main() && !self.layout.is_pinned(view);
+            let homeless = !self.layout.has_main() && !self.layout.is_pinned(view);
+            adopted = homeless && self.adopt_main_pane();
+            self.layout.main_zoomed = homeless && !adopted;
         }
         self.close_zoomed_split(was_zoomed);
+        if adopted {
+            // The panes changed: settled and saved as an edit is, which
+            // also loads the view the main pane now shows.
+            let changed = self.pane_layout_changed(&before);
+            let ring = self.show_focus_ring();
+            return Task::batch([changed, ring]);
+        }
         // With panes up, a view that is not pinned opens in the main pane; a
         // pinned one only took the keyboard. Either way the browsing panel's
         // tab must not show a view that is now on screen elsewhere.

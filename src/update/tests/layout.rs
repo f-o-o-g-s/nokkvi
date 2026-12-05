@@ -1128,13 +1128,14 @@ fn a_saved_layout_that_cannot_be_read_keeps_the_panes() {
 // ============================================================================
 
 #[test]
-fn lyrics_have_a_surface_while_the_queues_panel_or_now_playing_is_in_a_pane() {
+fn lyrics_have_a_surface_while_the_queues_panel_or_now_playing_is_on_screen() {
     let mut app = test_app();
     app.current_view = View::Albums;
     assert!(!app.lyrics_surface_visible());
 
-    // The main pane's queue has its artwork panel, where the sheet draws.
-    let app = app_with_layout(View::Queue, "row(60, main, albums)");
+    // The queue filling the content area has its artwork panel, where the
+    // sheet draws.
+    app.current_view = View::Queue;
     assert!(app.lyrics_surface_visible());
 
     let mut app = app_with_layout(View::Albums, "row(60, main, now-playing)");
@@ -1146,31 +1147,38 @@ fn lyrics_have_a_surface_while_the_queues_panel_or_now_playing_is_in_a_pane() {
 }
 
 #[test]
-fn a_queue_in_a_pane_of_its_own_is_the_list_alone() {
+fn a_queue_in_a_pane_of_a_layout_is_the_list_alone() {
     use crate::update::layout::OverCoverHost;
 
-    // In the main pane the queue is the view it always was, panel and all.
+    // Pinned or in the main pane, a queue beside other panes is the list:
+    // the cover, the lyrics and the visualizer are panels of their own to
+    // put beside it.
+    for (view, spec) in [
+        (View::Albums, "row(60, main, queue)"),
+        (View::Queue, "row(60, main, albums)"),
+        (View::Queue, "col(10, navigation, main)"),
+        // A tab that is not up is sized for the pane it would come up in.
+        (View::Albums, "row(60, main, tabs(*lyrics, queue))"),
+    ] {
+        let app = app_with_layout(view, spec);
+        assert!(!app.queue_chrome_inputs().show_artwork, "{spec}");
+    }
     let app = app_with_layout(View::Queue, "row(60, main, albums)");
-    assert!(app.queue_chrome_inputs().show_artwork);
-    assert!(app.lyrics_surface_visible());
-
-    // Pinned, it is the list: the cover, the lyrics and the visualizer are
-    // panels of their own to put beside it.
-    let app = app_with_layout(View::Albums, "row(60, main, queue)");
-    assert!(!app.queue_chrome_inputs().show_artwork);
     assert!(!app.lyrics_surface_visible());
     // So Radios, further down the list of hosts, keeps its visualizer.
-    let app = app_with_layout(View::Albums, "row(40, main, row(50, queue, radios))");
+    let app = app_with_layout(View::Queue, "row(50, main, radios)");
     assert!(app.over_cover_yields(OverCoverHost::Queue));
     assert!(!app.over_cover_yields(OverCoverHost::Radios));
 
-    // The only pane of a layout, and a tab that is not up, are panes too.
+    // Where the queue fills the content area it is the whole view, panel
+    // and all: the default layout, the only pane of a layout, and the
+    // focused view of a window too small for the panes.
+    let mut app = test_app();
+    app.current_view = View::Queue;
+    assert!(app.queue_chrome_inputs().show_artwork);
+    assert!(app.lyrics_surface_visible());
     let app = app_with_layout(View::Queue, "queue");
-    assert!(!app.queue_chrome_inputs().show_artwork);
-    let app = app_with_layout(View::Albums, "row(60, main, tabs(*lyrics, queue))");
-    assert!(!app.queue_chrome_inputs().show_artwork);
-
-    // Where the queue fills the content area again it is the whole view.
+    assert!(app.queue_chrome_inputs().show_artwork);
     let mut app = app_with_layout(View::Queue, "row(60, main, queue)");
     let _ = app.handle_window_resized(260.0, 900.0);
     assert!(!app.layout_active());
@@ -1179,12 +1187,48 @@ fn a_queue_in_a_pane_of_its_own_is_the_list_alone() {
 }
 
 #[test]
-fn the_queue_draws_no_artwork_beside_a_now_playing_panel() {
-    let mut app = app_with_layout(View::Queue, "row(60, main, albums)");
-    assert!(app.queue_chrome_inputs().show_artwork);
+fn a_view_with_no_pane_takes_the_largest_view_pane_of_a_layout_without_a_main_pane() {
+    // The owner's layout, 2026-12-05: a Navigation pane over the queue,
+    // the docked navigation hidden. A tab of that pane used to open its
+    // view over the panes, the Navigation pane included.
+    let mut app = app_with_layout(View::Queue, "col(10, navigation, queue)");
+    assert_eq!(app.current_view, View::Queue);
 
-    let _ = app.apply_pane_layout(&PaneLayout::parse("row(60, main, now-playing)").unwrap());
-    assert!(!app.queue_chrome_inputs().show_artwork);
+    let _ = app.handle_switch_view(View::Artists);
+
+    // The queue's pane is the main pane now, showing the view asked for,
+    // and every other pane is where it was.
+    assert_eq!(app.settings.pane_layout, "col(10, navigation, main)");
+    assert_eq!(app.layout.main_view, View::Artists);
+    assert_eq!(app.current_view, View::Artists);
+    assert!(app.layout_active());
+    assert!(!app.main_view_zoomed());
+    assert_eq!(app.views_on_screen(), vec![View::Artists]);
+    assert!(app.panel_on_screen(PanelKind::Navigation));
+
+    // The queue comes back in that pane like any view.
+    let _ = app.handle_switch_view(View::Queue);
+    assert_eq!(app.settings.pane_layout, "col(10, navigation, main)");
+    assert_eq!(app.views_on_screen(), vec![View::Queue]);
+    assert!(app.panel_on_screen(PanelKind::Navigation));
+}
+
+#[test]
+fn the_largest_view_pane_becomes_the_main_pane_and_keeps_its_bars() {
+    // Two views pinned, the player bar docked under the larger one.
+    let mut app = app_with_layout(View::Queue, "row(30, queue, under(albums, player-bar))");
+
+    let _ = app.handle_switch_view(View::Genres);
+
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(30, queue, under(main, player-bar))"
+    );
+    assert_eq!(app.views_on_screen(), vec![View::Genres, View::Queue]);
+    // A view that has its pane still only takes the keyboard.
+    let _ = app.handle_switch_view(View::Queue);
+    assert_eq!(app.layout.main_view, View::Genres);
+    assert_eq!(app.current_view, View::Queue);
 }
 
 #[test]
@@ -1201,11 +1245,10 @@ fn one_panel_at_a_time_draws_the_over_cover_visualizer() {
     assert!(app.over_cover_yields(OverCoverHost::Radios));
     assert!(!app.over_cover_yields(OverCoverHost::NowPlaying));
 
-    // The queue's artwork panel and Radios both on screen: the queue
-    // draws it.
+    // The queue beside Radios is the list alone: Radios draws it.
     let mut app = app_with_layout(View::Queue, "row(50, main, radios)");
-    assert!(!app.over_cover_yields(OverCoverHost::Queue));
-    assert!(app.over_cover_yields(OverCoverHost::Radios));
+    assert!(app.over_cover_yields(OverCoverHost::Queue));
+    assert!(!app.over_cover_yields(OverCoverHost::Radios));
 
     // Theater Mode draws its own panel alone, whatever the panes hold.
     app.theater.active = true;
@@ -1294,20 +1337,22 @@ fn a_lyrics_panel_alone_is_a_lyrics_surface() {
 }
 
 #[test]
-fn the_queue_draws_no_artwork_beside_a_cover_panel() {
+fn the_queue_draws_no_artwork_beside_a_playing_panel() {
     use crate::update::layout::OverCoverHost;
 
-    let app = app_with_layout(View::Queue, "row(50, main, cover)");
-    assert!(!app.queue_chrome_inputs().show_artwork);
+    for spec in [
+        "row(50, main, cover)",
+        "row(50, main, now-playing)",
+        "row(50, main, visualizer)",
+        "row(50, main, lyrics)",
+    ] {
+        let app = app_with_layout(View::Queue, spec);
+        assert!(!app.queue_chrome_inputs().show_artwork, "{spec}");
+    }
     // With no cover of its own the queue hosts no visualizer either, and
-    // nobody else is there to yield to.
+    // beside a Cover panel nobody else is there to yield to.
+    let app = app_with_layout(View::Queue, "row(50, main, cover)");
     assert!(!app.over_cover_yields(OverCoverHost::Queue));
-
-    // A Visualizer or a Lyrics panel alone leaves the queue its cover.
-    let app = app_with_layout(View::Queue, "row(50, main, visualizer)");
-    assert!(app.queue_chrome_inputs().show_artwork);
-    let app = app_with_layout(View::Queue, "row(50, main, lyrics)");
-    assert!(app.queue_chrome_inputs().show_artwork);
 }
 
 #[test]
@@ -4041,7 +4086,9 @@ fn a_nav_tab_opens_its_view_over_a_layout_without_a_main_pane() {
 
 #[test]
 fn a_pinned_view_takes_the_keyboard_from_a_view_opened_over_the_panes() {
-    let mut app = app_with_layout(View::Albums, "row(50, queue, cover)");
+    // The queue shares its pane with a tab, so that pane cannot become the
+    // main pane (which keeps a pane to itself): the view opens over them.
+    let mut app = app_with_layout(View::Albums, "row(50, tabs(queue, songs), cover)");
     // No main pane: the keyboard starts on the list that is drawn.
     assert_eq!(app.current_view, View::Queue);
     assert!(app.keyboard_has_list());
@@ -4060,7 +4107,7 @@ fn a_pinned_view_takes_the_keyboard_from_a_view_opened_over_the_panes() {
 
 #[test]
 fn escape_gives_the_panes_back_once_the_view_has_nothing_left_to_back_out_of() {
-    let mut app = app_with_layout(View::Albums, "row(50, queue, cover)");
+    let mut app = app_with_layout(View::Albums, "row(50, tabs(queue, songs), cover)");
     let _ = app.handle_switch_view(View::Albums);
     app.albums_page.common.search_input_focused = true;
     assert!(app.main_view_zoomed());
@@ -4772,6 +4819,32 @@ fn a_rule_puts_its_layout_on_screen_and_the_old_one_comes_back() {
     assert_eq!(app.layout.layout().to_spec(), base);
     assert_eq!(app.layout.auto.active, None);
     assert_eq!(app.settings.pane_layout, base);
+}
+
+#[test]
+fn a_view_opened_under_a_rules_layout_leaves_the_rule_in_force() {
+    // The rule's layout has no main pane; the user's own does.
+    let base = "row(60, main, col(50, cover, queue))";
+    let mut app = app_with_layout(View::Albums, base);
+    app.settings.saved_layouts = vec!["Narrow: col(10, navigation, queue)".to_string()];
+    app.settings.layout_rules = vec!["w<=900: Narrow".to_string()];
+    app.settings.pane_layout = base.to_string();
+    app.layout.saved_spec = base.to_string();
+    resize_and_settle(&mut app, 880.0, 900.0);
+    assert_eq!(app.layout.auto.active.as_deref(), Some("Narrow"));
+
+    // A tab opens its view in the queue's pane, which becomes the main
+    // pane. That is the rule's layout in use, not a layout picked by hand:
+    // the user's own stays the saved one, and the chip stays lit.
+    let _ = app.handle_switch_view(View::Artists);
+    assert_eq!(app.layout.layout().to_spec(), "col(10, navigation, main)");
+    assert_eq!(app.settings.pane_layout, base);
+    assert_eq!(app.active_saved_layout().as_deref(), Some("Narrow"));
+
+    // Wide again: back to the user's own layout.
+    resize_and_settle(&mut app, 1600.0, 900.0);
+    assert_eq!(app.layout.layout().to_spec(), base);
+    assert_eq!(app.layout.auto.active, None);
 }
 
 #[test]
