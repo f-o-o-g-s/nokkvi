@@ -243,6 +243,7 @@ pub(crate) fn view_header_with_identity<
                 on_roulette,
                 sort_placeholder,
                 count: count_strip.count,
+                count_alone: count_strip.count_alone,
             },
             identity,
         );
@@ -306,6 +307,8 @@ pub(crate) fn view_header_with_identity<
                     label,
                     hints,
                     count,
+                    // The read-only strip has no field to make room for.
+                    count_alone: _,
                 } = count_strip;
                 let strip_text = |s: String| {
                     container(
@@ -723,6 +726,14 @@ const COMPACT_SEARCH_MIN_W: f32 = 96.0;
 /// (focused, or holding a query). On a strip that cannot give it that beside
 /// the controls and the count, the controls step aside until the search ends.
 const COMPACT_SEARCH_ROOMY_W: f32 = 160.0;
+/// The width the Compact toolbar's search field keeps while it rests: its
+/// magnifier, in the short box a pointer over it draws. The count stays beside
+/// a resting field this narrow, because a click or `/` gives the field the
+/// controls' room.
+const COMPACT_SEARCH_IDLE_W: f32 =
+    2.0 * crate::widgets::search_bar::COMPACT_SEARCH_INSET + 2.0 * COMPACT_SEARCH_PAD;
+/// Padding on each side of the Compact toolbar's search field.
+const COMPACT_SEARCH_PAD: f32 = 4.0;
 /// The Compact toolbar's sort control sits this far from the strip's edge.
 const COMPACT_SORT_LEAD: f32 = 6.0;
 /// The sort dropdown's own padding on each side of the name.
@@ -745,6 +756,8 @@ struct CompactParts<'a, V, Message> {
     sort_placeholder: Option<&'a str>,
     /// The item count, with the total duration when the view supplies one.
     count: String,
+    /// The count without the duration, when `count` carries one.
+    count_alone: Option<String>,
 }
 
 /// The Compact toolbar: the Count strip's look with every control live in
@@ -769,6 +782,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
         on_roulette,
         sort_placeholder,
         count,
+        count_alone,
     } = parts;
 
     let strip_text = |s: String| {
@@ -886,8 +900,9 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
         controls = controls.push(cell);
     }
     // The search field takes what the controls leave. On a strip too narrow
-    // for it and the count, the count is what goes (`TailRow`): a field a few
-    // pixels wide is no use, and the count is only information.
+    // for it and the count, the count is what goes (`TailRow`), its duration
+    // first: a field a few pixels wide is no use, and the count is only
+    // information.
     let (search, search_min): (Element<'a, Message>, f32) = if show_search {
         (
             container(crate::widgets::search_bar::compact_search_bar(
@@ -898,7 +913,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
             .width(Length::Fill)
             .height(Length::Fill)
             .align_y(Alignment::Center)
-            .padding([0, 4])
+            .padding([0.0, COMPACT_SEARCH_PAD])
             .boxed(),
             COMPACT_SEARCH_MIN_W,
         )
@@ -911,11 +926,20 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
         strip_text(count).boxed(),
         search_min,
     );
+    if let Some(count_alone) = count_alone {
+        strip_row = strip_row.short_tail(strip_text(count_alone).boxed());
+    }
     if show_search {
         // A search in progress on a strip with little room takes the
         // controls' place and keeps the count: the query stays readable in a
         // narrow pane. A strip with room keeps every control where it is.
-        strip_row = strip_row.lead_yields(COMPACT_SEARCH_ROOMY_W, !search_query.is_empty());
+        // The resting field needs only its magnifier, so the count stays
+        // beside it too and no focus makes one appear.
+        strip_row = strip_row.lead_yields(
+            COMPACT_SEARCH_ROOMY_W,
+            COMPACT_SEARCH_IDLE_W,
+            !search_query.is_empty(),
+        );
     }
 
     let below = below.map(|detail| {
@@ -1000,6 +1024,8 @@ struct CountStripParts {
     hints: Vec<&'static str>,
     /// The item count, with the total duration when the view supplies one.
     count: String,
+    /// The count without the duration, when `count` carries one.
+    count_alone: Option<String>,
 }
 
 impl CountStripParts {
@@ -1014,9 +1040,12 @@ impl CountStripParts {
         let count = count_label(config.filtered_count, config.total_count, config.item_type);
         // Append a total-duration stat ("12 songs · 47m") when the view
         // supplies one (song / album / playlist lists).
-        let count = match config.total_duration_secs {
-            Some(secs) if secs > 0 => format!("{count} · {}", format_total_duration(secs)),
-            _ => count,
+        let (count, count_alone) = match config.total_duration_secs {
+            Some(secs) if secs > 0 => (
+                format!("{count} · {}", format_total_duration(secs)),
+                Some(count),
+            ),
+            _ => (count, None),
         };
         // Dimmed, non-interactive icon hints echoing the toolbar's controls —
         // search + the view's action buttons — in the same left-to-right
@@ -1042,6 +1071,7 @@ impl CountStripParts {
             label,
             hints,
             count,
+            count_alone,
         }
     }
 }
@@ -1356,6 +1386,7 @@ mod tests {
             on_roulette: None,
             sort_placeholder: None,
             count: "59 songs".to_string(),
+            count_alone: None,
         };
         let identity = identity.then(|| HeaderIdentity {
             cell: iced::widget::text("Best Phonk").boxed(),
@@ -1398,31 +1429,54 @@ mod tests {
         }
     }
 
+    /// A header over 59 songs with `buttons`, with or without a search field.
+    fn song_config(
+        buttons: Vec<HeaderButton<'static, String>>,
+        show_search: bool,
+    ) -> ViewHeaderConfig<'static, &'static str, String> {
+        ViewHeaderConfig {
+            current_view: "Album",
+            view_options: &["Album", "Artist"],
+            sort_ascending: true,
+            search_query: "",
+            filtered_count: 59,
+            total_count: 59,
+            item_type: Noun::SONG,
+            search_input_id: "view_header_test_search",
+            on_view_selected: Box::new(str::to_string),
+            show_search,
+            on_search_change: Box::new(|q| q),
+            buttons,
+            on_roulette: None,
+            collapsed: false,
+            on_hover_enter: None,
+            on_hover_exit: None,
+            on_dropdown_open: None,
+            on_dropdown_close: None,
+            total_duration_secs: None,
+            sort_placeholder: None,
+        }
+    }
+
+    #[test]
+    fn a_count_with_a_duration_has_a_form_without_it() {
+        // The form a narrow Compact strip falls back to before it drops the
+        // count (`TailRow::short_tail`).
+        let timed = CountStripParts::new(&ViewHeaderConfig {
+            total_duration_secs: Some(47 * 60),
+            ..song_config(Vec::new(), true)
+        });
+        assert_eq!(timed.count, "59 songs · 47m");
+        assert_eq!(timed.count_alone.as_deref(), Some("59 songs"));
+
+        let untimed = CountStripParts::new(&song_config(Vec::new(), true));
+        assert_eq!(untimed.count, "59 songs");
+        assert_eq!(untimed.count_alone, None);
+    }
+
     #[test]
     fn the_compact_toolbar_counts_every_button_and_the_search_field() {
-        let config =
-            |buttons: Vec<HeaderButton<'static, String>>, show_search: bool| ViewHeaderConfig {
-                current_view: "Album",
-                view_options: &["Album", "Artist"],
-                sort_ascending: true,
-                search_query: "",
-                filtered_count: 59,
-                total_count: 59,
-                item_type: Noun::SONG,
-                search_input_id: "view_header_test_search",
-                on_view_selected: Box::new(str::to_string),
-                show_search,
-                on_search_change: Box::new(|q| q),
-                buttons,
-                on_roulette: None,
-                collapsed: false,
-                on_hover_enter: None,
-                on_hover_exit: None,
-                on_dropdown_open: None,
-                on_dropdown_close: None,
-                total_duration_secs: None,
-                sort_placeholder: None,
-            };
+        let config = song_config;
         let bare = compact_toolbar_width(&config(Vec::new(), false), "59 songs");
         let two = compact_toolbar_width(
             &config(

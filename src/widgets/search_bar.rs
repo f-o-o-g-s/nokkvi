@@ -139,6 +139,11 @@ pub(crate) fn search_bar<'a, Message: Clone + 'a>(
     }
 }
 
+/// Room [`compact_search_bar`] keeps on each side of its text: the magnifier
+/// on the left, the clear button on the right. A field with no room for text
+/// is still twice this wide (its box under the pointer).
+pub(crate) const COMPACT_SEARCH_INSET: f32 = 24.0;
+
 /// The Compact toolbar's search field: one line, the strip's text size, and
 /// no box of its own while it rests empty, so the strip reads as before (a
 /// magnifier and open space). The box shows once the field is hovered or
@@ -161,9 +166,9 @@ pub(crate) fn compact_search_bar<'a, Message: Clone + 'a>(
             .width(Length::Fill)
             .padding(iced::Padding {
                 top: 3.0,
-                right: 24.0,
+                right: COMPACT_SEARCH_INSET,
                 bottom: 3.0,
-                left: 24.0,
+                left: COMPACT_SEARCH_INSET,
             })
             .size(11.0)
             .style(move |_theme, status| compact_search_input_style(status, filtering))

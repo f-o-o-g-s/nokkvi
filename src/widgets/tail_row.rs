@@ -15,7 +15,13 @@
 //! holds the keyboard focus, or the caller says it is filled): the lead then
 //! gives way first, and comes back once the middle is idle. The Compact
 //! toolbar uses it in a narrow pane, where a search in progress takes the
-//! buttons' room and keeps the count.
+//! buttons' room and keeps the count. Such a middle needs little room while
+//! it rests (the search field is its magnifier until it is used), so the
+//! resting row keeps the tail down to that `idle_middle`: a count that showed
+//! only once the search was focused read as if the focus had changed it.
+//!
+//! [`TailRow::short_tail`] gives the tail a shorter form (the count without
+//! its duration) that takes its place on a row with no room for the whole.
 
 use iced::{
     Event, Length, Rectangle, Size, Vector,
@@ -28,13 +34,15 @@ use iced::{
 const LEAD: usize = 0;
 const MIDDLE: usize = 1;
 const TAIL: usize = 2;
+/// The tail's shorter form, when the row has one.
+const SHORT_TAIL: usize = 3;
 
 /// Layout width used to measure the lead's and the tail's natural widths.
 const MEASURE_WIDTH: f32 = 100_000.0;
 
 /// See the module docs.
 pub(crate) struct TailRow<W> {
-    /// `[lead, middle, tail]`.
+    /// `[lead, middle, tail]`, then the short tail when the row has one.
     children: Vec<W>,
     min_middle: f32,
     /// Set by [`Self::lead_yields`].
@@ -46,6 +54,8 @@ pub(crate) struct TailRow<W> {
 struct Yielding {
     /// The width a middle in use keeps before the lead goes.
     roomy_middle: f32,
+    /// The width a resting middle keeps before the tail goes.
+    idle_middle: f32,
     /// Whether the caller's state says the middle is in use (the search
     /// field holds a query). Focus inside the middle counts as well, read
     /// off the widget tree.
@@ -60,7 +70,16 @@ struct State {
     middle_focused: bool,
     /// The parts the last layout left out.
     lead_hidden: bool,
-    tail_hidden: bool,
+    tail: TailForm,
+}
+
+/// Which form of the tail a row shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum TailForm {
+    #[default]
+    Whole,
+    Short,
+    Hidden,
 }
 
 impl<W> TailRow<W> {
@@ -77,68 +96,84 @@ impl<W> TailRow<W> {
     /// While the middle is in use (`filled`, or something in it holds the
     /// keyboard focus) and would be narrower than `roomy_middle` beside the
     /// lead and the tail, leave the lead out and give the middle its room.
-    /// The tail stays while the middle keeps its minimum.
-    pub(crate) fn lead_yields(mut self, roomy_middle: f32, filled: bool) -> Self {
+    /// The tail stays while the middle keeps its minimum. While the middle
+    /// rests it needs only `idle_middle` for the tail to stay.
+    pub(crate) fn lead_yields(mut self, roomy_middle: f32, idle_middle: f32, filled: bool) -> Self {
         self.yielding = Some(Yielding {
             roomy_middle,
+            idle_middle,
             filled,
         });
         self
     }
+
+    /// A shorter form of the tail, shown in its place on a row that has room
+    /// for it and not for the whole tail.
+    pub(crate) fn short_tail(mut self, short: W) -> Self {
+        self.children.truncate(SHORT_TAIL);
+        self.children.push(short);
+        self
+    }
 }
 
-/// Where the three parts go in a row `available` wide: whether the lead
-/// shows, the middle's x and width, and the tail's x when it shows.
+/// Where the parts go in a row `available` wide: whether the lead shows, the
+/// middle's x and width, and the tail's form and x.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Split {
     lead: bool,
     middle_x: f32,
     middle: f32,
-    tail_x: Option<f32>,
+    tail: TailForm,
+    tail_x: f32,
 }
 
-/// `roomy_middle` is `Some` while the middle is in use and the lead may give
-/// way to it: the width under which it does.
+/// `tail` is the whole tail's width and `short` its shorter form's. `floor`
+/// is the least the middle keeps before the tail gives way, first to its short
+/// form and then altogether. `roomy_middle` is `Some` while the middle is in
+/// use and the lead may give way to it: the width under which it does.
 fn split(
     available: f32,
     lead: f32,
     tail: f32,
-    min_middle: f32,
+    short: Option<f32>,
+    floor: f32,
     roomy_middle: Option<f32>,
 ) -> Split {
     let rest = (available - lead).max(0.0);
-    if roomy_middle.is_some_and(|roomy| rest - tail < roomy) {
-        // In use and cramped: the lead goes first, then the tail.
-        return if available - tail >= min_middle {
-            Split {
-                lead: false,
-                middle_x: 0.0,
-                middle: available - tail,
-                tail_x: Some(available - tail),
-            }
-        } else {
-            Split {
-                lead: false,
-                middle_x: 0.0,
-                middle: available.max(0.0),
-                tail_x: None,
-            }
-        };
-    }
-    if rest - tail >= min_middle {
-        Split {
-            lead: true,
-            middle_x: lead,
-            middle: rest - tail,
-            tail_x: Some(available - tail),
-        }
+    // In use and cramped: the lead goes first, then the tail.
+    let lead_shows = !roomy_middle.is_some_and(|roomy| rest - tail < roomy);
+    let (middle_x, room) = if lead_shows {
+        (lead, rest)
     } else {
-        Split {
-            lead: true,
-            middle_x: lead,
-            middle: rest,
-            tail_x: None,
+        (0.0, available.max(0.0))
+    };
+    let fits = |width: f32| room - width >= floor;
+    let (form, width) = if fits(tail) {
+        (TailForm::Whole, tail)
+    } else {
+        match short {
+            Some(short) if fits(short) => (TailForm::Short, short),
+            _ => (TailForm::Hidden, 0.0),
         }
+    };
+    Split {
+        lead: lead_shows,
+        middle_x,
+        middle: room - width,
+        tail: form,
+        tail_x: available - width,
+    }
+}
+
+/// The width a resting middle is laid out at in the `room` the row leaves it.
+/// Under `min_middle` it cannot show itself whole (the search field's hover
+/// would cut its placeholder mid-word), so it keeps to its `idle` width, the
+/// magnifier alone, and the rest of its room stays empty.
+fn resting_width(room: f32, idle: f32, min_middle: f32) -> f32 {
+    if room < min_middle {
+        room.min(idle)
+    } else {
+        room
     }
 }
 
@@ -148,7 +183,8 @@ fn split(
 fn shows(index: usize, state: &State) -> bool {
     match index {
         LEAD => !state.lead_hidden,
-        TAIL => !state.tail_hidden,
+        TAIL => state.tail == TailForm::Whole,
+        SHORT_TAIL => state.tail == TailForm::Short,
         _ => true,
     }
 }
@@ -200,19 +236,45 @@ where
         self.children[LEAD].layout(&mut tree.children[LEAD], renderer, &natural);
         self.children[TAIL].layout(&mut tree.children[TAIL], renderer, &natural);
 
+        let short = match (
+            self.children.get_mut(SHORT_TAIL),
+            tree.children.get_mut(SHORT_TAIL),
+        ) {
+            (Some(child), Some(tree)) => {
+                child.layout(tree, renderer, &natural);
+                Some(tree.size.width)
+            }
+            _ => None,
+        };
+
         let lead = tree.children[LEAD].size.width;
         let tail = tree.children[TAIL].size.width;
         let focused = tree.state.downcast_ref::<State>().middle_focused;
-        let roomy = self
-            .yielding
-            .filter(|yielding| yielding.filled || focused)
-            .map(|yielding| yielding.roomy_middle);
+        let in_use = self.yielding.filter(|yielding| yielding.filled || focused);
+        // A resting middle that takes the lead's room once it is used needs
+        // only its idle width for the tail to stay.
+        let floor = match (self.yielding, in_use) {
+            (Some(yielding), None) => yielding.idle_middle,
+            _ => self.min_middle,
+        };
         let Split {
             lead: lead_shows,
             middle_x,
             middle,
+            tail: tail_form,
             tail_x,
-        } = split(max.width, lead, tail, self.min_middle, roomy);
+        } = split(
+            max.width,
+            lead,
+            tail,
+            short,
+            floor,
+            in_use.map(|yielding| yielding.roomy_middle),
+        );
+        let middle = match (self.yielding, in_use) {
+            (Some(yielding), None) => resting_width(middle, yielding.idle_middle, self.min_middle),
+            _ => middle,
+        };
         let exact = layout::Limits::new(Size::new(middle, 0.0), Size::new(middle, max.height));
         self.children[MIDDLE].layout(&mut tree.children[MIDDLE], renderer, &exact);
 
@@ -227,15 +289,16 @@ where
         let centred = |child: &Tree| (height - child.size.height) / 2.0;
         // A part left out keeps its natural layout: it is neither drawn nor
         // reached. The tail's state is whole when it comes back; the lead
-        // starts over (below).
+        // starts over (below). Both of the tail's forms end at the row's end.
         tree.children[LEAD].translation = Vector::new(0.0, centred(&tree.children[LEAD]));
         tree.children[MIDDLE].translation = Vector::new(middle_x, centred(&tree.children[MIDDLE]));
-        tree.children[TAIL].translation =
-            Vector::new(tail_x.unwrap_or(0.0), centred(&tree.children[TAIL]));
+        for form in tree.children.iter_mut().skip(TAIL) {
+            form.translation = Vector::new(tail_x, centred(form));
+        }
         let state = tree.state.downcast_mut::<State>();
         let lead_left = !lead_shows && !state.lead_hidden;
         state.lead_hidden = !lead_shows;
-        state.tail_hidden = tail_x.is_none();
+        state.tail = tail_form;
         // A lead that just gave its room up starts over: a dropdown of it
         // left open (the sort menu keeps its open flag in its widget state)
         // would otherwise vanish with it and come back open, with no press
@@ -378,54 +441,56 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{Split, split};
+    use super::{Split, TailForm, resting_width, split};
+
+    /// A row with the lead on show.
+    fn led(middle_x: f32, middle: f32, tail: TailForm, tail_x: f32) -> Split {
+        Split {
+            lead: true,
+            middle_x,
+            middle,
+            tail,
+            tail_x,
+        }
+    }
+
+    /// A row whose lead gave way to a middle in use.
+    fn yielded(middle: f32, tail: TailForm, tail_x: f32) -> Split {
+        Split {
+            lead: false,
+            middle_x: 0.0,
+            middle,
+            tail,
+            tail_x,
+        }
+    }
 
     #[test]
     fn the_tail_sits_at_the_far_end_while_the_middle_has_room() {
         assert_eq!(
-            split(600.0, 200.0, 150.0, 96.0, None),
-            Split {
-                lead: true,
-                middle_x: 200.0,
-                middle: 250.0,
-                tail_x: Some(450.0)
-            }
+            split(600.0, 200.0, 150.0, None, 96.0, None),
+            led(200.0, 250.0, TailForm::Whole, 450.0)
         );
         // Exactly the minimum still shows the tail.
         assert_eq!(
-            split(446.0, 200.0, 150.0, 96.0, None),
-            Split {
-                lead: true,
-                middle_x: 200.0,
-                middle: 96.0,
-                tail_x: Some(296.0)
-            }
+            split(446.0, 200.0, 150.0, None, 96.0, None),
+            led(200.0, 96.0, TailForm::Whole, 296.0)
         );
     }
 
     #[test]
     fn a_middle_about_to_starve_takes_the_tails_room() {
         assert_eq!(
-            split(440.0, 200.0, 150.0, 96.0, None),
-            Split {
-                lead: true,
-                middle_x: 200.0,
-                middle: 240.0,
-                tail_x: None
-            }
+            split(440.0, 200.0, 150.0, None, 96.0, None),
+            led(200.0, 240.0, TailForm::Hidden, 440.0)
         );
     }
 
     #[test]
     fn a_lead_wider_than_the_row_leaves_an_empty_middle_and_no_tail() {
         assert_eq!(
-            split(180.0, 200.0, 150.0, 96.0, None),
-            Split {
-                lead: true,
-                middle_x: 200.0,
-                middle: 0.0,
-                tail_x: None
-            }
+            split(180.0, 200.0, 150.0, None, 96.0, None),
+            led(200.0, 0.0, TailForm::Hidden, 180.0)
         );
     }
 
@@ -433,45 +498,89 @@ mod tests {
     fn a_middle_in_use_with_room_moves_nothing() {
         // 250 beside the lead and the tail is past the roomy 160.
         assert_eq!(
-            split(600.0, 200.0, 150.0, 96.0, Some(160.0)),
-            split(600.0, 200.0, 150.0, 96.0, None),
+            split(600.0, 200.0, 150.0, None, 96.0, Some(160.0)),
+            split(600.0, 200.0, 150.0, None, 96.0, None),
         );
     }
 
     #[test]
     fn a_cramped_middle_in_use_takes_the_leads_room_and_keeps_the_tail() {
-        // Idle, this row drops the tail (the test above); in use, the lead.
         assert_eq!(
-            split(440.0, 200.0, 150.0, 96.0, Some(160.0)),
-            Split {
-                lead: false,
-                middle_x: 0.0,
-                middle: 290.0,
-                tail_x: Some(290.0)
-            }
+            split(440.0, 200.0, 150.0, None, 96.0, Some(160.0)),
+            yielded(290.0, TailForm::Whole, 290.0)
         );
         // A row with no room for the middle at all while idle.
         assert_eq!(
-            split(260.0, 200.0, 80.0, 96.0, Some(160.0)),
-            Split {
-                lead: false,
-                middle_x: 0.0,
-                middle: 180.0,
-                tail_x: Some(180.0)
-            }
+            split(260.0, 200.0, 80.0, None, 96.0, Some(160.0)),
+            yielded(180.0, TailForm::Whole, 180.0)
         );
     }
 
     #[test]
     fn a_middle_in_use_takes_the_tails_room_last() {
         assert_eq!(
-            split(170.0, 200.0, 80.0, 96.0, Some(160.0)),
-            Split {
-                lead: false,
-                middle_x: 0.0,
-                middle: 170.0,
-                tail_x: None
-            }
+            split(170.0, 200.0, 80.0, None, 96.0, Some(160.0)),
+            yielded(170.0, TailForm::Hidden, 170.0)
+        );
+    }
+
+    #[test]
+    fn a_resting_middle_keeps_the_tail_down_to_its_idle_width() {
+        // The strip that showed its count only once the search was focused:
+        // 440 wide, controls 156, count 209. Resting, the field needs only
+        // its magnifier (32), so the count stays; in use it takes the
+        // controls' room and the count is where it was.
+        assert_eq!(
+            split(440.0, 156.0, 209.0, None, 32.0, None),
+            led(156.0, 75.0, TailForm::Whole, 231.0)
+        );
+        assert_eq!(
+            split(440.0, 156.0, 209.0, None, 96.0, Some(160.0)),
+            yielded(231.0, TailForm::Whole, 231.0)
+        );
+    }
+
+    #[test]
+    fn a_resting_middle_short_of_its_minimum_keeps_to_its_idle_width() {
+        // 75 beside the count: the field would draw a cut placeholder under
+        // the pointer, so it is its magnifier.
+        assert!((resting_width(75.0, 32.0, 96.0) - 32.0).abs() < f32::EPSILON);
+        // With its minimum or more it takes the room.
+        assert!((resting_width(96.0, 32.0, 96.0) - 96.0).abs() < f32::EPSILON);
+        assert!((resting_width(240.0, 32.0, 96.0) - 240.0).abs() < f32::EPSILON);
+        // A row with less than the idle width gives what it has.
+        assert!((resting_width(15.0, 32.0, 96.0) - 15.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn the_short_tail_stands_in_on_a_row_too_narrow_for_the_whole() {
+        // 380 wide: the whole count would leave the resting field 15.
+        assert_eq!(
+            split(380.0, 156.0, 209.0, Some(149.0), 32.0, None),
+            led(156.0, 75.0, TailForm::Short, 231.0)
+        );
+        // The whole tail wins wherever it fits.
+        assert_eq!(
+            split(397.0, 156.0, 209.0, Some(149.0), 32.0, None),
+            led(156.0, 32.0, TailForm::Whole, 188.0)
+        );
+        // In use, with the lead gone: whole, then short, then none.
+        assert_eq!(
+            split(380.0, 156.0, 209.0, Some(149.0), 96.0, Some(160.0)),
+            yielded(171.0, TailForm::Whole, 171.0)
+        );
+        assert_eq!(
+            split(290.0, 156.0, 209.0, Some(149.0), 96.0, Some(160.0)),
+            yielded(141.0, TailForm::Short, 141.0)
+        );
+        assert_eq!(
+            split(240.0, 156.0, 209.0, Some(149.0), 96.0, Some(160.0)),
+            yielded(240.0, TailForm::Hidden, 240.0)
+        );
+        // Resting with no room for either form.
+        assert_eq!(
+            split(330.0, 156.0, 209.0, Some(149.0), 32.0, None),
+            led(156.0, 174.0, TailForm::Hidden, 330.0)
         );
     }
 }

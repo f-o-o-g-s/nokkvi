@@ -126,6 +126,7 @@ All notable changes to this project will be documented in this file.
 - In the Compact toolbar, click the open stretch of the strip or press `/` to search.
 - The Compact toolbar's search field shows a box while it holds a query.
 - On a narrow Compact toolbar, a search in progress takes the buttons' room and keeps the count; the buttons return when the search ends.
+- A narrow Compact toolbar keeps its count beside the resting search icon, and drops the total duration before the count.
 - A Queue in a pane beside other panes shows the list alone, without the cover, lyrics and visualizer column.
 - The layout editor's bar sets where the navigation is (Top, Side or None), so hiding it needs no trip to Settings.
 - In the layout editor, the top navigation's handle has a Hide button.
