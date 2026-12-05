@@ -5522,3 +5522,47 @@ fn keep_square_says_so_when_the_pane_will_hide_once_the_editor_closes() {
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
     assert!(!app.panel_on_screen(PanelKind::Cover));
 }
+
+#[test]
+fn a_square_cover_works_with_a_layout_for_narrow_windows() {
+    // The user's own layout keeps the cover square beside the list; a saved
+    // layout with the square cover stacked over the list takes over in a
+    // narrow window, where the side-by-side square would have stepped aside.
+    let base = "row(-square, main, cover)";
+    let stacked = "col(square, cover, main)";
+    let mut app = app_with_layout(View::Albums, base);
+    app.settings.saved_layouts = vec![format!("Tall: {stacked}")];
+    app.settings.layout_rules = vec!["w<=900: Tall".to_string()];
+    app.settings.pane_layout = base.to_string();
+    app.layout.saved_spec = base.to_string();
+
+    // Wide: the user's layout, the cover square beside the list.
+    resize_and_settle(&mut app, 1600.0, 700.0);
+    assert_eq!(app.layout.auto.active, None);
+    let cover = region(&app, PanelKind::Cover);
+    assert_eq!(cover.width, cover.height);
+
+    // Narrow and tall: the rule's layout, and its lock holds there too: the
+    // cover is as tall as the window is wide, over a list with its rows.
+    resize_and_settle(&mut app, 600.0, 1100.0);
+    assert_eq!(app.layout.auto.active.as_deref(), Some("Tall"));
+    assert_eq!(app.layout.layout().to_spec(), stacked);
+    let cover = region(&app, PanelKind::Cover);
+    assert_eq!((cover.width, cover.height), (600.0, 600.0));
+    assert!(app.panel_on_screen(PanelKind::Cover));
+    // The user's own layout is still the saved one.
+    assert_eq!(app.settings.pane_layout, base);
+
+    // Narrow and short: the rule still holds, the cover steps aside there.
+    resize_and_settle(&mut app, 600.0, 700.0);
+    assert_eq!(app.layout.auto.active.as_deref(), Some("Tall"));
+    assert!(!app.panel_on_screen(PanelKind::Cover));
+
+    // Wide again: the user's layout and its square are back.
+    resize_and_settle(&mut app, 1600.0, 700.0);
+    assert_eq!(app.layout.auto.active, None);
+    assert_eq!(app.layout.layout().to_spec(), base);
+    assert_eq!(app.settings.pane_layout, base);
+    let cover = region(&app, PanelKind::Cover);
+    assert_eq!(cover.width, cover.height);
+}
