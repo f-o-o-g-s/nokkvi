@@ -931,6 +931,7 @@ pub(crate) fn context_menu<'a, T, Message>(
         is_open,
         open_position,
         menu: None,
+        inner_first: false,
     }
 }
 
@@ -1113,6 +1114,20 @@ pub(crate) struct ContextMenu<'a, T, Message> {
     open_position: Option<Point>,
     /// Cached menu element, rebuilt when opening.
     menu: Option<Element<'a, Message>>,
+    /// Set by [`Self::inner_menus_first`].
+    inner_first: bool,
+}
+
+impl<T, Message> ContextMenu<'_, T, Message> {
+    /// Let a right press reach the base first, and open this menu only when
+    /// nothing in the base took it. For a menu around a surface that holds
+    /// menus of its own (the player bar's, around a metadata strip with its
+    /// song menu): by default this widget takes the press before its base
+    /// sees it, so the inner menu would never open.
+    pub(crate) fn inner_menus_first(mut self) -> Self {
+        self.inner_first = true;
+        self
+    }
 }
 
 /// Tree-state. Open/closed and position both live on the parent now; only the
@@ -1197,14 +1212,37 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        // Around a surface with menus of its own: the base sees the press
+        // first, and this menu opens only when nothing in it took the press.
+        let right_press = matches!(
+            event,
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right))
+        );
+        if self.inner_first && right_press {
+            self.base.update(
+                &mut tree.children[0],
+                event,
+                layout,
+                cursor,
+                renderer,
+                shell,
+                viewport,
+            );
+            if !shell.is_event_captured()
+                && let Some(cursor_pos) = cursor.position_over(layout.bounds())
+            {
+                let position = Point::new(cursor_pos.x + 5.0, cursor_pos.y + 5.0);
+                shell.publish((self.on_open_change)(Some(position)));
+                shell.request_redraw();
+                shell.capture_event();
+            }
+            return;
+        }
+
         // Intercept right-click on our bounds to request open at the cursor
         // position. If a different context menu was already open elsewhere,
         // the parent's `SetOpenMenu` handler replaces it atomically.
-        if matches!(
-            event,
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right))
-        ) && let Some(cursor_pos) = cursor.position_over(layout.bounds())
-        {
+        if right_press && let Some(cursor_pos) = cursor.position_over(layout.bounds()) {
             let position = Point::new(cursor_pos.x + 5.0, cursor_pos.y + 5.0);
             shell.publish((self.on_open_change)(Some(position)));
             shell.request_redraw();

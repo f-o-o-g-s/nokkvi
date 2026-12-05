@@ -487,6 +487,98 @@ fn the_seek_bar_pane_lists_the_seekbar_style_in_force() {
 }
 
 #[test]
+fn the_player_bars_menu_lists_its_style_and_its_mode_buttons() {
+    use nokkvi_data::types::player_settings::{SeekbarStyle, TrackInfoDisplay};
+
+    use crate::widgets::player_bar::{KEBAB_GROUPS, ModeId};
+    let _theme = ThemeGuard::take();
+    let saved = (
+        crate::theme::track_info_display(),
+        crate::theme::seekbar_style(),
+    );
+    crate::theme::set_track_info_display(TrackInfoDisplay::Off);
+    crate::theme::set_seekbar_style(SeekbarStyle::Line);
+    let mut app = test_app();
+    app.settings.player_bar_menu_modes = vec!["repeat".to_string(), "lyrics".to_string()];
+    let shown = lines(&crate::widgets::context_menu::join_panel_groups(
+        app.pane_setting_menu(PanelKind::PlayerBar),
+    ));
+    let listed = crate::Nokkvi::pane_menu_settings(PanelKind::PlayerBar);
+    crate::theme::set_track_info_display(saved.0);
+    crate::theme::set_seekbar_style(saved.1);
+
+    assert_eq!(
+        shown,
+        menu(&[
+            &text(&["# Seekbar Style"]),
+            &choices(SeekbarStyle::LABELS, "Line"),
+            &text(&[
+                "---",
+                "# Queue Mode Buttons",
+                "[x] Shuffle",
+                "[ ] Repeat",
+                "[x] Consume",
+                "[x] Autoplay",
+                "---",
+                "# Audio Mode Buttons",
+                "[x] Crossfade",
+                "[x] Bit-Perfect",
+                "[x] EQ",
+                "[x] Visualizer",
+                "[x] SFX",
+                "[ ] Lyrics",
+                "---",
+                "[ ] Show Active Mode Buttons",
+                "---",
+                RESET,
+            ]),
+        ])
+    );
+    // The mode rows are the Settings rows' badges, in the bar's own groups.
+    let modes: Vec<ModeId> = listed
+        .iter()
+        .filter_map(|setting| match setting {
+            PaneSetting::BarMode(mode) => Some(*mode),
+            _ => None,
+        })
+        .collect();
+    let groups: Vec<ModeId> = KEBAB_GROUPS
+        .iter()
+        .flat_map(|g| g.iter().copied())
+        .collect();
+    assert_eq!(modes, groups);
+}
+
+#[test]
+fn a_row_of_the_player_bars_menu_moves_its_button_and_the_reset_brings_all_back() {
+    use crate::widgets::player_bar::ModeId;
+    let _theme = ThemeGuard::take();
+    let mut app = test_app();
+    app.open_menu = Some(crate::app_message::OpenMenu::Context {
+        id: crate::app_message::ContextMenuId::PlayerBar,
+        position: iced::Point::new(400.0, 600.0),
+    });
+
+    set(
+        &mut app,
+        PaneSetting::BarMode(ModeId::Lyrics),
+        PaneSettingValue::Toggle(false),
+    );
+    assert_eq!(app.settings.player_bar_menu_modes, ["lyrics"]);
+    // The pick closes the menu, like every pane menu's.
+    assert_eq!(app.open_menu, None);
+    set(
+        &mut app,
+        PaneSetting::BarMode(ModeId::Shuffle),
+        PaneSettingValue::Toggle(false),
+    );
+    assert_eq!(app.settings.player_bar_menu_modes, ["shuffle", "lyrics"]);
+
+    reset(&mut app, PanelKind::PlayerBar);
+    assert!(app.settings.player_bar_menu_modes.is_empty());
+}
+
+#[test]
 fn the_strips_settings_are_on_the_metadata_strip_pane_only() {
     let _theme = ThemeGuard::take();
     crate::theme::set_artwork_cover(ArtworkCover::Show);
@@ -520,6 +612,8 @@ fn the_strips_settings_are_on_the_metadata_strip_pane_only() {
             PanelKind::Visualizer,
             PanelKind::Lyrics,
             PanelKind::MetadataStrip,
+            // The player bar's own menu, docked or in a pane.
+            PanelKind::PlayerBar,
         ]
     );
     assert!(app.pane_setting_menu(PanelKind::TrackInfo).is_empty());

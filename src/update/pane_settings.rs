@@ -36,7 +36,10 @@ use crate::{
     app_message::{LayoutMessage, Message},
     update::layout::PlayingSurface,
     views::settings::items::{SettingItem, SettingValue},
-    widgets::context_menu::{PanelMenuEntry, PanelMenuLead},
+    widgets::{
+        context_menu::{PanelMenuEntry, PanelMenuLead},
+        player_bar::ModeId,
+    },
 };
 
 /// A setting a pane's right-click menu lists.
@@ -63,6 +66,13 @@ pub enum PaneSetting {
     /// The mini player's own, which is the one in force (and so the Seek
     /// Bar pane's) in the Mini Player strip mode.
     MiniSeekbarStyle,
+    /// Whether the player bar shows one mode's button (off: the button
+    /// stays in the bar's overflow menu): a badge of the two Mode Buttons
+    /// rows.
+    BarMode(ModeId),
+    /// Whether a mode button kept in the menu comes back while its mode is
+    /// on.
+    BarShowActiveModes,
     /// Where the navigation is: the top bar, the sidebar, or nowhere. On no
     /// pane's menu: the layout editor's banner lists it, so the navigation
     /// can be hidden (and brought back) while arranging the panes.
@@ -89,6 +99,8 @@ impl PaneSetting {
             Self::StripSeparator => Some("general.strip_separator"),
             Self::SeekbarStyle => Some("general.seekbar_style"),
             Self::MiniSeekbarStyle => Some("general.mini_player_seekbar_style"),
+            Self::BarMode(mode) => Some(mode.setting_key()),
+            Self::BarShowActiveModes => Some("general.player_bar_show_active_modes"),
             Self::NavLayout => Some("general.nav_layout"),
         }
     }
@@ -112,6 +124,24 @@ enum PaneSettingGroup {
     /// that row's name.
     Checks(&'static [PaneSetting]),
 }
+
+/// The player bar's mode buttons as its menu lists them: the two groups of
+/// the Mode Buttons rows (`player_bar::KEBAB_GROUPS`; a test pins the two
+/// equal).
+const QUEUE_MODE_BUTTONS: &[PaneSetting] = &[
+    PaneSetting::BarMode(ModeId::Shuffle),
+    PaneSetting::BarMode(ModeId::Repeat),
+    PaneSetting::BarMode(ModeId::Consume),
+    PaneSetting::BarMode(ModeId::Autoplay),
+];
+const AUDIO_MODE_BUTTONS: &[PaneSetting] = &[
+    PaneSetting::BarMode(ModeId::Crossfade),
+    PaneSetting::BarMode(ModeId::BitPerfect),
+    PaneSetting::BarMode(ModeId::Eq),
+    PaneSetting::BarMode(ModeId::Visualizer),
+    PaneSetting::BarMode(ModeId::Sfx),
+    PaneSetting::BarMode(ModeId::Lyrics),
+];
 
 /// The title of the Visualizer pane's group of modes. The mode has no
 /// Settings row to take a name from.
@@ -255,12 +285,30 @@ impl Nokkvi {
                     &[Choices(S::SeekbarStyle)]
                 }
             }
+            // The player bar's own menu, docked or in a pane: its seek
+            // bar's style and the mode buttons it shows.
+            PanelKind::PlayerBar => {
+                if crate::theme::track_info_display() == TrackInfoDisplay::MiniPlayer {
+                    &[
+                        Choices(S::MiniSeekbarStyle),
+                        Checks(QUEUE_MODE_BUTTONS),
+                        Checks(AUDIO_MODE_BUTTONS),
+                        Checks(&[S::BarShowActiveModes]),
+                    ]
+                } else {
+                    &[
+                        Choices(S::SeekbarStyle),
+                        Checks(QUEUE_MODE_BUTTONS),
+                        Checks(AUDIO_MODE_BUTTONS),
+                        Checks(&[S::BarShowActiveModes]),
+                    ]
+                }
+            }
             // Track Info shares the strip's menu and lists none of the
             // strip's settings: they shape the strip, not its three lines.
             PanelKind::Main
             | PanelKind::View(_)
             | PanelKind::TrackInfo
-            | PanelKind::PlayerBar
             | PanelKind::Navigation
             | PanelKind::Empty => &[],
         }
@@ -318,6 +366,8 @@ impl Nokkvi {
             PaneSetting::MiniSeekbarStyle => {
                 Choice(crate::theme::mini_player_seekbar_style().as_label())
             }
+            PaneSetting::BarMode(mode) => Toggle(!self.bar_menu_modes().contains(mode)),
+            PaneSetting::BarShowActiveModes => Toggle(self.settings.player_bar_show_active_modes),
             PaneSetting::NavLayout => Choice(crate::theme::nav_layout().as_label()),
         }
     }

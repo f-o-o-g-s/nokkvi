@@ -1034,9 +1034,11 @@ impl Nokkvi {
         // were).
         if self.theater.active {
             return self.theater_view(
-                widgets::player_bar(&player_bar_data, player_strip)
-                    .map(Message::PlayerBar)
-                    .boxed(),
+                self.player_bar_with_menu(
+                    widgets::player_bar(&player_bar_data, player_strip)
+                        .map(Message::PlayerBar)
+                        .boxed(),
+                ),
             );
         }
 
@@ -1059,9 +1061,11 @@ impl Nokkvi {
         } else {
             build_top_strip(false)
         };
-        let player_bar = widgets::player_bar(&player_bar_data, player_strip)
-            .map(Message::PlayerBar)
-            .boxed();
+        let player_bar = self.player_bar_with_menu(
+            widgets::player_bar(&player_bar_data, player_strip)
+                .map(Message::PlayerBar)
+                .boxed(),
+        );
         // Each bar goes where the pane layout docks it (`chrome_place`): a
         // window edge, around the content, or an edge of one pane, inside
         // the grid. On a shared edge the navigation is the outer one. While
@@ -1172,6 +1176,33 @@ impl Nokkvi {
     /// `Stack`, because `Stack` matches child state by position: the panel,
     /// the two bottom-band layers (real or placeholder), and the chrome, which
     /// stays mounted at the same index and only moves.
+    /// The player bar under its right-click menu: the settings that shape
+    /// the bar (`pane_setting_menu(PanelKind::PlayerBar)`: the seek bar's
+    /// style, the mode buttons it shows, Reset to Defaults), a second door
+    /// to its Settings section like a pane's menu. A menu inside the bar
+    /// keeps its own right press (the metadata strip's song menu).
+    fn player_bar_with_menu<'a>(&'a self, bar: Element<'a, Message>) -> Element<'a, Message> {
+        use nokkvi_data::types::pane_layout::PanelKind;
+
+        use crate::{app_message::ContextMenuId, widgets::context_menu};
+        let entries = context_menu::join_panel_groups(self.pane_setting_menu(PanelKind::PlayerBar));
+        let (is_open, position, on_change) = context_menu::panel_menu_open_state(
+            ContextMenuId::PlayerBar,
+            self.open_menu.as_ref(),
+            Message::SetOpenMenu,
+        );
+        context_menu::context_menu(
+            bar,
+            entries,
+            |entry, _length| entry.view(),
+            is_open,
+            position,
+            on_change,
+        )
+        .inner_menus_first()
+        .boxed()
+    }
+
     fn theater_view<'a>(&'a self, player_bar: Element<'a, Message>) -> Element<'a, Message> {
         use crate::widgets::{base_slot_list_layout::artwork_outer_bg, overflow_pin::OverflowPin};
 

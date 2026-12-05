@@ -1978,9 +1978,10 @@ impl OpenMenu {
             Self::NavPaneMenu => MenuAnchor::Content,
             Self::Context { id, .. } => match id {
                 // The nav bars are chrome, like the strip they can carry.
-                ContextMenuId::Strip | ContextMenuId::NavTab(_) | ContextMenuId::NavButton(_) => {
-                    MenuAnchor::Chrome
-                }
+                ContextMenuId::Strip
+                | ContextMenuId::PlayerBar
+                | ContextMenuId::NavTab(_)
+                | ContextMenuId::NavButton(_) => MenuAnchor::Chrome,
                 ContextMenuId::LibraryRow { .. }
                 | ContextMenuId::QueueRow(_)
                 | ContextMenuId::EditorRow(_)
@@ -2034,6 +2035,8 @@ pub enum ContextMenuId {
     /// Now-playing track info strip (player bar / top bar — only one visible
     /// at a time, so no further disambiguation required).
     Strip,
+    /// The player bar itself (one on screen): the settings that shape it.
+    PlayerBar,
     /// A row in the main library slot list.
     LibraryRow { view: View, item_index: usize },
     /// A row in the queue view.
@@ -2086,6 +2089,7 @@ impl ContextMenuId {
             Self::NavButton(NavButton::Menu)
             | Self::NavPaneItem(NavPaneTarget::Button(NavButton::Menu))
             | Self::Strip
+            | Self::PlayerBar
             | Self::LibraryRow { .. }
             | Self::QueueRow(_)
             | Self::EditorRow(_)

@@ -418,7 +418,7 @@ const BREAKPOINT_HIDE_SFX_SLIDER: f32 = 840.0;
 /// One of the mode toggles the player bar exposes. Used to tag a mode
 /// for cull-priority and in-kebab queries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ModeId {
+pub enum ModeId {
     Lyrics,
     Visualizer,
     Crossfade,
