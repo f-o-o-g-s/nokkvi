@@ -160,10 +160,10 @@ enum MiniModesRow {
 /// The mode row's part the mini player shows: all or none of it, by its
 /// Visible Controls setting, except that private mode keeps the app menu
 /// (which wears its icon) where the bar is the menu's only place.
-fn mini_modes_row(private_mode: bool) -> MiniModesRow {
+fn mini_modes_row(private_mode: bool, app_menu: bool) -> MiniModesRow {
     if theme::mini_player_show_modes() {
         MiniModesRow::All
-    } else if private_mode && theme::is_none_nav() {
+    } else if private_mode && app_menu {
         MiniModesRow::MenuOnly
     } else {
         MiniModesRow::Hidden
@@ -182,11 +182,11 @@ fn mini_modes_row(private_mode: bool) -> MiniModesRow {
 /// genuinely fits. Used ONLY by the compact regime; the three-section regime
 /// renders metadata unconditionally (its Fill half is always far wider).
 fn mini_player_min_width(width: f32, layout: PlayerBarLayout, private_mode: bool) -> f32 {
-    let has_hamburger = theme::is_none_nav();
+    let has_hamburger = layout.app_menu;
     let show_sfx = width >= BREAKPOINT_HIDE_SFX_SLIDER;
     // Only reserve room for the controls actually rendered.
     let show_volume = theme::mini_player_show_volume();
-    let mode_w = match mini_modes_row(private_mode) {
+    let mode_w = match mini_modes_row(private_mode, has_hamburger) {
         MiniModesRow::All => mode_section_width(layout, has_hamburger),
         MiniModesRow::MenuOnly => super::sizes::TOOLBAR_BUTTON_SIZE,
         MiniModesRow::Hidden => 0.0,
@@ -293,11 +293,10 @@ const SEEKLESS_GAP: f32 = 48.0;
 /// `CULL_ENTER_WIDTHS[k]`, so a bar folded `credit` wider still fits its
 /// transport, modes and volume with the gap to spare at every stage. The
 /// MiniPlayer keeps no seek bar in its row and takes no credit.
-pub(crate) fn seekless_fold_credit() -> f32 {
+pub(crate) fn seekless_fold_credit(has_hamburger: bool) -> f32 {
     if theme::is_mini_player() {
         return 0.0;
     }
-    let has_hamburger = theme::is_none_nav();
     let padding = if theme::is_rounded_for_player() {
         24.0
     } else {
@@ -989,9 +988,26 @@ pub struct PlayerBarLayout {
     /// the setting ([`Self::with_menu_modes`]) and [`compute_layout`]
     /// carries it through.
     pub(crate) menu_modes: MenuModes,
+    /// Whether the bar draws the app menu's button: only where no
+    /// navigation does. The top bar and the sidebar each carry it, and so
+    /// does a Navigation pane, so the bar has it under the None nav layout
+    /// while no such pane is on screen (`Nokkvi::bar_has_app_menu`, set at
+    /// the view-data site through [`Self::with_app_menu`]). Every "does the
+    /// bar hold the menu" question reads this (the button, the width the
+    /// mode section takes, the mini player's private-mode fallback), never
+    /// `theme::is_none_nav()`: a None layout with a Navigation pane once
+    /// drew the menu twice, a few pixels apart.
+    pub(crate) app_menu: bool,
 }
 
 impl PlayerBarLayout {
+    /// The layout with or without the app menu's button on the bar.
+    #[must_use]
+    pub(crate) const fn with_app_menu(mut self, app_menu: bool) -> Self {
+        self.app_menu = app_menu;
+        self
+    }
+
     /// The layout with the user's menu-only modes.
     #[must_use]
     pub(crate) const fn with_menu_modes(mut self, menu_modes: MenuModes) -> Self {
@@ -1050,6 +1066,7 @@ pub(crate) fn compute_layout(width: f32, prev: PlayerBarLayout) -> PlayerBarLayo
         kebab_mode_count: update_kebab_count(width, prev.kebab_mode_count),
         wide_for_three_section: update_three_section(width, prev.wide_for_three_section),
         menu_modes: prev.menu_modes,
+        app_menu: prev.app_menu,
     }
 }
 
@@ -1116,6 +1133,7 @@ pub(crate) fn effective_player_bar_layout(base: PlayerBarLayout) -> PlayerBarLay
             },
             wide_for_three_section: base.wide_for_three_section,
             menu_modes: base.menu_modes,
+            app_menu: base.app_menu,
         }
     } else {
         base
@@ -1873,8 +1891,8 @@ pub(crate) fn player_bar<'a>(
     // Both come from `mode_descriptor`, so a mode's label, message and
     // active / enabled state can't differ between the two.
     let layout = data.layout;
-    let menu_only =
-        is_mini_player_mode && mini_modes_row(data.private_mode) == MiniModesRow::MenuOnly;
+    let menu_only = is_mini_player_mode
+        && mini_modes_row(data.private_mode, data.layout.app_menu) == MiniModesRow::MenuOnly;
     let mut mode_toggles_row = iced::widget::Row::new().spacing(4);
     if !menu_only {
         for mode in inline_modes(data) {
@@ -1900,10 +1918,11 @@ pub(crate) fn player_bar<'a>(
         ));
     }
 
-    // Application menu — only visible in NavLayout::None (no nav chrome of
-    // any kind). Top has the hamburger in the top nav bar; Side has it in
-    // the side nav column.
-    if crate::theme::is_none_nav() {
+    // Application menu: only where no navigation draws it
+    // (`PlayerBarLayout::app_menu`). Top has the hamburger in the top nav bar,
+    // Side has it in the side nav column, and a Navigation pane has it among
+    // its items.
+    if data.layout.app_menu {
         use crate::widgets::hamburger_menu::{HamburgerMenu, MenuAction};
         let is_light = data.is_light_mode;
         let hamburger_open = data.hamburger_open;
@@ -2028,7 +2047,7 @@ pub(crate) fn player_bar<'a>(
     // the is_mini_player_mode arm below builds either the three-section row
     // [metadata | centered transports | modes+volume] or the compact
     // single-cluster row from them (no Length::Fixed section wrappers).
-    let has_hamburger = crate::theme::is_none_nav();
+    let has_hamburger = data.layout.app_menu;
 
     let mut main_row = iced::widget::Row::<Element<'_, _>>::new()
         .spacing(MAIN_ROW_INNER_GAP)
@@ -2108,7 +2127,8 @@ pub(crate) fn player_bar<'a>(
                     .boxed(),
             );
             main_row = main_row.push(transports_section.boxed());
-            let show_modes = mini_modes_row(data.private_mode) != MiniModesRow::Hidden;
+            let show_modes =
+                mini_modes_row(data.private_mode, data.layout.app_menu) != MiniModesRow::Hidden;
             let show_volume = theme::mini_player_show_volume();
             if show_modes || show_volume {
                 // Right cluster: modes then volume (volume pinned far right,
@@ -2175,7 +2195,8 @@ pub(crate) fn player_bar<'a>(
             // control in BOTH regimes (matches the wide [modes | volume] cluster),
             // instead of swapping past the kebab when the layout collapses. The
             // divider shows only when at least one trailing control is visible.
-            let show_modes = mini_modes_row(data.private_mode) != MiniModesRow::Hidden;
+            let show_modes =
+                mini_modes_row(data.private_mode, data.layout.app_menu) != MiniModesRow::Hidden;
             let show_volume = theme::mini_player_show_volume();
             if show_modes || show_volume {
                 main_row = main_row.push(divider.boxed());
@@ -2376,7 +2397,7 @@ mod player_bar_height_tests {
 
 #[cfg(test)]
 mod mini_player_layout_tests {
-    use nokkvi_data::types::player_settings::{NavLayout, TrackInfoDisplay};
+    use nokkvi_data::types::player_settings::TrackInfoDisplay;
 
     use super::{
         CULL_ORDER, MINI_PLAYER_BAR_HEIGHT, MiniModesRow, PlayerBarLayout,
@@ -2576,30 +2597,33 @@ mod mini_player_layout_tests {
         assert!(!off, "metadata only renders in MiniPlayer mode");
     }
 
-    /// With the modes hidden and no nav bar the app menu goes with them, and
-    /// with it the only sign that private mode is on, so it stays while it is.
+    /// With the modes hidden, a bar that holds the app menu (no navigation
+    /// draws it) loses the menu with them, and with it the only sign that
+    /// private mode is on, so it stays while it is.
     #[test]
     fn private_mode_keeps_the_app_menu_in_a_bare_mini_player() {
         let _guard = THEME_MODE_LOCK.lock();
         let saved_m = crate::theme::mini_player_show_modes();
-        let saved_nav = crate::theme::nav_layout();
+        let with_menu_button = layout(0).with_app_menu(true);
 
-        crate::theme::set_nav_layout(NavLayout::None);
         crate::theme::set_mini_player_show_modes(true);
-        let shown = (mini_modes_row(false), mini_modes_row(true));
+        let shown = (mini_modes_row(false, true), mini_modes_row(true, true));
         crate::theme::set_mini_player_show_modes(false);
-        let hidden = (mini_modes_row(false), mini_modes_row(true));
-        let bare = mini_player_min_width(500.0, layout(0), false);
-        let with_menu = mini_player_min_width(500.0, layout(0), true);
-        crate::theme::set_nav_layout(NavLayout::Top);
-        let top = mini_modes_row(true);
+        let hidden = (mini_modes_row(false, true), mini_modes_row(true, true));
+        let bare = mini_player_min_width(500.0, with_menu_button, false);
+        let with_menu = mini_player_min_width(500.0, with_menu_button, true);
+        // A navigation that draws the menu (a bar, a Navigation pane).
+        let elsewhere = mini_modes_row(true, false);
 
         crate::theme::set_mini_player_show_modes(saved_m);
-        crate::theme::set_nav_layout(saved_nav);
 
         assert_eq!(shown, (MiniModesRow::All, MiniModesRow::All));
         assert_eq!(hidden, (MiniModesRow::Hidden, MiniModesRow::MenuOnly));
-        assert_eq!(top, MiniModesRow::Hidden, "the top bar has the menu");
+        assert_eq!(
+            elsewhere,
+            MiniModesRow::Hidden,
+            "the navigation has the menu"
+        );
         assert_eq!(with_menu - bare, crate::widgets::sizes::TOOLBAR_BUTTON_SIZE);
     }
 
@@ -2799,29 +2823,32 @@ mod layout_tests {
     #[test]
     fn a_bar_folded_with_the_seekless_credit_still_fits_its_sections() {
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
-        let credit = seekless_fold_credit();
-        assert!(credit > 100.0, "the thresholds keep the seek bar real room");
         let padding = if crate::theme::is_rounded_for_player() {
             24.0
         } else {
             12.0
         };
-        // Every width down to where all ten modes are in the kebab.
-        let mut width = CULL_ENTER_WIDTHS[0] + 200.0;
-        let floor = CULL_ENTER_WIDTHS[CULL_ENTER_WIDTHS.len() - 1] - credit;
-        while width >= floor {
-            let layout = compute_layout(width + credit, empty());
-            let fixed = transport_section_width()
-                + mode_section_width(layout, crate::theme::is_none_nav())
-                + volume_section_width(width >= BREAKPOINT_HIDE_SFX_SLIDER)
-                + 3.0 * MAIN_ROW_INNER_GAP
-                + padding;
-            assert!(
-                fixed <= width,
-                "at {width} px the sections need {fixed} px with {} modes folded",
-                layout.kebab_mode_count
-            );
-            width -= 1.0;
+        // With the app menu's button on the bar and without it.
+        for app_menu in [false, true] {
+            let credit = seekless_fold_credit(app_menu);
+            assert!(credit > 100.0, "the thresholds keep the seek bar real room");
+            // Every width down to where all ten modes are in the kebab.
+            let mut width = CULL_ENTER_WIDTHS[0] + 200.0;
+            let floor = CULL_ENTER_WIDTHS[CULL_ENTER_WIDTHS.len() - 1] - credit;
+            while width >= floor {
+                let layout = compute_layout(width + credit, empty());
+                let fixed = transport_section_width()
+                    + mode_section_width(layout, app_menu)
+                    + volume_section_width(width >= BREAKPOINT_HIDE_SFX_SLIDER)
+                    + 3.0 * MAIN_ROW_INNER_GAP
+                    + padding;
+                assert!(
+                    fixed <= width,
+                    "at {width} px the sections need {fixed} px with {} modes folded",
+                    layout.kebab_mode_count
+                );
+                width -= 1.0;
+            }
         }
     }
 

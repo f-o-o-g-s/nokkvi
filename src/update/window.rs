@@ -31,7 +31,7 @@ impl Nokkvi {
         // hysteresis. Done here (not in view()) so view() stays pure — it
         // just reads the already-computed layout off self.
         self.player_bar_layout = crate::widgets::player_bar::compute_layout(
-            Self::bar_fold_width(width),
+            self.bar_fold_width(width),
             self.player_bar_layout,
         );
 

@@ -886,7 +886,7 @@ impl Nokkvi {
             layout: crate::widgets::player_bar::effective_player_bar_layout(
                 player_bar_width.map_or(self.player_bar_layout, |width| {
                     crate::widgets::player_bar::compute_layout(
-                        Self::bar_fold_width(width),
+                        self.bar_fold_width(width),
                         self.player_bar_layout,
                     )
                 }),
@@ -942,6 +942,10 @@ impl Nokkvi {
                 self.settings.player_bar_show_active_modes,
             ),
         );
+        // The app menu's button, where no navigation draws it.
+        player_bar_data.layout = player_bar_data
+            .layout
+            .with_app_menu(self.bar_has_app_menu());
 
         // Shared strip data — borrows playback state, no clones needed.
         let strip_data = self.strip_data();

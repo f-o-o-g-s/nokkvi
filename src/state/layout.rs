@@ -216,6 +216,10 @@ pub(crate) struct LayoutState {
     /// The same record for the seek bar (`theme::seek_in_pane`,
     /// `Nokkvi::sync_seek_host`).
     pub seek_drawn: bool,
+    /// Whether a Navigation pane was on screen when this app last settled
+    /// what follows from it (`Nokkvi::sync_nav_host`): the edge that closes
+    /// the player bar's own app menu and refolds its modes.
+    pub nav_drawn: bool,
     /// Whether the main view is up over the panes of a layout that has no
     /// main pane: a nav tab opened a view that has no pane of its own, and
     /// it fills the content area until the tab is pressed again, Escape, or
@@ -266,6 +270,7 @@ impl Default for LayoutState {
             superseded: None,
             strip_drawn: false,
             seek_drawn: false,
+            nav_drawn: false,
             main_zoomed: false,
             auto: AutoLayout::default(),
         }

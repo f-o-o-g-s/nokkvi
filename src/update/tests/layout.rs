@@ -5361,6 +5361,8 @@ const SQUARE_COVER: &str = "row(-square, main, cover)";
 
 #[test]
 fn a_cover_pane_kept_square_is_as_wide_as_it_is_tall() {
+    // The pane sizes below are the grid's under the shipped bars.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with_layout(View::Albums, SQUARE_COVER);
     for (width, height) in [(1600.0, 700.0), (1600.0, 900.0), (2200.0, 1000.0)] {
         let _ = app.handle_window_resized(width, height);
@@ -5381,6 +5383,8 @@ fn a_cover_pane_kept_square_is_as_wide_as_it_is_tall() {
 
 #[test]
 fn a_square_cover_pane_steps_aside_where_the_list_would_be_squeezed() {
+    // The pane sizes below are the grid's under the shipped bars.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
     use crate::update::layout::SQUARE_LIST_MIN_WIDTH;
     let mut app = app_with_layout(View::Albums, SQUARE_COVER);
     let _ = app.handle_window_resized(1600.0, 700.0);
@@ -5419,6 +5423,8 @@ fn a_square_cover_pane_steps_aside_where_the_list_would_be_squeezed() {
 
 #[test]
 fn the_open_editor_keeps_a_square_pane_on_screen() {
+    // The pane sizes below are the grid's under the shipped bars.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with_layout(View::Albums, SQUARE_COVER);
     let _ = app.handle_window_resized(800.0, 700.0);
     assert!(!app.panel_on_screen(PanelKind::Cover));
@@ -5436,6 +5442,8 @@ fn the_open_editor_keeps_a_square_pane_on_screen() {
 
 #[test]
 fn a_square_cover_above_a_list_is_as_tall_as_its_column_is_wide() {
+    // The pane sizes below are the grid's under the shipped bars.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
     use crate::update::layout::SQUARE_LIST_MIN_HEIGHT;
     // A 300 px column: the cover is 300 px tall and the queue has the rest.
     let mut app = app_with_layout(View::Albums, "row(-300px, main, col(square, cover, queue))");
@@ -5457,6 +5465,8 @@ fn a_square_cover_above_a_list_is_as_tall_as_its_column_is_wide() {
 
 #[test]
 fn a_square_pane_that_carries_a_bar_gives_way_and_stays() {
+    // The pane sizes below are the grid's under the shipped bars.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
     // The player bar docked under the cover would go with it.
     let mut app = app_with_layout(View::Albums, "row(-square, main, under(cover, player-bar))");
     let _ = app.handle_window_resized(800.0, 700.0);
@@ -5466,6 +5476,8 @@ fn a_square_pane_that_carries_a_bar_gives_way_and_stays() {
 
 #[test]
 fn keep_square_sets_the_lock_and_lets_it_go_again() {
+    // The pane sizes below are the grid's under the shipped bars.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with_layout(View::Albums, "row(60, main, cover)");
     let _ = app.handle_window_resized(1600.0, 700.0);
     let cover = pane(&app, PanelKind::Cover);
@@ -5500,6 +5512,8 @@ fn keep_square_sets_the_lock_and_lets_it_go_again() {
 
 #[test]
 fn keep_square_says_so_when_the_pane_will_hide_once_the_editor_closes() {
+    // The pane sizes below are the grid's under the shipped bars.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with_layout(View::Albums, "row(60, main, cover)");
     let cover = pane(&app, PanelKind::Cover);
     let toasts = |app: &crate::Nokkvi| app.toast.toasts.len();
@@ -5525,6 +5539,8 @@ fn keep_square_says_so_when_the_pane_will_hide_once_the_editor_closes() {
 
 #[test]
 fn a_square_cover_works_with_a_layout_for_narrow_windows() {
+    // The pane sizes below are the grid's under the shipped bars.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
     // The user's own layout keeps the cover square beside the list; a saved
     // layout with the square cover stacked over the list takes over in a
     // narrow window, where the side-by-side square would have stepped aside.
@@ -5571,6 +5587,8 @@ fn a_square_cover_works_with_a_layout_for_narrow_windows() {
 
 #[test]
 fn a_square_cover_beside_two_columns_leaves_each_list_its_room() {
+    // The pane sizes below are the grid's under the shipped bars.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
     use crate::update::layout::SQUARE_LIST_MIN_WIDTH;
     // The square is a side of the outer split: the two lists share the rest.
     let mut app = app_with_layout(View::Albums, "row(-square, row(50, main, queue), cover)");
@@ -5597,6 +5615,8 @@ fn a_square_cover_beside_two_columns_leaves_each_list_its_room() {
 
 #[test]
 fn a_square_cover_in_the_middle_column_follows_the_split_it_is_in() {
+    // The pane sizes below are the grid's under the shipped bars.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
     // Beside a column kept at a pixel size, the square and the last column
     // share what is left: the cover is square and the queue has the rest.
     let mut app = app_with_layout(View::Albums, "row(400px, main, row(square, cover, queue))");
@@ -5621,4 +5641,94 @@ fn a_square_cover_in_the_middle_column_follows_the_split_it_is_in() {
     assert!(app.panel_on_screen(PanelKind::Cover));
     let cover = region(&app, PanelKind::Cover);
     assert_eq!(cover.width, cover.height);
+}
+
+// ============================================================================
+// The app menu's button: on the player bar only where no navigation has it
+// ============================================================================
+
+/// The None nav layout for a test, put back after it.
+struct NoneNavGuard(nokkvi_data::types::player_settings::NavLayout);
+
+impl NoneNavGuard {
+    fn set() -> Self {
+        let saved = crate::theme::nav_layout();
+        crate::theme::set_nav_layout(nokkvi_data::types::player_settings::NavLayout::None);
+        Self(saved)
+    }
+}
+
+impl Drop for NoneNavGuard {
+    fn drop(&mut self) {
+        crate::theme::set_nav_layout(self.0);
+    }
+}
+
+const NAV_COL: &str = "col(10, navigation, row(60, main, queue))";
+
+#[test]
+fn a_navigation_pane_takes_the_app_menu_from_the_player_bar() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NoneNavGuard::set();
+
+    // With no navigation anywhere, the bar is the menu's only place.
+    let mut app = app_with_layout(View::Albums, "row(60, main, queue)");
+    assert!(app.bar_has_app_menu());
+
+    // A Navigation pane draws the menu's button, so the bar draws none.
+    let _ = app.apply_pane_layout(&PaneLayout::parse(NAV_COL).unwrap());
+    assert!(app.panel_on_screen(PanelKind::Navigation));
+    assert!(!app.bar_has_app_menu());
+
+    // Closing the pane puts the button back on the bar.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    let _ = app.update(Message::Layout(LayoutMessage::Close(pane(
+        &app,
+        PanelKind::Navigation,
+    ))));
+    assert_eq!(app.settings.pane_layout, "row(60, main, queue)");
+    assert!(app.bar_has_app_menu());
+}
+
+#[test]
+fn the_app_menu_is_back_on_the_player_bar_wherever_the_panes_are_not_drawn() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NoneNavGuard::set();
+    let mut app = app_with_layout(View::Albums, NAV_COL);
+    assert!(!app.bar_has_app_menu());
+
+    // Behind Settings the Navigation pane is not drawn: the bar is the
+    // menu's only place again.
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Settings),
+    ));
+    assert!(app.bar_has_app_menu());
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Albums),
+    ));
+    assert!(!app.bar_has_app_menu());
+}
+
+#[test]
+fn a_bar_menu_left_open_closes_when_a_navigation_pane_takes_its_button() {
+    use crate::app_message::OpenMenu;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NoneNavGuard::set();
+    let mut app = app_with_layout(View::Albums, "row(60, main, queue)");
+    app.open_menu = Some(OpenMenu::Hamburger);
+
+    let _ = app.apply_pane_layout(&PaneLayout::parse(NAV_COL).unwrap());
+    assert!(!app.bar_has_app_menu());
+    assert_eq!(app.open_menu, None);
+}
+
+#[test]
+fn a_navigation_pane_leaves_the_docked_bars_their_own_menu_button() {
+    use nokkvi_data::types::player_settings::NavLayout;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NoneNavGuard::set();
+    crate::theme::set_nav_layout(NavLayout::Top);
+    let app = app_with_layout(View::Albums, NAV_COL);
+    // The top bar has the button, pane or no pane: the bar never did.
+    assert!(!app.bar_has_app_menu());
 }

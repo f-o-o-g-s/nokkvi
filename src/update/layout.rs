@@ -1032,7 +1032,50 @@ impl Nokkvi {
         self.layout.seek_drawn = drawn;
         theme::set_seek_in_pane(drawn);
         self.player_bar_layout = crate::widgets::player_bar::compute_layout(
-            Self::bar_fold_width(self.window.width),
+            self.bar_fold_width(self.window.width),
+            self.player_bar_layout,
+        );
+        true
+    }
+
+    /// Whether the Navigation panel's pane is what draws the navigation
+    /// right now: a pane shows it and the panes are drawn.
+    fn nav_pane_drawn(&self) -> bool {
+        self.screen == crate::Screen::Home
+            && !self.theater.active
+            && self.panel_on_screen(PanelKind::Navigation)
+    }
+
+    /// Whether the player bar draws the app menu's button: only where no
+    /// navigation does (`PlayerBarLayout::app_menu`). The top bar and the
+    /// sidebar each carry it and a Navigation pane always has it among its
+    /// items, so the bar has it under the None nav layout while no such
+    /// pane is drawn, and has it back wherever the panes are not (Settings,
+    /// Theater Mode, a window too small for them): the owner's None layout
+    /// with a Navigation pane beside a player bar pane drew the menu twice
+    /// (2026-12-05). Read from this app's own panes, not a theme global:
+    /// most tests that build a Navigation pane hold no theme lock.
+    pub(crate) fn bar_has_app_menu(&self) -> bool {
+        theme::is_none_nav() && !self.nav_pane_drawn()
+    }
+
+    /// Settle what follows a Navigation pane coming on screen or leaving
+    /// it, by the Metadata Strip's rule ([`Self::sync_strip_host`]): the
+    /// bar's own menu closes with its button, and the bar's modes are
+    /// folded again for the button's room. Returns whether the pane came or
+    /// went; no bar changes height with it.
+    pub(crate) fn sync_nav_host(&mut self) -> bool {
+        let drawn = self.nav_pane_drawn();
+        if drawn == self.layout.nav_drawn {
+            return false;
+        }
+        debug!(" [LAYOUT] the navigation is drawn by its pane: {drawn}");
+        self.layout.nav_drawn = drawn;
+        if drawn && self.open_menu == Some(crate::app_message::OpenMenu::Hamburger) {
+            self.open_menu = None;
+        }
+        self.player_bar_layout = crate::widgets::player_bar::compute_layout(
+            self.bar_fold_width(self.window.width),
             self.player_bar_layout,
         );
         true
@@ -1042,30 +1085,38 @@ impl Nokkvi {
     /// plus the room its seek bar would have had while a pane draws the
     /// seek bar (`player_bar::seekless_fold_credit`). Every caller of
     /// `player_bar::compute_layout` passes its width through here.
-    pub(crate) fn bar_fold_width(width: f32) -> f32 {
+    pub(crate) fn bar_fold_width(&self, width: f32) -> f32 {
         if theme::seek_in_pane() {
-            width + crate::widgets::player_bar::seekless_fold_credit()
+            width + crate::widgets::player_bar::seekless_fold_credit(self.bar_has_app_menu())
         } else {
             width
         }
     }
 
-    /// Both of the above: what the panes draw in place of the bars. Whether
-    /// either changed.
+    /// All of the above: what the panes draw in place of the bars. Whether
+    /// the strip's or the seek bar's host changed, which resizes the bars
+    /// (the app menu's button moving does not).
     pub(crate) fn sync_pane_hosts(&mut self) -> bool {
+        // First: the seek bar's fold credit counts the bar's menu button.
+        self.sync_nav_host();
         let strip = self.sync_strip_host();
         let seek = self.sync_seek_host();
         strip || seek
     }
 
     /// Put the panes back as `saved` held them (an edit taken back, a fit
-    /// only tried), with the strip's and the seek bar's hosts as they are
-    /// now told to the bars.
+    /// only tried), with the strip's, the seek bar's and the navigation's
+    /// hosts as they are now told to the bars.
     fn restore_layout(&mut self, saved: crate::state::LayoutState) {
-        let (strip, seek) = (self.layout.strip_drawn, self.layout.seek_drawn);
+        let (strip, seek, nav) = (
+            self.layout.strip_drawn,
+            self.layout.seek_drawn,
+            self.layout.nav_drawn,
+        );
         self.layout = saved;
         self.layout.strip_drawn = strip;
         self.layout.seek_drawn = seek;
+        self.layout.nav_drawn = nav;
         self.sync_pane_hosts();
     }
 
