@@ -996,8 +996,12 @@ impl Nokkvi {
             queued_ids = queued;
             tasks.extend(prefetch);
 
-            // Load large artwork for center song
-            if let Some(center_idx) = self.queue_page.common.get_center_item_index(total)
+            // Load large artwork for center song, where the queue has a
+            // panel to show it in: a queue that is the list alone (pinned in
+            // a pane, or beside a Cover panel) would fetch a full-size cover
+            // per step for nothing.
+            if self.queue_has_artwork_panel()
+                && let Some(center_idx) = self.queue_page.common.get_center_item_index(total)
                 && let Some(key) = rows.get(center_idx).and_then(|song| song.cover_key(mode))
             {
                 // A step: through the big panel's gate, cached rows included,

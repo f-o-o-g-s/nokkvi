@@ -2332,9 +2332,9 @@ impl Nokkvi {
             // The detail block renders only under the revealed toolbar.
             strip_expanded: self.queue_page.playlist_strip_expanded && !toolbar_collapsed,
             select_visible: self.queue_page.column_visibility.select,
-            // The Now Playing and Cover panels are the queue's artwork panel
-            // in a pane of its own: with one on screen the queue draws none.
-            show_artwork: !self.playing_cover_panel_on_screen(),
+            // Only as the main view, and never beside a Now Playing or
+            // Cover panel, which is that panel in a pane of its own.
+            show_artwork: self.queue_has_artwork_panel(),
             // The box the width and height above come from.
             in_pane: self.view_box(View::Queue).in_pane,
         }

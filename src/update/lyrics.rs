@@ -20,7 +20,7 @@ use nokkvi_data::{
 };
 
 use crate::{
-    Nokkvi, View,
+    Nokkvi,
     app_message::{LyricsLoaderMessage, Message},
 };
 
@@ -67,11 +67,14 @@ impl Nokkvi {
         self.lyrics_kick_if_unresolved()
     }
 
-    /// Whether a lyrics surface is on screen: the Queue view's cover or
-    /// Theater Mode's panel. Resolves, next-track prefetch and the backdrop
-    /// blur run only while one is, so no network work happens off-surface.
+    /// Whether a lyrics surface is on screen: the Queue view's artwork
+    /// panel, Theater Mode's panel, or the pane layout's Now Playing or
+    /// Lyrics panel. Resolves, next-track prefetch and the backdrop blur run
+    /// only while one is, so no network work happens off-surface. A queue
+    /// that draws no artwork panel (pinned in a pane of its own, or beside a
+    /// Cover panel) is no surface.
     pub(crate) fn lyrics_surface_visible(&self) -> bool {
-        self.view_on_screen(View::Queue)
+        self.queue_artwork_on_screen()
             || self.theater.active
             || self.now_playing_panel_on_screen()
             || self.panel_on_screen(nokkvi_data::types::pane_layout::PanelKind::Lyrics)

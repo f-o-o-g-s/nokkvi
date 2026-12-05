@@ -1327,10 +1327,27 @@ impl Nokkvi {
             .collect()
     }
 
-    /// Whether the queue's page draws its artwork panel under the layout:
-    /// it is on screen and no panel shows the playing cover in its place.
-    fn queue_artwork_on_screen(&self) -> bool {
-        self.view_on_screen(View::Queue) && !self.playing_cover_panel_on_screen()
+    /// Whether the queue's page has its artwork panel (the playing cover
+    /// with the lyrics and the visualizer over it) beside its list, where it
+    /// is drawn or would be.
+    ///
+    /// Only as the view it always was: filling the content area, or in the
+    /// main pane. A queue pinned in a pane of its own is the list alone: the
+    /// cover, the lyrics and the visualizer are panels to put beside it, at
+    /// the size the user gives them, and a pane added for the queue once
+    /// grew a second column whenever the window made it wide enough. Nor
+    /// beside a panel that shows the playing cover in a pane of its own.
+    pub(crate) fn queue_has_artwork_panel(&self) -> bool {
+        // A tab that is not up is sized for the pane it would come up in.
+        let own_pane = self.layout_active() && self.layout.is_pinned(View::Queue);
+        !own_pane && !self.playing_cover_panel_on_screen()
+    }
+
+    /// Whether the queue's artwork panel is drawn right now
+    /// ([`Self::queue_has_artwork_panel`]). Whether it has room there is the
+    /// artwork column's own question.
+    pub(crate) fn queue_artwork_on_screen(&self) -> bool {
+        self.view_on_screen(View::Queue) && self.queue_has_artwork_panel()
     }
 
     /// The one panel that draws the over-cover visualizer while the pane

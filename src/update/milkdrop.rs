@@ -109,7 +109,7 @@ impl Nokkvi {
     fn milkdrop_panel_visible(&self) -> bool {
         self.main_window_id.is_some()
             && (self.theater.active
-                || self.view_on_screen(View::Queue)
+                || self.queue_artwork_on_screen()
                 || self.view_on_screen(View::Radios)
                 || self.now_playing_panel_on_screen()
                 || self.panel_on_screen(nokkvi_data::types::pane_layout::PanelKind::Visualizer))

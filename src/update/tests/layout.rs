@@ -1025,15 +1025,16 @@ fn a_saved_layout_that_cannot_be_read_keeps_the_panes() {
 // ============================================================================
 
 #[test]
-fn lyrics_have_a_surface_while_the_queue_or_now_playing_is_in_a_pane() {
+fn lyrics_have_a_surface_while_the_queues_panel_or_now_playing_is_in_a_pane() {
     let mut app = test_app();
     app.current_view = View::Albums;
     assert!(!app.lyrics_surface_visible());
 
-    let _ = app.apply_pane_layout(&PaneLayout::parse("row(60, main, queue)").unwrap());
+    // The main pane's queue has its artwork panel, where the sheet draws.
+    let app = app_with_layout(View::Queue, "row(60, main, albums)");
     assert!(app.lyrics_surface_visible());
 
-    let _ = app.apply_pane_layout(&PaneLayout::parse("row(60, main, now-playing)").unwrap());
+    let mut app = app_with_layout(View::Albums, "row(60, main, now-playing)");
     assert!(app.lyrics_surface_visible());
 
     // Behind Settings the panes are off screen.
@@ -1042,13 +1043,44 @@ fn lyrics_have_a_surface_while_the_queue_or_now_playing_is_in_a_pane() {
 }
 
 #[test]
+fn a_queue_in_a_pane_of_its_own_is_the_list_alone() {
+    use crate::update::layout::OverCoverHost;
+
+    // In the main pane the queue is the view it always was, panel and all.
+    let app = app_with_layout(View::Queue, "row(60, main, albums)");
+    assert!(app.queue_chrome_inputs().show_artwork);
+    assert!(app.lyrics_surface_visible());
+
+    // Pinned, it is the list: the cover, the lyrics and the visualizer are
+    // panels of their own to put beside it.
+    let app = app_with_layout(View::Albums, "row(60, main, queue)");
+    assert!(!app.queue_chrome_inputs().show_artwork);
+    assert!(!app.lyrics_surface_visible());
+    // So Radios, further down the list of hosts, keeps its visualizer.
+    let app = app_with_layout(View::Albums, "row(40, main, row(50, queue, radios))");
+    assert!(app.over_cover_yields(OverCoverHost::Queue));
+    assert!(!app.over_cover_yields(OverCoverHost::Radios));
+
+    // The only pane of a layout, and a tab that is not up, are panes too.
+    let app = app_with_layout(View::Queue, "queue");
+    assert!(!app.queue_chrome_inputs().show_artwork);
+    let app = app_with_layout(View::Albums, "row(60, main, tabs(*lyrics, queue))");
+    assert!(!app.queue_chrome_inputs().show_artwork);
+
+    // Where the queue fills the content area again it is the whole view.
+    let mut app = app_with_layout(View::Queue, "row(60, main, queue)");
+    let _ = app.handle_window_resized(260.0, 900.0);
+    assert!(!app.layout_active());
+    assert!(app.queue_chrome_inputs().show_artwork);
+    assert!(app.lyrics_surface_visible());
+}
+
+#[test]
 fn the_queue_draws_no_artwork_beside_a_now_playing_panel() {
-    let mut app = app_with_layout(View::Albums, "row(60, main, queue)");
+    let mut app = app_with_layout(View::Queue, "row(60, main, albums)");
     assert!(app.queue_chrome_inputs().show_artwork);
 
-    let _ = app.apply_pane_layout(
-        &PaneLayout::parse("row(60, main, col(50, now-playing, queue))").unwrap(),
-    );
+    let _ = app.apply_pane_layout(&PaneLayout::parse("row(60, main, now-playing)").unwrap());
     assert!(!app.queue_chrome_inputs().show_artwork);
 }
 
@@ -1066,8 +1098,9 @@ fn one_panel_at_a_time_draws_the_over_cover_visualizer() {
     assert!(app.over_cover_yields(OverCoverHost::Radios));
     assert!(!app.over_cover_yields(OverCoverHost::NowPlaying));
 
-    // The queue and Radios each in a pane: the queue draws it.
-    let mut app = app_with_layout(View::Albums, "row(40, main, row(50, queue, radios))");
+    // The queue's artwork panel and Radios both on screen: the queue
+    // draws it.
+    let mut app = app_with_layout(View::Queue, "row(50, main, radios)");
     assert!(!app.over_cover_yields(OverCoverHost::Queue));
     assert!(app.over_cover_yields(OverCoverHost::Radios));
 
@@ -1161,16 +1194,16 @@ fn a_lyrics_panel_alone_is_a_lyrics_surface() {
 fn the_queue_draws_no_artwork_beside_a_cover_panel() {
     use crate::update::layout::OverCoverHost;
 
-    let app = app_with_layout(View::Albums, "row(50, main, col(40, cover, queue))");
+    let app = app_with_layout(View::Queue, "row(50, main, cover)");
     assert!(!app.queue_chrome_inputs().show_artwork);
     // With no cover of its own the queue hosts no visualizer either, and
     // nobody else is there to yield to.
     assert!(!app.over_cover_yields(OverCoverHost::Queue));
 
     // A Visualizer or a Lyrics panel alone leaves the queue its cover.
-    let app = app_with_layout(View::Albums, "row(50, main, col(40, visualizer, queue))");
+    let app = app_with_layout(View::Queue, "row(50, main, visualizer)");
     assert!(app.queue_chrome_inputs().show_artwork);
-    let app = app_with_layout(View::Albums, "row(50, main, col(40, lyrics, queue))");
+    let app = app_with_layout(View::Queue, "row(50, main, lyrics)");
     assert!(app.queue_chrome_inputs().show_artwork);
 }
 
@@ -1752,9 +1785,11 @@ fn two_bars_on_one_pane_edge_stack_with_the_navigation_outside() {
         bar_height(Chrome::NavBar)
     );
 
+    // Radios: a pinned view that draws the over-cover layers (a pinned
+    // queue is the list alone).
     let bottom = app_with_layout(
         View::Albums,
-        "row(50, main, under(under(queue, nav), player-bar))",
+        "row(50, main, under(under(radios, nav), player-bar))",
     );
     let nav = bottom.chrome_rect(Chrome::NavBar);
     let player = bottom.chrome_rect(Chrome::PlayerBar);

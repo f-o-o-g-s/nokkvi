@@ -224,9 +224,10 @@ pub struct QueueChromeInputs<'a> {
     pub strip_expanded: bool,
     /// Whether the multi-select column's select-all bar is showing.
     pub select_visible: bool,
-    /// Whether the queue draws its artwork panel at all. `false` while the
-    /// pane layout shows a Now Playing panel, which is that panel in a pane
-    /// of its own (`Nokkvi::now_playing_panel_on_screen`).
+    /// Whether the queue draws its artwork panel at all
+    /// (`Nokkvi::queue_has_artwork_panel`). `false` for a queue pinned in a
+    /// pane of the layout, which is the list alone, and beside a Now Playing
+    /// or Cover panel, which is that panel in a pane of its own.
     pub show_artwork: bool,
     /// Whether the queue's pane is one of a custom layout's
     /// (`PaneBox::in_pane`): Auto's artwork column then never stacks above
