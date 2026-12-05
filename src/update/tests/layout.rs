@@ -1187,6 +1187,37 @@ fn a_queue_in_a_pane_of_a_layout_is_the_list_alone() {
 }
 
 #[test]
+fn the_queues_panel_coming_up_under_a_queue_that_stayed_on_screen_asks_for_the_lyrics() {
+    use nokkvi_data::types::player_settings::LyricsMode;
+
+    // A queue in a pane is no lyrics surface: a song that changes there
+    // resolves nothing.
+    let mut app = app_with_layout(View::Queue, "row(50, main, queue)");
+    app.settings.lyrics_mode = LyricsMode::On;
+    app.scrobble.current_song_id = Some("s1".to_string());
+    assert_eq!(app.current_view, View::Queue);
+    assert!(!app.on_screen().queue_panel);
+    let asked = app.lyrics.load_epoch.current();
+
+    // The window shrinks under the panes: the queue fills it, with its
+    // artwork panel. No view came on screen, yet the sheet is asked for.
+    let _ = app.handle_window_resized(260.0, 900.0);
+    assert!(!app.layout_active());
+    assert!(app.on_screen().queue_panel);
+    assert!(app.lyrics.load_epoch.current() > asked);
+
+    // The other pane closing leaves the queue the only pane: the same.
+    let mut app = app_with_layout(View::Queue, "row(50, cover, queue)");
+    app.settings.lyrics_mode = LyricsMode::On;
+    app.scrobble.current_song_id = Some("s1".to_string());
+    let asked = app.lyrics.load_epoch.current();
+    let cover = pane(&app, PanelKind::Cover);
+    let _ = app.update(Message::Layout(LayoutMessage::Close(cover)));
+    assert!(app.on_screen().queue_panel);
+    assert!(app.lyrics.load_epoch.current() > asked);
+}
+
+#[test]
 fn a_view_with_no_pane_takes_the_largest_view_pane_of_a_layout_without_a_main_pane() {
     // The owner's layout, 2026-12-05: a Navigation pane over the queue,
     // the docked navigation hidden. A tab of that pane used to open its
@@ -1211,6 +1242,21 @@ fn a_view_with_no_pane_takes_the_largest_view_pane_of_a_layout_without_a_main_pa
     assert_eq!(app.settings.pane_layout, "col(10, navigation, main)");
     assert_eq!(app.views_on_screen(), vec![View::Queue]);
     assert!(app.panel_on_screen(PanelKind::Navigation));
+}
+
+#[test]
+fn a_play_takes_the_queue_into_a_view_pane_of_a_layout_without_a_main_pane() {
+    // Every route to a view with no pane gives the layout its main pane,
+    // not only a nav tab: here the switch to the Queue that follows a
+    // play. The queue takes the larger view pane, as it takes the main
+    // pane of a layout that has one, and the other pane stays.
+    let mut app = app_with_layout(View::Artists, "row(30, artists, albums)");
+
+    let _ = app.handle_queue_after_play();
+
+    assert_eq!(app.settings.pane_layout, "row(30, artists, main)");
+    assert_eq!(app.views_on_screen(), vec![View::Queue, View::Artists]);
+    assert!(!app.main_view_zoomed());
 }
 
 #[test]
@@ -4772,6 +4818,22 @@ fn the_save_chip_asks_for_a_name_and_offers_the_one_on_screen() {
     // With that layout on screen the dialog starts on its name.
     let _ = app.update(Message::Layout(LayoutMessage::SaveAs));
     assert_eq!(app.text_input_dialog.value, "Desk");
+}
+
+#[test]
+fn save_offers_no_name_for_a_saved_layout_whose_view_pane_took_the_main_role() {
+    let mut app = app_with_layout(View::Queue, "col(10, navigation, queue)");
+    let _ = app.save_layout_as("Desk");
+    let _ = app.handle_switch_view(View::Artists);
+    assert_eq!(app.layout.layout().to_spec(), "col(10, navigation, main)");
+
+    // The chip stays lit: the panes are still that layout in use.
+    assert_eq!(app.active_saved_layout().as_deref(), Some("Desk"));
+    // But they are not what is saved under the name, so Save does not
+    // offer it: Enter on a prefilled name would replace the saved layout
+    // with the one a nav click made of it.
+    let _ = app.update(Message::Layout(LayoutMessage::SaveAs));
+    assert_eq!(app.text_input_dialog.value, "");
 }
 
 // ============================================================================

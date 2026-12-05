@@ -48,6 +48,10 @@ use crate::{
 pub(crate) struct OnScreen {
     pub views: Vec<View>,
     pub playing_panels: Vec<PanelKind>,
+    /// Whether the queue drew its artwork panel
+    /// (`Nokkvi::queue_artwork_on_screen`): it can come up under a queue
+    /// that stays on screen.
+    pub queue_panel: bool,
 }
 
 /// The panels that show the playing song, whole or one layer of it.
@@ -2121,8 +2125,11 @@ impl Nokkvi {
             }
             LayoutMessage::SaveAs => {
                 // Offer the name of the saved layout on screen, so saving
-                // again after an edit updates it.
-                let current = self.active_saved_layout().unwrap_or_default();
+                // again after an edit updates it. Only a layout that is what
+                // is saved under the name: one whose view pane took the main
+                // role since keeps its chip lit, but Enter on its name would
+                // replace the saved layout with what a nav click made of it.
+                let current = self.exact_saved_layout().unwrap_or_default();
                 self.text_input_dialog.open(
                     "Save Layout",
                     current,
@@ -2399,16 +2406,26 @@ impl Nokkvi {
     }
 
     /// The saved layout the panes on screen are, bars included; `None` when
-    /// they are none of them (or were changed since).
+    /// they are none of them (or were changed since). What the editor's
+    /// banner lights.
     pub(crate) fn active_saved_layout(&self) -> Option<String> {
+        self.exact_saved_layout().or_else(|| {
+            // One whose view pane has since taken the main role
+            // (`adopt_main_pane`) is still that layout in use.
+            let now = self.layout.layout();
+            self.saved_layouts()
+                .iter()
+                .find(|saved| saved.layout.adopted_as(&now))
+                .map(|saved| saved.name.clone())
+        })
+    }
+
+    /// The saved layout whose saved panes are exactly the ones on screen.
+    fn exact_saved_layout(&self) -> Option<String> {
         let now = self.layout.layout();
-        let saved = self.saved_layouts();
-        // The layout itself first; else one whose view pane has since taken
-        // the main role (`adopt_main_pane`), which is still that layout.
-        saved
+        self.saved_layouts()
             .iter()
             .find(|saved| saved.layout == now)
-            .or_else(|| saved.iter().find(|saved| saved.layout.adopted_as(&now)))
             .map(|saved| saved.name.clone())
     }
 
@@ -2872,6 +2889,7 @@ impl Nokkvi {
         OnScreen {
             views: self.views_on_screen(),
             playing_panels: self.playing_panels_on_screen(),
+            queue_panel: self.queue_artwork_on_screen(),
         }
     }
 
@@ -2903,6 +2921,16 @@ impl Nokkvi {
             if self.playing_art_panel_on_screen() {
                 tasks.extend(self.theater_large_art_task());
             }
+            tasks.push(self.lyrics_kick_if_unresolved());
+        }
+        // The queue's artwork panel can come up under a queue that stayed
+        // on screen (the window shrank under the panes, the pane beside it
+        // closed): no view entered, yet a lyrics surface appeared. A queue
+        // in a pane is none, so a song that changed there resolved nothing
+        // and loaded no full-size cover.
+        if self.queue_artwork_on_screen() && !before.queue_panel {
+            tasks.extend(self.theater_large_art_task());
+            tasks.extend(self.center_large_artwork_load_task(View::Queue));
             tasks.push(self.lyrics_kick_if_unresolved());
         }
         Task::batch(tasks)
@@ -2979,6 +3007,7 @@ impl Nokkvi {
             OnScreen {
                 views: vec![self.current_view],
                 playing_panels: Vec::new(),
+                queue_panel: false,
             }
         } else {
             before

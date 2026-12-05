@@ -294,6 +294,11 @@ impl Nokkvi {
                 ))))
             }
             View::Queue => {
+                // A queue that is the list alone (in a pane beside other
+                // panes) has no panel to draw a full-size cover in.
+                if !self.queue_has_artwork_panel() {
+                    return None;
+                }
                 // queue/view.rs falls back to the centered song's artwork
                 // whenever the playing song's isn't cached, so we always
                 // want the centered slot's large artwork ready (matches
