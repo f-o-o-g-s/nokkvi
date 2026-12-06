@@ -6,6 +6,16 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+### Changed
+
+### Fixed
+
+### Removed
+
+## v0.34.1 — 2026-12-06
+
+### Added
+
 - A new Artwork pane shows the artwork of the view you are in: the selected album, artist, playlist or station, or Harbour's Trawl scene.
 - Under the Queue, the Artwork pane shows the playing song with its visualizer and lyrics, like the Now Playing pane.
 - While an Artwork pane is on screen, the views in the other panes leave their own artwork column out.
@@ -23,8 +33,6 @@ All notable changes to this project will be documented in this file.
 - Resizing the window while a MilkDrop preset loads can no longer leave the app frozen and not responding.
 - Playing something right after launch no longer shows the restored song's lyrics fading over the new cover.
 - Choosing another panel for a pane in the layout editor keeps the player bar or navigation docked on that pane.
-
-### Removed
 
 ## v0.34.0 — 2026-12-05
 
