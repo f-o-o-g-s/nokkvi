@@ -2865,6 +2865,10 @@ impl Nokkvi {
         match saved.put(name, self.layout.layout()) {
             Ok(stored) => {
                 self.store_saved_layouts(&saved);
+                // Saved under the name of the rule in force, the panes are
+                // the rule's layout again: the store goes back to holding
+                // the layout to return to.
+                self.persist_pane_layout();
                 self.toast_success(if replaces {
                     format!("Layout \"{stored}\" updated")
                 } else {
@@ -3135,15 +3139,18 @@ impl Nokkvi {
                 self.apply_pane_layout(&wanted.layout)
             }
             None => {
+                // Read before the rule lets go: panes changed by hand under
+                // it are the user's layout, and stay.
+                let by_hand = self.panes_left_the_rules_layout();
                 if self.layout.auto.active.take().is_none() {
                     return Task::none();
                 }
                 match self.layout.auto.return_to.take() {
-                    Some(back) => {
+                    Some(back) if !by_hand => {
                         debug!(" [LAYOUT] no rule holds: back to the layout before them");
                         self.apply_pane_layout(&back)
                     }
-                    None => Task::none(),
+                    Some(_) | None => Task::none(),
                 }
             }
         }
@@ -3444,24 +3451,18 @@ impl Nokkvi {
     /// is replaced by every settings load, a stale one included).
     fn persist_pane_layout(&mut self) {
         // A layout a rule put on screen is not the user's choice of layout:
-        // `pane_layout` keeps the one to go back to. Panes changed by hand
-        // under a rule are, and there is then nothing to go back to.
-        if let Some(name) = self.layout.auto.active.clone() {
-            // A view pane of it that took the main role (a nav tab opened a
-            // view with no pane) is the rule's layout in use, not a layout
-            // picked by hand.
-            let now = self.layout.layout();
-            let ruled = self
-                .saved_layouts()
-                .get(&name)
-                .is_some_and(|saved| saved.layout == now || saved.layout.adopted_as(&now));
-            if !ruled {
-                self.layout.auto.return_to = None;
-            } else if self.layout.auto.return_to.is_some() {
-                return;
-            }
-        }
-        let spec = self.layout.layout().to_setting();
+        // while it is what the panes show, `pane_layout` holds the one to
+        // go back to. Panes changed by hand under a rule are the user's
+        // choice and are saved, and the store takes the layout to go back
+        // to again once the panes are the rule's layout once more (saved
+        // under its name, or picked again). Dropping that layout at the
+        // first change by hand (as this did) left a rule's layout edited
+        // and saved under its own name on screen at every window size (the
+        // owner, 2026-12-05).
+        let spec = match &self.layout.auto.return_to {
+            Some(back) if self.panes_are_the_rules_layout() => back.to_setting(),
+            Some(_) | None => self.layout.layout().to_setting(),
+        };
         if self.layout.saved_spec == spec {
             return;
         }
@@ -3472,6 +3473,32 @@ impl Nokkvi {
         self.shell_spawn("persist_pane_layout", move |shell| async move {
             shell.settings().set_pane_layout(spec).await
         });
+    }
+
+    /// Whether the panes show the saved layout of the rule in force, as it
+    /// is saved or with a view pane of it in the main role (a nav tab
+    /// opened a view with no pane: the rule's layout in use, not a layout
+    /// picked by hand).
+    fn panes_are_the_rules_layout(&self) -> bool {
+        let Some(name) = self.layout.auto.active.as_deref() else {
+            return false;
+        };
+        let now = self.layout.layout();
+        self.saved_layouts()
+            .get(name)
+            .is_some_and(|saved| saved.layout == now || saved.layout.adopted_as(&now))
+    }
+
+    /// Whether the user changed the panes by hand under the rule in force:
+    /// its saved layout is still there and is not what the panes show. A
+    /// rule whose layout was deleted left the panes as the rule made them.
+    fn panes_left_the_rules_layout(&self) -> bool {
+        self.layout
+            .auto
+            .active
+            .as_deref()
+            .is_some_and(|name| self.saved_layouts().get(name).is_some())
+            && !self.panes_are_the_rules_layout()
     }
 
     /// A settings load arrived carrying `spec` (a launch, a config.toml hot

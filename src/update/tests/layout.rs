@@ -5030,6 +5030,65 @@ fn a_layout_picked_by_hand_under_a_rule_stays_and_is_the_users_layout() {
 }
 
 #[test]
+fn a_rules_layout_edited_and_saved_under_its_name_is_still_the_rules_layout() {
+    let base = "row(60, main, col(50, cover, queue))";
+    let mut app = app_with_width_rule(base);
+    app.settings.pane_layout = base.to_string();
+    app.layout.saved_spec = base.to_string();
+    resize_and_settle(&mut app, 880.0, 900.0);
+    assert_eq!(app.layout.auto.active.as_deref(), Some("Compact"));
+
+    // The owner's steps (2026-12-05): in the narrow window, open the
+    // editor on the narrow layout, change it, save it under its name.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset(
+        "now-playing-side",
+    )));
+    let edited = app.layout.layout().to_spec();
+    assert_eq!(edited, "row(66, main, now-playing)");
+    assert_eq!(app.save_layout_as("Compact").as_deref(), Some("Compact"));
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+
+    // What is on screen is the rule's layout again, so the user's own is
+    // still the saved choice, and it comes back in a wide window.
+    assert_eq!(app.layout.auto.active.as_deref(), Some("Compact"));
+    assert_eq!(app.layout.layout().to_spec(), edited);
+    assert_eq!(app.settings.pane_layout, base);
+    resize_and_settle(&mut app, 1600.0, 900.0);
+    assert_eq!(app.layout.layout().to_spec(), base);
+    assert_eq!(app.layout.auto.active, None);
+
+    // And the narrow window gets the layout as it was saved.
+    resize_and_settle(&mut app, 880.0, 900.0);
+    assert_eq!(app.layout.layout().to_spec(), edited);
+    assert_eq!(app.settings.pane_layout, base);
+}
+
+#[test]
+fn a_rules_layout_put_back_by_hand_is_the_rules_layout_again() {
+    let base = "row(60, main, col(50, cover, queue))";
+    let mut app = app_with_width_rule(base);
+    app.settings.pane_layout = base.to_string();
+    app.layout.saved_spec = base.to_string();
+    resize_and_settle(&mut app, 880.0, 900.0);
+
+    // Another layout picked under the rule is the user's layout...
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset(
+        "now-playing-side",
+    )));
+    assert_eq!(app.settings.pane_layout, "row(66, main, now-playing)");
+    // ...until the rule's own is picked again: the window is back to what
+    // the rule made of it, with the layout from before to go back to.
+    let _ = app.update(Message::Layout(LayoutMessage::ApplySaved(
+        "Compact".to_string(),
+    )));
+    assert_eq!(app.layout.layout().to_spec(), "row(50, main, queue)");
+    assert_eq!(app.settings.pane_layout, base);
+    resize_and_settle(&mut app, 1600.0, 900.0);
+    assert_eq!(app.layout.layout().to_spec(), base);
+}
+
+#[test]
 fn a_rule_that_names_no_saved_layout_or_one_with_no_room_is_passed_over() {
     let base = "row(60, main, col(50, cover, queue))";
     let mut app = app_with_layout(View::Albums, base);

@@ -241,8 +241,10 @@ pub(crate) struct AutoLayout {
     /// The saved layout a rule put on screen; `None` while no rule holds.
     pub active: Option<String>,
     /// The layout that was on screen before a rule first took over: what
-    /// comes back when no rule holds any more. `None` once the user changed
-    /// the panes by hand under a rule (their change is then the layout).
+    /// comes back when no rule holds any more, unless the panes were
+    /// changed by hand under the rule and are not its saved layout by then
+    /// (their change is then the layout). Kept through such a change: the
+    /// panes can be the rule's layout again (saved under its name).
     pub return_to: Option<PaneLayout>,
     /// Bumped by every window resize: the settle timer a resize starts
     /// reads the rules only if no later resize came.
