@@ -683,12 +683,7 @@ impl Nokkvi {
     /// keyboard focus (`current_target_view`) names only one of them, and
     /// stays on the Queue while the mouse works a browsing tab.
     pub(crate) fn panel_art_steered(&self, source: Option<View>) -> bool {
-        source.is_some_and(|view| self.view_on_screen(view))
-            || (self.split_view_active()
-                && self
-                    .browsing_panel
-                    .as_ref()
-                    .is_some_and(|panel| panel.active_view.view() == source))
+        source.is_some_and(|view| self.view_on_screen(view)) || self.browsing_tab_shows(source)
     }
 
     /// A navigation step in `source`'s list (`None`: the Similar tab, as in
@@ -700,9 +695,10 @@ impl Nokkvi {
     /// is on its way or its own is cached, else it waits as the newest row
     /// until that cover lands. A step in any other list (a shelf or a buffer
     /// landing behind another view) loads directly and leaves the gate
-    /// alone, so it can neither replace nor clear the waiting row. A load
-    /// with another trigger (a view switch, an expand, a page landing, the
-    /// playing song) calls its loader directly.
+    /// alone, so it can neither replace nor clear the waiting row. A step
+    /// in a list with no artwork panel to draw (`view_artwork_shown`)
+    /// loads nothing. A load with another trigger (a view switch, an
+    /// expand, a page landing, the playing song) calls its loader directly.
     pub(crate) fn panel_art_step(
         &mut self,
         source: Option<View>,
@@ -710,6 +706,13 @@ impl Nokkvi {
     ) -> Task<Message> {
         use crate::state::{PANEL_ART_OVERDUE, PanelArtStep};
 
+        // A list whose artwork panel is drawn nowhere (the pane layout's
+        // Artwork pane is every view's column and follows another view) has
+        // no panel to load a cover for. The pane loads the centred row's
+        // when it comes to follow this list (`artwork_subject_changed_task`).
+        if source.is_some_and(|view| !self.view_artwork_shown(view)) {
+            return Task::none();
+        }
         if !self.panel_art_steered(source) || self.artwork.panel_gate.another_list_waits(source) {
             return self.load_panel_art(target);
         }

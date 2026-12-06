@@ -6602,6 +6602,7 @@ fn a_right_click_on_the_artwork_pane_opens_a_menu_under_every_view() {
     let mut app = app_with_layout(View::Albums, ARTWORK);
     seed_albums(&mut app, albums_indexed(5));
     seed_artists(&mut app, artists_indexed(5));
+    seed_songs(&mut app, songs_indexed(5));
     let shape = PanelShape::CoverPane(crate::theme::cover_pane_fit());
     let labels = |app: &crate::Nokkvi, view: View| -> Vec<&'static str> {
         let parts = app
@@ -6624,6 +6625,7 @@ fn a_right_click_on_the_artwork_pane_opens_a_menu_under_every_view() {
     let mut albums = vec!["Refresh Artwork"];
     albums.extend(settings);
     assert_eq!(labels(&app, View::Albums), albums);
+    assert_eq!(labels(&app, View::Songs), albums);
 
     // Artists, Genres and Harbour have none: the pane's menu is its
     // settings, so a right-click there opens a menu too (the owner,
@@ -6632,7 +6634,7 @@ fn a_right_click_on_the_artwork_pane_opens_a_menu_under_every_view() {
         assert_eq!(labels(&app, view), settings, "{view:?}");
     }
     // Every view's menu ends with the pane's Reset to Defaults.
-    for view in [View::Songs, View::Playlists, View::Radios] {
+    for view in [View::Playlists, View::Radios] {
         assert_eq!(
             labels(&app, view).last(),
             Some(&"Reset to Defaults"),
@@ -6647,4 +6649,96 @@ fn a_right_click_on_the_artwork_pane_opens_a_menu_under_every_view() {
         !app.playing_panel_menu(crate::update::layout::PlayingSurface::Artwork, false)
             .is_empty()
     );
+}
+
+#[test]
+fn the_browsing_panels_tab_keeps_its_own_column_and_asks_beside_the_artwork_pane() {
+    use crate::app_view::LibraryPage;
+
+    // The split view inside the queue's pane, beside the Artwork pane. The
+    // pane follows the keyboard, which the queue has, so it can never
+    // follow the tab: the tab keeps the column it has everywhere else, and
+    // with it what that column shows (the album's notes, its cover).
+    let mut app = app_with_layout(View::Queue, "row(30, artwork, main)");
+    seed_albums(&mut app, albums_indexed(5));
+    app.browsing_panel = Some(BrowsingPanel {
+        active_view: BrowsingView::Albums,
+    });
+    let _ = app.handle_window_resized(3000.0, 1500.0);
+    assert!(app.layout_active());
+    assert!(app.split_view_active());
+    assert!(app.artwork_pane_shows_playing());
+
+    assert!(app.library_page_chrome(LibraryPage::Albums).show_artwork);
+    assert!(app.view_artwork_shown(View::Albums));
+    assert!(app.centred_ask_allowed(View::Albums));
+    // A tab the panel is not on has no panel anywhere.
+    assert!(!app.view_artwork_shown(View::Artists));
+}
+
+#[test]
+fn a_list_the_artwork_pane_does_not_follow_loads_no_full_size_cover() {
+    use crate::state::PanelArt;
+
+    let mut app = app_with_layout(View::Artists, ARTWORK_TWO_VIEWS);
+    seed_albums(&mut app, albums_indexed(5));
+    assert!(app.view_on_screen(View::Albums));
+
+    // A step in the Albums pane (the wheel scrolls any pane) while the
+    // Artwork pane follows Artists: nothing draws that album's cover.
+    let _ = app.panel_art_step(Some(View::Albums), PanelArt::Album("a1".into()));
+    assert_eq!(app.artwork.loading_large_artwork, None);
+
+    // The keyboard goes to Albums: the pane follows it, and a step loads.
+    let _ = app.update(Message::Layout(LayoutMessage::PaneClicked(pane(
+        &app, ALBUMS,
+    ))));
+    let _ = app.panel_art_step(Some(View::Albums), PanelArt::Album("a1".into()));
+    assert_eq!(app.artwork.loading_large_artwork.as_deref(), Some("a1"));
+
+    // Without the pane every view on screen has its own column to load for.
+    let mut app = app_with_layout(View::Artists, "row(50, main, albums)");
+    let _ = app.panel_art_step(Some(View::Albums), PanelArt::Album("a1".into()));
+    assert_eq!(app.artwork.loading_large_artwork.as_deref(), Some("a1"));
+}
+
+#[test]
+fn an_artwork_tab_behind_another_tab_is_no_artwork_pane() {
+    use crate::app_view::LibraryPage;
+
+    // The tab that is up is Lyrics: the Artwork pane is not on screen, so
+    // the views keep their own columns and no subject is on record.
+    let mut app = app_with_layout(View::Albums, "row(40, tabs(*lyrics, artwork), main)");
+    assert_eq!(app.artwork_pane_subject(), None);
+    assert!(app.library_page_chrome(LibraryPage::Albums).show_artwork);
+    assert!(app.view_artwork_shown(View::Albums));
+
+    // Brought up, it is the pane.
+    let stack = pane(&app, PanelKind::Artwork);
+    let _ = app.update(Message::Layout(LayoutMessage::ShowTab(
+        stack,
+        PanelKind::Artwork,
+    )));
+    assert!(app.artwork_pane_on_screen());
+    assert!(!app.library_page_chrome(LibraryPage::Albums).show_artwork);
+}
+
+#[test]
+fn the_artwork_panes_subject_is_on_record_only_on_the_home_screen() {
+    use crate::state::ArtSubject;
+
+    let mut app = app_with_layout(View::Artists, ARTWORK_TWO_VIEWS);
+    // Every message settles the panes, which records what the pane shows.
+    let _ = app.update(Message::Layout(LayoutMessage::PaneClicked(pane(
+        &app, ALBUMS,
+    ))));
+    assert_eq!(app.layout.art_subject, Some(ArtSubject::View(View::Albums)));
+
+    // Off the Home screen nothing is drawn: the record is dropped, so the
+    // next session's first settle is an edge again and loads for the pane.
+    app.screen = crate::Screen::Login;
+    let _ = app.update(Message::Layout(LayoutMessage::PaneClicked(pane(
+        &app, ALBUMS,
+    ))));
+    assert_eq!(app.layout.art_subject, None);
 }

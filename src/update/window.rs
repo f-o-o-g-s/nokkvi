@@ -258,10 +258,16 @@ impl Nokkvi {
     /// collage panel through a separate `LoadArtwork` action that
     /// `prefetch_view_artwork` re-synthesizes via `SetOffset`), when
     /// the centered item's artwork is already cached (the Albums and Artists
-    /// arms still start their info settle timer then), or when there is no
-    /// active session.
+    /// arms still start their info settle timer then), when the view has no
+    /// artwork panel to draw it in (`view_artwork_shown`), or when there is
+    /// no active session.
     pub(crate) fn center_large_artwork_load_task(&mut self, view: View) -> Option<Task<Message>> {
         self.app_service.as_ref()?;
+        // No artwork panel to draw it in: the pane layout's Artwork pane is
+        // this view's column and follows another view.
+        if !self.view_artwork_shown(view) {
+            return None;
+        }
         let mode = self.settings.track_artwork;
 
         match view {

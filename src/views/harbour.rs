@@ -1574,9 +1574,14 @@ impl HarbourPage {
             data.shelf_style,
             data.instant_mix_playing.clone(),
         );
-        let center_row = self
-            .common
-            .get_center_item_index(rows.len())
+        // Blank while the first shelves load, as the view says "Loading
+        // your library…" in place of its rows and its panel.
+        let loading = data.harbour.search_query.trim().is_empty()
+            && data.harbour.shelves_loading
+            && data.harbour.shelves_empty();
+        let center_row = (!loading)
+            .then(|| self.common.get_center_item_index(rows.len()))
+            .flatten()
             .and_then(|idx| rows.get(idx));
         // Harbour's panels have no menu of their own.
         crate::widgets::base_slot_list_layout::ArtworkPanelParts::bare(center_row_panel(

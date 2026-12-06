@@ -1762,13 +1762,26 @@ impl Nokkvi {
     /// Whether `view`'s artwork panel has a place to draw: its own column
     /// (whether that has room is the column's question), or, with the
     /// Artwork pane on screen, that pane while it follows `view`. The pane
-    /// stands in for every view's column, so a view it does not follow
-    /// draws no panel at all, and what only that panel shows (Harbour's
-    /// scene, the visualizer over a station's logo, an album's notes) has
-    /// nobody to show it to.
+    /// stands in for the column of every view in a pane, so a view it does
+    /// not follow draws no panel at all, and what only that panel shows
+    /// (Harbour's scene, the visualizer over a station's logo, an album's
+    /// notes, the centred row's full-size cover) has nobody to show it to.
+    /// The browsing panel's tab is no pane's view and keeps its own column
+    /// (`library_page_chrome`), whatever the pane follows.
     pub(crate) fn view_artwork_shown(&self, view: View) -> bool {
         self.artwork_pane_subject()
             .is_none_or(|subject| subject == ArtSubject::View(view))
+            || self.browsing_tab_shows(Some(view))
+    }
+
+    /// Whether the browsing panel is up (the split view) on the tab of
+    /// `view` (`None`: the Similar tab, which is no `View`).
+    pub(crate) fn browsing_tab_shows(&self, view: Option<View>) -> bool {
+        self.split_view_active()
+            && self
+                .browsing_panel
+                .as_ref()
+                .is_some_and(|panel| panel.active_view.view() == view)
     }
 
     /// Whether a panel on screen needs the playing cover at full size: the
@@ -3749,7 +3762,14 @@ impl Nokkvi {
         }
         // The grid's size changes by routes all over the app (the window, a
         // strip or nav setting, the editor): keep every pane at its minimum.
+        // A fit can take a square Artwork pane off screen or bring it back,
+        // and the views' own artwork columns with it: the slot counts were
+        // read before this ran.
+        let art_pane = self.artwork_pane_on_screen();
         self.fit_panes();
+        if art_pane != self.artwork_pane_on_screen() {
+            self.resync_slot_counts();
+        }
         if (self.layout.dragging.is_some() || self.layout.carrying.is_some())
             && !self.chrome_handles_shown()
         {
