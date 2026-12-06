@@ -97,6 +97,13 @@ pub enum PanelKind {
     Visualizer,
     /// The playing song's lyrics alone.
     Lyrics,
+    /// The views' artwork column as a pane: what the focused view would
+    /// show beside its list (the centred album's cover and notes, an
+    /// artist's picture and biography, a playlist's collage, a station's
+    /// logo, Harbour's Trawl scene), and under the Queue the playing song
+    /// as Now Playing shows it. While its pane is drawn, no view in a pane
+    /// draws an artwork column of its own.
+    Artwork,
     /// The playing song's title, artist and album as lines of text (what
     /// the mini player shows beside its controls), with its format.
     TrackInfo,
@@ -132,6 +139,7 @@ impl PanelKind {
             PanelKind::Cover => "cover",
             PanelKind::Visualizer => "visualizer",
             PanelKind::Lyrics => "lyrics",
+            PanelKind::Artwork => "artwork",
             PanelKind::TrackInfo => "track-info",
             PanelKind::MetadataStrip => "metadata-strip",
             PanelKind::SeekBar => "seek-bar",
@@ -150,6 +158,7 @@ impl PanelKind {
             PanelKind::Cover => "Cover",
             PanelKind::Visualizer => "Visualizer",
             PanelKind::Lyrics => "Lyrics",
+            PanelKind::Artwork => "Artwork",
             PanelKind::TrackInfo => "Track Info",
             PanelKind::MetadataStrip => "Metadata Strip",
             PanelKind::SeekBar => "Seek Bar",
@@ -169,6 +178,7 @@ impl PanelKind {
             "cover" => Some(PanelKind::Cover),
             "visualizer" => Some(PanelKind::Visualizer),
             "lyrics" => Some(PanelKind::Lyrics),
+            "artwork" | "art" | "view-artwork" => Some(PanelKind::Artwork),
             "track-info" | "trackinfo" | "info" | "metadata" => Some(PanelKind::TrackInfo),
             "metadata-strip" | "metadatastrip" | "strip" => Some(PanelKind::MetadataStrip),
             "seek-bar" | "seekbar" | "seek" => Some(PanelKind::SeekBar),
@@ -3022,6 +3032,27 @@ mod tests {
         );
     }
 
+    /// The Artwork pane is a panel like the rest: one of it, in the spec
+    /// under its own name, beside Now Playing where the user wants both.
+    #[test]
+    fn the_artwork_pane_takes_one_pane_beside_now_playing() {
+        let layout =
+            PaneLayout::parse("row(40, col(50, artwork, now-playing), row(50, main, artwork))")
+                .unwrap();
+        assert_eq!(
+            layout.to_spec(),
+            "row(40, col(50, artwork, now-playing), row(50, main, empty))"
+        );
+        assert!(layout.contains(PanelKind::Artwork));
+        assert_eq!(
+            layout.can_place(PanelKind::Artwork, PanelKind::Empty),
+            Err(PlaceError::AlreadyShown)
+        );
+        // A tab like any other panel.
+        let tabbed = PaneLayout::parse("row(40, tabs(lyrics, *artwork), main)").unwrap();
+        assert_eq!(tabbed.to_spec(), "row(40, tabs(lyrics, *artwork), main)");
+    }
+
     #[test]
     fn can_place_names_what_is_in_the_way() {
         let layout = PaneLayout::parse("row(50, main, row(50, queue, empty))").unwrap();
@@ -3126,6 +3157,7 @@ mod tests {
             PanelKind::Cover,
             PanelKind::Visualizer,
             PanelKind::Lyrics,
+            PanelKind::Artwork,
         ] {
             assert_eq!(PanelKind::from_key(kind.key()), Some(kind));
         }

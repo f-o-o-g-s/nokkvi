@@ -437,13 +437,21 @@ pub(crate) enum PanelShape {
     /// the cover hidden, so Bars and Lines span the window and Scope stays a
     /// centred circle sized by the shorter side.
     Fill,
-    /// A pane of the pane layout that shows the cover (Cover, Now Playing):
-    /// the Cover Pane Fit setting decides, whatever the artwork column's
-    /// mode is (the pane is not that column).
+    /// A pane of the pane layout that shows the cover (Cover, Now Playing,
+    /// Artwork): the Cover Pane Fit setting decides, whatever the artwork
+    /// column's mode is (the pane is not that column).
     CoverPane(CoverPaneFit),
 }
 
 impl PanelShape {
+    /// Whether the panel takes its whole rect (the stretched column modes,
+    /// a cover pane cropped or stretched to fit) and not a centred
+    /// `min(w, h)` square. A panel that is no single picture (Harbour's
+    /// Trawl scene) sizes itself by this.
+    pub(crate) fn fills(self) -> bool {
+        self.fill_fit().is_some()
+    }
+
     /// How the cover fills the panel's whole rect; `None` for the centred
     /// `min(w, h)` square.
     fn fill_fit(self) -> Option<ContentFit> {
@@ -503,8 +511,13 @@ impl ArtworkPlaceholder {
 ///   no horizontal letterbox gap).
 /// - `AlwaysStretched` / `AlwaysVerticalStretched` → responsive `Length::Fill`
 ///   with image filling the parent rect via the configured `ContentFit`.
+///
+/// `shape` is the column's own ([`PanelShape::FollowColumnMode`]) in a
+/// view's artwork column, and the pane's where the panel is drawn in the
+/// pane layout's Artwork pane.
 pub(crate) fn single_artwork_panel<'a, Message: 'a + 'static>(
     artwork_handle: Option<&'a iced::widget::image::Handle>,
+    shape: PanelShape,
 ) -> Element<'a, Message> {
     single_artwork_panel_inner(
         artwork_handle,
@@ -513,7 +526,7 @@ pub(crate) fn single_artwork_panel<'a, Message: 'a + 'static>(
         None,
         None,
         ArtworkPlaceholder::Blank,
-        PanelShape::FollowColumnMode,
+        shape,
     )
 }
 
@@ -862,12 +875,13 @@ pub(crate) fn single_artwork_panel_with_visualizer_and_menu<'a, Message: Clone +
 /// list is identical to [`single_artwork_panel`].
 pub(crate) fn single_artwork_panel_with_menu<'a, Message: Clone + 'a + 'static>(
     artwork_handle: Option<&'a iced::widget::image::Handle>,
+    shape: PanelShape,
     menu_entries: Vec<crate::widgets::context_menu::PanelMenuEntry<Message>>,
     is_open: bool,
     open_position: Option<iced::Point>,
     on_open_change: impl Fn(Option<iced::Point>) -> Message + 'a,
 ) -> Element<'a, Message> {
-    let panel = single_artwork_panel(artwork_handle);
+    let panel = single_artwork_panel(artwork_handle, shape);
     wrap_with_panel_menu(panel, menu_entries, is_open, open_position, on_open_change)
 }
 
@@ -927,13 +941,14 @@ pub(crate) fn banded_pill<'a, Message: 'a>(content: Element<'a, Message>) -> Ele
 /// Create a single-image artwork panel with a bottom-anchored, full-width bar overlay
 pub(crate) fn single_artwork_panel_with_pill<'a, Message: Clone + 'a + 'static>(
     artwork_handle: Option<&'a iced::widget::image::Handle>,
+    shape: PanelShape,
     pill_content: Option<Element<'a, Message>>,
     menu_entries: Vec<crate::widgets::context_menu::PanelMenuEntry<Message>>,
     is_open: bool,
     open_position: Option<iced::Point>,
     on_open_change: impl Fn(Option<iced::Point>) -> Message + 'a,
 ) -> Element<'a, Message> {
-    let base_panel = single_artwork_panel(artwork_handle);
+    let base_panel = single_artwork_panel(artwork_handle, shape);
 
     let panel = if let Some(content) = pill_content {
         wrap_with_pill_overlay(base_panel, content)

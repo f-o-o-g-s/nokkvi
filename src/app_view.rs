@@ -1345,6 +1345,7 @@ impl Nokkvi {
             PlayingSurface::Theater | PlayingSurface::NowPlaying => {
                 self.over_cover_overlays_for(OverCoverHost::NowPlaying)
             }
+            PlayingSurface::Artwork => self.over_cover_overlays_for(OverCoverHost::Artwork),
             PlayingSurface::Visualizer => {
                 let (over_art, boat) = self.over_cover_overlays_for(OverCoverHost::Visualizer);
                 // The pane is the visualizer's own: Bars and Lines take its
@@ -1396,7 +1397,8 @@ impl Nokkvi {
             PlayingSurface::NowPlaying
             | PlayingSurface::Cover
             | PlayingSurface::Visualizer
-            | PlayingSurface::Lyrics => PanelMenuEntry::enter_theater(Message::Theater(
+            | PlayingSurface::Lyrics
+            | PlayingSurface::Artwork => PanelMenuEntry::enter_theater(Message::Theater(
                 crate::app_message::TheaterMessage::Toggle,
             )),
         }];
@@ -1443,7 +1445,7 @@ impl Nokkvi {
         }
         match surface {
             PlayingSurface::Theater => PanelShape::FollowColumnMode,
-            PlayingSurface::NowPlaying | PlayingSurface::Cover => {
+            PlayingSurface::NowPlaying | PlayingSurface::Cover | PlayingSurface::Artwork => {
                 PanelShape::CoverPane(crate::theme::cover_pane_fit())
             }
             // Never reached: these two always hide the cover.
@@ -1508,7 +1510,10 @@ impl Nokkvi {
                     Some("No lyrics showing for this song")
                 }
             }
-            PlayingSurface::Theater | PlayingSurface::NowPlaying | PlayingSurface::Cover => None,
+            PlayingSurface::Theater
+            | PlayingSurface::NowPlaying
+            | PlayingSurface::Cover
+            | PlayingSurface::Artwork => None,
         }
     }
 
@@ -2018,7 +2023,7 @@ impl Nokkvi {
 
     /// Build `AlbumsViewData` from current app state. Shared by the main pane
     /// and the browsing-panel split-view branch.
-    fn build_albums_view_data(
+    pub(crate) fn build_albums_view_data(
         &self,
         in_browsing_panel: bool,
         stable_viewport: bool,
@@ -2053,7 +2058,7 @@ impl Nokkvi {
 
     /// Build `ArtistsViewData` from current app state. Shared by the main pane
     /// and the browsing-panel split-view branch.
-    fn build_artists_view_data(
+    pub(crate) fn build_artists_view_data(
         &self,
         in_browsing_panel: bool,
         stable_viewport: bool,
@@ -2091,7 +2096,7 @@ impl Nokkvi {
 
     /// Build `SongsViewData` from current app state. Shared by the main pane
     /// and the browsing-panel split-view branch.
-    fn build_songs_view_data(
+    pub(crate) fn build_songs_view_data(
         &self,
         in_browsing_panel: bool,
         stable_viewport: bool,
@@ -2125,7 +2130,7 @@ impl Nokkvi {
 
     /// Build `GenresViewData` from current app state. Shared by the main pane
     /// and the browsing-panel split-view branch.
-    fn build_genres_view_data(
+    pub(crate) fn build_genres_view_data(
         &self,
         in_browsing_panel: bool,
         stable_viewport: bool,
@@ -2155,6 +2160,117 @@ impl Nokkvi {
                 column_dropdown_trigger_bounds,
                 open_menu: self.open_menu.as_ref(),
             },
+        }
+    }
+
+    /// Build `PlaylistsViewData` from current app state. Shared by the view
+    /// and the pane layout's Artwork pane.
+    pub(crate) fn build_playlists_view_data(
+        &self,
+        bleed: ArtworkBleed,
+    ) -> views::PlaylistsViewData<'_> {
+        let (column_dropdown_open, column_dropdown_trigger_bounds) =
+            column_dropdown_state(&self.open_menu, View::Playlists);
+        let chrome = self.library_page_chrome(LibraryPage::Playlists);
+        views::PlaylistsViewData {
+            playlists: &self.library.playlists,
+            playlist_artwork: &self.artwork.playlist.mini.snapshot,
+            playlist_collage_artwork: &self.artwork.playlist.collage.snapshot,
+            album_art: &self.artwork.album_art.snapshot,
+            playlist_custom_art: &self.artwork.playlist_custom_art.snapshot,
+            playlist_custom_large_art: &self.artwork.playlist_custom_large_art.snapshot,
+            window_width: chrome.pane_width,
+            window_height: chrome.pane_height,
+            chrome,
+            scale_factor: self.window.scale_factor,
+            modifiers: self.window.keyboard_modifiers,
+            total_playlist_count: self.library.counts.playlists,
+            loading: self.library.playlists.shows_loading(),
+            stable_viewport: self.settings.stable_viewport,
+            bleed,
+            default_playlist_name: &self.settings.default_playlist_name,
+            session_user_id: &self.session_user_id,
+            smart_available: self.rules_editor.caps_state.smart_available(),
+            caps_fetch_failed: self.rules_editor.caps_state.fetch_failed(),
+            overlay: views::OverlayMenuViewData {
+                column_dropdown_open,
+                column_dropdown_trigger_bounds,
+                open_menu: self.open_menu.as_ref(),
+            },
+        }
+    }
+
+    /// Build `HarbourViewData` from current app state. Shared by the view
+    /// and the pane layout's Artwork pane.
+    pub(crate) fn build_harbour_view_data(
+        &self,
+        bleed: ArtworkBleed,
+    ) -> views::HarbourViewData<'_> {
+        let chrome = self.library_page_chrome(LibraryPage::Harbour);
+        views::HarbourViewData {
+            harbour: &self.harbour,
+            shelf_style: self.harbour_shelf_style(),
+            trawl_crate: &self.trawl.mix,
+            instant_mix_playing: self.instant_mix_playing(),
+            album_art: &self.artwork.album_art.snapshot,
+            placeholders: &self.artwork.placeholders.snapshot,
+            large_artwork: &self.artwork.large_artwork.snapshot,
+            playlist_custom_art: &self.artwork.playlist_custom_art.snapshot,
+            playlist_custom_large_art: &self.artwork.playlist_custom_large_art.snapshot,
+            playlist_collage: &self.artwork.playlist.collage.snapshot,
+            genre_collage: &self.artwork.genre.collage.snapshot,
+            window_width: chrome.pane_width,
+            window_height: chrome.pane_height,
+            chrome,
+            modifiers: self.window.keyboard_modifiers,
+            bleed,
+            stable_viewport: self.settings.stable_viewport,
+            harbour_boat: &self.harbour_scene.boat,
+            harbour_sea_bars: &self.harbour_scene.sea_bars,
+            harbour_sea_phase: self.harbour_scene.sea_phase,
+            harbour_sea_cycle: self.harbour_scene.sea_cycle,
+            harbour_music: &self.harbour_scene.music,
+        }
+    }
+
+    /// Build `RadiosViewData` from current app state. Shared by the view
+    /// and the pane layout's Artwork pane: the station's panel is drawn by
+    /// one of the two, and the over-cover visualizer with it.
+    pub(crate) fn build_radios_view_data(&self, bleed: ArtworkBleed) -> views::RadiosViewData<'_> {
+        let filtered_stations = self.filter_radio_stations();
+        // Over-cover visualizer + boat over the station artwork — the
+        // same shared overlays as the Queue now-playing cover.
+        let (over_art_visualizer, over_art_boat) =
+            self.over_cover_overlays_for(crate::update::layout::OverCoverHost::Radios);
+        let chrome = self.library_page_chrome(LibraryPage::Radios);
+        views::RadiosViewData {
+            stations: filtered_stations,
+            window_width: chrome.pane_width,
+            window_height: chrome.pane_height,
+            chrome,
+            scale_factor: self.window.scale_factor,
+            loading: false, // TODO: add loading state for radio stations
+            total_station_count: self.library.radio_stations.len(),
+            stable_viewport: self.settings.stable_viewport,
+            bleed,
+            modifiers: self.window.keyboard_modifiers,
+            open_menu: self.open_menu.as_ref(),
+            // Prefer the LIBRARY copy of the playing station (fresh
+            // coverArt token after an upload/reset reload) over the
+            // active_playback snapshot taken at play time; fall back
+            // to the snapshot when the library list lacks it. The
+            // view derives the now-playing row id from this too.
+            playing_station: self.active_playback.radio_station().map(|s| {
+                self.library
+                    .radio_stations
+                    .iter()
+                    .find(|ls| ls.id == s.id)
+                    .unwrap_or(s)
+            }),
+            radio_art: &self.artwork.radio_art.snapshot,
+            radio_large_art: &self.artwork.radio_large_art.snapshot,
+            over_art_visualizer,
+            over_art_boat,
         }
     }
 
@@ -2511,7 +2627,8 @@ impl Nokkvi {
             ),
             LibraryPage::Harbour => (false, view_menu_open(View::Harbour), false),
         };
-        let (pane_width, pane_height, in_pane) = if self.library_page_in_browsing_pane(page) {
+        let in_browsing_pane = self.library_page_in_browsing_pane(page);
+        let (pane_width, pane_height, in_pane) = if in_browsing_pane {
             // The browsing panel splits whatever the queue (or the editor,
             // which fills the content area) renders in, so its page is in a
             // pane of a custom layout exactly where the queue is: never in
@@ -2532,6 +2649,10 @@ impl Nokkvi {
             pane_width,
             pane_height,
             in_pane,
+            // The Artwork pane stands in for the column of every view in a
+            // pane. A page in the browsing panel is no pane's view (the
+            // pane follows the keyboard, which the queue beside it has).
+            show_artwork: in_browsing_pane || !self.artwork_pane_on_screen(),
             toolbar_collapsed: collapsible
                 && self
                     .library_page_common(page)
@@ -3154,117 +3275,26 @@ impl Nokkvi {
                     .map(Message::Genres)
                     .boxed()
             }
-            View::Playlists => {
-                let (column_dropdown_open, column_dropdown_trigger_bounds) =
-                    column_dropdown_state(&self.open_menu, View::Playlists);
-                let chrome = self.library_page_chrome(LibraryPage::Playlists);
-                let view_data = views::PlaylistsViewData {
-                    playlists: &self.library.playlists,
-                    playlist_artwork: &self.artwork.playlist.mini.snapshot,
-                    playlist_collage_artwork: &self.artwork.playlist.collage.snapshot,
-                    album_art: &self.artwork.album_art.snapshot,
-                    playlist_custom_art: &self.artwork.playlist_custom_art.snapshot,
-                    playlist_custom_large_art: &self.artwork.playlist_custom_large_art.snapshot,
-                    window_width: chrome.pane_width,
-                    window_height: chrome.pane_height,
-                    chrome,
-                    scale_factor: self.window.scale_factor,
-                    modifiers: self.window.keyboard_modifiers,
-                    total_playlist_count: self.library.counts.playlists,
-                    loading: self.library.playlists.shows_loading(),
-                    stable_viewport: self.settings.stable_viewport,
-                    bleed,
-                    default_playlist_name: &self.settings.default_playlist_name,
-                    session_user_id: &self.session_user_id,
-                    smart_available: self.rules_editor.caps_state.smart_available(),
-                    caps_fetch_failed: self.rules_editor.caps_state.fetch_failed(),
-                    overlay: views::OverlayMenuViewData {
-                        column_dropdown_open,
-                        column_dropdown_trigger_bounds,
-                        open_menu: self.open_menu.as_ref(),
-                    },
-                };
-                self.playlists_page
-                    .view(view_data)
-                    .map(Message::Playlists)
-                    .boxed()
-            }
+            View::Playlists => self
+                .playlists_page
+                .view(self.build_playlists_view_data(bleed))
+                .map(Message::Playlists)
+                .boxed(),
             View::Settings => self
                 .settings_page
                 .view(self.window.width, self.window.height)
                 .map(Message::Settings)
                 .boxed(),
-            View::Harbour => {
-                let chrome = self.library_page_chrome(LibraryPage::Harbour);
-                self.harbour_page
-                    .view(views::HarbourViewData {
-                        harbour: &self.harbour,
-                        shelf_style: self.harbour_shelf_style(),
-                        trawl_crate: &self.trawl.mix,
-                        instant_mix_playing: self.instant_mix_playing(),
-                        album_art: &self.artwork.album_art.snapshot,
-                        placeholders: &self.artwork.placeholders.snapshot,
-                        large_artwork: &self.artwork.large_artwork.snapshot,
-                        playlist_custom_art: &self.artwork.playlist_custom_art.snapshot,
-                        playlist_custom_large_art: &self.artwork.playlist_custom_large_art.snapshot,
-                        playlist_collage: &self.artwork.playlist.collage.snapshot,
-                        genre_collage: &self.artwork.genre.collage.snapshot,
-                        window_width: chrome.pane_width,
-                        window_height: chrome.pane_height,
-                        chrome,
-                        modifiers: self.window.keyboard_modifiers,
-                        bleed,
-                        stable_viewport: self.settings.stable_viewport,
-                        harbour_boat: &self.harbour_scene.boat,
-                        harbour_sea_bars: &self.harbour_scene.sea_bars,
-                        harbour_sea_phase: self.harbour_scene.sea_phase,
-                        harbour_sea_cycle: self.harbour_scene.sea_cycle,
-                        harbour_music: &self.harbour_scene.music,
-                    })
-                    .map(Message::Harbour)
-                    .boxed()
-            }
-            View::Radios => {
-                let filtered_stations = self.filter_radio_stations();
-                // Over-cover visualizer + boat over the station artwork — the
-                // same shared overlays as the Queue now-playing cover.
-                let (over_art_visualizer, over_art_boat) =
-                    self.over_cover_overlays_for(crate::update::layout::OverCoverHost::Radios);
-                let chrome = self.library_page_chrome(LibraryPage::Radios);
-                let view_data = views::RadiosViewData {
-                    stations: filtered_stations,
-                    window_width: chrome.pane_width,
-                    window_height: chrome.pane_height,
-                    chrome,
-                    scale_factor: self.window.scale_factor,
-                    loading: false, // TODO: add loading state for radio stations
-                    total_station_count: self.library.radio_stations.len(),
-                    stable_viewport: self.settings.stable_viewport,
-                    bleed,
-                    modifiers: self.window.keyboard_modifiers,
-                    open_menu: self.open_menu.as_ref(),
-                    // Prefer the LIBRARY copy of the playing station (fresh
-                    // coverArt token after an upload/reset reload) over the
-                    // active_playback snapshot taken at play time; fall back
-                    // to the snapshot when the library list lacks it. The
-                    // view derives the now-playing row id from this too.
-                    playing_station: self.active_playback.radio_station().map(|s| {
-                        self.library
-                            .radio_stations
-                            .iter()
-                            .find(|ls| ls.id == s.id)
-                            .unwrap_or(s)
-                    }),
-                    radio_art: &self.artwork.radio_art.snapshot,
-                    radio_large_art: &self.artwork.radio_large_art.snapshot,
-                    over_art_visualizer,
-                    over_art_boat,
-                };
-                self.radios_page
-                    .view(view_data)
-                    .map(Message::Radios)
-                    .boxed()
-            }
+            View::Harbour => self
+                .harbour_page
+                .view(self.build_harbour_view_data(bleed))
+                .map(Message::Harbour)
+                .boxed(),
+            View::Radios => self
+                .radios_page
+                .view(self.build_radios_view_data(bleed))
+                .map(Message::Radios)
+                .boxed(),
         }
     }
 }

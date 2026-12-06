@@ -624,6 +624,7 @@ impl SimilarPage {
         // for an empty entries list.
         let artwork_content = Some(single_artwork_panel_with_menu::<SimilarMessage>(
             artwork_handle,
+            crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
             Vec::new(),
             false,
             None,

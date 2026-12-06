@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- A new Artwork pane shows the artwork of the view you are in: the selected album, artist, playlist or station, or Harbour's Trawl scene.
+- Under the Queue, the Artwork pane shows the playing song with its visualizer and lyrics, like the Now Playing pane.
+- While an Artwork pane is on screen, the views in the other panes leave their own artwork column out.
+- The Artwork pane follows Cover Pane Fit and can be kept square, like the Cover pane.
+- Each panel in the layout editor's picker has a tooltip saying what it shows.
+
 ### Changed
 
 ### Fixed

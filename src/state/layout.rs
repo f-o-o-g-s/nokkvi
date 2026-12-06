@@ -133,6 +133,18 @@ const MAIN_VIEW_FALLBACKS: [View; 8] = [
     View::Radios,
 ];
 
+/// What the Artwork pane shows (`Nokkvi::artwork_pane_subject`): the
+/// artwork column of the view the keyboard is in, moved into a pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArtSubject {
+    /// The playing song, as Now Playing shows it (cover, visualizer,
+    /// lyrics): under the Queue, whose own artwork panel is exactly that,
+    /// and wherever the keyboard is on no list with a panel of its own.
+    Playing,
+    /// The artwork panel of a view on screen, following its centred row.
+    View(View),
+}
+
 /// The pane layout and its editor's state.
 #[derive(Debug, Clone)]
 pub(crate) struct LayoutState {
@@ -212,6 +224,11 @@ pub(crate) struct LayoutState {
     /// for [`STALE_LOAD_WINDOW`] after the save, that value is taken for
     /// such a load and not for a hand edit back to it.
     pub superseded: Option<(String, std::time::Instant)>,
+    /// What the Artwork pane showed when the panes were last settled
+    /// (`Nokkvi::settle_pane_layout`); `None` while it is not drawn. A
+    /// change is the edge that loads for the new subject. Not part of the
+    /// layout.
+    pub art_subject: Option<ArtSubject>,
     /// Whether this app last told the bars that a pane draws the metadata
     /// strip (`theme::strip_in_pane`, `Nokkvi::sync_strip_host`). Not part
     /// of the layout: it is what was said, kept across a layout taken back.
@@ -282,6 +299,7 @@ impl Default for LayoutState {
             carrying: None,
             saved_spec: String::new(),
             superseded: None,
+            art_subject: None,
             strip_drawn: false,
             seek_drawn: false,
             nav_drawn: false,
@@ -591,6 +609,7 @@ impl LayoutState {
             | PanelKind::Cover
             | PanelKind::Visualizer
             | PanelKind::Lyrics
+            | PanelKind::Artwork
             | PanelKind::TrackInfo
             | PanelKind::MetadataStrip
             | PanelKind::SeekBar

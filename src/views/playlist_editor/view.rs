@@ -298,6 +298,7 @@ impl PlaylistEditorState {
             .and_then(|key| crate::views::panel_cover(large_artwork, album_art, placeholders, key));
         let artwork_content = Some(single_artwork_panel_with_menu::<EditorMessage>(
             center_handle,
+            crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
             Vec::new(),
             false,
             None,

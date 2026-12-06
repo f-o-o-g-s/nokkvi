@@ -6285,3 +6285,311 @@ fn a_square_pane_that_stepped_aside_takes_its_gaps_hairline_with_it() {
     assert!(!app.panel_on_screen(PanelKind::Cover));
     assert!(app.pane_lines(app.layout_grid_size()).is_empty());
 }
+
+// ============================================================================
+// The Artwork pane: the views' artwork column in a pane of its own
+// ============================================================================
+
+/// The Artwork pane beside the main view.
+const ARTWORK: &str = "row(40, artwork, main)";
+/// The Artwork pane beside the main view and a pinned Albums.
+const ARTWORK_TWO_VIEWS: &str = "row(40, artwork, row(50, main, albums))";
+
+#[test]
+fn the_artwork_pane_follows_the_view_the_keyboard_is_in() {
+    use crate::state::ArtSubject;
+
+    // No pane, no subject.
+    let app = app_with_layout(View::Albums, "row(60, main, now-playing)");
+    assert_eq!(app.artwork_pane_subject(), None);
+
+    // Under a library view it is that view's artwork panel.
+    let mut app = app_with_layout(View::Albums, ARTWORK);
+    assert_eq!(
+        app.artwork_pane_subject(),
+        Some(ArtSubject::View(View::Albums))
+    );
+    for view in [
+        View::Artists,
+        View::Songs,
+        View::Genres,
+        View::Playlists,
+        View::Radios,
+        View::Harbour,
+    ] {
+        let _ = app.handle_switch_view(view);
+        assert_eq!(app.artwork_pane_subject(), Some(ArtSubject::View(view)));
+    }
+
+    // The queue's own artwork panel is the playing song, so under the
+    // Queue the pane is the playing song.
+    let _ = app.handle_switch_view(View::Queue);
+    assert_eq!(app.artwork_pane_subject(), Some(ArtSubject::Playing));
+    assert!(app.artwork_pane_shows_playing());
+
+    // Behind Settings the panes are off screen.
+    let _ = app.handle_switch_view(View::Settings);
+    assert_eq!(app.artwork_pane_subject(), None);
+    assert!(!app.artwork_pane_shows_playing());
+}
+
+#[test]
+fn the_artwork_pane_follows_a_click_from_one_view_pane_to_another() {
+    use crate::state::ArtSubject;
+
+    let mut app = app_with_layout(View::Artists, ARTWORK_TWO_VIEWS);
+    assert_eq!(
+        app.artwork_pane_subject(),
+        Some(ArtSubject::View(View::Artists))
+    );
+
+    let _ = app.update(Message::Layout(LayoutMessage::PaneClicked(pane(
+        &app, ALBUMS,
+    ))));
+    assert_eq!(
+        app.artwork_pane_subject(),
+        Some(ArtSubject::View(View::Albums))
+    );
+
+    // A press on the pane itself moves no keyboard: it keeps its subject.
+    let _ = app.update(Message::Layout(LayoutMessage::PaneClicked(pane(
+        &app,
+        PanelKind::Artwork,
+    ))));
+    assert_eq!(
+        app.artwork_pane_subject(),
+        Some(ArtSubject::View(View::Albums))
+    );
+}
+
+#[test]
+fn the_artwork_pane_shows_the_playing_song_where_no_pane_shows_the_focused_view() {
+    use crate::state::ArtSubject;
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
+
+    // A layout whose panes show no view: the keyboard is on no list.
+    let app = app_with_layout(View::Albums, "col(10, navigation, artwork)");
+    assert!(!app.view_on_screen(View::Albums));
+    assert_eq!(app.artwork_pane_subject(), Some(ArtSubject::Playing));
+}
+
+#[test]
+fn under_the_queue_the_artwork_pane_is_a_now_playing_surface() {
+    use crate::update::layout::{LyricsHost, OverCoverHost};
+
+    let mut app = app_with_layout(View::Queue, ARTWORK);
+    // The lyrics and the over-cover visualizer draw there, and the playing
+    // cover is wanted at full size.
+    assert!(app.lyrics_surface_visible());
+    assert!(!app.lyrics_yields(LyricsHost::Artwork));
+    assert!(app.lyrics_yields(LyricsHost::Queue));
+    assert!(!app.over_cover_yields(OverCoverHost::Artwork));
+    assert!(app.playing_cover_panel_on_screen());
+    assert!(app.playing_art_panel_on_screen());
+    assert!(app.lyrics_share_the_visualizer());
+    assert!(app.over_cover_pane_floor().is_some());
+
+    // Under a library view it is that view's panel: no lyrics surface, no
+    // visualizer, and nothing asks for the playing cover.
+    let _ = app.handle_switch_view(View::Albums);
+    assert!(!app.lyrics_surface_visible());
+    assert!(!app.playing_cover_panel_on_screen());
+    assert!(!app.playing_art_panel_on_screen());
+    assert_eq!(app.over_cover_pane_floor(), None);
+}
+
+#[test]
+fn now_playing_and_its_layers_come_before_the_artwork_pane() {
+    use crate::update::layout::{LyricsHost, OverCoverHost};
+
+    // Beside Now Playing the pane shows the cover and leaves both layers.
+    let app = app_with_layout(View::Queue, "row(40, col(50, artwork, now-playing), main)");
+    assert!(app.lyrics_yields(LyricsHost::Artwork));
+    assert!(!app.lyrics_yields(LyricsHost::NowPlaying));
+    assert!(app.over_cover_yields(OverCoverHost::Artwork));
+    assert!(!app.over_cover_yields(OverCoverHost::NowPlaying));
+
+    // A Lyrics pane takes the sheet, a Visualizer pane the visualizer.
+    let app = app_with_layout(
+        View::Queue,
+        "row(40, col(50, artwork, col(50, lyrics, visualizer)), main)",
+    );
+    assert!(app.lyrics_yields(LyricsHost::Artwork));
+    assert!(app.over_cover_yields(OverCoverHost::Artwork));
+    assert!(!app.lyrics_share_the_visualizer());
+}
+
+#[test]
+fn no_view_draws_an_artwork_column_of_its_own_beside_the_artwork_pane() {
+    use crate::app_view::LibraryPage;
+
+    // A library view in a pane keeps its column...
+    let app = app_with_layout(View::Albums, "row(60, main, now-playing)");
+    assert!(app.library_page_chrome(LibraryPage::Albums).show_artwork);
+
+    // ...until the Artwork pane is that column, for the focused view and
+    // for every other view in a pane.
+    let mut app = app_with_layout(View::Artists, ARTWORK_TWO_VIEWS);
+    assert!(!app.library_page_chrome(LibraryPage::Artists).show_artwork);
+    assert!(!app.library_page_chrome(LibraryPage::Albums).show_artwork);
+    assert!(app.view_artwork_shown(View::Artists));
+    assert!(!app.view_artwork_shown(View::Albums));
+
+    // A window too small for the panes shows the focused view alone, with
+    // its own column again.
+    let _ = app.handle_window_resized(260.0, 900.0);
+    assert!(!app.layout_active());
+    assert!(app.library_page_chrome(LibraryPage::Artists).show_artwork);
+    assert!(app.view_artwork_shown(View::Artists));
+}
+
+#[test]
+fn a_stacked_artwork_column_leaves_the_slot_count_beside_the_artwork_pane() {
+    use nokkvi_data::types::player_settings::ArtworkColumnMode;
+
+    use crate::app_view::LibraryPage;
+
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let before = crate::theme::artwork_column_mode();
+    // Always (Vertical Native) stacks a cover above the list in a pane too.
+    crate::theme::set_artwork_column_mode(ArtworkColumnMode::AlwaysVerticalNative);
+
+    let app = app_with_layout(View::Albums, "row(60, main, now-playing)");
+    let own = app.library_page_chrome(LibraryPage::Albums);
+    assert!(own.effective() > own.height());
+
+    // The Artwork pane is the column: the list has the pane's full height.
+    let app = app_with_layout(View::Albums, "row(60, main, artwork)");
+    let pane_art = app.library_page_chrome(LibraryPage::Albums);
+    assert_eq!(pane_art.effective(), pane_art.height());
+
+    crate::theme::set_artwork_column_mode(before);
+}
+
+#[test]
+fn a_stations_panel_keeps_its_visualizer_in_the_artwork_pane() {
+    use crate::update::layout::OverCoverHost;
+
+    // The pane follows Radios: the station's panel is drawn there, with
+    // the visualizer over it.
+    let mut app = app_with_layout(View::Radios, ARTWORK_TWO_VIEWS);
+    assert!(!app.over_cover_yields(OverCoverHost::Radios));
+    assert!(app.over_cover_pane_floor().is_some());
+
+    // The keyboard goes to Albums: the pane shows the album, the station's
+    // panel is drawn nowhere and nothing hosts the visualizer.
+    let _ = app.handle_switch_view(View::Albums);
+    assert!(app.view_on_screen(View::Radios));
+    assert_eq!(app.over_cover_pane_floor(), None);
+}
+
+#[test]
+fn what_only_a_views_panel_shows_waits_for_the_artwork_pane_to_follow_it() {
+    let mut app = app_with_layout(View::Harbour, ARTWORK_TWO_VIEWS);
+    seed_albums(&mut app, albums_indexed(5));
+    // Harbour has the pane: its Trawl scene runs. Albums is on screen but
+    // its panel is not, so its centred album is not asked about.
+    assert!(app.harbour_scene_on_screen());
+    assert!(!app.centred_ask_allowed(View::Albums));
+
+    let _ = app.handle_switch_view(View::Albums);
+    assert!(app.view_on_screen(View::Harbour));
+    assert!(!app.harbour_scene_on_screen());
+    assert!(app.centred_ask_allowed(View::Albums));
+
+    // Without the pane each view has its own column, as before.
+    let app = app_with_layout(View::Albums, "row(50, main, harbour)");
+    assert!(app.harbour_scene_on_screen());
+    assert!(app.centred_ask_allowed(View::Albums));
+}
+
+#[test]
+fn the_artwork_pane_going_back_to_the_playing_song_asks_for_the_lyrics() {
+    use nokkvi_data::types::player_settings::LyricsMode;
+
+    // Following a library view the pane is no lyrics surface: a song that
+    // changes there resolves nothing.
+    let mut app = app_with_layout(View::Albums, "row(40, artwork, row(50, main, queue))");
+    app.settings.lyrics_mode = LyricsMode::On;
+    app.scrobble.current_song_id = Some("s1".to_string());
+    // Settle once, so the pane's subject is on record.
+    let _ = app.update(Message::Layout(LayoutMessage::PaneClicked(pane(
+        &app,
+        PanelKind::Main,
+    ))));
+    assert!(!app.lyrics_surface_visible());
+    let asked = app.lyrics.load_epoch.current();
+
+    // A click hands the queue's pane the keyboard. No view was switched
+    // and no panel came on screen, yet the pane now shows the playing
+    // song, and its sheet is asked for.
+    let _ = app.update(Message::Layout(LayoutMessage::PaneClicked(pane(
+        &app, QUEUE,
+    ))));
+    assert_eq!(app.current_view, View::Queue);
+    assert!(app.artwork_pane_shows_playing());
+    assert!(app.lyrics.load_epoch.current() > asked);
+
+    // Staying on the Queue asks nothing more.
+    let asked = app.lyrics.load_epoch.current();
+    let _ = app.update(Message::Layout(LayoutMessage::PaneClicked(pane(
+        &app,
+        PanelKind::Artwork,
+    ))));
+    assert_eq!(app.lyrics.load_epoch.current(), asked);
+}
+
+#[test]
+fn a_square_artwork_pane_steps_aside_like_a_cover_pane() {
+    // The pane sizes below are the grid's under the shipped bars.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    use crate::update::layout::SQUARE_LIST_MIN_WIDTH;
+    let mut app = app_with_layout(View::Albums, "row(-square, main, artwork)");
+    let _ = app.handle_window_resized(1600.0, 700.0);
+    let side = app.layout_grid_size().height;
+    assert!(app.artwork_pane_on_screen());
+    assert_eq!(region(&app, PanelKind::Artwork).width, side);
+
+    // No room for the square beside the list: the pane is not drawn, and
+    // the view has its own artwork column back.
+    let least = side + PANE_SPACING + SQUARE_LIST_MIN_WIDTH;
+    let _ = app.handle_window_resized(least - 1.0, 700.0);
+    assert!(app.layout_active());
+    assert!(!app.artwork_pane_on_screen());
+    assert_eq!(app.artwork_pane_subject(), None);
+    assert!(
+        app.library_page_chrome(crate::app_view::LibraryPage::Albums)
+            .show_artwork
+    );
+}
+
+#[test]
+fn the_artwork_pane_builds_every_views_panel() {
+    // Every subject builds its panel from the view's own data: an empty
+    // library, a loaded one, the playing song.
+    let mut app = app_with_layout(View::Albums, ARTWORK);
+    for seeded in [false, true] {
+        if seeded {
+            seed_albums(&mut app, albums_indexed(5));
+            seed_artists(&mut app, artists_indexed(5));
+            seed_songs(&mut app, songs_indexed(5));
+        }
+        for view in [
+            View::Albums,
+            View::Artists,
+            View::Songs,
+            View::Genres,
+            View::Playlists,
+            View::Radios,
+            View::Harbour,
+            View::Queue,
+        ] {
+            let _ = app.handle_switch_view(view);
+            assert!(app.artwork_pane_on_screen(), "{view:?}");
+            drop(app.artwork_pane());
+        }
+    }
+}

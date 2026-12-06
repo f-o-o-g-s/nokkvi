@@ -147,7 +147,7 @@ impl ArtistsPage {
         let layout_config = BaseSlotListLayoutConfig {
             window_width: data.window_width,
             window_height: data.window_height,
-            show_artwork_column: true,
+            show_artwork_column: data.chrome.show_artwork,
             slot_list_chrome,
             bleed: data.bleed,
             in_pane: data.chrome.in_pane,
@@ -179,7 +179,6 @@ impl ArtistsPage {
 
         // Build flattened list (artists + injected albums when expanded)
         let flattened = self.expansion.build_flattened_list(artists, |a| &a.id);
-        let center_index = self.common.get_center_item_index(flattened.len());
 
         // Render slot list using generic component with item renderer closure
         let slot_list_content = slot_list_view_with_scroll(
@@ -251,16 +250,51 @@ impl ArtistsPage {
         use crate::widgets::slot_list::slot_list_background_container;
         let slot_list_content = slot_list_background_container(slot_list_content);
 
+        // The artwork column, unless the pane layout's Artwork pane draws
+        // this panel in the view's place.
+        let artwork_content = data.chrome.show_artwork.then(|| {
+            self.artwork_panel(
+                &data,
+                crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
+            )
+        });
+
+        crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
+            &layout_config,
+            header,
+            slot_list_content,
+            artwork_content,
+            Some(ArtistsMessage::ArtworkColumnDrag),
+            Some(ArtistsMessage::ArtworkColumnVerticalDrag),
+        )
+    }
+
+    /// The view's artwork panel: the centred artist's picture (the parent
+    /// artist's under an expanded row) and the text overlay with the
+    /// biography and similar artists. Drawn in the view's own artwork
+    /// column ([`PanelShape::FollowColumnMode`]) and, with the pane
+    /// layout's Artwork pane on screen, in that pane instead, at the pane's
+    /// shape.
+    pub(crate) fn artwork_panel<'a>(
+        &'a self,
+        data: &ArtistsViewData<'a>,
+        shape: crate::widgets::base_slot_list_layout::PanelShape,
+    ) -> Element<'a, ArtistsMessage> {
         use crate::widgets::base_slot_list_layout::single_artwork_panel_with_pill;
 
-        // Build artwork column — show parent artist art even when on a child album row
-        let centered_artist = center_index.and_then(|idx| match flattened.get(idx) {
-            Some(SlotListEntry::Parent(artist)) => Some(*artist),
-            Some(SlotListEntry::Child(_, parent_id)) => {
-                artists.iter().find(|a| a.id == **parent_id)
-            }
-            None => None,
-        });
+        // The parent artist's art even when a child row is centred. No
+        // panel content while the list says "Loading...".
+        let artists = data.artists;
+        let centered_artist = (!data.loading)
+            .then(|| {
+                self.expansion
+                    .resolve_center(artists, &self.common, |a| &a.id)
+            })
+            .flatten()
+            .and_then(|entry| match entry {
+                SlotListEntry::Parent(artist) => Some(artist),
+                SlotListEntry::Child(_, parent_id) => artists.iter().find(|a| a.id == parent_id),
+            });
 
         // Fall back to the slot-list mini when the large isn't loaded yet —
         // see Albums view for rationale.
@@ -353,22 +387,14 @@ impl ArtistsPage {
         // Artists artwork panel has no menu entries wired up, but still
         // needs the controlled-component plumbing arguments. They're inert
         // with an empty entries list — the helper returns the bare panel.
-        let artwork_content = Some(single_artwork_panel_with_pill::<ArtistsMessage>(
+        single_artwork_panel_with_pill::<ArtistsMessage>(
             artwork_handle,
+            shape,
             pill_content,
             Vec::new(),
             false,
             None,
             |_| ArtistsMessage::SetOpenMenu(None),
-        ));
-
-        crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
-            &layout_config,
-            header,
-            slot_list_content,
-            artwork_content,
-            Some(ArtistsMessage::ArtworkColumnDrag),
-            Some(ArtistsMessage::ArtworkColumnVerticalDrag),
         )
     }
 

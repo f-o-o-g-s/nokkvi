@@ -1556,6 +1556,31 @@ pub(crate) struct HarbourViewData<'a> {
 }
 
 impl HarbourPage {
+    /// The view's artwork panel: what the centred row previews (a cover, a
+    /// collage, a shelf's sample, the Trawl scene on the Trawl row), blank
+    /// while the shelves load. Drawn by the pane layout's Artwork pane, at
+    /// the pane's shape, in place of the view's own artwork column; the
+    /// view builds its column from the rows it already has
+    /// ([`center_row_panel`]).
+    pub(crate) fn artwork_panel<'a>(
+        &'a self,
+        data: &HarbourViewData<'a>,
+        shape: crate::widgets::base_slot_list_layout::PanelShape,
+    ) -> Element<'a, HarbourMessage> {
+        let rows = build_harbour_rows(
+            data.harbour,
+            &self.collapsed,
+            data.trawl_crate,
+            data.shelf_style,
+            data.instant_mix_playing.clone(),
+        );
+        let center_row = self
+            .common
+            .get_center_item_index(rows.len())
+            .and_then(|idx| rows.get(idx));
+        center_row_panel(center_row, data, shape)
+    }
+
     /// Render the Harbour view — mirrors Similar's slot-list layout.
     pub(crate) fn view<'a>(&'a self, data: HarbourViewData<'a>) -> Element<'a, HarbourMessage> {
         let rows = build_harbour_rows(
@@ -1605,7 +1630,7 @@ impl HarbourPage {
         let layout_config = BaseSlotListLayoutConfig {
             window_width: data.window_width,
             window_height: data.window_height,
-            show_artwork_column: true,
+            show_artwork_column: data.chrome.show_artwork,
             slot_list_chrome,
             bleed: data.bleed,
             in_pane: data.chrome.in_pane,
@@ -1660,204 +1685,14 @@ impl HarbourPage {
         use crate::widgets::slot_list::slot_list_background_container;
         let slot_list_content = slot_list_background_container(slot_list_content);
 
-        use crate::widgets::base_slot_list_layout::{
-            collage_artwork_panel, single_artwork_panel_with_menu,
-        };
-        // A blank menu-less single panel — the art-less fallback shared by
-        // hints, search-group headers, and items whose covers have not warmed.
-        let blank_panel = || {
-            single_artwork_panel_with_menu::<HarbourMessage>(None, Vec::new(), false, None, |_| {
-                HarbourMessage::NoOp
-            })
-        };
-        // Side panel content, keyed on the centered row:
-        // - a centered *collection* Item (playlist/genre) shows its 3×3 collage
-        //   of 300px album tiles — the large-column mosaic the real
-        //   Playlists/Genres views render, warmed on center by the handler;
-        // - a centered single-cover Item (album/song, or a custom-art playlist),
-        //   or a collection whose collage has not warmed, shows its crisp large
-        //   cover;
-        // - a centered *shelf* Section header (see_all == None) shows a preview
-        //   panel summarising that section (cover/mosaic sample + a 3-line pill);
-        // - search-group headers, hints, and art-less items leave the panel blank.
-        let center_row = center_index.and_then(|idx| rows.get(idx));
-        let artwork_content = Some(match center_row {
-            Some(HarbourRow::Item {
-                art_album_id, play, ..
-            }) => {
-                // A user-uploaded playlist cover wins outright (mirrors the row's
-                // custom-art precedence), at large-column resolution — the 80px
-                // `playlist_custom_art` mini is never upscaled here. It suppresses
-                // the collage mosaic.
-                let custom_large = match play {
-                    PlayTarget::Item(BatchItem::Playlist(pid)) => {
-                        data.playlist_custom_large_art.get(pid)
-                    }
-                    _ => None,
-                };
-                let collage = collection_collage(play, &data).filter(|v| !v.is_empty());
-                if let Some(handle) = custom_large {
-                    single_artwork_panel_with_menu::<HarbourMessage>(
-                        Some(handle),
-                        Vec::new(),
-                        false,
-                        None,
-                        |_| HarbourMessage::NoOp,
-                    )
-                } else if let Some(handles) = collage {
-                    collage_artwork_panel::<HarbourMessage>(handles)
-                } else {
-                    // Single-cover item — the crisp large cover warmed on center.
-                    single_artwork_panel_with_menu::<HarbourMessage>(
-                        art_album_id.as_ref().and_then(|id| {
-                            crate::views::panel_cover(
-                                data.large_artwork,
-                                data.album_art,
-                                data.placeholders,
-                                id,
-                            )
-                        }),
-                        Vec::new(),
-                        false,
-                        None,
-                        |_| HarbourMessage::NoOp,
-                    )
-                }
-            }
-            Some(
-                HarbourRow::Section {
-                    id, see_all: None, ..
-                }
-                | HarbourRow::ShelfPlay { id, .. },
-            ) => section_preview_panel(*id, &data),
-            // The centered Trawl door: the trawling-longship scene — the
-            // themed logo dragging its anchor across a procedural sea — over
-            // a quiet pill naming the crate's state (kept fg2-level — Harbour
-            // opens centered on this row, so the landing view must not shout).
-            Some(HarbourRow::Trawl { seeds, blend }) => {
-                let meta = if *seeds == 0 {
-                    "The crate is empty".to_string()
-                } else {
-                    trawl_row_subtitle(*seeds, *blend)
-                };
-                // The pill is passed as a factory: the scene's square arm
-                // builds its panel inside a repeatedly-invoked responsive
-                // closure, so it constructs the pill fresh per call.
-                crate::widgets::harbour_sea::trawl_scene(
-                    data.harbour_boat,
-                    data.harbour_sea_bars,
-                    data.harbour_sea_phase,
-                    data.harbour_sea_cycle,
-                    data.harbour_music,
-                    move || {
-                        section_pill(
-                            "assets/icons/anchor.svg",
-                            "TRAWL",
-                            "Build a mix".to_string(),
-                            meta.clone(),
-                        )
-                    },
-                )
-            }
-            // A centered RandomPlay row previews its pre-drawn pick under a
-            // quiet pill naming the draw: a custom playlist cover wins
-            // outright, then the genre/playlist collage mosaic, then the
-            // pick's large cover (mini fallback until it warms) — the same
-            // ladder as Item rows. No pick yet = pill over the blank square.
-            Some(HarbourRow::RandomPlay { kind }) => {
-                use crate::widgets::base_slot_list_layout::{
-                    collage_artwork_panel_with_pill, single_artwork_panel_with_pill,
-                };
-                let teaser = random_teaser(data.harbour, *kind);
-                let pill = Some(section_pill(
-                    kind.icon(),
-                    "RANDOM",
-                    kind.noun().to_string(),
-                    teaser.subtitle.clone(),
-                ));
-                let custom_large = teaser
-                    .custom_playlist_id
-                    .as_ref()
-                    .and_then(|pid| data.playlist_custom_large_art.get(pid));
-                let collage = match kind {
-                    // Read by NAME — the key `harbour_center_collage_target`
-                    // warms under (a genre's `id` is a `tag.id` hash).
-                    RandomKind::Genres => data
-                        .harbour
-                        .random_genre
-                        .as_ref()
-                        .and_then(|g| data.genre_collage.get(&g.name)),
-                    RandomKind::Playlists => data
-                        .harbour
-                        .random_playlist
-                        .as_ref()
-                        .and_then(|p| data.playlist_collage.get(&p.id)),
-                    RandomKind::Albums | RandomKind::Artists | RandomKind::Songs => None,
-                }
-                .filter(|v| !v.is_empty());
-                if let Some(handle) = custom_large {
-                    single_artwork_panel_with_pill::<HarbourMessage>(
-                        Some(handle),
-                        pill,
-                        Vec::new(),
-                        false,
-                        None,
-                        |_| HarbourMessage::NoOp,
-                    )
-                } else if let Some(handles) = collage {
-                    collage_artwork_panel_with_pill::<HarbourMessage>(
-                        handles,
-                        pill,
-                        Vec::new(),
-                        false,
-                        None,
-                        |_| HarbourMessage::NoOp,
-                    )
-                } else {
-                    let cover = teaser.art_album_id.as_ref().and_then(|id| {
-                        crate::views::panel_cover(
-                            data.large_artwork,
-                            data.album_art,
-                            data.placeholders,
-                            id,
-                        )
-                    });
-                    single_artwork_panel_with_pill::<HarbourMessage>(
-                        cover,
-                        pill,
-                        Vec::new(),
-                        false,
-                        None,
-                        |_| HarbourMessage::NoOp,
-                    )
-                }
-            }
-            // The centred Instant Mix row previews what Enter mixes from:
-            // the playing song's cover, or the first seed's, under a quiet
-            // pill naming the source. One panel shape in every case (cover
-            // or blank, building or not), so the tree never swaps.
-            Some(HarbourRow::InstantMix { from, .. }) => {
-                use crate::widgets::base_slot_list_layout::single_artwork_panel_with_pill;
-                let (title, meta) = instant_mix_pill_text(data.harbour, from);
-                let pill = Some(section_pill(INSTANT_MIX_ICON, "INSTANT MIX", title, meta));
-                let cover = instant_mix_cover(data.harbour, from).and_then(|id| {
-                    crate::views::panel_cover(
-                        data.large_artwork,
-                        data.album_art,
-                        data.placeholders,
-                        &id,
-                    )
-                });
-                single_artwork_panel_with_pill::<HarbourMessage>(
-                    cover,
-                    pill,
-                    Vec::new(),
-                    false,
-                    None,
-                    |_| HarbourMessage::NoOp,
-                )
-            }
-            _ => blank_panel(),
+        // The artwork column, unless the pane layout's Artwork pane draws
+        // this panel in the view's place.
+        let artwork_content = data.chrome.show_artwork.then(|| {
+            center_row_panel(
+                center_index.and_then(|idx| rows.get(idx)),
+                &data,
+                crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
+            )
         });
 
         crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
@@ -2396,6 +2231,226 @@ fn caret_icon<'a>(expanded: bool, color: iced::Color) -> Element<'a, HarbourMess
         .boxed()
 }
 
+/// The Harbour artwork panel for the centred row, keyed on what that row is.
+/// One builder for the view's own artwork column and the pane layout's
+/// Artwork pane ([`HarbourPage::artwork_panel`]); `shape` is the column's
+/// or the pane's.
+fn center_row_panel<'a>(
+    center_row: Option<&HarbourRow>,
+    data: &HarbourViewData<'a>,
+    shape: crate::widgets::base_slot_list_layout::PanelShape,
+) -> Element<'a, HarbourMessage> {
+    use crate::widgets::base_slot_list_layout::{
+        collage_artwork_panel, single_artwork_panel_with_menu,
+    };
+    // A blank menu-less single panel — the art-less fallback shared by
+    // hints, search-group headers, and items whose covers have not warmed.
+    let blank_panel = || {
+        single_artwork_panel_with_menu::<HarbourMessage>(
+            None,
+            shape,
+            Vec::new(),
+            false,
+            None,
+            |_| HarbourMessage::NoOp,
+        )
+    };
+    // Side panel content, keyed on the centered row:
+    // - a centered *collection* Item (playlist/genre) shows its 3×3 collage
+    //   of 300px album tiles — the large-column mosaic the real
+    //   Playlists/Genres views render, warmed on center by the handler;
+    // - a centered single-cover Item (album/song, or a custom-art playlist),
+    //   or a collection whose collage has not warmed, shows its crisp large
+    //   cover;
+    // - a centered *shelf* Section header (see_all == None) shows a preview
+    //   panel summarising that section (cover/mosaic sample + a 3-line pill);
+    // - search-group headers, hints, and art-less items leave the panel blank.
+    match center_row {
+        Some(HarbourRow::Item {
+            art_album_id, play, ..
+        }) => {
+            // A user-uploaded playlist cover wins outright (mirrors the row's
+            // custom-art precedence), at large-column resolution — the 80px
+            // `playlist_custom_art` mini is never upscaled here. It suppresses
+            // the collage mosaic.
+            let custom_large = match play {
+                PlayTarget::Item(BatchItem::Playlist(pid)) => {
+                    data.playlist_custom_large_art.get(pid)
+                }
+                _ => None,
+            };
+            let collage = collection_collage(play, data).filter(|v| !v.is_empty());
+            if let Some(handle) = custom_large {
+                single_artwork_panel_with_menu::<HarbourMessage>(
+                    Some(handle),
+                    shape,
+                    Vec::new(),
+                    false,
+                    None,
+                    |_| HarbourMessage::NoOp,
+                )
+            } else if let Some(handles) = collage {
+                collage_artwork_panel::<HarbourMessage>(handles)
+            } else {
+                // Single-cover item — the crisp large cover warmed on center.
+                single_artwork_panel_with_menu::<HarbourMessage>(
+                    art_album_id.as_ref().and_then(|id| {
+                        crate::views::panel_cover(
+                            data.large_artwork,
+                            data.album_art,
+                            data.placeholders,
+                            id,
+                        )
+                    }),
+                    shape,
+                    Vec::new(),
+                    false,
+                    None,
+                    |_| HarbourMessage::NoOp,
+                )
+            }
+        }
+        Some(
+            HarbourRow::Section {
+                id, see_all: None, ..
+            }
+            | HarbourRow::ShelfPlay { id, .. },
+        ) => section_preview_panel(*id, data, shape),
+        // The centered Trawl door: the trawling-longship scene — the
+        // themed logo dragging its anchor across a procedural sea — over
+        // a quiet pill naming the crate's state (kept fg2-level — Harbour
+        // opens centered on this row, so the landing view must not shout).
+        Some(HarbourRow::Trawl { seeds, blend }) => {
+            let meta = if *seeds == 0 {
+                "The crate is empty".to_string()
+            } else {
+                trawl_row_subtitle(*seeds, *blend)
+            };
+            // The pill is passed as a factory: the scene's square arm
+            // builds its panel inside a repeatedly-invoked responsive
+            // closure, so it constructs the pill fresh per call.
+            crate::widgets::harbour_sea::trawl_scene(
+                data.harbour_boat,
+                data.harbour_sea_bars,
+                data.harbour_sea_phase,
+                data.harbour_sea_cycle,
+                data.harbour_music,
+                shape,
+                move || {
+                    section_pill(
+                        "assets/icons/anchor.svg",
+                        "TRAWL",
+                        "Build a mix".to_string(),
+                        meta.clone(),
+                    )
+                },
+            )
+        }
+        // A centered RandomPlay row previews its pre-drawn pick under a
+        // quiet pill naming the draw: a custom playlist cover wins
+        // outright, then the genre/playlist collage mosaic, then the
+        // pick's large cover (mini fallback until it warms) — the same
+        // ladder as Item rows. No pick yet = pill over the blank square.
+        Some(HarbourRow::RandomPlay { kind }) => {
+            use crate::widgets::base_slot_list_layout::{
+                collage_artwork_panel_with_pill, single_artwork_panel_with_pill,
+            };
+            let teaser = random_teaser(data.harbour, *kind);
+            let pill = Some(section_pill(
+                kind.icon(),
+                "RANDOM",
+                kind.noun().to_string(),
+                teaser.subtitle.clone(),
+            ));
+            let custom_large = teaser
+                .custom_playlist_id
+                .as_ref()
+                .and_then(|pid| data.playlist_custom_large_art.get(pid));
+            let collage = match kind {
+                // Read by NAME — the key `harbour_center_collage_target`
+                // warms under (a genre's `id` is a `tag.id` hash).
+                RandomKind::Genres => data
+                    .harbour
+                    .random_genre
+                    .as_ref()
+                    .and_then(|g| data.genre_collage.get(&g.name)),
+                RandomKind::Playlists => data
+                    .harbour
+                    .random_playlist
+                    .as_ref()
+                    .and_then(|p| data.playlist_collage.get(&p.id)),
+                RandomKind::Albums | RandomKind::Artists | RandomKind::Songs => None,
+            }
+            .filter(|v| !v.is_empty());
+            if let Some(handle) = custom_large {
+                single_artwork_panel_with_pill::<HarbourMessage>(
+                    Some(handle),
+                    shape,
+                    pill,
+                    Vec::new(),
+                    false,
+                    None,
+                    |_| HarbourMessage::NoOp,
+                )
+            } else if let Some(handles) = collage {
+                collage_artwork_panel_with_pill::<HarbourMessage>(
+                    handles,
+                    pill,
+                    Vec::new(),
+                    false,
+                    None,
+                    |_| HarbourMessage::NoOp,
+                )
+            } else {
+                let cover = teaser.art_album_id.as_ref().and_then(|id| {
+                    crate::views::panel_cover(
+                        data.large_artwork,
+                        data.album_art,
+                        data.placeholders,
+                        id,
+                    )
+                });
+                single_artwork_panel_with_pill::<HarbourMessage>(
+                    cover,
+                    shape,
+                    pill,
+                    Vec::new(),
+                    false,
+                    None,
+                    |_| HarbourMessage::NoOp,
+                )
+            }
+        }
+        // The centred Instant Mix row previews what Enter mixes from:
+        // the playing song's cover, or the first seed's, under a quiet
+        // pill naming the source. One panel shape in every case (cover
+        // or blank, building or not), so the tree never swaps.
+        Some(HarbourRow::InstantMix { from, .. }) => {
+            use crate::widgets::base_slot_list_layout::single_artwork_panel_with_pill;
+            let (title, meta) = instant_mix_pill_text(data.harbour, from);
+            let pill = Some(section_pill(INSTANT_MIX_ICON, "INSTANT MIX", title, meta));
+            let cover = instant_mix_cover(data.harbour, from).and_then(|id| {
+                crate::views::panel_cover(
+                    data.large_artwork,
+                    data.album_art,
+                    data.placeholders,
+                    &id,
+                )
+            });
+            single_artwork_panel_with_pill::<HarbourMessage>(
+                cover,
+                shape,
+                pill,
+                Vec::new(),
+                false,
+                None,
+                |_| HarbourMessage::NoOp,
+            )
+        }
+        _ => blank_panel(),
+    }
+}
+
 /// The side-panel preview for a centered *shelf* section header. Fills what was
 /// a blank panel with a representative cover behind a 3-line banded pill
 /// (eyebrow + title + meta) summarising the section — the same banded-pill frame
@@ -2407,6 +2462,7 @@ fn caret_icon<'a>(expanded: bool, color: iced::Color) -> Element<'a, HarbourMess
 fn section_preview_panel<'a>(
     id: HarbourSectionId,
     data: &HarbourViewData<'a>,
+    shape: crate::widgets::base_slot_list_layout::PanelShape,
 ) -> Element<'a, HarbourMessage> {
     use crate::widgets::base_slot_list_layout::{
         collage_artwork_panel_with_pill, single_artwork_panel, single_artwork_panel_with_pill,
@@ -2500,6 +2556,7 @@ fn section_preview_panel<'a>(
                 ),
                 None => single_artwork_panel_with_pill::<HarbourMessage>(
                     cover,
+                    shape,
                     pill,
                     Vec::new(),
                     false,
@@ -2508,7 +2565,7 @@ fn section_preview_panel<'a>(
                 ),
             }
         }
-        None => single_artwork_panel::<HarbourMessage>(None),
+        None => single_artwork_panel::<HarbourMessage>(None, shape),
     }
 }
 

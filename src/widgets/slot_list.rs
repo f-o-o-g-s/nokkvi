@@ -1720,6 +1720,13 @@ pub struct SlotListChrome {
     /// (`BaseSlotListLayoutConfig::in_pane`). The page's `view()` forwards it
     /// into the config it builds, so the render and the count agree.
     pub in_pane: bool,
+    /// Whether the page draws an artwork column of its own. `false` while
+    /// the pane layout's Artwork pane is on screen: that pane is the
+    /// artwork column of every view in a pane, so none draws a second one
+    /// (`Nokkvi::artwork_pane_on_screen`). The page forwards it into the
+    /// config it builds (`show_artwork_column`), so the render and the
+    /// count drop a stacked cover together.
+    pub show_artwork: bool,
 }
 
 impl SlotListChrome {
@@ -1748,7 +1755,7 @@ impl SlotListChrome {
             + vertical_artwork_chrome(&BaseSlotListLayoutConfig {
                 window_width: self.pane_width,
                 window_height: self.pane_height,
-                show_artwork_column: true,
+                show_artwork_column: self.show_artwork,
                 slot_list_chrome: chrome,
                 bleed: crate::widgets::base_slot_list_layout::ArtworkBleed::NONE,
                 in_pane: self.in_pane,

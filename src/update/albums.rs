@@ -74,6 +74,9 @@ impl Nokkvi {
     /// - the list is on screen: the current view, or the split view's active
     ///   tab, and not behind Theater Mode. It also loads at login behind the
     ///   start view and reloads in the background under any view;
+    /// - its artwork panel, the one place the answer shows, has a place to
+    ///   draw: with the pane layout's Artwork pane up, only the view that
+    ///   pane follows has one (`view_artwork_shown`);
     /// - no roulette spin is sweeping it, and no find-and-expand chain is
     ///   paging through it: either centres rows in passing, and the reload
     ///   an answer's broadcast triggers would feed a spin its next row or
@@ -83,6 +86,7 @@ impl Nokkvi {
     pub(crate) fn centred_ask_allowed(&self, view: View) -> bool {
         !self.theater.active
             && self.panel_art_steered(Some(view))
+            && self.view_artwork_shown(view)
             && self.roulette.is_none()
             && self.pending_expand.target.is_none()
     }

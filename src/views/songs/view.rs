@@ -119,7 +119,7 @@ impl SongsPage {
         let layout_config = BaseSlotListLayoutConfig {
             window_width: data.window_width,
             window_height: data.window_height,
-            show_artwork_column: true,
+            show_artwork_column: data.chrome.show_artwork,
             slot_list_chrome,
             bleed: data.bleed,
             in_pane: data.chrome.in_pane,
@@ -150,7 +150,6 @@ impl SongsPage {
         let song_artwork = data.album_art;
         let placeholders = data.placeholders;
         let current_sort_mode = self.common.current_sort_mode;
-        let center_index = self.common.get_center_item_index(songs.len());
         let open_menu_for_rows = data.overlay.open_menu;
 
         // Render slot list using generic component with item renderer closure
@@ -473,13 +472,47 @@ impl SongsPage {
         use crate::widgets::slot_list::slot_list_background_container;
         let slot_list_content = slot_list_background_container(slot_list_content);
 
+        // The artwork column, unless the pane layout's Artwork pane draws
+        // this panel in the view's place.
+        let artwork_content = data.chrome.show_artwork.then(|| {
+            self.artwork_panel(
+                &data,
+                crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
+            )
+        });
+
+        crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
+            &layout_config,
+            header,
+            slot_list_content,
+            artwork_content,
+            Some(SongsMessage::ArtworkColumnDrag),
+            Some(SongsMessage::ArtworkColumnVerticalDrag),
+        )
+    }
+
+    /// The view's artwork panel: the centred song's cover (its album's, or
+    /// its own under Track Artwork), the text overlay and the panel's menu.
+    /// Drawn in the view's own artwork column
+    /// ([`PanelShape::FollowColumnMode`]) and, with the pane layout's
+    /// Artwork pane on screen, in that pane instead, at the pane's shape.
+    pub(crate) fn artwork_panel<'a>(
+        &'a self,
+        data: &SongsViewData<'a>,
+        shape: crate::widgets::base_slot_list_layout::PanelShape,
+    ) -> Element<'a, SongsMessage> {
         use crate::widgets::base_slot_list_layout::single_artwork_panel_with_pill;
 
         // Build artwork column component - the centered song's cover (its
         // album's, or its own under Track Artwork). Fall back to the
         // slot-list mini when the large isn't loaded yet — see Albums view
         // for rationale.
-        let centered_song = center_index.and_then(|idx| songs.get(idx));
+        // No panel content while the list says "Loading...".
+        let songs = data.songs;
+        let centered_song = (!data.loading)
+            .then(|| self.common.get_center_item_index(songs.len()))
+            .flatten()
+            .and_then(|idx| songs.get(idx));
         let centered_key = centered_song.and_then(crate::views::song_cover_key);
         let artwork_handle = centered_key.and_then(|key| {
             crate::views::panel_cover(data.large_artwork, data.album_art, data.placeholders, key)
@@ -566,22 +599,14 @@ impl SongsPage {
                 data.overlay.open_menu,
                 SongsMessage::SetOpenMenu,
             );
-        let artwork_content = Some(single_artwork_panel_with_pill(
+        single_artwork_panel_with_pill(
             artwork_handle,
+            shape,
             pill_content,
             panel_menu_entries,
             artwork_menu_open,
             artwork_menu_position,
             on_artwork_menu_change,
-        ));
-
-        crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
-            &layout_config,
-            header,
-            slot_list_content,
-            artwork_content,
-            Some(SongsMessage::ArtworkColumnDrag),
-            Some(SongsMessage::ArtworkColumnVerticalDrag),
         )
     }
 }

@@ -138,7 +138,7 @@ impl AlbumsPage {
         let layout_config = BaseSlotListLayoutConfig {
             window_width: data.window_width,
             window_height: data.window_height,
-            show_artwork_column: true,
+            show_artwork_column: data.chrome.show_artwork,
             slot_list_chrome,
             bleed: data.bleed,
             in_pane: data.chrome.in_pane,
@@ -173,7 +173,6 @@ impl AlbumsPage {
 
         // Build flattened list (albums + injected tracks when expanded)
         let flattened = self.expansion.build_flattened_list(albums, |a| &a.id);
-        let center_index = self.common.get_center_item_index(flattened.len());
 
         // Render slot list using generic component with item renderer closure
         let slot_list_content = slot_list_view_with_scroll(
@@ -231,15 +230,50 @@ impl AlbumsPage {
         use crate::widgets::slot_list::slot_list_background_container;
         let slot_list_content = slot_list_background_container(slot_list_content);
 
-        // Use base slot list layout with artwork column
+        // The artwork column, unless the pane layout's Artwork pane draws
+        // this panel in the view's place.
+        let artwork_content = data.chrome.show_artwork.then(|| {
+            self.artwork_panel(
+                &data,
+                crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
+            )
+        });
+
+        crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
+            &layout_config,
+            header,
+            slot_list_content,
+            artwork_content,
+            Some(AlbumsMessage::ArtworkColumnDrag),
+            Some(AlbumsMessage::ArtworkColumnVerticalDrag),
+        )
+    }
+
+    /// The view's artwork panel: the centred album's cover (its parent
+    /// album's under an expanded track), the text overlay and the panel's
+    /// menu. Drawn in the view's own artwork column
+    /// ([`PanelShape::FollowColumnMode`]) and, with the pane layout's
+    /// Artwork pane on screen, in that pane instead, at the pane's shape.
+    pub(crate) fn artwork_panel<'a>(
+        &'a self,
+        data: &AlbumsViewData<'a>,
+        shape: crate::widgets::base_slot_list_layout::PanelShape,
+    ) -> Element<'a, AlbumsMessage> {
         use crate::widgets::base_slot_list_layout::single_artwork_panel_with_pill;
 
-        // Build artwork column component — show parent album art even when on a child track
-        let centered_album = center_index.and_then(|idx| match flattened.get(idx) {
-            Some(SlotListEntry::Parent(album)) => Some(*album),
-            Some(SlotListEntry::Child(_, parent_id)) => albums.iter().find(|a| a.id == **parent_id),
-            None => None,
-        });
+        // The parent album's art even when a child track is centred. No
+        // panel content while the list says "Loading...".
+        let albums = data.albums;
+        let centered_album = (!data.loading)
+            .then(|| {
+                self.expansion
+                    .resolve_center(albums, &self.common, |a| &a.id)
+            })
+            .flatten()
+            .and_then(|entry| match entry {
+                SlotListEntry::Parent(album) => Some(album),
+                SlotListEntry::Child(_, parent_id) => albums.iter().find(|a| a.id == parent_id),
+            });
 
         // Fall back to the slot-list mini when the large isn't loaded yet
         // (cruise phase of a roulette spin scrolls through items faster
@@ -347,22 +381,14 @@ impl AlbumsPage {
                 data.overlay.open_menu,
                 AlbumsMessage::SetOpenMenu,
             );
-        let artwork_content = Some(single_artwork_panel_with_pill(
+        single_artwork_panel_with_pill(
             artwork_handle,
+            shape,
             overlay_content,
             panel_menu_entries,
             artwork_menu_open,
             artwork_menu_position,
             on_artwork_menu_change,
-        ));
-
-        crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
-            &layout_config,
-            header,
-            slot_list_content,
-            artwork_content,
-            Some(AlbumsMessage::ArtworkColumnDrag),
-            Some(AlbumsMessage::ArtworkColumnVerticalDrag),
         )
     }
 

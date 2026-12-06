@@ -222,10 +222,13 @@ impl Nokkvi {
     }
 
     /// The Harbour Trawl scene is on screen: the Harbour view on the home
-    /// screen with no search (a search replaces the panel with results).
+    /// screen with no search (a search replaces the panel with results),
+    /// and its artwork panel with a place to draw (with the pane layout's
+    /// Artwork pane up, only while that pane follows Harbour).
     pub(crate) fn harbour_scene_on_screen(&self) -> bool {
         self.screen == crate::Screen::Home
             && self.view_on_screen(crate::View::Harbour)
+            && self.view_artwork_shown(crate::View::Harbour)
             && self.harbour.search_query.trim().is_empty()
     }
 }

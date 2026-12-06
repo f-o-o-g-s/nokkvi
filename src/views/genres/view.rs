@@ -133,7 +133,7 @@ impl GenresPage {
         let layout_config = BaseSlotListLayoutConfig {
             window_width: data.window_width,
             window_height: data.window_height,
-            show_artwork_column: true,
+            show_artwork_column: data.chrome.show_artwork,
             slot_list_chrome,
             bleed: data.bleed,
             in_pane: data.chrome.in_pane,
@@ -162,12 +162,10 @@ impl GenresPage {
         // Capture values needed in closure
         let genres = data.genres; // Borrow slice to extend lifetime
         let genre_artwork = data.genre_artwork;
-        let genre_collage_artwork = data.genre_collage_artwork;
         let open_menu_for_rows = data.overlay.open_menu;
 
         // Build flattened list (genres + injected albums when expanded)
         let flattened = self.expansion.build_flattened_list(genres, |g| &g.id);
-        let center_index = self.common.get_center_item_index(flattened.len());
 
         // Render slot list using generic component with item renderer closure
         let slot_list_content = slot_list_view_with_scroll(
@@ -226,40 +224,14 @@ impl GenresPage {
         use crate::widgets::slot_list::slot_list_background_container;
         let slot_list_content = slot_list_background_container(slot_list_content);
 
-        use crate::widgets::base_slot_list_layout::{collage_artwork_panel, single_artwork_panel};
-
-        // Build artwork column — show parent genre art even when on a child album
-        let centered_genre = center_index.and_then(|idx| match flattened.get(idx) {
-            Some(SlotListEntry::Parent(genre)) => Some(*genre),
-            Some(SlotListEntry::Child(_, parent_id)) => genres.iter().find(|g| g.id == **parent_id),
-            None => None,
+        // The artwork column, unless the pane layout's Artwork pane draws
+        // this panel in the view's place.
+        let artwork_content = data.chrome.show_artwork.then(|| {
+            self.artwork_panel(
+                &data,
+                crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
+            )
         });
-        let genre_id = centered_genre.map(|g| g.id.clone()).unwrap_or_default();
-
-        // Get collage handles for centered genre (borrow, don't clone)
-        let collage_handles = genre_collage_artwork.get(&genre_id);
-
-        // Show single full-res when 0-1 albums, collage when 2+ albums
-        let album_count = centered_genre.map_or(0, |g| g.album_count);
-
-        let artwork_content = if album_count <= 1 {
-            // Show single artwork full-size (use collage[0] if available, else mini)
-            let handle = collage_handles
-                .and_then(|v| v.first())
-                .or_else(|| genre_artwork.get(&genre_id));
-            Some(single_artwork_panel::<GenresMessage>(handle))
-        } else if let Some(handles) = collage_handles.filter(|v| !v.is_empty()) {
-            // Render 3x3 collage grid (2+ albums)
-            Some(collage_artwork_panel::<GenresMessage>(handles))
-        } else {
-            // Multi-album genre with no collage cached — fall back to the
-            // slot-list mini at single-image size. Lets the panel track
-            // the centered slot during a roulette spin's fast cruise where
-            // the 9-tile fetch can't keep up with offset changes.
-            Some(single_artwork_panel::<GenresMessage>(
-                genre_artwork.get(&genre_id),
-            ))
-        };
 
         crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
             &layout_config,
@@ -269,6 +241,59 @@ impl GenresPage {
             Some(GenresMessage::ArtworkColumnDrag),
             Some(GenresMessage::ArtworkColumnVerticalDrag),
         )
+    }
+
+    /// The view's artwork panel: the centred genre's collage (the parent
+    /// genre's under an expanded album), or one cover for a genre of one
+    /// album. Drawn in the view's own artwork column
+    /// ([`PanelShape::FollowColumnMode`]) and, with the pane layout's
+    /// Artwork pane on screen, in that pane instead, at the pane's shape (a
+    /// collage stays a square in both).
+    pub(crate) fn artwork_panel<'a>(
+        &'a self,
+        data: &GenresViewData<'a>,
+        shape: crate::widgets::base_slot_list_layout::PanelShape,
+    ) -> Element<'a, GenresMessage> {
+        use crate::widgets::base_slot_list_layout::{collage_artwork_panel, single_artwork_panel};
+
+        let genres = data.genres;
+        let genre_artwork = data.genre_artwork;
+        // The parent genre's art even when a child album is centred. No
+        // panel content while the list says "Loading...".
+        let centered_genre = (!data.loading)
+            .then(|| {
+                self.expansion
+                    .resolve_center(genres, &self.common, |g| &g.id)
+            })
+            .flatten()
+            .and_then(|entry| match entry {
+                SlotListEntry::Parent(genre) => Some(genre),
+                SlotListEntry::Child(_, parent_id) => genres.iter().find(|g| g.id == parent_id),
+            });
+        let genre_id = centered_genre.map(|g| g.id.clone()).unwrap_or_default();
+
+        // Get collage handles for centered genre (borrow, don't clone)
+        let collage_handles = data.genre_collage_artwork.get(&genre_id);
+
+        // Show single full-res when 0-1 albums, collage when 2+ albums
+        let album_count = centered_genre.map_or(0, |g| g.album_count);
+
+        if album_count <= 1 {
+            // Show single artwork full-size (use collage[0] if available, else mini)
+            let handle = collage_handles
+                .and_then(|v| v.first())
+                .or_else(|| genre_artwork.get(&genre_id));
+            single_artwork_panel::<GenresMessage>(handle, shape)
+        } else if let Some(handles) = collage_handles.filter(|v| !v.is_empty()) {
+            // Render 3x3 collage grid (2+ albums)
+            collage_artwork_panel::<GenresMessage>(handles)
+        } else {
+            // Multi-album genre with no collage cached — fall back to the
+            // slot-list mini at single-image size. Lets the panel track
+            // the centered slot during a roulette spin's fast cruise where
+            // the 9-tile fetch can't keep up with offset changes.
+            single_artwork_panel::<GenresMessage>(genre_artwork.get(&genre_id), shape)
+        }
     }
 
     /// Render a parent genre row in the slot list

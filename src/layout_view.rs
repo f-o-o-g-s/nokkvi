@@ -95,6 +95,7 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
         PanelKind::Cover => "assets/icons/disc-3.svg",
         PanelKind::Visualizer => "assets/icons/audio-lines.svg",
         PanelKind::Lyrics => "assets/icons/captions.svg",
+        PanelKind::Artwork => "assets/icons/image.svg",
         PanelKind::TrackInfo => "assets/icons/info.svg",
         PanelKind::MetadataStrip => "assets/icons/type.svg",
         PanelKind::SeekBar => "assets/icons/sliders-horizontal.svg",
@@ -104,13 +105,38 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
     }
 }
 
+/// What a panel is, in a line: the tooltip of its chip in a picker. Several
+/// panels show a cover (Artwork, Now Playing, Cover), so each says whose.
+const fn panel_about(kind: PanelKind) -> &'static str {
+    match kind {
+        PanelKind::Main => "The view the navigation tabs switch",
+        PanelKind::View(_) => "This view, always in this pane",
+        PanelKind::Artwork => {
+            "The artwork of the view you are in: its selected album, artist or playlist. \
+             Under the Queue, the playing song"
+        }
+        PanelKind::NowPlaying => "The playing song: its cover, the visualizer and the lyrics",
+        PanelKind::Cover => "The playing song's cover alone",
+        PanelKind::Visualizer => "The visualizer alone, filling the pane",
+        PanelKind::Lyrics => "The playing song's lyrics alone",
+        PanelKind::TrackInfo => "The playing song's title, artist, album and details",
+        PanelKind::MetadataStrip => "The one-line metadata strip, in place of a bar's",
+        PanelKind::SeekBar => "The seek bar, in place of the player bar's",
+        PanelKind::PlayerBar => "The player bar, in place of the docked one",
+        PanelKind::Navigation => "The navigation tabs, in place of the docked bar",
+        PanelKind::Empty => "Nothing yet",
+    }
+}
+
 /// The panels a picker offers, in its order: the main view (placeable only
-/// in a layout that has none), every view, then Now Playing and its three
-/// layers as panels of their own.
+/// in a layout that has none), every view, the Artwork pane (the views'
+/// artwork column), then Now Playing and its three layers as panels of
+/// their own.
 fn picker_kinds() -> impl Iterator<Item = PanelKind> {
     std::iter::once(PanelKind::Main)
         .chain(PaneView::ALL.into_iter().map(PanelKind::View))
         .chain([
+            PanelKind::Artwork,
             PanelKind::NowPlaying,
             PanelKind::Cover,
             PanelKind::Visualizer,
@@ -410,6 +436,7 @@ impl Nokkvi {
                 | PanelKind::Cover
                 | PanelKind::Visualizer
                 | PanelKind::Lyrics
+                | PanelKind::Artwork
                 | PanelKind::TrackInfo
                 | PanelKind::MetadataStrip
                 | PanelKind::SeekBar
@@ -730,6 +757,7 @@ impl Nokkvi {
                 // Unreachable: the four panels above each have a surface.
                 None => empty_pane_picker(pane, placeable),
             },
+            PanelKind::Artwork => self.artwork_pane(),
             PanelKind::TrackInfo => self.track_info_pane(),
             PanelKind::MetadataStrip => self.metadata_strip_pane(),
             PanelKind::SeekBar => self.seek_bar_pane(),
@@ -773,6 +801,76 @@ impl Nokkvi {
                 .boxed(),
         };
         stack![panel, hint].boxed()
+    }
+
+    /// The Artwork pane: the artwork column of the view the keyboard is in,
+    /// in a pane of its own (`artwork_pane_subject`). Under a library view
+    /// it is that view's own panel (`*Page::artwork_panel`, built from the
+    /// view's data and sending the view's messages, so its menu, its text
+    /// overlay and its links work as in the column), at the pane's shape
+    /// (the Cover Pane Fit setting) and centred on its field like a cover.
+    /// Under the Queue, whose artwork panel is the playing song, it is the
+    /// playing song as Now Playing draws it (`PlayingSurface::Artwork`).
+    ///
+    /// While it is on screen no view in a pane draws an artwork column
+    /// (`SlotListChrome::show_artwork`), so each panel is drawn once.
+    pub(crate) fn artwork_pane(&self) -> Element<'_, Message> {
+        use crate::{state::ArtSubject, widgets::base_slot_list_layout::PanelShape};
+        let Some(ArtSubject::View(view)) = self.artwork_pane_subject() else {
+            return self.playing_pane(PlayingSurface::Artwork);
+        };
+        let shape = PanelShape::CoverPane(theme::cover_pane_fit());
+        let bleed = ArtworkBleed::NONE;
+        let stable = self.settings.stable_viewport;
+        let panel: Element<'_, Message> = match view {
+            View::Albums => self
+                .albums_page
+                .artwork_panel(&self.build_albums_view_data(false, stable, bleed), shape)
+                .map(Message::Albums)
+                .boxed(),
+            View::Artists => self
+                .artists_page
+                .artwork_panel(&self.build_artists_view_data(false, stable, bleed), shape)
+                .map(Message::Artists)
+                .boxed(),
+            View::Songs => self
+                .songs_page
+                .artwork_panel(&self.build_songs_view_data(false, stable, bleed), shape)
+                .map(Message::Songs)
+                .boxed(),
+            View::Genres => self
+                .genres_page
+                .artwork_panel(&self.build_genres_view_data(false, stable, bleed), shape)
+                .map(Message::Genres)
+                .boxed(),
+            View::Playlists => self
+                .playlists_page
+                .artwork_panel(&self.build_playlists_view_data(bleed), shape)
+                .map(Message::Playlists)
+                .boxed(),
+            View::Radios => self
+                .radios_page
+                .artwork_panel(self.build_radios_view_data(bleed), shape)
+                .map(Message::Radios)
+                .boxed(),
+            View::Harbour => self
+                .harbour_page
+                .artwork_panel(&self.build_harbour_view_data(bleed), shape)
+                .map(Message::Harbour)
+                .boxed(),
+            // Never a subject: the queue's panel is the playing song, and
+            // these two cover the panes.
+            View::Queue | View::Settings | View::PlaylistEditor => {
+                return self.playing_pane(PlayingSurface::Artwork);
+            }
+        };
+        container(panel)
+            .center(Length::Fill)
+            .style(|_theme| container::Style {
+                background: Some(artwork_outer_bg().into()),
+                ..Default::default()
+            })
+            .boxed()
     }
 
     /// The Track Info panel: the playing song's title, artist and album over
@@ -1423,8 +1521,10 @@ impl Nokkvi {
         // cover's own shape from its split and steps aside where that
         // leaves its sibling too little room, like the views' artwork
         // column.
-        if matches!(kind, PanelKind::Cover | PanelKind::NowPlaying)
-            && let Some(square) = self.pane_square_state(pane)
+        if matches!(
+            kind,
+            PanelKind::Cover | PanelKind::NowPlaying | PanelKind::Artwork
+        ) && let Some(square) = self.pane_square_state(pane)
         {
             controls = controls.push(bar_button(
                 if square {
@@ -1450,6 +1550,7 @@ impl Nokkvi {
             | PanelKind::Cover
             | PanelKind::Visualizer
             | PanelKind::Lyrics
+            | PanelKind::Artwork
             | PanelKind::TrackInfo
             | PanelKind::MetadataStrip
             | PanelKind::SeekBar
@@ -1641,6 +1742,7 @@ const fn panel_title(kind: PanelKind) -> &'static str {
         | PanelKind::Cover
         | PanelKind::Visualizer
         | PanelKind::Lyrics
+        | PanelKind::Artwork
         | PanelKind::TrackInfo
         | PanelKind::MetadataStrip
         | PanelKind::SeekBar
@@ -2203,12 +2305,15 @@ fn pane_picker<'a>(
     let mut chips = row![].spacing(PICKER_CHIP_GAP);
     for kind in placeable {
         chips = chips.push(
-            container(chip(
-                Some(panel_icon(*kind)),
-                kind.label(),
-                false,
-                true,
-                pick(*kind),
+            container(hint(
+                chip(
+                    Some(panel_icon(*kind)),
+                    kind.label(),
+                    false,
+                    true,
+                    pick(*kind),
+                ),
+                panel_about(*kind),
             ))
             .width(Length::Fixed(PICKER_CHIP_WIDTH)),
         );

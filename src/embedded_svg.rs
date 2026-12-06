@@ -102,6 +102,7 @@ const NAME_MAP: &[(&str, &str)] = &[
     ("hat-glasses", "assets/icons-phosphor/detective-regular.svg"),
     ("heart", "assets/icons-phosphor/heart-regular.svg"),
     ("heart-filled", "assets/icons-phosphor/heart-fill.svg"),
+    ("image", "assets/icons-phosphor/image-regular.svg"),
     ("infinity", "assets/icons-phosphor/infinity-regular.svg"),
     ("info", "assets/icons-phosphor/info-regular.svg"),
     ("keyboard", "assets/icons-phosphor/keyboard-regular.svg"),
