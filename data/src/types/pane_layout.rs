@@ -981,6 +981,23 @@ impl PaneLayout {
             })
     }
 
+    /// This layout with its main pane pinned to `view` instead, the bars
+    /// docked on that pane still on it: the reverse of a view pane taking
+    /// the main role ([`Self::adopted_as`]). `None` when there is no main
+    /// pane to turn back, `view` is no view, or the layout already holds it.
+    pub fn with_main_as(&self, view: PanelKind) -> Option<PaneLayout> {
+        if !matches!(view, PanelKind::View(_)) || self.leaves().contains(&view) {
+            return None;
+        }
+        let mut root = self.root.clone();
+        if !root.replace_pane(PanelKind::Main, view) {
+            return None;
+        }
+        let mut chrome = self.chrome;
+        chrome.retarget(PanelKind::Main, view);
+        Some(Self::from_parts(root, chrome))
+    }
+
     /// Whether this is the default layout: the main view alone, the bars
     /// where they always were.
     pub fn is_default(&self) -> bool {
@@ -2386,6 +2403,27 @@ mod tests {
             SavedLayouts::from_entries(&entries).len(),
             MAX_SAVED_LAYOUTS
         );
+    }
+
+    #[test]
+    fn a_main_pane_that_was_a_view_pane_gets_its_view_back() {
+        let saved = PaneLayout::parse("col(10, navigation, under(queue, player-bar))").unwrap();
+        let shown = PaneLayout::parse("col(10, navigation, under(main, player-bar))").unwrap();
+        assert!(saved.adopted_as(&shown));
+        let queue = PanelKind::View(PaneView::Queue);
+        assert_eq!(shown.with_main_as(queue), Some(saved.clone()));
+        // An edit made since rides along.
+        let edited =
+            PaneLayout::parse("col(30, navigation, under(main, player-bar), line)").unwrap();
+        assert_eq!(
+            edited.with_main_as(queue).unwrap().to_spec(),
+            "col(30, navigation, under(queue, player-bar), line)"
+        );
+        // No main pane to turn back, a view the layout holds, no view at all.
+        assert_eq!(saved.with_main_as(queue), None);
+        let both = PaneLayout::parse("row(50, main, queue)").unwrap();
+        assert_eq!(both.with_main_as(queue), None);
+        assert_eq!(shown.with_main_as(PanelKind::Cover), None);
     }
 
     #[test]

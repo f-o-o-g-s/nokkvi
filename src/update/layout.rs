@@ -2497,7 +2497,7 @@ impl Nokkvi {
                         self.toast_warn("The window is too small for that layout");
                         return Task::none();
                     }
-                    self.apply_pane_layout(&layout)
+                    self.pick_pane_layout(&layout)
                 }
                 Err(error) => {
                     warn!(" [LAYOUT] preset {key:?} did not parse: {error}");
@@ -2512,7 +2512,7 @@ impl Nokkvi {
                     self.toast_warn("The window is too small for that layout");
                     return Task::none();
                 }
-                self.apply_pane_layout(&layout)
+                self.pick_pane_layout(&layout)
             }
             LayoutMessage::SaveAs => {
                 // Offer the name of the saved layout on screen, so saving
@@ -2695,6 +2695,10 @@ impl Nokkvi {
         };
         *slot = PanelKind::Main;
         self.retarget_docks(PanelKind::View(pane_view), PanelKind::Main);
+        // Under a size rule the layout is still saved with that view pinned.
+        if self.layout.auto.active.is_some() && !self.layout.auto.picked {
+            self.layout.auto.adopted = Some(PanelKind::View(pane_view));
+        }
         debug!(
             " [LAYOUT] {:?}'s pane is the main pane now: a view with no pane opened",
             view_of(pane_view)
@@ -2866,8 +2870,19 @@ impl Nokkvi {
             Ok(stored) => {
                 self.store_saved_layouts(&saved);
                 // Saved under the name of the rule in force, the panes are
-                // the rule's layout again: the store goes back to holding
-                // the layout to return to.
+                // the rule's layout, exactly as they are: a pick is that
+                // layout now, and a view pane that took the main role is
+                // saved as the main pane it is.
+                if self
+                    .layout
+                    .auto
+                    .active
+                    .as_deref()
+                    .is_some_and(|active| active.to_lowercase() == stored.to_lowercase())
+                {
+                    self.layout.auto.picked = false;
+                    self.layout.auto.adopted = None;
+                }
                 self.persist_pane_layout();
                 self.toast_success(if replaces {
                     format!("Layout \"{stored}\" updated")
@@ -3108,9 +3123,11 @@ impl Nokkvi {
     /// Let the layout rules pick the layout for the window's size: the
     /// first rule that holds puts its saved layout on screen (remembering
     /// what was there, the first time), and when none holds any more that
-    /// layout comes back. A layout the user picked by hand under a rule
-    /// stays until the rules name another one. Never under the open editor,
-    /// and a rule's layout the window has no room for is passed over.
+    /// layout comes back, always: nothing done under a rule replaces it
+    /// ([`Self::persist_pane_layout`]). A layout the user picked by hand
+    /// under a rule stays until the rules name another one or let go.
+    /// Never under the open editor, and a rule's layout the window has no
+    /// room for is passed over.
     pub(crate) fn settle_auto_layout(&mut self) -> Task<Message> {
         if self.layout.editing || self.screen != crate::Screen::Home {
             return Task::none();
@@ -3136,21 +3153,22 @@ impl Nokkvi {
                     self.layout.auto.return_to = Some(self.layout.layout());
                 }
                 self.layout.auto.active = Some(wanted.name);
+                self.layout.auto.picked = false;
+                self.layout.auto.adopted = None;
                 self.apply_pane_layout(&wanted.layout)
             }
             None => {
-                // Read before the rule lets go: panes changed by hand under
-                // it are the user's layout, and stay.
-                let by_hand = self.panes_left_the_rules_layout();
                 if self.layout.auto.active.take().is_none() {
                     return Task::none();
                 }
+                self.layout.auto.picked = false;
+                self.layout.auto.adopted = None;
                 match self.layout.auto.return_to.take() {
-                    Some(back) if !by_hand => {
+                    Some(back) => {
                         debug!(" [LAYOUT] no rule holds: back to the layout before them");
                         self.apply_pane_layout(&back)
                     }
-                    Some(_) | None => Task::none(),
+                    None => Task::none(),
                 }
             }
         }
@@ -3344,6 +3362,19 @@ impl Nokkvi {
         Task::batch([leave_settings, unzoom])
     }
 
+    /// The user picked a whole layout (a built-in or saved layout's chip,
+    /// `nokkvi layout <name>`): [`Self::apply_pane_layout`], and under a
+    /// size rule in force the panes are that pick from here on, not the
+    /// rule's layout being edited (`AutoLayout::picked`; picking the rule's
+    /// own layout ends it, in `persist_under_rule`).
+    pub(crate) fn pick_pane_layout(&mut self, layout: &PaneLayout) -> Task<Message> {
+        if self.layout.auto.active.is_some() {
+            self.layout.auto.picked = true;
+            self.layout.auto.adopted = None;
+        }
+        self.apply_pane_layout(layout)
+    }
+
     /// Replace the panes with `layout`, save it, and bring the views it put
     /// on screen up to date.
     pub(crate) fn apply_pane_layout(&mut self, layout: &PaneLayout) -> Task<Message> {
@@ -3446,22 +3477,25 @@ impl Nokkvi {
         Task::batch(tasks)
     }
 
-    /// Save the panes as `settings.pane_layout`, unless that is what the
-    /// store holds (`LayoutState::saved_spec`; `settings.pane_layout` itself
-    /// is replaced by every settings load, a stale one included).
+    /// Save the panes where they belong, unless the store already holds
+    /// them (`LayoutState::saved_spec`; `settings.pane_layout` itself is
+    /// replaced by every settings load, a stale one included).
+    ///
+    /// `settings.pane_layout` is the user's own layout: what the window
+    /// shows while no size rule holds. Under a rule in force it keeps the
+    /// layout to go back to (`auto.return_to`), whatever is done to the
+    /// panes, and the panes are saved as the rule's layout instead
+    /// ([`Self::persist_under_rule`]). Panes changed under a rule were once
+    /// saved here as the user's own layout, with nothing to go back to: a
+    /// divider tweaked in the narrow window after a Save left the narrow
+    /// layout on screen at every window size (the owner, 2026-12-05).
     fn persist_pane_layout(&mut self) {
-        // A layout a rule put on screen is not the user's choice of layout:
-        // while it is what the panes show, `pane_layout` holds the one to
-        // go back to. Panes changed by hand under a rule are the user's
-        // choice and are saved, and the store takes the layout to go back
-        // to again once the panes are the rule's layout once more (saved
-        // under its name, or picked again). Dropping that layout at the
-        // first change by hand (as this did) left a rule's layout edited
-        // and saved under its own name on screen at every window size (the
-        // owner, 2026-12-05).
-        let spec = match &self.layout.auto.return_to {
-            Some(back) if self.panes_are_the_rules_layout() => back.to_setting(),
-            Some(_) | None => self.layout.layout().to_setting(),
+        if let Some(name) = self.layout.auto.active.clone() {
+            self.persist_under_rule(&name);
+        }
+        let spec = match (&self.layout.auto.active, &self.layout.auto.return_to) {
+            (Some(_), Some(back)) => back.to_setting(),
+            (Some(_) | None, Some(_) | None) => self.layout.layout().to_setting(),
         };
         if self.layout.saved_spec == spec {
             return;
@@ -3475,30 +3509,43 @@ impl Nokkvi {
         });
     }
 
-    /// Whether the panes show the saved layout of the rule in force, as it
-    /// is saved or with a view pane of it in the main role (a nav tab
-    /// opened a view with no pane: the rule's layout in use, not a layout
-    /// picked by hand).
-    fn panes_are_the_rules_layout(&self) -> bool {
-        let Some(name) = self.layout.auto.active.as_deref() else {
-            return false;
-        };
+    /// The panes changed while the size rule naming the saved layout `name`
+    /// is in force: an edit of them is an edit of that layout, kept under
+    /// its name at once, as an edit of the user's own layout is kept in
+    /// `pane_layout` (no Save needed, and none to forget before the window
+    /// changes size). Not while they are a whole layout the user picked
+    /// instead (`AutoLayout::picked`: that one lasts until the rules have
+    /// their next say and is saved nowhere), until the panes are the rule's
+    /// layout again. A view pane that took the main role since
+    /// (`AutoLayout::adopted`) is saved as the pinned view it was: a nav
+    /// tab is no edit of the layout.
+    fn persist_under_rule(&mut self, name: &str) {
         let now = self.layout.layout();
-        self.saved_layouts()
-            .get(name)
-            .is_some_and(|saved| saved.layout == now || saved.layout.adopted_as(&now))
-    }
-
-    /// Whether the user changed the panes by hand under the rule in force:
-    /// its saved layout is still there and is not what the panes show. A
-    /// rule whose layout was deleted left the panes as the rule made them.
-    fn panes_left_the_rules_layout(&self) -> bool {
-        self.layout
+        let mut saved = self.saved_layouts();
+        // A rule whose layout was deleted lets go at the next settle.
+        let Some(stored) = saved.get(name).map(|saved| saved.layout.clone()) else {
+            return;
+        };
+        let kept = self
+            .layout
             .auto
-            .active
-            .as_deref()
-            .is_some_and(|name| self.saved_layouts().get(name).is_some())
-            && !self.panes_are_the_rules_layout()
+            .adopted
+            .and_then(|view| now.with_main_as(view))
+            .unwrap_or(now);
+        if stored == kept {
+            self.layout.auto.picked = false;
+            return;
+        }
+        if self.layout.auto.picked {
+            return;
+        }
+        match saved.put(name, kept) {
+            Ok(stored) => {
+                debug!(" [LAYOUT] the edit is kept in the rule's layout {stored:?}");
+                self.store_saved_layouts(&saved);
+            }
+            Err(reason) => warn!(" [LAYOUT] the rule's layout {name:?} was not updated: {reason}"),
+        }
     }
 
     /// A settings load arrived carrying `spec` (a launch, a config.toml hot
@@ -3626,6 +3673,22 @@ impl Nokkvi {
         }
         self.layout.saved_spec = spec.to_string();
         self.layout.superseded = None;
+        // Under a size rule in force `pane_layout` is the layout to go back
+        // to, not the panes: a hand edit of it is that layout.
+        if self.layout.auto.active.is_some() {
+            match PaneLayout::parse(spec) {
+                Ok(layout) => {
+                    debug!(" [LAYOUT] loaded {spec:?}, the layout to go back to");
+                    self.settings.pane_layout = layout.to_setting();
+                    self.layout.auto.return_to = Some(layout);
+                }
+                Err(error) => {
+                    warn!(" [LAYOUT] pane_layout {spec:?} can't be read: {error}");
+                    self.toast_warn(format!("The saved layout can't be read: {error}"));
+                }
+            }
+            return false;
+        }
         if spec == self.layout.layout().to_setting() {
             return false;
         }

@@ -5006,86 +5006,194 @@ fn the_rules_wait_for_the_layout_editor_to_close() {
     assert_eq!(app.layout.layout().to_spec(), "row(50, main, queue)");
 }
 
-#[test]
-fn a_layout_picked_by_hand_under_a_rule_stays_and_is_the_users_layout() {
-    let base = "row(60, main, col(50, cover, queue))";
+/// The spec saved under `name`.
+fn saved_spec_of(app: &crate::Nokkvi, name: &str) -> String {
+    app.saved_layouts()
+        .get(name)
+        .expect("the layout is saved")
+        .layout
+        .to_spec()
+}
+
+/// An app on `base` (the user's own layout, as the store holds it) in a
+/// narrow window, with the `Compact` rule's layout on screen.
+fn app_under_the_compact_rule(base: &str) -> crate::Nokkvi {
     let mut app = app_with_width_rule(base);
+    app.settings.pane_layout = base.to_string();
+    app.layout.saved_spec = base.to_string();
     resize_and_settle(&mut app, 880.0, 900.0);
     assert_eq!(app.layout.auto.active.as_deref(), Some("Compact"));
+    app
+}
 
+#[test]
+fn an_edit_under_a_rule_is_an_edit_of_the_rules_layout() {
+    let base = "row(60, main, col(50, cover, queue))";
+    let mut app = app_under_the_compact_rule(base);
+
+    // A hairline drawn in the narrow window (the owner's tweak after a
+    // Save, 2026-12-05): it is the narrow layout that changed. The user's
+    // own layout is still the saved choice, and the chip stays lit.
+    let split = parent_split(&app, PanelKind::Main);
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleLine(split)));
+    let edited = "row(50, main, queue, line)";
+    assert_eq!(app.layout.layout().to_spec(), edited);
+    assert_eq!(saved_spec_of(&app, "Compact"), edited);
+    assert_eq!(app.settings.pane_layout, base);
+    assert_eq!(app.active_saved_layout().as_deref(), Some("Compact"));
+
+    // The wide window gets the user's own layout back, with no Save in
+    // between, and the narrow one the layout as it was left.
+    resize_and_settle(&mut app, 1600.0, 900.0);
+    assert_eq!(app.layout.layout().to_spec(), base);
+    assert_eq!(app.layout.auto.active, None);
+    assert_eq!(app.settings.pane_layout, base);
+    resize_and_settle(&mut app, 880.0, 900.0);
+    assert_eq!(app.layout.layout().to_spec(), edited);
+}
+
+#[test]
+fn a_divider_dragged_under_a_rule_is_kept_in_the_rules_layout() {
+    let base = "row(60, main, col(50, cover, queue))";
+    let mut app = app_under_the_compact_rule(base);
+
+    let split = parent_split(&app, PanelKind::Main);
+    let _ = app.update(Message::Layout(LayoutMessage::Resized(ResizeEvent {
+        split,
+        ratio: 0.3,
+    })));
+    let _ = app.update(Message::Layout(LayoutMessage::ResizeSettled(
+        app.layout.resize_generation,
+    )));
+    assert_eq!(saved_spec_of(&app, "Compact"), "row(30, main, queue)");
+    assert_eq!(app.settings.pane_layout, base);
+
+    resize_and_settle(&mut app, 1600.0, 900.0);
+    assert_eq!(app.layout.layout().to_spec(), base);
+}
+
+#[test]
+fn a_layout_picked_by_hand_under_a_rule_lasts_until_the_window_changes_rule() {
+    let base = "row(60, main, col(50, cover, queue))";
+    let mut app = app_under_the_compact_rule(base);
+
+    // Another whole layout picked in the narrow window is on screen, and
+    // is neither the rule's layout nor the user's own.
     let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset(
         "now-playing-side",
     )));
     let picked = app.layout.layout().to_spec();
     assert_eq!(picked, "row(66, main, now-playing)");
-    assert_eq!(app.settings.pane_layout, picked);
+    assert_eq!(saved_spec_of(&app, "Compact"), "row(50, main, queue)");
+    assert_eq!(app.settings.pane_layout, base);
 
-    // The rule still holds and already had its say: the pick stays.
+    // The rule still holds and already had its say: the pick stays, and an
+    // edit to it is an edit of the pick.
     resize_and_settle(&mut app, 860.0, 900.0);
     assert_eq!(app.layout.layout().to_spec(), picked);
-    // And when no rule holds there is nothing older to put back.
-    resize_and_settle(&mut app, 1600.0, 900.0);
-    assert_eq!(app.layout.layout().to_spec(), picked);
-    assert_eq!(app.layout.auto.active, None);
-}
-
-#[test]
-fn a_rules_layout_edited_and_saved_under_its_name_is_still_the_rules_layout() {
-    let base = "row(60, main, col(50, cover, queue))";
-    let mut app = app_with_width_rule(base);
-    app.settings.pane_layout = base.to_string();
-    app.layout.saved_spec = base.to_string();
-    resize_and_settle(&mut app, 880.0, 900.0);
-    assert_eq!(app.layout.auto.active.as_deref(), Some("Compact"));
-
-    // The owner's steps (2026-12-05): in the narrow window, open the
-    // editor on the narrow layout, change it, save it under its name.
-    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
-    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset(
-        "now-playing-side",
-    )));
-    let edited = app.layout.layout().to_spec();
-    assert_eq!(edited, "row(66, main, now-playing)");
-    assert_eq!(app.save_layout_as("Compact").as_deref(), Some("Compact"));
-    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
-
-    // What is on screen is the rule's layout again, so the user's own is
-    // still the saved choice, and it comes back in a wide window.
-    assert_eq!(app.layout.auto.active.as_deref(), Some("Compact"));
-    assert_eq!(app.layout.layout().to_spec(), edited);
+    let split = parent_split(&app, PanelKind::Main);
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleLine(split)));
+    assert_eq!(saved_spec_of(&app, "Compact"), "row(50, main, queue)");
     assert_eq!(app.settings.pane_layout, base);
+
+    // The wide window gets the user's own layout, the narrow one the
+    // rule's.
     resize_and_settle(&mut app, 1600.0, 900.0);
     assert_eq!(app.layout.layout().to_spec(), base);
-    assert_eq!(app.layout.auto.active, None);
-
-    // And the narrow window gets the layout as it was saved.
     resize_and_settle(&mut app, 880.0, 900.0);
-    assert_eq!(app.layout.layout().to_spec(), edited);
-    assert_eq!(app.settings.pane_layout, base);
+    assert_eq!(app.layout.layout().to_spec(), "row(50, main, queue)");
 }
 
 #[test]
-fn a_rules_layout_put_back_by_hand_is_the_rules_layout_again() {
+fn a_pick_saved_under_the_rules_name_is_the_rules_layout() {
     let base = "row(60, main, col(50, cover, queue))";
-    let mut app = app_with_width_rule(base);
-    app.settings.pane_layout = base.to_string();
-    app.layout.saved_spec = base.to_string();
-    resize_and_settle(&mut app, 880.0, 900.0);
+    let mut app = app_under_the_compact_rule(base);
 
-    // Another layout picked under the rule is the user's layout...
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
     let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset(
         "now-playing-side",
     )));
-    assert_eq!(app.settings.pane_layout, "row(66, main, now-playing)");
-    // ...until the rule's own is picked again: the window is back to what
-    // the rule made of it, with the layout from before to go back to.
+    assert_eq!(app.save_layout_as("Compact").as_deref(), Some("Compact"));
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert_eq!(app.settings.pane_layout, base);
+
+    // What is edited from here on is the rule's layout again.
+    let split = parent_split(&app, PanelKind::Main);
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleLine(split)));
+    let edited = "row(66, main, now-playing, line)";
+    assert_eq!(saved_spec_of(&app, "Compact"), edited);
+
+    resize_and_settle(&mut app, 1600.0, 900.0);
+    assert_eq!(app.layout.layout().to_spec(), base);
+    resize_and_settle(&mut app, 880.0, 900.0);
+    assert_eq!(app.layout.layout().to_spec(), edited);
+}
+
+#[test]
+fn the_rules_own_layout_picked_again_ends_a_pick() {
+    let base = "row(60, main, col(50, cover, queue))";
+    let mut app = app_under_the_compact_rule(base);
+
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset(
+        "now-playing-side",
+    )));
     let _ = app.update(Message::Layout(LayoutMessage::ApplySaved(
         "Compact".to_string(),
     )));
     assert_eq!(app.layout.layout().to_spec(), "row(50, main, queue)");
+    let split = parent_split(&app, PanelKind::Main);
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleLine(split)));
+    assert_eq!(saved_spec_of(&app, "Compact"), "row(50, main, queue, line)");
     assert_eq!(app.settings.pane_layout, base);
+}
+
+#[test]
+fn an_edit_after_a_nav_tab_took_a_view_pane_keeps_the_view_pinned_in_the_rules_layout() {
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
+    let base = "row(60, main, col(50, cover, queue))";
+    let mut app = app_with_layout(View::Albums, base);
+    app.settings.saved_layouts = vec!["Narrow: col(10, navigation, queue)".to_string()];
+    app.settings.layout_rules = vec!["w<=900: Narrow".to_string()];
+    app.settings.pane_layout = base.to_string();
+    app.layout.saved_spec = base.to_string();
+    resize_and_settle(&mut app, 880.0, 900.0);
+
+    // A tab opens its view in the queue's pane, which becomes the main
+    // pane: the rule's layout in use, saved as it was.
+    let _ = app.handle_switch_view(View::Artists);
+    assert_eq!(app.layout.layout().to_spec(), "col(10, navigation, main)");
+    assert_eq!(saved_spec_of(&app, "Narrow"), "col(10, navigation, queue)");
+
+    // An edit made then is the layout's, and the queue is still what the
+    // layout pins there.
+    let split = parent_split(&app, PanelKind::Main);
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleLine(split)));
+    assert_eq!(
+        saved_spec_of(&app, "Narrow"),
+        "col(10, navigation, queue, line)"
+    );
+    assert_eq!(app.active_saved_layout().as_deref(), Some("Narrow"));
+    assert_eq!(app.settings.pane_layout, base);
+}
+
+#[test]
+fn the_users_own_layout_edited_in_config_under_a_rule_is_what_comes_back() {
+    let base = "row(60, main, col(50, cover, queue))";
+    let mut app = app_under_the_compact_rule(base);
+
+    // config.toml's `pane_layout` is the user's own layout: a hand edit of
+    // it under a rule leaves the rule's panes up and is what a wide window
+    // gets.
+    let own = "row(70, main, queue)";
+    let _ = load_layout(&mut app, own);
+    assert_eq!(app.layout.layout().to_spec(), "row(50, main, queue)");
+    assert_eq!(app.layout.auto.active.as_deref(), Some("Compact"));
     resize_and_settle(&mut app, 1600.0, 900.0);
-    assert_eq!(app.layout.layout().to_spec(), base);
+    assert_eq!(app.layout.layout().to_spec(), own);
+    assert_eq!(app.settings.pane_layout, own);
 }
 
 #[test]

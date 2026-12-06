@@ -716,7 +716,7 @@ define_commands! {
                 let layout = app
                     .layout_named(wanted)
                     .map_err(|error| ("invalid_args", error.to_string()))?;
-                app.apply_pane_layout(&layout)
+                app.pick_pane_layout(&layout)
             }
         };
         Ok((task, app.pane_layout_json()))

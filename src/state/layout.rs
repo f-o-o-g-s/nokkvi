@@ -240,12 +240,20 @@ pub(crate) struct LayoutState {
 pub(crate) struct AutoLayout {
     /// The saved layout a rule put on screen; `None` while no rule holds.
     pub active: Option<String>,
-    /// The layout that was on screen before a rule first took over: what
-    /// comes back when no rule holds any more, unless the panes were
-    /// changed by hand under the rule and are not its saved layout by then
-    /// (their change is then the layout). Kept through such a change: the
-    /// panes can be the rule's layout again (saved under its name).
+    /// The layout that was on screen before a rule first took over, the
+    /// user's own: what comes back when no rule holds any more, and what
+    /// `pane_layout` holds meanwhile. `Some` for as long as a rule is in
+    /// force: nothing done to the panes under a rule replaces it.
     pub return_to: Option<PaneLayout>,
+    /// The user picked another whole layout under the rule in force (a
+    /// built-in or saved layout's chip, `nokkvi layout <name>`): the panes
+    /// are that pick until the window's size changes rule, and edits to
+    /// them are not the rule's layout's.
+    pub picked: bool,
+    /// The pinned view whose pane took the main role under the rule in
+    /// force (`Nokkvi::adopt_main_pane`): the rule's layout is saved with
+    /// that view still pinned.
+    pub adopted: Option<PanelKind>,
     /// Bumped by every window resize: the settle timer a resize starts
     /// reads the rules only if no later resize came.
     pub generation: u64,

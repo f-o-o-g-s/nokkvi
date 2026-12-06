@@ -104,6 +104,8 @@ All notable changes to this project will be documented in this file.
 - Saved layouts live in config.toml as `saved_layouts`, one line each that can be written by hand.
 - A saved layout's size toggle in the layout editor makes it the layout while the window is that narrow or narrower.
 - When the window grows past a layout rule's width, the layout you had before comes back.
+- Changes to the panes while a layout rule's layout is on screen are saved to that layout, with no Save needed.
+- Another layout picked while a layout rule holds stays until the window's size changes which rule holds.
 - Layout rules wait for a resize to settle and for the layout editor to close before they switch layouts.
 - `layout_rules` in config.toml and `nokkvi layout rule` take width, height, portrait and landscape conditions.
 - A pane's lock button in the layout editor keeps its width or height in pixels when the window resizes.
