@@ -865,6 +865,9 @@ impl Nokkvi {
         // Update playback and mode fields
         let prev_rate = self.playback.sample_rate;
         let prev_playing = self.playback.playing;
+        // Whether the transport was live (playing or paused) before this
+        // tick: only then was the lyrics layer drawn for the song before.
+        let transport_was_live = prev_playing || self.playback.paused;
         if position_is_current {
             self.playback.position = pos;
         }
@@ -1138,8 +1141,14 @@ impl Nokkvi {
                     // UI-timed off the crossfade duration (the engine's blend
                     // phase isn't surfaced to the UI); a hard swap when
                     // crossfade is off. Only a sheet on screen dissolves: in
-                    // Auto one hidden by Toggle Lyrics stays hidden.
-                    if self.settings.crossfade_enabled && self.lyrics_sheet_on_screen() {
+                    // Auto one hidden by Toggle Lyrics stays hidden, and so
+                    // does the sheet of a song that was not playing (a queue
+                    // restored at launch resolves its song's sheet while
+                    // stopped; parked, it faded over the next cover).
+                    if self.settings.crossfade_enabled
+                        && transport_was_live
+                        && self.lyrics_sheet_on_screen()
+                    {
                         let center = crate::widgets::lyrics_viewport::lyrics_center_pos();
                         let duration_ms =
                             self.settings.crossfade_duration_secs.saturating_mul(1000);

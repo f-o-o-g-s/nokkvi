@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file.
 
 - Fixed a rare crash when the window is resized or made fullscreen while a MilkDrop preset is loading.
 - Resizing the window while a MilkDrop preset loads can no longer leave the app frozen and not responding.
+- Playing something right after launch no longer shows the restored song's lyrics fading over the new cover.
 
 ### Removed
 

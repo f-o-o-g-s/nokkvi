@@ -93,6 +93,8 @@ fn seed_matched(app: &mut crate::Nokkvi, song_id: &str, doc: LrcDocument) {
     app.lyrics.doc = doc;
     app.lyrics.matched_song_id = Some(song_id.to_string());
     app.scrobble.current_song_id = Some(song_id.to_string());
+    // The song is playing: its sheet is on screen.
+    app.playback.playing = true;
 }
 
 #[test]
@@ -1208,6 +1210,39 @@ fn toggling_lyrics_off_drops_a_dissolve_in_flight() {
         app.lyrics.outgoing.is_none(),
         "switching lyrics off takes the dissolve with it"
     );
+}
+
+#[test]
+fn a_sheet_that_was_never_on_screen_does_not_dissolve_over_the_next_song() {
+    // A launch restores the queue stopped. Its song's sheet resolves on the
+    // Queue view, but the layer draws only while the transport runs, so that
+    // sheet was never on screen. Playing another album used to park it, and
+    // the restored song's lines faded over the new cover for the whole
+    // crossfade (12 s on the owner's setup, 2026-12-06).
+    let mut app = test_app();
+    seed_matched(&mut app, "song_1", timed_doc(&[1_000, 2_000]));
+    app.playback.playing = false;
+    app.playback.paused = false;
+    app.settings.crossfade_enabled = true;
+    app.settings.crossfade_duration_secs = 12;
+
+    let _ = app.handle_playback_state_updated(update_for("song_2", 0));
+    assert!(
+        app.lyrics.outgoing.is_none(),
+        "a sheet nobody saw has nothing to dissolve"
+    );
+    assert!(app.lyrics.doc.lines.is_empty(), "and it is cleared as ever");
+
+    // A paused song's sheet is on screen (the layer shows while paused), so
+    // it dissolves like a playing one's.
+    let mut app = test_app();
+    seed_matched(&mut app, "song_1", timed_doc(&[1_000, 2_000]));
+    app.playback.playing = true;
+    app.playback.paused = true;
+    app.settings.crossfade_enabled = true;
+    app.settings.crossfade_duration_secs = 12;
+    let _ = app.handle_playback_state_updated(update_for("song_2", 0));
+    assert!(app.lyrics.outgoing.is_some());
 }
 
 #[test]
