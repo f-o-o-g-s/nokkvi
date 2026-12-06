@@ -141,6 +141,70 @@ fn hint<'a>(content: Element<'a, Message>, label: &'static str) -> Element<'a, M
     .boxed()
 }
 
+/// The long side of a gap's dot in the editor (it runs along the gap).
+const GAP_DOT_LENGTH: f32 = 28.0;
+/// The short side of a gap's dot: the gap and a few pixels of each pane.
+const GAP_DOT_THICKNESS: f32 = 12.0;
+/// The length of the stroke a gap's dot shows: the line it stands for.
+const GAP_DOT_MARK: f32 = 14.0;
+
+/// The editor's dot on the gap of `split`: a pill along the gap with the
+/// line it draws as its mark, filled with the accent while the gap has a
+/// hairline. `across` is a gap that runs across (one pane over the other).
+fn gap_dot<'a>(split: pane_grid::Split, across: bool, on: bool) -> Element<'a, Message> {
+    let (ink, fill, edge) = if on {
+        (
+            theme::on_accent_fill(),
+            theme::accent_fill(),
+            theme::accent_fill(),
+        )
+    } else {
+        (theme::fg2(), theme::bg1(), theme::border())
+    };
+    let (width, height, mark_width, mark_height) = if across {
+        (GAP_DOT_LENGTH, GAP_DOT_THICKNESS, GAP_DOT_MARK, 2.0)
+    } else {
+        (GAP_DOT_THICKNESS, GAP_DOT_LENGTH, 2.0, GAP_DOT_MARK)
+    };
+    let mark = container(Space::new().width(mark_width).height(mark_height)).style(move |_theme| {
+        container::Style {
+            background: Some(ink.into()),
+            ..Default::default()
+        }
+    });
+    let dot = mouse_area(
+        HoverOverlay::new(
+            container(mark)
+                .width(Length::Fixed(width))
+                .height(Length::Fixed(height))
+                .center_x(Length::Fixed(width))
+                .center_y(Length::Fixed(height))
+                .style(move |_theme| container::Style {
+                    background: Some(fill.into()),
+                    border: iced::Border {
+                        color: edge,
+                        width: 1.0,
+                        radius: theme::ui_radius_pill(),
+                    },
+                    ..Default::default()
+                }),
+        )
+        .border_radius(theme::ui_radius_pill())
+        .on_accent_surface(on),
+    )
+    .on_press(Message::Layout(LayoutMessage::ToggleLine(split)))
+    .interaction(iced::mouse::Interaction::Pointer)
+    .boxed();
+    hint(
+        dot,
+        if on {
+            "Remove the line between these panes"
+        } else {
+            "Draw a line between these panes"
+        },
+    )
+}
+
 /// A title-bar icon button. `quarter_turn` draws the glyph rotated 90°
 /// clockwise (the split-right icon doubles as split-down).
 fn bar_button<'a>(
@@ -443,8 +507,23 @@ impl Nokkvi {
         } else {
             Space::new().width(Length::Fill).height(0.0).boxed()
         };
+        // The hairlines of the splits that have one, under the grid: its
+        // gaps are see-through, so the lines show there and nowhere else.
+        let grid_size = self.layout_grid_size();
+        let lines =
+            crate::widgets::pane_lines::pane_lines(self.pane_lines(grid_size), theme::border());
+        // The editor's dot on each gap, over the grid. Always a layer, so
+        // opening the editor moves no layer of the stack.
+        let dots = if editing {
+            self.gap_dots(grid_size)
+        } else {
+            Space::new()
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .boxed()
+        };
         // The gaps between the panes show this background.
-        let grid = container(grid)
+        let grid = container(stack![lines.boxed(), grid.boxed(), dots])
             .width(Length::Fill)
             .height(Length::Fill)
             .style(|_theme| container::Style {
@@ -455,6 +534,38 @@ impl Nokkvi {
             .width(Length::Fill)
             .height(Length::Fill)
             .boxed()
+    }
+
+    /// The editor's dot on every gap between two panes: a press draws a
+    /// hairline in that gap or takes it away (`LayoutMessage::ToggleLine`),
+    /// and the dot is lit while the gap has one. One layer the grid's size,
+    /// each dot centred on its gap.
+    fn gap_dots(&self, grid_size: iced::Size) -> Element<'_, Message> {
+        use crate::widgets::overflow_pin::OverflowPin;
+        let mut layer = iced::widget::Stack::<Element<'_, Message>>::new().push(
+            Space::new()
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .boxed(),
+        );
+        for (split, axis, gap) in self.pane_gaps(grid_size) {
+            let across = axis == pane_grid::Axis::Horizontal;
+            let (width, height) = if across {
+                (GAP_DOT_LENGTH, GAP_DOT_THICKNESS)
+            } else {
+                (GAP_DOT_THICKNESS, GAP_DOT_LENGTH)
+            };
+            let centre = gap.center();
+            layer = layer.push(
+                OverflowPin::new(gap_dot(split, across, self.layout.lines.contains(&split)))
+                    .position(iced::Point::new(
+                        (centre.x - width / 2.0).round(),
+                        (centre.y - height / 2.0).round(),
+                    ))
+                    .boxed(),
+            );
+        }
+        layer.boxed()
     }
 
     /// The items a Navigation pane lists: the tabs the bars draw and the

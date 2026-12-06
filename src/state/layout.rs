@@ -173,6 +173,9 @@ pub(crate) struct LayoutState {
     /// fit gives that side its pixels in place of the split's share, so a
     /// sidebar stays as wide as it was set whatever the window's size.
     pub fixed: std::collections::HashMap<pane_grid::Split, FixedSide>,
+    /// The splits that draw a hairline in their gap (`PaneNode::Split`'s
+    /// `line`): part of the layout, filled and written back like `fixed`.
+    pub lines: std::collections::HashSet<pane_grid::Split>,
     /// The panes a square side lock keeps off screen right now: the square
     /// would leave the other side too little room, so the pane has no size
     /// and draws nothing, as the views' artwork column steps aside in a
@@ -252,6 +255,7 @@ impl Default for LayoutState {
             grid: grid_from(&PaneLayout::default()),
             intent: std::collections::HashMap::new(),
             fixed: std::collections::HashMap::new(),
+            lines: std::collections::HashSet::new(),
             collapsed: Vec::new(),
             uncollapsed: false,
             stacks: BTreeMap::new(),
@@ -301,15 +305,19 @@ fn grid_from(layout: &PaneLayout) -> pane_grid::State<PanelKind> {
     pane_grid::State::with_configuration(configuration_of(layout.root()))
 }
 
-/// The fixed sides of `node`'s splits, keyed by the id the grid gave each:
-/// `grid` is the tree built from `node`, so the two have one shape.
-fn collect_fixed(
+/// The fixed sides and the hairlines of `node`'s splits, keyed by the id
+/// the grid gave each: `grid` is the tree built from `node`, so the two have
+/// one shape.
+fn collect_split_marks(
     node: &PaneNode,
     grid: &Node,
-    out: &mut std::collections::HashMap<pane_grid::Split, FixedSide>,
+    fixed_out: &mut std::collections::HashMap<pane_grid::Split, FixedSide>,
+    lines_out: &mut std::collections::HashSet<pane_grid::Split>,
 ) {
     if let (
-        PaneNode::Split { fixed, a, b, .. },
+        PaneNode::Split {
+            fixed, line, a, b, ..
+        },
         Node::Split {
             id,
             a: grid_a,
@@ -319,10 +327,13 @@ fn collect_fixed(
     ) = (node, grid)
     {
         if let Some(side) = fixed {
-            out.insert(*id, *side);
+            fixed_out.insert(*id, *side);
         }
-        collect_fixed(a, grid_a, out);
-        collect_fixed(b, grid_b, out);
+        if *line {
+            lines_out.insert(*id);
+        }
+        collect_split_marks(a, grid_a, fixed_out, lines_out);
+        collect_split_marks(b, grid_b, fixed_out, lines_out);
     }
 }
 
@@ -346,9 +357,15 @@ impl LayoutState {
         self.intent.clear();
         self.sync_intent();
         // The grid is the layout's own tree: walk the two together to give
-        // each fixed side its split's id.
+        // each fixed side and each hairline its split's id.
         self.fixed.clear();
-        collect_fixed(layout.root(), self.grid.layout(), &mut self.fixed);
+        self.lines.clear();
+        collect_split_marks(
+            layout.root(),
+            self.grid.layout(),
+            &mut self.fixed,
+            &mut self.lines,
+        );
         // A stack's pane is the one showing one of its tabs (a panel is in
         // the layout once, so there is one such pane).
         let mut stacks = Vec::new();
@@ -403,6 +420,8 @@ impl LayoutState {
             .retain(|id, _| splits.iter().any(|(split, _)| split == id));
         self.fixed
             .retain(|id, _| splits.iter().any(|(split, _)| split == id));
+        self.lines
+            .retain(|id| splits.iter().any(|(split, _)| split == id));
         for (id, ratio) in splits {
             self.intent.entry(id).or_insert(ratio);
         }
@@ -435,6 +454,7 @@ impl LayoutState {
                 // What the user set, not what this window squeezed it to.
                 ratio: self.intent.get(id).copied().unwrap_or(*ratio),
                 fixed: self.fixed.get(id).copied(),
+                line: self.lines.contains(id),
                 a: Box::new(self.node_of(a)),
                 b: Box::new(self.node_of(b)),
             },

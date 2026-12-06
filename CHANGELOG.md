@@ -143,6 +143,8 @@ All notable changes to this project will be documented in this file.
 - The layout editor's bar sets where the navigation is (Top, Side or None), so hiding it needs no trip to Settings.
 - In the layout editor, the top navigation's handle has a Hide button.
 - Split right and Split down on the player bar's handle turn the bar into a pane with a new pane beside or under it.
+- In the layout editor, a dot on the gap between two panes draws a hairline in that gap, and a second press removes it.
+- A written layout draws that hairline with a trailing `line`, as in `col(10, navigation, main, line)`.
 
 ### Changed
 - The mini player is now its own Player Bar Style setting, no longer a choice of Metadata Strip.

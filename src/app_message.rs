@@ -1211,6 +1211,9 @@ pub enum LayoutMessage {
     /// as it is wide above or below it), stepping aside where that leaves
     /// the sibling too little room, or let it follow its share again.
     ToggleSquare(iced::widget::pane_grid::Pane),
+    /// The dot on a gap between two panes, in the editor: draw a hairline
+    /// in that gap, or stop drawing it.
+    ToggleLine(iced::widget::pane_grid::Split),
     /// A saved layout's size toggle in the editor: use it while the window
     /// is as narrow as it is now or narrower, or stop doing so.
     ToggleAutoWidth(String),

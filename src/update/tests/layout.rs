@@ -5732,3 +5732,94 @@ fn a_navigation_pane_leaves_the_docked_bars_their_own_menu_button() {
     // The top bar has the button, pane or no pane: the bar never did.
     assert!(!app.bar_has_app_menu());
 }
+
+// ============================================================================
+// A hairline in the gap between two panes
+// ============================================================================
+
+/// The split `kind`'s pane is a side of.
+fn parent_split(app: &crate::Nokkvi, kind: PanelKind) -> iced::widget::pane_grid::Split {
+    app.pane_parent_split(pane(app, kind)).unwrap().0
+}
+
+#[test]
+fn the_dot_on_a_gap_draws_a_hairline_there_and_takes_it_away_again() {
+    let mut app = app_with_layout(View::Albums, "col(10, navigation, row(60, main, queue))");
+    assert!(app.pane_lines(app.layout_grid_size()).is_empty());
+
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    let under_nav = parent_split(&app, PanelKind::Navigation);
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleLine(under_nav)));
+    // Saved with the layout, on the split it was set on.
+    assert_eq!(
+        app.settings.pane_layout,
+        "col(10, navigation, row(60, main, queue), line)"
+    );
+
+    // One line, in the gap under the Navigation pane, as wide as the grid.
+    let grid = app.layout_grid_size();
+    let nav = app.layout.regions(grid)[&pane(&app, PanelKind::Navigation)];
+    let lines = app.pane_lines(grid);
+    assert_eq!(lines.len(), 1);
+    let line = lines[0];
+    assert_eq!(line.height, 1.0);
+    assert_eq!(line.width, grid.width);
+    assert!(line.y >= nav.y + nav.height);
+    assert!(line.y + line.height <= nav.y + nav.height + PANE_SPACING);
+
+    // Pressed again, the line goes.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleLine(under_nav)));
+    assert_eq!(
+        app.settings.pane_layout,
+        "col(10, navigation, row(60, main, queue))"
+    );
+    assert!(app.pane_lines(app.layout_grid_size()).is_empty());
+}
+
+#[test]
+fn a_saved_hairline_is_drawn_and_survives_an_edit_beside_it() {
+    let mut app = app_with_layout(
+        View::Albums,
+        "col(10, navigation, row(60, main, queue, line), line)",
+    );
+    let grid = app.layout_grid_size();
+    let lines = app.pane_lines(grid);
+    assert_eq!(lines.len(), 2);
+    // One runs across (under the navigation), one down (beside the queue).
+    assert!(lines.iter().any(|line| line.height == 1.0));
+    let down = lines.iter().find(|line| line.width == 1.0).unwrap();
+    let main = app.layout.regions(grid)[&pane(&app, PanelKind::Main)];
+    assert_eq!(down.height, main.height);
+    assert!(down.x >= main.x + main.width);
+
+    // Splitting a pane keeps the lines the layout had.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    let _ = app.update(Message::Layout(LayoutMessage::Split(
+        pane(&app, PanelKind::View(PaneView::Queue)),
+        SplitAxis::Column,
+    )));
+    assert_eq!(app.settings.pane_layout.matches("line").count(), 2);
+
+    // Closing the Navigation pane takes its split, and the line, with it.
+    let _ = app.update(Message::Layout(LayoutMessage::Close(pane(
+        &app,
+        PanelKind::Navigation,
+    ))));
+    assert_eq!(app.settings.pane_layout.matches("line").count(), 1);
+}
+
+#[test]
+fn a_square_pane_that_stepped_aside_takes_its_gaps_hairline_with_it() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, "row(-square, main, cover, line)");
+    let _ = app.update(Message::WindowResized(1600.0, 700.0));
+    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert_eq!(app.pane_lines(app.layout_grid_size()).len(), 1);
+
+    // Too narrow for the square: the cover is not drawn, so nothing is
+    // left for the line to divide.
+    let _ = app.update(Message::WindowResized(900.0, 700.0));
+    assert!(app.layout_active());
+    assert!(!app.panel_on_screen(PanelKind::Cover));
+    assert!(app.pane_lines(app.layout_grid_size()).is_empty());
+}

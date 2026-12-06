@@ -432,6 +432,11 @@ pub enum PaneNode {
         ratio: f32,
         /// One side kept at a pixel size, in place of the shares.
         fixed: Option<FixedSide>,
+        /// Whether a hairline is drawn in the gap between the two sides
+        /// (spec: a trailing `line`, as in `col(10, navigation, main, line)`).
+        /// The line belongs to the gap, not to either pane, so two
+        /// neighbours never draw one each, and it takes no room.
+        line: bool,
         a: Box<PaneNode>,
         b: Box<PaneNode>,
     },
@@ -454,6 +459,7 @@ impl PaneNode {
             axis,
             ratio,
             fixed: None,
+            line: false,
             a: Box::new(a),
             b: Box::new(b),
         }
@@ -550,6 +556,7 @@ impl PaneNode {
             axis: SplitAxis::Column,
             ratio,
             fixed: Some(FixedSide::px(first, px)),
+            line: false,
             a: Box::new(a),
             b: Box::new(b),
         }
@@ -634,6 +641,7 @@ impl PaneNode {
                 axis,
                 ratio,
                 fixed,
+                line,
                 a,
                 b,
             } => {
@@ -657,6 +665,9 @@ impl PaneNode {
                 a.write_spec(out, chrome);
                 out.push_str(", ");
                 b.write_spec(out, chrome);
+                if *line {
+                    out.push_str(", line");
+                }
                 out.push(')');
             }
         }
@@ -917,6 +928,7 @@ impl PaneLayout {
                     axis: SplitAxis::Column,
                     ratio: 0.5,
                     fixed: Some(FixedSide::px(true, bar_px)),
+                    line: false,
                     a: Box::new(bar),
                     b: Box::new(empty),
                 },
@@ -1388,6 +1400,7 @@ impl<'a> Parser<'a> {
                 let a = self.node()?;
                 self.expect(',', "a comma")?;
                 let b = self.node()?;
+                let line = self.split_line()?;
                 self.expect(')', "a closing bracket")?;
                 self.split_depth -= 1;
                 self.depth -= 1;
@@ -1395,6 +1408,7 @@ impl<'a> Parser<'a> {
                     axis,
                     ratio,
                     fixed,
+                    line,
                     a: Box::new(a),
                     b: Box::new(b),
                 })
@@ -1402,6 +1416,26 @@ impl<'a> Parser<'a> {
             None => PanelKind::from_key(word)
                 .map(PaneNode::Leaf)
                 .ok_or_else(|| PaneLayoutError::UnknownPanel(word.to_string())),
+        }
+    }
+
+    /// A split's trailing `, line` (a hairline in its gap), after its
+    /// second side: `true` when it is there. Anything else after a comma
+    /// is an error, since a split has two sides.
+    fn split_line(&mut self) -> Result<bool, PaneLayoutError> {
+        self.skip_space();
+        if !self.text[self.pos..].starts_with(',') {
+            return Ok(false);
+        }
+        self.pos += 1;
+        let at = self.pos;
+        if self.word().eq_ignore_ascii_case("line") {
+            Ok(true)
+        } else {
+            Err(PaneLayoutError::Syntax {
+                at,
+                expected: "the word line",
+            })
         }
     }
 
@@ -2030,6 +2064,37 @@ mod tests {
             "row(30, cover, tabs(queue, albums))",
             "row(30, cover, main)"
         ));
+    }
+
+    #[test]
+    fn a_split_draws_a_hairline_in_its_gap() {
+        for spec in [
+            "col(10, navigation, main, line)",
+            "row(-square, col(10, navigation, main, line), cover)",
+            "row(300px, queue, col(80, main, seek-bar, line), line)",
+            "col(40, tabs(lyrics, *cover), queue, line)",
+        ] {
+            assert_eq!(PaneLayout::parse(spec).unwrap().to_spec(), spec, "{spec}");
+        }
+        let layout = PaneLayout::parse("col(10, navigation, main ,  LINE )").unwrap();
+        assert_eq!(layout.to_spec(), "col(10, navigation, main, line)");
+        let PaneNode::Split { line, .. } = layout.root() else {
+            panic!("a split");
+        };
+        assert!(*line);
+        // A plain split draws none.
+        let PaneNode::Split { line, .. } = PaneLayout::parse("row(60, main, queue)")
+            .unwrap()
+            .root()
+            .clone()
+        else {
+            panic!("a split");
+        };
+        assert!(!line);
+        // A split has two sides: a third is not taken for a line.
+        assert!(PaneLayout::parse("row(60, main, queue, cover)").is_err());
+        assert!(PaneLayout::parse("row(60, main, queue, )").is_err());
+        assert!(PaneLayout::parse("row(60, main, queue, line, line)").is_err());
     }
 
     #[test]

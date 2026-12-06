@@ -28,7 +28,7 @@ use crate::{
     app_message::{LayoutMessage, Message},
     state::{
         AUTO_LAYOUT_SETTLE, Carried, EDIT_BANNER_HEIGHT, FOCUS_RING_LINGER, PANE_BODY_MIN,
-        PANE_MIN_SIZE, PANE_SPACING, PANE_TITLE_HEIGHT, PaneBox, STALE_LOAD_WINDOW,
+        PANE_GRID_MIN, PANE_MIN_SIZE, PANE_SPACING, PANE_TITLE_HEIGHT, PaneBox, STALE_LOAD_WINDOW,
         TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE, pane_view_of, view_of,
     },
     theme,
@@ -211,6 +211,13 @@ pub(crate) enum SideNavPlace {
 /// The least height of a Track Info pane: its three lines and the format
 /// at their smallest.
 const TRACK_INFO_MIN_HEIGHT: f32 = 72.0;
+/// How thick a split's hairline is.
+pub(crate) const PANE_LINE: f32 = 1.0;
+/// How far into the gap between two panes the hairline sits: a whole pixel,
+/// so the line stays sharp, and as near the gap's middle as one gets.
+pub(crate) const PANE_LINE_INSET: f32 = 1.0;
+const _: () = assert!(PANE_LINE_INSET + PANE_LINE <= PANE_SPACING);
+
 /// The least a Seek Bar pane is tall: one row of the Metadata Strip, so the
 /// two can be the same thin band. The bar is then as tall as the mini
 /// player's scrub, which every Seekbar Style draws at.
@@ -2511,6 +2518,17 @@ impl Nokkvi {
                 }
                 Task::none()
             }
+            LayoutMessage::ToggleLine(split) => {
+                // Only a split the grid has: a dot pressed as its pane
+                // closed names one that is gone.
+                if !self.layout.lines.remove(&split)
+                    && self.layout.grid.layout().splits().any(|id| *id == split)
+                {
+                    let _ = self.layout.lines.insert(split);
+                }
+                self.persist_pane_layout();
+                Task::none()
+            }
             LayoutMessage::ToggleAutoWidth(name) => {
                 self.toggle_auto_width(&name);
                 Task::none()
@@ -2835,6 +2853,63 @@ impl Nokkvi {
             find(a, pane).or_else(|| find(b, pane))
         }
         find(self.layout.grid.layout(), pane)
+    }
+
+    /// The gap of every split of the grid, in a grid `size`: the strip
+    /// `PANE_SPACING` thick between the split's two sides, and whether it
+    /// runs across (`Axis::Horizontal`: one side over the other) or down.
+    /// A split with a side a square lock keeps off screen is left out: its
+    /// gap sits at the split's far edge with nothing on the other side.
+    pub(crate) fn pane_gaps(&self, size: iced::Size) -> Vec<(pane_grid::Split, Axis, Rectangle)> {
+        fn hidden(node: &pane_grid::Node, collapsed: &[Pane], out: &mut Vec<pane_grid::Split>) {
+            if let pane_grid::Node::Split { id, a, b, .. } = node {
+                let gone = |side: &pane_grid::Node| matches!(side, pane_grid::Node::Pane(pane) if collapsed.contains(pane));
+                if gone(a) || gone(b) {
+                    out.push(*id);
+                }
+                hidden(a, collapsed, out);
+                hidden(b, collapsed, out);
+            }
+        }
+        let layout = self.layout.grid.layout();
+        let mut gone = Vec::new();
+        hidden(layout, &self.layout.collapsed, &mut gone);
+        layout
+            .split_regions(PANE_SPACING, PANE_GRID_MIN, size)
+            .into_iter()
+            .filter(|(split, _)| !gone.contains(split))
+            .map(|(split, (axis, region, ratio))| {
+                (
+                    split,
+                    axis,
+                    axis.split_line_bounds(region, ratio, PANE_SPACING),
+                )
+            })
+            .collect()
+    }
+
+    /// The hairlines the layout draws in a grid `size`: one rectangle
+    /// `PANE_LINE` thick for each split that has a line
+    /// (`LayoutState::lines`), `PANE_LINE_INSET` into that split's gap. The
+    /// line is the gap's, so it takes no room from either pane and two
+    /// neighbours never draw one each.
+    pub(crate) fn pane_lines(&self, size: iced::Size) -> Vec<Rectangle> {
+        self.pane_gaps(size)
+            .into_iter()
+            .filter(|(split, ..)| self.layout.lines.contains(split))
+            .map(|(_, axis, gap)| match axis {
+                Axis::Horizontal => Rectangle {
+                    y: gap.y + PANE_LINE_INSET,
+                    height: PANE_LINE,
+                    ..gap
+                },
+                Axis::Vertical => Rectangle {
+                    x: gap.x + PANE_LINE_INSET,
+                    width: PANE_LINE,
+                    ..gap
+                },
+            })
+            .collect()
     }
 
     /// Whether `pane` is kept at a pixel size by its split
