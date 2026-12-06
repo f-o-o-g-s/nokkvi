@@ -57,7 +57,9 @@ define_settings! {
             ui_meta: {
                 label: "Navigation Layout",
                 category: "Layout",
-                subtitle: Some("Top bar tabs, vertical sidebar, or no navigation chrome"),
+                subtitle: Some(
+                    "Top bar tabs, vertical sidebar, or no navigation chrome. A Navigation pane in the layout takes the bar's place",
+                ),
                 default: "Top",
                 options: NavLayout::LABELS,
                 read_field: |d| d.nav_layout.as_ref(),

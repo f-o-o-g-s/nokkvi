@@ -1074,7 +1074,12 @@ impl Nokkvi {
     /// of the Settings row's choices, whether it is the one in force, and
     /// what picking it sends. The navigation is hidden (None) and brought
     /// back here, so arranging the panes never needs the Settings view.
+    /// Empty while a pane shows the Navigation panel: that pane is the
+    /// navigation (`grid_nav_layout`), so no choice would move anything.
     pub(crate) fn editor_nav_choices(&self) -> Vec<(&'static str, bool, Message)> {
+        if self.layout.has(PanelKind::Navigation) {
+            return Vec::new();
+        }
         let now = self.pane_setting_now(PaneSetting::NavLayout);
         Self::pane_setting_choices(PaneSetting::NavLayout)
             .iter()
@@ -2071,18 +2076,24 @@ fn layout_edit_banner<'a>(
     .spacing(8)
     .align_y(Alignment::Center);
     // Where the navigation is (the Settings row's choices): None hides it,
-    // which a layout with a Navigation pane, or none at all, wants.
-    let mut navigation = row![
-        text("Navigation")
-            .size(11.0)
-            .font(theme::ui_font())
-            .color(theme::fg3()),
-    ]
-    .spacing(4)
-    .align_y(Alignment::Center);
-    for (label, active, message) in nav_choices {
-        navigation = navigation.push(chip(None, label, active, false, message));
-    }
+    // which a blank canvas wants. No choices, no group: a Navigation pane
+    // is the navigation, and nothing is left to place.
+    let navigation: Element<'a, Message> = if nav_choices.is_empty() {
+        iced::widget::void().boxed()
+    } else {
+        let mut navigation = row![
+            text("Navigation")
+                .size(11.0)
+                .font(theme::ui_font())
+                .color(theme::fg3()),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center);
+        for (label, active, message) in nav_choices {
+            navigation = navigation.push(chip(None, label, active, false, message));
+        }
+        navigation.boxed()
+    };
     // The line on how to edit makes way for the user's own layouts, and
     // for the layouts' chips in a window with little room for them.
     let how: Element<'a, Message> = if saved.is_empty() && roomy {

@@ -114,8 +114,9 @@ pub enum PanelKind {
     PlayerBar,
     /// The navigation as a pane's panel: the tabs the bars show (and the
     /// Harbour button), laid out to fit the pane, a row in a wide one and a
-    /// list in a tall one, at the pane's size. It is one more way to switch
-    /// views; the docked navigation follows the Nav Layout setting as ever.
+    /// list in a tall one, at the pane's size. While a pane shows it, no
+    /// docked navigation is drawn: the top bar or the sidebar the Nav
+    /// Layout setting names is back wherever the panes are not.
     Navigation,
     /// Nothing yet: the pane draws a picker.
     Empty,

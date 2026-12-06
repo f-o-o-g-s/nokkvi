@@ -2443,7 +2443,7 @@ mod mini_player_layout_tests {
         let (on_bar, with_bar_place) = (show_player_bar_strip(), player_bar_height());
         set_track_info_display(TrackInfoDisplay::TopBarUnder);
         let (in_top_chrome, with_top_place, still_mini) = (
-            top_strip_row_mode(),
+            top_strip_row_mode(crate::theme::is_top_nav()),
             player_bar_height(),
             crate::theme::is_mini_player(),
         );

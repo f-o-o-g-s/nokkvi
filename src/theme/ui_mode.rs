@@ -33,6 +33,9 @@ pub(super) struct UiModeFlags {
     pub(super) seek_in_pane: AtomicBool,
     /// Navigation layout (`NavLayout` discriminant: Top / Side / None)
     pub(super) nav_layout: AtomicU8,
+    /// Whether a pane of the layout draws the navigation right now, so no
+    /// docked bar does (see [`nav_in_pane`])
+    pub(super) nav_in_pane: AtomicBool,
     /// Navigation display (`NavDisplayMode` discriminant)
     pub(super) nav_display_mode: AtomicU8,
     /// Target row height for slot lists (`SlotRowHeight` discriminant)
@@ -132,6 +135,7 @@ pub(super) static UI_MODE: UiModeFlags = UiModeFlags {
     player_bar_style: AtomicU8::new(PlayerBarStyle::Standard as u8),
     seek_in_pane: AtomicBool::new(false),
     nav_layout: AtomicU8::new(NavLayout::Top as u8),
+    nav_in_pane: AtomicBool::new(false),
     nav_display_mode: AtomicU8::new(NavDisplayMode::TextOnly as u8),
     slot_row_height: AtomicU8::new(SlotRowHeight::Default as u8),
     opacity_gradient: AtomicBool::new(true),
@@ -281,14 +285,17 @@ pub(crate) fn player_bar_strip_mode_edge() -> Option<PlayerBarStripEdge> {
 }
 
 /// Whether the strip mode puts a strip row in the top chrome (under the top
-/// nav bar, or above the content beside a sidebar), whether or not a pane
-/// has taken the strip. The grid-side twin of [`show_top_bar_strip`] and
-/// [`show_top_bar_under_strip`].
+/// nav bar, or above the content where there is none), whether or not a
+/// pane has taken the strip, for a navigation that is the top bar
+/// (`top_nav`) or is not. The grid-side twin of [`show_top_bar_strip`] and
+/// [`show_top_bar_under_strip`]: the pane grid is measured with the strip
+/// host and the navigation it will have once it is drawn
+/// (`Nokkvi::grid_nav_layout`), never with what is drawn right now.
 #[inline]
-pub(crate) fn top_strip_row_mode() -> bool {
+pub(crate) fn top_strip_row_mode(top_nav: bool) -> bool {
     match track_info_display() {
         TrackInfoDisplay::TopBarUnder => true,
-        TrackInfoDisplay::TopBar => !is_top_nav(),
+        TrackInfoDisplay::TopBar => !top_nav,
         TrackInfoDisplay::Off
         | TrackInfoDisplay::PlayerBar
         | TrackInfoDisplay::PlayerBarAbove
@@ -373,32 +380,40 @@ atomic_u8_enum! {
     } default Top
 }
 
-/// Returns true if side navigation layout is active
+/// Returns true if the sidebar is drawn: the Nav Layout setting says Side
+/// and no pane of the layout draws the navigation ([`nav_in_pane`]).
 #[inline]
 pub(crate) fn is_side_nav() -> bool {
-    UI_MODE.nav_layout.load(Ordering::Relaxed) == NavLayout::Side as u8
+    nav_layout() == NavLayout::Side && !nav_in_pane()
 }
 
-/// Returns true if the minimalist (no-chrome) layout is active
+/// Returns true if no navigation bar is drawn: the Nav Layout setting says
+/// None (the minimalist layout), or a pane of the layout draws the
+/// navigation ([`nav_in_pane`]).
 #[inline]
 pub(crate) fn is_none_nav() -> bool {
-    UI_MODE.nav_layout.load(Ordering::Relaxed) == NavLayout::None as u8
+    nav_layout() == NavLayout::None || nav_in_pane()
 }
 
-/// Returns true if the top-bar navigation layout is active (the default)
+/// Returns true if the top bar is drawn: the Nav Layout setting says Top
+/// (the default) and no pane of the layout draws the navigation
+/// ([`nav_in_pane`]).
 #[inline]
 pub(crate) fn is_top_nav() -> bool {
-    UI_MODE.nav_layout.load(Ordering::Relaxed) == NavLayout::Top as u8
+    nav_layout() == NavLayout::Top && !nav_in_pane()
 }
 
-/// Current navigation layout — bytes round-trip through `NavLayout::from_u8`
-/// (unknown bytes fall back to `Top`, the declared default; see the
-/// `atomic_u8_enum!` macro's defensive-fallback contract).
+/// The Nav Layout SETTING, whatever is drawn. Bytes round-trip through
+/// `NavLayout::from_u8` (unknown bytes fall back to `Top`, the declared
+/// default; see the `atomic_u8_enum!` macro's defensive-fallback contract).
 ///
-/// Layout code asks `is_top_nav()` / `is_side_nav()` / `is_none_nav()`; the
-/// enum-shaped reader is for what names the variant: the layout editor's
-/// Navigation choices (`PaneSetting::NavLayout`), and chrome-math tests
-/// saving and restoring it in a single hop.
+/// What is drawn asks `is_top_nav()` / `is_side_nav()` / `is_none_nav()`,
+/// which a Navigation pane on screen overrides. This reader is for what
+/// names the setting itself (the Settings row, the layout editor's
+/// Navigation choices), for the pane grid's own measure
+/// (`Nokkvi::grid_nav_layout`, which must not depend on whether the panes
+/// are drawn), and for chrome-math tests saving and restoring it in a
+/// single hop.
 #[inline]
 pub(crate) fn nav_layout() -> NavLayout {
     NavLayout::from_u8(UI_MODE.nav_layout.load(Ordering::Relaxed))
@@ -409,6 +424,23 @@ pub(crate) fn nav_layout() -> NavLayout {
 pub(crate) fn set_nav_layout(layout: NavLayout) {
     UI_MODE.nav_layout.store(layout.to_u8(), Ordering::Relaxed);
     debug!(" Nav layout changed: nav_layout={}", layout);
+}
+
+/// Whether a pane of the pane layout draws the navigation right now (its
+/// Navigation panel is on screen, ui-layout.md). The navigation is drawn in
+/// one place, so the top bar and the sidebar are then gone whatever the Nav
+/// Layout setting says: `is_top_nav()` and `is_side_nav()` answer no and
+/// `is_none_nav()` yes, and everything built on them follows.
+#[inline]
+pub(crate) fn nav_in_pane() -> bool {
+    UI_MODE.nav_in_pane.load(Ordering::Relaxed)
+}
+
+/// Say whether a pane draws the navigation. `Nokkvi::sync_nav_host` is the
+/// one caller: it knows when the panel's pane is on screen.
+#[inline]
+pub(crate) fn set_nav_in_pane(in_pane: bool) {
+    UI_MODE.nav_in_pane.store(in_pane, Ordering::Relaxed);
 }
 
 // ============================================================================

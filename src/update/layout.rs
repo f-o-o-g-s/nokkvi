@@ -20,6 +20,7 @@ use nokkvi_data::types::{
         Chrome, ChromeDock, ChromeEdge, FixedSide, LayoutRules, MAX_PANES, PaneLayout, PaneView,
         PanelKind, SIDE_NAV_KEY, SavedLayouts, SideDock, SideEdge, SplitAxis,
     },
+    player_settings::NavLayout,
 };
 use tracing::{debug, warn};
 
@@ -473,7 +474,7 @@ impl Nokkvi {
                 (most.0.max(each.0), most.1.max(each.1))
             });
         let handle = |chrome: Chrome| {
-            if editor && Self::chrome_movable(chrome) {
+            if editor && self.chrome_movable(chrome) {
                 PANE_TITLE_HEIGHT
             } else {
                 0.0
@@ -775,10 +776,12 @@ impl Nokkvi {
     /// navigation is not a sidebar. Like [`Self::grid_chrome_place`], the
     /// grid's own geometry is built on this.
     fn grid_side_nav_place(&self) -> Option<SideNavPlace> {
-        if !crate::theme::is_side_nav() {
-            return None;
-        }
-        Some(match self.layout.chrome.side_nav {
+        (self.grid_nav_layout() == NavLayout::Side).then(|| self.side_dock_place())
+    }
+
+    /// Where the layout docks the sidebar, whether or not there is one.
+    fn side_dock_place(&self) -> SideNavPlace {
+        match self.layout.chrome.side_nav {
             SideDock::Window(edge) => SideNavPlace::Window(edge),
             // A dock on a panel the panes do not hold is settled by
             // `pane_layout_changed`; until then the sidebar is at home.
@@ -788,7 +791,22 @@ impl Nokkvi {
                 .map_or(SideNavPlace::Window(SideEdge::Left), |pane| {
                     SideNavPlace::Pane(pane, edge)
                 }),
-        })
+        }
+    }
+
+    /// The navigation the pane grid is measured with: the Nav Layout
+    /// setting, or none while a pane shows the Navigation panel, which then
+    /// IS the navigation (a tab of it that is not up is not). Whether or not
+    /// the grid is what is drawn right now: [`Self::layout_fits`] decides
+    /// that from this, so it reads the setting and the panes, never
+    /// `theme::is_top_nav()` and its kin, which follow what is drawn
+    /// ([`Self::sync_nav_host`]).
+    pub(crate) fn grid_nav_layout(&self) -> NavLayout {
+        if self.layout.has(PanelKind::Navigation) {
+            NavLayout::None
+        } else {
+            theme::nav_layout()
+        }
     }
 
     /// Whether the sidebar takes its width from the window: it is the
@@ -796,25 +814,36 @@ impl Nokkvi {
     /// drawn (it is then at home, along the left edge). Whatever the screen,
     /// as `content_pane_width` always was.
     pub(crate) fn side_nav_on_window(&self) -> bool {
+        if theme::nav_layout() != NavLayout::Side {
+            return false;
+        }
         match self.grid_side_nav_place() {
-            None => false,
             Some(SideNavPlace::Window(_)) => true,
-            Some(SideNavPlace::Pane(..)) => !self.layout_active(),
+            // A sidebar on a pane, or one a Navigation pane replaces, is
+            // along the window's edge wherever the panes are not drawn.
+            Some(SideNavPlace::Pane(..)) | None => !self.layout_active(),
         }
     }
 
     /// Where the sidebar is drawn right now; `None` when none is (another
     /// nav layout, Theater Mode, the login screen).
     pub(crate) fn side_nav_place(&self) -> Option<SideNavPlace> {
-        if self.screen != crate::Screen::Home || self.theater.active {
+        if self.screen != crate::Screen::Home
+            || self.theater.active
+            || theme::nav_layout() != NavLayout::Side
+        {
             return None;
         }
-        match self.grid_side_nav_place()? {
-            SideNavPlace::Pane(..) if !self.layout_active() => {
-                Some(SideNavPlace::Window(SideEdge::Left))
-            }
-            place @ (SideNavPlace::Window(_) | SideNavPlace::Pane(..)) => Some(place),
+        if self.layout_active() {
+            // None where a Navigation pane is the navigation.
+            return self.grid_side_nav_place();
         }
+        // The panes are not drawn: a sidebar on one of them is at home, and
+        // one a Navigation pane replaces is back where it is docked.
+        Some(match self.side_dock_place() {
+            SideNavPlace::Pane(..) => SideNavPlace::Window(SideEdge::Left),
+            place @ SideNavPlace::Window(_) => place,
+        })
     }
 
     /// Whether the navigation is docked on the far edge of what it sits on:
@@ -934,10 +963,12 @@ impl Nokkvi {
     /// Whether the layout can move `chrome`. The navigation moves only as
     /// the top bar: the sidebar and the no-nav layout stay what Settings
     /// says (their strip row stays along the window's top edge).
-    pub(crate) fn chrome_movable(chrome: Chrome) -> bool {
+    pub(crate) fn chrome_movable(&self, chrome: Chrome) -> bool {
         match chrome {
             Chrome::PlayerBar => true,
-            Chrome::NavBar => crate::theme::is_top_nav(),
+            // The grid's own answer: a top bar a Navigation pane replaces is
+            // no bar to move, drawn right now or not.
+            Chrome::NavBar => self.grid_nav_layout() == NavLayout::Top,
         }
     }
 
@@ -957,6 +988,26 @@ impl Nokkvi {
     /// The grid's fit is measured with this one, so whether the panes fit
     /// never depends on whether they are drawn.
     fn grid_chrome_height(&self, chrome: Chrome) -> f32 {
+        // The top chrome is measured whole from the grid's own navigation
+        // and strip host: a Navigation pane replaces the top bar, and what
+        // is drawn right now (`chrome_height`) has the bar back wherever
+        // the panes are not.
+        if chrome == Chrome::NavBar {
+            let top_nav = self.grid_nav_layout() == NavLayout::Top;
+            let nav = if top_nav {
+                theme::nav_bar_height()
+            } else {
+                0.0
+            };
+            let strip = if theme::top_strip_row_mode(top_nav)
+                && !self.layout.has(PanelKind::MetadataStrip)
+            {
+                STRIP_HEIGHT_WITH_SEPARATOR
+            } else {
+                0.0
+            };
+            return nav + strip;
+        }
         let height = Self::chrome_height(chrome);
         let strip = if !self.layout.has(PanelKind::MetadataStrip) || theme::strip_in_pane() {
             0.0
@@ -965,7 +1016,6 @@ impl Nokkvi {
                 Chrome::PlayerBar if theme::player_bar_strip_mode_edge().is_some() => {
                     crate::widgets::player_bar::PLAYER_BAR_STRIP_EXTENT
                 }
-                Chrome::NavBar if theme::top_strip_row_mode() => STRIP_HEIGHT_WITH_SEPARATOR,
                 Chrome::PlayerBar | Chrome::NavBar => 0.0,
             }
         };
@@ -1060,17 +1110,30 @@ impl Nokkvi {
     /// pane is drawn, and has it back wherever the panes are not (Settings,
     /// Theater Mode, a window too small for them): the owner's None layout
     /// with a Navigation pane beside a player bar pane drew the menu twice
-    /// (2026-12-05). Read from this app's own panes, not a theme global:
-    /// most tests that build a Navigation pane hold no theme lock.
+    /// (2026-12-05). The setting, not `is_none_nav()`: that one is true
+    /// under a Navigation pane too, which has the button.
     pub(crate) fn bar_has_app_menu(&self) -> bool {
-        theme::is_none_nav() && !self.nav_pane_drawn()
+        theme::nav_layout() == NavLayout::None && !self.nav_pane_drawn()
     }
 
-    /// Settle what follows a Navigation pane coming on screen or leaving
-    /// it, by the Metadata Strip's rule ([`Self::sync_strip_host`]): the
-    /// bar's own menu closes with its button, and the bar's modes are
-    /// folded again for the button's room. Returns whether the pane came or
-    /// went; no bar changes height with it.
+    /// Tell the bars whether a pane draws the navigation
+    /// (`theme::nav_in_pane`), by the Metadata Strip's rule
+    /// ([`Self::sync_strip_host`]): the navigation is drawn in one place,
+    /// so while a Navigation pane is on screen the top bar and the sidebar
+    /// are gone, whatever Nav Layout says, and the one the setting names is
+    /// back wherever the panes are not drawn (Settings, the playlist
+    /// editor, a window too small for them, Theater Mode, the login
+    /// screen, the panel behind another tab). The owner's ask, 2026-12-05:
+    /// a layout with a Navigation pane drew two navigations until Nav
+    /// Layout was set to None by hand. A docked bar's open menu closes with
+    /// its button, and the player bar's modes are folded again for the
+    /// room its own menu button takes or leaves. Returns whether the pane
+    /// came or went, which resizes the content area and with it every
+    /// page.
+    ///
+    /// The flag is a global the widgets read; `LayoutState::nav_drawn` is
+    /// this app's own record of what it last said, so an app that never
+    /// shows the panel never writes it (the test binary runs many apps).
     pub(crate) fn sync_nav_host(&mut self) -> bool {
         let drawn = self.nav_pane_drawn();
         if drawn == self.layout.nav_drawn {
@@ -1078,6 +1141,7 @@ impl Nokkvi {
         }
         debug!(" [LAYOUT] the navigation is drawn by its pane: {drawn}");
         self.layout.nav_drawn = drawn;
+        theme::set_nav_in_pane(drawn);
         if drawn && self.open_menu == Some(crate::app_message::OpenMenu::Hamburger) {
             self.open_menu = None;
         }
@@ -1101,14 +1165,14 @@ impl Nokkvi {
     }
 
     /// All of the above: what the panes draw in place of the bars. Whether
-    /// the strip's or the seek bar's host changed, which resizes the bars
-    /// (the app menu's button moving does not).
+    /// any of the three hosts changed, which resizes the bars or takes one
+    /// off screen.
     pub(crate) fn sync_pane_hosts(&mut self) -> bool {
         // First: the seek bar's fold credit counts the bar's menu button.
-        self.sync_nav_host();
+        let nav = self.sync_nav_host();
         let strip = self.sync_strip_host();
         let seek = self.sync_seek_host();
-        strip || seek
+        nav || strip || seek
     }
 
     /// Put the panes back as `saved` held them (an edit taken back, a fit
@@ -1132,7 +1196,7 @@ impl Nokkvi {
     /// drawn right now (it decides that: [`Self::layout_fits`]).
     fn grid_chrome_place(&self, chrome: Chrome) -> ChromePlace {
         let home = chrome_home(chrome);
-        if !Self::chrome_movable(chrome) {
+        if !self.chrome_movable(chrome) {
             return home;
         }
         // A pane showing the Player Bar panel IS the player bar (a tab of
@@ -1158,7 +1222,7 @@ impl Nokkvi {
     /// Height of the handle `chrome` carries above it while the pane grid is
     /// drawn with the editor open.
     fn grid_chrome_handle(&self, chrome: Chrome) -> f32 {
-        if self.layout.editing && Self::chrome_movable(chrome) {
+        if self.layout.editing && self.chrome_movable(chrome) {
             PANE_TITLE_HEIGHT
         } else {
             0.0
@@ -1282,7 +1346,7 @@ impl Nokkvi {
     pub(crate) fn chrome_handle_height(&self, chrome: Chrome) -> f32 {
         // A bar that is a pane's panel has the pane's title bar, no handle.
         if self.chrome_handles_shown()
-            && Self::chrome_movable(chrome)
+            && self.chrome_movable(chrome)
             && !matches!(self.chrome_place(chrome), ChromePlace::Panel(_))
         {
             PANE_TITLE_HEIGHT
@@ -2550,7 +2614,7 @@ impl Nokkvi {
             }
             LayoutMessage::ResetPaneSettings(panel) => self.handle_reset_pane_settings(panel),
             LayoutMessage::ChromeGrabbed(chrome) => {
-                if self.chrome_handles_shown() && Self::chrome_movable(chrome) {
+                if self.chrome_handles_shown() && self.chrome_movable(chrome) {
                     self.layout.carrying = Some(Carried::Bar(chrome));
                     self.open_menu = None;
                 }
@@ -3107,7 +3171,7 @@ impl Nokkvi {
 
     /// Dock the sidebar at `dock`, where the pane has the room.
     fn dock_side_nav_at(&mut self, dock: SideDock) -> Task<Message> {
-        if !crate::theme::is_side_nav() {
+        if self.grid_nav_layout() != NavLayout::Side {
             return Task::none();
         }
         let before = self.on_screen();
@@ -3131,7 +3195,7 @@ impl Nokkvi {
 
     /// Dock `chrome` at `dock`, where the panes have the room.
     fn dock_chrome_at(&mut self, chrome: Chrome, dock: ChromeDock) -> Task<Message> {
-        if !Self::chrome_movable(chrome) {
+        if !self.chrome_movable(chrome) {
             return Task::none();
         }
         let before = self.on_screen();
@@ -3613,7 +3677,7 @@ impl Nokkvi {
                         ChromeEdge::Top => "top",
                         ChromeEdge::Bottom => "bottom",
                     },
-                    "movable": Self::chrome_movable(chrome),
+                    "movable": self.chrome_movable(chrome),
                     "x": rect.x,
                     "y": rect.y,
                     "width": rect.width,

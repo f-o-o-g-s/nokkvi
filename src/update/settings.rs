@@ -29,13 +29,9 @@ impl Nokkvi {
         let theme_file = crate::theme_config::load_active_theme_file();
         let active_theme_stem = nokkvi_data::services::theme_loader::read_theme_name_from_config();
 
-        let nav_layout_label = if crate::theme::is_side_nav() {
-            "Side"
-        } else if crate::theme::is_none_nav() {
-            "None"
-        } else {
-            "Top"
-        };
+        // The setting itself: a Navigation pane on screen hides the bar it
+        // names, and the row still shows the user's choice.
+        let nav_layout_label = crate::theme::nav_layout().as_label();
 
         let general = GeneralSettingsData {
             server_url: self.login_page.server_url.clone().into(),

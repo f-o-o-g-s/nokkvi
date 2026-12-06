@@ -260,7 +260,13 @@ impl Nokkvi {
             return Task::none();
         }
         if theme::is_none_nav() {
-            self.toast_info("No navigation bar to highlight: Nav Layout is set to None");
+            // No bar by the setting, or a Navigation pane in a bar's place
+            // (`theme::nav_in_pane`), whose items take no highlight.
+            self.toast_info(if theme::nav_in_pane() {
+                "No navigation bar to highlight: a Navigation pane is in its place"
+            } else {
+                "No navigation bar to highlight: Nav Layout is set to None"
+            });
             return Task::none();
         }
         let Some(focus) = nav_focus_for(self.current_view).landing(&self.nav_focus_ring()) else {

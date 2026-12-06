@@ -97,6 +97,7 @@ All notable changes to this project will be documented in this file.
 - The same tab again, or Escape, brings the panes back from a view opened over them.
 - With no list on screen, the list keys do nothing and no nav tab is lit, while the playback keys work as usual.
 - A Navigation panel puts the view tabs and the Harbour button in a pane of any size.
+- While a Navigation pane is on screen the top bar or sidebar is hidden, and returns wherever the panes are not shown.
 - The layout editor's Save chip keeps the layout on screen under a name, and each saved layout gets a chip beside the built-in ones.
 - A saved layout brings back its panes and where the bars were docked.
 - `nokkvi layout <name>` applies a saved layout, `layout save <name>` saves the one on screen and `layout delete <name>` forgets one.

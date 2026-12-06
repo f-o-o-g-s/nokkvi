@@ -1149,6 +1149,10 @@ fn lyrics_have_a_surface_while_the_queues_panel_or_now_playing_is_on_screen() {
 #[test]
 fn a_queue_in_a_pane_of_a_layout_is_the_list_alone() {
     use crate::update::layout::OverCoverHost;
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
 
     // Pinned or in the main pane, a queue beside other panes is the list:
     // the cover, the lyrics and the visualizer are panels of their own to
@@ -1219,6 +1223,10 @@ fn the_queues_panel_coming_up_under_a_queue_that_stayed_on_screen_asks_for_the_l
 
 #[test]
 fn a_view_with_no_pane_takes_the_largest_view_pane_of_a_layout_without_a_main_pane() {
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
     // The owner's layout, 2026-12-05: a Navigation pane over the queue,
     // the docked navigation hidden. A tab of that pane used to open its
     // view over the panes, the Navigation pane included.
@@ -2047,7 +2055,7 @@ fn only_the_top_navigation_moves() {
 
     crate::theme::set_nav_layout(NavLayout::Side);
     let side = app.chrome_place(Chrome::NavBar);
-    let movable = crate::Nokkvi::chrome_movable(Chrome::NavBar);
+    let movable = app.chrome_movable(Chrome::NavBar);
     crate::theme::set_nav_layout(saved);
 
     // The sidebar stays; the strip row it leaves stays along the top.
@@ -4290,6 +4298,10 @@ fn the_keys_that_need_a_list_are_the_ones_theater_mode_only_leaves_on() {
     use nokkvi_data::types::hotkey_config::HotkeyAction;
 
     use crate::update::layout::needs_a_drawn_list;
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
 
     for action in [
         HotkeyAction::SlotListDown,
@@ -4332,6 +4344,10 @@ fn nav_pane_labels(app: &crate::Nokkvi) -> Vec<(&'static str, bool)> {
 
 #[test]
 fn a_navigation_pane_lists_the_bars_items_and_lights_the_focused_view() {
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
     let app = app_with_layout(View::Albums, "row(20, navigation, main)");
     assert!(app.panel_on_screen(NAVIGATION));
 
@@ -4347,6 +4363,10 @@ fn a_navigation_pane_lists_the_bars_items_and_lights_the_focused_view() {
 
 #[test]
 fn a_navigation_pane_follows_the_hidden_items_and_the_tab_order() {
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     app.settings.nav_hidden_items = vec!["songs".to_string(), "harbour".to_string()];
     app.settings.nav_tab_order = vec!["radio".to_string()];
@@ -4365,6 +4385,10 @@ fn a_navigation_pane_follows_the_hidden_items_and_the_tab_order() {
 
 #[test]
 fn a_navigation_pane_lights_nothing_while_no_pane_shows_a_view() {
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
     let app = app_with_layout(View::Albums, "row(20, navigation, col(50, cover, lyrics))");
     assert!(!app.keyboard_has_list());
     assert!(nav_pane_labels(&app).iter().all(|(_, active)| !active));
@@ -4372,6 +4396,10 @@ fn a_navigation_pane_lights_nothing_while_no_pane_shows_a_view() {
 
 #[test]
 fn a_press_on_a_navigation_pane_item_switches_the_view() {
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
     // With a main pane the view opens in it.
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     let (artists, _) = crate::widgets::NavView::Artists.tab();
@@ -4412,6 +4440,10 @@ fn nav_pane_tabs(app: &crate::Nokkvi) -> Vec<crate::widgets::NavView> {
 #[test]
 fn a_drag_in_a_navigation_pane_moves_the_tab_on_the_bars_too() {
     use crate::widgets::{NavView, nav_bar::NavFocus};
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
 
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     assert_eq!(nav_pane_tabs(&app), NavView::ALL);
@@ -4442,6 +4474,10 @@ fn a_drag_in_a_navigation_pane_counts_the_items_it_draws() {
         NavView,
         nav_bar::{NavFocus, NavItem},
     };
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
 
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     app.set_nav_item_hidden(NavItem::Tab(NavView::Albums), true);
@@ -4466,6 +4502,10 @@ fn a_drag_in_a_navigation_pane_counts_the_items_it_draws() {
 #[test]
 fn harbour_drags_among_a_navigation_panes_tabs() {
     use crate::widgets::{NavView, nav_bar::NavFocus};
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
 
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     let labels = |app: &crate::Nokkvi| -> Vec<&'static str> {
@@ -4509,6 +4549,10 @@ fn harbour_drags_among_a_navigation_panes_tabs() {
 #[test]
 fn a_click_on_a_navigation_panes_harbour_item_opens_harbour() {
     use crate::widgets::{nav_bar::NavFocus, nav_pane::NavPaneTarget};
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
 
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     let open = crate::layout_view::nav_pane_actions().on_open;
@@ -4518,6 +4562,10 @@ fn a_click_on_a_navigation_panes_harbour_item_opens_harbour() {
 
 #[test]
 fn the_escape_that_drops_a_navigation_panes_dragged_tab_does_nothing_else() {
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     let actions = crate::layout_view::nav_pane_actions();
     let _ = app.update(actions.on_drag_cancelled);
@@ -4541,6 +4589,10 @@ fn a_navigation_panes_items_have_their_bar_twins_menus() {
         nav_bar::{NavButton, NavItem, NavMenuEntry},
         nav_pane::NavPaneTarget,
     };
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
 
     let app = app_with_layout(View::Albums, "row(20, navigation, main)");
     let items = app.navigation_pane_items();
@@ -4572,6 +4624,10 @@ fn a_navigation_panes_items_have_their_bar_twins_menus() {
 #[test]
 fn a_navigation_pane_items_menu_is_its_own_and_not_a_bars() {
     use crate::widgets::{NavView, nav_bar::NavButton, nav_pane::NavPaneTarget};
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
 
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     assert_eq!(app.nav_pane_item_menu(), None);
@@ -4607,6 +4663,10 @@ fn hiding_from_a_navigation_panes_menu_drops_the_item_and_closes_the_menu() {
         nav_bar::{NavButton, NavItem},
         nav_pane::NavPaneTarget,
     };
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
 
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     let (songs, _) = NavView::Songs.tab();
@@ -4645,6 +4705,10 @@ fn hiding_from_a_navigation_panes_menu_drops_the_item_and_closes_the_menu() {
 
 #[test]
 fn a_navigation_panes_harbour_item_sits_where_the_order_puts_it() {
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     let labels = |app: &crate::Nokkvi| -> Vec<&'static str> {
         nav_pane_labels(app)
@@ -4673,6 +4737,10 @@ fn a_navigation_panes_harbour_item_sits_where_the_order_puts_it() {
 #[test]
 fn the_navigation_panes_app_menu_entries_act() {
     use crate::widgets::hamburger_menu::MenuAction;
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
 
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     let _ = app.update(crate::layout_view::nav_pane_menu_message(
@@ -4690,6 +4758,10 @@ fn the_navigation_panes_app_menu_entries_act() {
 
 #[test]
 fn a_navigation_pane_is_a_panel_like_the_rest() {
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
     let app = app_with_layout(View::Albums, "row(50, main, empty)");
     let layout = app.layout.layout();
     assert_eq!(layout.can_place(NAVIGATION, PanelKind::Empty), Ok(()));
@@ -4823,6 +4895,10 @@ fn the_save_chip_asks_for_a_name_and_offers_the_one_on_screen() {
 
 #[test]
 fn save_offers_no_name_for_a_saved_layout_whose_view_pane_took_the_main_role() {
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
     let mut app = app_with_layout(View::Queue, "col(10, navigation, queue)");
     let _ = app.save_layout_as("Desk");
     let _ = app.handle_switch_view(View::Artists);
@@ -4886,6 +4962,10 @@ fn a_rule_puts_its_layout_on_screen_and_the_old_one_comes_back() {
 
 #[test]
 fn a_view_opened_under_a_rules_layout_leaves_the_rule_in_force() {
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
     // The rule's layout has no main pane; the user's own does.
     let base = "row(60, main, col(50, cover, queue))";
     let mut app = app_with_layout(View::Albums, base);
@@ -5647,20 +5727,30 @@ fn a_square_cover_in_the_middle_column_follows_the_split_it_is_in() {
 // The app menu's button: on the player bar only where no navigation has it
 // ============================================================================
 
-/// The None nav layout for a test, put back after it.
-struct NoneNavGuard(nokkvi_data::types::player_settings::NavLayout);
+/// A nav layout for the length of a test, and what was there before after
+/// it, with the navigation back on the bars: both are globals the whole
+/// test binary reads, and an app with a Navigation pane on screen sets the
+/// second.
+struct NavGuard(nokkvi_data::types::player_settings::NavLayout);
 
-impl NoneNavGuard {
-    fn set() -> Self {
+impl NavGuard {
+    fn set(layout: nokkvi_data::types::player_settings::NavLayout) -> Self {
         let saved = crate::theme::nav_layout();
-        crate::theme::set_nav_layout(nokkvi_data::types::player_settings::NavLayout::None);
+        crate::theme::set_nav_layout(layout);
         Self(saved)
+    }
+
+    /// The shipped nav layout (the top bar), for a test that only puts a
+    /// Navigation pane on screen.
+    fn shipped() -> Self {
+        Self::set(nokkvi_data::types::player_settings::NavLayout::Top)
     }
 }
 
-impl Drop for NoneNavGuard {
+impl Drop for NavGuard {
     fn drop(&mut self) {
         crate::theme::set_nav_layout(self.0);
+        crate::theme::set_nav_in_pane(false);
     }
 }
 
@@ -5669,7 +5759,7 @@ const NAV_COL: &str = "col(10, navigation, row(60, main, queue))";
 #[test]
 fn a_navigation_pane_takes_the_app_menu_from_the_player_bar() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let _nav = NoneNavGuard::set();
+    let _nav = NavGuard::set(nokkvi_data::types::player_settings::NavLayout::None);
 
     // With no navigation anywhere, the bar is the menu's only place.
     let mut app = app_with_layout(View::Albums, "row(60, main, queue)");
@@ -5693,7 +5783,7 @@ fn a_navigation_pane_takes_the_app_menu_from_the_player_bar() {
 #[test]
 fn the_app_menu_is_back_on_the_player_bar_wherever_the_panes_are_not_drawn() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let _nav = NoneNavGuard::set();
+    let _nav = NavGuard::set(nokkvi_data::types::player_settings::NavLayout::None);
     let mut app = app_with_layout(View::Albums, NAV_COL);
     assert!(!app.bar_has_app_menu());
 
@@ -5713,7 +5803,7 @@ fn the_app_menu_is_back_on_the_player_bar_wherever_the_panes_are_not_drawn() {
 fn a_bar_menu_left_open_closes_when_a_navigation_pane_takes_its_button() {
     use crate::app_message::OpenMenu;
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let _nav = NoneNavGuard::set();
+    let _nav = NavGuard::set(nokkvi_data::types::player_settings::NavLayout::None);
     let mut app = app_with_layout(View::Albums, "row(60, main, queue)");
     app.open_menu = Some(OpenMenu::Hamburger);
 
@@ -5723,14 +5813,211 @@ fn a_bar_menu_left_open_closes_when_a_navigation_pane_takes_its_button() {
 }
 
 #[test]
-fn a_navigation_pane_leaves_the_docked_bars_their_own_menu_button() {
+fn the_bar_has_no_menu_button_while_another_navigation_has_it() {
     use nokkvi_data::types::player_settings::NavLayout;
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let _nav = NoneNavGuard::set();
-    crate::theme::set_nav_layout(NavLayout::Top);
-    let app = app_with_layout(View::Albums, NAV_COL);
-    // The top bar has the button, pane or no pane: the bar never did.
+    let _nav = NavGuard::set(NavLayout::Top);
+    let mut app = app_with_layout(View::Albums, NAV_COL);
+    // The Navigation pane has it among its items.
     assert!(!app.bar_has_app_menu());
+    // Behind Settings the top bar is back, and has it.
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Settings),
+    ));
+    assert!(crate::theme::is_top_nav());
+    assert!(!app.bar_has_app_menu());
+}
+
+// ============================================================================
+// A Navigation pane takes the docked navigation's place
+// ============================================================================
+
+#[test]
+fn a_navigation_pane_takes_the_top_bars_place() {
+    use nokkvi_data::types::player_settings::NavLayout;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::set(NavLayout::Top);
+    let bar = crate::theme::nav_bar_height();
+
+    let mut app = app_with_layout(View::Albums, "row(60, main, queue)");
+    assert!(crate::theme::is_top_nav());
+    let with_bar = app.layout_grid_size().height;
+    let chrome = crate::widgets::slot_list::top_chrome_height();
+
+    // The navigation is drawn in one place: the pane has it, the top bar
+    // is gone and the grid has its room. The setting is the user's still.
+    let _ = app.apply_pane_layout(&PaneLayout::parse(NAV_COL).unwrap());
+    assert!(app.panel_on_screen(PanelKind::Navigation));
+    assert!(!crate::theme::is_top_nav());
+    assert!(crate::theme::is_none_nav());
+    assert_eq!(crate::theme::nav_layout(), NavLayout::Top);
+    assert_eq!(crate::widgets::slot_list::top_chrome_height(), chrome - bar);
+    assert_eq!(app.layout_grid_size().height, with_bar + bar);
+    assert_eq!(app.layout_grid_origin().y, chrome - bar);
+
+    // The pane closed: the bar is back where the setting puts it.
+    let _ = app.apply_pane_layout(&PaneLayout::parse("row(60, main, queue)").unwrap());
+    assert!(crate::theme::is_top_nav());
+    assert_eq!(app.layout_grid_size().height, with_bar);
+}
+
+#[test]
+fn a_navigation_pane_takes_the_sidebars_place() {
+    use nokkvi_data::types::player_settings::NavLayout;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::set(NavLayout::Side);
+    let sidebar = side_nav_total_width();
+
+    let mut app = app_with_layout(View::Albums, "row(60, main, queue)");
+    assert_eq!(
+        app.side_nav_place(),
+        Some(SideNavPlace::Window(SideEdge::Left))
+    );
+    assert_eq!(app.layout_grid_size().width, app.window.width - sidebar);
+
+    let _ = app.apply_pane_layout(&PaneLayout::parse(NAV_COL).unwrap());
+    assert!(!crate::theme::is_side_nav());
+    assert_eq!(app.side_nav_place(), None);
+    assert_eq!(app.side_nav_inset(), 0.0);
+    assert_eq!(app.layout_grid_origin().x, 0.0);
+    assert_eq!(app.layout_grid_size().width, app.window.width);
+    assert_eq!(app.content_pane_width(), app.window.width);
+
+    // A sidebar the layout docks on a pane is gone like one along the
+    // window's edge, and its pane has the room.
+    let _ = app.apply_pane_layout(
+        &PaneLayout::parse("col(10, navigation, row(60, main, left(queue, side-nav)))").unwrap(),
+    );
+    assert_eq!(app.side_nav_place(), None);
+    let queue =
+        app.layout.regions(app.layout_grid_size())[&pane(&app, PanelKind::View(PaneView::Queue))];
+    assert_eq!(
+        app.pane_body_width(pane(&app, PanelKind::View(PaneView::Queue)), &queue),
+        queue.width
+    );
+}
+
+#[test]
+fn the_docked_navigation_is_back_wherever_the_panes_are_not_drawn() {
+    use nokkvi_data::types::player_settings::NavLayout;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::set(NavLayout::Top);
+    let mut app = app_with_layout(View::Albums, NAV_COL);
+    assert!(!crate::theme::is_top_nav());
+
+    // Behind Settings no pane draws the navigation: the top bar does.
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Settings),
+    ));
+    assert!(crate::theme::is_top_nav());
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Albums),
+    ));
+    assert!(!crate::theme::is_top_nav());
+
+    // A window too small for the panes shows one view under the top bar.
+    let _ = app.update(Message::WindowResized(200.0, 200.0));
+    assert!(!app.layout_active());
+    assert!(crate::theme::is_top_nav());
+    let _ = app.update(Message::WindowResized(1200.0, 800.0));
+    assert!(app.layout_active());
+    assert!(!crate::theme::is_top_nav());
+
+    // The sidebar comes back along the window's edge the same way, a
+    // pane's dock included, and the one view is laid out beside it.
+    crate::theme::set_nav_layout(NavLayout::Side);
+    let _ = app.apply_pane_layout(
+        &PaneLayout::parse("col(10, navigation, row(60, main, left(queue, side-nav)))").unwrap(),
+    );
+    assert_eq!(app.side_nav_place(), None);
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Settings),
+    ));
+    assert_eq!(
+        app.side_nav_place(),
+        Some(SideNavPlace::Window(SideEdge::Left))
+    );
+    assert_eq!(
+        app.content_pane_width(),
+        app.window.width - side_nav_total_width()
+    );
+}
+
+#[test]
+fn whether_the_panes_fit_never_counts_a_bar_a_navigation_pane_replaces() {
+    use nokkvi_data::types::player_settings::NavLayout;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::set(NavLayout::Top);
+    let mut app = app_with_layout(View::Albums, NAV_COL);
+
+    // The shortest window the panes fit in, with the pane as the
+    // navigation.
+    let mut height = app.window.height;
+    while app.layout_fits() {
+        height -= 1.0;
+        let _ = app.update(Message::WindowResized(app.window.width, height));
+    }
+    let _ = app.update(Message::WindowResized(app.window.width, height + 1.0));
+    assert!(app.layout_active());
+
+    // Behind Settings the top bar is drawn again. The panes are measured
+    // without it all the same, or they would not come back at this size.
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Settings),
+    ));
+    assert!(crate::theme::is_top_nav());
+    assert!(app.layout_fits());
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Albums),
+    ));
+    assert!(app.layout_active());
+    assert!(app.panel_on_screen(PanelKind::Navigation));
+}
+
+#[test]
+fn a_navigation_pane_behind_another_tab_leaves_the_bar_docked() {
+    use nokkvi_data::types::player_settings::NavLayout;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::set(NavLayout::Top);
+    let app = app_with_layout(View::Albums, "row(60, main, tabs(queue, navigation))");
+    assert!(!app.panel_on_screen(PanelKind::Navigation));
+    assert!(crate::theme::is_top_nav());
+    assert!(app.chrome_movable(Chrome::NavBar));
+
+    let app = app_with_layout(View::Albums, "row(60, main, tabs(queue, *navigation))");
+    assert!(app.panel_on_screen(PanelKind::Navigation));
+    assert!(!crate::theme::is_top_nav());
+    // No bar to move: its dock is kept and ignored, like the None layout's.
+    assert!(!app.chrome_movable(Chrome::NavBar));
+}
+
+#[test]
+fn the_editors_banner_places_no_navigation_a_pane_draws() {
+    use nokkvi_data::types::player_settings::NavLayout;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::set(NavLayout::Top);
+    let app = app_with_layout(View::Albums, "row(60, main, queue)");
+    assert_eq!(app.editor_nav_choices().len(), NavLayout::LABELS.len());
+
+    let app = app_with_layout(View::Albums, NAV_COL);
+    assert!(app.editor_nav_choices().is_empty());
+}
+
+#[test]
+fn the_tab_highlight_names_the_pane_that_replaced_its_bar() {
+    use nokkvi_data::types::player_settings::NavLayout;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::set(NavLayout::Top);
+    let mut app = app_with_layout(View::Albums, NAV_COL);
+
+    let _ = app.handle_focus_navigation();
+    assert_eq!(app.nav_focus, None);
+    let toast = app.toast.toasts.back().expect("a toast says why");
+    assert!(
+        toast.message.contains("Navigation pane"),
+        "{}",
+        toast.message
+    );
 }
 
 // ============================================================================
@@ -5744,6 +6031,10 @@ fn parent_split(app: &crate::Nokkvi, kind: PanelKind) -> iced::widget::pane_grid
 
 #[test]
 fn the_dot_on_a_gap_draws_a_hairline_there_and_takes_it_away_again() {
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
     let mut app = app_with_layout(View::Albums, "col(10, navigation, row(60, main, queue))");
     assert!(app.pane_lines(app.layout_grid_size()).is_empty());
 
@@ -5778,6 +6069,10 @@ fn the_dot_on_a_gap_draws_a_hairline_there_and_takes_it_away_again() {
 
 #[test]
 fn a_saved_hairline_is_drawn_and_survives_an_edit_beside_it() {
+    // A Navigation pane on screen takes the docked navigation off it,
+    // which the whole test binary reads.
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
     let mut app = app_with_layout(
         View::Albums,
         "col(10, navigation, row(60, main, queue, line), line)",
