@@ -166,3 +166,16 @@ nokkvi-data = { path = "data", features = ["hermetic-test-dirs"] }
 # Test builds only: `cargo build --release` never enables it. The extra feature
 # means test builds compile tokio and its dependents apart from `cargo build`.
 tokio = { version = "1.53.3", features = ["test-util"] }
+
+# wgpu-core 30.0.1 with one fix, from the project's fork of gfx-rs/wgpu (branch
+# nokkvi-v30-configure: the `wgpu-core-v30.0.1` tag plus two commits). Reconfiguring the window's
+# surface (a resize, fullscreen) while another thread submits GPU work (a MilkDrop preset build,
+# iced's image uploads) was a panic ("Failed to wait for GPU to come idle before reconfiguring the
+# Surface") or a hang inside the driver. The fork keeps other threads from submitting until the
+# surface is configured, with the lock `Queue::present` already takes for that. Only this crate is
+# replaced: the fork's wgpu-core carries the manifest crates.io serves, so naga, wgpu-hal and
+# wgpu-types still come from crates.io and there is still one of each. wgpu 31 no longer raises the
+# error; when iced moves to it and the iced pin follows, run the forced-submit repro
+# (.claude/rules/dependencies.md) on the new stack before dropping this section.
+[patch.crates-io]
+wgpu-core = { git = "https://github.com/f-o-o-g-s/wgpu", rev = "229d9f43fca72c2782d4d926d17e140ff794b0ad" }

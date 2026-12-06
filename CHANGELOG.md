@@ -17,6 +17,9 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Fixed a rare crash when the window is resized or made fullscreen while a MilkDrop preset is loading.
+- Resizing the window while a MilkDrop preset loads can no longer leave the app frozen and not responding.
+
 ### Removed
 
 ## v0.34.0 — 2026-12-05
