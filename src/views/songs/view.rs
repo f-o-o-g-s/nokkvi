@@ -475,10 +475,17 @@ impl SongsPage {
         // The artwork column, unless the pane layout's Artwork pane draws
         // this panel in the view's place.
         let artwork_content = data.chrome.show_artwork.then(|| {
+            let (menu_open, menu_position, on_menu_change) =
+                crate::widgets::context_menu::artwork_panel_open_state(
+                    crate::View::Songs,
+                    data.overlay.open_menu,
+                    SongsMessage::SetOpenMenu,
+                );
             self.artwork_panel(
                 &data,
                 crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
             )
+            .with_menu(menu_open, menu_position, on_menu_change)
         });
 
         crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
@@ -500,8 +507,8 @@ impl SongsPage {
         &'a self,
         data: &SongsViewData<'a>,
         shape: crate::widgets::base_slot_list_layout::PanelShape,
-    ) -> Element<'a, SongsMessage> {
-        use crate::widgets::base_slot_list_layout::single_artwork_panel_with_pill;
+    ) -> crate::widgets::base_slot_list_layout::ArtworkPanelParts<'a, SongsMessage> {
+        use crate::widgets::base_slot_list_layout::single_artwork_panel_pilled;
 
         // Build artwork column component - the centered song's cover (its
         // album's, or its own under Track Artwork). Fall back to the
@@ -593,20 +600,9 @@ impl SongsPage {
                 col.boxed()
             });
 
-        let (artwork_menu_open, artwork_menu_position, on_artwork_menu_change) =
-            crate::widgets::context_menu::artwork_panel_open_state(
-                crate::View::Songs,
-                data.overlay.open_menu,
-                SongsMessage::SetOpenMenu,
-            );
-        single_artwork_panel_with_pill(
-            artwork_handle,
-            shape,
-            pill_content,
-            panel_menu_entries,
-            artwork_menu_open,
-            artwork_menu_position,
-            on_artwork_menu_change,
-        )
+        crate::widgets::base_slot_list_layout::ArtworkPanelParts {
+            panel: single_artwork_panel_pilled(artwork_handle, shape, pill_content),
+            menu: panel_menu_entries,
+        }
     }
 }

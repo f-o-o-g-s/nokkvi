@@ -546,11 +546,19 @@ impl RadiosPage {
 
         // The artwork column, unless the pane layout's Artwork pane draws
         // this panel in the view's place.
+        let open_menu = data.open_menu;
         let artwork_content = data.chrome.show_artwork.then(|| {
+            let (menu_open, menu_position, on_menu_change) =
+                crate::widgets::context_menu::artwork_panel_open_state(
+                    crate::View::Radios,
+                    open_menu,
+                    RadiosMessage::SetOpenMenu,
+                );
             self.artwork_panel(
                 data,
                 crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
             )
+            .with_menu(menu_open, menu_position, on_menu_change)
         });
 
         use crate::widgets::base_slot_list_layout::base_slot_list_layout;
@@ -567,7 +575,7 @@ impl RadiosPage {
         &'a self,
         data: RadiosViewData<'a>,
         shape: crate::widgets::base_slot_list_layout::PanelShape,
-    ) -> Element<'a, RadiosMessage> {
+    ) -> crate::widgets::base_slot_list_layout::ArtworkPanelParts<'a, RadiosMessage> {
         let stations = data.stations.as_ref();
         // Mirrors the Queue view's cover selection: while a
         // radio station is playing the panel LOCKS to that station's art (so it
@@ -630,15 +638,9 @@ impl RadiosPage {
                 entries
             })
             .unwrap_or_default();
-        let (menu_open, menu_position, on_menu_change) =
-            crate::widgets::context_menu::artwork_panel_open_state(
-                crate::View::Radios,
-                data.open_menu,
-                RadiosMessage::SetOpenMenu,
-            );
         // The Cover Art setting swaps the picture for a black backdrop.
         let cover_hidden = crate::theme::artwork_cover().hides_cover(false);
-        crate::widgets::base_slot_list_layout::single_artwork_panel_with_visualizer_and_menu(
+        let panel = crate::widgets::base_slot_list_layout::single_artwork_panel_with_visualizer(
             panel_handle.filter(|_| !cover_hidden),
             over_art_visualizer,
             over_art_boat,
@@ -652,11 +654,11 @@ impl RadiosPage {
                 crate::widgets::base_slot_list_layout::ArtworkPlaceholder::RadioTower
             },
             shape,
-            panel_menu_entries,
-            menu_open,
-            menu_position,
-            on_menu_change,
-        )
+        );
+        crate::widgets::base_slot_list_layout::ArtworkPanelParts {
+            panel,
+            menu: panel_menu_entries,
+        }
     }
 }
 

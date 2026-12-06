@@ -803,7 +803,7 @@ fn compose_cover_panel<'a, Message: 'a + 'static>(
 /// across renders (root-widget-stability rule); only the entry CONTENT varies
 /// (e.g. a gated "Reset Artwork"), which is fine — the menu element is built
 /// on open.
-fn wrap_with_panel_menu<'a, Message: Clone + 'a>(
+pub(crate) fn wrap_with_panel_menu<'a, Message: Clone + 'a>(
     panel: Element<'a, Message>,
     entries: Vec<crate::widgets::context_menu::PanelMenuEntry<Message>>,
     is_open: bool,
@@ -857,7 +857,7 @@ pub(crate) fn single_artwork_panel_with_visualizer_and_menu<'a, Message: Clone +
     open_position: Option<iced::Point>,
     on_open_change: impl Fn(Option<iced::Point>) -> Message + 'a,
 ) -> Element<'a, Message> {
-    let panel = single_artwork_panel_inner(
+    let panel = single_artwork_panel_with_visualizer(
         artwork_handle,
         over_art,
         boat,
@@ -867,6 +867,32 @@ pub(crate) fn single_artwork_panel_with_visualizer_and_menu<'a, Message: Clone +
         shape,
     );
     wrap_with_panel_menu(panel, menu_entries, is_open, open_position, on_open_change)
+}
+
+/// [`single_artwork_panel_with_visualizer_and_menu`] without the menu: the
+/// cover under its layers.
+pub(crate) fn single_artwork_panel_with_visualizer<'a, Message: 'a + 'static>(
+    artwork_handle: Option<&'a iced::widget::image::Handle>,
+    over_art: Option<(
+        crate::widgets::visualizer::Visualizer,
+        crate::widgets::visualizer::VisualizationMode,
+        f32,
+    )>,
+    boat: Option<OverCoverBoat<'a>>,
+    lyrics: Option<crate::widgets::lyrics_viewport::LyricsPanelData<'a>>,
+    lyrics_on_wheel: Option<fn(f32) -> Message>,
+    placeholder: ArtworkPlaceholder,
+    shape: PanelShape,
+) -> Element<'a, Message> {
+    single_artwork_panel_inner(
+        artwork_handle,
+        over_art,
+        boat,
+        lyrics,
+        lyrics_on_wheel,
+        placeholder,
+        shape,
+    )
 }
 
 /// Create a single-image artwork panel with an optional right-click context menu.
@@ -948,15 +974,70 @@ pub(crate) fn single_artwork_panel_with_pill<'a, Message: Clone + 'a + 'static>(
     open_position: Option<iced::Point>,
     on_open_change: impl Fn(Option<iced::Point>) -> Message + 'a,
 ) -> Element<'a, Message> {
-    let base_panel = single_artwork_panel(artwork_handle, shape);
-
-    let panel = if let Some(content) = pill_content {
-        wrap_with_pill_overlay(base_panel, content)
-    } else {
-        base_panel
-    };
-
+    let panel = single_artwork_panel_pilled(artwork_handle, shape, pill_content);
     wrap_with_panel_menu(panel, menu_entries, is_open, open_position, on_open_change)
+}
+
+/// A view's artwork panel in two parts: the panel, and the rows of its
+/// right-click menu (none for a panel that has no menu). The view's own
+/// artwork column puts the menu on the panel under the view's menu id
+/// ([`Self::with_menu`]); the pane layout's Artwork pane lists the rows in
+/// the pane's menu, ahead of the pane's settings, so the pane has one menu
+/// whichever view it follows.
+pub(crate) struct ArtworkPanelParts<'a, Message> {
+    pub panel: Element<'a, Message>,
+    pub menu: Vec<crate::widgets::context_menu::PanelMenuEntry<Message>>,
+}
+
+impl<'a, Message: Clone + 'a> ArtworkPanelParts<'a, Message> {
+    /// A panel with no menu of its own.
+    pub(crate) fn bare(panel: Element<'a, Message>) -> Self {
+        Self {
+            panel,
+            menu: Vec::new(),
+        }
+    }
+
+    /// The panel under its own menu (the bare panel when it has no rows).
+    pub(crate) fn with_menu(
+        self,
+        is_open: bool,
+        open_position: Option<iced::Point>,
+        on_open_change: impl Fn(Option<iced::Point>) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        wrap_with_panel_menu(
+            self.panel,
+            self.menu,
+            is_open,
+            open_position,
+            on_open_change,
+        )
+    }
+}
+
+/// A single-image panel under its text pill, with no menu.
+pub(crate) fn single_artwork_panel_pilled<'a, Message: 'a + 'static>(
+    artwork_handle: Option<&'a iced::widget::image::Handle>,
+    shape: PanelShape,
+    pill_content: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let base_panel = single_artwork_panel(artwork_handle, shape);
+    match pill_content {
+        Some(content) => wrap_with_pill_overlay(base_panel, content),
+        None => base_panel,
+    }
+}
+
+/// A collage panel under its text pill, with no menu.
+pub(crate) fn collage_artwork_panel_pilled<'a, Message: 'a>(
+    collage_handles: &'a [iced::widget::image::Handle],
+    pill_content: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let base_panel = collage_artwork_panel(collage_handles);
+    match pill_content {
+        Some(content) => wrap_with_pill_overlay(base_panel, content),
+        None => base_panel,
+    }
 }
 
 /// Create a 3x3 collage artwork panel with a bottom-anchored, full-width bar
@@ -970,14 +1051,7 @@ pub(crate) fn collage_artwork_panel_with_pill<'a, Message: Clone + 'a>(
     open_position: Option<iced::Point>,
     on_open_change: impl Fn(Option<iced::Point>) -> Message + 'a,
 ) -> Element<'a, Message> {
-    let base_panel = collage_artwork_panel(collage_handles);
-
-    let panel = if let Some(content) = pill_content {
-        wrap_with_pill_overlay(base_panel, content)
-    } else {
-        base_panel
-    };
-
+    let panel = collage_artwork_panel_pilled(collage_handles, pill_content);
     wrap_with_panel_menu(panel, menu_entries, is_open, open_position, on_open_change)
 }
 

@@ -6593,3 +6593,58 @@ fn the_artwork_pane_builds_every_views_panel() {
         }
     }
 }
+
+#[test]
+fn a_right_click_on_the_artwork_pane_opens_a_menu_under_every_view() {
+    use crate::widgets::base_slot_list_layout::PanelShape;
+
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with_layout(View::Albums, ARTWORK);
+    seed_albums(&mut app, albums_indexed(5));
+    seed_artists(&mut app, artists_indexed(5));
+    let shape = PanelShape::CoverPane(crate::theme::cover_pane_fit());
+    let labels = |app: &crate::Nokkvi, view: View| -> Vec<&'static str> {
+        let parts = app
+            .artwork_view_parts(view, shape)
+            .expect("a library view has a panel");
+        app.artwork_pane_view_menu(parts.menu)
+            .iter()
+            .map(|entry| entry.label)
+            .collect()
+    };
+    let settings = [
+        "Native Shape",
+        "Crop to Fill",
+        "Stretch to Fill",
+        "Reset to Defaults",
+    ];
+
+    // A view whose panel has a menu of its own keeps those rows, ahead of
+    // the pane's settings.
+    let mut albums = vec!["Refresh Artwork"];
+    albums.extend(settings);
+    assert_eq!(labels(&app, View::Albums), albums);
+
+    // Artists, Genres and Harbour have none: the pane's menu is its
+    // settings, so a right-click there opens a menu too (the owner,
+    // 2026-12-06: "It has no right click context menu?").
+    for view in [View::Artists, View::Genres, View::Harbour] {
+        assert_eq!(labels(&app, view), settings, "{view:?}");
+    }
+    // Every view's menu ends with the pane's Reset to Defaults.
+    for view in [View::Songs, View::Playlists, View::Radios] {
+        assert_eq!(
+            labels(&app, view).last(),
+            Some(&"Reset to Defaults"),
+            "{view:?}"
+        );
+    }
+
+    // The Queue has no panel of its own: the pane is the playing song, with
+    // the playing panel's menu.
+    assert!(app.artwork_view_parts(View::Queue, shape).is_none());
+    assert!(
+        !app.playing_panel_menu(crate::update::layout::PlayingSurface::Artwork, false)
+            .is_empty()
+    );
+}

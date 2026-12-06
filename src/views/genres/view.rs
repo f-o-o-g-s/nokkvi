@@ -231,6 +231,7 @@ impl GenresPage {
                 &data,
                 crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
             )
+            .panel
         });
 
         crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
@@ -253,7 +254,7 @@ impl GenresPage {
         &'a self,
         data: &GenresViewData<'a>,
         shape: crate::widgets::base_slot_list_layout::PanelShape,
-    ) -> Element<'a, GenresMessage> {
+    ) -> crate::widgets::base_slot_list_layout::ArtworkPanelParts<'a, GenresMessage> {
         use crate::widgets::base_slot_list_layout::{collage_artwork_panel, single_artwork_panel};
 
         let genres = data.genres;
@@ -278,7 +279,8 @@ impl GenresPage {
         // Show single full-res when 0-1 albums, collage when 2+ albums
         let album_count = centered_genre.map_or(0, |g| g.album_count);
 
-        if album_count <= 1 {
+        // The Genres panel has no menu of its own.
+        crate::widgets::base_slot_list_layout::ArtworkPanelParts::bare(if album_count <= 1 {
             // Show single artwork full-size (use collage[0] if available, else mini)
             let handle = collage_handles
                 .and_then(|v| v.first())
@@ -293,7 +295,7 @@ impl GenresPage {
             // the centered slot during a roulette spin's fast cruise where
             // the 9-tile fetch can't keep up with offset changes.
             single_artwork_panel::<GenresMessage>(genre_artwork.get(&genre_id), shape)
-        }
+        })
     }
 
     /// Render a parent genre row in the slot list

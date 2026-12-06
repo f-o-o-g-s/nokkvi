@@ -212,9 +212,10 @@ fn reset(app: &mut crate::Nokkvi, panel: PanelKind) {
 }
 
 /// Every panel a layout can hold, one of each kind of leaf.
-const PANELS: [PanelKind; 10] = [
+const PANELS: [PanelKind; 11] = [
     PanelKind::Main,
     PanelKind::View(PaneView::Queue),
+    PanelKind::Artwork,
     PanelKind::NowPlaying,
     PanelKind::Cover,
     PanelKind::Visualizer,
@@ -311,7 +312,11 @@ fn the_cover_panes_keep_their_fit_rows_and_gain_the_reset() {
         "---",
         RESET,
     ]);
-    for surface in [PlayingSurface::Cover, PlayingSurface::NowPlaying] {
+    for surface in [
+        PlayingSurface::Cover,
+        PlayingSurface::NowPlaying,
+        PlayingSurface::Artwork,
+    ] {
         assert_eq!(
             lines(&app.playing_panel_menu(surface, false)),
             fit,
@@ -647,6 +652,7 @@ fn the_strips_settings_are_on_the_metadata_strip_pane_only() {
     assert_eq!(
         listing,
         [
+            PanelKind::Artwork,
             PanelKind::NowPlaying,
             PanelKind::Cover,
             PanelKind::Visualizer,

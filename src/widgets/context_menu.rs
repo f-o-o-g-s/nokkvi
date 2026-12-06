@@ -756,6 +756,19 @@ impl<Message> PanelMenuEntry<Message> {
         }
     }
 
+    /// The same row sending `f` of its message: a view's panel entry as a
+    /// row of the root's menu (the pane layout's Artwork pane lists the
+    /// followed view's entries in its own menu).
+    pub(crate) fn map<B>(self, f: impl FnOnce(Message) -> B) -> PanelMenuEntry<B> {
+        PanelMenuEntry {
+            icon: self.icon,
+            label: self.label,
+            message: f(self.message),
+            mark: self.mark,
+            lead: self.lead,
+        }
+    }
+
     /// Render this entry as a standard menu row. Consumes the entry (the
     /// message moves into the button).
     pub(crate) fn view<'a>(self) -> Element<'a, Message>

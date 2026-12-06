@@ -233,10 +233,17 @@ impl AlbumsPage {
         // The artwork column, unless the pane layout's Artwork pane draws
         // this panel in the view's place.
         let artwork_content = data.chrome.show_artwork.then(|| {
+            let (menu_open, menu_position, on_menu_change) =
+                crate::widgets::context_menu::artwork_panel_open_state(
+                    crate::View::Albums,
+                    data.overlay.open_menu,
+                    AlbumsMessage::SetOpenMenu,
+                );
             self.artwork_panel(
                 &data,
                 crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
             )
+            .with_menu(menu_open, menu_position, on_menu_change)
         });
 
         crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
@@ -258,8 +265,8 @@ impl AlbumsPage {
         &'a self,
         data: &AlbumsViewData<'a>,
         shape: crate::widgets::base_slot_list_layout::PanelShape,
-    ) -> Element<'a, AlbumsMessage> {
-        use crate::widgets::base_slot_list_layout::single_artwork_panel_with_pill;
+    ) -> crate::widgets::base_slot_list_layout::ArtworkPanelParts<'a, AlbumsMessage> {
+        use crate::widgets::base_slot_list_layout::single_artwork_panel_pilled;
 
         // The parent album's art even when a child track is centred. No
         // panel content while the list says "Loading...".
@@ -375,21 +382,10 @@ impl AlbumsPage {
                 col.boxed()
             });
 
-        let (artwork_menu_open, artwork_menu_position, on_artwork_menu_change) =
-            crate::widgets::context_menu::artwork_panel_open_state(
-                crate::View::Albums,
-                data.overlay.open_menu,
-                AlbumsMessage::SetOpenMenu,
-            );
-        single_artwork_panel_with_pill(
-            artwork_handle,
-            shape,
-            overlay_content,
-            panel_menu_entries,
-            artwork_menu_open,
-            artwork_menu_position,
-            on_artwork_menu_change,
-        )
+        crate::widgets::base_slot_list_layout::ArtworkPanelParts {
+            panel: single_artwork_panel_pilled(artwork_handle, shape, overlay_content),
+            menu: panel_menu_entries,
+        }
     }
 
     /// Render an album row in the slot list (existing album layout)

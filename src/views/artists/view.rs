@@ -257,6 +257,7 @@ impl ArtistsPage {
                 &data,
                 crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
             )
+            .panel
         });
 
         crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
@@ -279,8 +280,8 @@ impl ArtistsPage {
         &'a self,
         data: &ArtistsViewData<'a>,
         shape: crate::widgets::base_slot_list_layout::PanelShape,
-    ) -> Element<'a, ArtistsMessage> {
-        use crate::widgets::base_slot_list_layout::single_artwork_panel_with_pill;
+    ) -> crate::widgets::base_slot_list_layout::ArtworkPanelParts<'a, ArtistsMessage> {
+        use crate::widgets::base_slot_list_layout::single_artwork_panel_pilled;
 
         // The parent artist's art even when a child row is centred. No
         // panel content while the list says "Loading...".
@@ -384,17 +385,9 @@ impl ArtistsPage {
                 col.boxed()
             });
 
-        // Artists artwork panel has no menu entries wired up, but still
-        // needs the controlled-component plumbing arguments. They're inert
-        // with an empty entries list — the helper returns the bare panel.
-        single_artwork_panel_with_pill::<ArtistsMessage>(
-            artwork_handle,
-            shape,
-            pill_content,
-            Vec::new(),
-            false,
-            None,
-            |_| ArtistsMessage::SetOpenMenu(None),
+        // The Artists panel has no menu of its own.
+        crate::widgets::base_slot_list_layout::ArtworkPanelParts::bare(
+            single_artwork_panel_pilled::<ArtistsMessage>(artwork_handle, shape, pill_content),
         )
     }
 

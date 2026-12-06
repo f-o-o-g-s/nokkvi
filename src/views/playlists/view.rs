@@ -531,10 +531,17 @@ impl PlaylistsPage {
         // The artwork column, unless the pane layout's Artwork pane draws
         // this panel in the view's place.
         let artwork_content = data.chrome.show_artwork.then(|| {
+            let (menu_open, menu_position, on_menu_change) =
+                crate::widgets::context_menu::artwork_panel_open_state(
+                    crate::View::Playlists,
+                    data.overlay.open_menu,
+                    PlaylistsMessage::SetOpenMenu,
+                );
             self.artwork_panel(
                 &data,
                 crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode,
             )
+            .with_menu(menu_open, menu_position, on_menu_change)
         });
 
         crate::widgets::base_slot_list_layout::base_slot_list_layout_with_handle(
@@ -557,7 +564,7 @@ impl PlaylistsPage {
         &'a self,
         data: &PlaylistsViewData<'a>,
         shape: crate::widgets::base_slot_list_layout::PanelShape,
-    ) -> Element<'a, PlaylistsMessage> {
+    ) -> crate::widgets::base_slot_list_layout::ArtworkPanelParts<'a, PlaylistsMessage> {
         let playlists = data.playlists;
         let playlist_artwork = data.playlist_artwork;
         // The parent playlist's art even when a child track is centred. No
@@ -643,7 +650,7 @@ impl PlaylistsPage {
             });
 
         use crate::widgets::base_slot_list_layout::{
-            collage_artwork_panel_with_pill, single_artwork_panel_with_pill,
+            collage_artwork_panel_pilled, single_artwork_panel_pilled,
         };
 
         // Panel right-click menu: Set/Reset custom artwork for the CENTERED
@@ -664,12 +671,6 @@ impl PlaylistsPage {
                 entries
             })
             .unwrap_or_default();
-        let (panel_menu_open, panel_menu_position, on_panel_menu_change) =
-            crate::widgets::context_menu::artwork_panel_open_state(
-                crate::View::Playlists,
-                data.overlay.open_menu,
-                PlaylistsMessage::SetOpenMenu,
-            );
 
         // A user-uploaded custom cover wins over the collage/quad branches:
         // one single-image panel at large size, with the 80px mini as an
@@ -684,55 +685,36 @@ impl PlaylistsPage {
                     .or_else(|| data.playlist_custom_art.get(&p.id))
             });
 
-        if custom_panel_handle.is_some() {
-            single_artwork_panel_with_pill::<PlaylistsMessage>(
+        let panel = if custom_panel_handle.is_some() {
+            single_artwork_panel_pilled::<PlaylistsMessage>(
                 custom_panel_handle,
                 shape,
                 pill_content,
-                panel_menu_entries,
-                panel_menu_open,
-                panel_menu_position,
-                on_panel_menu_change,
             )
         } else if album_count <= 1 {
             // Show single artwork full-size (use collage[0] if available, else mini)
             let handle = collage_handles
                 .and_then(|v| v.first())
                 .or_else(|| playlist_artwork.get(&playlist_id));
-            single_artwork_panel_with_pill::<PlaylistsMessage>(
-                handle,
-                shape,
-                pill_content,
-                panel_menu_entries,
-                panel_menu_open,
-                panel_menu_position,
-                on_panel_menu_change,
-            )
+            single_artwork_panel_pilled::<PlaylistsMessage>(handle, shape, pill_content)
         } else if let Some(handles) = collage_handles.filter(|v| !v.is_empty()) {
             // Render 3x3 collage grid (2+ albums)
-            collage_artwork_panel_with_pill::<PlaylistsMessage>(
-                handles,
-                pill_content,
-                panel_menu_entries,
-                panel_menu_open,
-                panel_menu_position,
-                on_panel_menu_change,
-            )
+            collage_artwork_panel_pilled::<PlaylistsMessage>(handles, pill_content)
         } else {
             // Multi-album playlist with no collage cached — fall back to
             // the slot-list mini at single-image size. Lets the panel
             // track the centered slot during a roulette spin's fast
             // cruise where the 9-tile fetch can't keep up with offset
             // changes.
-            single_artwork_panel_with_pill::<PlaylistsMessage>(
+            single_artwork_panel_pilled::<PlaylistsMessage>(
                 playlist_artwork.get(&playlist_id),
                 shape,
                 pill_content,
-                panel_menu_entries,
-                panel_menu_open,
-                panel_menu_position,
-                on_panel_menu_change,
             )
+        };
+        crate::widgets::base_slot_list_layout::ArtworkPanelParts {
+            panel,
+            menu: panel_menu_entries,
         }
     }
 

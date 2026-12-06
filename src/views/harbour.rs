@@ -1566,7 +1566,7 @@ impl HarbourPage {
         &'a self,
         data: &HarbourViewData<'a>,
         shape: crate::widgets::base_slot_list_layout::PanelShape,
-    ) -> Element<'a, HarbourMessage> {
+    ) -> crate::widgets::base_slot_list_layout::ArtworkPanelParts<'a, HarbourMessage> {
         let rows = build_harbour_rows(
             data.harbour,
             &self.collapsed,
@@ -1578,7 +1578,10 @@ impl HarbourPage {
             .common
             .get_center_item_index(rows.len())
             .and_then(|idx| rows.get(idx));
-        center_row_panel(center_row, data, shape)
+        // Harbour's panels have no menu of their own.
+        crate::widgets::base_slot_list_layout::ArtworkPanelParts::bare(center_row_panel(
+            center_row, data, shape,
+        ))
     }
 
     /// Render the Harbour view — mirrors Similar's slot-list layout.

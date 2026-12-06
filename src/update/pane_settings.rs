@@ -248,11 +248,13 @@ impl Nokkvi {
         use PaneSetting as S;
         use PaneSettingGroup::{Checks, Choices};
         match panel {
+            // The Artwork pane always has a cover to fit: the views' panels
+            // show theirs whatever the Cover Art setting hides of the
+            // playing song's.
+            PanelKind::Artwork => &[Choices(S::CoverFit)],
             // The cover's fit, on a pane that shows the cover as a picture:
-            // a Now Playing pane with Cover Art hidden has none to fit. The
-            // Artwork pane lists it on the playing song's menu; a view's
-            // panel there keeps the menu it has in the view's own column.
-            PanelKind::NowPlaying | PanelKind::Cover | PanelKind::Artwork => {
+            // a Now Playing pane with Cover Art hidden has none to fit.
+            PanelKind::NowPlaying | PanelKind::Cover => {
                 let shows_cover = PlayingSurface::of_panel(panel)
                     .is_some_and(|surface| !Self::playing_cover_hidden(surface));
                 if shows_cover {

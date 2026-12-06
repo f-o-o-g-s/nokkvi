@@ -806,9 +806,11 @@ impl Nokkvi {
     /// The Artwork pane: the artwork column of the view the keyboard is in,
     /// in a pane of its own (`artwork_pane_subject`). Under a library view
     /// it is that view's own panel (`*Page::artwork_panel`, built from the
-    /// view's data and sending the view's messages, so its menu, its text
-    /// overlay and its links work as in the column), at the pane's shape
-    /// (the Cover Pane Fit setting) and centred on its field like a cover.
+    /// view's data and sending the view's messages, so its text overlay,
+    /// its links and its menu rows work as in the column), at the pane's
+    /// shape (the Cover Pane Fit setting) and centred on its field like a
+    /// cover, under the pane's own right-click menu
+    /// ([`Self::artwork_pane_view_menu`]).
     /// Under the Queue, whose artwork panel is the playing song, it is the
     /// playing song as Now Playing draws it (`PlayingSurface::Artwork`).
     ///
@@ -820,50 +822,26 @@ impl Nokkvi {
             return self.playing_pane(PlayingSurface::Artwork);
         };
         let shape = PanelShape::CoverPane(theme::cover_pane_fit());
-        let bleed = ArtworkBleed::NONE;
-        let stable = self.settings.stable_viewport;
-        let panel: Element<'_, Message> = match view {
-            View::Albums => self
-                .albums_page
-                .artwork_panel(&self.build_albums_view_data(false, stable, bleed), shape)
-                .map(Message::Albums)
-                .boxed(),
-            View::Artists => self
-                .artists_page
-                .artwork_panel(&self.build_artists_view_data(false, stable, bleed), shape)
-                .map(Message::Artists)
-                .boxed(),
-            View::Songs => self
-                .songs_page
-                .artwork_panel(&self.build_songs_view_data(false, stable, bleed), shape)
-                .map(Message::Songs)
-                .boxed(),
-            View::Genres => self
-                .genres_page
-                .artwork_panel(&self.build_genres_view_data(false, stable, bleed), shape)
-                .map(Message::Genres)
-                .boxed(),
-            View::Playlists => self
-                .playlists_page
-                .artwork_panel(&self.build_playlists_view_data(bleed), shape)
-                .map(Message::Playlists)
-                .boxed(),
-            View::Radios => self
-                .radios_page
-                .artwork_panel(self.build_radios_view_data(bleed), shape)
-                .map(Message::Radios)
-                .boxed(),
-            View::Harbour => self
-                .harbour_page
-                .artwork_panel(&self.build_harbour_view_data(bleed), shape)
-                .map(Message::Harbour)
-                .boxed(),
-            // Never a subject: the queue's panel is the playing song, and
-            // these two cover the panes.
-            View::Queue | View::Settings | View::PlaylistEditor => {
-                return self.playing_pane(PlayingSurface::Artwork);
-            }
+        let Some(parts) = self.artwork_view_parts(view, shape) else {
+            return self.playing_pane(PlayingSurface::Artwork);
         };
+        // One menu for the pane whichever view it follows: the view's own
+        // rows, then the pane's settings (under the id the playing song's
+        // menu has there, `playing_panel`).
+        let entries = self.artwork_pane_view_menu(parts.menu);
+        let (menu_open, menu_position, on_menu_change) =
+            crate::widgets::context_menu::panel_menu_open_state(
+                crate::app_message::ContextMenuId::LayoutPanel(PanelKind::Artwork),
+                self.open_menu.as_ref(),
+                Message::SetOpenMenu,
+            );
+        let panel = crate::widgets::base_slot_list_layout::wrap_with_panel_menu(
+            parts.panel,
+            entries,
+            menu_open,
+            menu_position,
+            on_menu_change,
+        );
         container(panel)
             .center(Length::Fill)
             .style(|_theme| container::Style {
@@ -871,6 +849,89 @@ impl Nokkvi {
                 ..Default::default()
             })
             .boxed()
+    }
+
+    /// `view`'s artwork panel and its menu rows as the root's: built from
+    /// the data the view itself gets, each message wrapped in the view's
+    /// own. `None` for a view with no panel of its own to show there (the
+    /// queue's is the playing song; Settings and the playlist editor cover
+    /// the panes).
+    pub(crate) fn artwork_view_parts(
+        &self,
+        view: View,
+        shape: crate::widgets::base_slot_list_layout::PanelShape,
+    ) -> Option<crate::widgets::base_slot_list_layout::ArtworkPanelParts<'_, Message>> {
+        use crate::widgets::base_slot_list_layout::ArtworkPanelParts;
+        // A view's parts as the root's.
+        fn rooted<'a, M: 'a>(
+            parts: ArtworkPanelParts<'a, M>,
+            wrap: fn(M) -> Message,
+        ) -> ArtworkPanelParts<'a, Message> {
+            ArtworkPanelParts {
+                panel: parts.panel.map(wrap).boxed(),
+                menu: parts
+                    .menu
+                    .into_iter()
+                    .map(|entry| entry.map(wrap))
+                    .collect(),
+            }
+        }
+        let bleed = ArtworkBleed::NONE;
+        let stable = self.settings.stable_viewport;
+        Some(match view {
+            View::Albums => rooted(
+                self.albums_page
+                    .artwork_panel(&self.build_albums_view_data(false, stable, bleed), shape),
+                Message::Albums,
+            ),
+            View::Artists => rooted(
+                self.artists_page
+                    .artwork_panel(&self.build_artists_view_data(false, stable, bleed), shape),
+                Message::Artists,
+            ),
+            View::Songs => rooted(
+                self.songs_page
+                    .artwork_panel(&self.build_songs_view_data(false, stable, bleed), shape),
+                Message::Songs,
+            ),
+            View::Genres => rooted(
+                self.genres_page
+                    .artwork_panel(&self.build_genres_view_data(false, stable, bleed), shape),
+                Message::Genres,
+            ),
+            View::Playlists => rooted(
+                self.playlists_page
+                    .artwork_panel(&self.build_playlists_view_data(bleed), shape),
+                Message::Playlists,
+            ),
+            View::Radios => rooted(
+                self.radios_page
+                    .artwork_panel(self.build_radios_view_data(bleed), shape),
+                Message::Radios,
+            ),
+            View::Harbour => rooted(
+                self.harbour_page
+                    .artwork_panel(&self.build_harbour_view_data(bleed), shape),
+                Message::Harbour,
+            ),
+            View::Queue | View::Settings | View::PlaylistEditor => return None,
+        })
+    }
+
+    /// The Artwork pane's right-click menu while it follows a view: the
+    /// rows of the view's own panel menu (`own`: Refresh Artwork, a
+    /// playlist's or a station's custom artwork; none for Artists, Genres
+    /// and Harbour), then the settings the pane lists with their Reset to
+    /// Defaults ([`Self::pane_setting_menu`]). So a right-click on the pane
+    /// always opens a menu, as it does while the pane shows the playing
+    /// song ([`Self::playing_panel_menu`]).
+    pub(crate) fn artwork_pane_view_menu(
+        &self,
+        own: Vec<crate::widgets::context_menu::PanelMenuEntry<Message>>,
+    ) -> Vec<crate::widgets::context_menu::PanelMenuEntry<Message>> {
+        let mut groups = vec![own];
+        groups.extend(self.pane_setting_menu(PanelKind::Artwork));
+        crate::widgets::context_menu::join_panel_groups(groups)
     }
 
     /// The Track Info panel: the playing song's title, artist and album over
