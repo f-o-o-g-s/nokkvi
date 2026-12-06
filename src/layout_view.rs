@@ -427,7 +427,10 @@ impl Nokkvi {
             let panel = match kind {
                 // The player bar as this pane's panel, unless the pane is
                 // picking a tab to add.
-                PanelKind::PlayerBar if self.layout.adding_tab != Some(pane) => {
+                PanelKind::PlayerBar
+                    if self.layout.adding_tab != Some(pane)
+                        && self.layout.choosing_panel != Some(pane) =>
+                {
                     player_bar_pane(panel_bar.borrow_mut().take())
                 }
                 PanelKind::Main
@@ -726,6 +729,21 @@ impl Nokkvi {
         .boxed()
     }
 
+    /// What the "choose another panel" picker of `pane` offers: every panel
+    /// the layout may show in place of the pane's own, then Empty (a pane
+    /// to fill later; a bar docked on it goes home, since an empty pane has
+    /// no name to dock on).
+    pub(crate) fn panel_choices(&self, pane: pane_grid::Pane) -> Vec<PanelKind> {
+        let Some(current) = self.layout.grid.get(pane).copied() else {
+            return Vec::new();
+        };
+        let layout = self.layout.layout();
+        picker_kinds()
+            .filter(|kind| *kind != current && layout.can_place(*kind, current).is_ok())
+            .chain((current != PanelKind::Empty).then_some(PanelKind::Empty))
+            .collect()
+    }
+
     /// What one pane shows.
     fn panel_content(
         &self,
@@ -744,6 +762,17 @@ impl Nokkvi {
                 tabbable,
                 |kind| Message::Layout(LayoutMessage::AddTab(pane, kind)),
                 Some(Message::Layout(LayoutMessage::PickTab(pane))),
+            );
+        }
+        if self.layout.choosing_panel == Some(pane) {
+            // The pane still holds its panel: a pick replaces it under the
+            // bars docked on the pane, and Cancel leaves everything as it is.
+            return pane_picker(
+                "Choose another panel",
+                "It takes this pane's place",
+                &self.panel_choices(pane),
+                |kind| Message::Layout(LayoutMessage::SetPanel(pane, kind)),
+                Some(Message::Layout(LayoutMessage::PickPanel(pane))),
             );
         }
         match kind {
@@ -1628,7 +1657,7 @@ impl Nokkvi {
                         "assets/icons/rotate-ccw.svg",
                         false,
                         "Choose another panel",
-                        Message::Layout(LayoutMessage::SetPanel(pane, PanelKind::Empty)),
+                        Message::Layout(LayoutMessage::PickPanel(pane)),
                     ));
             }
             PanelKind::Main => {
@@ -1636,7 +1665,7 @@ impl Nokkvi {
                     "assets/icons/rotate-ccw.svg",
                     false,
                     "Choose another panel",
-                    Message::Layout(LayoutMessage::SetPanel(pane, PanelKind::Empty)),
+                    Message::Layout(LayoutMessage::PickPanel(pane)),
                 ));
             }
             PanelKind::Empty => {}

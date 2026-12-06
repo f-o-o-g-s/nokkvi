@@ -167,6 +167,11 @@ pub(crate) struct LayoutState {
     pub ring_timer: bool,
     /// The pane whose body is the "add a tab" picker, in the editor.
     pub adding_tab: Option<Pane>,
+    /// The pane whose body is the "choose another panel" picker, in the
+    /// editor. The pane still holds its panel meanwhile, so a bar docked on
+    /// it stays (a pane emptied first lost its docks: an empty pane has no
+    /// name to dock on). At most one of the two pickers is open.
+    pub choosing_panel: Option<Pane>,
     /// The view the main pane shows. Never a pinned view, Settings or the
     /// playlist editor. With the default layout it follows `current_view`.
     pub main_view: View,
@@ -290,6 +295,7 @@ impl Default for LayoutState {
             ring_until: None,
             ring_timer: false,
             adding_tab: None,
+            choosing_panel: None,
             main_view: View::Harbour,
             editing: false,
             resize_generation: 0,
@@ -409,6 +415,7 @@ impl LayoutState {
             })
             .collect();
         self.adding_tab = None;
+        self.choosing_panel = None;
         self.last_stack = None;
         self.chrome = layout.chrome();
         // The old panes' ids mean nothing in the new grid.

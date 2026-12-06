@@ -6742,3 +6742,87 @@ fn the_artwork_panes_subject_is_on_record_only_on_the_home_screen() {
     ))));
     assert_eq!(app.layout.art_subject, None);
 }
+
+// ============================================================================
+// Choosing another panel for a pane
+// ============================================================================
+
+#[test]
+fn choosing_another_panel_keeps_the_bar_docked_on_the_pane() {
+    // The owner's layout, 2026-12-06: the player bar under the Now Playing
+    // pane. "Choose another panel" used to empty the pane first, and an
+    // empty pane has no name to dock on, so the bar went home and had to be
+    // dragged back under whatever was picked.
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(40, under(now-playing, player-bar), main)",
+    );
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    let pane = pane(&app, PanelKind::NowPlaying);
+
+    // The picker opens on the pane as it is: its panel and its bar stay.
+    let _ = app.update(Message::Layout(LayoutMessage::PickPanel(pane)));
+    assert_eq!(app.layout.choosing_panel, Some(pane));
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(40, under(now-playing, player-bar), main)"
+    );
+
+    // The pick replaces the panel under the bar.
+    let _ = app.update(Message::Layout(LayoutMessage::SetPanel(
+        pane,
+        PanelKind::Artwork,
+    )));
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(40, under(artwork, player-bar), main)"
+    );
+    assert_eq!(app.layout.choosing_panel, None, "the picker closes");
+}
+
+#[test]
+fn the_panel_picker_opens_only_in_the_editor_and_one_picker_at_a_time() {
+    let mut app = app_with_layout(View::Albums, "row(40, now-playing, main)");
+    let pane = pane(&app, PanelKind::NowPlaying);
+
+    // Outside the editor a pane has no title bar to open it from.
+    let _ = app.update(Message::Layout(LayoutMessage::PickPanel(pane)));
+    assert_eq!(app.layout.choosing_panel, None);
+
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    let _ = app.update(Message::Layout(LayoutMessage::PickPanel(pane)));
+    assert_eq!(app.layout.choosing_panel, Some(pane));
+
+    // The "add a tab" picker takes the pane's body from it, and back.
+    let _ = app.update(Message::Layout(LayoutMessage::PickTab(pane)));
+    assert_eq!(app.layout.adding_tab, Some(pane));
+    assert_eq!(app.layout.choosing_panel, None);
+    let _ = app.update(Message::Layout(LayoutMessage::PickPanel(pane)));
+    assert_eq!(app.layout.choosing_panel, Some(pane));
+    assert_eq!(app.layout.adding_tab, None);
+
+    // The same button again cancels, and nothing changed.
+    let _ = app.update(Message::Layout(LayoutMessage::PickPanel(pane)));
+    assert_eq!(app.layout.choosing_panel, None);
+    assert_eq!(app.settings.pane_layout, "row(40, now-playing, main)");
+
+    // Closing the editor closes the picker.
+    let _ = app.update(Message::Layout(LayoutMessage::PickPanel(pane)));
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert_eq!(app.layout.choosing_panel, None);
+}
+
+#[test]
+fn the_panel_picker_offers_what_may_replace_the_panes_panel() {
+    let app = app_with_layout(View::Albums, "row(40, now-playing, row(50, main, queue))");
+    let choices = app.panel_choices(pane(&app, PanelKind::NowPlaying));
+
+    // Not the panel it has, nor one the layout already shows elsewhere.
+    assert!(!choices.contains(&PanelKind::NowPlaying));
+    assert!(!choices.contains(&PanelKind::Main));
+    assert!(!choices.contains(&QUEUE));
+    assert!(choices.contains(&PanelKind::Artwork));
+    assert!(choices.contains(&ALBUMS));
+    // Emptying the pane is the last choice, for a pane to fill later.
+    assert_eq!(choices.last(), Some(&PanelKind::Empty));
+}

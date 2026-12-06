@@ -2506,6 +2506,17 @@ impl Nokkvi {
                 } else {
                     (self.layout.editing && self.layout.grid.get(pane).is_some()).then_some(pane)
                 };
+                // One picker at a time has the pane's body.
+                self.layout.choosing_panel = None;
+                Task::none()
+            }
+            LayoutMessage::PickPanel(pane) => {
+                self.layout.choosing_panel = if self.layout.choosing_panel == Some(pane) {
+                    None
+                } else {
+                    (self.layout.editing && self.layout.grid.get(pane).is_some()).then_some(pane)
+                };
+                self.layout.adding_tab = None;
                 Task::none()
             }
             LayoutMessage::AddTab(pane, kind) => {
@@ -2583,7 +2594,9 @@ impl Nokkvi {
                 // The pane starts over with one panel: its other tabs go.
                 self.layout.stacks.remove(&pane);
                 // A bar docked on this pane stays on it under its new panel
-                // (an empty pane has no name to dock on: the bar goes back).
+                // (an empty pane has no name to dock on: the bar goes back,
+                // which is why the title bar's "Choose another panel" picks
+                // in place, `PickPanel`, and never empties the pane first).
                 if !kind.repeats() {
                     self.retarget_docks(current, kind);
                 }
@@ -3427,6 +3440,7 @@ impl Nokkvi {
             self.layout.dragging = None;
             self.layout.carrying = None;
             self.layout.adding_tab = None;
+            self.layout.choosing_panel = None;
             self.fit_panes();
             self.open_menu = None;
             self.persist_pane_layout();
@@ -3502,8 +3516,9 @@ impl Nokkvi {
         self.layout.sync_intent();
         // A bar docked on a panel that just left the panes goes back.
         self.layout.chrome = self.layout.layout().chrome();
-        // The picker was for the pane as it was.
+        // The pickers were for the pane as it was.
         self.layout.adding_tab = None;
+        self.layout.choosing_panel = None;
         // A Metadata Strip or Seek Bar pane that came or went moves the
         // strip or the seek bar off or back onto its bar, which resizes the
         // grid read below.

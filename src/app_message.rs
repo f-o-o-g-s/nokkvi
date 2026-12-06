@@ -1170,6 +1170,10 @@ pub enum LayoutMessage {
     CycleTab(bool),
     /// Open or close the "add a tab" picker in a pane (the editor).
     PickTab(iced::widget::pane_grid::Pane),
+    /// Open or close the "choose another panel" picker in a pane (the
+    /// editor): the pane keeps its panel, and the bars docked on it, until
+    /// one is picked.
+    PickPanel(iced::widget::pane_grid::Pane),
     /// Add a panel to a pane as a new tab, and bring it up.
     AddTab(
         iced::widget::pane_grid::Pane,

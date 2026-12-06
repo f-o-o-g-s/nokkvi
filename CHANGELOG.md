@@ -15,11 +15,14 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Choose another panel in the layout editor opens its picker on the pane as it is, with a Cancel choice.
+
 ### Fixed
 
 - Fixed a rare crash when the window is resized or made fullscreen while a MilkDrop preset is loading.
 - Resizing the window while a MilkDrop preset loads can no longer leave the app frozen and not responding.
 - Playing something right after launch no longer shows the restored song's lyrics fading over the new cover.
+- Choosing another panel for a pane in the layout editor keeps the player bar or navigation docked on that pane.
 
 ### Removed
 
