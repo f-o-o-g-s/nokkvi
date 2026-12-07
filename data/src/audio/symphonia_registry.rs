@@ -141,9 +141,12 @@ mod tests {
 
     use super::*;
 
-    /// A real, validly-encoded WAV ships in the repo for the SFX engine. Reusing
-    /// it as the probe input avoids hand-rolling a synthetic WAV header.
-    const TEST_WAV: &[u8] = include_bytes!("../../../assets/sound_effects/enter.wav");
+    /// A valid 16-bit PCM WAV: one of the synthesized UI sounds, encoded.
+    fn test_wav() -> Vec<u8> {
+        crate::audio::sfx_synth::wav_bytes(&crate::audio::sfx_synth::render(
+            crate::audio::SfxType::Enter,
+        ))
+    }
 
     /// CRC-protected LAME VBR MP3 (1 s digital silence + 1 s noise,
     /// `lame -p -V 2`) whose Xing tag declares 78 MPEG frames. Symphonia 0.5
@@ -152,7 +155,7 @@ mod tests {
     const XING_CRC_MP3: &[u8] = include_bytes!("../../testdata/xing_crc_protected.mp3");
 
     fn wav_stream() -> MediaSourceStream<'static> {
-        MediaSourceStream::new(Box::new(Cursor::new(TEST_WAV.to_vec())), Default::default())
+        MediaSourceStream::new(Box::new(Cursor::new(test_wav())), Default::default())
     }
 
     fn wav_hint() -> Hint {

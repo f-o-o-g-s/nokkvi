@@ -4,10 +4,13 @@
 //! Uses rodio's built-in mixer for voice polyphony — each play() call
 //! creates a `SamplesBuffer` and adds it directly to the mixer.
 //! No background thread needed; rodio handles mixing in the cpal callback.
+//!
+//! The built-in sounds are synthesized at startup (`sfx_synth`); nokkvi ships
+//! no audio files for them. A WAV the user drops into `~/.config/nokkvi/sfx/`
+//! under a sound's filename replaces that sound.
 
 use std::{
     cell::Cell,
-    io::Cursor,
     path::Path,
     sync::{
         Arc,
@@ -17,10 +20,11 @@ use std::{
 };
 
 use anyhow::{Result, anyhow};
+use md5::{Digest, Md5};
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, buffer::SamplesBuffer};
 use symphonia::core::{formats::probe::Hint, io::MediaSourceStream};
 
-use super::{load_f32, store_f32};
+use super::{load_f32, sfx_synth, store_f32};
 use crate::audio::{music_bridge::MusicOutputBridge, symphonia_registry};
 
 /// Sound effect types
@@ -34,25 +38,93 @@ pub enum SfxType {
     Escape,
 }
 
-// Bundled WAV files — always available as fallback regardless of install method
-const BUNDLED_TAB_NAV: &[u8] = include_bytes!("../../../assets/sound_effects/tab_nav.wav");
-const BUNDLED_ENTER: &[u8] = include_bytes!("../../../assets/sound_effects/enter.wav");
-const BUNDLED_BACKSPACE_NAV: &[u8] =
-    include_bytes!("../../../assets/sound_effects/backspace_nav.wav");
-const BUNDLED_VIEW_SELECT: &[u8] = include_bytes!("../../../assets/sound_effects/view_select.wav");
-const BUNDLED_EXPAND_COLLAPSE: &[u8] =
-    include_bytes!("../../../assets/sound_effects/expand_collapse.wav");
-const BUNDLED_ESCAPE: &[u8] = include_bytes!("../../../assets/sound_effects/escape.wav");
+impl SfxType {
+    /// The filename a user's replacement for this sound goes under.
+    const fn override_filename(self) -> &'static str {
+        match self {
+            Self::Tab => "tab_nav.wav",
+            Self::Enter => "enter.wav",
+            Self::Backspace => "backspace_nav.wav",
+            Self::ViewSelect => "view_select.wav",
+            Self::ExpandCollapse => "expand_collapse.wav",
+            Self::Escape => "escape.wav",
+        }
+    }
+}
 
-/// Mapping of SFX filename to bundled bytes for iteration
-const SFX_FILES: &[(&str, &[u8])] = &[
-    ("tab_nav.wav", BUNDLED_TAB_NAV),
-    ("enter.wav", BUNDLED_ENTER),
-    ("backspace_nav.wav", BUNDLED_BACKSPACE_NAV),
-    ("view_select.wav", BUNDLED_VIEW_SELECT),
-    ("expand_collapse.wav", BUNDLED_EXPAND_COLLAPSE),
-    ("escape.wav", BUNDLED_ESCAPE),
+/// The sound files nokkvi shipped through v0.34.1 and copied into the sfx
+/// dir on first launch, by filename, byte length and MD5. Their source was
+/// never established, so they were replaced by synthesized sounds; a copy
+/// that still matches byte for byte was written by nokkvi, not the user, and
+/// is removed so the new sound plays. A file the user replaced differs and
+/// stays.
+const RETIRED_STOCK_FILES: [(&str, u64, [u8; 16]); 6] = [
+    (
+        "tab_nav.wav",
+        62_300,
+        hex16("084ca70709acd5e01e2adf03418c8c67"),
+    ),
+    (
+        "enter.wav",
+        36_956,
+        hex16("c1e9b4693d5d196f5b17e81ace00d080"),
+    ),
+    (
+        "backspace_nav.wav",
+        34_652,
+        hex16("af6caa17ab9a2585aafc50888fb67531"),
+    ),
+    (
+        "view_select.wav",
+        18_528,
+        hex16("85036c60c0fc2c94f38f20eb1251fe52"),
+    ),
+    (
+        "expand_collapse.wav",
+        8_142,
+        hex16("036fd0f24d4ab5034973783a9201c409"),
+    ),
+    (
+        "escape.wav",
+        46_172,
+        hex16("2212a0a6386b5071cb0950983a27cf6b"),
+    ),
 ];
+
+/// Parse 32 hex digits at compile time (a malformed literal fails the build).
+const fn hex16(hex: &str) -> [u8; 16] {
+    const fn nibble(c: u8) -> u8 {
+        match c {
+            b'0'..=b'9' => c - b'0',
+            b'a'..=b'f' => c - b'a' + 10,
+            _ => panic!("not a lowercase hex digit"),
+        }
+    }
+    let bytes = hex.as_bytes();
+    assert!(bytes.len() == 32, "an MD5 is 32 hex digits");
+    let mut out = [0_u8; 16];
+    let mut i = 0;
+    while i < 16 {
+        out[i] = nibble(bytes[2 * i]) << 4 | nibble(bytes[2 * i + 1]);
+        i += 1;
+    }
+    out
+}
+
+/// Written to the sfx dir (when missing) so the folder explains itself.
+const SFX_DIR_README: &str = "\
+nokkvi's UI sounds are built in. To replace one, put a WAV file here
+under that sound's name and restart nokkvi:
+
+  tab_nav.wav          moving through a list, switching tabs
+  enter.wav            play / confirm
+  backspace_nav.wav    changing the sort (Page Up / Page Down), settings changes
+  view_select.wav      switching views
+  expand_collapse.wav  expanding a row
+  escape.wav           back / cancel / close
+
+Delete a file to get the built-in sound back.
+";
 
 /// Sound effects engine using rodio's mixer for polyphonic playback.
 ///
@@ -84,41 +156,42 @@ pub struct SfxEngine {
 
 impl SfxEngine {
     /// Sample rate for SFX playback (48kHz is native for most devices)
-    const SAMPLE_RATE: u32 = 48000;
+    const SAMPLE_RATE: u32 = sfx_synth::SAMPLE_RATE;
 
-    /// Create new SFX engine with rodio output
-    pub fn new() -> Result<Self> {
-        // Seed config dir with bundled defaults (no-op if files already exist)
-        Self::seed_sfx_dir();
+    /// Create the SFX engine: each sound is the user's override from the sfx
+    /// dir when one loads, otherwise the built-in synthesized sound.
+    pub fn new() -> Self {
+        let sfx_dir = match crate::utils::paths::get_sfx_dir() {
+            Ok(dir) => {
+                Self::prepare_sfx_dir(&dir);
+                Some(dir)
+            }
+            Err(e) => {
+                tracing::warn!("🔊 SfxEngine: Could not create sfx config dir: {e}");
+                None
+            }
+        };
+        let load = |sfx: SfxType| Arc::new(Self::load_sfx(sfx_dir.as_deref(), sfx));
 
-        // Load each SFX: config dir first, bundled fallback
-        let tab_samples = Self::load_sfx("tab_nav.wav", BUNDLED_TAB_NAV)?;
-        let enter_samples = Self::load_sfx("enter.wav", BUNDLED_ENTER)?;
-        let backspace_samples = Self::load_sfx("backspace_nav.wav", BUNDLED_BACKSPACE_NAV)?;
-        let view_select_samples = Self::load_sfx("view_select.wav", BUNDLED_VIEW_SELECT)?;
-        let expand_collapse_samples =
-            Self::load_sfx("expand_collapse.wav", BUNDLED_EXPAND_COLLAPSE)?;
-        let escape_samples = Self::load_sfx("escape.wav", BUNDLED_ESCAPE)?;
-
-        tracing::info!("🔊 SfxEngine: Loaded {} sound effects (rodio mode)", 6);
+        tracing::info!("🔊 SfxEngine: Loaded 6 sound effects (rodio mode)");
 
         // The music sink (and its mixer) is owned by the renderer, which
         // (re)builds it at each track's native rate. SFX voices are added to
         // that one mixer via the bridge, so there is a single music stream the
         // device can switch rate on. Empty until the renderer's first build.
-        Ok(Self {
+        Self {
             volume: Arc::new(AtomicU32::new(0.68_f32.to_bits())),
             enabled: Arc::new(AtomicBool::new(true)),
-            tab_samples: Arc::new(tab_samples),
-            enter_samples: Arc::new(enter_samples),
-            backspace_samples: Arc::new(backspace_samples),
-            view_select_samples: Arc::new(view_select_samples),
-            expand_collapse_samples: Arc::new(expand_collapse_samples),
-            escape_samples: Arc::new(escape_samples),
+            tab_samples: load(SfxType::Tab),
+            enter_samples: load(SfxType::Enter),
+            backspace_samples: load(SfxType::Backspace),
+            view_select_samples: load(SfxType::ViewSelect),
+            expand_collapse_samples: load(SfxType::ExpandCollapse),
+            escape_samples: load(SfxType::Escape),
             bridge: Arc::new(MusicOutputBridge::new()),
             last_tab_play: Cell::new(Instant::now() - Duration::from_millis(100)),
             last_view_select_play: Cell::new(Instant::now() - Duration::from_millis(100)),
-        })
+        }
     }
 
     /// The bridge to the renderer-owned music sink. Handed to the audio engine
@@ -127,71 +200,72 @@ impl SfxEngine {
         Arc::clone(&self.bridge)
     }
 
-    /// Seed the config sfx directory with bundled defaults.
-    /// Only writes files that don't already exist (preserves user customizations).
-    fn seed_sfx_dir() {
-        let sfx_dir = match crate::utils::paths::get_sfx_dir() {
-            Ok(dir) => dir,
-            Err(e) => {
-                tracing::warn!("🔊 SfxEngine: Could not create sfx config dir: {e}");
-                return;
-            }
-        };
+    /// Remove the retired stock copies and write the README when missing.
+    fn prepare_sfx_dir(dir: &Path) {
+        Self::remove_retired_stock_copies(dir, &RETIRED_STOCK_FILES);
+        let readme = dir.join("README.txt");
+        if !readme.exists()
+            && let Err(e) = std::fs::write(&readme, SFX_DIR_README)
+        {
+            tracing::warn!("🔊 SfxEngine: Failed to write {}: {e}", readme.display());
+        }
+    }
 
-        for (filename, bytes) in SFX_FILES {
-            let dest = sfx_dir.join(filename);
-            if !dest.exists() {
-                if let Err(e) = std::fs::write(&dest, bytes) {
-                    tracing::warn!("🔊 SfxEngine: Failed to seed {filename}: {e}");
-                } else {
-                    tracing::trace!("🔊 SfxEngine: Seeded {filename} to config dir");
-                }
+    /// Delete each file in `dir` that is byte-identical (length, then MD5)
+    /// to one of `stock`: the copies earlier versions seeded, never a file
+    /// the user put there.
+    fn remove_retired_stock_copies(dir: &Path, stock: &[(&str, u64, [u8; 16])]) {
+        for (filename, len, md5) in stock {
+            let path = dir.join(filename);
+            let same_len = std::fs::metadata(&path).is_ok_and(|m| m.len() == *len);
+            if !same_len {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            if Md5::digest(&bytes).as_slice() != md5 {
+                continue;
+            }
+            match std::fs::remove_file(&path) {
+                Ok(()) => tracing::info!(
+                    "🔊 SfxEngine: Removed the old stock {filename} from the sfx dir; \
+                     the built-in sound replaces it"
+                ),
+                Err(e) => tracing::warn!("🔊 SfxEngine: Failed to remove old {filename}: {e}"),
             }
         }
     }
 
-    /// Load a single SFX: try config dir first, fall back to bundled bytes.
-    fn load_sfx(filename: &str, bundled: &'static [u8]) -> Result<Vec<f32>> {
-        // Try loading from user's config sfx directory
-        if let Ok(sfx_dir) = crate::utils::paths::get_sfx_dir() {
-            let user_path = sfx_dir.join(filename);
-            if user_path.exists() {
-                match Self::load_wav(&user_path) {
-                    Ok((samples, _)) => {
-                        tracing::trace!("🔊 SfxEngine: Loaded {filename} from config dir");
-                        return Ok(samples);
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            "🔊 SfxEngine: Failed to load {filename} from config dir, \
-                             falling back to bundled: {e}"
-                        );
-                    }
+    /// Load one sound: the user's override in `sfx_dir` when it decodes,
+    /// otherwise the built-in synthesized sound.
+    fn load_sfx(sfx_dir: Option<&Path>, sfx: SfxType) -> Vec<f32> {
+        let filename = sfx.override_filename();
+        if let Some(user_path) = sfx_dir.map(|dir| dir.join(filename))
+            && user_path.exists()
+        {
+            match Self::load_wav(&user_path) {
+                Ok((samples, _)) => {
+                    tracing::info!("🔊 SfxEngine: Using {filename} from the sfx dir");
+                    return samples;
                 }
+                Err(e) => tracing::warn!(
+                    "🔊 SfxEngine: Failed to load {filename} from the sfx dir, \
+                     using the built-in sound: {e}"
+                ),
             }
         }
-
-        // Fall back to bundled bytes
-        let (samples, _) = Self::load_wav_from_bytes(bundled)?;
-        tracing::trace!("🔊 SfxEngine: Loaded {filename} from bundled data");
-        Ok(samples)
+        sfx_synth::render(sfx)
     }
 
-    /// Load WAV file from disk and return mono f32 samples at 48kHz
+    /// Load a WAV file from disk as mono f32 samples at 48kHz
     fn load_wav(path: &Path) -> Result<(Vec<f32>, u32)> {
         let file = std::fs::File::open(path)?;
         let mss = MediaSourceStream::new(Box::new(file), Default::default());
         Self::decode_wav_stream(mss, path.file_name().and_then(|n| n.to_str()))
     }
 
-    /// Load WAV from in-memory bytes and return mono f32 samples at 48kHz
-    fn load_wav_from_bytes(bytes: &[u8]) -> Result<(Vec<f32>, u32)> {
-        let cursor = Cursor::new(bytes.to_vec());
-        let mss = MediaSourceStream::new(Box::new(cursor), Default::default());
-        Self::decode_wav_stream(mss, Some("bundled"))
-    }
-
-    /// Shared WAV decoding logic for both file and in-memory sources
+    /// Decode a WAV stream to mono f32 samples at 48kHz
     fn decode_wav_stream(mss: MediaSourceStream, label: Option<&str>) -> Result<(Vec<f32>, u32)> {
         let mut hint = Hint::new();
         hint.with_extension("wav");
@@ -387,25 +461,7 @@ impl SfxEngine {
 
 impl Default for SfxEngine {
     fn default() -> Self {
-        Self::new().unwrap_or_else(|e| {
-            tracing::error!("🔊 SfxEngine: Failed to initialize: {}", e);
-            // Return a dummy engine that does nothing — no panic if sample
-            // loading failed (e.g., headless servers, CI). The renderer still
-            // owns the music sink; this engine just won't emit SFX.
-            Self {
-                volume: Arc::new(AtomicU32::new(0.68_f32.to_bits())),
-                enabled: Arc::new(AtomicBool::new(false)),
-                tab_samples: Arc::new(Vec::new()),
-                enter_samples: Arc::new(Vec::new()),
-                backspace_samples: Arc::new(Vec::new()),
-                view_select_samples: Arc::new(Vec::new()),
-                expand_collapse_samples: Arc::new(Vec::new()),
-                escape_samples: Arc::new(Vec::new()),
-                bridge: Arc::new(MusicOutputBridge::new()),
-                last_tab_play: Cell::new(Instant::now()),
-                last_view_select_play: Cell::new(Instant::now()),
-            }
-        })
+        Self::new()
     }
 }
 
@@ -541,5 +597,119 @@ impl ActiveSink {
             #[cfg(target_os = "linux")]
             Self::NativePipewire(_) => true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: [SfxType; 6] = [
+        SfxType::Tab,
+        SfxType::Enter,
+        SfxType::Backspace,
+        SfxType::ViewSelect,
+        SfxType::ExpandCollapse,
+        SfxType::Escape,
+    ];
+
+    #[test]
+    fn retired_stock_list_names_every_override_file_once() {
+        let mut stock: Vec<&str> = RETIRED_STOCK_FILES.iter().map(|(n, ..)| *n).collect();
+        let mut names: Vec<&str> = ALL.iter().map(|s| s.override_filename()).collect();
+        stock.sort_unstable();
+        names.sort_unstable();
+        assert_eq!(stock, names);
+    }
+
+    #[test]
+    fn hex16_parses_an_md5() {
+        assert_eq!(
+            hex16("000102030405060708090a0b0c0d0eff"),
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 255]
+        );
+    }
+
+    #[test]
+    fn only_byte_identical_stock_copies_are_removed() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let stock_bytes = b"the old stock sound".to_vec();
+        let stock: [(&str, u64, [u8; 16]); 3] = [
+            (
+                "enter.wav",
+                stock_bytes.len() as u64,
+                Md5::digest(&stock_bytes).into(),
+            ),
+            (
+                "escape.wav",
+                stock_bytes.len() as u64,
+                Md5::digest(&stock_bytes).into(),
+            ),
+            (
+                "tab_nav.wav",
+                stock_bytes.len() as u64,
+                Md5::digest(&stock_bytes).into(),
+            ),
+        ];
+        // A seeded copy, a same-length replacement and a longer replacement.
+        std::fs::write(dir.path().join("enter.wav"), &stock_bytes).unwrap();
+        std::fs::write(dir.path().join("escape.wav"), b"the new users sound").unwrap();
+        std::fs::write(
+            dir.path().join("tab_nav.wav"),
+            b"a longer replacement sound",
+        )
+        .unwrap();
+
+        SfxEngine::remove_retired_stock_copies(dir.path(), &stock);
+
+        assert!(
+            !dir.path().join("enter.wav").exists(),
+            "the stock copy stays"
+        );
+        assert!(
+            dir.path().join("escape.wav").exists(),
+            "a same-length replacement went"
+        );
+        assert!(
+            dir.path().join("tab_nav.wav").exists(),
+            "a replacement went"
+        );
+    }
+
+    #[test]
+    fn a_user_wav_replaces_the_built_in_sound() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let replacement = sfx_synth::render(SfxType::Tab);
+        std::fs::write(
+            dir.path().join("enter.wav"),
+            sfx_synth::wav_bytes(&replacement),
+        )
+        .unwrap();
+
+        let loaded = SfxEngine::load_sfx(Some(dir.path()), SfxType::Enter);
+
+        assert_eq!(loaded.len(), replacement.len());
+        let worst = loaded
+            .iter()
+            .zip(&replacement)
+            .fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(worst < 1e-4, "decoded WAV is off by {worst}");
+    }
+
+    #[test]
+    fn a_missing_or_broken_override_falls_back_to_the_built_in_sound() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("escape.wav"), b"not a wav").unwrap();
+        for sfx in ALL {
+            assert_eq!(
+                SfxEngine::load_sfx(Some(dir.path()), sfx),
+                sfx_synth::render(sfx),
+                "{sfx:?}"
+            );
+        }
+        assert_eq!(
+            SfxEngine::load_sfx(None, SfxType::Tab),
+            sfx_synth::render(SfxType::Tab)
+        );
     }
 }

@@ -27,6 +27,7 @@ mod range_http_reader;
 pub mod renderer;
 pub mod rodio_output;
 pub mod sfx_engine;
+mod sfx_synth;
 pub mod spectrum;
 
 pub mod streaming_source;

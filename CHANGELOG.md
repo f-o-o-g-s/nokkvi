@@ -6,11 +6,19 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- The sfx config folder gets a README listing the filename that replaces each sound.
+
 ### Changed
+
+- The UI sound effects are new, original sounds in a dance-arcade style.
+- Changing the sort or a setting now plays a short record scratch.
+- Unchanged copies of the old sounds in the sfx config folder are deleted at launch so the new sounds play.
 
 ### Fixed
 
 ### Removed
+
+- nokkvi no longer copies its built-in sounds into the sfx config folder.
 
 ## v0.34.1 — 2026-12-06
 
