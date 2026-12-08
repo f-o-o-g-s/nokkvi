@@ -114,9 +114,17 @@ bytemuck = { version = "1.25", features = ["derive"] }
 # Pinned to iced-rs/iced master @ a8231fd9 (2026-10-07), on the 0.15 widget API
 # (generic `impl Widget` content, layout kept in the widget tree, self-laid-out
 # overlays) and wgpu 30.
-iced = { git = "https://github.com/iced-rs/iced.git", rev = "a8231fd9ddf3570f95affba2d45a9be092007f71", features = ["tokio", "image", "svg", "advanced", "canvas", "wgpu", "sipper", "fira-sans"] }
+iced = { git = "https://github.com/iced-rs/iced.git", rev = "a8231fd9ddf3570f95affba2d45a9be092007f71", features = ["tokio", "image-without-codecs", "svg", "advanced", "canvas", "wgpu", "sipper", "fira-sans"] }
 lru = "0.18"
-image = "0.25.10"
+# Every default format except `avif` (the rav1e AVIF *encoder*; decoding AVIF is
+# the separate `avif-native`) and `exr` (OpenEXR HDR): nokkvi only decodes cover
+# art, and those two compiled ~35 unused crates into the Linux build (`rav1e`,
+# `exr`, unmaintained `paste`). iced's `image` feature would turn the defaults
+# back on, so iced takes `image-without-codecs` and the codecs are chosen here.
+# Cargo.lock still lists them (arboard's macOS `image` dependency keeps the
+# defaults, and the lockfile spans every platform), so `cargo audit` still
+# reports `paste`.
+image = { version = "0.25.10", default-features = false, features = ["rayon", "bmp", "dds", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 # Capped below 0.13.5 with data/Cargo.toml (the reason is there).
 reqwest = { version = ">=0.13.2, <0.13.5", features = ["json", "blocking", "stream"] }
 serde = { version = "1.0.228", features = ["derive"] }
