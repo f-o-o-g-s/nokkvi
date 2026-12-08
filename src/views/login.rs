@@ -662,6 +662,8 @@ impl LoginPage {
         let subtitle = text("A sturdy hull for the endless stream.")
             .size(14)
             .font(iced::font::Font {
+                // A family with no italic keeps its upright face, slanted
+                // (theme/font.rs, "A style miss needs no such guard").
                 style: iced::font::Style::Italic,
                 ..theme::ui_font()
             })

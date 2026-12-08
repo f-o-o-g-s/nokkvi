@@ -79,6 +79,13 @@ pub(crate) fn font_family() -> String {
 // abandoning the family and falling back to a generic serif/sans rather than
 // reusing the in-family face. We therefore down-grade every weighted request to
 // the nearest weight the active family actually provides.
+//
+// A style miss needs no such guard, so italic text asks for `Style::Italic`
+// on `ui_font()` directly (the login subtitle, the About etymology). At the
+// pinned cosmic-text rev the family's default face is picked by weight alone
+// (`FontFallbackIter::default_font_match_key`), so a family with no italic
+// keeps its upright face, and `override_fake_italic` slants it (a 14 degree
+// skew, `CacheKeyFlags::FAKE_ITALIC`).
 // ----------------------------------------------------------------------------
 
 /// Per-family cache of available weights (CSS hundreds), memoized to avoid
