@@ -671,9 +671,9 @@ impl Nokkvi {
         let style = SlotListSlotStyle::drag_preview();
         let row_height = 64.0_f32;
         let artwork_size = (row_height - 16.0).max(32.0);
-        let title_size = calculate_font_size(16.0, row_height, 1.0);
-        let subtitle_size = calculate_font_size(13.0, row_height, 1.0);
-        let meta_size = calculate_font_size(12.0, row_height, 1.0);
+        let title_size = calculate_font_size(16.0, row_height);
+        let subtitle_size = calculate_font_size(13.0, row_height);
+        let meta_size = calculate_font_size(12.0, row_height);
 
         row![
             slot_list_artwork_column(artwork, artwork_size, true, false, 1.0),

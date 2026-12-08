@@ -37,7 +37,6 @@ pub struct RadiosViewData<'a> {
     /// shared with `resync_slot_counts` so the stored `slot_count` equals the
     /// rendered one. `window_width` / `window_height` above carry its pane size.
     pub chrome: crate::widgets::slot_list::SlotListChrome,
-    pub scale_factor: f32,
     pub loading: bool,
     pub total_station_count: usize,
     pub stable_viewport: bool,

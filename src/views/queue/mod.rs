@@ -128,7 +128,6 @@ pub struct QueueViewData<'a> {
     /// `window_width` / `window_height` above carry the same pane width and
     /// height.
     pub chrome: view::QueueChromeInputs<'a>,
-    pub scale_factor: f32,
     pub modifiers: iced::keyboard::Modifiers,
     pub current_playing_song_id: Option<String>,
     /// Per-row `entry_id` of the playing row. Drift-immune handle used

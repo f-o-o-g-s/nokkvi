@@ -82,7 +82,6 @@ pub struct PlaylistsViewData<'a> {
     /// shared with `resync_slot_counts` so the stored `slot_count` equals the
     /// rendered one. `window_width` / `window_height` above carry its pane size.
     pub chrome: crate::widgets::slot_list::SlotListChrome,
-    pub scale_factor: f32,
     pub modifiers: iced::keyboard::Modifiers,
     pub total_playlist_count: usize,
     pub loading: bool,

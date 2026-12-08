@@ -528,7 +528,6 @@ impl SettingsPage {
                     is_center: ctx.is_center,
                     opacity: ctx.opacity,
                     row_height: ctx.row_height,
-                    scale_factor: ctx.scale_factor,
                     is_capturing: false,
                     conflict_text: None,
                     toggle_cursor: None,

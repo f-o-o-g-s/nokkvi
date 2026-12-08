@@ -854,7 +854,6 @@ impl QueuePage {
         .with_modifiers(data.modifiers);
 
         // Capture values needed in closure
-        let _scale_factor = data.scale_factor;
         let current_playing_song_id = data.current_playing_song_id;
         let current_playing_entry_id = data.current_playing_entry_id;
         // Effective applied sort: `None` when the queue is unsorted, so the

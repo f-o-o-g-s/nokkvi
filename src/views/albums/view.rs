@@ -165,7 +165,6 @@ impl AlbumsPage {
                 .with_modifiers(data.modifiers);
 
         // Capture values needed in closure
-        let _scale_factor = data.scale_factor;
         let albums = data.albums; // Borrow slice to extend lifetime
         let album_art = data.album_art;
         let placeholders = data.placeholders;

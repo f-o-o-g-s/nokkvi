@@ -70,10 +70,11 @@ impl<'a, Message: 'a> SlotHoverCallback<'a, Message> {
 ///
 /// Calculated once per slot list render pass and passed via `SlotListRowContext`.
 /// Views reference these fields instead of re-deriving them from `row_height`
-/// and `scale_factor` in every `render_*_row` function.
+/// in every `render_*_row` function. Every size is in logical pixels, the
+/// space iced lays out in.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SlotListRowMetrics {
-    /// Artwork thumbnail size (scaled): `(row_height - 16.0).max(32.0) * scale_factor`
+    /// Artwork thumbnail size: `(row_height - 16.0).max(32.0)`
     pub artwork_size: f32,
     /// Large title — base 16.0 (songs, albums, queue, similar)
     pub title_size_lg: f32,
@@ -94,17 +95,17 @@ pub(crate) struct SlotListRowMetrics {
 
 impl SlotListRowMetrics {
     /// Compute all metrics from layout parameters.
-    pub(crate) fn from_row(row_height: f32, scale_factor: f32) -> Self {
+    pub(crate) fn from_row(row_height: f32) -> Self {
         use nokkvi_data::utils::scale::calculate_font_size;
         Self {
-            artwork_size: (row_height - 16.0).max(32.0) * scale_factor,
-            title_size_lg: calculate_font_size(16.0, row_height, scale_factor) * scale_factor,
-            title_size: calculate_font_size(14.0, row_height, scale_factor) * scale_factor,
-            subtitle_size: calculate_font_size(13.0, row_height, scale_factor) * scale_factor,
-            metadata_size: calculate_font_size(12.0, row_height, scale_factor) * scale_factor,
-            genre_stack_size: calculate_font_size(10.0, row_height, scale_factor) * scale_factor,
-            star_size: (row_height * 0.3 * scale_factor).clamp(16.0, 24.0),
-            star_size_child: (row_height * 0.3 * scale_factor).clamp(14.0, 20.0),
+            artwork_size: (row_height - 16.0).max(32.0),
+            title_size_lg: calculate_font_size(16.0, row_height),
+            title_size: calculate_font_size(14.0, row_height),
+            subtitle_size: calculate_font_size(13.0, row_height),
+            metadata_size: calculate_font_size(12.0, row_height),
+            genre_stack_size: calculate_font_size(10.0, row_height),
+            star_size: (row_height * 0.3).clamp(16.0, 24.0),
+            star_size_child: (row_height * 0.3).clamp(14.0, 20.0),
         }
     }
 }
@@ -120,8 +121,6 @@ pub(crate) struct SlotListRowContext {
     pub is_selected: bool,
     pub has_multi_selection: bool,
     pub opacity: f32,
-    /// Window scale factor
-    pub scale_factor: f32,
     /// Height the row's content is drawn in: the slot's cell minus
     /// `card_padding` top and bottom. Size artwork and text from this.
     pub row_height: f32,
@@ -1184,7 +1183,7 @@ fn build_slot_list_slots<'a, T, Message: Clone + 'a>(
         (iced::Padding::ZERO, iced::border::Radius::default())
     };
     let card_height = (row_height - card_padding.y()).max(1.0);
-    let metrics = SlotListRowMetrics::from_row(card_height, 1.0);
+    let metrics = SlotListRowMetrics::from_row(card_height);
 
     let mut slots = Vec::with_capacity(config.slot_count);
     for slot_index in 0..config.slot_count {
@@ -1193,7 +1192,6 @@ fn build_slot_list_slots<'a, T, Message: Clone + 'a>(
         } else {
             1.0
         };
-        let scale_factor = 1.0;
 
         let mut is_center_slot = false;
 
@@ -1235,7 +1233,6 @@ fn build_slot_list_slots<'a, T, Message: Clone + 'a>(
                     opacity,
                     row_height: card_height,
                     card_padding,
-                    scale_factor,
                     modifiers: config.modifiers,
                     metrics,
                 };
@@ -3538,11 +3535,10 @@ mod tests {
             is_selected: false,
             has_multi_selection: false,
             opacity: 1.0,
-            scale_factor: 1.0,
             row_height: 70.0,
             card_padding: iced::Padding::ZERO,
             modifiers,
-            metrics: SlotListRowMetrics::from_row(70.0, 1.0),
+            metrics: SlotListRowMetrics::from_row(70.0),
         }
     }
 
@@ -3668,11 +3664,10 @@ mod tests {
             is_selected,
             has_multi_selection,
             opacity,
-            scale_factor: 1.0,
             row_height: 70.0,
             card_padding: iced::Padding::ZERO,
             modifiers: Modifiers::default(),
-            metrics: SlotListRowMetrics::from_row(70.0, 1.0),
+            metrics: SlotListRowMetrics::from_row(70.0),
         }
     }
 

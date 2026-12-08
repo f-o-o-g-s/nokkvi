@@ -57,7 +57,7 @@ pub(crate) enum PillVariant {
 
 /// Visual + interaction parameters shared across one chip group render.
 pub(crate) struct PillRowParams {
-    /// Base chip text size in logical px (pre-`scale_factor`).
+    /// Base chip text size in logical px.
     pub font_size: f32,
     /// Whether this row is the keyboard-cursored slot-list row. Non-center
     /// chips render as fully visible but are non-interactive — the callback
