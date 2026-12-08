@@ -58,6 +58,9 @@ const PLAYLIST_SEARCH_MIN_W: f32 = 180.0;
 const PLAYLIST_IDENTITY_PAD: f32 = 14.0;
 /// Width of the smart-playlist mark and its gap after the name.
 const PLAYLIST_SMART_MARK_W: f32 = 18.0;
+/// Text size of the detail block's comment. Shared by its render and its
+/// measurement in [`playlist_strip_detail`].
+const PLAYLIST_COMMENT_SIZE: f32 = 12.0;
 /// Right padding of the hover detail block.
 const PLAYLIST_STRIP_PAD_X: f32 = 16.0;
 /// Top padding of the hover detail block, below its hairline. Shared by its
@@ -108,12 +111,16 @@ fn identity_fit(room: f32, count_w: f32) -> IdentityFit {
     }
 }
 
-/// Width of the revealed toolbar's count cell showing `label`: the 12 px
-/// label (`ui_font()` is monospace, so a char-count estimate holds), the
-/// cell's 14 px side padding, and its divider.
+/// Width of the revealed toolbar's count cell showing `label`: the label as
+/// `view_header` draws it (12 px, Medium), the cell's 14 px side padding, and
+/// its divider.
 fn count_cell_width(label: &str) -> f32 {
-    const CHAR_W: f32 = 7.3;
-    label.chars().count() as f32 * CHAR_W + 28.0 + 1.0
+    use crate::widgets::text_measure::{TextFace, text_width};
+    let face = TextFace::new(
+        12.0,
+        crate::theme::weighted_ui_font(iced::font::Weight::Medium),
+    );
+    text_width(label, face) + 28.0 + 1.0
 }
 
 /// Resolve the artwork layout the queue's slot list will render for the given
@@ -162,14 +169,16 @@ fn playlist_strip_band_width(inputs: &QueueChromeInputs<'_>) -> f32 {
 /// `clip(true)` and vanishing. Short comments still reserve no dead space, and
 /// a description-less playlist (empty or whitespace-only comment) collapses the
 /// block to the meta row alone — no reserved comment line at all.
-/// `ui_font()` is monospace, so the char-count/width estimate is reliable.
+/// The comment is measured in the face it is drawn in
+/// ([`PLAYLIST_COMMENT_SIZE`] in `ui_font()`, word-wrapped), so the cut and
+/// the height follow the user's font.
 fn playlist_strip_detail(comment: &str, content_width: f32) -> (String, f32) {
+    use crate::widgets::text_measure::{TextFace, clamp_lines};
     const LINE_H: f32 = 16.0;
-    const CHAR_W: f32 = 7.3;
     const META_ROW_H: f32 = 20.0;
     const ROW_GAP: f32 = 8.0;
     const PADS: f32 = PLAYLIST_STRIP_DETAIL_TOP_PAD + PLAYLIST_STRIP_DETAIL_BOTTOM_PAD;
-    const MAX_LINES: f32 = 5.0;
+    const MAX_LINES: usize = 5;
     // No description (empty or whitespace-only): collapse the phantom comment
     // line + its 8px gap so the meta row rides up flush under the identity row.
     // Fulfils this fn's own "reserve no dead space" contract for the one case —
@@ -179,18 +188,12 @@ fn playlist_strip_detail(comment: &str, content_width: f32) -> (String, f32) {
     if comment.trim().is_empty() {
         return (String::new(), META_ROW_H + PADS);
     }
-    let cols = (content_width / CHAR_W).floor().max(1.0);
-    let char_count = comment.chars().count();
-    let raw_lines = (char_count as f32 / cols).ceil().max(1.0);
-    let (display, lines) = if raw_lines <= MAX_LINES {
-        (comment.to_string(), raw_lines)
-    } else {
-        // Keep MAX_LINES worth of characters (less one for the ellipsis glyph)
-        // so the rendered comment occupies at most MAX_LINES lines.
-        let keep = ((MAX_LINES * cols) as usize).saturating_sub(1);
-        let truncated: String = comment.chars().take(keep).collect();
-        (format!("{}…", truncated.trim_end()), MAX_LINES)
-    };
+    let face = TextFace::new(PLAYLIST_COMMENT_SIZE, crate::theme::ui_font());
+    let (display, lines) = clamp_lines(comment, face, content_width, MAX_LINES);
+    // Each line keeps `LINE_H`, a hair over the drawn line height, so the
+    // block never clips the comment's last line.
+    #[expect(clippy::cast_precision_loss, reason = "at most MAX_LINES lines")]
+    let lines = lines as f32;
     (display, lines * LINE_H + ROW_GAP + META_ROW_H + PADS)
 }
 
@@ -765,7 +768,8 @@ impl QueuePage {
                         } else {
                             let comment_text = iced::widget::text(playlist_comment_display)
                                 .font(crate::theme::ui_font())
-                                .size(12)
+                                .size(PLAYLIST_COMMENT_SIZE)
+                                .wrapping(iced::widget::text::Wrapping::Word)
                                 .color(crate::theme::fg2());
                             column![comment_text, meta_row].spacing(8).boxed()
                         };
@@ -1208,7 +1212,7 @@ impl QueuePage {
 mod tests {
     use super::{
         IdentityFit, PLAYLIST_NAME_FLOOR_W, PLAYLIST_NAME_MAX_W, PLAYLIST_NAME_MIN_W,
-        QueueChromeInputs, cover_shows_now_playing, identity_fit, name_allowance,
+        QueueChromeInputs, count_cell_width, cover_shows_now_playing, identity_fit, name_allowance,
         playlist_strip_band_width, playlist_strip_detail,
     };
 
@@ -1346,15 +1350,32 @@ mod tests {
     }
 
     #[test]
-    fn comment_at_the_cap_is_not_truncated() {
-        // cols = floor(555/7.3) = 76; 5 lines worth ≈ 380 chars. 300 fits.
-        let comment = "x".repeat(300);
-        let (display, _height) = playlist_strip_detail(&comment, 555.0);
+    fn a_comment_takes_a_line_per_line_break() {
+        // Three short lines: a char count read them as one.
+        let _font = crate::theme::THEME_MODE_LOCK.lock();
+        let (display, height) = playlist_strip_detail("one\ntwo\nthree", 555.0);
+        assert_eq!(display, "one\ntwo\nthree");
         assert!(
-            !display.ends_with('…'),
-            "a comment within the 5-line budget keeps its full text"
+            (height - (ONE_LINE_H + 2.0 * 16.0)).abs() < f32::EPSILON,
+            "three lines, got {height}"
         );
-        assert_eq!(display.chars().count(), 300);
+    }
+
+    #[test]
+    fn a_comment_wraps_by_its_glyphs_not_its_length() {
+        // The same number of characters: wide glyphs wrap onto more lines.
+        let _font = crate::theme::THEME_MODE_LOCK.lock();
+        let (_, narrow) = playlist_strip_detail(&"ill ".repeat(20), 200.0);
+        let (_, wide) = playlist_strip_detail(&"WMW ".repeat(20), 200.0);
+        assert!(wide > narrow, "wide {wide} vs narrow {narrow}");
+    }
+
+    #[test]
+    fn the_count_cell_fits_its_label_in_the_toolbar_face() {
+        let _font = crate::theme::THEME_MODE_LOCK.lock();
+        // Same length, different glyphs: the cell follows the label's width.
+        assert!(count_cell_width("WWWW songs") > count_cell_width("1111 songs"));
+        assert!(count_cell_width("12 of 59 songs") > count_cell_width("59 songs"));
     }
 
     /// The inputs of a queue filling a `width` x `height` content area, with

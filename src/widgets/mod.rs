@@ -54,6 +54,7 @@ pub(crate) mod slot_list;
 pub(crate) mod slot_list_page;
 pub(crate) mod tail_row;
 pub(crate) mod text_field;
+pub(crate) mod text_measure;
 pub(crate) mod theater_corner;
 pub(crate) mod track_info_strip;
 pub(crate) mod visualizer;

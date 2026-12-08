@@ -16,6 +16,9 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Toolbar counts, tab names and EQ profile names are sized by the font you picked, so they fit without early cuts.
+- A playlist description in the queue's hover panel wraps by your font and keeps its line breaks.
+
 ### Removed
 
 - nokkvi no longer copies its built-in sounds into the sfx config folder.

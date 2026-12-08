@@ -911,12 +911,14 @@ fn tab_padding_x(display_mode: NavDisplayMode) -> u16 {
     }
 }
 
-/// A lower bound (px) on the width `view`'s tab takes at its natural size:
-/// its padding, its icon, and half an em per letter of its label (bold
-/// capitals run wider in every UI font).
+/// A lower bound (px) on the width `view`'s tab takes: its natural size, its
+/// padding, its icon and its label measured as the tab draws it (bold
+/// capitals at `text_size`). A cell that splits the lane can be wider.
 fn tab_min_width(view: NavView, display_mode: NavDisplayMode, text_size: f32) -> f32 {
+    use crate::widgets::text_measure::{TextFace, text_width};
     let padding = 2.0 * f32::from(tab_padding_x(display_mode));
-    let label = view.tab().0.chars().count() as f32 * text_size * 0.5;
+    let face = TextFace::new(text_size, theme::weighted_ui_font(Weight::Bold));
+    let label = text_width(&view.tab().0.to_uppercase(), face);
     padding
         + match display_mode {
             NavDisplayMode::IconsOnly => TAB_ICON_SIZE,
@@ -2668,6 +2670,8 @@ mod nav_items {
     /// they read the window, and each hidden tab gives its width back.
     #[test]
     fn hidden_tabs_hand_their_width_to_the_metadata() {
+        // The tab labels are measured in the UI font.
+        let _font = crate::theme::THEME_MODE_LOCK.lock();
         let order = NavTabOrder::default();
         let all = order.shown(&NavHidden::default());
         let four = order.shown(&hiding_tabs(&[Queue, Genres, Radios]));
@@ -2689,13 +2693,22 @@ mod nav_items {
                 assert!(at(&none) > at(&four) && at(&four) > width, "{mode:?}");
             }
         }
-        // An icon tab is its icon and padding; a text tab at least its
-        // padding and half an em a letter; the icon adds to the label.
+        // An icon tab is its icon and padding; a text tab its padding and its
+        // label as drawn (bold capitals); the icon adds to the label.
+        let bold = crate::widgets::text_measure::TextFace::new(
+            14.0,
+            crate::theme::weighted_ui_font(iced::font::Weight::Bold),
+        );
+        let queue_label = crate::widgets::text_measure::text_width("QUEUE", bold);
+        assert!(queue_label > 0.0);
         assert_eq!(tab_min_width(Queue, NavDisplayMode::IconsOnly, 14.0), 26.0);
-        assert_eq!(tab_min_width(Queue, NavDisplayMode::TextOnly, 14.0), 63.0);
+        assert_eq!(
+            tab_min_width(Queue, NavDisplayMode::TextOnly, 14.0),
+            28.0 + queue_label
+        );
         assert_eq!(
             tab_min_width(Queue, NavDisplayMode::TextAndIcons, 14.0),
-            81.0
+            28.0 + 14.0 + 4.0 + queue_label
         );
         assert!(
             tab_min_width(Playlists, NavDisplayMode::TextOnly, 14.0)

@@ -24,6 +24,7 @@ use crate::{
         hover_overlay::HoverOverlay,
         pill_segmented_button::{PillOption, PillRowParams, PillVariant, pill_segmented_button},
         text_field::text_field,
+        text_measure::{TextFace, text_width},
     },
 };
 
@@ -476,14 +477,14 @@ pub(crate) fn eq_modal_overlay<'a>(
         )
         .on_select(EqModalMessage::ProfileSelected)
         .font(theme::ui_font())
-        .text_size(14.0)
+        .text_size(PROFILE_TEXT_SIZE)
         .placeholder(profile_placeholder)
-        .padding([4, 8])
+        .padding([4.0, PROFILE_PICKER_PAD_X])
         .style(header_pick_style)
         .menu_style(header_menu_style),
     )
     // A profile is often named after a long file name ("Sennheiser HD 650
-    // ParametricEQ"): the labels are cut short (`profile_label`) and the
+    // ParametricEQ"): the labels are cut to fit (`profile_label`) and the
     // picker capped, so the header's buttons keep their place in the 640 px
     // modal. A bounded width on the pick_list itself would lose its
     // measured width (it measures its labels only under `Shrink`).
@@ -654,11 +655,17 @@ pub(crate) fn eq_modal_overlay<'a>(
     ))
 }
 
-/// Most characters a profile name shows in the picker before it is cut
-/// with an ellipsis: about 180 px at 14 px in a wide monospace (9 px a
-/// character, measured with Maple Mono), clear of the picker's arrow. At 24
-/// the picker cut the label a second time at its own edge.
-const PROFILE_LABEL_MAX_CHARS: usize = 20;
+/// Text size of the header pickers' labels.
+const PROFILE_TEXT_SIZE: f32 = 14.0;
+
+/// Horizontal padding inside the header pickers, each side.
+const PROFILE_PICKER_PAD_X: f32 = 8.0;
+
+/// Widest a profile name shows in the picker before it is cut with an
+/// ellipsis: what the capped picker leaves its label. A `pick_list` is its
+/// label, its arrow (one text size) and its padding, once more on the left.
+const PROFILE_LABEL_MAX_W: f32 =
+    PROFILE_PICKER_MAX_WIDTH - PROFILE_TEXT_SIZE - 3.0 * PROFILE_PICKER_PAD_X;
 
 /// A saved profile's name as the picker lists it. A long one keeps its
 /// start and, at more length, its end around an ellipsis: profiles loaded
@@ -666,17 +673,38 @@ const PROFILE_LABEL_MAX_CHARS: usize = 20;
 /// (`Momentum 5 ANC on - neutral` / `- fuller bass`, `Sennheiser Momentum 3
 /// Wireless` / `4 Wireless`).
 fn profile_label(name: &str) -> String {
-    let count = name.chars().count();
-    if count <= PROFILE_LABEL_MAX_CHARS {
+    profile_label_in(name, TextFace::new(PROFILE_TEXT_SIZE, theme::ui_font()))
+}
+
+/// [`profile_label`] measured in `face`: the most characters whose cut fits
+/// [`PROFILE_LABEL_MAX_W`].
+fn profile_label_in(name: &str, face: TextFace) -> String {
+    if text_width(name, face) <= PROFILE_LABEL_MAX_W {
         return name.to_owned();
     }
-    let tail = PROFILE_LABEL_MAX_CHARS * 3 / 5;
-    let head = PROFILE_LABEL_MAX_CHARS - tail - 1;
-    name.chars()
-        .take(head)
-        .chain(std::iter::once('…'))
-        .chain(name.chars().skip(count - tail))
-        .collect()
+    let count = name.chars().count();
+    // `shown` characters, the ellipsis one of them: two parts in five from
+    // the start, the rest from the end.
+    let cut = |shown: usize| -> String {
+        let tail = shown * 3 / 5;
+        let head = shown.saturating_sub(tail + 1);
+        name.chars()
+            .take(head)
+            .chain(std::iter::once('…'))
+            .chain(name.chars().skip(count - tail))
+            .collect()
+    };
+    // The ellipsis alone fits; the whole name does not.
+    let (mut fits, mut over) = (1, count);
+    while over - fits > 1 {
+        let mid = fits + (over - fits) / 2;
+        if text_width(&cut(mid), face) <= PROFILE_LABEL_MAX_W {
+            fits = mid;
+        } else {
+            over = mid;
+        }
+    }
+    cut(fits)
 }
 
 /// The header pickers' look (presets and profiles alike): flat `bg0_hard`,
@@ -761,29 +789,48 @@ fn gains_match(a: &[f32; 10], b: &[f32; 10]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{BAND_FREQS, PROFILE_LABEL_MAX_CHARS, gains_match, profile_label};
+    use super::{
+        BAND_FREQS, PROFILE_LABEL_MAX_W, PROFILE_TEXT_SIZE, TextFace, gains_match,
+        profile_label_in, text_width,
+    };
 
     /// Profiles of one family differ at the end of their names: cut at the
     /// end, two of them read the same in the picker (seen live: `Momentum 5
     /// ANC on - …` twice).
     #[test]
     fn long_profile_names_keep_both_ends() {
-        assert_eq!(profile_label("HD 650"), "HD 650");
-        let exact = "x".repeat(PROFILE_LABEL_MAX_CHARS);
-        assert_eq!(profile_label(&exact), exact);
-        let neutral = profile_label("Momentum 5 ANC on - neutral");
-        let fuller = profile_label("Momentum 5 ANC on - fuller bass");
-        assert_eq!(neutral, "Momentu…on - neutral");
-        assert_eq!(fuller, "Momentu… fuller bass");
-        assert_eq!(
-            profile_label("Sennheiser Momentum 4 Wireless"),
-            "Sennhei…m 4 Wireless"
-        );
-        // Cut on characters, never inside one.
-        let wide = profile_label(&"ø".repeat(30));
-        for label in [&neutral, &fuller, &wide] {
-            assert_eq!(label.chars().count(), PROFILE_LABEL_MAX_CHARS);
+        let face = TextFace::new(PROFILE_TEXT_SIZE, iced::Font::DEFAULT);
+        let label = |name: &str| profile_label_in(name, face);
+        assert_eq!(label("HD 650"), "HD 650");
+        let neutral = label("Sennheiser Momentum 5 Wireless ANC on - neutral");
+        let fuller = label("Sennheiser Momentum 5 Wireless ANC on - fuller bass");
+        assert_ne!(neutral, fuller);
+        for (name, cut) in [
+            ("Sennheiser Momentum 5 Wireless ANC on - neutral", &neutral),
+            (
+                "Sennheiser Momentum 5 Wireless ANC on - fuller bass",
+                &fuller,
+            ),
+        ] {
+            let (head, tail) = cut.split_once('…').unwrap_or_default();
+            assert!(name.starts_with(head) && !head.is_empty(), "{cut}");
+            assert!(name.ends_with(tail) && !tail.is_empty(), "{cut}");
+            assert!(text_width(cut, face) <= PROFILE_LABEL_MAX_W, "{cut}");
         }
+        // Cut on characters, never inside one.
+        let wide = label(&"ø".repeat(60));
+        assert!(wide.contains('…') && wide.chars().all(|c| c == 'ø' || c == '…'));
+    }
+
+    /// The cut follows the label's width in the picker's face, not its
+    /// length: a long name of narrow letters fits whole, a short one of wide
+    /// letters does not.
+    #[test]
+    fn a_profile_name_is_cut_by_its_width() {
+        let face = TextFace::new(PROFILE_TEXT_SIZE, iced::Font::DEFAULT);
+        let narrow = "il ".repeat(8);
+        assert_eq!(profile_label_in(&narrow, face), narrow);
+        assert!(profile_label_in(&"W".repeat(16), face).contains('…'));
     }
 
     /// Pins each visible band label to its DSP center frequency, encoding the

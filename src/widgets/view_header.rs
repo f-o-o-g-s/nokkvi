@@ -313,7 +313,7 @@ pub(crate) fn view_header_with_identity<
                 let strip_text = |s: String| {
                     container(
                         text(s)
-                            .size(11.0)
+                            .size(STRIP_TEXT_SIZE)
                             .font(theme::ui_font())
                             .color(theme::fg2())
                             .wrapping(iced::widget::text::Wrapping::None),
@@ -788,7 +788,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
     let strip_text = |s: String| {
         container(
             text(s)
-                .size(11.0)
+                .size(STRIP_TEXT_SIZE)
                 .font(theme::ui_font())
                 .color(theme::fg2())
                 .wrapping(iced::widget::text::Wrapping::None)
@@ -811,7 +811,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
             None => current_view.to_string(),
         };
         let measure = text(shown)
-            .size(11.0)
+            .size(STRIP_TEXT_SIZE)
             .font(theme::ui_font())
             .wrapping(iced::widget::text::Wrapping::None);
         let selected = match sort_placeholder {
@@ -829,7 +829,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
         .placeholder(sort_placeholder.unwrap_or_default())
         .on_select(sort_select_handler(on_view_selected, on_roulette))
         .width(Length::Shrink)
-        .text_size(11.0)
+        .text_size(STRIP_TEXT_SIZE)
         .font(theme::ui_font())
         .padding([3.0, COMPACT_SORT_INSET])
         // The direction arrow beside it is the sort-order button; a second
@@ -972,8 +972,14 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
 const HINT_ICON_SIZE: f32 = 13.0;
 /// Gap between Count strip control hints.
 const HINT_SPACING: f32 = 7.0;
-/// Advance of the Count strip's 11 px text (`ui_font()` is monospace).
-const STRIP_CHAR_W: f32 = 6.7;
+/// Text size of the Count strip and the Compact toolbar.
+const STRIP_TEXT_SIZE: f32 = 11.0;
+
+/// Width of `s` drawn in the strips' text face.
+fn strip_text_width(s: &str) -> f32 {
+    use crate::widgets::text_measure::{TextFace, text_width};
+    text_width(s, TextFace::new(STRIP_TEXT_SIZE, theme::ui_font()))
+}
 
 /// Width the Count strip's own cells take for `config`: the sort label, the
 /// control hints and the count, each text cell with its 14 px side padding.
@@ -982,7 +988,7 @@ pub(crate) fn count_strip_width<V: std::fmt::Display, Message>(
     config: &ViewHeaderConfig<'_, V, Message>,
 ) -> f32 {
     let parts = CountStripParts::new(config);
-    let text_w = |s: &str| s.chars().count() as f32 * STRIP_CHAR_W + 28.0;
+    let text_w = |s: &str| strip_text_width(s) + 28.0;
     if theme::is_toolbar_compact() {
         return compact_toolbar_width(config, &parts.count);
     }
@@ -998,10 +1004,9 @@ fn compact_toolbar_width<V: std::fmt::Display, Message>(
     config: &ViewHeaderConfig<'_, V, Message>,
     count: &str,
 ) -> f32 {
-    let chars = |s: &str| s.chars().count() as f32 * STRIP_CHAR_W;
     let sort = match config.sort_placeholder {
-        Some(placeholder) => chars(placeholder),
-        None => chars(&config.current_view.to_string()),
+        Some(placeholder) => strip_text_width(placeholder),
+        None => strip_text_width(&config.current_view.to_string()),
     };
     let search = if config.show_search {
         COMPACT_SEARCH_MIN_W
@@ -1011,7 +1016,7 @@ fn compact_toolbar_width<V: std::fmt::Display, Message>(
     sort + COMPACT_SORT_PAD
         + config.buttons.len() as f32 * COMPACT_CELL_WIDTH
         + search
-        + chars(count)
+        + strip_text_width(count)
         + 28.0
 }
 
@@ -1491,6 +1496,30 @@ mod tests {
         assert!((two - bare - 2.0 * COMPACT_CELL_WIDTH).abs() < 0.01);
         let searching = compact_toolbar_width(&config(Vec::new(), true), "59 songs");
         assert!((searching - bare - COMPACT_SEARCH_MIN_W).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_strips_measure_their_text_in_the_strip_face() {
+        // Same length, different glyphs: a char count can't tell them apart.
+        let _font = crate::theme::THEME_MODE_LOCK.lock();
+        let config = song_config(Vec::new(), true);
+        assert!(
+            compact_toolbar_width(&config, "WWWWWWWW") > compact_toolbar_width(&config, "11111111")
+        );
+        let wide = ViewHeaderConfig {
+            current_view: "WWWWW",
+            ..song_config(Vec::new(), true)
+        };
+        let narrow = ViewHeaderConfig {
+            current_view: "iiiii",
+            ..song_config(Vec::new(), true)
+        };
+        assert!(
+            compact_toolbar_width(&wide, "59 songs") > compact_toolbar_width(&narrow, "59 songs")
+        );
+        // The Count strip (Full style) reads the same face.
+        assert!(!theme::is_toolbar_compact(), "Full is the default");
+        assert!(count_strip_width(&wide) > count_strip_width(&narrow));
     }
 
     #[test]

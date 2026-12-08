@@ -1940,9 +1940,20 @@ const TAB_ICON: f32 = 13.0;
 const TAB_LABEL_GAP: f32 = 6.0;
 /// Padding on each side of the strip.
 const STRIP_PAD: f32 = 4.0;
-/// Width a character of a tab's name is allowed (11 px UI font, on the
-/// generous side so a wide theme font still fits).
-const TAB_CHAR: f32 = 7.0;
+/// Text size of a tab's name.
+const TAB_TEXT_SIZE: f32 = 11.0;
+
+/// Width of `kind`'s name in its tab, measured bold (the shown tab's weight,
+/// the wider of the two a tab draws in) so a strip that fits keeps fitting
+/// whichever tab is up.
+fn tab_name_width(kind: PanelKind) -> f32 {
+    use crate::widgets::text_measure::{TextFace, text_width};
+    let face = TextFace::new(
+        TAB_TEXT_SIZE,
+        theme::weighted_ui_font(iced::font::Weight::Bold),
+    );
+    text_width(kind.label(), face)
+}
 
 /// How a strip of tabs draws in the width its pane has: named tabs while
 /// they fit, icons (each with its name as a tooltip) in a narrower pane,
@@ -1973,7 +1984,7 @@ impl TabStripFit {
         let icons = count * (TAB_ICON + 2.0 * TAB_PAD) + gaps;
         let names: f32 = tabs
             .iter()
-            .map(|kind| TAB_LABEL_GAP + TAB_CHAR * kind.label().chars().count() as f32)
+            .map(|kind| TAB_LABEL_GAP + tab_name_width(*kind))
             .sum();
         let button = BAR_BUTTON_SIZE + TAB_GAP;
         let removes: &[TabRemove] = if editing {
@@ -2032,7 +2043,7 @@ fn tab_strip<'a>(
         if labels {
             content = content.push(
                 text(kind.label())
-                    .size(11.0)
+                    .size(TAB_TEXT_SIZE)
                     .font(theme::weighted_ui_font(if active {
                         iced::font::Weight::Bold
                     } else {
@@ -2471,6 +2482,8 @@ mod tests {
 
     #[test]
     fn a_strip_names_its_tabs_while_the_pane_is_wide_enough() {
+        // Tab names are measured in the UI font.
+        let _font = crate::theme::THEME_MODE_LOCK.lock();
         assert_eq!(
             TabStripFit::for_width(&FOUR, false, 600.0),
             fit(true, TabRemove::Hidden)
@@ -2487,8 +2500,26 @@ mod tests {
         );
     }
 
+    /// Names show exactly while their measured widths fit beside the icons.
+    #[test]
+    fn a_strip_names_its_tabs_by_their_measured_width() {
+        let _font = crate::theme::THEME_MODE_LOCK.lock();
+        let two = &FOUR[..2];
+        let icons = 2.0 * (TAB_ICON + 2.0 * TAB_PAD) + TAB_GAP + 2.0 * STRIP_PAD;
+        let names: f32 = two
+            .iter()
+            .map(|kind| TAB_LABEL_GAP + tab_name_width(*kind))
+            .sum();
+        assert!(TabStripFit::for_width(two, false, icons + names).labels);
+        assert!(!TabStripFit::for_width(two, false, icons + names - 1.0).labels);
+        // A longer name needs more room than a shorter one of its strip.
+        assert!(tab_name_width(PanelKind::Visualizer) > tab_name_width(PanelKind::Cover));
+    }
+
     #[test]
     fn the_editor_keeps_names_before_every_remove_button() {
+        // Tab names are measured in the UI font.
+        let _font = crate::theme::THEME_MODE_LOCK.lock();
         assert_eq!(
             TabStripFit::for_width(&FOUR, true, 600.0),
             fit(true, TabRemove::All)
