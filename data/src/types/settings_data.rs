@@ -149,6 +149,8 @@ pub struct InterfaceSettingsData {
     pub artwork_auto_max_pct: f64,
     /// Always-Vertical artwork height as a fraction of window height (0.10..=0.80).
     pub artwork_vertical_height_pct: f64,
+    /// Interface Scale factor (0.5..=2.0), settled (`settle_ui_scale`).
+    pub ui_scale: f64,
 }
 
 impl InterfaceSettingsData {
@@ -205,6 +207,9 @@ impl InterfaceSettingsData {
             theater_window_fullscreen: live.theater_window_fullscreen,
             artwork_auto_max_pct: f64::from(live.artwork_auto_max_pct),
             artwork_vertical_height_pct: f64::from(live.artwork_vertical_height_pct),
+            ui_scale: f64::from(crate::types::player_settings::settle_ui_scale(
+                live.ui_scale,
+            )),
         }
     }
 }
@@ -259,6 +264,7 @@ impl Default for InterfaceSettingsData {
             theater_window_fullscreen: false,
             artwork_auto_max_pct: 0.0,
             artwork_vertical_height_pct: 0.0,
+            ui_scale: 0.0,
         }
     }
 }

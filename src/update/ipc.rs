@@ -186,6 +186,11 @@
 //! | `theater`     | act       | `{"theater":bool}`; toggle Theater Mode (the   |
 //! |               |           | F11 entry point). `unavailable` on Login or    |
 //! |               |           | while the window is closed to the tray.        |
+//! | `zoom`        | act_str   | `{"scale":percent}`; arg `step`: `in`/`out`/   |
+//! |               |           | `reset` (the zoom keys) or a percentage 50-200 |
+//! |               |           | (`125` or `125%`). Toasts and saves like the   |
+//! |               |           | keys. `unavailable` on Login; else             |
+//! |               |           | `invalid_args`.                                |
 //! | `preset`      | act_str   | `{"preset":on-screen\|null,"loading":name\|null,`|
 //! |               |           | `"locked":bool}`; arg `action`: `next`/        |
 //! |               |           | `previous`/`lock`/`unlock`/`favorite`/         |
@@ -877,6 +882,15 @@ panels (pane layouts)");
         Ok((task, json!({ "theater": app.theater.active })))
     }), help ("", "Toggle Theater Mode (the now-playing layout, like F11)");
     // Visualizer: the MilkDrop preset controls the keys and panel menus use.
+    // The zoom keys' handler: a step, or a percentage to draw at.
+    "zoom"        => act_str ("step", |app: &mut Nokkvi, raw: &str| {
+        if app.screen != crate::Screen::Home {
+            return Err(("unavailable", "the zoom needs a logged-in window".to_string()));
+        }
+        let target = parse_zoom(raw, app.ui_scale()).map_err(|message| ("invalid_args", message))?;
+        let task = app.zoom_to(target);
+        Ok((task, json!({ "scale": nokkvi_data::types::player_settings::ui_scale_percent(app.ui_scale()) })))
+    }), help ("<in|out|reset|N>", "Interface Scale: one zoom step in or out, back to\n100%, or N percent (50 to 200)");
     "preset"      => act_str ("action", |app: &mut Nokkvi, raw: &str| {
         if app.screen != crate::Screen::Home {
             return Err(("unavailable", "preset controls need a logged-in window".to_string()));
@@ -903,6 +917,32 @@ panels (pane layouts)");
     // skips nothing the UI does. The reply names what was started; the
     // outcome lands later (`accounts` reads it).
     "switch-account" => act_str ("account", |app: &mut Nokkvi, raw: &str| switch_account(app, raw)), help ("<user@server>", "Switch to a saved account, named as `accounts` lists it");
+}
+
+/// The `zoom` verb's argument: `in` / `out` / `reset` (the keys' steps from
+/// `current`), or a whole percentage from 50 to 200 (`125` or `125%`).
+pub(crate) fn parse_zoom(raw: &str, current: f32) -> Result<f32, String> {
+    use nokkvi_data::types::player_settings::{UI_SCALE_MAX, UI_SCALE_MIN, ZoomStep};
+    let word = raw.trim().to_ascii_lowercase();
+    let step = match word.as_str() {
+        "in" => Some(ZoomStep::In),
+        "out" => Some(ZoomStep::Out),
+        "reset" => Some(ZoomStep::Reset),
+        _ => None,
+    };
+    if let Some(step) = step {
+        return Ok(step.apply(current));
+    }
+    let (min, max) = (
+        (UI_SCALE_MIN * 100.0).round() as u32,
+        (UI_SCALE_MAX * 100.0).round() as u32,
+    );
+    match word.trim_end_matches('%').trim().parse::<u32>() {
+        Ok(percent) if (min..=max).contains(&percent) => Ok(percent as f32 / 100.0),
+        _ => Err(format!(
+            "unknown zoom `{raw}`; expected in, out, reset or a percentage from {min} to {max}"
+        )),
+    }
 }
 
 /// The `switch-account` verb: name the account the way `accounts` lists it

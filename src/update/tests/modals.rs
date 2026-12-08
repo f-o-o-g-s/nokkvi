@@ -537,6 +537,10 @@ fn trawl_takes_the_tray_keys_plus_the_list_keys_and_search() {
         A::MediaStop,
         A::MediaNextTrack,
         A::MediaPreviousTrack,
+        A::ZoomIn,
+        A::ZoomInShifted,
+        A::ZoomOut,
+        A::ZoomReset,
     ];
     assert!(
         beyond_tray.len() == expected.len() && expected.iter().all(|a| beyond_tray.contains(a)),

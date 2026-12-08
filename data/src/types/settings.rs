@@ -541,6 +541,12 @@ crate::player_settings_schema! {
     /// AlwaysVerticalStretched resolver branches.
     #[serde(default = "default_artwork_vertical_height_pct")]
     same artwork_vertical_height_pct: f32 = default_artwork_vertical_height_pct(),
+    /// Interface Scale: the factor the whole window is drawn at, like a
+    /// browser's zoom (`UI_SCALE_MIN`..=`UI_SCALE_MAX`, default 1.0). The
+    /// derived `LivePlayerSettings::default()` leaves it 0.0, so readers go
+    /// through `settle_ui_scale`.
+    #[serde(default = "default_ui_scale")]
+    same ui_scale: f32 = default_ui_scale(),
     /// Whether to register a system tray (StatusNotifierItem) icon.
     /// Requires the compositor to host an SNI tray (e.g. waybar with the
     /// `tray` module on Hyprland; AppIndicator extension on GNOME).
@@ -690,6 +696,7 @@ impl PersistedPlayerSettings {
             ARTWORK_VERTICAL_HEIGHT_PCT_MIN,
             ARTWORK_VERTICAL_HEIGHT_PCT_MAX,
         );
+        self.ui_scale = crate::types::player_settings::settle_ui_scale(self.ui_scale);
 
         for gain in &mut self.eq_gains {
             *gain = crate::audio::eq::clamp_gain(*gain);
@@ -717,6 +724,10 @@ fn default_artwork_auto_max_pct() -> f32 {
 
 fn default_artwork_vertical_height_pct() -> f32 {
     crate::types::player_settings::ARTWORK_VERTICAL_HEIGHT_PCT_DEFAULT
+}
+
+fn default_ui_scale() -> f32 {
+    crate::types::player_settings::UI_SCALE_DEFAULT
 }
 
 fn default_eq_gains() -> [f32; EQ_BAND_COUNT] {

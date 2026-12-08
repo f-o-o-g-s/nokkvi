@@ -514,6 +514,9 @@ pub enum ScrobbleMessage {
 #[derive(Debug, Clone)]
 pub enum HotkeyMessage {
     ClearSearch,
+    /// Zoom In / Zoom Out / Reset Zoom: step the Interface Scale
+    /// (`Nokkvi::handle_zoom`).
+    Zoom(nokkvi_data::types::player_settings::ZoomStep),
     /// A TV remote's Back: `ClearSearch`, except that with nothing left to back
     /// out of it highlights the view tabs (`Nokkvi::handle_back`).
     RemoteBack,

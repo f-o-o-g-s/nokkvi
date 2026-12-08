@@ -109,6 +109,7 @@ impl Nokkvi {
             theater_window_fullscreen: self.settings.theater_window_fullscreen,
             artwork_auto_max_pct: f64::from(crate::theme::artwork_auto_max_pct()),
             artwork_vertical_height_pct: f64::from(crate::theme::artwork_vertical_height_pct()),
+            ui_scale: f64::from(self.ui_scale()),
         };
 
         // Radio-scrobble connection status, resolved from a SINGLE config.toml

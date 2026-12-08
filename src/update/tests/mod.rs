@@ -89,3 +89,4 @@ mod trawl_modal;
 mod visualizer;
 mod waveform;
 mod window;
+mod zoom;

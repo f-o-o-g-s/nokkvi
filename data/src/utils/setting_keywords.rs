@@ -128,6 +128,15 @@ keyword_table! {
         "hotkey.switch_account" => &[
             "server", "user", "login", "profile", "accounts", "switcher", "saved",
         ],
+        "hotkey.zoom_in" | "hotkey.zoom_out" | "hotkey.zoom_reset" => &[
+            "interface scale",
+            "ui scale",
+            "text size",
+            "font size",
+            "bigger",
+            "smaller",
+            "magnify",
+        ],
         "hotkey.open_trawl" => &["mix", "trawl", "crate", "builder", "blend", "anchor"],
         "hotkey.toggle_crossfade" => &["fade", "blend", "gapless"],
         "hotkey.toggle_lyrics" => &[
@@ -388,6 +397,17 @@ keyword_table! {
         "general.autohide_toolbar_grip" => &["handle", "grab bar", "pull tab", "toolbar grip"],
         "general.scrollbar_visibility" => &["scroll bar", "gutter", "handle", "thumb", "track"],
         "general.icon_set" => &["phosphor", "lucide", "glyphs", "symbols", "iconography"],
+        "general.ui_scale" => &[
+            "zoom",
+            "ui scale",
+            "text size",
+            "font size",
+            "bigger",
+            "smaller",
+            "dpi",
+            "magnify",
+            "accessibility",
+        ],
         "general.track_info_display" => &["now playing", "song info", "metadata"],
         "__toggle_mini_player_controls" => {
             &["mini player", "transport", "buttons", "volume", "shuffle repeat", "artwork", "cover"]

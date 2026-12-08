@@ -642,6 +642,7 @@ mod tests {
                 "__toggle_bar_modes_queue",
                 "__toggle_bar_modes_audio",
                 "general.player_bar_show_active_modes",
+                "general.ui_scale",
                 "font_family",
                 "general.icon_set",
                 "general.track_info_display",

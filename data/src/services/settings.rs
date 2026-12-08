@@ -999,6 +999,13 @@ impl SettingsManager {
         self.save()
     }
 
+    /// Set the Interface Scale (clamped and rounded to a whole percent by
+    /// `settle_ui_scale`).
+    pub fn set_ui_scale(&mut self, factor: f32) -> Result<()> {
+        self.settings.player.ui_scale = crate::types::player_settings::settle_ui_scale(factor);
+        self.save()
+    }
+
     pub fn set_artwork_vertical_height_pct(&mut self, pct: f32) -> Result<()> {
         use crate::types::player_settings::{
             ARTWORK_VERTICAL_HEIGHT_PCT_MAX, ARTWORK_VERTICAL_HEIGHT_PCT_MIN,
@@ -2003,6 +2010,7 @@ mod sentinel_roundtrip_tests {
             artwork_column_width_pct: 0.6543,
             artwork_auto_max_pct: 0.5234,
             artwork_vertical_height_pct: 0.6789,
+            ui_scale: 1.35, // default 1.0
 
             // System tray
             show_tray_icon: true, // default false
@@ -2549,6 +2557,7 @@ mod sentinel_roundtrip_tests {
             (ui_ps1.artwork_vertical_height_pct - ui_ps2.artwork_vertical_height_pct).abs() < 1e-4,
             "artwork_vertical_height_pct"
         );
+        assert!((ui_ps1.ui_scale - ui_ps2.ui_scale).abs() < 1e-4, "ui_scale");
 
         // System tray
         assert_eq!(ui_ps1.show_tray_icon, ui_ps2.show_tray_icon);
@@ -3649,7 +3658,7 @@ mod load_clamp_tests {
             RATING_REMINDER_PERCENT_MIN, REPLAY_GAIN_DB_MAX, REPLAY_GAIN_DB_MIN,
             SCROBBLE_THRESHOLD_MAX, SCROBBLE_THRESHOLD_MIN, SEEK_STEP_MAX_SECS, SEEK_STEP_MIN_SECS,
             SFX_VOLUME_MAX, SFX_VOLUME_MIN, StreamMaxBitrate, TRANSPORT_FADE_MS_MAX,
-            TRANSPORT_FADE_MS_MIN,
+            TRANSPORT_FADE_MS_MIN, UI_SCALE_MAX, UI_SCALE_MIN,
         },
         settings::{
             PersistedPlayerSettings, RADIO_SCROBBLE_THRESHOLD_MAX, RADIO_SCROBBLE_THRESHOLD_MIN,
@@ -3736,6 +3745,7 @@ mod load_clamp_tests {
                 ARTWORK_VERTICAL_HEIGHT_PCT_MIN.into(),
                 ARTWORK_VERTICAL_HEIGHT_PCT_MAX.into(),
             ),
+            ("ui_scale", UI_SCALE_MIN.into(), UI_SCALE_MAX.into()),
             (
                 "rating_reminder_percent",
                 RATING_REMINDER_PERCENT_MIN.into(),

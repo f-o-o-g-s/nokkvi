@@ -584,6 +584,8 @@ impl Default for Nokkvi {
                 volume: 1.0,
                 sfx_volume: 0.68,
                 seek_step_secs: nokkvi_data::types::player_settings::SEEK_STEP_DEFAULT_SECS,
+                // config.toml's factor, read before the window opens.
+                ui_scale: crate::update::startup_ui_scale(),
                 ..nokkvi_data::types::player_settings::LivePlayerSettings::default()
             },
             // UI runtime flags (not persisted)
@@ -1588,7 +1590,11 @@ pub fn main() -> iced::Result {
     // invariant every text site owes: render through a helper
     // (`slot_list_text*`, `weighted_ui_font`) or set `.font(theme::ui_font())`
     // explicitly — never lean on the daemon default.
+    //
+    // The Interface Scale is seeded the same way: iced reads `.scale_factor()`
+    // as it creates the window, before the settings load.
     if let Ok(Some(settings)) = nokkvi_data::services::toml_settings_io::read_toml_settings() {
+        update::seed_startup_ui_scale(settings.ui_scale);
         theme::set_font_family(settings.font_family);
     }
 
@@ -1604,6 +1610,7 @@ pub fn main() -> iced::Result {
         .font(include_bytes!("../assets/fonts/FiraSans-Medium.ttf").as_slice())
         .font(include_bytes!("../assets/fonts/FiraSans-Bold.ttf").as_slice())
         .subscription(Nokkvi::subscription)
+        .scale_factor(Nokkvi::scale_factor)
         .antialiasing(true)
         .run()
 }

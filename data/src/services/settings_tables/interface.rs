@@ -20,7 +20,8 @@ use crate::{
             AUTOHIDE_TOOLBAR_HEIGHT_MIN, ArtworkColumnMode, ArtworkCover, ArtworkStretchFit,
             CollapsedAppearance, CoverPaneFit, IconSet, NavDisplayMode, NavLayout, PlayerBarStyle,
             ScrollbarVisibility, SeekbarStyle, SlotRowHeight, StripClickAction, StripSeparator,
-            TheaterControls, ToolbarStyle, TrackInfoDisplay,
+            TheaterControls, ToolbarStyle, TrackInfoDisplay, UI_SCALE_DEFAULT, UI_SCALE_MAX,
+            UI_SCALE_MIN, UI_SCALE_SLIDER_STEP,
         },
         setting_def::Tab,
         settings_data::InterfaceSettingsData,
@@ -722,6 +723,29 @@ define_settings! {
                 read_field: |d| d.artwork_vertical_height_pct,
             },
         },
+        UiScaleSetting {
+            key: "general.ui_scale",
+            value_type: Float,
+            setter: |mgr, v: f64| mgr.set_ui_scale(v as f32),
+            toml_apply: |ts, p| p.ui_scale = ts.ui_scale,
+            read: |src, out| out.ui_scale = src.ui_scale,
+            write: |ps, ts| ts.ui_scale = ps.ui_scale,
+            ui_meta: {
+                label: "Interface Scale",
+                category: "Font & Icons",
+                subtitle: Some(
+                    "Draws the whole window bigger or smaller, like a browser's zoom: text, \
+                     icons, rows, bars and gaps. 50% fits twice as much on screen, 200% draws \
+                     everything twice as big. Zoom In / Zoom Out (Ctrl+= / Ctrl+- by default) \
+                     step it 10%, Reset Zoom (Ctrl+0) goes back to 100%",
+                ),
+                default: f64::from(UI_SCALE_DEFAULT),
+                min: f64::from(UI_SCALE_MIN),
+                max: f64::from(UI_SCALE_MAX),
+                step: f64::from(UI_SCALE_SLIDER_STEP), unit: "%",
+                read_field: |d| d.ui_scale,
+            },
+        },
     ],
     copy_only_const: TAB_INTERFACE_COPY_ONLY_KEYS,
     copy_only: [
@@ -869,6 +893,7 @@ mod tests {
             theater_window_fullscreen: false,
             artwork_auto_max_pct: 0.40,
             artwork_vertical_height_pct: 0.40,
+            ui_scale: 1.0,
         }
     }
 
@@ -877,15 +902,16 @@ mod tests {
     /// 1 Views + 1 Appearance (icon set) + 4 Player Bar (the bar's style, the
     /// two seek bar styles, Show Active Mode Buttons) + 4 Metadata Strip + 5 Artwork Column
     /// (mode dropdown + cover art dropdown + cover pane fit dropdown +
-    /// auto-max-pct slider + vertical-height slider) + 2 Theater (controls + fills the screen). The
+    /// auto-max-pct slider + vertical-height slider) + 2 Theater (controls + fills the screen) +
+    /// 1 Interface Scale slider (Font & Icons). The
     /// mini-player show-volume/show-modes toggles and the 8 ToggleSet sub-keys
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_thirty_one_rows() {
+    fn build_interface_tab_settings_items_emits_thirty_two_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 31);
+        assert_eq!(entries.len(), 32);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1159,7 +1185,8 @@ mod tests {
         assert!(keys.contains(&"general.nav_menu_at_end"));
         assert!(keys.contains(&"general.player_bar_show_active_modes"));
         assert!(keys.contains(&"general.player_bar_style"));
-        assert_eq!(keys.len(), 43);
+        assert!(keys.contains(&"general.ui_scale"));
+        assert_eq!(keys.len(), 44);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated
@@ -1202,6 +1229,7 @@ mod tests {
         ps.artwork_column_mode = ArtworkColumnMode::from_label("Never");
         ps.artwork_auto_max_pct = 0.55;
         ps.artwork_vertical_height_pct = 0.65;
+        ps.ui_scale = 1.25;
 
         let mut ts = TomlSettings::default();
         write_interface_tab_toml(&ps, &mut ts);
@@ -1215,6 +1243,7 @@ mod tests {
         );
         assert!((ts.artwork_auto_max_pct - 0.55).abs() < f32::EPSILON);
         assert!((ts.artwork_vertical_height_pct - 0.65).abs() < f32::EPSILON);
+        assert!((ts.ui_scale - 1.25).abs() < f32::EPSILON);
     }
 
     /// Parity guard: every Interface-tab row's `ui_meta.default` must agree

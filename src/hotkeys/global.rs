@@ -4,7 +4,10 @@
 //! Uses `HotkeyConfig` for configurable bindings instead of hardcoded match arms.
 
 use iced::{keyboard, widget::pane_grid::Direction};
-use nokkvi_data::types::hotkey_config::{HotkeyAction, HotkeyConfig, KeyCode, KeyCombo};
+use nokkvi_data::types::{
+    hotkey_config::{HotkeyAction, HotkeyConfig, KeyCode, KeyCombo},
+    player_settings::ZoomStep,
+};
 
 use crate::{
     Message, View,
@@ -153,6 +156,11 @@ pub(crate) fn action_to_message(action: HotkeyAction) -> Message {
         HotkeyAction::SwitchAccount => Message::AccountPicker(
             crate::widgets::account_picker::AccountPickerMessage::Open,
         ),
+        HotkeyAction::ZoomIn
+        // "Ctrl and +" on a US keyboard, fixed beside the configurable key.
+        | HotkeyAction::ZoomInShifted => Message::Hotkey(HotkeyMessage::Zoom(ZoomStep::In)),
+        HotkeyAction::ZoomOut => Message::Hotkey(HotkeyMessage::Zoom(ZoomStep::Out)),
+        HotkeyAction::ZoomReset => Message::Hotkey(HotkeyMessage::Zoom(ZoomStep::Reset)),
         // Playback
         HotkeyAction::TogglePlay
         // The media keys' play/pause, fixed beside the configurable key.

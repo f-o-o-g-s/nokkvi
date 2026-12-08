@@ -452,6 +452,7 @@ fn every_interface_field_is_applied_on_settings_load() {
         theater_window_fullscreen: !shipped.theater_window_fullscreen,
         artwork_auto_max_pct: 0.5,
         artwork_vertical_height_pct: 0.25,
+        ui_scale: 1.5,
         ..shipped.clone()
     };
 

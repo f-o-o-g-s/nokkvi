@@ -334,6 +334,7 @@ impl Nokkvi {
             }
             HotkeyMessage::ExpandCenter => self.handle_expand_center(),
             HotkeyMessage::FocusNavigation => self.handle_focus_navigation(),
+            HotkeyMessage::Zoom(step) => self.handle_zoom(step),
             HotkeyMessage::EditCenteredPlaylist => self.handle_edit_centered_playlist(),
             HotkeyMessage::TrawlSaveAsPlaylist => self.handle_trawl_save_as_playlist_hotkey(),
             HotkeyMessage::MoveTrackUp => self.handle_move_track(true),
@@ -902,10 +903,13 @@ impl Nokkvi {
         // view-hosted, and its own sub-pickers get their modal-grade key
         // ownership inside the intercept.
         // Theater Mode hides the editor, so its grammar stands down there.
-        // The media keys steer playback only, so the rules editor's pickers and
-        // dialogs, which swallow every other key, let them through.
-        let media_key =
-            resolved_action.is_some_and(|a| crate::update::modals::MEDIA_KEY_ACTIONS.contains(&a));
+        // The media keys steer playback only, and the zoom keys scale the
+        // whole window, so the rules editor's pickers and dialogs, which
+        // swallow every other key, let them through.
+        let media_key = resolved_action.is_some_and(|a| {
+            crate::update::modals::MEDIA_KEY_ACTIONS.contains(&a)
+                || crate::update::modals::ZOOM_ACTIONS.contains(&a)
+        });
         if top_modal.is_none()
             && !self.theater.active
             && !media_key

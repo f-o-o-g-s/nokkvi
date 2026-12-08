@@ -271,6 +271,7 @@
   "artwork_column_width_pct": 0.6543,
   "artwork_auto_max_pct": 0.5234,
   "artwork_vertical_height_pct": 0.6789,
+  "ui_scale": 1.35,
   "show_tray_icon": true,
   "close_to_tray": true,
   "rating_reminder_enabled": true,

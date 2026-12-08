@@ -3098,6 +3098,7 @@ impl Nokkvi {
         let previous_shelf_style = self.harbour_shelf_style();
         let previous_track_artwork = self.settings.track_artwork;
         let previous_rec_sources = self.rec_sources();
+        let previous_ui_scale = self.ui_scale();
         self.settings = settings.clone();
         // A hand edit of `nav_hidden_items` can hide an item mid-use.
         self.settle_hidden_nav_items();
@@ -3324,6 +3325,9 @@ impl Nokkvi {
         // uses a slot count that doesn't match what's visible and the
         // auto-expanded row lands above the viewport.
         self.resync_slot_counts();
+        // The Interface Scale row or a hand edit of config.toml: the window's
+        // logical size follows the new factor (`ui_scale_changed`).
+        let zoom_task = self.ui_scale_changed(previous_ui_scale);
 
         // Sync volume to MPRIS D-Bus (prevents initial 100% jump on first playerctl command)
         if let Some(ref conn) = self.mpris_connection {
@@ -3354,6 +3358,7 @@ impl Nokkvi {
             shelf_task,
             track_artwork_task,
             rec_sources_task,
+            zoom_task,
         ])
     }
 

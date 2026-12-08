@@ -12,6 +12,7 @@ mod playback;
 mod slot_list;
 mod strip;
 mod theater;
+mod ui_scale;
 mod verbose;
 mod visualizer;
 
@@ -23,6 +24,7 @@ pub use playback::*;
 pub use slot_list::*;
 pub use strip::*;
 pub use theater::*;
+pub use ui_scale::*;
 pub use verbose::*;
 pub use visualizer::*;
 

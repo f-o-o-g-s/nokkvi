@@ -110,6 +110,7 @@ mod trawl_modal;
 mod tray;
 mod waveform;
 mod window;
+mod zoom;
 
 pub(crate) use chrome::dispatch_view_chrome;
 use iced::Task;
@@ -121,6 +122,7 @@ pub(crate) use loader_target::{
     AlbumsTarget, ArtistsTarget, GenresTarget, PagedLoad, PlaylistsTarget, Reload, SongsTarget,
 };
 pub(crate) use pending_expand_resolve::{AlbumSpec, ArtistSpec, GenreSpec, SongSpec};
+pub(crate) use zoom::{seed_startup_ui_scale, startup_ui_scale};
 
 use crate::{Nokkvi, View, app_message::Message};
 

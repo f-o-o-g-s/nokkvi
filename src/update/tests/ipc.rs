@@ -955,6 +955,7 @@ fn known_commands_lists_the_documented_phase0_through_phase2_set() {
         "show",
         // Layout
         "theater",
+        "zoom",
         // Visualizer
         "preset",
         // Saved accounts
@@ -1001,6 +1002,7 @@ fn cli_args_const_lists_every_arg_taking_verb() {
         ("rate", "delta"),
         ("preset", "action"),
         ("switch-account", "account"),
+        ("zoom", "step"),
     ]
     .into_iter()
     .collect();
@@ -2498,4 +2500,45 @@ fn status_names_an_account_in_use_before_the_list_has_it() {
     );
     let data = drive_on(&mut app, "accounts").data.expect("a record");
     assert_eq!(data["current"], json!("new@music.example.com/navidrome"));
+}
+
+// ============================================================================
+// zoom (the Interface Scale)
+// ============================================================================
+
+#[test]
+fn zoom_steps_and_sets_the_interface_scale() {
+    let mut app = home_app();
+
+    let resp = drive_on_with_args(&mut app, "zoom", serde_json::json!({ "step": "in" }));
+    assert!(resp.error.is_none(), "{resp:?}");
+    assert_eq!(resp.data, Some(serde_json::json!({ "scale": 110 })));
+
+    let resp = drive_on_with_args(&mut app, "zoom", serde_json::json!({ "step": "150%" }));
+    assert_eq!(resp.data, Some(serde_json::json!({ "scale": 150 })));
+    assert!((app.settings.ui_scale - 1.5).abs() < 1e-4);
+
+    let resp = drive_on_with_args(&mut app, "zoom", serde_json::json!({ "step": "reset" }));
+    assert_eq!(resp.data, Some(serde_json::json!({ "scale": 100 })));
+}
+
+#[test]
+fn zoom_refuses_a_bad_step_and_the_login_screen() {
+    let mut app = home_app();
+    for bad in ["sideways", "300", "49", ""] {
+        let resp = drive_on_with_args(&mut app, "zoom", serde_json::json!({ "step": bad }));
+        assert_eq!(
+            resp.error.as_ref().map(|e| e.code.as_str()),
+            Some("invalid_args"),
+            "{bad:?}: {resp:?}"
+        );
+    }
+    assert!((app.ui_scale() - 1.0).abs() < 1e-4);
+
+    let mut login = test_app();
+    let resp = drive_on_with_args(&mut login, "zoom", serde_json::json!({ "step": "in" }));
+    assert_eq!(
+        resp.error.as_ref().map(|e| e.code.as_str()),
+        Some("unavailable")
+    );
 }

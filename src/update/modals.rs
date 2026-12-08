@@ -85,14 +85,15 @@ impl ActiveModal {
     /// scrolls with them). Trawl doesn't: its list keys leave its search field
     /// (Tab's "exit search"), so the letters typed next would fire its keys.
     ///
-    /// Every modal lets the media keys through ([`MEDIA_KEY_ACTIONS`]).
+    /// Every modal lets the media keys ([`MEDIA_KEY_ACTIONS`]) and the zoom
+    /// keys ([`ZOOM_ACTIONS`]) through.
     pub(crate) fn takes_action(self, action: HotkeyAction) -> bool {
         let list_key = matches!(
             action,
             HotkeyAction::SlotListUp | HotkeyAction::SlotListDown | HotkeyAction::Activate
         );
         let arrow_key = matches!(action, HotkeyAction::EditUp | HotkeyAction::EditDown);
-        if MEDIA_KEY_ACTIONS.contains(&action) {
+        if MEDIA_KEY_ACTIONS.contains(&action) || ZOOM_ACTIONS.contains(&action) {
             return true;
         }
         match self {
@@ -126,6 +127,17 @@ pub(crate) const MEDIA_KEY_ACTIONS: &[HotkeyAction] = &[
     HotkeyAction::MediaStop,
     HotkeyAction::MediaNextTrack,
     HotkeyAction::MediaPreviousTrack,
+];
+
+/// The zoom keys (the Interface Scale). They draw the whole window bigger or
+/// smaller, the open modal with it, and act on nothing in it, so no modal and
+/// no rules-editor picker swallows them, as a browser's zoom works over its
+/// dialogs. No text field types a Ctrl chord either.
+pub(crate) const ZOOM_ACTIONS: &[HotkeyAction] = &[
+    HotkeyAction::ZoomIn,
+    HotkeyAction::ZoomInShifted,
+    HotkeyAction::ZoomOut,
+    HotkeyAction::ZoomReset,
 ];
 
 /// The Trawl modal's keys beyond the list keys, Ctrl+Enter and `/`: the

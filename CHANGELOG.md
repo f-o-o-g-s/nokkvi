@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - Lyrics: Text Size in Playback settings makes lyric text 50% to 200% of its usual size on every lyrics panel.
 - Lyrics: Other Lines sets how far the lines around the current one fade: Bright, Normal, Dim or Faint.
 - The Lyrics pane's right-click menu lists Other Lines with its other lyric settings.
+- Interface Scale zooms the whole window from 50% to 200%, in Settings or with Ctrl+= / Ctrl+- / Ctrl+0.
 
 ### Changed
 

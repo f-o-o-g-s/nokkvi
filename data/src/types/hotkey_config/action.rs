@@ -213,6 +213,33 @@ define_hotkey_actions! {
             settings_key: "hotkey.switch_account",
             default: KeyCombo::shift(KeyCode::Char('u')),
         },
+        // Window zoom (the Interface Scale). `=` covers the key that types
+        // `+` shifted and the numpad's `+`, which binds as `=` by the US
+        // shift map; the Shift chord is the reserved `ZoomInShifted`.
+        ZoomIn {
+            display: "Zoom In",
+            description: "Draw the whole window 10% bigger (Interface Scale, up to 200%)",
+            category: "Views",
+            toml_key: "zoom_in",
+            settings_key: "hotkey.zoom_in",
+            default: KeyCombo::ctrl(KeyCode::Char('=')),
+        },
+        ZoomOut {
+            display: "Zoom Out",
+            description: "Draw the whole window 10% smaller (Interface Scale, down to 50%)",
+            category: "Views",
+            toml_key: "zoom_out",
+            settings_key: "hotkey.zoom_out",
+            default: KeyCombo::ctrl(KeyCode::Char('-')),
+        },
+        ZoomReset {
+            display: "Reset Zoom",
+            description: "Draw the window at its normal size again (Interface Scale 100%)",
+            category: "Views",
+            toml_key: "zoom_reset",
+            settings_key: "hotkey.zoom_reset",
+            default: KeyCombo::ctrl(KeyCode::Char('0')),
+        },
 
         // --- Playback ---
         TogglePlay {
@@ -770,6 +797,19 @@ define_hotkey_actions! {
             toml_key: "media_previous_track",
             settings_key: "hotkey.media_previous_track",
             default: KeyCombo::key(KeyCode::MediaPrevious),
+        },
+        // Ctrl+Shift+= is what "Ctrl and +" is on a US keyboard, the chord
+        // browsers also take for zooming in, fixed beside the configurable
+        // Zoom In like the media keys beside Play / Pause.
+        ZoomInShifted {
+            display: "Zoom In (Ctrl+Shift+=)",
+            description: "Draw the whole window 10% bigger",
+            toml_key: "zoom_in_shifted",
+            settings_key: "hotkey.zoom_in_shifted",
+            default: KeyCombo {
+                shift: true,
+                ..KeyCombo::ctrl(KeyCode::Char('='))
+            },
         },
         GoHome {
             display: "Home (remote)",

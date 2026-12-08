@@ -3,8 +3,15 @@
 /// Window dimensions and scale factor
 #[derive(Debug, Clone)]
 pub struct WindowState {
+    /// The window's size in logical pixels, the units every view lays out
+    /// in: its physical size over the compositor's scale times the Interface
+    /// Scale (`Nokkvi::ui_scale`). A zoom moves it in the same update
+    /// (`Nokkvi::ui_scale_changed`); iced's `Resized` repeats it a frame later.
     pub width: f32,
     pub height: f32,
+    /// The compositor's (OS) scale for the window's monitor, from iced's
+    /// `Rescaled`, which carries winit's factor only. The Interface Scale is
+    /// not in it: iced multiplies that one in on its own.
     pub scale_factor: f32,
     /// Global keyboard modifiers tracked for mouse interaction (e.g. shift-clicking)
     pub keyboard_modifiers: iced::keyboard::Modifiers,

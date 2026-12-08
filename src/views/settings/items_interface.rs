@@ -1,8 +1,9 @@
 //! Interface tab setting entries — navigation, lists, player bar, font, and
 //! metadata strip.
 //!
-//! 27 rows come from `define_settings!` via `build_interface_tab_settings_items`
-//! (4 Navigation + 7 Slot List + 3 Player Bar + 1 Font & Icons (`icon_set`) +
+//! 28 rows come from `define_settings!` via `build_interface_tab_settings_items`
+//! (4 Navigation + 7 Slot List + 3 Player Bar + 2 Font & Icons (`ui_scale`
+//! slider, `icon_set`) +
 //! 5 Metadata Strip + 5 Artwork Column: mode dropdown, `artwork_cover`
 //! dropdown, `cover_pane_fit` dropdown, `artwork_auto_max_pct` slider,
 //! `artwork_vertical_height_pct` slider + 2 Theater: `theater_controls` dropdown,
@@ -225,12 +226,13 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         macro_rows.take("general.player_bar_show_active_modes"),
         // The MiniPlayer-only "Visible Controls" ToggleSet is conditionally
         // appended below (only in MiniPlayer mode) — see the trailing block.
-        // --- Font & Icons (font row theme-routed + hand-written; icon set is a
-        //     macro row) ---
+        // --- Font & Icons (font row theme-routed + hand-written; the
+        //     Interface Scale and icon set are macro rows) ---
         SettingsEntry::Header {
             label: "Font & Icons",
             icon: FONT,
         },
+        macro_rows.take("general.ui_scale"),
         SettingItem::text(
             SettingMeta::new("font_family", "Font Family", "Font & Icons")
                 .with_subtitle("Enter to browse installed fonts"),

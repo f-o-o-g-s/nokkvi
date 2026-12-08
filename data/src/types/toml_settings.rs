@@ -104,6 +104,11 @@ pub struct TomlSettings {
         serialize_with = "round_f32"
     )]
     pub artwork_vertical_height_pct: f32,
+    /// Interface Scale: the factor the whole window is drawn at (0.5..=2.0,
+    /// default 1.0, a browser's zoom). Read once before the window opens, so
+    /// the first frame is drawn at it.
+    #[serde(default = "default_ui_scale", serialize_with = "round_f32")]
+    pub ui_scale: f32,
 
     // -- Behavior --
     pub stable_viewport: bool,
@@ -393,6 +398,10 @@ fn default_artwork_vertical_height_pct() -> f32 {
     crate::types::player_settings::ARTWORK_VERTICAL_HEIGHT_PCT_DEFAULT
 }
 
+fn default_ui_scale() -> f32 {
+    crate::types::player_settings::UI_SCALE_DEFAULT
+}
+
 /// Serialize an f32 rounded to 4 decimal places to avoid f32→f64 representation noise
 /// (e.g. 0.8999999761581421 → 0.9).
 fn round_f32<S: Serializer>(val: &f32, s: S) -> Result<S::Ok, S::Error> {
@@ -465,6 +474,7 @@ impl Default for TomlSettings {
             artwork_column_width_pct: default_artwork_column_width_pct(),
             artwork_auto_max_pct: default_artwork_auto_max_pct(),
             artwork_vertical_height_pct: default_artwork_vertical_height_pct(),
+            ui_scale: default_ui_scale(),
             stable_viewport: true,
             auto_follow_playing: true,
             seek_step_secs: default_seek_step_secs(),

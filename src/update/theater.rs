@@ -183,7 +183,12 @@ pub(crate) fn theater_key_policy(action: HotkeyAction) -> TheaterKeyPolicy {
         | A::FocusPaneDown
         // A pane's tabs are behind the panel too.
         | A::NextPaneTab
-        | A::PrevPaneTab => P::Passthrough,
+        | A::PrevPaneTab
+        // The zoom scales the panel and the bar alike.
+        | A::ZoomIn
+        | A::ZoomInShifted
+        | A::ZoomOut
+        | A::ZoomReset => P::Passthrough,
         A::SwitchToQueue
         | A::SwitchToAlbums
         | A::SwitchToArtists
