@@ -729,8 +729,8 @@ define_settings! {
         // no dispatch arm, no ui_meta row. Their write paths live elsewhere
         // (see each entry).
         //
-        // `font_family` routes through Message::ApplyFont in the UI crate
-        // (font picker modal), not the tab dispatcher.
+        // `font_family` routes through `SettingsAction::WriteFontFamily` in
+        // the UI crate (the font picker modal), not the tab dispatcher.
         FontFamily {
             key: "interface.font_family",
             toml_apply: |ts, p| p.font_family = ts.font_family.clone(),
