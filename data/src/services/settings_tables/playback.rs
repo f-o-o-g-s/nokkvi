@@ -25,7 +25,8 @@ use crate::{
             BitPerfectMode, CROSSFADE_DURATION_MAX_SECS, CROSSFADE_DURATION_MIN_SECS,
             CROSSFADE_MIN_TRACK_MAX_SECS, CROSSFADE_MIN_TRACK_MIN_SECS, CROSSFADE_OFFSET_MAX_SECS,
             CROSSFADE_OFFSET_MIN_SECS, CrossfadeCurve, FADE_SKIP_SECS_MAX, FADE_SKIP_SECS_MIN,
-            FadeOnSkip, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsWordHighlight,
+            FadeOnSkip, LYRICS_TEXT_SIZE_DEFAULT, LYRICS_TEXT_SIZE_MAX, LYRICS_TEXT_SIZE_MIN,
+            LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight,
             NormalizationLevel, RATING_REMINDER_PERCENT_MAX, RATING_REMINDER_PERCENT_MIN,
             RatingReminderTrigger, RoundedMode, SCROBBLE_THRESHOLD_PCT_MAX,
             SCROBBLE_THRESHOLD_PCT_MIN, SongChangeNotification, StreamFormat, StreamMaxBitrate,
@@ -171,6 +172,49 @@ define_settings! {
                 default: "Center",
                 options: LyricsAlignment::LABELS,
                 read_field: |d| d.lyrics_alignment.as_ref(),
+            },
+        },
+        LyricsTextSize {
+            key: "general.lyrics_text_size",
+            value_type: Float,
+            setter: |mgr, v: f64| mgr.set_lyrics_text_size(v as f32),
+            toml_apply: |ts, p| p.lyrics_text_size = ts.lyrics_text_size,
+            read: |src, out| out.lyrics_text_size = src.lyrics_text_size,
+            write: |ps, ts| ts.lyrics_text_size = ps.lyrics_text_size,
+            ui_meta: {
+                label: "Lyrics: Text Size",
+                category: "Playback",
+                subtitle: Some(
+                    "How big lyric lines are, on top of the way lyrics already grow with a \
+                     bigger panel. 50% halves the text so more lines fit, 200% doubles it for \
+                     reading across the room. Applies to every lyrics panel.",
+                ),
+                default: f64::from(LYRICS_TEXT_SIZE_DEFAULT),
+                min: f64::from(LYRICS_TEXT_SIZE_MIN),
+                max: f64::from(LYRICS_TEXT_SIZE_MAX),
+                step: 0.05_f64,
+                unit: "%",
+                read_field: |d| d.lyrics_text_size,
+            },
+        },
+        LyricsOtherLinesKey {
+            key: "general.lyrics_other_lines",
+            value_type: Enum,
+            setter: |mgr, v: String| mgr.set_lyrics_other_lines(LyricsOtherLines::from_label(&v)),
+            toml_apply: |ts, p| p.lyrics_other_lines = ts.lyrics_other_lines,
+            read: |src, out| out.lyrics_other_lines = src.lyrics_other_lines,
+            write: |ps, ts| ts.lyrics_other_lines = ps.lyrics_other_lines,
+            ui_meta: {
+                label: "Lyrics: Other Lines",
+                category: "Playback",
+                subtitle: Some(
+                    "How far the lines around the current one fade. Bright keeps them almost \
+                     as clear as the current line, Normal is the usual fade, Dim and Faint \
+                     push them back until the current line stands alone.",
+                ),
+                default: "Normal",
+                options: LyricsOtherLines::LABELS,
+                read_field: |d| d.lyrics_other_lines.as_ref(),
             },
         },
         BitPerfect {
@@ -1138,6 +1182,8 @@ mod tests {
             lyrics_backdrop_blur: "Off".into(),
             lyrics_word_highlight: "Sweep".into(),
             lyrics_alignment: "Center".into(),
+            lyrics_text_size: 1.0,
+            lyrics_other_lines: "Normal".into(),
             bit_perfect: "Off".into(),
             crossfade_duration_secs: 5,
             crossfade_curve: "Equal Power".into(),
@@ -1190,8 +1236,8 @@ mod tests {
     /// 39 entries get ui_meta: 9 unconditional Playback rows (crossfade
     /// enable, bit-perfect, crossfade duration, crossfade curve, minimum
     /// track length, keep-gapless-albums, rewind-on-previous, autoplay,
-    /// volume normalization), 5 Lyrics rows (mode, online fetch, cover blur, word
-    /// highlight, alignment), 2 Streaming Quality rows (format, max
+    /// volume normalization), 7 Lyrics rows (mode, online fetch, cover blur, word
+    /// highlight, alignment, text size, other lines), 2 Streaming Quality rows (format, max
     /// bitrate), 11 Fading rows (smooth starts, fade-on-pause + its
     /// duration, fade-on-stop + its duration, fade-on-skip + its duration —
     /// the duration rows are emitted here unconditionally but the UI builder
@@ -1212,7 +1258,7 @@ mod tests {
     fn build_playback_tab_settings_items_emits_the_pinned_row_count() {
         let data = default_playback_data();
         let entries = build_playback_tab_settings_items(&data);
-        assert_eq!(entries.len(), 42);
+        assert_eq!(entries.len(), 44);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1687,6 +1733,68 @@ mod tests {
         assert_eq!(mgr.get_player_settings().replay_gain_preamp_db, 6.0_f32);
     }
 
+    /// Float round-trip with the clamp: `general.lyrics_text_size` arrives as
+    /// `Float`, lands as the f32 multiplier, and a value past either end of
+    /// the slider is held to the range the slider declares.
+    #[test]
+    fn dispatch_playback_float_round_trip_lyrics_text_size_with_clamp() {
+        let (mut mgr, _tmp) = make_test_manager();
+        assert_eq!(
+            mgr.get_player_settings().lyrics_text_size,
+            LYRICS_TEXT_SIZE_DEFAULT
+        );
+        let size = |val: f64| SettingValue::Float {
+            val,
+            min: f64::from(LYRICS_TEXT_SIZE_MIN),
+            max: f64::from(LYRICS_TEXT_SIZE_MAX),
+            step: 0.05,
+            unit: "%",
+        };
+        for (sent, landed) in [
+            (1.5, 1.5_f32),
+            (9.0, LYRICS_TEXT_SIZE_MAX),
+            (0.1, LYRICS_TEXT_SIZE_MIN),
+        ] {
+            let result =
+                dispatch_playback_tab_setting("general.lyrics_text_size", size(sent), &mut mgr);
+            assert!(matches!(
+                result,
+                Some(Ok(
+                    crate::types::settings_side_effect::SettingsSideEffect::None
+                ))
+            ));
+            assert_eq!(
+                mgr.get_player_settings().lyrics_text_size,
+                landed,
+                "sent {sent}"
+            );
+        }
+    }
+
+    /// Enum round-trip: `general.lyrics_other_lines` arrives as a label and
+    /// lands as the variant.
+    #[test]
+    fn dispatch_playback_enum_round_trip_lyrics_other_lines() {
+        let (mut mgr, _tmp) = make_test_manager();
+        assert_eq!(
+            mgr.get_player_settings().lyrics_other_lines,
+            LyricsOtherLines::Normal
+        );
+        let result = dispatch_playback_tab_setting(
+            "general.lyrics_other_lines",
+            SettingValue::Enum {
+                val: "Dim".to_string(),
+                options: LyricsOtherLines::LABELS.to_vec(),
+            },
+            &mut mgr,
+        );
+        assert!(matches!(result, Some(Ok(_))));
+        assert_eq!(
+            mgr.get_player_settings().lyrics_other_lines,
+            LyricsOtherLines::Dim
+        );
+    }
+
     /// Enum round-trip: `general.volume_normalization` arrives as `Enum`
     /// with a label, the setter parses it to `VolumeNormalizationMode`,
     /// and `get_player_settings()` reports the matching enum variant.
@@ -2159,6 +2267,8 @@ mod tests {
             lyrics_backdrop_blur: live.lyrics_backdrop_blur.as_label().into(),
             lyrics_word_highlight: live.lyrics_word_highlight.as_label().into(),
             lyrics_alignment: live.lyrics_alignment.as_label().into(),
+            lyrics_text_size: f64::from(live.lyrics_text_size),
+            lyrics_other_lines: live.lyrics_other_lines.as_label().into(),
             bit_perfect: live.bit_perfect.as_label().into(),
             crossfade_duration_secs: i64::from(live.crossfade_duration_secs),
             crossfade_curve: live.crossfade_curve.as_label().into(),

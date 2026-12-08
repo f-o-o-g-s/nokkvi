@@ -43,6 +43,8 @@
   "lyrics_backdrop_blur": "off",
   "lyrics_word_highlight": "sweep",
   "lyrics_alignment": "center",
+  "lyrics_text_size": 1.0,
+  "lyrics_other_lines": "normal",
   "bit_perfect": "off",
   "seek_step_secs": 5,
   "crossfade_duration_secs": 7,

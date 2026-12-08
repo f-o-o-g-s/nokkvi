@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use nokkvi_data::types::{
     lyrics::{LrcDocument, LrcLine, LyricsIndex},
-    player_settings::{LyricsAlignment, LyricsMode},
+    player_settings::{LyricsAlignment, LyricsMode, LyricsOtherLines},
 };
 
 use crate::{
@@ -1915,6 +1915,31 @@ fn a_settings_load_sets_the_alignment_the_lyrics_layer_draws_with() {
             app.queue_lyrics_panel_data().expect("layer up").align,
             align
         );
+    }
+}
+
+/// The Lyrics: Text Size and Lyrics: Other Lines rows (and a config.toml
+/// edit) land through a settings load; the layer every lyrics surface draws
+/// carries both from the next frame.
+#[test]
+fn a_settings_load_sets_the_text_size_and_fade_the_lyrics_layer_draws_with() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = test_app();
+    seed_matched(&mut app, "song_1", timed_doc(&[1_000]));
+    app.playback.playing = true;
+
+    for (size, fade) in [
+        (2.0, LyricsOtherLines::Faint),
+        (0.5, LyricsOtherLines::Bright),
+        (1.0, LyricsOtherLines::Normal),
+    ] {
+        let mut settings = app.settings.clone();
+        settings.lyrics_text_size = size;
+        settings.lyrics_other_lines = fade;
+        let _ = app.handle_player_settings_loaded(settings);
+        let layer = app.queue_lyrics_panel_data().expect("layer up");
+        assert_eq!(layer.text_size, size);
+        assert_eq!(layer.other_lines, fade);
     }
 }
 

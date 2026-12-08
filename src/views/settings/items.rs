@@ -723,6 +723,8 @@ mod tests {
                 "general.lyrics_backdrop_blur",
                 "general.lyrics_word_highlight",
                 "general.lyrics_alignment",
+                "general.lyrics_text_size",
+                "general.lyrics_other_lines",
                 "general.crossfade_duration",
                 "general.crossfade_curve",
                 "general.crossfade_min_track",

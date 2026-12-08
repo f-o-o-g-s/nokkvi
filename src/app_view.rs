@@ -2787,6 +2787,8 @@ impl Nokkvi {
                 clock_ms: self.lyrics.clock_ms,
                 word_highlight: self.settings.lyrics_word_highlight,
                 align: self.settings.lyrics_alignment,
+                text_size: self.settings.lyrics_text_size,
+                other_lines: self.settings.lyrics_other_lines,
             }
         })
     }

@@ -12,12 +12,12 @@ use crate::{
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
             CollapsedAppearance, CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
-            LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsWordHighlight,
-            NavDisplayMode, NavLayout, NormalizationLevel, PlayerBarStyle, RatingReminderTrigger,
-            RoundedMode, ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification,
-            StreamFormat, StreamMaxBitrate, StripClickAction, TheaterControls, ToolbarStyle,
-            TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
-            VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
+            LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsOtherLines,
+            LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel, PlayerBarStyle,
+            RatingReminderTrigger, RoundedMode, ScrollbarVisibility, SeekbarStyle, SlotRowHeight,
+            SongChangeNotification, StreamFormat, StreamMaxBitrate, StripClickAction,
+            TheaterControls, ToolbarStyle, TrackArtwork, TrackInfoDisplay, VerboseConfig,
+            VisualizationMode, VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
             deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
             deserialize_verbose_config_with_bool_compat,
         },
@@ -218,6 +218,11 @@ pub struct TomlSettings {
     pub lyrics_word_highlight: LyricsWordHighlight,
     /// Where lyric lines sit across the lyrics panel (left / center / right).
     pub lyrics_alignment: LyricsAlignment,
+    /// Lyric text size, a multiplier on the panel-fit size (0.5..=2.0).
+    #[serde(serialize_with = "round_f32")]
+    pub lyrics_text_size: f32,
+    /// How far the lyric lines around the current one fade.
+    pub lyrics_other_lines: LyricsOtherLines,
     #[serde(deserialize_with = "deserialize_bit_perfect_with_bool_compat")]
     pub bit_perfect: BitPerfectMode,
     pub crossfade_duration_secs: u32,
@@ -512,6 +517,8 @@ impl Default for TomlSettings {
             lyrics_backdrop_blur: LyricsBackdropBlur::default(),
             lyrics_word_highlight: LyricsWordHighlight::default(),
             lyrics_alignment: LyricsAlignment::Center,
+            lyrics_text_size: crate::types::player_settings::LYRICS_TEXT_SIZE_DEFAULT,
+            lyrics_other_lines: LyricsOtherLines::default(),
             bit_perfect: BitPerfectMode::default(),
             crossfade_duration_secs: 7,
             crossfade_curve: CrossfadeCurve::default(),

@@ -136,6 +136,8 @@ impl Nokkvi {
             lyrics_backdrop_blur: self.settings.lyrics_backdrop_blur.as_label().into(),
             lyrics_word_highlight: self.settings.lyrics_word_highlight.as_label().into(),
             lyrics_alignment: self.settings.lyrics_alignment.as_label().into(),
+            lyrics_text_size: f64::from(self.settings.lyrics_text_size),
+            lyrics_other_lines: self.settings.lyrics_other_lines.as_label().into(),
             bit_perfect: self.settings.bit_perfect.as_label().into(),
             crossfade_duration_secs: i64::from(self.settings.crossfade_duration_secs),
             crossfade_curve: self.settings.crossfade_curve.as_label().into(),

@@ -5,8 +5,8 @@
 use nokkvi_data::types::{
     pane_layout::{PaneView, PanelKind},
     player_settings::{
-        ArtworkCover, CoverPaneFit, LyricsAlignment, LyricsBackdropBlur, LyricsWordHighlight,
-        StripSeparator, VisualizationMode,
+        ArtworkCover, CoverPaneFit, LyricsAlignment, LyricsBackdropBlur, LyricsOtherLines,
+        LyricsWordHighlight, StripSeparator, VisualizationMode,
     },
 };
 
@@ -233,11 +233,12 @@ const RESET: &str = "Reset to Defaults";
 // ============================================================================
 
 #[test]
-fn the_lyrics_pane_lists_its_three_settings_with_the_live_choice_checked() {
+fn the_lyrics_pane_lists_its_four_settings_with_the_live_choice_checked() {
     let _theme = ThemeGuard::take();
     let mut app = test_app();
     app.settings.lyrics_alignment = LyricsAlignment::Right;
     app.settings.lyrics_word_highlight = LyricsWordHighlight::Word;
+    app.settings.lyrics_other_lines = LyricsOtherLines::Faint;
     app.settings.lyrics_backdrop_blur = LyricsBackdropBlur::Heavy;
 
     let shown = lines(&app.playing_panel_menu(PlayingSurface::Lyrics, false));
@@ -249,6 +250,8 @@ fn the_lyrics_pane_lists_its_three_settings_with_the_live_choice_checked() {
             &choices(LyricsAlignment::LABELS, "Right"),
             &text(&["---", "# Word Highlight"]),
             &choices(LyricsWordHighlight::LABELS, "Word"),
+            &text(&["---", "# Other Lines"]),
+            &choices(LyricsOtherLines::LABELS, "Faint"),
             &text(&["---", "# Cover Blur"]),
             &choices(LyricsBackdropBlur::LABELS, "Heavy"),
             &text(&["---", RESET]),
@@ -816,6 +819,8 @@ fn a_menu_row_writes_its_setting_through_the_settings_path() {
         app.settings.lyrics_backdrop_blur,
         LyricsBackdropBlur::Medium
     );
+    set(&mut app, PaneSetting::LyricsOtherLines, Choice("Dim"));
+    assert_eq!(app.settings.lyrics_other_lines, LyricsOtherLines::Dim);
 
     // A badge of the Visible Fields row, an on/off row, a choice row.
     set(&mut app, PaneSetting::StripShowArtist, Toggle(false));
@@ -852,6 +857,7 @@ fn a_menu_row_writes_its_setting_through_the_settings_path() {
         .get_player_settings();
     assert_eq!(saved.strip_separator, StripSeparator::Bullet);
     assert_eq!(saved.lyrics_alignment, LyricsAlignment::Left);
+    assert_eq!(saved.lyrics_other_lines, LyricsOtherLines::Dim);
     assert!(!saved.strip_show_artist);
 
     leave_the_shipped_settings(&mut app);
@@ -869,10 +875,11 @@ fn the_reset_restores_the_settings_its_menu_lists_and_only_those() {
     start_from_the_defaults(&mut app);
     use PaneSettingValue::{Choice, Toggle};
 
-    const ALL: [PaneSetting; 12] = [
+    const ALL: [PaneSetting; 13] = [
         PaneSetting::CoverFit,
         PaneSetting::LyricsAlignment,
         PaneSetting::LyricsWordHighlight,
+        PaneSetting::LyricsOtherLines,
         PaneSetting::LyricsBackdropBlur,
         PaneSetting::VisualizerMode,
         PaneSetting::StripShowTitle,
@@ -984,6 +991,10 @@ fn the_resets_defaults_are_the_settings_rows_own() {
     assert_eq!(
         default(PaneSetting::LyricsBackdropBlur),
         Some(Choice("Off"))
+    );
+    assert_eq!(
+        default(PaneSetting::LyricsOtherLines),
+        Some(Choice("Normal"))
     );
     assert_eq!(default(PaneSetting::VisualizerMode), Some(Choice("Bars")));
     for badge in [

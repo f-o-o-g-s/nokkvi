@@ -47,6 +47,9 @@ pub enum PaneSetting {
     CoverFit,
     LyricsAlignment,
     LyricsWordHighlight,
+    /// How far the lines around the current one fade. The Text Size row
+    /// beside it is a slider, which a pane menu does not list.
+    LyricsOtherLines,
     LyricsBackdropBlur,
     /// The visualizer's mode (Off, Bars, …): the player bar's button, not a
     /// Settings row.
@@ -92,6 +95,7 @@ impl PaneSetting {
             Self::CoverFit => Some("general.cover_pane_fit"),
             Self::LyricsAlignment => Some("general.lyrics_alignment"),
             Self::LyricsWordHighlight => Some("general.lyrics_word_highlight"),
+            Self::LyricsOtherLines => Some("general.lyrics_other_lines"),
             Self::LyricsBackdropBlur => Some("general.lyrics_backdrop_blur"),
             Self::VisualizerMode => None,
             Self::StripShowTitle => Some("general.strip_show_title"),
@@ -266,6 +270,7 @@ impl Nokkvi {
             PanelKind::Lyrics => &[
                 Choices(S::LyricsAlignment),
                 Choices(S::LyricsWordHighlight),
+                Choices(S::LyricsOtherLines),
                 Choices(S::LyricsBackdropBlur),
             ],
             PanelKind::Visualizer => &[Choices(S::VisualizerMode)],
@@ -356,6 +361,7 @@ impl Nokkvi {
             PaneSetting::LyricsWordHighlight => {
                 Choice(self.settings.lyrics_word_highlight.as_label())
             }
+            PaneSetting::LyricsOtherLines => Choice(self.settings.lyrics_other_lines.as_label()),
             PaneSetting::LyricsBackdropBlur => {
                 Choice(self.settings.lyrics_backdrop_blur.as_label())
             }

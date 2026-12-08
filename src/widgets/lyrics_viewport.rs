@@ -35,7 +35,10 @@ use iced::{
 };
 use nokkvi_data::types::{
     lyrics::{LrcLine, WordCursor, WordSpan},
-    player_settings::{LyricsAlignment, LyricsWordHighlight},
+    player_settings::{
+        LYRICS_TEXT_SIZE_DEFAULT, LYRICS_TEXT_SIZE_MAX, LYRICS_TEXT_SIZE_MIN, LyricsAlignment,
+        LyricsOtherLines, LyricsWordHighlight,
+    },
 };
 
 use crate::theme;
@@ -55,16 +58,60 @@ const H_PAD: f32 = 18.0;
 const LYRICS_REFERENCE_SIDE: f32 = 540.0;
 /// The largest panel-fit scale (a 1440p Queue cover, a 4K theater window).
 const LYRICS_MAX_SCALE: f32 = 2.5;
-/// Max wrapped rows a slot reserves; longer lines clip (honest trade — the
-/// corpus p95 line is 54 chars, well inside 2 rows at typical panel widths).
+/// Max wrapped rows a slot reserves at 100% text; longer lines clip (honest
+/// trade — the corpus p95 line is 54 chars, well inside 2 rows at typical
+/// panel widths). A bigger Lyrics: Text Size wraps the same line to more
+/// rows, so [`slot_row_cap`] raises the cap in step.
 const MAX_SLOT_ROWS: usize = 3;
 
 /// Alpha falloff by distance from the active line (C1 static styling; C2 eases
-/// between these as the column glides).
+/// between these as the column glides). These are the Normal steps of the
+/// Lyrics: Other Lines setting, the fade lyrics always had; the other choices
+/// are in [`falloff_steps`].
 const ACTIVE_ALPHA: f32 = 1.0;
 const NEAR_ALPHA: f32 = 0.72;
 const MID_ALPHA: f32 = 0.5;
 const FAR_ALPHA: f32 = 0.32;
+
+/// The alpha a line keeps one, two and three or more slots from the column
+/// center. The center itself is always [`ACTIVE_ALPHA`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct FalloffSteps {
+    near: f32,
+    mid: f32,
+    far: f32,
+}
+
+/// The falloff steps for a Lyrics: Other Lines choice. Normal is the fade
+/// lyrics always had, to the bit. The others sit roughly on the curve
+/// `normal^γ` (Bright γ ≈ 0.5, Dim ≈ 1.6, Faint ≈ 2.5), so each keeps the
+/// Normal steps' shape, rounded to tuning-friendly values. Tuning knob: move
+/// a choice's three numbers together, and keep each column ordered Bright ≥
+/// Normal ≥ Dim ≥ Faint (`falloff_steps_order_the_choices` pins it).
+fn falloff_steps(other_lines: LyricsOtherLines) -> FalloffSteps {
+    match other_lines {
+        LyricsOtherLines::Bright => FalloffSteps {
+            near: 0.85,
+            mid: 0.7,
+            far: 0.56,
+        },
+        LyricsOtherLines::Normal => FalloffSteps {
+            near: NEAR_ALPHA,
+            mid: MID_ALPHA,
+            far: FAR_ALPHA,
+        },
+        LyricsOtherLines::Dim => FalloffSteps {
+            near: 0.58,
+            mid: 0.33,
+            far: 0.16,
+        },
+        LyricsOtherLines::Faint => FalloffSteps {
+            near: 0.44,
+            mid: 0.18,
+            far: 0.06,
+        },
+    }
+}
 
 /// Scrim strength: stronger at the panel edges (feathering neighbors away),
 /// lighter at the center band where the active line sits.
@@ -249,6 +296,11 @@ pub(crate) struct LyricsPanelData<'a> {
     pub word_highlight: LyricsWordHighlight,
     /// Where each line sits across the panel (the Lyrics: Alignment setting).
     pub align: LyricsAlignment,
+    /// The Lyrics: Text Size multiplier on the panel-fit size (1.0 = as
+    /// lyrics always drew; [`lyric_text_scale`] clamps it).
+    pub text_size: f32,
+    /// How far the lines around the current one fade (Lyrics: Other Lines).
+    pub other_lines: LyricsOtherLines,
 }
 
 /// The lyric text scale for a panel of `width` × `height`: 1.0 up to a
@@ -256,6 +308,37 @@ pub(crate) struct LyricsPanelData<'a> {
 /// capped.
 pub(crate) fn panel_fit_scale(width: f32, height: f32) -> f32 {
     (width.min(height) / LYRICS_REFERENCE_SIDE).clamp(1.0, LYRICS_MAX_SCALE)
+}
+
+/// The scale every lyric dimension takes on a panel of `width` × `height`
+/// (font, line pitch, slot padding, side inset, halo offsets, the sweep
+/// front's bloom): the panel fit times the Lyrics: Text Size multiplier, so
+/// lyrics still grow with the panel at any size. The multiplier is clamped
+/// to its setting's range here too, so no value can shape a runaway font. A
+/// zero, negative or non-finite one reads as the default: the setting never
+/// holds one (its range starts at 50%), but the live settings derive zero
+/// until the saved ones load.
+pub(crate) fn lyric_text_scale(width: f32, height: f32, text_size: f32) -> f32 {
+    panel_fit_scale(width, height) * text_size_multiplier(text_size)
+}
+
+/// The Lyrics: Text Size multiplier as the viewport uses it: clamped to the
+/// setting's range, the default for a zero, negative or non-finite value.
+fn text_size_multiplier(text_size: f32) -> f32 {
+    if text_size.is_finite() && text_size > 0.0 {
+        text_size.clamp(LYRICS_TEXT_SIZE_MIN, LYRICS_TEXT_SIZE_MAX)
+    } else {
+        LYRICS_TEXT_SIZE_DEFAULT
+    }
+}
+
+/// The most wrapped rows a slot reserves at a Lyrics: Text Size of
+/// `text_size`: [`MAX_SLOT_ROWS`] up to 100%, then growing with the size
+/// (6 at 200%), so a line that fit its slot at 100% still fits when the
+/// bigger text wraps it further, rather than losing its last rows to the
+/// slot clip. Only a doc whose longest line needs them takes the extra rows.
+fn slot_row_cap(text_size: f32) -> usize {
+    ((MAX_SLOT_ROWS as f32 * text_size_multiplier(text_size)).round() as usize).max(MAX_SLOT_ROWS)
 }
 
 /// Borrowed view of the dissolving outgoing sheet.
@@ -297,9 +380,38 @@ struct State {
 }
 
 /// What a column's shaping depends on: `(content identity, shaped width,
-/// text scale × 100, alignment)`. The alignment is part of it because a
-/// wrapped line's rows take it inside the paragraph.
-type ShapeKey = (u64, u32, u32, LyricsAlignment);
+/// text scale × 100, slot row cap, alignment)`. The text scale carries both
+/// the panel fit and the Lyrics: Text Size setting, so a size change
+/// reshapes; the row cap follows the size alone, so it is keyed too (one
+/// text scale can come from two sizes on two panel heights). The alignment
+/// is part of it because a wrapped line's rows take it inside the paragraph.
+/// Every input is fixed between frames, so a steady panel never reshapes.
+type ShapeKey = (u64, u32, u32, usize, LyricsAlignment);
+
+/// The shaping key for a doc of `doc_hash` shaped at `text_width` and
+/// `text_scale` with slots of at most `row_cap` rows (pure).
+fn shape_key(
+    doc_hash: u64,
+    text_width: f32,
+    text_scale: f32,
+    row_cap: usize,
+    align: LyricsAlignment,
+) -> ShapeKey {
+    (
+        doc_hash,
+        text_width as u32,
+        (text_scale * 100.0).round() as u32,
+        row_cap,
+        align,
+    )
+}
+
+/// The uniform slot height of a doc whose tallest line wraps to `rows` rows
+/// (already capped at [`slot_row_cap`]) at `text_scale`: the rows' line
+/// pitch plus the slot padding above and below, both scaled (pure).
+fn slot_height(rows: usize, text_scale: f32) -> f32 {
+    (rows.max(1) as f32) * LINE_HEIGHT * text_scale + 2.0 * SLOT_PAD * text_scale
+}
 
 /// Where a shaped line of `width` starts across `bounds`, kept `h_pad` in from
 /// the edge it is aligned to (pure). The renderer draws a paragraph from the
@@ -581,6 +693,7 @@ fn shape_lines(
     text_width: f32,
     scale_factor: Option<f32>,
     text_scale: f32,
+    row_cap: usize,
     align: LyricsAlignment,
 ) -> (Vec<Plain<<iced::Renderer as TextRenderer>::Paragraph>>, f32) {
     let line_height = LINE_HEIGHT * text_scale;
@@ -605,13 +718,10 @@ fn shape_lines(
         let rows = (paragraph.min_bounds().height / line_height)
             .round()
             .max(1.0) as usize;
-        max_rows = max_rows.max(rows.min(MAX_SLOT_ROWS));
+        max_rows = max_rows.max(rows.min(row_cap));
         paragraphs.push(paragraph);
     }
-    (
-        paragraphs,
-        (max_rows as f32) * line_height + 2.0 * SLOT_PAD * text_scale,
-    )
+    (paragraphs, slot_height(max_rows, text_scale))
 }
 
 /// Fill a paragraph with its glyph halo: the dual offset-ring in `bg0_hard`
@@ -662,16 +772,18 @@ fn fill_haloed_paragraph(
 }
 
 /// Continuous alpha falloff by distance (in slots) from the column center, so
-/// brightness glides with the column instead of stepping.
-fn falloff_at(distance: f32) -> f32 {
+/// brightness glides with the column instead of stepping. `steps` is the
+/// Lyrics: Other Lines choice ([`falloff_steps`]).
+fn falloff_at(distance: f32, steps: FalloffSteps) -> f32 {
+    let FalloffSteps { near, mid, far } = steps;
     if distance <= 1.0 {
-        NEAR_ALPHA + (1.0 - distance) * (ACTIVE_ALPHA - NEAR_ALPHA)
+        near + (1.0 - distance) * (ACTIVE_ALPHA - near)
     } else if distance <= 2.0 {
-        MID_ALPHA + (2.0 - distance) * (NEAR_ALPHA - MID_ALPHA)
+        mid + (2.0 - distance) * (near - mid)
     } else if distance <= 3.0 {
-        FAR_ALPHA + (3.0 - distance) * (MID_ALPHA - FAR_ALPHA)
+        far + (3.0 - distance) * (mid - far)
     } else {
-        FAR_ALPHA
+        far
     }
 }
 
@@ -700,6 +812,7 @@ fn draw_column(
     base: Color,
     text_scale: f32,
     align: LyricsAlignment,
+    steps: FalloffSteps,
     words: Option<&WordHighlightFrame<'_>>,
 ) {
     let center_y = bounds.y + bounds.height / 2.0;
@@ -714,9 +827,9 @@ fn draw_column(
 
         let distance = offset_slots.abs();
         let falloff = if synced {
-            falloff_at(distance)
+            falloff_at(distance, steps)
         } else {
-            falloff_at((distance - PLAIN_BAND_LINES).max(0.0))
+            falloff_at((distance - PLAIN_BAND_LINES).max(0.0), steps)
         };
         let alpha = falloff * alpha_factor.clamp(0.0, 1.0);
         // The active line's accent fades in as the center arrives.
@@ -735,7 +848,7 @@ fn draw_column(
             Color { a: alpha, ..base }
         };
 
-        // Clip each paragraph to its slot so a >MAX_SLOT_ROWS outlier can't
+        // Clip each paragraph to its slot so a line past the row cap can't
         // bleed into the neighbor's slot.
         let slot_bounds = Rectangle {
             x: bounds.x,
@@ -887,22 +1000,30 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
         let bounds = limits.bounds();
         let state = tree.state.downcast_mut::<State>();
 
-        // (Re-)shape the paragraphs when the doc or the panel width changes.
-        let text_scale = panel_fit_scale(bounds.width, bounds.height);
+        // (Re-)shape the paragraphs when the doc, the panel width, the text
+        // size or the alignment changes.
+        let text_scale = lyric_text_scale(bounds.width, bounds.height, self.data.text_size);
         let text_width = (bounds.width - 2.0 * H_PAD * text_scale).max(1.0);
         let scale = renderer.hint_factor();
-        let scale_key = (text_scale * 100.0).round() as u32;
         let align = self.data.align;
-        let key = (
+        let row_cap = slot_row_cap(self.data.text_size);
+        let key = shape_key(
             doc_hash(self.data.lines),
-            text_width as u32,
-            scale_key,
+            text_width,
+            text_scale,
+            row_cap,
             align,
         );
         if state.cache_key != key {
             state.cache_key = key;
-            let (paragraphs, slot_height) =
-                shape_lines(self.data.lines, text_width, scale, text_scale, align);
+            let (paragraphs, slot_height) = shape_lines(
+                self.data.lines,
+                text_width,
+                scale,
+                text_scale,
+                row_cap,
+                align,
+            );
             state.paragraphs = paragraphs;
             state.slot_height = slot_height;
         }
@@ -960,16 +1081,23 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
         // Dissolving outgoing sheet (second cache; cleared when idle so a long
         // doc doesn't linger in memory after its fade).
         if let Some(dissolve) = &self.data.dissolve {
-            let out_key = (
+            let out_key = shape_key(
                 doc_hash(dissolve.lines),
-                text_width as u32,
-                scale_key,
+                text_width,
+                text_scale,
+                row_cap,
                 align,
             );
             if state.out_cache_key != out_key {
                 state.out_cache_key = out_key;
-                let (paragraphs, slot_height) =
-                    shape_lines(dissolve.lines, text_width, scale, text_scale, align);
+                let (paragraphs, slot_height) = shape_lines(
+                    dissolve.lines,
+                    text_width,
+                    scale,
+                    text_scale,
+                    row_cap,
+                    align,
+                );
                 state.out_paragraphs = paragraphs;
                 state.out_slot_height = slot_height;
             }
@@ -993,7 +1121,7 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
     ) {
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.bounds();
-        let text_scale = panel_fit_scale(bounds.width, bounds.height);
+        let text_scale = lyric_text_scale(bounds.width, bounds.height, self.data.text_size);
         let h_pad = H_PAD * text_scale;
         let line_height = LINE_HEIGHT * text_scale;
 
@@ -1043,6 +1171,7 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
         // Cross-blend: while the previous sheet dissolves out, the incoming
         // one fades in against it (crossfade-coupled transition).
         let incoming_factor = self.data.dissolve.map_or(1.0, |d| d.progress);
+        let steps = falloff_steps(self.data.other_lines);
 
         // The word-level highlight over the active line, from the lyric clock.
         let word_fills = self.word_fills(state, text_scale);
@@ -1079,6 +1208,7 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
                     base,
                     text_scale,
                     self.data.align,
+                    steps,
                     None,
                 );
             }
@@ -1097,6 +1227,7 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
                 base,
                 text_scale,
                 self.data.align,
+                steps,
                 word_frame.as_ref(),
             );
         });
@@ -1271,6 +1402,190 @@ mod tests {
     }
 
     #[test]
+    fn the_text_size_multiplies_the_panel_fit() {
+        for (w, h) in [(400.0, 400.0), (1920.0, 1080.0), (8000.0, 8000.0)] {
+            let fit = panel_fit_scale(w, h);
+            assert_eq!(lyric_text_scale(w, h, 1.0), fit, "100% is the panel fit");
+            assert_eq!(lyric_text_scale(w, h, 2.0), fit * 2.0, "200% doubles it");
+            assert_eq!(lyric_text_scale(w, h, 0.5), fit * 0.5, "50% halves it");
+        }
+        // Lyrics still grow with the panel at any size.
+        assert!(lyric_text_scale(1920.0, 1200.0, 0.5) > lyric_text_scale(400.0, 400.0, 0.5));
+    }
+
+    #[test]
+    fn a_text_size_out_of_range_is_held_to_the_setting_range() {
+        let fit = panel_fit_scale(400.0, 400.0);
+        assert_eq!(
+            lyric_text_scale(400.0, 400.0, 9.0),
+            fit * LYRICS_TEXT_SIZE_MAX
+        );
+        assert_eq!(
+            lyric_text_scale(400.0, 400.0, 0.1),
+            fit * LYRICS_TEXT_SIZE_MIN
+        );
+        // Zero is the live settings' value before the saved ones load.
+        assert_eq!(
+            lyric_text_scale(400.0, 400.0, 0.0),
+            fit * LYRICS_TEXT_SIZE_DEFAULT
+        );
+        assert_eq!(
+            lyric_text_scale(400.0, 400.0, f32::NAN),
+            fit * LYRICS_TEXT_SIZE_DEFAULT
+        );
+    }
+
+    #[test]
+    fn the_slot_geometry_follows_the_text_size() {
+        // At 100% on a base-size panel the slot is what it always was: the
+        // rows' 22 px pitch plus 6 px above and below.
+        assert_eq!(slot_height(1, 1.0), 34.0);
+        assert_eq!(slot_height(2, 1.0), 56.0);
+        // Pitch and padding both scale, so the slot scales whole.
+        for rows in 1..=slot_row_cap(2.0) {
+            let base = slot_height(rows, 1.0);
+            assert_eq!(slot_height(rows, 2.0), base * 2.0, "{rows} rows at 200%");
+            assert_eq!(slot_height(rows, 0.5), base * 0.5, "{rows} rows at 50%");
+        }
+        // The side inset scales with it: a line against the left edge moves
+        // in by the scaled inset.
+        let bounds = Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 400.0,
+        };
+        let scale = lyric_text_scale(400.0, 400.0, 2.0);
+        assert_eq!(
+            line_x(bounds, H_PAD * scale, 100.0, LyricsAlignment::Left),
+            36.0
+        );
+    }
+
+    #[test]
+    fn bigger_text_lets_a_slot_hold_more_wrapped_rows() {
+        // Up to 100% the cap is the one lyrics always had.
+        for size in [0.5, 0.75, 1.0] {
+            assert_eq!(slot_row_cap(size), MAX_SLOT_ROWS, "{size}");
+        }
+        // Past it the cap grows with the size: twice the text, twice the rows.
+        assert_eq!(slot_row_cap(1.5), 5);
+        assert_eq!(slot_row_cap(2.0), 2 * MAX_SLOT_ROWS);
+        let mut prev = 0;
+        for step in 10..=40 {
+            let cap = slot_row_cap(step as f32 * 0.05);
+            assert!(cap >= prev, "the cap never shrinks as the text grows");
+            prev = cap;
+        }
+        // The unset live value reads as 100%.
+        assert_eq!(slot_row_cap(0.0), MAX_SLOT_ROWS);
+    }
+
+    #[test]
+    fn one_text_scale_from_two_sizes_keys_two_shapings() {
+        // 200% on a base-size panel and 100% on a panel twice as tall can
+        // share a width and a text scale; their row caps differ, so the
+        // cache must not hand one the other's slots.
+        let (w, a_height, b_height) = (2000.0, LYRICS_REFERENCE_SIDE, 2.0 * LYRICS_REFERENCE_SIDE);
+        let a = lyric_text_scale(w, a_height, 2.0);
+        let b = lyric_text_scale(w, b_height, 1.0);
+        assert_eq!(a, b);
+        let width = w - 2.0 * H_PAD * a;
+        assert_ne!(
+            shape_key(7, width, a, slot_row_cap(2.0), LyricsAlignment::Center),
+            shape_key(7, width, b, slot_row_cap(1.0), LyricsAlignment::Center),
+        );
+    }
+
+    #[test]
+    fn a_text_size_change_reshapes_and_a_steady_panel_does_not() {
+        let key = |size: f32| {
+            let scale = lyric_text_scale(600.0, 600.0, size);
+            shape_key(
+                7,
+                600.0 - 2.0 * H_PAD * scale,
+                scale,
+                slot_row_cap(size),
+                LyricsAlignment::Center,
+            )
+        };
+        // The same inputs give the same key, so frames on a steady panel
+        // reuse the shaped paragraphs.
+        assert_eq!(key(1.0), key(1.0));
+        // Every step of the slider is a new key, so a change reshapes.
+        let steps: Vec<ShapeKey> = (10..=40).map(|step| key(step as f32 * 0.05)).collect();
+        for pair in steps.windows(2) {
+            assert_ne!(pair[0], pair[1], "a 5% step must reshape");
+        }
+    }
+
+    #[test]
+    fn normal_other_lines_is_the_fade_lyrics_always_had() {
+        // The curve before the setting existed, written out.
+        let before = |d: f32| {
+            if d <= 1.0 {
+                NEAR_ALPHA + (1.0 - d) * (ACTIVE_ALPHA - NEAR_ALPHA)
+            } else if d <= 2.0 {
+                MID_ALPHA + (2.0 - d) * (NEAR_ALPHA - MID_ALPHA)
+            } else if d <= 3.0 {
+                FAR_ALPHA + (3.0 - d) * (MID_ALPHA - FAR_ALPHA)
+            } else {
+                FAR_ALPHA
+            }
+        };
+        let normal = falloff_steps(LyricsOtherLines::Normal);
+        for step in 0..=50 {
+            let d = step as f32 * 0.1;
+            assert_eq!(falloff_at(d, normal), before(d), "distance {d}");
+        }
+        assert_eq!(falloff_at(1.0, normal), 0.72);
+        assert_eq!(falloff_at(2.0, normal), 0.5);
+        assert_eq!(falloff_at(3.0, normal), 0.32);
+        assert_eq!(LyricsOtherLines::default(), LyricsOtherLines::Normal);
+    }
+
+    #[test]
+    fn falloff_steps_order_the_choices() {
+        let order = [
+            LyricsOtherLines::Bright,
+            LyricsOtherLines::Normal,
+            LyricsOtherLines::Dim,
+            LyricsOtherLines::Faint,
+        ];
+        for step in 0..=50 {
+            let d = step as f32 * 0.1;
+            let alphas: Vec<f32> = order
+                .iter()
+                .map(|&choice| falloff_at(d, falloff_steps(choice)))
+                .collect();
+            for pair in alphas.windows(2) {
+                assert!(pair[0] >= pair[1], "at {d}: {alphas:?} must not rise");
+            }
+        }
+        for choice in order {
+            let steps = falloff_steps(choice);
+            // The current line is full strength whatever the choice.
+            assert_eq!(falloff_at(0.0, steps), ACTIVE_ALPHA, "{choice:?}");
+            // Each choice fades with distance and never to nothing.
+            assert!(
+                ACTIVE_ALPHA > steps.near && steps.near > steps.mid && steps.mid > steps.far,
+                "{choice:?}: {steps:?}"
+            );
+            assert!(steps.far > 0.0, "{choice:?} keeps the far lines drawn");
+            let mut prev = ACTIVE_ALPHA;
+            for step in 0..=50 {
+                let a = falloff_at(step as f32 * 0.1, steps);
+                assert!(a <= prev, "{choice:?} rises at {}", step as f32 * 0.1);
+                prev = a;
+            }
+        }
+        // Bright and Faint are visibly apart from Normal at the far lines.
+        let far = |choice| falloff_steps(choice).far;
+        assert!(far(LyricsOtherLines::Bright) - far(LyricsOtherLines::Normal) >= 0.2);
+        assert!(far(LyricsOtherLines::Normal) - far(LyricsOtherLines::Faint) >= 0.2);
+    }
+
+    #[test]
     fn ease_out_expo_endpoints_and_monotonic() {
         assert_eq!(ease_out_expo(0.0), 0.0);
         assert_eq!(ease_out_expo(1.0), 1.0);
@@ -1304,12 +1619,19 @@ mod tests {
         );
         // Subordination: at every falloff step the rim stays BELOW its own
         // text alpha, so faded lines never wear heavier rims than ink (mud).
-        for a in [ACTIVE_ALPHA, NEAR_ALPHA, MID_ALPHA, FAR_ALPHA] {
-            assert!(
-                rim(a) < a,
-                "rim {:.3} outweighs its text at alpha {a}",
-                rim(a)
-            );
+        // That holds for every Lyrics: Other Lines choice.
+        for choice in LyricsOtherLines::LABELS
+            .iter()
+            .map(|label| LyricsOtherLines::from_label(label))
+        {
+            let FalloffSteps { near, mid, far } = falloff_steps(choice);
+            for a in [ACTIVE_ALPHA, near, mid, far] {
+                assert!(
+                    rim(a) < a,
+                    "{choice:?}: rim {:.3} outweighs its text at alpha {a}",
+                    rim(a)
+                );
+            }
         }
     }
 

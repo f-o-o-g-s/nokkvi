@@ -276,6 +276,10 @@ pub struct PlaybackSettingsData {
     pub lyrics_word_highlight: Cow<'static, str>,
     /// Lyrics alignment label ("Left" / "Center" / "Right").
     pub lyrics_alignment: Cow<'static, str>,
+    /// Lyric text size multiplier (0.5..=2.0; the row shows it as a percent).
+    pub lyrics_text_size: f64,
+    /// Other-lines fade label ("Bright" / "Normal" / "Dim" / "Faint").
+    pub lyrics_other_lines: Cow<'static, str>,
     /// Bit-perfect mode label ("Off" / "Strict" / "Relaxed").
     pub bit_perfect: Cow<'static, str>,
     pub crossfade_duration_secs: i64,
@@ -379,6 +383,8 @@ impl Default for PlaybackSettingsData {
             lyrics_backdrop_blur: Cow::Borrowed("test-default"),
             lyrics_word_highlight: Cow::Borrowed("test-default"),
             lyrics_alignment: Cow::Borrowed("test-default"),
+            lyrics_text_size: 0.0,
+            lyrics_other_lines: Cow::Borrowed("test-default"),
             bit_perfect: Cow::Borrowed("test-default"),
             crossfade_duration_secs: 0,
             crossfade_curve: Cow::Borrowed("test-default"),

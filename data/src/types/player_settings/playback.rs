@@ -86,6 +86,18 @@ pub const REPLAY_GAIN_DB_MAX: f32 = 15.0;
 pub const SFX_VOLUME_MIN: f64 = 0.0;
 pub const SFX_VOLUME_MAX: f64 = 1.0;
 
+/// Lyrics text-size bounds: a multiplier on the lyric text, on top of the
+/// lyrics panel's own fit to its size (1.0 = the size lyrics always drew at).
+/// Shared by the setter clamp, the load-time `validate()`, the slider's
+/// declared `min`/`max`, and the viewport.
+pub const LYRICS_TEXT_SIZE_MIN: f32 = 0.5;
+pub const LYRICS_TEXT_SIZE_MAX: f32 = 2.0;
+pub const LYRICS_TEXT_SIZE_DEFAULT: f32 = 1.0;
+const _: () = assert!(
+    LYRICS_TEXT_SIZE_MIN < LYRICS_TEXT_SIZE_DEFAULT
+        && LYRICS_TEXT_SIZE_DEFAULT < LYRICS_TEXT_SIZE_MAX
+);
+
 define_labeled_enum! {
     /// Volume normalization level — controls the AGC target loudness.
     ///
@@ -506,6 +518,30 @@ define_labeled_enum! {
         Center { label: "Center", wire: "center" },
         /// Every line ends at the right inset.
         Right { label: "Right", wire: "right" },
+    }
+}
+
+define_labeled_enum! {
+    /// How far the lyric lines around the current one fade (the Lyrics:
+    /// Other Lines setting). Normal is the fade lyrics always had; Bright
+    /// keeps the other lines nearly as legible as the current one, Dim and
+    /// Faint push them back so the current line stands alone. A plain
+    /// (untimed) sheet keeps its full-brightness band whatever this says and
+    /// fades past it by the same steps.
+    ///
+    /// Serializes to lowercase strings for redb storage and config.toml.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "lowercase")]
+    pub enum LyricsOtherLines {
+        /// A light fade: the far lines stay readable.
+        Bright { label: "Bright", wire: "bright" },
+        /// The fade lyrics always had (the default).
+        #[default]
+        Normal { label: "Normal", wire: "normal" },
+        /// A deeper fade than Normal.
+        Dim { label: "Dim", wire: "dim" },
+        /// The far lines all but vanish: the current line stands alone.
+        Faint { label: "Faint", wire: "faint" },
     }
 }
 
@@ -935,6 +971,27 @@ mod tests {
         }
         assert_eq!(LyricsAlignment::LABELS, ["Left", "Center", "Right"]);
         assert_eq!(LyricsAlignment::default(), LyricsAlignment::Center);
+    }
+
+    #[test]
+    fn lyrics_other_lines_wire_and_labels() {
+        for (mode, wire, label) in [
+            (LyricsOtherLines::Bright, "bright", "Bright"),
+            (LyricsOtherLines::Normal, "normal", "Normal"),
+            (LyricsOtherLines::Dim, "dim", "Dim"),
+            (LyricsOtherLines::Faint, "faint", "Faint"),
+        ] {
+            assert_eq!(serde_json::to_string(&mode).unwrap(), format!("\"{wire}\""));
+            assert_eq!(mode.to_string(), wire, "Display is the wire string");
+            assert_eq!(LyricsOtherLines::from_label(label), mode);
+            let back: LyricsOtherLines = serde_json::from_str(&format!("\"{wire}\"")).unwrap();
+            assert_eq!(back, mode);
+        }
+        assert_eq!(
+            LyricsOtherLines::LABELS,
+            ["Bright", "Normal", "Dim", "Faint"]
+        );
+        assert_eq!(LyricsOtherLines::default(), LyricsOtherLines::Normal);
     }
 
     #[test]

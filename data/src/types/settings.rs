@@ -7,14 +7,14 @@ use crate::{
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
             CollapsedAppearance, CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
-            LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsWordHighlight,
-            NavDisplayMode, NavLayout, NormalizationLevel, PlayerBarStyle, RatingReminderTrigger,
-            RoundedMode, ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification,
-            StreamFormat, StreamMaxBitrate, StripClickAction, StripSeparator, TheaterControls,
-            ToolbarStyle, TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
-            VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
-            deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
-            deserialize_verbose_config_with_bool_compat,
+            LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsOtherLines,
+            LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel, PlayerBarStyle,
+            RatingReminderTrigger, RoundedMode, ScrollbarVisibility, SeekbarStyle, SlotRowHeight,
+            SongChangeNotification, StreamFormat, StreamMaxBitrate, StripClickAction,
+            StripSeparator, TheaterControls, ToolbarStyle, TrackArtwork, TrackInfoDisplay,
+            VerboseConfig, VisualizationMode, VolumeNormalizationMode,
+            deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
+            deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
         },
         queue::{QueueSortPreferences, SortPreferences},
         queue_sort_mode::QueueSortMode,
@@ -205,6 +205,13 @@ crate::player_settings_schema! {
     /// Where lyric lines sit across the lyrics panel (default: Center).
     #[serde(default)]
     same lyrics_alignment: LyricsAlignment = LyricsAlignment::Center,
+    /// Lyric text size as a multiplier on the panel-fit size (0.5..=2.0,
+    /// default 1.0).
+    #[serde(default = "default_lyrics_text_size")]
+    same lyrics_text_size: f32 = default_lyrics_text_size(),
+    /// How far the lyric lines around the current one fade (default: Normal).
+    #[serde(default)]
+    same lyrics_other_lines: LyricsOtherLines = LyricsOtherLines::default(),
     /// Bit-perfect output mode (Off / Strict / Relaxed): Strict and Relaxed
     /// play at each track's native sample rate with the DSP chain (EQ / software
     /// volume / limiter) bypassed, letting PipeWire switch the device clock.
@@ -606,11 +613,11 @@ impl PersistedPlayerSettings {
                 AUTOHIDE_TOOLBAR_HEIGHT_MIN, CROSSFADE_DURATION_MAX_SECS,
                 CROSSFADE_DURATION_MIN_SECS, CROSSFADE_MIN_TRACK_MAX_SECS,
                 CROSSFADE_MIN_TRACK_MIN_SECS, CROSSFADE_OFFSET_MAX_SECS, CROSSFADE_OFFSET_MIN_SECS,
-                FADE_SKIP_SECS_MAX, FADE_SKIP_SECS_MIN, RATING_REMINDER_PERCENT_MAX,
-                RATING_REMINDER_PERCENT_MIN, REPLAY_GAIN_DB_MAX, REPLAY_GAIN_DB_MIN,
-                SCROBBLE_THRESHOLD_MAX, SCROBBLE_THRESHOLD_MIN, SEEK_STEP_MAX_SECS,
-                SEEK_STEP_MIN_SECS, SFX_VOLUME_MAX, SFX_VOLUME_MIN, TRANSPORT_FADE_MS_MAX,
-                TRANSPORT_FADE_MS_MIN,
+                FADE_SKIP_SECS_MAX, FADE_SKIP_SECS_MIN, LYRICS_TEXT_SIZE_MAX, LYRICS_TEXT_SIZE_MIN,
+                RATING_REMINDER_PERCENT_MAX, RATING_REMINDER_PERCENT_MIN, REPLAY_GAIN_DB_MAX,
+                REPLAY_GAIN_DB_MIN, SCROBBLE_THRESHOLD_MAX, SCROBBLE_THRESHOLD_MIN,
+                SEEK_STEP_MAX_SECS, SEEK_STEP_MIN_SECS, SFX_VOLUME_MAX, SFX_VOLUME_MIN,
+                TRANSPORT_FADE_MS_MAX, TRANSPORT_FADE_MS_MIN,
             },
             utils::clamp::{finite_clamp32, finite_clamp64},
         };
@@ -659,6 +666,11 @@ impl PersistedPlayerSettings {
             REPLAY_GAIN_DB_MIN,
             REPLAY_GAIN_DB_MAX,
         );
+        self.lyrics_text_size = finite_clamp32(
+            self.lyrics_text_size,
+            LYRICS_TEXT_SIZE_MIN,
+            LYRICS_TEXT_SIZE_MAX,
+        );
 
         self.autohide_toolbar_height = self
             .autohide_toolbar_height
@@ -689,6 +701,10 @@ impl PersistedPlayerSettings {
         // `stream_max_bitrate` needs nothing here: a hand-written number
         // snaps to a listed rate as it deserializes (`StreamMaxBitrate::at_most`).
     }
+}
+
+fn default_lyrics_text_size() -> f32 {
+    crate::types::player_settings::LYRICS_TEXT_SIZE_DEFAULT
 }
 
 fn default_artwork_column_width_pct() -> f32 {

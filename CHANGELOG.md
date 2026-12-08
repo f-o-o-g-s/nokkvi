@@ -8,6 +8,9 @@ All notable changes to this project will be documented in this file.
 
 - The sfx config folder gets a README listing the filename that replaces each sound.
 - The font picker offers System Font, which follows your desktop's sans-serif font.
+- Lyrics: Text Size in Playback settings makes lyric text 50% to 200% of its usual size on every lyrics panel.
+- Lyrics: Other Lines sets how far the lines around the current one fade: Bright, Normal, Dim or Faint.
+- The Lyrics pane's right-click menu lists Other Lines with its other lyric settings.
 
 ### Changed
 

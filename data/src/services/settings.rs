@@ -12,7 +12,7 @@ use crate::{
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
             CoverPaneFit, EnterBehavior, LyricsAlignment, LyricsBackdropBlur, LyricsMode,
-            LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel,
+            LyricsOtherLines, LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel,
             RatingReminderTrigger, RoundedMode, SlotRowHeight, SongChangeNotification,
             StreamFormat, StreamMaxBitrate, StripClickAction, TheaterControls, TrackArtwork,
             TrackInfoDisplay, VolumeNormalizationMode,
@@ -1464,6 +1464,21 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_lyrics_text_size(&mut self, size: f32) -> Result<()> {
+        use crate::{
+            types::player_settings::{LYRICS_TEXT_SIZE_MAX, LYRICS_TEXT_SIZE_MIN},
+            utils::clamp::finite_clamp32,
+        };
+        self.settings.player.lyrics_text_size =
+            finite_clamp32(size, LYRICS_TEXT_SIZE_MIN, LYRICS_TEXT_SIZE_MAX);
+        self.save()
+    }
+
+    pub fn set_lyrics_other_lines(&mut self, fade: LyricsOtherLines) -> Result<()> {
+        self.settings.player.lyrics_other_lines = fade;
+        self.save()
+    }
+
     /// Whether the TOML section writers should emit every key (including
     /// unchanged defaults) rather than pruning to the non-default set. True
     /// only for `VerboseConfig::On`; both `Off` and `Clean` write sparse.
@@ -1804,6 +1819,8 @@ mod sentinel_roundtrip_tests {
             lyrics_backdrop_blur: LyricsBackdropBlur::Light,  // default Off
             lyrics_word_highlight: LyricsWordHighlight::Word, // default Sweep
             lyrics_alignment: LyricsAlignment::Right,         // default Center
+            lyrics_text_size: 1.35,                           // default 1.0
+            lyrics_other_lines: LyricsOtherLines::Faint,      // default Normal
             bit_perfect: BitPerfectMode::Strict,              // default Off
             seek_step_secs: 17,                               // default 5
             crossfade_duration_secs: 9,                       // default 5
@@ -3628,10 +3645,11 @@ mod load_clamp_tests {
             AUTOHIDE_TOOLBAR_HEIGHT_MIN, CROSSFADE_DURATION_MAX_SECS, CROSSFADE_DURATION_MIN_SECS,
             CROSSFADE_MIN_TRACK_MAX_SECS, CROSSFADE_MIN_TRACK_MIN_SECS, CROSSFADE_OFFSET_MAX_SECS,
             CROSSFADE_OFFSET_MIN_SECS, FADE_SKIP_SECS_MAX, FADE_SKIP_SECS_MIN,
-            RATING_REMINDER_PERCENT_MAX, RATING_REMINDER_PERCENT_MIN, REPLAY_GAIN_DB_MAX,
-            REPLAY_GAIN_DB_MIN, SCROBBLE_THRESHOLD_MAX, SCROBBLE_THRESHOLD_MIN, SEEK_STEP_MAX_SECS,
-            SEEK_STEP_MIN_SECS, SFX_VOLUME_MAX, SFX_VOLUME_MIN, StreamMaxBitrate,
-            TRANSPORT_FADE_MS_MAX, TRANSPORT_FADE_MS_MIN,
+            LYRICS_TEXT_SIZE_MAX, LYRICS_TEXT_SIZE_MIN, RATING_REMINDER_PERCENT_MAX,
+            RATING_REMINDER_PERCENT_MIN, REPLAY_GAIN_DB_MAX, REPLAY_GAIN_DB_MIN,
+            SCROBBLE_THRESHOLD_MAX, SCROBBLE_THRESHOLD_MIN, SEEK_STEP_MAX_SECS, SEEK_STEP_MIN_SECS,
+            SFX_VOLUME_MAX, SFX_VOLUME_MIN, StreamMaxBitrate, TRANSPORT_FADE_MS_MAX,
+            TRANSPORT_FADE_MS_MIN,
         },
         settings::{
             PersistedPlayerSettings, RADIO_SCROBBLE_THRESHOLD_MAX, RADIO_SCROBBLE_THRESHOLD_MIN,
@@ -3722,6 +3740,11 @@ mod load_clamp_tests {
                 "rating_reminder_percent",
                 RATING_REMINDER_PERCENT_MIN.into(),
                 RATING_REMINDER_PERCENT_MAX.into(),
+            ),
+            (
+                "lyrics_text_size",
+                LYRICS_TEXT_SIZE_MIN.into(),
+                LYRICS_TEXT_SIZE_MAX.into(),
             ),
             // Snapped to a listed rate as it deserializes
             // (`StreamMaxBitrate::at_most`), not in `validate`.
