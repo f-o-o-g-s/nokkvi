@@ -29,6 +29,52 @@ pub fn discover_system_fonts() -> Vec<String> {
     SYSTEM_FONTS.clone()
 }
 
+/// The `font_family` value that follows the desktop's sans-serif font
+/// (`fc-match sans-serif`) instead of naming a family.
+///
+/// The text stack cannot follow it on its own: cosmic-text overwrites the
+/// sans-serif alias fontdb reads from fontconfig with a hardcoded family, and
+/// iced then sets it to its bundled Fira Sans, so `Family::SansSerif` is always
+/// Fira Sans. The UI resolves this value to a family name instead.
+pub const SYSTEM_FONT_KEY: &str = "system";
+
+/// Whether a stored `font_family` value asks for the desktop's sans-serif font.
+pub fn is_system_font_key(value: &str) -> bool {
+    value.trim().eq_ignore_ascii_case(SYSTEM_FONT_KEY)
+}
+
+/// The family fontconfig resolves `sans-serif` to, resolved once per run.
+static SYSTEM_SANS_FAMILY: LazyLock<Option<String>> = LazyLock::new(|| {
+    let source = font_kit::source::SystemSource::new();
+    let handle = match source.select_best_match(
+        &[font_kit::family_name::FamilyName::SansSerif],
+        &font_kit::properties::Properties::new(),
+    ) {
+        Ok(handle) => handle,
+        Err(e) => {
+            warn!("Failed to resolve the system sans-serif font: {e}");
+            return None;
+        }
+    };
+    match handle.load() {
+        Ok(font) => {
+            let family = font.family_name();
+            debug!("System sans-serif font: {family}");
+            Some(family).filter(|f| !f.trim().is_empty())
+        }
+        Err(e) => {
+            warn!("Failed to load the system sans-serif font: {e}");
+            None
+        }
+    }
+});
+
+/// The desktop's sans-serif family (what `fc-match sans-serif` names), or
+/// `None` when fontconfig can't answer.
+pub fn system_sans_family() -> Option<String> {
+    SYSTEM_SANS_FAMILY.clone()
+}
+
 /// Return the distinct font weights available for `family`, each rounded to the
 /// nearest CSS hundred and clamped to `100..=900` (e.g. `[400]` for a
 /// Regular-only family, `[400, 500, 700]` for a multi-weight one). Returns an
@@ -69,7 +115,17 @@ fn round_css_weight(weight: f32) -> u16 {
 
 #[cfg(test)]
 mod tests {
-    use super::round_css_weight;
+    use super::{is_system_font_key, round_css_weight};
+
+    #[test]
+    fn system_font_key_matches_loosely() {
+        assert!(is_system_font_key("system"));
+        assert!(is_system_font_key("System"));
+        assert!(is_system_font_key(" SYSTEM "));
+        assert!(!is_system_font_key(""));
+        assert!(!is_system_font_key("System Sans"));
+        assert!(!is_system_font_key("Noto Sans"));
+    }
 
     #[test]
     fn rounds_css_weight_to_hundreds() {

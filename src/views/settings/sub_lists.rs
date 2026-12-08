@@ -42,15 +42,73 @@ pub(crate) struct SubListState {
     pub parent_offset: usize,
 }
 
+/// One row of the font picker: what it shows, what selecting it stores in
+/// `font_family`, and the family its name is previewed in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FontRow {
+    /// The row's name (the family itself, or a label for the two choices that
+    /// aren't a family).
+    pub label: String,
+    /// The `font_family` value selecting the row stores.
+    pub value: String,
+    /// The family the name is drawn in; `None` for the built-in font.
+    pub preview: Option<String>,
+    /// A line under the name, empty for a plain family.
+    pub note: &'static str,
+}
+
+impl FontRow {
+    /// An installed family: shown, stored and previewed as itself.
+    pub(crate) fn family(family: String) -> Self {
+        Self {
+            label: family.clone(),
+            preview: Some(family.clone()),
+            value: family,
+            note: "",
+        }
+    }
+
+    /// The bundled Fira Sans (`font_family` empty).
+    fn built_in() -> Self {
+        Self {
+            label: theme::BUILT_IN_FONT_LABEL.to_string(),
+            value: String::new(),
+            preview: None,
+            note: "Ships with nokkvi",
+        }
+    }
+
+    /// The desktop's sans-serif font, `system_sans` being the family
+    /// fontconfig resolves it to.
+    fn system(system_sans: String) -> Self {
+        Self {
+            label: format!("System Font ({system_sans})"),
+            value: nokkvi_data::services::font_discovery::SYSTEM_FONT_KEY.to_string(),
+            preview: Some(system_sans),
+            note: "Follows your desktop's sans-serif font",
+        }
+    }
+
+    /// The picker's rows: the built-in font, the System Font when fontconfig
+    /// names one, then every installed family.
+    pub(crate) fn rows(all_fonts: Vec<String>, system_sans: Option<String>) -> Vec<Self> {
+        let mut rows = Vec::with_capacity(all_fonts.len() + 2);
+        rows.push(Self::built_in());
+        rows.extend(system_sans.map(Self::system));
+        rows.extend(all_fonts.into_iter().map(Self::family));
+        rows
+    }
+}
+
 /// State for the font picker sub-list
 #[derive(Debug, Clone)]
 pub(crate) struct FontSubListState {
-    /// All discovered font families (unfiltered)
-    pub all_fonts: Vec<String>,
+    /// Every row (unfiltered)
+    pub all_fonts: Vec<FontRow>,
     /// Current search/filter query
     pub search_query: String,
-    /// Filtered font list (what's displayed in the slot list)
-    pub filtered_fonts: Vec<String>,
+    /// Filtered rows (what's displayed in the slot list)
+    pub filtered_fonts: Vec<FontRow>,
     /// Sub-slot list navigation state
     pub slot_list: SlotListView,
     /// Parent slot list offset to restore on exit
@@ -60,12 +118,13 @@ pub(crate) struct FontSubListState {
 impl FontSubListState {
     /// Create a new font sub-list with the given font list
     pub(super) fn new(all_fonts: Vec<String>, parent_offset: usize) -> Self {
-        // Prepend the default entry
-        let mut fonts_with_default = vec!["Iced Default (SansSerif)".to_string()];
-        fonts_with_default.extend(all_fonts.iter().cloned());
+        let rows = FontRow::rows(
+            all_fonts,
+            nokkvi_data::services::font_discovery::system_sans_family(),
+        );
         Self {
-            filtered_fonts: fonts_with_default.clone(),
-            all_fonts: fonts_with_default,
+            filtered_fonts: rows.clone(),
+            all_fonts: rows,
             search_query: String::new(),
             slot_list: SlotListView::new(),
             parent_offset,
@@ -81,7 +140,7 @@ impl FontSubListState {
             self.filtered_fonts = self
                 .all_fonts
                 .iter()
-                .filter(|f| f.to_lowercase().contains(&query))
+                .filter(|f| f.label.to_lowercase().contains(&query))
                 .cloned()
                 .collect();
         }
@@ -357,17 +416,12 @@ impl SettingsPage {
             SettingsMessage::EditActivate => {
                 // Select the center font
                 if let Some(center_idx) = fsw.slot_list.get_effective_center_index(total)
-                    && let Some(font_name) = fsw.filtered_fonts.get(center_idx).cloned()
+                    && let Some(row) = fsw.filtered_fonts.get(center_idx)
                 {
+                    let family = row.value.clone();
                     let parent_offset = fsw.parent_offset;
                     self.font_sub_list = None;
                     self.restore_parent_offset(parent_offset);
-                    // Convert default entry to empty string
-                    let family = if font_name.starts_with("Iced Default") {
-                        String::new()
-                    } else {
-                        font_name
-                    };
                     return SettingsAction::WriteFontFamily(family);
                 }
                 SettingsAction::None

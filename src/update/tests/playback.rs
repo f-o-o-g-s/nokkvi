@@ -1325,7 +1325,7 @@ fn theme_sub_list_click_recenters_then_activates() {
 #[test]
 fn font_sub_list_search_filters_after_rename() {
     use crate::{
-        views::settings::{FontSubListState, SettingsMessage},
+        views::settings::{FontRow, FontSubListState, SettingsMessage},
         widgets::SlotListView,
     };
 
@@ -1334,11 +1334,10 @@ fn font_sub_list_search_filters_after_rename() {
     let mut page = crate::views::SettingsPage::new();
     let data = make_settings_view_data();
 
-    let fonts = vec![
-        "Iced Default (SansSerif)".to_string(),
-        "DejaVu Sans Mono".to_string(),
-        "Arial".to_string(),
-    ];
+    let fonts = FontRow::rows(
+        vec!["DejaVu Sans Mono".to_string(), "Arial".to_string()],
+        Some("Noto Sans".to_string()),
+    );
     page.font_sub_list = Some(FontSubListState {
         filtered_fonts: fonts.clone(),
         all_fonts: fonts,
@@ -1359,9 +1358,54 @@ fn font_sub_list_search_filters_after_rename() {
     assert_eq!(fsw.search_query, "mono");
     assert_eq!(
         fsw.filtered_fonts,
-        vec!["DejaVu Sans Mono".to_string()],
+        vec![FontRow::family("DejaVu Sans Mono".to_string())],
         "case-insensitive substring filter keeps only the mono font"
     );
+}
+
+#[test]
+fn font_picker_stores_the_built_in_and_system_choices_by_value() {
+    use crate::{
+        views::{
+            SettingsAction,
+            settings::{FontRow, FontSubListState, SettingsMessage},
+        },
+        widgets::SlotListView,
+    };
+
+    // Rows lead with the built-in font, then the System Font, then the families;
+    // selecting one stores its value, never its label.
+    let rows = FontRow::rows(vec!["Arial".to_string()], Some("Noto Sans".to_string()));
+    let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        vec!["Built-in (Fira Sans)", "System Font (Noto Sans)", "Arial"]
+    );
+
+    let data = make_settings_view_data();
+    for (offset, expected) in [(0, ""), (1, "system"), (2, "Arial")] {
+        let mut page = crate::views::SettingsPage::new();
+        let mut slot_list = SlotListView::new();
+        slot_list.set_offset(offset, rows.len());
+        page.font_sub_list = Some(FontSubListState {
+            filtered_fonts: rows.clone(),
+            all_fonts: rows.clone(),
+            search_query: String::new(),
+            slot_list,
+            parent_offset: 0,
+        });
+        let action = page.update(SettingsMessage::EditActivate, &data);
+        match action {
+            SettingsAction::WriteFontFamily(family) => assert_eq!(family, expected),
+            other => panic!("row {offset} should write the font family, got {other:?}"),
+        }
+        assert!(page.font_sub_list.is_none(), "selecting closes the picker");
+    }
+
+    // Without a fontconfig answer there is no System Font row.
+    let rows = FontRow::rows(vec!["Arial".to_string()], None);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].value, "");
 }
 
 #[test]

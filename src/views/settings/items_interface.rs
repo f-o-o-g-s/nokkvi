@@ -83,11 +83,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
     const ARTWORK_COL: &str = "assets/icons/panel-right-open.svg";
     const THEATER: &str = "assets/icons/maximize-2.svg";
 
-    let font_display = if data.font_family.is_empty() {
-        "(system default)"
-    } else {
-        data.font_family.as_ref()
-    };
+    let font_display = crate::theme::font_family_label(&data.font_family);
 
     // The tabs' order and the hidden items as the bars read them.
     let nav_tab_order = NavTabOrder::from_keys(&data.nav_tab_order);
@@ -238,8 +234,8 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         SettingItem::text(
             SettingMeta::new("font_family", "Font Family", "Font & Icons")
                 .with_subtitle("Enter to browse installed fonts"),
-            font_display,
-            "(system default)",
+            &font_display,
+            crate::theme::BUILT_IN_FONT_LABEL,
         )
         .with_enter_hint()
         .with_activate(ActivateKind::FontPicker),

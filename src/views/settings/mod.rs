@@ -43,7 +43,7 @@ use items::{ActivateKind, SettingValue, SettingsEntry};
 // `ThemeRow::preview` fields without naming the type.
 #[cfg(test)]
 pub(crate) use sub_lists::ThemePreviewColors;
-pub(crate) use sub_lists::{FontSubListState, SubListState, ThemeRow, ThemeSubListState};
+pub(crate) use sub_lists::{FontRow, FontSubListState, SubListState, ThemeRow, ThemeSubListState};
 
 /// The Interface and Playback tabs' rows as the Settings view builds them,
 /// for a surface outside Settings that lists a setting under the row's own

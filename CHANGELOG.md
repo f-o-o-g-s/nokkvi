@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - The sfx config folder gets a README listing the filename that replaces each sound.
+- The font picker offers System Font, which follows your desktop's sans-serif font.
 
 ### Changed
 
@@ -20,6 +21,7 @@ All notable changes to this project will be documented in this file.
 
 - Toolbar counts, tab names and EQ profile names are sized by the font you picked, so they fit without early cuts.
 - A playlist description in the queue's hover panel wraps by your font and keeps its line breaks.
+- The Font Family setting called the bundled Fira Sans "(system default)"; it now reads Built-in (Fira Sans).
 
 ### Removed
 

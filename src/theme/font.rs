@@ -3,6 +3,7 @@
 use std::{collections::HashMap, sync::LazyLock};
 
 use iced::{Font, font::Weight};
+use nokkvi_data::services::font_discovery::{is_system_font_key, system_sans_family};
 use parking_lot::RwLock;
 
 // ============================================================================
@@ -27,11 +28,11 @@ static FONT_CACHE: LazyLock<RwLock<(String, Font)>> =
 pub(crate) const UI_LINE_HEIGHT: iced::widget::text::LineHeight =
     iced::widget::text::LineHeight::Relative(1.3);
 
-/// Get the UI font - loaded from config.toml (hot-reloadable)
-/// Default: System sans-serif font (works on all systems)
+/// The UI font: the family the user picked in config.toml (hot-reloadable),
+/// or iced's bundled Fira Sans (`Font::DEFAULT`) when none is set.
 #[inline]
 pub(crate) fn ui_font() -> Font {
-    let current_family = { FONT_FAMILY.read().clone() };
+    let current_family = resolved_font_family();
 
     // Fast path: check if cached font matches current config
     {
@@ -55,15 +56,57 @@ pub(crate) fn ui_font() -> Font {
     new_font
 }
 
+/// The family text is drawn in: the configured value, with the System Font
+/// choice (`font_discovery::SYSTEM_FONT_KEY`) resolved to the desktop's
+/// sans-serif family. Empty means the bundled Fira Sans, as does a System
+/// Font fontconfig can't resolve.
+fn resolved_font_family() -> String {
+    resolve_family(&FONT_FAMILY.read(), system_sans_family)
+}
+
+/// [`resolved_font_family`] with the fontconfig lookup passed in, so tests
+/// don't depend on the runner's fonts.
+fn resolve_family(configured: &str, system_sans: impl FnOnce() -> Option<String>) -> String {
+    if is_system_font_key(configured) {
+        system_sans().unwrap_or_default()
+    } else {
+        configured.to_string()
+    }
+}
+
 /// Set the font family (called on startup and when changed in settings).
 pub(crate) fn set_font_family(family: String) {
     // Warm the available-weights cache off the render path so the first frame
     // after a font change doesn't pay the font-introspection cost.
-    if !family.is_empty() {
-        let _ = available_weights(&family);
+    let resolved = resolve_family(&family, system_sans_family);
+    if !resolved.is_empty() {
+        let _ = available_weights(&resolved);
     }
     *FONT_FAMILY.write() = family;
 }
+
+/// How the Settings row and the font picker name a stored `font_family`
+/// value: the bundled default, the System Font choice with the family it
+/// resolves to, or the family itself.
+pub(crate) fn font_family_label(value: &str) -> String {
+    font_family_label_with(value, system_sans_family())
+}
+
+fn font_family_label_with(value: &str, system_sans: Option<String>) -> String {
+    if value.trim().is_empty() {
+        BUILT_IN_FONT_LABEL.to_string()
+    } else if is_system_font_key(value) {
+        match system_sans {
+            Some(family) => format!("System Font ({family})"),
+            None => "System Font".to_string(),
+        }
+    } else {
+        value.to_string()
+    }
+}
+
+/// The name of the bundled default font (`font_family` empty).
+pub(crate) const BUILT_IN_FONT_LABEL: &str = "Built-in (Fira Sans)";
 
 /// Get the current font family name (for settings UI display).
 pub(crate) fn font_family() -> String {
@@ -165,7 +208,7 @@ fn effective_weight(family: &str, requested: Weight) -> Weight {
 /// `Font { weight, ..ui_font() }` so single-weight custom fonts render in their
 /// own face instead of a generic fallback.
 pub(crate) fn weighted_ui_font(weight: Weight) -> Font {
-    let family = { FONT_FAMILY.read().clone() };
+    let family = resolved_font_family();
     if family.is_empty() {
         // No custom font: the default look relies on iced's bundled Fira Sans
         // plus nokkvi's bundled Medium/Bold faces, which cover these weights.
@@ -211,8 +254,39 @@ mod tests {
     use iced::font::Weight;
 
     use super::{
-        FAMILY_WEIGHTS, css_to_weight, effective_weight, nearest_available_weight, weight_to_css,
+        BUILT_IN_FONT_LABEL, FAMILY_WEIGHTS, css_to_weight, effective_weight,
+        font_family_label_with, nearest_available_weight, resolve_family, weight_to_css,
     };
+
+    #[test]
+    fn system_choice_resolves_to_the_desktop_sans_serif() {
+        let noto = || Some("Noto Sans".to_string());
+        assert_eq!(resolve_family("system", noto), "Noto Sans");
+        assert_eq!(resolve_family("System", noto), "Noto Sans");
+        // A named family and the built-in default pass through untouched.
+        assert_eq!(resolve_family("Inter", noto), "Inter");
+        assert_eq!(resolve_family("", noto), "");
+    }
+
+    #[test]
+    fn unresolvable_system_choice_falls_back_to_the_built_in_font() {
+        assert_eq!(resolve_family("system", || None), "");
+    }
+
+    #[test]
+    fn font_labels_name_what_draws() {
+        let noto = Some("Noto Sans".to_string());
+        assert_eq!(
+            font_family_label_with("", noto.clone()),
+            BUILT_IN_FONT_LABEL
+        );
+        assert_eq!(
+            font_family_label_with("system", noto),
+            "System Font (Noto Sans)"
+        );
+        assert_eq!(font_family_label_with("system", None), "System Font");
+        assert_eq!(font_family_label_with("Inter", None), "Inter");
+    }
 
     #[test]
     fn weight_css_round_trips() {
