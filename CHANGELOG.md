@@ -13,6 +13,8 @@ All notable changes to this project will be documented in this file.
 - The UI sound effects are new, original sounds in a dance-arcade style.
 - Changing the sort or a setting now plays a short record scratch.
 - Unchanged copies of the old sounds in the sfx config folder are deleted at launch so the new sounds play.
+- Text uses the font's kerning everywhere, so letter pairs like AV and To no longer sit loose in titles.
+- Letters the chosen font lacks are borrowed from an installed fallback such as Noto Sans, not always Fira Sans.
 
 ### Fixed
 

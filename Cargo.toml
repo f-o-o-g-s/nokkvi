@@ -114,7 +114,7 @@ bytemuck = { version = "1.25", features = ["derive"] }
 # Pinned to iced-rs/iced master @ a8231fd9 (2026-10-07), on the 0.15 widget API
 # (generic `impl Widget` content, layout kept in the widget tree, self-laid-out
 # overlays) and wgpu 30.
-iced = { git = "https://github.com/iced-rs/iced.git", rev = "a8231fd9ddf3570f95affba2d45a9be092007f71", features = ["tokio", "image-without-codecs", "svg", "advanced", "canvas", "wgpu", "sipper", "fira-sans"] }
+iced = { git = "https://github.com/iced-rs/iced.git", rev = "a8231fd9ddf3570f95affba2d45a9be092007f71", features = ["tokio", "image-without-codecs", "svg", "advanced", "canvas", "wgpu", "sipper", "fira-sans", "advanced-shaping"] }
 lru = "0.18"
 # Every default format except `avif` (the rav1e AVIF *encoder*; decoding AVIF is
 # the separate `avif-native`) and `exr` (OpenEXR HDR): nokkvi only decodes cover
