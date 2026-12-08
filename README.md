@@ -58,6 +58,8 @@ It needs `pipewire`, `alsa-lib`, and `fontconfig` (Arch: `sudo pacman -S pipewir
 
 **Arch (AUR):** [`nokkvi-bin`](https://aur.archlinux.org/packages/nokkvi-bin) tracks the releases; [`nokkvi-git`](https://aur.archlinux.org/packages/nokkvi-git) builds from `main` (e.g. `paru -S nokkvi-bin`).
 
+**macOS (unofficial):** [nokkvi-macos](https://github.com/snusxd/nokkvi-macos) is a community port by snusxd. It's a separate fork with its own changes, and I can't test it since I don't have a Mac.
+
 ## Quickstart (build from source)
 
 ```bash
