@@ -364,7 +364,7 @@ crate::player_settings_schema! {
     /// How the mini player's seek bar is drawn (default: Capsule).
     #[serde(default = "default_mini_player_seekbar_style")]
     same mini_player_seekbar_style: SeekbarStyle = SeekbarStyle::MINI_PLAYER_DEFAULT,
-    /// Font family override (default: empty = system default sans-serif)
+    /// The UI font (default: empty = the bundled Fira Sans; `"system"` = the desktop's sans-serif)
     #[serde(default)]
     same font_family: String = String::new(),
     /// Volume normalization mode (default: Off). On-disk key is

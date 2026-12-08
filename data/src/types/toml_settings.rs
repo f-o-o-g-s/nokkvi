@@ -195,7 +195,8 @@ pub struct TomlSettings {
     pub player_bar_style: PlayerBarStyle,
     /// Seek bar look in MiniPlayer mode (default Capsule).
     pub mini_player_seekbar_style: SeekbarStyle,
-    /// Font family override. Empty = system default sans-serif.
+    /// The UI font. Empty = the bundled Fira Sans; `"system"` = the
+    /// desktop's sans-serif (`fc-match sans-serif`); else a family name.
     #[serde(default)]
     pub font_family: String,
 
