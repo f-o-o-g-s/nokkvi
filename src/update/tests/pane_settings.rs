@@ -104,6 +104,11 @@ fn lines(entries: &[PanelMenuEntry<Message>]) -> Vec<String> {
                 lines.push(format!("# {title}"));
             }
             PanelMenuLead::Heading(title) => lines.push(format!("# {title}")),
+            PanelMenuLead::Headings(menu, group) => {
+                lines.push(format!("# {menu}"));
+                lines.push("---".to_string());
+                lines.push(format!("# {group}"));
+            }
         }
         lines.push(match entry.mark {
             PanelMenuMark::Icon => entry.label.to_string(),
@@ -314,13 +319,15 @@ fn the_cover_panes_keep_their_fit_rows_and_gain_the_reset() {
         "---",
         RESET,
     ]);
-    for surface in [PlayingSurface::NowPlaying, PlayingSurface::Artwork] {
-        assert_eq!(
-            lines(&app.playing_panel_menu(surface, false)),
-            fit,
-            "{surface:?}"
-        );
-    }
+    assert_eq!(
+        lines(&app.playing_panel_menu(PlayingSurface::NowPlaying, false)),
+        fit
+    );
+    // Browsing Art on the playing song says so over the same rows.
+    assert_eq!(
+        lines(&app.playing_panel_menu(PlayingSurface::Artwork, false)),
+        menu(&[&text(&["# Playing song"]), &fit])
+    );
 
     // A Now Playing pane with its cover hidden lists no setting, so it has
     // nothing to reset either.
@@ -537,6 +544,170 @@ fn now_playings_reset_leaves_the_lyrics_alone() {
     app.settings.visualization_mode = VisualizationMode::Scope;
     reset(&mut app, PanelKind::NowPlaying);
     assert_eq!(app.settings.visualization_mode, VisualizationMode::Scope);
+}
+
+// ============================================================================
+// Browsing Art: a title naming what it follows, and the layers it hosts
+// ============================================================================
+
+/// Browsing Art beside the main view.
+const BROWSING_ART: &str = "row(40, browsing-art, main)";
+
+/// Browsing Art's menu as it is right now: following a view, the view's own
+/// rows and the pane's settings; showing the playing song, the playing
+/// panel's menu.
+fn browsing_art_menu(app: &crate::Nokkvi) -> Vec<String> {
+    use crate::{state::ArtSubject, widgets::base_slot_list_layout::PanelShape};
+    match app.artwork_pane_subject() {
+        Some(ArtSubject::View(view)) => {
+            let shape = PanelShape::CoverPane(crate::theme::cover_pane_fit());
+            let parts = app
+                .artwork_view_parts(view, shape)
+                .expect("a library view has a panel");
+            lines(&app.artwork_pane_view_menu(view, parts.menu))
+        }
+        Some(ArtSubject::Playing) => lines(&app.playing_panel_menu(PlayingSurface::Artwork, true)),
+        None => panic!("Browsing Art is on screen"),
+    }
+}
+
+/// The menu's first group is titled with what the pane follows right now:
+/// the subject of the view's panel, or the playing song under the Queue
+/// (the moment it quietly switches).
+#[test]
+fn browsing_arts_menu_names_what_it_follows() {
+    let _theme = ThemeGuard::take();
+    crate::theme::set_cover_pane_fit(CoverPaneFit::Crop);
+    crate::theme::set_artwork_cover(ArtworkCover::Show);
+    let mut app = app_showing(BROWSING_ART);
+    seed_albums(&mut app, albums_indexed(5));
+    seed_artists(&mut app, artists_indexed(5));
+    seed_songs(&mut app, songs_indexed(5));
+
+    let fit = text(&[
+        "[ ] Native Shape",
+        "[x] Crop to Fill",
+        "[ ] Stretch to Fill",
+    ]);
+    let settings = menu(&[&text(&["# Cover Fit"]), &fit, &text(&["---", RESET])]);
+
+    // A view with rows of its own: its title over them.
+    for (view, title) in [(crate::View::Albums, "Album"), (crate::View::Songs, "Song")] {
+        let _ = app.handle_switch_view(view);
+        assert_eq!(
+            browsing_art_menu(&app),
+            menu(&[
+                &text(&[&format!("# {title}"), "Refresh Artwork", "---"]),
+                &settings
+            ]),
+            "{view:?}"
+        );
+    }
+    // A view with none: its title over the pane's first group of settings.
+    for (view, title) in [
+        (crate::View::Artists, "Artist"),
+        (crate::View::Genres, "Genre"),
+        (crate::View::Harbour, "Harbour"),
+    ] {
+        let _ = app.handle_switch_view(view);
+        assert_eq!(
+            browsing_art_menu(&app),
+            menu(&[&text(&[&format!("# {title}"), "---"]), &settings]),
+            "{view:?}"
+        );
+    }
+    for (view, title) in [
+        (crate::View::Playlists, "Playlist"),
+        (crate::View::Radios, "Station"),
+    ] {
+        let _ = app.handle_switch_view(view);
+        assert_eq!(
+            browsing_art_menu(&app).first().map(String::as_str),
+            Some(format!("# {title}").as_str()),
+            "{view:?}"
+        );
+    }
+
+    // Under the Queue it is the playing song, with nothing playing too.
+    let _ = app.handle_switch_view(crate::View::Queue);
+    assert_eq!(
+        browsing_art_menu(&app)[..2],
+        text(&["# Playing song", "Enter Theater Mode"])
+    );
+    // A station: what plays is a station.
+    seed_radio_playback(&mut app);
+    assert_eq!(
+        browsing_art_menu(&app)[..2],
+        text(&["# Playing station", "Enter Theater Mode"])
+    );
+}
+
+/// Under the Queue, Browsing Art draws the lyrics and the visualizer
+/// wherever no other pane does, exactly as Now Playing would: its menu then
+/// lists them as Now Playing's does, and its reset puts the mode back.
+#[test]
+fn browsing_art_lists_the_layers_it_hosts_under_the_queue() {
+    use nokkvi_data::types::player_settings::LyricsMode;
+    let _theme = ThemeGuard::take();
+    crate::theme::set_cover_pane_fit(CoverPaneFit::Crop);
+    crate::theme::set_artwork_cover(ArtworkCover::Show);
+    let menu_in = |spec: &str| {
+        let mut app = app_showing(spec);
+        let _ = app.handle_switch_view(crate::View::Queue);
+        app.settings.lyrics_mode = LyricsMode::On;
+        app.settings.visualization_mode = VisualizationMode::Scope;
+        browsing_art_menu(&app)
+    };
+    let mut fit = text(NOW_PLAYING_FIT);
+    fit.insert(0, "# Playing song".to_string());
+    let lyrics = text(&["---", "[x] Lyrics"]);
+    let visualizer = menu(&[
+        &text(&["---", "# Visualizer"]),
+        &choices(VisualizationMode::LABELS, "Scope"),
+    ]);
+    let reset_row = text(&["---", RESET]);
+
+    assert_eq!(
+        menu_in(BROWSING_ART),
+        menu(&[&fit, &lyrics, &visualizer, &reset_row])
+    );
+    assert_eq!(
+        menu_in("row(40, browsing-art, col(50, main, lyrics))"),
+        menu(&[&fit, &visualizer, &reset_row])
+    );
+    // Now Playing comes first in every host's order.
+    assert_eq!(
+        menu_in("row(40, browsing-art, col(50, main, now-playing))"),
+        menu(&[&fit, &reset_row])
+    );
+
+    // Under a library view it hosts neither.
+    let app = app_showing(BROWSING_ART);
+    assert_eq!(
+        app.pane_menu_settings(PanelKind::Artwork),
+        [PaneSetting::CoverFit]
+    );
+
+    // The reset puts the mode back and leaves the lyrics alone.
+    let mut app = app_showing(BROWSING_ART);
+    let _ = app.handle_switch_view(crate::View::Queue);
+    assert_eq!(
+        app.pane_menu_settings(PanelKind::Artwork),
+        [
+            PaneSetting::CoverFit,
+            PaneSetting::LyricsShown,
+            PaneSetting::VisualizerMode
+        ]
+    );
+    app.settings.lyrics_mode = LyricsMode::Off;
+    app.settings.visualization_mode = VisualizationMode::Scope;
+    reset(&mut app, PanelKind::Artwork);
+    assert_eq!(app.settings.lyrics_mode, LyricsMode::Off);
+    assert_eq!(
+        app.pane_setting_now(PaneSetting::VisualizerMode),
+        crate::Nokkvi::pane_setting_default(PaneSetting::VisualizerMode)
+            .expect("the visualizer mode has a default")
+    );
 }
 
 #[test]

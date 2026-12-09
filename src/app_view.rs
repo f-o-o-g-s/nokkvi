@@ -1383,7 +1383,8 @@ impl Nokkvi {
     /// the row menus: what the panel does, the settings a pane of the pane
     /// layout lists with their Reset to Defaults ([`Self::pane_setting_menu`];
     /// Theater Mode lists none), and the MilkDrop preset where the preset is
-    /// drawn (`draws_visualizer`).
+    /// drawn (`draws_visualizer`). Browsing Art's menu opens on the name of
+    /// what it follows, the playing song here.
     pub(crate) fn playing_panel_menu(
         &self,
         surface: PlayingSurface,
@@ -1425,7 +1426,19 @@ impl Nokkvi {
             groups.extend(self.pane_setting_menu(panel));
         }
         groups.push(preset_group);
-        crate::widgets::context_menu::join_panel_groups(groups)
+        let entries = crate::widgets::context_menu::join_panel_groups(groups);
+        // Browsing Art follows a view or the playing song: its menu names
+        // which (`artwork_pane_view_menu` under a view).
+        match surface {
+            PlayingSurface::Artwork => crate::widgets::context_menu::with_menu_title(
+                self.browsing_art_title(crate::state::ArtSubject::Playing),
+                entries,
+            ),
+            PlayingSurface::Theater
+            | PlayingSurface::NowPlaying
+            | PlayingSurface::Visualizer
+            | PlayingSurface::Lyrics => entries,
+        }
     }
 
     /// How `surface`'s panel sizes itself. With the cover hidden there is

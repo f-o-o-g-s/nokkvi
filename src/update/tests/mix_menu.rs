@@ -304,6 +304,7 @@ fn every_menu_divider_separates_two_groups() {
         match entry.lead {
             PanelMenuLead::Divider | PanelMenuLead::Title(_) => vec![true, false],
             PanelMenuLead::None | PanelMenuLead::Heading(_) => vec![false],
+            PanelMenuLead::Headings(..) => vec![false, true, false],
         }
     }
     let mut app = test_app();

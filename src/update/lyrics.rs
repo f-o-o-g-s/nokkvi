@@ -73,7 +73,7 @@ impl Nokkvi {
     /// Resolves, next-track prefetch and the backdrop blur run only while
     /// one is, so no network work happens off-surface. A queue that draws
     /// no artwork panel (in a pane beside other panes) is no surface, and
-    /// neither is an Browsing Art pane following a library view: the sheet is
+    /// neither is a Browsing Art pane following a library view: the sheet is
     /// asked for when the pane goes back to the playing song
     /// (`Nokkvi::artwork_subject_changed_task`).
     pub(crate) fn lyrics_surface_visible(&self) -> bool {

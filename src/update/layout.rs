@@ -1844,17 +1844,30 @@ impl Nokkvi {
         }
     }
 
-    /// Whether the Now Playing panel draws the over-cover visualizer
-    /// ([`Self::over_cover_host`]): it is on screen and no Visualizer panel
-    /// is.
-    pub(crate) fn now_playing_hosts_visualizer(&self) -> bool {
-        self.over_cover_host() == Some(OverCoverHost::NowPlaying)
+    /// Whether `panel` draws the over-cover visualizer itself
+    /// ([`Self::over_cover_host`]): Now Playing on screen beside no
+    /// Visualizer panel, or the Browsing Art pane while it shows the playing
+    /// song and neither of those is on screen. False for every other panel.
+    pub(crate) fn panel_hosts_visualizer(&self, panel: PanelKind) -> bool {
+        let host = match panel {
+            PanelKind::NowPlaying => OverCoverHost::NowPlaying,
+            PanelKind::Artwork => OverCoverHost::Artwork,
+            _ => return false,
+        };
+        self.over_cover_host() == Some(host)
     }
 
-    /// Whether the Now Playing panel draws the lyrics
-    /// ([`Self::lyrics_host`]): it is on screen and no Lyrics panel is.
-    pub(crate) fn now_playing_hosts_lyrics(&self) -> bool {
-        self.lyrics_host() == Some(LyricsHost::NowPlaying)
+    /// Whether `panel` draws the lyrics itself ([`Self::lyrics_host`]): Now
+    /// Playing on screen beside no Lyrics panel, or the Browsing Art pane
+    /// while it shows the playing song and neither of those is on screen.
+    /// False for every other panel.
+    pub(crate) fn panel_hosts_lyrics(&self, panel: PanelKind) -> bool {
+        let host = match panel {
+            PanelKind::NowPlaying => LyricsHost::NowPlaying,
+            PanelKind::Artwork => LyricsHost::Artwork,
+            _ => return false,
+        };
+        self.lyrics_host() == Some(host)
     }
 
     /// Whether the Visualizer panel has the visualizer: it is on screen and

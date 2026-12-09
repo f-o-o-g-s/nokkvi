@@ -1,9 +1,9 @@
 //! The settings a pane's right-click menu lists.
 //!
 //! A pane of the pane layout lists, on its right-click menu, the settings
-//! that shape what it shows: the cover's fit on the Now Playing and Browsing Art
-//! panes (and on Now Playing the lyrics on or off and the visualizer's mode
-//! while it draws them), the lyrics' look on the Lyrics pane, the
+//! that shape what it shows: the cover's fit on the Now Playing and
+//! Browsing Art panes (and on either the lyrics on or off and the
+//! visualizer's mode while it draws them), the lyrics' look on the Lyrics pane, the
 //! visualizer's mode on the Visualizer pane, the strip's fields on the
 //! Metadata Strip pane. Each is the Settings view's own setting, global like
 //! every other, so the menu is a second door to one value:
@@ -298,12 +298,11 @@ impl Nokkvi {
     /// and its Reset to Defaults both read.
     fn pane_setting_groups(&self, panel: PanelKind) -> Vec<PaneSettingGroup> {
         match panel {
-            PanelKind::NowPlaying => self.now_playing_setting_groups(),
+            PanelKind::NowPlaying | PanelKind::Artwork => self.playing_setting_groups(panel),
             PanelKind::Main
             | PanelKind::View(_)
             | PanelKind::Visualizer
             | PanelKind::Lyrics
-            | PanelKind::Artwork
             | PanelKind::TrackInfo
             | PanelKind::MetadataStrip
             | PanelKind::SeekBar
@@ -313,23 +312,34 @@ impl Nokkvi {
         }
     }
 
-    /// Now Playing's groups: the cover's fit while the pane shows the cover
-    /// as a picture (a Now Playing pane with Cover Art hidden has none to
-    /// fit), then each layer it draws itself (with a Lyrics or Visualizer
-    /// pane in the layout, that pane draws the layer and lists its rows).
-    /// So the pane can be stripped to the cover from its own menu.
-    fn now_playing_setting_groups(&self) -> Vec<PaneSettingGroup> {
+    /// The groups of the two panes that show a cover, Now Playing and
+    /// Browsing Art: the cover's fit while the pane shows one as a picture
+    /// (the playing song's with Cover Art hidden is none; the views' panels
+    /// show theirs whatever that setting hides), then each layer the pane
+    /// draws itself (with a Lyrics or Visualizer pane in the layout, that
+    /// pane draws the layer and lists its rows; Browsing Art draws them only
+    /// while it shows the playing song, after Now Playing). So the pane can
+    /// be stripped to the cover from its own menu.
+    fn playing_setting_groups(&self, panel: PanelKind) -> Vec<PaneSettingGroup> {
         use PaneSetting as S;
         use PaneSettingGroup::{Checks, Choices};
+        // The playing song's surface the pane is right now; none for
+        // Browsing Art following a view.
+        let surface = if panel == PanelKind::Artwork {
+            self.artwork_pane_shows_playing()
+                .then_some(PlayingSurface::Artwork)
+        } else {
+            Some(PlayingSurface::NowPlaying)
+        };
         let mut groups = Vec::new();
-        if !Self::playing_cover_hidden(PlayingSurface::NowPlaying) {
+        if surface.is_none_or(|surface| !Self::playing_cover_hidden(surface)) {
             groups.push(Choices(S::CoverFit));
         }
         // A station has no lyrics: the player bar dims its Lyrics button.
-        if self.now_playing_hosts_lyrics() && !self.active_playback.is_radio() {
+        if self.panel_hosts_lyrics(panel) && !self.active_playback.is_radio() {
             groups.push(Checks(&[S::LyricsShown]));
         }
-        if self.now_playing_hosts_visualizer() {
+        if self.panel_hosts_visualizer(panel) {
             groups.push(Choices(S::VisualizerMode));
         }
         groups
@@ -341,10 +351,6 @@ impl Nokkvi {
         use PaneSetting as S;
         use PaneSettingGroup::{Checks, Choices};
         match panel {
-            // The Browsing Art pane always has a cover to fit: the views' panels
-            // show theirs whatever the Cover Art setting hides of the
-            // playing song's.
-            PanelKind::Artwork => &[Choices(S::CoverFit)],
             PanelKind::Lyrics => &[
                 Choices(S::LyricsAlignment),
                 Choices(S::LyricsWordHighlight),
@@ -394,10 +400,12 @@ impl Nokkvi {
             }
             // Track Info shares the strip's menu and lists none of the
             // strip's settings: they shape the strip, not its three lines.
-            // Now Playing's list is `now_playing_setting_groups`.
+            // Now Playing's and Browsing Art's lists are
+            // `playing_setting_groups`.
             PanelKind::Main
             | PanelKind::View(_)
             | PanelKind::NowPlaying
+            | PanelKind::Artwork
             | PanelKind::TrackInfo
             | PanelKind::Navigation
             | PanelKind::Empty => &[],

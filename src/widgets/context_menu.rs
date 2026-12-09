@@ -566,6 +566,10 @@ pub(crate) enum PanelMenuLead {
     /// The group's title alone: a titled group that opens the menu has
     /// nothing above it to divide from.
     Heading(&'static str),
+    /// The menu's own title, then a divider and the group's title: a menu
+    /// that names what it is about ([`with_menu_title`]) and opens on a
+    /// titled group.
+    Headings(&'static str, &'static str),
 }
 
 impl<Message> PanelMenuEntry<Message> {
@@ -786,8 +790,34 @@ impl<Message> PanelMenuEntry<Message> {
                 column![menu_separator(), menu_group_title(title), row].boxed()
             }
             PanelMenuLead::Heading(title) => column![menu_group_title(title), row].boxed(),
+            PanelMenuLead::Headings(menu, group) => column![
+                menu_group_title(menu),
+                menu_separator(),
+                menu_group_title(group),
+                row
+            ]
+            .boxed(),
         }
     }
+}
+
+/// `entries`, a joined panel menu, under `title`: a heading over the first
+/// row, naming what the menu is about (the Browsing Art pane's says what it
+/// follows right now). The first row keeps its group's title under it,
+/// divided from the menu's. No rows, no title.
+pub(crate) fn with_menu_title<Message>(
+    title: &'static str,
+    mut entries: Vec<PanelMenuEntry<Message>>,
+) -> Vec<PanelMenuEntry<Message>> {
+    if let Some(first) = entries.first_mut() {
+        first.lead = match first.lead {
+            PanelMenuLead::None | PanelMenuLead::Divider => PanelMenuLead::Heading(title),
+            PanelMenuLead::Title(group)
+            | PanelMenuLead::Heading(group)
+            | PanelMenuLead::Headings(_, group) => PanelMenuLead::Headings(title, group),
+        };
+    }
+    entries
 }
 
 /// Join panel-menu `groups` into one entry list, a divider above the first
@@ -818,10 +848,15 @@ pub(crate) fn join_panel_groups_under<Message>(
                     (true, PanelMenuLead::Title(title) | PanelMenuLead::Heading(title)) => {
                         PanelMenuLead::Heading(title)
                     }
+                    // A menu's title stays on the menu's first row only.
+                    (true, lead @ PanelMenuLead::Headings(..)) => lead,
                     (false, PanelMenuLead::None | PanelMenuLead::Divider) => PanelMenuLead::Divider,
-                    (false, PanelMenuLead::Title(title) | PanelMenuLead::Heading(title)) => {
+                    (
+                        false,
                         PanelMenuLead::Title(title)
-                    }
+                        | PanelMenuLead::Heading(title)
+                        | PanelMenuLead::Headings(_, title),
+                    ) => PanelMenuLead::Title(title),
                 };
             }
             entries.push(entry);
@@ -1941,5 +1976,37 @@ mod tests {
             join_panel_groups_under(true, vec![vec![PanelMenuEntry::next_preset(1)]])[0].lead,
             PanelMenuLead::Divider
         );
+    }
+
+    #[test]
+    fn a_menu_title_heads_the_first_row_and_keeps_its_groups_title() {
+        use nokkvi_data::types::player_settings::CoverPaneFit;
+        // Over an action, the menu's title alone.
+        let actions = join_panel_groups(vec![vec![
+            PanelMenuEntry::refresh_artwork(1),
+            PanelMenuEntry::enter_theater(2),
+        ]]);
+        let titled = with_menu_title("Album", actions);
+        assert_eq!(titled[0].lead, PanelMenuLead::Heading("Album"));
+        assert_eq!(titled[1].lead, PanelMenuLead::None);
+
+        // Over a titled group, both titles, the group's under a divider.
+        let fit = join_panel_groups(vec![vec![
+            PanelMenuEntry::cover_fit(CoverPaneFit::Native, true, 1)
+                .starts_titled_group("Cover Fit"),
+        ]]);
+        let titled = with_menu_title("Artist", fit);
+        assert_eq!(
+            titled[0].lead,
+            PanelMenuLead::Headings("Artist", "Cover Fit")
+        );
+        // A titled menu joined under other groups keeps only its group's.
+        assert_eq!(
+            join_panel_groups(vec![vec![PanelMenuEntry::next_preset(0)], titled])[1].lead,
+            PanelMenuLead::Title("Cover Fit")
+        );
+
+        // No rows, no title.
+        assert!(with_menu_title::<i32>("Album", Vec::new()).is_empty());
     }
 }

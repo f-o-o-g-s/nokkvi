@@ -852,7 +852,7 @@ impl Nokkvi {
         // One menu for the pane whichever view it follows: the view's own
         // rows, then the pane's settings (under the id the playing song's
         // menu has there, `playing_panel`).
-        let entries = self.artwork_pane_view_menu(parts.menu);
+        let entries = self.artwork_pane_view_menu(view, parts.menu);
         let (menu_open, menu_position, on_menu_change) =
             crate::widgets::context_menu::panel_menu_open_state(
                 crate::app_message::ContextMenuId::LayoutPanel(PanelKind::Artwork),
@@ -942,8 +942,9 @@ impl Nokkvi {
         })
     }
 
-    /// The Browsing Art pane's right-click menu while it follows a view: the
-    /// rows of the view's own panel menu (`own`: Refresh Artwork, a
+    /// The Browsing Art pane's right-click menu while it follows `view`,
+    /// under the name of what it follows ([`Self::browsing_art_title`]):
+    /// the rows of the view's own panel menu (`own`: Refresh Artwork, a
     /// playlist's or a station's custom artwork; none for Artists, Genres
     /// and Harbour), then the settings the pane lists with their Reset to
     /// Defaults ([`Self::pane_setting_menu`]). So a right-click on the pane
@@ -951,11 +952,47 @@ impl Nokkvi {
     /// song ([`Self::playing_panel_menu`]).
     pub(crate) fn artwork_pane_view_menu(
         &self,
+        view: View,
         own: Vec<crate::widgets::context_menu::PanelMenuEntry<Message>>,
     ) -> Vec<crate::widgets::context_menu::PanelMenuEntry<Message>> {
+        use crate::{state::ArtSubject, widgets::context_menu};
         let mut groups = vec![own];
         groups.extend(self.pane_setting_menu(PanelKind::Artwork));
-        crate::widgets::context_menu::join_panel_groups(groups)
+        context_menu::with_menu_title(
+            self.browsing_art_title(ArtSubject::View(view)),
+            context_menu::join_panel_groups(groups),
+        )
+    }
+
+    /// What the Browsing Art pane's menu names as what it follows, over its
+    /// first row: the one thing a view's artwork panel shows (`*Page::
+    /// artwork_panel`), or the playing song where the pane shows that
+    /// (under the Queue). The pane switches between the two quietly as the
+    /// keyboard moves, so its menu says which it is on.
+    pub(crate) fn browsing_art_title(&self, subject: crate::state::ArtSubject) -> &'static str {
+        use crate::state::ArtSubject;
+        match subject {
+            // The centred album's, the parent album's under a track.
+            ArtSubject::View(View::Albums) => "Album",
+            ArtSubject::View(View::Artists) => "Artist",
+            // The centred song's cover and its title in the overlay.
+            ArtSubject::View(View::Songs) => "Song",
+            ArtSubject::View(View::Genres) => "Genre",
+            ArtSubject::View(View::Playlists) => "Playlist",
+            // The playing station's logo, else the centred station's.
+            ArtSubject::View(View::Radios) => "Station",
+            // The centred row's preview: a shelf, an album, a playlist, the
+            // Trawl scene, so the view's own name.
+            ArtSubject::View(View::Harbour) => "Harbour",
+            ArtSubject::Playing if self.active_playback.is_radio() => "Playing station",
+            // The Queue's panel is the playing song; Settings and the
+            // playlist editor cover the panes, and the pane shows the
+            // playing song wherever no view's panel can be followed.
+            ArtSubject::Playing
+            | ArtSubject::View(View::Queue | View::Settings | View::PlaylistEditor) => {
+                "Playing song"
+            }
+        }
     }
 
     /// The Track Info panel: the playing song's title, artist and album over

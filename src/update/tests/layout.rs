@@ -6659,7 +6659,7 @@ fn a_right_click_on_the_artwork_pane_opens_a_menu_under_every_view() {
         let parts = app
             .artwork_view_parts(view, shape)
             .expect("a library view has a panel");
-        app.artwork_pane_view_menu(parts.menu)
+        app.artwork_pane_view_menu(view, parts.menu)
             .iter()
             .map(|entry| entry.label)
             .collect()
