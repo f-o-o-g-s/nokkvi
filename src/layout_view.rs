@@ -863,14 +863,34 @@ impl Nokkvi {
     /// A panel showing the playing song ([`Nokkvi::playing_panel`]), centred
     /// on its field as Theater Mode centres it: a cover is a square and its
     /// pane rarely is. A Visualizer or Lyrics pane with nothing to draw says
-    /// why (`playing_panel_hint`).
+    /// why (`playing_panel_hint`). The panes that show the cover (Now
+    /// Playing, Browsing Art on the playing song) reveal Theater Mode's
+    /// expand icon on hover, as the Queue's own cover does.
     fn playing_pane(&self, surface: PlayingSurface) -> Element<'_, Message> {
         let field = if self.playing_cover_hidden(surface) {
             cover_backdrop()
         } else {
             artwork_outer_bg()
         };
-        let panel = container(self.playing_panel(surface))
+        let playing = self.playing_panel(surface);
+        let playing = if surface.reveals_theater_corner() {
+            // `hover` is the OUTERMOST wrapper so the panel's right-click
+            // menu (inside) keeps working; the icon's own `mouse_area`
+            // captures only its left press.
+            iced::widget::hover(
+                playing,
+                crate::widgets::theater_corner::bottom_right(
+                    crate::widgets::theater_corner::corner_button(
+                        crate::widgets::theater_corner::ENTER_ICON,
+                        Message::Theater(crate::app_message::TheaterMessage::Toggle),
+                    ),
+                ),
+            )
+            .boxed()
+        } else {
+            playing
+        };
+        let panel = container(playing)
             .center(Length::Fill)
             .style(move |_theme| container::Style {
                 background: Some(field.into()),

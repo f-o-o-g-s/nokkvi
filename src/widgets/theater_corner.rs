@@ -1,5 +1,6 @@
-//! Theater Mode's corner icon: the expand icon revealed on hover over the
-//! Queue's now-playing cover, and the exit icon riding above the theater bar.
+//! Theater Mode's corner icon: the expand icon revealed on hover over a
+//! now-playing cover (the Queue's own, the Now Playing pane, the Browsing
+//! Art pane on the playing song), and the exit icon riding above the theater bar.
 //! A translucent dark chip behind the glyph keeps it legible over any cover.
 
 use iced::{
@@ -9,6 +10,8 @@ use iced::{
 
 use crate::{embedded_svg, theme, widgets::hover_overlay::HoverOverlay};
 
+/// The expand icon that enters Theater Mode from a now-playing cover.
+pub(crate) const ENTER_ICON: &str = "assets/icons/maximize-2.svg";
 /// Side of the square hit target.
 pub(crate) const CORNER_BUTTON_SIZE: f32 = 36.0;
 /// Glyph size inside the button.

@@ -137,6 +137,15 @@ impl PlayingSurface {
     pub(crate) const fn shows_cover(self) -> bool {
         matches!(self, Self::Theater | Self::NowPlaying | Self::Artwork)
     }
+
+    /// Whether the pane reveals Theater Mode's expand icon under the
+    /// cursor, as the Queue's own cover does: the panes that stand for that
+    /// cover (Now Playing, Browsing Art on the playing song). Theater Mode
+    /// has its exit icon on the bar; the Visualizer and Lyrics panes keep
+    /// the menu row alone.
+    pub(crate) const fn reveals_theater_corner(self) -> bool {
+        matches!(self, Self::NowPlaying | Self::Artwork)
+    }
 }
 
 /// What the Track Info panel shows: the playing song as three lines (for a

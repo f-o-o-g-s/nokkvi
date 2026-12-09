@@ -1189,7 +1189,7 @@ impl QueuePage {
                 panel,
                 crate::widgets::theater_corner::bottom_right(
                     crate::widgets::theater_corner::corner_button(
-                        "assets/icons/maximize-2.svg",
+                        crate::widgets::theater_corner::ENTER_ICON,
                         QueueMessage::EnterTheater,
                     ),
                 ),

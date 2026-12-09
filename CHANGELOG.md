@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 - Now Playing's right-click menu picks the visualizer mode while that pane shows the visualizer.
 - The Browsing Art pane's right-click menu opens with a bold title naming what it follows, such as Album, Artist or Playing song.
 - The layout editor's panel picker groups the panels under Views, Playing song and Controls.
+- Hovering the Now Playing pane, or Browsing Art on the playing song, reveals the Enter Theater Mode icon the Queue's cover has.
 
 ### Changed
 

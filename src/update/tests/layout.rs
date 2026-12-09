@@ -6874,3 +6874,16 @@ fn the_panel_picker_offers_what_may_replace_the_panes_panel() {
     // Emptying the pane is the last choice, for a pane to fill later.
     assert_eq!(choices.last(), Some(&PanelKind::Empty));
 }
+
+#[test]
+fn the_panes_that_stand_for_the_queues_cover_reveal_the_theater_icon() {
+    // The Queue's own cover reveals Theater Mode's expand icon on hover; a
+    // queue in a pane has no cover, so the panes that show the playing
+    // song's cover in its place reveal it (the owner, 2026-12-09).
+    use crate::update::layout::PlayingSurface;
+    assert!(PlayingSurface::NowPlaying.reveals_theater_corner());
+    assert!(PlayingSurface::Artwork.reveals_theater_corner());
+    assert!(!PlayingSurface::Visualizer.reveals_theater_corner());
+    assert!(!PlayingSurface::Lyrics.reveals_theater_corner());
+    assert!(!PlayingSurface::Theater.reveals_theater_corner());
+}
