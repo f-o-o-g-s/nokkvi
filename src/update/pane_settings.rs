@@ -1,7 +1,7 @@
 //! The settings a pane's right-click menu lists.
 //!
 //! A pane of the pane layout lists, on its right-click menu, the settings
-//! that shape what it shows: the cover's fit on the Cover and Now Playing
+//! that shape what it shows: the cover's fit on the Now Playing and Artwork
 //! panes, the lyrics' look on the Lyrics pane, the visualizer's mode on the
 //! Visualizer pane, the strip's fields on the Metadata Strip pane. Each is
 //! the Settings view's own setting, global like every other, so the menu is
@@ -43,7 +43,7 @@ use crate::{
 /// A setting a pane's right-click menu lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneSetting {
-    /// How the Cover and Now Playing panes size the cover.
+    /// How the Now Playing and Artwork panes size the cover.
     CoverFit,
     LyricsAlignment,
     LyricsWordHighlight,
@@ -258,7 +258,7 @@ impl Nokkvi {
             PanelKind::Artwork => &[Choices(S::CoverFit)],
             // The cover's fit, on a pane that shows the cover as a picture:
             // a Now Playing pane with Cover Art hidden has none to fit.
-            PanelKind::NowPlaying | PanelKind::Cover => {
+            PanelKind::NowPlaying => {
                 let shows_cover = PlayingSurface::of_panel(panel)
                     .is_some_and(|surface| !Self::playing_cover_hidden(surface));
                 if shows_cover {

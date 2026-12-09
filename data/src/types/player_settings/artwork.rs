@@ -178,10 +178,12 @@ impl ArtworkCover {
 }
 
 define_labeled_enum! {
-    /// How a pane layout's Cover and Now Playing panes size the cover. A
+    /// How a pane layout's Now Playing and Artwork panes size the cover. A
     /// pane of its own is the user's to shape, so this is its own choice and
     /// not the artwork column's mode (a user who hides that column in the
-    /// views still wants to say how a Cover pane fills).
+    /// views still wants to say how a cover pane fills). The key keeps the
+    /// name of the Cover pane it was made for, since folded into Now
+    /// Playing.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
     pub enum CoverPaneFit {

@@ -524,7 +524,7 @@ fn a_lyrics_pane_is_frosted_only_while_no_pane_shows_the_cover() {
     assert_eq!(show(&mut app, "row(50, main, lyrics)"), Some(frost_id));
     // Beside the cover itself, a blur of it is a second, worse copy.
     assert_eq!(
-        show(&mut app, "row(50, main, col(50, cover, lyrics))"),
+        show(&mut app, "row(50, main, col(50, now-playing, lyrics))"),
         None
     );
     assert_eq!(

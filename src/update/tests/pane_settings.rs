@@ -212,12 +212,11 @@ fn reset(app: &mut crate::Nokkvi, panel: PanelKind) {
 }
 
 /// Every panel a layout can hold, one of each kind of leaf.
-const PANELS: [PanelKind; 11] = [
+const PANELS: [PanelKind; 10] = [
     PanelKind::Main,
     PanelKind::View(PaneView::Queue),
     PanelKind::Artwork,
     PanelKind::NowPlaying,
-    PanelKind::Cover,
     PanelKind::Visualizer,
     PanelKind::Lyrics,
     PanelKind::TrackInfo,
@@ -315,11 +314,7 @@ fn the_cover_panes_keep_their_fit_rows_and_gain_the_reset() {
         "---",
         RESET,
     ]);
-    for surface in [
-        PlayingSurface::Cover,
-        PlayingSurface::NowPlaying,
-        PlayingSurface::Artwork,
-    ] {
+    for surface in [PlayingSurface::NowPlaying, PlayingSurface::Artwork] {
         assert_eq!(
             lines(&app.playing_panel_menu(surface, false)),
             fit,
@@ -328,15 +323,11 @@ fn the_cover_panes_keep_their_fit_rows_and_gain_the_reset() {
     }
 
     // A Now Playing pane with its cover hidden lists no setting, so it has
-    // nothing to reset either; the Cover pane always shows its cover.
+    // nothing to reset either.
     crate::theme::set_artwork_cover(ArtworkCover::HideEverywhere);
     assert_eq!(
         lines(&app.playing_panel_menu(PlayingSurface::NowPlaying, false)),
         ["Enter Theater Mode"]
-    );
-    assert_eq!(
-        lines(&app.playing_panel_menu(PlayingSurface::Cover, false)),
-        fit
     );
 }
 
@@ -657,7 +648,6 @@ fn the_strips_settings_are_on_the_metadata_strip_pane_only() {
         [
             PanelKind::Artwork,
             PanelKind::NowPlaying,
-            PanelKind::Cover,
             PanelKind::Visualizer,
             PanelKind::Lyrics,
             PanelKind::MetadataStrip,
@@ -935,7 +925,6 @@ fn the_reset_restores_the_settings_its_menu_lists_and_only_those() {
     );
 
     for panel in [
-        PanelKind::Cover,
         PanelKind::NowPlaying,
         PanelKind::Lyrics,
         PanelKind::Visualizer,

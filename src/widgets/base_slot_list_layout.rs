@@ -437,7 +437,7 @@ pub(crate) enum PanelShape {
     /// the cover hidden, so Bars and Lines span the window and Scope stays a
     /// centred circle sized by the shorter side.
     Fill,
-    /// A pane of the pane layout that shows the cover (Cover, Now Playing,
+    /// A pane of the pane layout that shows the cover (Now Playing,
     /// Artwork): the Cover Pane Fit setting decides, whatever the artwork
     /// column's mode is (the pane is not that column).
     CoverPane(CoverPaneFit),

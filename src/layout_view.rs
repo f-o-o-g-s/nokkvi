@@ -92,7 +92,6 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
         PanelKind::View(PaneView::Radios) => "assets/icons/radio-tower.svg",
         PanelKind::View(PaneView::Harbour) => "assets/icons/anchor.svg",
         PanelKind::NowPlaying => "assets/icons/circle-play.svg",
-        PanelKind::Cover => "assets/icons/disc-3.svg",
         PanelKind::Visualizer => "assets/icons/audio-lines.svg",
         PanelKind::Lyrics => "assets/icons/captions.svg",
         PanelKind::Artwork => "assets/icons/image.svg",
@@ -105,8 +104,8 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
     }
 }
 
-/// What a panel is, in a line: the tooltip of its chip in a picker. Several
-/// panels show a cover (Artwork, Now Playing, Cover), so each says whose.
+/// What a panel is, in a line: the tooltip of its chip in a picker. Two
+/// panels show a cover (Artwork, Now Playing), so each says whose.
 const fn panel_about(kind: PanelKind) -> &'static str {
     match kind {
         PanelKind::Main => "The view the navigation tabs switch",
@@ -116,7 +115,6 @@ const fn panel_about(kind: PanelKind) -> &'static str {
              Under the Queue, the playing song"
         }
         PanelKind::NowPlaying => "The playing song: its cover, the visualizer and the lyrics",
-        PanelKind::Cover => "The playing song's cover alone",
         PanelKind::Visualizer => "The visualizer alone, filling the pane",
         PanelKind::Lyrics => "The playing song's lyrics alone",
         PanelKind::TrackInfo => "The playing song's title, artist, album and details",
@@ -130,15 +128,14 @@ const fn panel_about(kind: PanelKind) -> &'static str {
 
 /// The panels a picker offers, in its order: the main view (placeable only
 /// in a layout that has none), every view, the Artwork pane (the views'
-/// artwork column), then Now Playing and its three layers as panels of
-/// their own.
+/// artwork column), then Now Playing and its two layers that can be panels
+/// of their own, then the rest.
 fn picker_kinds() -> impl Iterator<Item = PanelKind> {
     std::iter::once(PanelKind::Main)
         .chain(PaneView::ALL.into_iter().map(PanelKind::View))
         .chain([
             PanelKind::Artwork,
             PanelKind::NowPlaying,
-            PanelKind::Cover,
             PanelKind::Visualizer,
             PanelKind::Lyrics,
             PanelKind::TrackInfo,
@@ -436,7 +433,6 @@ impl Nokkvi {
                 PanelKind::Main
                 | PanelKind::View(_)
                 | PanelKind::NowPlaying
-                | PanelKind::Cover
                 | PanelKind::Visualizer
                 | PanelKind::Lyrics
                 | PanelKind::Artwork
@@ -778,14 +774,13 @@ impl Nokkvi {
         match kind {
             PanelKind::Main => self.view_panel(self.layout.main_view),
             PanelKind::View(pane_view) => self.view_panel(view_of(pane_view)),
-            PanelKind::NowPlaying
-            | PanelKind::Cover
-            | PanelKind::Visualizer
-            | PanelKind::Lyrics => match PlayingSurface::of_panel(kind) {
-                Some(surface) => self.playing_pane(surface),
-                // Unreachable: the four panels above each have a surface.
-                None => empty_pane_picker(pane, placeable),
-            },
+            PanelKind::NowPlaying | PanelKind::Visualizer | PanelKind::Lyrics => {
+                match PlayingSurface::of_panel(kind) {
+                    Some(surface) => self.playing_pane(surface),
+                    // Unreachable: the four panels above each have a surface.
+                    None => empty_pane_picker(pane, placeable),
+                }
+            }
             PanelKind::Artwork => self.artwork_pane(),
             PanelKind::TrackInfo => self.track_info_pane(),
             PanelKind::MetadataStrip => self.metadata_strip_pane(),
@@ -1611,10 +1606,8 @@ impl Nokkvi {
         // cover's own shape from its split and steps aside where that
         // leaves its sibling too little room, like the views' artwork
         // column.
-        if matches!(
-            kind,
-            PanelKind::Cover | PanelKind::NowPlaying | PanelKind::Artwork
-        ) && let Some(square) = self.pane_square_state(pane)
+        if matches!(kind, PanelKind::NowPlaying | PanelKind::Artwork)
+            && let Some(square) = self.pane_square_state(pane)
         {
             controls = controls.push(bar_button(
                 if square {
@@ -1637,7 +1630,6 @@ impl Nokkvi {
         match kind {
             PanelKind::View(_)
             | PanelKind::NowPlaying
-            | PanelKind::Cover
             | PanelKind::Visualizer
             | PanelKind::Lyrics
             | PanelKind::Artwork
@@ -1829,7 +1821,6 @@ const fn panel_title(kind: PanelKind) -> &'static str {
         PanelKind::Main => "Main View",
         PanelKind::View(_)
         | PanelKind::NowPlaying
-        | PanelKind::Cover
         | PanelKind::Visualizer
         | PanelKind::Lyrics
         | PanelKind::Artwork
@@ -2471,7 +2462,7 @@ mod tests {
 
     const FOUR: [PanelKind; 4] = [
         PanelKind::Lyrics,
-        PanelKind::Cover,
+        PanelKind::View(PaneView::Queue),
         PanelKind::Visualizer,
         PanelKind::View(PaneView::Albums),
     ];
@@ -2513,7 +2504,10 @@ mod tests {
         assert!(TabStripFit::for_width(two, false, icons + names).labels);
         assert!(!TabStripFit::for_width(two, false, icons + names - 1.0).labels);
         // A longer name needs more room than a shorter one of its strip.
-        assert!(tab_name_width(PanelKind::Visualizer) > tab_name_width(PanelKind::Cover));
+        assert!(
+            tab_name_width(PanelKind::Visualizer)
+                > tab_name_width(PanelKind::View(PaneView::Queue))
+        );
     }
 
     #[test]

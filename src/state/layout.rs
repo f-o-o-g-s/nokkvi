@@ -613,7 +613,6 @@ impl LayoutState {
             PanelKind::View(pane_view) => Some(view_of(*pane_view)),
             PanelKind::Main
             | PanelKind::NowPlaying
-            | PanelKind::Cover
             | PanelKind::Visualizer
             | PanelKind::Lyrics
             | PanelKind::Artwork
@@ -725,9 +724,9 @@ mod tests {
     #[test]
     fn a_stack_of_tabs_survives_the_grid_and_back() {
         for spec in [
-            "row(60, main, tabs(lyrics, cover, albums))",
-            "row(60, main, col(50, queue, tabs(lyrics, *cover, albums)))",
-            "row(60, main, under(tabs(lyrics, *cover), player-bar))",
+            "row(60, main, tabs(lyrics, now-playing, albums))",
+            "row(60, main, col(50, queue, tabs(lyrics, *now-playing, albums)))",
+            "row(60, main, under(tabs(lyrics, *now-playing), player-bar))",
         ] {
             assert_eq!(state_of(spec).layout().to_spec(), spec);
         }
@@ -735,7 +734,7 @@ mod tests {
 
     #[test]
     fn a_hidden_tab_is_held_but_not_shown() {
-        let mut state = state_of("row(60, main, tabs(lyrics, cover, albums))");
+        let mut state = state_of("row(60, main, tabs(lyrics, now-playing, albums))");
         let albums = PanelKind::View(PaneView::Albums);
         let pane = state.pane_of(PanelKind::Lyrics).unwrap();
         assert_eq!(state.tabs(pane).map(<[_]>::len), Some(3));
@@ -756,7 +755,7 @@ mod tests {
         assert!(state.shows_pinned(View::Albums));
         assert_eq!(
             state.layout().to_spec(),
-            "row(60, main, tabs(lyrics, cover, *albums))"
+            "row(60, main, tabs(lyrics, now-playing, *albums))"
         );
         // A panel that is no tab of the pane is refused.
         assert!(!state.show_tab(pane, PanelKind::Visualizer));
@@ -768,24 +767,24 @@ mod tests {
         let pane = state.pane_of(PanelKind::Lyrics).unwrap();
         assert!(state.tabs(pane).is_none());
 
-        state.add_tab(pane, PanelKind::Cover);
+        state.add_tab(pane, PanelKind::NowPlaying);
         state.add_tab(pane, PanelKind::Visualizer);
         assert_eq!(
             state.layout().to_spec(),
-            "row(60, main, tabs(lyrics, cover, *visualizer))"
+            "row(60, main, tabs(lyrics, now-playing, *visualizer))"
         );
 
         // The shown tab goes: the one before it comes up (it was the last).
         assert!(state.remove_tab(pane, PanelKind::Visualizer));
         assert_eq!(
             state.layout().to_spec(),
-            "row(60, main, tabs(lyrics, *cover))"
+            "row(60, main, tabs(lyrics, *now-playing))"
         );
         // A hidden tab goes: the shown one stays, and one tab is a pane.
         assert!(state.remove_tab(pane, PanelKind::Lyrics));
-        assert_eq!(state.layout().to_spec(), "row(60, main, cover)");
+        assert_eq!(state.layout().to_spec(), "row(60, main, now-playing)");
         assert!(state.tabs(pane).is_none());
-        assert!(!state.remove_tab(pane, PanelKind::Cover));
+        assert!(!state.remove_tab(pane, PanelKind::NowPlaying));
     }
 
     #[test]

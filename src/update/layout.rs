@@ -42,7 +42,7 @@ use crate::{
 };
 
 /// What was on screen at one moment: the views drawn, and the panels that
-/// show the playing song (Now Playing, Cover, Visualizer, Lyrics). Taken
+/// show the playing song (Now Playing, Visualizer, Lyrics). Taken
 /// before a change so the change can load what it brought on screen
 /// ([`Nokkvi::came_on_screen_task`]).
 #[derive(Debug, Clone)]
@@ -56,9 +56,8 @@ pub(crate) struct OnScreen {
 }
 
 /// The panels that show the playing song, whole or one layer of it.
-const PLAYING_PANELS: [PanelKind; 4] = [
+const PLAYING_PANELS: [PanelKind; 3] = [
     PanelKind::NowPlaying,
-    PanelKind::Cover,
     PanelKind::Visualizer,
     PanelKind::Lyrics,
 ];
@@ -88,15 +87,15 @@ pub(crate) fn needs_a_drawn_list(action: HotkeyAction) -> bool {
 
 /// A surface that draws the playing song outside a view's own artwork panel:
 /// Theater Mode, and the pane layout's panels. Now Playing stacks the
-/// cover, the visualizer and the lyrics; Cover, Visualizer and Lyrics draw
-/// one layer each ([`Nokkvi::playing_panel`]). The Artwork pane is one
+/// cover, the visualizer and the lyrics (each layer that has a panel of
+/// its own draws there instead); Visualizer and Lyrics draw one layer each
+/// ([`Nokkvi::playing_panel`]). The Artwork pane is one
 /// while it shows the playing song ([`ArtSubject::Playing`]): it then
 /// stacks the three like Now Playing, after it in every host's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlayingSurface {
     Theater,
     NowPlaying,
-    Cover,
     Visualizer,
     Lyrics,
     Artwork,
@@ -108,7 +107,6 @@ impl PlayingSurface {
     pub(crate) const fn of_panel(kind: PanelKind) -> Option<Self> {
         match kind {
             PanelKind::NowPlaying => Some(Self::NowPlaying),
-            PanelKind::Cover => Some(Self::Cover),
             PanelKind::Visualizer => Some(Self::Visualizer),
             PanelKind::Lyrics => Some(Self::Lyrics),
             PanelKind::Artwork => Some(Self::Artwork),
@@ -128,7 +126,6 @@ impl PlayingSurface {
         match self {
             Self::Theater => None,
             Self::NowPlaying => Some(PanelKind::NowPlaying),
-            Self::Cover => Some(PanelKind::Cover),
             Self::Visualizer => Some(PanelKind::Visualizer),
             Self::Lyrics => Some(PanelKind::Lyrics),
             Self::Artwork => Some(PanelKind::Artwork),
@@ -138,10 +135,7 @@ impl PlayingSurface {
     /// Whether the surface ever shows the cover as a picture (the Lyrics
     /// panel's frosted backdrop aside).
     pub(crate) const fn shows_cover(self) -> bool {
-        matches!(
-            self,
-            Self::Theater | Self::NowPlaying | Self::Cover | Self::Artwork
-        )
+        matches!(self, Self::Theater | Self::NowPlaying | Self::Artwork)
     }
 }
 
@@ -463,7 +457,6 @@ impl Nokkvi {
             PanelKind::Main
             | PanelKind::View(_)
             | PanelKind::NowPlaying
-            | PanelKind::Cover
             | PanelKind::Visualizer
             | PanelKind::Lyrics
             | PanelKind::Artwork
@@ -690,8 +683,7 @@ impl Nokkvi {
     }
 
     /// Whether the side `kept` of a square lock may step aside: a single
-    /// pane showing the cover (Cover, Now Playing, Artwork; the lock is
-    /// theirs),
+    /// pane showing the cover (Now Playing, Artwork; the lock is theirs),
     /// with nothing docked on it that would go with it and no strip of
     /// tabs to leave unreachable. Anything else kept square gives way to
     /// the minimums like a pixel size.
@@ -701,7 +693,7 @@ impl Nokkvi {
         };
         let shows_cover = matches!(
             self.layout.grid.get(*pane),
-            Some(PanelKind::Cover | PanelKind::NowPlaying | PanelKind::Artwork)
+            Some(PanelKind::NowPlaying | PanelKind::Artwork)
         );
         shows_cover
             && self.layout.tabs(*pane).is_none()
@@ -1705,13 +1697,11 @@ impl Nokkvi {
     }
 
     /// Whether a panel shows the playing cover in a pane of its own (Now
-    /// Playing, Cover, or the Artwork pane while it shows the playing
-    /// song): the Lyrics panel then keeps its frosted copy of that cover
-    /// off the screen (`surface_cover`).
+    /// Playing, or the Artwork pane while it shows the playing song): the
+    /// Lyrics panel then keeps its frosted copy of that cover off the
+    /// screen (`surface_cover`).
     pub(crate) fn playing_cover_panel_on_screen(&self) -> bool {
-        self.now_playing_panel_on_screen()
-            || self.panel_on_screen(PanelKind::Cover)
-            || self.artwork_pane_shows_playing()
+        self.now_playing_panel_on_screen() || self.artwork_pane_shows_playing()
     }
 
     /// Whether the Artwork pane is drawn right now.
@@ -1815,7 +1805,7 @@ impl Nokkvi {
     /// queue once grew a second column whenever the window made it wide
     /// enough. The main pane follows the same rule so that a pane looks the
     /// same before and after it takes the main role
-    /// ([`Self::adopt_main_pane`]). A Now Playing or Cover panel needs
+    /// ([`Self::adopt_main_pane`]). A Now Playing panel needs
     /// another pane, so the queue never draws its panel beside one.
     pub(crate) fn queue_has_artwork_panel(&self) -> bool {
         !self.view_box(View::Queue).in_pane
@@ -2087,7 +2077,6 @@ impl Nokkvi {
                     .map(|region| (view_of(*pane_view), *region)),
                 PanelKind::Main
                 | PanelKind::NowPlaying
-                | PanelKind::Cover
                 | PanelKind::Visualizer
                 | PanelKind::Lyrics
                 | PanelKind::Artwork
@@ -2135,7 +2124,6 @@ impl Nokkvi {
             PanelKind::Main => Some(self.layout.main_view),
             PanelKind::View(pane_view) => Some(view_of(*pane_view)),
             PanelKind::NowPlaying
-            | PanelKind::Cover
             | PanelKind::Visualizer
             | PanelKind::Lyrics
             | PanelKind::Artwork
@@ -2261,7 +2249,7 @@ impl Nokkvi {
     /// before one that is only diagonal, then the nearest, then the one
     /// whose centre is nearest `from`'s, then reading order.
     ///
-    /// Panes with no list (Cover, Lyrics, Visualizer, Now Playing, an empty
+    /// Panes with no list (Now Playing, Lyrics, Visualizer, an empty
     /// pane) are never candidates and never in the way. `pane_grid`'s own
     /// `adjacent` is not used: it answers with the one pane touching the
     /// corner of `from`, so a walk along it runs along that edge only, and
@@ -2765,7 +2753,6 @@ impl Nokkvi {
                 }
                 PanelKind::Main
                 | PanelKind::NowPlaying
-                | PanelKind::Cover
                 | PanelKind::Visualizer
                 | PanelKind::Lyrics
                 | PanelKind::Artwork

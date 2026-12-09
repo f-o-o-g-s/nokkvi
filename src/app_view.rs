@@ -1353,7 +1353,7 @@ impl Nokkvi {
                 // gives them over a cover.
                 (over_art.map(|(viz, mode, _)| (viz, mode, 1.0)), boat)
             }
-            PlayingSurface::Cover | PlayingSurface::Lyrics => (None, None),
+            PlayingSurface::Lyrics => (None, None),
         };
         let entries = self.playing_panel_menu(surface, over_art.is_some());
         // Theater Mode's panel is alone on screen; the pane layout's can all
@@ -1395,7 +1395,6 @@ impl Nokkvi {
                 crate::app_message::TheaterMessage::Exit,
             )),
             PlayingSurface::NowPlaying
-            | PlayingSurface::Cover
             | PlayingSurface::Visualizer
             | PlayingSurface::Lyrics
             | PlayingSurface::Artwork => PanelMenuEntry::enter_theater(Message::Theater(
@@ -1435,7 +1434,7 @@ impl Nokkvi {
     /// sized by the shorter side. Theater Mode follows the artwork column's
     /// mode, as the queue's cover does; a pane of the pane layout follows
     /// the Cover Pane Fit setting, which is its own choice (the user who
-    /// hides the artwork column in the views can still fill a Cover pane).
+    /// hides the artwork column in the views can still fill a cover pane).
     pub(crate) fn playing_panel_shape(
         surface: PlayingSurface,
     ) -> crate::widgets::base_slot_list_layout::PanelShape {
@@ -1445,7 +1444,7 @@ impl Nokkvi {
         }
         match surface {
             PlayingSurface::Theater => PanelShape::FollowColumnMode,
-            PlayingSurface::NowPlaying | PlayingSurface::Cover | PlayingSurface::Artwork => {
+            PlayingSurface::NowPlaying | PlayingSurface::Artwork => {
                 PanelShape::CoverPane(crate::theme::cover_pane_fit())
             }
             // Never reached: these two always hide the cover.
@@ -1454,7 +1453,7 @@ impl Nokkvi {
     }
 
     /// The Cover Pane Fit choices for the right-click menu of a pane that
-    /// shows the cover (Cover, Now Playing), the one in force checked, each
+    /// shows the cover (Now Playing, Artwork), the one in force checked, each
     /// under the menu's own words for what it does to the picture. Which
     /// panes list them is `pane_setting_menu`'s to say.
     pub(crate) fn cover_fit_rows() -> Vec<crate::widgets::context_menu::PanelMenuEntry<Message>> {
@@ -1510,10 +1509,7 @@ impl Nokkvi {
                     Some("No lyrics showing for this song")
                 }
             }
-            PlayingSurface::Theater
-            | PlayingSurface::NowPlaying
-            | PlayingSurface::Cover
-            | PlayingSurface::Artwork => None,
+            PlayingSurface::Theater | PlayingSurface::NowPlaying | PlayingSurface::Artwork => None,
         }
     }
 

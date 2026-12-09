@@ -312,7 +312,6 @@ fn every_menu_divider_separates_two_groups() {
         for surface in [
             PlayingSurface::Theater,
             PlayingSurface::NowPlaying,
-            PlayingSurface::Cover,
             PlayingSurface::Visualizer,
             PlayingSurface::Lyrics,
         ] {

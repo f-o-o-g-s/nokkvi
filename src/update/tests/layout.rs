@@ -574,7 +574,7 @@ fn the_player_bar_is_not_split_into_a_full_layout() {
     let mut app = wide_app_with_layout(
         View::Albums,
         "row(50, col(50, main, tabs(queue, artists, songs, genres, playlists)), \
-         col(50, tabs(cover, lyrics, visualizer), tabs(track-info, radios)))",
+         col(50, tabs(now-playing, lyrics, visualizer), tabs(track-info, radios)))",
     );
     assert_eq!(app.layout.layout().leaves().len(), MAX_PANES - 1);
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
@@ -723,7 +723,7 @@ fn the_main_panes_panel_is_replaced_like_any_other() {
 #[test]
 fn closing_the_main_pane_hands_the_nav_to_a_pinned_views_pane() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = app_with_layout(View::Albums, "row(50, main, col(60, queue, cover))");
+    let mut app = app_with_layout(View::Albums, "row(50, main, col(60, queue, now-playing))");
 
     let _ = app.update(Message::Layout(LayoutMessage::Close(pane(
         &app,
@@ -731,7 +731,7 @@ fn closing_the_main_pane_hands_the_nav_to_a_pinned_views_pane() {
     ))));
 
     // The queue's pane is the main pane now, and still shows the queue.
-    assert_eq!(app.settings.pane_layout, "col(60, main, cover)");
+    assert_eq!(app.settings.pane_layout, "col(60, main, now-playing)");
     assert_eq!(app.layout.main_view, View::Queue);
     assert_eq!(app.current_view, View::Queue);
     assert!(app.view_on_screen(View::Queue));
@@ -783,7 +783,7 @@ fn closing_the_main_pane_moves_the_heirs_bar_and_sends_its_own_home() {
     // With another pane left, the heir's bar stays on the heir.
     let mut app = app_with_layout(
         View::Albums,
-        "row(50, over(main, nav), col(60, under(queue, player-bar), cover))",
+        "row(50, over(main, nav), col(60, under(queue, player-bar), now-playing))",
     );
     let _ = app.update(Message::Layout(LayoutMessage::Close(pane(
         &app,
@@ -791,7 +791,7 @@ fn closing_the_main_pane_moves_the_heirs_bar_and_sends_its_own_home() {
     ))));
     assert_eq!(
         app.settings.pane_layout,
-        "col(60, under(main, player-bar), cover)"
+        "col(60, under(main, player-bar), now-playing)"
     );
 }
 
@@ -801,8 +801,8 @@ fn the_main_pane_closes_like_any_other_when_no_pane_could_take_the_nav() {
     // No pinned view at all, then one only behind a tab.
     for (spec, left) in [
         (
-            "row(50, main, col(50, cover, lyrics))",
-            "col(50, cover, lyrics)",
+            "row(50, main, col(50, now-playing, lyrics))",
+            "col(50, now-playing, lyrics)",
         ),
         ("row(50, main, tabs(lyrics, queue))", "tabs(lyrics, queue)"),
     ] {
@@ -1211,11 +1211,11 @@ fn the_queues_panel_coming_up_under_a_queue_that_stayed_on_screen_asks_for_the_l
     assert!(app.lyrics.load_epoch.current() > asked);
 
     // The other pane closing leaves the queue the only pane: the same.
-    let mut app = app_with_layout(View::Queue, "row(50, cover, queue)");
+    let mut app = app_with_layout(View::Queue, "row(50, now-playing, queue)");
     app.settings.lyrics_mode = LyricsMode::On;
     app.scrobble.current_song_id = Some("s1".to_string());
     let asked = app.lyrics.load_epoch.current();
-    let cover = pane(&app, PanelKind::Cover);
+    let cover = pane(&app, PanelKind::NowPlaying);
     let _ = app.update(Message::Layout(LayoutMessage::Close(cover)));
     assert!(app.on_screen().queue_panel);
     assert!(app.lyrics.load_epoch.current() > asked);
@@ -1395,7 +1395,6 @@ fn the_queue_draws_no_artwork_beside_a_playing_panel() {
     use crate::update::layout::OverCoverHost;
 
     for spec in [
-        "row(50, main, cover)",
         "row(50, main, now-playing)",
         "row(50, main, visualizer)",
         "row(50, main, lyrics)",
@@ -1403,9 +1402,12 @@ fn the_queue_draws_no_artwork_beside_a_playing_panel() {
         let app = app_with_layout(View::Queue, spec);
         assert!(!app.queue_chrome_inputs().show_artwork, "{spec}");
     }
-    // With no cover of its own the queue hosts no visualizer either, and
-    // beside a Cover panel nobody else is there to yield to.
-    let app = app_with_layout(View::Queue, "row(50, main, cover)");
+    // With no cover of its own the queue hosts no visualizer either: beside
+    // Now Playing that panel has it, and beside a Lyrics panel nobody does,
+    // so there is no one for the queue to yield to.
+    let app = app_with_layout(View::Queue, "row(50, main, now-playing)");
+    assert!(app.over_cover_yields(OverCoverHost::Queue));
+    let app = app_with_layout(View::Queue, "row(50, main, lyrics)");
     assert!(!app.over_cover_yields(OverCoverHost::Queue));
 }
 
@@ -1416,10 +1418,13 @@ fn each_surface_shows_only_its_own_layers() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let app = app_with_layout(
         View::Albums,
-        "row(50, main, col(30, cover, col(50, lyrics, visualizer)))",
+        "row(50, main, col(30, now-playing, col(50, lyrics, visualizer)))",
     );
-    // The Cover panel always shows a cover; the other two never do.
-    assert!(!crate::Nokkvi::playing_cover_hidden(PlayingSurface::Cover));
+    // Now Playing shows the cover (Cover Art is on); the other two never
+    // do.
+    assert!(!crate::Nokkvi::playing_cover_hidden(
+        PlayingSurface::NowPlaying
+    ));
     assert!(crate::Nokkvi::playing_cover_hidden(
         PlayingSurface::Visualizer
     ));
@@ -1427,7 +1432,7 @@ fn each_surface_shows_only_its_own_layers() {
     // Nothing plays: no lyrics anywhere, and no picture under the two
     // panels that have no cover.
     assert!(app.playing_lyrics(PlayingSurface::Lyrics).is_none());
-    assert!(app.playing_lyrics(PlayingSurface::Cover).is_none());
+    assert!(app.playing_lyrics(PlayingSurface::NowPlaying).is_none());
     assert!(app.playing_lyrics(PlayingSurface::Visualizer).is_none());
     assert!(app.surface_cover(PlayingSurface::Visualizer).is_none());
     assert!(app.surface_cover(PlayingSurface::Lyrics).is_none());
@@ -1464,8 +1469,7 @@ fn an_empty_visualizer_or_lyrics_pane_says_why() {
         app.playing_panel_hint(PlayingSurface::Lyrics),
         Some("Stations have no lyrics")
     );
-    // The cover and the combined panel never need one.
-    assert_eq!(app.playing_panel_hint(PlayingSurface::Cover), None);
+    // Now Playing never needs one.
     assert_eq!(app.playing_panel_hint(PlayingSurface::NowPlaying), None);
 }
 
@@ -1479,7 +1483,11 @@ fn the_stage_layout_gives_each_layer_a_pane() {
     let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("stage")));
 
     assert!(app.layout_active());
-    for kind in [PanelKind::Cover, PanelKind::Lyrics, PanelKind::Visualizer] {
+    for kind in [
+        PanelKind::NowPlaying,
+        PanelKind::Lyrics,
+        PanelKind::Visualizer,
+    ] {
         assert!(app.panel_on_screen(kind), "{kind:?}");
     }
     assert!(app.view_on_screen(View::Queue));
@@ -2240,12 +2248,12 @@ fn closing_the_pane_a_bar_is_docked_on_sends_the_bar_back() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with_layout(
         View::Albums,
-        "row(50, main, col(50, cover, under(queue, player-bar)))",
+        "row(50, main, col(50, now-playing, under(queue, player-bar)))",
     );
 
     let _ = app.update(Message::Layout(LayoutMessage::Close(pane(&app, QUEUE))));
 
-    assert_eq!(app.settings.pane_layout, "row(50, main, cover)");
+    assert_eq!(app.settings.pane_layout, "row(50, main, now-playing)");
     assert!(app.chrome_at_home());
 }
 
@@ -2586,18 +2594,18 @@ fn the_sidebar_follows_its_pane_and_goes_back_when_the_pane_closes() {
     with_side_nav(|| {
         let mut app = app_with_layout(
             View::Albums,
-            "row(50, main, col(50, cover, left(queue, side-nav)))",
+            "row(50, main, col(50, now-playing, left(queue, side-nav)))",
         );
         let queue = pane(&app, QUEUE);
 
         let _ = app.update(Message::Layout(LayoutMessage::SetPanel(queue, ALBUMS)));
         assert_eq!(
             app.settings.pane_layout,
-            "row(50, main, col(50, cover, left(albums, side-nav)))"
+            "row(50, main, col(50, now-playing, left(albums, side-nav)))"
         );
 
         let _ = app.update(Message::Layout(LayoutMessage::Close(queue)));
-        assert_eq!(app.settings.pane_layout, "row(50, main, cover)");
+        assert_eq!(app.settings.pane_layout, "row(50, main, now-playing)");
         assert_eq!(
             app.side_nav_place(),
             Some(SideNavPlace::Window(SideEdge::Left))
@@ -2619,7 +2627,7 @@ fn the_layout_report_names_the_sidebars_side() {
 // Tabs: several panels sharing one pane
 // ============================================================================
 
-const STACK: &str = "row(50, main, tabs(lyrics, cover, albums))";
+const STACK: &str = "row(50, main, tabs(lyrics, now-playing, albums))";
 
 fn show_tab(app: &mut crate::Nokkvi, kind: PanelKind) {
     let pane = pane(app, kind);
@@ -2632,13 +2640,13 @@ fn only_the_tab_that_is_up_is_on_screen() {
     let app = app_with_layout(View::Artists, STACK);
 
     assert!(app.panel_on_screen(PanelKind::Lyrics));
-    assert!(!app.panel_on_screen(PanelKind::Cover));
+    assert!(!app.panel_on_screen(PanelKind::NowPlaying));
     assert!(!app.playing_cover_panel_on_screen());
     assert!(!app.view_on_screen(View::Albums));
     assert_eq!(app.views_on_screen(), vec![View::Artists]);
     // The three share one pane, and it gives its strip of tabs a row.
     let stack = pane(&app, PanelKind::Lyrics);
-    assert_eq!(pane(&app, PanelKind::Cover), stack);
+    assert_eq!(pane(&app, PanelKind::NowPlaying), stack);
     assert_eq!(pane(&app, ALBUMS), stack);
     let plain = app_with_layout(View::Artists, "row(50, main, albums)");
     assert_eq!(
@@ -2658,13 +2666,13 @@ fn a_tab_comes_up_and_the_one_it_covers_leaves_the_screen() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with_layout(View::Artists, STACK);
 
-    show_tab(&mut app, PanelKind::Cover);
+    show_tab(&mut app, PanelKind::NowPlaying);
 
-    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert!(app.panel_on_screen(PanelKind::NowPlaying));
     assert!(!app.panel_on_screen(PanelKind::Lyrics));
     assert_eq!(
         app.settings.pane_layout,
-        "row(50, main, tabs(lyrics, *cover, albums))"
+        "row(50, main, tabs(lyrics, *now-playing, albums))"
     );
     // The keyboard stays where it was: the cover takes none.
     assert_eq!(app.current_view, View::Artists);
@@ -2700,7 +2708,7 @@ fn a_switch_to_a_view_behind_a_tab_brings_its_tab_up() {
     assert_eq!(app.layout.main_view, View::Artists);
     assert_eq!(
         app.settings.pane_layout,
-        "row(50, main, tabs(lyrics, cover, *albums))"
+        "row(50, main, tabs(lyrics, now-playing, *albums))"
     );
 }
 
@@ -2744,20 +2752,20 @@ fn the_editor_adds_a_tab_to_a_pane() {
 
     let _ = app.update(Message::Layout(LayoutMessage::AddTab(
         lyrics,
-        PanelKind::Cover,
+        PanelKind::NowPlaying,
     )));
     assert_eq!(app.layout.adding_tab, None);
     assert_eq!(
         app.settings.pane_layout,
-        "row(50, main, tabs(lyrics, *cover))"
+        "row(50, main, tabs(lyrics, *now-playing))"
     );
-    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert!(app.panel_on_screen(PanelKind::NowPlaying));
 
     // A view as a tab comes up with the keyboard.
     let _ = app.update(Message::Layout(LayoutMessage::AddTab(lyrics, ALBUMS)));
     assert_eq!(
         app.settings.pane_layout,
-        "row(50, main, tabs(lyrics, cover, *albums))"
+        "row(50, main, tabs(lyrics, now-playing, *albums))"
     );
     assert_eq!(app.current_view, View::Albums);
 }
@@ -2765,14 +2773,14 @@ fn the_editor_adds_a_tab_to_a_pane() {
 #[test]
 fn a_tab_is_refused_where_it_cannot_go() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = app_with_layout(View::Artists, "row(50, main, col(50, lyrics, cover))");
+    let mut app = app_with_layout(View::Artists, "row(50, main, col(50, lyrics, now-playing))");
     let toasts = app.toast.toasts.len();
 
     // A panel the layout already holds.
     let lyrics = pane(&app, PanelKind::Lyrics);
     let _ = app.update(Message::Layout(LayoutMessage::AddTab(
         lyrics,
-        PanelKind::Cover,
+        PanelKind::NowPlaying,
     )));
     assert_eq!(app.toast.toasts.len(), toasts + 1);
     // The main view keeps its pane to itself, and an empty pane is no tab.
@@ -2788,7 +2796,7 @@ fn a_tab_is_refused_where_it_cannot_go() {
 
     assert_eq!(
         app.settings.pane_layout,
-        "row(50, main, col(50, lyrics, cover))"
+        "row(50, main, col(50, lyrics, now-playing))"
     );
     assert!(app.layout.stacks.is_empty());
 }
@@ -2798,7 +2806,7 @@ fn removing_tabs_leaves_a_plain_pane_and_keeps_its_bar() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with_layout(
         View::Artists,
-        "row(50, main, under(tabs(lyrics, cover, albums), player-bar))",
+        "row(50, main, under(tabs(lyrics, now-playing, albums), player-bar))",
     );
     let stack = pane(&app, PanelKind::Lyrics);
 
@@ -2809,14 +2817,14 @@ fn removing_tabs_leaves_a_plain_pane_and_keeps_its_bar() {
     )));
     assert_eq!(
         app.settings.pane_layout,
-        "row(50, main, under(tabs(cover, albums), player-bar))"
+        "row(50, main, under(tabs(now-playing, albums), player-bar))"
     );
-    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert!(app.panel_on_screen(PanelKind::NowPlaying));
 
     let _ = app.update(Message::Layout(LayoutMessage::RemoveTab(stack, ALBUMS)));
     assert_eq!(
         app.settings.pane_layout,
-        "row(50, main, under(cover, player-bar))"
+        "row(50, main, under(now-playing, player-bar))"
     );
     assert!(app.layout.stacks.is_empty());
 }
@@ -2827,7 +2835,7 @@ fn a_stack_goes_with_its_pane_and_follows_it_when_dragged() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with_layout(
         View::Artists,
-        "row(50, main, col(50, queue, tabs(lyrics, cover)))",
+        "row(50, main, col(50, queue, tabs(lyrics, now-playing)))",
     );
     let stack = pane(&app, PanelKind::Lyrics);
     let queue = pane(&app, QUEUE);
@@ -2841,7 +2849,7 @@ fn a_stack_goes_with_its_pane_and_follows_it_when_dragged() {
     )));
     assert_eq!(
         app.settings.pane_layout,
-        "row(50, main, col(50, tabs(lyrics, cover), queue))"
+        "row(50, main, col(50, tabs(lyrics, now-playing), queue))"
     );
 
     // "Choose another panel" starts the pane over; closing it drops it.
@@ -2866,14 +2874,14 @@ fn a_stack_goes_with_its_pane_and_follows_it_when_dragged() {
 #[test]
 fn the_layout_report_lists_a_panes_tabs() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let app = app_with_layout(View::Artists, "row(50, main, tabs(lyrics, *cover))");
+    let app = app_with_layout(View::Artists, "row(50, main, tabs(lyrics, *now-playing))");
 
     let report = app.pane_layout_json();
 
     let panes = report["panes"].as_array().expect("panes");
-    assert_eq!(panes[1]["panel"], "cover");
+    assert_eq!(panes[1]["panel"], "now-playing");
     assert_eq!(panes[1]["tabs"][0], "lyrics");
-    assert_eq!(panes[1]["tabs"][1], "cover");
+    assert_eq!(panes[1]["tabs"][1], "now-playing");
     assert!(panes[0]["tabs"].is_null());
 }
 
@@ -2887,7 +2895,7 @@ fn the_tab_keys_step_through_a_panes_tabs_and_wrap() {
     // The keyboard is in the main pane, which has no tabs: the one pane
     // that has them is stepped.
     let _ = app.update(next());
-    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert!(app.panel_on_screen(PanelKind::NowPlaying));
     let _ = app.update(next());
     // A view tab takes the keyboard, and the keys keep stepping its pane.
     assert_eq!(app.current_view, View::Albums);
@@ -2899,7 +2907,7 @@ fn the_tab_keys_step_through_a_panes_tabs_and_wrap() {
     let _ = app.update(prev());
     assert_eq!(
         app.settings.pane_layout,
-        "row(50, main, tabs(lyrics, *cover, albums))"
+        "row(50, main, tabs(lyrics, *now-playing, albums))"
     );
 }
 
@@ -2908,20 +2916,20 @@ fn the_tab_keys_stay_with_the_pane_whose_tabs_were_used_last() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with_layout(
         View::Artists,
-        "row(40, main, col(50, tabs(lyrics, cover), tabs(visualizer, queue)))",
+        "row(40, main, col(50, tabs(lyrics, now-playing), tabs(visualizer, queue)))",
     );
     let next = || Message::Layout(LayoutMessage::CycleTab(true));
 
     // The first pane with tabs in reading order, to begin with.
     let _ = app.update(next());
-    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert!(app.panel_on_screen(PanelKind::NowPlaying));
     // A tab picked in the other pane by hand: the keys follow.
     show_tab(&mut app, QUEUE);
     assert_eq!(app.current_view, View::Queue);
     let _ = app.update(next());
     assert!(app.panel_on_screen(PanelKind::Visualizer));
     assert!(
-        app.panel_on_screen(PanelKind::Cover),
+        app.panel_on_screen(PanelKind::NowPlaying),
         "the first pane is left alone"
     );
     let _ = app.update(next());
@@ -2978,7 +2986,7 @@ fn a_pane_with_a_bar_dropped_into_a_short_slot_gets_the_room_it_needs() {
     // carries the player bar and its strip of tabs.
     let mut app = app_with_layout(
         View::Artists,
-        "row(50, main, col(24, queue, under(tabs(lyrics, cover), player-bar)))",
+        "row(50, main, col(24, queue, under(tabs(lyrics, now-playing), player-bar)))",
     );
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
     let toasts = app.toast.toasts.len();
@@ -2996,7 +3004,7 @@ fn a_pane_with_a_bar_dropped_into_a_short_slot_gets_the_room_it_needs() {
     // (this once made the whole grid disappear under the open editor).
     assert_eq!(
         app.settings.pane_layout,
-        "row(50, main, col(24, under(tabs(lyrics, cover), player-bar), queue))"
+        "row(50, main, col(24, under(tabs(lyrics, now-playing), player-bar), queue))"
     );
     assert_eq!(app.toast.toasts.len(), toasts);
     assert!(app.layout_active());
@@ -3042,7 +3050,7 @@ fn closing_a_pane_is_refused_when_its_bar_would_squeeze_the_others() {
     // the bar would take its height from that pane too.
     let mut app = app_with_layout(
         View::Artists,
-        "col(55, row(50, main, under(queue, player-bar)), over(tabs(lyrics, cover), nav))",
+        "col(55, row(50, main, under(queue, player-bar)), over(tabs(lyrics, now-playing), nav))",
     );
     // Ten pixels short of two minimum panes once the bar is docked along
     // the window's edge again.
@@ -3075,13 +3083,13 @@ fn a_tab_added_to_a_tight_pane_gets_its_strip_a_row() {
 
     let _ = app.update(Message::Layout(LayoutMessage::AddTab(
         lyrics,
-        PanelKind::Cover,
+        PanelKind::NowPlaying,
     )));
 
     assert_eq!(app.toast.toasts.len(), toasts);
     assert_eq!(
         app.settings.pane_layout,
-        "col(76, main, under(tabs(lyrics, *cover), player-bar))"
+        "col(76, main, under(tabs(lyrics, *now-playing), player-bar))"
     );
     let after = app.layout.regions(app.layout_grid_size())[&lyrics].height;
     assert_eq!(after, 96.0 + TAB_STRIP_HEIGHT + bar);
@@ -3109,7 +3117,7 @@ fn a_layout_never_holds_more_panels_than_a_saved_one_may() {
     let mut app = app_with_layout(
         View::Artists,
         "row(30, main, row(50, col(50, empty, col(50, empty, empty)), \
-         col(50, empty, tabs(lyrics, cover, visualizer, queue, albums, songs))))",
+         col(50, empty, tabs(lyrics, now-playing, visualizer, queue, albums, songs))))",
     );
     let _ = app.handle_window_resized(2400.0, 1600.0);
     assert_eq!(app.layout.layout().leaves().len(), MAX_PANES - 1);
@@ -3176,14 +3184,14 @@ fn a_cover_pane_follows_the_cover_pane_fit_and_theater_the_artwork_column() {
 
     let shape = crate::Nokkvi::playing_panel_shape;
     let shapes = [
-        shape(PlayingSurface::Cover),
         shape(PlayingSurface::NowPlaying),
+        shape(PlayingSurface::Artwork),
         shape(PlayingSurface::Theater),
         shape(PlayingSurface::Lyrics),
     ];
     // Each pane that shows the cover lists the three fits, the one in force
     // checked; the others' menus do not.
-    let entries = cover_fit_rows(PlayingSurface::Cover);
+    let entries = cover_fit_rows(PlayingSurface::NowPlaying);
     use crate::widgets::context_menu::{PanelMenuLead, PanelMenuMark};
     let checked: Vec<bool> = entries
         .iter()
@@ -3201,7 +3209,6 @@ fn a_cover_pane_follows_the_cover_pane_fit_and_theater_the_artwork_column() {
     crate::theme::set_artwork_cover(ArtworkCover::HideEverywhere);
     let hidden = (
         cover_fit_rows(PlayingSurface::NowPlaying).len(),
-        cover_fit_rows(PlayingSurface::Cover).len(),
         shape(PlayingSurface::NowPlaying),
     );
 
@@ -3230,8 +3237,7 @@ fn a_cover_pane_follows_the_cover_pane_fit_and_theater_the_artwork_column() {
         ]
     );
     assert_eq!(others, [0, 0, 0]);
-    // The Cover pane exists to show the cover and never hides it.
-    assert_eq!(hidden, (0, 3, PanelShape::Fill));
+    assert_eq!(hidden, (0, PanelShape::Fill));
 }
 
 #[test]
@@ -3241,7 +3247,7 @@ fn the_covers_menu_sends_its_fit() {
     use crate::update::layout::PlayingSurface;
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     use crate::update::pane_settings::{PaneSetting, PaneSettingValue};
-    let entries = cover_fit_rows(PlayingSurface::Cover);
+    let entries = cover_fit_rows(PlayingSurface::NowPlaying);
     // Each row sends its fit under the Settings row's word for it, which is
     // what the Settings row's own write carries.
     let sent: Vec<CoverPaneFit> = entries
@@ -3277,7 +3283,7 @@ fn focus_reaches_a_view_further_down_the_next_column() {
     // and shows no list; the list is at the bottom of that column.
     let mut app = app_with_layout(
         View::Queue,
-        "row(64, over(main, player-bar), col(48, cover, col(40, lyrics, tabs(visualizer, *songs))))",
+        "row(64, over(main, player-bar), col(48, now-playing, col(40, lyrics, tabs(visualizer, *songs))))",
     );
     assert_eq!(app.current_view, View::Queue);
 
@@ -3325,7 +3331,7 @@ fn focus_reaches_a_pane_that_is_only_diagonal() {
     // list is straight below or straight right of it.
     let mut app = app_with_layout(
         View::Albums,
-        "col(50, row(50, main, cover), row(50, lyrics, queue))",
+        "col(50, row(50, main, now-playing), row(50, lyrics, queue))",
     );
 
     focus(&mut app, Direction::Down);
@@ -3447,7 +3453,10 @@ fn a_held_pane_is_drawn_by_the_overlay_from_the_press_on() {
 
 #[test]
 fn the_track_info_panel_shows_the_playing_song_and_its_format() {
-    let mut app = app_with_layout(View::Albums, "row(60, main, col(30, track-info, cover))");
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(60, main, col(30, track-info, now-playing))",
+    );
     // Nothing loaded: the app's own placeholder title, and no format.
     let idle = app.track_info_lines().expect("the placeholder title");
     assert_eq!(idle.first, app.playback.title);
@@ -3486,7 +3495,10 @@ fn the_track_info_panel_lists_details_only_in_a_pane_with_room_for_them() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     // Half the height of the column beside the main view: room for the
     // heading and a table.
-    let app = app_with_layout(View::Albums, "row(60, main, col(50, track-info, cover))");
+    let app = app_with_layout(
+        View::Albums,
+        "row(60, main, col(50, track-info, now-playing))",
+    );
     assert!(app.track_info_lists_details());
 
     // The owner's row beside the player bar: the heading alone.
@@ -3496,7 +3508,7 @@ fn the_track_info_panel_lists_details_only_in_a_pane_with_room_for_them() {
 
     // Nor where the panel is not drawn: behind another tab, behind
     // Settings, in Theater Mode.
-    let mut tabbed = app_with_layout(View::Albums, "row(60, main, tabs(cover, track-info))");
+    let mut tabbed = app_with_layout(View::Albums, "row(60, main, tabs(now-playing, track-info))");
     assert!(!tabbed.track_info_lists_details());
     show_tab(&mut tabbed, PanelKind::TrackInfo);
     assert!(tabbed.track_info_lists_details());
@@ -3509,7 +3521,10 @@ fn the_track_info_panel_lists_details_only_in_a_pane_with_room_for_them() {
 #[test]
 fn the_track_info_table_is_the_songs_get_info_less_its_heading() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = app_with_layout(View::Albums, "row(60, main, col(50, track-info, cover))");
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(60, main, col(50, track-info, now-playing))",
+    );
     app.playback.title = "Calais Ferryport".to_string();
     app.scrobble.current_song_id = Some("song-1".to_string());
     assert_eq!(app.track_info_song(), Some("song-1"));
@@ -3571,7 +3586,10 @@ fn the_track_info_table_is_the_songs_get_info_less_its_heading() {
 #[test]
 fn a_station_lists_its_stream_under_the_heading() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = app_with_layout(View::Albums, "row(60, main, col(50, track-info, cover))");
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(60, main, col(50, track-info, now-playing))",
+    );
     seed_radio_playback(&mut app);
     app.playback.format_suffix = "mp3".to_string();
     app.playback.bitrate = 128;
@@ -3587,7 +3605,10 @@ fn a_station_lists_its_stream_under_the_heading() {
 #[test]
 fn the_track_info_tick_asks_nothing_without_a_session() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = app_with_layout(View::Albums, "row(60, main, col(50, track-info, cover))");
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(60, main, col(50, track-info, now-playing))",
+    );
     app.playback.title = "Calais Ferryport".to_string();
     app.scrobble.current_song_id = Some("song-1".to_string());
     // No backend (the test app has none): nothing is claimed, so the first
@@ -3643,7 +3664,7 @@ fn the_editor_opens_on_a_layout_with_no_room_to_spare_for_its_chrome() {
 #[test]
 fn the_editor_opens_in_a_window_too_small_for_the_panes() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = app_with_layout(View::Albums, "row(50, main, row(50, queue, cover))");
+    let mut app = app_with_layout(View::Albums, "row(50, main, row(50, queue, now-playing))");
     let _ = app.handle_window_resized(420.0, 500.0);
     assert!(!app.layout_fits());
     assert!(!app.layout_active(), "the focused view fills the window");
@@ -3656,7 +3677,7 @@ fn the_editor_opens_in_a_window_too_small_for_the_panes() {
     assert!(app.layout_active());
     let _ = app.update(Message::Layout(LayoutMessage::Close(pane(
         &app,
-        PanelKind::Cover,
+        PanelKind::NowPlaying,
     ))));
     assert_eq!(app.settings.pane_layout, "row(50, main, queue)");
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
@@ -4063,7 +4084,7 @@ fn the_blank_layout_is_one_empty_pane_with_no_view_drawn() {
 
 #[test]
 fn the_main_view_goes_into_a_pane_of_a_layout_without_one() {
-    let mut app = app_with_layout(View::Albums, "row(50, empty, cover)");
+    let mut app = app_with_layout(View::Albums, "row(50, empty, now-playing)");
     assert!(!app.layout.has_main());
     let empty = pane(&app, PanelKind::Empty);
 
@@ -4072,17 +4093,17 @@ fn the_main_view_goes_into_a_pane_of_a_layout_without_one() {
         PanelKind::Main,
     )));
 
-    assert_eq!(app.layout.layout().to_spec(), "row(50, main, cover)");
+    assert_eq!(app.layout.layout().to_spec(), "row(50, main, now-playing)");
     assert!(app.view_on_screen(View::Albums));
     assert!(app.keyboard_has_list());
     assert_eq!(app.focused_pane(), Some(pane(&app, PanelKind::Main)));
     // A second one is refused, and it is never a tab.
-    let cover = pane(&app, PanelKind::Cover);
+    let cover = pane(&app, PanelKind::NowPlaying);
     let _ = app.update(Message::Layout(LayoutMessage::AddTab(
         cover,
         PanelKind::Main,
     )));
-    assert_eq!(app.layout.layout().to_spec(), "row(50, main, cover)");
+    assert_eq!(app.layout.layout().to_spec(), "row(50, main, now-playing)");
 }
 
 #[test]
@@ -4115,7 +4136,7 @@ fn one_pinned_view_alone_is_drawn_as_a_pane_that_fills_the_window() {
 
 #[test]
 fn a_nav_tab_opens_its_view_over_a_layout_without_a_main_pane() {
-    let mut app = app_with_layout(View::Albums, "row(50, cover, lyrics)");
+    let mut app = app_with_layout(View::Albums, "row(50, now-playing, lyrics)");
     assert!(app.layout_active());
     assert!(!app.main_view_zoomed());
 
@@ -4126,7 +4147,7 @@ fn a_nav_tab_opens_its_view_over_a_layout_without_a_main_pane() {
     assert_eq!(app.views_on_screen(), vec![View::Artists]);
     assert_eq!(app.view_box(View::Artists), app.full_content_box());
     assert!(app.keyboard_has_list());
-    assert!(!app.panel_on_screen(PanelKind::Cover));
+    assert!(!app.panel_on_screen(PanelKind::NowPlaying));
 
     // Another tab swaps the view; the same tab again gives the panes back.
     let _ = app.handle_switch_view(View::Songs);
@@ -4135,7 +4156,7 @@ fn a_nav_tab_opens_its_view_over_a_layout_without_a_main_pane() {
     let _ = app.handle_switch_view(View::Songs);
     assert!(!app.main_view_zoomed());
     assert!(app.layout_active());
-    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert!(app.panel_on_screen(PanelKind::NowPlaying));
     assert!(app.views_on_screen().is_empty());
 }
 
@@ -4143,7 +4164,7 @@ fn a_nav_tab_opens_its_view_over_a_layout_without_a_main_pane() {
 fn a_pinned_view_takes_the_keyboard_from_a_view_opened_over_the_panes() {
     // The queue shares its pane with a tab, so that pane cannot become the
     // main pane (which keeps a pane to itself): the view opens over them.
-    let mut app = app_with_layout(View::Albums, "row(50, tabs(queue, songs), cover)");
+    let mut app = app_with_layout(View::Albums, "row(50, tabs(queue, songs), now-playing)");
     // No main pane: the keyboard starts on the list that is drawn.
     assert_eq!(app.current_view, View::Queue);
     assert!(app.keyboard_has_list());
@@ -4162,7 +4183,7 @@ fn a_pinned_view_takes_the_keyboard_from_a_view_opened_over_the_panes() {
 
 #[test]
 fn escape_gives_the_panes_back_once_the_view_has_nothing_left_to_back_out_of() {
-    let mut app = app_with_layout(View::Albums, "row(50, tabs(queue, songs), cover)");
+    let mut app = app_with_layout(View::Albums, "row(50, tabs(queue, songs), now-playing)");
     let _ = app.handle_switch_view(View::Albums);
     app.albums_page.common.search_input_focused = true;
     assert!(app.main_view_zoomed());
@@ -4200,7 +4221,7 @@ fn a_layout_without_a_main_pane_can_show_every_view() {
 #[test]
 fn settings_gives_back_what_a_layout_without_a_main_pane_showed() {
     // The panes, with no view among them.
-    let mut app = app_with_layout(View::Albums, "row(50, cover, lyrics)");
+    let mut app = app_with_layout(View::Albums, "row(50, now-playing, lyrics)");
     let _ = app.handle_switch_view(View::Settings);
     assert!(!app.layout_active());
     let _ = app.handle_close_settings();
@@ -4227,7 +4248,7 @@ fn settings_gives_back_what_a_layout_without_a_main_pane_showed() {
 
 #[test]
 fn the_layout_editor_opens_on_the_panes_under_a_view_opened_over_them() {
-    let mut app = app_with_layout(View::Albums, "row(50, cover, lyrics)");
+    let mut app = app_with_layout(View::Albums, "row(50, now-playing, lyrics)");
     let _ = app.handle_switch_view(View::Artists);
     assert!(!app.layout_active());
 
@@ -4243,7 +4264,7 @@ fn the_layout_editor_opens_on_the_panes_under_a_view_opened_over_them() {
 
 #[test]
 fn a_window_too_small_for_the_panes_shows_the_focused_view() {
-    let mut app = app_with_layout(View::Albums, "row(50, cover, lyrics)");
+    let mut app = app_with_layout(View::Albums, "row(50, now-playing, lyrics)");
     let _ = app.handle_window_resized(200.0, 200.0);
 
     assert!(!app.layout_active());
@@ -4268,7 +4289,7 @@ fn list_keys_do_nothing_while_no_pane_shows_a_view() {
     assert!(app.albums_page.common.search_input_focused);
 
     // With the panes up and no view among them, it is answered idle.
-    let mut app = app_with_layout(View::Albums, "row(50, cover, lyrics)");
+    let mut app = app_with_layout(View::Albums, "row(50, now-playing, lyrics)");
     assert!(!app.keyboard_has_list());
     for twin in [
         HotkeyAction::SlotListDown,
@@ -4389,7 +4410,10 @@ fn a_navigation_pane_lights_nothing_while_no_pane_shows_a_view() {
     // which the whole test binary reads.
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let _nav = NavGuard::shipped();
-    let app = app_with_layout(View::Albums, "row(20, navigation, col(50, cover, lyrics))");
+    let app = app_with_layout(
+        View::Albums,
+        "row(20, navigation, col(50, now-playing, lyrics))",
+    );
     assert!(!app.keyboard_has_list());
     assert!(nav_pane_labels(&app).iter().all(|(_, active)| !active));
 }
@@ -4414,7 +4438,10 @@ fn a_press_on_a_navigation_pane_item_switches_the_view() {
     assert!(app.layout_active());
 
     // Without one it opens over the panes, and Harbour's item works too.
-    let mut app = app_with_layout(View::Albums, "row(20, navigation, col(50, cover, lyrics))");
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(20, navigation, col(50, now-playing, lyrics))",
+    );
     let item = app
         .navigation_pane_items()
         .into_iter()
@@ -4825,7 +4852,7 @@ fn saving_under_a_taken_name_updates_it_and_a_refused_name_saves_nothing() {
     assert_eq!(
         app.layout_named("stage").map(|layout| layout.panes_spec()),
         Ok(
-            "col(72, row(22, col(42, cover, queue), row(64, main, lyrics)), visualizer)"
+            "col(72, row(22, col(42, now-playing, queue), row(64, main, lyrics)), visualizer)"
                 .to_string()
         )
     );
@@ -4837,8 +4864,8 @@ fn a_saved_layout_brings_its_bars_back_with_it() {
     let spec = "row(60, main, under(queue, player-bar))";
     let mut app = app_with_layout(View::Albums, spec);
     let _ = app.save_layout_as("Bar on the queue");
-    let _ = load_layout(&mut app, "row(50, main, cover)");
-    assert_eq!(app.layout.layout().to_spec(), "row(50, main, cover)");
+    let _ = load_layout(&mut app, "row(50, main, now-playing)");
+    assert_eq!(app.layout.layout().to_spec(), "row(50, main, now-playing)");
 
     let _ = app.update(Message::Layout(LayoutMessage::ApplySaved(
         "Bar on the queue".to_string(),
@@ -4932,7 +4959,7 @@ fn resize_and_settle(app: &mut crate::Nokkvi, width: f32, height: f32) {
 
 #[test]
 fn a_rule_puts_its_layout_on_screen_and_the_old_one_comes_back() {
-    let base = "row(60, main, col(50, cover, queue))";
+    let base = "row(60, main, col(50, now-playing, queue))";
     let mut app = app_with_width_rule(base);
     app.settings.pane_layout = base.to_string();
     app.layout.saved_spec = base.to_string();
@@ -4967,7 +4994,7 @@ fn a_view_opened_under_a_rules_layout_leaves_the_rule_in_force() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let _nav = NavGuard::shipped();
     // The rule's layout has no main pane; the user's own does.
-    let base = "row(60, main, col(50, cover, queue))";
+    let base = "row(60, main, col(50, now-playing, queue))";
     let mut app = app_with_layout(View::Albums, base);
     app.settings.saved_layouts = vec!["Narrow: col(10, navigation, queue)".to_string()];
     app.settings.layout_rules = vec!["w<=900: Narrow".to_string()];
@@ -4992,13 +5019,13 @@ fn a_view_opened_under_a_rules_layout_leaves_the_rule_in_force() {
 
 #[test]
 fn the_rules_wait_for_the_layout_editor_to_close() {
-    let mut app = app_with_width_rule("row(60, main, col(50, cover, queue))");
+    let mut app = app_with_width_rule("row(60, main, col(50, now-playing, queue))");
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
     resize_and_settle(&mut app, 880.0, 900.0);
     assert_eq!(app.layout.auto.active, None);
     assert_eq!(
         app.layout.layout().to_spec(),
-        "row(60, main, col(50, cover, queue))"
+        "row(60, main, col(50, now-playing, queue))"
     );
 
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
@@ -5028,7 +5055,7 @@ fn app_under_the_compact_rule(base: &str) -> crate::Nokkvi {
 
 #[test]
 fn an_edit_under_a_rule_is_an_edit_of_the_rules_layout() {
-    let base = "row(60, main, col(50, cover, queue))";
+    let base = "row(60, main, col(50, now-playing, queue))";
     let mut app = app_under_the_compact_rule(base);
 
     // A hairline drawn in the narrow window (the owner's tweak after a
@@ -5054,7 +5081,7 @@ fn an_edit_under_a_rule_is_an_edit_of_the_rules_layout() {
 
 #[test]
 fn a_divider_dragged_under_a_rule_is_kept_in_the_rules_layout() {
-    let base = "row(60, main, col(50, cover, queue))";
+    let base = "row(60, main, col(50, now-playing, queue))";
     let mut app = app_under_the_compact_rule(base);
 
     let split = parent_split(&app, PanelKind::Main);
@@ -5074,7 +5101,7 @@ fn a_divider_dragged_under_a_rule_is_kept_in_the_rules_layout() {
 
 #[test]
 fn a_layout_picked_by_hand_under_a_rule_lasts_until_the_window_changes_rule() {
-    let base = "row(60, main, col(50, cover, queue))";
+    let base = "row(60, main, col(50, now-playing, queue))";
     let mut app = app_under_the_compact_rule(base);
 
     // Another whole layout picked in the narrow window is on screen, and
@@ -5106,7 +5133,7 @@ fn a_layout_picked_by_hand_under_a_rule_lasts_until_the_window_changes_rule() {
 
 #[test]
 fn a_pick_saved_under_the_rules_name_is_the_rules_layout() {
-    let base = "row(60, main, col(50, cover, queue))";
+    let base = "row(60, main, col(50, now-playing, queue))";
     let mut app = app_under_the_compact_rule(base);
 
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
@@ -5131,7 +5158,7 @@ fn a_pick_saved_under_the_rules_name_is_the_rules_layout() {
 
 #[test]
 fn the_rules_own_layout_picked_again_ends_a_pick() {
-    let base = "row(60, main, col(50, cover, queue))";
+    let base = "row(60, main, col(50, now-playing, queue))";
     let mut app = app_under_the_compact_rule(base);
 
     let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset(
@@ -5153,7 +5180,7 @@ fn an_edit_after_a_nav_tab_took_a_view_pane_keeps_the_view_pinned_in_the_rules_l
     // which the whole test binary reads.
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let _nav = NavGuard::shipped();
-    let base = "row(60, main, col(50, cover, queue))";
+    let base = "row(60, main, col(50, now-playing, queue))";
     let mut app = app_with_layout(View::Albums, base);
     app.settings.saved_layouts = vec!["Narrow: col(10, navigation, queue)".to_string()];
     app.settings.layout_rules = vec!["w<=900: Narrow".to_string()];
@@ -5181,7 +5208,7 @@ fn an_edit_after_a_nav_tab_took_a_view_pane_keeps_the_view_pinned_in_the_rules_l
 
 #[test]
 fn the_users_own_layout_edited_in_config_under_a_rule_is_what_comes_back() {
-    let base = "row(60, main, col(50, cover, queue))";
+    let base = "row(60, main, col(50, now-playing, queue))";
     let mut app = app_under_the_compact_rule(base);
 
     // config.toml's `pane_layout` is the user's own layout: a hand edit of
@@ -5198,7 +5225,7 @@ fn the_users_own_layout_edited_in_config_under_a_rule_is_what_comes_back() {
 
 #[test]
 fn a_rule_that_names_no_saved_layout_or_one_with_no_room_is_passed_over() {
-    let base = "row(60, main, col(50, cover, queue))";
+    let base = "row(60, main, col(50, now-playing, queue))";
     let mut app = app_with_layout(View::Albums, base);
     app.settings.layout_rules = vec!["w<=900: Gone".to_string()];
     resize_and_settle(&mut app, 880.0, 900.0);
@@ -5217,7 +5244,7 @@ fn a_rule_that_names_no_saved_layout_or_one_with_no_room_is_passed_over() {
 
 #[test]
 fn only_the_last_resizes_timer_reads_the_rules() {
-    let mut app = app_with_width_rule("row(60, main, col(50, cover, queue))");
+    let mut app = app_with_width_rule("row(60, main, col(50, now-playing, queue))");
     let _ = app.handle_window_resized(880.0, 900.0);
     let first = app.layout.auto.generation;
     let _ = app.handle_window_resized(870.0, 900.0);
@@ -5407,11 +5434,14 @@ fn the_only_pane_has_no_size_to_keep() {
 
 #[test]
 fn a_fixed_side_goes_with_its_split_when_the_panes_change() {
-    let mut app = app_with_layout(View::Albums, "row(300px, queue, row(50, main, cover))");
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(300px, queue, row(50, main, now-playing))",
+    );
     // Closing a pane of the other split leaves the fixed one alone.
     let _ = app.update(Message::Layout(LayoutMessage::Close(pane(
         &app,
-        PanelKind::Cover,
+        PanelKind::NowPlaying,
     ))));
     assert_eq!(app.layout.layout().to_spec(), "row(300px, queue, main)");
     // Closing the fixed pane itself takes its split, and the size with it.
@@ -5422,7 +5452,7 @@ fn a_fixed_side_goes_with_its_split_when_the_panes_change() {
 
 #[test]
 fn a_rule_can_put_the_plain_single_view_on_screen_and_give_the_panes_back() {
-    let wide = "row(26, queue, row(60, main, col(55, cover, lyrics)))";
+    let wide = "row(26, queue, row(60, main, col(55, now-playing, lyrics)))";
     let mut app = app_with_layout(View::Albums, wide);
     app.settings.pane_layout = wide.to_string();
     app.layout.saved_spec = wide.to_string();
@@ -5430,7 +5460,7 @@ fn a_rule_can_put_the_plain_single_view_on_screen_and_give_the_panes_back() {
     // cover-over-list one for a tall window.
     app.settings.saved_layouts = vec![
         "Plain: main".to_string(),
-        "Tall: col(40, cover, main)".to_string(),
+        "Tall: col(40, now-playing, main)".to_string(),
     ];
     app.settings.layout_rules = vec!["portrait: Tall".to_string(), "w<=900: Plain".to_string()];
 
@@ -5441,7 +5471,7 @@ fn a_rule_can_put_the_plain_single_view_on_screen_and_give_the_panes_back() {
     assert_eq!(app.settings.pane_layout, wide);
 
     resize_and_settle(&mut app, 700.0, 1200.0);
-    assert_eq!(app.layout.layout().to_spec(), "col(40, cover, main)");
+    assert_eq!(app.layout.layout().to_spec(), "col(40, now-playing, main)");
     assert_eq!(app.layout.auto.active.as_deref(), Some("Tall"));
 
     resize_and_settle(&mut app, 1700.0, 900.0);
@@ -5604,7 +5634,7 @@ fn a_bar_without_its_seek_bar_keeps_more_modes_out_of_the_kebab() {
 // A cover pane kept square
 // ============================================================================
 
-const SQUARE_COVER: &str = "row(-square, main, cover)";
+const SQUARE_COVER: &str = "row(-square, main, now-playing)";
 
 #[test]
 fn a_cover_pane_kept_square_is_as_wide_as_it_is_tall() {
@@ -5614,7 +5644,7 @@ fn a_cover_pane_kept_square_is_as_wide_as_it_is_tall() {
     for (width, height) in [(1600.0, 700.0), (1600.0, 900.0), (2200.0, 1000.0)] {
         let _ = app.handle_window_resized(width, height);
         let grid = app.layout_grid_size();
-        let cover = region(&app, PanelKind::Cover);
+        let cover = region(&app, PanelKind::NowPlaying);
         assert_eq!(cover.height, grid.height);
         assert_eq!(cover.width, cover.height, "at {width}x{height}");
         // The list has the rest.
@@ -5622,7 +5652,7 @@ fn a_cover_pane_kept_square_is_as_wide_as_it_is_tall() {
             region(&app, PanelKind::Main).width,
             grid.width - cover.width - PANE_SPACING
         );
-        assert!(app.panel_on_screen(PanelKind::Cover));
+        assert!(app.panel_on_screen(PanelKind::NowPlaying));
     }
     // What is saved is the lock, whatever the window made of it.
     assert_eq!(app.layout.layout().to_spec(), SQUARE_COVER);
@@ -5636,36 +5666,36 @@ fn a_square_cover_pane_steps_aside_where_the_list_would_be_squeezed() {
     let mut app = app_with_layout(View::Albums, SQUARE_COVER);
     let _ = app.handle_window_resized(1600.0, 700.0);
     let side = app.layout_grid_size().height;
-    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert!(app.panel_on_screen(PanelKind::NowPlaying));
 
     // The narrowest window the square fits beside a list with its room.
     let least = side + PANE_SPACING + SQUARE_LIST_MIN_WIDTH;
     let _ = app.handle_window_resized(least, 700.0);
-    assert_eq!(region(&app, PanelKind::Cover).width, side);
+    assert_eq!(region(&app, PanelKind::NowPlaying).width, side);
     assert_eq!(region(&app, PanelKind::Main).width, SQUARE_LIST_MIN_WIDTH);
 
     // One pixel less: the pane steps aside, like the views' artwork column,
     // and the list has the grid.
     let _ = app.handle_window_resized(least - 1.0, 700.0);
     let grid = app.layout_grid_size();
-    assert_eq!(region(&app, PanelKind::Cover).width, 0.0);
+    assert_eq!(region(&app, PanelKind::NowPlaying).width, 0.0);
     assert_eq!(
         region(&app, PanelKind::Main).width,
         grid.width - PANE_SPACING
     );
-    assert!(!app.panel_on_screen(PanelKind::Cover));
+    assert!(!app.panel_on_screen(PanelKind::NowPlaying));
     // The panes are still what is drawn, and the layout is still the layout.
     assert!(app.layout_active());
     assert_eq!(app.layout.layout().to_spec(), SQUARE_COVER);
     // A window far too small for a cover and a list still fits the list.
     let _ = app.handle_window_resized(500.0, 700.0);
     assert!(app.layout_fits());
-    assert!(!app.panel_on_screen(PanelKind::Cover));
+    assert!(!app.panel_on_screen(PanelKind::NowPlaying));
 
     // With room again it is back, square.
     let _ = app.handle_window_resized(1600.0, 700.0);
-    assert!(app.panel_on_screen(PanelKind::Cover));
-    assert_eq!(region(&app, PanelKind::Cover).width, side);
+    assert!(app.panel_on_screen(PanelKind::NowPlaying));
+    assert_eq!(region(&app, PanelKind::NowPlaying).width, side);
 }
 
 #[test]
@@ -5674,17 +5704,17 @@ fn the_open_editor_keeps_a_square_pane_on_screen() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with_layout(View::Albums, SQUARE_COVER);
     let _ = app.handle_window_resized(800.0, 700.0);
-    assert!(!app.panel_on_screen(PanelKind::Cover));
+    assert!(!app.panel_on_screen(PanelKind::NowPlaying));
 
     // The editor is where the lock is taken off: the pane gives way to the
     // list's minimum there, and stays.
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
-    assert!(app.panel_on_screen(PanelKind::Cover));
-    assert!(region(&app, PanelKind::Cover).width >= 160.0);
+    assert!(app.panel_on_screen(PanelKind::NowPlaying));
+    assert!(region(&app, PanelKind::NowPlaying).width >= 160.0);
 
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
-    assert!(!app.panel_on_screen(PanelKind::Cover));
-    assert_eq!(region(&app, PanelKind::Cover).width, 0.0);
+    assert!(!app.panel_on_screen(PanelKind::NowPlaying));
+    assert_eq!(region(&app, PanelKind::NowPlaying).width, 0.0);
 }
 
 #[test]
@@ -5693,17 +5723,23 @@ fn a_square_cover_above_a_list_is_as_tall_as_its_column_is_wide() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     use crate::update::layout::SQUARE_LIST_MIN_HEIGHT;
     // A 300 px column: the cover is 300 px tall and the queue has the rest.
-    let mut app = app_with_layout(View::Albums, "row(-300px, main, col(square, cover, queue))");
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(-300px, main, col(square, now-playing, queue))",
+    );
     let _ = app.handle_window_resized(1600.0, 900.0);
-    let cover = region(&app, PanelKind::Cover);
+    let cover = region(&app, PanelKind::NowPlaying);
     assert_eq!((cover.width, cover.height), (300.0, 300.0));
     assert!(region(&app, QUEUE).height >= SQUARE_LIST_MIN_HEIGHT);
 
     // A column wider than the queue can spare: the cover steps aside.
-    let mut app = app_with_layout(View::Albums, "row(-500px, main, col(square, cover, queue))");
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(-500px, main, col(square, now-playing, queue))",
+    );
     let _ = app.handle_window_resized(1600.0, 700.0);
-    assert!(!app.panel_on_screen(PanelKind::Cover));
-    assert_eq!(region(&app, PanelKind::Cover).height, 0.0);
+    assert!(!app.panel_on_screen(PanelKind::NowPlaying));
+    assert_eq!(region(&app, PanelKind::NowPlaying).height, 0.0);
     assert_eq!(
         region(&app, QUEUE).height,
         app.layout_grid_size().height - PANE_SPACING
@@ -5715,19 +5751,22 @@ fn a_square_pane_that_carries_a_bar_gives_way_and_stays() {
     // The pane sizes below are the grid's under the shipped bars.
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     // The player bar docked under the cover would go with it.
-    let mut app = app_with_layout(View::Albums, "row(-square, main, under(cover, player-bar))");
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(-square, main, under(now-playing, player-bar))",
+    );
     let _ = app.handle_window_resized(800.0, 700.0);
-    assert!(app.panel_on_screen(PanelKind::Cover));
-    assert!(region(&app, PanelKind::Cover).width >= 160.0);
+    assert!(app.panel_on_screen(PanelKind::NowPlaying));
+    assert!(region(&app, PanelKind::NowPlaying).width >= 160.0);
 }
 
 #[test]
 fn keep_square_sets_the_lock_and_lets_it_go_again() {
     // The pane sizes below are the grid's under the shipped bars.
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = app_with_layout(View::Albums, "row(60, main, cover)");
+    let mut app = app_with_layout(View::Albums, "row(60, main, now-playing)");
     let _ = app.handle_window_resized(1600.0, 700.0);
-    let cover = pane(&app, PanelKind::Cover);
+    let cover = pane(&app, PanelKind::NowPlaying);
     assert_eq!(app.pane_square_state(cover), Some(false));
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
 
@@ -5742,27 +5781,27 @@ fn keep_square_sets_the_lock_and_lets_it_go_again() {
 
     // Its divider is not dragged: the shape gives the size.
     let (split, _, _) = app.pane_parent_split(cover).expect("the cover has a split");
-    let width = region(&app, PanelKind::Cover).width;
+    let width = region(&app, PanelKind::NowPlaying).width;
     let _ = app.update(Message::Layout(LayoutMessage::Resized(ResizeEvent {
         split,
         ratio: 0.3,
     })));
-    assert_eq!(region(&app, PanelKind::Cover).width, width);
+    assert_eq!(region(&app, PanelKind::NowPlaying).width, width);
     assert_eq!(app.pane_square_state(cover), Some(true));
 
     // Let go: it keeps the share it has on screen.
     let _ = app.update(Message::Layout(LayoutMessage::ToggleSquare(cover)));
     assert_eq!(app.pane_square_state(cover), Some(false));
     assert!(!app.settings.pane_layout.contains("square"));
-    assert_eq!(region(&app, PanelKind::Cover).width, width);
+    assert_eq!(region(&app, PanelKind::NowPlaying).width, width);
 }
 
 #[test]
 fn keep_square_says_so_when_the_pane_will_hide_once_the_editor_closes() {
     // The pane sizes below are the grid's under the shipped bars.
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = app_with_layout(View::Albums, "row(60, main, cover)");
-    let cover = pane(&app, PanelKind::Cover);
+    let mut app = app_with_layout(View::Albums, "row(60, main, now-playing)");
+    let cover = pane(&app, PanelKind::NowPlaying);
     let toasts = |app: &crate::Nokkvi| app.toast.toasts.len();
 
     // Room for the square beside the list: nothing to say.
@@ -5779,9 +5818,9 @@ fn keep_square_says_so_when_the_pane_will_hide_once_the_editor_closes() {
     let _ = app.handle_window_resized(900.0, 700.0);
     let _ = app.update(Message::Layout(LayoutMessage::ToggleSquare(cover)));
     assert_eq!(toasts(&app), before + 1);
-    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert!(app.panel_on_screen(PanelKind::NowPlaying));
     let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
-    assert!(!app.panel_on_screen(PanelKind::Cover));
+    assert!(!app.panel_on_screen(PanelKind::NowPlaying));
 }
 
 #[test]
@@ -5791,8 +5830,8 @@ fn a_square_cover_works_with_a_layout_for_narrow_windows() {
     // The user's own layout keeps the cover square beside the list; a saved
     // layout with the square cover stacked over the list takes over in a
     // narrow window, where the side-by-side square would have stepped aside.
-    let base = "row(-square, main, cover)";
-    let stacked = "col(square, cover, main)";
+    let base = "row(-square, main, now-playing)";
+    let stacked = "col(square, now-playing, main)";
     let mut app = app_with_layout(View::Albums, base);
     app.settings.saved_layouts = vec![format!("Tall: {stacked}")];
     app.settings.layout_rules = vec!["w<=900: Tall".to_string()];
@@ -5802,7 +5841,7 @@ fn a_square_cover_works_with_a_layout_for_narrow_windows() {
     // Wide: the user's layout, the cover square beside the list.
     resize_and_settle(&mut app, 1600.0, 700.0);
     assert_eq!(app.layout.auto.active, None);
-    let cover = region(&app, PanelKind::Cover);
+    let cover = region(&app, PanelKind::NowPlaying);
     assert_eq!(cover.width, cover.height);
 
     // Narrow and tall: the rule's layout, and its lock holds there too: the
@@ -5810,23 +5849,23 @@ fn a_square_cover_works_with_a_layout_for_narrow_windows() {
     resize_and_settle(&mut app, 600.0, 1100.0);
     assert_eq!(app.layout.auto.active.as_deref(), Some("Tall"));
     assert_eq!(app.layout.layout().to_spec(), stacked);
-    let cover = region(&app, PanelKind::Cover);
+    let cover = region(&app, PanelKind::NowPlaying);
     assert_eq!((cover.width, cover.height), (600.0, 600.0));
-    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert!(app.panel_on_screen(PanelKind::NowPlaying));
     // The user's own layout is still the saved one.
     assert_eq!(app.settings.pane_layout, base);
 
     // Narrow and short: the rule still holds, the cover steps aside there.
     resize_and_settle(&mut app, 600.0, 700.0);
     assert_eq!(app.layout.auto.active.as_deref(), Some("Tall"));
-    assert!(!app.panel_on_screen(PanelKind::Cover));
+    assert!(!app.panel_on_screen(PanelKind::NowPlaying));
 
     // Wide again: the user's layout and its square are back.
     resize_and_settle(&mut app, 1600.0, 700.0);
     assert_eq!(app.layout.auto.active, None);
     assert_eq!(app.layout.layout().to_spec(), base);
     assert_eq!(app.settings.pane_layout, base);
-    let cover = region(&app, PanelKind::Cover);
+    let cover = region(&app, PanelKind::NowPlaying);
     assert_eq!(cover.width, cover.height);
 }
 
@@ -5838,10 +5877,13 @@ fn a_square_cover_beside_two_columns_leaves_each_list_its_room() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     use crate::update::layout::SQUARE_LIST_MIN_WIDTH;
     // The square is a side of the outer split: the two lists share the rest.
-    let mut app = app_with_layout(View::Albums, "row(-square, row(50, main, queue), cover)");
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(-square, row(50, main, queue), now-playing)",
+    );
     let _ = app.handle_window_resized(1900.0, 700.0);
     let side = app.layout_grid_size().height;
-    let cover = region(&app, PanelKind::Cover);
+    let cover = region(&app, PanelKind::NowPlaying);
     assert_eq!((cover.width, cover.height), (side, side));
     assert!(region(&app, PanelKind::Main).width >= SQUARE_LIST_MIN_WIDTH);
     assert!(region(&app, QUEUE).width >= SQUARE_LIST_MIN_WIDTH);
@@ -5850,9 +5892,9 @@ fn a_square_cover_beside_two_columns_leaves_each_list_its_room() {
     // two together would.
     let least = side + PANE_SPACING + 2.0 * SQUARE_LIST_MIN_WIDTH + PANE_SPACING;
     let _ = app.handle_window_resized(least, 700.0);
-    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert!(app.panel_on_screen(PanelKind::NowPlaying));
     let _ = app.handle_window_resized(least - 1.0, 700.0);
-    assert!(!app.panel_on_screen(PanelKind::Cover));
+    assert!(!app.panel_on_screen(PanelKind::NowPlaying));
     let grid = app.layout_grid_size();
     assert_eq!(
         region(&app, PanelKind::Main).width + PANE_SPACING + region(&app, QUEUE).width,
@@ -5866,10 +5908,13 @@ fn a_square_cover_in_the_middle_column_follows_the_split_it_is_in() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     // Beside a column kept at a pixel size, the square and the last column
     // share what is left: the cover is square and the queue has the rest.
-    let mut app = app_with_layout(View::Albums, "row(400px, main, row(square, cover, queue))");
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(400px, main, row(square, now-playing, queue))",
+    );
     let _ = app.handle_window_resized(1600.0, 700.0);
     let side = app.layout_grid_size().height;
-    let cover = region(&app, PanelKind::Cover);
+    let cover = region(&app, PanelKind::NowPlaying);
     assert_eq!((cover.width, cover.height), (side, side));
     assert_eq!(region(&app, PanelKind::Main).width, 400.0);
     assert_eq!(
@@ -5880,13 +5925,16 @@ fn a_square_cover_in_the_middle_column_follows_the_split_it_is_in() {
     // Inside a split that is a SHARE of the window, the square only has
     // what that share gives it: 40% of 1600 px has no room for it beside a
     // list, though the window as a whole would.
-    let mut app = app_with_layout(View::Albums, "row(60, main, row(-square, queue, cover))");
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(60, main, row(-square, queue, now-playing))",
+    );
     let _ = app.handle_window_resized(1600.0, 700.0);
-    assert!(!app.panel_on_screen(PanelKind::Cover));
+    assert!(!app.panel_on_screen(PanelKind::NowPlaying));
     // A wider window gives the share its room.
     let _ = app.handle_window_resized(2600.0, 700.0);
-    assert!(app.panel_on_screen(PanelKind::Cover));
-    let cover = region(&app, PanelKind::Cover);
+    assert!(app.panel_on_screen(PanelKind::NowPlaying));
+    let cover = region(&app, PanelKind::NowPlaying);
     assert_eq!(cover.width, cover.height);
 }
 
@@ -6273,16 +6321,16 @@ fn a_saved_hairline_is_drawn_and_survives_an_edit_beside_it() {
 #[test]
 fn a_square_pane_that_stepped_aside_takes_its_gaps_hairline_with_it() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let mut app = app_with_layout(View::Albums, "row(-square, main, cover, line)");
+    let mut app = app_with_layout(View::Albums, "row(-square, main, now-playing, line)");
     let _ = app.update(Message::WindowResized(1600.0, 700.0));
-    assert!(app.panel_on_screen(PanelKind::Cover));
+    assert!(app.panel_on_screen(PanelKind::NowPlaying));
     assert_eq!(app.pane_lines(app.layout_grid_size()).len(), 1);
 
     // Too narrow for the square: the cover is not drawn, so nothing is
     // left for the line to divide.
     let _ = app.update(Message::WindowResized(900.0, 700.0));
     assert!(app.layout_active());
-    assert!(!app.panel_on_screen(PanelKind::Cover));
+    assert!(!app.panel_on_screen(PanelKind::NowPlaying));
     assert!(app.pane_lines(app.layout_grid_size()).is_empty());
 }
 

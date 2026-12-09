@@ -89,10 +89,10 @@ pub enum PanelKind {
     /// A view pinned to this pane.
     View(PaneView),
     /// The playing cover with the over-cover visualizer and the lyrics, all
-    /// three stacked in one pane.
+    /// three stacked in one pane. A layer that has a panel of its own
+    /// (Visualizer, Lyrics) draws there instead, so beside both this pane is
+    /// the cover alone.
     NowPlaying,
-    /// The playing cover alone.
-    Cover,
     /// The visualizer alone, filling its pane.
     Visualizer,
     /// The playing song's lyrics alone.
@@ -136,7 +136,6 @@ impl PanelKind {
             PanelKind::Main => "main",
             PanelKind::View(view) => view.key(),
             PanelKind::NowPlaying => "now-playing",
-            PanelKind::Cover => "cover",
             PanelKind::Visualizer => "visualizer",
             PanelKind::Lyrics => "lyrics",
             PanelKind::Artwork => "artwork",
@@ -155,7 +154,6 @@ impl PanelKind {
             PanelKind::Main => "Main View",
             PanelKind::View(view) => view.label(),
             PanelKind::NowPlaying => "Now Playing",
-            PanelKind::Cover => "Cover",
             PanelKind::Visualizer => "Visualizer",
             PanelKind::Lyrics => "Lyrics",
             PanelKind::Artwork => "Artwork",
@@ -174,8 +172,13 @@ impl PanelKind {
         let key = key.trim().to_ascii_lowercase().replace('_', "-");
         match key.as_str() {
             "main" => Some(PanelKind::Main),
-            "now-playing" | "nowplaying" => Some(PanelKind::NowPlaying),
-            "cover" => Some(PanelKind::Cover),
+            // `cover` named a panel of its own (the cover alone) from v0.34.0
+            // through v0.35.0, folded into Now Playing since. Keep reading it
+            // forever: saved and named layouts, size rules and `nokkvi
+            // layout` specs written then still use it. A layout that held
+            // both now holds Now Playing twice, and `sanitized` empties the
+            // second.
+            "now-playing" | "nowplaying" | "cover" => Some(PanelKind::NowPlaying),
             "visualizer" => Some(PanelKind::Visualizer),
             "lyrics" => Some(PanelKind::Lyrics),
             "artwork" | "art" | "view-artwork" => Some(PanelKind::Artwork),
@@ -372,7 +375,7 @@ pub const FIXED_PX_MAX: f32 = 8000.0;
 /// size, the other side taking the rest: a size in logical pixels (its
 /// width in a row, its height in a column), written `row(300px, queue,
 /// main)` for the first side and `row(-300px, main, queue)` for the second,
-/// or a square (`row(square, cover, main)`, `row(-square, main, cover)`).
+/// or a square (`row(square, now-playing, main)`, `row(-square, main, now-playing)`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FixedSide {
     /// Whether it is the split's first child (left, or top) that is kept.
@@ -819,12 +822,14 @@ pub const LAYOUT_PRESETS: [LayoutPreset; 8] = [
         label: "Browser",
         spec: "row(26, artists, row(46, main, col(50, now-playing, queue)))",
     },
-    // The now-playing layers each in a pane of their own: the cover over the
-    // queue, the lyrics beside the main view, the visualizer along the bottom.
+    // The now-playing layers each in a pane of their own: Now Playing over the
+    // queue (the lyrics and the visualizer have panes, so it shows the cover
+    // alone), the lyrics beside the main view, the visualizer along the
+    // bottom.
     LayoutPreset {
         key: "stage",
         label: "Stage",
-        spec: "col(72, row(22, col(42, cover, queue), row(64, main, lyrics)), visualizer)",
+        spec: "col(72, row(22, col(42, now-playing, queue), row(64, main, lyrics)), visualizer)",
     },
     // Nothing placed: one empty pane to split and fill, the main view
     // included or left out.
@@ -1467,7 +1472,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `tabs(lyrics, *cover, albums)`, after the word: panel names, the one
+    /// `tabs(lyrics, *now-playing, albums)`, after the word: panel names, the one
     /// shown starred (the first when none is).
     fn tabs(&mut self) -> Result<PaneNode, PaneLayoutError> {
         self.expect('(', "an opening bracket")?;
@@ -2041,10 +2046,10 @@ mod tests {
         );
         assert_eq!(
             split(
-                "row(50, over(tabs(lyrics, *cover), player-bar), main)",
+                "row(50, over(tabs(lyrics, *now-playing), player-bar), main)",
                 SplitAxis::Row
             ),
-            "row(50, col(72px, row(50, player-bar, empty), tabs(lyrics, *cover)), main)"
+            "row(50, col(72px, row(50, player-bar, empty), tabs(lyrics, *now-playing)), main)"
         );
         // The navigation keeps its dock.
         assert_eq!(
@@ -2085,12 +2090,15 @@ mod tests {
         // layout that had its main pane all along.
         assert!(!adopted("row(30, queue, albums)", "row(30, queue, albums)"));
         assert!(!adopted("row(30, queue, albums)", "row(40, queue, main)"));
-        assert!(!adopted("row(30, queue, albums)", "row(30, cover, main)"));
+        assert!(!adopted(
+            "row(30, queue, albums)",
+            "row(30, now-playing, main)"
+        ));
         assert!(!adopted("row(30, main, albums)", "row(30, main, albums)"));
         // A view behind a tab keeps its pane: the main view has no tabs.
         assert!(!adopted(
-            "row(30, cover, tabs(queue, albums))",
-            "row(30, cover, main)"
+            "row(30, now-playing, tabs(queue, albums))",
+            "row(30, now-playing, main)"
         ));
     }
 
@@ -2098,9 +2106,9 @@ mod tests {
     fn a_split_draws_a_hairline_in_its_gap() {
         for spec in [
             "col(10, navigation, main, line)",
-            "row(-square, col(10, navigation, main, line), cover)",
+            "row(-square, col(10, navigation, main, line), now-playing)",
             "row(300px, queue, col(80, main, seek-bar, line), line)",
-            "col(40, tabs(lyrics, *cover), queue, line)",
+            "col(40, tabs(lyrics, *now-playing), queue, line)",
         ] {
             assert_eq!(PaneLayout::parse(spec).unwrap().to_spec(), spec, "{spec}");
         }
@@ -2120,7 +2128,7 @@ mod tests {
         };
         assert!(!line);
         // A split has two sides: a third is not taken for a line.
-        assert!(PaneLayout::parse("row(60, main, queue, cover)").is_err());
+        assert!(PaneLayout::parse("row(60, main, queue, now-playing)").is_err());
         assert!(PaneLayout::parse("row(60, main, queue, )").is_err());
         assert!(PaneLayout::parse("row(60, main, queue, line, line)").is_err());
     }
@@ -2158,14 +2166,14 @@ mod tests {
         assert!(PaneLayout::parse("row(-30, main, queue)").is_err());
         // A side kept square, either one.
         for spec in [
-            "row(square, cover, main)",
-            "row(-square, main, cover)",
+            "row(square, now-playing, main)",
+            "row(-square, main, now-playing)",
             "row(60, main, col(square, now-playing, queue))",
         ] {
             assert_eq!(PaneLayout::parse(spec).unwrap().to_spec(), spec, "{spec}");
         }
-        let layout = PaneLayout::parse("row( - SQUARE , main, cover)").unwrap();
-        assert_eq!(layout.to_spec(), "row(-square, main, cover)");
+        let layout = PaneLayout::parse("row( - SQUARE , main, now-playing)").unwrap();
+        assert_eq!(layout.to_spec(), "row(-square, main, now-playing)");
         let PaneNode::Split { fixed, .. } = layout.root() else {
             panic!("a split");
         };
@@ -2292,7 +2300,7 @@ mod tests {
     #[test]
     fn saved_layouts_round_trip_as_one_line_each() {
         let mut saved = SavedLayouts::default();
-        let console = PaneLayout::parse("row(30, queue, col(60, cover, lyrics))").unwrap();
+        let console = PaneLayout::parse("row(30, queue, col(60, now-playing, lyrics))").unwrap();
         assert_eq!(
             saved.put("  Console ", console.clone()),
             Ok("Console".to_string())
@@ -2308,7 +2316,7 @@ mod tests {
         assert_eq!(
             entries,
             vec![
-                "Console: row(30, queue, col(60, cover, lyrics))".to_string(),
+                "Console: row(30, queue, col(60, now-playing, lyrics))".to_string(),
                 "Wide one: row(60, main, queue)".to_string(),
             ]
         );
@@ -2332,7 +2340,10 @@ mod tests {
             .put("One", PaneLayout::parse("row(50, main, queue)").unwrap())
             .unwrap();
         saved
-            .put("Two", PaneLayout::parse("row(50, main, cover)").unwrap())
+            .put(
+                "Two",
+                PaneLayout::parse("row(50, main, now-playing)").unwrap(),
+            )
             .unwrap();
         let again = PaneLayout::parse("row(50, main, lyrics)").unwrap();
         assert_eq!(saved.put("one", again.clone()), Ok("One".to_string()));
@@ -2376,7 +2387,7 @@ mod tests {
             "Broken: row(50, main",
             ": row(50, main, queue)",
             "stage: row(50, main, queue)",
-            "good: row(50, main, cover)",
+            "good: row(50, main, now-playing)",
             "Other:row(50,main,lyrics)",
         ]
         .into_iter()
@@ -2433,15 +2444,16 @@ mod tests {
         assert_eq!(saved.with_main_as(queue), None);
         let both = PaneLayout::parse("row(50, main, queue)").unwrap();
         assert_eq!(both.with_main_as(queue), None);
-        assert_eq!(shown.with_main_as(PanelKind::Cover), None);
+        assert_eq!(shown.with_main_as(PanelKind::NowPlaying), None);
     }
 
     #[test]
     fn the_navigation_panel_is_a_panel_and_not_the_docked_bar() {
-        let layout = PaneLayout::parse("row(20, navigation, col(50, cover, lyrics))").unwrap();
+        let layout =
+            PaneLayout::parse("row(20, navigation, col(50, now-playing, lyrics))").unwrap();
         assert_eq!(
             layout.to_spec(),
-            "row(20, navigation, col(50, cover, lyrics))"
+            "row(20, navigation, col(50, now-playing, lyrics))"
         );
         assert!(layout.contains(PanelKind::Navigation));
         assert_eq!(layout.chrome(), ChromeDocks::default());
@@ -2537,7 +2549,7 @@ mod tests {
             "row(50, queue, empty)",
             "row(50, queue, albums)",
             "queue",
-            "col(50, cover, lyrics)",
+            "col(50, now-playing, lyrics)",
         ] {
             let layout = PaneLayout::parse(spec).unwrap();
             assert_eq!(layout.to_spec(), spec);
@@ -2634,7 +2646,7 @@ mod tests {
         assert!(!layout.is_default());
 
         // Inside a split: the pane's edge.
-        let spec = "row(60, main, col(50, cover, over(under(queue, player-bar), nav)))";
+        let spec = "row(60, main, col(50, now-playing, over(under(queue, player-bar), nav)))";
         let layout = PaneLayout::parse(spec).unwrap();
         let queue = PanelKind::View(PaneView::Queue);
         assert_eq!(
@@ -2649,7 +2661,7 @@ mod tests {
         let written = layout.to_spec();
         assert_eq!(
             written,
-            "row(60, main, col(50, cover, under(over(queue, nav), player-bar)))"
+            "row(60, main, col(50, now-playing, under(over(queue, nav), player-bar)))"
         );
         assert_eq!(PaneLayout::parse(&written).unwrap(), layout);
 
@@ -2737,7 +2749,7 @@ mod tests {
             "right(main, player-bar)",
             "over(main, side-nav)",
             "row(50, main, right(empty, side-nav))",
-            "row(50, main, left(col(50, cover, queue), side-nav))",
+            "row(50, main, left(col(50, now-playing, queue), side-nav))",
         ] {
             assert!(
                 matches!(PaneLayout::parse(bad), Err(PaneLayoutError::Syntax { .. })),
@@ -2816,7 +2828,7 @@ mod tests {
         // A spec can't dock a bar on a split inside the layout, or on an
         // empty pane.
         assert!(matches!(
-            PaneLayout::parse("row(50, main, over(col(50, cover, queue), nav))"),
+            PaneLayout::parse("row(50, main, over(col(50, now-playing, queue), nav))"),
             Err(PaneLayoutError::Syntax { .. })
         ));
         assert!(matches!(
@@ -2831,7 +2843,7 @@ mod tests {
 
     #[test]
     fn panels_share_a_pane_as_tabs() {
-        let spec = "row(60, main, tabs(lyrics, *cover, visualizer, albums))";
+        let spec = "row(60, main, tabs(lyrics, *now-playing, visualizer, albums))";
         let layout = PaneLayout::parse(spec).unwrap();
         assert_eq!(layout.to_spec(), spec);
         assert_eq!(PaneLayout::parse(&layout.to_spec()).unwrap(), layout);
@@ -2840,21 +2852,21 @@ mod tests {
         assert!(layout.contains(albums));
         assert!(layout.contains(PanelKind::Lyrics));
         assert_eq!(
-            layout.can_place(PanelKind::Cover, PanelKind::Empty),
+            layout.can_place(PanelKind::NowPlaying, PanelKind::Empty),
             Err(PlaceError::AlreadyShown)
         );
         let PaneNode::Split { b, .. } = layout.root() else {
             panic!("a split");
         };
-        assert_eq!(b.shown(), Some(PanelKind::Cover));
+        assert_eq!(b.shown(), Some(PanelKind::NowPlaying));
 
         // The first tab is the one shown unless another is starred.
-        let layout = PaneLayout::parse("row(60, main, tabs(lyrics, cover))").unwrap();
+        let layout = PaneLayout::parse("row(60, main, tabs(lyrics, now-playing))").unwrap();
         let PaneNode::Split { b, .. } = layout.root() else {
             panic!("a split");
         };
         assert_eq!(b.shown(), Some(PanelKind::Lyrics));
-        assert_eq!(layout.to_spec(), "row(60, main, tabs(lyrics, cover))");
+        assert_eq!(layout.to_spec(), "row(60, main, tabs(lyrics, now-playing))");
     }
 
     #[test]
@@ -2863,8 +2875,8 @@ mod tests {
         // one tab left is a plain pane, none an empty one.
         for (spec, settled) in [
             (
-                "row(50, main, tabs(main, lyrics, cover))",
-                "row(50, main, tabs(lyrics, cover))",
+                "row(50, main, tabs(main, lyrics, now-playing))",
+                "row(50, main, tabs(lyrics, now-playing))",
             ),
             (
                 "row(50, main, tabs(empty, lyrics, empty))",
@@ -2876,11 +2888,11 @@ mod tests {
             ),
             ("row(50, main, tabs(main, empty))", "row(50, main, empty)"),
             (
-                "row(50, queue, row(50, main, tabs(lyrics, queue, *cover)))",
-                "row(50, queue, row(50, main, tabs(lyrics, *cover)))",
+                "row(50, queue, row(50, main, tabs(lyrics, queue, *now-playing)))",
+                "row(50, queue, row(50, main, tabs(lyrics, *now-playing)))",
             ),
             // No main pane named: the stack fills the window as written.
-            ("tabs(lyrics, cover)", "tabs(lyrics, cover)"),
+            ("tabs(lyrics, now-playing)", "tabs(lyrics, now-playing)"),
         ] {
             assert_eq!(
                 PaneLayout::parse(spec).unwrap().to_spec(),
@@ -2889,8 +2901,11 @@ mod tests {
             );
         }
         // The shown tab stays the shown one when a tab before it goes.
-        let layout = PaneLayout::parse("row(50, main, tabs(main, lyrics, *cover))").unwrap();
-        assert_eq!(layout.to_spec(), "row(50, main, tabs(lyrics, *cover))");
+        let layout = PaneLayout::parse("row(50, main, tabs(main, lyrics, *now-playing))").unwrap();
+        assert_eq!(
+            layout.to_spec(),
+            "row(50, main, tabs(lyrics, *now-playing))"
+        );
         for bad in [
             "row(50, main, tabs())",
             "row(50, main, tabs(lyrics,))",
@@ -2902,7 +2917,7 @@ mod tests {
 
     #[test]
     fn a_bar_docks_on_a_stack_of_tabs_under_its_first_tab() {
-        let spec = "row(60, main, right(under(tabs(lyrics, *cover), player-bar), side-nav))";
+        let spec = "row(60, main, right(under(tabs(lyrics, *now-playing), player-bar), side-nav))";
         let layout = PaneLayout::parse(spec).unwrap();
         assert_eq!(
             layout.chrome().player_bar,
@@ -2915,8 +2930,8 @@ mod tests {
         assert_eq!(layout.to_spec(), spec);
         // Dropped on whichever tab was up: the same dock.
         let docks = ChromeDocks {
-            player_bar: ChromeDock::Pane(PanelKind::Cover, ChromeEdge::Bottom),
-            side_nav: SideDock::Pane(PanelKind::Cover, SideEdge::Right),
+            player_bar: ChromeDock::Pane(PanelKind::NowPlaying, ChromeEdge::Bottom),
+            side_nav: SideDock::Pane(PanelKind::NowPlaying, SideEdge::Right),
             ..ChromeDocks::default()
         };
         assert_eq!(layout.clone().with_chrome(docks), layout);
@@ -2924,7 +2939,7 @@ mod tests {
 
     #[test]
     fn the_track_info_panel_is_a_panel_like_the_other_layers() {
-        let spec = "row(60, main, col(30, track-info, cover))";
+        let spec = "row(60, main, col(30, track-info, now-playing))";
         let layout = PaneLayout::parse(spec).unwrap();
         assert!(layout.contains(PanelKind::TrackInfo));
         assert_eq!(layout.to_spec(), spec);
@@ -3013,22 +3028,92 @@ mod tests {
     #[test]
     fn the_now_playing_layers_each_take_one_pane() {
         let layout = PaneLayout::parse(
-            "row(50, main, col(30, cover, col(50, lyrics, col(50, visualizer, cover))))",
+            "row(50, main, col(30, now-playing, col(50, lyrics, col(50, visualizer, now-playing))))",
         )
         .unwrap();
-        // A second cover is emptied like a second copy of any panel.
+        // A second Now Playing is emptied like a second copy of any panel.
         assert_eq!(
             layout.to_spec(),
-            "row(50, main, col(30, cover, col(50, lyrics, col(50, visualizer, empty))))"
+            "row(50, main, col(30, now-playing, col(50, lyrics, col(50, visualizer, empty))))"
         );
         assert_eq!(
             layout.can_place(PanelKind::Lyrics, PanelKind::Empty),
             Err(PlaceError::AlreadyShown)
         );
-        // The combined panel can sit beside its own parts.
+        // Now Playing sits beside its own layers' panels (it then shows what
+        // they leave it: the cover).
+        let beside = PaneLayout::parse("row(50, main, col(30, lyrics, visualizer))").unwrap();
         assert_eq!(
-            layout.can_place(PanelKind::NowPlaying, PanelKind::Empty),
+            beside.can_place(PanelKind::NowPlaying, PanelKind::Lyrics),
             Ok(())
+        );
+    }
+
+    /// `cover` named the Cover panel (the cover alone) from v0.34.0 through
+    /// v0.35.0. It folded into Now Playing, and the key stays an alias so a
+    /// layout saved then (a saved or named layout, a size rule, a `nokkvi
+    /// layout` spec) still loads; it is written back as `now-playing`.
+    #[test]
+    fn the_old_cover_key_reads_as_now_playing() {
+        assert_eq!(PanelKind::from_key("cover"), Some(PanelKind::NowPlaying));
+        assert_eq!(PanelKind::from_key("COVER"), Some(PanelKind::NowPlaying));
+        let stage = PaneLayout::parse(
+            "col(72, row(22, col(42, cover, queue), row(64, main, lyrics)), visualizer)",
+        )
+        .unwrap();
+        assert_eq!(
+            stage.to_spec(),
+            "col(72, row(22, col(42, now-playing, queue), row(64, main, lyrics)), visualizer)"
+        );
+        assert_eq!(
+            PaneLayout::parse("row(-square, main, cover)")
+                .unwrap()
+                .to_spec(),
+            "row(-square, main, now-playing)"
+        );
+    }
+
+    /// A layout saved with both a `cover` and a `now-playing` pane now holds
+    /// Now Playing twice. The first in tree order (a split's first side
+    /// before its second, a stack's tabs left to right) keeps it, whichever
+    /// key it was written with; the other pane is emptied (it draws the
+    /// picker), and a second copy in a stack of tabs is dropped from it.
+    #[test]
+    fn a_layout_with_both_cover_and_now_playing_keeps_the_first() {
+        // Two leaves: the second becomes an empty pane, either way round.
+        assert_eq!(
+            PaneLayout::parse("row(50, main, col(50, cover, now-playing))")
+                .unwrap()
+                .to_spec(),
+            "row(50, main, col(50, now-playing, empty))"
+        );
+        assert_eq!(
+            PaneLayout::parse("row(50, main, col(50, now-playing, cover))")
+                .unwrap()
+                .to_spec(),
+            "row(50, main, col(50, now-playing, empty))"
+        );
+        // A leaf before a stack: the stack loses its copy.
+        assert_eq!(
+            PaneLayout::parse("row(50, cover, row(50, main, tabs(lyrics, *now-playing, queue)))")
+                .unwrap()
+                .to_spec(),
+            "row(50, now-playing, row(50, main, tabs(lyrics, queue)))"
+        );
+        // Both in one stack: the first tab keeps it, and a stack left with
+        // one tab is a plain pane.
+        assert_eq!(
+            PaneLayout::parse("row(50, main, tabs(cover, now-playing))")
+                .unwrap()
+                .to_spec(),
+            "row(50, main, now-playing)"
+        );
+        // A stack before a leaf: the leaf is emptied.
+        assert_eq!(
+            PaneLayout::parse("row(50, tabs(lyrics, cover), row(50, main, now-playing))")
+                .unwrap()
+                .to_spec(),
+            "row(50, tabs(lyrics, now-playing), row(50, main, empty))"
         );
     }
 
@@ -3096,7 +3181,7 @@ mod tests {
         assert_eq!(layout.can_place(last, PanelKind::Empty), Ok(()));
 
         // And a layout read from disk keeps all eight.
-        let mut all = String::from("cover");
+        let mut all = String::from("now-playing");
         for view in PaneView::ALL {
             all = format!("row(50, {all}, {})", view.key());
         }
@@ -3154,7 +3239,6 @@ mod tests {
             PanelKind::Empty,
             PanelKind::View(PaneView::Queue),
             PanelKind::View(PaneView::Harbour),
-            PanelKind::Cover,
             PanelKind::Visualizer,
             PanelKind::Lyrics,
             PanelKind::Artwork,

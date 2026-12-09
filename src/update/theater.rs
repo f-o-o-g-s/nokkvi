@@ -523,15 +523,13 @@ impl Nokkvi {
     /// Whether `surface` draws the backdrop where its cover would be: the
     /// Cover Art setting for Theater Mode, the Now Playing panel and the
     /// Artwork pane, always for the Visualizer and Lyrics panels (which
-    /// show no cover), and never for the Cover panel, which exists to show
-    /// it.
+    /// show no cover).
     pub(crate) fn playing_cover_hidden(surface: PlayingSurface) -> bool {
         match surface {
             PlayingSurface::Theater => Self::now_playing_cover_hidden(true),
             PlayingSurface::NowPlaying | PlayingSurface::Artwork => {
                 Self::now_playing_cover_hidden(false)
             }
-            PlayingSurface::Cover => false,
             PlayingSurface::Visualizer | PlayingSurface::Lyrics => true,
         }
     }
@@ -546,7 +544,7 @@ impl Nokkvi {
             PlayingSurface::Theater | PlayingSurface::Lyrics => true,
             PlayingSurface::NowPlaying => !self.lyrics_yields(LyricsHost::NowPlaying),
             PlayingSurface::Artwork => !self.lyrics_yields(LyricsHost::Artwork),
-            PlayingSurface::Cover | PlayingSurface::Visualizer => false,
+            PlayingSurface::Visualizer => false,
         };
         // Transport-gated and queue-only already (`None` for radio).
         hosts.then(|| self.queue_lyrics_panel_data()).flatten()
@@ -555,12 +553,12 @@ impl Nokkvi {
     /// The picture `surface` shows under its layers. `None` means the
     /// placeholder.
     ///
-    /// Theater Mode, Now Playing, Cover and the Artwork pane (showing the
-    /// playing song) show the playing station's art for radio, else the
-    /// playing album's; all but Cover frost it while they draw the lyrics
-    /// over it. The Lyrics panel shows only the frosted
-    /// cover, as a backdrop filling the pane, and only while no panel on
-    /// screen shows the cover itself (Cover, Now Playing): a blur of the
+    /// Theater Mode, Now Playing and the Artwork pane (showing the playing
+    /// song) show the playing station's art for radio, else the playing
+    /// album's, and frost it while they draw the lyrics over it. The Lyrics
+    /// panel shows only the frosted cover, as a backdrop filling the pane,
+    /// and only while no panel on screen shows the cover itself (Now
+    /// Playing, the Artwork pane on the playing song): a blur of the
     /// picture next to it reads as a second, worse copy. The Visualizer
     /// panel shows none.
     pub(crate) fn surface_cover(&self, surface: PlayingSurface) -> Option<&Handle> {
