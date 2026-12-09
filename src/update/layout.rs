@@ -89,7 +89,7 @@ pub(crate) fn needs_a_drawn_list(action: HotkeyAction) -> bool {
 /// Theater Mode, and the pane layout's panels. Now Playing stacks the
 /// cover, the visualizer and the lyrics (each layer that has a panel of
 /// its own draws there instead); Visualizer and Lyrics draw one layer each
-/// ([`Nokkvi::playing_panel`]). The Artwork pane is one
+/// ([`Nokkvi::playing_panel`]). The Browsing Art pane is one
 /// while it shows the playing song ([`ArtSubject::Playing`]): it then
 /// stacks the three like Now Playing, after it in every host's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,7 +158,7 @@ pub(crate) enum LyricsHost {
     /// The Lyrics panel.
     Lyrics,
     NowPlaying,
-    /// The Artwork pane, while it shows the playing song.
+    /// The Browsing Art pane, while it shows the playing song.
     Artwork,
     /// The queue's artwork panel.
     Queue,
@@ -170,10 +170,10 @@ pub(crate) enum OverCoverHost {
     /// The Visualizer panel, which draws nothing else.
     Visualizer,
     NowPlaying,
-    /// The Artwork pane, while it shows the playing song.
+    /// The Browsing Art pane, while it shows the playing song.
     Artwork,
     Queue,
-    /// The Radios view's artwork panel, in its own column or in the Artwork
+    /// The Radios view's artwork panel, in its own column or in the Browsing Art
     /// pane while that follows Radios.
     Radios,
 }
@@ -1697,19 +1697,19 @@ impl Nokkvi {
     }
 
     /// Whether a panel shows the playing cover in a pane of its own (Now
-    /// Playing, or the Artwork pane while it shows the playing song): the
+    /// Playing, or the Browsing Art pane while it shows the playing song): the
     /// Lyrics panel then keeps its frosted copy of that cover off the
     /// screen (`surface_cover`).
     pub(crate) fn playing_cover_panel_on_screen(&self) -> bool {
         self.now_playing_panel_on_screen() || self.artwork_pane_shows_playing()
     }
 
-    /// Whether the Artwork pane is drawn right now.
+    /// Whether the Browsing Art pane is drawn right now.
     pub(crate) fn artwork_pane_on_screen(&self) -> bool {
         self.panel_on_screen(PanelKind::Artwork)
     }
 
-    /// What the Artwork pane shows; `None` while it is not drawn.
+    /// What the Browsing Art pane shows; `None` while it is not drawn.
     ///
     /// It is the artwork column of the view the keyboard is in
     /// (`current_view`, which a click on a pane that shows no view leaves
@@ -1742,7 +1742,7 @@ impl Nokkvi {
         })
     }
 
-    /// Whether the Artwork pane is drawn and shows the playing song: it is
+    /// Whether the Browsing Art pane is drawn and shows the playing song: it is
     /// then a now-playing surface like the Now Playing panel (the lyrics,
     /// the over-cover visualizer, the playing cover at full size).
     pub(crate) fn artwork_pane_shows_playing(&self) -> bool {
@@ -1751,7 +1751,7 @@ impl Nokkvi {
 
     /// Whether `view`'s artwork panel has a place to draw: its own column
     /// (whether that has room is the column's question), or, with the
-    /// Artwork pane on screen, that pane while it follows `view`. The pane
+    /// Browsing Art pane on screen, that pane while it follows `view`. The pane
     /// stands in for the column of every view in a pane, so a view it does
     /// not follow draws no panel at all, and what only that panel shows
     /// (Harbour's scene, the visualizer over a station's logo, an album's
@@ -1819,7 +1819,7 @@ impl Nokkvi {
     }
 
     /// The one panel that draws the over-cover visualizer while the pane
-    /// grid is up: the Visualizer panel, else Now Playing, else the Artwork
+    /// grid is up: the Visualizer panel, else Now Playing, else the Browsing Art
     /// pane while it shows the playing song, else the queue's artwork
     /// panel, else the Radios view's panel where that is drawn (every place
     /// that slot renders, in that order). `None` while one view fills the
@@ -1866,7 +1866,7 @@ impl Nokkvi {
     }
 
     /// The one panel that draws the lyrics while the pane grid is up: the
-    /// Lyrics panel, else Now Playing, else the Artwork pane while it shows
+    /// Lyrics panel, else Now Playing, else the Browsing Art pane while it shows
     /// the playing song, else the queue's artwork panel. The
     /// sheet's scroll and sweep are one state, so it draws in one place.
     /// `None` while one view fills the content area or in Theater Mode.
@@ -2030,7 +2030,7 @@ impl Nokkvi {
             OverCoverHost::NowPlaying => PanelKind::NowPlaying,
             OverCoverHost::Artwork => PanelKind::Artwork,
             OverCoverHost::Queue => self.view_panel_kind(View::Queue),
-            // The station's panel is in the Artwork pane while that
+            // The station's panel is in the Browsing Art pane while that
             // follows Radios, else in the view's own column.
             OverCoverHost::Radios if self.artwork_pane_on_screen() => PanelKind::Artwork,
             OverCoverHost::Radios => self.view_panel_kind(View::Radios),
@@ -3730,7 +3730,7 @@ impl Nokkvi {
             .is_some_and(|panel| !self.browsing_tab_allowed(panel.active_view))
     }
 
-    /// What the Artwork pane must load now that it shows `subject` and did
+    /// What the Browsing Art pane must load now that it shows `subject` and did
     /// not a message ago. Its subject changes by every route that moves the
     /// keyboard between views (a tab, a view key, a click on a pane,
     /// Ctrl+Arrow, a play that goes to the Queue) or brings the pane on
@@ -3777,7 +3777,7 @@ impl Nokkvi {
         }
         // The grid's size changes by routes all over the app (the window, a
         // strip or nav setting, the editor): keep every pane at its minimum.
-        // A fit can take a square Artwork pane off screen or bring it back,
+        // A fit can take a square Browsing Art pane off screen or bring it back,
         // and the views' own artwork columns with it: the slot counts were
         // read before this ran.
         let art_pane = self.artwork_pane_on_screen();
@@ -3802,7 +3802,7 @@ impl Nokkvi {
         let reconcile = self
             .browsing_tab_out_of_place()
             .then(|| self.reconcile_browsing_tab());
-        // What the Artwork pane shows follows the keyboard: load for a
+        // What the Browsing Art pane shows follows the keyboard: load for a
         // subject it did not show a message ago. Nothing is drawn off the
         // Home screen, and a session that starts later starts from `None`.
         let subject = (self.screen == crate::Screen::Home)

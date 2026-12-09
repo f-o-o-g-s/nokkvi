@@ -97,12 +97,13 @@ pub enum PanelKind {
     Visualizer,
     /// The playing song's lyrics alone.
     Lyrics,
-    /// The views' artwork column as a pane: what the focused view would
-    /// show beside its list (the centred album's cover and notes, an
-    /// artist's picture and biography, a playlist's collage, a station's
-    /// logo, Harbour's Trawl scene), and under the Queue the playing song
-    /// as Now Playing shows it. While its pane is drawn, no view in a pane
-    /// draws an artwork column of its own.
+    /// Browsing Art: the views' artwork column as a pane, what the focused
+    /// view would show beside its list (the centred album's cover and
+    /// notes, an artist's picture and biography, a playlist's collage, a
+    /// station's logo, Harbour's Trawl scene), and under the Queue the
+    /// playing song as Now Playing shows it. While its pane is drawn, no
+    /// view in a pane draws an artwork column of its own. Named `Artwork`
+    /// in code since v0.34; `label` and `key` are what the user reads.
     Artwork,
     /// The playing song's title, artist and album as lines of text (what
     /// the mini player shows beside its controls), with its format.
@@ -138,7 +139,7 @@ impl PanelKind {
             PanelKind::NowPlaying => "now-playing",
             PanelKind::Visualizer => "visualizer",
             PanelKind::Lyrics => "lyrics",
-            PanelKind::Artwork => "artwork",
+            PanelKind::Artwork => "browsing-art",
             PanelKind::TrackInfo => "track-info",
             PanelKind::MetadataStrip => "metadata-strip",
             PanelKind::SeekBar => "seek-bar",
@@ -156,7 +157,7 @@ impl PanelKind {
             PanelKind::NowPlaying => "Now Playing",
             PanelKind::Visualizer => "Visualizer",
             PanelKind::Lyrics => "Lyrics",
-            PanelKind::Artwork => "Artwork",
+            PanelKind::Artwork => "Browsing Art",
             PanelKind::TrackInfo => "Track Info",
             PanelKind::MetadataStrip => "Metadata Strip",
             PanelKind::SeekBar => "Seek Bar",
@@ -181,7 +182,12 @@ impl PanelKind {
             "now-playing" | "nowplaying" | "cover" => Some(PanelKind::NowPlaying),
             "visualizer" => Some(PanelKind::Visualizer),
             "lyrics" => Some(PanelKind::Lyrics),
-            "artwork" | "art" | "view-artwork" => Some(PanelKind::Artwork),
+            // Browsing Art was `artwork` through v0.35.0. Keep reading the
+            // old keys forever: saved and named layouts, size rules and
+            // `nokkvi layout` specs written then still use them.
+            "browsing-art" | "browsingart" | "artwork" | "art" | "view-artwork" => {
+                Some(PanelKind::Artwork)
+            }
             "track-info" | "trackinfo" | "info" | "metadata" => Some(PanelKind::TrackInfo),
             "metadata-strip" | "metadatastrip" | "strip" => Some(PanelKind::MetadataStrip),
             "seek-bar" | "seekbar" | "seek" => Some(PanelKind::SeekBar),
@@ -3117,16 +3123,18 @@ mod tests {
         );
     }
 
-    /// The Artwork pane is a panel like the rest: one of it, in the spec
-    /// under its own name, beside Now Playing where the user wants both.
+    /// The Browsing Art pane is a panel like the rest: one of it, in the
+    /// spec under its own name, beside Now Playing where the user wants
+    /// both.
     #[test]
-    fn the_artwork_pane_takes_one_pane_beside_now_playing() {
-        let layout =
-            PaneLayout::parse("row(40, col(50, artwork, now-playing), row(50, main, artwork))")
-                .unwrap();
+    fn the_browsing_art_pane_takes_one_pane_beside_now_playing() {
+        let layout = PaneLayout::parse(
+            "row(40, col(50, browsing-art, now-playing), row(50, main, browsing-art))",
+        )
+        .unwrap();
         assert_eq!(
             layout.to_spec(),
-            "row(40, col(50, artwork, now-playing), row(50, main, empty))"
+            "row(40, col(50, browsing-art, now-playing), row(50, main, empty))"
         );
         assert!(layout.contains(PanelKind::Artwork));
         assert_eq!(
@@ -3134,8 +3142,28 @@ mod tests {
             Err(PlaceError::AlreadyShown)
         );
         // A tab like any other panel.
-        let tabbed = PaneLayout::parse("row(40, tabs(lyrics, *artwork), main)").unwrap();
-        assert_eq!(tabbed.to_spec(), "row(40, tabs(lyrics, *artwork), main)");
+        let tabbed = PaneLayout::parse("row(40, tabs(lyrics, *browsing-art), main)").unwrap();
+        assert_eq!(
+            tabbed.to_spec(),
+            "row(40, tabs(lyrics, *browsing-art), main)"
+        );
+    }
+
+    /// The pane was `artwork` through v0.35.0: layouts saved then (and
+    /// named layouts, size rules, `nokkvi layout` specs) keep loading, and
+    /// are written back under the new name.
+    #[test]
+    fn the_old_artwork_keys_read_as_browsing_art() {
+        for key in ["artwork", "art", "view-artwork", "Artwork", "browsing_art"] {
+            assert_eq!(PanelKind::from_key(key), Some(PanelKind::Artwork), "{key}");
+        }
+        assert_eq!(PanelKind::Artwork.key(), "browsing-art");
+        assert_eq!(PanelKind::Artwork.label(), "Browsing Art");
+        let old = PaneLayout::parse("row(40, tabs(lyrics, *artwork), col(50, main, art))").unwrap();
+        assert_eq!(
+            old.to_spec(),
+            "row(40, tabs(lyrics, *browsing-art), col(50, main, empty))"
+        );
     }
 
     #[test]

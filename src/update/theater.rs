@@ -522,7 +522,7 @@ impl Nokkvi {
 
     /// Whether `surface` draws the backdrop where its cover would be: the
     /// Cover Art setting for Theater Mode, the Now Playing panel and the
-    /// Artwork pane, always for the Visualizer and Lyrics panels (which
+    /// Browsing Art pane, always for the Visualizer and Lyrics panels (which
     /// show no cover).
     pub(crate) fn playing_cover_hidden(surface: PlayingSurface) -> bool {
         match surface {
@@ -553,12 +553,12 @@ impl Nokkvi {
     /// The picture `surface` shows under its layers. `None` means the
     /// placeholder.
     ///
-    /// Theater Mode, Now Playing and the Artwork pane (showing the playing
+    /// Theater Mode, Now Playing and the Browsing Art pane (showing the playing
     /// song) show the playing station's art for radio, else the playing
     /// album's, and frost it while they draw the lyrics over it. The Lyrics
     /// panel shows only the frosted cover, as a backdrop filling the pane,
     /// and only while no panel on screen shows the cover itself (Now
-    /// Playing, the Artwork pane on the playing song): a blur of the
+    /// Playing, the Browsing Art pane on the playing song): a blur of the
     /// picture next to it reads as a second, worse copy. The Visualizer
     /// panel shows none.
     pub(crate) fn surface_cover(&self, surface: PlayingSurface) -> Option<&Handle> {

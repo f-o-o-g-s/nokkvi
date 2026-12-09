@@ -514,7 +514,7 @@ impl ArtworkPlaceholder {
 ///
 /// `shape` is the column's own ([`PanelShape::FollowColumnMode`]) in a
 /// view's artwork column, and the pane's where the panel is drawn in the
-/// pane layout's Artwork pane.
+/// pane layout's Browsing Art pane.
 pub(crate) fn single_artwork_panel<'a, Message: 'a + 'static>(
     artwork_handle: Option<&'a iced::widget::image::Handle>,
     shape: PanelShape,
@@ -981,7 +981,7 @@ pub(crate) fn single_artwork_panel_with_pill<'a, Message: Clone + 'a + 'static>(
 /// A view's artwork panel in two parts: the panel, and the rows of its
 /// right-click menu (none for a panel that has no menu). The view's own
 /// artwork column puts the menu on the panel under the view's menu id
-/// ([`Self::with_menu`]); the pane layout's Artwork pane lists the rows in
+/// ([`Self::with_menu`]); the pane layout's Browsing Art pane lists the rows in
 /// the pane's menu, ahead of the pane's settings, so the pane has one menu
 /// whichever view it follows.
 pub(crate) struct ArtworkPanelParts<'a, Message> {

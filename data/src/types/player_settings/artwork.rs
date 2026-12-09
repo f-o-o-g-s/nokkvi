@@ -178,7 +178,7 @@ impl ArtworkCover {
 }
 
 define_labeled_enum! {
-    /// How a pane layout's Now Playing and Artwork panes size the cover. A
+    /// How a pane layout's Now Playing and Browsing Art panes size the cover. A
     /// pane of its own is the user's to shape, so this is its own choice and
     /// not the artwork column's mode (a user who hides that column in the
     /// views still wants to say how a cover pane fills). The key keeps the

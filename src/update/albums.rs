@@ -75,7 +75,7 @@ impl Nokkvi {
     ///   tab, and not behind Theater Mode. It also loads at login behind the
     ///   start view and reloads in the background under any view;
     /// - its artwork panel, the one place the answer shows, has a place to
-    ///   draw: with the pane layout's Artwork pane up, only the view that
+    ///   draw: with the pane layout's Browsing Art pane up, only the view that
     ///   pane follows has one (`view_artwork_shown`);
     /// - no roulette spin is sweeping it, and no find-and-expand chain is
     ///   paging through it: either centres rows in passing, and the reload
@@ -707,7 +707,7 @@ impl Nokkvi {
         use crate::state::{PANEL_ART_OVERDUE, PanelArtStep};
 
         // A list whose artwork panel is drawn nowhere (the pane layout's
-        // Artwork pane is every view's column and follows another view) has
+        // Browsing Art pane is every view's column and follows another view) has
         // no panel to load a cover for. The pane loads the centred row's
         // when it comes to follow this list (`artwork_subject_changed_task`).
         if source.is_some_and(|view| !self.view_artwork_shown(view)) {

@@ -543,7 +543,7 @@ impl RadiosPage {
         use crate::widgets::slot_list::slot_list_background_container;
         let slot_list_content = slot_list_background_container(slot_list_content);
 
-        // The artwork column, unless the pane layout's Artwork pane draws
+        // The artwork column, unless the pane layout's Browsing Art pane draws
         // this panel in the view's place.
         let open_menu = data.open_menu;
         let artwork_content = data.chrome.show_artwork.then(|| {
@@ -568,7 +568,7 @@ impl RadiosPage {
     /// plays, else the centred station's, under the over-cover visualizer,
     /// with the panel's menu. Drawn in the view's own artwork column
     /// ([`PanelShape::FollowColumnMode`]) and, with the pane layout's
-    /// Artwork pane on screen, in that pane instead, at the pane's shape.
+    /// Browsing Art pane on screen, in that pane instead, at the pane's shape.
     /// Takes the view data whole: the visualizer in it is drawn once.
     pub(crate) fn artwork_panel<'a>(
         &'a self,

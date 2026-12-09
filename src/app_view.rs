@@ -2156,7 +2156,7 @@ impl Nokkvi {
     }
 
     /// Build `PlaylistsViewData` from current app state. Shared by the view
-    /// and the pane layout's Artwork pane.
+    /// and the pane layout's Browsing Art pane.
     pub(crate) fn build_playlists_view_data(
         &self,
         bleed: ArtworkBleed,
@@ -2192,7 +2192,7 @@ impl Nokkvi {
     }
 
     /// Build `HarbourViewData` from current app state. Shared by the view
-    /// and the pane layout's Artwork pane.
+    /// and the pane layout's Browsing Art pane.
     pub(crate) fn build_harbour_view_data(
         &self,
         bleed: ArtworkBleed,
@@ -2225,7 +2225,7 @@ impl Nokkvi {
     }
 
     /// Build `RadiosViewData` from current app state. Shared by the view
-    /// and the pane layout's Artwork pane: the station's panel is drawn by
+    /// and the pane layout's Browsing Art pane: the station's panel is drawn by
     /// one of the two, and the over-cover visualizer with it.
     pub(crate) fn build_radios_view_data(&self, bleed: ArtworkBleed) -> views::RadiosViewData<'_> {
         let filtered_stations = self.filter_radio_stations();
@@ -2639,7 +2639,7 @@ impl Nokkvi {
             pane_width,
             pane_height,
             in_pane,
-            // The Artwork pane stands in for the column of every view in a
+            // The Browsing Art pane stands in for the column of every view in a
             // pane. A page in the browsing panel is no pane's view (the
             // pane follows the keyboard, which the queue beside it has).
             show_artwork: in_browsing_pane || !self.artwork_pane_on_screen(),

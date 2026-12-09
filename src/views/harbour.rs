@@ -1558,7 +1558,7 @@ pub(crate) struct HarbourViewData<'a> {
 impl HarbourPage {
     /// The view's artwork panel: what the centred row previews (a cover, a
     /// collage, a shelf's sample, the Trawl scene on the Trawl row), blank
-    /// while the shelves load. Drawn by the pane layout's Artwork pane, at
+    /// while the shelves load. Drawn by the pane layout's Browsing Art pane, at
     /// the pane's shape, in place of the view's own artwork column; the
     /// view builds its column from the rows it already has
     /// ([`center_row_panel`]).
@@ -1693,7 +1693,7 @@ impl HarbourPage {
         use crate::widgets::slot_list::slot_list_background_container;
         let slot_list_content = slot_list_background_container(slot_list_content);
 
-        // The artwork column, unless the pane layout's Artwork pane draws
+        // The artwork column, unless the pane layout's Browsing Art pane draws
         // this panel in the view's place.
         let artwork_content = data.chrome.show_artwork.then(|| {
             center_row_panel(
@@ -2241,7 +2241,7 @@ fn caret_icon<'a>(expanded: bool, color: iced::Color) -> Element<'a, HarbourMess
 
 /// The Harbour artwork panel for the centred row, keyed on what that row is.
 /// One builder for the view's own artwork column and the pane layout's
-/// Artwork pane ([`HarbourPage::artwork_panel`]); `shape` is the column's
+/// Browsing Art pane ([`HarbourPage::artwork_panel`]); `shape` is the column's
 /// or the pane's.
 fn center_row_panel<'a>(
     center_row: Option<&HarbourRow>,

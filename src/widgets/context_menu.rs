@@ -757,7 +757,7 @@ impl<Message> PanelMenuEntry<Message> {
     }
 
     /// The same row sending `f` of its message: a view's panel entry as a
-    /// row of the root's menu (the pane layout's Artwork pane lists the
+    /// row of the root's menu (the pane layout's Browsing Art pane lists the
     /// followed view's entries in its own menu).
     pub(crate) fn map<B>(self, f: impl FnOnce(Message) -> B) -> PanelMenuEntry<B> {
         PanelMenuEntry {

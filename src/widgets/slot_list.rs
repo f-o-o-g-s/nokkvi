@@ -1718,7 +1718,7 @@ pub struct SlotListChrome {
     /// into the config it builds, so the render and the count agree.
     pub in_pane: bool,
     /// Whether the page draws an artwork column of its own. `false` while
-    /// the pane layout's Artwork pane is on screen: that pane is the
+    /// the pane layout's Browsing Art pane is on screen: that pane is the
     /// artwork column of every view in a pane, so none draws a second one
     /// (`Nokkvi::artwork_pane_on_screen`). The page forwards it into the
     /// config it builds (`show_artwork_column`), so the render and the

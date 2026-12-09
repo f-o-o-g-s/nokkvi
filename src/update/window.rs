@@ -263,7 +263,7 @@ impl Nokkvi {
     /// no active session.
     pub(crate) fn center_large_artwork_load_task(&mut self, view: View) -> Option<Task<Message>> {
         self.app_service.as_ref()?;
-        // No artwork panel to draw it in: the pane layout's Artwork pane is
+        // No artwork panel to draw it in: the pane layout's Browsing Art pane is
         // this view's column and follows another view.
         if !self.view_artwork_shown(view) {
             return None;

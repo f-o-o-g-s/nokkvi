@@ -105,14 +105,14 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
 }
 
 /// What a panel is, in a line: the tooltip of its chip in a picker. Two
-/// panels show a cover (Artwork, Now Playing), so each says whose.
+/// panels show a cover (Browsing Art, Now Playing), so each says whose.
 const fn panel_about(kind: PanelKind) -> &'static str {
     match kind {
         PanelKind::Main => "The view the navigation tabs switch",
         PanelKind::View(_) => "This view, always in this pane",
         PanelKind::Artwork => {
-            "The artwork of the view you are in: its selected album, artist or playlist. \
-             Under the Queue, the playing song"
+            "Follows the view you are browsing: the art of its highlighted album, artist, \
+             playlist or station. Under the Queue, the playing song"
         }
         PanelKind::NowPlaying => "The playing song: its cover, the visualizer and the lyrics",
         PanelKind::Visualizer => "The visualizer alone, filling the pane",
@@ -127,7 +127,7 @@ const fn panel_about(kind: PanelKind) -> &'static str {
 }
 
 /// The panels a picker offers, in its order: the main view (placeable only
-/// in a layout that has none), every view, the Artwork pane (the views'
+/// in a layout that has none), every view, the Browsing Art pane (the views'
 /// artwork column), then Now Playing and its two layers that can be panels
 /// of their own, then the rest.
 fn picker_kinds() -> impl Iterator<Item = PanelKind> {
@@ -827,7 +827,7 @@ impl Nokkvi {
         stack![panel, hint].boxed()
     }
 
-    /// The Artwork pane: the artwork column of the view the keyboard is in,
+    /// The Browsing Art pane: the artwork column of the view the keyboard is in,
     /// in a pane of its own (`artwork_pane_subject`). Under a library view
     /// it is that view's own panel (`*Page::artwork_panel`, built from the
     /// view's data and sending the view's messages, so its text overlay,
@@ -942,7 +942,7 @@ impl Nokkvi {
         })
     }
 
-    /// The Artwork pane's right-click menu while it follows a view: the
+    /// The Browsing Art pane's right-click menu while it follows a view: the
     /// rows of the view's own panel menu (`own`: Refresh Artwork, a
     /// playlist's or a station's custom artwork; none for Artists, Genres
     /// and Harbour), then the settings the pane lists with their Reset to

@@ -1758,7 +1758,7 @@ const SCENE_CLOCK_CYCLES: u32 = 4096;
 /// stretched modes (where the layout wraps the panel in a user-tuned
 /// `Length::Fixed(extent)`) get the full-bleed Fill treatment. `shape` says
 /// which (`PanelShape::fills`): the column's mode in the view, the Cover
-/// Pane Fit in the pane layout's Artwork pane.
+/// Pane Fit in the pane layout's Browsing Art pane.
 ///
 /// `pill` is a FACTORY (not an element): the square arm builds the panel
 /// inside a `responsive` closure, which is a `Fn` the runtime may invoke
@@ -1847,7 +1847,7 @@ pub(crate) fn trawl_scene<'a, M: 'a>(
     if shape.fills() {
         // Stretched modes: the layout bounds the column at the user-tuned
         // extent, so Fill is authoritative and the scene runs full-bleed.
-        // The same in the pane layout's Artwork pane with the cover fitted
+        // The same in the pane layout's Browsing Art pane with the cover fitted
         // to the pane (Crop to Fill, Stretch): the pane bounds the scene.
         let scene = iced::widget::responsive(move |size| {
             scene_layers(size.width.max(1.0), size.height.max(1.0))

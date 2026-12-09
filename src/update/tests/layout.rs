@@ -6335,13 +6335,13 @@ fn a_square_pane_that_stepped_aside_takes_its_gaps_hairline_with_it() {
 }
 
 // ============================================================================
-// The Artwork pane: the views' artwork column in a pane of its own
+// The Browsing Art pane: the views' artwork column in a pane of its own
 // ============================================================================
 
-/// The Artwork pane beside the main view.
-const ARTWORK: &str = "row(40, artwork, main)";
-/// The Artwork pane beside the main view and a pinned Albums.
-const ARTWORK_TWO_VIEWS: &str = "row(40, artwork, row(50, main, albums))";
+/// The Browsing Art pane beside the main view.
+const ARTWORK: &str = "row(40, browsing-art, main)";
+/// The Browsing Art pane beside the main view and a pinned Albums.
+const ARTWORK_TWO_VIEWS: &str = "row(40, browsing-art, row(50, main, albums))";
 
 #[test]
 fn the_artwork_pane_follows_the_view_the_keyboard_is_in() {
@@ -6419,7 +6419,7 @@ fn the_artwork_pane_shows_the_playing_song_where_no_pane_shows_the_focused_view(
     let _nav = NavGuard::shipped();
 
     // A layout whose panes show no view: the keyboard is on no list.
-    let app = app_with_layout(View::Albums, "col(10, navigation, artwork)");
+    let app = app_with_layout(View::Albums, "col(10, navigation, browsing-art)");
     assert!(!app.view_on_screen(View::Albums));
     assert_eq!(app.artwork_pane_subject(), Some(ArtSubject::Playing));
 }
@@ -6454,7 +6454,10 @@ fn now_playing_and_its_layers_come_before_the_artwork_pane() {
     use crate::update::layout::{LyricsHost, OverCoverHost};
 
     // Beside Now Playing the pane shows the cover and leaves both layers.
-    let app = app_with_layout(View::Queue, "row(40, col(50, artwork, now-playing), main)");
+    let app = app_with_layout(
+        View::Queue,
+        "row(40, col(50, browsing-art, now-playing), main)",
+    );
     assert!(app.lyrics_yields(LyricsHost::Artwork));
     assert!(!app.lyrics_yields(LyricsHost::NowPlaying));
     assert!(app.over_cover_yields(OverCoverHost::Artwork));
@@ -6478,7 +6481,7 @@ fn no_view_draws_an_artwork_column_of_its_own_beside_the_artwork_pane() {
     let app = app_with_layout(View::Albums, "row(60, main, now-playing)");
     assert!(app.library_page_chrome(LibraryPage::Albums).show_artwork);
 
-    // ...until the Artwork pane is that column, for the focused view and
+    // ...until the Browsing Art pane is that column, for the focused view and
     // for every other view in a pane.
     let mut app = app_with_layout(View::Artists, ARTWORK_TWO_VIEWS);
     assert!(!app.library_page_chrome(LibraryPage::Artists).show_artwork);
@@ -6509,8 +6512,8 @@ fn a_stacked_artwork_column_leaves_the_slot_count_beside_the_artwork_pane() {
     let own = app.library_page_chrome(LibraryPage::Albums);
     assert!(own.effective() > own.height());
 
-    // The Artwork pane is the column: the list has the pane's full height.
-    let app = app_with_layout(View::Albums, "row(60, main, artwork)");
+    // The Browsing Art pane is the column: the list has the pane's full height.
+    let app = app_with_layout(View::Albums, "row(60, main, browsing-art)");
     let pane_art = app.library_page_chrome(LibraryPage::Albums);
     assert_eq!(pane_art.effective(), pane_art.height());
 
@@ -6560,7 +6563,7 @@ fn the_artwork_pane_going_back_to_the_playing_song_asks_for_the_lyrics() {
 
     // Following a library view the pane is no lyrics surface: a song that
     // changes there resolves nothing.
-    let mut app = app_with_layout(View::Albums, "row(40, artwork, row(50, main, queue))");
+    let mut app = app_with_layout(View::Albums, "row(40, browsing-art, row(50, main, queue))");
     app.settings.lyrics_mode = LyricsMode::On;
     app.scrobble.current_song_id = Some("s1".to_string());
     // Settle once, so the pane's subject is on record.
@@ -6595,7 +6598,7 @@ fn a_square_artwork_pane_steps_aside_like_a_cover_pane() {
     // The pane sizes below are the grid's under the shipped bars.
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     use crate::update::layout::SQUARE_LIST_MIN_WIDTH;
-    let mut app = app_with_layout(View::Albums, "row(-square, main, artwork)");
+    let mut app = app_with_layout(View::Albums, "row(-square, main, browsing-art)");
     let _ = app.handle_window_resized(1600.0, 700.0);
     let side = app.layout_grid_size().height;
     assert!(app.artwork_pane_on_screen());
@@ -6703,11 +6706,11 @@ fn a_right_click_on_the_artwork_pane_opens_a_menu_under_every_view() {
 fn the_browsing_panels_tab_keeps_its_own_column_and_asks_beside_the_artwork_pane() {
     use crate::app_view::LibraryPage;
 
-    // The split view inside the queue's pane, beside the Artwork pane. The
+    // The split view inside the queue's pane, beside the Browsing Art pane. The
     // pane follows the keyboard, which the queue has, so it can never
     // follow the tab: the tab keeps the column it has everywhere else, and
     // with it what that column shows (the album's notes, its cover).
-    let mut app = app_with_layout(View::Queue, "row(30, artwork, main)");
+    let mut app = app_with_layout(View::Queue, "row(30, browsing-art, main)");
     seed_albums(&mut app, albums_indexed(5));
     app.browsing_panel = Some(BrowsingPanel {
         active_view: BrowsingView::Albums,
@@ -6733,7 +6736,7 @@ fn a_list_the_artwork_pane_does_not_follow_loads_no_full_size_cover() {
     assert!(app.view_on_screen(View::Albums));
 
     // A step in the Albums pane (the wheel scrolls any pane) while the
-    // Artwork pane follows Artists: nothing draws that album's cover.
+    // Browsing Art pane follows Artists: nothing draws that album's cover.
     let _ = app.panel_art_step(Some(View::Albums), PanelArt::Album("a1".into()));
     assert_eq!(app.artwork.loading_large_artwork, None);
 
@@ -6754,9 +6757,9 @@ fn a_list_the_artwork_pane_does_not_follow_loads_no_full_size_cover() {
 fn an_artwork_tab_behind_another_tab_is_no_artwork_pane() {
     use crate::app_view::LibraryPage;
 
-    // The tab that is up is Lyrics: the Artwork pane is not on screen, so
+    // The tab that is up is Lyrics: the Browsing Art pane is not on screen, so
     // the views keep their own columns and no subject is on record.
-    let mut app = app_with_layout(View::Albums, "row(40, tabs(*lyrics, artwork), main)");
+    let mut app = app_with_layout(View::Albums, "row(40, tabs(*lyrics, browsing-art), main)");
     assert_eq!(app.artwork_pane_subject(), None);
     assert!(app.library_page_chrome(LibraryPage::Albums).show_artwork);
     assert!(app.view_artwork_shown(View::Albums));
@@ -6823,7 +6826,7 @@ fn choosing_another_panel_keeps_the_bar_docked_on_the_pane() {
     )));
     assert_eq!(
         app.settings.pane_layout,
-        "row(40, under(artwork, player-bar), main)"
+        "row(40, under(browsing-art, player-bar), main)"
     );
     assert_eq!(app.layout.choosing_panel, None, "the picker closes");
 }

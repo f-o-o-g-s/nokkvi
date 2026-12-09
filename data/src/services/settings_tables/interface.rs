@@ -632,7 +632,7 @@ define_settings! {
                 label: "Cover Pane Fit",
                 category: "Artwork Column",
                 subtitle: Some(
-                    "How the Now Playing and Artwork panes of a pane layout size the cover, \
+                    "How the Now Playing and Browsing Art panes of a pane layout size the cover, \
                      whatever the artwork column's mode · Native keeps its shape with the \
                      backdrop beside it, Crop to Fill fills the pane and cuts off what does \
                      not fit, Stretch fills it edge to edge · also in the cover's right-click menu",

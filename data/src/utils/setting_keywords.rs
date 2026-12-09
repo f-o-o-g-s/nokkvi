@@ -444,6 +444,7 @@ keyword_table! {
         "general.cover_pane_fit" => &[
             "cover pane",
             "now playing pane",
+            "browsing art pane",
             "stretch cover",
             "crop cover",
             "aspect ratio",

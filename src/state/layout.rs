@@ -133,7 +133,7 @@ const MAIN_VIEW_FALLBACKS: [View; 8] = [
     View::Radios,
 ];
 
-/// What the Artwork pane shows (`Nokkvi::artwork_pane_subject`): the
+/// What the Browsing Art pane shows (`Nokkvi::artwork_pane_subject`): the
 /// artwork column of the view the keyboard is in, moved into a pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ArtSubject {
@@ -229,7 +229,7 @@ pub(crate) struct LayoutState {
     /// for [`STALE_LOAD_WINDOW`] after the save, that value is taken for
     /// such a load and not for a hand edit back to it.
     pub superseded: Option<(String, std::time::Instant)>,
-    /// What the Artwork pane showed when the panes were last settled
+    /// What the Browsing Art pane showed when the panes were last settled
     /// (`Nokkvi::settle_pane_layout`); `None` while it is not drawn. A
     /// change is the edge that loads for the new subject. Not part of the
     /// layout.
