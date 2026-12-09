@@ -329,8 +329,9 @@ impl Nokkvi {
     /// Playing pane that draws neither layer, `playing_cover_hidden`; the
     /// views' panels show theirs whatever that setting hides), then each layer the pane
     /// draws itself (with a Lyrics or Visualizer pane in the layout, that
-    /// pane draws the layer and lists its rows; Browsing Art draws them only
-    /// while it shows the playing song, after Now Playing). So the pane can
+    /// pane draws the layer and lists its rows; Browsing Art draws them
+    /// while it shows the playing song, after Now Playing, and the visualizer
+    /// alone over a station's panel while it follows Radios). So the pane can
     /// be stripped to the cover from its own menu.
     fn playing_setting_groups(&self, panel: PanelKind) -> Vec<PaneSettingGroup> {
         use PaneSetting as S;

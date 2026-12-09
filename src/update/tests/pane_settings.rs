@@ -785,6 +785,62 @@ fn browsing_art_lists_the_layers_it_hosts_under_the_queue() {
     );
 }
 
+/// Following Radios, Browsing Art draws the station's panel and the
+/// visualizer over it (`OverCoverHost::Radios`, wherever no other pane has
+/// the visualizer): its menu lists the Visualizer modes, as on every pane
+/// that draws that layer, and its reset puts the mode back. A station has
+/// no lyrics, so no Lyrics row.
+#[test]
+fn browsing_art_following_radios_lists_the_visualizer_it_draws() {
+    let _theme = ThemeGuard::take();
+    crate::theme::set_cover_pane_fit(CoverPaneFit::Crop);
+    crate::theme::set_artwork_cover(ArtworkCover::Show);
+    let mut app = app_showing(BROWSING_ART);
+    let _ = app.handle_switch_view(crate::View::Radios);
+    app.settings.visualization_mode = VisualizationMode::Scope;
+    assert_eq!(
+        app.pane_menu_settings(PanelKind::Artwork),
+        [PaneSetting::CoverFit, PaneSetting::VisualizerMode]
+    );
+    let menu_lines = browsing_art_menu(&app);
+    let visualizer = menu(&[
+        &text(&["---", "# Visualizer"]),
+        &choices(VisualizationMode::LABELS, "Scope"),
+        &text(&["---", RESET]),
+    ]);
+    assert_eq!(
+        menu_lines[menu_lines.len() - visualizer.len()..],
+        visualizer[..]
+    );
+    // Playing a station changes nothing: no lyrics row.
+    seed_radio_playback(&mut app);
+    assert_eq!(
+        app.pane_menu_settings(PanelKind::Artwork),
+        [PaneSetting::CoverFit, PaneSetting::VisualizerMode]
+    );
+    reset(&mut app, PanelKind::Artwork);
+    assert_eq!(
+        app.pane_setting_now(PaneSetting::VisualizerMode),
+        crate::Nokkvi::pane_setting_default(PaneSetting::VisualizerMode)
+            .expect("the visualizer mode has a default")
+    );
+
+    // A Visualizer pane has the visualizer: the mode is its to list.
+    let mut app = app_showing("row(40, browsing-art, col(50, main, visualizer))");
+    let _ = app.handle_switch_view(crate::View::Radios);
+    assert_eq!(
+        app.pane_menu_settings(PanelKind::Artwork),
+        [PaneSetting::CoverFit]
+    );
+    // Following another view the station's panel is drawn nowhere.
+    let mut app = app_showing(BROWSING_ART);
+    let _ = app.handle_switch_view(crate::View::Albums);
+    assert_eq!(
+        app.pane_menu_settings(PanelKind::Artwork),
+        [PaneSetting::CoverFit]
+    );
+}
+
 #[test]
 fn theaters_menu_is_unchanged() {
     let _theme = ThemeGuard::take();

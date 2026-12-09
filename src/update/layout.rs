@@ -1847,14 +1847,20 @@ impl Nokkvi {
     /// Whether `panel` draws the over-cover visualizer itself
     /// ([`Self::over_cover_host`]): Now Playing on screen beside no
     /// Visualizer panel, or the Browsing Art pane while it shows the playing
-    /// song and neither of those is on screen. False for every other panel.
+    /// song and neither of those is on screen, or while it follows Radios
+    /// and the station's panel it draws there hosts it. False for every
+    /// other panel.
     pub(crate) fn panel_hosts_visualizer(&self, panel: PanelKind) -> bool {
-        let host = match panel {
-            PanelKind::NowPlaying => OverCoverHost::NowPlaying,
-            PanelKind::Artwork => OverCoverHost::Artwork,
-            _ => return false,
-        };
-        self.over_cover_host() == Some(host)
+        match (panel, self.over_cover_host()) {
+            (PanelKind::NowPlaying, Some(OverCoverHost::NowPlaying))
+            | (PanelKind::Artwork, Some(OverCoverHost::Artwork)) => true,
+            // The station's panel is in the pane only while the pane
+            // follows Radios; the browsing panel's Radios tab keeps its own.
+            (PanelKind::Artwork, Some(OverCoverHost::Radios)) => {
+                self.artwork_pane_subject() == Some(ArtSubject::View(View::Radios))
+            }
+            _ => false,
+        }
     }
 
     /// Whether `panel` draws the lyrics itself ([`Self::lyrics_host`]): Now
