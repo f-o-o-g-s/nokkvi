@@ -325,8 +325,9 @@ impl Nokkvi {
 
     /// The groups of the two panes that show a cover, Now Playing and
     /// Browsing Art: the cover's fit while the pane shows one as a picture
-    /// (the playing song's with Cover Art hidden is none; the views' panels
-    /// show theirs whatever that setting hides), then each layer the pane
+    /// (the playing song's with Cover Art hidden is none, except on a Now
+    /// Playing pane that draws neither layer, `playing_cover_hidden`; the
+    /// views' panels show theirs whatever that setting hides), then each layer the pane
     /// draws itself (with a Lyrics or Visualizer pane in the layout, that
     /// pane draws the layer and lists its rows; Browsing Art draws them only
     /// while it shows the playing song, after Now Playing). So the pane can
@@ -343,7 +344,7 @@ impl Nokkvi {
             Some(PlayingSurface::NowPlaying)
         };
         let mut groups = Vec::new();
-        if surface.is_none_or(|surface| !Self::playing_cover_hidden(surface)) {
+        if surface.is_none_or(|surface| !self.playing_cover_hidden(surface)) {
             groups.push(Choices(S::CoverFit));
         }
         // A station has no lyrics: the player bar dims its Lyrics button.

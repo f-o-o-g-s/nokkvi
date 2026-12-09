@@ -865,7 +865,7 @@ impl Nokkvi {
     /// pane rarely is. A Visualizer or Lyrics pane with nothing to draw says
     /// why (`playing_panel_hint`).
     fn playing_pane(&self, surface: PlayingSurface) -> Element<'_, Message> {
-        let field = if Self::playing_cover_hidden(surface) {
+        let field = if self.playing_cover_hidden(surface) {
             cover_backdrop()
         } else {
             artwork_outer_bg()

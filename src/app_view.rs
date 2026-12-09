@@ -1332,7 +1332,7 @@ impl Nokkvi {
         };
 
         let is_radio = self.active_playback.is_radio();
-        let cover_hidden = Self::playing_cover_hidden(surface);
+        let cover_hidden = self.playing_cover_hidden(surface);
         let placeholder = if cover_hidden {
             ArtworkPlaceholder::Backdrop
         } else if is_radio {
@@ -1340,7 +1340,7 @@ impl Nokkvi {
         } else {
             ArtworkPlaceholder::Blank
         };
-        let shape = Self::playing_panel_shape(surface);
+        let shape = self.playing_panel_shape(surface);
         let (over_art, boat) = match surface {
             PlayingSurface::Theater | PlayingSurface::NowPlaying => {
                 self.over_cover_overlays_for(OverCoverHost::NowPlaying)
@@ -1449,10 +1449,11 @@ impl Nokkvi {
     /// the Cover Pane Fit setting, which is its own choice (the user who
     /// hides the artwork column in the views can still fill a cover pane).
     pub(crate) fn playing_panel_shape(
+        &self,
         surface: PlayingSurface,
     ) -> crate::widgets::base_slot_list_layout::PanelShape {
         use crate::widgets::base_slot_list_layout::PanelShape;
-        if Self::playing_cover_hidden(surface) {
+        if self.playing_cover_hidden(surface) {
             return PanelShape::Fill;
         }
         match surface {

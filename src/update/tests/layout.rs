@@ -1422,13 +1422,9 @@ fn each_surface_shows_only_its_own_layers() {
     );
     // Now Playing shows the cover (Cover Art is on); the other two never
     // do.
-    assert!(!crate::Nokkvi::playing_cover_hidden(
-        PlayingSurface::NowPlaying
-    ));
-    assert!(crate::Nokkvi::playing_cover_hidden(
-        PlayingSurface::Visualizer
-    ));
-    assert!(crate::Nokkvi::playing_cover_hidden(PlayingSurface::Lyrics));
+    assert!(!app.playing_cover_hidden(PlayingSurface::NowPlaying));
+    assert!(app.playing_cover_hidden(PlayingSurface::Visualizer));
+    assert!(app.playing_cover_hidden(PlayingSurface::Lyrics));
     // Nothing plays: no lyrics anywhere, and no picture under the two
     // panels that have no cover.
     assert!(app.playing_lyrics(PlayingSurface::Lyrics).is_none());
@@ -3182,7 +3178,8 @@ fn a_cover_pane_follows_the_cover_pane_fit_and_theater_the_artwork_column() {
     crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
     crate::theme::set_artwork_cover(ArtworkCover::Show);
 
-    let shape = crate::Nokkvi::playing_panel_shape;
+    let app = test_app();
+    let shape = |surface| app.playing_panel_shape(surface);
     let shapes = [
         shape(PlayingSurface::NowPlaying),
         shape(PlayingSurface::Artwork),

@@ -430,6 +430,61 @@ fn now_playing_lists_its_layers_with_the_cover_hidden() {
     );
 }
 
+/// A Now Playing pane that draws neither layer (a Lyrics and a Visualizer
+/// pane have them) is the cover alone, which the Cover pane was: it shows
+/// the cover under Cover Art's Hide Everywhere, as Cover always did, and
+/// lists Cover Fit. A layout saved with `cover` in the Stage preset reads
+/// that way. Hosting either layer, the pane hides the cover as before.
+#[test]
+fn now_playing_as_the_cover_alone_ignores_the_cover_hide() {
+    use nokkvi_data::types::player_settings::LyricsMode;
+
+    use crate::widgets::base_slot_list_layout::PanelShape;
+    let _theme = ThemeGuard::take();
+    crate::theme::set_cover_pane_fit(CoverPaneFit::Crop);
+    crate::theme::set_artwork_cover(ArtworkCover::HideEverywhere);
+
+    // The Stage preset as saved before Cover folded into Now Playing.
+    let mut app =
+        app_showing("col(72, row(22, col(42, cover, queue), row(64, main, lyrics)), visualizer)");
+    app.settings.lyrics_mode = LyricsMode::On;
+    assert!(!app.playing_cover_hidden(PlayingSurface::NowPlaying));
+    assert_eq!(
+        app.playing_panel_shape(PlayingSurface::NowPlaying),
+        PanelShape::CoverPane(CoverPaneFit::Crop)
+    );
+    assert_eq!(
+        lines(&app.playing_panel_menu(PlayingSurface::NowPlaying, false)),
+        menu(&[&text(NOW_PLAYING_FIT), &text(&["---", RESET])])
+    );
+    // The Lyrics and Visualizer panes never show the cover.
+    assert!(app.playing_cover_hidden(PlayingSurface::Lyrics));
+    assert!(app.playing_cover_hidden(PlayingSurface::Visualizer));
+
+    // Hosting one layer or both, the hide holds and no fit is listed.
+    for spec in [
+        "row(50, main, now-playing)",
+        "row(50, main, col(50, now-playing, lyrics))",
+        "row(50, main, col(50, now-playing, visualizer))",
+    ] {
+        let app = app_showing(spec);
+        assert!(
+            app.playing_cover_hidden(PlayingSurface::NowPlaying),
+            "{spec}"
+        );
+        assert_eq!(
+            app.playing_panel_shape(PlayingSurface::NowPlaying),
+            PanelShape::Fill,
+            "{spec}"
+        );
+        assert!(
+            !app.pane_menu_settings(PanelKind::NowPlaying)
+                .contains(&PaneSetting::CoverFit),
+            "{spec}"
+        );
+    }
+}
+
 /// The lyrics row is the player bar's Lyrics button: it reads the layer the
 /// button lights for (`lyrics_layer_wanted`) and sends the button's toggle.
 /// A station has no lyrics, so the row is not listed (the button is dimmed).

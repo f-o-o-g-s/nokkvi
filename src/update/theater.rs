@@ -18,7 +18,7 @@ use crate::{
     Nokkvi, Screen,
     app_message::{ArtworkMessage, Message, TheaterMessage},
     state::{ChromeMotion, TheaterState},
-    update::layout::{LyricsHost, PlayingSurface},
+    update::layout::{LyricsHost, OverCoverHost, PlayingSurface},
 };
 
 /// Idle time before the auto-hiding bar (and the cursor) leave; the same
@@ -523,15 +523,31 @@ impl Nokkvi {
     /// Whether `surface` draws the backdrop where its cover would be: the
     /// Cover Art setting for Theater Mode, the Now Playing panel and the
     /// Browsing Art pane, always for the Visualizer and Lyrics panels (which
-    /// show no cover).
-    pub(crate) fn playing_cover_hidden(surface: PlayingSurface) -> bool {
+    /// show no cover). Never for a Now Playing panel that leaves both layers
+    /// to other panes ([`Self::now_playing_is_cover_alone`]): it is the cover
+    /// alone, which the Cover pane was, and that one showed its cover
+    /// whatever the setting hid.
+    pub(crate) fn playing_cover_hidden(&self, surface: PlayingSurface) -> bool {
         match surface {
             PlayingSurface::Theater => Self::now_playing_cover_hidden(true),
-            PlayingSurface::NowPlaying | PlayingSurface::Artwork => {
-                Self::now_playing_cover_hidden(false)
+            PlayingSurface::NowPlaying => {
+                !self.now_playing_is_cover_alone() && Self::now_playing_cover_hidden(false)
             }
+            PlayingSurface::Artwork => Self::now_playing_cover_hidden(false),
             PlayingSurface::Visualizer | PlayingSurface::Lyrics => true,
         }
+    }
+
+    /// Whether the Now Playing panel draws neither of its layers because
+    /// other panes draw both: the lyrics and the over-cover visualizer each
+    /// have a host on screen that is not Now Playing (`lyrics_yields`,
+    /// `over_cover_yields`). A layer merely switched off still has Now
+    /// Playing as its host, so this is the layout, not the lyrics or the
+    /// visualizer mode. False without panes and in Theater Mode, where no
+    /// pane hosts anything.
+    fn now_playing_is_cover_alone(&self) -> bool {
+        self.lyrics_yields(LyricsHost::NowPlaying)
+            && self.over_cover_yields(OverCoverHost::NowPlaying)
     }
 
     /// The lyrics `surface` draws: the playing song's sheet where the
@@ -571,7 +587,7 @@ impl Nokkvi {
             // Only the Lyrics panel can have a frost to show.
             return blurred.filter(|_| !self.playing_cover_panel_on_screen());
         }
-        if Self::playing_cover_hidden(surface) {
+        if self.playing_cover_hidden(surface) {
             return None;
         }
         if let Some(station) = self.active_playback.radio_station() {
