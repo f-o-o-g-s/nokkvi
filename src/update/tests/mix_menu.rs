@@ -303,7 +303,9 @@ fn every_menu_divider_separates_two_groups() {
     fn panel_row(entry: &PanelMenuEntry<Message>) -> Vec<bool> {
         match entry.lead {
             PanelMenuLead::Divider | PanelMenuLead::Title(_) => vec![true, false],
-            PanelMenuLead::None | PanelMenuLead::Heading(_) => vec![false],
+            PanelMenuLead::None | PanelMenuLead::Heading(_) | PanelMenuLead::MenuTitle(_) => {
+                vec![false]
+            }
             PanelMenuLead::Headings(..) => vec![false, true, false],
         }
     }

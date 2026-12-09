@@ -566,6 +566,9 @@ pub(crate) enum PanelMenuLead {
     /// The group's title alone: a titled group that opens the menu has
     /// nothing above it to divide from.
     Heading(&'static str),
+    /// The menu's own title alone ([`with_menu_title`]) over a row that
+    /// opens no titled group. Drawn as a title, not a group's heading.
+    MenuTitle(&'static str),
     /// The menu's own title, then a divider and the group's title: a menu
     /// that names what it is about ([`with_menu_title`]) and opens on a
     /// titled group.
@@ -790,8 +793,9 @@ impl<Message> PanelMenuEntry<Message> {
                 column![menu_separator(), menu_group_title(title), row].boxed()
             }
             PanelMenuLead::Heading(title) => column![menu_group_title(title), row].boxed(),
+            PanelMenuLead::MenuTitle(title) => column![menu_title(title), row].boxed(),
             PanelMenuLead::Headings(menu, group) => column![
-                menu_group_title(menu),
+                menu_title(menu),
                 menu_separator(),
                 menu_group_title(group),
                 row
@@ -801,17 +805,21 @@ impl<Message> PanelMenuEntry<Message> {
     }
 }
 
-/// `entries`, a joined panel menu, under `title`: a heading over the first
+/// `entries`, a joined panel menu, under `title`: a title over the first
 /// row, naming what the menu is about (the Browsing Art pane's says what it
 /// follows right now). The first row keeps its group's title under it,
-/// divided from the menu's. No rows, no title.
+/// divided from the menu's; the menu's title is drawn brighter and bolder
+/// ([`menu_title`]) so the two never read as two headings in a row. No
+/// rows, no title.
 pub(crate) fn with_menu_title<Message>(
     title: &'static str,
     mut entries: Vec<PanelMenuEntry<Message>>,
 ) -> Vec<PanelMenuEntry<Message>> {
     if let Some(first) = entries.first_mut() {
         first.lead = match first.lead {
-            PanelMenuLead::None | PanelMenuLead::Divider => PanelMenuLead::Heading(title),
+            PanelMenuLead::None | PanelMenuLead::Divider | PanelMenuLead::MenuTitle(_) => {
+                PanelMenuLead::MenuTitle(title)
+            }
             PanelMenuLead::Title(group)
             | PanelMenuLead::Heading(group)
             | PanelMenuLead::Headings(_, group) => PanelMenuLead::Headings(title, group),
@@ -849,8 +857,13 @@ pub(crate) fn join_panel_groups_under<Message>(
                         PanelMenuLead::Heading(title)
                     }
                     // A menu's title stays on the menu's first row only.
-                    (true, lead @ PanelMenuLead::Headings(..)) => lead,
-                    (false, PanelMenuLead::None | PanelMenuLead::Divider) => PanelMenuLead::Divider,
+                    (true, lead @ (PanelMenuLead::Headings(..) | PanelMenuLead::MenuTitle(_))) => {
+                        lead
+                    }
+                    (
+                        false,
+                        PanelMenuLead::None | PanelMenuLead::Divider | PanelMenuLead::MenuTitle(_),
+                    ) => PanelMenuLead::Divider,
                     (
                         false,
                         PanelMenuLead::Title(title)
@@ -1718,6 +1731,26 @@ pub(crate) fn menu_choice<'a, Message: Clone + 'a>(
     .boxed()
 }
 
+/// The title of a whole menu, naming what it is about: in the rows' own
+/// colour and bold, so it reads apart from a group's dim title
+/// ([`menu_group_title`]) that may sit under it.
+pub(crate) fn menu_title<'a, Message: 'a>(title: &str) -> Element<'a, Message> {
+    container(
+        text(title.to_string())
+            .size(MENU_TEXT_SIZE - 1.0)
+            .font(theme::weighted_ui_font(iced::font::Weight::Bold))
+            .color(theme::fg0()),
+    )
+    .width(Length::Fixed(MENU_MIN_WIDTH))
+    .padding(iced::Padding {
+        left: 8.0,
+        right: 16.0,
+        top: 5.0,
+        bottom: 3.0,
+    })
+    .boxed()
+}
+
 /// The title over a group of choices: small and dim, on the labels' column.
 pub(crate) fn menu_group_title<'a, Message: 'a>(title: &str) -> Element<'a, Message> {
     container(
@@ -1987,7 +2020,7 @@ mod tests {
             PanelMenuEntry::enter_theater(2),
         ]]);
         let titled = with_menu_title("Album", actions);
-        assert_eq!(titled[0].lead, PanelMenuLead::Heading("Album"));
+        assert_eq!(titled[0].lead, PanelMenuLead::MenuTitle("Album"));
         assert_eq!(titled[1].lead, PanelMenuLead::None);
 
         // Over a titled group, both titles, the group's under a divider.
@@ -2004,6 +2037,17 @@ mod tests {
         assert_eq!(
             join_panel_groups(vec![vec![PanelMenuEntry::next_preset(0)], titled])[1].lead,
             PanelMenuLead::Title("Cover Fit")
+        );
+
+        // A menu titled over an action, joined under other groups, keeps
+        // only the divider.
+        let actions = with_menu_title(
+            "Album",
+            join_panel_groups(vec![vec![PanelMenuEntry::refresh_artwork(1)]]),
+        );
+        assert_eq!(
+            join_panel_groups(vec![vec![PanelMenuEntry::next_preset(0)], actions])[1].lead,
+            PanelMenuLead::Divider
         );
 
         // No rows, no title.

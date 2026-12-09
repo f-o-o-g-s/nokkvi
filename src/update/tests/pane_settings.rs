@@ -103,7 +103,9 @@ fn lines(entries: &[PanelMenuEntry<Message>]) -> Vec<String> {
                 lines.push("---".to_string());
                 lines.push(format!("# {title}"));
             }
-            PanelMenuLead::Heading(title) => lines.push(format!("# {title}")),
+            PanelMenuLead::Heading(title) | PanelMenuLead::MenuTitle(title) => {
+                lines.push(format!("# {title}"));
+            }
             PanelMenuLead::Headings(menu, group) => {
                 lines.push(format!("# {menu}"));
                 lines.push("---".to_string());
