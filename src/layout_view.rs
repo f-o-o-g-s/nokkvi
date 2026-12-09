@@ -126,10 +126,12 @@ const fn panel_about(kind: PanelKind) -> &'static str {
     }
 }
 
-/// The panels a picker offers, in its order: the main view (placeable only
-/// in a layout that has none), every view, the Browsing Art pane (the views'
-/// artwork column), then Now Playing and its two layers that can be panels
-/// of their own, then the rest.
+/// The panels a picker offers, in its order: its three groups one after
+/// the other ([`PickerGroup`]). The views: the main view (placeable only in
+/// a layout that has none), every view, Browsing Art (the views' artwork
+/// column). The playing song: Now Playing, its two layers that can be
+/// panels of their own, Track Info. The controls: the bars' parts and the
+/// bars themselves.
 fn picker_kinds() -> impl Iterator<Item = PanelKind> {
     std::iter::once(PanelKind::Main)
         .chain(PaneView::ALL.into_iter().map(PanelKind::View))
@@ -144,6 +146,71 @@ fn picker_kinds() -> impl Iterator<Item = PanelKind> {
             PanelKind::PlayerBar,
             PanelKind::Navigation,
         ])
+}
+
+/// A heading of the pickers, over the chips of the panels it groups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PickerGroup {
+    /// The main view, the views pinned to a pane, Browsing Art.
+    Views,
+    /// What shows the playing song.
+    PlayingSong,
+    /// The bars and their parts as panes.
+    Controls,
+}
+
+impl PickerGroup {
+    /// The groups in picker order.
+    const ALL: [Self; 3] = [Self::Views, Self::PlayingSong, Self::Controls];
+
+    const fn heading(self) -> &'static str {
+        match self {
+            Self::Views => "Views",
+            Self::PlayingSong => "Playing song",
+            Self::Controls => "Controls",
+        }
+    }
+
+    /// The group `kind`'s chip goes under; `None` for Empty, which a
+    /// picker offers after the groups, beside Cancel.
+    const fn of(kind: PanelKind) -> Option<Self> {
+        match kind {
+            PanelKind::Main | PanelKind::View(_) | PanelKind::Artwork => Some(Self::Views),
+            PanelKind::NowPlaying
+            | PanelKind::Visualizer
+            | PanelKind::Lyrics
+            | PanelKind::TrackInfo => Some(Self::PlayingSong),
+            PanelKind::MetadataStrip
+            | PanelKind::SeekBar
+            | PanelKind::PlayerBar
+            | PanelKind::Navigation => Some(Self::Controls),
+            PanelKind::Empty => None,
+        }
+    }
+}
+
+/// `offered` as a picker lays it out: every group in order with the panels
+/// of `offered` it holds, in `offered`'s order (none at all for a group
+/// whose panels the layout already shows: its heading stays), then what is
+/// in no group (Empty) for the row after them.
+fn picker_sections(offered: &[PanelKind]) -> (Vec<(PickerGroup, Vec<PanelKind>)>, Vec<PanelKind>) {
+    let groups = PickerGroup::ALL
+        .into_iter()
+        .map(|group| {
+            let kinds = offered
+                .iter()
+                .copied()
+                .filter(|kind| PickerGroup::of(*kind) == Some(group))
+                .collect();
+            (group, kinds)
+        })
+        .collect();
+    let rest = offered
+        .iter()
+        .copied()
+        .filter(|kind| PickerGroup::of(*kind).is_none())
+        .collect();
+    (groups, rest)
 }
 
 fn tinted_icon<'a>(path: &'static str, size: f32, color: iced::Color) -> svg::Svg<'a> {
@@ -2407,6 +2474,10 @@ const PICKER_CHIP_WIDTH: f32 = 150.0;
 const PICKER_CHIP_GAP: f32 = 6.0;
 /// The most chips the picker puts side by side.
 const PICKER_COLUMNS: f32 = 3.0;
+/// Room between a picker's groups.
+const PICKER_GROUP_GAP: f32 = 12.0;
+/// Room between a group's heading and its chips.
+const PICKER_HEADING_GAP: f32 = 4.0;
 
 /// What an empty pane draws: one chip per panel it may become
 /// ([`pane_picker`]).
@@ -2420,10 +2491,13 @@ fn empty_pane_picker<'a>(pane: pane_grid::Pane, placeable: &[PanelKind]) -> Elem
     )
 }
 
-/// A pane's picker: one chip per panel in `placeable`, wrapped into as many
-/// columns as the pane has room for (three at most), and scrolling when
-/// even one column is taller than the pane. `cancel` adds a chip that
-/// leaves the picker.
+/// A pane's picker: one chip per panel in `placeable`, under the heading of
+/// its group ([`picker_sections`]: Views, Playing song, Controls; every
+/// heading shows, a group with nothing to offer too), each group's chips
+/// wrapped into as many columns as the pane has room for (three at most),
+/// then Empty where it is offered and `cancel`, a chip that leaves the
+/// picker, in a row under no heading. The whole scrolls when it is taller
+/// than the pane.
 fn pane_picker<'a>(
     title: &'static str,
     subtitle: &'static str,
@@ -2431,24 +2505,47 @@ fn pane_picker<'a>(
     pick: impl Fn(PanelKind) -> Message,
     cancel: Option<Message>,
 ) -> Element<'a, Message> {
-    let mut chips = row![].spacing(PICKER_CHIP_GAP);
-    for kind in placeable {
-        chips = chips.push(
-            container(hint(
-                chip(
-                    Some(panel_icon(*kind)),
-                    kind.label(),
-                    false,
-                    true,
-                    pick(*kind),
-                ),
-                panel_about(*kind),
-            ))
-            .width(Length::Fixed(PICKER_CHIP_WIDTH)),
-        );
+    let panel_chip = |kind: PanelKind| -> Element<'a, Message> {
+        container(hint(
+            chip(
+                Some(panel_icon(kind)),
+                kind.label(),
+                false,
+                true,
+                pick(kind),
+            ),
+            panel_about(kind),
+        ))
+        .width(Length::Fixed(PICKER_CHIP_WIDTH))
+        .boxed()
+    };
+    // Chips side by side, wrapping onto as many lines as the width needs.
+    let chip_rows = |chips: Vec<Element<'a, Message>>| -> Element<'a, Message> {
+        iced::widget::Row::with_children(chips)
+            .spacing(PICKER_CHIP_GAP)
+            .wrap()
+            .vertical_spacing(PICKER_CHIP_GAP)
+            .align_x(iced::alignment::Horizontal::Center)
+            .boxed()
+    };
+    let (groups, rest) = picker_sections(placeable);
+    let mut sections = column![]
+        .spacing(PICKER_GROUP_GAP)
+        .width(Length::Fill)
+        .align_x(Alignment::Center);
+    for (group, kinds) in groups {
+        let mut section = column![picker_heading(group.heading())]
+            .spacing(PICKER_HEADING_GAP)
+            .width(Length::Fill)
+            .align_x(Alignment::Center);
+        if !kinds.is_empty() {
+            section = section.push(chip_rows(kinds.into_iter().map(&panel_chip).collect()));
+        }
+        sections = sections.push(section.boxed());
     }
+    let mut last: Vec<Element<'a, Message>> = rest.into_iter().map(&panel_chip).collect();
     if let Some(cancel) = cancel {
-        chips = chips.push(
+        last.push(
             container(chip(
                 Some("assets/icons/x.svg"),
                 "Cancel",
@@ -2456,13 +2553,13 @@ fn pane_picker<'a>(
                 true,
                 cancel,
             ))
-            .width(Length::Fixed(PICKER_CHIP_WIDTH)),
+            .width(Length::Fixed(PICKER_CHIP_WIDTH))
+            .boxed(),
         );
     }
-    let chips = chips
-        .wrap()
-        .vertical_spacing(PICKER_CHIP_GAP)
-        .align_x(iced::alignment::Horizontal::Center);
+    if !last.is_empty() {
+        sections = sections.push(chip_rows(last));
+    }
     let picker = column![
         text(title)
             .size(14.0)
@@ -2473,7 +2570,7 @@ fn pane_picker<'a>(
             .font(theme::ui_font())
             .color(theme::fg3()),
         Space::new().height(6.0),
-        chips,
+        sections,
     ]
     .spacing(6)
     .width(
@@ -2493,9 +2590,78 @@ fn pane_picker<'a>(
     .boxed()
 }
 
+/// A group's heading in a picker: small and dim, as a menu titles a group
+/// (`context_menu::menu_group_title`), centred over its chips. It wraps in
+/// a pane too narrow for it rather than run past the pane's edge.
+fn picker_heading<'a>(heading: &'static str) -> Element<'a, Message> {
+    text(heading)
+        .size(11.0)
+        .font(theme::weighted_ui_font(iced::font::Weight::Medium))
+        .color(theme::fg3())
+        .width(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .boxed()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pickers list their chips under three headings, in this order:
+    /// Views, Playing song, Controls. Empty goes after them, ungrouped.
+    #[test]
+    fn the_picker_groups_its_panels_under_three_headings() {
+        let every: Vec<PanelKind> = picker_kinds().collect();
+        let (groups, rest) = picker_sections(&every);
+        let headings: Vec<&str> = groups.iter().map(|(group, _)| group.heading()).collect();
+        assert_eq!(headings, ["Views", "Playing song", "Controls"]);
+        let mut views = vec![PanelKind::Main];
+        views.extend(PaneView::ALL.map(PanelKind::View));
+        views.push(PanelKind::Artwork);
+        assert_eq!(groups[0].1, views);
+        assert_eq!(
+            groups[1].1,
+            [
+                PanelKind::NowPlaying,
+                PanelKind::Visualizer,
+                PanelKind::Lyrics,
+                PanelKind::TrackInfo
+            ]
+        );
+        assert_eq!(
+            groups[2].1,
+            [
+                PanelKind::MetadataStrip,
+                PanelKind::SeekBar,
+                PanelKind::PlayerBar,
+                PanelKind::Navigation
+            ]
+        );
+        assert!(rest.is_empty());
+        // The groups are runs of the one order every picker offers.
+        let grouped: Vec<PanelKind> = groups
+            .iter()
+            .flat_map(|(_, kinds)| kinds.iter().copied())
+            .collect();
+        assert_eq!(grouped, every);
+
+        // A picker offers what may be placed: a group with nothing offered
+        // keeps its heading, and Empty comes after the groups.
+        let (groups, rest) = picker_sections(&[
+            PanelKind::Lyrics,
+            PanelKind::View(PaneView::Albums),
+            PanelKind::Empty,
+        ]);
+        assert_eq!(
+            groups,
+            [
+                (PickerGroup::Views, vec![PanelKind::View(PaneView::Albums)]),
+                (PickerGroup::PlayingSong, vec![PanelKind::Lyrics]),
+                (PickerGroup::Controls, Vec::new()),
+            ]
+        );
+        assert_eq!(rest, [PanelKind::Empty]);
+    }
 
     const FOUR: [PanelKind; 4] = [
         PanelKind::Lyrics,
