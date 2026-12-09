@@ -983,6 +983,11 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_theater_cover_fit(&mut self, fit: CoverPaneFit) -> Result<()> {
+        self.settings.player.theater_cover_fit = fit;
+        self.save()
+    }
+
     pub fn set_artwork_column_width_pct(&mut self, pct: f32) -> Result<()> {
         use crate::types::player_settings::{
             ARTWORK_COLUMN_WIDTH_PCT_MAX, ARTWORK_COLUMN_WIDTH_PCT_MIN,
@@ -2005,6 +2010,7 @@ mod sentinel_roundtrip_tests {
             artwork_column_stretch_fit: ArtworkStretchFit::Fill,     // default Cover
             artwork_cover: ArtworkCover::HideEverywhere,             // default Show
             cover_pane_fit: CoverPaneFit::Stretch,                   // default Native
+            theater_cover_fit: CoverPaneFit::Crop,                   // default Native
             theater_controls: TheaterControls::AlwaysHidden,         // default AutoHide
             theater_window_fullscreen: true,                         // default false
             artwork_column_width_pct: 0.6543,

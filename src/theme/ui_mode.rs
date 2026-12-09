@@ -110,6 +110,8 @@ pub(super) struct UiModeFlags {
     /// How a pane layout's Cover and Now Playing panes size the cover
     /// (`CoverPaneFit` discriminant)
     pub(super) cover_pane_fit: AtomicU8,
+    /// How Theater Mode sizes the cover (`CoverPaneFit` discriminant)
+    pub(super) theater_cover_fit: AtomicU8,
     /// Which cover a song shows (`TrackArtwork` discriminant)
     pub(super) track_artwork: AtomicU8,
     /// Artwork column width as fraction of window width (f32 bits, 0.05..=0.80)
@@ -169,6 +171,7 @@ pub(super) static UI_MODE: UiModeFlags = UiModeFlags {
     artwork_column_stretch_fit: AtomicU8::new(ArtworkStretchFit::Cover as u8),
     artwork_cover: AtomicU8::new(ArtworkCover::Show as u8),
     cover_pane_fit: AtomicU8::new(CoverPaneFit::Native as u8),
+    theater_cover_fit: AtomicU8::new(CoverPaneFit::Native as u8),
     track_artwork: AtomicU8::new(TrackArtwork::AlbumCover as u8),
     // Initial values mirror the data-crate defaults in
     // `nokkvi_data::types::player_settings::artwork`. `f32::to_bits` is `const`
@@ -1162,6 +1165,21 @@ pub(crate) fn cover_pane_fit() -> CoverPaneFit {
 #[inline]
 pub(crate) fn set_cover_pane_fit(fit: CoverPaneFit) {
     UI_MODE.cover_pane_fit.store(fit.to_u8(), Ordering::Relaxed);
+}
+
+/// Returns the Theater Cover Fit setting (how Theater Mode sizes the
+/// cover).
+#[inline]
+pub(crate) fn theater_cover_fit() -> CoverPaneFit {
+    CoverPaneFit::from_u8(UI_MODE.theater_cover_fit.load(Ordering::Relaxed))
+}
+
+/// Set the Theater Cover Fit setting.
+#[inline]
+pub(crate) fn set_theater_cover_fit(fit: CoverPaneFit) {
+    UI_MODE
+        .theater_cover_fit
+        .store(fit.to_u8(), Ordering::Relaxed);
 }
 
 /// Returns the Track Artwork setting (which cover a song shows), for the

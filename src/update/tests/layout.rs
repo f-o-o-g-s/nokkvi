@@ -3163,19 +3163,22 @@ fn cover_fit_rows(
 }
 
 #[test]
-fn a_cover_pane_follows_the_cover_pane_fit_and_theater_the_artwork_column() {
+fn a_cover_pane_follows_the_cover_pane_fit_and_theater_its_own() {
     use nokkvi_data::types::player_settings::{ArtworkColumnMode, ArtworkCover, CoverPaneFit};
 
     use crate::{update::layout::PlayingSurface, widgets::base_slot_list_layout::PanelShape};
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let (mode, fit, cover) = (
+    let (mode, fit, theater_fit, cover) = (
         crate::theme::artwork_column_mode(),
         crate::theme::cover_pane_fit(),
+        crate::theme::theater_cover_fit(),
         crate::theme::artwork_cover(),
     );
-    // The artwork column never shows in the views; the cover panes stretch.
+    // The artwork column never shows in the views; the cover panes stretch
+    // and Theater Mode crops.
     crate::theme::set_artwork_column_mode(ArtworkColumnMode::Never);
     crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
+    crate::theme::set_theater_cover_fit(CoverPaneFit::Crop);
     crate::theme::set_artwork_cover(ArtworkCover::Show);
 
     let app = test_app();
@@ -3211,6 +3214,7 @@ fn a_cover_pane_follows_the_cover_pane_fit_and_theater_the_artwork_column() {
 
     crate::theme::set_artwork_column_mode(mode);
     crate::theme::set_cover_pane_fit(fit);
+    crate::theme::set_theater_cover_fit(theater_fit);
     crate::theme::set_artwork_cover(cover);
 
     assert_eq!(
@@ -3218,7 +3222,7 @@ fn a_cover_pane_follows_the_cover_pane_fit_and_theater_the_artwork_column() {
         [
             PanelShape::CoverPane(CoverPaneFit::Stretch),
             PanelShape::CoverPane(CoverPaneFit::Stretch),
-            PanelShape::FollowColumnMode,
+            PanelShape::CoverPane(CoverPaneFit::Crop),
             PanelShape::Fill,
         ]
     );
@@ -6886,4 +6890,91 @@ fn the_panes_that_stand_for_the_queues_cover_reveal_the_theater_icon() {
     assert!(!PlayingSurface::Visualizer.reveals_theater_corner());
     assert!(!PlayingSurface::Lyrics.reveals_theater_corner());
     assert!(!PlayingSurface::Theater.reveals_theater_corner());
+}
+
+#[test]
+fn theater_lists_its_own_cover_fit_on_its_menu() {
+    // Stretching the theater cover took a Stretched artwork column mode
+    // plus its fit, found under no Theater setting (the owner, 2026-12-09).
+    // Its menu lists Theater Cover Fit, the one in force checked, each row
+    // sending that setting and not the panes' Cover Pane Fit.
+    use nokkvi_data::types::player_settings::{ArtworkCover, CoverPaneFit};
+
+    use crate::{
+        update::{
+            layout::PlayingSurface,
+            pane_settings::{PaneSetting, PaneSettingValue},
+        },
+        widgets::context_menu::{PanelMenuLead, PanelMenuMark},
+    };
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let (fit, theater_fit, cover) = (
+        crate::theme::cover_pane_fit(),
+        crate::theme::theater_cover_fit(),
+        crate::theme::artwork_cover(),
+    );
+    crate::theme::set_cover_pane_fit(CoverPaneFit::Native);
+    crate::theme::set_theater_cover_fit(CoverPaneFit::Stretch);
+    crate::theme::set_artwork_cover(ArtworkCover::Show);
+
+    let theater_rows = |app: &crate::Nokkvi| -> Vec<(PanelMenuLead, bool, CoverPaneFit)> {
+        app.playing_panel_menu(PlayingSurface::Theater, false)
+            .into_iter()
+            .filter_map(|entry| match entry.message {
+                Message::Layout(LayoutMessage::SetPaneSetting(
+                    PaneSetting::TheaterCoverFit,
+                    PaneSettingValue::Choice(label),
+                )) => Some((
+                    entry.lead,
+                    entry.mark == PanelMenuMark::Choice(true),
+                    CoverPaneFit::from_label(label),
+                )),
+                _ => None,
+            })
+            .collect()
+    };
+    let app = test_app();
+    let shown = theater_rows(&app);
+    // With the cover hidden in theater there is no picture to fit.
+    crate::theme::set_artwork_cover(ArtworkCover::HideInTheater);
+    let hidden = theater_rows(&app).len();
+
+    crate::theme::set_cover_pane_fit(fit);
+    crate::theme::set_theater_cover_fit(theater_fit);
+    crate::theme::set_artwork_cover(cover);
+
+    assert_eq!(
+        shown,
+        [
+            (
+                PanelMenuLead::Title("Cover Fit"),
+                false,
+                CoverPaneFit::Native
+            ),
+            (PanelMenuLead::None, false, CoverPaneFit::Crop),
+            (PanelMenuLead::None, true, CoverPaneFit::Stretch),
+        ]
+    );
+    assert_eq!(hidden, 0);
+}
+
+#[test]
+fn theaters_cover_fit_is_its_own_settings_row() {
+    // The menu's rows write through the Settings row of Theater Cover Fit,
+    // never the panes' Cover Pane Fit.
+    use nokkvi_data::types::player_settings::CoverPaneFit;
+
+    use crate::update::pane_settings::{PaneSetting, PaneSettingValue};
+    assert_eq!(
+        PaneSetting::TheaterCoverFit.settings_key(),
+        Some("general.theater_cover_fit")
+    );
+    assert_eq!(
+        crate::Nokkvi::pane_setting_choices(PaneSetting::TheaterCoverFit),
+        CoverPaneFit::LABELS
+    );
+    assert_eq!(
+        crate::Nokkvi::pane_setting_default(PaneSetting::TheaterCoverFit),
+        Some(PaneSettingValue::Choice(CoverPaneFit::Native.as_label()))
+    );
 }

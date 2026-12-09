@@ -844,32 +844,46 @@ fn browsing_art_following_radios_lists_the_visualizer_it_draws() {
 }
 
 #[test]
-fn theaters_menu_is_unchanged() {
+fn theaters_menu_lists_its_cover_fit_and_no_pane_settings() {
     let _theme = ThemeGuard::take();
     crate::theme::set_artwork_cover(ArtworkCover::Show);
+    let theater_fit = crate::theme::theater_cover_fit();
+    crate::theme::set_theater_cover_fit(nokkvi_data::types::player_settings::CoverPaneFit::Native);
     let mut app = test_app();
     // Non-default values everywhere: none of them may add a row.
     app.settings.lyrics_alignment = LyricsAlignment::Left;
     app.settings.visualization_mode = VisualizationMode::Scope;
+    let fit = [
+        "---",
+        "# Cover Fit",
+        "[x] Native Shape",
+        "[ ] Crop to Fill",
+        "[ ] Stretch to Fill",
+    ];
 
-    assert_eq!(
-        lines(&app.playing_panel_menu(PlayingSurface::Theater, true)),
-        ["Exit Theater Mode"]
-    );
+    let plain = lines(&app.playing_panel_menu(PlayingSurface::Theater, true));
 
     app.settings.visualization_mode = VisualizationMode::Milkdrop;
+    let milkdrop = lines(&app.playing_panel_menu(PlayingSurface::Theater, true));
+    crate::theme::set_theater_cover_fit(theater_fit);
+
+    assert_eq!(plain, [&["Exit Theater Mode"][..], &fit].concat());
     assert_eq!(
-        lines(&app.playing_panel_menu(PlayingSurface::Theater, true)),
+        milkdrop,
         [
-            "Exit Theater Mode",
-            "---",
-            "Next Preset",
-            "Previous Preset",
-            "Choose Preset…",
-            "Lock Preset",
-            "Favorite Preset",
-            "Never Show This Preset",
+            &["Exit Theater Mode"][..],
+            &fit,
+            &[
+                "---",
+                "Next Preset",
+                "Previous Preset",
+                "Choose Preset…",
+                "Lock Preset",
+                "Favorite Preset",
+                "Never Show This Preset",
+            ][..],
         ]
+        .concat()
     );
 }
 

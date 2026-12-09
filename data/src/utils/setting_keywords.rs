@@ -427,6 +427,16 @@ keyword_table! {
         "general.strip_separator" => &["delimiter", "divider"],
         "general.artwork_column_mode" => &["cover art", "album art panel", "sidebar art"],
         "general.artwork_column_stretch_fit" => &["crop", "fill", "aspect ratio", "cover"],
+        "general.theater_cover_fit" => &[
+            "theatre",
+            "theater cover",
+            "stretch cover",
+            "crop cover",
+            "fill screen",
+            "aspect ratio",
+            "album art",
+            "fullscreen cover",
+        ],
         "general.theater_controls" => &[
             "theatre",
             "hide player bar",

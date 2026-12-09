@@ -51,6 +51,9 @@ use crate::{
 pub enum PaneSetting {
     /// How the Now Playing and Browsing Art panes size the cover.
     CoverFit,
+    /// How Theater Mode sizes the cover. On Theater Mode's own menu, which
+    /// is no pane's: it lists the fit and nothing else.
+    TheaterCoverFit,
     LyricsAlignment,
     LyricsWordHighlight,
     /// How far the lines around the current one fade. The Text Size row
@@ -103,6 +106,7 @@ impl PaneSetting {
     pub(crate) const fn settings_key(self) -> Option<&'static str> {
         match self {
             Self::CoverFit => Some("general.cover_pane_fit"),
+            Self::TheaterCoverFit => Some("general.theater_cover_fit"),
             Self::LyricsAlignment => Some("general.lyrics_alignment"),
             Self::LyricsWordHighlight => Some("general.lyrics_word_highlight"),
             Self::LyricsOtherLines => Some("general.lyrics_other_lines"),
@@ -269,6 +273,7 @@ fn setting_words(setting: PaneSetting) -> Option<SettingWords> {
         }),
         // Every other setting has a Settings row (`settings_key`).
         PaneSetting::CoverFit
+        | PaneSetting::TheaterCoverFit
         | PaneSetting::LyricsAlignment
         | PaneSetting::LyricsWordHighlight
         | PaneSetting::LyricsOtherLines
@@ -455,6 +460,7 @@ impl Nokkvi {
         use PaneSettingValue::{Choice, Toggle};
         match setting {
             PaneSetting::CoverFit => Choice(crate::theme::cover_pane_fit().as_label()),
+            PaneSetting::TheaterCoverFit => Choice(crate::theme::theater_cover_fit().as_label()),
             PaneSetting::LyricsAlignment => Choice(self.settings.lyrics_alignment.as_label()),
             PaneSetting::LyricsWordHighlight => {
                 Choice(self.settings.lyrics_word_highlight.as_label())
@@ -523,7 +529,7 @@ impl Nokkvi {
     ) -> Vec<PanelMenuEntry<Message>> {
         // The cover's fit keeps the rows its panes have always listed.
         if setting == PaneSetting::CoverFit {
-            return Self::cover_fit_rows();
+            return Self::cover_fit_rows(setting, crate::theme::cover_pane_fit());
         }
         let Some(words) = setting_words(setting) else {
             return Vec::new();

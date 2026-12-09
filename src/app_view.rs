@@ -1424,6 +1424,13 @@ impl Nokkvi {
         let mut groups = vec![panel_group];
         if let Some(panel) = surface.panel() {
             groups.extend(self.pane_setting_menu(panel));
+        } else if !self.playing_cover_hidden(surface) {
+            // Theater Mode is no pane: its menu lists its own cover fit,
+            // while it shows the cover as a picture.
+            groups.push(Self::cover_fit_rows(
+                crate::update::pane_settings::PaneSetting::TheaterCoverFit,
+                crate::theme::theater_cover_fit(),
+            ));
         }
         groups.push(preset_group);
         let entries = crate::widgets::context_menu::join_panel_groups(groups);
@@ -1444,10 +1451,12 @@ impl Nokkvi {
     /// How `surface`'s panel sizes itself. With the cover hidden there is
     /// no picture to keep square, so the panel fills its rect: Bars and
     /// Lines span its width undistorted and Scope stays a centred circle
-    /// sized by the shorter side. Theater Mode follows the artwork column's
-    /// mode, as the queue's cover does; a pane of the pane layout follows
-    /// the Cover Pane Fit setting, which is its own choice (the user who
-    /// hides the artwork column in the views can still fill a cover pane).
+    /// sized by the shorter side. Theater Mode follows the Theater Cover Fit
+    /// setting and a pane of the pane layout the Cover Pane Fit setting,
+    /// each its own choice and neither the artwork column's mode, which
+    /// only the views' column and the queue's cover follow (Theater Mode
+    /// followed it until 2026-12-09, so stretching the theater cover took
+    /// a Stretched column mode plus its fit).
     pub(crate) fn playing_panel_shape(
         &self,
         surface: PlayingSurface,
@@ -1457,7 +1466,7 @@ impl Nokkvi {
             return PanelShape::Fill;
         }
         match surface {
-            PlayingSurface::Theater => PanelShape::FollowColumnMode,
+            PlayingSurface::Theater => PanelShape::CoverPane(crate::theme::theater_cover_fit()),
             PlayingSurface::NowPlaying | PlayingSurface::Artwork => {
                 PanelShape::CoverPane(crate::theme::cover_pane_fit())
             }
@@ -1466,19 +1475,22 @@ impl Nokkvi {
         }
     }
 
-    /// The Cover Pane Fit choices for the right-click menu of a pane that
-    /// shows the cover (Now Playing, Artwork), the one in force checked, each
-    /// under the menu's own words for what it does to the picture. Which
-    /// panes list them is `pane_setting_menu`'s to say.
-    pub(crate) fn cover_fit_rows() -> Vec<crate::widgets::context_menu::PanelMenuEntry<Message>> {
+    /// The fit choices for the right-click menu of a surface that shows the
+    /// cover as a picture, the one in force (`current`) checked, each under
+    /// the menu's own words for what it does to the picture, each sending
+    /// `setting`: Cover Pane Fit on the panes (Now Playing, Browsing Art;
+    /// which panes list them is `pane_setting_menu`'s to say), Theater
+    /// Cover Fit on Theater Mode's.
+    pub(crate) fn cover_fit_rows(
+        setting: crate::update::pane_settings::PaneSetting,
+        current: nokkvi_data::types::player_settings::CoverPaneFit,
+    ) -> Vec<crate::widgets::context_menu::PanelMenuEntry<Message>> {
         use nokkvi_data::types::player_settings::CoverPaneFit;
 
         use crate::{
-            app_message::LayoutMessage,
-            update::pane_settings::{PaneSetting, PaneSettingValue},
+            app_message::LayoutMessage, update::pane_settings::PaneSettingValue,
             widgets::context_menu::PanelMenuEntry,
         };
-        let current = crate::theme::cover_pane_fit();
         let mut entries: Vec<PanelMenuEntry<Message>> = CoverPaneFit::ALL
             .into_iter()
             .map(|fit| {
@@ -1486,7 +1498,7 @@ impl Nokkvi {
                     fit,
                     fit == current,
                     Message::Layout(LayoutMessage::SetPaneSetting(
-                        PaneSetting::CoverFit,
+                        setting,
                         PaneSettingValue::Choice(fit.as_label()),
                     )),
                 )

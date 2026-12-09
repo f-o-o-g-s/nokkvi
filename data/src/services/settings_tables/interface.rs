@@ -642,6 +642,27 @@ define_settings! {
                 read_field: |d| d.cover_pane_fit.as_ref(),
             },
         },
+        TheaterCoverFitSetting {
+            key: "general.theater_cover_fit",
+            value_type: Enum,
+            setter: |mgr, v: String| mgr.set_theater_cover_fit(CoverPaneFit::from_label(&v)),
+            toml_apply: |ts, p| p.theater_cover_fit = ts.theater_cover_fit,
+            read: |src, out| out.theater_cover_fit = src.theater_cover_fit,
+            write: |ps, ts| ts.theater_cover_fit = ps.theater_cover_fit,
+            ui_meta: {
+                label: "Theater Cover Fit",
+                category: "Theater",
+                subtitle: Some(
+                    "How Theater Mode sizes the cover · Native keeps its shape with the \
+                     backdrop beside it, Crop to Fill fills the screen and cuts off what does \
+                     not fit, Stretch fills it edge to edge · also in Theater Mode's \
+                     right-click menu",
+                ),
+                default: "Native",
+                options: CoverPaneFit::LABELS,
+                read_field: |d| d.theater_cover_fit.as_ref(),
+            },
+        },
         TheaterControlsSetting {
             key: "general.theater_controls",
             value_type: Enum,
@@ -889,6 +910,7 @@ mod tests {
             artwork_column_stretch_fit: "Cover".into(),
             artwork_cover: "Show".into(),
             cover_pane_fit: "Native".into(),
+            theater_cover_fit: "Native".into(),
             theater_controls: "Auto-hide".into(),
             theater_window_fullscreen: false,
             artwork_auto_max_pct: 0.40,
@@ -897,21 +919,21 @@ mod tests {
         }
     }
 
-    /// 27 entries get ui_meta — 7 Layout + 5 Slot List (autohide toggle +
+    /// 28 entries get ui_meta — 7 Layout + 5 Slot List (autohide toggle +
     /// collapsed-appearance + hidden-height + grip + scrollbar visibility) +
     /// 1 Views + 1 Appearance (icon set) + 4 Player Bar (the bar's style, the
     /// two seek bar styles, Show Active Mode Buttons) + 4 Metadata Strip + 5 Artwork Column
     /// (mode dropdown + cover art dropdown + cover pane fit dropdown +
-    /// auto-max-pct slider + vertical-height slider) + 2 Theater (controls + fills the screen) +
+    /// auto-max-pct slider + vertical-height slider) + 3 Theater (cover fit + controls + fills the screen) +
     /// 1 Interface Scale slider (Font & Icons). The
     /// mini-player show-volume/show-modes toggles and the 8 ToggleSet sub-keys
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_thirty_two_rows() {
+    fn build_interface_tab_settings_items_emits_thirty_three_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 32);
+        assert_eq!(entries.len(), 33);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -985,6 +1007,36 @@ mod tests {
             ))
         ));
         assert!(!mgr.get_player_settings().strip_show_title);
+    }
+
+    #[test]
+    fn dispatch_interface_theater_cover_fit_persists_via_setter() {
+        use crate::types::player_settings::CoverPaneFit;
+        let (mut mgr, _tmp) = make_test_manager();
+        assert_eq!(
+            mgr.get_player_settings().theater_cover_fit,
+            CoverPaneFit::Native
+        );
+
+        let result = dispatch_interface_tab_setting(
+            "general.theater_cover_fit",
+            SettingValue::Enum {
+                val: "Stretch".to_string(),
+                options: CoverPaneFit::LABELS.to_vec(),
+            },
+            &mut mgr,
+        );
+
+        assert!(matches!(
+            result,
+            Some(Ok(
+                crate::types::settings_side_effect::SettingsSideEffect::None
+            ))
+        ));
+        let settings = mgr.get_player_settings();
+        assert_eq!(settings.theater_cover_fit, CoverPaneFit::Stretch);
+        // The panes' fit is its own setting and stays put.
+        assert_eq!(settings.cover_pane_fit, CoverPaneFit::Native);
     }
 
     #[test]
@@ -1181,12 +1233,13 @@ mod tests {
         assert!(keys.contains(&"general.mini_player_show_artwork"));
         assert!(keys.contains(&"general.number_keys_follow_tab_order"));
         assert!(keys.contains(&"general.cover_pane_fit"));
+        assert!(keys.contains(&"general.theater_cover_fit"));
         assert!(keys.contains(&"general.lock_pane_sizes"));
         assert!(keys.contains(&"general.nav_menu_at_end"));
         assert!(keys.contains(&"general.player_bar_show_active_modes"));
         assert!(keys.contains(&"general.player_bar_style"));
         assert!(keys.contains(&"general.ui_scale"));
-        assert_eq!(keys.len(), 44);
+        assert_eq!(keys.len(), 45);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated

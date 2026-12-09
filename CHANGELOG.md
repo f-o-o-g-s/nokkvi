@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 - The Browsing Art pane's right-click menu opens with a bold title naming what it follows, such as Album, Artist or Playing song.
 - The layout editor's panel picker groups the panels under Views, Playing song and Controls.
 - Hovering the Now Playing pane, or Browsing Art on the playing song, reveals the Enter Theater Mode icon the Queue's cover has.
+- Theater Cover Fit in Settings sets how Theater Mode shows the cover: Native, Crop to Fill or Stretch.
+- Theater Mode's right-click menu lists the same three cover fits.
 
 ### Changed
 
@@ -19,6 +21,7 @@ All notable changes to this project will be documented in this file.
 - A bar docked on that emptied pane goes back to its usual place.
 - A Now Playing pane that leaves the lyrics and visualizer to other panes keeps its cover under Cover Art: Hide everywhere.
 - The Artwork pane is renamed Browsing Art.
+- Theater Mode's cover no longer follows the Artwork Column mode.
 
 ### Fixed
 

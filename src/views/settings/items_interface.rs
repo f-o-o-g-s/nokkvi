@@ -1,12 +1,13 @@
 //! Interface tab setting entries — navigation, lists, player bar, font, and
 //! metadata strip.
 //!
-//! 28 rows come from `define_settings!` via `build_interface_tab_settings_items`
+//! 29 rows come from `define_settings!` via `build_interface_tab_settings_items`
 //! (4 Navigation + 7 Slot List + 3 Player Bar + 2 Font & Icons (`ui_scale`
 //! slider, `icon_set`) +
 //! 5 Metadata Strip + 5 Artwork Column: mode dropdown, `artwork_cover`
 //! dropdown, `cover_pane_fit` dropdown, `artwork_auto_max_pct` slider,
-//! `artwork_vertical_height_pct` slider + 2 Theater: `theater_controls` dropdown,
+//! `artwork_vertical_height_pct` slider + 3 Theater: `theater_cover_fit` dropdown,
+//! `theater_controls` dropdown,
 //! `theater_window_fullscreen` toggle). The Slot List count includes the
 //! `scrollbar_visibility` dropdown plus the three auto-hide sub-controls
 //! (`autohide_collapsed_appearance` / `autohide_toolbar_height` /
@@ -328,6 +329,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
             label: "Theater",
             icon: THEATER,
         },
+        macro_rows.take("general.theater_cover_fit"),
         macro_rows.take("general.theater_controls"),
         macro_rows.take("general.theater_window_fullscreen"),
     ];

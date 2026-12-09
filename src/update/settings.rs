@@ -105,6 +105,7 @@ impl Nokkvi {
                 .into(),
             artwork_cover: crate::theme::artwork_cover().as_label().into(),
             cover_pane_fit: crate::theme::cover_pane_fit().as_label().into(),
+            theater_cover_fit: crate::theme::theater_cover_fit().as_label().into(),
             theater_controls: self.settings.theater_controls.as_label().into(),
             theater_window_fullscreen: self.settings.theater_window_fullscreen,
             artwork_auto_max_pct: f64::from(crate::theme::artwork_auto_max_pct()),

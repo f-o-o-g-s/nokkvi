@@ -266,6 +266,7 @@
   "artwork_column_stretch_fit": "fill",
   "artwork_cover": "hide_everywhere",
   "cover_pane_fit": "stretch",
+  "theater_cover_fit": "crop",
   "theater_controls": "always_hidden",
   "theater_window_fullscreen": true,
   "artwork_column_width_pct": 0.6543,

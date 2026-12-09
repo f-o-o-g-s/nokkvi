@@ -83,6 +83,8 @@ pub struct TomlSettings {
     #[serde(default)]
     pub cover_pane_fit: CoverPaneFit,
     #[serde(default)]
+    pub theater_cover_fit: CoverPaneFit,
+    #[serde(default)]
     pub theater_controls: TheaterControls,
     #[serde(default)]
     pub theater_window_fullscreen: bool,
@@ -470,6 +472,7 @@ impl Default for TomlSettings {
             artwork_column_stretch_fit: ArtworkStretchFit::default(),
             artwork_cover: ArtworkCover::default(),
             cover_pane_fit: CoverPaneFit::default(),
+            theater_cover_fit: CoverPaneFit::default(),
             theater_controls: TheaterControls::default(),
             theater_window_fullscreen: false,
             artwork_column_width_pct: default_artwork_column_width_pct(),

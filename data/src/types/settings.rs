@@ -521,6 +521,9 @@ crate::player_settings_schema! {
     /// How a pane layout's Cover and Now Playing panes size the cover.
     #[serde(default)]
     same cover_pane_fit: CoverPaneFit = CoverPaneFit::default(),
+    /// How Theater Mode sizes the cover (Native / Crop to Fill / Stretch).
+    #[serde(default)]
+    same theater_cover_fit: CoverPaneFit = CoverPaneFit::default(),
     /// How Theater Mode shows the player bar (auto-hide / always / never).
     #[serde(default)]
     same theater_controls: TheaterControls = TheaterControls::default(),
