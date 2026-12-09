@@ -2,10 +2,11 @@
 //!
 //! A pane of the pane layout lists, on its right-click menu, the settings
 //! that shape what it shows: the cover's fit on the Now Playing and Artwork
-//! panes, the lyrics' look on the Lyrics pane, the visualizer's mode on the
-//! Visualizer pane, the strip's fields on the Metadata Strip pane. Each is
-//! the Settings view's own setting, global like every other, so the menu is
-//! a second door to one value:
+//! panes (and on Now Playing the lyrics on or off and the visualizer's mode
+//! while it draws them), the lyrics' look on the Lyrics pane, the
+//! visualizer's mode on the Visualizer pane, the strip's fields on the
+//! Metadata Strip pane. Each is the Settings view's own setting, global like
+//! every other, so the menu is a second door to one value:
 //!
 //! - **the words** (a row's label, a setting's choices) are read from the
 //!   Settings view's rows ([`SETTINGS_ROWS`]), never typed again here;
@@ -16,10 +17,14 @@
 //! - **Reset to Defaults** writes each listed setting's `default`, the value
 //!   the Settings view's own reset writes.
 //!
-//! The visualizer mode is the one listed setting with no Settings row: the
-//! player bar's button owns it, so the menu names its modes with
+//! Two listed settings have no Settings row, because a player bar button
+//! owns each: the visualizer mode, whose modes the menu names with
 //! `VisualizationMode::label` and writes through the button's path
-//! (`Nokkvi::set_visualization_mode`).
+//! (`Nokkvi::set_visualization_mode`), and the lyrics on or off, which reads
+//! what the Lyrics button lights for (`Nokkvi::lyrics_layer_wanted`) and
+//! writes through its toggle (`Nokkvi::toggle_lyrics`), so in Auto it shows
+//! or hides them for the playing song only. Neither is a Settings row's, so
+//! the lyrics have no default and Reset to Defaults leaves them alone.
 
 use std::sync::LazyLock;
 
@@ -54,6 +59,10 @@ pub enum PaneSetting {
     /// The visualizer's mode (Off, Bars, …): the player bar's button, not a
     /// Settings row.
     VisualizerMode,
+    /// Whether the lyrics show over the playing song's cover: the player
+    /// bar's Lyrics button (and its hotkey), not a Settings row. On Now
+    /// Playing's menu while it draws the lyrics.
+    LyricsShown,
     /// The four badges of the Metadata Strip's Visible Fields row.
     StripShowTitle,
     StripShowArtist,
@@ -88,8 +97,8 @@ pub enum PaneSetting {
 
 impl PaneSetting {
     /// The setting's key in the Settings tables: a row's, or a badge's of a
-    /// row that holds several. `None` for the visualizer mode, which has no
-    /// row.
+    /// row that holds several. `None` for the visualizer mode and the lyrics
+    /// on or off, which have no row.
     pub(crate) const fn settings_key(self) -> Option<&'static str> {
         match self {
             Self::CoverFit => Some("general.cover_pane_fit"),
@@ -97,7 +106,7 @@ impl PaneSetting {
             Self::LyricsWordHighlight => Some("general.lyrics_word_highlight"),
             Self::LyricsOtherLines => Some("general.lyrics_other_lines"),
             Self::LyricsBackdropBlur => Some("general.lyrics_backdrop_blur"),
-            Self::VisualizerMode => None,
+            Self::VisualizerMode | Self::LyricsShown => None,
             Self::StripShowTitle => Some("general.strip_show_title"),
             Self::StripShowArtist => Some("general.strip_show_artist"),
             Self::StripShowAlbum => Some("general.strip_show_album"),
@@ -158,6 +167,14 @@ const AUDIO_MODE_BUTTONS: &[PaneSetting] = &[
 /// The title of the Visualizer pane's group of modes. The mode has no
 /// Settings row to take a name from.
 const VISUALIZER_MODE_TITLE: &str = "Mode";
+
+/// The name of the visualizer's modes on another pane's menu (Now
+/// Playing's), where "Mode" would not say whose.
+const VISUALIZER_TITLE: &str = "Visualizer";
+
+/// The lyrics' check row on Now Playing's menu: the player bar's Lyrics
+/// button. It has no Settings row to take a name from.
+const LYRICS_SHOWN_LABEL: &str = "Lyrics";
 
 /// The Settings view's Interface and Playback rows, built once: the pane
 /// menus read each listed setting's label, choices and reset value here.
@@ -222,14 +239,45 @@ fn settings_row_words(key: &str) -> Option<SettingWords> {
 }
 
 fn setting_words(setting: PaneSetting) -> Option<SettingWords> {
-    match setting.settings_key() {
-        Some(key) => settings_row_words(key),
-        None => Some(SettingWords {
-            label: VISUALIZER_MODE_TITLE,
+    if let Some(key) = setting.settings_key() {
+        return settings_row_words(key);
+    }
+    match setting {
+        PaneSetting::VisualizerMode => Some(SettingWords {
+            label: VISUALIZER_TITLE,
             row: None,
             choices: VisualizationMode::LABELS,
             default: Some(PaneSettingValue::Choice(SHIPPED_VISUALIZER_MODE.label())),
         }),
+        // No default: Reset to Defaults never turns the lyrics on or off.
+        PaneSetting::LyricsShown => Some(SettingWords {
+            label: LYRICS_SHOWN_LABEL,
+            row: None,
+            choices: &[],
+            default: None,
+        }),
+        // Every other setting has a Settings row (`settings_key`).
+        PaneSetting::CoverFit
+        | PaneSetting::LyricsAlignment
+        | PaneSetting::LyricsWordHighlight
+        | PaneSetting::LyricsOtherLines
+        | PaneSetting::LyricsBackdropBlur
+        | PaneSetting::StripShowTitle
+        | PaneSetting::StripShowArtist
+        | PaneSetting::StripShowAlbum
+        | PaneSetting::StripShowFormatInfo
+        | PaneSetting::StripShowLabels
+        | PaneSetting::StripMergedMode
+        | PaneSetting::StripSeparator
+        | PaneSetting::SeekbarStyle
+        | PaneSetting::MiniSeekbarStyle
+        | PaneSetting::BarStyle
+        | PaneSetting::MiniShowArtwork
+        | PaneSetting::MiniShowVolume
+        | PaneSetting::MiniShowModes
+        | PaneSetting::BarMode(_)
+        | PaneSetting::BarShowActiveModes
+        | PaneSetting::NavLayout => None,
     }
 }
 
@@ -245,10 +293,51 @@ fn titled(
 }
 
 impl Nokkvi {
-    /// The groups of settings `panel`'s right-click menu lists; none for a
-    /// panel that lists no setting. The one table the menu's rows and its
-    /// Reset to Defaults both read.
-    fn pane_setting_groups(panel: PanelKind) -> &'static [PaneSettingGroup] {
+    /// The groups of settings `panel`'s right-click menu lists right now;
+    /// none for a panel that lists no setting. The one table the menu's rows
+    /// and its Reset to Defaults both read.
+    fn pane_setting_groups(&self, panel: PanelKind) -> Vec<PaneSettingGroup> {
+        match panel {
+            PanelKind::NowPlaying => self.now_playing_setting_groups(),
+            PanelKind::Main
+            | PanelKind::View(_)
+            | PanelKind::Visualizer
+            | PanelKind::Lyrics
+            | PanelKind::Artwork
+            | PanelKind::TrackInfo
+            | PanelKind::MetadataStrip
+            | PanelKind::SeekBar
+            | PanelKind::PlayerBar
+            | PanelKind::Navigation
+            | PanelKind::Empty => Self::fixed_setting_groups(panel).to_vec(),
+        }
+    }
+
+    /// Now Playing's groups: the cover's fit while the pane shows the cover
+    /// as a picture (a Now Playing pane with Cover Art hidden has none to
+    /// fit), then each layer it draws itself (with a Lyrics or Visualizer
+    /// pane in the layout, that pane draws the layer and lists its rows).
+    /// So the pane can be stripped to the cover from its own menu.
+    fn now_playing_setting_groups(&self) -> Vec<PaneSettingGroup> {
+        use PaneSetting as S;
+        use PaneSettingGroup::{Checks, Choices};
+        let mut groups = Vec::new();
+        if !Self::playing_cover_hidden(PlayingSurface::NowPlaying) {
+            groups.push(Choices(S::CoverFit));
+        }
+        // A station has no lyrics: the player bar dims its Lyrics button.
+        if self.now_playing_hosts_lyrics() && !self.active_playback.is_radio() {
+            groups.push(Checks(&[S::LyricsShown]));
+        }
+        if self.now_playing_hosts_visualizer() {
+            groups.push(Choices(S::VisualizerMode));
+        }
+        groups
+    }
+
+    /// The groups of a panel whose list does not depend on what the layout
+    /// holds.
+    fn fixed_setting_groups(panel: PanelKind) -> &'static [PaneSettingGroup] {
         use PaneSetting as S;
         use PaneSettingGroup::{Checks, Choices};
         match panel {
@@ -256,17 +345,6 @@ impl Nokkvi {
             // show theirs whatever the Cover Art setting hides of the
             // playing song's.
             PanelKind::Artwork => &[Choices(S::CoverFit)],
-            // The cover's fit, on a pane that shows the cover as a picture:
-            // a Now Playing pane with Cover Art hidden has none to fit.
-            PanelKind::NowPlaying => {
-                let shows_cover = PlayingSurface::of_panel(panel)
-                    .is_some_and(|surface| !Self::playing_cover_hidden(surface));
-                if shows_cover {
-                    &[Choices(S::CoverFit)]
-                } else {
-                    &[]
-                }
-            }
             PanelKind::Lyrics => &[
                 Choices(S::LyricsAlignment),
                 Choices(S::LyricsWordHighlight),
@@ -316,8 +394,10 @@ impl Nokkvi {
             }
             // Track Info shares the strip's menu and lists none of the
             // strip's settings: they shape the strip, not its three lines.
+            // Now Playing's list is `now_playing_setting_groups`.
             PanelKind::Main
             | PanelKind::View(_)
+            | PanelKind::NowPlaying
             | PanelKind::TrackInfo
             | PanelKind::Navigation
             | PanelKind::Empty => &[],
@@ -326,14 +406,13 @@ impl Nokkvi {
 
     /// Every setting `panel`'s right-click menu lists, in menu order: what
     /// its Reset to Defaults puts back.
-    pub(crate) fn pane_menu_settings(panel: PanelKind) -> Vec<PaneSetting> {
-        Self::pane_setting_groups(panel)
-            .iter()
+    pub(crate) fn pane_menu_settings(&self, panel: PanelKind) -> Vec<PaneSetting> {
+        self.pane_setting_groups(panel)
+            .into_iter()
             .flat_map(|group| match group {
-                PaneSettingGroup::Choices(setting) => std::slice::from_ref(setting),
-                PaneSettingGroup::Checks(settings) => *settings,
+                PaneSettingGroup::Choices(setting) => vec![setting],
+                PaneSettingGroup::Checks(settings) => settings.to_vec(),
             })
-            .copied()
             .collect()
     }
 
@@ -345,7 +424,8 @@ impl Nokkvi {
 
     /// What a setting's reset writes: the `default` of its Settings row (the
     /// value the Settings view's own reset writes), or, for the visualizer
-    /// mode, the mode a fresh install starts in.
+    /// mode, the mode a fresh install starts in. `None` for the lyrics on or
+    /// off, which a reset leaves alone.
     pub(crate) fn pane_setting_default(setting: PaneSetting) -> Option<PaneSettingValue> {
         setting_words(setting).and_then(|words| words.default)
     }
@@ -366,6 +446,7 @@ impl Nokkvi {
                 Choice(self.settings.lyrics_backdrop_blur.as_label())
             }
             PaneSetting::VisualizerMode => Choice(self.settings.visualization_mode.label()),
+            PaneSetting::LyricsShown => Toggle(self.lyrics_layer_wanted()),
             PaneSetting::StripShowTitle => Toggle(crate::theme::strip_show_title()),
             PaneSetting::StripShowArtist => Toggle(crate::theme::strip_show_artist()),
             PaneSetting::StripShowAlbum => Toggle(crate::theme::strip_show_album()),
@@ -392,9 +473,10 @@ impl Nokkvi {
     /// Settings row share a group), then Reset to Defaults alone. Empty for
     /// a panel that lists no setting.
     pub(crate) fn pane_setting_menu(&self, panel: PanelKind) -> Vec<Vec<PanelMenuEntry<Message>>> {
-        let mut groups: Vec<Vec<PanelMenuEntry<Message>>> = Self::pane_setting_groups(panel)
-            .iter()
-            .map(|group| match *group {
+        let mut groups: Vec<Vec<PanelMenuEntry<Message>>> = self
+            .pane_setting_groups(panel)
+            .into_iter()
+            .map(|group| match group {
                 PaneSettingGroup::Choices(setting) => self.pane_choice_rows(panel, setting),
                 PaneSettingGroup::Checks(settings) => self.pane_check_rows(settings),
             })
@@ -435,12 +517,17 @@ impl Nokkvi {
                 )
             })
             .collect();
-        // "Lyrics: Alignment" is "Alignment" on the Lyrics pane's own menu.
-        let title = words
-            .label
-            .strip_prefix(panel.label())
-            .and_then(|rest| rest.strip_prefix(": "))
-            .unwrap_or(words.label);
+        // "Lyrics: Alignment" is "Alignment" on the Lyrics pane's own menu,
+        // and the visualizer's modes are "Mode" on the Visualizer pane's.
+        let title = if setting == PaneSetting::VisualizerMode && panel == PanelKind::Visualizer {
+            VISUALIZER_MODE_TITLE
+        } else {
+            words
+                .label
+                .strip_prefix(panel.label())
+                .and_then(|rest| rest.strip_prefix(": "))
+                .unwrap_or(words.label)
+        };
         titled(entries, Some(title))
     }
 
@@ -483,7 +570,7 @@ impl Nokkvi {
     pub(crate) fn handle_reset_pane_settings(&mut self, panel: PanelKind) -> Task<Message> {
         self.open_menu = None;
         let mut tasks = Vec::new();
-        for setting in Self::pane_menu_settings(panel) {
+        for setting in self.pane_menu_settings(panel) {
             let Some(default) = Self::pane_setting_default(setting) else {
                 continue;
             };
@@ -497,24 +584,14 @@ impl Nokkvi {
     /// Write one listed setting: through `handle_settings_general` for a
     /// Settings row (saved, mirrored into the theme the panes draw from and
     /// its side effects run, on this frame), through the player bar
-    /// button's path for the visualizer mode.
+    /// buttons' paths for the visualizer mode and the lyrics.
     fn write_pane_setting(
         &mut self,
         setting: PaneSetting,
         value: PaneSettingValue,
     ) -> Task<Message> {
         let Some(key) = setting.settings_key() else {
-            let mode = match value {
-                PaneSettingValue::Choice(label) => VisualizationMode::from_label(label),
-                PaneSettingValue::Toggle(_) => None,
-            };
-            return match mode {
-                Some(mode) => self.set_visualization_mode(mode),
-                None => {
-                    warn!(" [LAYOUT] {value:?} is no visualizer mode");
-                    Task::none()
-                }
-            };
+            return self.write_button_setting(setting, value);
         };
         let value = match value {
             PaneSettingValue::Choice(label) => SettingValue::Enum {
@@ -527,5 +604,38 @@ impl Nokkvi {
         // visit.
         self.settings_page.config_dirty = true;
         self.handle_settings_general(key.to_string(), value)
+    }
+
+    /// Write a setting a player bar button owns, through that button's path.
+    fn write_button_setting(
+        &mut self,
+        setting: PaneSetting,
+        value: PaneSettingValue,
+    ) -> Task<Message> {
+        match (setting, value) {
+            (PaneSetting::VisualizerMode, PaneSettingValue::Choice(label)) => {
+                match VisualizationMode::from_label(label) {
+                    Some(mode) => self.set_visualization_mode(mode),
+                    None => {
+                        warn!(" [LAYOUT] {label:?} is no visualizer mode");
+                        Task::none()
+                    }
+                }
+            }
+            // The Lyrics button's toggle, only when it would flip what the
+            // row asks for: in Auto a press is a per-song override, so a
+            // second one would undo the first.
+            (PaneSetting::LyricsShown, PaneSettingValue::Toggle(show)) => {
+                if show == self.lyrics_layer_wanted() {
+                    Task::none()
+                } else {
+                    self.toggle_lyrics()
+                }
+            }
+            _ => {
+                warn!(" [LAYOUT] {setting:?} takes no {value:?}");
+                Task::none()
+            }
+        }
     }
 }

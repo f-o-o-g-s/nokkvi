@@ -1844,6 +1844,19 @@ impl Nokkvi {
         }
     }
 
+    /// Whether the Now Playing panel draws the over-cover visualizer
+    /// ([`Self::over_cover_host`]): it is on screen and no Visualizer panel
+    /// is.
+    pub(crate) fn now_playing_hosts_visualizer(&self) -> bool {
+        self.over_cover_host() == Some(OverCoverHost::NowPlaying)
+    }
+
+    /// Whether the Now Playing panel draws the lyrics
+    /// ([`Self::lyrics_host`]): it is on screen and no Lyrics panel is.
+    pub(crate) fn now_playing_hosts_lyrics(&self) -> bool {
+        self.lyrics_host() == Some(LyricsHost::NowPlaying)
+    }
+
     /// Whether the Visualizer panel has the visualizer: it is on screen and
     /// Theater Mode is not covering it. The panel takes whatever mode is
     /// active, a Bars or Lines placed in the bottom band included (a pane

@@ -331,6 +331,214 @@ fn the_cover_panes_keep_their_fit_rows_and_gain_the_reset() {
     );
 }
 
+/// An app on the Home screen showing the pane layout `spec`.
+fn app_showing(spec: &str) -> crate::Nokkvi {
+    let mut app = test_app();
+    app.screen = crate::Screen::Home;
+    app.current_view = crate::View::Albums;
+    app.sync_main_view();
+    let _ = app.apply_pane_layout(
+        &nokkvi_data::types::pane_layout::PaneLayout::parse(spec).expect("a layout spec"),
+    );
+    app
+}
+
+/// Now Playing's menu with Cover Crop to Fill, the lyrics on and the Scope
+/// visualizer, in `spec`.
+fn now_playing_menu_in(spec: &str) -> Vec<String> {
+    use nokkvi_data::types::player_settings::LyricsMode;
+    let mut app = app_showing(spec);
+    app.settings.lyrics_mode = LyricsMode::On;
+    app.settings.visualization_mode = VisualizationMode::Scope;
+    lines(&app.playing_panel_menu(PlayingSurface::NowPlaying, true))
+}
+
+const NOW_PLAYING_FIT: &[&str] = &[
+    "Enter Theater Mode",
+    "---",
+    "# Cover Fit",
+    "[ ] Native Shape",
+    "[x] Crop to Fill",
+    "[ ] Stretch to Fill",
+];
+
+/// Now Playing draws the lyrics and the visualizer wherever no Lyrics or
+/// Visualizer pane does, so its menu lists the layers it hosts: the lyrics
+/// on or off, then the visualizer's modes, below Cover Fit. Turning both off
+/// there leaves the cover alone, which the Cover pane once was.
+#[test]
+fn now_playing_lists_the_lyrics_and_the_visualizer_while_it_draws_them() {
+    let _theme = ThemeGuard::take();
+    crate::theme::set_cover_pane_fit(CoverPaneFit::Crop);
+    crate::theme::set_artwork_cover(ArtworkCover::Show);
+
+    let lyrics = text(&["---", "[x] Lyrics"]);
+    let visualizer = menu(&[
+        &text(&["---", "# Visualizer"]),
+        &choices(VisualizationMode::LABELS, "Scope"),
+    ]);
+    let reset = text(&["---", RESET]);
+    let fit = text(NOW_PLAYING_FIT);
+
+    // Hosting both layers.
+    assert_eq!(
+        now_playing_menu_in("row(50, main, now-playing)"),
+        menu(&[&fit, &lyrics, &visualizer, &reset])
+    );
+    // A Lyrics pane has the lyrics: their row is on that pane's menu.
+    assert_eq!(
+        now_playing_menu_in("row(50, main, col(50, now-playing, lyrics))"),
+        menu(&[&fit, &visualizer, &reset])
+    );
+    // A Visualizer pane has the visualizer.
+    assert_eq!(
+        now_playing_menu_in("row(50, main, col(50, now-playing, visualizer))"),
+        menu(&[&fit, &lyrics, &reset])
+    );
+    // Both have panes of their own: the cover's fit alone, as before.
+    assert_eq!(
+        now_playing_menu_in("row(50, main, col(30, now-playing, col(50, lyrics, visualizer)))"),
+        menu(&[&fit, &reset])
+    );
+}
+
+/// With the cover hidden there is no fit to list, and the layers still are.
+#[test]
+fn now_playing_lists_its_layers_with_the_cover_hidden() {
+    let _theme = ThemeGuard::take();
+    crate::theme::set_artwork_cover(ArtworkCover::HideEverywhere);
+    assert_eq!(
+        now_playing_menu_in("row(50, main, now-playing)"),
+        menu(&[
+            &text(&[
+                "Enter Theater Mode",
+                "---",
+                "[x] Lyrics",
+                "---",
+                "# Visualizer"
+            ]),
+            &choices(VisualizationMode::LABELS, "Scope"),
+            &text(&["---", RESET]),
+        ])
+    );
+}
+
+/// The lyrics row is the player bar's Lyrics button: it reads the layer the
+/// button lights for (`lyrics_layer_wanted`) and sends the button's toggle.
+/// A station has no lyrics, so the row is not listed (the button is dimmed).
+#[test]
+fn the_lyrics_row_reads_and_flips_what_the_lyrics_button_does() {
+    use nokkvi_data::types::player_settings::LyricsMode;
+    let _theme = ThemeGuard::take();
+    crate::theme::set_artwork_cover(ArtworkCover::Show);
+    let mut app = app_showing("row(50, main, now-playing)");
+    let lyrics_row = |app: &crate::Nokkvi| {
+        app.pane_setting_menu(PanelKind::NowPlaying)
+            .into_iter()
+            .flatten()
+            .find(|entry| entry.label == "Lyrics")
+            .map(|entry| (entry.mark, entry.message))
+    };
+
+    app.settings.lyrics_mode = LyricsMode::Off;
+    let Some((mark, message)) = lyrics_row(&app) else {
+        panic!("Now Playing lists the lyrics row");
+    };
+    assert_eq!(mark, PanelMenuMark::Choice(false));
+    assert!(matches!(
+        message,
+        Message::Layout(LayoutMessage::SetPaneSetting(
+            PaneSetting::LyricsShown,
+            PaneSettingValue::Toggle(true)
+        ))
+    ));
+    assert_eq!(
+        app.pane_setting_now(PaneSetting::LyricsShown),
+        PaneSettingValue::Toggle(false)
+    );
+
+    // On: the setting flips, as the button flips it.
+    set(
+        &mut app,
+        PaneSetting::LyricsShown,
+        PaneSettingValue::Toggle(true),
+    );
+    assert_eq!(app.settings.lyrics_mode, LyricsMode::On);
+    assert!(app.lyrics_layer_wanted());
+    // Asking for what already is changes nothing.
+    set(
+        &mut app,
+        PaneSetting::LyricsShown,
+        PaneSettingValue::Toggle(true),
+    );
+    assert_eq!(app.settings.lyrics_mode, LyricsMode::On);
+    set(
+        &mut app,
+        PaneSetting::LyricsShown,
+        PaneSettingValue::Toggle(false),
+    );
+    assert_eq!(app.settings.lyrics_mode, LyricsMode::Off);
+
+    // In Auto the row hides or shows them for the playing song only, and
+    // the setting stays Auto, as the button does.
+    app.settings.lyrics_mode = LyricsMode::Auto;
+    app.scrobble.current_song_id = Some("s1".to_string());
+    assert_eq!(
+        app.pane_setting_now(PaneSetting::LyricsShown),
+        PaneSettingValue::Toggle(false)
+    );
+    set(
+        &mut app,
+        PaneSetting::LyricsShown,
+        PaneSettingValue::Toggle(true),
+    );
+    assert_eq!(app.settings.lyrics_mode, LyricsMode::Auto);
+    assert!(app.lyrics_layer_wanted());
+
+    // A station: no lyrics row.
+    seed_radio_playback(&mut app);
+    assert!(lyrics_row(&app).is_none());
+}
+
+/// Now Playing's Reset to Defaults puts back what its menu lists: the
+/// visualizer's mode goes back to the fresh-install mode, as the Visualizer
+/// pane's reset does, and the lyrics are never switched on or off by it.
+#[test]
+fn now_playings_reset_leaves_the_lyrics_alone() {
+    use nokkvi_data::types::player_settings::LyricsMode;
+    let _theme = ThemeGuard::take();
+    crate::theme::set_artwork_cover(ArtworkCover::Show);
+    let mut app = app_showing("row(50, main, now-playing)");
+    assert_eq!(
+        app.pane_menu_settings(PanelKind::NowPlaying),
+        [
+            PaneSetting::CoverFit,
+            PaneSetting::LyricsShown,
+            PaneSetting::VisualizerMode
+        ]
+    );
+    assert_eq!(
+        crate::Nokkvi::pane_setting_default(PaneSetting::LyricsShown),
+        None
+    );
+
+    app.settings.lyrics_mode = LyricsMode::Off;
+    app.settings.visualization_mode = VisualizationMode::Scope;
+    reset(&mut app, PanelKind::NowPlaying);
+    assert_eq!(app.settings.lyrics_mode, LyricsMode::Off);
+    assert_eq!(
+        app.pane_setting_now(PaneSetting::VisualizerMode),
+        crate::Nokkvi::pane_setting_default(PaneSetting::VisualizerMode)
+            .expect("the visualizer mode has a default")
+    );
+
+    // Beside a Visualizer pane the mode is that pane's to reset.
+    let mut app = app_showing("row(50, main, col(50, now-playing, visualizer))");
+    app.settings.visualization_mode = VisualizationMode::Scope;
+    reset(&mut app, PanelKind::NowPlaying);
+    assert_eq!(app.settings.visualization_mode, VisualizationMode::Scope);
+}
+
 #[test]
 fn theaters_menu_is_unchanged() {
     let _theme = ThemeGuard::take();
@@ -442,13 +650,13 @@ fn the_seek_bar_pane_lists_the_seekbar_style_in_force() {
     crate::theme::set_strip_or_mini(TrackInfoDisplay::Off);
     let bar = shown(&app);
     assert_eq!(
-        crate::Nokkvi::pane_menu_settings(PanelKind::SeekBar),
+        app.pane_menu_settings(PanelKind::SeekBar),
         [PaneSetting::SeekbarStyle]
     );
     // The mini player has its own style, and its own default to reset to.
     crate::theme::set_strip_or_mini(TrackInfoDisplay::MiniPlayer);
     let mini = shown(&app);
-    let mini_settings = crate::Nokkvi::pane_menu_settings(PanelKind::SeekBar);
+    let mini_settings = app.pane_menu_settings(PanelKind::SeekBar);
     let mini_default = crate::Nokkvi::pane_setting_default(PaneSetting::MiniSeekbarStyle);
     let bar_default = crate::Nokkvi::pane_setting_default(PaneSetting::SeekbarStyle);
 
@@ -502,7 +710,7 @@ fn the_player_bars_menu_lists_its_style_and_its_mode_buttons() {
     let shown = lines(&crate::widgets::context_menu::join_panel_groups(
         app.pane_setting_menu(PanelKind::PlayerBar),
     ));
-    let listed = crate::Nokkvi::pane_menu_settings(PanelKind::PlayerBar);
+    let listed = app.pane_menu_settings(PanelKind::PlayerBar);
     crate::theme::set_strip_or_mini(saved.0);
     crate::theme::set_seekbar_style(saved.1);
 
@@ -665,11 +873,17 @@ fn the_strips_settings_are_on_the_metadata_strip_pane_only() {
 fn every_pane_menu_ends_its_settings_with_the_reset() {
     let _theme = ThemeGuard::take();
     crate::theme::set_artwork_cover(ArtworkCover::Show);
-    let app = test_app();
+    // The default layout, and Now Playing drawing both layers (its menu
+    // then lists them).
+    for app in [test_app(), app_showing("row(50, main, now-playing)")] {
+        every_pane_menu_ends_with_the_reset_in(&app);
+    }
+}
 
+fn every_pane_menu_ends_with_the_reset_in(app: &crate::Nokkvi) {
     for panel in PANELS {
         let groups = app.pane_setting_menu(panel);
-        let listed = crate::Nokkvi::pane_menu_settings(panel);
+        let listed = app.pane_menu_settings(panel);
         assert_eq!(groups.is_empty(), listed.is_empty(), "{panel:?}");
         let Some(last) = groups.last() else {
             continue;
@@ -931,7 +1145,7 @@ fn the_reset_restores_the_settings_its_menu_lists_and_only_those() {
         PanelKind::MetadataStrip,
     ] {
         change_all(&mut app);
-        let listed = crate::Nokkvi::pane_menu_settings(panel);
+        let listed = app.pane_menu_settings(panel);
         assert!(!listed.is_empty(), "{panel:?} lists settings");
 
         reset(&mut app, panel);
