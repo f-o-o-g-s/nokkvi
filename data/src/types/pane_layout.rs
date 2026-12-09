@@ -1220,6 +1220,9 @@ struct Parser<'a> {
     split_depth: usize,
     /// Where the spec docks the bars.
     chrome: ChromeDocks,
+    /// Every panel read so far, in tree order (the order
+    /// [`PaneLayout::sanitized`] keeps the first copy of a panel by).
+    panels: Vec<PanelKind>,
 }
 
 impl<'a> Parser<'a> {
@@ -1230,6 +1233,28 @@ impl<'a> Parser<'a> {
             depth: 0,
             split_depth: 0,
             chrome: ChromeDocks::default(),
+            panels: Vec::new(),
+        }
+    }
+
+    /// The panel a bar docked on `pane` (one pane a wrapper just read) is
+    /// recorded under: one that [`PaneLayout::sanitized`] keeps in that pane.
+    /// `before` is how many panels the spec named ahead of it. A panel named
+    /// there already is a second copy, which `sanitized` takes out of this
+    /// pane: recorded under its kind, the dock would land on the pane that
+    /// kept the first (`cover` and `now-playing` name one panel). `None`
+    /// when the pane keeps none of its panels: the bar goes home, as from
+    /// any panel the layout loses. The main view leaves a stack of tabs.
+    fn dock_panel(&self, pane: &PaneNode, before: usize) -> Option<PanelKind> {
+        let earlier = &self.panels[..before];
+        let kept = |kind: &PanelKind| !kind.repeats() && !earlier.contains(kind);
+        match pane {
+            PaneNode::Leaf(kind) => Some(*kind).filter(kept),
+            PaneNode::Tabs { panels, .. } => panels
+                .iter()
+                .copied()
+                .find(|kind| *kind != PanelKind::Main && kept(kind)),
+            PaneNode::Split { .. } => None,
         }
     }
 
@@ -1349,6 +1374,7 @@ impl<'a> Parser<'a> {
             }
             self.depth += 1;
             self.expect('(', "an opening bracket")?;
+            let before = self.panels.len();
             let inner = self.node()?;
             self.expect(',', "a comma")?;
             self.skip_space();
@@ -1365,7 +1391,9 @@ impl<'a> Parser<'a> {
                 SideDock::Window(side)
             } else {
                 match inner.shown() {
-                    Some(kind) if !kind.repeats() => SideDock::Pane(kind, side),
+                    Some(kind) if !kind.repeats() => self
+                        .dock_panel(&inner, before)
+                        .map_or_else(SideDock::default, |kind| SideDock::Pane(kind, side)),
                     Some(_) | None => {
                         return Err(PaneLayoutError::Syntax {
                             at,
@@ -1385,6 +1413,7 @@ impl<'a> Parser<'a> {
             }
             self.depth += 1;
             self.expect('(', "an opening bracket")?;
+            let before = self.panels.len();
             let inner = self.node()?;
             self.expect(',', "a comma")?;
             self.skip_space();
@@ -1400,7 +1429,9 @@ impl<'a> Parser<'a> {
                 ChromeDock::Window(edge)
             } else {
                 match inner.shown() {
-                    Some(kind) if !kind.repeats() => ChromeDock::Pane(kind, edge),
+                    Some(kind) if !kind.repeats() => self
+                        .dock_panel(&inner, before)
+                        .map_or(ChromeDock::Default, |kind| ChromeDock::Pane(kind, edge)),
                     Some(_) | None => {
                         return Err(PaneLayoutError::Syntax {
                             at,
@@ -1452,9 +1483,12 @@ impl<'a> Parser<'a> {
                     b: Box::new(b),
                 })
             }
-            None => PanelKind::from_key(word)
-                .map(PaneNode::Leaf)
-                .ok_or_else(|| PaneLayoutError::UnknownPanel(word.to_string())),
+            None => {
+                let kind = PanelKind::from_key(word)
+                    .ok_or_else(|| PaneLayoutError::UnknownPanel(word.to_string()))?;
+                self.panels.push(kind);
+                Ok(PaneNode::Leaf(kind))
+            }
         }
     }
 
@@ -1515,6 +1549,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect(')', "a closing bracket")?;
+        self.panels.extend_from_slice(&panels);
         Ok(PaneNode::Tabs { panels, active })
     }
 
@@ -3163,6 +3198,65 @@ mod tests {
         assert_eq!(
             old.to_spec(),
             "row(40, tabs(lyrics, *browsing-art), col(50, main, empty))"
+        );
+    }
+
+    /// A bar docked on a pane the duplicate rule empties goes back to where
+    /// it always was, as a bar docked on any panel the layout loses does. It
+    /// never jumps to the pane that kept the panel: `cover` and `now-playing`
+    /// name one panel now, so a bar under an old Cover pane would otherwise
+    /// land under Now Playing.
+    #[test]
+    fn a_bar_docked_on_an_emptied_duplicate_goes_home() {
+        for (spec, kept) in [
+            (
+                "row(50, now-playing, under(cover, player-bar))",
+                "row(50, now-playing, empty)",
+            ),
+            (
+                "row(50, main, col(50, now-playing, over(cover, nav)))",
+                "row(50, main, col(50, now-playing, empty))",
+            ),
+            // The other alias pair, and a panel written twice under one key.
+            (
+                "row(50, browsing-art, under(artwork, player-bar))",
+                "row(50, browsing-art, empty)",
+            ),
+            (
+                "row(50, main, col(50, queue, under(queue, player-bar)))",
+                "row(50, main, col(50, queue, empty))",
+            ),
+            (
+                "row(50, main, col(50, lyrics, right(lyrics, side-nav)))",
+                "row(50, main, col(50, lyrics, empty))",
+            ),
+        ] {
+            let layout = PaneLayout::parse(spec).unwrap();
+            assert_eq!(layout.to_spec(), kept, "{spec}");
+            assert!(layout.chrome().is_default(), "{spec}");
+        }
+        // A bar on the copy that is kept stays on it.
+        let kept = PaneLayout::parse("row(50, under(cover, player-bar), now-playing)").unwrap();
+        assert_eq!(
+            kept.to_spec(),
+            "row(50, under(now-playing, player-bar), empty)"
+        );
+        // A stack that loses its copy keeps its other tabs, and the bar
+        // stays on the stack.
+        let stack =
+            PaneLayout::parse("row(50, now-playing, under(tabs(*cover, queue), player-bar))")
+                .unwrap();
+        assert_eq!(
+            stack.to_spec(),
+            "row(50, now-playing, under(queue, player-bar))"
+        );
+        let stack = PaneLayout::parse(
+            "row(50, now-playing, row(50, main, over(tabs(*cover, queue, lyrics), nav)))",
+        )
+        .unwrap();
+        assert_eq!(
+            stack.to_spec(),
+            "row(50, now-playing, row(50, main, over(tabs(queue, lyrics), nav)))"
         );
     }
 
