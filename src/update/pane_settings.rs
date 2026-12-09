@@ -24,7 +24,8 @@
 //! what the Lyrics button lights for (`Nokkvi::lyrics_layer_wanted`) and
 //! writes through its toggle (`Nokkvi::toggle_lyrics`), so in Auto it shows
 //! or hides them for the playing song only. Neither is a Settings row's, so
-//! the lyrics have no default and Reset to Defaults leaves them alone.
+//! the lyrics have no default and Reset to Defaults leaves them alone (a
+//! menu that lists only them has no Reset row: it would do nothing).
 
 use std::sync::LazyLock;
 
@@ -144,6 +145,16 @@ enum PaneSettingGroup {
     /// On/off settings as check rows. Badges of one Settings row sit under
     /// that row's name.
     Checks(&'static [PaneSetting]),
+}
+
+impl PaneSettingGroup {
+    /// The settings the group lists, in its order.
+    fn settings(&self) -> &[PaneSetting] {
+        match self {
+            Self::Choices(setting) => std::slice::from_ref(setting),
+            Self::Checks(settings) => settings,
+        }
+    }
 }
 
 /// The player bar's mode buttons as its menu lists them: the two groups of
@@ -416,11 +427,8 @@ impl Nokkvi {
     /// its Reset to Defaults puts back.
     pub(crate) fn pane_menu_settings(&self, panel: PanelKind) -> Vec<PaneSetting> {
         self.pane_setting_groups(panel)
-            .into_iter()
-            .flat_map(|group| match group {
-                PaneSettingGroup::Choices(setting) => vec![setting],
-                PaneSettingGroup::Checks(settings) => settings.to_vec(),
-            })
+            .iter()
+            .flat_map(|group| group.settings().iter().copied())
             .collect()
     }
 
@@ -478,11 +486,17 @@ impl Nokkvi {
 
     /// The settings part of `panel`'s right-click menu, as the groups
     /// `join_panel_groups` takes: one group per setting (the badges of one
-    /// Settings row share a group), then Reset to Defaults alone. Empty for
-    /// a panel that lists no setting.
+    /// Settings row share a group), then Reset to Defaults alone, where a
+    /// listed setting has a default for it to write (the lyrics on or off
+    /// has none, so a menu listing only that has no Reset). Empty for a
+    /// panel that lists no setting.
     pub(crate) fn pane_setting_menu(&self, panel: PanelKind) -> Vec<Vec<PanelMenuEntry<Message>>> {
-        let mut groups: Vec<Vec<PanelMenuEntry<Message>>> = self
-            .pane_setting_groups(panel)
+        let listed = self.pane_setting_groups(panel);
+        let resettable = listed
+            .iter()
+            .flat_map(PaneSettingGroup::settings)
+            .any(|setting| Self::pane_setting_default(*setting).is_some());
+        let mut groups: Vec<Vec<PanelMenuEntry<Message>>> = listed
             .into_iter()
             .map(|group| match group {
                 PaneSettingGroup::Choices(setting) => self.pane_choice_rows(panel, setting),
@@ -490,7 +504,7 @@ impl Nokkvi {
             })
             .filter(|group| !group.is_empty())
             .collect();
-        if !groups.is_empty() {
+        if resettable && !groups.is_empty() {
             groups.push(vec![PanelMenuEntry::reset_to_defaults(Message::Layout(
                 LayoutMessage::ResetPaneSettings(panel),
             ))]);

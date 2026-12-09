@@ -546,6 +546,26 @@ fn now_playings_reset_leaves_the_lyrics_alone() {
     assert_eq!(app.settings.visualization_mode, VisualizationMode::Scope);
 }
 
+/// Reset to Defaults is listed only where it would put something back: Now
+/// Playing listing the lyrics on or off alone (the cover hidden, the
+/// visualizer in a pane of its own) has nothing a reset touches.
+#[test]
+fn now_playing_lists_no_reset_with_only_the_lyrics_row() {
+    use nokkvi_data::types::player_settings::LyricsMode;
+    let _theme = ThemeGuard::take();
+    crate::theme::set_artwork_cover(ArtworkCover::HideEverywhere);
+    let mut app = app_showing("row(50, main, col(50, now-playing, visualizer))");
+    app.settings.lyrics_mode = LyricsMode::Off;
+    assert_eq!(
+        app.pane_menu_settings(PanelKind::NowPlaying),
+        [PaneSetting::LyricsShown]
+    );
+    assert_eq!(
+        lines(&app.playing_panel_menu(PlayingSurface::NowPlaying, false)),
+        ["Enter Theater Mode", "---", "[ ] Lyrics"]
+    );
+}
+
 // ============================================================================
 // Browsing Art: a title naming what it follows, and the layers it hosts
 // ============================================================================
@@ -1037,9 +1057,11 @@ fn the_strips_settings_are_on_the_metadata_strip_pane_only() {
     assert!(app.pane_setting_menu(PanelKind::TrackInfo).is_empty());
 }
 
-/// Every menu that lists settings ends them with Reset to Defaults, alone
-/// in its group, and reads as clean groups: no menu starts or ends with a
-/// divider, and every title sits over at least one row.
+/// Every menu that lists a setting with a default ends its settings with
+/// Reset to Defaults, alone in its group, and reads as clean groups: no menu
+/// starts or ends with a divider, and every title sits over at least one
+/// row. A menu whose settings have no default (Now Playing listing only the
+/// lyrics on or off) has no Reset: it would do nothing.
 #[test]
 fn every_pane_menu_ends_its_settings_with_the_reset() {
     let _theme = ThemeGuard::take();
@@ -1049,6 +1071,12 @@ fn every_pane_menu_ends_its_settings_with_the_reset() {
     for app in [test_app(), app_showing("row(50, main, now-playing)")] {
         every_pane_menu_ends_with_the_reset_in(&app);
     }
+    // The cover hidden and the visualizer in its own pane: Now Playing lists
+    // the lyrics alone.
+    crate::theme::set_artwork_cover(ArtworkCover::HideEverywhere);
+    every_pane_menu_ends_with_the_reset_in(&app_showing(
+        "row(50, main, col(50, now-playing, visualizer))",
+    ));
 }
 
 fn every_pane_menu_ends_with_the_reset_in(app: &crate::Nokkvi) {
@@ -1056,13 +1084,23 @@ fn every_pane_menu_ends_with_the_reset_in(app: &crate::Nokkvi) {
         let groups = app.pane_setting_menu(panel);
         let listed = app.pane_menu_settings(panel);
         assert_eq!(groups.is_empty(), listed.is_empty(), "{panel:?}");
-        let Some(last) = groups.last() else {
-            continue;
-        };
         assert!(
             groups.iter().all(|group| !group.is_empty()),
             "{panel:?}: no empty group"
         );
+        let resettable = listed
+            .iter()
+            .any(|setting| crate::Nokkvi::pane_setting_default(*setting).is_some());
+        if !resettable {
+            assert!(
+                groups.iter().flatten().all(|entry| entry.label != RESET),
+                "{panel:?}: nothing to reset, no Reset to Defaults"
+            );
+            continue;
+        }
+        let Some(last) = groups.last() else {
+            continue;
+        };
         assert_eq!(last.len(), 1, "{panel:?}: the reset is alone in its group");
         assert_eq!(last[0].label, RESET);
         assert_eq!(last[0].mark, PanelMenuMark::Icon);
