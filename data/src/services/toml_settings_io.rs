@@ -403,7 +403,8 @@ impl SectionWrite<'_> {
 }
 
 /// Set `key` in `table` to `item`. A key already there keeps its place and
-/// the comments around it: the line above, and one after a plain value. In an
+/// the comments around it: the line above, and one after a plain value (a
+/// plain value that becomes a list of tables is a new key instead). In an
 /// inline table (`settings = { ... }`) everything is a plain value, so a list
 /// of tables goes in as an inline array.
 fn set_key_keeping_comments(
@@ -421,7 +422,10 @@ fn set_key_keeping_comments(
         return;
     };
     if !item.is_value() && !inline {
-        *existing = item;
+        // `eq_bands = []` becoming `[[settings.eq_bands]]`: a fresh key, or
+        // the header would keep the old key's spacing (`eq_bands ]]`).
+        table.remove(key);
+        table.insert(key, item);
         return;
     }
     match item.into_value() {
@@ -442,8 +446,33 @@ fn key_item(key: &str, value: &toml::Value) -> Result<Item> {
         .with_context(|| format!("Failed to serialize {key}"))?
         .parse()
         .with_context(|| format!("Failed to re-parse {key} as toml_edit"))?;
-    doc.remove(key)
-        .with_context(|| format!("{key} did not serialize to a key"))
+    let mut item = doc
+        .remove(key)
+        .with_context(|| format!("{key} did not serialize to a key"))?;
+    follow_the_parent(&mut item);
+    Ok(item)
+}
+
+/// Forget where `item`'s tables sat in the document they were parsed from, so
+/// that each prints after the table before it in its new document: a list of
+/// tables straight under its section, a band list under its profile.
+/// `toml_edit` prints tables in the order of the position they were parsed
+/// at, and one copied in from another document keeps that document's
+/// numbers: the third table of a pasted `[settings]` printed after whichever
+/// table came third in config.toml, so a saved EQ profile left `[hotkeys]`
+/// between the profile and its bands until the next save.
+fn follow_the_parent(item: &mut Item) {
+    fn table(table: &mut toml_edit::Table) {
+        table.set_position(None);
+        for (_, child) in table.iter_mut() {
+            follow_the_parent(child);
+        }
+    }
+    match item {
+        Item::Table(inner) => table(inner),
+        Item::ArrayOfTables(list) => list.iter_mut().for_each(table),
+        Item::None | Item::Value(_) => {}
+    }
 }
 
 /// Write `sections` to config.toml through the shared fail-loud
@@ -575,7 +604,18 @@ fn insert_section(doc: &mut DocumentMut, name: &str, value: &toml::Value) -> Res
     let section_doc: DocumentMut = section_toml
         .parse::<DocumentMut>()
         .with_context(|| format!("Failed to re-parse [{name}] as toml_edit"))?;
-    doc.insert(name, Item::Table(section_doc.as_table().clone()));
+    // The section stays where the file has it, and its own tables follow it
+    // (`follow_the_parent`).
+    let place = doc
+        .get(name)
+        .and_then(Item::as_table)
+        .and_then(toml_edit::Table::position);
+    let mut section = Item::Table(section_doc.as_table().clone());
+    follow_the_parent(&mut section);
+    if let Item::Table(table) = &mut section {
+        table.set_position(place);
+    }
+    doc.insert(name, section);
     Ok(())
 }
 
@@ -1390,6 +1430,112 @@ volume_normalization = true
             assert_eq!(on_file.start_view, "Albums", "the outside edit stands");
             assert_eq!(on_file.pane_layout, "row(40, main, queue)");
             assert_eq!(on_file.eq_bands, now.eq_bands);
+        }
+
+        fn headers(doc: &DocumentMut) -> Vec<String> {
+            doc.to_string()
+                .lines()
+                .filter(|line| line.starts_with('['))
+                .map(str::to_string)
+                .collect()
+        }
+
+        /// A file laid out as the app writes it, `[settings]` first with one
+        /// EQ band, and settings in memory with two bands and a profile.
+        fn file_and_settings_with_more_tables() -> (&'static str, TomlSettings) {
+            let mut now = parametric_settings();
+            now.eq_profiles = super::profile_settings().eq_profiles;
+            (
+                "[settings]\nstart_view = \"Albums\"\n\n[[settings.eq_bands]]\nkind = \"peak\"\nfreq = 50.0\ngain = 1.0\nq = 1.0\nenabled = true\n\n[hotkeys]\nx = \"y\"\n\n[views]\nalbums_sort = \"name\"\n\n[visualizer]\nopacity = 0.5\n\n[visualizer.bars]\nled_bars = true\n",
+                now,
+            )
+        }
+
+        const TABLES_IN_ORDER: [&str; 10] = [
+            "[settings]",
+            "[[settings.eq_bands]]",
+            "[[settings.eq_bands]]",
+            "[[settings.eq_profiles]]",
+            "[[settings.eq_profiles.bands]]",
+            "[[settings.eq_profiles.bands]]",
+            "[hotkeys]",
+            "[views]",
+            "[visualizer]",
+            "[visualizer.bars]",
+        ];
+
+        /// A save that adds tables to `[settings]` (a band, a profile) keeps
+        /// them under `[settings]`. They used to print by the place they had
+        /// in the section's own serialization, which left `[hotkeys]` and
+        /// `[views]` between a profile and its bands until the next save.
+        #[test]
+        fn a_save_with_more_tables_keeps_them_under_their_section() {
+            let (file, now) = file_and_settings_with_more_tables();
+            let loaded = image(&TomlSettings::default());
+            for unloaded_edit in [false, true] {
+                let mut doc: DocumentMut = file.parse().expect("parse");
+                SectionWrite::settings(&now, false, Some(&loaded))
+                    .expect("section")
+                    .write_into(&mut doc, unloaded_edit)
+                    .expect("write");
+                assert_eq!(
+                    headers(&doc),
+                    TABLES_IN_ORDER,
+                    "unloaded_edit {unloaded_edit}"
+                );
+                let on_file = settings_on_file(&doc);
+                assert_eq!(on_file.eq_bands, now.eq_bands);
+                assert_eq!(on_file.eq_profiles, now.eq_profiles);
+            }
+        }
+
+        /// `[settings]` further down the file stays there, tables and all.
+        #[test]
+        fn a_section_further_down_the_file_is_saved_where_it_is() {
+            let (_, now) = file_and_settings_with_more_tables();
+            let loaded = image(&TomlSettings::default());
+            let file = "[visualizer]\nopacity = 0.5\n\n[settings]\nstart_view = \"Albums\"\neq_bands = [] # none yet\n\n[hotkeys]\nx = \"y\"\n";
+            for unloaded_edit in [false, true] {
+                let mut doc: DocumentMut = file.parse().expect("parse");
+                SectionWrite::settings(&now, false, Some(&loaded))
+                    .expect("section")
+                    .write_into(&mut doc, unloaded_edit)
+                    .expect("write");
+                assert_eq!(
+                    headers(&doc),
+                    [
+                        "[visualizer]",
+                        "[settings]",
+                        "[[settings.eq_bands]]",
+                        "[[settings.eq_bands]]",
+                        "[[settings.eq_profiles]]",
+                        "[[settings.eq_profiles.bands]]",
+                        "[[settings.eq_profiles.bands]]",
+                        "[hotkeys]",
+                    ],
+                    "unloaded_edit {unloaded_edit}"
+                );
+                assert_eq!(settings_on_file(&doc).eq_bands, now.eq_bands);
+            }
+        }
+
+        /// The uncovered corner of an inline section: a list that is there
+        /// already, as a plain value, takes the new list as one.
+        #[test]
+        fn an_inline_sections_list_is_replaced_inline() {
+            let (_, now) = file_and_settings_with_more_tables();
+            let loaded = image(&TomlSettings::default());
+            let file = "settings = { start_view = \"Albums\", eq_bands = [] }\n";
+            let mut doc: DocumentMut = file.parse().expect("parse");
+            SectionWrite::settings(&now, false, Some(&loaded))
+                .expect("section")
+                .write_into(&mut doc, true)
+                .expect("write");
+            assert!(headers(&doc).is_empty(), "{doc}");
+            let on_file = settings_on_file(&doc);
+            assert_eq!(on_file.eq_bands, now.eq_bands);
+            assert_eq!(on_file.eq_profiles, now.eq_profiles);
+            assert_eq!(on_file.start_view, "Albums");
         }
     }
 }
