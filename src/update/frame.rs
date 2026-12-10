@@ -197,7 +197,27 @@ impl Nokkvi {
     /// included) until playback resumes, so a paused app costs no frames.
     fn visualizer_settling(&self, now: Instant) -> bool {
         self.settings.visualization_mode != VisualizationMode::Off
+            && !self.visualizer_drawn_nowhere()
             && (self.transport_running() || self.idle.transport_within(now, VISUALIZER_SETTLE))
+    }
+
+    /// With the panes up, the visualizer can be drawn nowhere: no Visualizer
+    /// pane, every cover pane leaving it off (`now-playing:cover`) and no
+    /// bottom band for its mode. Its frames would rebuild the view for
+    /// nothing then. Without the panes, or in Theater Mode, the surface on
+    /// screen decides as it always did.
+    fn visualizer_drawn_nowhere(&self) -> bool {
+        if self.theater.active || !self.layout_active() || self.over_cover_host().is_some() {
+            return false;
+        }
+        let cfg = self.visualizer_config.read();
+        crate::widgets::visualizer::resolve_placement(
+            self.settings.visualization_mode,
+            cfg.bars.placement,
+            cfg.lines.placement,
+        )
+        .bottom_band
+        .is_none()
     }
 
     /// The Harbour scene shows and someone is there to watch it: the music

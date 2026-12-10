@@ -144,6 +144,51 @@ fn a_paused_visualizer_wants_frames_only_while_its_bars_settle() {
     assert!(app.frames_wanted(), "playing: the visualizer runs");
 }
 
+/// With the panes up, a visualizer every pane leaves off (a Now Playing
+/// pane that is the cover alone, `now-playing:cover`) and no bottom band
+/// takes is drawn nowhere: its frames would rebuild the view for nothing.
+/// Any surface that draws it brings them back, Theater Mode included.
+#[test]
+fn a_visualizer_no_pane_draws_wants_no_frames() {
+    use nokkvi_data::types::pane_layout::PaneLayout;
+
+    use crate::visualizer_config::VisualizerPlacement;
+    let showing = |spec: &str| {
+        let mut app = idle_app();
+        app.current_view = View::Albums;
+        app.sync_main_view();
+        let _ = app.apply_pane_layout(&PaneLayout::parse(spec).unwrap());
+        app.playback.playing = true;
+        app.settings.visualization_mode = VisualizationMode::Scope;
+        app
+    };
+
+    let mut app = showing("row(50, main, now-playing:cover)");
+    assert!(!app.frames_wanted(), "Scope over no cover: nothing to draw");
+    app.theater.active = true;
+    assert!(app.frames_wanted(), "Theater Mode draws it");
+    app.theater.active = false;
+
+    // Drawn by the pane, or by a pane of its own.
+    for spec in [
+        "row(50, main, now-playing)",
+        "row(50, main, now-playing:visualizer)",
+        "row(50, main, col(50, now-playing:cover, visualizer))",
+    ] {
+        assert!(showing(spec).frames_wanted(), "{spec}");
+    }
+
+    // Bars in the bottom band draw under every layout.
+    let mut app = showing("row(50, main, now-playing:cover)");
+    app.settings.visualization_mode = VisualizationMode::Bars;
+    let placement = app.visualizer_config.read().bars.placement;
+    app.visualizer_config.write().bars.placement = VisualizerPlacement::BottomBand;
+    assert!(app.frames_wanted(), "the bottom band draws it");
+    app.visualizer_config.write().bars.placement = VisualizerPlacement::OverCover;
+    assert!(!app.frames_wanted(), "over a cover no pane shows");
+    app.visualizer_config.write().bars.placement = placement;
+}
+
 #[test]
 fn the_tick_stamps_the_transport_only_while_it_runs() {
     let mut app = idle_app();
