@@ -191,10 +191,14 @@ where
 pub fn read_all_toml_sections(current: &CurrentSections) -> Result<TomlSections> {
     let config_path = get_config_path().context("Failed to get config path")?;
     if !config_path.exists() {
+        crate::utils::paths::record_loaded(&config_path, "");
         return Ok(TomlSections::default());
     }
     let content = std::fs::read_to_string(&config_path).context("Failed to read config.toml")?;
     let doc: toml::Value = toml::from_str(&content).context("Failed to parse config.toml")?;
+    // The caller puts these sections in memory: from here a file that reads
+    // differently holds an edit memory has not taken in (`SectionWrite`).
+    crate::utils::paths::record_loaded(&config_path, &content);
     Ok(sections_from_value(&doc, current))
 }
 
@@ -251,28 +255,228 @@ fn sections_from_value(doc: &toml::Value, current: &CurrentSections) -> TomlSect
 // Writers
 // =============================================================================
 
+/// `[settings]`, `[hotkeys]` and `[views]` with every key, defaults included,
+/// as the settings in memory hold them. The manager keeps the images from when
+/// memory last matched the file (a load, or its own last write): a key that
+/// reads differently at the next write is one the app itself changed since.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct SectionImages {
+    pub settings: Option<toml::Value>,
+    pub hotkeys: Option<toml::Value>,
+    pub views: Option<toml::Value>,
+}
+
+impl SectionImages {
+    pub fn of(
+        settings: &TomlSettings,
+        hotkeys: &HotkeyConfig,
+        views: &TomlViewPreferences,
+    ) -> Self {
+        Self {
+            settings: toml::Value::try_from(settings).ok(),
+            hotkeys: toml::Value::try_from(hotkeys.to_toml_map(true)).ok(),
+            views: toml::Value::try_from(views).ok(),
+        }
+    }
+}
+
+/// One section about to be written from memory.
+struct SectionWrite<'a> {
+    name: &'static str,
+    /// The section as a write over a file memory matches leaves it: pruned of
+    /// defaults unless `verbose`.
+    whole: toml::Value,
+    /// Every key as memory holds it now.
+    full: toml::Value,
+    /// Every key at its default.
+    defaults: toml::Value,
+    verbose: bool,
+    /// Keys written even at their default.
+    keep: &'static [&'static str],
+    /// Every key as memory held it when it last matched the file.
+    loaded: Option<&'a toml::Value>,
+}
+
+impl SectionWrite<'_> {
+    fn settings<'a>(
+        settings: &TomlSettings,
+        verbose: bool,
+        loaded: Option<&'a toml::Value>,
+    ) -> Result<SectionWrite<'a>> {
+        Ok(SectionWrite {
+            name: "settings",
+            whole: settings_value(settings, verbose)?,
+            full: toml::Value::try_from(settings)?,
+            defaults: toml::Value::try_from(TomlSettings::default())?,
+            verbose,
+            keep: SETTINGS_ANCHOR,
+            loaded,
+        })
+    }
+
+    fn hotkeys<'a>(
+        hotkeys: &HotkeyConfig,
+        verbose: bool,
+        loaded: Option<&'a toml::Value>,
+    ) -> Result<SectionWrite<'a>> {
+        Ok(SectionWrite {
+            name: "hotkeys",
+            whole: toml::Value::try_from(hotkeys.to_toml_map(verbose))?,
+            full: toml::Value::try_from(hotkeys.to_toml_map(true))?,
+            defaults: toml::Value::try_from(HotkeyConfig::default().to_toml_map(true))?,
+            verbose,
+            keep: &[],
+            loaded,
+        })
+    }
+
+    fn views<'a>(
+        views: &TomlViewPreferences,
+        verbose: bool,
+        loaded: Option<&'a toml::Value>,
+    ) -> Result<SectionWrite<'a>> {
+        Ok(SectionWrite {
+            name: "views",
+            whole: views_value(views, verbose)?,
+            full: toml::Value::try_from(views)?,
+            defaults: toml::Value::try_from(TomlViewPreferences::default())?,
+            verbose,
+            keep: &[],
+            loaded,
+        })
+    }
+
+    /// Put the section in `doc`. Over a file memory matches, the whole
+    /// section is replaced. `unloaded_edit` says the file holds an edit from
+    /// outside that memory has not loaded: what memory holds for the keys the
+    /// app did not touch is then older than the file, so only the keys the
+    /// app changed since `loaded` are written and the rest of the section
+    /// stands as the file has it (the reload that follows brings it in).
+    fn write_into(&self, doc: &mut DocumentMut, unloaded_edit: bool) -> Result<()> {
+        if unloaded_edit
+            && let Some(loaded) = self.loaded
+            && let Some(on_file) = doc.get_mut(self.name).and_then(Item::as_table_mut)
+        {
+            return self.write_changed_keys(on_file, loaded);
+        }
+        insert_section(doc, self.name, &self.whole)
+    }
+
+    fn write_changed_keys(
+        &self,
+        on_file: &mut toml_edit::Table,
+        loaded: &toml::Value,
+    ) -> Result<()> {
+        let keys: std::collections::BTreeSet<&String> = [&self.full, loaded]
+            .into_iter()
+            .filter_map(toml::Value::as_table)
+            .flat_map(toml::Table::keys)
+            .collect();
+        for key in keys {
+            let now = self.full.get(key);
+            if now == loaded.get(key) {
+                continue;
+            }
+            match now {
+                Some(value)
+                    if self.verbose
+                        || self.keep.contains(&key.as_str())
+                        || self.defaults.get(key) != Some(value) =>
+                {
+                    on_file.insert(key, key_item(key, value)?);
+                }
+                Some(_) | None => {
+                    on_file.remove(key);
+                }
+            }
+        }
+        debug!(
+            " [TOML I/O] [{}] was edited from outside: wrote only the keys changed here",
+            self.name
+        );
+        Ok(())
+    }
+}
+
+/// `value` as the `toml_edit` item that `key = value` parses to (a plain
+/// value, a table, or an array of tables), formatted as a whole section's
+/// write formats it.
+fn key_item(key: &str, value: &toml::Value) -> Result<Item> {
+    let alone = toml::Table::from_iter([(key.to_string(), value.clone())]);
+    let mut doc: DocumentMut = toml::to_string_pretty(&alone)
+        .with_context(|| format!("Failed to serialize {key}"))?
+        .parse()
+        .with_context(|| format!("Failed to re-parse {key} as toml_edit"))?;
+    doc.remove(key)
+        .with_context(|| format!("{key} did not serialize to a key"))
+}
+
+/// Write `sections` to config.toml through the shared fail-loud
+/// `edit_config_doc_from_memory` (temp + rename, watcher suppression, no
+/// write on a read/parse error). Comments, formatting and ordering in every
+/// other section are preserved.
+fn write_sections(sections: &[SectionWrite<'_>]) -> Result<()> {
+    let config_path = get_config_path().context("Failed to get config path")?;
+    write_sections_at(&config_path, sections)
+}
+
+fn write_sections_at(config_path: &std::path::Path, sections: &[SectionWrite<'_>]) -> Result<()> {
+    crate::utils::paths::edit_config_doc_from_memory(config_path, |doc, unloaded_edit| {
+        for section in sections {
+            section.write_into(doc, unloaded_edit)?;
+            debug!(" [TOML I/O] Updated [{}] in config.toml", section.name);
+        }
+        Ok(())
+    })
+}
+
 /// Write the `[settings]` section to config.toml, preserving all other content.
 ///
 /// When `verbose` is false, only non-default keys are written (plus the
-/// `verbose_config` anchor); when true, every field is written.
-pub fn write_toml_settings(settings: &TomlSettings, verbose: bool) -> Result<()> {
-    write_section("settings", &settings_value(settings, verbose)?)
+/// `verbose_config` anchor); when true, every field is written. `loaded` is
+/// the section's image from when memory last matched the file
+/// ([`SectionImages`]); the image to keep from now on is returned.
+pub fn write_toml_settings(
+    settings: &TomlSettings,
+    verbose: bool,
+    loaded: Option<&toml::Value>,
+) -> Result<toml::Value> {
+    let section = SectionWrite::settings(settings, verbose, loaded)?;
+    write_sections(std::slice::from_ref(&section))?;
+    Ok(section.full)
 }
 
 /// Write the `[hotkeys]` section to config.toml, preserving all other content.
-/// If `verbose` is true, all bindings are written; otherwise, only non-default bindings.
-pub fn write_toml_hotkeys(hotkeys: &HotkeyConfig, verbose: bool) -> Result<()> {
-    let map = hotkeys.to_toml_map(verbose);
-    write_section("hotkeys", &toml::Value::try_from(map)?)
+/// If `verbose` is true, all bindings are written; otherwise, only non-default
+/// bindings. `loaded` and the return value as for [`write_toml_settings`].
+pub fn write_toml_hotkeys(
+    hotkeys: &HotkeyConfig,
+    verbose: bool,
+    loaded: Option<&toml::Value>,
+) -> Result<toml::Value> {
+    let section = SectionWrite::hotkeys(hotkeys, verbose, loaded)?;
+    write_sections(std::slice::from_ref(&section))?;
+    Ok(section.full)
 }
 
 /// Write the `[views]` section to config.toml, preserving all other content.
 ///
 /// When `verbose` is false, only non-default sort keys are written; when true,
-/// every field is written.
-pub fn write_toml_views(views: &TomlViewPreferences, verbose: bool) -> Result<()> {
-    write_section("views", &views_value(views, verbose)?)
+/// every field is written. `loaded` and the return value as for
+/// [`write_toml_settings`].
+pub fn write_toml_views(
+    views: &TomlViewPreferences,
+    verbose: bool,
+    loaded: Option<&toml::Value>,
+) -> Result<toml::Value> {
+    let section = SectionWrite::views(views, verbose, loaded)?;
+    write_sections(std::slice::from_ref(&section))?;
+    Ok(section.full)
 }
+
+/// `[settings]` keeps this key even at its default, as the section's anchor
+/// ([`settings_value`]).
+const SETTINGS_ANCHOR: &[&str] = &["verbose_config"];
 
 /// Serialize `[settings]` to a TOML value, pruning default-valued keys when
 /// `verbose` is false. `verbose_config` is always retained as a section anchor:
@@ -285,7 +489,7 @@ fn settings_value(settings: &TomlSettings, verbose: bool) -> Result<toml::Value>
         return Ok(full);
     }
     let defaults = toml::Value::try_from(TomlSettings::default())?;
-    Ok(prune_default_keys(full, &defaults, &["verbose_config"]))
+    Ok(prune_default_keys(full, &defaults, SETTINGS_ANCHOR))
 }
 
 /// Serialize `[views]` to a TOML value, pruning default-valued keys when
@@ -342,37 +546,27 @@ fn insert_section(doc: &mut DocumentMut, name: &str, value: &toml::Value) -> Res
     Ok(())
 }
 
-/// Replace a single top-level section in config.toml using `toml_edit`.
-///
-/// Routes through the shared fail-loud `edit_config_doc` (temp + rename,
-/// watcher suppression, no write on a read/parse error). Preserves comments,
-/// formatting, and ordering in all other sections.
-fn write_section(section_name: &str, value: &toml::Value) -> Result<()> {
-    let config_path = get_config_path().context("Failed to get config path")?;
-    crate::utils::paths::edit_config_doc(&config_path, |doc| {
-        insert_section(doc, section_name, value)?;
-        debug!(" [TOML I/O] Updated [{section_name}] in config.toml");
-        Ok(())
-    })
-}
-
+/// Write `[settings]`, `[hotkeys]` and `[views]` in one edit of config.toml
+/// (the migration, and a change of `verbose_config`). `loaded` and the return
+/// value as for [`write_toml_settings`], for all three.
 pub fn write_all_toml_sections(
     settings: &TomlSettings,
     hotkeys: &HotkeyConfig,
     views: &TomlViewPreferences,
     verbose: bool,
-) -> Result<()> {
-    let config_path = get_config_path().context("Failed to get config path")?;
-    crate::utils::paths::edit_config_doc(&config_path, |doc| {
-        insert_section(doc, "settings", &settings_value(settings, verbose)?)?;
-        insert_section(
-            doc,
-            "hotkeys",
-            &toml::Value::try_from(hotkeys.to_toml_map(verbose))?,
-        )?;
-        insert_section(doc, "views", &views_value(views, verbose)?)?;
-        debug!(" [TOML I/O] Wrote [settings], [hotkeys], [views] to config.toml");
-        Ok(())
+    loaded: &SectionImages,
+) -> Result<SectionImages> {
+    let sections = [
+        SectionWrite::settings(settings, verbose, loaded.settings.as_ref())?,
+        SectionWrite::hotkeys(hotkeys, verbose, loaded.hotkeys.as_ref())?,
+        SectionWrite::views(views, verbose, loaded.views.as_ref())?,
+    ];
+    write_sections(&sections)?;
+    let [settings, hotkeys, views] = sections;
+    Ok(SectionImages {
+        settings: Some(settings.full),
+        hotkeys: Some(hotkeys.full),
+        views: Some(views.full),
     })
 }
 
@@ -883,5 +1077,231 @@ volume_normalization = true
         )
         .expect("insert");
         assert_eq!(again.to_string(), text, "a re-save is the same text");
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    //  A write over an edit from outside that memory has not loaded
+    // ══════════════════════════════════════════════════════════════════
+
+    mod over_an_unloaded_edit {
+        use toml_edit::DocumentMut;
+
+        use super::{
+            super::{SectionWrite, write_sections_at},
+            parametric_settings,
+        };
+        use crate::types::{
+            hotkey_config::HotkeyConfig, player_settings::ArtworkCover, toml_settings::TomlSettings,
+        };
+
+        fn image(settings: &TomlSettings) -> toml::Value {
+            toml::Value::try_from(settings).expect("serialize [settings]")
+        }
+
+        fn settings_on_file(doc: &DocumentMut) -> TomlSettings {
+            let whole: toml::Value = toml::from_str(&doc.to_string()).expect("written file parses");
+            whole
+                .get("settings")
+                .expect("[settings] is there")
+                .clone()
+                .try_into()
+                .expect("[settings] deserializes")
+        }
+
+        /// The owner's case (2026-12-10): `artwork_cover` edited in the file, and
+        /// a layout saved before the watcher's reload. The layout is the app's
+        /// change; the cover is not, though memory still holds its old value.
+        #[test]
+        fn a_write_over_an_unloaded_edit_changes_only_the_keys_the_app_changed() {
+            let loaded = TomlSettings {
+                pane_layout: "row(50, main, queue)".to_string(),
+                artwork_cover: ArtworkCover::HideInTheater,
+                ..TomlSettings::default()
+            };
+            let now = TomlSettings {
+                pane_layout: "row(40, main, queue)".to_string(),
+                ..loaded.clone()
+            };
+            let file = "[settings]\n# my own note\nartwork_cover = \"hide_everywhere\"\npane_layout = \"row(50, main, queue)\"\nverbose_config = \"clean\"\n\n[visualizer]\nopacity = 0.5\n";
+            let loaded = image(&loaded);
+            let write = SectionWrite::settings(&now, false, Some(&loaded)).expect("section");
+
+            let mut doc: DocumentMut = file.parse().expect("parse");
+            write.write_into(&mut doc, true).expect("write");
+            let on_file = settings_on_file(&doc);
+            assert_eq!(on_file.artwork_cover, ArtworkCover::HideEverywhere);
+            assert_eq!(on_file.pane_layout, "row(40, main, queue)");
+            let text = doc.to_string();
+            assert!(text.contains("# my own note"), "{text}");
+            assert!(text.contains("[visualizer]\nopacity = 0.5"), "{text}");
+
+            // Over a file memory matches, the section is memory's, whole.
+            let mut doc: DocumentMut = file.parse().expect("parse");
+            write.write_into(&mut doc, false).expect("write");
+            let on_file = settings_on_file(&doc);
+            assert_eq!(on_file.artwork_cover, ArtworkCover::HideInTheater);
+            assert_eq!(on_file.pane_layout, "row(40, main, queue)");
+            assert!(!doc.to_string().contains("# my own note"));
+        }
+
+        #[test]
+        fn a_key_the_app_set_back_to_its_default_leaves_a_sparse_file() {
+            let loaded = TomlSettings {
+                artwork_cover: ArtworkCover::HideEverywhere,
+                ..TomlSettings::default()
+            };
+            let now = TomlSettings::default();
+            let file = "[settings]\nartwork_cover = \"hide_everywhere\"\nstart_view = \"Albums\"\n";
+            let loaded = image(&loaded);
+
+            let mut doc: DocumentMut = file.parse().expect("parse");
+            SectionWrite::settings(&now, false, Some(&loaded))
+                .expect("section")
+                .write_into(&mut doc, true)
+                .expect("write");
+            let text = doc.to_string();
+            assert!(!text.contains("artwork_cover"), "{text}");
+            assert!(text.contains("start_view = \"Albums\""), "{text}");
+
+            // A verbose file names every key, the default too.
+            let mut doc: DocumentMut = file.parse().expect("parse");
+            SectionWrite::settings(&now, true, Some(&loaded))
+                .expect("section")
+                .write_into(&mut doc, true)
+                .expect("write");
+            let text = doc.to_string();
+            assert!(text.contains("artwork_cover = \"show\""), "{text}");
+            assert!(text.contains("start_view = \"Albums\""), "{text}");
+        }
+
+        /// The EQ's bands are an array of tables under `[settings]`: changed by
+        /// the app, they replace the file's, and read back as written.
+        #[test]
+        fn changed_eq_bands_are_written_over_an_unloaded_edit() {
+            let loaded = TomlSettings::default();
+            let now = parametric_settings();
+            let file = "[settings]\nstart_view = \"Albums\"\n\n[[settings.eq_bands]]\nkind = \"peaking\"\nfreq = 50.0\ngain_db = 1.0\nq = 1.0\n\n[hotkeys]\n";
+            let loaded = image(&loaded);
+
+            let mut doc: DocumentMut = file.parse().expect("parse");
+            SectionWrite::settings(&now, false, Some(&loaded))
+                .expect("section")
+                .write_into(&mut doc, true)
+                .expect("write");
+            let on_file = settings_on_file(&doc);
+            assert_eq!(on_file.eq_bands, now.eq_bands, "{doc}");
+            assert_eq!(on_file.eq_mode, now.eq_mode);
+            assert_eq!(on_file.start_view, "Albums", "the outside edit stands");
+        }
+
+        #[test]
+        fn a_rebind_over_an_unloaded_edit_leaves_the_files_other_bindings() {
+            use crate::types::hotkey_config::{HotkeyAction, KeyCombo};
+            let loaded = HotkeyConfig::default();
+            let mut now = loaded.clone();
+            let rebound = HotkeyAction::ALL[0];
+            let other = HotkeyAction::ALL[1];
+            let combo = "Ctrl+Alt+F9".parse::<KeyCombo>().expect("combo");
+            now.set_binding(rebound, combo.clone());
+            let file = format!("[hotkeys]\n{} = \"Ctrl+Alt+F10\"\n", other.to_toml_key());
+            let loaded = toml::Value::try_from(loaded.to_toml_map(true)).expect("image");
+
+            let mut doc: DocumentMut = file.parse().expect("parse");
+            SectionWrite::hotkeys(&now, false, Some(&loaded))
+                .expect("section")
+                .write_into(&mut doc, true)
+                .expect("write");
+            let text = doc.to_string();
+            assert!(
+                text.contains(&format!("{} = \"Ctrl+Alt+F10\"", other.to_toml_key())),
+                "{text}"
+            );
+            assert!(
+                text.contains(&format!("{} = \"{combo}\"", rebound.to_toml_key())),
+                "{text}"
+            );
+        }
+
+        /// The whole path: the loader's read, an edit from outside, and a write
+        /// from memory before any reload. The edit stands, the app's key is
+        /// written, and the write is left for the watcher to reload from.
+        #[test]
+        fn a_save_before_the_reload_keeps_the_outside_edit_and_asks_for_the_reload() {
+            use crate::utils::paths::{hash_config_bytes, record_loaded, was_internal_write};
+            let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
+            let dir = tempfile::TempDir::new().expect("tempdir");
+            let path = dir.path().join("config.toml");
+            let loaded_text =
+                "[settings]\nartwork_cover = \"hide_in_theater\"\nverbose_config = \"clean\"\n";
+            std::fs::write(&path, loaded_text).expect("seed");
+            record_loaded(&path, loaded_text);
+            let memory = TomlSettings {
+                artwork_cover: ArtworkCover::HideInTheater,
+                ..TomlSettings::default()
+            };
+            let loaded = image(&memory);
+
+            // Outside: the cover. Then the app: the layout.
+            std::fs::write(
+                &path,
+                loaded_text.replace("hide_in_theater", "hide_everywhere"),
+            )
+            .expect("outside edit");
+            let now = TomlSettings {
+                pane_layout: "row(40, main, queue)".to_string(),
+                ..memory
+            };
+            let write = SectionWrite::settings(&now, false, Some(&loaded)).expect("section");
+            write_sections_at(&path, std::slice::from_ref(&write)).expect("write");
+
+            let text = std::fs::read_to_string(&path).expect("read");
+            assert!(
+                text.contains("artwork_cover = \"hide_everywhere\""),
+                "{text}"
+            );
+            assert!(
+                text.contains("pane_layout = \"row(40, main, queue)\""),
+                "{text}"
+            );
+            assert!(
+                !was_internal_write(&path, hash_config_bytes(text.as_bytes())),
+                "the watcher must reload: memory has not seen the outside edit"
+            );
+
+            // A second save before the reload: still only its own key.
+            let loaded = image(&now);
+            let now = TomlSettings {
+                start_view: "Albums".to_string(),
+                ..now
+            };
+            let write = SectionWrite::settings(&now, false, Some(&loaded)).expect("section");
+            write_sections_at(&path, std::slice::from_ref(&write)).expect("write");
+            let text = std::fs::read_to_string(&path).expect("read");
+            assert!(
+                text.contains("artwork_cover = \"hide_everywhere\""),
+                "{text}"
+            );
+            assert!(text.contains("start_view = \"Albums\""), "{text}");
+
+            // The reload: memory matches the file again, and a save is whole and
+            // the app's own.
+            record_loaded(&path, &text);
+            let memory = TomlSettings {
+                artwork_cover: ArtworkCover::HideEverywhere,
+                ..now
+            };
+            let loaded = image(&memory);
+            let write = SectionWrite::settings(&memory, false, Some(&loaded)).expect("section");
+            write_sections_at(&path, std::slice::from_ref(&write)).expect("write");
+            let text = std::fs::read_to_string(&path).expect("read");
+            assert!(
+                text.contains("artwork_cover = \"hide_everywhere\""),
+                "{text}"
+            );
+            assert!(was_internal_write(
+                &path,
+                hash_config_bytes(text.as_bytes())
+            ));
+        }
     }
 }

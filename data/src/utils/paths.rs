@@ -217,7 +217,15 @@ pub fn hash_config_bytes(bytes: &[u8]) -> u64 {
 /// permission) fall back to the path as-given so a missing canonical form does
 /// not silently disable suppression.
 fn normalize_path(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    path.canonicalize().unwrap_or_else(|_| {
+        // A file not there yet: its directory may still be a link (the
+        // owner's config directory is), and the key must be the one the file
+        // gets once it exists.
+        match (path.parent().map(Path::canonicalize), path.file_name()) {
+            (Some(Ok(parent)), Some(name)) => parent.join(name),
+            _ => path.to_path_buf(),
+        }
+    })
 }
 
 /// Record that the app itself just wrote `content` to `path`. Called from
@@ -258,6 +266,49 @@ pub fn was_internal_write(path: &Path, content_hash: u64) -> bool {
     }
 }
 
+/// The content of each settings file as the settings in memory last matched
+/// it: what the loader last read ([`record_loaded`]) or the app last wrote over
+/// content it had loaded. A file that reads differently holds an edit from
+/// outside that memory has not taken in yet (the watcher polls, and its reload
+/// is a task), so a write of what memory holds would put the old values back
+/// over it, and the watcher would then take the file for the app's own and
+/// never reload (the owner, 2026-12-10: a script's edit followed 0-100 ms
+/// later by a layout save lost the edit every time).
+///
+/// Only files a loader registers are tracked: a theme file has no entry, and
+/// writes to it go on as before.
+static LOADED: Mutex<Option<HashMap<PathBuf, u64>>> = Mutex::new(None);
+
+/// The settings loader has just read `content` from `path` (empty for a file
+/// that does not exist) and is about to put it in memory.
+pub fn record_loaded(path: &Path, content: &str) {
+    LOADED
+        .lock()
+        .get_or_insert_with(HashMap::new)
+        .insert(normalize_path(path), hash_config_bytes(content.as_bytes()));
+}
+
+/// Whether `content`, just read from `path`, holds an edit from outside that
+/// the settings in memory have not loaded. False for a file no loader tracks.
+fn holds_unloaded_edit(path: &Path, content: &str) -> bool {
+    LOADED
+        .lock()
+        .as_ref()
+        .and_then(|map| map.get(&normalize_path(path)))
+        .is_some_and(|loaded| *loaded != hash_config_bytes(content.as_bytes()))
+}
+
+/// The app wrote `content` over content it had loaded: memory matches it.
+fn record_loaded_if_tracked(path: &Path, content: &str) {
+    if let Some(loaded) = LOADED
+        .lock()
+        .as_mut()
+        .and_then(|map| map.get_mut(&normalize_path(path)))
+    {
+        *loaded = hash_config_bytes(content.as_bytes());
+    }
+}
+
 /// Monotonic counter used to build unique temp-file names for `write_atomic`.
 /// A fixed temp suffix (e.g. `"config.toml.tmp"`) would race when two writers
 /// land on the same path concurrently — the counter eliminates collisions
@@ -282,6 +333,20 @@ pub(crate) static INTERNAL_WRITE_TEST_LOCK: parking_lot::Mutex<()> = parking_lot
 /// helper so the internal-write registry is reliably recorded — bypassing it
 /// re-introduces the spurious-reload class the registry exists to close.
 pub fn write_atomic(path: &Path, content: &str) -> Result<()> {
+    write_renamed(path, content)?;
+
+    // Record AFTER the rename lands, using the exact content written, so the
+    // watcher can identity-match its own write and suppress the spurious reload.
+    record_internal_write(path, content);
+    record_loaded_if_tracked(path, content);
+
+    tracing::debug!(" [ATOMIC WRITE] Atomic write to {}", path.display());
+    Ok(())
+}
+
+/// Write `content` to `path` through a temp file and a rename, recording
+/// nothing: the watcher takes the change for one from outside and reloads.
+fn write_renamed(path: &Path, content: &str) -> Result<()> {
     let id = TEMP_WRITE_ID.fetch_add(1, Ordering::Relaxed);
     let temp_name = format!(
         "{}.{}.tmp",
@@ -294,14 +359,7 @@ pub fn write_atomic(path: &Path, content: &str) -> Result<()> {
         .with_context(|| format!("Failed to write temp file: {}", temp_path.display()))?;
 
     std::fs::rename(&temp_path, path)
-        .with_context(|| format!("Failed to rename temp file to: {}", path.display()))?;
-
-    // Record AFTER the rename lands, using the exact content written, so the
-    // watcher can identity-match its own write and suppress the spurious reload.
-    record_internal_write(path, content);
-
-    tracing::debug!(" [ATOMIC WRITE] Atomic write to {}", path.display());
-    Ok(())
+        .with_context(|| format!("Failed to rename temp file to: {}", path.display()))
 }
 
 // =============================================================================
@@ -331,6 +389,17 @@ pub fn edit_config_doc(
     path: &Path,
     f: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<()>,
 ) -> Result<()> {
+    edit_toml_file(path, true, |doc, _| f(doc))
+}
+
+/// [`edit_config_doc`] for an edit that writes what memory holds rather than
+/// one value: `f` is also told whether the file holds an edit from outside
+/// that memory has not loaded ([`LOADED`]), which it must then leave standing
+/// wherever the app itself changed nothing.
+pub fn edit_config_doc_from_memory(
+    path: &Path,
+    f: impl FnOnce(&mut toml_edit::DocumentMut, bool) -> Result<()>,
+) -> Result<()> {
     edit_toml_file(path, true, f)
 }
 
@@ -341,23 +410,35 @@ pub fn edit_existing_config_doc(
     path: &Path,
     f: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<()>,
 ) -> Result<()> {
-    edit_toml_file(path, false, f)
+    edit_toml_file(path, false, |doc, _| f(doc))
 }
 
 fn edit_toml_file(
     path: &Path,
     missing_starts_empty: bool,
-    f: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<()>,
+    f: impl FnOnce(&mut toml_edit::DocumentMut, bool) -> Result<()>,
 ) -> Result<()> {
     let content = match std::fs::read_to_string(path) {
         Ok(content) => content,
         Err(e) if missing_starts_empty && e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e).with_context(|| format!("Failed to read {}", path.display())),
     };
+    let unloaded_edit = holds_unloaded_edit(path, &content);
     let mut doc: toml_edit::DocumentMut = content
         .parse()
         .with_context(|| format!("Failed to parse {} as TOML", path.display()))?;
-    f(&mut doc)?;
+    f(&mut doc, unloaded_edit)?;
+    if unloaded_edit {
+        // The file now holds the outside edit and the app's: memory holds
+        // only the app's. Left unrecorded, the write is the watcher's cue to
+        // reload, and the file stays "edited from outside" for every write
+        // until that reload has run.
+        tracing::debug!(
+            " [ATOMIC WRITE] {} was edited from outside; writing over it for the watcher to reload",
+            path.display()
+        );
+        return write_renamed(path, &doc.to_string());
+    }
     write_atomic(path, &doc.to_string())
 }
 
@@ -1004,5 +1085,84 @@ mod tests {
                 "{label}: the file must be left exactly as it was"
             );
         }
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    //  An edit from outside that memory has not loaded
+    // ══════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn a_write_over_an_unloaded_edit_is_left_for_the_watcher() {
+        let _guard = INTERNAL_WRITE_TEST_LOCK.lock();
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "a = 1\n").unwrap();
+        record_loaded(&path, "a = 1\n");
+        let on_file = || std::fs::read_to_string(&path).unwrap();
+        let ours = |text: &str| was_internal_write(&path, hash_config_bytes(text.as_bytes()));
+
+        // Over what was loaded: the app's own write, and loaded still.
+        edit_config_doc_from_memory(&path, |doc, unloaded_edit| {
+            assert!(!unloaded_edit);
+            set_key(doc)
+        })
+        .unwrap();
+        assert!(ours(&on_file()));
+
+        // Edited from outside: the edit is kept, the write is not ours, and
+        // the file stays edited-from-outside for the next write too.
+        std::fs::write(&path, format!("{}b = 2\n", on_file())).unwrap();
+        for _ in 0..2 {
+            edit_config_doc_from_memory(&path, |doc, unloaded_edit| {
+                assert!(unloaded_edit);
+                set_key(doc)
+            })
+            .unwrap();
+            assert!(on_file().contains("b = 2"));
+            assert!(!ours(&on_file()), "the watcher must reload");
+        }
+
+        // Reloaded: the app's own again.
+        record_loaded(&path, &on_file());
+        edit_config_doc(&path, set_key).unwrap();
+        assert!(ours(&on_file()));
+    }
+
+    /// A file no loader reads into memory (a theme file) has nothing that an
+    /// edit could be newer than: its writes stay the app's own.
+    #[test]
+    fn a_file_no_loader_tracks_is_written_as_before() {
+        let _guard = INTERNAL_WRITE_TEST_LOCK.lock();
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("theme.toml");
+        std::fs::write(&path, "a = 1\n").unwrap();
+        edit_config_doc(&path, set_key).unwrap();
+        std::fs::write(&path, "a = 1\nb = 2\n").unwrap();
+        edit_config_doc_from_memory(&path, |doc, unloaded_edit| {
+            assert!(!unloaded_edit);
+            set_key(doc)
+        })
+        .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(was_internal_write(
+            &path,
+            hash_config_bytes(text.as_bytes())
+        ));
+    }
+
+    /// A config.toml that was not there when the settings loaded and is put
+    /// there from outside is an edit like any other.
+    #[test]
+    fn a_file_created_from_outside_after_the_load_is_an_unloaded_edit() {
+        let _guard = INTERNAL_WRITE_TEST_LOCK.lock();
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        record_loaded(&path, "");
+        std::fs::write(&path, "b = 2\n").unwrap();
+        edit_config_doc_from_memory(&path, |doc, unloaded_edit| {
+            assert!(unloaded_edit);
+            set_key(doc)
+        })
+        .unwrap();
     }
 }

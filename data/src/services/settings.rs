@@ -4,7 +4,8 @@ use crate::{
     services::{
         state_storage::StateStorage,
         toml_settings_io::{
-            write_all_toml_sections, write_toml_hotkeys, write_toml_settings, write_toml_views,
+            SectionImages, write_all_toml_sections, write_toml_hotkeys, write_toml_settings,
+            write_toml_views,
         },
     },
     types::{
@@ -50,6 +51,11 @@ pub struct SettingsManager {
     /// exercising setters that go through `save()`. Production paths always
     /// take the default `false`.
     skip_toml_writes: bool,
+    /// `[settings]`, `[hotkeys]` and `[views]` as memory held them when it last
+    /// matched config.toml (a load, or the last write of each). A write over
+    /// a file edited from outside since writes only the keys that differ from
+    /// these, so the edit is not put back to what memory still holds for it.
+    loaded: parking_lot::Mutex<SectionImages>,
 }
 
 impl std::fmt::Debug for SettingsManager {
@@ -96,6 +102,7 @@ impl SettingsManager {
             visualizer: crate::types::visualizer_config::VisualizerConfig::default(),
             storage,
             skip_toml_writes: false,
+            loaded: parking_lot::Mutex::default(),
         };
 
         // Phase 2: config.toml, the source of truth for user-facing settings
@@ -152,6 +159,7 @@ impl SettingsManager {
             }
         }
 
+        manager.note_loaded();
         Ok(manager)
     }
 
@@ -179,6 +187,7 @@ impl SettingsManager {
             visualizer: crate::types::visualizer_config::VisualizerConfig::default(),
             storage,
             skip_toml_writes: true,
+            loaded: parking_lot::Mutex::default(),
         }
     }
 
@@ -198,6 +207,7 @@ impl SettingsManager {
             visualizer: crate::types::visualizer_config::VisualizerConfig::default(),
             storage,
             skip_toml_writes: true,
+            loaded: parking_lot::Mutex::default(),
         }
     }
 
@@ -221,28 +231,69 @@ impl SettingsManager {
         Ok(())
     }
 
+    /// The three sections as memory holds them now.
+    fn section_images(&self) -> SectionImages {
+        SectionImages::of(
+            &TomlSettings::from_player_settings(&self.get_player_settings()),
+            &self.settings.hotkeys,
+            &TomlViewPreferences::from_all_view_prefs(&self.get_view_preferences()),
+        )
+    }
+
+    /// Memory has just been loaded from config.toml: what it holds now is
+    /// what later writes are compared against.
+    fn note_loaded(&self) {
+        *self.loaded.lock() = self.section_images();
+    }
+
     /// Write [settings] section to config.toml from current internal state.
     fn write_settings_toml(&self) -> Result<()> {
         let ts = TomlSettings::from_player_settings(&self.get_player_settings());
-        write_toml_settings(&ts, self.is_verbose_config())
+        let mut loaded = self.loaded.lock();
+        loaded.settings = Some(write_toml_settings(
+            &ts,
+            self.is_verbose_config(),
+            loaded.settings.as_ref(),
+        )?);
+        Ok(())
     }
 
     /// Write [hotkeys] section to config.toml from current internal state.
     fn write_hotkeys_toml(&self) -> Result<()> {
-        write_toml_hotkeys(&self.settings.hotkeys, self.is_verbose_config())
+        let mut loaded = self.loaded.lock();
+        loaded.hotkeys = Some(write_toml_hotkeys(
+            &self.settings.hotkeys,
+            self.is_verbose_config(),
+            loaded.hotkeys.as_ref(),
+        )?);
+        Ok(())
     }
 
     /// Write [views] section to config.toml from current internal state.
     fn write_views_toml(&self) -> Result<()> {
         let tv = TomlViewPreferences::from_all_view_prefs(&self.get_view_preferences());
-        write_toml_views(&tv, self.is_verbose_config())
+        let mut loaded = self.loaded.lock();
+        loaded.views = Some(write_toml_views(
+            &tv,
+            self.is_verbose_config(),
+            loaded.views.as_ref(),
+        )?);
+        Ok(())
     }
 
     /// Write all three TOML sections at once (used during migration).
     fn write_all_toml(&self) -> Result<()> {
         let ts = TomlSettings::from_player_settings(&self.get_player_settings());
         let tv = TomlViewPreferences::from_all_view_prefs(&self.get_view_preferences());
-        write_all_toml_sections(&ts, &self.settings.hotkeys, &tv, self.is_verbose_config())
+        let mut loaded = self.loaded.lock();
+        *loaded = write_all_toml_sections(
+            &ts,
+            &self.settings.hotkeys,
+            &tv,
+            self.is_verbose_config(),
+            &loaded,
+        )?;
+        Ok(())
     }
 
     /// Public entry point for writing all TOML sections (used by verbose_config toggle).
@@ -330,6 +381,7 @@ impl SettingsManager {
         {
             self.visualizer = sections.visualizer.unwrap_or_default();
         }
+        self.note_loaded();
         tracing::debug!(" [SETTINGS] Manager state hot-reloaded from config.toml");
         Ok(problems)
     }
@@ -4191,5 +4243,43 @@ mod reload_tests {
             *mgr.visualizer(),
             crate::types::visualizer_config::VisualizerConfig::default()
         );
+    }
+
+    /// What a reload put in memory is what the next write is compared against
+    /// (`loaded`): a key the reload brought in must not read as one the app
+    /// changed, or a write over a later outside edit would put it back.
+    #[test]
+    fn a_reload_is_what_later_writes_are_compared_against() {
+        let (mut mgr, _tmp) = manager();
+        let before = mgr.loaded.lock().clone();
+        assert_eq!(before.settings, None, "nothing loaded yet");
+
+        mgr.apply_reloaded_sections(Ok(TomlSections {
+            settings: Some(crate::types::toml_settings::TomlSettings {
+                start_view: "Albums".to_string(),
+                ..Default::default()
+            }),
+            ..TomlSections::default()
+        }))
+        .expect("the file parsed");
+
+        let loaded = mgr.loaded.lock().clone();
+        assert_eq!(loaded, mgr.section_images());
+        assert_eq!(
+            loaded
+                .settings
+                .as_ref()
+                .and_then(|s| s.get("start_view"))
+                .and_then(toml::Value::as_str),
+            Some("Albums")
+        );
+
+        // A failed reload changes nothing, the images included.
+        mgr.settings.player.seek_step_secs = 17;
+        assert!(
+            mgr.apply_reloaded_sections(Err(anyhow::anyhow!("parse error")))
+                .is_err()
+        );
+        assert_eq!(*mgr.loaded.lock(), loaded);
     }
 }
