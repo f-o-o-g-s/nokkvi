@@ -1549,7 +1549,14 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect(')', "a closing bracket")?;
-        self.panels.extend_from_slice(&panels);
+        // The main view leaves a stack (`settle_panels`), so a main tab is
+        // no first copy for `dock_panel` to count.
+        self.panels.extend(
+            panels
+                .iter()
+                .copied()
+                .filter(|kind| *kind != PanelKind::Main),
+        );
         Ok(PaneNode::Tabs { panels, active })
     }
 
@@ -3257,6 +3264,14 @@ mod tests {
         assert_eq!(
             stack.to_spec(),
             "row(50, now-playing, row(50, main, over(tabs(queue, lyrics), nav)))"
+        );
+        // A main view written into a stack leaves it, so it is no first copy:
+        // the bar on the real main pane stays there.
+        let main_tab =
+            PaneLayout::parse("row(50, tabs(main, queue), under(main, player-bar))").unwrap();
+        assert_eq!(
+            main_tab.to_spec(),
+            "row(50, queue, under(main, player-bar))"
         );
     }
 
