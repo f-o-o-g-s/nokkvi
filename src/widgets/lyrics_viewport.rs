@@ -413,6 +413,14 @@ fn slot_height(rows: usize, text_scale: f32) -> f32 {
     (rows.max(1) as f32) * LINE_HEIGHT * text_scale + 2.0 * SLOT_PAD * text_scale
 }
 
+/// The slot pitch the sheet is drawn at: the shaped slot height, floored at
+/// one scaled line (a sheet not shaped yet reads 0). The wheel's pixel
+/// conversion uses this same pitch, so a touchpad swipe moves the sheet as
+/// far as the finger travels at every Lyrics: Text Size (pure).
+fn drawn_slot_height(shaped: f32, text_scale: f32) -> f32 {
+    shaped.max(LINE_HEIGHT * text_scale)
+}
+
 /// Where a shaped line of `width` starts across `bounds`, kept `h_pad` in from
 /// the edge it is aligned to (pure). The renderer draws a paragraph from the
 /// top-left it is given and aligns only the rows of a wrapped line within
@@ -1148,7 +1156,7 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
             return;
         }
 
-        let slot_h = state.slot_height.max(line_height);
+        let slot_h = drawn_slot_height(state.slot_height, text_scale);
         // The column's center in slot-index space, published by the frame tick
         // and clamped to THIS doc so a stale value from a previous one (a long
         // plain sheet before a short synced one) can't fling the column.
@@ -1261,11 +1269,12 @@ impl<M: 'static> Widget<M, Theme, iced::Renderer> for LyricViewport<'_, M> {
         // Publish the DELTA, never an absolute: two notches arriving between
         // renders would both read the same constructor-captured base and one
         // would be silently lost (the rule `volume_slider` spells out).
-        let slot_h = tree
-            .state
-            .downcast_ref::<State>()
-            .slot_height
-            .max(LINE_HEIGHT);
+        let text_scale = lyric_text_scale(
+            layout.bounds().width,
+            layout.bounds().height,
+            self.data.text_size,
+        );
+        let slot_h = drawn_slot_height(tree.state.downcast_ref::<State>().slot_height, text_scale);
         let lines = wheel_lines(*delta, slot_h);
         // A purely horizontal scroll (shift-wheel, a sideways swipe) converts
         // to zero lines and moves nothing, so it is left for whatever else
@@ -1734,6 +1743,23 @@ mod tests {
             wheel_lines(ScrollDelta::Pixels { x: 0.0, y: -34.0 }, 0.0),
             0.0
         );
+    }
+
+    #[test]
+    fn wheel_pitch_matches_the_drawn_pitch_at_small_text() {
+        // Lyrics: Text Size 50% with one-row lines: the sheet draws at
+        // slot_height(1, 0.5) = 17 px, so a 17 px swipe moves one line.
+        let shaped = slot_height(1, 0.5);
+        assert_eq!(drawn_slot_height(shaped, 0.5), 17.0);
+        assert_eq!(
+            wheel_lines(
+                iced::mouse::ScrollDelta::Pixels { x: 0.0, y: -17.0 },
+                drawn_slot_height(shaped, 0.5)
+            ),
+            1.0
+        );
+        // A sheet not shaped yet falls back to one scaled line.
+        assert_eq!(drawn_slot_height(0.0, 0.5), LINE_HEIGHT * 0.5);
     }
 
     #[test]

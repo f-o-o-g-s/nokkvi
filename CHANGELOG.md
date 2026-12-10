@@ -26,6 +26,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Variable fonts such as Inter Variable or Adwaita Sans draw bold titles bold again, including through System Font.
+- A touchpad swipe on a plain lyrics sheet below 65% Lyrics: Text Size moves the lines as far as the finger.
 
 ### Removed
 

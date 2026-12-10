@@ -31,8 +31,8 @@ const TABLES: &str = include_str!("../testdata/xkb_level0.json");
 /// - `` ` `` (Settings) and `=` (Increase Rating): the US key types other
 ///   ASCII the layout keeps (Italian `\`), holds a dead key (German `^`,
 ///   Swiss `^`, US-International `` ` ``), or is Zenkaku/Hankaku (Japanese).
-/// - `-` (Decrease Rating) on French: AZERTY types it on the 6 key, which
-///   binds as the digit.
+/// - `-` (Decrease Rating, and Ctrl+- Zoom Out) on French: AZERTY types it
+///   on the 6 key, which binds as the digit.
 const KNOWN_UNREACHABLE: &[(&str, char)] = &[
     ("be", '/'),
     ("ch", '/'),
