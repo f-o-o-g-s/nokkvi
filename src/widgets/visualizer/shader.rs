@@ -109,6 +109,57 @@ impl Default for BandLayout {
     }
 }
 
+/// Put a Bars layout on the target's pixel grid: `[x, y]` are the target px
+/// one logical px covers (the scale factor, Interface Scale included). The
+/// layout comes in logical px, so at a zoom like 160% a 1 px border is 1.6
+/// target px and a 2 px gap 3.2: every edge falls at its own fraction of a
+/// pixel and rounds its own way, and the borders and gaps draw a pixel wider
+/// on some bars than on others. Here each size becomes a whole number of
+/// target px (a border at least one), the bar width gives pixels back when
+/// the rounded layout would overrun the canvas, and the edge recentres the
+/// bars. bars.wgsl rounds the heights onto the same grid
+/// (`Uniforms::pixel_grid`).
+fn snap_bars_to_grid(config: &mut VisualizerConfig, canvas_w: f32, [sx, sy]: [f32; 2]) {
+    if sx <= 0.0 || sy <= 0.0 || config.bar_count == 0 {
+        return;
+    }
+    let whole = |logical: f32, scale: f32| (logical * scale).round().max(0.0);
+    let border = if config.border_width > 0.0 {
+        whole(config.border_width, sx).max(1.0)
+    } else {
+        0.0
+    };
+    let spacing = whole(config.bar_spacing, sx);
+    // Fill to fill, as `led_segment_gap()` in bars.wgsl measures it.
+    let gap = spacing + border;
+    let n = config.bar_count as f32;
+    let canvas = (canvas_w * sx).floor();
+    // The edges keep room for the bar spacing and the outer borders.
+    let fits = ((canvas - (n - 1.0) * gap - 2.0 * spacing.max(border)) / n).floor();
+    let bar = whole(config.bar_width, sx).min(fits).max(1.0);
+    let edge = ((canvas - n * bar - (n - 1.0) * gap) / 2.0)
+        .floor()
+        .max(0.0);
+
+    config.border_width = border / sx;
+    config.bar_spacing = spacing / sx;
+    config.bar_width = bar / sx;
+    config.edge_spacing = edge / sx;
+    config.led_segment_height = whole(config.led_segment_height, sy).max(1.0) / sy;
+    if config.bar_depth_3d > 0.0 {
+        config.bar_depth_3d = whole(config.bar_depth_3d, sx).max(1.0) / sx;
+    }
+}
+
+/// The offscreen targets' size in target px: the canvas (`width` x
+/// `canvas_h` logical px) scaled and rounded up to whole px.
+fn offscreen_size(width: f32, canvas_h: f32, scale: f32) -> (u32, u32) {
+    (
+        (width * scale).ceil() as u32,
+        (canvas_h * scale).ceil() as u32,
+    )
+}
+
 /// The nudge iced applies before rounding a clip rect onto the pixel grid
 /// (`iced_wgpu::nudge::NUDGE`), so the spill snaps its rows exactly the way
 /// iced snapped the scene's clip.
@@ -916,15 +967,32 @@ pub(super) struct Uniforms {
     pub(super) config: VisualizerConfig,
     /// Audio signals for beat-reactive effects: `[beat * reactivity, bass, mid, treble]`.
     /// Appended after `config` (lands 16-aligned), so it sits OUTSIDE the
-    /// pinned 8336-byte Config layout — the WGSL `Uniforms` mirrors mirror it
-    /// with a trailing `audio: vec4<f32>` in bars.wgsl + lines.wgsl.
+    /// pinned 8336-byte Config layout. Every shader's WGSL `Uniforms` ends
+    /// with `audio` and `pixel_grid` in this order.
     pub(super) audio: [f32; 4],
+    /// `[x, y, 0, 0]`: the target px one logical px covers in the pass the
+    /// scene draws in (the scale factor, or the offscreen texture's own
+    /// rounded-up size over the canvas). bars.wgsl rounds its heights onto
+    /// this grid; [`snap_bars_to_grid`] puts the widths on it.
+    pub(super) pixel_grid: [f32; 4],
 }
 
 unsafe impl bytemuck::Pod for Uniforms {}
 unsafe impl bytemuck::Zeroable for Uniforms {}
 
 impl VisualizerPrimitive {
+    /// Whether the scene draws into the offscreen targets (`render`) rather
+    /// than straight into iced's pass (`draw`): perspective/3D (MSAA), bloom,
+    /// trails, echo, CRT and the Reflection all sample or accumulate it.
+    fn draws_offscreen(&self) -> bool {
+        self.has_perspective
+            || self.bloom_enabled
+            || self.trails_enabled
+            || self.echo_enabled
+            || self.crt_enabled
+            || self.reflection
+    }
+
     /// The fullscreen backdrop drawn behind the bars / line / ring: the Scope
     /// Tunnel, else the Horizon, else none.
     fn backdrop_pipe<'a>(
@@ -1303,6 +1371,26 @@ impl VisualizerPrimitive {
             self.state.set_scene_share(band.scene * canvas_h / band_h);
         }
 
+        // The target px one logical px covers where the scene draws: the
+        // offscreen texture is the canvas rounded up to whole px.
+        let pixel_grid = if self.draws_offscreen() {
+            let (w, h) = offscreen_size(bounds.width, canvas_h, scale);
+            let per = |px: u32, logical: f32| {
+                if logical > 0.0 {
+                    px as f32 / logical
+                } else {
+                    scale
+                }
+            };
+            [per(w, bounds.width), per(h, canvas_h)]
+        } else {
+            [scale, scale]
+        };
+        let mut config = self.config;
+        if self.mode == VisualizationMode::Bars {
+            snap_bars_to_grid(&mut config, bounds.width, pixel_grid);
+        }
+
         // Update uniforms
         let uniforms = Uniforms {
             viewport: [
@@ -1315,7 +1403,7 @@ impl VisualizerPrimitive {
             peak_gradient_colors: self.peak_gradient_colors,
             peak_color: self.peak_color,
             border_color: self.border_color,
-            config: self.config,
+            config,
             audio: {
                 // [beat (scaled by reactivity, drives the glow flare + bar
                 // pump), bass, mid, treble]. Bands are raw for future
@@ -1324,6 +1412,7 @@ impl VisualizerPrimitive {
                 let beat = self.state.current_beat_pulse() * self.beat_reactivity;
                 [beat, bass, mid, treble]
             },
+            pixel_grid: [pixel_grid[0], pixel_grid[1], 0.0, 0.0],
         };
         queue.write_buffer(&pipeline.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
         if self.reflection {
@@ -1401,15 +1490,8 @@ impl VisualizerPrimitive {
         // Create/resize offscreen targets if perspective/3D, bloom, trails, OR
         // echo are active (all need the resolve texture; bloom adds the half-res
         // targets, trails the accumulator, echo the accumulator + scratch).
-        if self.has_perspective
-            || self.bloom_enabled
-            || self.trails_enabled
-            || self.echo_enabled
-            || self.crt_enabled
-            || self.reflection
-        {
-            let w = (bounds.width * scale).ceil() as u32;
-            let h = (canvas_h * scale).ceil() as u32;
+        if self.draws_offscreen() {
+            let (w, h) = offscreen_size(bounds.width, canvas_h, scale);
 
             if w > 0 && h > 0 && pipeline.msaa_size != (w, h) {
                 // 4x MSAA texture (widget-sized)
@@ -1788,13 +1870,7 @@ impl VisualizerPrimitive {
 
         // Perspective/3D (MSAA), bloom, trails, and echo all need the offscreen
         // render() path (to sample/accumulate the scene).
-        if self.has_perspective
-            || self.bloom_enabled
-            || self.trails_enabled
-            || self.echo_enabled
-            || self.crt_enabled
-            || self.reflection
-        {
+        if self.draws_offscreen() {
             return false;
         }
 
@@ -2518,6 +2594,105 @@ mod target_release_tests {
         assert!(targets_idle(Some(drawn), drawn + TARGETS_IDLE));
         assert!(targets_idle(Some(drawn), drawn + Duration::from_secs(60)));
         assert!(targets_idle(None, drawn), "nothing ever drew into them");
+    }
+}
+
+#[cfg(test)]
+mod pixel_grid_tests {
+    use super::*;
+
+    /// A Bars config laid out in logical px the way `calculate_bar_layout`
+    /// leaves it: whole-number sizes, a half-pixel edge.
+    fn bars(count: u32, bar_width: f32, spacing: f32, border: f32, edge: f32) -> VisualizerConfig {
+        let mut cfg: VisualizerConfig = bytemuck::Zeroable::zeroed();
+        cfg.bar_count = count;
+        cfg.bar_width = bar_width;
+        cfg.bar_spacing = spacing;
+        cfg.border_width = border;
+        cfg.edge_spacing = edge;
+        cfg.led_segment_height = 4.0;
+        cfg
+    }
+
+    fn on_grid(value: f32, scale: f32) -> bool {
+        let px = value * scale;
+        (px - px.round()).abs() < 1e-3
+    }
+
+    /// At 160% zoom a 1 px border was 1.6 screen px and a 2 px gap 3.2, so
+    /// every edge fell at a different fraction of a pixel and the borders
+    /// and gaps drew a pixel wider on some bars than on others.
+    #[test]
+    fn bar_sizes_land_on_whole_screen_pixels() {
+        let scale = 1.6;
+        let canvas = 608.0 / scale;
+        let (count, width, edge) = super::super::calculate_bar_layout(canvas, 9.0, 2.0, 1.0, 512);
+        let mut cfg = bars(count as u32, width, 2.0, 1.0, edge);
+        snap_bars_to_grid(&mut cfg, canvas, [scale, scale]);
+        for (name, value) in [
+            ("bar_width", cfg.bar_width),
+            ("bar_spacing", cfg.bar_spacing),
+            ("border_width", cfg.border_width),
+            ("edge_spacing", cfg.edge_spacing),
+            ("led_segment_height", cfg.led_segment_height),
+        ] {
+            assert!(on_grid(value, scale), "{name} = {} px", value * scale);
+        }
+        // Each size keeps the nearest whole pixel count to its scaled size.
+        assert!((cfg.border_width * scale - 2.0).abs() < 1e-3);
+        assert!((cfg.bar_spacing * scale - 3.0).abs() < 1e-3);
+    }
+
+    /// The snapped bars still fit the canvas: a bar rounded up gives the
+    /// pixel back rather than push the last bar off the edge.
+    #[test]
+    fn snapped_bars_fit_the_canvas() {
+        for scale in [1.0_f32, 1.25, 1.5, 1.6, 1.75, 2.0] {
+            let canvas_px = 1000.0_f32;
+            let canvas = canvas_px / scale;
+            let (count, width, edge) =
+                super::super::calculate_bar_layout(canvas, 9.0, 2.0, 1.0, 512);
+            let mut cfg = bars(count as u32, width, 2.0, 1.0, edge);
+            snap_bars_to_grid(&mut cfg, canvas, [scale, scale]);
+            let n = cfg.bar_count as f32;
+            let gap = cfg.bar_spacing + cfg.border_width;
+            let used = cfg.edge_spacing * 2.0 + n * cfg.bar_width + (n - 1.0) * gap;
+            assert!(
+                used * scale <= canvas_px + 1e-3,
+                "{scale}: {} px of {canvas_px}",
+                used * scale
+            );
+            assert!(cfg.edge_spacing >= 0.0);
+        }
+    }
+
+    /// At 100% a layout that is already whole pixels keeps its sizes.
+    #[test]
+    fn whole_pixel_sizes_are_kept_at_one_to_one() {
+        // 3 + 40 * 12 + 39 * 3 + 3 = 603
+        let mut cfg = bars(40, 12.0, 2.0, 1.0, 3.0);
+        snap_bars_to_grid(&mut cfg, 603.0, [1.0, 1.0]);
+        assert_eq!(
+            (
+                cfg.bar_width,
+                cfg.bar_spacing,
+                cfg.border_width,
+                cfg.edge_spacing
+            ),
+            (12.0, 2.0, 1.0, 3.0)
+        );
+    }
+
+    /// A border stays at least one screen pixel at any zoom, and no border
+    /// stays none.
+    #[test]
+    fn a_border_never_rounds_away() {
+        let mut thin = bars(40, 12.0, 2.0, 1.0, 3.0);
+        snap_bars_to_grid(&mut thin, 1200.0, [0.5, 0.5]);
+        assert!((thin.border_width * 0.5 - 1.0).abs() < 1e-3);
+        let mut none = bars(40, 12.0, 2.0, 0.0, 3.0);
+        snap_bars_to_grid(&mut none, 600.0, [1.6, 1.6]);
+        assert_eq!(none.border_width, 0.0);
     }
 }
 

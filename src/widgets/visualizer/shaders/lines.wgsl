@@ -26,6 +26,7 @@ struct Uniforms {
     border_color: vec4<f32>,
     config: Config,
     audio: vec4<f32>,  // [beat * reactivity, bass, mid, treble] — appended after config (16-aligned)
+    pixel_grid: vec4<f32>,  // [x, y, 0, 0]: target px per logical px where the scene draws (Bars snaps onto it)
 }
 
 struct Config {

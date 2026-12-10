@@ -16,6 +16,7 @@ struct Uniforms {
     border_color: vec4<f32>,
     config: Config,
     audio: vec4<f32>,  // [beat * reactivity, bass, mid, treble] — appended after config (16-aligned)
+    pixel_grid: vec4<f32>,  // [x, y, 0, 0]: target px per logical px where the scene draws (Bars snaps onto it)
 }
 
 struct Config {
@@ -229,6 +230,15 @@ struct VertexOutput {
 }
 
 // Convert pixel coordinates to NDC (-1 to 1)
+// A height rounded onto the target's pixel rows (`uniforms.pixel_grid.y`
+// target px per logical px), so at a zoom like 160% every bar top, peak and
+// border lands on a whole row and draws the same thickness on every bar.
+// The widths arrive on the grid already (snap_bars_to_grid in shader.rs).
+fn snap_rows(height: f32) -> f32 {
+    let rows = max(uniforms.pixel_grid.y, 0.001);
+    return round(height * rows) / rows;
+}
+
 fn pixel_to_ndc(pixel_x: f32, pixel_y: f32) -> vec2<f32> {
     let viewport = uniforms.viewport;
     // Pixel (0,0) is top-left, NDC (-1,1) is top-left
@@ -740,7 +750,11 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
         if (uniforms.config.led_bars != 0u) {
             peak_thickness = uniforms.config.led_segment_height;
         } else {
-            peak_thickness = uniforms.config.bar_width * uniforms.config.peak_thickness;
+            // At least one row, so a thin peak never rounds away.
+            peak_thickness = max(
+                snap_rows(uniforms.config.bar_width * uniforms.config.peak_thickness),
+                1.0 / max(uniforms.pixel_grid.y, 0.001),
+            );
         }
         
         let clamped_value = clamp(value, 0.0, 1.0);
@@ -751,7 +765,7 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
             bar_height = snap_to_led_segments(bar_height, uniforms.config.led_segment_height, led_segment_gap());
         }
 
-        let snapped_bar_height = round(bar_height);
+        let snapped_bar_height = snap_rows(bar_height);
         let snapped_y = top_margin + (usable_height - snapped_bar_height);
 
         let front_tl = vec2<f32>(snapped_x, snapped_y);
@@ -789,7 +803,7 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
             bar_height = snap_to_led_segments(bar_height, uniforms.config.led_segment_height, led_segment_gap());
         }
 
-        let snapped_bar_height = round(bar_height);
+        let snapped_bar_height = snap_rows(bar_height);
         let snapped_y = top_margin + (usable_height - snapped_bar_height);
 
         let front_tl = vec2<f32>(snapped_x, snapped_y);

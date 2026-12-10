@@ -33,6 +33,7 @@ All notable changes to this project will be documented in this file.
 - An edit to config.toml is no longer undone by a setting changed in the app within the next tenth of a second.
 - An edit to one config.toml section made just before the app saves another now loads at once instead of at the next launch or edit.
 - Saving a new EQ band or profile no longer leaves config.toml's sections out of order until the next save.
+- Bars visualizer borders and gaps draw the same width on every bar at any Interface Scale, instead of a pixel wider on some.
 
 ### Removed
 
