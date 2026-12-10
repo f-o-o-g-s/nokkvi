@@ -31,7 +31,7 @@ All notable changes to this project will be documented in this file.
 - A touchpad swipe on a plain lyrics sheet below 65% Lyrics: Text Size moves the lines as far as the finger.
 - A playing visualizer that no pane or bottom band shows no longer redraws the window every frame.
 - An edit to config.toml is no longer undone by a setting changed in the app within the next tenth of a second.
-- An edit to one config.toml section made just before the app saves another now loads at once instead of at the next launch.
+- An edit to one config.toml section made just before the app saves another now loads at once, not only at the next launch or edit.
 
 ### Removed
 

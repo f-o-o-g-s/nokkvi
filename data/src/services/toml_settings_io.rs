@@ -355,16 +355,20 @@ impl SectionWrite<'_> {
     fn write_into(&self, doc: &mut DocumentMut, unloaded_edit: bool) -> Result<()> {
         if unloaded_edit
             && let Some(loaded) = self.loaded
-            && let Some(on_file) = doc.get_mut(self.name).and_then(Item::as_table_mut)
+            && let Some(section) = doc.get_mut(self.name)
         {
-            return self.write_changed_keys(on_file, loaded);
+            let inline = section.is_inline_table();
+            if let Some(on_file) = section.as_table_like_mut() {
+                return self.write_changed_keys(on_file, inline, loaded);
+            }
         }
         insert_section(doc, self.name, &self.whole)
     }
 
     fn write_changed_keys(
         &self,
-        on_file: &mut toml_edit::Table,
+        on_file: &mut dyn toml_edit::TableLike,
+        inline: bool,
         loaded: &toml::Value,
     ) -> Result<()> {
         let keys: std::collections::BTreeSet<&String> = [&self.full, loaded]
@@ -383,7 +387,7 @@ impl SectionWrite<'_> {
                         || self.keep.contains(&key.as_str())
                         || self.defaults.get(key) != Some(value) =>
                 {
-                    on_file.insert(key, key_item(key, value)?);
+                    set_key_keeping_comments(on_file, inline, key, key_item(key, value)?);
                 }
                 Some(_) | None => {
                     on_file.remove(key);
@@ -395,6 +399,37 @@ impl SectionWrite<'_> {
             self.name
         );
         Ok(())
+    }
+}
+
+/// Set `key` in `table` to `item`. A key already there keeps its place and
+/// the comments around it: the line above, and one after a plain value. In an
+/// inline table (`settings = { ... }`) everything is a plain value, so a list
+/// of tables goes in as an inline array.
+fn set_key_keeping_comments(
+    table: &mut dyn toml_edit::TableLike,
+    inline: bool,
+    key: &str,
+    item: Item,
+) {
+    let Some(existing) = table.get_mut(key) else {
+        table.insert(key, item);
+        return;
+    };
+    let Some(decor) = existing.as_value().map(|value| value.decor().clone()) else {
+        *existing = item;
+        return;
+    };
+    if !item.is_value() && !inline {
+        *existing = item;
+        return;
+    }
+    match item.into_value() {
+        Ok(mut value) => {
+            *value.decor_mut() = decor;
+            *existing = Item::Value(value);
+        }
+        Err(item) => *existing = item,
     }
 }
 
@@ -415,12 +450,7 @@ fn key_item(key: &str, value: &toml::Value) -> Result<Item> {
 /// `edit_config_doc_from_memory` (temp + rename, watcher suppression, no
 /// write on a read/parse error). Comments, formatting and ordering in every
 /// other section are preserved.
-fn write_sections(sections: &[SectionWrite<'_>]) -> Result<()> {
-    let config_path = get_config_path().context("Failed to get config path")?;
-    write_sections_at(&config_path, sections)
-}
-
-fn write_sections_at(config_path: &std::path::Path, sections: &[SectionWrite<'_>]) -> Result<()> {
+fn write_sections(config_path: &std::path::Path, sections: &[SectionWrite<'_>]) -> Result<()> {
     crate::utils::paths::edit_config_doc_from_memory(config_path, |doc, unloaded_edit| {
         for section in sections {
             section.write_into(doc, unloaded_edit)?;
@@ -437,12 +467,13 @@ fn write_sections_at(config_path: &std::path::Path, sections: &[SectionWrite<'_>
 /// the section's image from when memory last matched the file
 /// ([`SectionImages`]); the image to keep from now on is returned.
 pub fn write_toml_settings(
+    config_path: &std::path::Path,
     settings: &TomlSettings,
     verbose: bool,
     loaded: Option<&toml::Value>,
 ) -> Result<toml::Value> {
     let section = SectionWrite::settings(settings, verbose, loaded)?;
-    write_sections(std::slice::from_ref(&section))?;
+    write_sections(config_path, std::slice::from_ref(&section))?;
     Ok(section.full)
 }
 
@@ -450,12 +481,13 @@ pub fn write_toml_settings(
 /// If `verbose` is true, all bindings are written; otherwise, only non-default
 /// bindings. `loaded` and the return value as for [`write_toml_settings`].
 pub fn write_toml_hotkeys(
+    config_path: &std::path::Path,
     hotkeys: &HotkeyConfig,
     verbose: bool,
     loaded: Option<&toml::Value>,
 ) -> Result<toml::Value> {
     let section = SectionWrite::hotkeys(hotkeys, verbose, loaded)?;
-    write_sections(std::slice::from_ref(&section))?;
+    write_sections(config_path, std::slice::from_ref(&section))?;
     Ok(section.full)
 }
 
@@ -465,12 +497,13 @@ pub fn write_toml_hotkeys(
 /// every field is written. `loaded` and the return value as for
 /// [`write_toml_settings`].
 pub fn write_toml_views(
+    config_path: &std::path::Path,
     views: &TomlViewPreferences,
     verbose: bool,
     loaded: Option<&toml::Value>,
 ) -> Result<toml::Value> {
     let section = SectionWrite::views(views, verbose, loaded)?;
-    write_sections(std::slice::from_ref(&section))?;
+    write_sections(config_path, std::slice::from_ref(&section))?;
     Ok(section.full)
 }
 
@@ -550,6 +583,7 @@ fn insert_section(doc: &mut DocumentMut, name: &str, value: &toml::Value) -> Res
 /// (the migration, and a change of `verbose_config`). `loaded` and the return
 /// value as for [`write_toml_settings`], for all three.
 pub fn write_all_toml_sections(
+    config_path: &std::path::Path,
     settings: &TomlSettings,
     hotkeys: &HotkeyConfig,
     views: &TomlViewPreferences,
@@ -561,7 +595,7 @@ pub fn write_all_toml_sections(
         SectionWrite::hotkeys(hotkeys, verbose, loaded.hotkeys.as_ref())?,
         SectionWrite::views(views, verbose, loaded.views.as_ref())?,
     ];
-    write_sections(&sections)?;
+    write_sections(config_path, &sections)?;
     let [settings, hotkeys, views] = sections;
     Ok(SectionImages {
         settings: Some(settings.full),
@@ -1087,7 +1121,7 @@ volume_normalization = true
         use toml_edit::DocumentMut;
 
         use super::{
-            super::{SectionWrite, write_sections_at},
+            super::{SectionWrite, write_sections},
             parametric_settings,
         };
         use crate::types::{
@@ -1192,6 +1226,10 @@ volume_normalization = true
             assert_eq!(on_file.eq_bands, now.eq_bands, "{doc}");
             assert_eq!(on_file.eq_mode, now.eq_mode);
             assert_eq!(on_file.start_view, "Albums", "the outside edit stands");
+            assert!(
+                doc.to_string().contains("[[settings.eq_bands]]"),
+                "a list of tables stays one: {doc}"
+            );
         }
 
         #[test]
@@ -1252,7 +1290,7 @@ volume_normalization = true
                 ..memory
             };
             let write = SectionWrite::settings(&now, false, Some(&loaded)).expect("section");
-            write_sections_at(&path, std::slice::from_ref(&write)).expect("write");
+            write_sections(&path, std::slice::from_ref(&write)).expect("write");
 
             let text = std::fs::read_to_string(&path).expect("read");
             assert!(
@@ -1275,7 +1313,7 @@ volume_normalization = true
                 ..now
             };
             let write = SectionWrite::settings(&now, false, Some(&loaded)).expect("section");
-            write_sections_at(&path, std::slice::from_ref(&write)).expect("write");
+            write_sections(&path, std::slice::from_ref(&write)).expect("write");
             let text = std::fs::read_to_string(&path).expect("read");
             assert!(
                 text.contains("artwork_cover = \"hide_everywhere\""),
@@ -1292,7 +1330,7 @@ volume_normalization = true
             };
             let loaded = image(&memory);
             let write = SectionWrite::settings(&memory, false, Some(&loaded)).expect("section");
-            write_sections_at(&path, std::slice::from_ref(&write)).expect("write");
+            write_sections(&path, std::slice::from_ref(&write)).expect("write");
             let text = std::fs::read_to_string(&path).expect("read");
             assert!(
                 text.contains("artwork_cover = \"hide_everywhere\""),
@@ -1302,6 +1340,56 @@ volume_normalization = true
                 &path,
                 hash_config_bytes(text.as_bytes())
             ));
+        }
+
+        /// A key the app changes keeps the comment above it and the one after
+        /// its value: the owner's notes in the file are theirs.
+        #[test]
+        fn a_changed_key_keeps_its_comments() {
+            let loaded = image(&TomlSettings {
+                pane_layout: "row(50, main, queue)".to_string(),
+                ..TomlSettings::default()
+            });
+            let now = TomlSettings {
+                pane_layout: "row(40, main, queue)".to_string(),
+                ..TomlSettings::default()
+            };
+            let file = "[settings]\n# why I set this\npane_layout = \"row(50, main, queue)\" # trailing\nstart_view = \"Albums\"\n";
+
+            let mut doc: DocumentMut = file.parse().expect("parse");
+            SectionWrite::settings(&now, false, Some(&loaded))
+                .expect("section")
+                .write_into(&mut doc, true)
+                .expect("write");
+            assert_eq!(
+                doc.to_string(),
+                "[settings]\n# why I set this\npane_layout = \"row(40, main, queue)\" # trailing\nstart_view = \"Albums\"\n"
+            );
+        }
+
+        /// A section written as an inline table is patched in place like any
+        /// other, so the hand edit in it stands.
+        #[test]
+        fn an_inline_section_is_patched_in_place() {
+            let loaded = image(&TomlSettings::default());
+            let now = TomlSettings {
+                pane_layout: "row(40, main, queue)".to_string(),
+                eq_bands: parametric_settings().eq_bands,
+                ..TomlSettings::default()
+            };
+            let file =
+                "settings = { start_view = \"Albums\", pane_layout = \"row(50, main, queue)\" }\n";
+
+            let mut doc: DocumentMut = file.parse().expect("parse");
+            SectionWrite::settings(&now, false, Some(&loaded))
+                .expect("section")
+                .write_into(&mut doc, true)
+                .expect("write");
+            assert!(doc.to_string().starts_with("settings = {"), "{doc}");
+            let on_file = settings_on_file(&doc);
+            assert_eq!(on_file.start_view, "Albums", "the outside edit stands");
+            assert_eq!(on_file.pane_layout, "row(40, main, queue)");
+            assert_eq!(on_file.eq_bands, now.eq_bands);
         }
     }
 }

@@ -213,9 +213,10 @@ pub fn hash_config_bytes(bytes: &[u8]) -> u64 {
 /// Normalize a path for registry keying so the record side (`write_atomic`,
 /// raw paths) and the check side (`poll_changes`, which receives canonicalized
 /// config paths and raw inotify theme paths) reconcile. `canonicalize` resolves
-/// symlinks the same way inotify does; on error (file already renamed away,
-/// permission) fall back to the path as-given so a missing canonical form does
-/// not silently disable suppression.
+/// symlinks the same way inotify does. A file that is not there (not created
+/// yet, or renamed away) is keyed by its canonical directory and its name; when
+/// even the directory can't be resolved, by the path as given, so a missing
+/// canonical form does not silently disable suppression.
 fn normalize_path(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| {
         // A file not there yet: its directory may still be a link (the

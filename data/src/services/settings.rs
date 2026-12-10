@@ -56,6 +56,9 @@ pub struct SettingsManager {
     /// a file edited from outside since writes only the keys that differ from
     /// these, so the edit is not put back to what memory still holds for it.
     loaded: parking_lot::Mutex<SectionImages>,
+    /// The file the sections are written to: `None` is the app's
+    /// config.toml; a test points it at a file of its own.
+    toml_path: Option<std::path::PathBuf>,
 }
 
 impl std::fmt::Debug for SettingsManager {
@@ -103,6 +106,7 @@ impl SettingsManager {
             storage,
             skip_toml_writes: false,
             loaded: parking_lot::Mutex::default(),
+            toml_path: None,
         };
 
         // Phase 2: config.toml, the source of truth for user-facing settings
@@ -188,6 +192,7 @@ impl SettingsManager {
             storage,
             skip_toml_writes: true,
             loaded: parking_lot::Mutex::default(),
+            toml_path: None,
         }
     }
 
@@ -208,6 +213,7 @@ impl SettingsManager {
             storage,
             skip_toml_writes: true,
             loaded: parking_lot::Mutex::default(),
+            toml_path: None,
         }
     }
 
@@ -231,6 +237,14 @@ impl SettingsManager {
         Ok(())
     }
 
+    /// Where `[settings]`, `[hotkeys]` and `[views]` are written.
+    fn toml_path(&self) -> Result<std::path::PathBuf> {
+        match &self.toml_path {
+            Some(path) => Ok(path.clone()),
+            None => crate::utils::paths::get_config_path(),
+        }
+    }
+
     /// The three sections as memory holds them now.
     fn section_images(&self) -> SectionImages {
         SectionImages::of(
@@ -251,6 +265,7 @@ impl SettingsManager {
         let ts = TomlSettings::from_player_settings(&self.get_player_settings());
         let mut loaded = self.loaded.lock();
         loaded.settings = Some(write_toml_settings(
+            &self.toml_path()?,
             &ts,
             self.is_verbose_config(),
             loaded.settings.as_ref(),
@@ -262,6 +277,7 @@ impl SettingsManager {
     fn write_hotkeys_toml(&self) -> Result<()> {
         let mut loaded = self.loaded.lock();
         loaded.hotkeys = Some(write_toml_hotkeys(
+            &self.toml_path()?,
             &self.settings.hotkeys,
             self.is_verbose_config(),
             loaded.hotkeys.as_ref(),
@@ -274,6 +290,7 @@ impl SettingsManager {
         let tv = TomlViewPreferences::from_all_view_prefs(&self.get_view_preferences());
         let mut loaded = self.loaded.lock();
         loaded.views = Some(write_toml_views(
+            &self.toml_path()?,
             &tv,
             self.is_verbose_config(),
             loaded.views.as_ref(),
@@ -287,6 +304,7 @@ impl SettingsManager {
         let tv = TomlViewPreferences::from_all_view_prefs(&self.get_view_preferences());
         let mut loaded = self.loaded.lock();
         *loaded = write_all_toml_sections(
+            &self.toml_path()?,
             &ts,
             &self.settings.hotkeys,
             &tv,
@@ -4281,5 +4299,87 @@ mod reload_tests {
                 .is_err()
         );
         assert_eq!(*mgr.loaded.lock(), loaded);
+    }
+
+    /// After each write the manager keeps the section as it wrote it, so a
+    /// key it wrote and someone then edited by hand is not "changed here" at
+    /// the next write before the reload. Without that, the second write put
+    /// the old value back over the hand edit (the bug the images exist for).
+    #[test]
+    fn a_write_keeps_its_image_so_a_later_hand_edit_of_that_key_stands() {
+        use crate::types::{hotkey_config::HotkeyAction, sort_mode::SortMode};
+
+        fn writing_manager(seed: &str) -> (SettingsManager, std::path::PathBuf, tempfile::TempDir) {
+            let (mut mgr, tmp) = manager();
+            let path = tmp.path().join("config.toml");
+            std::fs::write(&path, seed).expect("seed");
+            crate::utils::paths::record_loaded(&path, seed);
+            mgr.skip_toml_writes = false;
+            mgr.toml_path = Some(path.clone());
+            mgr.note_loaded();
+            (mgr, path, tmp)
+        }
+        fn hand_edit(path: &std::path::Path, from: &str, to: &str) {
+            let text = std::fs::read_to_string(path).expect("read");
+            assert!(text.contains(from), "{from:?} not in:\n{text}");
+            std::fs::write(path, text.replace(from, to)).expect("hand edit");
+        }
+        let on_file = |path: &std::path::Path| std::fs::read_to_string(path).expect("read");
+        let seed = "[settings]\nverbose_config = \"clean\"\n";
+
+        // [settings]
+        let (mut mgr, path, _tmp) = writing_manager(seed);
+        mgr.set_pane_layout("row(50, main, queue)".to_string())
+            .expect("write");
+        hand_edit(&path, "row(50, main, queue)", "row(30, main, queue)");
+        mgr.set_start_view("Albums").expect("write");
+        let text = on_file(&path);
+        assert!(
+            text.contains("pane_layout = \"row(30, main, queue)\""),
+            "{text}"
+        );
+        assert!(text.contains("start_view = \"Albums\""), "{text}");
+
+        // [hotkeys]
+        let (mut mgr, path, _tmp) = writing_manager(seed);
+        let [first, second] = [HotkeyAction::ALL[0], HotkeyAction::ALL[1]];
+        let combo =
+            |text: &str| -> crate::types::hotkey_config::KeyCombo { text.parse().expect("combo") };
+        let [written, by_hand, other] =
+            ["Ctrl+Alt+F9", "Ctrl+Alt+F10", "Ctrl+Alt+F11"].map(|text| combo(text).to_string());
+        mgr.set_hotkey_binding(first, combo("Ctrl+Alt+F9"))
+            .expect("write");
+        hand_edit(&path, &written, &by_hand);
+        mgr.set_hotkey_binding(second, combo("Ctrl+Alt+F11"))
+            .expect("write");
+        let text = on_file(&path);
+        assert!(
+            text.contains(&format!("{} = \"{by_hand}\"", first.to_toml_key())),
+            "{text}"
+        );
+        assert!(text.contains(&other), "{text}");
+
+        // [views]
+        let (mut mgr, path, _tmp) = writing_manager(seed);
+        mgr.set_albums_prefs(SortMode::Name, true).expect("write");
+        hand_edit(&path, "albums_sort = \"name\"", "albums_sort = \"random\"");
+        mgr.set_songs_prefs(SortMode::Name, true).expect("write");
+        let text = on_file(&path);
+        assert!(text.contains("albums_sort = \"random\""), "{text}");
+        assert!(text.contains("songs_sort = \"name\""), "{text}");
+
+        // All three at once (the verbose_config toggle's flush).
+        let (mut mgr, path, _tmp) = writing_manager(seed);
+        mgr.settings.player.start_view = "Songs".to_string();
+        mgr.write_all_toml_public().expect("write");
+        hand_edit(&path, "start_view = \"Songs\"", "start_view = \"Artists\"");
+        mgr.set_pane_layout("row(50, main, queue)".to_string())
+            .expect("write");
+        let text = on_file(&path);
+        assert!(text.contains("start_view = \"Artists\""), "{text}");
+        assert!(
+            text.contains("pane_layout = \"row(50, main, queue)\""),
+            "{text}"
+        );
     }
 }
