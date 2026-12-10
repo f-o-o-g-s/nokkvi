@@ -79,7 +79,10 @@ pub fn system_sans_family() -> Option<String> {
 /// nearest CSS hundred and clamped to `100..=900` (e.g. `[400]` for a
 /// Regular-only family, `[400, 500, 700]` for a multi-weight one). Returns an
 /// empty vector when the family is unknown or cannot be introspected, which
-/// callers treat as "trust the requested weight".
+/// callers treat as "trust the requested weight", and for a variable font
+/// with a weight axis: its one OS/2 header reads 400 for every instance
+/// fontconfig lists, yet cosmic-text draws any weight on the axis
+/// (Inter Variable, Adwaita Sans, Fedora's Noto Sans).
 ///
 /// The UI font layer uses this to down-grade weighted text (Bold/Medium/…) to a
 /// weight the family actually ships. Single-weight fonts such as pixel fonts
@@ -96,14 +99,40 @@ pub fn family_weights(family: &str) -> Vec<u16> {
         }
     };
 
-    let mut weights: Vec<u16> = handle
+    let faces: Vec<_> = handle
         .fonts()
         .iter()
-        .filter_map(|face| Some(round_css_weight(face.load().ok()?.properties().weight.0)))
+        .filter_map(|face| face.load().ok())
+        .collect();
+    if faces.iter().any(|face| {
+        face.load_font_table(u32::from_be_bytes(*b"fvar"))
+            .is_some_and(|fvar| has_weight_axis(&fvar))
+    }) {
+        return Vec::new();
+    }
+    let mut weights: Vec<u16> = faces
+        .iter()
+        .map(|face| round_css_weight(face.properties().weight.0))
         .collect();
     weights.sort_unstable();
     weights.dedup();
     weights
+}
+
+/// Whether an OpenType `fvar` table lists a `wght` axis (pure). The header
+/// gives the axis array's offset (bytes 4..6), the axis count (8..10) and
+/// each record's size (10..12); every record starts with its 4-byte tag.
+fn has_weight_axis(fvar: &[u8]) -> bool {
+    let read = |at: usize| -> Option<usize> {
+        Some(u16::from_be_bytes([*fvar.get(at)?, *fvar.get(at + 1)?]) as usize)
+    };
+    let (Some(offset), Some(count), Some(size)) = (read(4), read(8), read(10)) else {
+        return false;
+    };
+    (0..count).any(|i| {
+        let at = offset + i * size;
+        fvar.get(at..at + 4) == Some(b"wght".as_slice())
+    })
 }
 
 /// Round a raw CSS weight (e.g. `400.0`, `372.0`) to the nearest hundred,
@@ -115,7 +144,30 @@ fn round_css_weight(weight: f32) -> u16 {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_system_font_key, round_css_weight};
+    use super::{has_weight_axis, is_system_font_key, round_css_weight};
+
+    /// An `fvar` table with the given axis tags (20-byte axis records).
+    fn fvar(tags: &[&[u8; 4]]) -> Vec<u8> {
+        let mut t = vec![0, 1, 0, 0, 0, 16, 0, 2];
+        t.extend_from_slice(&(tags.len() as u16).to_be_bytes());
+        t.extend_from_slice(&[0, 20, 0, 0, 0, 0]);
+        for tag in tags {
+            t.extend_from_slice(*tag);
+            t.extend_from_slice(&[0; 16]);
+        }
+        t
+    }
+
+    #[test]
+    fn finds_a_weight_axis_in_fvar() {
+        assert!(has_weight_axis(&fvar(&[b"wght"])));
+        assert!(has_weight_axis(&fvar(&[b"opsz", b"wght"])));
+        assert!(!has_weight_axis(&fvar(&[b"wdth"])));
+        assert!(!has_weight_axis(&fvar(&[])));
+        // A truncated table reads as no axis, never a panic.
+        assert!(!has_weight_axis(&fvar(&[b"wght"])[..18]));
+        assert!(!has_weight_axis(&[0, 1]));
+    }
 
     #[test]
     fn system_font_key_matches_loosely() {
