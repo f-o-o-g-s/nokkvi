@@ -6,8 +6,10 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- Now Playing's right-click menu turns the lyrics on or off while that pane shows them.
-- Now Playing's right-click menu picks the visualizer mode while that pane shows the visualizer.
+- Over the Cover on Now Playing's and Browsing Art's right-click menus takes the lyrics or visualizer off that pane alone.
+- A pane that leaves a layer off hands it to the next pane that can show it, and Theater Mode keeps both.
+- A layout spec writes those choices as `now-playing:cover`, `:lyrics` or `:visualizer`, so each saved layout keeps its own.
+- Now Playing's right-click menu picks the visualizer mode under Visualizer Mode while that pane shows the visualizer.
 - The Browsing Art pane's right-click menu opens with a bold title naming what it follows, such as Album, Artist or Playing song.
 - The layout editor's panel picker groups the panels under Views, Playing song and Controls.
 - Hovering the Now Playing pane, or Browsing Art on the playing song, reveals the Enter Theater Mode icon the Queue's cover has.
@@ -16,10 +18,10 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- The Cover pane is folded into Now Playing, and saved layouts load a Cover pane as Now Playing.
+- The Cover pane is folded into Now Playing, and saved layouts load a Cover pane as Now Playing showing the cover alone.
 - A layout that held both Cover and Now Playing keeps the first and leaves the other pane empty.
 - A bar docked on that emptied pane goes back to its usual place.
-- A Now Playing pane that leaves the lyrics and visualizer to other panes keeps its cover under Cover Art: Hide everywhere.
+- A Now Playing pane that draws neither the lyrics nor the visualizer keeps its cover under Cover Art: Hide everywhere.
 - The Artwork pane is renamed Browsing Art.
 - Theater Mode's cover no longer follows the Artwork Column mode.
 

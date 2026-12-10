@@ -3,7 +3,7 @@
 //! row's own path, and Reset to Defaults.
 
 use nokkvi_data::types::{
-    pane_layout::{PaneView, PanelKind},
+    pane_layout::{PaneView, PanelKind, PlayingLayer},
     player_settings::{
         ArtworkCover, CoverPaneFit, LyricsAlignment, LyricsBackdropBlur, LyricsOtherLines,
         LyricsWordHighlight, StripSeparator, VisualizationMode,
@@ -371,43 +371,80 @@ const NOW_PLAYING_FIT: &[&str] = &[
     "[ ] Stretch to Fill",
 ];
 
+/// The Over the Cover rows of a pane drawing both layers.
+fn over_the_cover(lyrics: Option<bool>, visualizer: Option<bool>) -> Vec<String> {
+    let mut rows = text(&["---", "# Over the Cover"]);
+    for (label, on) in [("Lyrics", lyrics), ("Visualizer", visualizer)] {
+        match on {
+            Some(true) => rows.push(format!("[x] {label}")),
+            Some(false) => rows.push(format!("[ ] {label}")),
+            None => {}
+        }
+    }
+    rows
+}
+
+/// The visualizer's modes on a cover pane's menu, `checked` ticked.
+fn visualizer_modes(checked: &str) -> Vec<String> {
+    menu(&[
+        &text(&["---", "# Visualizer Mode"]),
+        &choices(VisualizationMode::LABELS, checked),
+    ])
+}
+
 /// Now Playing draws the lyrics and the visualizer wherever no Lyrics or
-/// Visualizer pane does, so its menu lists the layers it hosts: the lyrics
-/// on or off, then the visualizer's modes, below Cover Fit. Turning both off
-/// there leaves the cover alone, which the Cover pane once was.
+/// Visualizer pane does, so its menu lists those layers under Over the
+/// Cover, the pane's own rows, then the visualizer's modes while it draws
+/// it. A layer a pane of its own draws is that pane's: no row here.
 #[test]
-fn now_playing_lists_the_lyrics_and_the_visualizer_while_it_draws_them() {
+fn now_playing_lists_the_layers_it_would_draw() {
     let _theme = ThemeGuard::take();
     crate::theme::set_cover_pane_fit(CoverPaneFit::Crop);
     crate::theme::set_artwork_cover(ArtworkCover::Show);
 
-    let lyrics = text(&["---", "[x] Lyrics"]);
-    let visualizer = menu(&[
-        &text(&["---", "# Visualizer"]),
-        &choices(VisualizationMode::LABELS, "Scope"),
-    ]);
     let reset = text(&["---", RESET]);
     let fit = text(NOW_PLAYING_FIT);
+    let modes = visualizer_modes("Scope");
 
-    // Hosting both layers.
+    // Drawing both layers.
     assert_eq!(
         now_playing_menu_in("row(50, main, now-playing)"),
-        menu(&[&fit, &lyrics, &visualizer, &reset])
+        menu(&[
+            &fit,
+            &over_the_cover(Some(true), Some(true)),
+            &modes,
+            &reset
+        ])
     );
-    // A Lyrics pane has the lyrics: their row is on that pane's menu.
+    // A Lyrics pane has the lyrics.
     assert_eq!(
         now_playing_menu_in("row(50, main, col(50, now-playing, lyrics))"),
-        menu(&[&fit, &visualizer, &reset])
+        menu(&[&fit, &over_the_cover(None, Some(true)), &modes, &reset])
     );
     // A Visualizer pane has the visualizer.
     assert_eq!(
         now_playing_menu_in("row(50, main, col(50, now-playing, visualizer))"),
-        menu(&[&fit, &lyrics, &reset])
+        menu(&[&fit, &over_the_cover(Some(true), None), &reset])
     );
-    // Both have panes of their own: the cover's fit alone, as before.
+    // Both have panes of their own: the cover's fit alone.
     assert_eq!(
         now_playing_menu_in("row(50, main, col(30, now-playing, col(50, lyrics, visualizer)))"),
         menu(&[&fit, &reset])
+    );
+    // Left off, a layer's row stays, unticked; the modes go with the
+    // visualizer.
+    assert_eq!(
+        now_playing_menu_in("row(50, main, now-playing:lyrics)"),
+        menu(&[&fit, &over_the_cover(Some(true), Some(false)), &reset])
+    );
+    assert_eq!(
+        now_playing_menu_in("row(50, main, now-playing:visualizer)"),
+        menu(&[
+            &fit,
+            &over_the_cover(Some(false), Some(true)),
+            &modes,
+            &reset
+        ])
     );
 }
 
@@ -419,14 +456,9 @@ fn now_playing_lists_its_layers_with_the_cover_hidden() {
     assert_eq!(
         now_playing_menu_in("row(50, main, now-playing)"),
         menu(&[
-            &text(&[
-                "Enter Theater Mode",
-                "---",
-                "[x] Lyrics",
-                "---",
-                "# Visualizer"
-            ]),
-            &choices(VisualizationMode::LABELS, "Scope"),
+            &text(&["Enter Theater Mode"]),
+            &over_the_cover(Some(true), Some(true)),
+            &visualizer_modes("Scope"),
             &text(&["---", RESET]),
         ])
     );
@@ -485,141 +517,230 @@ fn now_playing_as_the_cover_alone_ignores_the_cover_hide() {
             "{spec}"
         );
     }
+
+    // A pane that leaves both layers off itself is the cover alone too,
+    // with no other pane taking them: no empty backdrop. Its menu still
+    // lists the layers, to take them back.
+    let app = app_showing("row(50, main, now-playing:cover)");
+    assert!(!app.playing_cover_hidden(PlayingSurface::NowPlaying));
+    assert_eq!(
+        lines(&app.playing_panel_menu(PlayingSurface::NowPlaying, false)),
+        menu(&[
+            &text(NOW_PLAYING_FIT),
+            &over_the_cover(Some(false), Some(false)),
+            &text(&["---", RESET])
+        ])
+    );
+    // Leaving one off, it still draws the other and hides the cover.
+    let app = app_showing("row(50, main, now-playing:visualizer)");
+    assert!(app.playing_cover_hidden(PlayingSurface::NowPlaying));
 }
 
-/// The lyrics row is the player bar's Lyrics button: it reads the layer the
-/// button lights for (`lyrics_layer_wanted`) and sends the button's toggle.
-/// A station has no lyrics, so the row is not listed (the button is dimmed).
+/// The Over the Cover rows are the pane's own: a row leaves its layer off
+/// this pane alone, in the layout (and so in the saved spec), and touches
+/// neither the lyrics mode nor the visualizer mode, so Theater Mode and
+/// every other surface keep both. A station lists the lyrics row too: it
+/// is where the pane's lyrics go, not this song's.
 #[test]
-fn the_lyrics_row_reads_and_flips_what_the_lyrics_button_does() {
+fn the_over_the_cover_rows_are_the_panes_own() {
     use nokkvi_data::types::player_settings::LyricsMode;
+
+    use crate::update::layout::{LyricsHost, OverCoverHost};
     let _theme = ThemeGuard::take();
     crate::theme::set_artwork_cover(ArtworkCover::Show);
     let mut app = app_showing("row(50, main, now-playing)");
-    let lyrics_row = |app: &crate::Nokkvi| {
+    app.settings.lyrics_mode = LyricsMode::On;
+    app.settings.visualization_mode = VisualizationMode::Scope;
+    let row = |app: &crate::Nokkvi, label: &str| {
         app.pane_setting_menu(PanelKind::NowPlaying)
             .into_iter()
             .flatten()
-            .find(|entry| entry.label == "Lyrics")
+            .find(|entry| entry.label == label)
             .map(|entry| (entry.mark, entry.message))
     };
 
-    app.settings.lyrics_mode = LyricsMode::Off;
-    let Some((mark, message)) = lyrics_row(&app) else {
-        panic!("Now Playing lists the lyrics row");
+    let Some((mark, message)) = row(&app, "Lyrics") else {
+        panic!("Now Playing lists its lyrics row");
     };
-    assert_eq!(mark, PanelMenuMark::Choice(false));
+    assert_eq!(mark, PanelMenuMark::Choice(true));
     assert!(matches!(
         message,
         Message::Layout(LayoutMessage::SetPaneSetting(
-            PaneSetting::LyricsShown,
-            PaneSettingValue::Toggle(true)
+            PaneSetting::PaneLayer(PanelKind::NowPlaying, PlayingLayer::Lyrics),
+            PaneSettingValue::Toggle(false)
         ))
     ));
-    assert_eq!(
-        app.pane_setting_now(PaneSetting::LyricsShown),
-        PaneSettingValue::Toggle(false)
-    );
+    assert!(app.lyrics_surface_visible());
 
-    // On: the setting flips, as the button flips it.
+    // Off: the pane leaves the lyrics, and nothing else changes.
     set(
         &mut app,
-        PaneSetting::LyricsShown,
-        PaneSettingValue::Toggle(true),
+        PaneSetting::PaneLayer(PanelKind::NowPlaying, PlayingLayer::Lyrics),
+        PaneSettingValue::Toggle(false),
+    );
+    assert!(
+        !app.layout
+            .layers
+            .shows(PanelKind::NowPlaying, PlayingLayer::Lyrics)
     );
     assert_eq!(app.settings.lyrics_mode, LyricsMode::On);
-    assert!(app.lyrics_layer_wanted());
+    assert!(app.lyrics_yields(LyricsHost::NowPlaying));
+    assert!(app.playing_lyrics(PlayingSurface::NowPlaying).is_none());
+    assert!(!app.lyrics_surface_visible(), "no surface asks for lyrics");
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, now-playing:visualizer)"
+    );
+    assert_eq!(
+        row(&app, "Lyrics").map(|(mark, _)| mark),
+        Some(PanelMenuMark::Choice(false))
+    );
     // Asking for what already is changes nothing.
     set(
         &mut app,
-        PaneSetting::LyricsShown,
-        PaneSettingValue::Toggle(true),
-    );
-    assert_eq!(app.settings.lyrics_mode, LyricsMode::On);
-    set(
-        &mut app,
-        PaneSetting::LyricsShown,
+        PaneSetting::PaneLayer(PanelKind::NowPlaying, PlayingLayer::Lyrics),
         PaneSettingValue::Toggle(false),
     );
-    assert_eq!(app.settings.lyrics_mode, LyricsMode::Off);
-
-    // In Auto the row hides or shows them for the playing song only, and
-    // the setting stays Auto, as the button does.
-    app.settings.lyrics_mode = LyricsMode::Auto;
-    app.scrobble.current_song_id = Some("s1".to_string());
     assert_eq!(
-        app.pane_setting_now(PaneSetting::LyricsShown),
-        PaneSettingValue::Toggle(false)
+        app.settings.pane_layout,
+        "row(50, main, now-playing:visualizer)"
     );
+
+    // The visualizer too: the cover alone, the mode untouched and its
+    // modes no longer listed here.
     set(
         &mut app,
-        PaneSetting::LyricsShown,
+        PaneSetting::PaneLayer(PanelKind::NowPlaying, PlayingLayer::Visualizer),
+        PaneSettingValue::Toggle(false),
+    );
+    assert_eq!(app.settings.visualization_mode, VisualizationMode::Scope);
+    assert!(app.over_cover_yields(OverCoverHost::NowPlaying));
+    assert!(!app.panel_hosts_visualizer(PanelKind::NowPlaying));
+    assert_eq!(app.settings.pane_layout, "row(50, main, now-playing:cover)");
+    assert!(
+        !app.pane_menu_settings(PanelKind::NowPlaying)
+            .contains(&PaneSetting::VisualizerMode)
+    );
+
+    // Theater Mode keeps both.
+    app.theater.active = true;
+    assert!(!app.lyrics_yields(LyricsHost::NowPlaying));
+    assert!(app.lyrics_surface_visible());
+    app.theater.active = false;
+
+    // A station: the lyrics row is still the pane's to set.
+    seed_radio_playback(&mut app);
+    assert!(row(&app, "Lyrics").is_some());
+
+    // Back on, from the row.
+    set(
+        &mut app,
+        PaneSetting::PaneLayer(PanelKind::NowPlaying, PlayingLayer::Lyrics),
         PaneSettingValue::Toggle(true),
     );
-    assert_eq!(app.settings.lyrics_mode, LyricsMode::Auto);
-    assert!(app.lyrics_layer_wanted());
-
-    // A station: no lyrics row.
-    seed_radio_playback(&mut app);
-    assert!(lyrics_row(&app).is_none());
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, now-playing:lyrics)"
+    );
 }
 
-/// Now Playing's Reset to Defaults puts back what its menu lists: the
-/// visualizer's mode goes back to the fresh-install mode, as the Visualizer
-/// pane's reset does, and the lyrics are never switched on or off by it.
+/// Now Playing's Reset to Defaults puts back what its menu lists: both
+/// layers on the pane, and the visualizer's mode to the fresh-install
+/// mode, as the Visualizer pane's reset does. The lyrics mode is the
+/// player bar's, which no menu lists.
 #[test]
-fn now_playings_reset_leaves_the_lyrics_alone() {
+fn now_playings_reset_gives_the_pane_its_layers_back() {
     use nokkvi_data::types::player_settings::LyricsMode;
     let _theme = ThemeGuard::take();
     crate::theme::set_artwork_cover(ArtworkCover::Show);
     let mut app = app_showing("row(50, main, now-playing)");
+    let layer = |layer| PaneSetting::PaneLayer(PanelKind::NowPlaying, layer);
     assert_eq!(
         app.pane_menu_settings(PanelKind::NowPlaying),
         [
             PaneSetting::CoverFit,
-            PaneSetting::LyricsShown,
+            layer(PlayingLayer::Lyrics),
+            layer(PlayingLayer::Visualizer),
             PaneSetting::VisualizerMode
         ]
     );
     assert_eq!(
-        crate::Nokkvi::pane_setting_default(PaneSetting::LyricsShown),
-        None
+        crate::Nokkvi::pane_setting_default(layer(PlayingLayer::Lyrics)),
+        Some(PaneSettingValue::Toggle(true))
     );
 
     app.settings.lyrics_mode = LyricsMode::Off;
     app.settings.visualization_mode = VisualizationMode::Scope;
+    set(
+        &mut app,
+        layer(PlayingLayer::Lyrics),
+        PaneSettingValue::Toggle(false),
+    );
     reset(&mut app, PanelKind::NowPlaying);
     assert_eq!(app.settings.lyrics_mode, LyricsMode::Off);
+    assert!(app.layout.layers.is_default());
+    assert_eq!(app.settings.pane_layout, "row(50, main, now-playing)");
     assert_eq!(
         app.pane_setting_now(PaneSetting::VisualizerMode),
         crate::Nokkvi::pane_setting_default(PaneSetting::VisualizerMode)
             .expect("the visualizer mode has a default")
     );
 
+    // With the visualizer left off the pane lists no modes, so its reset
+    // gives the layer back and leaves the mode alone.
+    app.settings.visualization_mode = VisualizationMode::Scope;
+    set(
+        &mut app,
+        layer(PlayingLayer::Visualizer),
+        PaneSettingValue::Toggle(false),
+    );
+    reset(&mut app, PanelKind::NowPlaying);
+    assert!(app.layout.layers.is_default());
+    assert_eq!(app.settings.visualization_mode, VisualizationMode::Scope);
+
     // Beside a Visualizer pane the mode is that pane's to reset.
     let mut app = app_showing("row(50, main, col(50, now-playing, visualizer))");
     app.settings.visualization_mode = VisualizationMode::Scope;
     reset(&mut app, PanelKind::NowPlaying);
     assert_eq!(app.settings.visualization_mode, VisualizationMode::Scope);
+
+    // A layer the pane lists no row for (a Lyrics pane holds the lyrics)
+    // comes back too: it would stay off once that pane closes.
+    let mut app = app_showing("row(50, main, col(50, now-playing:cover, lyrics))");
+    assert!(
+        !app.pane_menu_settings(PanelKind::NowPlaying)
+            .contains(&layer(PlayingLayer::Lyrics))
+    );
+    reset(&mut app, PanelKind::NowPlaying);
+    assert!(app.layout.layers.is_default());
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, col(50, now-playing, lyrics))"
+    );
 }
 
-/// Reset to Defaults is listed only where it would put something back: Now
-/// Playing listing the lyrics on or off alone (the cover hidden, the
-/// visualizer in a pane of its own) has nothing a reset touches.
+/// The Over the Cover rows alone have a default, so a menu listing only
+/// them (the cover hidden, the visualizer in a pane of its own) still ends
+/// with Reset to Defaults.
 #[test]
-fn now_playing_lists_no_reset_with_only_the_lyrics_row() {
-    use nokkvi_data::types::player_settings::LyricsMode;
+fn now_playing_lists_the_reset_with_only_its_lyrics_row() {
     let _theme = ThemeGuard::take();
     crate::theme::set_artwork_cover(ArtworkCover::HideEverywhere);
-    let mut app = app_showing("row(50, main, col(50, now-playing, visualizer))");
-    app.settings.lyrics_mode = LyricsMode::Off;
+    let app = app_showing("row(50, main, col(50, now-playing, visualizer))");
     assert_eq!(
         app.pane_menu_settings(PanelKind::NowPlaying),
-        [PaneSetting::LyricsShown]
+        [PaneSetting::PaneLayer(
+            PanelKind::NowPlaying,
+            PlayingLayer::Lyrics
+        )]
     );
     assert_eq!(
         lines(&app.playing_panel_menu(PlayingSurface::NowPlaying, false)),
-        ["Enter Theater Mode", "---", "[ ] Lyrics"]
+        menu(&[
+            &text(&["Enter Theater Mode"]),
+            &over_the_cover(Some(true), None),
+            &text(&["---", RESET]),
+        ])
     );
 }
 
@@ -737,25 +858,41 @@ fn browsing_art_lists_the_layers_it_hosts_under_the_queue() {
     };
     let mut fit = text(NOW_PLAYING_FIT);
     fit.insert(0, "# Playing song".to_string());
-    let lyrics = text(&["---", "[x] Lyrics"]);
-    let visualizer = menu(&[
-        &text(&["---", "# Visualizer"]),
-        &choices(VisualizationMode::LABELS, "Scope"),
-    ]);
+    let both = over_the_cover(Some(true), Some(true));
+    let visualizer = visualizer_modes("Scope");
     let reset_row = text(&["---", RESET]);
 
     assert_eq!(
         menu_in(BROWSING_ART),
-        menu(&[&fit, &lyrics, &visualizer, &reset_row])
+        menu(&[&fit, &both, &visualizer, &reset_row])
     );
     assert_eq!(
         menu_in("row(40, browsing-art, col(50, main, lyrics))"),
-        menu(&[&fit, &visualizer, &reset_row])
+        menu(&[
+            &fit,
+            &over_the_cover(None, Some(true)),
+            &visualizer,
+            &reset_row
+        ])
     );
     // Now Playing comes first in every host's order.
     assert_eq!(
         menu_in("row(40, browsing-art, col(50, main, now-playing))"),
         menu(&[&fit, &reset_row])
+    );
+    // A Now Playing that leaves the layers off hands them on.
+    assert_eq!(
+        menu_in("row(40, browsing-art, col(50, main, now-playing:cover))"),
+        menu(&[&fit, &both, &visualizer, &reset_row])
+    );
+    assert_eq!(
+        menu_in("row(40, browsing-art, col(50, main, now-playing:lyrics))"),
+        menu(&[
+            &fit,
+            &over_the_cover(None, Some(true)),
+            &visualizer,
+            &reset_row
+        ])
     );
 
     // Under a library view it hosts neither.
@@ -772,7 +909,8 @@ fn browsing_art_lists_the_layers_it_hosts_under_the_queue() {
         app.pane_menu_settings(PanelKind::Artwork),
         [
             PaneSetting::CoverFit,
-            PaneSetting::LyricsShown,
+            PaneSetting::PaneLayer(PanelKind::Artwork, PlayingLayer::Lyrics),
+            PaneSetting::PaneLayer(PanelKind::Artwork, PlayingLayer::Visualizer),
             PaneSetting::VisualizerMode
         ]
     );
@@ -790,8 +928,9 @@ fn browsing_art_lists_the_layers_it_hosts_under_the_queue() {
 /// Following Radios, Browsing Art draws the station's panel and the
 /// visualizer over it (`OverCoverHost::Radios`, wherever no other pane has
 /// the visualizer): its menu lists the Visualizer modes, as on every pane
-/// that draws that layer, and its reset puts the mode back. A station has
-/// no lyrics, so no Lyrics row.
+/// that draws that layer, and its reset puts the mode back. It draws no
+/// lyrics there (the pane is not on the playing song), so no Lyrics row.
+/// Leaving the visualizer off the pane leaves the station's panel bare.
 #[test]
 fn browsing_art_following_radios_lists_the_visualizer_it_draws() {
     let _theme = ThemeGuard::take();
@@ -800,14 +939,15 @@ fn browsing_art_following_radios_lists_the_visualizer_it_draws() {
     let mut app = app_showing(BROWSING_ART);
     let _ = app.handle_switch_view(crate::View::Radios);
     app.settings.visualization_mode = VisualizationMode::Scope;
+    let own = PaneSetting::PaneLayer(PanelKind::Artwork, PlayingLayer::Visualizer);
     assert_eq!(
         app.pane_menu_settings(PanelKind::Artwork),
-        [PaneSetting::CoverFit, PaneSetting::VisualizerMode]
+        [PaneSetting::CoverFit, own, PaneSetting::VisualizerMode]
     );
     let menu_lines = browsing_art_menu(&app);
     let visualizer = menu(&[
-        &text(&["---", "# Visualizer"]),
-        &choices(VisualizationMode::LABELS, "Scope"),
+        &over_the_cover(None, Some(true)),
+        &visualizer_modes("Scope"),
         &text(&["---", RESET]),
     ]);
     assert_eq!(
@@ -818,8 +958,17 @@ fn browsing_art_following_radios_lists_the_visualizer_it_draws() {
     seed_radio_playback(&mut app);
     assert_eq!(
         app.pane_menu_settings(PanelKind::Artwork),
-        [PaneSetting::CoverFit, PaneSetting::VisualizerMode]
+        [PaneSetting::CoverFit, own, PaneSetting::VisualizerMode]
     );
+    // Off: no surface draws it, and the mode is nobody's to list here.
+    set(&mut app, own, PaneSettingValue::Toggle(false));
+    assert!(!app.panel_hosts_visualizer(PanelKind::Artwork));
+    assert!(app.over_cover_yields(crate::update::layout::OverCoverHost::Radios));
+    assert_eq!(
+        app.pane_menu_settings(PanelKind::Artwork),
+        [PaneSetting::CoverFit, own]
+    );
+    set(&mut app, own, PaneSettingValue::Toggle(true));
     reset(&mut app, PanelKind::Artwork);
     assert_eq!(
         app.pane_setting_now(PaneSetting::VisualizerMode),

@@ -297,6 +297,166 @@ impl Default for SideDock {
     }
 }
 
+/// A layer the playing song's cover can carry: what a panel that shows
+/// that cover (Now Playing, Browsing Art) may draw over it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PlayingLayer {
+    Lyrics,
+    /// The over-cover visualizer (and MilkDrop).
+    Visualizer,
+}
+
+impl PlayingLayer {
+    pub const ALL: [PlayingLayer; 2] = [PlayingLayer::Lyrics, PlayingLayer::Visualizer];
+
+    /// What a menu calls the layer.
+    pub const fn label(self) -> &'static str {
+        match self {
+            PlayingLayer::Lyrics => "Lyrics",
+            PlayingLayer::Visualizer => "Visualizer",
+        }
+    }
+}
+
+/// Which layers one panel takes over its cover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LayerSet {
+    lyrics: bool,
+    visualizer: bool,
+}
+
+impl LayerSet {
+    const BOTH: Self = Self {
+        lyrics: true,
+        visualizer: true,
+    };
+    const NONE: Self = Self {
+        lyrics: false,
+        visualizer: false,
+    };
+
+    const fn shows(self, layer: PlayingLayer) -> bool {
+        match layer {
+            PlayingLayer::Lyrics => self.lyrics,
+            PlayingLayer::Visualizer => self.visualizer,
+        }
+    }
+
+    /// The option a spec writes after the panel's name: none for both
+    /// layers (the panel as it always was), `cover` for neither.
+    const fn option(self) -> Option<&'static str> {
+        match (self.lyrics, self.visualizer) {
+            (true, true) => None,
+            (true, false) => Some("lyrics"),
+            (false, true) => Some("visualizer"),
+            (false, false) => Some("cover"),
+        }
+    }
+
+    /// The set a spec option names: what the panel draws over its cover.
+    fn from_option(option: &str) -> Option<Self> {
+        let option = option.trim().to_ascii_lowercase().replace('_', "-");
+        match option.as_str() {
+            "cover" | "bare" | "none" => Some(Self::NONE),
+            "lyrics" => Some(Self {
+                lyrics: true,
+                visualizer: false,
+            }),
+            "visualizer" | "viz" => Some(Self {
+                lyrics: false,
+                visualizer: true,
+            }),
+            "all" | "both" => Some(Self::BOTH),
+            _ => None,
+        }
+    }
+}
+
+/// Which layers each panel that shows the playing cover draws over it: a
+/// pane's own choice (its right-click menu's Over the Cover rows), so
+/// leaving the lyrics or the visualizer off one pane takes them off no
+/// other surface, Theater Mode included. Both by default. A layer a panel
+/// leaves goes to the next panel in that layer's order, or nowhere in the
+/// panes. Like the bars' docks it is the layout's: a spec writes it after
+/// the panel's name (`now-playing:cover`, `browsing-art:lyrics`), so a saved
+/// layout keeps its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PanelLayers {
+    now_playing: LayerSet,
+    artwork: LayerSet,
+}
+
+impl Default for PanelLayers {
+    fn default() -> Self {
+        Self {
+            now_playing: LayerSet::BOTH,
+            artwork: LayerSet::BOTH,
+        }
+    }
+}
+
+impl PanelLayers {
+    /// Whether `panel` can carry layers over a cover: Now Playing and
+    /// Browsing Art.
+    pub const fn takes_layers(panel: PanelKind) -> bool {
+        matches!(panel, PanelKind::NowPlaying | PanelKind::Artwork)
+    }
+
+    const fn set_of(&self, panel: PanelKind) -> Option<LayerSet> {
+        match panel {
+            PanelKind::NowPlaying => Some(self.now_playing),
+            PanelKind::Artwork => Some(self.artwork),
+            _ => None,
+        }
+    }
+
+    /// Whether `panel` draws `layer` where it would host it. True for every
+    /// panel that carries no layers by choice.
+    pub const fn shows(&self, panel: PanelKind, layer: PlayingLayer) -> bool {
+        match self.set_of(panel) {
+            Some(set) => set.shows(layer),
+            None => true,
+        }
+    }
+
+    /// Let `panel` draw `layer`, or not. Nothing for a panel that carries
+    /// no layers by choice.
+    pub fn set(&mut self, panel: PanelKind, layer: PlayingLayer, shown: bool) {
+        let set = match panel {
+            PanelKind::NowPlaying => &mut self.now_playing,
+            PanelKind::Artwork => &mut self.artwork,
+            _ => return,
+        };
+        match layer {
+            PlayingLayer::Lyrics => set.lyrics = shown,
+            PlayingLayer::Visualizer => set.visualizer = shown,
+        }
+    }
+
+    /// These layers with `panel` drawing every layer again.
+    #[must_use]
+    pub fn reset(mut self, panel: PanelKind) -> Self {
+        for layer in PlayingLayer::ALL {
+            self.set(panel, layer, true);
+        }
+        self
+    }
+
+    /// Whether every panel draws both layers.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// `panel`'s name as a spec writes it: with its option when it leaves a
+    /// layer off.
+    fn spec_name(&self, panel: PanelKind) -> String {
+        match self.set_of(panel).and_then(LayerSet::option) {
+            Some(option) => format!("{}:{option}", panel.key()),
+            None => panel.key().to_string(),
+        }
+    }
+}
+
 /// The name a spec writes the sidebar as.
 pub const SIDE_NAV_KEY: &str = "side-nav";
 
@@ -618,7 +778,7 @@ impl PaneNode {
         }
     }
 
-    fn write_spec(&self, out: &mut String, chrome: &ChromeDocks) {
+    fn write_spec(&self, out: &mut String, chrome: &ChromeDocks, layers: &PanelLayers) {
         // One pane: its panel (or its tabs, the shown one starred unless it
         // is the first), inside the bars docked on the pane.
         let pane = |name: String, holds: &dyn Fn(PanelKind) -> bool| {
@@ -639,7 +799,7 @@ impl PaneNode {
         };
         match self {
             PaneNode::Leaf(kind) => {
-                out.push_str(&pane(kind.key().to_string(), &|on| on == *kind));
+                out.push_str(&pane(layers.spec_name(*kind), &|on| on == *kind));
             }
             PaneNode::Tabs { panels, active } => {
                 let names: Vec<String> = panels
@@ -647,9 +807,9 @@ impl PaneNode {
                     .enumerate()
                     .map(|(index, kind)| {
                         if index == *active && index != 0 {
-                            format!("*{}", kind.key())
+                            format!("*{}", layers.spec_name(*kind))
                         } else {
-                            kind.key().to_string()
+                            layers.spec_name(*kind)
                         }
                     })
                     .collect();
@@ -682,9 +842,9 @@ impl PaneNode {
                     None => out.push_str(&format_percent(*ratio)),
                 }
                 out.push_str(", ");
-                a.write_spec(out, chrome);
+                a.write_spec(out, chrome, layers);
                 out.push_str(", ");
-                b.write_spec(out, chrome);
+                b.write_spec(out, chrome, layers);
                 if *line {
                     out.push_str(", line");
                 }
@@ -851,6 +1011,7 @@ pub const LAYOUT_PRESETS: [LayoutPreset; 8] = [
 pub struct PaneLayout {
     root: PaneNode,
     chrome: ChromeDocks,
+    layers: PanelLayers,
 }
 
 impl Default for PaneLayout {
@@ -859,6 +1020,7 @@ impl Default for PaneLayout {
         Self {
             root: PaneNode::Leaf(PanelKind::Main),
             chrome: ChromeDocks::default(),
+            layers: PanelLayers::default(),
         }
     }
 }
@@ -872,12 +1034,30 @@ impl PaneLayout {
     /// A layout from a tree and the bars' docks, brought within the
     /// invariants.
     pub fn from_parts(root: PaneNode, chrome: ChromeDocks) -> Self {
-        Self { root, chrome }.sanitized()
+        Self {
+            root,
+            chrome,
+            layers: PanelLayers::default(),
+        }
+        .sanitized()
     }
 
     /// Where the player bar and the navigation are docked.
     pub fn chrome(&self) -> ChromeDocks {
         self.chrome
+    }
+
+    /// Which layers the panels that show the playing cover draw over it.
+    pub fn layers(&self) -> PanelLayers {
+        self.layers
+    }
+
+    /// This layout with its cover panels drawing the layers `layers` says,
+    /// for the ones it holds.
+    #[must_use]
+    pub fn with_layers(mut self, layers: PanelLayers) -> Self {
+        self.layers = layers;
+        self.sanitized()
     }
 
     /// The tree's root.
@@ -910,7 +1090,8 @@ impl PaneLayout {
     /// bars where the user put them).
     pub fn panes_spec(&self) -> String {
         let mut out = String::new();
-        self.root.write_spec(&mut out, &ChromeDocks::default());
+        self.root
+            .write_spec(&mut out, &ChromeDocks::default(), &PanelLayers::default());
         out
     }
 
@@ -973,7 +1154,7 @@ impl PaneLayout {
         }
         let mut chrome = self.chrome;
         chrome.player_bar = ChromeDock::Default;
-        Self::from_parts(root, chrome)
+        Self::from_parts(root, chrome).with_layers(self.layers)
     }
 
     /// Whether `shown` is this layout after one of its view panes took the
@@ -998,7 +1179,7 @@ impl PaneLayout {
                 }
                 let mut chrome = self.chrome;
                 chrome.retarget(kind, PanelKind::Main);
-                Self::from_parts(root, chrome) == *shown
+                Self::from_parts(root, chrome).with_layers(self.layers) == *shown
             })
     }
 
@@ -1016,7 +1197,7 @@ impl PaneLayout {
         }
         let mut chrome = self.chrome;
         chrome.retarget(PanelKind::Main, view);
-        Some(Self::from_parts(root, chrome))
+        Some(Self::from_parts(root, chrome).with_layers(self.layers))
     }
 
     /// Whether this is the default layout: the main view alone, the bars
@@ -1043,6 +1224,7 @@ impl PaneLayout {
         Ok(Self {
             root,
             chrome: parser.chrome,
+            layers: parser.layers,
         }
         .sanitized())
     }
@@ -1072,10 +1254,11 @@ impl PaneLayout {
     /// A bar docked on a pane wraps that pane's name (`under(queue,
     /// player-bar)`); one docked on a window edge wraps the whole layout
     /// (`over(row(60, main, queue), player-bar)`). A bar where it always was
-    /// is not written.
+    /// is not written. A cover panel that leaves a layer off carries what it
+    /// draws after its name (`now-playing:cover`).
     pub fn to_spec(&self) -> String {
         let mut out = String::new();
-        self.root.write_spec(&mut out, &self.chrome);
+        self.root.write_spec(&mut out, &self.chrome, &self.layers);
         for chrome in Chrome::ALL {
             if let ChromeDock::Window(edge) = self.chrome.of(chrome) {
                 out = wrap_spec(&out, edge_word(edge), chrome.key());
@@ -1157,6 +1340,15 @@ impl PaneLayout {
             true
         });
 
+        // A cover panel the layout does not hold draws as it always did
+        // when it comes back.
+        let leaves = self.leaves();
+        for panel in [PanelKind::NowPlaying, PanelKind::Artwork] {
+            if !leaves.contains(&panel) {
+                self.layers = self.layers.reset(panel);
+            }
+        }
+
         // The player bar as a pane's panel is the player bar: there is no
         // second one to dock on an edge.
         if self.leaves().contains(&PanelKind::PlayerBar) {
@@ -1223,6 +1415,9 @@ struct Parser<'a> {
     /// Every panel read so far, in tree order (the order
     /// [`PaneLayout::sanitized`] keeps the first copy of a panel by).
     panels: Vec<PanelKind>,
+    /// What the cover panels draw over their cover, as their first copies
+    /// say.
+    layers: PanelLayers,
 }
 
 impl<'a> Parser<'a> {
@@ -1234,6 +1429,59 @@ impl<'a> Parser<'a> {
             split_depth: 0,
             chrome: ChromeDocks::default(),
             panels: Vec::new(),
+            layers: PanelLayers::default(),
+        }
+    }
+
+    /// A panel's name at the cursor and the layers it names after a `:`
+    /// (`now-playing:cover`), which only a cover panel takes. The old
+    /// `cover` panel, read as Now Playing, was the cover alone: with no
+    /// option of its own it draws neither layer, as it did. A syntax error
+    /// naming `expected` when there is no name at the cursor.
+    fn panel_name(
+        &mut self,
+        expected: &'static str,
+    ) -> Result<(PanelKind, Option<LayerSet>), PaneLayoutError> {
+        self.skip_space();
+        let at = self.pos;
+        let word = self.word();
+        if word.is_empty() {
+            return Err(PaneLayoutError::Syntax { at, expected });
+        }
+        let kind = PanelKind::from_key(word)
+            .ok_or_else(|| PaneLayoutError::UnknownPanel(word.to_string()))?;
+        let legacy_cover = word.trim().eq_ignore_ascii_case("cover");
+        self.skip_space();
+        if !self.text[self.pos..].starts_with(':') {
+            return Ok((kind, legacy_cover.then_some(LayerSet::NONE)));
+        }
+        self.pos += 1;
+        self.skip_space();
+        let option_at = self.pos;
+        let option = self.word();
+        if !PanelLayers::takes_layers(kind) {
+            return Err(PaneLayoutError::Syntax {
+                at: option_at,
+                expected: "no option after a panel that shows no playing cover",
+            });
+        }
+        let set = LayerSet::from_option(option).ok_or(PaneLayoutError::Syntax {
+            at: option_at,
+            expected: "cover, lyrics or visualizer",
+        })?;
+        Ok((kind, Some(set)))
+    }
+
+    /// Note what the first copy of `kind` draws over its cover (a second
+    /// copy is emptied by `sanitized`, and takes nothing of its own).
+    fn record_layers(&mut self, kind: PanelKind, set: Option<LayerSet>, earlier: &[PanelKind]) {
+        if let Some(set) = set
+            && !self.panels.contains(&kind)
+            && !earlier.contains(&kind)
+        {
+            for layer in PlayingLayer::ALL {
+                self.layers.set(kind, layer, set.shows(layer));
+            }
         }
     }
 
@@ -1484,8 +1732,10 @@ impl<'a> Parser<'a> {
                 })
             }
             None => {
-                let kind = PanelKind::from_key(word)
-                    .ok_or_else(|| PaneLayoutError::UnknownPanel(word.to_string()))?;
+                // A panel: read its name again with any option after it.
+                self.pos = at;
+                let (kind, set) = self.panel_name("a panel name, row(...) or col(...)")?;
+                self.record_layers(kind, set, &[]);
                 self.panels.push(kind);
                 Ok(PaneNode::Leaf(kind))
             }
@@ -1524,18 +1774,9 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 active = panels.len();
             }
-            let at = self.pos;
-            let word = self.word();
-            if word.is_empty() {
-                return Err(PaneLayoutError::Syntax {
-                    at,
-                    expected: "a panel name",
-                });
-            }
-            panels.push(
-                PanelKind::from_key(word)
-                    .ok_or_else(|| PaneLayoutError::UnknownPanel(word.to_string()))?,
-            );
+            let (kind, set) = self.panel_name("a panel name")?;
+            self.record_layers(kind, set, &panels);
+            panels.push(kind);
             // The whole layout holds `MAX_PANES` panels: a longer list is
             // refused here, before it is all read.
             if panels.len() > MAX_PANES {
@@ -3100,7 +3341,8 @@ mod tests {
     /// `cover` named the Cover panel (the cover alone) from v0.34.0 through
     /// v0.35.0. It folded into Now Playing, and the key stays an alias so a
     /// layout saved then (a saved or named layout, a size rule, a `nokkvi
-    /// layout` spec) still loads; it is written back as `now-playing`.
+    /// layout` spec) still loads. It was the cover alone, so it is written
+    /// back as `now-playing:cover`: Now Playing drawing neither layer.
     #[test]
     fn the_old_cover_key_reads_as_now_playing() {
         assert_eq!(PanelKind::from_key("cover"), Some(PanelKind::NowPlaying));
@@ -3111,13 +3353,19 @@ mod tests {
         .unwrap();
         assert_eq!(
             stage.to_spec(),
-            "col(72, row(22, col(42, now-playing, queue), row(64, main, lyrics)), visualizer)"
+            "col(72, row(22, col(42, now-playing:cover, queue), row(64, main, lyrics)), visualizer)"
         );
+        let alone = PaneLayout::parse("row(-square, main, cover)").unwrap();
+        assert_eq!(alone.to_spec(), "row(-square, main, now-playing:cover)");
+        for layer in PlayingLayer::ALL {
+            assert!(!alone.layers().shows(PanelKind::NowPlaying, layer));
+        }
+        // An option written after `cover` is the panel's own.
         assert_eq!(
-            PaneLayout::parse("row(-square, main, cover)")
+            PaneLayout::parse("row(50, main, cover:lyrics)")
                 .unwrap()
                 .to_spec(),
-            "row(-square, main, now-playing)"
+            "row(50, main, now-playing:lyrics)"
         );
     }
 
@@ -3133,7 +3381,7 @@ mod tests {
             PaneLayout::parse("row(50, main, col(50, cover, now-playing))")
                 .unwrap()
                 .to_spec(),
-            "row(50, main, col(50, now-playing, empty))"
+            "row(50, main, col(50, now-playing:cover, empty))"
         );
         assert_eq!(
             PaneLayout::parse("row(50, main, col(50, now-playing, cover))")
@@ -3146,7 +3394,7 @@ mod tests {
             PaneLayout::parse("row(50, cover, row(50, main, tabs(lyrics, *now-playing, queue)))")
                 .unwrap()
                 .to_spec(),
-            "row(50, now-playing, row(50, main, tabs(lyrics, queue)))"
+            "row(50, now-playing:cover, row(50, main, tabs(lyrics, queue)))"
         );
         // Both in one stack: the first tab keeps it, and a stack left with
         // one tab is a plain pane.
@@ -3154,15 +3402,171 @@ mod tests {
             PaneLayout::parse("row(50, main, tabs(cover, now-playing))")
                 .unwrap()
                 .to_spec(),
-            "row(50, main, now-playing)"
+            "row(50, main, now-playing:cover)"
         );
         // A stack before a leaf: the leaf is emptied.
         assert_eq!(
             PaneLayout::parse("row(50, tabs(lyrics, cover), row(50, main, now-playing))")
                 .unwrap()
                 .to_spec(),
-            "row(50, tabs(lyrics, now-playing), row(50, main, empty))"
+            "row(50, tabs(lyrics, now-playing:cover), row(50, main, empty))"
         );
+    }
+
+    /// A cover panel names what it draws over its cover after a colon, and
+    /// a spec writes it back that way; drawing both layers writes nothing.
+    #[test]
+    fn a_cover_panel_names_the_layers_it_draws() {
+        for (spec, lyrics, visualizer) in [
+            ("row(50, main, now-playing:cover)", false, false),
+            ("row(50, main, now-playing:lyrics)", true, false),
+            ("row(50, main, now-playing:visualizer)", false, true),
+            ("row(50, main, now-playing)", true, true),
+        ] {
+            let layout = PaneLayout::parse(spec).unwrap();
+            assert_eq!(layout.to_spec(), spec);
+            let layers = layout.layers();
+            assert_eq!(
+                layers.shows(PanelKind::NowPlaying, PlayingLayer::Lyrics),
+                lyrics,
+                "{spec}"
+            );
+            assert_eq!(
+                layers.shows(PanelKind::NowPlaying, PlayingLayer::Visualizer),
+                visualizer,
+                "{spec}"
+            );
+            // The other cover panel keeps both.
+            assert!(layers.shows(PanelKind::Artwork, PlayingLayer::Lyrics));
+        }
+        // Read loosely, written one way.
+        for (spec, written) in [
+            (
+                "row(50, main, now-playing : cover)",
+                "row(50, main, now-playing:cover)",
+            ),
+            (
+                "row(50, main, tabs(queue, *now-playing :lyrics))",
+                "row(50, main, tabs(queue, *now-playing:lyrics))",
+            ),
+            (
+                "row(50, main, Now_Playing:BOTH)",
+                "row(50, main, now-playing)",
+            ),
+            (
+                "row(50, main, now-playing:none)",
+                "row(50, main, now-playing:cover)",
+            ),
+            (
+                "row(50, main, artwork:viz)",
+                "row(50, main, browsing-art:visualizer)",
+            ),
+        ] {
+            assert_eq!(PaneLayout::parse(spec).unwrap().to_spec(), written);
+        }
+        // In a stack of tabs and under a docked bar.
+        for spec in [
+            "row(50, main, tabs(queue, *browsing-art:lyrics))",
+            "row(50, main, under(now-playing:cover, player-bar))",
+            "row(50, main, col(50, browsing-art:cover, now-playing:visualizer))",
+        ] {
+            assert_eq!(PaneLayout::parse(spec).unwrap().to_spec(), spec);
+        }
+        // The panes alone, as a built-in layout is compared, leave it out.
+        assert_eq!(
+            PaneLayout::parse("row(50, main, now-playing:cover)")
+                .unwrap()
+                .panes_spec(),
+            "row(50, main, now-playing)"
+        );
+    }
+
+    /// Only a panel that shows the playing cover takes an option, and only
+    /// one of the words that name its layers.
+    #[test]
+    fn a_layer_option_is_refused_where_it_means_nothing() {
+        for spec in [
+            "row(50, main, queue:cover)",
+            "row(50, main, lyrics:visualizer)",
+            "row(50, main, now-playing:artwork)",
+            "row(50, main, now-playing:)",
+            "row(50, main, tabs(queue, now-playing:x))",
+        ] {
+            assert!(
+                matches!(PaneLayout::parse(spec), Err(PaneLayoutError::Syntax { .. })),
+                "{spec}"
+            );
+        }
+        // The error points at the option, past any space before it.
+        let spec = "row(50, main, now-playing: bogus)";
+        assert_eq!(
+            PaneLayout::parse(spec),
+            Err(PaneLayoutError::Syntax {
+                at: spec.find("bogus").unwrap(),
+                expected: "cover, lyrics or visualizer",
+            })
+        );
+    }
+
+    /// A second copy of a cover panel is emptied, and what it named goes
+    /// with it: the first copy's layers stand.
+    #[test]
+    fn a_second_copy_takes_no_layers_of_its_own() {
+        assert_eq!(
+            PaneLayout::parse("row(50, now-playing, row(50, main, now-playing:cover))")
+                .unwrap()
+                .to_spec(),
+            "row(50, now-playing, row(50, main, empty))"
+        );
+        assert_eq!(
+            PaneLayout::parse("row(50, main, tabs(now-playing:lyrics, cover))")
+                .unwrap()
+                .to_spec(),
+            "row(50, main, now-playing:lyrics)"
+        );
+    }
+
+    /// A cover panel the layout no longer holds draws both layers when it
+    /// comes back, and the layout's other changes keep the layers of the
+    /// ones it still holds.
+    #[test]
+    fn layers_follow_the_panels_the_layout_holds() {
+        let mut layers = PanelLayers::default();
+        layers.set(PanelKind::NowPlaying, PlayingLayer::Lyrics, false);
+        layers.set(PanelKind::Artwork, PlayingLayer::Visualizer, false);
+        // Only Browsing Art is in this one.
+        let layout = PaneLayout::parse("row(50, main, browsing-art)")
+            .unwrap()
+            .with_layers(layers);
+        assert!(
+            layout
+                .layers()
+                .shows(PanelKind::NowPlaying, PlayingLayer::Lyrics)
+        );
+        assert!(
+            !layout
+                .layers()
+                .shows(PanelKind::Artwork, PlayingLayer::Visualizer)
+        );
+        assert_eq!(layout.to_spec(), "row(50, main, browsing-art:lyrics)");
+        // A view pane taking the main role and back keeps them.
+        let pinned = PaneLayout::parse("row(50, queue, now-playing:cover)").unwrap();
+        let adopted = pinned.with_main_as(PanelKind::View(PaneView::Albums));
+        assert!(adopted.is_none(), "no main pane to turn back");
+        let with_main = PaneLayout::parse("row(50, main, now-playing:cover)").unwrap();
+        let turned = with_main
+            .with_main_as(PanelKind::View(PaneView::Queue))
+            .unwrap();
+        assert_eq!(turned.to_spec(), "row(50, queue, now-playing:cover)");
+        assert!(turned.adopted_as(&with_main));
+        // The player bar split off its dock keeps them too.
+        let split = with_main.with_player_bar_split(SplitAxis::Row, 72.0, 4.0);
+        assert!(split.to_spec().contains("now-playing:cover"));
+        // Setting a panel that takes no layers changes nothing.
+        let mut layers = PanelLayers::default();
+        layers.set(PanelKind::Lyrics, PlayingLayer::Visualizer, false);
+        assert!(layers.is_default());
+        assert!(layers.shows(PanelKind::Lyrics, PlayingLayer::Visualizer));
     }
 
     /// The Browsing Art pane is a panel like the rest: one of it, in the
@@ -3246,7 +3650,7 @@ mod tests {
         let kept = PaneLayout::parse("row(50, under(cover, player-bar), now-playing)").unwrap();
         assert_eq!(
             kept.to_spec(),
-            "row(50, under(now-playing, player-bar), empty)"
+            "row(50, under(now-playing:cover, player-bar), empty)"
         );
         // A stack that loses its copy keeps its other tabs, and the bar
         // stays on the stack.

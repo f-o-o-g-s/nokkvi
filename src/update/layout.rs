@@ -18,7 +18,8 @@ use nokkvi_data::types::{
     hotkey_config::HotkeyAction,
     pane_layout::{
         Chrome, ChromeDock, ChromeEdge, FixedSide, LayoutRules, MAX_PANES, PaneLayout, PaneView,
-        PanelKind, SIDE_NAV_KEY, SavedLayouts, SideDock, SideEdge, SplitAxis,
+        PanelKind, PanelLayers, PlayingLayer, SIDE_NAV_KEY, SavedLayouts, SideDock, SideEdge,
+        SplitAxis,
     },
     player_settings::NavLayout,
 };
@@ -53,6 +54,9 @@ pub(crate) struct OnScreen {
     /// (`Nokkvi::queue_artwork_on_screen`): it can come up under a queue
     /// that stays on screen.
     pub queue_panel: bool,
+    /// Whether some surface drew the lyrics (`Nokkvi::lyrics_surface_visible`):
+    /// a cover pane can take them back with no panel coming on screen.
+    pub lyrics_drawn: bool,
 }
 
 /// The panels that show the playing song, whole or one layer of it.
@@ -1833,20 +1837,34 @@ impl Nokkvi {
     /// panel, else the Radios view's panel where that is drawn (every place
     /// that slot renders, in that order). `None` while one view fills the
     /// content area, or with none of them in a pane.
-    fn over_cover_host(&self) -> Option<OverCoverHost> {
+    pub(crate) fn over_cover_host(&self) -> Option<OverCoverHost> {
+        self.over_cover_host_with(self.layout.layers)
+    }
+
+    /// [`Self::over_cover_host`] as it would be with the cover panels
+    /// drawing the layers `layers` says: a cover panel that leaves the
+    /// visualizer off is passed over for the next in the order.
+    fn over_cover_host_with(&self, layers: PanelLayers) -> Option<OverCoverHost> {
         // Theater Mode draws its own panel alone, over the panes.
         if self.theater.active || !self.layout_active() {
             return None;
         }
+        let takes = |panel| layers.shows(panel, PlayingLayer::Visualizer);
+        // The station's panel the Browsing Art pane draws while it follows
+        // Radios is that pane's.
+        let radios_in_art = self.artwork_pane_subject() == Some(ArtSubject::View(View::Radios));
         if self.layout.has(PanelKind::Visualizer) {
             Some(OverCoverHost::Visualizer)
-        } else if self.layout.has(PanelKind::NowPlaying) {
+        } else if self.layout.has(PanelKind::NowPlaying) && takes(PanelKind::NowPlaying) {
             Some(OverCoverHost::NowPlaying)
-        } else if self.artwork_pane_shows_playing() {
+        } else if self.artwork_pane_shows_playing() && takes(PanelKind::Artwork) {
             Some(OverCoverHost::Artwork)
         } else if self.queue_artwork_on_screen() {
             Some(OverCoverHost::Queue)
-        } else if self.view_on_screen(View::Radios) && self.view_artwork_shown(View::Radios) {
+        } else if self.view_on_screen(View::Radios)
+            && self.view_artwork_shown(View::Radios)
+            && (!radios_in_art || takes(PanelKind::Artwork))
+        {
             Some(OverCoverHost::Radios)
         } else {
             None
@@ -1860,7 +1878,11 @@ impl Nokkvi {
     /// and the station's panel it draws there hosts it. False for every
     /// other panel.
     pub(crate) fn panel_hosts_visualizer(&self, panel: PanelKind) -> bool {
-        match (panel, self.over_cover_host()) {
+        self.panel_hosts_visualizer_with(panel, self.layout.layers)
+    }
+
+    fn panel_hosts_visualizer_with(&self, panel: PanelKind, layers: PanelLayers) -> bool {
+        match (panel, self.over_cover_host_with(layers)) {
             (PanelKind::NowPlaying, Some(OverCoverHost::NowPlaying))
             | (PanelKind::Artwork, Some(OverCoverHost::Artwork)) => true,
             // The station's panel is in the pane only while the pane
@@ -1872,17 +1894,50 @@ impl Nokkvi {
         }
     }
 
-    /// Whether `panel` draws the lyrics itself ([`Self::lyrics_host`]): Now
-    /// Playing on screen beside no Lyrics panel, or the Browsing Art pane
-    /// while it shows the playing song and neither of those is on screen.
-    /// False for every other panel.
-    pub(crate) fn panel_hosts_lyrics(&self, panel: PanelKind) -> bool {
+    /// Whether `panel` would draw the lyrics with the cover panels drawing
+    /// the layers `layers` says ([`Self::lyrics_host_with`]): Now Playing
+    /// on screen beside no Lyrics panel, or the Browsing Art pane while it
+    /// shows the playing song and neither of those takes them. False for
+    /// every other panel.
+    fn panel_hosts_lyrics_with(&self, panel: PanelKind, layers: PanelLayers) -> bool {
         let host = match panel {
             PanelKind::NowPlaying => LyricsHost::NowPlaying,
             PanelKind::Artwork => LyricsHost::Artwork,
             _ => return false,
         };
-        self.lyrics_host() == Some(host)
+        self.lyrics_host_with(layers) == Some(host)
+    }
+
+    /// Let the cover pane `panel` draw `layer` over its cover, or leave it
+    /// to the next panel in the layer's order (or to none): a row of its
+    /// menu's Over the Cover group. The layer stays on in Theater Mode and
+    /// on every other surface. Kept in the layout, so it is saved with it.
+    pub(crate) fn set_panel_layer(
+        &mut self,
+        panel: PanelKind,
+        layer: PlayingLayer,
+        shown: bool,
+    ) -> Task<Message> {
+        if !PanelLayers::takes_layers(panel) || self.layout.layers.shows(panel, layer) == shown {
+            return Task::none();
+        }
+        let before = self.on_screen();
+        self.layout.layers.set(panel, layer, shown);
+        self.pane_layout_changed(&before)
+    }
+
+    /// Whether `panel` would draw `layer` if it let itself: what its
+    /// menu's Over the Cover row for that layer is about. False while a
+    /// panel of the layer's own (Lyrics, Visualizer) or a panel before it in
+    /// the layer's order takes the layer, where the row would change
+    /// nothing on screen.
+    pub(crate) fn panel_could_host(&self, panel: PanelKind, layer: PlayingLayer) -> bool {
+        let mut layers = self.layout.layers;
+        layers.set(panel, layer, true);
+        match layer {
+            PlayingLayer::Lyrics => self.panel_hosts_lyrics_with(panel, layers),
+            PlayingLayer::Visualizer => self.panel_hosts_visualizer_with(panel, layers),
+        }
     }
 
     /// Whether the Visualizer panel has the visualizer: it is on screen and
@@ -1898,15 +1953,22 @@ impl Nokkvi {
     /// the playing song, else the queue's artwork panel. The
     /// sheet's scroll and sweep are one state, so it draws in one place.
     /// `None` while one view fills the content area or in Theater Mode.
-    fn lyrics_host(&self) -> Option<LyricsHost> {
+    pub(crate) fn lyrics_host(&self) -> Option<LyricsHost> {
+        self.lyrics_host_with(self.layout.layers)
+    }
+
+    /// [`Self::lyrics_host`] as it would be with the cover panels drawing
+    /// the layers `layers` says.
+    fn lyrics_host_with(&self, layers: PanelLayers) -> Option<LyricsHost> {
         if self.theater.active || !self.layout_active() {
             return None;
         }
+        let takes = |panel| layers.shows(panel, PlayingLayer::Lyrics);
         if self.layout.has(PanelKind::Lyrics) {
             Some(LyricsHost::Lyrics)
-        } else if self.layout.has(PanelKind::NowPlaying) {
+        } else if self.layout.has(PanelKind::NowPlaying) && takes(PanelKind::NowPlaying) {
             Some(LyricsHost::NowPlaying)
-        } else if self.artwork_pane_shows_playing() {
+        } else if self.artwork_pane_shows_playing() && takes(PanelKind::Artwork) {
             Some(LyricsHost::Artwork)
         } else if self.queue_artwork_on_screen() {
             Some(LyricsHost::Queue)
@@ -2036,17 +2098,18 @@ impl Nokkvi {
         )
     }
 
-    /// Whether `panel` leaves the lyrics to another panel on screen
-    /// ([`Self::lyrics_host`]). Never without panes.
+    /// Whether `panel` leaves the lyrics to another panel, or to none
+    /// (a cover pane that draws no lyrics, [`Self::lyrics_host`]). Never
+    /// without panes or in Theater Mode, where one panel draws everything.
     pub(crate) fn lyrics_yields(&self, panel: LyricsHost) -> bool {
-        self.lyrics_host().is_some_and(|host| host != panel)
+        !self.theater.active && self.layout_active() && self.lyrics_host() != Some(panel)
     }
 
-    /// Whether `panel` leaves the over-cover visualizer to another panel on
-    /// screen ([`Self::over_cover_host`]). Never without panes, where only
-    /// one of them is drawn at a time.
+    /// Whether `panel` leaves the over-cover visualizer to another panel, or
+    /// to none ([`Self::over_cover_host`]). Never without panes or in
+    /// Theater Mode, where only one of them is drawn at a time.
     pub(crate) fn over_cover_yields(&self, panel: OverCoverHost) -> bool {
-        self.over_cover_host().is_some_and(|host| host != panel)
+        !self.theater.active && self.layout_active() && self.over_cover_host() != Some(panel)
     }
 
     /// The window y of the bottom edge of the pane that draws the over-cover
@@ -2925,7 +2988,9 @@ impl Nokkvi {
         // What `pane_layout_changed` is about to settle: the new splits'
         // ratios, and a bar docked on a panel that just left goes back.
         self.layout.sync_intent();
-        self.layout.chrome = self.layout.layout().chrome();
+        let settled = self.layout.layout();
+        self.layout.chrome = settled.chrome();
+        self.layout.layers = settled.layers();
         if !guard.fitted || self.layout_fits() {
             return true;
         }
@@ -2953,7 +3018,9 @@ impl Nokkvi {
         text: &str,
     ) -> Result<PaneLayout, nokkvi_data::types::pane_layout::PaneLayoutError> {
         if let Some(preset) = PaneLayout::preset(text) {
-            return Ok(PaneLayout::parse(preset.spec)?.with_chrome(self.layout.chrome));
+            return Ok(PaneLayout::parse(preset.spec)?
+                .with_chrome(self.layout.chrome)
+                .with_layers(self.layout.layers));
         }
         // A layout the user saved comes back whole, bars included: it is
         // what they arranged.
@@ -3542,8 +3609,11 @@ impl Nokkvi {
         self.cancel_cross_pane_drag();
         // A split the change made has the ratio it was made with.
         self.layout.sync_intent();
-        // A bar docked on a panel that just left the panes goes back.
-        self.layout.chrome = self.layout.layout().chrome();
+        // A bar docked on a panel that just left the panes goes back, and
+        // a cover panel that left draws both layers if it comes back.
+        let settled = self.layout.layout();
+        self.layout.chrome = settled.chrome();
+        self.layout.layers = settled.layers();
         // The pickers were for the pane as it was.
         self.layout.adding_tab = None;
         self.layout.choosing_panel = None;
@@ -3577,6 +3647,7 @@ impl Nokkvi {
             views: self.views_on_screen(),
             playing_panels: self.playing_panels_on_screen(),
             queue_panel: self.queue_artwork_on_screen(),
+            lyrics_drawn: self.lyrics_surface_visible(),
         }
     }
 
@@ -3618,6 +3689,11 @@ impl Nokkvi {
         if self.queue_artwork_on_screen() && !before.queue_panel {
             tasks.extend(self.theater_large_art_task());
             tasks.extend(self.center_large_artwork_load_task(View::Queue));
+            tasks.push(self.lyrics_kick_if_unresolved());
+        }
+        // A cover pane that took the lyrics back (its menu's Over the Cover
+        // row) is a lyrics surface that appeared with no panel coming up.
+        else if self.lyrics_surface_visible() && !before.lyrics_drawn && !appeared {
             tasks.push(self.lyrics_kick_if_unresolved());
         }
         Task::batch(tasks)
@@ -3731,6 +3807,7 @@ impl Nokkvi {
                 views: vec![self.current_view],
                 playing_panels: Vec::new(),
                 queue_panel: false,
+                lyrics_drawn: false,
             }
         } else {
             before

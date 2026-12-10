@@ -1403,12 +1403,12 @@ fn the_queue_draws_no_artwork_beside_a_playing_panel() {
         assert!(!app.queue_chrome_inputs().show_artwork, "{spec}");
     }
     // With no cover of its own the queue hosts no visualizer either: beside
-    // Now Playing that panel has it, and beside a Lyrics panel nobody does,
-    // so there is no one for the queue to yield to.
+    // Now Playing that panel has it, and beside a Lyrics panel nobody does.
+    // Either way the queue draws none (it yields to a panel, or to none).
     let app = app_with_layout(View::Queue, "row(50, main, now-playing)");
     assert!(app.over_cover_yields(OverCoverHost::Queue));
     let app = app_with_layout(View::Queue, "row(50, main, lyrics)");
-    assert!(!app.over_cover_yields(OverCoverHost::Queue));
+    assert!(app.over_cover_yields(OverCoverHost::Queue));
 }
 
 #[test]
@@ -6472,6 +6472,143 @@ fn now_playing_and_its_layers_come_before_the_artwork_pane() {
     assert!(app.lyrics_yields(LyricsHost::Artwork));
     assert!(app.over_cover_yields(OverCoverHost::Artwork));
     assert!(!app.lyrics_share_the_visualizer());
+}
+
+/// A cover pane that leaves a layer off (`now-playing:cover`, its menu's
+/// Over the Cover rows) is passed over in that layer's order: the next
+/// panel takes it, or none in the panes does. Theater Mode keeps both.
+#[test]
+fn a_cover_pane_that_leaves_a_layer_off_hands_it_on() {
+    use nokkvi_data::types::pane_layout::PlayingLayer;
+
+    use crate::update::layout::{LyricsHost, OverCoverHost};
+
+    // Now Playing without the lyrics: the Browsing Art pane on the playing
+    // song takes them; the visualizer stays on Now Playing.
+    let app = app_with_layout(
+        View::Queue,
+        "row(40, col(50, browsing-art, now-playing:visualizer), main)",
+    );
+    assert!(!app.lyrics_yields(LyricsHost::Artwork));
+    assert!(app.lyrics_yields(LyricsHost::NowPlaying));
+    assert!(!app.over_cover_yields(OverCoverHost::NowPlaying));
+    assert!(app.over_cover_yields(OverCoverHost::Artwork));
+    assert!(app.lyrics_surface_visible());
+    // The two layers are on two surfaces now.
+    assert!(!app.lyrics_share_the_visualizer());
+
+    // Both panes leave both: nobody in the panes draws them.
+    let mut app = app_with_layout(
+        View::Queue,
+        "row(40, col(50, browsing-art:cover, now-playing:cover), main)",
+    );
+    for host in [
+        LyricsHost::NowPlaying,
+        LyricsHost::Artwork,
+        LyricsHost::Queue,
+    ] {
+        assert!(app.lyrics_yields(host), "{host:?}");
+    }
+    for host in [
+        OverCoverHost::NowPlaying,
+        OverCoverHost::Artwork,
+        OverCoverHost::Queue,
+    ] {
+        assert!(app.over_cover_yields(host), "{host:?}");
+    }
+    assert!(!app.lyrics_surface_visible());
+    assert_eq!(app.over_cover_pane_floor(), None);
+    // Both stay the panes' to take back from their menus.
+    for panel in [PanelKind::NowPlaying, PanelKind::Artwork] {
+        for layer in PlayingLayer::ALL {
+            let could = app.panel_could_host(panel, layer);
+            // Now Playing comes first, so the Browsing Art pane would only
+            // get a layer Now Playing still leaves: here it does.
+            assert!(could, "{panel:?} {layer:?}");
+        }
+    }
+    // Theater Mode draws both, whatever the panes leave.
+    app.theater.active = true;
+    assert!(!app.lyrics_yields(LyricsHost::NowPlaying));
+    assert!(!app.over_cover_yields(OverCoverHost::NowPlaying));
+    assert!(app.lyrics_surface_visible());
+    app.theater.active = false;
+
+    // A Lyrics pane takes the lyrics whatever a cover pane says: no cover
+    // pane would draw them, so neither lists the row.
+    let app = app_with_layout(
+        View::Queue,
+        "row(50, main, col(50, now-playing:cover, lyrics))",
+    );
+    assert!(!app.panel_could_host(PanelKind::NowPlaying, PlayingLayer::Lyrics));
+    assert!(app.panel_could_host(PanelKind::NowPlaying, PlayingLayer::Visualizer));
+}
+
+/// The layers are the layout's: saved with it in the spec, set and taken
+/// back by a menu row, and kept when the pane moves. A cover pane that
+/// leaves the layout draws both when it comes back.
+#[test]
+fn a_cover_panes_layers_live_in_the_layout() {
+    use nokkvi_data::types::pane_layout::PlayingLayer;
+
+    let mut app = app_with_layout(View::Albums, "row(50, main, now-playing)");
+    let _ = app.set_panel_layer(PanelKind::NowPlaying, PlayingLayer::Visualizer, false);
+    assert_eq!(
+        app.layout.layout().to_spec(),
+        "row(50, main, now-playing:lyrics)"
+    );
+    assert_eq!(
+        app.settings.pane_layout,
+        "row(50, main, now-playing:lyrics)"
+    );
+    // A panel that takes no layers is left alone.
+    let _ = app.set_panel_layer(PanelKind::Lyrics, PlayingLayer::Visualizer, false);
+    assert_eq!(
+        app.layout.layout().to_spec(),
+        "row(50, main, now-playing:lyrics)"
+    );
+
+    // A built-in layout arranges the panes and keeps the pane's layers,
+    // as it keeps the bars' docks.
+    let stage = app.layout_named("stage").expect("the Stage preset");
+    assert!(
+        !stage
+            .layers()
+            .shows(PanelKind::NowPlaying, PlayingLayer::Visualizer),
+        "{}",
+        stage.to_spec()
+    );
+
+    // Closed from its title bar and put back from the picker: both again.
+    let mut app = app_with_layout(
+        View::Albums,
+        "row(50, main, row(50, now-playing:cover, empty))",
+    );
+    let now_playing = pane(&app, PanelKind::NowPlaying);
+    let _ = app.update(Message::Layout(LayoutMessage::Close(now_playing)));
+    assert_eq!(app.layout.layout().to_spec(), "row(50, main, empty)");
+    assert!(app.layout.layers.is_default());
+    let empty = pane(&app, PanelKind::Empty);
+    let _ = app.update(Message::Layout(LayoutMessage::SetPanel(
+        empty,
+        PanelKind::NowPlaying,
+    )));
+    assert_eq!(app.layout.layout().to_spec(), "row(50, main, now-playing)");
+
+    // Turned into another panel in place, then back: the same.
+    let mut app = app_with_layout(View::Albums, "row(50, main, now-playing:lyrics)");
+    let now_playing = pane(&app, PanelKind::NowPlaying);
+    let _ = app.update(Message::Layout(LayoutMessage::SetPanel(
+        now_playing,
+        PanelKind::Lyrics,
+    )));
+    assert!(app.layout.layers.is_default());
+    let lyrics = pane(&app, PanelKind::Lyrics);
+    let _ = app.update(Message::Layout(LayoutMessage::SetPanel(
+        lyrics,
+        PanelKind::NowPlaying,
+    )));
+    assert_eq!(app.layout.layout().to_spec(), "row(50, main, now-playing)");
 }
 
 #[test]

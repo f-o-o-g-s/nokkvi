@@ -10,7 +10,8 @@ use iced::{
     widget::pane_grid::{self, Axis, Configuration, Node, Pane},
 };
 use nokkvi_data::types::pane_layout::{
-    Chrome, ChromeDocks, FixedSide, PaneLayout, PaneNode, PaneView, PanelKind, SplitAxis,
+    Chrome, ChromeDocks, FixedSide, PaneLayout, PaneNode, PaneView, PanelKind, PanelLayers,
+    SplitAxis,
 };
 
 use crate::View;
@@ -217,6 +218,10 @@ pub(crate) struct LayoutState {
     /// are docked. Kept within what the panes allow by
     /// `pane_layout_changed`.
     pub chrome: ChromeDocks,
+    /// Which layers the cover panels (Now Playing, Browsing Art) draw over
+    /// their cover: each pane's own, set from its menu. Kept to the panels
+    /// the panes hold by `pane_layout_changed`, like `chrome`.
+    pub layers: PanelLayers,
     /// The bar held by its handle in the editor, from the press until the
     /// release: the release docks it on the edge under the cursor.
     pub carrying: Option<Carried>,
@@ -302,6 +307,7 @@ impl Default for LayoutState {
             dragging: None,
             drag_origin: iced::Point::ORIGIN,
             chrome: ChromeDocks::default(),
+            layers: PanelLayers::default(),
             carrying: None,
             saved_spec: String::new(),
             superseded: None,
@@ -418,6 +424,7 @@ impl LayoutState {
         self.choosing_panel = None;
         self.last_stack = None;
         self.chrome = layout.chrome();
+        self.layers = layout.layers();
         // The old panes' ids mean nothing in the new grid.
         self.dragging = None;
         self.carrying = None;
@@ -426,6 +433,7 @@ impl LayoutState {
     /// The layout the panes and the bars form now, within the invariants.
     pub(crate) fn layout(&self) -> PaneLayout {
         PaneLayout::from_parts(self.node_of(self.grid.layout()), self.chrome)
+            .with_layers(self.layers)
     }
 
     /// The ratio the user gave the split `split` (not the fitted one the

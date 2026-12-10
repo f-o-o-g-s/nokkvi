@@ -68,8 +68,9 @@ impl Nokkvi {
     }
 
     /// Whether a lyrics surface is on screen: the Queue view's artwork
-    /// panel, Theater Mode's panel, or the pane layout's Now Playing or
-    /// Lyrics panel, or its Browsing Art pane while that shows the playing song.
+    /// panel, Theater Mode's panel, or the pane layout's Lyrics panel, Now
+    /// Playing, or its Browsing Art pane while that shows the playing song
+    /// (a cover pane only while it has not left the lyrics off).
     /// Resolves, next-track prefetch and the backdrop blur run only while
     /// one is, so no network work happens off-surface. A queue that draws
     /// no artwork panel (in a pane beside other panes) is no surface, and
@@ -77,11 +78,10 @@ impl Nokkvi {
     /// asked for when the pane goes back to the playing song
     /// (`Nokkvi::artwork_subject_changed_task`).
     pub(crate) fn lyrics_surface_visible(&self) -> bool {
-        self.queue_artwork_on_screen()
-            || self.theater.active
-            || self.now_playing_panel_on_screen()
-            || self.panel_on_screen(nokkvi_data::types::pane_layout::PanelKind::Lyrics)
-            || self.artwork_pane_shows_playing()
+        // With the panes up, the one panel that draws them
+        // (`lyrics_host`): the Lyrics panel, or a cover pane that has not
+        // left them off.
+        self.queue_artwork_on_screen() || self.theater.active || self.lyrics_host().is_some()
     }
 
     /// Whether the lyrics layer belongs on the now-playing cover for the
