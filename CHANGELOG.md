@@ -6,6 +6,16 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+### Changed
+
+### Fixed
+
+### Removed
+
+## v0.35.1 — 2026-12-12
+
+### Added
+
 - Over the Cover on Now Playing's and Browsing Art's right-click menus takes the lyrics or visualizer off that pane alone.
 - A pane that leaves a layer off hands it to the next pane that can show it, and Theater Mode keeps both.
 - A layout spec writes those choices as `now-playing:cover`, `:lyrics` or `:visualizer`, so each saved layout keeps its own.
@@ -34,8 +44,6 @@ All notable changes to this project will be documented in this file.
 - An edit to one config.toml section made just before the app saves another now loads at once instead of at the next launch or edit.
 - Saving a new EQ band or profile no longer leaves config.toml's sections out of order until the next save.
 - Bars visualizer borders and gaps draw the same width on every bar at any Interface Scale, instead of a pixel wider on some.
-
-### Removed
 
 ## v0.35.0 — 2026-12-08
 
