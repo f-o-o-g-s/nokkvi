@@ -17,6 +17,7 @@ fn threshold_crossing_update(song_id: &str, pos: u32, dur: u32) -> PlaybackState
         art_url: None,
         cover: crate::services::mpris_art_writer::CoverFile::None,
         engine_on_item: true,
+        engine_loaded: true,
         announced_row_gone: None,
         read_at: std::time::Instant::now(),
         random: false,

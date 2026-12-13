@@ -12,6 +12,7 @@ use crate::{
     app_message::{Message, PlaybackMessage, ScrobbleMessage, ToastMessage},
     services::mpris_art_writer::{self, MprisArtItem},
     state::StreamOrigin,
+    update::components::Playing,
     views,
 };
 
@@ -307,6 +308,38 @@ struct MprisUpdate<'a> {
 
 /// Why a song failed to play, in plain words for a toast: a busy server
 /// and one that didn't answer read as such, anything else as its error.
+/// What a Play from stopped starts ([`Nokkvi::start_plan`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StartFrom {
+    /// The stopped station, from the top (radio mode stays on).
+    Station(nokkvi_data::types::radio_station::RadioStation),
+    /// What the engine holds: the stopped song, from its top, or a song cued
+    /// for the next Play (a pulled queue, a removal while stopped).
+    Held,
+    /// The highlighted queue row (`cold_start_entry_id`): nothing played
+    /// this session.
+    Row(u64),
+    /// Nothing to start: no station and an empty queue.
+    Nothing,
+}
+
+/// The answer to a start from stopped: a tick on success, else the failure
+/// toast, with `what` in the log line.
+fn play_start_result(result: anyhow::Result<()>, what: &str) -> Message {
+    match result {
+        Ok(()) => Message::Playback(PlaybackMessage::Tick),
+        Err(e) => {
+            tracing::error!(" Starting {what} from stopped failed: {e}");
+            Message::Toast(crate::app_message::ToastMessage::Push(
+                nokkvi_data::types::toast::Toast::new(
+                    format!("Failed to start playback: {}", play_failure_text(&e)),
+                    nokkvi_data::types::toast::ToastLevel::Error,
+                ),
+            ))
+        }
+    }
+}
+
 pub(crate) fn play_failure_text(error: &anyhow::Error) -> String {
     use nokkvi_data::audio::{NoAnswer, ServerBusy, error_is};
     if error_is::<ServerBusy>(error) {
@@ -506,6 +539,7 @@ impl Nokkvi {
                 let dur = engine.duration();
                 let playing = engine.playing();
                 let paused = engine.immediate_paused();
+                let engine_loaded = !engine.source().is_empty();
                 let sample_rate = engine.sample_rate();
                 // Build-time bit-perfect fact for the honest badge: whether the
                 // CURRENTLY-PLAYING stream was actually built bit-perfect, not
@@ -689,6 +723,7 @@ impl Nokkvi {
                     art_url: art.uri,
                     cover: art.cover,
                     engine_on_item,
+                    engine_loaded,
                     announced_row_gone,
                     read_at,
                     random,
@@ -738,6 +773,7 @@ impl Nokkvi {
             art_url,
             cover,
             engine_on_item,
+            engine_loaded,
             announced_row_gone,
             read_at,
             random,
@@ -773,6 +809,7 @@ impl Nokkvi {
         let tick_current = tick_matches_active_item(station_id.as_deref(), &self.active_playback);
         let queue_tick = tick_current && self.active_playback.is_queue();
         self.playback.engine_elsewhere = !(tick_current && engine_on_item);
+        self.playback.engine_loaded = engine_loaded;
 
         // A seek that reopened the stream failed (a busy server, the
         // network); the old stream played on. The engine hands it over once.
@@ -1696,12 +1733,6 @@ pub(crate) fn tray_title(title: &str, artist: &str) -> String {
 impl Nokkvi {
     pub(crate) fn handle_toggle_play(&mut self) -> Task<Message> {
         self.forget_autoplay_resume();
-        // Nothing loaded and nothing in the queue — toast instead of silently failing.
-        if !self.playback.playing && !self.playback.paused && self.library.queue_songs.is_empty() {
-            self.toast_info("Queue is empty");
-            return Task::none();
-        }
-
         // Currently playing → pause. Optimistic flip is safe: a loaded source
         // is guaranteed, so the engine cannot no-op.
         if self.playback.playing && !self.playback.paused {
@@ -1734,25 +1765,8 @@ impl Nokkvi {
             );
         }
 
-        // Cold start (nothing loaded, queue non-empty). The engine may no-op
-        // (empty server_url, current id absent from the pool) and still return
-        // Ok(()), so do NOT assert Playing up front — reconcile from the
-        // Result and surface a toast on failure, mirroring handle_play.
-        self.shell_task(
-            |shell| async move { shell.play_pause().await },
-            |result| match result {
-                Ok(()) => Message::Playback(PlaybackMessage::Tick),
-                Err(e) => {
-                    tracing::error!(" Play toggle cold-start failed: {}", e);
-                    Message::Toast(crate::app_message::ToastMessage::Push(
-                        nokkvi_data::types::toast::Toast::new(
-                            format!("Failed to start playback: {}", play_failure_text(&e)),
-                            nokkvi_data::types::toast::ToastLevel::Error,
-                        ),
-                    ))
-                }
-            },
-        )
+        // Stopped: the same start every control makes.
+        self.start_from_stopped()
     }
 
     /// The queue row a cold-start Play starts: the highlighted row of the
@@ -1806,36 +1820,105 @@ impl Nokkvi {
             );
         }
 
-        // Nothing loaded — cold start. Use the same path as Enter-key:
-        // play_entry_from_queue() with the highlighted (or first) queue row's
-        // per-row entry_id. Drift-immune handle keeps the click resolving
-        // to the exact row the user sees, even across optimistic mutations.
-        if let Some(entry_id) = self.cold_start_entry_id() {
-            // Optimistic UI update
-            self.playback.playing = true;
-            self.playback.paused = false;
-            self.queue_page.common.slot_list.flash_center();
-            self.suppress_next_auto_center = true;
-            return self.shell_task(
-                move |shell| async move { shell.play_entry_from_queue(entry_id).await },
-                |result| match result {
-                    Ok(()) => Message::Playback(PlaybackMessage::Tick),
-                    Err(e) => {
-                        tracing::error!(" Play button cold-start failed: {}", e);
-                        Message::Toast(crate::app_message::ToastMessage::Push(
-                            nokkvi_data::types::toast::Toast::new(
-                                format!("Failed to start playback: {}", play_failure_text(&e)),
-                                nokkvi_data::types::toast::ToastLevel::Error,
-                            ),
-                        ))
-                    }
-                },
-            );
-        }
+        // Stopped: the same start every control makes.
+        self.start_from_stopped()
+    }
 
-        // Queue is empty — toast instead of silently failing
-        self.toast_info("Queue is empty");
-        Task::none()
+    /// What a Play from stopped starts, the same for every control (the
+    /// player bar's Play, Space, the media key, MPRIS Play and PlayPause, the
+    /// `play` and `play-pause` verbs, the tray): the stopped item, and the
+    /// highlighted queue row only when nothing played this session (the
+    /// owner's call, 2026-12-12). Pure, so the rule is testable.
+    pub(crate) fn start_plan(&self) -> StartFrom {
+        if let Playing::Station(radio) = self.playing() {
+            return StartFrom::Station(radio.station.clone());
+        }
+        if self.library.queue_songs.is_empty() {
+            return StartFrom::Nothing;
+        }
+        if self.playback.engine_loaded {
+            return StartFrom::Held;
+        }
+        self.cold_start_entry_id()
+            .map_or(StartFrom::Nothing, StartFrom::Row)
+    }
+
+    /// Start playback from stopped by [`Self::start_plan`]. Until
+    /// 2026-12-12 the Play button, `nokkvi play` and MPRIS Play started the
+    /// highlighted row while Space, the tray and `play-pause` started the
+    /// stopped song again, and after a station was stopped the Play button
+    /// started a queue song with radio mode left on.
+    pub(crate) fn start_from_stopped(&mut self) -> Task<Message> {
+        let plan = self.start_plan();
+        if plan == StartFrom::Nothing {
+            self.toast_info("Queue is empty");
+            return Task::none();
+        }
+        // Not shown as playing up front: a start can come to nothing (a
+        // station's stream gone, a row since removed), and the bar flips with
+        // the tick that follows the start (I15, 6888de52).
+        match plan {
+            // Again from the top: a station has no position to resume, and
+            // its stream may be gone since the Stop.
+            StartFrom::Station(station) => self.start_station(station, "start radio station"),
+            // What the engine holds: the stopped song from its top (told to
+            // the scrobbler as a new play, `play_loaded`), or the song cued
+            // for the next Play, at its offset.
+            StartFrom::Held => self.shell_task(
+                |shell| async move { shell.play().await },
+                |result| play_start_result(result, "the held song"),
+            ),
+            // The row the user sees, by its entry id (drift-immune across
+            // optimistic queue edits), as Enter plays it.
+            StartFrom::Row(entry_id) => {
+                self.queue_page.common.slot_list.flash_center();
+                self.suppress_next_auto_center = true;
+                self.shell_task(
+                    move |shell| async move { shell.play_entry_from_queue(entry_id).await },
+                    |result| play_start_result(result, "the highlighted row"),
+                )
+            }
+            StartFrom::Nothing => Task::none(),
+        }
+    }
+
+    /// Start `station` from the top: radio mode on with no stream track yet,
+    /// its logo warmed for the mini player (a logo-less station takes its art
+    /// from the stream instead), and the engine on its stream after a
+    /// radio-switch stop (a fade out and a fade-in armed when Fade Radio
+    /// Switches is on, a plain stop otherwise). The one station start: a
+    /// station click, Next / Previous between stations, a Play after a
+    /// station was stopped.
+    pub(crate) fn start_station(
+        &mut self,
+        station: nokkvi_data::types::radio_station::RadioStation,
+        label: &'static str,
+    ) -> Task<Message> {
+        let stream_url = station.stream_url.clone();
+        self.active_playback =
+            crate::state::ActivePlayback::Radio(crate::state::RadioPlaybackState {
+                station,
+                icy_artist: None,
+                icy_title: None,
+                icy_url: None,
+            });
+        let logo_task = self.ensure_playing_radio_logo_task();
+        Task::batch([
+            logo_task,
+            self.shell_action_task(
+                move |shell| async move {
+                    let engine_arc = shell.playback().audio_engine();
+                    let mut engine = engine_arc.lock().await;
+                    engine.stop_for_radio_switch().await;
+                    // Radio: infinite stream with no ReplayGain tags.
+                    engine.load_radio_stream(&stream_url).await;
+                    engine.play().await?;
+                    Ok(())
+                },
+                Message::Playback(PlaybackMessage::Tick),
+                label,
+            ),
+        ])
     }
 
     pub(crate) fn handle_pause(&mut self) -> Task<Message> {
@@ -1940,17 +2023,7 @@ impl Nokkvi {
             };
 
             let next_station = self.library.radio_stations[new_idx].clone();
-
-            self.active_playback =
-                crate::state::ActivePlayback::Radio(crate::state::RadioPlaybackState {
-                    station: next_station.clone(),
-                    icy_artist: None,
-                    icy_title: None,
-                    icy_url: None,
-                });
-
-            let stream_url = next_station.stream_url;
-            let station_id = next_station.id;
+            let station_id = next_station.id.clone();
 
             // Optimistic UI toggle immediately
             self.playback.playing = true;
@@ -1965,26 +2038,7 @@ impl Nokkvi {
                 )));
             }
 
-            // Load the now-playing logo station's art so the MiniPlayer shows it
-            // even if it was never prefetched into the Radios viewport.
-            tasks.push(self.ensure_playing_radio_logo_task());
-
-            tasks.push(self.shell_action_task(
-                move |shell| async move {
-                    let engine_arc = shell.playback().audio_engine();
-                    let mut engine = engine_arc.lock().await;
-                    // Radio-switch stop (M6): fades out + arms the
-                    // first-audio fade-in when "Fade Radio Switches" is on;
-                    // a plain stop otherwise.
-                    engine.stop_for_radio_switch().await;
-                    // Radio: infinite stream with no ReplayGain tags.
-                    engine.load_radio_stream(&stream_url).await;
-                    engine.play().await?;
-                    Ok(())
-                },
-                Message::Playback(PlaybackMessage::Tick),
-                "cycle radio station",
-            ));
+            tasks.push(self.start_station(next_station, "cycle radio station"));
 
             return Task::batch(tasks);
         }

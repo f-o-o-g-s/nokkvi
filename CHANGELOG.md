@@ -41,6 +41,10 @@ All notable changes to this project will be documented in this file.
 - Every `nokkvi` command that needs a signed-in session reports an error on the login screen instead of claiming it worked.
 - Media controls from a desktop widget or the tray do nothing on the login screen, where they showed "Queue is empty" or moved the volume.
 - Holding Space or Shift+L acts once instead of flipping play and pause, or the star, back and forth until you let go.
+- After Stop, the Play button, `nokkvi play` and MPRIS Play start the stopped song again instead of the highlighted queue row.
+- Before anything has played, Space, the tray and `nokkvi play-pause` start the highlighted queue row, as the Play button does.
+- Play after stopping a station starts the station again, instead of a queue song under the station's name.
+- Space after stopping a station with an empty queue starts the station again instead of saying the queue is empty.
 
 ### Removed
 

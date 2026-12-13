@@ -183,42 +183,7 @@ impl Nokkvi {
                 return self.handle_reset_radio_station_artwork(station);
             }
             RadiosAction::PlayRadioStation(station) => {
-                // Wait! This is the core logic.
-                // We transition ActivePlayback into RadioPlaybackState.
-
-                self.active_playback =
-                    crate::state::ActivePlayback::Radio(crate::state::RadioPlaybackState {
-                        station: station.clone(),
-                        icy_artist: None,
-                        icy_title: None,
-                        icy_url: None,
-                    });
-
-                let stream_url = station.stream_url;
-
-                // Warm the now-playing logo station's art for the MiniPlayer
-                // alongside starting the stream (a logo-less station re-captures
-                // its art from the ICY stream instead).
-                let logo_task = self.ensure_playing_radio_logo_task();
-                return Task::batch([
-                    logo_task,
-                    self.shell_action_task(
-                        move |shell| async move {
-                            let engine_arc = shell.playback().audio_engine();
-                            let mut engine = engine_arc.lock().await;
-                            // Radio-switch stop (M6): fades out + arms the
-                            // first-audio fade-in when "Fade Radio Switches"
-                            // is on; a plain stop otherwise.
-                            engine.stop_for_radio_switch().await;
-                            // Radio: infinite stream with no ReplayGain tags.
-                            engine.load_radio_stream(&stream_url).await;
-                            engine.play().await?;
-                            Ok(())
-                        },
-                        Message::NoOp,
-                        "play radio station",
-                    ),
-                ]);
+                return self.start_station(station, "play radio station");
             }
             // For data loading directly from the view
             RadiosAction::None => {

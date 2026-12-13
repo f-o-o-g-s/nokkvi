@@ -177,6 +177,11 @@ pub struct PlaybackStateUpdate {
     /// under the song before, and a play from a library list leaves a station
     /// streaming until its songs are resolved.
     pub engine_on_item: bool,
+    /// Whether the engine holds a source: a stopped or paused song, a
+    /// station, or a song cued for the next Play (a pulled queue, a removal
+    /// while stopped). Nothing is held before the first play of a session.
+    /// A Play from stopped starts what is held (`Nokkvi::start_from_stopped`).
+    pub engine_loaded: bool,
     /// The queue row a song change was last announced for, when the queue no
     /// longer holds it (read under the same queue lock as the current row).
     pub announced_row_gone: Option<u64>,

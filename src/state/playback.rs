@@ -299,6 +299,10 @@ pub struct PlaybackState {
     /// (a skip's decoder still building). Nothing about the active item is
     /// reported as heard meanwhile.
     pub engine_elsewhere: bool,
+    /// The last tick found the engine holding a source
+    /// (`PlaybackStateUpdate::engine_loaded`): what a Play from stopped
+    /// starts. False until something played this session.
+    pub engine_loaded: bool,
     /// The last title successfully sent to PipeWire via IPC, to prevent redundant cross-thread FFI calls
     pub pw_last_title: Option<String>,
     /// Shared EQ state — gains and enabled flag. Read by audio thread, written by UI.
@@ -327,6 +331,8 @@ impl PlaybackState {
     pub fn reset_for_session(&mut self) {
         self.station_left_for_play = None;
         self.engine_elsewhere = false;
+        // The teardown stops the engine and the next session builds its own.
+        self.engine_loaded = false;
         self.play_attempt.bump();
         self.playing = false;
         self.paused = false;
@@ -364,6 +370,7 @@ impl Default for PlaybackState {
             play_attempt: super::StaleDropGen::default(),
             station_left_for_play: None,
             engine_elsewhere: false,
+            engine_loaded: false,
             pw_last_title: None,
             eq_state: nokkvi_data::audio::EqState::default(),
             bpm: None,

@@ -66,6 +66,7 @@ pub(super) fn make_playback_update() -> PlaybackStateUpdate {
         art_url: None,
         cover: crate::services::mpris_art_writer::CoverFile::None,
         engine_on_item: true,
+        engine_loaded: true,
         announced_row_gone: None,
         read_at: std::time::Instant::now(),
         random: true,

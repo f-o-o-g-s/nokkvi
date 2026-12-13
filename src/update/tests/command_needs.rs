@@ -354,3 +354,166 @@ fn only_the_stepping_actions_repeat_while_held() {
     .collect();
     assert_eq!(repeating, stepping);
 }
+
+// ----------------------------------------------------------------------------
+// Start from stopped: one rule on every control
+// ----------------------------------------------------------------------------
+
+/// Every control that starts playback from stopped: the player bar's Play,
+/// Space and the media key (TogglePlay), MPRIS Play and PlayPause, the
+/// `play` and `play-pause` verbs, and the tray's Play / Pause.
+#[derive(Debug, Clone, Copy)]
+enum Control {
+    PlayButton,
+    Toggle,
+    MprisPlay,
+    MprisPlayPause,
+    VerbPlay,
+    VerbPlayPause,
+    TrayPlayPause,
+}
+
+const CONTROLS: [Control; 7] = [
+    Control::PlayButton,
+    Control::Toggle,
+    Control::MprisPlay,
+    Control::MprisPlayPause,
+    Control::VerbPlay,
+    Control::VerbPlayPause,
+    Control::TrayPlayPause,
+];
+
+fn press(app: &mut Nokkvi, control: Control) {
+    use crate::{
+        app_message::PlaybackMessage,
+        services::{mpris::MprisEvent, tray::TrayEvent},
+    };
+    match control {
+        Control::PlayButton => drop(app.update(Message::Playback(PlaybackMessage::Play))),
+        Control::Toggle => drop(app.update(Message::Playback(PlaybackMessage::TogglePlay))),
+        Control::MprisPlay => drop(app.handle_mpris(MprisEvent::Play)),
+        Control::MprisPlayPause => drop(app.handle_mpris(MprisEvent::PlayPause)),
+        Control::VerbPlay => drop(drive(app, "play")),
+        Control::VerbPlayPause => drop(drive(app, "play-pause")),
+        Control::TrayPlayPause => drop(app.handle_tray(TrayEvent::PlayPause)),
+    }
+}
+
+/// A stopped queue of three songs: the queue's song is row 0, and the
+/// highlight is on row 2. `held` says whether the engine holds a source
+/// (after a Stop) or nothing played this session.
+fn stopped_queue(held: bool) -> Nokkvi {
+    let mut app = home_app();
+    app.main_window_id = Some(iced::window::Id::unique());
+    app.current_view = crate::View::Queue;
+    app.library.queue_songs = (0..3)
+        .map(|i| {
+            let mut song =
+                crate::test_helpers::make_queue_song(&format!("s{i}"), &format!("T{i}"), "A", "Al");
+            song.entry_id = i;
+            song
+        })
+        .collect();
+    app.scrobble.tracked_song_id = Some("s0".into());
+    app.queue_current.entry_id = Some(0);
+    drop(
+        app.update(Message::Queue(crate::views::QueueMessage::SlotList(
+            crate::widgets::SlotListPageMessage::SetOffset(2, iced::keyboard::Modifiers::default()),
+        ))),
+    );
+    assert_eq!(app.cold_start_entry_id(), Some(2), "row 2 is highlighted");
+    app.playback.engine_loaded = held;
+    app
+}
+
+/// After Stop the Play button, `nokkvi play` and MPRIS Play started the
+/// highlighted row, while Space, the tray and `play-pause` started the
+/// stopped song again. Every control starts the stopped song (the owner's
+/// call, 2026-12-12).
+#[test]
+fn after_stop_every_control_starts_the_stopped_song() {
+    for control in CONTROLS {
+        let mut app = stopped_queue(true);
+        press(&mut app, control);
+        assert!(
+            !app.suppress_next_auto_center,
+            "{control:?} started the highlighted row instead of the stopped song"
+        );
+        assert!(
+            app.toast.toasts.is_empty(),
+            "{control:?}: {:?}",
+            app.toast.toasts
+        );
+    }
+}
+
+/// With nothing played this session (the engine holds nothing) every
+/// control starts the highlighted row, as the Play button did.
+#[test]
+fn with_nothing_played_every_control_starts_the_highlighted_row() {
+    for control in CONTROLS {
+        let mut app = stopped_queue(false);
+        press(&mut app, control);
+        assert!(
+            app.suppress_next_auto_center,
+            "{control:?} did not start the highlighted row"
+        );
+    }
+}
+
+/// After a station was stopped the Play button started a queue song while
+/// radio mode stayed on (no `guard_play_action`). Every control starts the
+/// station again.
+#[test]
+fn after_stopping_a_station_every_control_starts_it_again() {
+    for control in CONTROLS {
+        let mut app = stopped_queue(true);
+        crate::test_helpers::seed_radio_playback(&mut app);
+        press(&mut app, control);
+        assert!(app.active_playback.is_radio(), "{control:?}");
+        assert!(
+            !app.suppress_next_auto_center,
+            "{control:?} started a queue row"
+        );
+        assert!(
+            app.toast.toasts.is_empty(),
+            "{control:?}: {:?}",
+            app.toast.toasts
+        );
+    }
+}
+
+/// A stopped station with an empty queue: Space and the tray said "Queue is
+/// empty" instead of starting the station.
+#[test]
+fn a_stopped_station_starts_again_with_an_empty_queue() {
+    for control in CONTROLS {
+        let mut app = home_app();
+        app.main_window_id = Some(iced::window::Id::unique());
+        crate::test_helpers::seed_radio_playback(&mut app);
+        app.playback.engine_loaded = true;
+        press(&mut app, control);
+        assert!(
+            app.toast.toasts.is_empty(),
+            "{control:?}: {:?}",
+            app.toast.toasts
+        );
+    }
+}
+
+/// Nothing to start: every control says the queue is empty.
+#[test]
+fn with_an_empty_queue_every_control_says_so() {
+    for control in CONTROLS {
+        let mut app = home_app();
+        app.main_window_id = Some(iced::window::Id::unique());
+        press(&mut app, control);
+        let toasts: Vec<&str> = app
+            .toast
+            .toasts
+            .iter()
+            .map(|t| t.message.as_str())
+            .collect();
+        assert_eq!(toasts, ["Queue is empty"], "{control:?}");
+    }
+}
