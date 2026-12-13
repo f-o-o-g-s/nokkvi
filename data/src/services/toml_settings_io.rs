@@ -441,6 +441,8 @@ impl SectionWrite<'_> {
                 }
                 if self.drop_empty && table.is_empty() {
                     doc.remove(self.name);
+                } else if let Some(section) = doc.get_mut(self.name) {
+                    hide_a_bare_header(section);
                 }
             }
             Some(_) | None => {
@@ -537,6 +539,8 @@ impl Patch {
                     )?;
                     if child.is_empty() && !self.verbose {
                         on_file.remove(key);
+                    } else if let Some(item) = on_file.get_mut(key) {
+                        hide_a_bare_header(item);
                     }
                 }
                 continue;
@@ -586,6 +590,28 @@ fn tidy_floats(value: toml::Value) -> toml::Value {
         | toml::Value::Integer(_)
         | toml::Value::Boolean(_)
         | toml::Value::Datetime(_)) => other,
+    }
+}
+
+/// Print no header for a table that holds only other tables and has no
+/// comment above it: a sparse save that empties `[visualizer]` around the
+/// old `[visualizer.bars.dark]` palette left two empty headers standing.
+/// `toml_edit` prints an implicit table's header again once it holds a value.
+fn hide_a_bare_header(item: &mut Item) {
+    let Item::Table(table) = item else {
+        return;
+    };
+    let only_tables = !table.is_empty()
+        && table
+            .iter()
+            .all(|(_, child)| child.is_table() || child.is_array_of_tables());
+    let commented = table
+        .decor()
+        .prefix()
+        .and_then(toml_edit::RawString::as_str)
+        .is_some_and(|prefix| prefix.contains('#'));
+    if only_tables && !commented {
+        table.set_implicit(true);
     }
 }
 
@@ -2099,6 +2125,30 @@ lastfm_username = \"me\"
                 "{text}"
             );
             assert!(text.contains("[visualizer.bars.dark]"), "{text}");
+        }
+
+        /// A table left holding only other tables prints no header of its own:
+        /// a reset over the old palettes leaves `[visualizer.bars.dark]`, not
+        /// an empty `[visualizer]` and `[visualizer.bars]` above it. A header
+        /// with a comment above it stays, comment and all.
+        #[test]
+        fn a_table_left_with_only_tables_prints_no_empty_header() {
+            let file = "[visualizer]\nopacity = 0.5\n\n[visualizer.bars]\nbar_width_max = 40\n\n[visualizer.bars.dark]\nborder_color = \"#1d2021\"\n";
+            let text = written(file, &VisualizerConfig::default(), false).to_string();
+            // The blank line is the palette header's own separator.
+            assert_eq!(
+                text.trim_start(),
+                "[visualizer.bars.dark]\nborder_color = \"#1d2021\"\n"
+            );
+
+            let text = written(
+                &format!("# mine\n{file}"),
+                &VisualizerConfig::default(),
+                false,
+            )
+            .to_string();
+            assert!(text.starts_with("# mine\n[visualizer]\n"), "{text}");
+            assert!(!text.contains("[visualizer.bars]\n"), "{text}");
         }
 
         /// `bars = 3` makes the whole section unreadable, so every setting in
