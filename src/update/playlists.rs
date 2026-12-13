@@ -422,13 +422,6 @@ impl Nokkvi {
                     )
                 });
             }
-            views::PlaylistsAction::PlayBatch(payload, force) => {
-                self.playlists_page
-                    .common
-                    .slot_list
-                    .clear_selection_indices_only();
-                return self.play_batch_task(payload, force);
-            }
             views::PlaylistsAction::PlaySelection(payload, force) => {
                 self.playlists_page
                     .common
@@ -436,15 +429,7 @@ impl Nokkvi {
                     .clear_selection_indices_only();
                 return self.play_selection_task(View::Playlists, payload, force);
             }
-            views::PlaylistsAction::AddBatchToMix(seeds) => {
-                return self.add_seeds_to_mix(seeds);
-            }
-            views::PlaylistsAction::InstantMix(request) => {
-                return self.start_instant_mix(request);
-            }
-            views::PlaylistsAction::AddBatchToQueue(payload) => {
-                return self.add_or_insert_batch_to_queue_task(payload);
-            }
+            views::PlaylistsAction::Row(action) => return self.handle_row_action(action),
             views::PlaylistsAction::ExpandPlaylist(playlist_id) => {
                 // Load tracks for the playlist and send them back to the view
                 let id = playlist_id.clone();
@@ -517,9 +502,6 @@ impl Nokkvi {
                     |p| p.rating,
                 );
                 return self.set_item_rating_task(item_id, kind, new_rating, current);
-            }
-            PlaylistsAction::AddBatchToPlaylist(payload) => {
-                return self.handle_add_batch_to_playlist(payload);
             }
             PlaylistsAction::RemoveTrackFromPlaylist {
                 playlist_id,
@@ -688,11 +670,6 @@ impl Nokkvi {
                     playlist_public,
                 }));
             }
-            PlaylistsAction::ShowInfo(item) => {
-                return self.update(Message::InfoModal(
-                    crate::widgets::info_modal::InfoModalMessage::Open(item),
-                ));
-            }
             PlaylistsAction::SetCustomArtwork(playlist_id, playlist_name) => {
                 return self.handle_set_playlist_artwork(playlist_id, playlist_name);
             }
@@ -742,7 +719,6 @@ impl Nokkvi {
             | views::PlaylistsAction::SortOrderChanged(_)
             | views::PlaylistsAction::RefreshViewData
             | views::PlaylistsAction::NavigateAndExpandArtist(_)
-            | views::PlaylistsAction::SimilarArtists(_)
             | views::PlaylistsAction::None => {}
         }
 

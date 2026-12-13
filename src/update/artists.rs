@@ -14,7 +14,7 @@ use tracing::debug;
 
 use crate::{
     Nokkvi, View,
-    app_message::{ArtworkMessage, FindMessage, Message, NavigationMessage},
+    app_message::{ArtworkMessage, Message, NavigationMessage},
     state::CENTRE_SETTLE,
     update::{ArtistsTarget, PagedLoad, Reload, components::RowItems},
     views::{self, ArtistsAction, ArtistsMessage, HasCommonAction},
@@ -802,13 +802,6 @@ impl Nokkvi {
                     )
                 });
             }
-            ArtistsAction::PlayBatch(payload, force) => {
-                self.artists_page
-                    .common
-                    .slot_list
-                    .clear_selection_indices_only();
-                return self.play_batch_task(payload, force);
-            }
             ArtistsAction::PlaySelection(payload, force) => {
                 self.artists_page
                     .common
@@ -816,9 +809,7 @@ impl Nokkvi {
                     .clear_selection_indices_only();
                 return self.play_selection_task(crate::View::Artists, payload, force);
             }
-            ArtistsAction::AddBatchToQueue(payload) => {
-                return self.add_or_insert_batch_to_queue_task(payload);
-            }
+            ArtistsAction::Row(action) => return self.handle_row_action(action),
             ArtistsAction::PlayAlbum(album_id, force) => {
                 let name = self
                     .artists_page
@@ -889,32 +880,6 @@ impl Nokkvi {
             ArtistsAction::ToggleStar(item_id, kind, star) => {
                 return self.toggle_star_with_revert_task(item_id, kind, star);
             }
-            ArtistsAction::AddBatchToMix(seeds) => {
-                return self.add_seeds_to_mix(seeds);
-            }
-            ArtistsAction::InstantMix(request) => {
-                return self.start_instant_mix(request);
-            }
-            ArtistsAction::AddBatchToPlaylist(payload) => {
-                return self.handle_add_batch_to_playlist(payload);
-            }
-            ArtistsAction::ShowInfo(item) => {
-                return self.update(Message::InfoModal(
-                    crate::widgets::info_modal::InfoModalMessage::Open(item),
-                ));
-            }
-            ArtistsAction::ShowAlbumInFolder(album_id) => {
-                return self.show_album_in_folder_task(album_id);
-            }
-            ArtistsAction::FindSimilar(id, seed_name) => {
-                return Task::done(Message::Find(FindMessage::Similar { id, seed_name }));
-            }
-            ArtistsAction::TopSongs(artist_name, artist_id) => {
-                return Task::done(Message::Find(FindMessage::TopSongs {
-                    artist_name,
-                    artist_id,
-                }));
-            }
             ArtistsAction::ColumnVisibilityChanged(col, value) => {
                 return self.persist_column_visibility(col, value);
             }
@@ -950,7 +915,6 @@ impl Nokkvi {
             | ArtistsAction::NavigateAndFilter(..)
             | ArtistsAction::NavigateAndExpandAlbum(_)
             | ArtistsAction::NavigateAndExpandArtist(_)
-            | ArtistsAction::SimilarArtists(_)
             | ArtistsAction::None => {}
         }
 

@@ -187,7 +187,7 @@ fn queue_menu_add_to_mix_seeds_the_crate() {
 
     let _ = app.handle_queue(crate::views::QueueMessage::ContextMenuAction(
         0,
-        crate::views::queue::QueueContextEntry::AddToMix,
+        crate::views::queue::QueueContextEntry::Library(LibraryContextEntry::AddToMix),
     ));
 
     assert_eq!(

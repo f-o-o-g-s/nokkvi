@@ -180,14 +180,12 @@ pub enum ArtistsMessage {
 #[derive(Debug, Clone)]
 pub enum ArtistsAction {
     PlayArtist(String, bool), // (artist_id, force_shuffle) - replace queue and play
-    /// Context-menu Shuffle Play: replace the queue with the clicked row, or
-    /// the selection it belongs to, and play it shuffled once (`true`).
-    PlayBatch(nokkvi_data::types::batch::BatchPayload, bool),
     /// Enter / Ctrl+Enter on a multi-selection: play it (`true` shuffles once,
     /// `false` honors `enter_shuffle`), or add it to the queue from the split
     /// view's library pane, like Enter on one row there.
     PlaySelection(nokkvi_data::types::batch::BatchPayload, bool),
-    AddBatchToQueue(nokkvi_data::types::batch::BatchPayload),
+    /// A row menu's entry, or Shift+A (`views::row_menu`).
+    Row(crate::views::RowAction),
     PlayAlbum(String, bool), // (album_id, force_shuffle) - play child album
     /// Set absolute rating on item (item_id, kind, rating)
     SetRating(String, ItemKind, usize),
@@ -205,17 +203,6 @@ pub enum ArtistsAction {
     SortModeChanged(crate::widgets::view_header::SortMode), // trigger reload
     SortOrderChanged(bool),                                 // trigger reload
     RefreshViewData,                                        // trigger reload
-    AddBatchToPlaylist(nokkvi_data::types::batch::BatchPayload),
-    /// Add the resolved selection to the Trawl crate as labeled seeds.
-    AddBatchToMix(Vec<nokkvi_data::types::trawl::TrawlSeed>),
-    ShowInfo(Box<nokkvi_data::types::info_modal::InfoModalItem>), // Open info modal
-    ShowAlbumInFolder(String), // album_id - fetch a song path and open containing folder
-    FindSimilar(String, String), // (entity_id, seed_name) - open similar tab
-    TopSongs(String, Option<String>), // (artist_name, artist_id) - open similar tab for top songs
-    /// The row's artist, for the Similar Artists modal (a row menu entry).
-    SimilarArtists(crate::views::ArtistRef),
-    /// A mix like the rows a row menu's Instant Mix resolved.
-    InstantMix(crate::app_message::MixRequest),
     CenterOnPlaying,
     NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter),
     ColumnVisibilityChanged(ArtistsColumn, bool),
@@ -234,7 +221,6 @@ pub enum ArtistsAction {
 super::impl_has_common_action!(ArtistsAction {
     NavigateAndExpandAlbum,
     NavigateAndExpandArtist,
-    SimilarArtists,
 });
 
 impl Default for ArtistsPage {

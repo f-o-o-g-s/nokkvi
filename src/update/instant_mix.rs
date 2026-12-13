@@ -471,7 +471,7 @@ impl Nokkvi {
                 let row = menu_row(&self.queue_page.common, total)?;
                 Message::Queue(QueueMessage::ContextMenuAction(
                     row,
-                    QueueContextEntry::InstantMix,
+                    QueueContextEntry::Library(MIX),
                 ))
             }
             View::Harbour => return self.harbour_mix_ask(),

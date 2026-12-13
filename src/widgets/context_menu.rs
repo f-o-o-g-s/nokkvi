@@ -68,6 +68,33 @@ pub enum LibraryContextEntry {
     AddAllFoundToPlaylist,
 }
 
+impl LibraryContextEntry {
+    /// Whether the entry acts on the selection the clicked row belongs to
+    /// (else on the clicked row alone). The selection is read once, and only
+    /// for these: reading it clears it (`SlotListPageState::menu_targets`),
+    /// so a single-row entry leaves the ticks alone.
+    pub(crate) fn takes_selection(self) -> bool {
+        match self {
+            Self::ShufflePlay
+            | Self::InstantMix
+            | Self::AddToQueue
+            | Self::AddToPlaylist
+            | Self::AddToMix => true,
+            Self::Separator
+            | Self::GetInfo
+            | Self::ShowInFolder
+            | Self::FindSimilar
+            | Self::TopSongs
+            | Self::SimilarArtists
+            | Self::RemoveFromPlaylist
+            // The Similar tab's whole-list entries take every result.
+            | Self::ReplaceQueueWithAllFound
+            | Self::AddAllFoundToQueue
+            | Self::AddAllFoundToPlaylist => false,
+        }
+    }
+}
+
 /// Join menu `groups` into one entry list with `separator` between them. A
 /// group left empty (an entry a flag hides) is skipped, so a menu never
 /// starts or ends with a divider and never shows two in a row.

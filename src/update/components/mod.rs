@@ -39,6 +39,7 @@ pub(crate) mod cover_job;
 pub(crate) mod custom_artwork;
 mod playing;
 mod row_activation;
+mod row_menu;
 // Canonical artwork-prefetch helpers live in the `artwork_prefetch` submodule
 // (the one path-reached unit here); re-exported so call sites keep using
 // `components::<fn>` unchanged.
@@ -830,11 +831,6 @@ impl Nokkvi {
                     },
                 ))))
             }
-            views::CommonViewAction::SimilarArtists(artist) => {
-                Some(Task::done(Message::SimilarArtistsModal(
-                    crate::widgets::similar_artists_modal::SimilarArtistsModalMessage::Open(artist),
-                )))
-            }
             views::CommonViewAction::None | views::CommonViewAction::ViewSpecific => None,
         }
     }
@@ -1209,14 +1205,16 @@ impl Nokkvi {
     ///
     /// Sibling of [`Self::add_or_insert_batch_to_queue_task`] for the
     /// queue-replacing batch shape: queue replacement + navigation, used by
-    /// the five library views' PlayBatch arms and Harbour. The queue is
-    /// being replaced, so the helper runs the play prologue itself
-    /// ([`Self::guard_play_action`] + [`Self::enter_new_playback_context`])
-    /// and uses `shell_task` + `Navigation::SwitchView(Queue)` on success.
+    /// the row menus' Shuffle Play, a multi-selection's Enter and Harbour.
+    /// The queue is being replaced, so the helper runs the play prologue
+    /// itself ([`Self::guard_play_action`] +
+    /// [`Self::enter_new_playback_context`]) and uses `shell_task` +
+    /// `Navigation::SwitchView(Queue)` on success.
     ///
-    /// Callers should clear their per-view `selected_indices` BEFORE invoking
-    /// this helper (selection state is per-view and not accessible from here).
-    /// Similar plays through [`Self::play_batch_in_place_task`] instead.
+    /// The selection is the caller's to clear (it is per-view): a row
+    /// menu's resolve already did, a multi-selection's Enter clears it in
+    /// the root handler. Similar's Replace Queue with All Found plays
+    /// through [`Self::play_batch_in_place_task`] instead.
     pub(crate) fn play_batch_task(
         &mut self,
         payload: nokkvi_data::types::batch::BatchPayload,

@@ -6,7 +6,7 @@ use tracing::debug;
 
 use crate::{
     Nokkvi, View,
-    app_message::{ArtworkMessage, CollageTarget, FindMessage, Message, NavigationMessage},
+    app_message::{ArtworkMessage, CollageTarget, Message, NavigationMessage},
     update::{GenresTarget, components::RowItems},
     views::{self, GenresAction, GenresMessage, HasCommonAction},
 };
@@ -204,13 +204,6 @@ impl Nokkvi {
                     )
                 });
             }
-            GenresAction::PlayBatch(payload, force) => {
-                self.genres_page
-                    .common
-                    .slot_list
-                    .clear_selection_indices_only();
-                return self.play_batch_task(payload, force);
-            }
             GenresAction::PlaySelection(payload, force) => {
                 self.genres_page
                     .common
@@ -218,9 +211,7 @@ impl Nokkvi {
                     .clear_selection_indices_only();
                 return self.play_selection_task(View::Genres, payload, force);
             }
-            GenresAction::AddBatchToQueue(payload) => {
-                return self.add_or_insert_batch_to_queue_task(payload);
-            }
+            GenresAction::Row(action) => return self.handle_row_action(action),
             GenresAction::PlayAlbum(album_id, force) => {
                 let name = self
                     .genres_page
@@ -344,26 +335,6 @@ impl Nokkvi {
             GenresAction::ToggleStar(item_id, kind, star) => {
                 return self.toggle_star_with_revert_task(item_id, kind, star);
             }
-            GenresAction::AddBatchToMix(seeds) => {
-                return self.add_seeds_to_mix(seeds);
-            }
-            GenresAction::InstantMix(request) => {
-                return self.start_instant_mix(request);
-            }
-            GenresAction::AddBatchToPlaylist(payload) => {
-                return self.handle_add_batch_to_playlist(payload);
-            }
-            GenresAction::FindSimilar(id, seed_name) => {
-                return Task::done(Message::Find(FindMessage::Similar { id, seed_name }));
-            }
-            GenresAction::ShowInfo(item) => {
-                return self.update(Message::InfoModal(
-                    crate::widgets::info_modal::InfoModalMessage::Open(item),
-                ));
-            }
-            GenresAction::ShowAlbumInFolder(album_id) => {
-                return self.show_album_in_folder_task(album_id);
-            }
             GenresAction::ColumnVisibilityChanged(col, value) => {
                 return self.persist_column_visibility(col, value);
             }
@@ -376,7 +347,6 @@ impl Nokkvi {
             | GenresAction::CenterOnPlaying
             | GenresAction::NavigateAndFilter(..)
             | GenresAction::NavigateAndExpandArtist(_)
-            | GenresAction::SimilarArtists(_)
             | GenresAction::NavigateAndExpandAlbum(_)
             | GenresAction::None => {}
         }

@@ -206,34 +206,6 @@ impl Nokkvi {
         )
     }
 
-    /// Fetch playlists from server and open the "Add to Playlist" dialog.
-    ///
-    /// Used by views when song IDs are already resolved (e.g., single song).
-    pub(crate) fn fetch_playlists_for_add_to_playlist(
-        &self,
-        song_ids: Vec<String>,
-    ) -> Task<Message> {
-        self.shell_task(
-            |shell| async move {
-                let service = shell.playlists_api().await?;
-                let library_ids = shell.active_library_ids_vec();
-                let (playlists, _) = service
-                    .load_playlists_with_libraries("name", "ASC", None, &library_ids)
-                    .await?;
-                // PRE-filter triples — the quick-add bypass must see smart
-                // rows (flagged) to refuse a smart default playlist.
-                Ok(nokkvi_data::services::api::playlists::playlist_add_target_triples(&playlists))
-            },
-            move |result: Result<Vec<(String, String, bool)>, anyhow::Error>| match result {
-                Ok(playlists) => Message::PlaylistsFetchedForAddToPlaylist(playlists, song_ids),
-                Err(e) => crate::update::components::playlists_fetch_failed_message(
-                    &e,
-                    "for the add-to-playlist dialog",
-                ),
-            },
-        )
-    }
-
     /// Handle Shift+↑ / Shift+↓: move the centered queue track up or down.
     /// Shares the same preconditions as drag reorder: Queue view,
     /// no active search. Reuses the `QueueAction::MoveItem` backend persist path.

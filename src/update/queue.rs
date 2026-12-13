@@ -13,9 +13,7 @@ use tracing::{debug, error, trace};
 use super::components::{ArtworkGate, duplicates_removed_text, queue_row_artwork_tasks};
 use crate::{
     Nokkvi, View,
-    app_message::{
-        ArtworkMessage, FindMessage, Message, NavigationMessage, PlaybackMessage, SplitViewMessage,
-    },
+    app_message::{ArtworkMessage, Message, NavigationMessage, PlaybackMessage, SplitViewMessage},
     views::{self, QueueAction, QueueMessage},
     widgets::{SlotListPageMessage, drag_column::DragEvent},
 };
@@ -678,12 +676,7 @@ impl Nokkvi {
             QueueAction::ShowToast(msg) => {
                 self.toast_info(msg);
             }
-            QueueAction::AddToMix(seeds) => {
-                return self.add_seeds_to_mix(seeds);
-            }
-            QueueAction::AddToPlaylist(song_ids) => {
-                return self.fetch_playlists_for_add_to_playlist(song_ids);
-            }
+            QueueAction::Row(action) => return self.handle_row_action(action),
             QueueAction::SaveAsPlaylist => {
                 if self.library.queue_songs.is_empty() {
                     self.toast_warn("Queue is empty");
@@ -772,62 +765,6 @@ impl Nokkvi {
             }
             QueueAction::OpenBrowsingPanel => {
                 return Task::done(Message::SplitView(SplitViewMessage::ToggleBrowsingPanel));
-            }
-            QueueAction::ShowInfo(index) => {
-                // Fresh-fetch by id (shared helper): QueueManager may hold
-                // stale Song structs persisted before newer fields existed.
-                let rows = filtered_owned
-                    .as_deref()
-                    .unwrap_or(&self.library.queue_songs);
-                if let Some(song_id) = rows.get(index).map(|s| s.id.clone()) {
-                    return self.song_info_fetch_task(song_id);
-                }
-            }
-            QueueAction::ShowInFolder(index) => {
-                let rows = filtered_owned
-                    .as_deref()
-                    .unwrap_or(&self.library.queue_songs);
-                if let Some(song_id) = rows.get(index).map(|s| s.id.clone()) {
-                    return self.show_song_in_folder_task(song_id);
-                }
-            }
-            QueueAction::FindSimilar(index) => {
-                let rows = filtered_owned
-                    .as_deref()
-                    .unwrap_or(&self.library.queue_songs);
-                if let Some(song) = rows.get(index) {
-                    return Task::done(Message::Find(FindMessage::Similar {
-                        id: song.id.clone(),
-                        seed_name: song.title.clone(),
-                    }));
-                }
-            }
-            QueueAction::InstantMix(request) => {
-                return self.start_instant_mix(request);
-            }
-            QueueAction::SimilarArtists(index) => {
-                let rows = filtered_owned
-                    .as_deref()
-                    .unwrap_or(&self.library.queue_songs);
-                let artist = rows
-                    .get(index)
-                    .map(|song| (song.artist_id.clone(), song.artist.clone()));
-                if let Some((artist_id, artist_name)) = artist {
-                    return self.open_similar_artists_modal(artist_id, artist_name);
-                }
-            }
-            QueueAction::TopSongs(index) => {
-                let rows = filtered_owned
-                    .as_deref()
-                    .unwrap_or(&self.library.queue_songs);
-                if let Some(song) = rows.get(index)
-                    && !song.artist.is_empty()
-                {
-                    return Task::done(Message::Find(FindMessage::TopSongs {
-                        artist_name: song.artist.clone(),
-                        artist_id: Some(song.artist_id.clone()),
-                    }));
-                }
             }
             QueueAction::EnterTheater => {
                 return Task::batch([cmd.map(Message::Queue), self.enter_theater()]);

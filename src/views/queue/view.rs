@@ -893,9 +893,12 @@ impl QueuePage {
             |e| match e {
                 SongListRowEvent::Slot(m) => QueueMessage::SlotList(m),
                 SongListRowEvent::Drag(d) => QueueMessage::DragReorder(d),
-                SongListRowEvent::TitleClick(i) => {
-                    QueueMessage::ContextMenuAction(i, QueueContextEntry::GetInfo)
-                }
+                SongListRowEvent::TitleClick(i) => QueueMessage::ContextMenuAction(
+                    i,
+                    QueueContextEntry::Library(
+                        crate::widgets::context_menu::LibraryContextEntry::GetInfo,
+                    ),
+                ),
                 SongListRowEvent::SetRating(i, s) => QueueMessage::ClickSetRating(i, s),
                 SongListRowEvent::ToggleLove(i) => QueueMessage::ClickToggleStar(i),
             },
@@ -915,7 +918,7 @@ impl QueuePage {
                 context_menu(
                     slot_button,
                     entries,
-                    move |entry, _length| match entry {
+                    move |entry, length| match entry {
                         QueueContextEntry::Play => menu_button(
                             Some("assets/icons/circle-play.svg"),
                             "Play",
@@ -925,14 +928,6 @@ impl QueuePage {
                             Some("assets/icons/list-end.svg"),
                             "Play Next",
                             QueueMessage::ContextMenuAction(item_idx, QueueContextEntry::PlayNext),
-                        ),
-                        QueueContextEntry::InstantMix => menu_button(
-                            Some(crate::widgets::context_menu::INSTANT_MIX_ICON),
-                            crate::widgets::context_menu::INSTANT_MIX_LABEL,
-                            QueueMessage::ContextMenuAction(
-                                item_idx,
-                                QueueContextEntry::InstantMix,
-                            ),
                         ),
                         QueueContextEntry::RemoveFromQueue => menu_button(
                             Some("assets/icons/trash-2.svg"),
@@ -951,19 +946,6 @@ impl QueuePage {
                             ),
                         ),
                         QueueContextEntry::Separator => menu_separator(),
-                        QueueContextEntry::AddToPlaylist => menu_button(
-                            Some("assets/icons/list-music.svg"),
-                            "Add to Playlist",
-                            QueueMessage::ContextMenuAction(
-                                item_idx,
-                                QueueContextEntry::AddToPlaylist,
-                            ),
-                        ),
-                        QueueContextEntry::AddToMix => menu_button(
-                            Some("assets/icons/anchor.svg"),
-                            "Add to Mix",
-                            QueueMessage::ContextMenuAction(item_idx, QueueContextEntry::AddToMix),
-                        ),
                         QueueContextEntry::SaveAsPlaylist => menu_button(
                             Some("assets/icons/list-music.svg"),
                             "Save Queue as Playlist",
@@ -980,40 +962,18 @@ impl QueuePage {
                                 QueueContextEntry::OpenBrowsingPanel,
                             ),
                         ),
-                        QueueContextEntry::GetInfo => menu_button(
-                            Some("assets/icons/info.svg"),
-                            "Get Info",
-                            QueueMessage::ContextMenuAction(item_idx, QueueContextEntry::GetInfo),
-                        ),
-                        QueueContextEntry::ShowInFolder => menu_button(
-                            Some("assets/icons/folder-open.svg"),
-                            "Show in File Manager",
-                            QueueMessage::ContextMenuAction(
-                                item_idx,
-                                QueueContextEntry::ShowInFolder,
-                            ),
-                        ),
-                        QueueContextEntry::FindSimilar => menu_button(
-                            Some("assets/icons/radar.svg"),
-                            "Find Similar",
-                            QueueMessage::ContextMenuAction(
-                                item_idx,
-                                QueueContextEntry::FindSimilar,
-                            ),
-                        ),
-                        QueueContextEntry::TopSongs => menu_button(
-                            Some(crate::widgets::context_menu::TOP_SONGS_ICON),
-                            "Top Songs",
-                            QueueMessage::ContextMenuAction(item_idx, QueueContextEntry::TopSongs),
-                        ),
-                        QueueContextEntry::SimilarArtists => menu_button(
-                            Some("assets/icons/compass.svg"),
-                            "Similar Artists",
-                            QueueMessage::ContextMenuAction(
-                                item_idx,
-                                QueueContextEntry::SimilarArtists,
-                            ),
-                        ),
+                        QueueContextEntry::Library(entry) => {
+                            crate::widgets::context_menu::library_entry_view(
+                                entry,
+                                length,
+                                move |entry| {
+                                    QueueMessage::ContextMenuAction(
+                                        item_idx,
+                                        QueueContextEntry::Library(entry),
+                                    )
+                                },
+                            )
+                        }
                     },
                     cm_open,
                     cm_position,

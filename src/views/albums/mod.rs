@@ -158,14 +158,12 @@ pub enum AlbumsMessage {
 #[derive(Debug, Clone)]
 pub enum AlbumsAction {
     PlayAlbum(String, bool), // (album_id, force_shuffle) - replace queue and play
-    /// Context-menu Shuffle Play: replace the queue with the clicked row, or
-    /// the selection it belongs to, and play it shuffled once (`true`).
-    PlayBatch(nokkvi_data::types::batch::BatchPayload, bool),
     /// Enter / Ctrl+Enter on a multi-selection: play it (`true` shuffles once,
     /// `false` honors `enter_shuffle`), or add it to the queue from the split
     /// view's library pane, like Enter on one row there.
     PlaySelection(nokkvi_data::types::batch::BatchPayload, bool),
-    AddBatchToQueue(nokkvi_data::types::batch::BatchPayload),
+    /// A row menu's entry, or Shift+A (`views::row_menu`).
+    Row(crate::views::RowAction),
     LoadLargeArtwork(String), // center_idx as string
     CenterOnPlaying,
     /// Expand album inline — root should load tracks (album_id)
@@ -181,22 +179,10 @@ pub enum AlbumsAction {
     SortModeChanged(crate::widgets::view_header::SortMode), // trigger reload
     SortOrderChanged(bool),                                 // trigger reload
     RefreshViewData,                                        // trigger reload
-    AddBatchToPlaylist(nokkvi_data::types::batch::BatchPayload),
-    /// Add the resolved selection to the Trawl crate as labeled seeds.
-    AddBatchToMix(Vec<nokkvi_data::types::trawl::TrawlSeed>),
-    ShowInfo(Box<nokkvi_data::types::info_modal::InfoModalItem>), // Open info modal
-    ShowInFolder(String), // album_id - fetch a song path and open containing folder
-    ShowSongInFolder(String), // song path - open containing folder directly (expansion child)
     RefreshArtwork(String), // album_id - refresh artwork from server
-    FindSimilar(String, String), // (entity_id, seed_name) - open similar tab
-    TopSongs(String, Option<String>), // (artist_name, artist_id) - open similar tab for top songs
     NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter), // Navigate to target view and filter
     NavigateAndExpandArtist(String), // artist_id - navigate to Artists and auto-expand
-    /// The row's artist, for the Similar Artists modal (a row menu entry).
-    SimilarArtists(crate::views::ArtistRef),
-    /// A mix like the rows a row menu's Instant Mix resolved.
-    InstantMix(crate::app_message::MixRequest),
-    NavigateAndExpandGenre(String), // genre name - navigate to Genres and auto-expand
+    NavigateAndExpandGenre(String),  // genre name - navigate to Genres and auto-expand
     ColumnVisibilityChanged(AlbumsColumn, bool),
     None,
 }
@@ -204,7 +190,6 @@ pub enum AlbumsAction {
 super::impl_has_common_action!(AlbumsAction {
     NavigateAndExpandArtist,
     NavigateAndExpandGenre,
-    SimilarArtists,
 });
 
 impl Default for AlbumsPage {

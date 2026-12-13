@@ -682,6 +682,23 @@ impl SlotListPageState {
         self.clear_multi_selection();
         indices
     }
+
+    /// The rows a row-menu click on `clicked_idx` acts on. An entry that
+    /// takes the selection (`LibraryContextEntry::takes_selection`) gets
+    /// [`Self::get_batch_target_indices`], which clears the selection; any
+    /// other entry acts on the clicked row alone, gets nothing here, and the
+    /// ticks stay.
+    pub(crate) fn menu_targets(
+        &mut self,
+        clicked_idx: usize,
+        entry: crate::widgets::context_menu::LibraryContextEntry,
+    ) -> Vec<usize> {
+        if entry.takes_selection() {
+            self.get_batch_target_indices(clicked_idx)
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 #[cfg(test)]

@@ -7,30 +7,24 @@ use std::collections::HashSet;
 
 use iced::Task;
 use nokkvi_data::{
-    backend::{albums::AlbumUIViewData, artists::ArtistUIViewData},
+    backend::artists::ArtistUIViewData,
     types::{
         ItemKind,
         batch::{BatchItem, BatchPayload},
         discography::DiscographyGroup,
-        info_modal::InfoModalItem,
-        trawl::TrawlSeed,
     },
 };
 
 use super::{
-    super::expansion::SlotListEntry, ArtistsAction, ArtistsMessage, ArtistsPage, DiscographyRow,
-    discography,
+    super::{
+        expansion::SlotListEntry,
+        row_menu::{MenuRow, row_action},
+    },
+    ArtistsAction, ArtistsMessage, ArtistsPage, DiscographyRow, discography,
 };
 use crate::widgets::context_menu::LibraryContextEntry;
 
 type ArtistsRow<'a> = SlotListEntry<&'a ArtistUIViewData, &'a DiscographyRow>;
-
-/// What a batch action takes from the rows it was given: an artist, or an
-/// album. A section header stands for its albums, so it never appears here.
-enum BatchTarget<'a> {
-    Artist(&'a ArtistUIViewData),
-    Album(&'a AlbumUIViewData),
-}
 
 /// What folded or unfolded a section: Shift+Enter on the focused header, or
 /// a click on a header's chevron.
@@ -41,29 +35,42 @@ enum FoldBy {
 }
 
 impl ArtistsPage {
+    /// What a row is, for its menu.
+    fn menu_row(row: ArtistsRow<'_>) -> MenuRow<'_> {
+        match row {
+            SlotListEntry::Parent(artist) => MenuRow::Artist(artist),
+            SlotListEntry::Child(DiscographyRow::Album(album), _) => MenuRow::Album {
+                album,
+                track_path: None,
+            },
+            SlotListEntry::Child(DiscographyRow::Section(_), _) => MenuRow::Section,
+        }
+    }
+
     /// What `rows` stand for in a play / queue / playlist / mix batch, in
     /// display order. A section header stands for the albums of its section
     /// (folded or not), and an album reached twice, as its own row and under
     /// its header, counts once.
-    fn batch_targets<'a>(
-        &'a self,
-        rows: impl Iterator<Item = ArtistsRow<'a>>,
-    ) -> Vec<BatchTarget<'a>> {
+    fn batch_rows<'a>(&'a self, rows: impl Iterator<Item = ArtistsRow<'a>>) -> Vec<MenuRow<'a>> {
         let mut seen_albums: HashSet<&str> = HashSet::new();
         let mut targets = Vec::new();
+        let album_row = |album| MenuRow::Album {
+            album,
+            track_path: None,
+        };
         for row in rows {
             match row {
-                SlotListEntry::Parent(artist) => targets.push(BatchTarget::Artist(artist)),
+                SlotListEntry::Parent(artist) => targets.push(MenuRow::Artist(artist)),
                 SlotListEntry::Child(DiscographyRow::Album(album), _) => {
                     if seen_albums.insert(&album.id) {
-                        targets.push(BatchTarget::Album(album));
+                        targets.push(album_row(album));
                     }
                 }
                 SlotListEntry::Child(DiscographyRow::Section(header), _) => {
                     let rows = &self.expansion.children;
                     for album in discography::albums_of_group(rows, header.group) {
                         if seen_albums.insert(&album.id) {
-                            targets.push(BatchTarget::Album(album));
+                            targets.push(album_row(album));
                         }
                     }
                 }
@@ -72,31 +79,11 @@ impl ArtistsPage {
         targets
     }
 
-    /// The batch `rows` stand for (see [`Self::batch_targets`]).
+    /// The batch `rows` stand for (see [`Self::batch_rows`]).
     fn batch_payload<'a>(&'a self, rows: impl Iterator<Item = ArtistsRow<'a>>) -> BatchPayload {
-        self.batch_targets(rows)
+        self.batch_rows(rows)
             .into_iter()
-            .map(|target| match target {
-                BatchTarget::Artist(artist) => BatchItem::Artist(artist.id.clone()),
-                BatchTarget::Album(album) => BatchItem::Album(album.id.clone()),
-            })
-            .collect()
-    }
-
-    /// The Trawl seeds `rows` add to the crate (see [`Self::batch_targets`]).
-    fn trawl_seeds<'a>(&'a self, rows: impl Iterator<Item = ArtistsRow<'a>>) -> Vec<TrawlSeed> {
-        self.batch_targets(rows)
-            .into_iter()
-            .map(|target| match target {
-                BatchTarget::Artist(artist) => {
-                    TrawlSeed::from_artist(artist.id.clone(), artist.name.clone())
-                }
-                BatchTarget::Album(album) => TrawlSeed::from_album(
-                    album.id.clone(),
-                    album.name.clone(),
-                    album.artist.clone(),
-                ),
-            })
+            .filter_map(MenuRow::batch_item)
             .collect()
     }
 
@@ -151,104 +138,21 @@ impl ArtistsPage {
         }
     }
 
-    /// The batch a row-menu entry acts on: the selection when the clicked
-    /// row is part of it, else the clicked row alone (clears the selection).
-    fn menu_payload(&mut self, clicked_idx: usize, artists: &[ArtistUIViewData]) -> BatchPayload {
-        let targets = self.common.get_batch_target_indices(clicked_idx);
-        self.batch_payload(self.expansion.rows_at(targets, artists, |a| &a.id))
-    }
-
-    /// [`Self::menu_payload`] as Trawl seeds.
-    fn menu_seeds(&mut self, clicked_idx: usize, artists: &[ArtistUIViewData]) -> Vec<TrawlSeed> {
-        let targets = self.common.get_batch_target_indices(clicked_idx);
-        self.trawl_seeds(self.expansion.rows_at(targets, artists, |a| &a.id))
-    }
-
-    /// Resolve a row-menu click on flattened row `clicked_idx`. Batch entries
-    /// act on the selection when the clicked row is part of it; the rest act
-    /// on the clicked row alone.
+    /// Resolve a row-menu click on flattened row `clicked_idx`
+    /// (`views::row_menu`). A section header's batch is its albums.
     fn context_menu_action(
         &mut self,
         clicked_idx: usize,
         entry: LibraryContextEntry,
         artists: &[ArtistUIViewData],
     ) -> ArtistsAction {
-        use LibraryContextEntry as Entry;
-        let row = self.expansion.get_entry_at(clicked_idx, artists, |a| &a.id);
-        match (entry, row) {
-            (Entry::ShufflePlay, _) => {
-                ArtistsAction::PlayBatch(self.menu_payload(clicked_idx, artists), true)
-            }
-            (Entry::AddToQueue, _) => {
-                ArtistsAction::AddBatchToQueue(self.menu_payload(clicked_idx, artists))
-            }
-            (Entry::AddToPlaylist, _) => {
-                ArtistsAction::AddBatchToPlaylist(self.menu_payload(clicked_idx, artists))
-            }
-            (Entry::AddToMix, _) => {
-                ArtistsAction::AddBatchToMix(self.menu_seeds(clicked_idx, artists))
-            }
-            (Entry::InstantMix, _) => {
-                crate::app_message::MixRequest::from_seeds(self.menu_seeds(clicked_idx, artists))
-                    .map_or(ArtistsAction::None, ArtistsAction::InstantMix)
-            }
-            (Entry::GetInfo, Some(SlotListEntry::Parent(artist))) => {
-                ArtistsAction::ShowInfo(Box::new(InfoModalItem::from_artist_view_data(artist)))
-            }
-            (Entry::GetInfo, Some(SlotListEntry::Child(DiscographyRow::Album(album), _))) => {
-                ArtistsAction::ShowInfo(Box::new(InfoModalItem::from_album_view_data(album, None)))
-            }
-            (Entry::ShowInFolder, Some(SlotListEntry::Child(DiscographyRow::Album(album), _))) => {
-                ArtistsAction::ShowAlbumInFolder(album.id.clone())
-            }
-            (Entry::FindSimilar, Some(SlotListEntry::Parent(artist))) => {
-                ArtistsAction::FindSimilar(artist.id.clone(), artist.name.clone())
-            }
-            (Entry::FindSimilar, Some(SlotListEntry::Child(DiscographyRow::Album(album), _))) => {
-                ArtistsAction::FindSimilar(album.id.clone(), album.name.clone())
-            }
-            (Entry::TopSongs, Some(SlotListEntry::Parent(artist))) => {
-                ArtistsAction::TopSongs(artist.name.clone(), Some(artist.id.clone()))
-            }
-            (Entry::SimilarArtists, Some(SlotListEntry::Parent(artist))) => {
-                ArtistsAction::SimilarArtists(crate::views::ArtistRef::new(
-                    &artist.id,
-                    &artist.name,
-                ))
-            }
-            (
-                Entry::SimilarArtists,
-                Some(SlotListEntry::Child(DiscographyRow::Album(album), _)),
-            ) => ArtistsAction::SimilarArtists(crate::views::ArtistRef::new(
-                &album.artist_id,
-                &album.artist,
-            )),
-            // An artist has no folder of its own, album rows don't offer Top
-            // Songs, and a section header offers only the batch entries; the
-            // rest are other views' entries.
-            (Entry::ShowInFolder, Some(SlotListEntry::Parent(_)))
-            | (Entry::TopSongs, Some(SlotListEntry::Child(..)))
-            | (
-                Entry::GetInfo | Entry::ShowInFolder | Entry::FindSimilar | Entry::SimilarArtists,
-                Some(SlotListEntry::Child(DiscographyRow::Section(_), _)),
-            )
-            | (
-                Entry::GetInfo
-                | Entry::ShowInFolder
-                | Entry::FindSimilar
-                | Entry::TopSongs
-                | Entry::SimilarArtists,
-                None,
-            )
-            | (
-                Entry::Separator
-                | Entry::RemoveFromPlaylist
-                | Entry::ReplaceQueueWithAllFound
-                | Entry::AddAllFoundToQueue
-                | Entry::AddAllFoundToPlaylist,
-                _,
-            ) => ArtistsAction::None,
-        }
+        let targets = self.common.menu_targets(clicked_idx, entry);
+        let Some(row) = self.expansion.get_entry_at(clicked_idx, artists, |a| &a.id) else {
+            return ArtistsAction::None;
+        };
+        let targets = self.batch_rows(self.expansion.rows_at(targets, artists, |a| &a.id));
+        row_action(entry, Self::menu_row(row), &targets)
+            .map_or(ArtistsAction::None, ArtistsAction::Row)
     }
 
     /// Update internal state and return actions for root
@@ -319,7 +223,7 @@ impl ArtistsPage {
             },
             batch: |rows| self.batch_payload(rows),
             play_selection: ArtistsAction::PlaySelection,
-            add_to_queue: ArtistsAction::AddBatchToQueue,
+            row: ArtistsAction::Row,
             refresh: ArtistsAction::RefreshViewData,
             center_on_playing: ArtistsAction::CenterOnPlaying,
             none: ArtistsAction::None,

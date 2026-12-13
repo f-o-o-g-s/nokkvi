@@ -137,14 +137,12 @@ pub enum GenresMessage {
 #[derive(Debug, Clone)]
 pub enum GenresAction {
     PlayGenre(nokkvi_data::types::genre::GenreRef, bool), // (genre, force_shuffle) - replace queue and play
-    /// Context-menu Shuffle Play: replace the queue with the clicked row, or
-    /// the selection it belongs to, and play it shuffled once (`true`).
-    PlayBatch(nokkvi_data::types::batch::BatchPayload, bool),
     /// Enter / Ctrl+Enter on a multi-selection: play it (`true` shuffles once,
     /// `false` honors `enter_shuffle`), or add it to the queue from the split
     /// view's library pane, like Enter on one row there.
     PlaySelection(nokkvi_data::types::batch::BatchPayload, bool),
-    AddBatchToQueue(nokkvi_data::types::batch::BatchPayload),
+    /// A row menu's entry, or Shift+A (`views::row_menu`).
+    Row(crate::views::RowAction),
     PlayAlbum(String, bool), // (album_id, force_shuffle) - play child album
     /// Expand genre inline — root should load albums (genre_id: the tag id
     /// from `/api/genre`, which is what the `genre_id` wire filter matches)
@@ -157,19 +155,9 @@ pub enum GenresAction {
     SortOrderChanged(bool), // trigger reload
     RefreshViewData,     // trigger reload
     ToggleStar(String, ItemKind, bool), // (item_id, kind, starred)
-    AddBatchToPlaylist(nokkvi_data::types::batch::BatchPayload),
-    /// Add the resolved selection to the Trawl crate as labeled seeds.
-    AddBatchToMix(Vec<nokkvi_data::types::trawl::TrawlSeed>),
-    FindSimilar(String, String), // (entity_id, seed_name) - open similar tab
-    ShowInfo(Box<nokkvi_data::types::info_modal::InfoModalItem>), // Open info modal
-    ShowAlbumInFolder(String),   // album_id - fetch a song path and open containing folder
     CenterOnPlaying,
     NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter),
     NavigateAndExpandArtist(String), // artist_id - navigate to Artists and auto-expand
-    /// The row's artist, for the Similar Artists modal (a row menu entry).
-    SimilarArtists(crate::views::ArtistRef),
-    /// A mix like the rows a row menu's Instant Mix resolved.
-    InstantMix(crate::app_message::MixRequest),
     /// Persist a column-visibility toggle change. Root forwards to the
     /// settings service so the new value survives across launches.
     ColumnVisibilityChanged(GenresColumn, bool),
@@ -179,7 +167,6 @@ pub enum GenresAction {
 super::impl_has_common_action!(GenresAction {
     NavigateAndExpandArtist,
     NavigateAndExpandAlbum,
-    SimilarArtists,
 });
 
 impl Default for GenresPage {

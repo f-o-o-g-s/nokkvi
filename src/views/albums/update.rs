@@ -6,140 +6,56 @@
 use iced::Task;
 use nokkvi_data::{
     backend::{albums::AlbumUIViewData, songs::SongUIViewData},
-    types::{ItemKind, batch::BatchItem, info_modal::InfoModalItem, trawl::TrawlSeed},
+    types::ItemKind,
 };
 
-use super::{super::expansion::SlotListEntry, AlbumsAction, AlbumsMessage, AlbumsPage};
+use super::{
+    super::{
+        expansion::SlotListEntry,
+        row_menu::{MenuRow, SongRow, row_action},
+    },
+    AlbumsAction, AlbumsMessage, AlbumsPage,
+};
 use crate::widgets::context_menu::LibraryContextEntry;
 
 type AlbumsRow<'a> = SlotListEntry<&'a AlbumUIViewData, &'a SongUIViewData>;
 
 impl AlbumsPage {
-    /// What a row stands for in a play / queue / playlist batch.
-    fn batch_item(row: AlbumsRow<'_>) -> BatchItem {
+    /// What a row is, for its menu and its batches. An expanded album
+    /// carries one of its tracks' paths, for Get Info's folder.
+    fn menu_row<'a>(&'a self, row: AlbumsRow<'a>) -> MenuRow<'a> {
         match row {
-            SlotListEntry::Parent(album) => BatchItem::Album(album.id.clone()),
-            SlotListEntry::Child(song, _) => BatchItem::Song(Box::new(song.clone().into())),
+            SlotListEntry::Parent(album) => MenuRow::Album {
+                album,
+                track_path: self
+                    .expansion
+                    .children_of(&album.id)
+                    .first()
+                    .map(|song| song.path.as_str()),
+            },
+            SlotListEntry::Child(song, _) => MenuRow::Song(SongRow::Library(song)),
         }
     }
 
-    /// The Trawl seed a row adds to the crate.
-    fn trawl_seed(row: AlbumsRow<'_>) -> TrawlSeed {
-        match row {
-            SlotListEntry::Parent(album) => {
-                TrawlSeed::from_album(album.id.clone(), album.name.clone(), album.artist.clone())
-            }
-            SlotListEntry::Child(song, _) => TrawlSeed::from_song(song.clone().into()),
-        }
-    }
-
-    /// The rows a batch menu entry acts on: the selection when the clicked
-    /// row is part of it, else the clicked row alone (clears the selection).
-    fn menu_targets<'a>(
-        &'a mut self,
-        clicked_idx: usize,
-        albums: &'a [AlbumUIViewData],
-    ) -> impl Iterator<Item = AlbumsRow<'a>> + 'a {
-        let targets = self.common.get_batch_target_indices(clicked_idx);
-        self.expansion.rows_at(targets, albums, |a| &a.id)
-    }
-
-    /// Resolve a row-menu click on flattened row `clicked_idx`. Batch entries
-    /// act on the selection when the clicked row is part of it; the rest act
-    /// on the clicked row alone.
+    /// Resolve a row-menu click on flattened row `clicked_idx`
+    /// (`views::row_menu`).
     fn context_menu_action(
         &mut self,
         clicked_idx: usize,
         entry: LibraryContextEntry,
         albums: &[AlbumUIViewData],
     ) -> AlbumsAction {
-        use LibraryContextEntry as Entry;
-        let row = self.expansion.get_entry_at(clicked_idx, albums, |a| &a.id);
-        match (entry, row) {
-            (Entry::ShufflePlay, _) => AlbumsAction::PlayBatch(
-                self.menu_targets(clicked_idx, albums)
-                    .map(Self::batch_item)
-                    .collect(),
-                true,
-            ),
-            (Entry::AddToQueue, _) => AlbumsAction::AddBatchToQueue(
-                self.menu_targets(clicked_idx, albums)
-                    .map(Self::batch_item)
-                    .collect(),
-            ),
-            (Entry::AddToPlaylist, _) => AlbumsAction::AddBatchToPlaylist(
-                self.menu_targets(clicked_idx, albums)
-                    .map(Self::batch_item)
-                    .collect(),
-            ),
-            (Entry::AddToMix, _) => AlbumsAction::AddBatchToMix(
-                self.menu_targets(clicked_idx, albums)
-                    .map(Self::trawl_seed)
-                    .collect(),
-            ),
-            (Entry::InstantMix, _) => crate::app_message::MixRequest::from_seeds(
-                self.menu_targets(clicked_idx, albums)
-                    .map(Self::trawl_seed)
-                    .collect(),
-            )
-            .map_or(AlbumsAction::None, AlbumsAction::InstantMix),
-            (Entry::GetInfo, Some(SlotListEntry::Parent(album))) => {
-                AlbumsAction::ShowInfo(Box::new(self.album_info_item(album)))
-            }
-            (Entry::GetInfo, Some(SlotListEntry::Child(song, _))) => {
-                AlbumsAction::ShowInfo(Box::new(InfoModalItem::from_song_view_data(song)))
-            }
-            (Entry::ShowInFolder, Some(SlotListEntry::Parent(album))) => {
-                AlbumsAction::ShowInFolder(album.id.clone())
-            }
-            (Entry::ShowInFolder, Some(SlotListEntry::Child(song, _))) => {
-                AlbumsAction::ShowSongInFolder(song.path.clone())
-            }
-            (Entry::FindSimilar, Some(SlotListEntry::Parent(album))) => {
-                AlbumsAction::FindSimilar(album.id.clone(), album.name.clone())
-            }
-            (Entry::FindSimilar, Some(SlotListEntry::Child(song, _))) => {
-                AlbumsAction::FindSimilar(song.id.clone(), song.title.clone())
-            }
-            // Like the Songs view: a track without an artist has no top songs.
-            (Entry::TopSongs, Some(SlotListEntry::Child(song, _))) => {
-                if song.artist.is_empty() {
-                    AlbumsAction::None
-                } else {
-                    AlbumsAction::TopSongs(song.artist.clone(), song.artist_id.clone())
-                }
-            }
-            (Entry::SimilarArtists, Some(SlotListEntry::Parent(album))) => {
-                AlbumsAction::SimilarArtists(crate::views::ArtistRef::new(
-                    &album.artist_id,
-                    &album.artist,
-                ))
-            }
-            (Entry::SimilarArtists, Some(SlotListEntry::Child(song, _))) => {
-                AlbumsAction::SimilarArtists(crate::views::ArtistRef::of_song(
-                    song.artist_id.as_ref(),
-                    &song.artist,
-                ))
-            }
-            // Album rows don't offer Top Songs; the rest are other views' entries.
-            (Entry::TopSongs, Some(SlotListEntry::Parent(_)))
-            | (
-                Entry::GetInfo
-                | Entry::ShowInFolder
-                | Entry::FindSimilar
-                | Entry::TopSongs
-                | Entry::SimilarArtists,
-                None,
-            )
-            | (
-                Entry::Separator
-                | Entry::RemoveFromPlaylist
-                | Entry::ReplaceQueueWithAllFound
-                | Entry::AddAllFoundToQueue
-                | Entry::AddAllFoundToPlaylist,
-                _,
-            ) => AlbumsAction::None,
-        }
+        let targets = self.common.menu_targets(clicked_idx, entry);
+        let Some(row) = self.expansion.get_entry_at(clicked_idx, albums, |a| &a.id) else {
+            return AlbumsAction::None;
+        };
+        let targets: Vec<MenuRow<'_>> = self
+            .expansion
+            .rows_at(targets, albums, |a| &a.id)
+            .map(|row| self.menu_row(row))
+            .collect();
+        row_action(entry, self.menu_row(row), &targets)
+            .map_or(AlbumsAction::None, AlbumsAction::Row)
     }
 
     /// Update internal state and return actions for root
@@ -175,9 +91,9 @@ impl AlbumsPage {
                     force,
                 ),
             },
-            batch: |rows| rows.map(Self::batch_item).collect(),
+            batch: |rows| rows.filter_map(|row| self.menu_row(row).batch_item()).collect(),
             play_selection: AlbumsAction::PlaySelection,
-            add_to_queue: AlbumsAction::AddBatchToQueue,
+            row: AlbumsAction::Row,
             refresh: AlbumsAction::RefreshViewData,
             center_on_playing: AlbumsAction::CenterOnPlaying,
             none: AlbumsAction::None,

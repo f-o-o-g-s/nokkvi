@@ -32,8 +32,14 @@ use crate::{
         queue::QueueContextEntry,
         song_list_pane::{SongListPaneParams, SongListRowEvent, song_list_pane},
     },
-    widgets::{self, hover_overlay::HoverOverlay, text_field::text_field},
+    widgets::{
+        self, context_menu::LibraryContextEntry, hover_overlay::HoverOverlay,
+        text_field::text_field,
+    },
 };
+
+/// Get Info, the one shared row-menu entry the editor's rows offer.
+const GET_INFO: QueueContextEntry = QueueContextEntry::Library(LibraryContextEntry::GetInfo);
 
 /// Height of the editor's edit-bar header (eyebrow over the name + comment
 /// inputs, with the public/de-dupe/save/discard actions). Sized to sit comfortably
@@ -219,9 +225,7 @@ impl PlaylistEditorState {
                 SongListRowEvent::Drag(d) => EditorMessage::DragReorder(d),
                 SongListRowEvent::TitleClick(i)
                 | SongListRowEvent::SetRating(i, _)
-                | SongListRowEvent::ToggleLove(i) => {
-                    EditorMessage::ContextMenuAction(i, QueueContextEntry::GetInfo)
-                }
+                | SongListRowEvent::ToggleLove(i) => EditorMessage::ContextMenuAction(i, GET_INFO),
             },
             // Navigation away from the editor is not offered while editing:
             // the artist, album and genre are plain text.
@@ -237,7 +241,7 @@ impl PlaylistEditorState {
                 // shared menu chrome applies; the editor's handler interprets
                 // RemoveFromQueue as "remove from playlist" (Phase 4).
                 let entries = vec![
-                    QueueContextEntry::GetInfo,
+                    GET_INFO,
                     QueueContextEntry::Separator,
                     QueueContextEntry::RemoveFromQueue,
                     QueueContextEntry::RemoveDuplicates,
@@ -248,10 +252,10 @@ impl PlaylistEditorState {
                     slot_button,
                     entries,
                     move |entry, _length| match entry {
-                        QueueContextEntry::GetInfo => menu_button(
+                        QueueContextEntry::Library(LibraryContextEntry::GetInfo) => menu_button(
                             Some("assets/icons/info.svg"),
                             "Get Info",
-                            EditorMessage::ContextMenuAction(item_idx, QueueContextEntry::GetInfo),
+                            EditorMessage::ContextMenuAction(item_idx, GET_INFO),
                         ),
                         QueueContextEntry::RemoveFromQueue => menu_button(
                             Some("assets/icons/trash-2.svg"),

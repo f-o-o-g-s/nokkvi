@@ -242,25 +242,16 @@ pub struct QueueViewData<'a> {
 pub enum QueueContextEntry {
     Play,
     PlayNext,
-    /// A mix like this row's song (or the selection, as one mix) replaces
-    /// the queue: `update/instant_mix.rs`.
-    InstantMix,
     Separator,
     RemoveFromQueue,
     /// Remove every later copy of a song from the whole queue (or, in the
     /// playlist editor, the whole buffer), whatever row was clicked.
     RemoveDuplicates,
-    AddToPlaylist,
-    /// Add the selection to the Trawl crate as song seeds.
-    AddToMix,
     SaveAsPlaylist,
     OpenBrowsingPanel,
-    GetInfo,
-    ShowInFolder,
-    FindSimilar,
-    TopSongs,
-    /// The row's artist's similar artists (ListenBrainz), in a modal.
-    SimilarArtists,
+    /// An entry every library row menu shares (Instant Mix, the adds, the
+    /// panels, Get Info): drawn and resolved as there (`views::row_menu`).
+    Library(crate::widgets::context_menu::LibraryContextEntry),
 }
 
 /// A queue row's menu, grouped like the library row menus: what plays now,
@@ -268,28 +259,31 @@ pub enum QueueContextEntry {
 /// last the Library Browser, which is about the view. Remove Duplicates and
 /// Save Queue as Playlist act on the whole queue, not the row.
 pub(crate) fn queue_row_entries() -> Vec<QueueContextEntry> {
+    use QueueContextEntry::Library;
+
+    use crate::widgets::context_menu::LibraryContextEntry as Entry;
     crate::widgets::context_menu::join_groups(
         &[
             &[
                 QueueContextEntry::Play,
                 QueueContextEntry::PlayNext,
-                QueueContextEntry::InstantMix,
+                Library(Entry::InstantMix),
             ],
             &[
                 QueueContextEntry::RemoveFromQueue,
                 QueueContextEntry::RemoveDuplicates,
             ],
             &[
-                QueueContextEntry::AddToPlaylist,
-                QueueContextEntry::AddToMix,
+                Library(Entry::AddToPlaylist),
+                Library(Entry::AddToMix),
                 QueueContextEntry::SaveAsPlaylist,
             ],
             &[
-                QueueContextEntry::FindSimilar,
-                QueueContextEntry::TopSongs,
-                QueueContextEntry::SimilarArtists,
+                Library(Entry::FindSimilar),
+                Library(Entry::TopSongs),
+                Library(Entry::SimilarArtists),
             ],
-            &[QueueContextEntry::GetInfo, QueueContextEntry::ShowInFolder],
+            &[Library(Entry::GetInfo), Library(Entry::ShowInFolder)],
             &[QueueContextEntry::OpenBrowsingPanel],
         ],
         &QueueContextEntry::Separator,
@@ -421,23 +415,15 @@ pub enum QueueAction {
     /// referenced by per-row `entry_id` so a single duplicate row can be
     /// promoted without dragging the other duplicate with it.
     PlayNext(Vec<u64>),
-    ShowToast(String),          // informational toast (e.g. drag disabled reason)
-    SaveAsPlaylist,             // open dialog to save queue as new playlist
-    OpenBrowsingPanel,          // toggle the library browser panel
-    AddToPlaylist(Vec<String>), // song_ids - add to playlist dialog
-    /// Add the resolved selection to the Trawl crate as labeled song seeds.
-    AddToMix(Vec<nokkvi_data::types::trawl::TrawlSeed>),
+    ShowToast(String), // informational toast (e.g. drag disabled reason)
+    SaveAsPlaylist,    // open dialog to save queue as new playlist
+    OpenBrowsingPanel, // toggle the library browser panel
+    /// A row menu's shared entry (`views::row_menu`).
+    Row(crate::views::RowAction),
     EditPlaylist,           // enter edit mode from playlist context bar
-    ShowInfo(usize),        // Open info modal (queue index for full Song lookup)
-    ShowInFolder(usize),    // Open containing folder (queue index, path fetched via API)
     RefreshArtwork(String), // album_id - refresh artwork from server
     EnterTheater,           // enter Theater Mode from the now-playing cover
     Milkdrop(crate::app_message::MilkdropControl), // a MilkDrop preset control
-    FindSimilar(usize),     // Open Find Similar panel for queue index
-    TopSongs(usize),        // Open Top Songs panel for queue index
-    SimilarArtists(usize),  // Open the Similar Artists modal for the row's artist
-    /// A mix like the rows the menu's Instant Mix resolved.
-    InstantMix(crate::app_message::MixRequest),
     NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter), // Navigate to target view and filter
     NavigateAndExpandAlbum(String), // album_id - navigate to Albums and auto-expand
     NavigateAndExpandArtist(String), // artist_id - navigate to Artists and auto-expand

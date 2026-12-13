@@ -29,7 +29,9 @@ const ARTIST_ID: &str = "artist_s1";
 fn open_from_row(app: &mut Nokkvi) {
     let _ = app.update(Message::Queue(QueueMessage::ContextMenuAction(
         0,
-        QueueContextEntry::SimilarArtists,
+        QueueContextEntry::Library(
+            crate::widgets::context_menu::LibraryContextEntry::SimilarArtists,
+        ),
     )));
 }
 
@@ -377,15 +379,13 @@ fn a_row_without_an_artist_toasts() {
     );
 }
 
-/// A Songs row's menu entry hands the row's artist on; the modal's Open
-/// message, which the common route sends, opens it for that artist.
+/// A Songs row's menu entry hands the row's artist on, and the row action
+/// opens the modal for that artist.
 #[test]
 fn a_songs_row_menu_entry_opens_the_rows_artist() {
     use crate::{
-        views::{ArtistRef, SongsAction, SongsMessage},
-        widgets::{
-            context_menu::LibraryContextEntry, similar_artists_modal::SimilarArtistsModalMessage,
-        },
+        views::{ArtistRef, RowAction, SongsAction, SongsMessage},
+        widgets::context_menu::LibraryContextEntry,
     };
 
     let mut app = test_app();
@@ -396,14 +396,12 @@ fn a_songs_row_menu_entry_opens_the_rows_artist() {
         SongsMessage::ContextMenuAction(0, LibraryContextEntry::SimilarArtists),
         &songs,
     );
-    let SongsAction::SimilarArtists(artist) = action else {
+    let SongsAction::Row(RowAction::SimilarArtists(artist)) = action else {
         panic!("the entry hands the artist on, got {action:?}");
     };
     assert_eq!(artist, ArtistRef::new("ar-muse", "Muse"));
 
-    let _ = app.update(Message::SimilarArtistsModal(
-        SimilarArtistsModalMessage::Open(artist),
-    ));
+    let _ = app.handle_row_action(RowAction::SimilarArtists(artist));
     assert_eq!(
         opened_for(&app),
         Some(("ar-muse".to_string(), "Muse".to_string()))

@@ -6,227 +6,125 @@
 use iced::Task;
 use nokkvi_data::{
     backend::{playlists::PlaylistUIViewData, songs::SongUIViewData},
-    types::{ItemKind, batch::BatchItem, info_modal::InfoModalItem, trawl::TrawlSeed},
+    types::ItemKind,
 };
 
 use super::{
-    super::expansion::SlotListEntry, PlaylistContextEntry, PlaylistsAction, PlaylistsMessage,
-    PlaylistsPage,
+    super::{
+        expansion::SlotListEntry,
+        row_menu::{MenuRow, SongRow, row_action},
+    },
+    PlaylistContextEntry, PlaylistsAction, PlaylistsMessage, PlaylistsPage,
 };
 use crate::widgets::context_menu::LibraryContextEntry;
 
 type PlaylistsRow<'a> = SlotListEntry<&'a PlaylistUIViewData, &'a SongUIViewData>;
 
 impl PlaylistsPage {
-    /// What a row stands for in a play / queue / playlist batch.
-    fn batch_item(row: PlaylistsRow<'_>) -> BatchItem {
+    /// What a row is, for its menu and its batches.
+    fn menu_row(row: PlaylistsRow<'_>) -> MenuRow<'_> {
         match row {
-            SlotListEntry::Parent(playlist) => BatchItem::Playlist(playlist.id.clone()),
-            SlotListEntry::Child(song, _) => BatchItem::Song(Box::new(song.clone().into())),
+            SlotListEntry::Parent(playlist) => MenuRow::Playlist(playlist),
+            SlotListEntry::Child(song, _) => MenuRow::Song(SongRow::Library(song)),
         }
     }
 
-    /// The Trawl seed a row adds to the crate.
-    fn trawl_seed(row: PlaylistsRow<'_>) -> TrawlSeed {
-        match row {
-            SlotListEntry::Parent(playlist) => TrawlSeed::from_playlist(
-                playlist.id.clone(),
-                playlist.name.clone(),
-                playlist.song_count,
-            ),
-            SlotListEntry::Child(song, _) => TrawlSeed::from_song(song.clone().into()),
-        }
-    }
-
-    /// The rows a batch menu entry acts on: the selection when the clicked
-    /// row is part of it, else the clicked row alone (clears the selection).
-    fn menu_targets<'a>(
-        &'a mut self,
+    /// Resolve a library entry clicked on flattened row `clicked_idx`, in a
+    /// track row's menu or a playlist row's (`views::row_menu`).
+    fn library_menu_action(
+        &mut self,
         clicked_idx: usize,
-        playlists: &'a [PlaylistUIViewData],
-    ) -> impl Iterator<Item = PlaylistsRow<'a>> + 'a {
-        let targets = self.common.get_batch_target_indices(clicked_idx);
-        self.expansion.rows_at(targets, playlists, |p| &p.id)
+        entry: LibraryContextEntry,
+        playlists: &[PlaylistUIViewData],
+    ) -> PlaylistsAction {
+        let targets = self.common.menu_targets(clicked_idx, entry);
+        let Some(row) = self
+            .expansion
+            .get_entry_at(clicked_idx, playlists, |p| &p.id)
+        else {
+            return PlaylistsAction::None;
+        };
+        let targets: Vec<MenuRow<'_>> = self
+            .expansion
+            .rows_at(targets, playlists, |p| &p.id)
+            .map(Self::menu_row)
+            .collect();
+        row_action(entry, Self::menu_row(row), &targets)
+            .map_or(PlaylistsAction::None, PlaylistsAction::Row)
     }
 
-    /// Resolve a click in an expanded track row's menu (the shared library
-    /// entries). Batch entries act on the selection when the clicked row is
-    /// part of it; the rest act on the clicked row alone.
+    /// Resolve a click in an expanded track row's menu: Remove from
+    /// Playlist is this view's own, the rest are the shared entries.
     fn track_menu_action(
         &mut self,
         clicked_idx: usize,
         entry: LibraryContextEntry,
         playlists: &[PlaylistUIViewData],
     ) -> PlaylistsAction {
-        use LibraryContextEntry as Entry;
-        let row = self
+        if !matches!(entry, LibraryContextEntry::RemoveFromPlaylist) {
+            return self.library_menu_action(clicked_idx, entry, playlists);
+        }
+        // Single-row and ordinal-addressed (never id-addressed: a playlist
+        // can hold the same song twice). Position is 1-based on the wire.
+        // Smart parents never offer the entry.
+        let Some(SlotListEntry::Child(song, playlist_id)) =
+            self.expansion
+                .get_entry_at(clicked_idx, playlists, |p| &p.id)
+        else {
+            return PlaylistsAction::None;
+        };
+        match self
             .expansion
-            .get_entry_at(clicked_idx, playlists, |p| &p.id);
-        match (entry, row) {
-            (Entry::ShufflePlay, _) => PlaylistsAction::PlayBatch(
-                self.menu_targets(clicked_idx, playlists)
-                    .map(Self::batch_item)
-                    .collect(),
-                true,
-            ),
-            (Entry::AddToQueue, _) => PlaylistsAction::AddBatchToQueue(
-                self.menu_targets(clicked_idx, playlists)
-                    .map(Self::batch_item)
-                    .collect(),
-            ),
-            (Entry::AddToPlaylist, _) => PlaylistsAction::AddBatchToPlaylist(
-                self.menu_targets(clicked_idx, playlists)
-                    .map(Self::batch_item)
-                    .collect(),
-            ),
-            (Entry::AddToMix, _) => PlaylistsAction::AddBatchToMix(
-                self.menu_targets(clicked_idx, playlists)
-                    .map(Self::trawl_seed)
-                    .collect(),
-            ),
-            (Entry::InstantMix, _) => crate::app_message::MixRequest::from_seeds(
-                self.menu_targets(clicked_idx, playlists)
-                    .map(Self::trawl_seed)
-                    .collect(),
-            )
-            .map_or(PlaylistsAction::None, PlaylistsAction::InstantMix),
-            (Entry::GetInfo, Some(SlotListEntry::Child(song, _))) => {
-                PlaylistsAction::ShowInfo(Box::new(InfoModalItem::from_song_view_data(song)))
-            }
-            // Single-row and ordinal-addressed (never id-addressed: a
-            // playlist can hold the same song twice). Position is 1-based on
-            // the wire. Smart parents never offer the entry.
-            (Entry::RemoveFromPlaylist, Some(SlotListEntry::Child(song, playlist_id))) => {
-                match self
-                    .expansion
-                    .child_ordinal_at(clicked_idx, playlists, |p| &p.id)
-                {
-                    Some(ordinal) => PlaylistsAction::RemoveTrackFromPlaylist {
-                        playlist_id,
-                        song_id: song.id.clone(),
-                        position: ordinal as u32 + 1,
-                    },
-                    None => PlaylistsAction::None,
-                }
-            }
-            (Entry::SimilarArtists, Some(SlotListEntry::Child(song, _))) => {
-                PlaylistsAction::SimilarArtists(crate::views::ArtistRef::of_song(
-                    song.artist_id.as_ref(),
-                    &song.artist,
-                ))
-            }
-            // Playlist rows use `playlist_menu_action`; track rows here offer
-            // neither a folder nor Find Similar / Top Songs, and the rest are
-            // other views' entries.
-            (
-                Entry::GetInfo | Entry::RemoveFromPlaylist | Entry::SimilarArtists,
-                Some(SlotListEntry::Parent(_)) | None,
-            )
-            | (
-                Entry::ShowInFolder
-                | Entry::FindSimilar
-                | Entry::TopSongs
-                | Entry::Separator
-                | Entry::ReplaceQueueWithAllFound
-                | Entry::AddAllFoundToQueue
-                | Entry::AddAllFoundToPlaylist,
-                _,
-            ) => PlaylistsAction::None,
+            .child_ordinal_at(clicked_idx, playlists, |p| &p.id)
+        {
+            Some(ordinal) => PlaylistsAction::RemoveTrackFromPlaylist {
+                playlist_id,
+                song_id: song.id.clone(),
+                position: ordinal as u32 + 1,
+            },
+            None => PlaylistsAction::None,
         }
     }
 
-    /// Resolve a click in a playlist row's menu. Instant Mix / Add to Queue /
-    /// Add to Mix act on the selection when the clicked row is part of it;
-    /// the rest act on the clicked playlist alone.
+    /// Resolve a click in a playlist row's menu: the shared library entries,
+    /// then this view's own.
     fn playlist_menu_action(
         &mut self,
         clicked_idx: usize,
         entry: PlaylistContextEntry,
         playlists: &[PlaylistUIViewData],
     ) -> PlaylistsAction {
-        use LibraryContextEntry as Entry;
         use PlaylistContextEntry as Pl;
-        let row = self
-            .expansion
-            .get_entry_at(clicked_idx, playlists, |p| &p.id);
-        match (entry, row) {
-            (Pl::Library(Entry::AddToQueue), _) => PlaylistsAction::AddBatchToQueue(
-                self.menu_targets(clicked_idx, playlists)
-                    .map(Self::batch_item)
-                    .collect(),
+        if let Pl::Library(entry) = entry {
+            return self.library_menu_action(clicked_idx, entry, playlists);
+        }
+        let Some(SlotListEntry::Parent(playlist)) =
+            self.expansion
+                .get_entry_at(clicked_idx, playlists, |p| &p.id)
+        else {
+            return PlaylistsAction::None;
+        };
+        match entry {
+            Pl::Delete => PlaylistsAction::DeletePlaylist(playlist.id.clone()),
+            Pl::Rename => PlaylistsAction::RenamePlaylist(playlist.id.clone()),
+            Pl::EditPlaylist => PlaylistsAction::EditPlaylist(
+                playlist.id.clone(),
+                playlist.name.clone(),
+                playlist.comment.clone(),
+                playlist.public,
             ),
-            (Pl::Library(Entry::AddToMix), _) => PlaylistsAction::AddBatchToMix(
-                self.menu_targets(clicked_idx, playlists)
-                    .map(Self::trawl_seed)
-                    .collect(),
-            ),
-            (Pl::Library(Entry::InstantMix), _) => crate::app_message::MixRequest::from_seeds(
-                self.menu_targets(clicked_idx, playlists)
-                    .map(Self::trawl_seed)
-                    .collect(),
-            )
-            .map_or(PlaylistsAction::None, PlaylistsAction::InstantMix),
-            (Pl::Library(Entry::GetInfo), Some(SlotListEntry::Parent(playlist))) => {
-                PlaylistsAction::ShowInfo(Box::new(InfoModalItem::from_playlist_view_data(
-                    playlist,
-                )))
-            }
-            (Pl::Delete, Some(SlotListEntry::Parent(playlist))) => {
-                PlaylistsAction::DeletePlaylist(playlist.id.clone())
-            }
-            (Pl::Rename, Some(SlotListEntry::Parent(playlist))) => {
-                PlaylistsAction::RenamePlaylist(playlist.id.clone())
-            }
-            (Pl::EditPlaylist, Some(SlotListEntry::Parent(playlist))) => {
-                PlaylistsAction::EditPlaylist(
-                    playlist.id.clone(),
-                    playlist.name.clone(),
-                    playlist.comment.clone(),
-                    playlist.public,
-                )
-            }
-            (Pl::EditRules, Some(SlotListEntry::Parent(playlist))) => {
-                PlaylistsAction::EditRules(playlist.id.clone())
-            }
-            (Pl::SetAsDefault, Some(SlotListEntry::Parent(playlist))) => {
+            Pl::EditRules => PlaylistsAction::EditRules(playlist.id.clone()),
+            Pl::SetAsDefault => {
                 PlaylistsAction::SetAsDefaultPlaylist(playlist.id.clone(), playlist.name.clone())
             }
-            (Pl::SetCustomArtwork, Some(SlotListEntry::Parent(playlist))) => {
+            Pl::SetCustomArtwork => {
                 PlaylistsAction::SetCustomArtwork(playlist.id.clone(), playlist.name.clone())
             }
-            (Pl::ResetArtwork, Some(SlotListEntry::Parent(playlist))) => {
+            Pl::ResetArtwork => {
                 PlaylistsAction::ResetCustomArtwork(playlist.id.clone(), playlist.name.clone())
             }
-            // Only playlist rows carry this menu, and it offers no other
-            // library entries.
-            (
-                Pl::Library(Entry::GetInfo)
-                | Pl::Delete
-                | Pl::Rename
-                | Pl::EditPlaylist
-                | Pl::EditRules
-                | Pl::SetAsDefault
-                | Pl::SetCustomArtwork
-                | Pl::ResetArtwork,
-                Some(SlotListEntry::Child(..)) | None,
-            )
-            | (
-                Pl::Library(
-                    Entry::ShufflePlay
-                    | Entry::AddToPlaylist
-                    | Entry::Separator
-                    | Entry::ShowInFolder
-                    | Entry::FindSimilar
-                    | Entry::TopSongs
-                    | Entry::SimilarArtists
-                    | Entry::RemoveFromPlaylist
-                    | Entry::ReplaceQueueWithAllFound
-                    | Entry::AddAllFoundToQueue
-                    | Entry::AddAllFoundToPlaylist,
-                )
-                | Pl::Separator,
-                _,
-            ) => PlaylistsAction::None,
+            // Handled above; the divider is no button.
+            Pl::Library(_) | Pl::Separator => PlaylistsAction::None,
         }
     }
 
@@ -264,9 +162,9 @@ impl PlaylistsPage {
                     force,
                 ),
             },
-            batch: |rows| rows.map(Self::batch_item).collect(),
+            batch: |rows| rows.filter_map(|row| Self::menu_row(row).batch_item()).collect(),
             play_selection: PlaylistsAction::PlaySelection,
-            add_to_queue: PlaylistsAction::AddBatchToQueue,
+            row: PlaylistsAction::Row,
             refresh: PlaylistsAction::RefreshViewData,
             // Playlists has no playing row to center on.
             center_on_playing: PlaylistsAction::None,

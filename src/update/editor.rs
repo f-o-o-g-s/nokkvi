@@ -400,7 +400,9 @@ impl Nokkvi {
     ) -> Task<Message> {
         match entry {
             QueueContextEntry::RemoveFromQueue => self.handle_editor_remove_at(idx),
-            QueueContextEntry::GetInfo => {
+            QueueContextEntry::Library(
+                crate::widgets::context_menu::LibraryContextEntry::GetInfo,
+            ) => {
                 // Resolve through the filtered view (slot indices are
                 // relative to the active search filter), then fresh-fetch by
                 // id — the shared queue-ShowInfo pattern: the staged buffer's

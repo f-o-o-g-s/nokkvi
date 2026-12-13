@@ -298,9 +298,7 @@ impl Nokkvi {
                     },
                 );
             }
-            SongsAction::AddBatchToQueue(payload) => {
-                return self.add_or_insert_batch_to_queue_task(payload);
-            }
+            SongsAction::Row(action) => return self.handle_row_action(action),
             SongsAction::ToggleStar(song_id, star) => {
                 return self.toggle_star_with_revert_task(song_id, ItemKind::Song, star);
             }
@@ -332,29 +330,6 @@ impl Nokkvi {
 
                 return Task::batch(tasks);
             }
-            SongsAction::AddBatchToMix(seeds) => {
-                return self.add_seeds_to_mix(seeds);
-            }
-            SongsAction::InstantMix(request) => {
-                return self.start_instant_mix(request);
-            }
-            SongsAction::AddBatchToPlaylist(payload) => {
-                // Wait! To add to playlist we need a flat list of `song_ids`.
-                // Currently `fetch_playlists_for_add_to_playlist` takes a `Vec<String>` of song_ids!
-                // To cleanly integrate, we can resolve the payload strings.
-                // However, resolving full batches (Artists/Albums) requires an async call before we show
-                // the "Choose a playlist" dialog?
-                // Let's resolve the batch *after* the user chooses a playlist, but `fetch_playlists_for_add_to_playlist`
-                // just stores the IDs in `self.pending_add_to_playlist`.
-                return self.handle_add_batch_to_playlist(payload);
-            }
-            SongsAction::PlayBatch(payload, force) => {
-                self.songs_page
-                    .common
-                    .slot_list
-                    .clear_selection_indices_only();
-                return self.play_batch_task(payload, force);
-            }
             SongsAction::PlaySelection(payload, force) => {
                 self.songs_page
                     .common
@@ -362,24 +337,10 @@ impl Nokkvi {
                     .clear_selection_indices_only();
                 return self.play_selection_task(View::Songs, payload, force);
             }
-            SongsAction::ShowInfo(item) => {
-                return self.update(Message::InfoModal(
-                    crate::widgets::info_modal::InfoModalMessage::Open(item),
-                ));
-            }
-            SongsAction::ShowInFolder(path) => {
-                return self.handle_show_in_folder(path);
-            }
             SongsAction::RefreshArtwork(album_id) => {
                 return self.update(Message::Artwork(ArtworkMessage::RefreshAlbumArtwork(
                     album_id,
                 )));
-            }
-            SongsAction::FindSimilar(song_id, title) => {
-                return self.handle_find_similar(song_id, title);
-            }
-            SongsAction::TopSongs(artist_name, artist_id) => {
-                return self.handle_find_top_songs(artist_name, artist_id);
             }
             SongsAction::ColumnVisibilityChanged(col, value) => {
                 return self.persist_column_visibility(col, value);
@@ -394,7 +355,6 @@ impl Nokkvi {
             | SongsAction::NavigateAndFilter(..)
             | SongsAction::NavigateAndExpandAlbum(_)
             | SongsAction::NavigateAndExpandArtist(_)
-            | SongsAction::SimilarArtists(_)
             | SongsAction::NavigateAndExpandGenre(_)
             | SongsAction::None => {}
         }

@@ -1,5 +1,7 @@
 //! Row-menu coverage: every entry a row's right-click menu offers must
-//! produce an action, for every row kind of the four expandable views.
+//! produce an action, for every row kind of the four expandable views; and,
+//! for every view with row menus, what each entry acts on (the selection or
+//! the clicked row) and that the single-row entries keep the ticks.
 //!
 //! The menus and their handlers are separate lists (the renderer offers
 //! entries, `update` matches them), so an offered entry without a handler
@@ -170,6 +172,416 @@ fn every_playlists_row_menu_entry_has_an_action() {
                 "Playlists child row (smart parent: {parent_is_smart}) offers {entry:?}, \
                  which does nothing"
             );
+        }
+    }
+}
+
+// ============================================================================
+// What each entry acts on (`views::row_menu`), for every view with row menus
+// ============================================================================
+
+use nokkvi_data::types::trawl::batch_item_key;
+
+use crate::{
+    app_message::MixSeeds,
+    test_helpers::make_queue_song,
+    views::{
+        QueueAction, QueueMessage, QueuePage, RowAction, SimilarAction, SimilarMessage,
+        SimilarPage, SongsAction, SongsMessage, SongsPage, queue::QueueContextEntry,
+    },
+    widgets::context_menu::{similar_entries, song_entries_with_folder},
+};
+
+/// A view's three rows (0, 1, 2) for these tests: row 0 a parent (or the
+/// first song), rows 1 and 2 under it (or the next songs).
+struct Fixture {
+    view: &'static str,
+    /// What each row stands for in a batch.
+    ids: [&'static str; 3],
+    /// The entries each row's menu offers.
+    menus: [Vec<LibraryContextEntry>; 3],
+    /// Click `entry` on `row` of a fresh page with `ticked` rows ticked:
+    /// the view's action (as text), the row action in it, the ticks after.
+    click: fn(&[usize], usize, LibraryContextEntry) -> Click,
+}
+
+struct Click {
+    action: String,
+    row: Option<RowAction>,
+    ticks: Vec<usize>,
+}
+
+fn ticks_of(common: &crate::widgets::SlotListPageState) -> Vec<usize> {
+    let mut ticks: Vec<usize> = common.slot_list.selected_indices.iter().copied().collect();
+    ticks.sort_unstable();
+    ticks
+}
+
+fn tick(common: &mut crate::widgets::SlotListPageState, rows: &[usize], len: usize) {
+    for &row in rows {
+        common.handle_selection_toggle(row, len);
+    }
+}
+
+fn albums_click(ticked: &[usize], row: usize, entry: LibraryContextEntry) -> Click {
+    let albums = vec![make_album("a1", "Record", "Band")];
+    let mut page = AlbumsPage::new();
+    page.expansion.expanded_id = Some("a1".into());
+    page.expansion.children = vec![
+        make_song("s1", "One", "Band"),
+        make_song("s2", "Two", "Band"),
+    ];
+    tick(&mut page.common, ticked, 3);
+    let (_, action) = page.update(AlbumsMessage::ContextMenuAction(row, entry), 1, &albums);
+    Click {
+        action: format!("{action:?}"),
+        row: match action {
+            AlbumsAction::Row(row) => Some(row),
+            _ => None,
+        },
+        ticks: ticks_of(&page.common),
+    }
+}
+
+fn artists_click(ticked: &[usize], row: usize, entry: LibraryContextEntry) -> Click {
+    use crate::views::DiscographyRow;
+    let artists = vec![make_artist("ar1", "Band")];
+    let mut page = ArtistsPage::new();
+    page.expansion.expanded_id = Some("ar1".into());
+    page.expansion.children = vec![
+        DiscographyRow::Album(make_album("a1", "One", "Band")),
+        DiscographyRow::Album(make_album("a2", "Two", "Band")),
+    ];
+    tick(&mut page.common, ticked, 3);
+    let (_, action) = page.update(ArtistsMessage::ContextMenuAction(row, entry), 1, &artists);
+    Click {
+        action: format!("{action:?}"),
+        row: match action {
+            ArtistsAction::Row(row) => Some(row),
+            _ => None,
+        },
+        ticks: ticks_of(&page.common),
+    }
+}
+
+fn genres_click(ticked: &[usize], row: usize, entry: LibraryContextEntry) -> Click {
+    let genres = vec![make_genre("g1", "Rock")];
+    let mut page = GenresPage::new();
+    page.expansion.expanded_id = Some("g1".into());
+    page.expansion.children = vec![
+        make_album("a1", "One", "Band"),
+        make_album("a2", "Two", "Band"),
+    ];
+    tick(&mut page.common, ticked, 3);
+    let (_, action) = page.update(GenresMessage::ContextMenuAction(row, entry), 1, &genres);
+    Click {
+        action: format!("{action:?}"),
+        row: match action {
+            GenresAction::Row(row) => Some(row),
+            _ => None,
+        },
+        ticks: ticks_of(&page.common),
+    }
+}
+
+fn playlists_click(ticked: &[usize], row: usize, entry: LibraryContextEntry) -> Click {
+    let playlists = vec![super::playlists::playlist_row("p1", "Mix", false)];
+    let mut page = PlaylistsPage::new();
+    page.expansion.expanded_id = Some("p1".into());
+    page.expansion.children = vec![
+        make_song("s1", "One", "Band"),
+        make_song("s2", "Two", "Band"),
+    ];
+    tick(&mut page.common, ticked, 3);
+    // A playlist row's menu carries the shared entries as `Library(..)`.
+    let message = if row == PARENT_ROW {
+        PlaylistsMessage::PlaylistContextAction(row, PlaylistContextEntry::Library(entry))
+    } else {
+        PlaylistsMessage::ContextMenuAction(row, entry)
+    };
+    let (_, action) = page.update(message, 1, &playlists);
+    Click {
+        action: format!("{action:?}"),
+        row: match action {
+            PlaylistsAction::Row(row) => Some(row),
+            _ => None,
+        },
+        ticks: ticks_of(&page.common),
+    }
+}
+
+fn songs_click(ticked: &[usize], row: usize, entry: LibraryContextEntry) -> Click {
+    let songs = vec![
+        make_song("s0", "Zero", "Band"),
+        make_song("s1", "One", "Band"),
+        make_song("s2", "Two", "Band"),
+    ];
+    let mut page = SongsPage::default();
+    tick(&mut page.common, ticked, 3);
+    let (_, action) = page.update(SongsMessage::ContextMenuAction(row, entry), &songs);
+    Click {
+        action: format!("{action:?}"),
+        row: match action {
+            SongsAction::Row(row) => Some(row),
+            _ => None,
+        },
+        ticks: ticks_of(&page.common),
+    }
+}
+
+fn similar_click(ticked: &[usize], row: usize, entry: LibraryContextEntry) -> Click {
+    let songs: Vec<nokkvi_data::types::song::Song> = ["s0", "s1", "s2"]
+        .into_iter()
+        .map(|id| make_song(id, id, "Band").into())
+        .collect();
+    let mut page = SimilarPage::new();
+    tick(&mut page.common, ticked, 3);
+    let (_, action) = page.update(SimilarMessage::ContextMenuAction(row, entry), &songs);
+    Click {
+        action: format!("{action:?}"),
+        row: match action {
+            SimilarAction::Row(row) => Some(row),
+            _ => None,
+        },
+        ticks: ticks_of(&page.common),
+    }
+}
+
+fn queue_click(ticked: &[usize], row: usize, entry: LibraryContextEntry) -> Click {
+    let songs: Vec<_> = ["s0", "s1", "s2"]
+        .into_iter()
+        .map(|id| make_queue_song(id, id, "Band", "Album"))
+        .collect();
+    let mut page = QueuePage::new();
+    tick(&mut page.common, ticked, 3);
+    let (_, action) = page.update(
+        QueueMessage::ContextMenuAction(row, QueueContextEntry::Library(entry)),
+        &songs,
+    );
+    // The entry ids differ per fresh row set; the rest of the text must not.
+    let text = format!("{action:?}");
+    Click {
+        action: text,
+        row: match action {
+            QueueAction::Row(row) => Some(row),
+            _ => None,
+        },
+        ticks: ticks_of(&page.common),
+    }
+}
+
+/// The shared entries a playlist row's menu offers, for any flags.
+fn playlist_row_entries() -> Vec<LibraryContextEntry> {
+    let flags = PlaylistRowFlags {
+        has_custom_art: false,
+        is_smart: false,
+        is_owned: true,
+    };
+    playlist_context_entries(flags)
+        .into_iter()
+        .filter_map(|entry| match entry {
+            PlaylistContextEntry::Library(entry) => Some(entry),
+            _ => None,
+        })
+        .collect()
+}
+
+fn queue_entries() -> Vec<LibraryContextEntry> {
+    crate::views::queue::queue_row_entries()
+        .into_iter()
+        .filter_map(|entry| match entry {
+            QueueContextEntry::Library(entry) => Some(entry),
+            _ => None,
+        })
+        .collect()
+}
+
+fn fixtures() -> Vec<Fixture> {
+    vec![
+        Fixture {
+            view: "Albums",
+            ids: ["a1", "s1", "s2"],
+            menus: [
+                AlbumsPage::parent_menu(),
+                AlbumsPage::child_menu(),
+                AlbumsPage::child_menu(),
+            ],
+            click: albums_click,
+        },
+        Fixture {
+            view: "Artists",
+            ids: ["ar1", "a1", "a2"],
+            menus: [
+                ArtistsPage::parent_menu(),
+                ArtistsPage::child_menu(),
+                ArtistsPage::child_menu(),
+            ],
+            click: artists_click,
+        },
+        Fixture {
+            view: "Genres",
+            ids: ["g1", "a1", "a2"],
+            menus: [
+                GenresPage::parent_menu(),
+                GenresPage::child_menu(),
+                GenresPage::child_menu(),
+            ],
+            click: genres_click,
+        },
+        Fixture {
+            view: "Playlists",
+            ids: ["p1", "s1", "s2"],
+            menus: [
+                playlist_row_entries(),
+                playlist_child_entries(false),
+                playlist_child_entries(false),
+            ],
+            click: playlists_click,
+        },
+        Fixture {
+            view: "Songs",
+            ids: ["s0", "s1", "s2"],
+            menus: [
+                song_entries_with_folder(),
+                song_entries_with_folder(),
+                song_entries_with_folder(),
+            ],
+            click: songs_click,
+        },
+        Fixture {
+            view: "Similar",
+            ids: ["s0", "s1", "s2"],
+            menus: [similar_entries(), similar_entries(), similar_entries()],
+            click: similar_click,
+        },
+        Fixture {
+            view: "Queue",
+            ids: ["s0", "s1", "s2"],
+            menus: [queue_entries(), queue_entries(), queue_entries()],
+            click: queue_click,
+        },
+    ]
+}
+
+/// What a batch row action acts on, by the rows' ids.
+fn batch_ids(action: &RowAction) -> Option<Vec<String>> {
+    let keys = |items: &[nokkvi_data::types::batch::BatchItem]| {
+        items
+            .iter()
+            .map(|item| batch_item_key(item).1.to_owned())
+            .collect()
+    };
+    match action {
+        RowAction::ShufflePlay(payload)
+        | RowAction::AddToQueue(payload)
+        | RowAction::AddToPlaylist(payload) => Some(keys(&payload.items)),
+        RowAction::AddToMix(seeds) => Some(
+            seeds
+                .iter()
+                .map(|seed| batch_item_key(&seed.item).1.to_owned())
+                .collect(),
+        ),
+        RowAction::InstantMix(request) => Some(match &request.seeds {
+            MixSeeds::Items(items) => keys(items),
+            MixSeeds::QueueSongs(ids) => ids.clone(),
+        }),
+        RowAction::ShowInfo(_)
+        | RowAction::ShowInFolder(_)
+        | RowAction::FindSimilar { .. }
+        | RowAction::TopSongs { .. }
+        | RowAction::SimilarArtists(_) => None,
+    }
+}
+
+/// The offered entries of `menu` that take the selection, or don't.
+fn offered(menu: &[LibraryContextEntry], batch: bool) -> Vec<LibraryContextEntry> {
+    menu.iter()
+        .copied()
+        .filter(|entry| !matches!(entry, LibraryContextEntry::Separator))
+        // The Similar tab's whole-list entries take every result, ticked or not.
+        .filter(|entry| {
+            !matches!(
+                entry,
+                LibraryContextEntry::ReplaceQueueWithAllFound
+                    | LibraryContextEntry::AddAllFoundToQueue
+                    | LibraryContextEntry::AddAllFoundToPlaylist
+            )
+        })
+        .filter(|entry| entry.takes_selection() == batch)
+        .collect()
+}
+
+/// A batch entry on a ticked row acts on every ticked row, in list order,
+/// and spends the selection.
+#[test]
+fn a_batch_entry_on_a_ticked_row_takes_the_selection() {
+    for fixture in fixtures() {
+        for entry in offered(&fixture.menus[CHILD_ROW], true) {
+            let click = (fixture.click)(&[1, 2], CHILD_ROW, entry);
+            let action = click
+                .row
+                .unwrap_or_else(|| panic!("{} {entry:?}: no row action", fixture.view));
+            assert_eq!(
+                batch_ids(&action),
+                Some(vec![fixture.ids[1].to_owned(), fixture.ids[2].to_owned()]),
+                "{} {entry:?}",
+                fixture.view
+            );
+            assert!(click.ticks.is_empty(), "{} {entry:?}", fixture.view);
+        }
+    }
+}
+
+/// A batch entry on a row outside the selection acts on that row alone.
+#[test]
+fn a_batch_entry_on_an_unticked_row_takes_that_row() {
+    for fixture in fixtures() {
+        for entry in offered(&fixture.menus[PARENT_ROW], true) {
+            let click = (fixture.click)(&[1, 2], PARENT_ROW, entry);
+            let action = click
+                .row
+                .unwrap_or_else(|| panic!("{} {entry:?}: no row action", fixture.view));
+            assert_eq!(
+                batch_ids(&action),
+                Some(vec![fixture.ids[0].to_owned()]),
+                "{} {entry:?}",
+                fixture.view
+            );
+            assert!(click.ticks.is_empty(), "{} {entry:?}", fixture.view);
+        }
+    }
+}
+
+/// A single-row entry acts on the clicked row exactly as it would with
+/// nothing ticked, and leaves the ticks alone (the Songs view once dropped
+/// them, and Get Info / Find Similar then lost the user's selection).
+#[test]
+fn a_single_row_entry_acts_on_the_clicked_row_and_keeps_the_ticks() {
+    for fixture in fixtures() {
+        for (row, menu) in fixture.menus.iter().enumerate() {
+            for entry in offered(menu, false) {
+                let with_ticks = (fixture.click)(&[0, 2], row, entry);
+                let alone = (fixture.click)(&[], row, entry);
+                // Remove from Playlist is the Playlists view's own action.
+                assert_ne!(
+                    with_ticks.action, "None",
+                    "{} row {row} {entry:?} does nothing",
+                    fixture.view
+                );
+                // Queue rows get fresh entry ids per fixture, which no
+                // single-row action carries.
+                assert_eq!(
+                    with_ticks.action, alone.action,
+                    "{} row {row} {entry:?}",
+                    fixture.view
+                );
+                assert_eq!(
+                    with_ticks.ticks,
+                    vec![0, 2],
+                    "{} row {row} {entry:?} kept the ticks",
+                    fixture.view
+                );
+            }
         }
     }
 }

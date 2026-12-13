@@ -36,14 +36,8 @@ impl Nokkvi {
         let task = task.map(Message::Similar);
 
         let action_task = match action {
-            SimilarAction::AddBatchToQueue(payload) => {
-                self.add_or_insert_batch_to_queue_task(payload)
-            }
-            SimilarAction::PlayBatch(payload) => self.play_batch_in_place_task(payload),
-            SimilarAction::AddBatchToPlaylist(payload) => {
-                self.handle_add_batch_to_playlist(payload)
-            }
-            SimilarAction::AddBatchToMix(seeds) => self.add_seeds_to_mix(seeds),
+            SimilarAction::PlayAll(payload) => self.play_batch_in_place_task(payload),
+            SimilarAction::Row(action) => self.handle_row_action(action),
             SimilarAction::ToggleStar(song_id, starred) => {
                 self.toggle_star_with_revert_task(song_id, ItemKind::Song, starred)
             }
@@ -79,26 +73,6 @@ impl Nokkvi {
 
                 Task::batch(tasks)
             }
-            SimilarAction::ShowInfo(item) => {
-                self.info_modal.open(*item);
-                Task::none()
-            }
-            SimilarAction::ShowInFolder(path) => self.handle_show_in_folder(path),
-            SimilarAction::FindSimilar(id, seed_name) => {
-                // Recursive discovery — find similar from within similar results
-                Task::done(Message::Find(FindMessage::Similar { id, seed_name }))
-            }
-            SimilarAction::FindTopSongs(artist_name, artist_id) => {
-                // Top songs for artist — from within similar results
-                Task::done(Message::Find(FindMessage::TopSongs {
-                    artist_name,
-                    artist_id,
-                }))
-            }
-            SimilarAction::SimilarArtists(artist) => {
-                self.open_similar_artists_modal(artist.id, artist.name)
-            }
-            SimilarAction::InstantMix(request) => self.start_instant_mix(request),
             SimilarAction::ColumnVisibilityChanged(col, value) => {
                 self.persist_column_visibility(col, value)
             }

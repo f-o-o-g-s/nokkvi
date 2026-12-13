@@ -220,16 +220,12 @@ pub enum PlaylistsMessage {
 #[derive(Debug, Clone)]
 pub enum PlaylistsAction {
     PlayPlaylist(String, bool), // (playlist_id, force_shuffle) - replace queue and play
-    /// Context-menu Shuffle Play: replace the queue with the clicked row, or
-    /// the selection it belongs to, and play it shuffled once (`true`).
-    PlayBatch(nokkvi_data::types::batch::BatchPayload, bool),
     /// Enter / Ctrl+Enter on a multi-selection: play it (`true` shuffles once,
     /// `false` honors `enter_shuffle`), or add it to the queue from the split
     /// view's library pane, like Enter on one row there.
     PlaySelection(nokkvi_data::types::batch::BatchPayload, bool),
-    AddBatchToQueue(nokkvi_data::types::batch::BatchPayload),
-    /// Add the resolved selection to the Trawl crate as labeled seeds.
-    AddBatchToMix(Vec<nokkvi_data::types::trawl::TrawlSeed>),
+    /// A row menu's entry, or Shift+A (`views::row_menu`).
+    Row(crate::views::RowAction),
     ExpandPlaylist(String), // playlist_id - load tracks for expansion
     PlayPlaylistFromTrack(String, usize, bool), // (playlist_id, track_index, force_shuffle)
     LoadArtwork(String),    // playlist_id - load artwork for centered playlist on slot list scroll
@@ -246,9 +242,6 @@ pub enum PlaylistsAction {
     /// Open the rules session for an owned smart playlist (M4 wires the
     /// real routing; unreachable until the context menu emits EditRules).
     EditRules(String), // playlist_id
-    /// Add the resolved child-track batch to a playlist (opens the shared
-    /// add-to-playlist dialog through `handle_add_batch_to_playlist`).
-    AddBatchToPlaylist(nokkvi_data::types::batch::BatchPayload),
     /// Remove ONE track (1-based `position`) from a non-smart playlist.
     /// `song_id` is the verify-read token: the root flow re-reads the
     /// playlist and aborts if the song at `position` no longer matches.
@@ -270,7 +263,6 @@ pub enum PlaylistsAction {
     ImportNsp,
     /// Re-attempt the server-version fetch (the dimmed caps-retry entry).
     RetryCapsFetch,
-    ShowInfo(Box<nokkvi_data::types::info_modal::InfoModalItem>), // Open info modal
     SetAsDefaultPlaylist(String, String), // (playlist_id, playlist_name) — set as quick-add default
     /// Root should run the pick-file → upload flow. `(playlist_id, name)`.
     SetCustomArtwork(String, String),
@@ -278,10 +270,6 @@ pub enum PlaylistsAction {
     ResetCustomArtwork(String, String),
     NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter), // Navigate to target view and filter
     NavigateAndExpandArtist(String), // artist_id - navigate to Artists and auto-expand
-    /// The row's artist, for the Similar Artists modal (a row menu entry).
-    SimilarArtists(crate::views::ArtistRef),
-    /// A mix like the rows a row menu's Instant Mix resolved.
-    InstantMix(crate::app_message::MixRequest),
     /// Bubble to root: open the default-playlist picker overlay.
     OpenDefaultPlaylistPicker,
     /// Bubble to root: enter the drop-into-editor create flow (no modal).
@@ -296,7 +284,6 @@ super::impl_has_common_action!(
     PlaylistsAction,
     no_center {
         NavigateAndExpandArtist,
-        SimilarArtists,
     }
 );
 

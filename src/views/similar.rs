@@ -17,6 +17,7 @@ use nokkvi_data::{
 
 use crate::widgets::{
     self, SlotListPageMessage, SlotListPageState,
+    context_menu::LibraryContextEntry,
     view_header::{HeaderButton, SortMode, ViewHeaderConfig},
 };
 
@@ -99,24 +100,14 @@ pub enum SimilarMessage {
 /// Actions that bubble up to root for global state mutation
 #[derive(Debug, Clone)]
 pub enum SimilarAction {
-    PlayBatch(nokkvi_data::types::batch::BatchPayload),
-    AddBatchToQueue(nokkvi_data::types::batch::BatchPayload),
-    AddBatchToPlaylist(nokkvi_data::types::batch::BatchPayload),
-    /// Add the resolved selection to the Trawl crate as labeled seeds.
-    AddBatchToMix(Vec<nokkvi_data::types::trawl::TrawlSeed>),
+    /// Replace Queue with All Found: every result, unshuffled, played
+    /// without leaving the tab.
+    PlayAll(nokkvi_data::types::batch::BatchPayload),
+    /// A row menu's entry (the add-all entries included), or Shift+A
+    /// (`views::row_menu`).
+    Row(crate::views::RowAction),
     ToggleStar(String, bool),
     LoadLargeArtwork(String),
-    ShowInfo(Box<nokkvi_data::types::info_modal::InfoModalItem>),
-    ShowInFolder(String),
-    /// Recursive discovery: FindSimilar from within the similar results
-    /// (song id, song title)
-    FindSimilar(String, String),
-    /// Top Songs for an artist (artist name), triggered from within similar results
-    FindTopSongs(String, Option<String>), // (artist_name, artist_id)
-    /// The row's artist, for the Similar Artists modal (a row menu entry).
-    SimilarArtists(crate::views::ArtistRef),
-    /// A mix like the rows a row menu's Instant Mix resolved.
-    InstantMix(crate::app_message::MixRequest),
     /// User toggled a similar column's visibility — persist to config.toml.
     ColumnVisibilityChanged(SimilarColumn, bool),
     None,
@@ -178,7 +169,10 @@ impl SimilarPage {
                             songs.get(i).map(|s| BatchItem::Song(Box::new(s.clone())))
                         });
 
-                        (Task::none(), SimilarAction::AddBatchToQueue(payload))
+                        (
+                            Task::none(),
+                            SimilarAction::Row(super::RowAction::AddToQueue(payload)),
+                        )
                     }
                     _ => {
                         if needs_artwork_load
@@ -213,105 +207,67 @@ impl SimilarPage {
                 }
             }
             SimilarMessage::ContextMenuAction(clicked_idx, entry) => {
-                use nokkvi_data::types::batch::BatchItem;
+                (Task::none(), self.context_menu_action(clicked_idx, entry, songs))
+            }
+        }
+    }
 
-                use crate::widgets::context_menu::LibraryContextEntry;
+    /// Resolve a row-menu click on row `clicked_idx`: the three whole-list
+    /// entries are this tab's own, the rest are the shared entries
+    /// (`views::row_menu`).
+    fn context_menu_action(
+        &mut self,
+        clicked_idx: usize,
+        entry: LibraryContextEntry,
+        songs: &[Song],
+    ) -> SimilarAction {
+        use LibraryContextEntry as Entry;
 
-                let build_all_payload = || {
-                    super::expansion::build_batch_payload(0..songs.len(), |i| {
-                        songs.get(i).map(|s| BatchItem::Song(Box::new(s.clone())))
-                    })
+        use super::row_menu::{MenuRow, RowAction, SongRow, batch_payload, row_action};
+
+        let all = || {
+            let rows: Vec<MenuRow<'_>> = songs
+                .iter()
+                .map(|song| MenuRow::Song(SongRow::Found(song)))
+                .collect();
+            batch_payload(&rows)
+        };
+        match entry {
+            Entry::ReplaceQueueWithAllFound => {
+                all().map_or(SimilarAction::None, SimilarAction::PlayAll)
+            }
+            Entry::AddAllFoundToQueue => all().map_or(SimilarAction::None, |payload| {
+                SimilarAction::Row(RowAction::AddToQueue(payload))
+            }),
+            Entry::AddAllFoundToPlaylist => all().map_or(SimilarAction::None, |payload| {
+                SimilarAction::Row(RowAction::AddToPlaylist(payload))
+            }),
+            // Shuffle Play is left out of this menu (Replace Queue with All
+            // Found plays the list), and Remove from Playlist is a playlist
+            // track's; the rest are the shared entries.
+            Entry::ShufflePlay
+            | Entry::InstantMix
+            | Entry::AddToQueue
+            | Entry::AddToPlaylist
+            | Entry::AddToMix
+            | Entry::Separator
+            | Entry::GetInfo
+            | Entry::ShowInFolder
+            | Entry::FindSimilar
+            | Entry::TopSongs
+            | Entry::SimilarArtists
+            | Entry::RemoveFromPlaylist => {
+                let targets = self.common.menu_targets(clicked_idx, entry);
+                let Some(song) = songs.get(clicked_idx) else {
+                    return SimilarAction::None;
                 };
-
-                if let Some(song) = songs.get(clicked_idx) {
-                    match entry {
-                        LibraryContextEntry::ReplaceQueueWithAllFound => {
-                            (Task::none(), SimilarAction::PlayBatch(build_all_payload()))
-                        }
-                        LibraryContextEntry::AddAllFoundToQueue => (
-                            Task::none(),
-                            SimilarAction::AddBatchToQueue(build_all_payload()),
-                        ),
-                        LibraryContextEntry::AddAllFoundToPlaylist => (
-                            Task::none(),
-                            SimilarAction::AddBatchToPlaylist(build_all_payload()),
-                        ),
-                        LibraryContextEntry::AddToQueue => {
-                            let target_indices = self.common.get_batch_target_indices(clicked_idx);
-                            let payload =
-                                super::expansion::build_batch_payload(target_indices, |i| {
-                                    songs.get(i).map(|s| BatchItem::Song(Box::new(s.clone())))
-                                });
-                            (Task::none(), SimilarAction::AddBatchToQueue(payload))
-                        }
-                        LibraryContextEntry::AddToPlaylist => {
-                            let target_indices = self.common.get_batch_target_indices(clicked_idx);
-                            let payload =
-                                super::expansion::build_batch_payload(target_indices, |i| {
-                                    songs.get(i).map(|s| BatchItem::Song(Box::new(s.clone())))
-                                });
-                            (Task::none(), SimilarAction::AddBatchToPlaylist(payload))
-                        }
-                        LibraryContextEntry::GetInfo => {
-                            use nokkvi_data::types::info_modal::InfoModalItem;
-                            let item = InfoModalItem::from_song(song);
-                            (Task::none(), SimilarAction::ShowInfo(Box::new(item)))
-                        }
-                        LibraryContextEntry::ShowInFolder => {
-                            (Task::none(), SimilarAction::ShowInFolder(song.path.clone()))
-                        }
-                        LibraryContextEntry::FindSimilar => (
-                            Task::none(),
-                            SimilarAction::FindSimilar(song.id.clone(), song.title.clone()),
-                        ),
-                        LibraryContextEntry::TopSongs => (
-                            Task::none(),
-                            SimilarAction::FindTopSongs(
-                                song.artist.clone(),
-                                song.artist_id.clone(),
-                            ),
-                        ),
-                        LibraryContextEntry::SimilarArtists => (
-                            Task::none(),
-                            SimilarAction::SimilarArtists(crate::views::ArtistRef::of_song(
-                                song.artist_id.as_ref(),
-                                &song.artist,
-                            )),
-                        ),
-                        LibraryContextEntry::AddToMix => {
-                            let target_indices = self.common.get_batch_target_indices(clicked_idx);
-                            let seeds = super::expansion::build_trawl_seeds(target_indices, |i| {
-                                songs.get(i).map(|s| {
-                                    nokkvi_data::types::trawl::TrawlSeed::from_song(s.clone())
-                                })
-                            });
-                            (Task::none(), SimilarAction::AddBatchToMix(seeds))
-                        }
-                        LibraryContextEntry::InstantMix => {
-                            let target_indices = self.common.get_batch_target_indices(clicked_idx);
-                            let seeds = super::expansion::build_trawl_seeds(target_indices, |i| {
-                                songs.get(i).map(|s| {
-                                    nokkvi_data::types::trawl::TrawlSeed::from_song(s.clone())
-                                })
-                            });
-                            (
-                                Task::none(),
-                                crate::app_message::MixRequest::from_seeds(seeds)
-                                    .map_or(SimilarAction::None, SimilarAction::InstantMix),
-                            )
-                        }
-                        LibraryContextEntry::Separator
-                        // Shuffle Play is intentionally omitted from the Similar/Top Songs
-                        // menu (use the batch "Replace Queue with All Found" instead).
-                        | LibraryContextEntry::ShufflePlay
-                        // Playlist-child-only entry — never emitted by this view's menus.
-                        | LibraryContextEntry::RemoveFromPlaylist => {
-                            (Task::none(), SimilarAction::None)
-                        }
-                    }
-                } else {
-                    (Task::none(), SimilarAction::None)
-                }
+                let targets: Vec<MenuRow<'_>> = targets
+                    .into_iter()
+                    .filter_map(|i| songs.get(i))
+                    .map(|song| MenuRow::Song(SongRow::Found(song)))
+                    .collect();
+                row_action(entry, MenuRow::Song(SongRow::Found(song)), &targets)
+                    .map_or(SimilarAction::None, SimilarAction::Row)
             }
         }
     }
@@ -687,7 +643,7 @@ mod tests {
     use nokkvi_data::types::song::Song;
 
     use super::*;
-    use crate::widgets::context_menu::LibraryContextEntry;
+    use crate::views::RowAction;
 
     fn test_song(id: &str, title: &str, artist: &str) -> Song {
         Song {
@@ -762,7 +718,7 @@ mod tests {
             &songs,
         );
         assert!(
-            matches!(action, SimilarAction::AddBatchToQueue(ref p) if !p.items.is_empty()),
+            matches!(action, SimilarAction::Row(RowAction::AddToQueue(ref p)) if !p.items.is_empty()),
             "expected non-empty batch, got {action:?}",
         );
     }
@@ -778,9 +734,9 @@ mod tests {
             &songs,
         );
         match action {
-            SimilarAction::FindSimilar(id, title) => {
+            SimilarAction::Row(RowAction::FindSimilar { id, seed_name }) => {
                 assert_eq!(id, "s1");
-                assert_eq!(title, "Test Song");
+                assert_eq!(seed_name, "Test Song");
             }
             other => panic!("expected FindSimilar, got {other:?}"),
         }
@@ -799,11 +755,14 @@ mod tests {
             &songs,
         );
         match action {
-            SimilarAction::FindTopSongs(artist, artist_id) => {
-                assert_eq!(artist, "Radiohead");
+            SimilarAction::Row(RowAction::TopSongs {
+                artist_name,
+                artist_id,
+            }) => {
+                assert_eq!(artist_name, "Radiohead");
                 assert_eq!(artist_id.as_deref(), Some("ar-r"));
             }
-            other => panic!("expected FindTopSongs, got {other:?}"),
+            other => panic!("expected Top Songs, got {other:?}"),
         }
     }
 
@@ -819,10 +778,10 @@ mod tests {
             &songs,
         );
         match action {
-            SimilarAction::PlayBatch(batch) => {
+            SimilarAction::PlayAll(batch) => {
                 assert_eq!(batch.items.len(), 2, "Batch should contain all found songs");
             }
-            other => panic!("expected PlayBatch, got {other:?}"),
+            other => panic!("expected PlayAll, got {other:?}"),
         }
     }
 
@@ -838,10 +797,10 @@ mod tests {
             &songs,
         );
         match action {
-            SimilarAction::AddBatchToPlaylist(batch) => {
+            SimilarAction::Row(RowAction::AddToPlaylist(batch)) => {
                 assert_eq!(batch.items.len(), 2, "Batch should contain all found songs");
             }
-            other => panic!("expected AddBatchToPlaylist, got {other:?}"),
+            other => panic!("expected Add to Playlist, got {other:?}"),
         }
     }
 
@@ -857,10 +816,10 @@ mod tests {
             &songs,
         );
         match action {
-            SimilarAction::AddBatchToQueue(batch) => {
+            SimilarAction::Row(RowAction::AddToQueue(batch)) => {
                 assert_eq!(batch.items.len(), 2, "Batch should contain all found songs");
             }
-            other => panic!("expected AddBatchToQueue, got {other:?}"),
+            other => panic!("expected Add to Queue, got {other:?}"),
         }
     }
 
@@ -873,12 +832,12 @@ mod tests {
             &songs,
         );
         match action {
-            SimilarAction::AddBatchToMix(seeds) => {
+            SimilarAction::Row(RowAction::AddToMix(seeds)) => {
                 assert_eq!(seeds.len(), 1);
                 assert_eq!(seeds[0].label, "Archangel");
                 assert_eq!(seeds[0].sublabel, "Burial");
             }
-            other => panic!("expected AddBatchToMix, got {other:?}"),
+            other => panic!("expected Add to Mix, got {other:?}"),
         }
     }
 

@@ -14,7 +14,7 @@ use crate::{
     Nokkvi, View,
     test_helpers::{make_album, make_artist, seed_artists, test_app},
     update::hotkeys::CenterItem,
-    views::{ArtistsAction, ArtistsMessage, ArtistsPage, DiscographyRow},
+    views::{ArtistsAction, ArtistsMessage, ArtistsPage, DiscographyRow, RowAction},
     widgets::{SlotListPageMessage, context_menu::LibraryContextEntry},
 };
 
@@ -540,7 +540,7 @@ fn the_queue_hotkey_adds_the_centred_headers_section() {
     let mut app = app_with_albums(mixed());
     centre(&mut app, ALBUMS_HEADER);
     let action = page_update(&mut app, slot(SlotListPageMessage::AddCenterToQueue));
-    let ArtistsAction::AddBatchToQueue(payload) = action else {
+    let ArtistsAction::Row(RowAction::AddToQueue(payload)) = action else {
         panic!("Shift+A on a header adds the section, got {action:?}");
     };
     assert_eq!(album_ids(&payload), ["lp-new", "lp-old"]);
@@ -591,20 +591,29 @@ fn every_section_header_menu_entry_acts_on_the_section() {
             );
             let want = ["ep-new", "ep-old"];
             match (entry, &action) {
-                (LibraryContextEntry::ShufflePlay, ArtistsAction::PlayBatch(payload, true))
-                | (LibraryContextEntry::AddToQueue, ArtistsAction::AddBatchToQueue(payload))
+                (
+                    LibraryContextEntry::ShufflePlay,
+                    ArtistsAction::Row(RowAction::ShufflePlay(payload)),
+                )
+                | (
+                    LibraryContextEntry::AddToQueue,
+                    ArtistsAction::Row(RowAction::AddToQueue(payload)),
+                )
                 | (
                     LibraryContextEntry::AddToPlaylist,
-                    ArtistsAction::AddBatchToPlaylist(payload),
+                    ArtistsAction::Row(RowAction::AddToPlaylist(payload)),
                 ) => assert_eq!(album_ids(payload), want, "{entry:?} folded={folded}"),
-                (LibraryContextEntry::AddToMix, ArtistsAction::AddBatchToMix(seeds)) => {
+                (LibraryContextEntry::AddToMix, ArtistsAction::Row(RowAction::AddToMix(seeds))) => {
                     let ids: Vec<_> = seeds
                         .iter()
                         .map(|seed| nokkvi_data::types::trawl::batch_item_key(&seed.item).1)
                         .collect();
                     assert_eq!(ids, want, "{entry:?} folded={folded}");
                 }
-                (LibraryContextEntry::InstantMix, ArtistsAction::InstantMix(request)) => {
+                (
+                    LibraryContextEntry::InstantMix,
+                    ArtistsAction::Row(RowAction::InstantMix(request)),
+                ) => {
                     let crate::app_message::MixSeeds::Items(items) = &request.seeds else {
                         panic!("library rows");
                     };

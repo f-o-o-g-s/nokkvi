@@ -5,12 +5,12 @@
 //! View rendering lives in `view.rs`; types live in `mod.rs`.
 
 use iced::Task;
-use nokkvi_data::{
-    backend::songs::SongUIViewData,
-    types::{batch::BatchItem, info_modal::InfoModalItem, song::Song, trawl::TrawlSeed},
-};
+use nokkvi_data::{backend::songs::SongUIViewData, types::batch::BatchItem};
 
-use super::{SongsAction, SongsMessage, SongsPage};
+use super::{
+    super::row_menu::{MenuRow, RowAction, SongRow, row_action},
+    SongsAction, SongsMessage, SongsPage,
+};
 use crate::widgets::{
     SlotListPageAction, context_menu::LibraryContextEntry, view_header::SortMode,
 };
@@ -72,7 +72,10 @@ impl SongsPage {
                                 })
                             });
 
-                        (Task::none(), SongsAction::AddBatchToQueue(payload))
+                        (
+                            Task::none(),
+                            SongsAction::Row(RowAction::AddToQueue(payload)),
+                        )
                     }
                     SlotListPageAction::SearchChanged(q) => {
                         (Task::none(), SongsAction::SearchChanged(q))
@@ -164,81 +167,24 @@ impl SongsPage {
         }
     }
 
-    /// The rows a batch menu entry acts on: the selection when the clicked
-    /// row is part of it, else the clicked row alone. Clears the selection,
-    /// so it runs once, and only for an entry that takes the batch.
-    fn menu_targets<'a>(
-        &mut self,
-        clicked_idx: usize,
-        songs: &'a [SongUIViewData],
-    ) -> impl Iterator<Item = Song> + 'a {
-        self.common
-            .get_batch_target_indices(clicked_idx)
-            .into_iter()
-            .filter_map(|i| songs.get(i))
-            .map(|song| song.clone().into())
-    }
-
-    /// Resolve a row-menu click on row `clicked_idx`. Batch entries act on
-    /// the selection when the clicked row is part of it; the rest act on the
-    /// clicked row alone and leave the selection as it is.
+    /// Resolve a row-menu click on row `clicked_idx` (`views::row_menu`).
     fn context_menu_action(
         &mut self,
         clicked_idx: usize,
         entry: LibraryContextEntry,
         songs: &[SongUIViewData],
     ) -> SongsAction {
-        use LibraryContextEntry as Entry;
+        let targets = self.common.menu_targets(clicked_idx, entry);
         let Some(song) = songs.get(clicked_idx) else {
             return SongsAction::None;
         };
-        let batch_item = |song| BatchItem::Song(Box::new(song));
-        match entry {
-            Entry::ShufflePlay => SongsAction::PlayBatch(
-                self.menu_targets(clicked_idx, songs)
-                    .map(batch_item)
-                    .collect(),
-                true,
-            ),
-            Entry::AddToQueue => SongsAction::AddBatchToQueue(
-                self.menu_targets(clicked_idx, songs)
-                    .map(batch_item)
-                    .collect(),
-            ),
-            Entry::AddToPlaylist => SongsAction::AddBatchToPlaylist(
-                self.menu_targets(clicked_idx, songs)
-                    .map(batch_item)
-                    .collect(),
-            ),
-            Entry::AddToMix => SongsAction::AddBatchToMix(
-                self.menu_targets(clicked_idx, songs)
-                    .map(TrawlSeed::from_song)
-                    .collect(),
-            ),
-            Entry::InstantMix => crate::app_message::MixRequest::from_seeds(
-                self.menu_targets(clicked_idx, songs)
-                    .map(TrawlSeed::from_song)
-                    .collect(),
-            )
-            .map_or(SongsAction::None, SongsAction::InstantMix),
-            Entry::GetInfo => {
-                SongsAction::ShowInfo(Box::new(InfoModalItem::from_song_view_data(song)))
-            }
-            Entry::ShowInFolder => SongsAction::ShowInFolder(song.path.clone()),
-            Entry::FindSimilar => SongsAction::FindSimilar(song.id.clone(), song.title.clone()),
-            // A track without an artist has no top songs.
-            Entry::TopSongs if song.artist.is_empty() => SongsAction::None,
-            Entry::TopSongs => SongsAction::TopSongs(song.artist.clone(), song.artist_id.clone()),
-            Entry::SimilarArtists => SongsAction::SimilarArtists(
-                crate::views::ArtistRef::of_song(song.artist_id.as_ref(), &song.artist),
-            ),
-            Entry::Separator
-            | Entry::ReplaceQueueWithAllFound
-            | Entry::AddAllFoundToQueue
-            | Entry::AddAllFoundToPlaylist
-            // Playlist-child-only entry — never emitted here.
-            | Entry::RemoveFromPlaylist => SongsAction::None,
-        }
+        let targets: Vec<MenuRow<'_>> = targets
+            .into_iter()
+            .filter_map(|i| songs.get(i))
+            .map(|song| MenuRow::Song(SongRow::Library(song)))
+            .collect();
+        row_action(entry, MenuRow::Song(SongRow::Library(song)), &targets)
+            .map_or(SongsAction::None, SongsAction::Row)
     }
 
     /// Convert SortMode to API string for ViewModel.
@@ -344,7 +290,7 @@ mod tests {
             SongsMessage::ContextMenuAction(3, Entry::AddToQueue),
             &songs,
         );
-        let SongsAction::AddBatchToQueue(payload) = action else {
+        let SongsAction::Row(RowAction::AddToQueue(payload)) = action else {
             panic!("Add to Queue adds");
         };
         assert_eq!(payload.items.len(), 2);
@@ -352,7 +298,7 @@ mod tests {
 
         let (mut page, songs) = page_with_ticks();
         let (_t, action) = page.update(SongsMessage::ContextMenuAction(3, Entry::AddToMix), &songs);
-        let SongsAction::AddBatchToMix(seeds) = action else {
+        let SongsAction::Row(RowAction::AddToMix(seeds)) = action else {
             panic!("Add to Mix adds");
         };
         assert_eq!(seeds.len(), 2);

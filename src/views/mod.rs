@@ -15,6 +15,7 @@ pub(crate) mod playlist_editor;
 pub(crate) mod playlists;
 pub(crate) mod queue;
 pub(crate) mod radios;
+pub(crate) mod row_menu;
 pub(crate) mod settings;
 pub(crate) mod similar;
 pub(crate) mod song_list_pane;
@@ -34,6 +35,7 @@ pub(crate) use playlist_editor::EditorViewData;
 pub(crate) use playlists::{PlaylistsAction, PlaylistsMessage, PlaylistsPage, PlaylistsViewData};
 pub(crate) use queue::{QueueAction, QueueMessage, QueuePage, QueueSortMode, QueueViewData};
 pub(crate) use radios::{RadiosAction, RadiosMessage, RadiosPage, RadiosViewData};
+pub(crate) use row_menu::RowAction;
 pub(crate) use settings::{SettingsAction, SettingsMessage, SettingsPage, SettingsViewData};
 pub(crate) use similar::{SimilarAction, SimilarMessage, SimilarPage, SimilarViewData};
 pub(crate) use songs::{SongsAction, SongsMessage, SongsPage, SongsViewData};
@@ -174,9 +176,6 @@ pub(crate) enum CommonViewAction {
     /// filter set. Dispatched by genre-text clicks in Songs/Albums/Queue
     /// dynamic columns when the user has chosen Genre sort.
     NavigateAndExpandGenre(String),
-    /// Open the Similar Artists modal for this artist: a row menu's Similar
-    /// Artists entry, from any library view.
-    SimilarArtists(ArtistRef),
     /// No action — the view's update produced no effect.
     None,
     /// The action is view-specific and not handled generically.
@@ -277,9 +276,9 @@ pub(crate) trait HasCommonAction {
 ///     slot_list: AlbumsMessage::SlotList,
 ///     on_center: |center| …,
 ///     activate: |row, row_idx, force| …,
-///     batch: |rows| rows.map(Self::batch_item).collect(),
+///     batch: |rows| rows.filter_map(|row| self.menu_row(row).batch_item()).collect(),
 ///     play_selection: AlbumsAction::PlaySelection,
-///     add_to_queue: AlbumsAction::AddBatchToQueue,
+///     row: AlbumsAction::Row,
 ///     refresh: AlbumsAction::RefreshViewData,
 ///     center_on_playing: AlbumsAction::CenterOnPlaying,
 ///     none: AlbumsAction::None,
@@ -308,7 +307,7 @@ macro_rules! impl_expansion_update {
         activate: |$row:ident, $row_idx:ident, $force:ident| $activate:expr,
         batch: |$batch_rows:ident| $batch:expr,
         play_selection: $play_selection:path,
-        add_to_queue: $add_to_queue:path,
+        row: $row_action:path,
         refresh: $refresh_action:expr,
         center_on_playing: $center_on_playing_action:expr,
         none: $action_none:expr $(,)?
@@ -449,7 +448,7 @@ macro_rules! impl_expansion_update {
                         (Task::none(), $action_none)
                     } else {
                         let $batch_rows = $self.expansion.rows_at(targets, $items, $id_fn);
-                        (Task::none(), $add_to_queue($batch))
+                        (Task::none(), $row_action($crate::views::RowAction::AddToQueue($batch)))
                     }
                 }
                 Slot::RefreshViewData => (Task::none(), $refresh_action),

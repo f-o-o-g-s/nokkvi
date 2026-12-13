@@ -1361,7 +1361,9 @@ fn genres_context_menu_get_info_on_child_album() {
         &genres,
     );
     match action {
-        crate::views::GenresAction::ShowInfo(item) => match *item {
+        crate::views::GenresAction::Row(crate::views::RowAction::ShowInfo(
+            crate::views::row_menu::InfoTarget::Item(item),
+        )) => match *item {
             nokkvi_data::types::info_modal::InfoModalItem::Album { ref name, .. } => {
                 assert_eq!(name, "Album 1");
             }
@@ -1392,17 +1394,18 @@ fn genres_context_menu_show_in_folder_on_child_album() {
         &genres,
     );
     match action {
-        crate::views::GenresAction::ShowAlbumInFolder(album_id) => {
+        crate::views::GenresAction::Row(crate::views::RowAction::ShowInFolder(
+            crate::views::row_menu::FolderTarget::Album(album_id),
+        )) => {
             assert_eq!(album_id, "a1");
         }
-        other => panic!("Expected ShowAlbumInFolder action, got {other:?}"),
+        other => panic!("Expected an album folder action, got {other:?}"),
     }
 }
 
 /// Context-menu "Shuffle Play" must route through the batched branch and emit
-/// `PlayBatch(payload, true)` — guards the `_`-fallthrough silent-no-op risk in
-/// the guard-based views (the compiler does NOT force this arm), and asserts the
-/// force flag is set so the directive shuffles regardless of `enter_shuffle`.
+/// `RowAction::ShufflePlay`, which always shuffles (whatever `enter_shuffle`
+/// says): guards the silent-no-op risk of an unmatched entry.
 #[test]
 fn genres_context_menu_shuffle_play_emits_forced_play_batch() {
     let mut app = test_app();
@@ -1418,15 +1421,14 @@ fn genres_context_menu_shuffle_play_emits_forced_play_batch() {
         &genres,
     );
     match action {
-        crate::views::GenresAction::PlayBatch(payload, force) => {
+        crate::views::GenresAction::Row(crate::views::RowAction::ShufflePlay(payload)) => {
             assert_eq!(
                 payload.items.len(),
                 1,
                 "a single clicked genre yields a one-item batch"
             );
-            assert!(force, "context-menu Shuffle Play must force shuffle");
         }
-        other => panic!("Expected PlayBatch(_, true) action, got {other:?}"),
+        other => panic!("Expected a Shuffle Play action, got {other:?}"),
     }
 }
 
@@ -2415,9 +2417,12 @@ fn albums_track_row_top_songs_carries_the_artist_id() {
         &albums,
     );
     match action {
-        AlbumsAction::TopSongs(name, id) => {
-            assert_eq!(name, "Mono");
-            assert_eq!(id.as_deref(), Some("ar-m"));
+        AlbumsAction::Row(crate::views::RowAction::TopSongs {
+            artist_name,
+            artist_id,
+        }) => {
+            assert_eq!(artist_name, "Mono");
+            assert_eq!(artist_id.as_deref(), Some("ar-m"));
         }
         other => panic!("expected TopSongs, got {other:?}"),
     }
@@ -2439,9 +2444,12 @@ fn artists_row_top_songs_carries_the_artist_id() {
         &artists,
     );
     match action {
-        ArtistsAction::TopSongs(name, id) => {
-            assert_eq!(name, "Mono");
-            assert_eq!(id.as_deref(), Some("ar1"));
+        ArtistsAction::Row(crate::views::RowAction::TopSongs {
+            artist_name,
+            artist_id,
+        }) => {
+            assert_eq!(artist_name, "Mono");
+            assert_eq!(artist_id.as_deref(), Some("ar1"));
         }
         other => panic!("expected TopSongs, got {other:?}"),
     }

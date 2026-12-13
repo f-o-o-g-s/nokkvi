@@ -130,7 +130,7 @@ fn queue_menu_instant_mix_asks_for_the_row() {
 
     let _ = app.handle_queue(crate::views::QueueMessage::ContextMenuAction(
         0,
-        QueueContextEntry::InstantMix,
+        QueueContextEntry::Library(LibraryContextEntry::InstantMix),
     ));
 
     assert_eq!(building(&app).as_deref(), Some("'Nightcrawler'"));
@@ -207,7 +207,7 @@ fn a_queue_selection_is_one_mix() {
 
     let _ = app.handle_queue(crate::views::QueueMessage::ContextMenuAction(
         1,
-        QueueContextEntry::InstantMix,
+        QueueContextEntry::Library(LibraryContextEntry::InstantMix),
     ));
 
     assert_eq!(building(&app).as_deref(), Some("2 songs"));
@@ -398,7 +398,7 @@ fn playlist_queue_and_strip_menus_offer_instant_mix() {
             [
                 QueueContextEntry::Play,
                 QueueContextEntry::PlayNext,
-                QueueContextEntry::InstantMix,
+                QueueContextEntry::Library(LibraryContextEntry::InstantMix),
                 QueueContextEntry::Separator
             ]
         ),
