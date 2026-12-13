@@ -211,3 +211,34 @@ fn top_songs_for_a_queue_song_asks_by_its_artist_id() {
         "{ask:?}"
     );
 }
+
+// ============================================================================
+// Copy Track Info (the strip's click and menu entry)
+// ============================================================================
+
+#[test]
+fn copy_track_info_on_a_station_copies_the_streams_track() {
+    let mut app = app_with_a_queue_song();
+    app.active_playback = station(Some("Stream Artist"), Some("Stream Title"));
+    app.playback.title = "Night FM".into();
+    app.playback.artist = String::new();
+
+    assert_eq!(app.copy_track_info_text(), "Stream Artist — Stream Title");
+}
+
+#[test]
+fn copy_track_info_on_a_station_naming_no_track_copies_its_name() {
+    let mut app = app_with_a_queue_song();
+    app.active_playback = station(None, None);
+    app.playback.title = "Night FM".into();
+    app.playback.artist = String::new();
+
+    assert_eq!(app.copy_track_info_text(), "Night FM");
+}
+
+#[test]
+fn copy_track_info_copies_the_queue_songs_artist_and_title() {
+    let app = app_with_a_queue_song();
+
+    assert_eq!(app.copy_track_info_text(), "Queue Artist — Queued");
+}

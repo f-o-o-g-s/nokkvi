@@ -72,6 +72,17 @@ pub(crate) struct PlayingText<'a> {
     pub(crate) artist: &'a str,
 }
 
+impl PlayingText<'_> {
+    /// "Artist — Title", or the title alone where there is no artist.
+    pub(crate) fn line(&self) -> String {
+        if self.artist.is_empty() {
+            self.title.to_owned()
+        } else {
+            format!("{} — {}", self.artist, self.title)
+        }
+    }
+}
+
 impl Nokkvi {
     /// What plays now. Every feature that names the playing item asks this,
     /// never the scrobble tracker, which keeps the last queue song while a

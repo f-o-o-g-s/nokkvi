@@ -1651,9 +1651,15 @@ impl Nokkvi {
 
     /// Copy "Artist — Title" to clipboard and show a toast.
     pub(crate) fn strip_copy_track_info(&mut self) -> Task<Message> {
-        let info = format!("{} — {}", self.playback.artist, self.playback.title);
+        let info = self.copy_track_info_text();
         self.toast_info("Copied to clipboard");
         iced::clipboard::write(info).map(|_| Message::NoOp)
+    }
+
+    /// What Copy Track Info puts on the clipboard: what the player bar shows
+    /// ([`Self::playing_text`], a station's stream track or its name).
+    pub(crate) fn copy_track_info_text(&self) -> String {
+        self.playing_text().line()
     }
 
     // -----------------------------------------------------------------

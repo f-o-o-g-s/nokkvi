@@ -28,6 +28,7 @@ All notable changes to this project will be documented in this file.
 - An Append & Play that fails while a station plays gives the station's controls back, as a failed Play All does.
 - Find Similar (Shift+S) while a station plays says it isn't available instead of finding songs like the last queue song.
 - Top Songs (Shift+T) while a station plays opens the top songs of the artist the stream names, instead of saying there is none.
+- Copy Track Info on a station copies the stream's artist and title, or the station's name, instead of a dash and the name.
 
 ### Removed
 
