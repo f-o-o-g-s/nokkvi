@@ -222,6 +222,8 @@ impl AppService {
         let active_library_ids = stored_library_selection(&storage);
 
         let task_manager = Arc::new(TaskManager::new());
+        // The queue's one writer, for this session (`services::queue::saver`).
+        queue_service.start_saver(&task_manager);
         let radio_scrobble_http = Arc::new(radio_scrobble_client());
         let albums_service = AlbumsService::new().with_auth(auth_gateway.clone());
         let artists_service = ArtistsService::new().with_auth(auth_gateway.clone());
@@ -410,6 +412,10 @@ impl AppService {
     pub async fn claim_queue_for_session(&self) -> Result<()> {
         use crate::services::queue::slots::{self, LegacySample, LegacyVerdict, QueueClaim};
 
+        // The claim reads and parks the live blobs as stored: save first, and
+        // let no queue save land until the claimed queue is in memory (it
+        // would put this queue over the one the claim moved in).
+        let writes_held = self.queue_service.hold_writes().await;
         let owner = slots::QueueOwner::new(
             &self.auth_gateway.get_server_url().await,
             &self.auth_gateway.username().await,
@@ -435,7 +441,8 @@ impl AppService {
                 // memory, the login's library refresh would prune it against
                 // the new server and persist it over the new owner's key.
                 *self.active_library_ids.write() = stored_library_selection(&self.storage);
-                self.queue_service.reload_from_storage().await;
+                writes_held.reload_from_storage().await;
+                drop(writes_held);
                 self.playback.resync_navigator_with_queue().await;
                 self.settings_service.set_active_playlist(playlist).await?;
                 info!(
@@ -2818,14 +2825,16 @@ impl AppService {
 impl AppService {
     /// Signal everything to stop before the process exits.
     ///
-    /// Fans out to:
+    /// Saves the queue first (the engine lock can be held for a whole HTTP
+    /// probe, and quit bounds this call), then fans out to:
     /// 1. `CustomAudioEngine::request_shutdown` — supersedes the decode-loop
     ///    generation counter, joins the render thread, and stops the renderer.
     ///    The engine mutex is held only for the duration of this synchronous
     ///    call; no network I/O occurs here.
     /// 2. `TaskManager::shutdown_all` — fires the shared `CancellationToken` and
     ///    waits for the tracked tasks up to `TASK_DRAIN_BUDGET`, then stops
-    ///    waiting.
+    ///    waiting. The queue's writer saves what is unsaved as it ends.
+    /// 3. One more queue flush, for anything marked after the writer ended.
     ///
     /// The caller is responsible for wrapping this in a `tokio::time::timeout`
     /// longer than `TASK_DRAIN_BUDGET` (the quit path's `QUIT_BUDGET`) so a slow
@@ -2836,6 +2845,9 @@ impl AppService {
     /// is a no-op when already cancelled; `shutdown_all` with nothing in flight
     /// returns 0 at once.
     pub async fn request_shutdown(&self) {
+        // The queue first: the engine lock below can be held for a whole
+        // HTTP probe (a hard load), and quit gives this call 750 ms.
+        self.queue_service.flush().await;
         debug!(" [APP SERVICE] request_shutdown: locking audio engine");
         let engine_arc = self.audio_engine();
         let mut engine = engine_arc.lock().await;
@@ -2848,6 +2860,9 @@ impl AppService {
             .shutdown_all(crate::services::task_manager::TASK_DRAIN_BUDGET)
             .await;
         debug!(" [APP SERVICE] request_shutdown: {clean} tasks finished cleanly");
+        // The queue's writer flushed as the drain cancelled it; save what a
+        // task marked after that too.
+        self.queue_service.flush().await;
     }
 }
 
@@ -3112,6 +3127,71 @@ mod tests {
             started.elapsed(),
             crate::services::task_manager::TASK_DRAIN_BUDGET
         );
+        drop(app);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    /// Quit saves the queue: the writer flushes as the shutdown cancels it,
+    /// well inside the drain budget, and a change marked after that is
+    /// flushed too.
+    #[tokio::test(start_paused = true)]
+    async fn request_shutdown_saves_the_queue() {
+        let (app, db_path) = test_app().await;
+        let songs = ["q1", "q2"]
+            .iter()
+            .map(|id| crate::types::song::Song::test_default(id, id))
+            .collect();
+        drop(app.queue().set_queue(songs, Some(1)).await);
+
+        let started = tokio::time::Instant::now();
+        app.request_shutdown().await;
+        assert!(
+            started.elapsed() < crate::services::queue::SAVE_DELAY,
+            "{:?}",
+            started.elapsed()
+        );
+        let saved =
+            crate::services::queue::QueueManager::new(app.storage().clone()).expect("reload");
+        assert_eq!(saved.song_ids_snapshot(), ["q1", "q2"]);
+
+        app.queue()
+            .queue_manager()
+            .lock()
+            .await
+            .increment_song_play_count("q2");
+        app.request_shutdown().await;
+        let saved =
+            crate::services::queue::QueueManager::new(app.storage().clone()).expect("reload");
+        assert_eq!(saved.get_song("q2").and_then(|s| s.play_count), Some(1));
+
+        drop(app);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    /// Quit saves the queue before it waits for the engine: a hard load can
+    /// hold the engine lock for a whole HTTP probe, past quit's 750 ms.
+    #[tokio::test(start_paused = true)]
+    async fn quit_saves_the_queue_before_it_waits_for_the_engine() {
+        let (app, db_path) = test_app().await;
+        let songs = ["e1", "e2"]
+            .iter()
+            .map(|id| crate::types::song::Song::test_default(id, id))
+            .collect();
+        drop(app.queue().set_queue(songs, Some(0)).await);
+
+        let engine = app.audio_engine();
+        let held = engine.lock().await;
+        let quit = tokio::time::timeout(
+            std::time::Duration::from_millis(750),
+            app.request_shutdown(),
+        )
+        .await;
+        assert!(quit.is_err(), "the engine lock outlasts the quit budget");
+        drop(held);
+
+        let saved =
+            crate::services::queue::QueueManager::new(app.storage().clone()).expect("reload");
+        assert_eq!(saved.song_ids_snapshot(), ["e1", "e2"]);
         drop(app);
         let _ = std::fs::remove_file(&db_path);
     }

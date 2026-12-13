@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 - Keys in config.toml that nokkvi doesn't know, such as a newer version's settings, stay there when it saves.
 - A search left in a large queue no longer slows the window while a visualizer or timed lyrics play.
 - Changes to a large queue, such as a Play All filling it page by page or a track ending, take less CPU.
+- The queue is saved at most once a second, instead of rewritten whole for every page a Play All adds, every scrobble and every rating.
 
 ### Fixed
 

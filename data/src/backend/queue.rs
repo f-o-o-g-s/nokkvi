@@ -215,10 +215,31 @@ impl QueueSortFields for QueueSongUIViewData {
     }
 }
 
+/// Every queue write held, the queue saved ([`QueueService::hold_writes`]).
+pub struct QueueWritesHeld<'a> {
+    queue: &'a QueueService,
+    _writing: tokio::sync::MutexGuard<'a, ()>,
+}
+
+impl QueueWritesHeld<'_> {
+    /// Re-read the queue from storage after the claim put another session's
+    /// queue in the live keys (see [`crate::services::queue::slots`]).
+    pub async fn reload_from_storage(&self) {
+        self.queue.queue_manager.lock().await.reload();
+    }
+}
+
 #[derive(Clone)]
 pub struct QueueService {
     // Queue manager for playback queue state
     queue_manager: Arc<Mutex<QueueManager>>,
+
+    /// Held by a queue save from its encode to its commit
+    /// ([`crate::services::queue::saver`]), so saves land in order.
+    write_slot: Arc<Mutex<()>>,
+    /// The queue manager's writer wake-up, kept outside its lock for
+    /// [`Self::start_saver`].
+    save_wake: Arc<tokio::sync::Notify>,
 
     // Dependencies
     auth_gateway: Arc<Mutex<Option<AuthGateway>>>,
@@ -236,8 +257,11 @@ impl QueueService {
         stream_quality: StreamQuality,
     ) -> Result<Self> {
         let queue_manager = QueueManager::new(storage)?;
+        let save_wake = queue_manager.save_wake.clone();
         Ok(Self {
             queue_manager: Arc::new(Mutex::new(queue_manager)),
+            write_slot: Arc::default(),
+            save_wake,
             auth_gateway: Arc::new(Mutex::new(Some(auth_gateway))),
             stream_quality: Arc::new(SharedStreamQuality::new(stream_quality)),
         })
@@ -273,10 +297,36 @@ impl QueueService {
         NextTrackResetEffect::new().only_if(changed)
     }
 
-    /// Re-read the queue from storage after a login claimed another session's
-    /// queue (see [`crate::services::queue::slots`]).
-    pub async fn reload_from_storage(&self) {
-        self.queue_manager.lock().await.reload();
+    /// Start the queue's writer ([`crate::services::queue::saver`]) on the
+    /// session's task manager: it saves what the queue marks unsaved, and
+    /// flushes and ends when the session's shutdown cancels it.
+    pub fn start_saver(&self, task_manager: &crate::services::task_manager::TaskManager) {
+        let queue = Arc::downgrade(&self.queue_manager);
+        let write_slot = self.write_slot.clone();
+        let wake = self.save_wake.clone();
+        task_manager.spawn_cancellable("queue_saver", move |token| {
+            crate::services::queue::saver::run_saver(queue, write_slot, wake, token)
+        });
+    }
+
+    /// Save what the queue holds unsaved, now: before the session's storage
+    /// retires, and at quit.
+    pub async fn flush(&self) {
+        let writing = self.write_slot.lock().await;
+        crate::services::queue::saver::flush_holding(&self.queue_manager, &writing).await;
+    }
+
+    /// Save what the queue holds unsaved and hold every further queue write
+    /// until the returned guard drops: for the login's claim, which reads and
+    /// parks the live blobs and then puts another session's in their place
+    /// (a save landing in between would put this queue over the claimed one).
+    pub async fn hold_writes(&self) -> QueueWritesHeld<'_> {
+        let writing = self.write_slot.lock().await;
+        crate::services::queue::saver::flush_holding(&self.queue_manager, &writing).await;
+        QueueWritesHeld {
+            queue: self,
+            _writing: writing,
+        }
     }
 
     /// The rows the Queue view shows, built from the queue as it is now.
@@ -869,10 +919,12 @@ mod tests {
         }
     }
 
-    /// Manual probe: what a whole-library Play All costs the queue's storage
-    /// and its UI projection, appended a page at a time as the progressive
-    /// load does (`add_songs` per page), then what one play-count bump costs.
-    /// Asserts nothing about time.
+    /// Manual probe: what a whole-library Play All costs the queue's storage,
+    /// appended a page at a time as the progressive load does (`add_songs`
+    /// per page), then what one play-count bump costs, each saved by a flush
+    /// as the queue's writer saves it (here every page lands within one
+    /// `SAVE_DELAY`; in the app pages arrive over seconds, about one save a
+    /// second). Asserts nothing about time.
     ///
     /// `cargo test -p nokkvi-data --release queue_save_probe -- --ignored --nocapture`
     #[tokio::test(flavor = "current_thread")]
@@ -890,6 +942,7 @@ mod tests {
                 let effect = service.add_songs(page).await;
                 drop(effect);
             }
+            service.flush().await;
             let elapsed = start.elapsed();
             let pool = storage.writes_to_for_test(QUEUE_SONGS);
             let order = storage.writes_to_for_test(QUEUE_ORDER);
@@ -909,6 +962,7 @@ mod tests {
                 .lock()
                 .await
                 .increment_song_play_count(&sized_song(rows / 2).id);
+            service.flush().await;
             let elapsed = start.elapsed();
             let after = storage.writes_to_for_test(QUEUE_SONGS);
             eprintln!(

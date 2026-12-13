@@ -1851,6 +1851,7 @@ impl Nokkvi {
             let engine = shell.audio_engine();
             let storage = shell.storage().clone();
             let auth = shell.auth().clone();
+            let queue = shell.queue().clone();
             // Whatever starts the next session waits for this teardown
             // (`AccountsState::teardown_finished`). The sender lives exactly
             // as long as the teardown's future.
@@ -1868,6 +1869,12 @@ impl Nokkvi {
                 async move {
                     // Dropped when this future ends, which releases the waiters.
                     let _teardown_done = teardown_done;
+                    // Save the queue before anything that can wait (the
+                    // draft's DELETE, the engine stop behind a hard load's
+                    // probe): a quit meanwhile ends the process with this
+                    // future, and the app service is already gone, so quit
+                    // saves nothing itself.
+                    queue.flush().await;
                     if let Some((draft_id, shell)) = draft_cleanup {
                         if let Ok(api) = shell.playlists_api().await
                             && let Err(e) = api.delete_playlist(&draft_id).await
@@ -1917,7 +1924,11 @@ impl Nokkvi {
                         tracing::warn!(" [SESSION-RESET] Failed to settle the saved session: {e}");
                     }
                     let accounts = nokkvi_data::accounts::load(&storage);
-                    // (4) Nothing this session left running may save from here
+                    // (4) The queue's writer flushed as the drain cancelled
+                    // it; save what a task marked after that too, while this
+                    // session's storage still takes writes.
+                    queue.flush().await;
+                    // (5) Nothing this session left running may save from here
                     // on: an iced task still holding its backend (a queue add
                     // waiting on the server, a settings write) would otherwise
                     // put this account's queue or settings under the next

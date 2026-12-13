@@ -197,9 +197,9 @@ impl TaskManager {
     ///
     /// The task receives the shared `CancellationToken` and is responsible for
     /// polling `token.is_cancelled()` (or `token.cancelled().await`) at each
-    /// blocking point. The token is also the shared app-wide token, so this
-    /// task exits automatically when `shutdown_all()` fires.
-    #[cfg(test)]
+    /// blocking point. It is never dropped at the token: it ends itself, so it
+    /// can finish its work first (the queue's writer flushes), and
+    /// `shutdown_all()` waits for that within its budget.
     pub fn spawn_cancellable<F, Fut>(&self, name: &'static str, future: F) -> TaskHandle
     where
         F: FnOnce(CancellationToken) -> Fut + Send + 'static,

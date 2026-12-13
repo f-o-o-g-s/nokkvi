@@ -550,10 +550,7 @@ impl PlaybackController {
                 && queue_manager.current_index().is_none()
             {
                 let effect = queue_manager.reposition_to_index(Some(idx));
-                crate::services::queue::warn_if_unsaved(
-                    queue_manager.save_order(),
-                    "a cold-start Play",
-                );
+                queue_manager.mark_unsaved(crate::services::queue::saver::Unsaved::Order);
                 effect.apply_locked(&mut audio).await;
             }
             drop(queue_manager);
@@ -921,7 +918,7 @@ impl PlaybackController {
         let mode = pick(queue_manager.get_queue().repeat);
 
         // `set_repeat` commits via `QueueWriteGuard::commit_save_order`, which
-        // already calls `clear_queued()` + `save_order()` under the guard.
+        // already clears the queued next song and marks the order unsaved.
         let effect = queue_manager.set_repeat(mode);
         drop(queue_manager);
 
@@ -1410,7 +1407,7 @@ impl PlaybackController {
             } else {
                 qm.reposition_to_index(Some(queue_index))
             };
-            crate::services::queue::warn_if_unsaved(qm.save_order(), "playing a queued song");
+            qm.mark_unsaved(crate::services::queue::saver::Unsaved::Order);
             (song_id, effect)
         };
 

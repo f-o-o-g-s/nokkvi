@@ -733,7 +733,7 @@ impl QueueNavigator {
             };
             *self.current_song_id.lock().await = None;
             let reposition_effect = queue_manager.reposition_to_index(None);
-            crate::services::queue::warn_if_unsaved(queue_manager.save_all(), "the queue ran out");
+            queue_manager.mark_unsaved(crate::services::queue::saver::Unsaved::All);
             // The natural queue end, counted under the queue lock so a
             // reader holding that lock sees the count and the cleared
             // cursor together. The other `Stop` plans are no queue end: a

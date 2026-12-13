@@ -352,6 +352,7 @@ mod tests {
         let mut qm = QueueManager::new(storage.clone()).expect("queue manager");
         let songs = ids.iter().map(|id| make_test_song(id)).collect();
         let _ = qm.set_queue(songs, Some(0));
+        qm.save_unsaved_now().expect("save the queue");
     }
 
     fn live_ids(storage: &StateStorage) -> Vec<String> {
@@ -393,6 +394,7 @@ mod tests {
         let old_view = root.session_view();
         let mut old_queue = QueueManager::new(old_view.clone()).expect("queue manager");
         let _ = old_queue.set_queue(vec![make_test_song("a1"), make_test_song("a2")], Some(0));
+        old_queue.save_unsaved_now().expect("save the queue");
         stamp(&root, &local());
 
         // The switch: the old session is retired, the next one claims and
@@ -404,6 +406,10 @@ mod tests {
 
         // The old session's straggler lands now.
         let _ = old_queue.set_queue(vec![make_test_song("a3")], Some(0));
+        assert!(
+            old_queue.save_unsaved_now().is_err(),
+            "the retired view refuses the save"
+        );
 
         assert_eq!(live_ids(&root), vec!["b1"]);
     }
@@ -619,6 +625,7 @@ mod tests {
             .map(|id| make_test_song(id))
             .collect();
         let _ = qm.set_queue(songs, Some(2));
+        qm.save_unsaved_now().expect("save the queue");
 
         assert_eq!(
             legacy_sample(&storage).expect("sample"),
