@@ -524,18 +524,39 @@ impl Nokkvi {
         // gratuitous. It also avoids stranding the 2.5s reveal window if the
         // user immediately focuses another OS window mid-reveal.
 
-        // Get the current song ID from scrobble state (already tracked)
-        let song_id = match self.scrobble.tracked_song_id.as_deref() {
-            Some(id) => id,
-            None => {
+        // What plays (`Nokkvi::playing`), except in the Queue view, which
+        // shows the queue's own song while a station plays (its cover, its
+        // playing row), so its Shift+C centres that row.
+        let playing = self.playing();
+        let song = if target == Some(View::Queue) {
+            self.queue_song()
+        } else {
+            playing.song()
+        };
+        let station_id = playing.station().map(|radio| radio.station.id.clone());
+        let Some((song_id, entry_id)) = song.map(|song| (song.song_id.to_owned(), song.entry_id))
+        else {
+            if station_id.is_none() {
                 trace!(" CenterOnPlaying: No current song playing");
                 self.toast_info("No song is currently playing");
                 return Task::none();
             }
+            // A station is in the Radios list only.
+            return match (target, station_id) {
+                (Some(View::Radios), Some(station_id)) => self.center_radios_on(&station_id),
+                _ => Task::none(),
+            };
+        };
+        let playing_song = crate::update::components::PlayingSong {
+            song_id: &song_id,
+            entry_id,
         };
 
-        // Look up the current song in queue for album_id/artist/genre fields
-        let current_queue_song = self.library.queue_songs.iter().find(|s| s.id == song_id);
+        // The queue's row for album_id/artist/genre fields (borrowing the
+        // queue alone: the views below collapse their expansions)
+        let current_queue_song = playing_song
+            .position_in(&self.library.queue_songs)
+            .and_then(|i| self.library.queue_songs.get(i));
 
         // Similar holds one answer, with nothing more to load: a song that
         // isn't in it has no row to centre.
@@ -551,11 +572,9 @@ impl Nokkvi {
         };
 
         let idx = match view {
-            View::Queue => {
-                // Use filtered queue since slot list is sized to filtered results
-                let filtered = self.filter_queue_songs();
-                filtered.iter().position(|s| s.id == song_id)
-            }
+            // The rows the Queue shows (the slot list is sized to a search's
+            // matches), by the playing row's rule.
+            View::Queue => playing_song.position_in(&self.filter_queue_songs()),
             View::Albums => {
                 // Collapse any expansion before centering
                 self.albums_page.expansion.clear();
@@ -580,16 +599,8 @@ impl Nokkvi {
                     .iter()
                     .position(|g| g.name.eq_ignore_ascii_case(&qs.genre))
             }),
-            View::Radios => {
-                if let crate::state::ActivePlayback::Radio(radio_state) = &self.active_playback {
-                    self.library
-                        .radio_stations
-                        .iter()
-                        .position(|r| r.id == radio_state.station.id)
-                } else {
-                    None
-                }
-            }
+            // A queue song plays: no station to centre.
+            View::Radios => None,
             View::Playlists | View::Harbour | View::Settings | View::PlaylistEditor => {
                 // No meaningful match for playlists, Harbour, settings, or the editor
                 trace!(" CenterOnPlaying: No-op for {view:?} view");
@@ -683,7 +694,7 @@ impl Nokkvi {
                     for_browsing_pane,
                 },
                 View::Songs => crate::state::PendingExpand::Song {
-                    song_id: song_id.to_string(),
+                    song_id: song_id.clone(),
                     for_browsing_pane,
                 },
                 View::Genres => crate::state::PendingExpand::Genre {
@@ -701,6 +712,23 @@ impl Nokkvi {
             };
             self.start_center_on_playing_chain(pending)
         }
+    }
+
+    /// Centre the Radios list on the station `station_id`, when it lists it.
+    fn center_radios_on(&mut self, station_id: &str) -> Task<Message> {
+        let total = self.library.radio_stations.len();
+        let Some(i) = self
+            .library
+            .radio_stations
+            .iter()
+            .position(|r| r.id == station_id)
+        else {
+            return Task::none();
+        };
+        debug!(" CenterOnPlaying: Found the station at index {i} in Radios");
+        self.radios_page.common.clear_multi_selection();
+        self.radios_page.common.handle_set_offset(i, total);
+        center_dispatch(&self.radios_page, i)
     }
 
     /// Close the open menu when it hangs from a view header's toolbar (the

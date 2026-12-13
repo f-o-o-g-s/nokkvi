@@ -242,3 +242,86 @@ fn copy_track_info_copies_the_queue_songs_artist_and_title() {
 
     assert_eq!(app.copy_track_info_text(), "Queue Artist — Queued");
 }
+
+// ============================================================================
+// Shift+C: centre the playing item
+// ============================================================================
+
+/// Twenty queue rows `q0..q19`, with row 15 a second copy of row 3's song.
+fn queue_with_a_song_queued_twice() -> crate::Nokkvi {
+    let mut app = test_app();
+    app.current_view = crate::View::Queue;
+    app.library.queue_songs = (0..20)
+        .map(|i| make_queue_song(&format!("q{i}"), &format!("T{i}"), "Artist", "Album"))
+        .collect();
+    app.library.queue_songs[15].id = "q3".into();
+    app
+}
+
+fn radio_station(id: &str) -> nokkvi_data::types::radio_station::RadioStation {
+    nokkvi_data::types::radio_station::RadioStation {
+        id: id.into(),
+        name: format!("Station {id}"),
+        stream_url: format!("http://example.invalid/{id}"),
+        home_page_url: None,
+        cover_art: None,
+    }
+}
+
+#[test]
+fn centring_the_queue_finds_the_copy_that_plays() {
+    let mut app = queue_with_a_song_queued_twice();
+    app.scrobble.tracked_song_id = Some("q3".into());
+    app.queue_current.entry_id = Some(app.library.queue_songs[15].entry_id);
+
+    let _ = app.handle_center_on_playing();
+
+    assert_eq!(app.queue_page.common.slot_list.viewport_offset, 15);
+}
+
+/// The Queue view shows the queue's own song while a station plays (its
+/// cover, its playing row), so its Shift+C centres that row too.
+#[test]
+fn centring_the_queue_over_a_station_centres_the_queues_row() {
+    let mut app = queue_with_a_song_queued_twice();
+    app.scrobble.tracked_song_id = Some("q12".into());
+    app.active_playback = station(None, None);
+
+    let _ = app.handle_center_on_playing();
+
+    assert_eq!(app.queue_page.common.slot_list.viewport_offset, 12);
+}
+
+#[test]
+fn centring_radios_finds_the_station_with_no_queue_song() {
+    let mut app = test_app();
+    app.current_view = crate::View::Radios;
+    app.library.radio_stations = (0..20).map(|i| radio_station(&format!("r{i}"))).collect();
+    app.active_playback = station(None, None);
+    if let ActivePlayback::Radio(radio) = &mut app.active_playback {
+        radio.station = radio_station("r9");
+    }
+
+    let _ = app.handle_center_on_playing();
+
+    assert!(app.toast.toasts.is_empty(), "{:?}", app.toast.toasts);
+    assert_eq!(app.radios_page.common.slot_list.viewport_offset, 9);
+}
+
+/// A station is in no library list, and the queue song behind it is not
+/// playing: Albums stays where it is, its open album included.
+#[test]
+fn centring_a_library_view_over_a_station_moves_nothing() {
+    let mut app = test_app();
+    app.current_view = crate::View::Albums;
+    seed_albums(&mut app, albums_indexed(20));
+    let mut row = make_queue_song("q1", "Queued", "Queue Artist", "Album");
+    row.album_id = app.library.albums[9].id.clone();
+    app.library.queue_songs = vec![row];
+    app.scrobble.tracked_song_id = Some("q1".into());
+    app.active_playback = station(None, None);
+
+    let _ = app.handle_center_on_playing();
+
+    assert_eq!(app.albums_page.common.slot_list.viewport_offset, 0);
+}

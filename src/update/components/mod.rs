@@ -46,9 +46,7 @@ mod row_activation;
 // besides its callers inside `artwork_prefetch`, the playlist custom-cover
 // prefetch (`update/playlist_artwork.rs`) routes through it too.
 pub(crate) use artwork_prefetch::should_refetch;
-#[cfg(test)]
-pub(crate) use playing::PlayingSong;
-pub(crate) use playing::{Playing, PlayingText};
+pub(crate) use playing::{Playing, PlayingSong, PlayingText};
 pub(crate) use row_activation::{ReplaceWith, RowItems};
 
 /// The prologue a queue play runs ([`Nokkvi::queue_play_task`] and its

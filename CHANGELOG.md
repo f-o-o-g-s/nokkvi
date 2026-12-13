@@ -31,6 +31,9 @@ All notable changes to this project will be documented in this file.
 - Copy Track Info on a station copies the stream's artist and title, or the station's name, instead of a dash and the name.
 - `nokkvi status` on a station reports the stream's title and artist, as MPRIS does, instead of the station's name and a blank artist.
 - `nokkvi status` names the playing station in a new `station` field.
+- Shift+C in the queue centers the row that plays when its song is queued twice, not the first copy.
+- Shift+C in Radios centers the playing station when the queue is empty, instead of saying nothing is playing.
+- Shift+C in Albums, Artists, Genres or Songs while a station plays leaves the list alone instead of jumping to the last queue song.
 
 ### Removed
 
