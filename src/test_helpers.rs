@@ -46,6 +46,14 @@ pub(crate) fn test_app() -> Nokkvi {
     Nokkvi::default()
 }
 
+/// [`test_app`] inside a session: on the home screen, where a fresh app is on
+/// the login one. For handlers that refuse to act before a login.
+pub(crate) fn home_app() -> Nokkvi {
+    let mut app = test_app();
+    app.screen = crate::Screen::Home;
+    app
+}
+
 /// Create a `QueueSongUIViewData` with the given fields, defaulting the rest.
 pub(crate) fn make_queue_song(
     id: &str,

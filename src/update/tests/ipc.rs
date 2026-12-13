@@ -100,7 +100,7 @@ fn every_verb_carries_a_data_payload_so_success_is_never_silent() {
         "show",
         "accounts",
     ] {
-        let resp = drive(verb);
+        let resp = drive_on(&mut home_app(), verb);
         assert_eq!(resp.request_id, 7, "{verb}: request_id must echo");
         assert!(resp.error.is_none(), "{verb}: should not error");
         let data = resp
@@ -126,9 +126,9 @@ fn async_result_verbs_acknowledge_with_ok_true() {
 
 #[test]
 fn consume_echoes_resulting_state() {
-    // test_app() starts with consume off and a non-radio active_playback, so
+    // The app starts with consume off and a non-radio active_playback, so
     // the toggle flips it on and the response echoes the post-flip value.
-    let resp = drive("consume");
+    let resp = drive_on(&mut home_app(), "consume");
     assert_eq!(resp.data, Some(json!({ "consume": true })));
     assert!(resp.error.is_none());
 }
@@ -151,7 +151,7 @@ fn autoplay_echoes_resulting_state() {
 
 #[test]
 fn shuffle_echoes_resulting_random_state() {
-    let resp = drive("shuffle");
+    let resp = drive_on(&mut home_app(), "shuffle");
     assert_eq!(resp.data, Some(json!({ "random": true })));
     assert!(resp.error.is_none());
 }
@@ -159,7 +159,7 @@ fn shuffle_echoes_resulting_random_state() {
 #[test]
 fn repeat_echoes_resulting_mode_token() {
     // Cycle starts at off → one on the first toggle.
-    let resp = drive("repeat");
+    let resp = drive_on(&mut home_app(), "repeat");
     assert_eq!(resp.data, Some(json!({ "repeat": "one" })));
     assert!(resp.error.is_none());
 }
@@ -1256,6 +1256,16 @@ fn switch_view_rejects_playlist_editor_name() {
     let err = resp.error.expect("playlist-editor must be rejected");
     assert_eq!(err.code, "invalid_args");
     assert!(err.message.contains("playlist-editor"));
+}
+
+#[test]
+fn the_mode_verbs_before_a_login_are_refused() {
+    for verb in ["shuffle", "repeat", "consume"] {
+        let err = drive(verb)
+            .error
+            .unwrap_or_else(|| panic!("{verb}: the commit has no backend to go to"));
+        assert_eq!(err.code, "unavailable", "{verb}");
+    }
 }
 
 #[test]

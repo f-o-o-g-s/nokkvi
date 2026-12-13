@@ -1517,7 +1517,7 @@ fn small_forward_seek_does_not_credit_listening_time() {
 
 #[test]
 fn stale_tick_does_not_revert_optimistic_random() {
-    let mut app = test_app();
+    let mut app = home_app();
     let before = app.modes.random;
     let _ = app.handle_toggle_random();
     assert_eq!(app.modes.random, !before, "optimistic flip");
@@ -1539,7 +1539,7 @@ fn stale_tick_does_not_revert_optimistic_random() {
 
 #[test]
 fn stale_tick_does_not_revert_optimistic_consume() {
-    let mut app = test_app();
+    let mut app = home_app();
     let before = app.modes.consume;
     let _ = app.handle_toggle_consume();
     assert_eq!(app.modes.consume, !before);
@@ -1558,7 +1558,7 @@ fn stale_tick_does_not_revert_optimistic_consume() {
 
 #[test]
 fn stale_tick_does_not_revert_optimistic_repeat() {
-    let mut app = test_app();
+    let mut app = home_app();
     // off -> repeat one
     let _ = app.handle_toggle_repeat();
     assert!(app.modes.repeat);
@@ -1587,11 +1587,41 @@ fn optimistic_repeat_cycle_matches_the_backend_cycle() {
     use nokkvi_data::types::queue::RepeatMode;
 
     for mode in [RepeatMode::None, RepeatMode::Track, RepeatMode::Playlist] {
-        let mut app = test_app();
+        let mut app = home_app();
         app.modes.set_repeat_mode(mode);
         let _ = app.handle_toggle_repeat();
         assert_eq!(app.modes.repeat_mode(), mode.next(), "cycle from {mode:?}");
     }
+}
+
+/// Nobody is logged in, so `shell_task` drops the commit and no result ever
+/// comes back to lower the gate: raised here, it kept the mode buttons off the
+/// backend's modes for the whole next session (`nokkvi shuffle` on the login
+/// screen, then a login).
+#[test]
+fn mode_changes_before_a_login_do_nothing_and_leave_the_gate_down() {
+    use nokkvi_data::types::queue::RepeatMode;
+
+    let mut app = test_app();
+    assert_eq!(app.screen, crate::Screen::Login);
+
+    let _ = app.handle_toggle_random();
+    let _ = app.handle_toggle_repeat();
+    let _ = app.handle_set_repeat_mode(RepeatMode::Playlist);
+    let _ = app.handle_toggle_consume();
+
+    assert_eq!(app.pending_mode_commits, 0);
+    assert!(!app.modes.random && !app.modes.consume);
+    assert_eq!(app.modes.repeat_mode(), RepeatMode::None);
+    assert!(app.toast.toasts.is_empty(), "{:?}", app.toast.toasts);
+
+    // The session that follows shows the modes the backend plays by.
+    app.screen = crate::Screen::Home;
+    let mut update = make_playback_update();
+    update.random = true;
+    update.consume = true;
+    let _ = app.handle_playback_state_updated(update);
+    assert!(app.modes.random && app.modes.consume);
 }
 
 // ============================================================================
@@ -1599,7 +1629,7 @@ fn optimistic_repeat_cycle_matches_the_backend_cycle() {
 // ============================================================================
 
 fn radio_test_app() -> crate::Nokkvi {
-    let mut app = test_app();
+    let mut app = home_app();
     let station = nokkvi_data::types::radio_station::RadioStation {
         id: "r".into(),
         name: "n".into(),
@@ -1641,7 +1671,7 @@ fn radio_active_mode_toggles_are_noops() {
 
 #[test]
 fn non_radio_mode_toggles_still_flip() {
-    let mut app = test_app();
+    let mut app = home_app();
     let random = app.modes.random;
     let consume = app.modes.consume;
 

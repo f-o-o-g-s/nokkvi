@@ -17,12 +17,6 @@ use crate::{
     update::theater::{TheaterKeyPolicy, theater_cover, theater_key_policy},
 };
 
-fn home_app() -> crate::Nokkvi {
-    let mut app = test_app();
-    app.screen = Screen::Home;
-    app
-}
-
 fn press(app: &mut crate::Nokkvi, key: Key, modifiers: Modifiers) {
     let _ = app.handle_raw_key_event(key, None, modifiers, Status::Ignored);
 }

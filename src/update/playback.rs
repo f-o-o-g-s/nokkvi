@@ -2003,17 +2003,29 @@ impl Nokkvi {
         Task::none()
     }
 
+    /// Start a Shuffle / Repeat / Consume change: raise the gate that keeps the
+    /// tick from putting the old mode back until the commit lands (the
+    /// `*Toggled` handlers lower it). `false`, with nothing raised, when there
+    /// is nothing to commit to:
+    ///
+    /// - radio playback has no queue for a mode to act on (the toggle would
+    ///   silently reorder the dormant library queue);
+    /// - with nobody logged in `shell_task` drops the commit, so no result
+    ///   would come back to lower the gate, and the mode buttons would stay
+    ///   off the backend's modes for the whole next session.
+    #[must_use]
+    fn begin_mode_commit(&mut self) -> bool {
+        if self.active_playback.is_radio() || self.screen != crate::Screen::Home {
+            return false;
+        }
+        self.pending_mode_commits += 1;
+        true
+    }
+
     pub(crate) fn handle_toggle_random(&mut self) -> Task<Message> {
-        // Radio playback has no queue to shuffle — the toggle would silently
-        // reorder the dormant library queue with no audible effect. No-op
-        // BEFORE the pending_mode_commits bump so a radio press never leaks a
-        // phantom in-flight count that would wedge tick reconciliation.
-        if self.active_playback.is_radio() {
+        if !self.begin_mode_commit() {
             return Task::none();
         }
-        // Gate the tick from clobbering this optimistic flip until the commit
-        // lands (decremented in handle_random_toggled).
-        self.pending_mode_commits += 1;
         // Optimistic UI update: toggle immediately so the button doesn't flicker
         // while waiting for the async API response. The tick handler reconciles
         // with server groundtruth every cycle.
@@ -2040,12 +2052,9 @@ impl Nokkvi {
     }
 
     pub(crate) fn handle_toggle_repeat(&mut self) -> Task<Message> {
-        // Radio playback ignores repeat — no-op BEFORE the pending_mode_commits
-        // bump so a radio press cannot wedge tick reconciliation.
-        if self.active_playback.is_radio() {
+        if !self.begin_mode_commit() {
             return Task::none();
         }
-        self.pending_mode_commits += 1;
         // Optimistic UI update: cycle through repeat modes immediately so the
         // button doesn't flicker while waiting for the async API response.
         // The same `RepeatMode::next` the backend's `cycle_repeat` steps.
@@ -2065,12 +2074,9 @@ impl Nokkvi {
     /// before the shell round-trip completes; the follow-up `Tick` re-reads
     /// modes from the backend as a reconciliation step.
     pub(crate) fn handle_set_repeat_mode(&mut self, mode: RepeatMode) -> Task<Message> {
-        // Radio playback ignores repeat — no-op BEFORE the pending_mode_commits
-        // bump so a radio SetLoopStatus cannot wedge tick reconciliation.
-        if self.active_playback.is_radio() {
+        if !self.begin_mode_commit() {
             return Task::none();
         }
-        self.pending_mode_commits += 1;
         self.modes.set_repeat_mode(mode);
         self.toast_info(repeat_toast_label(mode));
 
@@ -2100,12 +2106,9 @@ impl Nokkvi {
     }
 
     pub(crate) fn handle_toggle_consume(&mut self) -> Task<Message> {
-        // Radio playback has no queue to consume — no-op BEFORE the
-        // pending_mode_commits bump so a radio press cannot wedge reconciliation.
-        if self.active_playback.is_radio() {
+        if !self.begin_mode_commit() {
             return Task::none();
         }
-        self.pending_mode_commits += 1;
         // Optimistic UI update: toggle immediately so the button doesn't flicker
         // while waiting for the async API response. The tick handler reconciles
         // with server groundtruth every cycle.

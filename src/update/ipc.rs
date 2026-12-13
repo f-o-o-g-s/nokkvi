@@ -569,15 +569,19 @@ define_commands! {
     // no-op (handler leaves the mode unchanged → we report the unchanged value).
     // Arg-taking variants (shuffle on/off, repeat off/one/queue) are deferred
     // until direct-setter PlaybackMessage variants exist. See §6 of new-feats.md.
+    // With nobody logged in there is no backend to commit to: an error.
     "shuffle"     => act      (|app: &mut Nokkvi| {
+        needs_session(app, "shuffle")?;
         let task = app.handle_toggle_random();
         Ok((task, json!({ "random": app.modes.random })))
     }), help ("", "Toggle shuffle (random) mode");
     "repeat"      => act      (|app: &mut Nokkvi| {
+        needs_session(app, "repeat")?;
         let task = app.handle_toggle_repeat();
         Ok((task, json!({ "repeat": crate::state::repeat_token(app.modes.repeat_mode()) })))
     }), help ("", "Cycle repeat mode (off → one → queue)");
     "consume"     => act      (|app: &mut Nokkvi| {
+        needs_session(app, "consume")?;
         let task = app.handle_toggle_consume();
         Ok((task, json!({ "consume": app.modes.consume })))
     }), help ("", "Toggle consume mode (drop played tracks)");
@@ -1134,6 +1138,17 @@ fn guard_queue_sync(app: &Nokkvi) -> Result<(), (&'static str, String)> {
         ));
     }
     Ok(())
+}
+
+/// Refuse a verb whose work goes through the backend while nobody is logged
+/// in: `shell_task` would drop it and the reply claim it was done. `verb` leads
+/// the message.
+fn needs_session(app: &Nokkvi, verb: &str) -> Result<(), (&'static str, String)> {
+    if app.screen == Screen::Home {
+        Ok(())
+    } else {
+        Err(("unavailable", format!("{verb} needs a signed-in session")))
+    }
 }
 
 /// Resolve the song id of whatever's currently playing, returning the

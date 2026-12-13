@@ -11,13 +11,6 @@ fn wildcard_change() -> LibraryChange {
     }
 }
 
-/// A logged-in app: a library change is only acted on inside a session.
-fn home_app() -> crate::Nokkvi {
-    let mut app = test_app();
-    app.screen = crate::Screen::Home;
-    app
-}
-
 // Library Refresh Toast Suppression (library_refresh.rs)
 // ============================================================================
 
