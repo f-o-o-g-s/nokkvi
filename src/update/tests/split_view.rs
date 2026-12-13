@@ -287,6 +287,137 @@ fn the_rating_keys_still_rate_the_queue_under_queue_focus() {
 }
 
 // ============================================================================
+// The sort and centre keys act on the focused tab, not the queue beside it
+// ============================================================================
+
+/// Which list a sort key sorts, read off the search flag it clears there
+/// first (the message itself is a task).
+fn sorted_by_a_key(app: &mut crate::Nokkvi, forward: bool) -> (bool, bool) {
+    app.queue_page.common.search_input_focused = true;
+    app.songs_page.common.search_input_focused = true;
+    let _ = app.handle_cycle_sort_mode(forward);
+    (
+        !app.queue_page.common.search_input_focused,
+        !app.songs_page.common.search_input_focused,
+    )
+}
+
+/// Similar has no order to change. The key re-sorted the queue behind it and
+/// saved that over the order the user had queued.
+#[test]
+fn a_sort_key_under_similar_focus_leaves_the_queue_alone() {
+    for forward in [true, false] {
+        let mut app = similar_focused_over_a_queue();
+        assert_eq!(sorted_by_a_key(&mut app, forward), (false, false));
+    }
+}
+
+#[test]
+fn a_sort_key_under_a_library_tabs_focus_sorts_that_tab() {
+    let mut app = similar_focused_over_a_queue();
+    open_browser_pane(&mut app, BrowsingView::Songs);
+    assert_eq!(sorted_by_a_key(&mut app, true), (false, true));
+}
+
+#[test]
+fn a_sort_key_still_sorts_the_queue_under_queue_focus() {
+    let mut app = similar_focused_over_a_queue();
+    app.pane_focus = PaneFocus::Queue;
+    assert_eq!(sorted_by_a_key(&mut app, true), (true, false));
+}
+
+/// Twenty queue rows `q0..` and twenty Similar rows `s0..`, Similar focused
+/// with two rows ticked, both lists at their top.
+fn similar_and_queue_of_twenty() -> crate::Nokkvi {
+    let mut app = similar_focused_over_a_queue();
+    app.library.queue_songs = (0..20)
+        .map(|i| make_queue_song(&format!("q{i}"), &format!("Queued {i}"), "A", "Al"))
+        .collect();
+    app.similar_songs.as_mut().expect("results").songs = (0..20)
+        .map(|i| similar_song(&format!("s{i}"), &format!("Similar {i}")))
+        .collect();
+    app.similar_page.common.handle_selection_toggle(2, 20);
+    app.similar_page.common.handle_selection_toggle(4, 20);
+    app
+}
+
+/// The playing song is in the queue and not among the results: there is
+/// nothing to centre, so the ticks stay and the queue doesn't move.
+#[test]
+fn centering_under_similar_focus_keeps_the_ticks_and_the_queue() {
+    let mut app = similar_and_queue_of_twenty();
+    app.scrobble.current_song_id = Some("q12".into());
+
+    let _ = app.handle_center_on_playing();
+
+    assert_eq!(
+        app.similar_page.common.activation_batch(),
+        Some(vec![2, 4]),
+        "the ticked rows"
+    );
+    assert_eq!(app.queue_page.common.slot_list.viewport_offset, 0);
+}
+
+#[test]
+fn centering_under_similar_focus_finds_the_playing_result() {
+    let mut app = similar_and_queue_of_twenty();
+    app.library.queue_songs[12].id = "s9".into();
+    app.scrobble.current_song_id = Some("s9".into());
+
+    let _ = app.handle_center_on_playing();
+
+    assert_eq!(app.similar_page.common.slot_list.viewport_offset, 9);
+    assert_eq!(app.queue_page.common.slot_list.viewport_offset, 0);
+}
+
+#[test]
+fn centering_under_a_library_tabs_focus_centres_that_tab() {
+    let mut app = similar_and_queue_of_twenty();
+    open_browser_pane(&mut app, BrowsingView::Songs);
+    seed_songs(&mut app, songs_indexed(20));
+    app.library.queue_songs[12].id = "s9".into();
+    app.scrobble.current_song_id = Some("s9".into());
+
+    let _ = app.handle_center_on_playing();
+
+    assert_eq!(app.songs_page.common.slot_list.viewport_offset, 9);
+    assert_eq!(app.queue_page.common.slot_list.viewport_offset, 0);
+}
+
+/// A song the tab hasn't loaded yet is looked for in the tab: the search
+/// belongs to the browsing pane, so leaving the split view ends it.
+#[test]
+fn centering_an_unloaded_song_in_a_library_tab_searches_for_the_pane() {
+    let mut app = similar_and_queue_of_twenty();
+    open_browser_pane(&mut app, BrowsingView::Songs);
+    app.scrobble.current_song_id = Some("q12".into());
+
+    let _ = app.handle_center_on_playing();
+
+    assert!(
+        matches!(
+            app.pending_expand.target,
+            Some(crate::state::PendingExpand::Song { ref song_id, for_browsing_pane: true })
+                if song_id == "q12"
+        ),
+        "{:?}",
+        app.pending_expand.target
+    );
+}
+
+/// The player strip's "go to the queue" names the view it opened, whichever
+/// pane has the keyboard.
+#[test]
+fn the_strips_go_to_queue_centres_the_queue_under_similar_focus() {
+    let mut app = similar_and_queue_of_twenty();
+    app.scrobble.current_song_id = Some("q12".into());
+
+    let _ = app.strip_navigate(View::Queue, true);
+
+    assert_eq!(app.queue_page.common.slot_list.viewport_offset, 12);
+}
+
+// ============================================================================
 // Find Similar opens its results through the view switch
 // ============================================================================
 

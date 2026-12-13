@@ -15,6 +15,8 @@ All notable changes to this project will be documented in this file.
 - One saved setting nokkvi doesn't recognize no longer resets the volume and the default playlist.
 - Shuffle, Repeat or Consume changed from a script or desktop widget on the login screen no longer leaves their buttons stuck after logging in.
 - `nokkvi love` and `nokkvi rate` report an error while logged out instead of claiming they worked.
+- The sort keys (Shift+Left and Shift+Right) no longer re-sort the queue while a tab of the library browser beside it has the keyboard.
+- Shift+C centers the playing song in the focused library browser tab instead of the queue, and keeps ticked rows when it isn't listed.
 
 ### Removed
 

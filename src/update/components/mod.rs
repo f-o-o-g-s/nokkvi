@@ -1774,7 +1774,8 @@ impl Nokkvi {
     pub(crate) fn strip_navigate(&mut self, view: View, center_on_playing: bool) -> Task<Message> {
         let switch = self.handle_switch_view(view);
         if center_on_playing {
-            let center = self.handle_center_on_playing();
+            // The view just opened, whichever pane has the keyboard.
+            let center = self.center_on_playing_in(Some(self.current_view));
             Task::batch([switch, center])
         } else {
             switch

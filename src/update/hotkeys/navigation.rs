@@ -467,8 +467,10 @@ impl Nokkvi {
 
         use widgets::view_header::SortMode;
 
-        // Queue uses QueueSortMode (separate enum), handle it explicitly
-        if self.current_view == View::Queue {
+        // Queue uses QueueSortMode (separate enum), handle it explicitly. The
+        // focused list, not `current_view`: beside a focused browsing tab the
+        // queue is only the host view.
+        if self.current_target_view() == Some(View::Queue) {
             self.queue_page.common.search_input_focused = false;
             let target = next_queue_sort_target(
                 self.queue_page.queue_sort_mode,
@@ -507,8 +509,15 @@ impl Nokkvi {
         Task::none()
     }
 
+    /// Shift+C: centre the playing item in the focused list.
     pub(crate) fn handle_center_on_playing(&mut self) -> Task<Message> {
-        trace!(" CenterOnPlaying hotkey pressed on {:?}", self.current_view);
+        self.center_on_playing_in(self.current_target_view())
+    }
+
+    /// Centre the playing item in `target`'s list: a view, or the Similar tab
+    /// for `None` (`current_target_view`'s terms).
+    pub(crate) fn center_on_playing_in(&mut self, target: Option<View>) -> Task<Message> {
+        trace!(" CenterOnPlaying in {target:?}");
         // Deliberately does NOT reveal the auto-hide toolbar: Shift+C only
         // scrolls the list to centre the playing track — it alters nothing in
         // the toolbar (unlike sort cycle / focus search), so surfacing it is
@@ -528,7 +537,20 @@ impl Nokkvi {
         // Look up the current song in queue for album_id/artist/genre fields
         let current_queue_song = self.library.queue_songs.iter().find(|s| s.id == song_id);
 
-        let idx = match self.current_view {
+        // Similar holds one answer, with nothing more to load: a song that
+        // isn't in it has no row to centre.
+        let Some(view) = target else {
+            let songs = self.similar_songs.as_ref().map_or(&[][..], |s| &s.songs);
+            let total = songs.len();
+            let Some(i) = songs.iter().position(|s| s.id == song_id) else {
+                return Task::none();
+            };
+            self.similar_page.common.clear_multi_selection();
+            self.similar_page.common.handle_set_offset(i, total);
+            return center_dispatch(&self.similar_page, i);
+        };
+
+        let idx = match view {
             View::Queue => {
                 // Use filtered queue since slot list is sized to filtered results
                 let filtered = self.filter_queue_songs();
@@ -570,16 +592,13 @@ impl Nokkvi {
             }
             View::Playlists | View::Harbour | View::Settings | View::PlaylistEditor => {
                 // No meaningful match for playlists, Harbour, settings, or the editor
-                trace!(" CenterOnPlaying: No-op for {:?} view", self.current_view);
+                trace!(" CenterOnPlaying: No-op for {view:?} view");
                 return Task::none();
             }
         };
 
         if let Some(i) = idx {
-            debug!(
-                " CenterOnPlaying: Found item at index {} in {:?}",
-                i, self.current_view
-            );
+            debug!(" CenterOnPlaying: Found item at index {} in {:?}", i, view);
             // Directly set the viewport offset on the page's slot list.
             // We can't use SlotListMessage::SetOffset because that routes through
             // handle_select_offset (click-to-highlight) when stable_viewport is on.
@@ -591,13 +610,13 @@ impl Nokkvi {
             // Clear any active multi-selection first — CenterOnPlaying is a deliberate
             // navigation action and stale selected_indices would keep
             // `has_multi_selection` true, suppressing the center slot highlight.
-            if let Some(page) = self.current_view_page_mut() {
+            if let Some(page) = self.view_page_mut(view) {
                 page.common_mut().clear_multi_selection();
             }
             // Pre-mutation phase: each view computes its own total / runs
             // its expansion-aware offset adjustment. This stays per-view —
             // not addressed by `slot_list_message`.
-            match self.current_view {
+            match view {
                 View::Queue => {
                     let total = self.filter_queue_songs().len();
                     self.queue_page.common.handle_set_offset(i, total);
@@ -637,15 +656,8 @@ impl Nokkvi {
             }
             // Dispatch phase: uniform via `slot_list_message` so the
             // per-view handler's artwork-loading code still runs.
-            self.view_page(self.current_view)
-                .map_or_else(Task::none, |p| {
-                    Task::done(
-                        p.slot_list_message(crate::widgets::SlotListPageMessage::SetOffset(
-                            i,
-                            iced::keyboard::Modifiers::default(),
-                        )),
-                    )
-                })
+            self.view_page(view)
+                .map_or_else(Task::none, |page| center_dispatch(page, i))
         } else {
             // Item not in loaded buffer — start a center-only find chain that
             // clears the active search, restarts pagination from offset 0,
@@ -658,24 +670,25 @@ impl Nokkvi {
             };
             debug!(
                 " CenterOnPlaying: item not in loaded {:?} buffer — starting center-only find chain",
-                self.current_view
+                view
             );
-            let pending = match self.current_view {
+            let for_browsing_pane = self.focused_browsing_tab().is_some();
+            let pending = match view {
                 View::Albums => crate::state::PendingExpand::Album {
                     album_id: qs.album_id.clone(),
-                    for_browsing_pane: false,
+                    for_browsing_pane,
                 },
                 View::Artists => crate::state::PendingExpand::Artist {
                     artist_id: qs.artist_id.clone(),
-                    for_browsing_pane: false,
+                    for_browsing_pane,
                 },
                 View::Songs => crate::state::PendingExpand::Song {
                     song_id: song_id.to_string(),
-                    for_browsing_pane: false,
+                    for_browsing_pane,
                 },
                 View::Genres => crate::state::PendingExpand::Genre {
                     genre_name: qs.genre.clone(),
-                    for_browsing_pane: false,
+                    for_browsing_pane,
                 },
                 View::Queue
                 | View::Playlists
@@ -781,6 +794,17 @@ impl Nokkvi {
             Task::none()
         }
     }
+}
+
+/// The message that lands a centred row on `page`: its slot-list handler then
+/// loads the artwork the new offset shows.
+fn center_dispatch(page: &dyn views::ViewPage, index: usize) -> Task<Message> {
+    Task::done(
+        page.slot_list_message(crate::widgets::SlotListPageMessage::SetOffset(
+            index,
+            iced::keyboard::Modifiers::default(),
+        )),
+    )
 }
 
 /// Pure: the queue sort mode a cycle-sort hotkey press should apply.
