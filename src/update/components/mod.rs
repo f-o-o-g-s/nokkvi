@@ -1566,14 +1566,27 @@ impl Nokkvi {
 
     /// Open Find Similar tab for the currently playing track.
     pub(crate) fn handle_find_similar_for_playing_track(&mut self) -> Task<Message> {
-        let Some(song_id) = self.scrobble.tracked_song_id.clone() else {
-            self.toast_warn("No track is currently playing");
-            return Task::none();
-        };
-        Task::done(Message::Find(FindMessage::Similar {
-            id: song_id,
-            seed_name: self.playback.title.clone(),
-        }))
+        match self.find_similar_for_playing() {
+            Ok(ask) => Task::done(Message::Find(ask)),
+            Err(why) => {
+                self.toast_warn(why);
+                Task::none()
+            }
+        }
+    }
+
+    /// What Find Similar asks for the playing track, or why it asks nothing.
+    /// A station has no song to seed it (the queue song behind it is not
+    /// playing).
+    pub(crate) fn find_similar_for_playing(&self) -> Result<FindMessage, &'static str> {
+        match self.playing() {
+            Playing::Song(song) => Ok(FindMessage::Similar {
+                id: song.song_id.to_owned(),
+                seed_name: self.playing_text().title.to_owned(),
+            }),
+            Playing::Station(_) => Err("Find Similar is not available during radio playback"),
+            Playing::Nothing => Err("No track is currently playing"),
+        }
     }
 
     /// Open Top Songs tab for the currently playing track's artist.

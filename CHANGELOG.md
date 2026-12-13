@@ -26,6 +26,7 @@ All notable changes to this project will be documented in this file.
 - Under Append & Play, Enter on ticked rows or an artist's release-type header adds them and plays the first.
 - Under Append & Play, Enter on a Harbour item, shelf or Random pick adds it and plays it.
 - An Append & Play that fails while a station plays gives the station's controls back, as a failed Play All does.
+- Find Similar (Shift+S) while a station plays says it isn't available instead of finding songs like the last queue song.
 
 ### Removed
 

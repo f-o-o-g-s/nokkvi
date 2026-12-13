@@ -127,3 +127,36 @@ fn a_songs_text_is_the_ticks() {
     let text = app.playing_text();
     assert_eq!((text.title, text.artist), ("Queued", "Queue Artist"));
 }
+
+// ============================================================================
+// Find Similar (Shift+S, the strip's entry)
+// ============================================================================
+
+/// A station has no song to find similar songs to; the queue song behind it
+/// is not playing, so it is no seed either.
+#[test]
+fn find_similar_on_a_station_says_why_and_asks_for_nothing() {
+    let mut app = app_with_a_queue_song();
+    app.active_playback = station(Some("Stream Artist"), Some("Stream Title"));
+
+    let _ = app.handle_find_similar_for_playing_track();
+
+    let toast = app.toast.toasts.back().expect("a toast saying why");
+    assert!(toast.message.contains("radio"), "{}", toast.message);
+}
+
+#[test]
+fn find_similar_seeds_from_the_playing_queue_song() {
+    let app = app_with_a_queue_song();
+
+    let ask = app.find_similar_for_playing();
+
+    assert!(
+        matches!(
+            ask,
+            Ok(crate::app_message::FindMessage::Similar { ref id, ref seed_name })
+                if id == "q1" && seed_name == "Queued"
+        ),
+        "{ask:?}"
+    );
+}
