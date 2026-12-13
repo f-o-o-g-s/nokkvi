@@ -8,6 +8,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Holding a key acts once, except list movement, seeking, rating, zoom, moving a track and the Settings arrows, which keep repeating.
+
 ### Fixed
 
 - Restore Defaults on the Visualizer tab resets the bars, lines, scope and MilkDrop settings too, not only the general ones.
@@ -38,6 +40,7 @@ All notable changes to this project will be documented in this file.
 - Shift+C in Artists tells two artists with the same name apart.
 - Every `nokkvi` command that needs a signed-in session reports an error on the login screen instead of claiming it worked.
 - Media controls from a desktop widget or the tray do nothing on the login screen, where they showed "Queue is empty" or moved the volume.
+- Holding Space or Shift+L acts once instead of flipping play and pause, or the star, back and forth until you let go.
 
 ### Removed
 

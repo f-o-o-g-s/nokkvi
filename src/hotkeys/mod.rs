@@ -8,7 +8,9 @@ mod layout;
 mod remote;
 mod tab_numbers;
 
-pub(crate) use global::{action_to_message, key_combo, key_press_to_keycode, resolve_action};
+pub(crate) use global::{
+    action_to_message, key_combo, key_press_to_keycode, repeats_while_held, resolve_action,
+};
 #[cfg(test)]
 pub(crate) use layout::LATIN_LAYOUT_LOCK;
 pub(crate) use layout::layout_independent_key;

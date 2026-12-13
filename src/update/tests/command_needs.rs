@@ -235,3 +235,122 @@ fn the_tray_and_mpris_window_commands_work_logged_out() {
         "Raise reopens the window logged out"
     );
 }
+
+// ----------------------------------------------------------------------------
+// A held key repeats only where repeating is the point
+// ----------------------------------------------------------------------------
+
+fn key_event(
+    key: iced::keyboard::Key,
+    modifiers: iced::keyboard::Modifiers,
+    repeat: bool,
+) -> Message {
+    Message::RawKeyEvent(key, None, modifiers, iced::event::Status::Ignored, repeat)
+}
+
+fn char_key(c: &str) -> iced::keyboard::Key {
+    iced::keyboard::Key::Character(c.into())
+}
+
+/// Holding Space flipped play / pause on every repeat (~25 a second), and
+/// holding `x` flipped Shuffle with a server commit each time.
+#[test]
+fn a_held_toggle_acts_once() {
+    let space = || iced::keyboard::Key::Named(iced::keyboard::key::Named::Space);
+    let mut app = home_app();
+    app.playback.playing = true;
+    drop(app.update(key_event(
+        space(),
+        iced::keyboard::Modifiers::empty(),
+        false,
+    )));
+    assert!(app.playback.paused, "the press pauses");
+    for _ in 0..3 {
+        drop(app.update(key_event(space(), iced::keyboard::Modifiers::empty(), true)));
+    }
+    assert!(app.playback.paused, "its repeats leave it paused");
+
+    let mut app = home_app();
+    drop(app.update(key_event(
+        char_key("x"),
+        iced::keyboard::Modifiers::empty(),
+        false,
+    )));
+    assert!(app.modes.random);
+    drop(app.update(key_event(
+        char_key("x"),
+        iced::keyboard::Modifiers::empty(),
+        true,
+    )));
+    assert!(app.modes.random, "a repeat does not flip Shuffle back");
+}
+
+/// Holding Shift+L starred and unstarred the focused row with a server call
+/// per repeat.
+#[test]
+fn a_held_star_key_stars_once() {
+    let mut app = home_app();
+    app.current_view = crate::View::Songs;
+    app.library
+        .songs
+        .set_from_vec(vec![crate::test_helpers::make_song("s1", "One", "A")]);
+    let star = |repeat| key_event(char_key("L"), iced::keyboard::Modifiers::SHIFT, repeat);
+    drop(app.update(star(false)));
+    let toasts: Vec<String> = app.toast.toasts.iter().map(|t| t.message.clone()).collect();
+    assert!(
+        toasts.last().is_some_and(|t| t.starts_with("★ Starred")),
+        "the press stars: {toasts:?}"
+    );
+    drop(app.update(star(true)));
+    assert_eq!(
+        app.toast.toasts.len(),
+        toasts.len(),
+        "a repeat does not unstar"
+    );
+}
+
+/// The keys whose repeats are the point keep them: the zoom here.
+#[test]
+fn a_held_zoom_key_keeps_stepping() {
+    let mut app = home_app();
+    let zoom_in = |repeat| key_event(char_key("="), iced::keyboard::Modifiers::CTRL, repeat);
+    drop(app.update(zoom_in(false)));
+    let after_press = app.ui_scale();
+    drop(app.update(zoom_in(true)));
+    assert!(app.ui_scale() > after_press, "a repeat zooms again");
+}
+
+/// Every action, against the list of those a held key repeats: moving
+/// through something step by step. Everything else acts once per press.
+#[test]
+fn only_the_stepping_actions_repeat_while_held() {
+    use std::collections::HashSet;
+
+    use nokkvi_data::types::hotkey_config::HotkeyAction as A;
+    let repeating: HashSet<A> = A::ALL
+        .iter()
+        .chain(A::RESERVED)
+        .copied()
+        .filter(|action| crate::hotkeys::repeats_while_held(*action))
+        .collect();
+    let stepping: HashSet<A> = [
+        A::SlotListUp,
+        A::SlotListDown,
+        A::SeekBackward,
+        A::SeekForward,
+        A::IncreaseRating,
+        A::DecreaseRating,
+        A::ZoomIn,
+        A::ZoomInShifted,
+        A::ZoomOut,
+        A::MoveTrackUp,
+        A::MoveTrackDown,
+        A::EditUp,
+        A::EditDown,
+        A::SettingsCategoryNext,
+        A::SettingsCategoryPrev,
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(repeating, stepping);
+}

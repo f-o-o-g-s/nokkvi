@@ -453,20 +453,6 @@ impl Nokkvi {
         }
     }
 
-    /// A held theater toggle key: winit repeats it, and each repeat would
-    /// swap the whole layout. Other held keys (seek) keep repeating.
-    pub(crate) fn is_repeated_theater_toggle(
-        &self,
-        key: &iced::keyboard::Key,
-        unnamed: Option<u32>,
-        modifiers: iced::keyboard::Modifiers,
-        repeat: bool,
-    ) -> bool {
-        repeat
-            && crate::hotkeys::resolve_action(key, unnamed, modifiers, &self.hotkey_config)
-                == Some(HotkeyAction::ToggleTheater)
-    }
-
     /// Close the overlay menus anchored to the bar. The bar slides away while
     /// the window is unfocused and would leave them hanging at the edge; the
     /// panel's own menu stays because the panel does not move.

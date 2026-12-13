@@ -15,7 +15,6 @@ use tracing::debug;
 use crate::{
     Nokkvi,
     app_message::{Message, ScrobbleMessage},
-    hotkeys::resolve_action,
     state::{ActivePlayback, RadioTrack, TransportState},
 };
 
@@ -131,21 +130,6 @@ impl Nokkvi {
         withdraw.map_or_else(Task::none, |song_id| {
             self.withdraw_now_playing_task(song_id)
         })
-    }
-
-    /// A held private mode key: each repeat would flip the switch, and a long
-    /// press would end on either side.
-    pub(crate) fn is_repeated_private_toggle(
-        &self,
-        key: &iced::keyboard::Key,
-        unnamed: Option<u32>,
-        modifiers: iced::keyboard::Modifiers,
-        repeat: bool,
-    ) -> bool {
-        use nokkvi_data::types::hotkey_config::HotkeyAction;
-        repeat
-            && resolve_action(key, unnamed, modifiers, &self.hotkey_config)
-                == Some(HotkeyAction::TogglePrivateMode)
     }
 
     /// The now-playing entry the server should drop as private mode goes on:

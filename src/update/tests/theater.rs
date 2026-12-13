@@ -979,17 +979,17 @@ mod r1 {
             let _ = app.update(raw(true));
         }
         assert!(app.theater.active, "repeats of the toggle are dropped");
-        // Other held keys still repeat: a repeated `x` (Toggle Random, a
-        // passthrough) lands. Enter and Escape act once per press.
-        assert!(!app.modes.random);
+        // A held key whose repeats are the point still repeats: a repeated
+        // zoom key (a passthrough) lands (`repeats_while_held`).
+        let scale = app.ui_scale();
         let _ = app.update(crate::Message::RawKeyEvent(
-            char_key("x"),
+            char_key("="),
             None,
-            Modifiers::default(),
+            Modifiers::CTRL,
             iced::event::Status::Ignored,
             true,
         ));
-        assert!(app.modes.random, "other repeated keys are delivered");
+        assert!(app.ui_scale() > scale, "a repeated zoom key is delivered");
         assert!(app.theater.active);
     }
 

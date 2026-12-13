@@ -123,6 +123,111 @@ pub(crate) fn key_press_to_keycode(key: &keyboard::Key, unnamed: Option<u32>) ->
     iced_key_to_keycode(key).or_else(|| unnamed.map(KeyCode::Native))
 }
 
+/// Whether a held key's repeats run its action again. Exhaustive on purpose,
+/// like `theater_key_policy`: a new action fails to compile until someone
+/// decides whether holding its key should repeat it.
+///
+/// A held key repeats about 25 times a second. That is the point for moving
+/// through something step by step: list movement, a seek, a rating, the
+/// zoom, moving a track, the Settings arrows and categories. Everything else
+/// acts once per press: a toggle held down flipped back and forth (Space
+/// played and paused, Shift+L starred and unstarred with a server call each
+/// time), and the rest would repeat a server call, a toast or a view change
+/// for nothing. `handle_key` drops the repeats of the actions that answer
+/// `false`, after the intercepts that read the literal keys (the EQ table,
+/// the rules editor, the pickers), which keep theirs.
+pub(crate) const fn repeats_while_held(action: HotkeyAction) -> bool {
+    use HotkeyAction as A;
+    match action {
+        A::SlotListUp
+        | A::SlotListDown
+        | A::SeekBackward
+        | A::SeekForward
+        | A::IncreaseRating
+        | A::DecreaseRating
+        | A::ZoomIn
+        | A::ZoomInShifted
+        | A::ZoomOut
+        | A::MoveTrackUp
+        | A::MoveTrackDown
+        | A::EditUp
+        | A::EditDown
+        | A::SettingsCategoryNext
+        | A::SettingsCategoryPrev => true,
+        A::SwitchToQueue
+        | A::SwitchToAlbums
+        | A::SwitchToArtists
+        | A::SwitchToSongs
+        | A::SwitchToGenres
+        | A::SwitchToPlaylists
+        | A::SwitchToRadios
+        | A::SwitchToHarbour
+        | A::GoHome
+        | A::SwitchToSettings
+        | A::FocusSearch
+        | A::ToggleBrowsingPanel
+        | A::EditLayout
+        | A::CenterOnPlaying
+        | A::OpenTrawl
+        | A::Roulette
+        | A::NewSmartPlaylist
+        | A::RefreshView
+        | A::SaveQueueAsPlaylist
+        | A::FindSimilar
+        | A::FindTopSongs
+        | A::FocusNavigation
+        | A::TogglePlay
+        | A::ToggleRandom
+        | A::ToggleRepeat
+        | A::ToggleConsume
+        | A::ToggleAutoplay
+        | A::TogglePrivateMode
+        | A::ToggleSoundEffects
+        | A::CycleVisualization
+        | A::NextVisualizerPreset
+        | A::PreviousVisualizerPreset
+        | A::ToggleVisualizerPresetLock
+        | A::ChooseVisualizerPreset
+        | A::ToggleEqModal
+        | A::ToggleCrossfade
+        | A::ToggleLyrics
+        | A::ToggleBitPerfect
+        | A::ToggleTheater
+        | A::SwitchAccount
+        | A::Escape
+        | A::MediaPlayPause
+        | A::MediaPause
+        | A::MediaStop
+        | A::MediaNextTrack
+        | A::MediaPreviousTrack
+        // Each pane is a deliberate step: a held key would overshoot.
+        | A::FocusPaneLeft
+        | A::FocusPaneRight
+        | A::FocusPaneUp
+        | A::FocusPaneDown
+        | A::NextPaneTab
+        | A::PrevPaneTab
+        | A::ZoomReset
+        | A::Activate
+        | A::ExpandCenter
+        | A::ShufflePlay
+        | A::AddToQueue
+        | A::RemoveFromQueue
+        | A::ClearQueue
+        | A::ToggleStar
+        | A::GetInfo
+        | A::SimilarArtists
+        | A::InstantMix
+        | A::TrawlSaveAsPlaylist
+        | A::EditCenteredPlaylist
+        // A sort change reloads the list from the server.
+        | A::PrevSortMode
+        | A::NextSortMode
+        | A::ToggleSortOrder
+        | A::ResetToDefault => false,
+    }
+}
+
 /// Convert a `HotkeyAction` to the corresponding `Message`.
 pub(crate) fn action_to_message(action: HotkeyAction) -> Message {
     match action {

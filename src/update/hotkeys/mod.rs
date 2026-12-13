@@ -717,12 +717,26 @@ impl Nokkvi {
     /// event (typing into a text input), with Escape/Tab/Ctrl+key exceptions.
     /// `unnamed` is the Linux code of a key iced has no name for (bindable as
     /// `KeyCode::Native`).
+    /// A first press of a key ([`Self::handle_key`] with no repeat).
     pub(super) fn handle_raw_key_event(
         &mut self,
         key: iced::keyboard::Key,
         unnamed: Option<u32>,
         modifiers: iced::keyboard::Modifiers,
         status: iced::event::Status,
+    ) -> Task<Message> {
+        self.handle_key(key, unnamed, modifiers, status, false)
+    }
+
+    /// A key press, or with `repeat` one of a held key's repeats (winit's
+    /// flag), through every gate to the action it resolves to.
+    pub(super) fn handle_key(
+        &mut self,
+        key: iced::keyboard::Key,
+        unnamed: Option<u32>,
+        modifiers: iced::keyboard::Modifiers,
+        status: iced::event::Status,
+        repeat: bool,
     ) -> Task<Message> {
         // The login screen owns its own keyboard handling: Tab focus traversal
         // arrives via the `login_events` subscription (main.rs) and Enter via
@@ -992,7 +1006,7 @@ impl Nokkvi {
                     let exit = self.exit_theater();
                     return Task::batch([
                         exit,
-                        self.handle_raw_key_event(key, unnamed, modifiers, status),
+                        self.handle_key(key, unnamed, modifiers, status, repeat),
                     ]);
                 }
                 Some(crate::update::theater::TheaterKeyPolicy::Passthrough) | None => {}
@@ -1006,6 +1020,14 @@ impl Nokkvi {
             && resolved_action.is_some_and(crate::update::layout::needs_a_drawn_list)
             && !self.keyboard_has_list()
         {
+            return Task::none();
+        }
+
+        // A held key's repeats run only the actions where repeating is the
+        // point (`repeats_while_held`). Here, after the intercepts above that
+        // read the literal keys (the EQ table, the rules editor and its date
+        // picker, the MilkDrop picker), which keep their repeats.
+        if repeat && resolved_action.is_some_and(|a| !crate::hotkeys::repeats_while_held(a)) {
             return Task::none();
         }
 

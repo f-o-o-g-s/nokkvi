@@ -733,10 +733,7 @@ impl Nokkvi {
             // Raw Keyboard Events → HotkeyConfig dispatch (see hotkeys/mod.rs)
             // -----------------------------------------------------------------
             Message::RawKeyEvent(key, unnamed, modifiers, status, repeat) => {
-                if self.take_tab_drag_escape(&key)
-                    || self.is_repeated_theater_toggle(&key, unnamed, modifiers, repeat)
-                    || self.is_repeated_private_toggle(&key, unnamed, modifiers, repeat)
-                {
+                if self.take_tab_drag_escape(&key) {
                     return Task::none();
                 }
                 // A remote's press that releases late (a slow frame on a TV box)
@@ -753,7 +750,9 @@ impl Nokkvi {
                     {
                         return Task::none();
                     }
-                    let task = self.handle_raw_key_event(key, unnamed, modifiers, status);
+                    // The actions a held key must not repeat are dropped
+                    // in `handle_key` (`repeats_while_held`).
+                    let task = self.handle_key(key, unnamed, modifiers, status, true);
                     return Task::batch([task, self.show_focus_ring()]);
                 }
                 let highlighted_before = self.nav_focus.is_some();
