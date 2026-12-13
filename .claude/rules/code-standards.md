@@ -53,7 +53,7 @@ Test placement: `update/tests/` or `update/tests_*.rs` siblings for handler test
 
 ## Config & Persistence
 
-Config/persistence routing (config.toml vs theme files vs redb, ConfigKey variants, verbose_config): see backend-services.md, settings-view.md and gotchas/config.md. Adding a user setting goes through the `define_settings!` schema tables (`data/src/services/settings_tables/`) — one row owns dispatch, persistence round-trips, and the UI row; see settings-view.md.
+Config/persistence routing (config.toml vs theme files vs redb, ConfigKey variants, verbose_config): see backend-settings.md, backend-persistence.md, settings-view.md and gotchas/config.md. Adding a user setting goes through the `define_settings!` schema tables (`data/src/services/settings_tables/`) — one row owns dispatch, persistence round-trips, and the UI row; see settings-view.md.
 
 ## Release & Versioning
 
