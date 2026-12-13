@@ -5,10 +5,15 @@
 //! View rendering lives in `view.rs`; types live in `mod.rs`.
 
 use iced::Task;
-use nokkvi_data::backend::songs::SongUIViewData;
+use nokkvi_data::{
+    backend::songs::SongUIViewData,
+    types::{batch::BatchItem, info_modal::InfoModalItem, song::Song, trawl::TrawlSeed},
+};
 
 use super::{SongsAction, SongsMessage, SongsPage};
-use crate::widgets::{SlotListPageAction, view_header::SortMode};
+use crate::widgets::{
+    SlotListPageAction, context_menu::LibraryContextEntry, view_header::SortMode,
+};
 
 impl SongsPage {
     /// Update internal state and return actions for root
@@ -34,7 +39,6 @@ impl SongsPage {
                 match self.common.handle(msg, total_items) {
                     SlotListPageAction::ActivateCenter(force) => {
                         if let Some(selected) = self.common.activation_batch() {
-                            use nokkvi_data::types::batch::BatchItem;
                             let payload = selected
                                 .into_iter()
                                 .filter_map(|index| songs.get(index))
@@ -54,8 +58,6 @@ impl SongsPage {
                         }
                     }
                     SlotListPageAction::AddCenterToQueue => {
-                        use nokkvi_data::types::batch::BatchItem;
-
                         let target_indices = self.common.get_queue_target_indices(total_items);
 
                         if target_indices.is_empty() {
@@ -124,97 +126,10 @@ impl SongsPage {
                 }
                 (Task::none(), SongsAction::None)
             }
-            SongsMessage::ContextMenuAction(clicked_idx, entry) => {
-                use nokkvi_data::types::batch::BatchItem;
-
-                use crate::widgets::context_menu::LibraryContextEntry;
-
-                // Resolved once: the call clears the selection, so a second
-                // one sees only the clicked row.
-                let target_indices = self.common.get_batch_target_indices(clicked_idx);
-
-                let payload =
-                    super::super::expansion::build_batch_payload(target_indices.clone(), |i| {
-                        songs.get(i).map(|s| {
-                            let item: nokkvi_data::types::song::Song = s.clone().into();
-                            BatchItem::Song(Box::new(item))
-                        })
-                    });
-                // The same rows with their names, for the crate's chips and
-                // an Instant Mix's toast.
-                let seeds = || {
-                    super::super::expansion::build_trawl_seeds(target_indices.clone(), |i| {
-                        songs.get(i).map(|s| {
-                            nokkvi_data::types::trawl::TrawlSeed::from_song(s.clone().into())
-                        })
-                    })
-                };
-
-                if let Some(song) = songs.get(clicked_idx) {
-                    match entry {
-                        LibraryContextEntry::ShufflePlay => {
-                            (Task::none(), SongsAction::PlayBatch(payload, true))
-                        }
-                        LibraryContextEntry::AddToQueue => {
-                            (Task::none(), SongsAction::AddBatchToQueue(payload))
-                        }
-                        LibraryContextEntry::AddToPlaylist => {
-                            // AddToPlaylist backend takes a Vec<String> of song IDs, or a batch?
-                            // We will emit AddBatchToPlaylist but for now, if Batch doesn't fit AddToPlaylist perfectly,
-                            // we can map payload -> IDs. Let's just pass payload.
-                            (Task::none(), SongsAction::AddBatchToPlaylist(payload))
-                        }
-                        LibraryContextEntry::GetInfo => {
-                            use nokkvi_data::types::info_modal::InfoModalItem;
-                            let item = InfoModalItem::from_song_view_data(song);
-                            (Task::none(), SongsAction::ShowInfo(Box::new(item)))
-                        }
-                        LibraryContextEntry::ShowInFolder => {
-                            (Task::none(), SongsAction::ShowInFolder(song.path.clone()))
-                        }
-                        LibraryContextEntry::FindSimilar => (
-                            Task::none(),
-                            SongsAction::FindSimilar(song.id.clone(), song.title.clone()),
-                        ),
-                        LibraryContextEntry::TopSongs => {
-                            let artist = &song.artist;
-                            if !artist.is_empty() {
-                                (
-                                    Task::none(),
-                                    SongsAction::TopSongs(artist.clone(), song.artist_id.clone()),
-                                )
-                            } else {
-                                (Task::none(), SongsAction::None)
-                            }
-                        }
-                        LibraryContextEntry::SimilarArtists => (
-                            Task::none(),
-                            SongsAction::SimilarArtists(crate::views::ArtistRef::of_song(
-                                song.artist_id.as_ref(),
-                                &song.artist,
-                            )),
-                        ),
-                        LibraryContextEntry::AddToMix => {
-                            (Task::none(), SongsAction::AddBatchToMix(seeds()))
-                        }
-                        LibraryContextEntry::InstantMix => (
-                            Task::none(),
-                            crate::app_message::MixRequest::from_seeds(seeds())
-                                .map_or(SongsAction::None, SongsAction::InstantMix),
-                        ),
-                        LibraryContextEntry::Separator
-                        | LibraryContextEntry::ReplaceQueueWithAllFound
-                        | LibraryContextEntry::AddAllFoundToQueue
-                        | LibraryContextEntry::AddAllFoundToPlaylist
-                        // Playlist-child-only entry — never emitted here.
-                        | LibraryContextEntry::RemoveFromPlaylist => {
-                            (Task::none(), SongsAction::None)
-                        }
-                    }
-                } else {
-                    (Task::none(), SongsAction::None)
-                }
-            }
+            SongsMessage::ContextMenuAction(clicked_idx, entry) => (
+                Task::none(),
+                self.context_menu_action(clicked_idx, entry, songs),
+            ),
 
             // Routed up to root in `handle_songs` before this match runs;
             // arm exists only for exhaustiveness.
@@ -246,6 +161,83 @@ impl SongsPage {
                     SongsAction::ColumnVisibilityChanged(col, new_value),
                 )
             }
+        }
+    }
+
+    /// The rows a batch menu entry acts on: the selection when the clicked
+    /// row is part of it, else the clicked row alone. Clears the selection,
+    /// so it runs once, and only for an entry that takes the batch.
+    fn menu_targets<'a>(
+        &mut self,
+        clicked_idx: usize,
+        songs: &'a [SongUIViewData],
+    ) -> impl Iterator<Item = Song> + 'a {
+        self.common
+            .get_batch_target_indices(clicked_idx)
+            .into_iter()
+            .filter_map(|i| songs.get(i))
+            .map(|song| song.clone().into())
+    }
+
+    /// Resolve a row-menu click on row `clicked_idx`. Batch entries act on
+    /// the selection when the clicked row is part of it; the rest act on the
+    /// clicked row alone and leave the selection as it is.
+    fn context_menu_action(
+        &mut self,
+        clicked_idx: usize,
+        entry: LibraryContextEntry,
+        songs: &[SongUIViewData],
+    ) -> SongsAction {
+        use LibraryContextEntry as Entry;
+        let Some(song) = songs.get(clicked_idx) else {
+            return SongsAction::None;
+        };
+        let batch_item = |song| BatchItem::Song(Box::new(song));
+        match entry {
+            Entry::ShufflePlay => SongsAction::PlayBatch(
+                self.menu_targets(clicked_idx, songs)
+                    .map(batch_item)
+                    .collect(),
+                true,
+            ),
+            Entry::AddToQueue => SongsAction::AddBatchToQueue(
+                self.menu_targets(clicked_idx, songs)
+                    .map(batch_item)
+                    .collect(),
+            ),
+            Entry::AddToPlaylist => SongsAction::AddBatchToPlaylist(
+                self.menu_targets(clicked_idx, songs)
+                    .map(batch_item)
+                    .collect(),
+            ),
+            Entry::AddToMix => SongsAction::AddBatchToMix(
+                self.menu_targets(clicked_idx, songs)
+                    .map(TrawlSeed::from_song)
+                    .collect(),
+            ),
+            Entry::InstantMix => crate::app_message::MixRequest::from_seeds(
+                self.menu_targets(clicked_idx, songs)
+                    .map(TrawlSeed::from_song)
+                    .collect(),
+            )
+            .map_or(SongsAction::None, SongsAction::InstantMix),
+            Entry::GetInfo => {
+                SongsAction::ShowInfo(Box::new(InfoModalItem::from_song_view_data(song)))
+            }
+            Entry::ShowInFolder => SongsAction::ShowInFolder(song.path.clone()),
+            Entry::FindSimilar => SongsAction::FindSimilar(song.id.clone(), song.title.clone()),
+            // A track without an artist has no top songs.
+            Entry::TopSongs if song.artist.is_empty() => SongsAction::None,
+            Entry::TopSongs => SongsAction::TopSongs(song.artist.clone(), song.artist_id.clone()),
+            Entry::SimilarArtists => SongsAction::SimilarArtists(
+                crate::views::ArtistRef::of_song(song.artist_id.as_ref(), &song.artist),
+            ),
+            Entry::Separator
+            | Entry::ReplaceQueueWithAllFound
+            | Entry::AddAllFoundToQueue
+            | Entry::AddAllFoundToPlaylist
+            // Playlist-child-only entry — never emitted here.
+            | Entry::RemoveFromPlaylist => SongsAction::None,
         }
     }
 
@@ -301,5 +293,68 @@ mod tests {
             action,
             SongsAction::SortModeChanged(SortMode::MostPlayed)
         ));
+    }
+
+    /// Five songs with rows 1 and 3 ticked.
+    fn page_with_ticks() -> (SongsPage, Vec<SongUIViewData>) {
+        let mut page = SongsPage::default();
+        let songs: Vec<SongUIViewData> = (0..5)
+            .map(|i| crate::test_helpers::make_song(&format!("s{i}"), &format!("Song {i}"), "A"))
+            .collect();
+        page.common.handle_selection_toggle(1, songs.len());
+        page.common.handle_selection_toggle(3, songs.len());
+        (page, songs)
+    }
+
+    /// Get Info and its like act on the clicked row alone, so they have no
+    /// use for the ticks and leave them, on a ticked row or beside them.
+    #[test]
+    fn a_single_row_menu_entry_keeps_the_ticked_rows() {
+        use crate::widgets::context_menu::LibraryContextEntry as Entry;
+        for clicked in [1, 2] {
+            for entry in [
+                Entry::GetInfo,
+                Entry::ShowInFolder,
+                Entry::FindSimilar,
+                Entry::TopSongs,
+                Entry::SimilarArtists,
+            ] {
+                let (mut page, songs) = page_with_ticks();
+
+                let (_t, action) =
+                    page.update(SongsMessage::ContextMenuAction(clicked, entry), &songs);
+
+                assert!(!matches!(action, SongsAction::None), "{entry:?}");
+                assert_eq!(
+                    page.common.activation_batch(),
+                    Some(vec![1, 3]),
+                    "{entry:?} on row {clicked}"
+                );
+            }
+        }
+    }
+
+    /// A batch entry on a ticked row takes every ticked row, and the
+    /// selection is spent.
+    #[test]
+    fn a_batch_menu_entry_acts_on_the_ticked_rows() {
+        use crate::widgets::context_menu::LibraryContextEntry as Entry;
+        let (mut page, songs) = page_with_ticks();
+        let (_t, action) = page.update(
+            SongsMessage::ContextMenuAction(3, Entry::AddToQueue),
+            &songs,
+        );
+        let SongsAction::AddBatchToQueue(payload) = action else {
+            panic!("Add to Queue adds");
+        };
+        assert_eq!(payload.items.len(), 2);
+        assert_eq!(page.common.activation_batch(), None);
+
+        let (mut page, songs) = page_with_ticks();
+        let (_t, action) = page.update(SongsMessage::ContextMenuAction(3, Entry::AddToMix), &songs);
+        let SongsAction::AddBatchToMix(seeds) = action else {
+            panic!("Add to Mix adds");
+        };
+        assert_eq!(seeds.len(), 2);
     }
 }

@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 - `nokkvi love` and `nokkvi rate` report an error while logged out instead of claiming they worked.
 - The sort keys (Shift+Left and Shift+Right) no longer re-sort the queue while a tab of the library browser beside it has the keyboard.
 - Shift+C centers the playing song in the focused library browser tab instead of the queue, and keeps ticked rows when it isn't listed.
+- Get Info, Find Similar and other single-song menu entries in Songs no longer clear the rows you ticked.
 
 ### Removed
 
