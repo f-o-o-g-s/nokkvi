@@ -325,3 +325,43 @@ fn centring_a_library_view_over_a_station_moves_nothing() {
 
     assert_eq!(app.albums_page.common.slot_list.viewport_offset, 0);
 }
+
+/// Twenty artists `ar0..ar19` and a queue song credited to "Artist 9 & Guest"
+/// whose row names `ar9` as its artist.
+fn artists_and_a_song_by_ar9() -> crate::Nokkvi {
+    let mut app = test_app();
+    app.current_view = crate::View::Artists;
+    seed_artists(&mut app, artists_indexed(20));
+    let mut row = make_queue_song("q1", "Queued", "Artist 9 & Guest", "Album");
+    row.artist_id = "ar9".into();
+    app.library.queue_songs = vec![row];
+    app.scrobble.tracked_song_id = Some("q1".into());
+    app
+}
+
+/// A credit naming two artists is no artist's name: the row's artist id is.
+#[test]
+fn centring_artists_finds_a_shared_credits_artist_in_the_loaded_list() {
+    let mut app = artists_and_a_song_by_ar9();
+    app.artists_page.common.search_query = "artist".into();
+
+    let _ = app.handle_center_on_playing();
+
+    assert_eq!(app.artists_page.common.slot_list.viewport_offset, 9);
+    assert_eq!(app.library.artists.len(), 20, "no reload from the top");
+    assert_eq!(app.artists_page.common.search_query, "artist");
+}
+
+/// Two artists can share a name; the id tells them apart.
+#[test]
+fn centring_artists_tells_two_artists_of_one_name_apart() {
+    let mut app = artists_and_a_song_by_ar9();
+    app.library.queue_songs[0].artist = "Artist 9".into();
+    let mut namesake = make_artist("ar3", "Artist 9");
+    namesake.searchable_lower = "artist 9".into();
+    app.library.artists[3] = namesake;
+
+    let _ = app.handle_center_on_playing();
+
+    assert_eq!(app.artists_page.common.slot_list.viewport_offset, 9);
+}

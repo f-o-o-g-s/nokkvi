@@ -584,12 +584,14 @@ impl Nokkvi {
             View::Artists => {
                 // Collapse any expansion before centering
                 self.artists_page.expansion.clear();
-                // Match by artist name (queue songs have name, not artist_id)
+                // By the row's artist id, as the find chain below looks for
+                // it: its display name is a credit ("A & B") that names no
+                // artist, and two artists can share a name.
                 current_queue_song.and_then(|qs| {
                     self.library
                         .artists
                         .iter()
-                        .position(|a| a.name == qs.artist)
+                        .position(|a| a.id == qs.artist_id)
                 })
             }
             View::Songs => self.library.songs.iter().position(|s| s.id == song_id),

@@ -34,6 +34,8 @@ All notable changes to this project will be documented in this file.
 - Shift+C in the queue centers the row that plays when its song is queued twice, not the first copy.
 - Shift+C in Radios centers the playing station when the queue is empty, instead of saying nothing is playing.
 - Shift+C in Albums, Artists, Genres or Songs while a station plays leaves the list alone instead of jumping to the last queue song.
+- Shift+C in Artists finds the playing song's artist when the song credits several artists, without reloading the list from the top.
+- Shift+C in Artists tells two artists with the same name apart.
 
 ### Removed
 
