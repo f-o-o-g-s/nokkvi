@@ -423,13 +423,15 @@ fn the_strips_go_to_queue_centres_the_queue_under_similar_focus() {
 
 #[test]
 fn find_similar_cancels_a_roulette_spin_on_the_view_it_leaves() {
-    let mut app = test_app();
+    let mut app = home_app();
     app.current_view = View::Albums;
     seed_albums(&mut app, albums_indexed(4));
     let _ = app.handle_roulette_message(crate::app_message::RouletteMessage::Start(View::Albums));
     assert!(app.roulette.is_some(), "the spin is running");
+    settle(&mut app);
 
     let _ = app.handle_find_similar("s1".into(), "Seed".into());
+    settle(&mut app);
 
     assert_eq!(app.current_view, View::Queue);
     assert!(app.roulette.is_none(), "the spin stops with its list");
@@ -437,11 +439,13 @@ fn find_similar_cancels_a_roulette_spin_on_the_view_it_leaves() {
 
 #[test]
 fn find_similar_cancels_a_find_and_expand_chain_on_the_view_it_leaves() {
-    let mut app = test_app();
+    let mut app = home_app();
     app.current_view = View::Albums;
     arm_pending_album(&mut app, "a1");
+    settle(&mut app);
 
     let _ = app.handle_find_similar("s1".into(), "Seed".into());
+    settle(&mut app);
 
     assert!(
         app.pending_expand.target.is_none(),

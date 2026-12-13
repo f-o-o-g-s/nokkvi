@@ -204,10 +204,10 @@ impl Nokkvi {
         if self.browsing_panel.is_some() {
             info!(" [BROWSE] Closing browsing panel");
             // A split view zoomed over the panes gives them back as it
-            // closes, and their views load like any that come on screen.
-            let before = self.on_screen();
+            // closes, and their views load like any that come on screen
+            // (in the settle after this message).
             self.close_browsing_panel();
-            self.came_on_screen_task(&before, None)
+            Task::none()
         } else {
             info!(" [BROWSE] Opening browsing panel");
             self.browsing_panel = Some(BrowsingPanel::new());

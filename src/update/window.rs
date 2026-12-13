@@ -16,8 +16,7 @@ impl Nokkvi {
     pub(crate) fn handle_window_resized(&mut self, width: f32, height: f32) -> Task<Message> {
         // A window that grows back to the pane layout's size uncovers its
         // panes (`layout_fits`), and their views load like any that come on
-        // screen.
-        let before = self.on_screen();
+        // screen (in the settle after this message).
         self.window.width = width;
         self.window.height = height;
         // The panes are read below: fit them to their minimums at this size.
@@ -42,10 +41,9 @@ impl Nokkvi {
 
         // Re-prefetch mini artwork for the views on screen since more slots
         // may now be visible.
-        let uncovered = self.came_on_screen_task(&before, None);
         // The layout rules read the new size once it has stopped changing.
         let ruled = self.auto_layout_timer();
-        Task::batch([uncovered, self.prefetch_on_screen_artwork(), ruled])
+        Task::batch([self.prefetch_on_screen_artwork(), ruled])
     }
 
     /// Recompute every page's stored `slot_count` so it equals the count the

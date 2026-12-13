@@ -121,6 +121,75 @@ pub(crate) const fn pane_view_of(view: View) -> Option<PaneView> {
     }
 }
 
+/// What was on screen at one moment: the views drawn, and the panels that
+/// show the playing song (Now Playing, Visualizer, Lyrics). The last one is
+/// kept ([`LayoutState::shown`]) and each message's end is compared against
+/// it ([`OnScreen::change_to`]), so what a change brings on screen loads
+/// whichever route made the change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OnScreen {
+    pub views: Vec<View>,
+    pub playing_panels: Vec<PanelKind>,
+    /// Whether the queue drew its artwork panel
+    /// (`Nokkvi::queue_artwork_on_screen`): it can come up under a queue
+    /// that stays on screen.
+    pub queue_panel: bool,
+    /// Whether a surface of the content area drew the lyrics: the queue's
+    /// artwork panel or the pane that hosts them (`Nokkvi::lyrics_host`). A
+    /// cover pane can take them back with no panel coming on screen. Theater
+    /// Mode is left out: its entry loads what its panel needs, and counted
+    /// here it would ask for the lyrics a second time.
+    pub lyrics_drawn: bool,
+}
+
+impl OnScreen {
+    /// What changed between this moment and `now`: the views that came on
+    /// screen, whether one left, and the surfaces showing the playing song
+    /// that appeared. A pure function of the two records.
+    pub(crate) fn change_to(&self, now: &Self) -> ScreenChange {
+        let playing_panel = now
+            .playing_panels
+            .iter()
+            .any(|kind| !self.playing_panels.contains(kind));
+        ScreenChange {
+            came: now
+                .views
+                .iter()
+                .copied()
+                .filter(|view| !self.views.contains(view))
+                .collect(),
+            left: self.views.iter().any(|view| !now.views.contains(view)),
+            playing_panel,
+            queue_panel: now.queue_panel && !self.queue_panel,
+            lyrics: now.lyrics_drawn && !self.lyrics_drawn,
+        }
+    }
+}
+
+/// What came on screen or left it between two [`OnScreen`] records.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ScreenChange {
+    /// The views drawn now that were not, each to be entered.
+    pub came: Vec<View>,
+    /// Whether a view that was drawn no longer is: its spin or find chain
+    /// stops (`Nokkvi::stop_work_on_hidden_lists`).
+    pub left: bool,
+    /// A panel showing the playing song came up.
+    pub playing_panel: bool,
+    /// The queue's artwork panel came up (under a queue that may have
+    /// stayed on screen).
+    pub queue_panel: bool,
+    /// Some surface of the content area draws the lyrics where none did.
+    pub lyrics: bool,
+}
+
+impl ScreenChange {
+    /// Nothing came and nothing left.
+    pub(crate) fn is_quiet(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// The order the main pane looks for a view to show in, when the one it
 /// showed gets pinned elsewhere.
 const MAIN_VIEW_FALLBACKS: [View; 8] = [
@@ -201,10 +270,11 @@ pub(crate) struct LayoutState {
     /// of the layout: what is saved keeps the pane and its lock. [`Self::has`]
     /// leaves these panes out, so nothing treats their panels as on screen.
     pub collapsed: Vec<pane_grid::Pane>,
-    /// A pane left `collapsed` since the last settle: what it shows came on
-    /// screen by no route that loads for it (`Nokkvi::settle_pane_layout`
-    /// takes the flag and warms the playing panels).
-    pub uncollapsed: bool,
+    /// What was on screen when the last message ended: the one record a
+    /// change is measured against (`Nokkvi::settle_pane_layout` diffs it
+    /// after every message and loads what came on screen, by whatever
+    /// route). `None` until a session's first settle, which only records.
+    pub shown: Option<OnScreen>,
     /// The pane held by its title bar, from the press until the drop or the
     /// release. It draws as a plain slab meanwhile: `pane_grid` draws a
     /// carried pane clipped to a box anchored where it was grabbed, which
@@ -294,7 +364,7 @@ impl Default for LayoutState {
             fixed: std::collections::HashMap::new(),
             lines: std::collections::HashSet::new(),
             collapsed: Vec::new(),
-            uncollapsed: false,
+            shown: None,
             stacks: BTreeMap::new(),
             last_stack: None,
             ring_until: None,
@@ -390,6 +460,18 @@ fn collect_stacks<'a>(node: &'a PaneNode, out: &mut Vec<&'a [PanelKind]>) {
 }
 
 impl LayoutState {
+    /// A route that ran `view`'s entry itself (a view switch re-enters a
+    /// view already drawn: the queue reloads, Harbour re-rolls; a session
+    /// start loads its start view) puts it on record, so the settle after
+    /// the message does not enter it a second time.
+    pub(crate) fn note_entered(&mut self, view: View) {
+        if let Some(shown) = &mut self.shown
+            && !shown.views.contains(&view)
+        {
+            shown.views.push(view);
+        }
+    }
+
     /// Replace the panes with `layout`'s. Every pane gets a new id, so the
     /// widget state inside the panes starts over.
     pub(crate) fn set_layout(&mut self, layout: &PaneLayout) {

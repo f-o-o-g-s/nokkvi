@@ -164,7 +164,7 @@ fn freshly_loaded_editor_is_not_dirty() {
 
 /// The Playlists view with a roulette spin running on it.
 fn playlists_with_a_roulette_spin() -> crate::Nokkvi {
-    let mut app = test_app();
+    let mut app = home_app();
     app.current_view = crate::View::Playlists;
     app.library.playlists.set_from_vec(
         (0..4)
@@ -175,6 +175,7 @@ fn playlists_with_a_roulette_spin() -> crate::Nokkvi {
         crate::View::Playlists,
     ));
     assert!(app.roulette.is_some(), "the spin is running");
+    settle(&mut app);
     app
 }
 
@@ -195,6 +196,7 @@ fn entering_create_mode_cancels_a_roulette_spin() {
     let mut app = playlists_with_a_roulette_spin();
 
     let _ = app.handle_enter_playlist_create_mode();
+    settle(&mut app);
 
     assert_eq!(app.current_view, crate::View::PlaylistEditor);
     assert!(app.roulette.is_none(), "the spin stops with its list");

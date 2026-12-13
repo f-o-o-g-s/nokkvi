@@ -13,7 +13,7 @@ use crate::{
     Message,
     app_message::{RulesEditorMessage as R, RulesEntryTarget, SplitViewMessage},
     state::{CapsState, FormCell, FormMode, FormRow, RulesPane},
-    test_helpers::test_app,
+    test_helpers::{settle, test_app},
 };
 
 fn smart_row(
@@ -137,6 +137,7 @@ fn entering_rules_mode_cancels_a_roulette_spin() {
         crate::View::Playlists,
     ));
     assert!(app.roulette.is_some(), "the spin is running");
+    settle(&mut app);
 
     open_create(&mut app);
 

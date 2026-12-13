@@ -3053,9 +3053,6 @@ impl Nokkvi {
         &mut self,
         mut settings: crate::app_message::LivePlayerSettings,
     ) -> Task<Message> {
-        // What the pane layout shows before this load changes anything
-        // (`pane_layout_setting_loaded`).
-        let panes_before = self.on_screen();
         // Also runs on every config hot reload: the edge compares against the
         // previous mode, so re-delivering the same one fires nothing. The mode
         // is written ahead of the wholesale `self.settings` replacement below
@@ -3261,13 +3258,6 @@ impl Nokkvi {
                     Task::batch([start_view_task, Task::done(Message::LoadPlaylists)]);
             }
         }
-        // The pane layout, after the start view: a start view the layout pins
-        // takes the keyboard in its own pane, and the main pane shows (and
-        // loads) another. Also runs on a config hot reload.
-        let pane_layout_task =
-            self.pane_layout_setting_loaded(&settings.pane_layout, session_start, panes_before);
-        self.sync_main_view();
-
         // Apply settings to engines
         self.sfx_engine
             .set_enabled(self.settings.sound_effects_enabled);
@@ -3292,6 +3282,15 @@ impl Nokkvi {
         // uses a slot count that doesn't match what's visible and the
         // auto-expanded row lands above the viewport.
         self.resync_slot_counts();
+        // The pane layout, after the start view: a start view the layout pins
+        // takes the keyboard in its own pane, and the main pane shows (and
+        // loads) another. And after the look: the nav layout, the strip and
+        // rounded corners size the panes it measures. Whatever the load put
+        // on screen loads in the settle after it. Also runs on a config hot
+        // reload.
+        let pane_layout_task =
+            self.pane_layout_setting_loaded(&settings.pane_layout, session_start);
+        self.sync_main_view();
         // The Interface Scale row or a hand edit of config.toml: the window's
         // logical size follows the new factor (`ui_scale_changed`).
         let zoom_task = self.ui_scale_changed(previous_ui_scale);

@@ -23,6 +23,8 @@ fn app_with_layout(view: View, spec: &str) -> crate::Nokkvi {
     app.current_view = view;
     app.sync_main_view();
     let _ = app.apply_pane_layout(&PaneLayout::parse(spec).unwrap());
+    // Every root message ends in a settle: the app starts from one.
+    let _ = app.settle_pane_layout();
     app
 }
 
@@ -36,8 +38,7 @@ fn wide_app_with_layout(view: View, spec: &str) -> crate::Nokkvi {
 
 /// A settings load (a hot reload of config.toml) carrying `spec`.
 fn load_layout(app: &mut crate::Nokkvi, spec: &str) -> iced::Task<Message> {
-    let before = app.on_screen();
-    app.pane_layout_setting_loaded(spec, false, before)
+    app.pane_layout_setting_loaded(spec, false)
 }
 
 fn pane(app: &crate::Nokkvi, kind: PanelKind) -> iced::widget::pane_grid::Pane {
@@ -1205,7 +1206,7 @@ fn the_queues_panel_coming_up_under_a_queue_that_stayed_on_screen_asks_for_the_l
 
     // The window shrinks under the panes: the queue fills it, with its
     // artwork panel. No view came on screen, yet the sheet is asked for.
-    let _ = app.handle_window_resized(260.0, 900.0);
+    let _ = app.update(Message::WindowResized(260.0, 900.0));
     assert!(!app.layout_active());
     assert!(app.on_screen().queue_panel);
     assert!(app.lyrics.load_epoch.current() > asked);
@@ -1219,6 +1220,213 @@ fn the_queues_panel_coming_up_under_a_queue_that_stayed_on_screen_asks_for_the_l
     let _ = app.update(Message::Layout(LayoutMessage::Close(cover)));
     assert!(app.on_screen().queue_panel);
     assert!(app.lyrics.load_epoch.current() > asked);
+}
+
+/// Puts the shipped look back over the theme's globals when a test that ran a
+/// settings load ends (the load writes every look flag).
+struct ShippedLook;
+
+impl Drop for ShippedLook {
+    fn drop(&mut self) {
+        crate::theme::apply_settings_look(&nokkvi_data::services::settings::startup_live_settings(
+            None,
+        ));
+        crate::theme::set_nav_in_pane(false);
+    }
+}
+
+#[test]
+fn a_settings_load_that_makes_the_panes_fit_loads_the_panes_it_uncovered() {
+    use nokkvi_data::types::player_settings::NavLayout;
+
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _look = ShippedLook;
+    crate::theme::apply_settings_look(&nokkvi_data::services::settings::startup_live_settings(
+        None,
+    ));
+    assert_eq!(crate::theme::nav_layout(), NavLayout::Top);
+    let mut app = app_with_layout(View::Queue, "col(50, main, harbour)");
+    app.start_view_applied = true;
+    // The tallest window the panes don't fit under the top bar: without it
+    // they do.
+    let mut height = 900.0;
+    while {
+        let _ = app.update(Message::WindowResized(1200.0, height));
+        app.layout_active()
+    } {
+        height -= 1.0;
+    }
+    let mut loaded = app.settings.clone();
+    loaded.nav_layout = NavLayout::None;
+    let asked = app.harbour.shelves_generation.current();
+
+    // config.toml drops the top bar: the panes fit, and the Harbour pane
+    // that came on screen loads its shelves.
+    let _ = app.update(Message::Playback(
+        crate::app_message::PlaybackMessage::PlayerSettingsLoaded(Box::new(loaded)),
+    ));
+    assert!(app.layout_active());
+    assert!(app.view_on_screen(View::Harbour));
+    assert!(app.harbour.shelves_generation.current() > asked);
+}
+
+#[test]
+fn opening_the_layout_editor_over_panes_the_window_has_no_room_for_loads_them() {
+    let mut app = app_with_layout(View::Queue, "row(50, main, harbour)");
+    let _ = app.update(Message::WindowResized(200.0, 600.0));
+    assert!(!app.layout_active());
+    let asked = app.harbour.shelves_generation.current();
+
+    // The editor always draws the grid, so the Harbour pane comes on screen.
+    let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+    assert!(app.layout.editing);
+    assert!(app.view_on_screen(View::Harbour));
+    assert!(app.harbour.shelves_generation.current() > asked);
+}
+
+#[test]
+fn the_library_browser_opened_over_a_narrow_queue_pane_asks_for_the_lyrics() {
+    use nokkvi_data::types::player_settings::LyricsMode;
+
+    // The queue's pane is too narrow to split, so the split view takes the
+    // whole content area: the queue fills it, with its artwork panel.
+    let mut app = app_with_layout(View::Queue, "row(60, main, queue)");
+    app.settings.lyrics_mode = LyricsMode::On;
+    app.scrobble.tracked_song_id = Some("s1".to_string());
+    let _ = app.update(Message::Layout(LayoutMessage::PaneClicked(pane(
+        &app, QUEUE,
+    ))));
+    assert_eq!(app.current_view, View::Queue);
+    assert!(!app.on_screen().queue_panel);
+    let asked = app.lyrics.load_epoch.current();
+
+    let _ = app.update(Message::SplitView(
+        crate::app_message::SplitViewMessage::ToggleBrowsingPanel,
+    ));
+    assert!(app.split_zoomed());
+    assert!(app.on_screen().queue_panel);
+    assert!(app.lyrics.load_epoch.current() > asked);
+}
+
+#[test]
+fn what_is_on_screen_is_compared_once_against_the_last_message() {
+    use crate::state::{OnScreen, ScreenChange};
+
+    let shown = |views: &[View], playing: &[PanelKind], queue_panel, lyrics| OnScreen {
+        views: views.to_vec(),
+        playing_panels: playing.to_vec(),
+        queue_panel,
+        lyrics_drawn: lyrics,
+    };
+    let before = shown(&[View::Albums, View::Queue], &[], false, false);
+    assert!(before.change_to(&before).is_quiet());
+    // Songs came and Albums left; the queue stayed.
+    let now = shown(
+        &[View::Songs, View::Queue],
+        &[PanelKind::Lyrics],
+        false,
+        true,
+    );
+    assert_eq!(
+        before.change_to(&now),
+        ScreenChange {
+            came: vec![View::Songs],
+            left: true,
+            playing_panel: true,
+            queue_panel: false,
+            lyrics: true,
+        }
+    );
+    // Only what appeared counts: a panel or the lyrics going is no news.
+    let change = now.change_to(&before);
+    assert_eq!(change.came, vec![View::Albums]);
+    assert!(change.left);
+    assert!(!change.playing_panel && !change.lyrics);
+    // The queue's panel coming up under a queue that stayed.
+    let change = before.change_to(&shown(&[View::Albums, View::Queue], &[], true, true));
+    assert!(change.came.is_empty() && !change.left);
+    assert!(change.queue_panel && change.lyrics);
+}
+
+#[test]
+fn a_switch_enters_its_view_once() {
+    // Harbour re-rolls its shelves on every entry. Each load below answers
+    // at once (`shelves_loading` put back), so a second entry would show.
+    let mut app = home_app();
+    settle(&mut app);
+    let asked = app.harbour.shelves_generation.current();
+
+    // The switch enters the view it brings on screen; the settle after it
+    // does not enter it again.
+    let _ = app.handle_switch_view(View::Harbour);
+    app.harbour.shelves_loading = false;
+    settle(&mut app);
+    assert_eq!(app.harbour.shelves_generation.current(), asked + 1);
+
+    // A switch to a view on screen in a pane enters it on purpose (the
+    // pane re-rolls), once.
+    let mut app = app_with_layout(View::Queue, "row(50, main, harbour)");
+    let asked = app.harbour.shelves_generation.current();
+    let _ = app.handle_switch_view(View::Harbour);
+    app.harbour.shelves_loading = false;
+    settle(&mut app);
+    assert_eq!(app.harbour.shelves_generation.current(), asked + 1);
+}
+
+#[test]
+fn a_sessions_first_settle_only_records_what_is_on_screen() {
+    let mut app = app_with_layout(View::Queue, "row(50, main, harbour)");
+    // As after a login: nothing on record.
+    app.layout.shown = None;
+    let asked = app.harbour.shelves_generation.current();
+    settle(&mut app);
+    assert_eq!(app.harbour.shelves_generation.current(), asked);
+    assert!(app.layout.shown.is_some());
+    // Off the home screen nothing is drawn, and nothing stays on record.
+    app.screen = crate::Screen::Login;
+    settle(&mut app);
+    assert!(app.layout.shown.is_none());
+}
+
+#[test]
+fn a_session_start_loads_every_pane_but_the_start_view() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _look = ShippedLook;
+    let start = |start_view: &str, spec: &str| {
+        let mut app = home_app();
+        settle(&mut app);
+        let mut loaded = app.settings.clone();
+        loaded.start_view = start_view.to_string();
+        loaded.pane_layout = spec.to_string();
+        let asked = app.harbour.shelves_generation.current();
+        let _ = app.update(Message::Playback(
+            crate::app_message::PlaybackMessage::PlayerSettingsLoaded(Box::new(loaded)),
+        ));
+        assert!(app.view_on_screen(View::Harbour));
+        app.harbour.shelves_generation.current() - asked
+    };
+    // A pane of the restored layout loads in the settle after the load.
+    assert_eq!(start("Queue", "row(50, main, harbour)"), 1);
+    // The start view loads by its own path (a `LoadHarbour` message), not
+    // a second time in the settle.
+    assert_eq!(start("Harbour", ""), 0);
+}
+
+#[test]
+fn entering_theater_mode_asks_for_the_lyrics_once() {
+    use nokkvi_data::types::player_settings::LyricsMode;
+
+    // Albums is no lyrics surface; Theater Mode is, and asks itself.
+    let mut app = home_app();
+    app.current_view = View::Albums;
+    app.settings.lyrics_mode = LyricsMode::On;
+    app.scrobble.tracked_song_id = Some("s1".to_string());
+    settle(&mut app);
+    let asked = app.lyrics.load_epoch.current();
+
+    let _ = app.update(Message::Theater(crate::app_message::TheaterMessage::Toggle));
+    assert!(app.theater.active);
+    assert_eq!(app.lyrics.load_epoch.current(), asked + 1);
 }
 
 #[test]
@@ -1507,11 +1715,13 @@ fn a_find_chain_outlives_a_switch_that_leaves_its_pane_on_screen() {
 
 #[test]
 fn a_find_chain_still_ends_with_a_switch_away_without_panes() {
-    let mut app = test_app();
+    let mut app = home_app();
     app.current_view = View::Albums;
     arm_pending_album(&mut app, "al-1");
+    settle(&mut app);
 
     let _ = app.handle_switch_view(View::Artists);
+    settle(&mut app);
 
     assert!(app.pending_expand.target.is_none());
 }
@@ -1808,8 +2018,7 @@ fn a_session_start_counts_every_pane_as_coming_on_screen() {
     // The same layout as the last session's is no news, and the panes stay
     // the panes they were.
     let main = pane(&app, PanelKind::Main);
-    let before = app.on_screen();
-    let _ = app.pane_layout_setting_loaded(&spec, true, before);
+    let _ = app.pane_layout_setting_loaded(&spec, true);
     assert_eq!(pane(&app, PanelKind::Main), main);
     assert_eq!(app.layout.layout().to_spec(), spec);
 }

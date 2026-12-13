@@ -1147,10 +1147,12 @@ fn pending_top_pin_cleared_on_search_in_albums() {
 
 #[test]
 fn pending_top_pin_cleared_on_switch_view_away() {
-    let mut app = test_app();
+    let mut app = home_app();
     app.pending_expand.top_pin = Some(crate::state::PendingTopPin::Album("a1".to_string()));
+    settle(&mut app);
 
     let _ = app.handle_switch_view(View::Songs);
+    settle(&mut app);
 
     assert!(app.pending_expand.top_pin.is_none());
 }

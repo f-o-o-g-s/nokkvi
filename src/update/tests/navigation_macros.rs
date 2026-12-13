@@ -225,10 +225,12 @@ macro_rules! find_chain_scenarios_full {
 
             #[test]
             fn pending_target_cleared_on_switch_view_away() {
-                let mut app = test_app();
+                let mut app = home_app();
                 $arm_pending(&mut app, "a1");
+                settle(&mut app);
 
                 let _ = app.handle_switch_view(View::Songs);
+                settle(&mut app);
 
                 assert!(app.pending_expand.target.is_none());
             }
@@ -562,10 +564,12 @@ macro_rules! find_chain_scenarios_single_shot {
 
             #[test]
             fn pending_target_cleared_on_switch_view_away() {
-                let mut app = test_app();
+                let mut app = home_app();
                 $arm_pending(&mut app, "Rock");
+                settle(&mut app);
 
                 let _ = app.handle_switch_view(View::Songs);
+                settle(&mut app);
 
                 assert!(app.pending_expand.target.is_none());
             }

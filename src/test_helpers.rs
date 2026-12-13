@@ -54,6 +54,15 @@ pub(crate) fn home_app() -> Nokkvi {
     app
 }
 
+/// The settle every root message ends in (`Nokkvi::settle_pane_layout`), for
+/// a test that calls a handler directly: what the handler took off screen
+/// stops there, and what it put on screen loads. Run it once before the
+/// handler too, so the app has what was on screen on record (a session's
+/// first settle only records), on the home screen (nothing is drawn off it).
+pub(crate) fn settle(app: &mut Nokkvi) {
+    let _ = app.settle_pane_layout();
+}
+
 /// Create a `QueueSongUIViewData` with the given fields, defaulting the rest.
 pub(crate) fn make_queue_song(
     id: &str,

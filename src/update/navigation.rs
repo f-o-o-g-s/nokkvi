@@ -779,9 +779,9 @@ impl Nokkvi {
     }
 
     fn switch_view_inner(&mut self, view: View, zoom: ZoomRule) -> Task<Message> {
-        // What the switch brings on screen besides `view` loads too: leaving
-        // Settings uncovers every pane of the layout at once.
-        let before = self.on_screen();
+        // What the switch brings on screen besides `view` loads too, in the
+        // settle after this message: leaving Settings uncovers every pane of
+        // the layout at once.
         let was_zoomed = self.split_zoomed();
         // Close any open overlay menu — its anchor (cursor position, trigger
         // bounds) is tied to the previous view's layout.
@@ -835,9 +835,9 @@ impl Nokkvi {
         }
         self.close_zoomed_split(was_zoomed);
         if adopted {
-            // The panes changed: settled and saved as an edit is, which
-            // also loads the view the main pane now shows.
-            let changed = self.pane_layout_changed(&before);
+            // The panes changed: settled and saved as an edit is, and the
+            // settle loads the view the main pane now shows.
+            let changed = self.pane_layout_changed();
             let ring = self.show_focus_ring();
             return Task::batch([changed, ring]);
         }
@@ -845,22 +845,23 @@ impl Nokkvi {
         // pinned one only took the keyboard. Either way the browsing panel's
         // tab must not show a view that is now on screen elsewhere.
         self.sync_main_view();
-        // A roulette spin or a find-and-expand chain on a list the switch
-        // took off screen stops with it. One that runs in a pane which stays
-        // on screen keeps going.
-        self.stop_work_on_hidden_lists();
         let reconcile = self.reconcile_browsing_tab();
-        let uncovered = self.came_on_screen_task(&before, Some(view));
         // A nav tab's click can move the keyboard to another pane.
         let ring = self.show_focus_ring();
-        Task::batch([reconcile, uncovered, ring, self.view_entered_task(view)])
+        // The view is entered here even when it was on screen already (the
+        // queue reloads, Harbour re-rolls), and put on record so the settle
+        // does not enter it again.
+        self.layout.note_entered(view);
+        Task::batch([reconcile, ring, self.view_entered_task(view)])
     }
 
     /// Stop the work that follows a list which is no longer on screen: a
     /// roulette spin (continuing it would scroll rows nobody sees and play
     /// one of them on the next Enter), a find-and-expand chain, and the
-    /// top-pin a chain leaves behind. Runs wherever a view can leave the
-    /// screen: a view switch and a pane-layout change.
+    /// top-pin a chain leaves behind. Runs in the settle after any message
+    /// that took a view off screen (`settle_pane_layout`), by whatever route:
+    /// a view switch, a pane-layout change, the window shrinking under the
+    /// panes. One that runs in a pane which stays on screen keeps going.
     ///
     /// `PendingExpand::host_view()` names where a chain shows its result:
     /// top-pane chains host on Albums / Artists / Genres / Songs,

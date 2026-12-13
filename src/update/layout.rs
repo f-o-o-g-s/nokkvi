@@ -29,9 +29,10 @@ use crate::{
     Nokkvi, View,
     app_message::{LayoutMessage, Message},
     state::{
-        AUTO_LAYOUT_SETTLE, ArtSubject, Carried, EDIT_BANNER_HEIGHT, FOCUS_RING_LINGER,
+        AUTO_LAYOUT_SETTLE, ArtSubject, Carried, EDIT_BANNER_HEIGHT, FOCUS_RING_LINGER, OnScreen,
         PANE_BODY_MIN, PANE_GRID_MIN, PANE_MIN_SIZE, PANE_SPACING, PANE_TITLE_HEIGHT, PaneBox,
-        STALE_LOAD_WINDOW, TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE, pane_view_of, view_of,
+        STALE_LOAD_WINDOW, ScreenChange, TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE, pane_view_of,
+        view_of,
     },
     theme,
     widgets::{
@@ -41,23 +42,6 @@ use crate::{
         track_info_strip::{STRIP_HEIGHT, STRIP_HEIGHT_WITH_SEPARATOR},
     },
 };
-
-/// What was on screen at one moment: the views drawn, and the panels that
-/// show the playing song (Now Playing, Visualizer, Lyrics). Taken
-/// before a change so the change can load what it brought on screen
-/// ([`Nokkvi::came_on_screen_task`]).
-#[derive(Debug, Clone)]
-pub(crate) struct OnScreen {
-    pub views: Vec<View>,
-    pub playing_panels: Vec<PanelKind>,
-    /// Whether the queue drew its artwork panel
-    /// (`Nokkvi::queue_artwork_on_screen`): it can come up under a queue
-    /// that stays on screen.
-    pub queue_panel: bool,
-    /// Whether some surface drew the lyrics (`Nokkvi::lyrics_surface_visible`):
-    /// a cover pane can take them back with no panel coming on screen.
-    pub lyrics_drawn: bool,
-}
 
 /// The panels that show the playing song, whole or one layer of it.
 const PLAYING_PANELS: [PanelKind; 3] = [
@@ -349,7 +333,6 @@ impl Nokkvi {
             " [LAYOUT] {:?} leaves the content area: the panes are back",
             self.current_view
         );
-        let before = self.on_screen();
         // The view's header and its menus unmount, as on a view switch.
         self.open_menu = None;
         self.nav_focus = None;
@@ -360,12 +343,12 @@ impl Nokkvi {
             self.close_browsing_panel();
         }
         self.layout.main_zoomed = false;
+        // The panes that come back load, and a list that left stops, in
+        // the settle after this message (`settle_pane_layout`).
         self.sync_main_view();
-        self.stop_work_on_hidden_lists();
         let reconcile = self.reconcile_browsing_tab();
-        let uncovered = self.came_on_screen_task(&before, None);
         let ring = self.show_focus_ring();
-        Task::batch([reconcile, uncovered, ring])
+        Task::batch([reconcile, ring])
     }
 
     /// Width of the pane the queue shows in under the layout: its own when it
@@ -573,14 +556,6 @@ impl Nokkvi {
             self.layout.grid.resize(split, ratio);
         }
         if fit.collapsed != self.layout.collapsed {
-            if self
-                .layout
-                .collapsed
-                .iter()
-                .any(|pane| !fit.collapsed.contains(pane))
-            {
-                self.layout.uncollapsed = true;
-            }
             debug!(
                 " [LAYOUT] {} square pane(s) without room stepped aside",
                 fit.collapsed.len()
@@ -1200,15 +1175,18 @@ impl Nokkvi {
     /// only tried), with the strip's, the seek bar's and the navigation's
     /// hosts as they are now told to the bars.
     fn restore_layout(&mut self, saved: crate::state::LayoutState) {
+        // The app's own records of what it drew are not the layout's.
         let (strip, seek, nav) = (
             self.layout.strip_drawn,
             self.layout.seek_drawn,
             self.layout.nav_drawn,
         );
+        let shown = self.layout.shown.take();
         self.layout = saved;
         self.layout.strip_drawn = strip;
         self.layout.seek_drawn = seek;
         self.layout.nav_drawn = nav;
+        self.layout.shown = shown;
         self.sync_pane_hosts();
     }
 
@@ -1921,9 +1899,8 @@ impl Nokkvi {
         if !PanelLayers::takes_layers(panel) || self.layout.layers.shows(panel, layer) == shown {
             return Task::none();
         }
-        let before = self.on_screen();
         self.layout.layers.set(panel, layer, shown);
-        self.pane_layout_changed(&before)
+        self.pane_layout_changed()
     }
 
     /// Whether `panel` would draw `layer` if it let itself: what its
@@ -2484,14 +2461,13 @@ impl Nokkvi {
                 }
                 pane_grid::DragEvent::Dropped { pane, target } => {
                     self.layout.dragging = None;
-                    let before = self.on_screen();
                     self.layout.grid.drop(pane, target);
                     if !self.panes_keep_room(guard) {
                         // Put back as it was, with nothing carried.
                         self.layout.dragging = None;
                         return Task::none();
                     }
-                    self.pane_layout_changed(&before)
+                    self.pane_layout_changed()
                 }
                 pane_grid::DragEvent::Canceled { .. } => {
                     self.layout.dragging = None;
@@ -2502,7 +2478,6 @@ impl Nokkvi {
                 if self.layout_is_full() {
                     return Task::none();
                 }
-                let before = self.on_screen();
                 let axis = match axis {
                     SplitAxis::Row => Axis::Vertical,
                     SplitAxis::Column => Axis::Horizontal,
@@ -2518,7 +2493,7 @@ impl Nokkvi {
                 if !self.panes_keep_room(guard) {
                     return Task::none();
                 }
-                self.pane_layout_changed(&before)
+                self.pane_layout_changed()
             }
             LayoutMessage::SplitPlayerBar(axis) => {
                 // Only the docked bar under its handle: a bar that is a
@@ -2542,12 +2517,11 @@ impl Nokkvi {
                     self.grid_chrome_height(Chrome::PlayerBar),
                     PANE_SPACING,
                 );
-                let before = self.on_screen();
                 self.layout.set_layout(&layout);
                 if !self.panes_keep_room(guard) {
                     return Task::none();
                 }
-                self.pane_layout_changed(&before)
+                self.pane_layout_changed()
             }
             LayoutMessage::Close(pane) => {
                 let Some(kind) = self.layout.grid.get(pane).copied() else {
@@ -2558,7 +2532,6 @@ impl Nokkvi {
                 {
                     return self.close_main_pane(pane, heir, pane_view, guard);
                 }
-                let before = self.on_screen();
                 if self.layout.grid.close(pane).is_none() {
                     return Task::none();
                 }
@@ -2570,7 +2543,7 @@ impl Nokkvi {
                     return Task::none();
                 }
                 self.release_focus_from(kind);
-                self.pane_layout_changed(&before)
+                self.pane_layout_changed()
             }
             LayoutMessage::ShowTab(pane, kind) => self.show_pane_tab(pane, kind),
             LayoutMessage::CycleTab(forward) => {
@@ -2631,7 +2604,6 @@ impl Nokkvi {
                 if self.layout_is_full() {
                     return Task::none();
                 }
-                let before = self.on_screen();
                 self.layout.add_tab(pane, kind);
                 // The strip of tabs a first second tab brings needs a row.
                 if !self.panes_keep_room(guard) {
@@ -2639,13 +2611,12 @@ impl Nokkvi {
                 }
                 self.layout.last_stack = Some(pane);
                 self.tab_took_over(shown, kind);
-                self.pane_layout_changed(&before)
+                self.pane_layout_changed()
             }
             LayoutMessage::RemoveTab(pane, kind) => {
                 let Some(shown) = self.layout.grid.get(pane).copied() else {
                     return Task::none();
                 };
-                let before = self.on_screen();
                 // A bar docked on the pane is saved under its first tab.
                 let first = self
                     .layout
@@ -2666,7 +2637,7 @@ impl Nokkvi {
                 if shown == kind {
                     self.release_focus_from(kind);
                 }
-                self.pane_layout_changed(&before)
+                self.pane_layout_changed()
             }
             LayoutMessage::SetPanel(pane, kind) => {
                 let Some(current) = self.layout.grid.get(pane).copied() else {
@@ -2679,7 +2650,6 @@ impl Nokkvi {
                     self.toast_warn(reason.to_string());
                     return Task::none();
                 }
-                let before = self.on_screen();
                 if let Some(slot) = self.layout.grid.get_mut(pane) {
                     *slot = kind;
                 }
@@ -2696,7 +2666,7 @@ impl Nokkvi {
                     return Task::none();
                 }
                 self.release_focus_from(current);
-                self.pane_layout_changed(&before)
+                self.pane_layout_changed()
             }
             LayoutMessage::ApplyPreset(key) => match self.layout_named(key) {
                 Ok(layout) => {
@@ -2925,7 +2895,6 @@ impl Nokkvi {
         pane_view: PaneView,
         guard: PaneGuard,
     ) -> Task<Message> {
-        let before = self.on_screen();
         let view = view_of(pane_view);
         if self.layout.grid.close(main).is_none() {
             return Task::none();
@@ -2961,7 +2930,7 @@ impl Nokkvi {
         if !self.layout.shows_pinned(self.current_view) {
             self.current_view = view;
         }
-        self.pane_layout_changed(&before)
+        self.pane_layout_changed()
     }
 
     /// Whether the layout holds as many panels as a saved layout may
@@ -3410,7 +3379,6 @@ impl Nokkvi {
         if self.grid_nav_layout() != NavLayout::Side {
             return Task::none();
         }
-        let before = self.on_screen();
         let previous = self.layout.chrome;
         self.layout.chrome.side_nav = dock;
         self.layout.chrome = self.layout.layout().chrome();
@@ -3426,7 +3394,7 @@ impl Nokkvi {
             " [LAYOUT] sidebar docked at {:?}",
             self.layout.chrome.side_nav
         );
-        self.pane_layout_changed(&before)
+        self.pane_layout_changed()
     }
 
     /// Dock `chrome` at `dock`, where the panes have the room.
@@ -3434,7 +3402,6 @@ impl Nokkvi {
         if !self.chrome_movable(chrome) {
             return Task::none();
         }
-        let before = self.on_screen();
         let previous = self.layout.chrome;
         self.layout.chrome.set(chrome, dock);
         // The same dock under another name (the window's bottom edge for the
@@ -3455,7 +3422,7 @@ impl Nokkvi {
             " [LAYOUT] {chrome:?} docked at {:?}",
             self.layout.chrome.of(chrome)
         );
-        self.pane_layout_changed(&before)
+        self.pane_layout_changed()
     }
 
     /// Bring the tab `kind` of `pane` up.
@@ -3463,13 +3430,12 @@ impl Nokkvi {
         let Some(shown) = self.layout.grid.get(pane).copied() else {
             return Task::none();
         };
-        let before = self.on_screen();
         if !self.layout.show_tab(pane, kind) {
             return Task::none();
         }
         self.layout.last_stack = Some(pane);
         self.tab_took_over(shown, kind);
-        Task::batch([self.pane_layout_changed(&before), self.show_focus_ring()])
+        Task::batch([self.pane_layout_changed(), self.show_focus_ring()])
     }
 
     /// The pane the tab keys step through: the one the keyboard is in when
@@ -3590,15 +3556,15 @@ impl Nokkvi {
     /// Replace the panes with `layout`, save it, and bring the views it put
     /// on screen up to date.
     pub(crate) fn apply_pane_layout(&mut self, layout: &PaneLayout) -> Task<Message> {
-        let before = self.on_screen();
         self.layout.set_layout(layout);
-        self.pane_layout_changed(&before)
+        self.pane_layout_changed()
     }
 
     /// The panes changed shape or content: settle everything that depended
-    /// on the old ones, load what the change put on screen, and save.
-    /// `before` is [`Self::on_screen`] from before the change.
-    pub(crate) fn pane_layout_changed(&mut self, before: &OnScreen) -> Task<Message> {
+    /// on the old ones, and save. What the change put on screen loads, and a
+    /// list it took off screen stops, in the settle after the message
+    /// ([`Self::settle_pane_layout`]).
+    pub(crate) fn pane_layout_changed(&mut self) -> Task<Message> {
         // Anchored menus point at the old geometry, and a pane that moved in
         // the tree is rebuilt, so its header's hover and dropdown flags can't
         // be cleared by the widgets that set them (as on a view switch).
@@ -3624,58 +3590,81 @@ impl Nokkvi {
         // The panes' sizes are read below: fit them to their minimums first.
         self.fit_panes();
         self.sync_main_view();
-        // A pane that closed takes its list off screen like a view switch.
-        self.stop_work_on_hidden_lists();
         self.resync_slot_counts();
         self.persist_pane_layout();
 
         let mut tasks = vec![self.reconcile_browsing_tab()];
-        // The views that stayed changed size: their rows need artwork.
-        for view in self.views_on_screen() {
-            if before.views.contains(&view) {
-                tasks.push(self.prefetch_view_artwork(view));
-            }
+        // The views that stayed changed size: their rows need artwork. (The
+        // ones that came are entered by the settle.)
+        let stayed: Vec<View> = self
+            .views_on_screen()
+            .into_iter()
+            .filter(|view| {
+                self.layout
+                    .shown
+                    .as_ref()
+                    .is_some_and(|shown| shown.views.contains(view))
+            })
+            .collect();
+        for view in stayed {
+            tasks.push(self.prefetch_view_artwork(view));
         }
-        tasks.push(self.came_on_screen_task(before, None));
         Task::batch(tasks)
     }
 
-    /// What is on screen now, to compare against after a change
-    /// ([`Self::came_on_screen_task`]).
+    /// What is on screen now ([`OnScreen`]), the record each message's end
+    /// is compared against.
     pub(crate) fn on_screen(&self) -> OnScreen {
         OnScreen {
             views: self.views_on_screen(),
             playing_panels: self.playing_panels_on_screen(),
             queue_panel: self.queue_artwork_on_screen(),
-            lyrics_drawn: self.lyrics_surface_visible(),
+            // `lyrics_surface_visible` less Theater Mode, whose entry asks
+            // for the lyrics itself.
+            lyrics_drawn: self.queue_artwork_on_screen() || self.lyrics_host().is_some(),
         }
     }
 
-    /// Bring up to date whatever came on screen since `before`: each view
-    /// runs what a switch to it runs ([`Self::view_entered_task`]), and a
-    /// panel showing the playing song (Now Playing, Cover, Visualizer,
-    /// Lyrics) asks for the playing cover at full size and the playing
-    /// song's lyrics (which otherwise only the Queue view and Theater Mode
-    /// ask for). Panes come on screen by more routes than an edit of the
-    /// layout: Settings closing over them, the window growing back to their
-    /// size, a session starting with a saved layout. `skip` names a view the
-    /// caller enters itself.
-    pub(crate) fn came_on_screen_task(
-        &mut self,
-        before: &OnScreen,
-        skip: Option<View>,
-    ) -> Task<Message> {
-        let mut tasks = Vec::new();
-        for view in self.views_on_screen() {
-            if !before.views.contains(&view) && Some(view) != skip {
-                tasks.push(self.view_entered_task(view));
-            }
+    /// What came on screen or left it since the last message ended
+    /// ([`LayoutState::shown`]), and the record moved on to now. Panes come
+    /// on screen by more routes than an edit of the layout: Settings closing
+    /// over them, the window growing back to their size, a settings load
+    /// that gives them room, the layout editor opening, the split view
+    /// closing or zooming, a session starting with a saved layout. Nothing
+    /// is drawn off the Home screen, and a session's first settle only
+    /// records (the session start loads its own: `load_pane_layout_setting`).
+    /// `None` when nothing changed.
+    fn take_screen_change(&mut self) -> Option<ScreenChange> {
+        if self.screen != crate::Screen::Home {
+            self.layout.shown = None;
+            return None;
         }
-        let appeared = self
-            .playing_panels_on_screen()
-            .into_iter()
-            .any(|kind| !before.playing_panels.contains(&kind));
-        if appeared {
+        let now = self.on_screen();
+        let change = self
+            .layout
+            .shown
+            .as_ref()
+            .map(|before| before.change_to(&now));
+        self.layout.shown = Some(now);
+        change.filter(|change| !change.is_quiet())
+    }
+
+    /// Bring up to date what `change` brought on screen, and stop the work
+    /// of a list it took off: each view that came runs what a switch to it
+    /// runs ([`Self::view_entered_task`]), and a surface showing the playing
+    /// song that appeared (a Now Playing, Visualizer or Lyrics panel, the
+    /// queue's artwork panel, a pane taking the lyrics back) asks for the
+    /// playing cover at full size and the playing song's lyrics, which only
+    /// a surface that draws them asks for.
+    fn screen_change_task(&mut self, change: &ScreenChange) -> Task<Message> {
+        if change.left {
+            self.stop_work_on_hidden_lists();
+        }
+        let mut tasks = Vec::new();
+        for view in &change.came {
+            tasks.push(self.view_entered_task(*view));
+        }
+        if change.playing_panel {
             if self.playing_art_panel_on_screen() {
                 tasks.extend(self.theater_large_art_task());
             }
@@ -3683,17 +3672,17 @@ impl Nokkvi {
         }
         // The queue's artwork panel can come up under a queue that stayed
         // on screen (the window shrank under the panes, the pane beside it
-        // closed): no view entered, yet a lyrics surface appeared. A queue
-        // in a pane is none, so a song that changed there resolved nothing
-        // and loaded no full-size cover.
-        if self.queue_artwork_on_screen() && !before.queue_panel {
+        // closed, the split view zoomed over a narrow pane): no view entered,
+        // yet a lyrics surface appeared. A queue in a pane is none, so a song
+        // that changed there resolved nothing and loaded no full-size cover.
+        if change.queue_panel {
             tasks.extend(self.theater_large_art_task());
             tasks.extend(self.center_large_artwork_load_task(View::Queue));
             tasks.push(self.lyrics_kick_if_unresolved());
         }
         // A cover pane that took the lyrics back (its menu's Over the Cover
         // row) is a lyrics surface that appeared with no panel coming up.
-        else if self.lyrics_surface_visible() && !before.lyrics_drawn && !appeared {
+        else if change.lyrics && !change.playing_panel {
             tasks.push(self.lyrics_kick_if_unresolved());
         }
         Task::batch(tasks)
@@ -3775,55 +3764,44 @@ impl Nokkvi {
     /// ([`Self::rebuild_panes_if_news`]). A spec that can't be read keeps the
     /// panes as they are.
     ///
-    /// `before` is [`Self::on_screen`] from the top of the settings load,
-    /// ahead of everything else it applied: the same load can change the
-    /// size of the content area under the panes (the nav layout, the strip,
-    /// rounded corners), which can uncover them (`layout_fits`).
-    ///
     /// `session_start` marks the load that follows a login: the library was
     /// just emptied, so every pane's view counts as coming on screen and
-    /// loads, whether or not the layout itself is news.
+    /// loads in the settle after the load, whether or not the layout itself
+    /// is news; only the start view is loaded by its own path. What the
+    /// rest of the load uncovers (the nav layout, the strip and rounded
+    /// corners resize the content area, `layout_fits`) loads there too.
     pub(crate) fn pane_layout_setting_loaded(
         &mut self,
         spec: &str,
         session_start: bool,
-        before: OnScreen,
     ) -> Task<Message> {
-        let loaded = self.load_pane_layout_setting(spec, session_start, before);
+        let loaded = self.load_pane_layout_setting(spec, session_start);
         // The load can bring rules, saved layouts or a session: the rules
         // read the window's size once it has settled.
         Task::batch([loaded, self.auto_layout_timer()])
     }
 
-    fn load_pane_layout_setting(
-        &mut self,
-        spec: &str,
-        session_start: bool,
-        before: OnScreen,
-    ) -> Task<Message> {
-        let before = if session_start {
+    fn load_pane_layout_setting(&mut self, spec: &str, session_start: bool) -> Task<Message> {
+        if session_start {
             // Only the start view is loaded by its own path.
-            OnScreen {
+            self.layout.shown = Some(OnScreen {
                 views: vec![self.current_view],
                 playing_panels: Vec::new(),
                 queue_panel: false,
                 lyrics_drawn: false,
-            }
-        } else {
-            before
-        };
-        let rebuilt = self.rebuild_panes_if_news(spec);
-        // A session that starts on the default layout has no pane to load.
-        if rebuilt || (session_start && !self.layout.is_single()) {
-            return self.pane_layout_changed(&before);
+            });
         }
-        // The panes are the panes they were. What the rest of the load
-        // uncovered still loads, and panes it resized fetch their artwork.
-        let uncovered = self.came_on_screen_task(&before, None);
+        let rebuilt = self.rebuild_panes_if_news(spec);
+        // A session that starts on the default layout has no pane to settle.
+        if rebuilt || (session_start && !self.layout.is_single()) {
+            return self.pane_layout_changed();
+        }
+        // The panes are the panes they were: the ones the load resized
+        // fetch their artwork.
         if self.layout_active() {
-            Task::batch([uncovered, self.prefetch_on_screen_artwork()])
+            self.prefetch_on_screen_artwork()
         } else {
-            uncovered
+            Task::none()
         }
     }
 
@@ -3865,6 +3843,10 @@ impl Nokkvi {
     /// Hold what must be true of the panes after every message, whatever
     /// route changed what is on screen (the root `update` calls this, like
     /// `resync_slot_counts`):
+    /// - what came on screen since the last message loads, and the work of
+    ///   a list that left stops ([`Self::take_screen_change`]). A handler
+    ///   that calls `update` itself has its nested settle use this edge up,
+    ///   so it returns that call's task;
     /// - the browsing panel shows no view that has a pane of its own. The
     ///   panes can come back under a tab picked while they were off screen
     ///   (a window grown back to their size, a zoomed split view closing),
@@ -3896,13 +3878,14 @@ impl Nokkvi {
             self.layout.dragging = None;
             self.layout.carrying = None;
         }
-        // A pane kept square that got its room back shows the playing song
-        // again, by a route with no snapshot of its own (a divider dragged,
-        // the editor): warm it as a panel that came on screen.
-        let warm = std::mem::take(&mut self.layout.uncollapsed).then(|| {
-            let mut before = self.on_screen();
-            before.playing_panels.clear();
-            self.came_on_screen_task(&before, None)
+        // What came on screen since the last message loads, and a list that
+        // left stops, whichever route did it: one comparison against the
+        // record, so no route needs a snapshot of its own (a pane kept
+        // square that got its room back, a divider dragged, are routes too).
+        // The counts are read by the artwork prefetch of a view that came.
+        let came = self.take_screen_change().map(|change| {
+            self.resync_slot_counts();
+            self.screen_change_task(&change)
         });
         let reconcile = self
             .browsing_tab_out_of_place()
@@ -3919,7 +3902,7 @@ impl Nokkvi {
             self.layout.art_subject = subject;
             subject.and_then(|subject| self.artwork_subject_changed_task(subject))
         };
-        let tasks: Vec<Task<Message>> = [warm, reconcile, art].into_iter().flatten().collect();
+        let tasks: Vec<Task<Message>> = [came, reconcile, art].into_iter().flatten().collect();
         match tasks.len() {
             0 => None,
             _ => Some(Task::batch(tasks)),
