@@ -132,76 +132,35 @@ fn side_effect_set_light_mode_atomic_does_not_push_a_toast() {
     let _ = app.dispatch_settings_side_effect(SettingsSideEffect::SetLightModeAtomic(prior_state));
 }
 
+/// A change of `verbose_config` rewrites config.toml and says how it went:
+/// one message per mode, a warning naming the error when the write failed.
 #[test]
-fn side_effect_write_verbose_config_on_emits_success_toast() {
-    // `WriteVerboseConfig { mode: On }` writes the [visualizer]
-    // section to `config.toml`. In a unit test the working directory points
-    // at the repo, so the write may fail (file permissions / not present);
-    // either way one toast (success or warn) MUST be pushed so the user
-    // gets feedback.
-    let mut app = test_app();
+fn a_verbose_config_rewrite_tells_how_it_went() {
+    use crate::update::settings::verbose_rewrite_toast;
+    for mode in [VerboseConfig::On, VerboseConfig::Off, VerboseConfig::Clean] {
+        let ok = verbose_rewrite_toast(mode, &Ok(())).expect("a success");
+        assert!(ok.starts_with("Config "), "{mode:?}: {ok}");
+        let failed =
+            verbose_rewrite_toast(mode, &Err(anyhow::anyhow!("disk full"))).expect_err("a warning");
+        assert!(failed.contains("disk full"), "{mode:?}: {failed}");
+    }
+    let messages: std::collections::HashSet<String> =
+        [VerboseConfig::On, VerboseConfig::Off, VerboseConfig::Clean]
+            .into_iter()
+            .filter_map(|mode| verbose_rewrite_toast(mode, &Ok(())).ok())
+            .collect();
+    assert_eq!(messages.len(), 3, "each mode says what it did");
+}
 
+/// Logged out there is no manager to write through, and nothing is said.
+#[test]
+fn a_verbose_config_change_without_a_session_writes_and_says_nothing() {
+    let mut app = test_app();
     let _task = app.dispatch_settings_side_effect(SettingsSideEffect::WriteVerboseConfig {
         mode: VerboseConfig::On,
     });
-
-    assert_eq!(
-        app.toast.toasts.len(),
-        1,
-        "verbose_config toggle must push exactly one toast (success or warn)"
-    );
-    let level = app.toast.toasts[0].level;
-    assert!(
-        matches!(level, ToastLevel::Success | ToastLevel::Warning),
-        "expected Success or Warning, got {level:?}"
-    );
+    assert!(app.toast.toasts.is_empty());
 }
-
-#[test]
-fn side_effect_write_verbose_config_off_emits_success_toast() {
-    let mut app = test_app();
-
-    let _task = app.dispatch_settings_side_effect(SettingsSideEffect::WriteVerboseConfig {
-        mode: VerboseConfig::Off,
-    });
-
-    assert_eq!(
-        app.toast.toasts.len(),
-        1,
-        "verbose_config toggle must push exactly one toast (success or warn)"
-    );
-    let level = app.toast.toasts[0].level;
-    assert!(
-        matches!(level, ToastLevel::Success | ToastLevel::Warning),
-        "expected Success or Warning, got {level:?}"
-    );
-}
-
-#[test]
-fn side_effect_write_verbose_config_clean_emits_success_toast() {
-    // `Clean` strips defaults AND the auto-added comments. Like the other two,
-    // exactly one feedback toast must surface regardless of write success.
-    let mut app = test_app();
-
-    let _task = app.dispatch_settings_side_effect(SettingsSideEffect::WriteVerboseConfig {
-        mode: VerboseConfig::Clean,
-    });
-
-    assert_eq!(
-        app.toast.toasts.len(),
-        1,
-        "verbose_config toggle must push exactly one toast (success or warn)"
-    );
-    let level = app.toast.toasts[0].level;
-    assert!(
-        matches!(level, ToastLevel::Success | ToastLevel::Warning),
-        "expected Success or Warning, got {level:?}"
-    );
-}
-
-// ============================================================================
-// Artwork overlay theme-atomic tests (B5)
-// ============================================================================
 
 #[test]
 fn player_settings_loaded_albums_artwork_overlay_false_clears_atomic() {

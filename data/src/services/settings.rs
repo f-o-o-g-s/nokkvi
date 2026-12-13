@@ -4,8 +4,8 @@ use crate::{
     services::{
         state_storage::StateStorage,
         toml_settings_io::{
-            SectionImages, write_all_toml_sections, write_toml_hotkeys, write_toml_settings,
-            write_toml_views,
+            AllSections, SectionImages, write_all_toml_sections, write_toml_hotkeys,
+            write_toml_settings, write_toml_views, write_toml_visualizer,
         },
     },
     types::{
@@ -144,7 +144,7 @@ impl SettingsManager {
         // Phase 3b: Migration — if config.toml had no [settings], export redb values
         if migrate {
             tracing::info!("No [settings] section in config.toml — migrating from redb");
-            if let Err(e) = manager.write_all_toml() {
+            if let Err(e) = manager.write_all_toml(false) {
                 tracing::error!("Failed to migrate settings to config.toml: {e}");
             }
         }
@@ -290,12 +290,13 @@ impl SettingsManager {
         }
     }
 
-    /// The three sections as memory holds them now.
+    /// The four sections as memory holds them now.
     fn section_images(&self) -> SectionImages {
         SectionImages::of(
             &TomlSettings::from_player_settings(&self.get_player_settings()),
             &self.settings.hotkeys,
             &TomlViewPreferences::from_all_view_prefs(&self.get_view_preferences()),
+            &self.visualizer,
         )
     }
 
@@ -343,25 +344,66 @@ impl SettingsManager {
         Ok(())
     }
 
-    /// Write all three TOML sections at once (used during migration).
-    fn write_all_toml(&self) -> Result<()> {
+    /// Write `[visualizer]` to config.toml from memory. `describe` puts a
+    /// `# description` above one key (its dotted path inside the section)
+    /// when this write adds it.
+    pub fn write_visualizer_toml(&self, describe: Option<(&str, &str)>) -> Result<()> {
+        if self.skip_toml_writes {
+            return Ok(());
+        }
+        let mut loaded = self.loaded.lock();
+        loaded.visualizer = Some(write_toml_visualizer(
+            &self.toml_path()?,
+            &self.visualizer,
+            self.is_verbose_config(),
+            loaded.visualizer.as_ref(),
+            describe,
+        )?);
+        Ok(())
+    }
+
+    /// Restore Defaults on the Visualizer tab: every visualizer setting back
+    /// to its default, in memory and in config.toml. What nokkvi doesn't model
+    /// in `[visualizer]` (the old color palettes) and the comments stay.
+    /// A write that fails changes nothing, memory included, so a reload
+    /// can't put the old values back behind a reset the user saw land.
+    pub fn reset_visualizer(&mut self) -> Result<()> {
+        let previous = std::mem::take(&mut self.visualizer);
+        let written = self.write_visualizer_toml(None);
+        if written.is_err() {
+            self.visualizer = previous;
+        }
+        written
+    }
+
+    /// Write `[settings]`, `[hotkeys]` and `[views]` at once, and
+    /// `[visualizer]` too when `visualizer` (the startup migration leaves it
+    /// as the file has it). Under `Clean` a written `[visualizer]` loses its
+    /// comments.
+    fn write_all_toml(&self, visualizer: bool) -> Result<()> {
         let ts = TomlSettings::from_player_settings(&self.get_player_settings());
         let tv = TomlViewPreferences::from_all_view_prefs(&self.get_view_preferences());
         let mut loaded = self.loaded.lock();
         *loaded = write_all_toml_sections(
             &self.toml_path()?,
-            &ts,
-            &self.settings.hotkeys,
-            &tv,
-            self.is_verbose_config(),
+            AllSections {
+                settings: &ts,
+                hotkeys: &self.settings.hotkeys,
+                views: &tv,
+                visualizer: visualizer.then_some(&self.visualizer),
+                verbose: self.is_verbose_config(),
+                clear_visualizer_comments: !self.settings.player.verbose_config.writes_comments(),
+            },
             &loaded,
         )?;
         Ok(())
     }
 
-    /// Public entry point for writing all TOML sections (used by verbose_config toggle).
+    /// Rewrite config.toml for the `verbose_config` mode now in effect: `On`
+    /// writes every key with its default, `Off` and `Clean` drop the defaults,
+    /// and `Clean` also clears the comments inside `[visualizer]`.
     pub fn write_all_toml_public(&self) -> Result<()> {
-        self.write_all_toml()
+        self.write_all_toml(true)
     }
 
     /// Read access to the in-memory visualizer config (config.toml
@@ -373,8 +415,9 @@ impl SettingsManager {
     /// Mutate the in-memory visualizer config under the standard contract:
     /// apply the closure, then re-validate (the same range clamps the legacy
     /// hot-reload applied on read-back). Every Visualizer-table setter routes
-    /// through here. Deliberately NO redb write — `[visualizer]` persists in
-    /// config.toml only, via the UI's surgical writer.
+    /// through here. Deliberately NO redb write, and no config.toml write
+    /// either: the caller writes `[visualizer]` once its change has landed
+    /// ([`Self::write_visualizer_toml`]).
     pub fn with_visualizer(
         &mut self,
         f: impl FnOnce(&mut crate::types::visualizer_config::VisualizerConfig),
@@ -382,18 +425,6 @@ impl SettingsManager {
         f(&mut self.visualizer);
         self.visualizer.validate();
         Ok(())
-    }
-
-    /// Re-read ONLY the `[visualizer]` section from config.toml into the
-    /// in-memory field (absent section resets to defaults, matching
-    /// `reload_from_toml`). Used by the reset-defaults flow, whose scope is
-    /// the visualizer alone — a full `reload_from_toml` would re-apply every
-    /// section and roll back concurrently in-flight, not-yet-flushed
-    /// settings.
-    pub fn reload_visualizer_from_toml(&mut self) {
-        self.visualizer = crate::services::toml_settings_io::read_toml_visualizer()
-            .unwrap_or(None)
-            .unwrap_or_default();
     }
 
     /// Hot-reload settings from config.toml and update the in-memory state.
@@ -4521,5 +4552,67 @@ mod reload_tests {
             text.contains("pane_layout = \"row(50, main, queue)\""),
             "{text}"
         );
+
+        // [visualizer]
+        let (mut mgr, path, _tmp) = writing_manager(seed);
+        mgr.with_visualizer(|v| v.opacity = 0.5).expect("set");
+        mgr.write_visualizer_toml(None).expect("write");
+        hand_edit(&path, "opacity = 0.5", "opacity = 0.25");
+        mgr.with_visualizer(|v| v.bars.bar_spacing = 7.0)
+            .expect("set");
+        mgr.write_visualizer_toml(None).expect("write");
+        let text = on_file(&path);
+        assert!(text.contains("opacity = 0.25"), "{text}");
+        assert!(text.contains("bar_spacing = 7"), "{text}");
+    }
+
+    /// One visualizer save writes every key the setter changed: Monstercat
+    /// turns Waves off, and config.toml must say both, since it wins on
+    /// reload.
+    #[test]
+    fn a_visualizer_save_writes_the_exclusive_partner_too() {
+        use crate::{
+            services::settings_tables::dispatch_visualizer_tab_setting,
+            types::{setting_value::SettingValue, visualizer_config::keys},
+        };
+        let (mut mgr, tmp) = manager();
+        let path = tmp.path().join("config.toml");
+        let seed = "[visualizer]\nwaves = true\n";
+        std::fs::write(&path, seed).expect("seed");
+        crate::utils::paths::record_loaded(&path, seed);
+        mgr.skip_toml_writes = false;
+        mgr.toml_path = Some(path.clone());
+        mgr.with_visualizer(|v| v.waves = true).expect("set");
+        mgr.note_loaded();
+
+        let monstercat = SettingValue::Float {
+            val: 2.0,
+            min: 0.0,
+            max: 10.0,
+            step: 0.1,
+            unit: "",
+        };
+        dispatch_visualizer_tab_setting(keys::MONSTERCAT, monstercat, &mut mgr)
+            .expect("claimed")
+            .expect("set");
+        mgr.write_visualizer_toml(None).expect("write");
+        let text = std::fs::read_to_string(&path).expect("read");
+        assert!(text.contains("monstercat = 2.0"), "{text}");
+        assert!(!text.contains("waves = true"), "{text}");
+    }
+
+    /// A reset whose write fails changes nothing, memory included, so a
+    /// reload can't bring the old values back behind a reset that seemed to
+    /// land.
+    #[test]
+    fn a_reset_that_cannot_be_written_changes_nothing() {
+        let (mut mgr, tmp) = manager();
+        let path = tmp.path().join("config.toml");
+        std::fs::write(&path, "[visualizer\nbroken").expect("seed");
+        mgr.skip_toml_writes = false;
+        mgr.toml_path = Some(path);
+        mgr.with_visualizer(|v| v.opacity = 0.5).expect("set");
+        assert!(mgr.reset_visualizer().is_err());
+        assert!((mgr.visualizer().opacity - 0.5).abs() < f32::EPSILON);
     }
 }

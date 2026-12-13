@@ -364,29 +364,27 @@ impl Nokkvi {
             }
             Some(TextInputDialogAction::ResetVisualizerSettings) => {
                 self.text_input_dialog.close();
-                if let Err(e) = crate::config_writer::reset_visualizer_defaults_preserving_colors()
-                {
-                    tracing::warn!(" [SETTINGS] Failed to reset visualizer settings: {e}");
-                    self.toast_warn(format!("Failed to reset visualizer settings: {e}"));
-                    Task::none()
-                } else {
-                    // The reset wrote [visualizer] via write_atomic (an
-                    // internal write, so the watcher suppresses it) —
-                    // re-read JUST that section into the manager and apply
-                    // via the slim visualizer path. A global
-                    // SettingsConfigReloaded would re-apply every section
-                    // and reload the library views, far outside this
-                    // button's scope.
-                    self.toast_success("Visualizer settings reset to defaults");
-                    let reloaded = self.app_service.as_ref().map(|shell| {
-                        let mgr_arc = shell.settings().settings_manager();
-                        let mut mgr = mgr_arc.blocking_lock();
-                        mgr.reload_visualizer_from_toml();
-                        mgr.visualizer().clone()
-                    });
-                    match reloaded {
-                        Some(visualizer) => self.apply_visualizer_settings(visualizer),
-                        None => Task::none(),
+                let Some(shell) = self.app_service.as_ref() else {
+                    return Task::none();
+                };
+                // The manager resets its config and writes [visualizer] from
+                // it; the slim visualizer path then applies it. A global
+                // SettingsConfigReloaded would re-apply every section and
+                // reload the library views, far outside this button's scope.
+                let mgr_arc = shell.settings().settings_manager();
+                let reset = {
+                    let mut mgr = mgr_arc.blocking_lock();
+                    mgr.reset_visualizer().map(|()| mgr.visualizer().clone())
+                };
+                match reset {
+                    Ok(visualizer) => {
+                        self.toast_success("Visualizer settings reset to defaults");
+                        self.apply_visualizer_settings(visualizer)
+                    }
+                    Err(e) => {
+                        tracing::warn!(" [SETTINGS] Failed to reset visualizer settings: {e}");
+                        self.toast_warn(format!("Failed to reset visualizer settings: {e}"));
+                        Task::none()
                     }
                 }
             }

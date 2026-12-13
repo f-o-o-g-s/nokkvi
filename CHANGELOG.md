@@ -49,6 +49,7 @@ All notable changes to this project will be documented in this file.
 - Reset to Default on Row Density, Merged Mode and Suppress Library Refresh Toasts gives the value a fresh install starts with.
 - The login screen at launch draws your rounded corners, row density and the rest of your look instead of square corners.
 - Saving a setting keeps your comments in config.toml's `[settings]`, `[hotkeys]` and `[views]` sections.
+- Turning Verbose Config on keeps your comments and old color palettes in config.toml's `[visualizer]` section.
 
 ### Removed
 

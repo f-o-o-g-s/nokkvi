@@ -550,7 +550,7 @@ impl Nokkvi {
         // dispatch miss or type error must not leave disk ahead of memory
         // until restart).
         if !is_theme && key_str.starts_with("visualizer.") {
-            return self.handle_visualizer_config_write(key, key_str, value, description);
+            return self.handle_visualizer_config_write(key_str, value, description);
         }
 
         // In `Clean` verbose-config mode the writer adds no `# description`
@@ -574,16 +574,14 @@ impl Nokkvi {
 
     /// A `visualizer.*` config write, dispatch-FIRST: the table setter
     /// mutates the manager's in-memory config (validating and applying
-    /// monstercat↔waves exclusivity); only on success do the config.toml
-    /// writes land — the user's raw primary value plus every secondary key
-    /// the setter actually changed (`visualizer_secondary_writes`
-    /// before/after diff, so the data-crate setter is the single owner of
-    /// the exclusivity rule and config.toml receives BOTH keys — config.toml
-    /// wins on reload). Finishes through the slim
-    /// `apply_visualizer_settings` path.
+    /// monstercat↔waves exclusivity); only on success does the manager write
+    /// `[visualizer]` from memory, key by key, so config.toml gets every key
+    /// the setter changed (the exclusivity companion too: config.toml wins on
+    /// reload) and nothing else in the file moves. A key this write adds gets
+    /// the row's description above it, outside `Clean`. Finishes through the
+    /// slim `apply_visualizer_settings` path.
     fn handle_visualizer_config_write(
         &mut self,
-        key: crate::config_writer::ConfigKey,
         key_str: String,
         value: crate::views::settings::items::SettingValue,
         description: Option<String>,
@@ -592,41 +590,27 @@ impl Nokkvi {
             return Task::none();
         };
         let mgr_arc = shell.settings().settings_manager();
+        let describe = description
+            .as_deref()
+            .filter(|_| self.settings.verbose_config.writes_comments());
+        let path = key_str.strip_prefix("visualizer.").unwrap_or(&key_str);
         let result = {
             let mut mgr = mgr_arc.blocking_lock();
-            let before = mgr.visualizer().clone();
             nokkvi_data::services::settings_tables::dispatch_visualizer_tab_setting(
-                &key_str,
-                value.clone(),
-                &mut mgr,
+                &key_str, value, &mut mgr,
             )
-            .map(|res| res.map(|effect| (effect, before, mgr.visualizer().clone())))
+            .map(|res| {
+                res.map(|effect| {
+                    let written = mgr.write_visualizer_toml(describe.map(|text| (path, text)));
+                    (effect, mgr.visualizer().clone(), written)
+                })
+            })
         };
         match result {
-            Some(Ok((effect, before, after))) => {
-                let comment = if self.settings.verbose_config.writes_comments() {
-                    description.as_deref()
-                } else {
-                    None
-                };
-                // Persist the user's RAW primary value (validate may clamp
-                // in memory; the read side re-applies the same clamp, so
-                // disk and memory stay convergent).
-                if let Err(e) = key.write(&value, comment) {
+            Some(Ok((effect, after, written))) => {
+                if let Err(e) = written {
                     tracing::warn!(" [SETTINGS] Failed to write config: {e}");
                     self.toast_warn(format!("Failed to save setting: {e}"));
-                }
-                for (secondary_key, secondary_value) in
-                    visualizer_secondary_writes(&key_str, &before, &after)
-                {
-                    if let Err(e) =
-                        crate::config_writer::ConfigKey::app_scalar(secondary_key.to_string())
-                            .write(&secondary_value, None)
-                    {
-                        tracing::warn!(
-                            " [SETTINGS] Failed to write exclusivity companion {secondary_key}: {e}"
-                        );
-                    }
                 }
                 let apply_task = self.apply_visualizer_settings(after);
                 let side_task = self.dispatch_settings_side_effect(effect);
@@ -954,51 +938,25 @@ impl Nokkvi {
             }
             SettingsSideEffect::LoadArtists => Task::done(Message::LoadArtists),
             SettingsSideEffect::WriteVerboseConfig { mode } => {
-                use nokkvi_data::types::player_settings::VerboseConfig;
-                // The redb side has already been persisted by the macro's
-                // setter (`set_verbose_config` → `save_redb_only`). We only
-                // own the synchronous TOML write/strip + the deferred
-                // `write_all_toml_public` flush.
-                match mode {
-                    VerboseConfig::On => {
-                        use crate::visualizer_config::SharedVisualizerConfigExt;
-                        let viz_config = self.visualizer_config.snapshot();
-                        if let Err(e) = crate::config_writer::write_full_visualizer(&viz_config) {
-                            tracing::warn!(" [SETTINGS] Failed to write full config: {e}");
-                            self.toast_warn(format!("Failed to write verbose config: {e}"));
-                        } else {
-                            self.toast_success(
-                                "Config expanded — all defaults written".to_string(),
-                            );
-                        }
-                    }
-                    // `Off` keeps the descriptive comments; `Clean` strips them.
-                    VerboseConfig::Off | VerboseConfig::Clean => {
-                        let clear_comments = matches!(mode, VerboseConfig::Clean);
-                        if let Err(e) = crate::config_writer::strip_to_sparse(clear_comments) {
-                            tracing::warn!(" [SETTINGS] Failed to strip config: {e}");
-                            self.toast_warn(format!("Failed to strip config: {e}"));
-                        } else if clear_comments {
-                            self.toast_success(
-                                "Config minimized — non-default values only, no comments"
-                                    .to_string(),
-                            );
-                        } else {
-                            self.toast_success(
-                                "Config stripped — only non-default values remain".to_string(),
-                            );
-                        }
-                    }
+                // The macro's setter already saved the mode to redb
+                // (`set_verbose_config` → `save_redb_only`). config.toml
+                // follows here, every section through the manager's writer,
+                // synchronously so the toast says what happened.
+                let Some(shell) = self.app_service.as_ref() else {
+                    return Task::none();
+                };
+                let result = shell
+                    .settings()
+                    .settings_manager()
+                    .blocking_lock()
+                    .write_all_toml_public();
+                if let Err(e) = &result {
+                    tracing::warn!(" [SETTINGS] Failed to rewrite config.toml: {e}");
                 }
-
-                self.shell_spawn(
-                    "write_all_toml_after_verbose_toggle",
-                    move |shell| async move {
-                        let mgr = shell.settings().settings_manager();
-                        let sm = mgr.lock().await;
-                        sm.write_all_toml_public()
-                    },
-                );
+                match verbose_rewrite_toast(mode, &result) {
+                    Ok(message) => self.toast_success(message),
+                    Err(message) => self.toast_warn(message),
+                }
                 Task::none()
             }
         }
@@ -1038,44 +996,22 @@ impl Nokkvi {
     }
 }
 
-/// Derive the secondary `[visualizer]` config.toml writes for a primary key
-/// dispatch from the manager state BEFORE and AFTER the setter ran — the
-/// data-crate setter is the single owner of the monstercat↔waves exclusivity
-/// rule; whatever sibling field it changed must ALSO be persisted (invariant:
-/// config.toml wins on reload, so an in-memory-only sibling change would be
-/// resurrected by the next reload/restart).
-///
-/// Scope: only fields whose setters CROSS-MUTATE a sibling (the exclusivity
-/// pair). Plain validate() clamps (e.g. `higher_cutoff_freq` tracking
-/// `lower_cutoff_freq`) are deliberately NOT persisted — the read side
-/// re-derives them from the raw on-disk values, so disk and memory converge
-/// without a write.
-pub(crate) fn visualizer_secondary_writes(
-    primary_key: &str,
-    before: &nokkvi_data::types::visualizer_config::VisualizerConfig,
-    after: &nokkvi_data::types::visualizer_config::VisualizerConfig,
-) -> Vec<(&'static str, crate::views::settings::items::SettingValue)> {
-    use nokkvi_data::types::visualizer_config::keys;
-
-    use crate::views::settings::items::SettingValue;
-
-    let mut writes = Vec::new();
-    if primary_key != keys::WAVES && after.waves != before.waves {
-        writes.push((keys::WAVES, SettingValue::Bool(after.waves)));
+/// What the user is told after a change of `verbose_config` rewrote
+/// config.toml: `Ok` for a success toast, `Err` for a warning.
+pub(crate) fn verbose_rewrite_toast(
+    mode: nokkvi_data::types::player_settings::VerboseConfig,
+    result: &anyhow::Result<()>,
+) -> Result<String, String> {
+    use nokkvi_data::types::player_settings::VerboseConfig;
+    match result {
+        Err(e) => Err(format!("Failed to rewrite config.toml: {e}")),
+        Ok(()) => Ok(match mode {
+            VerboseConfig::On => "Config expanded — all defaults written",
+            VerboseConfig::Off => "Config stripped — only non-default values remain",
+            VerboseConfig::Clean => "Config minimized — non-default values only, no comments",
+        }
+        .to_string()),
     }
-    if primary_key != keys::MONSTERCAT && after.monstercat != before.monstercat {
-        writes.push((
-            keys::MONSTERCAT,
-            SettingValue::Float {
-                val: after.monstercat,
-                min: 0.0,
-                max: 10.0,
-                step: 0.1,
-                unit: "",
-            },
-        ));
-    }
-    writes
 }
 
 /// Whether a Settings-tab write is the Autoplay row turning Autoplay off.
