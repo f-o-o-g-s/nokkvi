@@ -790,7 +790,9 @@ panels (pane layouts)");
     // ("rate from a WM hotkey without focusing the window"). Acts on
     // `scrobble.current_song_id` (authoritative for "the playing track")
     // rather than the slot-list centered item the in-app hotkey targets.
+    // A logout keeps that id, so the session is asked for first.
     "love"        => act      (|app: &mut Nokkvi| {
+        needs_session(app, "love")?;
         let song_id = current_playing_song_id(app)?;
         let starred = current_starred(app, &song_id);
         let loved = !starred;
@@ -809,6 +811,7 @@ panels (pane layouts)");
         Ok((task, json!({ "loved": loved })))
     }), help ("", "Toggle star on the currently-playing track");
     "rate"        => act_str ("delta", |app: &mut Nokkvi, raw: &str| {
+        needs_session(app, "rate")?;
         let song_id = current_playing_song_id(app)?;
         let current = current_rating(app, &song_id);
         let new_rating = parse_rating_change(raw, current)

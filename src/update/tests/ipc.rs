@@ -1259,20 +1259,10 @@ fn switch_view_rejects_playlist_editor_name() {
 }
 
 #[test]
-fn the_mode_verbs_before_a_login_are_refused() {
-    for verb in ["shuffle", "repeat", "consume"] {
-        let err = drive(verb)
-            .error
-            .unwrap_or_else(|| panic!("{verb}: the commit has no backend to go to"));
-        assert_eq!(err.code, "unavailable", "{verb}");
-    }
-}
-
-#[test]
 fn love_with_no_playing_track_returns_no_playing_track_error() {
-    // Default test_app() has scrobble.current_song_id = None, so `love`
-    // should bail with a structured error rather than dispatching anything.
-    let resp = drive("love");
+    // A fresh app has scrobble.current_song_id = None, so `love` should bail
+    // with a structured error rather than dispatching anything.
+    let resp = drive_on(&mut home_app(), "love");
     let err = resp.error.expect("no playing track → error");
     assert_eq!(err.code, "no_playing_track");
     assert!(err.message.contains("no track"));
@@ -1285,7 +1275,7 @@ fn love_with_playing_track_responds_ok() {
     // never executes (no AppService in test_app), and the optimistic local
     // toggle has nothing to find in the empty queue — both paths are no-ops
     // at the level we're pinning here (IPC responder fires ok with no data).
-    let mut app = test_app();
+    let mut app = home_app();
     app.scrobble.current_song_id = Some("song-123".into());
     let (incoming, rx) = make_incoming("love");
 
@@ -1304,7 +1294,7 @@ fn love_with_playing_track_responds_ok() {
 fn love_pushes_an_in_window_toast() {
     // IPC curation should surface the same in-window toast the Shift+L hotkey
     // shows, so a `nokkvi love` from a WM keybind gives visible feedback.
-    let mut app = test_app();
+    let mut app = home_app();
     app.scrobble.current_song_id = Some("song-123".into());
     app.playback.title = "Below The Waterfall Room".into();
     let (incoming, rx) = make_incoming("love");
@@ -1327,13 +1317,50 @@ fn love_pushes_an_in_window_toast() {
     assert_eq!(toast.level, nokkvi_data::types::toast::ToastLevel::Success);
 }
 
+/// A logout keeps `scrobble.current_song_id` (the tracker compares against it
+/// after the next login), so the song is still named with nobody logged in.
+/// `love` answered `{"loved":true}` and toasted while nothing was sent.
+#[test]
+fn love_and_rate_after_a_logout_are_refused() {
+    for (verb, args) in [("love", json!({})), ("rate", json!({"delta": "+1"}))] {
+        let mut app = test_app();
+        assert_eq!(app.screen, crate::Screen::Login);
+        app.scrobble.current_song_id = Some("last-song".into());
+        app.playback.title = "Last Song".into();
+
+        let (incoming, rx) = make_incoming_with_args(verb, args);
+        drop(app.update(Message::Ipc(Box::new(incoming))));
+        let resp = rx.blocking_recv().expect("responder must fire");
+
+        let err = resp
+            .error
+            .unwrap_or_else(|| panic!("{verb}: answered {:?}", resp.data));
+        assert_eq!(err.code, "unavailable", "{verb}");
+        assert!(
+            app.toast.toasts.is_empty(),
+            "{verb}: {:?}",
+            app.toast.toasts
+        );
+    }
+}
+
+#[test]
+fn the_mode_verbs_before_a_login_are_refused() {
+    for verb in ["shuffle", "repeat", "consume"] {
+        let err = drive(verb)
+            .error
+            .unwrap_or_else(|| panic!("{verb}: the commit has no backend to go to"));
+        assert_eq!(err.code, "unavailable", "{verb}");
+    }
+}
+
 /// During radio playback `scrobble.current_song_id` still names the last
 /// queue song, so `love` and `rate` must refuse instead of starring or rating
 /// a track that isn't the one on air.
 #[test]
 fn love_and_rate_during_radio_return_unavailable() {
     for (verb, args) in [("love", json!({})), ("rate", json!({"delta": "+1"}))] {
-        let mut app = test_app();
+        let mut app = home_app();
         app.scrobble.current_song_id = Some("last-queue-song".into());
         app.playback.title = "Chillhop Music".into();
         app.active_playback =
@@ -1369,7 +1396,9 @@ fn love_and_rate_during_radio_return_unavailable() {
 
 #[test]
 fn rate_with_no_playing_track_returns_no_playing_track_error() {
-    let resp = drive_with_args("rate", json!({"delta": "+1"}));
+    let (incoming, rx) = make_incoming_with_args("rate", json!({"delta": "+1"}));
+    drop(home_app().update(Message::Ipc(Box::new(incoming))));
+    let resp = rx.blocking_recv().expect("responder must fire");
     let err = resp.error.expect("no playing track → error");
     assert_eq!(err.code, "no_playing_track");
 }
@@ -1378,7 +1407,7 @@ fn rate_with_no_playing_track_returns_no_playing_track_error() {
 fn rate_missing_arg_returns_invalid_args_error() {
     // Even with a playing track, an absent delta arg should error before
     // reaching the playing-track resolver. (Order: arg check first.)
-    let mut app = test_app();
+    let mut app = home_app();
     app.scrobble.current_song_id = Some("song-123".into());
     let (incoming, rx) = make_incoming_with_args("rate", json!({}));
 
@@ -1392,7 +1421,7 @@ fn rate_missing_arg_returns_invalid_args_error() {
 }
 
 fn drive_rate_with_song(delta: &str) -> IpcResponse {
-    let mut app = test_app();
+    let mut app = home_app();
     app.scrobble.current_song_id = Some("song-123".into());
     let (incoming, rx) = make_incoming_with_args("rate", json!({"delta": delta}));
 
@@ -1431,7 +1460,7 @@ fn rate_echoes_resulting_rating() {
 fn rate_pushes_an_in_window_toast() {
     // IPC rating should surface the same in-window toast the rating hotkey
     // shows, so a `nokkvi rate` from a WM keybind gives visible feedback.
-    let mut app = test_app();
+    let mut app = home_app();
     app.scrobble.current_song_id = Some("song-123".into());
     app.playback.title = "Below The Waterfall Room".into();
     app.playback.artist = "Hello Meteor".into();

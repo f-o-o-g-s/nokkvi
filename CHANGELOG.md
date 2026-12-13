@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 - A saved queue nokkvi can't read is kept in `app.redb` and a message says so, instead of an empty queue being saved over it.
 - One saved setting nokkvi doesn't recognize no longer resets the volume and the default playlist.
 - Shuffle, Repeat or Consume changed from a script or desktop widget on the login screen no longer leaves their buttons stuck after logging in.
+- `nokkvi love` and `nokkvi rate` report an error while logged out instead of claiming they worked.
 
 ### Removed
 
