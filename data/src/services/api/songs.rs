@@ -329,7 +329,7 @@ impl SongsApiService {
                 let (body, total) = client
                     .get_with_headers("/api/song", &params)
                     .await
-                    .context("Failed to fetch the songs of a batch of albums")?;
+                    .context("Failed to fetch album songs from API")?;
                 Self::parse_response_with_total(&body, total)
             }
         })
