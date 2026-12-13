@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Structural checks for .claude/rules/: glob liveness, citation anchors, sizes.
+"""Structural checks for .claude/rules/: glob liveness, citation anchors, sizes,
+and what the path-scoped rules cost the recent commits.
 
 Run from the repo root: `python3 .claude/skills/sync-rules/check_rules.py`.
 Exits 1 on a dead glob, a broken citation, or a bare `gotchas.md` reference;
-size findings are warnings only.
+size and cost findings are warnings only.
 """
 
 import pathlib
@@ -15,9 +16,18 @@ RULES = pathlib.Path(".claude/rules")
 # Sizes are bytes. A path-scoped file costs this much in every session that
 # touches one of its globs; the harness's own size warning only looks at the
 # always-loaded files, so nothing else flags a rule file that keeps growing.
-GOTCHAS_FILE_BUDGET = 10_000
-TOPICAL_FILE_BUDGET = 50_000
-ALWAYS_ON_BUDGET = 40_000
+# Set to what the 2026-12-13 trim reached, so growth warns: a file past its
+# budget splits by area (SKILL.md "Gotchas placement").
+GOTCHAS_FILE_BUDGET = 8_000
+TOPICAL_FILE_BUDGET = 15_000
+ALWAYS_ON_BUDGET = 36_000
+# Per-commit cost, in tokens (about 4 bytes each): for each of the last
+# COMMIT_WINDOW commits that touch a guarded file, the path-scoped rule files
+# its touched files inject, counted once each, as a session that touched those
+# files would load them today. The always-on files come on top.
+COMMIT_WINDOW = 200
+COMMIT_MEDIAN_BUDGET = 15_000
+COMMIT_MAX_BUDGET = 62_000
 
 tracked = subprocess.run(
     ["git", "ls-files"], capture_output=True, text=True, check=True
@@ -140,5 +150,39 @@ for rule in rule_files:
     budget = GOTCHAS_FILE_BUDGET if rule.parent.name == "gotchas" else TOPICAL_FILE_BUDGET
     flag = "  WARN over budget" if size > budget and rule not in always_on else ""
     print(f"{size:7d}  {rule}{flag}")
+
+# 4. Per-commit cost (warnings).
+scoped = {}
+for rule in rule_files:
+    globs = frontmatter_paths(rule.read_text())
+    if globs:
+        scoped[rule] = (
+            rule.stat().st_size // 4,
+            [glob_regex(exp) for g in globs for exp in expand_braces(g)],
+        )
+log = subprocess.run(
+    ["git", "log", "--no-merges", f"-{COMMIT_WINDOW * 2}", "--format=@%h %s", "--name-only"],
+    capture_output=True, text=True, check=True,
+).stdout
+costs = []
+for entry in log.split("@")[1:]:
+    head, *files = [line for line in entry.strip().split("\n") if line]
+    loaded = {rule for f in files for rule, (_, rxs) in scoped.items() if any(r.match(f) for r in rxs)}
+    if loaded:  # a commit that touches no guarded file (docs, rules) costs nothing
+        costs.append((sum(scoped[r][0] for r in loaded), len(loaded), head[:72]))
+costs = costs[:COMMIT_WINDOW]
+if costs:
+    ranked = sorted(c for c, _, _ in costs)
+    median = ranked[len(ranked) // 2]
+    p90 = ranked[min(len(ranked) - 1, int(0.9 * len(ranked)))]
+    worst = max(costs)
+    print(
+        f"per-commit rule cost, last {len(costs)} commits (~tokens, path-scoped only): "
+        f"median {median}, p90 {p90}, max {worst[0]} ({worst[1]} files: {worst[2]})"
+    )
+    if median > COMMIT_MEDIAN_BUDGET:
+        print(f"WARN  median per-commit rule cost exceeds {COMMIT_MEDIAN_BUDGET} tokens")
+    if worst[0] > COMMIT_MAX_BUDGET:
+        print(f"WARN  a commit's rule cost exceeds {COMMIT_MAX_BUDGET} tokens")
 
 sys.exit(1 if failed else 0)
