@@ -51,6 +51,7 @@ All notable changes to this project will be documented in this file.
 - Saving a setting keeps your comments in config.toml's `[settings]`, `[hotkeys]` and `[views]` sections.
 - Turning Verbose Config on keeps your comments and old color palettes in config.toml's `[visualizer]` section.
 - A track under a playlist offers Find Similar, Top Songs and Show in File Manager, like the same song under an album.
+- Show in File Manager on a Similar or Top Songs result opens the song's real folder, not one guessed from its album artist and album.
 
 ### Removed
 

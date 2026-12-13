@@ -105,7 +105,8 @@ pub(crate) enum SongRow<'a> {
     /// Navidrome makes up (album artist / album / track - title) unless the
     /// player reports real paths, so its folder is asked for by id.
     Playlist(&'a SongUIViewData),
-    /// A Similar / Top Songs result.
+    /// A Similar / Top Songs result: Subsonic's too, so its folder is asked
+    /// for by id as well.
     Found(&'a Song),
     /// A queue row.
     Queued(&'a QueueSongUIViewData),
@@ -171,8 +172,8 @@ impl<'a> SongRow<'a> {
     fn folder(self) -> FolderTarget {
         match self {
             Self::Library(song) => FolderTarget::Path(song.path.clone()),
-            Self::Found(song) => FolderTarget::Path(song.path.clone()),
             Self::Playlist(song) => FolderTarget::Song(song.id.clone()),
+            Self::Found(song) => FolderTarget::Song(song.id.clone()),
             Self::Queued(row) => FolderTarget::Song(row.id.clone()),
         }
     }

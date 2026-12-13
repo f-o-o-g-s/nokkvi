@@ -627,3 +627,20 @@ fn a_playlist_track_shows_its_folder_by_song_id() {
         click.action
     );
 }
+
+/// Show in File Manager on a Similar / Top Songs result asks the server for
+/// the song's path: the results come from Subsonic, whose paths Navidrome
+/// makes up unless the player reports real paths.
+#[test]
+fn a_similar_result_shows_its_folder_by_song_id() {
+    use crate::views::row_menu::FolderTarget;
+    let click = similar_click(&[], CHILD_ROW, LibraryContextEntry::ShowInFolder);
+    assert!(
+        matches!(
+            click.row,
+            Some(RowAction::ShowInFolder(FolderTarget::Song(ref id))) if id == "s1"
+        ),
+        "{}",
+        click.action
+    );
+}
