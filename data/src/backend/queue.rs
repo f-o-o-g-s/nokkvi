@@ -936,4 +936,88 @@ mod tests {
         let _ = service.set_stream_quality(StreamQuality::default());
         assert!(!url(&service).await.contains("format="));
     }
+
+    /// A song about the size of a real one in the pool: Navidrome-length ids,
+    /// a library path, dates and a genre (the pool's songs encode to roughly
+    /// 600-750 bytes each).
+    fn sized_song(i: usize) -> Song {
+        let id = format!("{i:0>22}");
+        Song {
+            artist_id: Some(format!("ar{i:0>20}")),
+            album_id: Some(format!("al{:0>20}", i / 12)),
+            cover_art: Some(format!("al-{:0>20}_6741b2c3", i / 12)),
+            track: Some(u32::try_from(i % 12).unwrap_or(0) + 1),
+            disc: Some(1),
+            year: Some(1999),
+            genre: Some("Electronic".to_string()),
+            path: format!(
+                "/music/Some Artist {}/Some Album Title {}/{:02} - Song Title Number {i}.flac",
+                i / 120,
+                i / 12,
+                i % 12
+            ),
+            size: 31_457_280,
+            bitrate: Some(1011),
+            channels: Some(2),
+            album_artist: Some(format!("Some Artist {}", i / 120)),
+            suffix: Some("flac".to_string()),
+            sample_rate: Some(44_100),
+            bit_depth: Some(16),
+            created_at: Some("2026-07-01T12:34:56.789Z".to_string()),
+            updated_at: Some("2026-07-01T12:34:56.789Z".to_string()),
+            play_date: Some("2026-11-30T21:04:05.123Z".to_string()),
+            ..Song::test_default(&id, &format!("Song Title Number {i}"))
+        }
+    }
+
+    /// Manual probe: what a whole-library Play All costs the queue's storage
+    /// and its UI projection, appended a page at a time as the progressive
+    /// load does (`add_songs` per page), then what one play-count bump costs.
+    /// Asserts nothing about time.
+    ///
+    /// `cargo test -p nokkvi-data --release queue_save_probe -- --ignored --nocapture`
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "manual perf probe"]
+    async fn queue_save_probe() {
+        use crate::services::storage_keys::{QUEUE_ORDER, QUEUE_SONGS};
+
+        const PAGE: usize = 500;
+        for rows in [20_000_usize, 50_000] {
+            let (service, _temp) = make_service();
+            let storage = service.queue_manager().lock().await.storage.clone();
+            let start = std::time::Instant::now();
+            for first in (0..rows).step_by(PAGE) {
+                let page = (first..first + PAGE).map(sized_song).collect();
+                let effect = service.add_songs(page).await;
+                drop(effect);
+            }
+            let elapsed = start.elapsed();
+            let pool = storage.writes_to_for_test(QUEUE_SONGS);
+            let order = storage.writes_to_for_test(QUEUE_ORDER);
+            eprintln!(
+                "[queue_save_probe] play all {rows:>6} rows in pages of {PAGE}: {elapsed:>10.2?}, \
+                 pool written {} times ({:.2} GB), order {} times ({:.1} MB)",
+                pool.writes,
+                pool.bytes as f64 / 1e9,
+                order.writes,
+                order.bytes as f64 / 1e6,
+            );
+
+            let before = storage.writes_to_for_test(QUEUE_SONGS);
+            let start = std::time::Instant::now();
+            service
+                .queue_manager()
+                .lock()
+                .await
+                .increment_song_play_count(&sized_song(rows / 2).id);
+            let elapsed = start.elapsed();
+            let after = storage.writes_to_for_test(QUEUE_SONGS);
+            eprintln!(
+                "[queue_save_probe] one play-count bump at {rows:>6} rows: {elapsed:>10.2?}, \
+                 pool written {} times ({:.1} MB)",
+                after.writes - before.writes,
+                (after.bytes - before.bytes) as f64 / 1e6,
+            );
+        }
+    }
 }

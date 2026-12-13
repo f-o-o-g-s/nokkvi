@@ -25,6 +25,47 @@ pub struct StateStorage {
     /// fails before it starts.
     #[cfg(test)]
     fail_writes: Arc<std::sync::atomic::AtomicBool>,
+    /// Test-only count of what each key was written with, shared by every
+    /// clone ([`Self::writes_to_for_test`]).
+    #[cfg(test)]
+    write_log: WriteLog,
+}
+
+/// How often a key was written and how many bytes went in, all told
+/// ([`StateStorage::writes_to_for_test`]).
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct KeyWrites {
+    pub(crate) writes: usize,
+    pub(crate) bytes: usize,
+}
+
+/// The test-only write count behind [`StateStorage::writes_to_for_test`]:
+/// every put, through every write path, by key.
+#[cfg(test)]
+#[derive(Clone, Default)]
+struct WriteLog(Arc<std::sync::Mutex<std::collections::HashMap<String, KeyWrites>>>);
+
+#[cfg(test)]
+impl WriteLog {
+    fn note(&self, key: &str, bytes: usize) {
+        let mut log = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = log.entry(key.to_owned()).or_default();
+        entry.writes += 1;
+        entry.bytes += bytes;
+    }
+
+    fn of(&self, key: &str) -> KeyWrites {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(key)
+            .copied()
+            .unwrap_or_default()
+    }
 }
 
 impl StateStorage {
@@ -61,6 +102,8 @@ impl StateStorage {
             retired: Arc::default(),
             #[cfg(test)]
             fail_writes: Arc::default(),
+            #[cfg(test)]
+            write_log: WriteLog::default(),
         })
     }
 
@@ -76,6 +119,8 @@ impl StateStorage {
             retired: Arc::default(),
             #[cfg(test)]
             fail_writes: self.fail_writes.clone(),
+            #[cfg(test)]
+            write_log: self.write_log.clone(),
         }
     }
 
@@ -113,6 +158,31 @@ impl StateStorage {
             .store(fail, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// How often `key` was written through this storage, its clones and its
+    /// session views, and how many bytes went in, since it was opened.
+    #[cfg(test)]
+    pub(crate) fn writes_to_for_test(&self, key: &str) -> KeyWrites {
+        self.write_log.of(key)
+    }
+
+    /// Put `bytes` under `key` in an open write transaction's table: every
+    /// write path's one insert, so the test-only write count sees them all.
+    #[cfg_attr(
+        not(test),
+        expect(clippy::unused_self, reason = "the write count is test-only")
+    )]
+    fn insert(
+        &self,
+        table: &mut redb::Table<'_, &'static str, &'static [u8]>,
+        key: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
+        #[cfg(test)]
+        self.write_log.note(key, bytes.len());
+        table.insert(key, bytes)?;
+        Ok(())
+    }
+
     /// Save data as JSON (small/debuggable payloads like queue order)
     pub fn save<T: Serialize>(&self, key: &str, data: &T) -> Result<()> {
         let serialized = serde_json::to_vec(data)?;
@@ -120,7 +190,7 @@ impl StateStorage {
         let write_txn = self.begin_write()?;
         {
             let mut table = write_txn.open_table(STATE_TABLE)?;
-            table.insert(key, serialized.as_slice())?;
+            self.insert(&mut table, key, serialized.as_slice())?;
         }
         write_txn.commit()?;
 
@@ -157,7 +227,7 @@ impl StateStorage {
         let write_txn = self.begin_write()?;
         {
             let mut table = write_txn.open_table(STATE_TABLE)?;
-            table.insert(key, serialized.as_slice())?;
+            self.insert(&mut table, key, serialized.as_slice())?;
         }
         write_txn.commit()?;
 
@@ -180,7 +250,7 @@ impl StateStorage {
         {
             let mut table = write_txn.open_table(STATE_TABLE)?;
             for (key, bytes) in entries {
-                table.insert(*key, *bytes)?;
+                self.insert(&mut table, key, bytes)?;
             }
         }
         write_txn.commit()?;
@@ -196,7 +266,7 @@ impl StateStorage {
         {
             let mut table = write_txn.open_table(STATE_TABLE)?;
             for (key, bytes) in puts {
-                table.insert(*key, *bytes)?;
+                self.insert(&mut table, key, bytes)?;
             }
             for key in removes {
                 table.remove(*key)?;
@@ -216,7 +286,10 @@ impl StateStorage {
         let write_txn = self.begin_write()?;
         let out = {
             let mut table = write_txn.open_table(STATE_TABLE)?;
-            f(&mut StorageTxn { table: &mut table })?
+            f(&mut StorageTxn {
+                storage: self,
+                table: &mut table,
+            })?
         };
         write_txn.commit()?;
         Ok(out)
@@ -271,6 +344,7 @@ impl StateStorage {
 
 /// The open write transaction [`StateStorage::transact`] hands its closure.
 pub struct StorageTxn<'a, 'txn> {
+    storage: &'a StateStorage,
     table: &'a mut redb::Table<'txn, &'static str, &'static [u8]>,
 }
 
@@ -295,8 +369,7 @@ impl StorageTxn<'_, '_> {
 
     /// Store `bytes` under `key` as given.
     pub fn put(&mut self, key: &str, bytes: &[u8]) -> Result<()> {
-        self.table.insert(key, bytes)?;
-        Ok(())
+        self.storage.insert(self.table, key, bytes)
     }
 
     /// Store `value` under `key` as JSON, the way [`StateStorage::save`] does.
@@ -399,6 +472,32 @@ mod tests {
         assert!(failed.is_err());
         assert_eq!(storage.load::<String>("a").unwrap().as_deref(), Some("one"));
         assert_eq!(storage.load::<String>("b").unwrap(), None);
+    }
+
+    /// The write count sees every write path, through session views too,
+    /// by key.
+    #[test]
+    fn the_write_count_sees_every_write_path() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = StateStorage::new(dir.path().join("count.redb")).unwrap();
+        let session = root.session_view();
+        root.save("a", &1_u8).unwrap();
+        session.save_binary("a", &2_u8).unwrap();
+        session
+            .save_binary_batch(&[("a", b"xyz"), ("b", b"q")])
+            .unwrap();
+        root.write_batch(&[("a", b"xy")], &[]).unwrap();
+        session.transact(|txn| txn.put("a", b"wxyz")).unwrap();
+
+        assert_eq!(
+            root.writes_to_for_test("a"),
+            KeyWrites {
+                writes: 5,
+                bytes: 1 + 1 + 3 + 2 + 4
+            }
+        );
+        assert_eq!(session.writes_to_for_test("b").writes, 1);
+        assert_eq!(root.writes_to_for_test("never").writes, 0);
     }
 
     /// A retired session's handle refuses writes, clones included, while the
