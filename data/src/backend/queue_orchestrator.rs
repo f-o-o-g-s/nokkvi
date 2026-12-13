@@ -115,8 +115,6 @@ impl<'a> QueueOrchestrator<'a> {
         let current_idx = self.queue.current_index().await;
         let target = current_idx.map_or(0, |i| i + 1);
 
-        // `insert_songs_at` now refreshes all three reactives atomically under
-        // the same queue lock — no separate `refresh_from_queue` needed.
         let effect = self.queue.insert_songs_at(target, songs).await;
         effect.apply_to(&self.playback.audio_engine()).await;
         debug!(
@@ -178,8 +176,8 @@ mod tests {
             .collect()
     }
 
-    fn queue_ids(fx: &Fixture) -> Vec<String> {
-        fx.queue.get_songs().iter().map(|s| s.id.clone()).collect()
+    async fn queue_ids(fx: &Fixture) -> Vec<String> {
+        fx.queue.rows().await.iter().map(|s| s.id.clone()).collect()
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -192,7 +190,7 @@ mod tests {
 
         orch.enqueue(make_songs(&["c", "d"])).await?;
 
-        assert_eq!(queue_ids(&fx), vec!["a", "b", "c", "d"]);
+        assert_eq!(queue_ids(&fx).await, vec!["a", "b", "c", "d"]);
         assert_eq!(fx.queue.current_index().await, before_current);
         Ok(())
     }
@@ -213,7 +211,7 @@ mod tests {
             .append_autoplay_songs(make_songs(&["x", "y"]));
         orch.enqueue(make_songs(&["c"])).await?;
 
-        assert_eq!(queue_ids(&fx), vec!["a", "b", "c", "x", "y"]);
+        assert_eq!(queue_ids(&fx).await, vec!["a", "b", "c", "x", "y"]);
         Ok(())
     }
 
@@ -228,7 +226,7 @@ mod tests {
             .await;
         orch.insert_at(make_songs(&["x", "y"]), 1).await?;
 
-        assert_eq!(queue_ids(&fx), vec!["a", "x", "y", "b", "c"]);
+        assert_eq!(queue_ids(&fx).await, vec!["a", "x", "y", "b", "c"]);
         Ok(())
     }
 
@@ -244,7 +242,7 @@ mod tests {
             .await;
         orch.play_next(make_songs(&["x"])).await?;
 
-        assert_eq!(queue_ids(&fx), vec!["a", "b", "x", "c"]);
+        assert_eq!(queue_ids(&fx).await, vec!["a", "b", "x", "c"]);
         Ok(())
     }
 
@@ -257,7 +255,7 @@ mod tests {
         let _ = fx.queue.set_queue(vec![], None).await;
         orch.play_next(make_songs(&["x", "y"])).await?;
 
-        assert_eq!(queue_ids(&fx), vec!["x", "y"]);
+        assert_eq!(queue_ids(&fx).await, vec!["x", "y"]);
         Ok(())
     }
 
@@ -267,9 +265,9 @@ mod tests {
         let orch = QueueOrchestrator::new(&fx.queue, &fx.playback);
 
         let _ = fx.queue.set_queue(make_songs(&["a", "b"]), Some(0)).await;
-        let before = queue_ids(&fx);
+        let before = queue_ids(&fx).await;
         orch.enqueue_and_play(vec![]).await?;
-        assert_eq!(queue_ids(&fx), before);
+        assert_eq!(queue_ids(&fx).await, before);
         Ok(())
     }
 

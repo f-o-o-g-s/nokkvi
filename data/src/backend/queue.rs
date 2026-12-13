@@ -1,7 +1,7 @@
 //! Queue service — playback queue state and UI projection
 //!
-//! `QueueService` wraps `QueueManager` with reactive properties and transforms
-//! raw `Song` data into `QueueSongUIViewData` for the view layer.
+//! `QueueService` wraps `QueueManager` and builds the rows the Queue view
+//! shows (`QueueSongUIViewData`) from it when the UI asks ([`QueueService::rows`]).
 
 use std::sync::Arc;
 
@@ -14,7 +14,6 @@ use crate::{
     types::{
         NextTrackResetEffect,
         queue_sort_mode::QueueSortFields,
-        reactive::{ReactiveInt, ReactiveVecProperty},
         song::{Song, SongCover},
         stream_quality::{SharedStreamQuality, StreamQuality},
     },
@@ -221,11 +220,6 @@ pub struct QueueService {
     // Queue manager for playback queue state
     queue_manager: Arc<Mutex<QueueManager>>,
 
-    // Reactive properties for Views to bind to
-    pub songs: ReactiveVecProperty<QueueSongUIViewData>,
-    pub current_index: ReactiveInt,
-    pub total_count: ReactiveInt,
-
     // Dependencies
     auth_gateway: Arc<Mutex<Option<AuthGateway>>>,
 
@@ -244,9 +238,6 @@ impl QueueService {
         let queue_manager = QueueManager::new(storage)?;
         Ok(Self {
             queue_manager: Arc::new(Mutex::new(queue_manager)),
-            songs: ReactiveVecProperty::new(),
-            current_index: ReactiveInt::new(0),
-            total_count: ReactiveInt::new(0),
             auth_gateway: Arc::new(Mutex::new(Some(auth_gateway))),
             stream_quality: Arc::new(SharedStreamQuality::new(stream_quality)),
         })
@@ -283,23 +274,23 @@ impl QueueService {
     }
 
     /// Re-read the queue from storage after a login claimed another session's
-    /// queue (see [`crate::services::queue::slots`]), and refresh the
-    /// reactive properties from it.
+    /// queue (see [`crate::services::queue::slots`]).
     pub async fn reload_from_storage(&self) {
-        let mut queue_manager = self.queue_manager.lock().await;
-        queue_manager.reload();
-        self.refresh_from_locked_manager(&queue_manager).await;
+        self.queue_manager.lock().await.reload();
     }
 
-    /// Initialize the viewmodel by loading persisted queue data into reactive properties
-    pub async fn initialize(&self) {
+    /// The rows the Queue view shows, built from the queue as it is now.
+    ///
+    /// Built only here, when the UI loads the queue: a mutation changes the
+    /// queue and nothing else, so a Play All appending a page at a time, a
+    /// scrobble or an automatic track change no longer rebuilds every row
+    /// for a list nothing reads.
+    pub async fn rows(&self) -> Vec<QueueSongUIViewData> {
+        // The server config first (it takes the auth lock), so the queue lock
+        // is held only for the build itself and never across another lock.
+        let (server_url, subsonic_credential) = self.get_server_config().await;
         let queue_manager = self.queue_manager.lock().await;
-        self.refresh_from_locked_manager(&queue_manager).await;
-    }
-
-    /// Get songs UI data (reactive property)
-    pub fn get_songs(&self) -> Vec<QueueSongUIViewData> {
-        self.songs.get()
+        Self::transform_songs_from_pool(&queue_manager, &server_url, &subsonic_credential)
     }
 
     /// Add songs the user queued: at the end, or ahead of the pending
@@ -314,10 +305,7 @@ impl QueueService {
     /// [`Self::add_songs`], also handing back the first new row's
     /// `entry_id` (Append and Play plays it).
     pub async fn enqueue_songs(&self, songs: Vec<Song>) -> crate::services::queue::UserAppend {
-        let mut queue_manager = self.queue_manager.lock().await;
-        let outcome = queue_manager.enqueue_songs(songs);
-        self.refresh_from_locked_manager(&queue_manager).await;
-        outcome
+        self.queue_manager.lock().await.enqueue_songs(songs)
     }
 
     /// Remove the Autoplay rows that have not played yet
@@ -325,12 +313,7 @@ impl QueueService {
     /// lock. Returns the removed `entry_id`s plus the
     /// [`NextTrackResetEffect`] obligation — see [`Self::add_songs`].
     pub async fn clear_pending_autoplay(&self) -> (Vec<u64>, NextTrackResetEffect) {
-        let mut qm = self.queue_manager.lock().await;
-        let (removed, effect) = qm.clear_pending_autoplay();
-        if !removed.is_empty() {
-            self.refresh_from_locked_manager(&qm).await;
-        }
-        (removed, effect)
+        self.queue_manager.lock().await.clear_pending_autoplay()
     }
 
     /// Set the queue (replace all songs). Returns a [`NextTrackResetEffect`]
@@ -340,10 +323,10 @@ impl QueueService {
         songs: Vec<Song>,
         current_index: Option<usize>,
     ) -> NextTrackResetEffect {
-        let mut queue_manager = self.queue_manager.lock().await;
-        let effect = queue_manager.set_queue(songs, current_index);
-        self.refresh_from_locked_manager(&queue_manager).await;
-        effect
+        self.queue_manager
+            .lock()
+            .await
+            .set_queue(songs, current_index)
     }
 
     /// The session queue songs stream from, or `None` while there is no
@@ -400,10 +383,7 @@ impl QueueService {
     /// Move a queue item from one position to another (drag-and-drop reorder).
     /// Returns a [`NextTrackResetEffect`] obligation — see [`Self::add_songs`].
     pub async fn move_item(&self, from: usize, to: usize) -> NextTrackResetEffect {
-        let mut qm = self.queue_manager.lock().await;
-        let effect = qm.move_item(from, to);
-        self.refresh_from_locked_manager(&qm).await;
-        effect
+        self.queue_manager.lock().await.move_item(from, to)
     }
 
     /// Multi-row reorder addressed by per-row `entry_id`s. Drift-immune
@@ -417,19 +397,16 @@ impl QueueService {
         entry_ids: &[u64],
         target: crate::types::queue::MoveBatchTarget,
     ) -> NextTrackResetEffect {
-        let mut qm = self.queue_manager.lock().await;
-        let effect = qm.move_batch_by_entry_ids(entry_ids, target);
-        self.refresh_from_locked_manager(&qm).await;
-        effect
+        self.queue_manager
+            .lock()
+            .await
+            .move_batch_by_entry_ids(entry_ids, target)
     }
 
     /// Remove a song from the queue by index. Returns a [`NextTrackResetEffect`]
     /// obligation — see [`Self::add_songs`].
     pub async fn remove_song(&self, index: usize) -> NextTrackResetEffect {
-        let mut qm = self.queue_manager.lock().await;
-        let effect = qm.remove_song(index);
-        self.refresh_from_locked_manager(&qm).await;
-        effect
+        self.queue_manager.lock().await.remove_song(index)
     }
 
     /// Remove a batch of queue rows by per-row `entry_id`. Drift-immune *and*
@@ -443,10 +420,10 @@ impl QueueService {
     ///
     /// Returns a [`NextTrackResetEffect`] obligation — see [`Self::add_songs`].
     pub async fn remove_entries_by_ids(&self, entry_ids: &[u64]) -> NextTrackResetEffect {
-        let mut qm = self.queue_manager.lock().await;
-        let effect = qm.remove_entries_by_ids(entry_ids);
-        self.refresh_from_locked_manager(&qm).await;
-        effect
+        self.queue_manager
+            .lock()
+            .await
+            .remove_entries_by_ids(entry_ids)
     }
 
     /// Remove Duplicates under one hold of the queue lock: decide the rows
@@ -454,12 +431,7 @@ impl QueueService {
     /// ([`QueueManager::remove_duplicates`]). Returns the dropped `entry_id`s
     /// plus the [`NextTrackResetEffect`] obligation — see [`Self::add_songs`].
     pub async fn remove_duplicates(&self) -> (Vec<u64>, NextTrackResetEffect) {
-        let mut qm = self.queue_manager.lock().await;
-        let (dropped, effect) = qm.remove_duplicates();
-        if !dropped.is_empty() {
-            self.refresh_from_locked_manager(&qm).await;
-        }
-        (dropped, effect)
+        self.queue_manager.lock().await.remove_duplicates()
     }
 
     /// Keep the playing row, drop the rest and append `songs` behind it, all
@@ -470,73 +442,25 @@ impl QueueService {
         &self,
         songs: Vec<Song>,
     ) -> crate::services::queue::KeepCurrentAppend {
-        let mut qm = self.queue_manager.lock().await;
-        let outcome = qm.keep_current_and_append(songs);
-        if matches!(
-            outcome,
-            crate::services::queue::KeepCurrentAppend::Appended { added, .. } if added > 0
-        ) {
-            self.refresh_from_locked_manager(&qm).await;
-        }
-        outcome
+        self.queue_manager
+            .lock()
+            .await
+            .keep_current_and_append(songs)
     }
 
     /// Insert songs at a specific position in the queue (cross-pane drag drop).
     /// Returns a [`NextTrackResetEffect`] obligation — see [`Self::add_songs`].
     pub async fn insert_songs_at(&self, index: usize, songs: Vec<Song>) -> NextTrackResetEffect {
-        let mut queue_manager = self.queue_manager.lock().await;
-        let effect = queue_manager.insert_songs_at(index, songs);
-        self.refresh_from_locked_manager(&queue_manager).await;
-        effect
+        self.queue_manager
+            .lock()
+            .await
+            .insert_songs_at(index, songs)
     }
 
     /// Get the current playing index
     pub async fn current_index(&self) -> Option<usize> {
         let qm = self.queue_manager.lock().await;
         qm.current_index()
-    }
-
-    /// Refresh reactive properties from current queue state.
-    ///
-    /// Used when the queue is mutated through `QueueManager` directly (e.g.,
-    /// consume mode advancing the playhead) without going through one of the
-    /// `QueueService` mutators. Acquires the queue lock and delegates to the
-    /// canonical projection step.
-    pub async fn refresh_from_queue(&self) {
-        let queue_manager = self.queue_manager.lock().await;
-        self.refresh_from_locked_manager(&queue_manager).await;
-    }
-
-    /// Canonical projection step: read queue state and set all three
-    /// reactives (`songs`, `current_index`, `total_count`) atomically given
-    /// an already-held queue lock.
-    ///
-    /// All six mutators (`set_queue`, `add_songs`, `insert_songs_at`,
-    /// `move_item`, `remove_song`, `remove_entries_by_ids`) — plus
-    /// `refresh_from_queue` for direct projection — acquire the queue lock
-    /// once, mutate (or skip mutation), then call this method to project,
-    /// so a concurrent task cannot mutate the queue between the mutation
-    /// and the projection. Closes the 1-tick projection race the previous
-    /// unlock-then-relock pattern allowed.
-    ///
-    /// Lock order: caller already holds `queue_manager`; this method then
-    /// acquires `auth_gateway` via `get_server_config()`. The same order is
-    /// established codebase-wide — do not invert.
-    pub(crate) async fn refresh_from_locked_manager(&self, qm: &QueueManager) {
-        let (server_url, subsonic_credential) = self.get_server_config().await;
-        let ui_data = Self::transform_songs_from_pool(qm, &server_url, &subsonic_credential);
-        let song_count = ui_data.len();
-        self.songs.set(ui_data);
-
-        let current_index = qm.current_index().unwrap_or(0) as i32;
-        self.current_index.set(current_index);
-        self.total_count.set(song_count as i32);
-
-        tracing::trace!(
-            "🔄 QueueService refreshed: {} songs, current_index: {}",
-            song_count,
-            current_index
-        );
     }
 }
 
@@ -608,22 +532,21 @@ mod tests {
         assert!(row.searchable_lower.contains("hello world"));
     }
 
-    /// `add_songs` must update `total_count` to match the new queue length,
-    /// not leave it stale until the next full refresh.
+    /// `add_songs` lengthens the rows the Queue loads.
     #[tokio::test(flavor = "current_thread")]
-    async fn add_songs_updates_total_count() {
+    async fn add_songs_lengthens_the_rows() {
         let (service, _temp) = make_service();
         let _ = service.set_queue(make_songs(&["a", "b"]), Some(0)).await;
-        assert_eq!(service.total_count.get(), 2);
+        assert_eq!(service.rows().await.len(), 2);
 
         let _ = service.add_songs(make_songs(&["c", "d", "e"])).await;
 
         assert_eq!(
-            service.total_count.get(),
+            service.rows().await.len(),
             5,
-            "add_songs must update total_count to match the new queue length"
+            "the rows include the appended songs"
         );
-        assert_eq!(service.songs.get().len(), 5);
+        assert_eq!(service.rows().await.len(), 5);
     }
 
     /// `add_songs` must not disturb `current_index` — appended songs land
@@ -634,34 +557,34 @@ mod tests {
         let _ = service
             .set_queue(make_songs(&["a", "b", "c", "d"]), Some(2))
             .await;
-        assert_eq!(service.current_index.get(), 2);
+        assert_eq!(service.current_index().await, Some(2));
 
         let _ = service.add_songs(make_songs(&["x", "y"])).await;
 
         assert_eq!(
-            service.current_index.get(),
-            2,
+            service.current_index().await,
+            Some(2),
             "add_songs must not shift current_index"
         );
     }
 
-    /// `insert_songs_at` must update `total_count` to match the new queue length.
+    /// `insert_songs_at` lengthens the rows the Queue loads.
     #[tokio::test(flavor = "current_thread")]
-    async fn insert_songs_at_updates_total_count() {
+    async fn insert_songs_at_lengthens_the_rows() {
         let (service, _temp) = make_service();
         let _ = service
             .set_queue(make_songs(&["a", "b", "c"]), Some(0))
             .await;
-        assert_eq!(service.total_count.get(), 3);
+        assert_eq!(service.rows().await.len(), 3);
 
         let _ = service.insert_songs_at(1, make_songs(&["x", "y"])).await;
 
         assert_eq!(
-            service.total_count.get(),
+            service.rows().await.len(),
             5,
-            "insert_songs_at must update total_count to match the new queue length"
+            "the rows include the inserted songs"
         );
-        assert_eq!(service.songs.get().len(), 5);
+        assert_eq!(service.rows().await.len(), 5);
     }
 
     /// `insert_songs_at` before the playhead must shift `current_index` forward
@@ -673,13 +596,13 @@ mod tests {
         let _ = service
             .set_queue(make_songs(&["a", "b", "c", "d"]), Some(3))
             .await;
-        assert_eq!(service.current_index.get(), 3);
+        assert_eq!(service.current_index().await, Some(3));
 
         let _ = service.insert_songs_at(1, make_songs(&["x", "y"])).await;
 
         assert_eq!(
-            service.current_index.get(),
-            5,
+            service.current_index().await,
+            Some(5),
             "inserting before the playhead must shift current_index forward by the insert count"
         );
     }
@@ -691,87 +614,68 @@ mod tests {
         let _ = service
             .set_queue(make_songs(&["a", "b", "c"]), Some(1))
             .await;
-        assert_eq!(service.current_index.get(), 1);
+        assert_eq!(service.current_index().await, Some(1));
 
         let _ = service.insert_songs_at(3, make_songs(&["x"])).await;
 
         assert_eq!(
-            service.current_index.get(),
-            1,
+            service.current_index().await,
+            Some(1),
             "inserting after the playhead must not shift current_index"
         );
     }
 
-    /// `set_queue` continues to set all three reactives atomically (regression
-    /// guard for the projection-after-mutation refactor).
+    /// The rows the Queue loads are built from the queue when it loads them,
+    /// so they show a `set_queue` with its cursor.
     #[tokio::test(flavor = "current_thread")]
-    async fn set_queue_sets_all_three_reactives() {
+    async fn the_rows_show_the_queue_as_it_is_when_loaded() {
         let (service, _temp) = make_service();
         let _ = service
             .set_queue(make_songs(&["a", "b", "c"]), Some(1))
             .await;
 
-        assert_eq!(service.songs.get().len(), 3);
-        assert_eq!(service.current_index.get(), 1);
-        assert_eq!(service.total_count.get(), 3);
+        let rows = service.rows().await;
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b", "c"]);
+        assert_eq!(service.current_index().await, Some(1));
     }
 
-    /// `refresh_from_queue` continues to set all three reactives atomically
-    /// (regression guard — `refresh_from_queue` becomes a thin wrapper around
-    /// the canonical projection step).
+    /// Removing before the playhead shifts `current_index` back to keep
+    /// tracking the playing song, per `QueueManager::remove_song`'s contract.
     #[tokio::test(flavor = "current_thread")]
-    async fn refresh_from_queue_sets_all_three_reactives() {
-        let (service, _temp) = make_service();
-        let _ = service.set_queue(make_songs(&["a", "b"]), Some(0)).await;
-
-        // Sanity: refresh after a mutation leaves the projection consistent.
-        service.refresh_from_queue().await;
-
-        assert_eq!(service.songs.get().len(), 2);
-        assert_eq!(service.current_index.get(), 0);
-        assert_eq!(service.total_count.get(), 2);
-    }
-
-    /// `remove_song` must project all three reactives atomically — closing
-    /// the gap left after Tier 0 #0.4 fixed only the append/insert/set
-    /// mutators. Removing before the playhead shifts `current_index` back to
-    /// keep tracking the playing song, per `QueueManager::remove_song`'s
-    /// contract.
-    #[tokio::test(flavor = "current_thread")]
-    async fn remove_song_projects_reactives_after_mutation() {
+    async fn remove_song_shortens_the_rows_and_keeps_the_playhead() {
         let (service, _temp) = make_service();
         let _ = service
             .set_queue(make_songs(&["a", "b", "c", "d"]), Some(2))
             .await;
-        assert_eq!(service.total_count.get(), 4);
-        assert_eq!(service.current_index.get(), 2);
+        assert_eq!(service.rows().await.len(), 4);
+        assert_eq!(service.current_index().await, Some(2));
 
         let _ = service.remove_song(0).await;
 
         assert_eq!(
-            service.total_count.get(),
+            service.rows().await.len(),
             3,
-            "remove_song must update total_count to reflect the shorter queue"
+            "the rows lose the removed song"
         );
         assert_eq!(
-            service.current_index.get(),
-            1,
+            service.current_index().await,
+            Some(1),
             "removing before the playhead must shift current_index back by one"
         );
-        assert_eq!(service.songs.get().len(), 3);
+        assert_eq!(service.rows().await.len(), 3);
     }
 
-    /// `remove_entries_by_ids` must project all three reactives atomically.
     /// Removing two rows before the playhead shifts `current_index` back by
     /// the count actually removed.
     #[tokio::test(flavor = "current_thread")]
-    async fn remove_entries_by_ids_projects_reactives_after_mutation() {
+    async fn remove_entries_by_ids_shortens_the_rows_and_keeps_the_playhead() {
         let (service, _temp) = make_service();
         let _ = service
             .set_queue(make_songs(&["a", "b", "c", "d", "e"]), Some(3))
             .await;
-        assert_eq!(service.total_count.get(), 5);
-        assert_eq!(service.current_index.get(), 3);
+        assert_eq!(service.rows().await.len(), 5);
+        assert_eq!(service.current_index().await, Some(3));
 
         // Snapshot the entry_ids of the first two rows so we can target
         // them through the entry-id API.
@@ -784,46 +688,41 @@ mod tests {
         let _ = service.remove_entries_by_ids(&first_two_entry_ids).await;
 
         assert_eq!(
-            service.total_count.get(),
+            service.rows().await.len(),
             3,
-            "remove_entries_by_ids must update total_count to reflect the batch removal"
+            "the rows lose both removed rows"
         );
         assert_eq!(
-            service.current_index.get(),
-            1,
+            service.current_index().await,
+            Some(1),
             "removing two rows before the playhead must shift current_index back by two"
         );
-        assert_eq!(service.songs.get().len(), 3);
+        assert_eq!(service.rows().await.len(), 3);
     }
 
-    /// `move_item` must project all three reactives atomically. When the
-    /// playing song itself is moved, `current_index` follows it to the new
-    /// position, per `QueueManager::move_item`'s contract.
+    /// When the playing song itself is moved, `current_index` follows it to
+    /// the new position, per `QueueManager::move_item`'s contract.
     #[tokio::test(flavor = "current_thread")]
-    async fn move_item_projects_reactives_after_mutation() {
+    async fn move_item_keeps_the_rows_and_follows_the_playhead() {
         let (service, _temp) = make_service();
         let _ = service
             .set_queue(make_songs(&["a", "b", "c", "d"]), Some(0))
             .await;
-        assert_eq!(service.total_count.get(), 4);
-        assert_eq!(service.current_index.get(), 0);
+        assert_eq!(service.rows().await.len(), 4);
+        assert_eq!(service.current_index().await, Some(0));
 
         // Move the playing song (at index 0) to the back. `move_item`
         // computes `insert_at = to - 1` when moving forward, so the playing
         // song lands at index 2 (in a 4-song queue, `to = 3` → `insert_at = 2`).
         let _ = service.move_item(0, 3).await;
 
+        assert_eq!(service.rows().await.len(), 4, "a move keeps every row");
         assert_eq!(
-            service.total_count.get(),
-            4,
-            "move_item must not change total_count"
-        );
-        assert_eq!(
-            service.current_index.get(),
-            2,
+            service.current_index().await,
+            Some(2),
             "moving the playing song must update current_index to its new position"
         );
-        assert_eq!(service.songs.get().len(), 4);
+        assert_eq!(service.rows().await.len(), 4);
     }
 
     // ── Streaming Quality push ──────────────────────────────────────────────

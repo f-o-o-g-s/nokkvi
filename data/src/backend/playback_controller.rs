@@ -26,17 +26,17 @@ use crate::{
     utils::url_redaction::redact_subsonic_url,
 };
 
-/// PlaybackController — Owns the audio engine and queue navigator.
-///
-/// After a completion-driven transition, reproject the queue view and tell
-/// the UI the queue changed. A closed channel means the UI side is gone.
-async fn refresh_queue_view_and_signal(qvm: &QueueService, queue_tx: &mpsc::UnboundedSender<()>) {
-    qvm.refresh_from_queue().await;
+/// After a completion-driven transition, tell the UI the queue changed: it
+/// reloads the queue's rows ([`QueueService::rows`]). A closed channel means
+/// the UI side is gone.
+fn signal_queue_changed(queue_tx: &mpsc::UnboundedSender<()>) {
     if queue_tx.send(()).is_err() {
         debug!(" [COMPLETION] Queue-changed listener is gone");
     }
 }
 
+/// PlaybackController — Owns the audio engine and queue navigator.
+///
 /// Handles all direct playback operations: play/pause/stop/next/previous,
 /// seeking, volume control, mode toggles (random/repeat/consume), and
 /// gapless playback preparation.
@@ -176,12 +176,12 @@ impl PlaybackController {
                         return Ok(());
                     }
                     let outcome = QueueNavigator::execute_transition(plan, &mut engine).await;
-                    // Every outcome releases the engine before the refresh
-                    // await, then tells the UI the queue changed: the
-                    // advanced (or consumed) queue, or after a failure the
-                    // view reconciled with the now-stopped engine.
+                    // Every outcome releases the engine, then tells the UI the
+                    // queue changed: the advanced (or consumed) queue, or
+                    // after a failure the view reconciled with the
+                    // now-stopped engine.
                     drop(engine);
-                    refresh_queue_view_and_signal(&qvm, &queue_tx).await;
+                    signal_queue_changed(&queue_tx);
                     match outcome {
                         Ok(Some(Landing { song, reason, lap })) => {
                             debug!(
@@ -560,10 +560,6 @@ impl PlaybackController {
 
             if let Some(song) = song {
                 let stream_url = session.stream_url(&song);
-
-                // Sync reactive current_index for UI highlighting
-                self.queue_service.refresh_from_queue().await;
-
                 let staged = StagedSong::new(&song.id, &stream_url, Some(&song), StageStart::Play);
                 return self.stage_and_name(audio, staged, None).await;
             }
@@ -634,14 +630,11 @@ impl PlaybackController {
             Ok(NextOutcome::NoNext | NextOutcome::Drained) => {
                 drop(queue_navigator);
                 drop(engine);
-                // Sync reactive current_index for UI highlighting
-                self.queue_service.refresh_from_queue().await;
                 Ok(false)
             }
             Ok(NextOutcome::Played(..)) => {
                 drop(queue_navigator);
                 drop(engine);
-                self.queue_service.refresh_from_queue().await;
                 Ok(true)
             }
             Ok(NextOutcome::FadePlanned(plan)) => {
@@ -652,10 +645,6 @@ impl PlaybackController {
                 let generation = engine.source_generation();
                 drop(queue_navigator);
                 drop(engine);
-                // Refresh FIRST — the queue already advanced (cursor, history,
-                // consume), so the UI reflects the skip immediately while the
-                // incoming decoder builds.
-                self.queue_service.refresh_from_queue().await;
                 self.complete_skip_fade(plan, generation, seq).await?;
                 Ok(true)
             }
@@ -720,24 +709,17 @@ impl PlaybackController {
             Ok(PreviousStep::Stayed(outcome)) => {
                 drop(queue_navigator);
                 drop(engine);
-                // Nothing to step back to still refreshes, as it always did;
-                // a blocked step-back changed nothing.
-                if outcome == PreviousOutcome::Stepped {
-                    self.queue_service.refresh_from_queue().await;
-                }
                 Ok(outcome)
             }
             Ok(PreviousStep::Played) => {
                 drop(queue_navigator);
                 drop(engine);
-                self.queue_service.refresh_from_queue().await;
                 Ok(PreviousOutcome::Stepped)
             }
             Ok(PreviousStep::FadePlanned(plan)) => {
                 let generation = engine.source_generation();
                 drop(queue_navigator);
                 drop(engine);
-                self.queue_service.refresh_from_queue().await;
                 self.complete_skip_fade(*plan, generation, seq).await?;
                 Ok(PreviousOutcome::Stepped)
             }
@@ -1432,10 +1414,7 @@ impl PlaybackController {
             (song_id, effect)
         };
 
-        // 2. Sync the reactive current_index property with queue state
-        self.queue_service.refresh_from_queue().await;
-
-        // 3. Build stream URL and play
+        // 2. Build stream URL and play
         let song = {
             let qm = queue_manager.lock().await;
             qm.get_song(&song_id).cloned()
@@ -2822,7 +2801,7 @@ mod tests {
             .await;
 
         assert!(result.is_err(), "nothing can stream without a session");
-        let ids: Vec<String> = fx.queue.get_songs().iter().map(|s| s.id.clone()).collect();
+        let ids: Vec<String> = fx.queue.rows().await.iter().map(|s| s.id.clone()).collect();
         assert_eq!(ids, vec!["x", "y"], "the queue must not be replaced");
         Ok(())
     }
@@ -2996,7 +2975,7 @@ mod tests {
             .play_songs_from_index(vec![click_song("a"), click_song("b"), click_song("c")], 1)
             .await;
 
-        let ids: Vec<String> = fx.queue.get_songs().iter().map(|s| s.id.clone()).collect();
+        let ids: Vec<String> = fx.queue.rows().await.iter().map(|s| s.id.clone()).collect();
         assert_eq!(ids, vec!["a", "b", "c"], "the queue was replaced");
         assert_eq!(
             fx.playback.current_song_id().await.as_deref(),

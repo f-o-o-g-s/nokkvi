@@ -215,9 +215,6 @@ impl AppService {
         let queue_service =
             QueueService::new(auth_gateway.clone(), storage.clone(), stream_quality)?;
 
-        // Initialize the queue service with persisted data
-        queue_service.initialize().await;
-
         // Restore the persisted multi-library selection (re-read after a
         // session claim moves another owner's in). The pruning step
         // (validating each ID against the server's current library list)
@@ -528,7 +525,7 @@ impl AppService {
     /// Take the queue-changed receiver (once, synchronously).
     ///
     /// Returns the `UnboundedReceiver<()>` that fires after each track
-    /// auto-advance (post-consume, post-`refresh_from_queue`).
+    /// auto-advance (after consume); the UI then reloads the queue's rows.
     /// The UI layer calls this once at login time to build an iced subscription.
     ///
     /// Returns `None` if the receiver was already taken or the lock is contended.
@@ -2396,7 +2393,6 @@ impl AppService {
                 return Ok(AutoplayOutcome::NothingFound);
             }
             let appended = qm.append_autoplay_songs(fresh);
-            self.queue_service.refresh_from_locked_manager(&qm).await;
             (
                 appended.entry_ids.first().copied(),
                 appended.entry_ids.len(),
@@ -2621,13 +2617,11 @@ impl AppService {
             let removed = qm.remove_entries_by_ids(&entry_ids);
             removed.and(qm.insert_after_current(extracted))
         };
-        self.queue_service.refresh_from_queue().await;
         effect.apply_to(&self.audio_engine()).await;
     }
 
     /// Sort the queue physically by `mode` + `ascending`, persist the new
-    /// sort prefs, refresh the reactive projection, and discharge the
-    /// resulting `NextTrackResetEffect`. `Random` falls through to
+    /// sort prefs, and discharge the resulting `NextTrackResetEffect`. `Random` falls through to
     /// `shuffle_queue` (which doesn't persist).
     pub async fn sort_queue(&self, mode: QueueSortMode, ascending: bool) -> Result<()> {
         self.reorder_queue(mode, ascending).await;
@@ -2643,20 +2637,17 @@ impl AppService {
 
     /// The reorder behind [`Self::sort_queue`] and
     /// [`Self::shuffle_queue_randomly`]: sort the queue rows under the queue
-    /// lock, refresh the reactive projection, then discharge the reset
-    /// against the engine.
+    /// lock, then discharge the reset against the engine.
     async fn reorder_queue(&self, mode: QueueSortMode, ascending: bool) {
         let effect = {
             let qm_arc = self.queue_service.queue_manager();
             let mut qm = qm_arc.lock().await;
             qm.sort_queue(mode, ascending)
         };
-        self.queue_service.refresh_from_queue().await;
         effect.apply_to(&self.audio_engine()).await;
     }
 
-    /// Clear the queue: empty the queue model and refresh the projection,
-    /// stop the engine and drop its source unless a station owns it, and
+    /// Clear the queue: empty the queue model, stop the engine and drop its source unless a station owns it, and
     /// point the navigator at no song. Discharges the `NextTrackResetEffect`
     /// produced by `set_queue` so a previously prepared gapless decoder
     /// doesn't outlive the cleared queue.
@@ -3155,13 +3146,16 @@ mod tests {
             live_queue_ids(&app).await.is_empty(),
             "the other server starts empty"
         );
-        assert!(app.queue().get_songs().is_empty(), "the queue view follows");
+        assert!(
+            app.queue().rows().await.is_empty(),
+            "the queue view follows"
+        );
         assert_eq!(app.playback().current_song_id().await, None);
 
         resume_as(&app, local, "Foogs").await;
         app.claim_queue_for_session().await.expect("claim local");
         assert_eq!(live_queue_ids(&app).await, ["l1", "l2"]);
-        assert_eq!(app.queue().get_songs().len(), 2);
+        assert_eq!(app.queue().rows().await.len(), 2);
         assert_eq!(
             app.playback().current_song_id().await.as_deref(),
             Some("l2"),
@@ -3419,9 +3413,10 @@ mod tests {
             .collect()
     }
 
-    fn dispatch_queue_ids(app: &AppService) -> Vec<String> {
+    async fn dispatch_queue_ids(app: &AppService) -> Vec<String> {
         app.queue_service
-            .get_songs()
+            .rows()
+            .await
             .iter()
             .map(|s| s.id.clone())
             .collect()
@@ -3464,7 +3459,7 @@ mod tests {
         .await
         .expect("enqueue dispatch");
 
-        assert_eq!(dispatch_queue_ids(&app), vec!["a", "b"]);
+        assert_eq!(dispatch_queue_ids(&app).await, vec!["a", "b"]);
 
         drop(app);
         let _ = std::fs::remove_file(&db_path);
@@ -3495,7 +3490,10 @@ mod tests {
             .await
             .expect("batch insert");
         assert_eq!(inserted, 3);
-        assert_eq!(dispatch_queue_ids(&app), vec!["a", "x", "y", "z", "b"]);
+        assert_eq!(
+            dispatch_queue_ids(&app).await,
+            vec!["a", "x", "y", "z", "b"]
+        );
 
         drop(app);
         let _ = std::fs::remove_file(&db_path);
@@ -3519,7 +3517,7 @@ mod tests {
         .await
         .expect("insert dispatch");
 
-        assert_eq!(dispatch_queue_ids(&app), vec!["a", "x", "y", "b"]);
+        assert_eq!(dispatch_queue_ids(&app).await, vec!["a", "x", "y", "b"]);
 
         drop(app);
         let _ = std::fs::remove_file(&db_path);
@@ -3566,7 +3564,7 @@ mod tests {
         storage.fail_writes_for_test(true);
         let _ = app.remove_queue_entries(&[b_entry], None).await;
 
-        assert_eq!(dispatch_queue_ids(&app), vec!["a", "c"]);
+        assert_eq!(dispatch_queue_ids(&app).await, vec!["a", "c"]);
         assert!(
             !engine_arc.lock().await.is_next_track_prepared().await,
             "the removed row must not stay prepared as the next track"
@@ -3620,7 +3618,10 @@ mod tests {
             outcome,
             crate::services::playback::ClearQueueOutcome::StationKept
         );
-        assert!(dispatch_queue_ids(&app).is_empty(), "the queue is cleared");
+        assert!(
+            dispatch_queue_ids(&app).await.is_empty(),
+            "the queue is cleared"
+        );
         {
             let engine_arc = app.audio_engine();
             let engine = engine_arc.lock().await;
@@ -3655,7 +3656,10 @@ mod tests {
             outcome,
             crate::services::playback::ClearQueueOutcome::EngineStopped
         );
-        assert!(dispatch_queue_ids(&app).is_empty(), "the queue is cleared");
+        assert!(
+            dispatch_queue_ids(&app).await.is_empty(),
+            "the queue is cleared"
+        );
         {
             let engine_arc = app.audio_engine();
             let engine = engine_arc.lock().await;
@@ -4121,10 +4125,10 @@ mod tests {
         assert_eq!(qm.current_index(), Some(1), "nothing was played");
         drop(qm);
         assert!(
-            app.queue().get_songs()[2..].iter().all(|row| row.autoplay),
+            app.queue().rows().await[2..].iter().all(|row| row.autoplay),
             "the projection flags the new rows"
         );
-        assert!(!app.queue().get_songs()[1].autoplay);
+        assert!(!app.queue().rows().await[1].autoplay);
         assert_eq!(similar_requests(&server), 1);
         drop(app);
         let _ = std::fs::remove_file(&db_path);
@@ -4412,7 +4416,7 @@ mod tests {
         assert_eq!(&left[..2], ["a", "seed"]);
         assert_eq!(left.len(), 3, "the played Autoplay row stays: {left:?}");
         assert!(left[2].starts_with('m'));
-        assert_eq!(app.queue().get_songs().len(), 3, "the projection follows");
+        assert_eq!(app.queue().rows().await.len(), 3, "the projection follows");
         drop(app);
         let _ = std::fs::remove_file(&db_path);
     }

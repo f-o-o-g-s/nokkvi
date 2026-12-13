@@ -31,13 +31,11 @@ impl Nokkvi {
             .position(|s| s.entry_id == entry_id)
     }
 
+    /// Load the queue's rows: the one place they are built
+    /// (`QueueService::rows`), as the queue is when the load runs.
     pub(crate) fn handle_load_queue(&self) -> Task<Message> {
         self.shell_task(
-            |shell| async move {
-                let queue_vm = shell.queue().clone();
-                queue_vm.refresh_from_queue().await;
-                Ok(queue_vm.get_songs())
-            },
+            |shell| async move { Ok(shell.queue().rows().await) },
             |result| Message::QueueLoader(crate::app_message::QueueLoaderMessage::Loaded(result)),
         )
     }
@@ -1019,7 +1017,7 @@ impl Nokkvi {
         self.shell_task(
             |shell| async move {
                 shell.shuffle_queue_randomly().await;
-                shell.queue().get_songs()
+                shell.queue().rows().await
             },
             |songs| Message::QueueLoader(crate::app_message::QueueLoaderMessage::Loaded(Ok(songs))),
         )

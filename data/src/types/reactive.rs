@@ -43,47 +43,5 @@ where
     }
 }
 
-/// Thread-safe collection property for lists of items
-#[derive(Clone)]
-pub struct ReactiveVecProperty<T> {
-    items: Arc<RwLock<Vec<T>>>,
-}
-
-impl<T> ReactiveVecProperty<T>
-where
-    T: Clone + Send + Sync + 'static,
-{
-    /// Create a new vector property
-    pub fn new() -> Self {
-        Self {
-            items: Arc::new(RwLock::new(Vec::new())),
-        }
-    }
-
-    /// Get all items (read lock)
-    pub fn get(&self) -> Vec<T> {
-        self.items.read().clone()
-    }
-
-    /// Set all items (replaces the entire collection, write lock)
-    pub fn set(&self, new_items: Vec<T>) {
-        *self.items.write() = new_items;
-    }
-
-    /// Check if empty without cloning (read lock)
-    pub fn is_empty(&self) -> bool {
-        self.items.read().is_empty()
-    }
-}
-
-impl<T> Default for ReactiveVecProperty<T>
-where
-    T: Clone + Send + Sync + 'static,
-{
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// Thread-safe integer property (common case)
 pub type ReactiveInt = ReactiveProperty<i32>;
