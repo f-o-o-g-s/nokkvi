@@ -139,3 +139,30 @@ fn the_plan_asks_nearest_the_centre_first() {
     assert_eq!(asked, ["g3", "g1", "g6", "g0"]);
     assert_eq!(plan.fetch[0].1, rows[3].collage_version());
 }
+
+/// An answer asked for before the row changed (a playlist edited while its
+/// ids were on the way) is kept under the version it was asked for and not
+/// put on the changed row, which the next plan asks about again.
+#[test]
+fn an_answer_for_an_older_row_stays_off_the_changed_row() {
+    let mut app = test_app();
+    app.library
+        .playlists
+        .set_first_page(vec![make_playlist("p1", "Mix")], 1);
+    let asked = landed(&app.library.playlists[0], &["old"]);
+    app.artwork.playlist.ids_pending.insert("p1".to_owned());
+    let mut edited = make_playlist("p1", "Mix");
+    edited.song_count += 3;
+    app.library.playlists.set_first_page(vec![edited], 1);
+
+    let _ = app.update(Message::Artwork(ArtworkMessage::CollageAlbumIdsLoaded(
+        CollageTarget::Playlist,
+        vec![asked],
+    )));
+
+    assert!(app.library.playlists[0].artwork_album_ids.is_empty());
+    assert!(app.artwork.playlist.ids_pending.is_empty());
+    let plan = plan_collage_ids(&app.library.playlists, &app.artwork.playlist, 0);
+    let asked_again: Vec<&str> = plan.fetch.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(asked_again, ["p1"]);
+}

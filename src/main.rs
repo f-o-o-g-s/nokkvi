@@ -1076,6 +1076,8 @@ impl Nokkvi {
     /// a stream on `AppService`, and each item it yields becomes one message
     /// through `map`, stamped with the session generation of dispatch time
     /// like a `shell_task` result (the root drops one from an ended session).
+    /// The stream stops at the session's teardown (the task manager's
+    /// shutdown token), so a long one sends nothing more for an ended session.
     pub(crate) fn shell_stream<F, S, T>(
         &self,
         f: F,
@@ -1087,8 +1089,11 @@ impl Nokkvi {
         T: Send + 'static,
     {
         if let Some(shell) = &self.app_service {
+            use futures::StreamExt;
+
             let generation = self.session_generation.current();
-            Task::run(f(shell.clone()), move |item| {
+            let ended = shell.task_manager().child_token().cancelled_owned();
+            Task::run(f(shell.clone()).take_until(ended), move |item| {
                 Self::session_scoped(generation, map(item))
             })
         } else {

@@ -30,8 +30,9 @@ pub mod tags;
 pub(crate) mod test_server;
 pub mod transcodings;
 
-/// Most requests one load sends to the server at once (an artist's batches
-/// of albums, a selection's or a Trawl crate's items). Four keeps a slow
-/// server's queue short while a load of many items still overlaps their
-/// round trips.
+/// Most requests one level of a load sends to the server at once: an
+/// artist's batches of albums, a selection's or a Trawl crate's items. The
+/// levels nest, so a selection of four big artists can have sixteen song
+/// requests out at once. Four keeps a slow server's queue short while a load
+/// of many items still overlaps their round trips.
 pub(crate) const CONCURRENT_REQUESTS: usize = 4;

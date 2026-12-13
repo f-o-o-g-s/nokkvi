@@ -530,18 +530,11 @@ impl Nokkvi {
         }
     }
 
-    /// Store the album ids a collage load resolved for `item_id`: on its
-    /// row, and in the cache under the row's version, so a reload's prefetch
-    /// takes them back.
-    fn set_collage_item_album_ids(
-        &mut self,
-        target: CollageTarget,
-        item_id: &str,
-        album_ids: Vec<String>,
-    ) {
+    /// The version the target list's row `item_id` has now, if it is listed.
+    fn collage_row_version(&self, target: CollageTarget, item_id: &str) -> Option<String> {
         use crate::services::collage_artwork::CollageArtworkItem;
 
-        let version = match target {
+        match target {
             CollageTarget::Genre => self
                 .library
                 .genres
@@ -554,13 +547,7 @@ impl Nokkvi {
                 .iter()
                 .find(|p| p.id == item_id)
                 .map(CollageArtworkItem::collage_version),
-        };
-        if let Some(version) = version {
-            self.collage_cache_mut(target)
-                .album_ids
-                .insert(item_id.to_owned(), (version, album_ids.clone()));
         }
-        self.set_collage_row_album_ids(target, item_id, album_ids);
     }
 
     // ---- Unified result handlers ----
@@ -600,7 +587,9 @@ impl Nokkvi {
         }
 
         if !album_ids.is_empty() {
-            self.set_collage_item_album_ids(target, &item_id, album_ids);
+            // On the row only, never the id cache: a centred load can carry
+            // ids its row had before a reload changed it.
+            self.set_collage_row_album_ids(target, &item_id, album_ids);
             // A centered item may have just resolved its ids for the first
             // time — warm its row's quad tiles without waiting for the next
             // scroll-driven `LoadArtwork`.
@@ -610,23 +599,26 @@ impl Nokkvi {
     }
 
     /// Album ids landed from [`Self::fetch_collage_ids`]: clear each item's
-    /// in-flight mark, keep a real answer in the cache under the version it
-    /// was asked for and put it on the row. An empty answer (a failed
-    /// request, or an item with no album) is not kept, so the next prefetch
-    /// asks again.
+    /// in-flight mark and keep a real answer in the cache under the version
+    /// it was asked for. It goes on the row only while the row still has that
+    /// version; a row that changed meanwhile (a playlist edited while its ids
+    /// were on the way) is asked about again at its new version. An empty
+    /// answer (a failed request, or an item with no album) is not kept, so
+    /// the next prefetch asks again.
     pub(crate) fn handle_collage_album_ids_loaded(
         &mut self,
         target: CollageTarget,
         results: Vec<CollageIds>,
     ) -> Task<Message> {
         tracing::debug!(" Collage ids landed for {} {target:?} items", results.len());
-        let mut filled = false;
+        let (mut filled, mut changed) = (false, false);
         for CollageIds {
             id,
             version,
             album_ids,
         } in results
         {
+            let current = self.collage_row_version(target, &id);
             let cache = self.collage_cache_mut(target);
             cache.ids_pending.remove(&id);
             if album_ids.is_empty() {
@@ -634,16 +626,28 @@ impl Nokkvi {
             }
             cache
                 .album_ids
-                .insert(id.clone(), (version, album_ids.clone()));
-            self.set_collage_row_album_ids(target, &id, album_ids);
-            filled = true;
+                .insert(id.clone(), (version.clone(), album_ids.clone()));
+            match current {
+                Some(current) if current == version => {
+                    self.set_collage_row_album_ids(target, &id, album_ids);
+                    filled = true;
+                }
+                Some(_) => changed = true,
+                None => {}
+            }
         }
-        if !filled {
-            return Task::none();
+        let mut tasks = Vec::new();
+        if filled {
+            // The rows now know their albums: warm the viewport's quad tiles
+            // (the post-load `LoadArtwork(0)` pass saw only empty id lists).
+            tasks.extend(self.quad_prefetch_tasks(target));
         }
-        // The rows now know their albums: warm the viewport's quad tiles
-        // (the post-load `LoadArtwork(0)` pass saw only empty id lists).
-        Task::batch(self.quad_prefetch_tasks(target))
+        if changed {
+            tasks.push(Task::done(Message::Artwork(
+                ArtworkMessage::StartCollagePrefetch(target),
+            )));
+        }
+        Task::batch(tasks)
     }
 }
 
