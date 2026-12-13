@@ -1,8 +1,10 @@
 use anyhow::{Context, Result};
+use futures::{StreamExt, TryStreamExt, stream};
 use serde::Deserialize;
 
 use crate::{
     services::api::{
+        CONCURRENT_REQUESTS,
         client::ApiClient,
         pagination::{self, FULL_LOAD_PAGE_SIZE},
         parse,
@@ -10,6 +12,12 @@ use crate::{
     },
     types::{filter::LibraryFilter, genre::GenreRef, library_query::LibraryQuery, song::Song},
 };
+
+/// Most album ids one [`SongsApiService::load_songs_of_albums`] request
+/// names. Fifty keeps the request line near 2 KB even with 32-character ids,
+/// far under the 8 KB a reverse proxy in front of Navidrome takes by default
+/// (nginx, Apache).
+pub(crate) const ALBUMS_PER_REQUEST: usize = 50;
 
 #[derive(Clone)]
 pub struct SongsApiService {
@@ -281,6 +289,51 @@ impl SongsApiService {
             }
         });
 
+        Ok(songs)
+    }
+
+    /// Every song on `album_ids`, in Navidrome's album order (album name,
+    /// album id, disc, track). The ids go [`ALBUMS_PER_REQUEST`] to a
+    /// request, at most [`CONCURRENT_REQUESTS`] requests at once, each paged
+    /// like [`Self::load_album_songs`]; the batches come back in the order of
+    /// `album_ids`. A request that fails fails the whole load.
+    pub async fn load_songs_of_albums(&self, album_ids: &[&str]) -> Result<Vec<Song>> {
+        // Built up front, not in a `stream.map(closure)`: see
+        // `instant_mix::resolve_mix` (rust-lang/rust#102211).
+        let requests: Vec<_> = album_ids
+            .chunks(ALBUMS_PER_REQUEST)
+            .map(|batch| self.load_album_batch(batch))
+            .collect();
+        let batches: Vec<Vec<Song>> = stream::iter(requests)
+            .buffered(CONCURRENT_REQUESTS)
+            .try_collect()
+            .await?;
+        Ok(batches.concat())
+    }
+
+    /// One batch of [`Self::load_songs_of_albums`]: `album_id` repeated
+    /// (Navidrome reads a repeated filter as `IN (...)`), sorted by album,
+    /// paged through `/api/song`.
+    async fn load_album_batch(&self, album_ids: &[&str]) -> Result<Vec<Song>> {
+        let (songs, _) = pagination::fetch_all_pages(FULL_LOAD_PAGE_SIZE, |start, end| {
+            let client = self.client.clone();
+            async move {
+                let (start, end) = (start.to_string(), end.to_string());
+                let mut params = vec![
+                    ("_sort", "album"),
+                    ("_order", "ASC"),
+                    ("_start", start.as_str()),
+                    ("_end", end.as_str()),
+                ];
+                params.extend(album_ids.iter().map(|id| ("album_id", *id)));
+                let (body, total) = client
+                    .get_with_headers("/api/song", &params)
+                    .await
+                    .context("Failed to fetch the songs of a batch of albums")?;
+                Self::parse_response_with_total(&body, total)
+            }
+        })
+        .await?;
         Ok(songs)
     }
 

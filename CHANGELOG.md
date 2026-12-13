@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 - A search left in a large queue no longer slows the window while a visualizer or timed lyrics play.
 - Changes to a large queue, such as a Play All filling it page by page or a track ending, take less CPU.
 - The queue is saved at most once a second, instead of rewritten whole for every page a Play All adds, every scrobble and every rating.
+- Playing or adding an artist asks the server for its songs in batches of albums instead of one album at a time.
 
 ### Fixed
 
@@ -58,6 +59,8 @@ All notable changes to this project will be documented in this file.
 - A pinned pane that a settings change gives room to, such as dropping the top bar, loads its list instead of staying empty.
 - Opening the layout editor in a window too small for the panes loads the pinned views it shows.
 - Opening the library browser over a narrow queue pane fetches the playing song's lyrics and full-size cover.
+- Playing or adding an artist reports an error when the server fails one of its albums, instead of silently leaving that album out.
+- Playing an artist with two albums of the same name plays each album through instead of alternating their tracks.
 
 ### Removed
 

@@ -29,3 +29,9 @@ pub mod tags;
 #[cfg(test)]
 pub(crate) mod test_server;
 pub mod transcodings;
+
+/// Most requests one load sends to the server at once (an artist's batches
+/// of albums, a selection's or a Trawl crate's items). Four keeps a slow
+/// server's queue short while a load of many items still overlaps their
+/// round trips.
+pub(crate) const CONCURRENT_REQUESTS: usize = 4;
