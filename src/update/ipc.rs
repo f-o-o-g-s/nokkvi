@@ -74,6 +74,23 @@
 //!
 //! Unknown verbs return a structured `unknown_command` error response.
 //!
+//! # What a verb needs
+//!
+//! Every row carries a required `needs` token, and there is no default:
+//!
+//! - `none`: works on the login screen too (`ping`, `status`, `private`,
+//!   `now-playing`, `show`, `accounts`, `switch-account`);
+//! - `session`: signed in (every other verb): with nobody logged in
+//!   `shell_task` drops the work, and a verb that went ahead answered success
+//!   for work never sent;
+//! - `window`: signed in with the window open, not closed to the tray
+//!   (`theater`).
+//!
+//! The macro checks it once, before the verb's body runs, through
+//! `Nokkvi::unmet` (`update/needs.rs`, the check MPRIS and the tray make
+//! too). A verb whose needs are not met answers `unavailable` with
+//! `"<verb> needs a signed-in session"` or `"<verb> needs an open window"`.
+//!
 //! # Single source of truth for CLI arg routing
 //!
 //! Alongside `KNOWN_COMMANDS`, the macro emits `CLI_ARGS` — a const slice
@@ -242,7 +259,7 @@ use crate::{
     Nokkvi, Screen, View,
     app_message::{AccountsMessage, Message, NavigationMessage, PlaybackMessage, SlotListMessage},
     services::ipc::IpcIncoming,
-    update::{modals::ActiveModal, theater::TheaterKeyPolicy},
+    update::{modals::ActiveModal, needs::Needs, theater::TheaterKeyPolicy},
 };
 
 /// Generate the IPC dispatcher plus three companion consts that
@@ -255,10 +272,12 @@ use crate::{
 ///   parsing, which is what lets `seek`, `volume` and `rate` take a leading
 ///   `+`/`-`.
 ///
-/// See the module-level docs for the five arm shapes and the decision rule.
+/// A row is `"verb" => <arm shape> (<args>), needs <none|session|window>,
+/// help ("<arg usage>", "<help text>");`. See the module-level docs for the
+/// five arm shapes, the decision rule and what `needs` means.
 macro_rules! define_commands {
     (
-        $( $verb:literal => $kind:ident $arg:tt, help ($usage:literal, $help:literal) ; )+ $(,)?
+        $( $verb:literal => $kind:ident $arg:tt, needs $needs:ident, help ($usage:literal, $help:literal) ; )+ $(,)?
     ) => {
         pub(crate) const KNOWN_COMMANDS: &[&str] = &[ $( $verb ),+ ];
 
@@ -276,7 +295,20 @@ macro_rules! define_commands {
             let request_id = incoming.request.request_id;
             match incoming.request.command.as_str() {
                 $(
-                    $verb => define_commands!(@arm $kind $arg, incoming, request_id, app),
+                    $verb => {
+                        // The row's `needs`, checked once for every verb:
+                        // with nobody logged in `shell_task` would drop the
+                        // work and the reply claim it was done.
+                        if let Some(unmet) = app.unmet(define_commands!(@needs $needs)) {
+                            incoming.responder.send(IpcResponse::err(
+                                request_id,
+                                "unavailable",
+                                format!("{} {}", $verb, unmet.reason()),
+                            ));
+                            return Task::none();
+                        }
+                        define_commands!(@arm $kind $arg, incoming, request_id, app)
+                    }
                 )+
                 other => {
                     incoming.responder.send(IpcResponse::err(
@@ -289,6 +321,12 @@ macro_rules! define_commands {
             }
         }
     };
+
+    // ----- A row's `needs` token -----
+
+    (@needs none)    => { Needs::Nothing };
+    (@needs session) => { Needs::Session };
+    (@needs window)  => { Needs::Window };
 
     // ----- Per-arm CLI arg metadata (consumed by the CLI_ARGS const) -----
 
@@ -499,12 +537,12 @@ fn selection_json(app: &Nokkvi) -> serde_json::Value {
 // presses don't silently drop on next launch. Mirrors the MPRIS SetVolume
 // handler — the `MprisEvent::SetVolume` arm in src/update/mpris.rs::handle_mpris.
 define_commands! {
-    "ping"        => respond  (json!("pong")), help ("", "Probe the running instance over the IPC socket");
+    "ping"        => respond  (json!("pong")), needs none, help ("", "Probe the running instance over the IPC socket");
     // Read-only snapshot of transport + now-playing + modes. Pure read of
     // resident state (never a prediction), so it always reports ground truth.
-    "status"      => act      (|app: &mut Nokkvi| Ok((Task::none(), status_json(app)))), help ("", "Print playback state, track, station, volume, modes, Theater Mode and account (JSON)");
-    "next"        => dispatch (Message::Playback(PlaybackMessage::NextTrack)), help ("", "Skip to the next track in the queue");
-    "previous"    => dispatch (Message::Playback(PlaybackMessage::PrevTrack)), help ("", "Return to the previous track in the queue");
+    "status"      => act      (|app: &mut Nokkvi| Ok((Task::none(), status_json(app)))), needs none, help ("", "Print playback state, track, station, volume, modes, Theater Mode and account (JSON)");
+    "next"        => dispatch (Message::Playback(PlaybackMessage::NextTrack)), needs session, help ("", "Skip to the next track in the queue");
+    "previous"    => dispatch (Message::Playback(PlaybackMessage::PrevTrack)), needs session, help ("", "Return to the previous track in the queue");
     // Transport verbs call the real handler directly (the `PlaybackMessage`
     // arms in playback.rs are 1:1 wrappers, so no side-effects are lost) and
     // then read the post-handler play state back — the echoed value is exactly
@@ -516,19 +554,19 @@ define_commands! {
     "play"        => act      (|app: &mut Nokkvi| {
         let task = app.handle_play();
         Ok((task, json!({ "state": app.playback.transport().ipc_token() })))
-    }), help ("", "Start playback");
+    }), needs session, help ("", "Start playback");
     "pause"       => act      (|app: &mut Nokkvi| {
         let task = app.handle_pause();
         Ok((task, json!({ "state": app.playback.transport().ipc_token() })))
-    }), help ("", "Pause playback");
+    }), needs session, help ("", "Pause playback");
     "play-pause"  => act      (|app: &mut Nokkvi| {
         let task = app.handle_toggle_play();
         Ok((task, json!({ "state": app.playback.transport().ipc_token() })))
-    }), help ("", "Toggle between play and pause");
+    }), needs session, help ("", "Toggle between play and pause");
     "stop"        => act      (|app: &mut Nokkvi| {
         let task = app.handle_stop();
         Ok((task, json!({ "state": app.playback.transport().ipc_token() })))
-    }), help ("", "Stop playback");
+    }), needs session, help ("", "Stop playback");
     // The seek handlers no-op on radio and on a live transcode the engine
     // can't reopen at an offset (no seekable position), so guard here and
     // return an error rather than echoing a false success, in the toast's
@@ -555,44 +593,40 @@ define_commands! {
                 Ok((task, json!({ "offset": round_f32(offset) })))
             }
         }
-    }), help ("<±N | N>", "Seek: ±N seconds relative, N absolute (float seconds)");
+    }), needs session, help ("<±N | N>", "Seek: ±N seconds relative, N absolute (float seconds)");
     "volume"      => act_str ("value", |app: &mut Nokkvi, raw: &str| {
         let current = app.settings.volume;
         let new = parse_volume_change(raw, current)
             .map_err(|message| ("invalid_args", message))?;
         let task = Task::done(Message::Playback(PlaybackMessage::VolumeCommitted(new)));
         Ok((task, json!({ "volume": round_f32(new) })))
-    }), help ("<±N | N>", "Volume: ±N relative (clamped), N absolute in [0.0, 1.0]");
+    }), needs session, help ("<±N | N>", "Volume: ±N relative (clamped), N absolute in [0.0, 1.0]");
     // Toggle-only — matches WM-hotkey ergonomics. Each calls the real handler
     // (radio guard + optimistic flip + toast + async reconcile) and then reads
     // the post-flip mode back, so the echoed value is honest even on the radio
     // no-op (handler leaves the mode unchanged → we report the unchanged value).
     // Arg-taking variants (shuffle on/off, repeat off/one/queue) are deferred
     // until direct-setter PlaybackMessage variants exist. See §6 of new-feats.md.
-    // With nobody logged in there is no backend to commit to: an error.
     "shuffle"     => act      (|app: &mut Nokkvi| {
-        needs_session(app, "shuffle")?;
         let task = app.handle_toggle_random();
         Ok((task, json!({ "random": app.modes.random })))
-    }), help ("", "Toggle shuffle (random) mode");
+    }), needs session, help ("", "Toggle shuffle (random) mode");
     "repeat"      => act      (|app: &mut Nokkvi| {
-        needs_session(app, "repeat")?;
         let task = app.handle_toggle_repeat();
         Ok((task, json!({ "repeat": crate::state::repeat_token(app.modes.repeat_mode()) })))
-    }), help ("", "Cycle repeat mode (off → one → queue)");
+    }), needs session, help ("", "Cycle repeat mode (off → one → queue)");
     "consume"     => act      (|app: &mut Nokkvi| {
-        needs_session(app, "consume")?;
         let task = app.handle_toggle_consume();
         Ok((task, json!({ "consume": app.modes.consume })))
-    }), help ("", "Toggle consume mode (drop played tracks)");
+    }), needs session, help ("", "Toggle consume mode (drop played tracks)");
     "autoplay"    => act      (|app: &mut Nokkvi| {
         let task = app.handle_toggle_autoplay();
         Ok((task, json!({ "autoplay": app.settings.autoplay_enabled })))
-    }), help ("", "Toggle Autoplay (add similar songs when the queue runs low)");
+    }), needs session, help ("", "Toggle Autoplay (add similar songs when the queue runs low)");
     "private"     => act      (|app: &mut Nokkvi| {
         let task = app.handle_toggle_private_mode();
         Ok((task, json!({ "private": app.private_mode.is_on() })))
-    }), help ("", "Toggle private mode (report nothing you play until it is off again)");
+    }), needs none, help ("", "Toggle private mode (report nothing you play until it is off again)");
     // IPC bypasses handle_clear_queue's "not in queue view" gate — external
     // callers expect `nokkvi clear-queue` to clear from any view. The shared
     // clear_queue_action() lives in src/update/hotkeys/queue.rs.
@@ -600,7 +634,7 @@ define_commands! {
     // policy: the key is ExitOnly because the in-window clear is gated on the
     // (hidden) queue view, but the verb clears the whole queue from anywhere
     // and aims at no row, so there is nothing hidden for it to hit by mistake.
-    "clear-queue" => act      (|app: &mut Nokkvi| Ok((app.clear_queue_action(), json!({ "ok": true })))), help ("", "Empty the queue; a queue song stops, a radio station plays on");
+    "clear-queue" => act      (|app: &mut Nokkvi| Ok((app.clear_queue_action(), json!({ "ok": true })))), needs session, help ("", "Empty the queue; a queue song stops, a radio station plays on");
     // Add the focused item (centered song/album/artist/genre/playlist) to the
     // queue — the in-app Shift+A hotkey. The echo is `add_to_queue_name()`,
     // which follows handle_add_to_queue's own routing: the Trawl mix under its
@@ -618,7 +652,7 @@ define_commands! {
         let added = app.add_to_queue_name();
         let task = app.handle_add_to_queue();
         Ok((task, json!({ "added": added })))
-    }), help ("", "Add the focused list item to the queue");
+    }), needs session, help ("", "Add the focused list item to the queue");
     // Build an Instant Mix like the focused item and play it: the in-app
     // Ctrl+M hotkey, which is the row menus' Instant Mix entry on the focused
     // row (the ticked rows when there are some, as one mix). The key gate
@@ -637,7 +671,7 @@ define_commands! {
         let task = app.handle_instant_mix_hotkey();
         let building = !was_building && app.harbour.instant_mix_building;
         Ok((task, json!({ "building": building })))
-    }), help ("", "Play a mix of songs like the focused list item");
+    }), needs session, help ("", "Play a mix of songs like the focused list item");
     // Remove the focused queue song — the in-app Ctrl+D hotkey. Queue-gated:
     // the focused item only has meaning in the queue view, so this errors
     // elsewhere (unlike clear-queue, which is ungated because it needs no
@@ -661,7 +695,7 @@ define_commands! {
         let removed = app.queue_removal_name();
         let task = app.handle_remove_from_queue();
         Ok((task, json!({ "removed": removed })))
-    }), help ("", "Remove the focused song, or the ticked rows, from the queue (queue view only)");
+    }), needs session, help ("", "Remove the focused song, or the ticked rows, from the queue (queue view only)");
     // Switch the top-pane view. The `view` arg is required and validated
     // against the View enum before dispatch; the actual switch goes through
     // the normal NavigationMessage::SwitchView path so view-change side
@@ -672,14 +706,11 @@ define_commands! {
             .map_err(|message| ("invalid_args", message))?;
         let task = Task::done(Message::Navigation(NavigationMessage::SwitchView(view)));
         Ok((task, json!({ "view": raw })))
-    }), help ("<v>", "Switch the top pane to <v>");
+    }), needs session, help ("<v>", "Switch the top pane to <v>");
     // The pane layout. `show` reads it, `edit` toggles the layout editor, and
     // anything else is a built-in layout's key or a spec. The reply lists each
     // pane with its rectangle in window coordinates.
     "layout"      => act_str ("layout", |app: &mut Nokkvi, raw: &str| {
-        if app.screen != Screen::Home {
-            return Err(("unavailable", "the layout needs a signed-in session".to_string()));
-        }
         let wanted = raw.trim();
         // `save <name>` keeps the layout on screen under a name, `delete
         // <name>` forgets one; a refused name is the caller's error.
@@ -729,7 +760,7 @@ define_commands! {
             }
         };
         Ok((task, app.pane_layout_json()))
-    }), help ("<l>", "Set the pane layout: classic, queue-side, now-playing-side,\nstack, columns, browser, stage or blank (one empty pane); the name of a\nlayout you saved (save <name> keeps the one on screen, delete <name>\nforgets one; rule 'w<=900: <name>' uses it at that window size, rule clear\n<name> stops); a spec like 'row(60, main, queue)',\nwhere tabs(lyrics, *now-playing, albums) puts panels in one pane as tabs and over(<pane>, player-bar), under(<pane>, nav) or\nright(<pane>, side-nav) docks a bar on a pane's edge (around the\nwhole spec: the window's edge), and now-playing:cover (or :lyrics,\n:visualizer; browsing-art too) says what a cover pane draws over its cover;\n'edit' opens the layout editor, 'show' prints the layout");
+    }), needs session, help ("<l>", "Set the pane layout: classic, queue-side, now-playing-side,\nstack, columns, browser, stage or blank (one empty pane); the name of a\nlayout you saved (save <name> keeps the one on screen, delete <name>\nforgets one; rule 'w<=900: <name>' uses it at that window size, rule clear\n<name> stops); a spec like 'row(60, main, queue)',\nwhere tabs(lyrics, *now-playing, albums) puts panels in one pane as tabs and over(<pane>, player-bar), under(<pane>, nav) or\nright(<pane>, side-nav) docks a bar on a pane's edge (around the\nwhole spec: the window's edge), and now-playing:cover (or :lyrics,\n:visualizer; browsing-art too) says what a cover pane draws over its cover;\n'edit' opens the layout editor, 'show' prints the layout");
     // Move the keyboard to the pane next to the focused one (the Ctrl+Arrow keys).
     "focus-pane"  => act_str ("direction", |app: &mut Nokkvi, raw: &str| {
         use iced::widget::pane_grid::Direction;
@@ -747,7 +778,7 @@ define_commands! {
         };
         let task = app.handle_layout(crate::app_message::LayoutMessage::FocusNeighbour(direction));
         Ok((task, app.pane_layout_json()))
-    }), help ("<d>", "Move the keyboard to the pane left, right, up or down\nof the focused one (pane layouts)");
+    }), needs session, help ("<d>", "Move the keyboard to the pane left, right, up or down\nof the focused one (pane layouts)");
     // Step through the tabs of a pane that holds several panels (Ctrl+Tab).
     "pane-tab"    => act_str ("direction", |app: &mut Nokkvi, raw: &str| {
         let forward = match raw.trim() {
@@ -762,7 +793,7 @@ define_commands! {
         };
         let task = app.handle_layout(crate::app_message::LayoutMessage::CycleTab(forward));
         Ok((task, app.pane_layout_json()))
-    }), help ("<d>", "Show the next or prev tab of a pane that holds several
+    }), needs session, help ("<d>", "Show the next or prev tab of a pane that holds several
 panels (pane layouts)");
     // Slot-list navigation — the in-app Backspace/Tab/Enter hotkeys, exposed so
     // a WM keybind or script can drive the focused list without focusing the
@@ -774,25 +805,24 @@ panels (pane layouts)");
     // In Theater Mode they leave theater instead, like their keys.
     "nav-up"      => act      (|app: &mut Nokkvi| {
         Ok(list_verb(app, HotkeyAction::SlotListUp, SlotListMessage::NavigateUp))
-    }), help ("", "Move the focused list selection up (Backspace)");
+    }), needs session, help ("", "Move the focused list selection up (Backspace)");
     "nav-down"    => act      (|app: &mut Nokkvi| {
         Ok(list_verb(app, HotkeyAction::SlotListDown, SlotListMessage::NavigateDown))
-    }), help ("", "Move the focused list selection down (Tab)");
+    }), needs session, help ("", "Move the focused list selection down (Tab)");
     // Activate the centered item (Enter): plays in Queue/Songs, expands or
     // navigates in Albums/Artists/Genres/Playlists, edits a Settings row.
     "enter"       => act      (|app: &mut Nokkvi| {
         Ok(list_verb(app, HotkeyAction::Activate, SlotListMessage::ActivateCenter))
-    }), help ("", "Activate the centered item (play/expand/edit)");
+    }), needs session, help ("", "Activate the centered item (play/expand/edit)");
     // Read-only: the focused view's currently-centered item (or a null-valued
     // record when nothing is selectable — empty list, Settings, editor).
-    "selection"   => act      (|app: &mut Nokkvi| Ok((Task::none(), selection_json(app)))), help ("", "Print the focused view's centered item (JSON)");
+    "selection"   => act      (|app: &mut Nokkvi| Ok((Task::none(), selection_json(app)))), needs session, help ("", "Print the focused view's centered item (JSON)");
     // Toggle star on whatever's currently playing — the original seed's pain
     // ("rate from a WM hotkey without focusing the window"). Acts on
     // `Nokkvi::playing()` rather than the slot-list centered item the in-app
     // hotkey targets.
-    // A logout keeps that id, so the session is asked for first.
+    // A logout keeps that id, which `needs session` turns away.
     "love"        => act      (|app: &mut Nokkvi| {
-        needs_session(app, "love")?;
         let song_id = current_playing_song_id(app)?;
         let starred = current_starred(app, &song_id);
         let loved = !starred;
@@ -809,9 +839,8 @@ panels (pane layouts)");
         app.notify_love_changed(&app.playback.title, &app.playback.artist, loved);
         let task = app.toggle_star_with_revert_task(song_id, ItemKind::Song, loved);
         Ok((task, json!({ "loved": loved })))
-    }), help ("", "Toggle star on the currently-playing track");
+    }), needs session, help ("", "Toggle star on the currently-playing track");
     "rate"        => act_str ("delta", |app: &mut Nokkvi, raw: &str| {
-        needs_session(app, "rate")?;
         let song_id = current_playing_song_id(app)?;
         let current = current_rating(app, &song_id);
         let new_rating = parse_rating_change(raw, current)
@@ -834,7 +863,7 @@ panels (pane layouts)");
         }
         let task = app.set_item_rating_task(song_id, ItemKind::Song, new_rating, current);
         Ok((task, json!({ "rating": new_rating })))
-    }), help ("<±N | 0-5>", "Adjust playing track rating: delta (+1/-1) or 0..5");
+    }), needs session, help ("<±N | 0-5>", "Adjust playing track rating: delta (+1/-1) or 0..5");
     // Server queue sync (OpenSubsonic indexBasedQueue) — the queue header's
     // push/pull pair, exposed headless. Guarded exactly like the buttons
     // (capability + radio; the CLI has no hidden-button safety), and push
@@ -849,12 +878,12 @@ panels (pane layouts)");
         let tracks = app.library.queue_songs.len();
         let task = app.push_queue_task();
         Ok((task, json!({ "dispatched": "push", "tracks": tracks })))
-    }), help ("", "Push the local queue to the server");
+    }), needs session, help ("", "Push the local queue to the server");
     "queue-pull"  => act      (|app: &mut Nokkvi| {
         guard_queue_sync(app)?;
         let task = app.pull_queue_task();
         Ok((task, json!({ "dispatched": "pull" })))
-    }), help ("", "Replace the local queue with the server's");
+    }), needs session, help ("", "Replace the local queue with the server's");
     // Desktop notification: what plays, wherever the user is. Asked for, so it
     // answers with every notification setting off and in Private Mode. The
     // reply names what was sent to the desktop, not whether a daemon drew it.
@@ -870,38 +899,26 @@ panels (pane layouts)");
             "artist": artist,
             "station": station,
         })))
-    }), help ("", "Show what's playing as a desktop notification with the cover");
+    }), needs none, help ("", "Show what's playing as a desktop notification with the cover");
     // Window: also the path MPRIS Raise and a bare second launch take.
     "show"        => act      (|app: &mut Nokkvi| {
         let (task, outcome) = app.show_window();
         Ok((task, json!({ "window": outcome.as_str() })))
-    }), help ("", "Reopen the window from the tray, or flag it when already open");
+    }), needs none, help ("", "Reopen the window from the tray, or flag it when already open");
     // Layout: the same entry point F11, the corner icon and the panel menu use.
+    // `needs window`: closed to the tray, entering would greet the next window.
     "theater"     => act      (|app: &mut Nokkvi| {
-        if app.screen != crate::Screen::Home {
-            return Err(("unavailable", "theater mode needs a logged-in window".to_string()));
-        }
-        // Closed to the tray: entering now would greet the next window.
-        if !app.theater.active && app.main_window_id.is_none() {
-            return Err(("unavailable", "theater mode needs an open window".to_string()));
-        }
         let task = app.toggle_theater();
         Ok((task, json!({ "theater": app.theater.active })))
-    }), help ("", "Toggle Theater Mode (the now-playing layout, like F11)");
+    }), needs window, help ("", "Toggle Theater Mode (the now-playing layout, like F11)");
     // Visualizer: the MilkDrop preset controls the keys and panel menus use.
     // The zoom keys' handler: a step, or a percentage to draw at.
     "zoom"        => act_str ("step", |app: &mut Nokkvi, raw: &str| {
-        if app.screen != crate::Screen::Home {
-            return Err(("unavailable", "the zoom needs a logged-in window".to_string()));
-        }
         let target = parse_zoom(raw, app.ui_scale()).map_err(|message| ("invalid_args", message))?;
         let task = app.zoom_to(target);
         Ok((task, json!({ "scale": nokkvi_data::types::player_settings::ui_scale_percent(app.ui_scale()) })))
-    }), help ("<in|out|reset|N>", "Interface Scale: one zoom step in or out, back to\n100%, or N percent (50 to 200)");
+    }), needs session, help ("<in|out|reset|N>", "Interface Scale: one zoom step in or out, back to\n100%, or N percent (50 to 200)");
     "preset"      => act_str ("action", |app: &mut Nokkvi, raw: &str| {
-        if app.screen != crate::Screen::Home {
-            return Err(("unavailable", "preset controls need a logged-in window".to_string()));
-        }
         let action = crate::update::milkdrop::PresetAction::parse(raw).ok_or_else(|| {
             (
                 "invalid_args",
@@ -912,18 +929,18 @@ panels (pane layouts)");
             )
         })?;
         app.milkdrop_ipc_control(action)
-    }), help ("<action>", "MilkDrop: next, previous, lock, unlock, favorite,\nunfavorite or hide (MilkDrop visualizer mode only)");
+    }), needs session, help ("<action>", "MilkDrop: next, previous, lock, unlock, favorite,\nunfavorite or hide (MilkDrop visualizer mode only)");
     // Saved accounts, on the login screen and the home screen alike. The list
     // is the login screen's and the account switcher's (`AccountsState::rows`),
     // its "password needed" judged against now.
     "accounts"    => act      (|app: &mut Nokkvi| {
         app.accounts.refresh_clock();
         Ok((Task::none(), accounts_json(app)))
-    }), help ("", "Print the saved accounts and the one in use (JSON)");
+    }), needs none, help ("", "Print the saved accounts and the one in use (JSON)");
     // The switch a row click sends, through the same handler, so the verb
     // skips nothing the UI does. The reply names what was started; the
     // outcome lands later (`accounts` reads it).
-    "switch-account" => act_str ("account", |app: &mut Nokkvi, raw: &str| switch_account(app, raw)), help ("<user@server>", "Switch to a saved account, named as `accounts` lists it");
+    "switch-account" => act_str ("account", |app: &mut Nokkvi, raw: &str| switch_account(app, raw)), needs none, help ("<user@server>", "Switch to a saved account, named as `accounts` lists it");
 }
 
 /// The `zoom` verb's argument: `in` / `out` / `reset` (the keys' steps from
@@ -1141,17 +1158,6 @@ fn guard_queue_sync(app: &Nokkvi) -> Result<(), (&'static str, String)> {
         ));
     }
     Ok(())
-}
-
-/// Refuse a verb whose work goes through the backend while nobody is logged
-/// in: `shell_task` would drop it and the reply claim it was done. `verb` leads
-/// the message.
-fn needs_session(app: &Nokkvi, verb: &str) -> Result<(), (&'static str, String)> {
-    if app.screen == Screen::Home {
-        Ok(())
-    } else {
-        Err(("unavailable", format!("{verb} needs a signed-in session")))
-    }
 }
 
 /// Resolve the song id of whatever's currently playing, returning the

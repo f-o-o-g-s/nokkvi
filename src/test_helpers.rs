@@ -300,7 +300,7 @@ pub(crate) fn make_playlist(
 /// the queue pane and Similar results (`sim1`, "Similar One") focused in the
 /// browsing pane: the keyboard steers the Similar tab.
 pub(crate) fn similar_focused_over_a_queue() -> Nokkvi {
-    let mut app = test_app();
+    let mut app = home_app();
     app.current_view = crate::View::Queue;
     app.library.queue_songs = vec![make_queue_song("q1", "Queue Song", "Queue Artist", "Al")];
     app.browsing_panel = Some(crate::views::BrowsingPanel {

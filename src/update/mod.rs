@@ -74,6 +74,7 @@ mod milkdrop_picker;
 pub(crate) mod modals;
 mod mpris;
 mod navigation;
+pub(crate) mod needs;
 mod notifications;
 pub(crate) mod nsp_import;
 pub(crate) mod pane_settings;

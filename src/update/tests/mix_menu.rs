@@ -685,7 +685,7 @@ fn the_verb_reports_whether_a_build_started() {
 
     use super::ipc::drive_on;
 
-    let mut app = test_app();
+    let mut app = crate::test_helpers::home_app();
     app.current_view = crate::View::Albums;
     crate::test_helpers::seed_albums(&mut app, vec![make_album("al1", "Loveless", "MBV")]);
     let resp = drive_on(&mut app, "instant-mix");
@@ -697,7 +697,7 @@ fn the_verb_reports_whether_a_build_started() {
     assert_eq!(resp.data, Some(json!({ "building": false })));
 
     // Nothing focused.
-    let mut app = test_app();
+    let mut app = crate::test_helpers::home_app();
     let resp = drive_on(&mut app, "instant-mix");
     assert_eq!(resp.data, Some(json!({ "building": false })));
 }

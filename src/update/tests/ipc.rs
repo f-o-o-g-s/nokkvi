@@ -39,7 +39,7 @@ fn make_incoming_with_args(
 }
 
 fn drive_with_args(command: &str, args: serde_json::Value) -> IpcResponse {
-    let mut app = test_app();
+    let mut app = home_app();
     let (incoming, rx) = make_incoming_with_args(command, args);
 
     let dispatched = app.update(Message::Ipc(Box::new(incoming)));
@@ -49,10 +49,11 @@ fn drive_with_args(command: &str, args: serde_json::Value) -> IpcResponse {
         .unwrap_or_else(|_| panic!("responder must fire for {command} command"))
 }
 
-/// Drive one verb through the dispatcher and return the response that the
-/// responder receives. Shared by every fire-and-forget verb test.
+/// Drive one verb through the dispatcher, signed in with a window open, and
+/// return the response that the responder receives. Shared by every
+/// fire-and-forget verb test.
 fn drive(command: &str) -> IpcResponse {
-    let mut app = test_app();
+    let mut app = home_app();
     drive_on(&mut app, command)
 }
 
@@ -231,7 +232,7 @@ fn add_to_queue_names_rows_nothing_rates() {
     // but have no star or rating, and the reply used to read `null` for them.
     use crate::test_helpers::{make_genre, make_playlist, seed_genres};
 
-    let mut app = test_app();
+    let mut app = home_app();
     app.current_view = crate::View::Playlists;
     app.library
         .playlists
@@ -239,13 +240,13 @@ fn add_to_queue_names_rows_nothing_rates() {
     let resp = drive_on(&mut app, "add-to-queue");
     assert_eq!(resp.data, Some(json!({ "added": "Road Trip" })), "playlist");
 
-    let mut app = test_app();
+    let mut app = home_app();
     app.current_view = crate::View::Genres;
     seed_genres(&mut app, vec![make_genre("g1", "Ambient")]);
     let resp = drive_on(&mut app, "add-to-queue");
     assert_eq!(resp.data, Some(json!({ "added": "Ambient" })), "genre");
 
-    let mut app = test_app();
+    let mut app = home_app();
     app.current_view = crate::View::Harbour;
     app.settings.harbour_expandable_shelves = true;
     app.harbour.recently_added = vec![crate::test_helpers::make_album("a1", "Added", "Artist")];
@@ -265,7 +266,7 @@ fn add_to_queue_names_rows_nothing_rates() {
     assert_eq!(resp.data, Some(json!({ "added": "Added" })), "harbour item");
 
     // A one-press shelf (the default) names the shelf, as a Random row does.
-    let mut app = test_app();
+    let mut app = home_app();
     app.current_view = crate::View::Harbour;
     app.harbour.recently_added = vec![crate::test_helpers::make_album("a1", "Added", "Artist")];
     let rows = app.harbour_rows();
@@ -340,7 +341,7 @@ fn selection_names_rows_nothing_rates_with_a_null_kind() {
     // null, but the row still has a name (add-to-queue names it too).
     use crate::test_helpers::{make_genre, make_playlist, seed_genres};
 
-    let mut app = test_app();
+    let mut app = home_app();
     app.current_view = crate::View::Playlists;
     app.library
         .playlists
@@ -359,7 +360,7 @@ fn selection_names_rows_nothing_rates_with_a_null_kind() {
         "playlist"
     );
 
-    let mut app = test_app();
+    let mut app = home_app();
     app.current_view = crate::View::Genres;
     seed_genres(&mut app, vec![make_genre("g1", "Ambient")]);
     let data = drive_on(&mut app, "selection").data.expect("a record");
@@ -371,7 +372,7 @@ fn selection_names_rows_nothing_rates_with_a_null_kind() {
 fn add_to_queue_on_a_list_that_adds_nothing_reports_null() {
     // Radios never enqueue (Shift+A toasts "No item selected"), so `null`
     // is the honest reply there.
-    let mut app = test_app();
+    let mut app = home_app();
     app.current_view = crate::View::Radios;
     app.library.radio_stations = vec![nokkvi_data::types::radio_station::RadioStation {
         id: "r1".into(),
@@ -390,7 +391,7 @@ fn add_to_queue_on_a_list_that_adds_nothing_reports_null() {
 fn remove_from_queue_outside_queue_view_errors() {
     // Queue-gated: the centered item only has meaning in the queue view, so the
     // verb errors (rather than silently no-opping) when run elsewhere.
-    let mut app = test_app();
+    let mut app = home_app();
     app.current_view = crate::View::Albums;
     let (incoming, rx) = make_incoming("remove-from-queue");
 
@@ -406,7 +407,7 @@ fn remove_from_queue_outside_queue_view_errors() {
 fn remove_from_queue_in_empty_queue_reports_null() {
     // In the queue view with nothing centered (empty queue), it reports
     // `{"removed": null}` rather than claiming a removal.
-    let mut app = test_app();
+    let mut app = home_app();
     app.current_view = crate::View::Queue;
     let (incoming, rx) = make_incoming("remove-from-queue");
 
@@ -564,7 +565,7 @@ fn theater_is_never_silent_on_a_logged_in_window() {
 
 #[test]
 fn theater_refuses_on_login_screen() {
-    let resp = drive("theater");
+    let resp = drive_on(&mut test_app(), "theater");
     assert!(resp.data.is_none());
     let err = resp.error.expect("login screen refuses theater");
     assert_eq!(err.code, "unavailable");
@@ -1073,7 +1074,7 @@ fn seek_rejects_values_that_are_not_a_finite_number() {
 fn seek_during_radio_returns_unavailable_error_not_a_false_echo() {
     // handle_seek no-ops on radio playback, so the verb must surface an error
     // rather than echo a `{"position": …}` success that never happened.
-    let mut app = test_app();
+    let mut app = home_app();
     app.active_playback = crate::state::ActivePlayback::Radio(crate::state::RadioPlaybackState {
         station: nokkvi_data::types::radio_station::RadioStation {
             id: "r".into(),
@@ -1348,7 +1349,7 @@ fn love_and_rate_after_a_logout_are_refused() {
 #[test]
 fn the_mode_verbs_before_a_login_are_refused() {
     for verb in ["shuffle", "repeat", "consume"] {
-        let err = drive(verb)
+        let err = drive_on(&mut test_app(), verb)
             .error
             .unwrap_or_else(|| panic!("{verb}: the commit has no backend to go to"));
         assert_eq!(err.code, "unavailable", "{verb}");
@@ -1530,7 +1531,7 @@ fn queue_sync_verbs_without_capability_return_unsupported() {
 }
 
 fn app_with_queue_sync_capability() -> crate::Nokkvi {
-    let mut app = test_app();
+    let mut app = home_app();
     app.open_subsonic_extensions = Some(std::iter::once("indexBasedQueue".to_string()).collect());
     app
 }
@@ -1769,7 +1770,7 @@ fn preset_answers_report_the_preset_on_screen_like_status() {
 fn seek_on_a_live_transcode_returns_unavailable() {
     // A song the server transcodes on the fly can't seek; the verb says so
     // rather than echo a position the engine will never reach.
-    let mut app = test_app();
+    let mut app = home_app();
     app.playback.seekable = false;
     for raw in ["42", "+10"] {
         let resp = drive_on_with_args(&mut app, "seek", json!({ "position": raw }));
@@ -1793,7 +1794,7 @@ fn a_refused_seek_says_why_in_the_toasts_words() {
             "Can't seek: your server is choosing this song's format",
         ),
     ] {
-        let mut app = test_app();
+        let mut app = home_app();
         app.playback.seekable = false;
         app.playback.stream.requested_transcode = requested_transcode;
 
@@ -1809,7 +1810,7 @@ fn a_refused_seek_says_why_in_the_toasts_words() {
 fn seek_on_a_transcode_the_engine_reopens_is_dispatched() {
     // With `transcodeOffset` the engine seeks a transcode nokkvi asked for
     // by reopening it at an offset, and reports it seekable: the verb seeks.
-    let mut app = test_app();
+    let mut app = home_app();
     app.playback.seekable = true;
     app.playback.live_transcode = true;
     for (raw, key) in [("42", "position"), ("+10", "offset")] {
@@ -1835,7 +1836,7 @@ fn trawl_verbs_follow_the_key_gate() {
 
     use crate::update::{ipc::key_gate_instead, modals::ActiveModal};
 
-    let mut app = test_app();
+    let mut app = home_app();
     let _ = app.handle_trawl_modal(crate::widgets::trawl_modal::TrawlModalMessage::Open);
     assert_eq!(app.top_modal(), Some(ActiveModal::Trawl));
     let verb_twins = [
@@ -1897,7 +1898,7 @@ fn selection_and_the_add_reply_name_the_highlighted_row() {
     };
 
     // A click two rows below the viewport's centre.
-    let mut app = test_app();
+    let mut app = home_app();
     app.current_view = crate::View::Artists;
     app.library.artists.set_from_vec(artists.clone());
     slot(&mut app, SlotListPageMessage::NavigateDown);
@@ -1915,7 +1916,7 @@ fn selection_and_the_add_reply_name_the_highlighted_row() {
 
     // A find-and-expand pin on row 10 (the viewport sits below it, the
     // target in the top slot), walked up two rows by the arrow keys.
-    let mut app = test_app();
+    let mut app = home_app();
     app.current_view = crate::View::Artists;
     app.library.artists.set_from_vec(artists);
     let list = &mut app.artists_page.common.slot_list;
@@ -2167,7 +2168,7 @@ fn switch_state(app: &Nokkvi) -> (crate::Screen, bool, String, String, bool) {
 
 #[test]
 fn accounts_on_a_fresh_app_lists_none() {
-    let resp = drive("accounts");
+    let resp = drive_on(&mut test_app(), "accounts");
 
     assert!(resp.error.is_none());
     assert_eq!(
