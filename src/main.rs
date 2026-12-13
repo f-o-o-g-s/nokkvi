@@ -560,33 +560,13 @@ impl Default for Nokkvi {
             artist_recs: crate::state::ArtistRecsState::default(),
             album_info: crate::state::AlbumInfoState::default(),
             harbour: crate::state::HarbourState::default(),
-            // Persisted player settings (overridden by PlayerSettingsLoaded).
-            // LivePlayerSettings derives Default, which zeros every scalar
-            // field (view_columns carries the real shipped column defaults
-            // via ViewColumns::default()) — the fields below are
-            // hand-restored to non-zero values so first-launch behavior
-            // (before PlayerSettingsLoaded fires) matches the pre-substruct
-            // shape, and the live controls read from here (volume, SFX
-            // volume, Seek Step) start where a fresh install does. These must
-            // stay in agreement with PersistedPlayerSettings::default(); the
-            // remaining fields intentionally stay at
-            // LivePlayerSettings::default() until PlayerSettingsLoaded
-            // overwrites them from redb.
+            // What a fresh install has, until PlayerSettingsLoaded replaces it
+            // wholesale (`LivePlayerSettings` derives an all-zero `Default`,
+            // which nothing should run on). The Interface Scale is config.toml's,
+            // read before the window opens.
             settings: nokkvi_data::types::player_settings::LivePlayerSettings {
-                scrobbling_enabled: true,
-                scrobble_threshold: 0.50,
-                start_view: "Harbour".to_string(),
-                stable_viewport: true,
-                auto_follow_playing: true,
-                similar_artists_online: true,
-                similar_artists_deezer: true,
-                group_artist_albums: true,
-                volume: 1.0,
-                sfx_volume: 0.68,
-                seek_step_secs: nokkvi_data::types::player_settings::SEEK_STEP_DEFAULT_SECS,
-                // config.toml's factor, read before the window opens.
                 ui_scale: crate::update::startup_ui_scale(),
-                ..nokkvi_data::types::player_settings::LivePlayerSettings::default()
+                ..nokkvi_data::services::settings_tables::shipped_live_settings()
             },
             // UI runtime flags (not persisted)
             start_view_applied: false,
@@ -1592,11 +1572,16 @@ pub fn main() -> iced::Result {
     // explicitly — never lean on the daemon default.
     //
     // The Interface Scale is seeded the same way: iced reads `.scale_factor()`
-    // as it creates the window, before the settings load.
-    if let Ok(Some(settings)) = nokkvi_data::services::toml_settings_io::read_toml_settings() {
-        update::seed_startup_ui_scale(settings.ui_scale);
-        theme::set_font_family(settings.font_family);
-    }
+    // as it creates the window, before the settings load. So is the rest of
+    // the look (rounded corners, row density, the strip, ...): a launch that
+    // lands on the login screen loads no settings until a login, and drew the
+    // atomics' static values there (`theme::apply_settings_look`).
+    let config = nokkvi_data::services::toml_settings_io::read_toml_settings()
+        .ok()
+        .flatten();
+    let startup = nokkvi_data::services::settings::startup_live_settings(config.as_ref());
+    update::seed_startup_ui_scale(startup.ui_scale);
+    theme::apply_settings_look(&startup);
 
     // `.settings()` replaces the whole struct, so it comes before the
     // builders below that fill in fonts and antialiasing.

@@ -129,8 +129,9 @@ pub(super) struct UiModeFlags {
 
 pub(super) static UI_MODE: UiModeFlags = UiModeFlags {
     light_mode: AtomicBool::new(false),
-    // RoundedMode::Off (not the enum's `#[default]`). PlayerSettings load
-    // corrects this to the user's preference on first dump.
+    // What a process holds before `apply_settings_look` runs: the launch
+    // applies config.toml's look over the shipped one before the window
+    // opens, and every settings load applies it again.
     rounded_mode: AtomicU8::new(RoundedMode::Off as u8),
     track_info_display: AtomicU8::new(TrackInfoDisplay::Off as u8),
     strip_in_pane: AtomicBool::new(false),

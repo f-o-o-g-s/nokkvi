@@ -3281,88 +3281,9 @@ impl Nokkvi {
         let config_light_mode = crate::theme_config::load_light_mode_from_config();
         crate::theme::set_light_mode(config_light_mode);
 
-        // Apply rounded mode from persisted settings
-        crate::theme::set_rounded_mode(settings.rounded_mode);
-
-        // Apply nav layout from persisted settings
-        crate::theme::set_nav_layout(settings.nav_layout);
-
-        // Apply nav display mode from persisted settings
-        crate::theme::set_nav_display_mode(settings.nav_display_mode);
-
-        // Apply track info display mode from persisted settings.
-        crate::theme::set_track_info_display(settings.track_info_display);
-
-        // Apply slot row height from persisted settings
-        crate::theme::set_slot_row_height(settings.slot_row_height);
-
-        // Apply opacity gradient from persisted settings
-        crate::theme::set_opacity_gradient(settings.opacity_gradient);
-
-        // Apply slot text links from persisted settings
-        crate::theme::set_slot_text_links(settings.slot_text_links);
-
-        // Apply slot-list scrollbar visibility from persisted settings
-        crate::theme::set_scrollbar_visibility(settings.scrollbar_visibility);
-
-        // Apply icon set from persisted settings
-        crate::theme::set_icon_set(settings.icon_set);
-
-        // Apply horizontal volume mode from persisted settings
-        crate::theme::set_horizontal_volume(settings.horizontal_volume);
-
-        // Apply view-header toolbar auto-hide mode from persisted settings
-        crate::theme::set_autohide_toolbar(settings.autohide_toolbar);
-        // Clamp on load too: a hand-edited config.toml could hold an
-        // out-of-range value that would wrap on the u8 cast (e.g. 256 → 0,
-        // an invisible/unhittable strip). The setter clamps on write; this
-        // guards the read path.
-        crate::theme::set_autohide_toolbar_height_px(settings.autohide_toolbar_height.clamp(
-            nokkvi_data::types::player_settings::AUTOHIDE_TOOLBAR_HEIGHT_MIN,
-            nokkvi_data::types::player_settings::AUTOHIDE_TOOLBAR_HEIGHT_MAX,
-        ) as u8);
-        crate::theme::set_autohide_toolbar_grip(settings.autohide_toolbar_grip);
-        crate::theme::set_autohide_collapsed_appearance(settings.autohide_collapsed_appearance);
-        crate::theme::set_toolbar_style(settings.toolbar_style);
-
-        // Apply mini-player per-control visibility from persisted settings
-        crate::theme::set_mini_player_show_volume(settings.mini_player_show_volume);
-        crate::theme::set_mini_player_show_modes(settings.mini_player_show_modes);
-        crate::theme::set_mini_player_show_artwork(settings.mini_player_show_artwork);
-
-        // Apply the two seek bar looks (normal bar, mini player)
-        crate::theme::set_player_bar_style(settings.player_bar_style);
-        crate::theme::set_seekbar_style(settings.seekbar_style);
-        crate::theme::set_mini_player_seekbar_style(settings.mini_player_seekbar_style);
-
-        // Apply font family from persisted settings
-        crate::theme::set_font_family(settings.font_family.clone());
-
-        // Apply strip field visibility from persisted settings
-        crate::theme::set_strip_show_title(settings.strip_show_title);
-        crate::theme::set_strip_show_artist(settings.strip_show_artist);
-        crate::theme::set_strip_show_album(settings.strip_show_album);
-        crate::theme::set_strip_show_format_info(settings.strip_show_format_info);
-        crate::theme::set_strip_merged_mode(settings.strip_merged_mode);
-        crate::theme::set_strip_click_action(settings.strip_click_action);
-        crate::theme::set_strip_show_labels(settings.strip_show_labels);
-        crate::theme::set_strip_separator(settings.strip_separator);
-
-        // Apply per-view artwork text overlay visibility from persisted settings
-        crate::theme::set_albums_artwork_overlay(settings.albums_artwork_overlay);
-        crate::theme::set_artists_artwork_overlay(settings.artists_artwork_overlay);
-        crate::theme::set_songs_artwork_overlay(settings.songs_artwork_overlay);
-        crate::theme::set_playlists_artwork_overlay(settings.playlists_artwork_overlay);
-
-        // Apply artwork column layout settings from persisted settings
-        crate::theme::set_artwork_column_mode(settings.artwork_column_mode);
-        crate::theme::set_artwork_column_stretch_fit(settings.artwork_column_stretch_fit);
-        crate::theme::set_artwork_cover(settings.artwork_cover);
-        crate::theme::set_cover_pane_fit(settings.cover_pane_fit);
-        crate::theme::set_theater_cover_fit(settings.theater_cover_fit);
-        crate::theme::set_artwork_column_width_pct(settings.artwork_column_width_pct);
-        crate::theme::set_artwork_auto_max_pct(settings.artwork_auto_max_pct);
-        crate::theme::set_artwork_vertical_height_pct(settings.artwork_vertical_height_pct);
+        // Every look flag the settings hold (rounded corners, nav, strip,
+        // artwork column, fonts, ...), the one writer the launch uses too.
+        crate::theme::apply_settings_look(&settings);
 
         // Vertical artwork modes (and Auto's portrait fallback) stack the
         // artwork above the slot list, shrinking the available height and

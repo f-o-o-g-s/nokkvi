@@ -1741,6 +1741,23 @@ impl SettingsManager {
 /// consolidated `apply_toml_columns_tab` covers every column-toggle bool —
 /// including `queue_show_genre` and `songs_show_genre` that the pre-macro
 /// hand-written body silently dropped.
+/// The settings a launch knows before any session: config.toml's
+/// `[settings]` (`config`, when it read) over what a fresh install has,
+/// clamped as a load clamps them. The UI draws its first frames, and the login
+/// screen, with the look these name; redb's copy waits for the login.
+pub fn startup_live_settings(
+    config: Option<&TomlSettings>,
+) -> crate::types::player_settings::LivePlayerSettings {
+    let mut p = crate::types::settings::PersistedPlayerSettings::default();
+    if let Some(ts) = config {
+        apply_toml_settings_to_internal(ts, &mut p);
+    }
+    crate::services::settings_tables::live_from_persisted(
+        &p,
+        &crate::types::visualizer_config::VisualizerConfig::default(),
+    )
+}
+
 fn apply_toml_settings_to_internal(
     ts: &TomlSettings,
     p: &mut crate::types::settings::PersistedPlayerSettings,

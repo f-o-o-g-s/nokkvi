@@ -661,10 +661,8 @@ fn sfx_volume_changed_clamps_above_one() {
 #[test]
 fn crossfade_toggle_flips_state() {
     let mut app = test_app();
-    assert!(
-        !app.settings.crossfade_enabled,
-        "crossfade should default to false"
-    );
+    // A fresh install has it on; start from off.
+    app.settings.crossfade_enabled = false;
 
     let _ = app.handle_toggle_crossfade();
     assert!(

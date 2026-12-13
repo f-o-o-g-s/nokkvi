@@ -10,11 +10,8 @@
 //! is a peer of `info_modal` / `about_modal`, replacing the 4 EQ-modal
 //! fields that previously lived on `WindowState`.
 
-use nokkvi_data::types::{
-    player_settings::{
-        ArtworkResolution, EnterBehavior, LibraryPageSize, LivePlayerSettings, VerboseConfig,
-    },
-    settings::PersistedPlayerSettings,
+use nokkvi_data::types::player_settings::{
+    ArtworkResolution, EnterBehavior, LibraryPageSize, LivePlayerSettings, VerboseConfig,
 };
 
 use crate::test_helpers::*;
@@ -22,100 +19,6 @@ use crate::test_helpers::*;
 // ══════════════════════════════════════════════════════════════════════
 //  LivePlayerSettings substruct — pin shape and load behavior
 // ══════════════════════════════════════════════════════════════════════
-
-#[test]
-fn nokkvi_default_preserves_pre_substruct_field_values() {
-    // Pins the pre-consolidation default values for the 18 mirror fields.
-    //
-    // `LivePlayerSettings` derives `Default`, which zeroes every scalar
-    // field (scrobbling_enabled=false, scrobble_threshold=0.0, start_view="",
-    // stable_viewport=false, auto_follow_playing=false; the nested
-    // view_columns carries real defaults via ViewColumns). Before the
-    // substruct refactor these five were hand-defaulted to non-zero
-    // values on `Nokkvi`. `Nokkvi::default()` now restores them via
-    // struct-update syntax; this test prevents that restoration from
-    // silently disappearing.
-    let app = test_app();
-    let defaults = LivePlayerSettings::default();
-
-    // Five fields hand-restored on Nokkvi (different from derive defaults).
-    assert!(
-        app.settings.scrobbling_enabled,
-        "scrobbling_enabled must default to true"
-    );
-    assert!(
-        (app.settings.scrobble_threshold - 0.50).abs() < f32::EPSILON,
-        "scrobble_threshold must default to 0.50"
-    );
-    assert_eq!(
-        app.settings.start_view, "Harbour",
-        "start_view must default to \"Harbour\""
-    );
-    assert!(
-        app.settings.stable_viewport,
-        "stable_viewport must default to true"
-    );
-    assert!(
-        app.settings.auto_follow_playing,
-        "auto_follow_playing must default to true"
-    );
-
-    // The remaining 13 mirror fields follow LivePlayerSettings::default()
-    // (all bool=false, all empty String/Option=None/Default enum).
-    assert_eq!(
-        app.settings.show_album_artists_only,
-        defaults.show_album_artists_only
-    );
-    assert_eq!(
-        app.settings.suppress_library_refresh_toasts,
-        defaults.suppress_library_refresh_toasts
-    );
-    assert_eq!(app.settings.show_tray_icon, defaults.show_tray_icon);
-    assert_eq!(app.settings.close_to_tray, defaults.close_to_tray);
-    assert_eq!(app.settings.enter_behavior, defaults.enter_behavior);
-    assert_eq!(app.settings.local_music_path, defaults.local_music_path);
-    assert_eq!(app.settings.library_page_size, defaults.library_page_size);
-    assert_eq!(
-        app.settings.default_playlist_id,
-        defaults.default_playlist_id
-    );
-    assert_eq!(
-        app.settings.default_playlist_name,
-        defaults.default_playlist_name
-    );
-    assert_eq!(
-        app.settings.quick_add_to_playlist,
-        defaults.quick_add_to_playlist
-    );
-    assert_eq!(
-        app.settings.queue_show_default_playlist,
-        defaults.queue_show_default_playlist
-    );
-    assert_eq!(app.settings.verbose_config, defaults.verbose_config);
-    assert_eq!(app.settings.artwork_resolution, defaults.artwork_resolution);
-}
-
-#[test]
-fn nokkvi_default_overrides_match_persisted_defaults() {
-    // Cross-struct agreement pin: the five fields `Nokkvi::default()`
-    // hand-restores (see src/main.rs) must equal `PersistedPlayerSettings`'s
-    // shipped defaults. These are the only fields where Live::default() and
-    // Persisted::default() are designed to match — the rest stay all-zero on
-    // first launch until `PlayerSettingsLoaded` overwrites them. If a future
-    // defaults retune desyncs main.rs from the persisted side, this fails.
-    //
-    // Complements `nokkvi_default_preserves_pre_substruct_field_values`: that
-    // test pins the literal values; this one pins agreement with the source of
-    // truth so the two can't silently drift apart.
-    let app = test_app();
-    let p = PersistedPlayerSettings::default();
-
-    assert_eq!(app.settings.scrobbling_enabled, p.scrobbling_enabled);
-    assert!((app.settings.scrobble_threshold - p.scrobble_threshold as f32).abs() < f32::EPSILON);
-    assert_eq!(app.settings.start_view, p.start_view);
-    assert_eq!(app.settings.stable_viewport, p.stable_viewport);
-    assert_eq!(app.settings.auto_follow_playing, p.auto_follow_playing);
-}
 
 #[test]
 fn handle_player_settings_loaded_replaces_settings_substruct() {
@@ -334,42 +237,6 @@ fn nokkvi_has_eq_modal_sibling_field() {
     let _: iced::keyboard::Modifiers = app.window.keyboard_modifiers;
 }
 
-#[test]
-fn live_controls_start_at_their_persisted_defaults() {
-    // Volume, SFX and Seek Step are read straight from `settings` before
-    // `PlayerSettingsLoaded` lands, so they start at the persisted defaults
-    // rather than `LivePlayerSettings`' all-zero derive.
-    let app = test_app();
-    let persisted = PersistedPlayerSettings::default();
-    assert!((f64::from(app.settings.volume) - persisted.volume).abs() < 1e-6);
-    assert!((f64::from(app.settings.sfx_volume) - persisted.sfx_volume).abs() < 1e-6);
-    assert_eq!(
-        app.settings.sound_effects_enabled,
-        persisted.sound_effects_enabled
-    );
-    assert_eq!(app.settings.seek_step_secs, persisted.seek_step_secs);
-    assert_eq!(app.settings.lyrics_mode, persisted.lyrics_mode);
-    assert_eq!(
-        app.settings.similar_artists_online,
-        persisted.similar_artists_online
-    );
-    assert_eq!(
-        app.settings.similar_artists_deezer,
-        persisted.similar_artists_deezer
-    );
-    assert_eq!(
-        app.settings.group_artist_albums,
-        persisted.group_artist_albums
-    );
-    // The Streaming Quality rows read Original / 128 kbps until the load,
-    // like a fresh install.
-    assert_eq!(app.settings.stream_format, persisted.stream_format);
-    assert_eq!(
-        app.settings.stream_max_bitrate,
-        persisted.stream_max_bitrate
-    );
-}
-
 /// The Interface rows read their values back from the theme atomics, and only
 /// `handle_player_settings_loaded` fills those on a load: a field it forgets
 /// to apply leaves its row (and the look it controls) on the old value while
@@ -377,19 +244,13 @@ fn live_controls_start_at_their_persisted_defaults() {
 /// Interface field, and checks the rows against each.
 #[test]
 fn every_interface_field_is_applied_on_settings_load() {
-    use nokkvi_data::{
-        services::settings_tables::{
-            dump_columns_tab_player_settings, dump_general_tab_player_settings,
-            dump_interface_tab_player_settings, dump_playback_tab_player_settings,
+    use nokkvi_data::types::{
+        player_settings::{
+            ArtworkColumnMode, ArtworkCover, ArtworkStretchFit, CollapsedAppearance, IconSet,
+            NavDisplayMode, NavLayout, ScrollbarVisibility, SeekbarStyle, SlotRowHeight,
+            StripClickAction, StripSeparator, TheaterControls, ToolbarStyle, TrackInfoDisplay,
         },
-        types::{
-            player_settings::{
-                ArtworkColumnMode, ArtworkCover, ArtworkStretchFit, CollapsedAppearance, IconSet,
-                NavDisplayMode, NavLayout, ScrollbarVisibility, SeekbarStyle, SlotRowHeight,
-                StripClickAction, StripSeparator, TheaterControls, ToolbarStyle, TrackInfoDisplay,
-            },
-            settings_data::InterfaceSettingsData,
-        },
+        settings_data::InterfaceSettingsData,
     };
 
     // `font_family` is a process-wide font other tests draw with, so both
@@ -398,12 +259,7 @@ fn every_interface_field_is_applied_on_settings_load() {
     const SAME_IN_BOTH: &[&str] = &["font_family"];
 
     // The shipped defaults, as a fresh install loads them.
-    let persisted = PersistedPlayerSettings::default();
-    let mut shipped = LivePlayerSettings::default();
-    dump_general_tab_player_settings(&persisted, &mut shipped);
-    dump_interface_tab_player_settings(&persisted, &mut shipped);
-    dump_playback_tab_player_settings(&persisted, &mut shipped);
-    dump_columns_tab_player_settings(&persisted, &mut shipped);
+    let shipped = nokkvi_data::services::settings_tables::shipped_live_settings();
 
     let changed = LivePlayerSettings {
         nav_layout: NavLayout::Side,
@@ -497,4 +353,55 @@ fn debug_fields(pretty: &str) -> Vec<(String, String)> {
         .filter_map(|line| line.trim().split_once(": "))
         .map(|(field, value)| (field.to_owned(), value.to_owned()))
         .collect()
+}
+
+/// Until the first load the app runs on what a fresh install has, every
+/// field (ui_scale is config.toml's, read at launch: 100% in tests). It used
+/// to start from `LivePlayerSettings`' all-zero derive with a few fields
+/// restored by hand.
+#[test]
+fn the_app_starts_from_the_shipped_settings() {
+    let app = test_app();
+    let shipped = nokkvi_data::services::settings_tables::shipped_live_settings();
+    assert_eq!(format!("{:?}", app.settings), format!("{shipped:?}"));
+}
+
+/// A launch draws the look config.toml names from its first frame, and what a
+/// fresh install has where the file names nothing, before any login. The
+/// atomics' static values drew a launch that landed on the login screen with
+/// square corners and the old row density until the first login.
+#[test]
+fn a_launch_draws_the_look_config_toml_names_before_any_login() {
+    use nokkvi_data::{
+        services::settings::startup_live_settings,
+        types::{
+            player_settings::{RoundedMode, SlotRowHeight, TrackInfoDisplay},
+            toml_settings::TomlSettings,
+        },
+    };
+
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let config = TomlSettings {
+        rounded_mode: RoundedMode::Off,
+        slot_row_height: SlotRowHeight::Spacious,
+        ..TomlSettings::default()
+    };
+    crate::theme::apply_settings_look(&startup_live_settings(Some(&config)));
+    assert_eq!(crate::theme::rounded_mode(), RoundedMode::Off);
+    assert_eq!(
+        crate::theme::slot_row_height_variant(),
+        SlotRowHeight::Spacious
+    );
+
+    crate::theme::apply_settings_look(&startup_live_settings(None));
+    assert_eq!(crate::theme::rounded_mode(), RoundedMode::On);
+    assert_eq!(
+        crate::theme::slot_row_height_variant(),
+        SlotRowHeight::Compact
+    );
+    assert!(crate::theme::strip_merged_mode());
+    assert_eq!(
+        crate::theme::track_info_display(),
+        TrackInfoDisplay::PlayerBarAbove
+    );
 }

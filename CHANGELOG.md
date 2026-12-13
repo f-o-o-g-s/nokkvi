@@ -46,6 +46,7 @@ All notable changes to this project will be documented in this file.
 - Play after stopping a station starts the station again, instead of a queue song under the station's name.
 - Space after stopping a station with an empty queue starts the station again instead of saying the queue is empty.
 - Reset to Default on Row Density, Merged Mode and Suppress Library Refresh Toasts gives the value a fresh install starts with.
+- The login screen at launch draws your rounded corners, row density and the rest of your look instead of square corners.
 
 ### Removed
 
