@@ -232,8 +232,8 @@ pub(crate) fn set_strip_or_mini(mode: TrackInfoDisplay) {
 }
 
 /// Whether a pane of the layout draws the metadata strip right now (the
-/// Metadata Strip panel, ui-layout.md). The strip is drawn in one place, so
-/// while this is set no bar carries it, whatever the strip mode says: the
+/// Metadata Strip panel, ui-layout-bars.md). The strip is drawn in one place,
+/// so while this is set no bar carries it, whatever the strip mode says: the
 /// three predicates below all answer "no strip here", and the bars' heights
 /// follow them.
 #[inline]
@@ -431,8 +431,8 @@ pub(crate) fn set_nav_layout(layout: NavLayout) {
 }
 
 /// Whether a pane of the pane layout draws the navigation right now (its
-/// Navigation panel is on screen, ui-layout.md). The navigation is drawn in
-/// one place, so the top bar and the sidebar are then gone whatever the Nav
+/// Navigation panel is on screen, ui-layout-bars.md). The navigation is drawn
+/// in one place, so the top bar and the sidebar are then gone whatever the Nav
 /// Layout setting says: `is_top_nav()` and `is_side_nav()` answer no and
 /// `is_none_nav()` yes, and everything built on them follows.
 #[inline]
