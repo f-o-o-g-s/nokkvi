@@ -365,3 +365,59 @@ fn centring_artists_tells_two_artists_of_one_name_apart() {
 
     assert_eq!(app.artists_page.common.slot_list.viewport_offset, 9);
 }
+
+// ============================================================================
+// The tracker is the scrobbler's own
+// ============================================================================
+
+/// `ScrobbleState::tracked_song_id` keeps the last queue song while a station
+/// plays and through a logout, which the scrobbler needs and a feature that
+/// names the playing item must not see. Outside the scrobbler (its state, its
+/// handlers, private mode's hiding of the tracked play, and the tick that
+/// feeds it) the playing item is read through `Nokkvi::playing()`, the queue's
+/// own song through `Nokkvi::queue_song()`: six fixes through 2026-12-01 were
+/// a reader that took the tracker for "what plays".
+#[test]
+fn the_tracked_song_is_the_scrobblers_own() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let tests = src.join("update").join("tests");
+    let scrobblers = [
+        src.join("state").join("scrobble.rs"),
+        src.join("update").join("scrobbling.rs"),
+        src.join("update").join("private_mode.rs"),
+        src.join("update").join("playback.rs"),
+        src.join("update").join("components").join("playing.rs"),
+    ];
+    let mut stray = Vec::new();
+    let mut dirs = vec![src.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path != tests {
+                    dirs.push(path);
+                }
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "rs") || scrobblers.contains(&path) {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (i, line) in text.lines().enumerate() {
+                let code = line.trim_start();
+                if !code.starts_with("//") && code.contains("tracked_song_id") {
+                    stray.push(format!(
+                        "{}:{}",
+                        path.strip_prefix(&src).unwrap().display(),
+                        i + 1
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        stray.is_empty(),
+        "read what plays through Nokkvi::playing() (or the queue's song through \
+         Nokkvi::queue_song()), not the scrobble tracker: {stray:?}"
+    );
+}
