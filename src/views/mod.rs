@@ -147,12 +147,15 @@ pub(crate) trait ViewPage {
 // CommonViewAction — shared action variants across all slot-list-based views
 // ============================================================================
 
-/// Actions common to all slot-list-based views (except Queue, which has custom sort logic).
-///
-/// Each view's `Action` enum can classify itself into one of these variants,
-/// allowing `Nokkvi::handle_common_view_action` to dispatch them generically
-/// instead of repeating the same match arms in every handler.
-pub(crate) enum CommonViewAction {
+/// Actions common to the library views (Albums, Artists, Genres, Playlists,
+/// Songs): each carries them as `XAction::Common(CommonViewAction)`, and
+/// `Nokkvi::handle_common_view_action` runs them. Carried, not classified:
+/// until 2026-12-13 a macro mapped each view's own variants here and sent
+/// any it wasn't told about to a catch-all, where a common variant left off
+/// its list did nothing. (The Queue and Radios sort and search their own
+/// way.)
+#[derive(Debug, Clone)]
+pub enum CommonViewAction {
     /// Search text changed — triggers a reload of the view's data.
     SearchChanged,
     /// Sort mode changed — persists the new sort mode and triggers a reload.
@@ -176,10 +179,24 @@ pub(crate) enum CommonViewAction {
     /// filter set. Dispatched by genre-text clicks in Songs/Albums/Queue
     /// dynamic columns when the user has chosen Genre sort.
     NavigateAndExpandGenre(String),
-    /// No action — the view's update produced no effect.
-    None,
-    /// The action is view-specific and not handled generically.
-    ViewSpecific,
+}
+
+impl CommonViewAction {
+    /// A search, sort or refresh: it reloads the list, so it supersedes an
+    /// in-flight find-and-expand chain in the views that run one.
+    pub(crate) fn reloads(&self) -> bool {
+        match self {
+            Self::SearchChanged
+            | Self::SortModeChanged(_)
+            | Self::SortOrderChanged(_)
+            | Self::RefreshViewData => true,
+            Self::CenterOnPlaying
+            | Self::NavigateAndFilter(..)
+            | Self::NavigateAndExpandAlbum(_)
+            | Self::NavigateAndExpandArtist(_)
+            | Self::NavigateAndExpandGenre(_) => false,
+        }
+    }
 }
 
 /// The library artist a row names, by id and display name: what a row
@@ -204,14 +221,6 @@ impl ArtistRef {
     pub(crate) fn of_song(artist_id: Option<&String>, artist: &str) -> Self {
         Self::new(artist_id.cloned().unwrap_or_default(), artist)
     }
-}
-
-/// Trait for Action enums that can classify themselves as a `CommonViewAction`.
-///
-/// Implement this on each view's Action enum to enable generic handling of
-/// SearchChanged, SortModeChanged, SortOrderChanged, and None.
-pub(crate) trait HasCommonAction {
-    fn as_common(&self) -> CommonViewAction;
 }
 
 // (impl_view_page! macro removed — each view now has an explicit ViewPage impl)
@@ -269,9 +278,9 @@ pub(crate) trait HasCommonAction {
 ///     expand_center: AlbumsMessage::ExpandCenter => AlbumsAction::ExpandAlbum,
 ///     collapse: AlbumsMessage::CollapseExpansion,
 ///     children_loaded: AlbumsMessage::TracksLoaded => |id, tracks| tracks,
-///     sort_selected: AlbumsMessage::SortModeSelected => AlbumsAction::SortModeChanged,
-///     toggle_sort: AlbumsMessage::ToggleSortOrder => AlbumsAction::SortOrderChanged,
-///     search_changed: AlbumsMessage::SearchQueryChanged => AlbumsAction::SearchChanged,
+///     sort_selected: AlbumsMessage::SortModeSelected,
+///     toggle_sort: AlbumsMessage::ToggleSortOrder,
+///     search_changed: AlbumsMessage::SearchQueryChanged,
 ///     search_focused: AlbumsMessage::SearchFocused,
 ///     slot_list: AlbumsMessage::SlotList,
 ///     on_center: |center| …,
@@ -279,8 +288,8 @@ pub(crate) trait HasCommonAction {
 ///     batch: |rows| rows.filter_map(|row| self.menu_row(row).batch_item()).collect(),
 ///     play_selection: AlbumsAction::PlaySelection,
 ///     row: AlbumsAction::Row,
-///     refresh: AlbumsAction::RefreshViewData,
-///     center_on_playing: AlbumsAction::CenterOnPlaying,
+///     common: AlbumsAction::Common,
+///     center_on_playing: AlbumsAction::Common(CommonViewAction::CenterOnPlaying),
 ///     none: AlbumsAction::None,
 /// ) {
 ///     Ok(handled) => handled,
@@ -298,9 +307,9 @@ macro_rules! impl_expansion_update {
         expand_center: $expand_msg:path => $expand_action:expr,
         collapse: $collapse_msg:path,
         children_loaded: $children_msg:path => |$loaded_id:ident, $loaded:ident| $children:expr,
-        sort_selected: $sort_msg:path => $sort_action:expr,
-        toggle_sort: $toggle_msg:path => $sort_order_action:expr,
-        search_changed: $search_msg:path => $search_action:expr,
+        sort_selected: $sort_msg:path,
+        toggle_sort: $toggle_msg:path,
+        search_changed: $search_msg:path,
         search_focused: $focus_msg:path,
         slot_list: $slot_list:path,
         on_center: |$center:ident| $on_center:expr,
@@ -308,7 +317,7 @@ macro_rules! impl_expansion_update {
         batch: |$batch_rows:ident| $batch:expr,
         play_selection: $play_selection:path,
         row: $row_action:path,
-        refresh: $refresh_action:expr,
+        common: $common_action:path,
         center_on_playing: $center_on_playing_action:expr,
         none: $action_none:expr $(,)?
     ) => {{
@@ -352,19 +361,30 @@ macro_rules! impl_expansion_update {
                 // ── Sort / search ──────────────────────────────────────
                 Slot::SortModeSelected(sort_mode) => {
                     match $self.expansion.handle_sort_mode_selected(sort_mode, &mut $self.common) {
-                        Some(vt) => (Task::none(), $sort_action(vt)),
+                        Some(vt) => (
+                            Task::none(),
+                            $common_action($crate::views::CommonViewAction::SortModeChanged(vt)),
+                        ),
                         None => (Task::none(), $action_none),
                     }
                 }
                 Slot::ToggleSortOrder => {
                     match $self.expansion.handle_toggle_sort_order(&mut $self.common) {
-                        Some(ascending) => (Task::none(), $sort_order_action(ascending)),
+                        Some(ascending) => (
+                            Task::none(),
+                            $common_action($crate::views::CommonViewAction::SortOrderChanged(
+                                ascending,
+                            )),
+                        ),
                         None => (Task::none(), $action_none),
                     }
                 }
                 Slot::SearchQueryChanged(query) => {
                     match $self.expansion.handle_search_query_changed(query, $total_items, &mut $self.common) {
-                        Some(q) => (Task::none(), $search_action(q)),
+                        Some(_) => (
+                            Task::none(),
+                            $common_action($crate::views::CommonViewAction::SearchChanged),
+                        ),
                         None => (Task::none(), $action_none),
                     }
                 }
@@ -451,7 +471,10 @@ macro_rules! impl_expansion_update {
                         (Task::none(), $row_action($crate::views::RowAction::AddToQueue($batch)))
                     }
                 }
-                Slot::RefreshViewData => (Task::none(), $refresh_action),
+                Slot::RefreshViewData => (
+                    Task::none(),
+                    $common_action($crate::views::CommonViewAction::RefreshViewData),
+                ),
                 Slot::CenterOnPlaying => (Task::none(), $center_on_playing_action),
 
                 // ── Hover / toolbar reveal ─────────────────────────────
@@ -662,90 +685,6 @@ macro_rules! define_view_columns {
 pub(crate) use define_view_columns;
 
 // ============================================================================
-// impl_has_common_action! macro — implements `HasCommonAction` for a view's
-// Action enum. Bakes in the always-present arms (SearchChanged,
-// SortModeChanged, SortOrderChanged, RefreshViewData, NavigateAndFilter, None,
-// catch-all `_ => ViewSpecific`) and accepts a declarative list of
-// `NavigateAndExpand*` variants the enum carries. Pass `, no_center` to skip
-// the `CenterOnPlaying` arm for views (e.g. Playlists) without that variant.
-// ============================================================================
-
-/// Implement `HasCommonAction` for a view's Action enum.
-///
-/// The always-present arms (SearchChanged, SortModeChanged, SortOrderChanged,
-/// RefreshViewData, NavigateAndFilter, None, plus a catch-all
-/// `_ => ViewSpecific`) are emitted unconditionally. `CenterOnPlaying` is
-/// emitted by default; pass `, no_center` to skip it. Pass `, no_navigate_filter`
-/// to skip the `NavigateAndFilter` arm and the variadic `NavigateAndExpand*`
-/// list (for views like Radios that have neither). The variadic list adds one
-/// match arm per `NavigateAndExpand*` variant the action carries — each such
-/// variant must follow the `Variant(String)` shape and have a matching variant
-/// on `CommonViewAction`.
-///
-/// # Usage
-/// ```ignore
-/// impl_has_common_action!(GenresAction { NavigateAndExpandArtist, NavigateAndExpandAlbum });
-/// impl_has_common_action!(PlaylistsAction, no_center { NavigateAndExpandArtist });
-/// impl_has_common_action!(RadiosAction, no_navigate_filter);
-/// ```
-macro_rules! impl_has_common_action {
-    ($action:ident { $( $variant:ident ),* $(,)? }) => {
-        impl $crate::views::HasCommonAction for $action {
-            fn as_common(&self) -> $crate::views::CommonViewAction {
-                match self {
-                    Self::SearchChanged(_) => $crate::views::CommonViewAction::SearchChanged,
-                    Self::SortModeChanged(m) => $crate::views::CommonViewAction::SortModeChanged(*m),
-                    Self::SortOrderChanged(a) => $crate::views::CommonViewAction::SortOrderChanged(*a),
-                    Self::RefreshViewData => $crate::views::CommonViewAction::RefreshViewData,
-                    Self::CenterOnPlaying => $crate::views::CommonViewAction::CenterOnPlaying,
-                    Self::NavigateAndFilter(v, f) => {
-                        $crate::views::CommonViewAction::NavigateAndFilter(*v, f.clone())
-                    }
-                    $( Self::$variant(id) => $crate::views::CommonViewAction::$variant(id.clone()), )*
-                    Self::None => $crate::views::CommonViewAction::None,
-                    _ => $crate::views::CommonViewAction::ViewSpecific,
-                }
-            }
-        }
-    };
-    ($action:ident, no_center { $( $variant:ident ),* $(,)? }) => {
-        impl $crate::views::HasCommonAction for $action {
-            fn as_common(&self) -> $crate::views::CommonViewAction {
-                match self {
-                    Self::SearchChanged(_) => $crate::views::CommonViewAction::SearchChanged,
-                    Self::SortModeChanged(m) => $crate::views::CommonViewAction::SortModeChanged(*m),
-                    Self::SortOrderChanged(a) => $crate::views::CommonViewAction::SortOrderChanged(*a),
-                    Self::RefreshViewData => $crate::views::CommonViewAction::RefreshViewData,
-                    Self::NavigateAndFilter(v, f) => {
-                        $crate::views::CommonViewAction::NavigateAndFilter(*v, f.clone())
-                    }
-                    $( Self::$variant(id) => $crate::views::CommonViewAction::$variant(id.clone()), )*
-                    Self::None => $crate::views::CommonViewAction::None,
-                    _ => $crate::views::CommonViewAction::ViewSpecific,
-                }
-            }
-        }
-    };
-    ($action:ident, no_navigate_filter) => {
-        impl $crate::views::HasCommonAction for $action {
-            fn as_common(&self) -> $crate::views::CommonViewAction {
-                match self {
-                    Self::SearchChanged(_) => $crate::views::CommonViewAction::SearchChanged,
-                    Self::SortModeChanged(m) => $crate::views::CommonViewAction::SortModeChanged(*m),
-                    Self::SortOrderChanged(a) => $crate::views::CommonViewAction::SortOrderChanged(*a),
-                    Self::RefreshViewData => $crate::views::CommonViewAction::RefreshViewData,
-                    Self::CenterOnPlaying => $crate::views::CommonViewAction::CenterOnPlaying,
-                    Self::None => $crate::views::CommonViewAction::None,
-                    _ => $crate::views::CommonViewAction::ViewSpecific,
-                }
-            }
-        }
-    };
-}
-
-pub(crate) use impl_has_common_action;
-
-// ============================================================================
 // Shared ViewData fragments — small reusable bundles of fields that recur
 // across multiple `*ViewData<'a>` structs.
 // ============================================================================
@@ -943,8 +882,7 @@ mod cover_tests {
 #[cfg(test)]
 #[expect(
     unreachable_pub,
-    dead_code,
-    reason = "the test expands define_view_columns!, whose pub items it doesn't all use"
+    reason = "the test expands define_view_columns!, whose items are pub"
 )]
 mod tests {
     use super::*;
@@ -997,89 +935,6 @@ mod tests {
                 (TestColumn::BazQux, "Baz Qux", true),
             ]
         );
-    }
-
-    #[derive(Debug, Clone)]
-    enum TestAction {
-        SearchChanged(String),
-        SortModeChanged(crate::widgets::view_header::SortMode),
-        SortOrderChanged(bool),
-        RefreshViewData,
-        CenterOnPlaying,
-        NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter),
-        NavigateAndExpandArtist(String),
-        ViewSpecificDoNotMatch,
-        None,
-    }
-
-    impl_has_common_action!(TestAction {
-        NavigateAndExpandArtist
-    });
-
-    #[test]
-    fn has_common_action_search_changed_maps() {
-        let a = TestAction::SearchChanged("q".to_string());
-        assert!(matches!(a.as_common(), CommonViewAction::SearchChanged));
-    }
-
-    #[test]
-    fn has_common_action_center_on_playing_maps_when_present() {
-        let a = TestAction::CenterOnPlaying;
-        assert!(matches!(a.as_common(), CommonViewAction::CenterOnPlaying));
-    }
-
-    #[test]
-    fn has_common_action_navigate_and_expand_artist_maps_with_id() {
-        let a = TestAction::NavigateAndExpandArtist("artist-id".to_string());
-        match a.as_common() {
-            CommonViewAction::NavigateAndExpandArtist(id) => assert_eq!(id, "artist-id"),
-            _ => panic!("expected NavigateAndExpandArtist"),
-        }
-    }
-
-    #[test]
-    fn has_common_action_unknown_variant_falls_through_to_view_specific() {
-        let a = TestAction::ViewSpecificDoNotMatch;
-        assert!(matches!(a.as_common(), CommonViewAction::ViewSpecific));
-    }
-
-    #[test]
-    fn has_common_action_none_maps() {
-        let a = TestAction::None;
-        assert!(matches!(a.as_common(), CommonViewAction::None));
-    }
-
-    #[derive(Debug, Clone)]
-    enum TestActionNoCenter {
-        SearchChanged(String),
-        SortModeChanged(crate::widgets::view_header::SortMode),
-        SortOrderChanged(bool),
-        RefreshViewData,
-        NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter),
-        NavigateAndExpandArtist(String),
-        ViewSpecificDoNotMatch,
-        None,
-    }
-
-    impl_has_common_action!(
-        TestActionNoCenter,
-        no_center {
-            NavigateAndExpandArtist
-        }
-    );
-
-    #[test]
-    fn has_common_action_no_center_compiles_and_maps_basics() {
-        let a = TestActionNoCenter::SearchChanged("q".to_string());
-        assert!(matches!(a.as_common(), CommonViewAction::SearchChanged));
-        let b = TestActionNoCenter::None;
-        assert!(matches!(b.as_common(), CommonViewAction::None));
-    }
-
-    #[test]
-    fn has_common_action_no_center_falls_through_for_view_specific() {
-        let a = TestActionNoCenter::ViewSpecificDoNotMatch;
-        assert!(matches!(a.as_common(), CommonViewAction::ViewSpecific));
     }
 
     // ========================================================================

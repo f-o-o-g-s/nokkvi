@@ -17,7 +17,7 @@ use crate::{
         PagedLoad, Reload, SongsTarget,
         components::{ReplaceWith, RowItems},
     },
-    views::{self, HasCommonAction, SongsAction},
+    views::{self, SongsAction},
 };
 
 impl Nokkvi {
@@ -265,19 +265,17 @@ impl Nokkvi {
         }
         let (cmd, action) = self.songs_page.update(msg, &self.library.songs);
 
-        // Handle common actions (SearchChanged, SortModeChanged, SortOrderChanged)
-        if let Some(task) = self.handle_common_view_action(
-            action.as_common(),
-            Message::LoadSongs,
-            "persist_songs_prefs",
-            self.songs_page.common.current_sort_mode,
-            self.songs_page.common.sort_ascending,
-            |shell, vt, asc| async move { shell.settings().set_songs_prefs(vt, asc).await },
-        ) {
-            return task;
-        }
-
         match action {
+            SongsAction::Common(common) => {
+                return self.handle_common_view_action(
+                    common,
+                    Message::LoadSongs,
+                    "persist_songs_prefs",
+                    self.songs_page.common.current_sort_mode,
+                    self.songs_page.common.sort_ascending,
+                    |shell, vt, asc| async move { shell.settings().set_songs_prefs(vt, asc).await },
+                );
+            }
             SongsAction::PlaySongFromIndex(index, force) => {
                 // A stale index plays nothing, so it must not leave radio mode.
                 let Some(song) = self.library.songs.get(index) else {
@@ -345,18 +343,7 @@ impl Nokkvi {
             SongsAction::ColumnVisibilityChanged(col, value) => {
                 return self.persist_column_visibility(col, value);
             }
-            // Common actions: `handle_common_view_action` above returned early for
-            // each of these. `None` has nothing to do.
-            SongsAction::SearchChanged(_)
-            | SongsAction::SortModeChanged(_)
-            | SongsAction::SortOrderChanged(_)
-            | SongsAction::RefreshViewData
-            | SongsAction::CenterOnPlaying
-            | SongsAction::NavigateAndFilter(..)
-            | SongsAction::NavigateAndExpandAlbum(_)
-            | SongsAction::NavigateAndExpandArtist(_)
-            | SongsAction::NavigateAndExpandGenre(_)
-            | SongsAction::None => {}
+            SongsAction::None => {}
         }
 
         cmd.map(Message::Songs)

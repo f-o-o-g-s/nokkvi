@@ -11,6 +11,7 @@ use nokkvi_data::{
 
 use super::{
     super::{
+        CommonViewAction,
         expansion::SlotListEntry,
         row_menu::{MenuRow, SongRow, row_action},
     },
@@ -71,9 +72,9 @@ impl AlbumsPage {
             expand_center: AlbumsMessage::ExpandCenter => AlbumsAction::ExpandAlbum,
             collapse: AlbumsMessage::CollapseExpansion,
             children_loaded: AlbumsMessage::TracksLoaded => |id, tracks| tracks,
-            sort_selected: AlbumsMessage::SortModeSelected => AlbumsAction::SortModeChanged,
-            toggle_sort: AlbumsMessage::ToggleSortOrder => AlbumsAction::SortOrderChanged,
-            search_changed: AlbumsMessage::SearchQueryChanged => AlbumsAction::SearchChanged,
+            sort_selected: AlbumsMessage::SortModeSelected,
+            toggle_sort: AlbumsMessage::ToggleSortOrder,
+            search_changed: AlbumsMessage::SearchQueryChanged,
             search_focused: AlbumsMessage::SearchFocused,
             slot_list: AlbumsMessage::SlotList,
             on_center: |center| center.map_or(AlbumsAction::None, |idx| {
@@ -94,8 +95,8 @@ impl AlbumsPage {
             batch: |rows| rows.filter_map(|row| self.menu_row(row).batch_item()).collect(),
             play_selection: AlbumsAction::PlaySelection,
             row: AlbumsAction::Row,
-            refresh: AlbumsAction::RefreshViewData,
-            center_on_playing: AlbumsAction::CenterOnPlaying,
+            common: AlbumsAction::Common,
+            center_on_playing: AlbumsAction::Common(CommonViewAction::CenterOnPlaying),
             none: AlbumsAction::None,
         ) {
             Ok(handled) => handled,
@@ -191,15 +192,15 @@ impl AlbumsPage {
                     self.context_menu_action(clicked_idx, entry, albums),
                 ),
                 AlbumsMessage::NavigateAndFilter(view, filter) => {
-                    (Task::none(), AlbumsAction::NavigateAndFilter(view, filter))
+                    (Task::none(), AlbumsAction::Common(CommonViewAction::NavigateAndFilter(view, filter)))
                 }
                 AlbumsMessage::NavigateAndExpandArtist(artist_id) => (
                     Task::none(),
-                    AlbumsAction::NavigateAndExpandArtist(artist_id),
+                    AlbumsAction::Common(CommonViewAction::NavigateAndExpandArtist(artist_id)),
                 ),
                 AlbumsMessage::NavigateAndExpandGenre(genre_name) => (
                     Task::none(),
-                    AlbumsAction::NavigateAndExpandGenre(genre_name),
+                    AlbumsAction::Common(CommonViewAction::NavigateAndExpandGenre(genre_name)),
                 ),
                 AlbumsMessage::ToggleColumnVisible(col) => {
                     let new_value = self.column_visibility.toggle(col);
@@ -246,7 +247,10 @@ mod tests {
             &empty_albums,
         );
 
-        assert!(matches!(action, AlbumsAction::CenterOnPlaying));
+        assert!(matches!(
+            action,
+            AlbumsAction::Common(CommonViewAction::CenterOnPlaying)
+        ));
     }
 
     #[test]

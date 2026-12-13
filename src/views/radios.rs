@@ -144,8 +144,6 @@ pub enum RadiosAction {
     None,
 }
 
-crate::views::impl_has_common_action!(RadiosAction, no_navigate_filter);
-
 // ============================================================================
 // Default / Constructor
 // ============================================================================

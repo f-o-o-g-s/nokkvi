@@ -901,7 +901,10 @@ fn songs_page_navigate_and_filter_returns_action() {
         &[],
     );
     match action {
-        crate::views::SongsAction::NavigateAndFilter(v, f) => {
+        crate::views::SongsAction::Common(crate::views::CommonViewAction::NavigateAndFilter(
+            v,
+            f,
+        )) => {
             assert_eq!(v, View::Artists);
             assert!(matches!(
                 f,
@@ -927,7 +930,10 @@ fn albums_page_navigate_and_filter_returns_action() {
         &[],
     );
     match action {
-        crate::views::AlbumsAction::NavigateAndFilter(v, f) => {
+        crate::views::AlbumsAction::Common(crate::views::CommonViewAction::NavigateAndFilter(
+            v,
+            f,
+        )) => {
             assert_eq!(v, View::Songs);
             assert!(matches!(
                 f,
@@ -953,7 +959,10 @@ fn artists_page_navigate_and_filter_returns_action() {
         &[],
     );
     match action {
-        crate::views::ArtistsAction::NavigateAndFilter(v, f) => {
+        crate::views::ArtistsAction::Common(crate::views::CommonViewAction::NavigateAndFilter(
+            v,
+            f,
+        )) => {
             assert_eq!(v, View::Songs);
             match f {
                 nokkvi_data::types::filter::LibraryFilter::ArtistId { id, name } => {
@@ -982,7 +991,10 @@ fn genres_page_navigate_and_filter_returns_action() {
         &[],
     );
     match action {
-        crate::views::GenresAction::NavigateAndFilter(v, f) => {
+        crate::views::GenresAction::Common(crate::views::CommonViewAction::NavigateAndFilter(
+            v,
+            f,
+        )) => {
             assert_eq!(v, View::Songs);
             match f {
                 nokkvi_data::types::filter::LibraryFilter::GenreId { id, name } => {
@@ -1018,7 +1030,7 @@ fn songs_page_navigate_and_expand_album_returns_action() {
     );
     assert!(matches!(
         action,
-        crate::views::SongsAction::NavigateAndExpandAlbum(ref id) if id == "a1"
+        crate::views::SongsAction::Common(crate::views::CommonViewAction::NavigateAndExpandAlbum(ref id)) if id == "a1"
     ));
 }
 
@@ -1053,7 +1065,7 @@ fn songs_page_navigate_and_expand_artist_returns_action() {
     );
     assert!(matches!(
         action,
-        crate::views::SongsAction::NavigateAndExpandArtist(ref id) if id == "ar1"
+        crate::views::SongsAction::Common(crate::views::CommonViewAction::NavigateAndExpandArtist(ref id)) if id == "ar1"
     ));
 }
 
@@ -1080,7 +1092,7 @@ fn albums_page_navigate_and_expand_artist_returns_action() {
     );
     assert!(matches!(
         action,
-        crate::views::AlbumsAction::NavigateAndExpandArtist(ref id) if id == "ar1"
+        crate::views::AlbumsAction::Common(crate::views::CommonViewAction::NavigateAndExpandArtist(ref id)) if id == "ar1"
     ));
 }
 
@@ -1236,7 +1248,7 @@ fn songs_page_navigate_and_expand_genre_returns_action() {
     );
     assert!(matches!(
         action,
-        crate::views::SongsAction::NavigateAndExpandGenre(ref id) if id == "Rock"
+        crate::views::SongsAction::Common(crate::views::CommonViewAction::NavigateAndExpandGenre(ref id)) if id == "Rock"
     ));
 }
 
@@ -1250,7 +1262,7 @@ fn albums_page_navigate_and_expand_genre_returns_action() {
     );
     assert!(matches!(
         action,
-        crate::views::AlbumsAction::NavigateAndExpandGenre(ref id) if id == "Rock"
+        crate::views::AlbumsAction::Common(crate::views::CommonViewAction::NavigateAndExpandGenre(ref id)) if id == "Rock"
     ));
 }
 
@@ -1288,7 +1300,9 @@ fn albums_sort_mode_most_played_updates_state_and_emits_action() {
     );
     assert!(matches!(
         action,
-        crate::views::AlbumsAction::SortModeChanged(SortMode::MostPlayed)
+        crate::views::AlbumsAction::Common(crate::views::CommonViewAction::SortModeChanged(
+            SortMode::MostPlayed
+        ))
     ));
 }
 
@@ -1310,7 +1324,9 @@ fn songs_sort_mode_most_played_updates_state_and_emits_action() {
     );
     assert!(matches!(
         action,
-        crate::views::SongsAction::SortModeChanged(SortMode::MostPlayed)
+        crate::views::SongsAction::Common(crate::views::CommonViewAction::SortModeChanged(
+            SortMode::MostPlayed
+        ))
     ));
 }
 
@@ -1331,7 +1347,9 @@ fn artists_sort_mode_most_played_updates_state_and_emits_action() {
     );
     assert!(matches!(
         action,
-        crate::views::ArtistsAction::SortModeChanged(SortMode::MostPlayed)
+        crate::views::ArtistsAction::Common(crate::views::CommonViewAction::SortModeChanged(
+            SortMode::MostPlayed
+        ))
     ));
 }
 
@@ -1720,8 +1738,12 @@ fn artists_shift_enter_on_child_album_routes_to_navigate_and_expand_album() {
     );
 
     match action {
-        crate::views::ArtistsAction::NavigateAndExpandAlbum(id) => assert_eq!(id, "a1"),
-        other => panic!("Expected ArtistsAction::NavigateAndExpandAlbum(\"a1\"), got {other:?}"),
+        crate::views::ArtistsAction::Common(
+            crate::views::CommonViewAction::NavigateAndExpandAlbum(id),
+        ) => assert_eq!(id, "a1"),
+        other => panic!(
+            "Expected ArtistsAction::Common(crate::views::CommonViewAction::NavigateAndExpandAlbum(\"a1\")), got {other:?}"
+        ),
     }
     assert_eq!(
         app.artists_page.expansion.expanded_id.as_deref(),
@@ -1797,8 +1819,12 @@ fn genres_shift_enter_on_child_album_routes_to_navigate_and_expand_album() {
     );
 
     match action {
-        crate::views::GenresAction::NavigateAndExpandAlbum(id) => assert_eq!(id, "a1"),
-        other => panic!("Expected GenresAction::NavigateAndExpandAlbum(\"a1\"), got {other:?}"),
+        crate::views::GenresAction::Common(
+            crate::views::CommonViewAction::NavigateAndExpandAlbum(id),
+        ) => assert_eq!(id, "a1"),
+        other => panic!(
+            "Expected GenresAction::Common(crate::views::CommonViewAction::NavigateAndExpandAlbum(\"a1\")), got {other:?}"
+        ),
     }
     assert_eq!(app.genres_page.expansion.expanded_id.as_deref(), Some("g1"),);
 }

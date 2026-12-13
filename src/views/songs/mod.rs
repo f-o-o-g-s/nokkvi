@@ -135,33 +135,21 @@ pub enum SongsAction {
     PlaySongFromIndex(usize, bool), // (index, force_shuffle) - play songs starting from index
     /// A row menu's entry, or Shift+A (`views::row_menu`).
     Row(crate::views::RowAction),
+    /// Search, sort, refresh, Center on Playing and the link jumps
+    /// (`views::CommonViewAction`).
+    Common(crate::views::CommonViewAction),
     ToggleStar(String, bool), // (song_id, star)
     SetRating(String, usize), // (song_id, rating) - set absolute rating
     LoadLargeArtwork(String), // album_id for artwork
 
-    SearchChanged(String),                                  // trigger reload
-    SortModeChanged(crate::widgets::view_header::SortMode), // trigger reload
-    SortOrderChanged(bool),                                 // trigger reload
-    RefreshViewData,                                        // trigger reload
     /// Enter / Ctrl+Enter on a multi-selection: play it (`true` shuffles once,
     /// `false` honors `enter_shuffle`), or add it to the queue from the split
     /// view's library pane, like Enter on one row there.
     PlaySelection(nokkvi_data::types::batch::BatchPayload, bool),
     RefreshArtwork(String), // album_id - refresh artwork from server
-    CenterOnPlaying,
-    NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter), // Navigate to target view and filter
-    NavigateAndExpandAlbum(String), // album_id - navigate to Albums and auto-expand this album
-    NavigateAndExpandArtist(String), // artist_id - navigate to Artists and auto-expand this artist
-    NavigateAndExpandGenre(String), // genre name - navigate to Genres and auto-expand this genre
     ColumnVisibilityChanged(SongsColumn, bool),
     None,
 }
-
-super::impl_has_common_action!(SongsAction {
-    NavigateAndExpandAlbum,
-    NavigateAndExpandArtist,
-    NavigateAndExpandGenre,
-});
 
 impl Default for SongsPage {
     fn default() -> Self {

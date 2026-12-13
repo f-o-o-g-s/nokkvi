@@ -17,6 +17,7 @@ use nokkvi_data::{
 
 use super::{
     super::{
+        CommonViewAction,
         expansion::SlotListEntry,
         row_menu::{MenuRow, row_action},
     },
@@ -180,7 +181,9 @@ impl ArtistsPage {
                 Some(SlotListEntry::Child(DiscographyRow::Album(album), _)) => {
                     return (
                         Task::none(),
-                        ArtistsAction::NavigateAndExpandAlbum(album.id.clone()),
+                        ArtistsAction::Common(CommonViewAction::NavigateAndExpandAlbum(
+                            album.id.clone(),
+                        )),
                     );
                 }
                 // On a section header Shift+Enter folds or unfolds the section.
@@ -200,9 +203,9 @@ impl ArtistsPage {
             expand_center: ArtistsMessage::ExpandCenter => ArtistsAction::ExpandArtist,
             collapse: ArtistsMessage::CollapseExpansion,
             children_loaded: ArtistsMessage::AlbumsLoaded => |id, albums| self.rows_for_loaded(&id, albums),
-            sort_selected: ArtistsMessage::SortModeSelected => ArtistsAction::SortModeChanged,
-            toggle_sort: ArtistsMessage::ToggleSortOrder => ArtistsAction::SortOrderChanged,
-            search_changed: ArtistsMessage::SearchQueryChanged => ArtistsAction::SearchChanged,
+            sort_selected: ArtistsMessage::SortModeSelected,
+            toggle_sort: ArtistsMessage::ToggleSortOrder,
+            search_changed: ArtistsMessage::SearchQueryChanged,
             search_focused: ArtistsMessage::SearchFocused,
             slot_list: ArtistsMessage::SlotList,
             on_center: |_center| ArtistsAction::LoadLargeArtwork,
@@ -224,8 +227,8 @@ impl ArtistsPage {
             batch: |rows| self.batch_payload(rows),
             play_selection: ArtistsAction::PlaySelection,
             row: ArtistsAction::Row,
-            refresh: ArtistsAction::RefreshViewData,
-            center_on_playing: ArtistsAction::CenterOnPlaying,
+            common: ArtistsAction::Common,
+            center_on_playing: ArtistsAction::Common(CommonViewAction::CenterOnPlaying),
             none: ArtistsAction::None,
         ) {
             Ok(handled) => handled,
@@ -245,15 +248,15 @@ impl ArtistsPage {
                 }
                 ArtistsMessage::NavigateAndExpandAlbum(album_id) => (
                     Task::none(),
-                    ArtistsAction::NavigateAndExpandAlbum(album_id),
+                    ArtistsAction::Common(CommonViewAction::NavigateAndExpandAlbum(album_id)),
                 ),
                 ArtistsMessage::NavigateAndExpandArtist(artist_id) => (
                     Task::none(),
-                    ArtistsAction::NavigateAndExpandArtist(artist_id),
+                    ArtistsAction::Common(CommonViewAction::NavigateAndExpandArtist(artist_id)),
                 ),
 
                 ArtistsMessage::NavigateAndFilter(view, filter) => {
-                    (Task::none(), ArtistsAction::NavigateAndFilter(view, filter))
+                    (Task::none(), ArtistsAction::Common(CommonViewAction::NavigateAndFilter(view, filter)))
                 }
                 ArtistsMessage::ToggleColumnVisible(col) => {
                     let new_value = self.column_visibility.toggle(col);

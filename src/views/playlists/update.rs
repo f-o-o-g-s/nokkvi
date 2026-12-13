@@ -11,6 +11,7 @@ use nokkvi_data::{
 
 use super::{
     super::{
+        CommonViewAction,
         expansion::SlotListEntry,
         row_menu::{MenuRow, SongRow, row_action},
     },
@@ -141,9 +142,9 @@ impl PlaylistsPage {
             expand_center: PlaylistsMessage::ExpandCenter => PlaylistsAction::ExpandPlaylist,
             collapse: PlaylistsMessage::CollapseExpansion,
             children_loaded: PlaylistsMessage::TracksLoaded => |id, tracks| tracks,
-            sort_selected: PlaylistsMessage::SortModeSelected => PlaylistsAction::SortModeChanged,
-            toggle_sort: PlaylistsMessage::ToggleSortOrder => PlaylistsAction::SortOrderChanged,
-            search_changed: PlaylistsMessage::SearchQueryChanged => PlaylistsAction::SearchChanged,
+            sort_selected: PlaylistsMessage::SortModeSelected,
+            toggle_sort: PlaylistsMessage::ToggleSortOrder,
+            search_changed: PlaylistsMessage::SearchQueryChanged,
             search_focused: PlaylistsMessage::SearchFocused,
             slot_list: PlaylistsMessage::SlotList,
             // The root loads the collage by the playlist's buffer index.
@@ -165,7 +166,7 @@ impl PlaylistsPage {
             batch: |rows| rows.filter_map(|row| Self::menu_row(row).batch_item()).collect(),
             play_selection: PlaylistsAction::PlaySelection,
             row: PlaylistsAction::Row,
-            refresh: PlaylistsAction::RefreshViewData,
+            common: PlaylistsAction::Common,
             // Playlists has no playing row to center on.
             center_on_playing: PlaylistsAction::None,
             none: PlaylistsAction::None,
@@ -241,11 +242,11 @@ impl PlaylistsPage {
                 }
                 PlaylistsMessage::NavigateAndFilter(view, filter) => (
                     Task::none(),
-                    PlaylistsAction::NavigateAndFilter(view, filter),
+                    PlaylistsAction::Common(CommonViewAction::NavigateAndFilter(view, filter)),
                 ),
                 PlaylistsMessage::NavigateAndExpandArtist(artist_id) => (
                     Task::none(),
-                    PlaylistsAction::NavigateAndExpandArtist(artist_id),
+                    PlaylistsAction::Common(CommonViewAction::NavigateAndExpandArtist(artist_id)),
                 ),
 
                 PlaylistsMessage::SetCustomArtwork(id, name) => {

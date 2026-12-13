@@ -143,31 +143,20 @@ pub enum GenresAction {
     PlaySelection(nokkvi_data::types::batch::BatchPayload, bool),
     /// A row menu's entry, or Shift+A (`views::row_menu`).
     Row(crate::views::RowAction),
+    /// Search, sort, refresh, Center on Playing and the link jumps
+    /// (`views::CommonViewAction`).
+    Common(crate::views::CommonViewAction),
     PlayAlbum(String, bool), // (album_id, force_shuffle) - play child album
     /// Expand genre inline — root should load albums (genre_id: the tag id
     /// from `/api/genre`, which is what the `genre_id` wire filter matches)
     ExpandGenre(String),
-    /// Switch to Albums view and prime the named album for inline expansion.
-    NavigateAndExpandAlbum(String),
     LoadArtwork(String), // genre_id - load artwork for centered genre on slot list scroll
-    SearchChanged(String), // trigger reload
-    SortModeChanged(widgets::view_header::SortMode), // trigger reload
-    SortOrderChanged(bool), // trigger reload
-    RefreshViewData,     // trigger reload
     ToggleStar(String, ItemKind, bool), // (item_id, kind, starred)
-    CenterOnPlaying,
-    NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter),
-    NavigateAndExpandArtist(String), // artist_id - navigate to Artists and auto-expand
     /// Persist a column-visibility toggle change. Root forwards to the
     /// settings service so the new value survives across launches.
     ColumnVisibilityChanged(GenresColumn, bool),
     None,
 }
-
-super::impl_has_common_action!(GenresAction {
-    NavigateAndExpandArtist,
-    NavigateAndExpandAlbum,
-});
 
 impl Default for GenresPage {
     fn default() -> Self {

@@ -226,13 +226,12 @@ pub enum PlaylistsAction {
     PlaySelection(nokkvi_data::types::batch::BatchPayload, bool),
     /// A row menu's entry, or Shift+A (`views::row_menu`).
     Row(crate::views::RowAction),
+    /// Search, sort, refresh, Center on Playing and the link jumps
+    /// (`views::CommonViewAction`).
+    Common(crate::views::CommonViewAction),
     ExpandPlaylist(String), // playlist_id - load tracks for expansion
     PlayPlaylistFromTrack(String, usize, bool), // (playlist_id, track_index, force_shuffle)
     LoadArtwork(String),    // playlist_id - load artwork for centered playlist on slot list scroll
-    SearchChanged(String),  // trigger reload
-    SortModeChanged(crate::widgets::view_header::SortMode), // trigger reload
-    SortOrderChanged(bool), // trigger reload
-    RefreshViewData,        // trigger reload
     ToggleStar(String, ItemKind, bool), // (item_id, kind, starred)
     /// Set an absolute rating on a playlist row (item_id, kind, rating).
     SetRating(String, ItemKind, usize),
@@ -268,8 +267,6 @@ pub enum PlaylistsAction {
     SetCustomArtwork(String, String),
     /// Root should DELETE the playlist's uploaded cover. `(playlist_id, name)`.
     ResetCustomArtwork(String, String),
-    NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter), // Navigate to target view and filter
-    NavigateAndExpandArtist(String), // artist_id - navigate to Artists and auto-expand
     /// Bubble to root: open the default-playlist picker overlay.
     OpenDefaultPlaylistPicker,
     /// Bubble to root: enter the drop-into-editor create flow (no modal).
@@ -279,13 +276,6 @@ pub enum PlaylistsAction {
 
     None,
 }
-
-super::impl_has_common_action!(
-    PlaylistsAction,
-    no_center {
-        NavigateAndExpandArtist,
-    }
-);
 
 impl Default for PlaylistsPage {
     fn default() -> Self {

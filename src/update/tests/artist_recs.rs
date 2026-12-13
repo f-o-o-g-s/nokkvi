@@ -308,7 +308,7 @@ fn a_similar_artist_chip_bubbles_find_and_expand() {
     );
     assert!(matches!(
         action,
-        ArtistsAction::NavigateAndExpandArtist(ref id) if id == "ar9"
+        ArtistsAction::Common(crate::views::CommonViewAction::NavigateAndExpandArtist(ref id)) if id == "ar9"
     ));
 }
 

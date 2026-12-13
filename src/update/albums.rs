@@ -12,7 +12,7 @@ use crate::{
     app_message::{ArtworkMessage, Message, MiniArt, NavigationMessage},
     state::CENTRE_SETTLE,
     update::{AlbumsTarget, PagedLoad, Reload, components::RowItems},
-    views::{self, AlbumsAction, AlbumsMessage, HasCommonAction},
+    views::{self, AlbumsAction, AlbumsMessage},
 };
 
 /// Whether each ask about a centred row is wanted
@@ -1034,32 +1034,22 @@ impl Nokkvi {
             );
         }
 
-        // User-driven changes (search edit, sort, refresh) supersede any
-        // in-flight find-and-expand chain. FocusAndExpand dispatched by the
-        // chain itself produces ExpandAlbum, which is not in this list.
-        if matches!(
-            action,
-            AlbumsAction::SearchChanged(_)
-                | AlbumsAction::SortModeChanged(_)
-                | AlbumsAction::SortOrderChanged(_)
-                | AlbumsAction::RefreshViewData
-        ) {
-            self.cancel_pending_expand();
-        }
-
-        // Handle common actions (SearchChanged, SortModeChanged, SortOrderChanged)
-        if let Some(task) = self.handle_common_view_action(
-            action.as_common(),
-            Message::LoadAlbums,
-            "persist_albums_prefs",
-            self.albums_page.common.current_sort_mode,
-            self.albums_page.common.sort_ascending,
-            |shell, vt, asc| async move { shell.settings().set_albums_prefs(vt, asc).await },
-        ) {
-            return task;
-        }
-
         match action {
+            AlbumsAction::Common(common) => {
+                // A search, sort or refresh supersedes an in-flight
+                // find-and-expand chain.
+                if common.reloads() {
+                    self.cancel_pending_expand();
+                }
+                return self.handle_common_view_action(
+                    common,
+                    Message::LoadAlbums,
+                    "persist_albums_prefs",
+                    self.albums_page.common.current_sort_mode,
+                    self.albums_page.common.sort_ascending,
+                    |shell, vt, asc| async move { shell.settings().set_albums_prefs(vt, asc).await },
+                );
+            }
             AlbumsAction::PlayAlbum(album_id_str, force) => {
                 let Some(album) = album_id_str
                     .parse::<usize>()
@@ -1210,17 +1200,7 @@ impl Nokkvi {
             AlbumsAction::ColumnVisibilityChanged(col, value) => {
                 return self.persist_column_visibility(col, value);
             }
-            // Common actions: `handle_common_view_action` above returned early for
-            // each of these. `None` has nothing to do.
-            AlbumsAction::SearchChanged(_)
-            | AlbumsAction::SortModeChanged(_)
-            | AlbumsAction::SortOrderChanged(_)
-            | AlbumsAction::RefreshViewData
-            | AlbumsAction::CenterOnPlaying
-            | AlbumsAction::NavigateAndFilter(..)
-            | AlbumsAction::NavigateAndExpandArtist(_)
-            | AlbumsAction::NavigateAndExpandGenre(_)
-            | AlbumsAction::None => {}
+            AlbumsAction::None => {}
         }
 
         cmd.map(Message::Albums)

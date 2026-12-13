@@ -8,7 +8,10 @@ use iced::Task;
 use nokkvi_data::{backend::songs::SongUIViewData, types::batch::BatchItem};
 
 use super::{
-    super::row_menu::{MenuRow, RowAction, SongRow, row_action},
+    super::{
+        CommonViewAction,
+        row_menu::{MenuRow, RowAction, SongRow, row_action},
+    },
     SongsAction, SongsMessage, SongsPage,
 };
 use crate::widgets::{
@@ -77,21 +80,26 @@ impl SongsPage {
                             SongsAction::Row(RowAction::AddToQueue(payload)),
                         )
                     }
-                    SlotListPageAction::SearchChanged(q) => {
-                        (Task::none(), SongsAction::SearchChanged(q))
-                    }
-                    SlotListPageAction::SortModeChanged(m) => {
-                        (Task::none(), SongsAction::SortModeChanged(m))
-                    }
-                    SlotListPageAction::SortOrderChanged(b) => {
-                        (Task::none(), SongsAction::SortOrderChanged(b))
-                    }
-                    SlotListPageAction::RefreshViewData => {
-                        (Task::none(), SongsAction::RefreshViewData)
-                    }
-                    SlotListPageAction::CenterOnPlaying => {
-                        (Task::none(), SongsAction::CenterOnPlaying)
-                    }
+                    SlotListPageAction::SearchChanged(_) => (
+                        Task::none(),
+                        SongsAction::Common(CommonViewAction::SearchChanged),
+                    ),
+                    SlotListPageAction::SortModeChanged(m) => (
+                        Task::none(),
+                        SongsAction::Common(CommonViewAction::SortModeChanged(m)),
+                    ),
+                    SlotListPageAction::SortOrderChanged(b) => (
+                        Task::none(),
+                        SongsAction::Common(CommonViewAction::SortOrderChanged(b)),
+                    ),
+                    SlotListPageAction::RefreshViewData => (
+                        Task::none(),
+                        SongsAction::Common(CommonViewAction::RefreshViewData),
+                    ),
+                    SlotListPageAction::CenterOnPlaying => (
+                        Task::none(),
+                        SongsAction::Common(CommonViewAction::CenterOnPlaying),
+                    ),
                     SlotListPageAction::None => {
                         // For navigation/set-offset actions, trigger artwork load for the
                         // new center item if one is now in focus.
@@ -143,19 +151,21 @@ impl SongsPage {
             SongsMessage::RefreshArtwork(album_id) => {
                 (Task::none(), SongsAction::RefreshArtwork(album_id))
             }
-            SongsMessage::NavigateAndFilter(view, filter) => {
-                (Task::none(), SongsAction::NavigateAndFilter(view, filter))
-            }
-            SongsMessage::NavigateAndExpandAlbum(album_id) => {
-                (Task::none(), SongsAction::NavigateAndExpandAlbum(album_id))
-            }
+            SongsMessage::NavigateAndFilter(view, filter) => (
+                Task::none(),
+                SongsAction::Common(CommonViewAction::NavigateAndFilter(view, filter)),
+            ),
+            SongsMessage::NavigateAndExpandAlbum(album_id) => (
+                Task::none(),
+                SongsAction::Common(CommonViewAction::NavigateAndExpandAlbum(album_id)),
+            ),
             SongsMessage::NavigateAndExpandArtist(artist_id) => (
                 Task::none(),
-                SongsAction::NavigateAndExpandArtist(artist_id),
+                SongsAction::Common(CommonViewAction::NavigateAndExpandArtist(artist_id)),
             ),
             SongsMessage::NavigateAndExpandGenre(genre_name) => (
                 Task::none(),
-                SongsAction::NavigateAndExpandGenre(genre_name),
+                SongsAction::Common(CommonViewAction::NavigateAndExpandGenre(genre_name)),
             ),
             SongsMessage::ToggleColumnVisible(col) => {
                 let new_value = self.column_visibility.toggle(col);
@@ -237,7 +247,7 @@ mod tests {
         assert_eq!(page.common.current_sort_mode, SortMode::MostPlayed);
         assert!(matches!(
             action,
-            SongsAction::SortModeChanged(SortMode::MostPlayed)
+            SongsAction::Common(CommonViewAction::SortModeChanged(SortMode::MostPlayed))
         ));
     }
 

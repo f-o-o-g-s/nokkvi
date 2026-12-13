@@ -445,7 +445,7 @@ fn shift_enter_on_an_album_under_a_header_still_drills_into_albums() {
     centre(&mut app, EP_NEW);
     let action = page_update(&mut app, ArtistsMessage::ExpandCenter);
     assert!(
-        matches!(action, ArtistsAction::NavigateAndExpandAlbum(ref id) if id == "ep-new"),
+        matches!(action, ArtistsAction::Common(crate::views::CommonViewAction::NavigateAndExpandAlbum(ref id)) if id == "ep-new"),
         "{action:?}"
     );
 }

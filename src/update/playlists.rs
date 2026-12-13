@@ -15,7 +15,7 @@ use crate::{
     },
     state::{AppendPlan, DuplicatePolicy, PendingAppend, plan_append},
     update::PlaylistsTarget,
-    views::{self, HasCommonAction, PlaylistsAction, PlaylistsMessage},
+    views::{self, PlaylistsAction, PlaylistsMessage},
 };
 
 /// What an add to a playlist did.
@@ -378,19 +378,17 @@ impl Nokkvi {
             self.playlists_page
                 .update(msg, self.library.playlists.len(), &self.library.playlists);
 
-        // Handle common actions (SearchChanged, SortModeChanged, SortOrderChanged)
-        if let Some(task) = self.handle_common_view_action(
-            action.as_common(),
-            Message::LoadPlaylists,
-            "persist_playlists_prefs",
-            self.playlists_page.common.current_sort_mode,
-            self.playlists_page.common.sort_ascending,
-            |shell, vt, asc| async move { shell.settings().set_playlists_prefs(vt, asc).await },
-        ) {
-            return task;
-        }
-
         match action {
+            views::PlaylistsAction::Common(common) => {
+                return self.handle_common_view_action(
+                    common,
+                    Message::LoadPlaylists,
+                    "persist_playlists_prefs",
+                    self.playlists_page.common.current_sort_mode,
+                    self.playlists_page.common.sort_ascending,
+                    |shell, vt, asc| async move { shell.settings().set_playlists_prefs(vt, asc).await },
+                );
+            }
             views::PlaylistsAction::PlayPlaylist(playlist_id, force) => {
                 let name = self
                     .library
@@ -692,13 +690,6 @@ impl Nokkvi {
                         .await
                 });
             }
-            views::PlaylistsAction::NavigateAndFilter(view, filter) => {
-                return Task::done(Message::Navigation(NavigationMessage::NavigateAndFilter {
-                    view,
-                    filter,
-                    for_browsing_pane: false,
-                }));
-            }
             views::PlaylistsAction::OpenDefaultPlaylistPicker => {
                 return Task::done(Message::DefaultPlaylistPicker(
                     crate::widgets::default_playlist_picker::DefaultPlaylistPickerMessage::Open,
@@ -712,14 +703,7 @@ impl Nokkvi {
             views::PlaylistsAction::ColumnVisibilityChanged(col, value) => {
                 return self.persist_column_visibility(col, value);
             }
-            // Common actions: `handle_common_view_action` above returned early for
-            // each of these. `None` has nothing to do.
-            views::PlaylistsAction::SearchChanged(_)
-            | views::PlaylistsAction::SortModeChanged(_)
-            | views::PlaylistsAction::SortOrderChanged(_)
-            | views::PlaylistsAction::RefreshViewData
-            | views::PlaylistsAction::NavigateAndExpandArtist(_)
-            | views::PlaylistsAction::None => {}
+            views::PlaylistsAction::None => {}
         }
 
         cmd.map(Message::Playlists)

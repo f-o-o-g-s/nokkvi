@@ -17,7 +17,7 @@ use crate::{
     app_message::{ArtworkMessage, Message, NavigationMessage},
     state::CENTRE_SETTLE,
     update::{ArtistsTarget, PagedLoad, Reload, components::RowItems},
-    views::{self, ArtistsAction, ArtistsMessage, HasCommonAction},
+    views::{self, ArtistsAction, ArtistsMessage},
     widgets,
 };
 
@@ -758,30 +758,22 @@ impl Nokkvi {
             );
         }
 
-        // User-driven changes supersede any in-flight find-and-expand chain.
-        if matches!(
-            action,
-            ArtistsAction::SearchChanged(_)
-                | ArtistsAction::SortModeChanged(_)
-                | ArtistsAction::SortOrderChanged(_)
-                | ArtistsAction::RefreshViewData
-        ) {
-            self.cancel_pending_expand();
-        }
-
-        // Handle common actions (SearchChanged, SortModeChanged, SortOrderChanged)
-        if let Some(task) = self.handle_common_view_action(
-            action.as_common(),
-            Message::LoadArtists,
-            "persist_artists_prefs",
-            self.artists_page.common.current_sort_mode,
-            self.artists_page.common.sort_ascending,
-            |shell, vt, asc| async move { shell.settings().set_artists_prefs(vt, asc).await },
-        ) {
-            return task;
-        }
-
         match action {
+            ArtistsAction::Common(common) => {
+                // A search, sort or refresh supersedes an in-flight
+                // find-and-expand chain.
+                if common.reloads() {
+                    self.cancel_pending_expand();
+                }
+                return self.handle_common_view_action(
+                    common,
+                    Message::LoadArtists,
+                    "persist_artists_prefs",
+                    self.artists_page.common.current_sort_mode,
+                    self.artists_page.common.sort_ascending,
+                    |shell, vt, asc| async move { shell.settings().set_artists_prefs(vt, asc).await },
+                );
+            }
             ArtistsAction::PlayArtist(artist_id_str, force) => {
                 let Some(artist) = artist_id_str
                     .parse::<usize>()
@@ -905,17 +897,7 @@ impl Nokkvi {
 
                 return Task::batch(batch);
             }
-            // Common actions: `handle_common_view_action` above returned early for
-            // each of these. `None` has nothing to do.
-            ArtistsAction::SearchChanged(_)
-            | ArtistsAction::SortModeChanged(_)
-            | ArtistsAction::SortOrderChanged(_)
-            | ArtistsAction::RefreshViewData
-            | ArtistsAction::CenterOnPlaying
-            | ArtistsAction::NavigateAndFilter(..)
-            | ArtistsAction::NavigateAndExpandAlbum(_)
-            | ArtistsAction::NavigateAndExpandArtist(_)
-            | ArtistsAction::None => {}
+            ArtistsAction::None => {}
         }
 
         self.append_expansion_album_prefetch(cmd.map(Message::Artists), expansion_album_ids)

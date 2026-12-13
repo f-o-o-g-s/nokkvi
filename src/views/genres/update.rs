@@ -12,6 +12,7 @@ use nokkvi_data::{
 
 use super::{
     super::{
+        CommonViewAction,
         expansion::SlotListEntry,
         row_menu::{MenuRow, row_action},
     },
@@ -88,7 +89,9 @@ impl GenresPage {
             if let Some(SlotListEntry::Child(album, _)) = center {
                 return (
                     Task::none(),
-                    GenresAction::NavigateAndExpandAlbum(album.id.clone()),
+                    GenresAction::Common(CommonViewAction::NavigateAndExpandAlbum(
+                        album.id.clone(),
+                    )),
                 );
             }
         }
@@ -99,9 +102,9 @@ impl GenresPage {
             expand_center: GenresMessage::ExpandCenter => GenresAction::ExpandGenre,
             collapse: GenresMessage::CollapseExpansion,
             children_loaded: GenresMessage::AlbumsLoaded => |id, albums| albums,
-            sort_selected: GenresMessage::SortModeSelected => GenresAction::SortModeChanged,
-            toggle_sort: GenresMessage::ToggleSortOrder => GenresAction::SortOrderChanged,
-            search_changed: GenresMessage::SearchQueryChanged => GenresAction::SearchChanged,
+            sort_selected: GenresMessage::SortModeSelected,
+            toggle_sort: GenresMessage::ToggleSortOrder,
+            search_changed: GenresMessage::SearchQueryChanged,
             search_focused: GenresMessage::SearchFocused,
             slot_list: GenresMessage::SlotList,
             on_center: |_center| self.resolve_artwork_action(genres),
@@ -112,8 +115,8 @@ impl GenresPage {
             batch: |rows| rows.filter_map(|row| Self::menu_row(row).batch_item()).collect(),
             play_selection: GenresAction::PlaySelection,
             row: GenresAction::Row,
-            refresh: GenresAction::RefreshViewData,
-            center_on_playing: GenresAction::CenterOnPlaying,
+            common: GenresAction::Common,
+            center_on_playing: GenresAction::Common(CommonViewAction::CenterOnPlaying),
             none: GenresAction::None,
         ) {
             Ok(handled) => handled,
@@ -132,7 +135,7 @@ impl GenresPage {
                     }
                 }
                 GenresMessage::NavigateAndExpandAlbum(album_id) => {
-                    (Task::none(), GenresAction::NavigateAndExpandAlbum(album_id))
+                    (Task::none(), GenresAction::Common(CommonViewAction::NavigateAndExpandAlbum(album_id)))
                 }
                 GenresMessage::ClickToggleStar(item_index) => {
                     match self.expansion.get_entry_at(item_index, genres, |g| &g.id) {
@@ -152,11 +155,11 @@ impl GenresPage {
                     }
                 }
                 GenresMessage::NavigateAndFilter(view, filter) => {
-                    (Task::none(), GenresAction::NavigateAndFilter(view, filter))
+                    (Task::none(), GenresAction::Common(CommonViewAction::NavigateAndFilter(view, filter)))
                 }
                 GenresMessage::NavigateAndExpandArtist(artist_id) => (
                     Task::none(),
-                    GenresAction::NavigateAndExpandArtist(artist_id),
+                    GenresAction::Common(CommonViewAction::NavigateAndExpandArtist(artist_id)),
                 ),
                 GenresMessage::ToggleColumnVisible(col) => {
                     let new_value = self.column_visibility.toggle(col);

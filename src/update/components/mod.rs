@@ -717,11 +717,9 @@ impl Nokkvi {
         )
     }
 
-    /// Handle the common view actions (SearchChanged, SortModeChanged, SortOrderChanged, None)
-    /// that are identical across all 5 non-Queue views.
-    ///
-    /// Returns `Some(task)` if the action was handled, `None` if it's view-specific
-    /// and the caller should continue with its own match arms.
+    /// Run a library view's common action (`XAction::Common`): the same
+    /// for Albums, Artists, Genres, Playlists and Songs, given the view's
+    /// reload message and how it saves its sort.
     pub(crate) fn handle_common_view_action<F, Fut>(
         &self,
         common_action: views::CommonViewAction,
@@ -730,7 +728,7 @@ impl Nokkvi {
         sort_mode: crate::widgets::view_header::SortMode,
         sort_ascending: bool,
         persist_fn: F,
-    ) -> Option<Task<Message>>
+    ) -> Task<Message>
     where
         F: FnOnce(
                 nokkvi_data::backend::app_service::AppService,
@@ -743,95 +741,84 @@ impl Nokkvi {
         Fut: std::future::Future<Output = anyhow::Result<()>> + Send,
     {
         match common_action {
-            views::CommonViewAction::SearchChanged => Some(Task::done(reload_msg)),
+            views::CommonViewAction::SearchChanged => Task::done(reload_msg),
             views::CommonViewAction::SortModeChanged(new_sort_mode) => {
                 let pf = persist_fn;
-                Some(self.persist_view_prefs(
-                    persist_name,
-                    new_sort_mode,
-                    sort_ascending,
-                    reload_msg,
-                    pf,
-                ))
+                self.persist_view_prefs(persist_name, new_sort_mode, sort_ascending, reload_msg, pf)
             }
             views::CommonViewAction::SortOrderChanged(ascending) => {
                 let pf = persist_fn;
-                Some(self.persist_view_prefs(persist_name, sort_mode, ascending, reload_msg, pf))
+                self.persist_view_prefs(persist_name, sort_mode, ascending, reload_msg, pf)
             }
             views::CommonViewAction::RefreshViewData => {
                 // Return the reload message to bust the cache and refetch from source
-                Some(Task::done(reload_msg))
+                Task::done(reload_msg)
             }
-            views::CommonViewAction::CenterOnPlaying => Some(Task::done(Message::Hotkey(
+            views::CommonViewAction::CenterOnPlaying => Task::done(Message::Hotkey(
                 crate::app_message::HotkeyMessage::CenterOnPlaying,
-            ))),
+            )),
             views::CommonViewAction::NavigateAndFilter(view, filter) => {
                 if self.jump_lands_in_browsing_pane(view) {
-                    return Some(Task::done(Message::Navigation(
-                        NavigationMessage::NavigateAndFilter {
-                            view,
-                            filter,
-                            for_browsing_pane: true,
-                        },
-                    )));
-                }
-                Some(Task::done(Message::Navigation(
-                    NavigationMessage::NavigateAndFilter {
+                    return Task::done(Message::Navigation(NavigationMessage::NavigateAndFilter {
                         view,
                         filter,
-                        for_browsing_pane: false,
-                    },
-                )))
+                        for_browsing_pane: true,
+                    }));
+                }
+                Task::done(Message::Navigation(NavigationMessage::NavigateAndFilter {
+                    view,
+                    filter,
+                    for_browsing_pane: false,
+                }))
             }
             views::CommonViewAction::NavigateAndExpandAlbum(album_id) => {
                 if self.jump_lands_in_browsing_pane(crate::View::Albums) {
-                    return Some(Task::done(Message::Navigation(NavigationMessage::Expand(
+                    return Task::done(Message::Navigation(NavigationMessage::Expand(
                         crate::state::PendingExpand::Album {
                             album_id,
                             for_browsing_pane: true,
                         },
-                    ))));
+                    )));
                 }
-                Some(Task::done(Message::Navigation(NavigationMessage::Expand(
+                Task::done(Message::Navigation(NavigationMessage::Expand(
                     crate::state::PendingExpand::Album {
                         album_id,
                         for_browsing_pane: false,
                     },
-                ))))
+                )))
             }
             views::CommonViewAction::NavigateAndExpandArtist(artist_id) => {
                 if self.jump_lands_in_browsing_pane(crate::View::Artists) {
-                    return Some(Task::done(Message::Navigation(NavigationMessage::Expand(
+                    return Task::done(Message::Navigation(NavigationMessage::Expand(
                         crate::state::PendingExpand::Artist {
                             artist_id,
                             for_browsing_pane: true,
                         },
-                    ))));
+                    )));
                 }
-                Some(Task::done(Message::Navigation(NavigationMessage::Expand(
+                Task::done(Message::Navigation(NavigationMessage::Expand(
                     crate::state::PendingExpand::Artist {
                         artist_id,
                         for_browsing_pane: false,
                     },
-                ))))
+                )))
             }
             views::CommonViewAction::NavigateAndExpandGenre(genre_name) => {
                 if self.jump_lands_in_browsing_pane(crate::View::Genres) {
-                    return Some(Task::done(Message::Navigation(NavigationMessage::Expand(
+                    return Task::done(Message::Navigation(NavigationMessage::Expand(
                         crate::state::PendingExpand::Genre {
                             genre_name,
                             for_browsing_pane: true,
                         },
-                    ))));
+                    )));
                 }
-                Some(Task::done(Message::Navigation(NavigationMessage::Expand(
+                Task::done(Message::Navigation(NavigationMessage::Expand(
                     crate::state::PendingExpand::Genre {
                         genre_name,
                         for_browsing_pane: false,
                     },
-                ))))
+                )))
             }
-            views::CommonViewAction::None | views::CommonViewAction::ViewSpecific => None,
         }
     }
 

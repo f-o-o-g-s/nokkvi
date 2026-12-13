@@ -164,8 +164,10 @@ pub enum AlbumsAction {
     PlaySelection(nokkvi_data::types::batch::BatchPayload, bool),
     /// A row menu's entry, or Shift+A (`views::row_menu`).
     Row(crate::views::RowAction),
+    /// Search, sort, refresh, Center on Playing and the link jumps
+    /// (`views::CommonViewAction`).
+    Common(crate::views::CommonViewAction),
     LoadLargeArtwork(String), // center_idx as string
-    CenterOnPlaying,
     /// Expand album inline — root should load tracks (album_id)
     ExpandAlbum(String),
     /// Play album from a specific track (album_id, track_index, force_shuffle)
@@ -175,22 +177,10 @@ pub enum AlbumsAction {
     /// Star/unstar item (item_id, kind, new_starred)
     ToggleStar(String, ItemKind, bool),
 
-    SearchChanged(String),                                  // trigger reload
-    SortModeChanged(crate::widgets::view_header::SortMode), // trigger reload
-    SortOrderChanged(bool),                                 // trigger reload
-    RefreshViewData,                                        // trigger reload
     RefreshArtwork(String), // album_id - refresh artwork from server
-    NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter), // Navigate to target view and filter
-    NavigateAndExpandArtist(String), // artist_id - navigate to Artists and auto-expand
-    NavigateAndExpandGenre(String),  // genre name - navigate to Genres and auto-expand
     ColumnVisibilityChanged(AlbumsColumn, bool),
     None,
 }
-
-super::impl_has_common_action!(AlbumsAction {
-    NavigateAndExpandArtist,
-    NavigateAndExpandGenre,
-});
 
 impl Default for AlbumsPage {
     fn default() -> Self {

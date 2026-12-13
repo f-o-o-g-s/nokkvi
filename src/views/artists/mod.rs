@@ -186,6 +186,9 @@ pub enum ArtistsAction {
     PlaySelection(nokkvi_data::types::batch::BatchPayload, bool),
     /// A row menu's entry, or Shift+A (`views::row_menu`).
     Row(crate::views::RowAction),
+    /// Search, sort, refresh, Center on Playing and the link jumps
+    /// (`views::CommonViewAction`).
+    Common(crate::views::CommonViewAction),
     PlayAlbum(String, bool), // (album_id, force_shuffle) - play child album
     /// Set absolute rating on item (item_id, kind, rating)
     SetRating(String, ItemKind, usize),
@@ -193,18 +196,6 @@ pub enum ArtistsAction {
     ToggleStar(String, ItemKind, bool),
     /// Expand artist inline — root should load albums (artist_id)
     ExpandArtist(String),
-    /// Switch to Albums view and prime the named album for inline expansion.
-    /// Carries the album id so the root can route to top vs browsing pane.
-    NavigateAndExpandAlbum(String),
-    /// Find and expand another artist of this view (a similar-artist chip).
-    /// Routed by `handle_common_view_action`, which picks the pane.
-    NavigateAndExpandArtist(String),
-    SearchChanged(String),                                  // trigger reload
-    SortModeChanged(crate::widgets::view_header::SortMode), // trigger reload
-    SortOrderChanged(bool),                                 // trigger reload
-    RefreshViewData,                                        // trigger reload
-    CenterOnPlaying,
-    NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter),
     ColumnVisibilityChanged(ArtistsColumn, bool),
     /// Refresh the artists viewport: prefetch mini artwork, fetch the 500px
     /// artwork for the new center artist, and chain a page-fetch if the
@@ -217,11 +208,6 @@ pub enum ArtistsAction {
     LoadLargeArtwork,
     None,
 }
-
-super::impl_has_common_action!(ArtistsAction {
-    NavigateAndExpandAlbum,
-    NavigateAndExpandArtist,
-});
 
 impl Default for ArtistsPage {
     fn default() -> Self {

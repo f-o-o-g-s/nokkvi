@@ -8,7 +8,7 @@ use crate::{
     Nokkvi, View,
     app_message::{ArtworkMessage, CollageTarget, Message, NavigationMessage},
     update::{GenresTarget, components::RowItems},
-    views::{self, GenresAction, GenresMessage, HasCommonAction},
+    views::{self, GenresAction, GenresMessage},
 };
 
 impl Nokkvi {
@@ -169,30 +169,22 @@ impl Nokkvi {
             );
         }
 
-        // User-driven changes supersede any in-flight find-and-expand chain.
-        if matches!(
-            action,
-            GenresAction::SearchChanged(_)
-                | GenresAction::SortModeChanged(_)
-                | GenresAction::SortOrderChanged(_)
-                | GenresAction::RefreshViewData
-        ) {
-            self.cancel_pending_expand();
-        }
-
-        // Handle common actions (SearchChanged, SortModeChanged, SortOrderChanged)
-        if let Some(task) = self.handle_common_view_action(
-            action.as_common(),
-            Message::LoadGenres,
-            "persist_genres_prefs",
-            self.genres_page.common.current_sort_mode,
-            self.genres_page.common.sort_ascending,
-            |shell, vt, asc| async move { shell.settings().set_genres_prefs(vt, asc).await },
-        ) {
-            return task;
-        }
-
         match action {
+            GenresAction::Common(common) => {
+                // A search, sort or refresh supersedes an in-flight
+                // find-and-expand chain.
+                if common.reloads() {
+                    self.cancel_pending_expand();
+                }
+                return self.handle_common_view_action(
+                    common,
+                    Message::LoadGenres,
+                    "persist_genres_prefs",
+                    self.genres_page.common.current_sort_mode,
+                    self.genres_page.common.sort_ascending,
+                    |shell, vt, asc| async move { shell.settings().set_genres_prefs(vt, asc).await },
+                );
+            }
             GenresAction::PlayGenre(genre, force) => {
                 let items = RowItems::row(BatchItem::Genre(genre.clone()), genre.name.clone());
                 return self.activate_row_task(View::Genres, items, force, move |app, _| {
@@ -338,17 +330,7 @@ impl Nokkvi {
             GenresAction::ColumnVisibilityChanged(col, value) => {
                 return self.persist_column_visibility(col, value);
             }
-            // Common actions: `handle_common_view_action` above returned early for
-            // each of these. `None` has nothing to do.
-            GenresAction::SearchChanged(_)
-            | GenresAction::SortModeChanged(_)
-            | GenresAction::SortOrderChanged(_)
-            | GenresAction::RefreshViewData
-            | GenresAction::CenterOnPlaying
-            | GenresAction::NavigateAndFilter(..)
-            | GenresAction::NavigateAndExpandArtist(_)
-            | GenresAction::NavigateAndExpandAlbum(_)
-            | GenresAction::None => {}
+            GenresAction::None => {}
         }
 
         self.append_expansion_album_prefetch(cmd.map(Message::Genres), expansion_album_ids)

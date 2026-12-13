@@ -4,7 +4,7 @@
 //! Uses message bubbling pattern to communicate global actions to root.
 //!
 //! Queue is the outlier in the slot-list family: it uses its own
-//! `QueueSortMode` enum (not `SortMode`), doesn't implement `HasCommonAction`,
+//! `QueueSortMode` enum (not `SortMode`), carries no `CommonViewAction`,
 //! and carries playlist-edit / quick-save / drag-reorder behaviors that
 //! aren't shared with the library views.
 //!

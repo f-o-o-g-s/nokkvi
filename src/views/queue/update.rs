@@ -1,7 +1,7 @@
 //! Queue view — `impl QueuePage { fn update }`.
 //!
 //! Handler for `QueueMessage`. Queue does not use `impl_expansion_update!`
-//! and does not implement `HasCommonAction` — the queue's action enum
+//! and carries no `CommonViewAction`: the queue's action enum
 //! tracks queue-specific concerns (drag reorder, playlist edit/save, etc.)
 //! that are entirely separate from the library views.
 //!
