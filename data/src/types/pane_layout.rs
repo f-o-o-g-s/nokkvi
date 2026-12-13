@@ -39,7 +39,9 @@ pub enum PaneView {
 }
 
 impl PaneView {
-    /// Every pinnable view, in the order pickers list them.
+    /// Every pinnable view, in the order pickers list them, each once:
+    /// [`Self::ordinal`] and the check below the impl refuse to compile a
+    /// list that leaves one out or holds one twice.
     pub const ALL: [PaneView; 8] = [
         PaneView::Queue,
         PaneView::Albums,
@@ -50,6 +52,36 @@ impl PaneView {
         PaneView::Radios,
         PaneView::Harbour,
     ];
+
+    /// This view's place in [`Self::ALL`]. Exhaustive, and each arm finds
+    /// its view in `ALL` as the code compiles ([`Self::listed_at`]), so a new
+    /// variant fails to compile until it has an arm here and a place there.
+    pub const fn ordinal(self) -> usize {
+        match self {
+            PaneView::Queue => const { Self::listed_at(PaneView::Queue) },
+            PaneView::Albums => const { Self::listed_at(PaneView::Albums) },
+            PaneView::Artists => const { Self::listed_at(PaneView::Artists) },
+            PaneView::Songs => const { Self::listed_at(PaneView::Songs) },
+            PaneView::Genres => const { Self::listed_at(PaneView::Genres) },
+            PaneView::Playlists => const { Self::listed_at(PaneView::Playlists) },
+            PaneView::Radios => const { Self::listed_at(PaneView::Radios) },
+            PaneView::Harbour => const { Self::listed_at(PaneView::Harbour) },
+        }
+    }
+
+    /// Where `view` first sits in [`Self::ALL`]. Evaluated as the code
+    /// compiles (each arm of [`Self::ordinal`]), where a view that sits
+    /// nowhere stops the build.
+    const fn listed_at(view: PaneView) -> usize {
+        let mut place = 0;
+        while place < Self::ALL.len() {
+            if Self::ALL[place] as usize == view as usize {
+                return place;
+            }
+            place += 1;
+        }
+        panic!("a PaneView is missing from PaneView::ALL")
+    }
 
     /// The name a spec writes this view as. Wire strings: never rename one.
     pub const fn key(self) -> &'static str {
@@ -79,6 +111,20 @@ impl PaneView {
         }
     }
 }
+
+// `PaneView::ALL` holds every pinnable view once: `PaneView::ordinal` does
+// not compile for a view the list leaves out, and this does not for one it
+// holds twice (the second copy's place is the first's).
+const _: () = {
+    let mut place = 0;
+    while place < PaneView::ALL.len() {
+        assert!(
+            PaneView::ALL[place].ordinal() == place,
+            "PaneView::ALL holds a view twice"
+        );
+        place += 1;
+    }
+};
 
 /// What one pane shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

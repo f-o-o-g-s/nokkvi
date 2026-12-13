@@ -94,7 +94,8 @@ pub enum View {
 }
 
 impl View {
-    /// Every `View` variant. Length-anchored — see the `const _:` lines below.
+    /// Every `View` variant, once: [`Self::ordinal`] and the check below the
+    /// impl refuse to compile a list that leaves one out or holds one twice.
     pub const ALL: &'static [View] = &[
         View::Albums,
         View::Queue,
@@ -107,6 +108,38 @@ impl View {
         View::Settings,
         View::PlaylistEditor,
     ];
+
+    /// This view's place in [`Self::ALL`]. Exhaustive, and each arm finds
+    /// its view in `ALL` as the code compiles ([`Self::listed_at`]), so a new
+    /// variant fails to compile until it has an arm here and a place there.
+    pub(crate) const fn ordinal(self) -> usize {
+        match self {
+            View::Albums => const { Self::listed_at(View::Albums) },
+            View::Queue => const { Self::listed_at(View::Queue) },
+            View::Songs => const { Self::listed_at(View::Songs) },
+            View::Artists => const { Self::listed_at(View::Artists) },
+            View::Genres => const { Self::listed_at(View::Genres) },
+            View::Playlists => const { Self::listed_at(View::Playlists) },
+            View::Radios => const { Self::listed_at(View::Radios) },
+            View::Harbour => const { Self::listed_at(View::Harbour) },
+            View::Settings => const { Self::listed_at(View::Settings) },
+            View::PlaylistEditor => const { Self::listed_at(View::PlaylistEditor) },
+        }
+    }
+
+    /// Where `view` first sits in [`Self::ALL`]. Evaluated as the code
+    /// compiles (each arm of [`Self::ordinal`]), where a view that sits
+    /// nowhere stops the build.
+    const fn listed_at(view: View) -> usize {
+        let mut place = 0;
+        while place < Self::ALL.len() {
+            if Self::ALL[place] as usize == view as usize {
+                return place;
+            }
+            place += 1;
+        }
+        panic!("a View is missing from View::ALL")
+    }
 
     /// The persisted start-view name for this view, or `None` when the view
     /// is not start-view eligible. Exhaustive on purpose — a new view must
@@ -142,11 +175,20 @@ impl View {
     }
 }
 
-// Length anchor: adding a `View` variant without extending `ALL` fails to
-// compile. Both directions are needed — a single subtraction passes if
-// either side is too small.
-const _: [(); 10 - View::ALL.len()] = [];
-const _: [(); View::ALL.len() - 10] = [];
+// `View::ALL` holds every view once: `View::ordinal` does not compile for a
+// view the list leaves out, and this does not for one it holds twice (the
+// second copy's place is the first's). Until 2026-12-13 the list was only
+// held to a length written here by hand, which a new view left as it was.
+const _: () = {
+    let mut place = 0;
+    while place < View::ALL.len() {
+        assert!(
+            View::ALL[place].ordinal() == place,
+            "View::ALL holds a view twice"
+        );
+        place += 1;
+    }
+};
 
 // ============================================================================
 // SECTION: Application State (KEEP IN main.rs)

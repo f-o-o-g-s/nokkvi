@@ -135,18 +135,87 @@ const fn panel_about(kind: PanelKind) -> &'static str {
 fn picker_kinds() -> impl Iterator<Item = PanelKind> {
     std::iter::once(PanelKind::Main)
         .chain(PaneView::ALL.into_iter().map(PanelKind::View))
-        .chain([
-            PanelKind::Artwork,
-            PanelKind::NowPlaying,
-            PanelKind::Visualizer,
-            PanelKind::Lyrics,
-            PanelKind::TrackInfo,
-            PanelKind::MetadataStrip,
-            PanelKind::SeekBar,
-            PanelKind::PlayerBar,
-            PanelKind::Navigation,
-        ])
+        .chain(PICKER_PANELS)
 }
+
+/// The panels [`picker_kinds`] offers after the views, in its order. Every
+/// panel but the views, Main and Empty is here once: [`picker_offers`] and
+/// the check below it refuse to compile a list that leaves one out or holds
+/// one twice.
+const PICKER_PANELS: [PanelKind; 9] = [
+    PanelKind::Artwork,
+    PanelKind::NowPlaying,
+    PanelKind::Visualizer,
+    PanelKind::Lyrics,
+    PanelKind::TrackInfo,
+    PanelKind::MetadataStrip,
+    PanelKind::SeekBar,
+    PanelKind::PlayerBar,
+    PanelKind::Navigation,
+];
+
+/// Whether the pickers offer `kind`. Exhaustive, and each panel's arm finds
+/// it in [`PICKER_PANELS`] as the code compiles ([`picker_lists`]), so a new
+/// panel fails to compile until it has an arm here and a place there (or an
+/// arm saying the pickers leave it out, as they do Empty). Main and the
+/// views are offered by [`picker_kinds`] itself, every [`PaneView`] once.
+const fn picker_offers(kind: PanelKind) -> bool {
+    match kind {
+        PanelKind::Main | PanelKind::View(_) => true,
+        // Offered after the groups, beside Cancel, by every picker.
+        PanelKind::Empty => false,
+        PanelKind::Artwork => const { picker_lists(PanelKind::Artwork) },
+        PanelKind::NowPlaying => const { picker_lists(PanelKind::NowPlaying) },
+        PanelKind::Visualizer => const { picker_lists(PanelKind::Visualizer) },
+        PanelKind::Lyrics => const { picker_lists(PanelKind::Lyrics) },
+        PanelKind::TrackInfo => const { picker_lists(PanelKind::TrackInfo) },
+        PanelKind::MetadataStrip => const { picker_lists(PanelKind::MetadataStrip) },
+        PanelKind::SeekBar => const { picker_lists(PanelKind::SeekBar) },
+        PanelKind::PlayerBar => const { picker_lists(PanelKind::PlayerBar) },
+        PanelKind::Navigation => const { picker_lists(PanelKind::Navigation) },
+    }
+}
+
+/// Whether [`PICKER_PANELS`] holds `kind` (panels compared by their
+/// keys, which are unique), exactly once: anything else stops the build.
+const fn picker_lists(kind: PanelKind) -> bool {
+    let mut copies = 0;
+    let mut place = 0;
+    while place < PICKER_PANELS.len() {
+        if same_text(PICKER_PANELS[place].key(), kind.key()) {
+            copies += 1;
+        }
+        place += 1;
+    }
+    assert!(copies == 1, "PICKER_PANELS must hold each such panel once");
+    true
+}
+
+/// `a == b` for two strings, as the code compiles.
+const fn same_text(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut at = 0;
+    while at < a.len() {
+        if a[at] != b[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+// Every panel in `PICKER_PANELS` is one the pickers offer, which evaluates
+// `picker_offers` (each of its arms) as the code compiles.
+const _: () = {
+    let mut place = 0;
+    while place < PICKER_PANELS.len() {
+        assert!(picker_offers(PICKER_PANELS[place]));
+        place += 1;
+    }
+};
 
 /// A heading of the pickers, over the chips of the panels it groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

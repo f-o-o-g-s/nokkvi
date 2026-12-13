@@ -191,7 +191,8 @@ impl ScreenChange {
 }
 
 /// The order the main pane looks for a view to show in, when the one it
-/// showed gets pinned elsewhere.
+/// showed gets pinned elsewhere: every view a pane can show, once (checked
+/// below as the code compiles).
 const MAIN_VIEW_FALLBACKS: [View; 8] = [
     View::Harbour,
     View::Albums,
@@ -202,6 +203,30 @@ const MAIN_VIEW_FALLBACKS: [View; 8] = [
     View::Queue,
     View::Radios,
 ];
+
+// The fallbacks hold each pinnable view once. `PaneView::ALL` holds every one
+// (its own check), so a view added there and left out here, which the main
+// pane would never fall back to, stops the build.
+const _: () = {
+    assert!(MAIN_VIEW_FALLBACKS.len() == PaneView::ALL.len());
+    let mut pinnable = 0;
+    while pinnable < PaneView::ALL.len() {
+        let view = view_of(PaneView::ALL[pinnable]) as usize;
+        let mut copies = 0;
+        let mut place = 0;
+        while place < MAIN_VIEW_FALLBACKS.len() {
+            if MAIN_VIEW_FALLBACKS[place] as usize == view {
+                copies += 1;
+            }
+            place += 1;
+        }
+        assert!(
+            copies == 1,
+            "MAIN_VIEW_FALLBACKS must hold each pinnable view once"
+        );
+        pinnable += 1;
+    }
+};
 
 /// What the Browsing Art pane shows (`Nokkvi::artwork_pane_subject`): the
 /// artwork column of the view the keyboard is in, moved into a pane.
