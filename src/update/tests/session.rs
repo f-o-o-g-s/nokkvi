@@ -224,6 +224,38 @@ fn reset_session_state_releases_the_scrobble_latches() {
     );
 }
 
+/// A saved queue that couldn't be read starts empty, and the home screen says
+/// so: the backend is built before the login is known to stand, so it can only
+/// leave word.
+#[tokio::test]
+async fn a_login_says_what_saved_state_could_not_be_read() {
+    let _guard = sse_slot_guard();
+    let (mut app, db_path) = super::library::test_app_with_shell().await;
+    let shell = app.app_service.take().expect("the shell just built");
+
+    let _ = app.handle_login_result(Ok(crate::app_message::LoginSuccess {
+        shell,
+        resolved_url: "http://localhost:1".to_owned(),
+        username: "me".to_owned(),
+        user_id: String::new(),
+        unreadable: vec!["Couldn't read the saved queue".to_owned()],
+    }));
+
+    assert!(
+        app.toast
+            .toasts
+            .iter()
+            .any(|t| t.message.contains("saved queue")
+                && t.level == nokkvi_data::types::toast::ToastLevel::Error),
+        "toasts: {:?}",
+        app.toast.toasts
+    );
+
+    crate::services::navidrome_sse::clear();
+    drop(app);
+    let _ = std::fs::remove_file(&db_path);
+}
+
 /// A resume whose session check the server refused (a changed password)
 /// leaves the login form ready for the new password: no home screen, no
 /// error on the form, the username kept, a password typed while the check

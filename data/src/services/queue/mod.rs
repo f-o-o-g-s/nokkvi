@@ -14,7 +14,7 @@ mod write_guard;
 
 use std::collections::HashSet;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 pub use navigation::{PreviousOutcome, PreviousSongResult, TransitionReason};
 use rand::seq::SliceRandom;
 use tracing::{debug, warn};
@@ -274,41 +274,29 @@ impl QueueManager {
     /// The persisted queue and pool, reconciled, with `entry_id`s seeded
     /// `0..len`, plus whether the repair changed anything worth saving.
     fn load_persisted(storage: &StateStorage) -> (Queue, SongPool, bool) {
-        // ORDER load is best-effort: a physically-corrupt or
-        // schema-incompatible Queue blob must never abort AppService
-        // construction (which would bounce the user to the login screen).
-        // Degrade to an empty queue on decode error, mirroring the pool's
-        // existing degradation below. The bad blob self-heals on the next
-        // save_order once a track plays.
-        let loaded_order: Option<Queue> = match storage.load_binary::<Queue>(KEY_QUEUE_ORDER) {
-            Ok(opt) => opt,
+        // A blob that can't be read must never abort AppService construction
+        // (which would bounce the user to the login screen): the queue starts
+        // empty. Both blobs are kept first, since the empty queue is saved
+        // over them. With no copy made nothing is saved here, so the
+        // originals stay until the queue next changes.
+        let (mut queue, pool) = match Self::read_blobs(storage) {
+            Ok(read) => read,
             Err(e) => {
-                warn!(" [QUEUE] Failed to load persisted queue order, starting empty: {e}");
-                None
-            }
-        };
-
-        let (mut queue, pool) = if let Some(queue) = loaded_order {
-            // Pool load is best-effort: a corrupted/incompatible pool must never
-            // block login. Start with an empty pool if anything goes wrong.
-            let pool: SongPool = match storage.load_binary(KEY_QUEUE_SONGS) {
-                Ok(Some(p)) => p,
-                Ok(None) => SongPool::default(),
-                Err(e) => {
-                    warn!(" [QUEUE] Failed to load song pool, starting empty: {e}");
-                    SongPool::default()
+                warn!(" [QUEUE] Couldn't read the saved queue, starting empty: {e:#}");
+                let kept = slots::set_aside_unreadable(storage);
+                if let Err(e) = &kept {
+                    warn!(" [QUEUE] Couldn't keep a copy of the unreadable queue: {e:#}");
                 }
-            };
-            (queue, pool)
-        } else {
-            (Queue::default(), SongPool::default())
+                return (Queue::default(), SongPool::default(), kept.is_ok());
+            }
         };
 
         // Reconcile the independently-loaded ORDER and POOL: prune queue rows
         // whose id is absent from the pool, remap the order array + playhead,
         // and always clear the transient `queued` field. A torn write (pre-fix
-        // I28), server-side id churn, or an empty-pool fallback can otherwise
-        // leave current_index/order pointing at ids the pool no longer holds.
+        // I28) or server-side id churn can otherwise leave current_index/order
+        // pointing at ids the pool no longer holds. An unreadable pool never
+        // gets here: read as an empty one, it pruned every row.
         let dirty = reconcile_loaded_queue(&mut queue, &pool);
 
         // Reseed runtime entry_ids over the (now pruned) rows, replacing
@@ -320,6 +308,20 @@ impl QueueManager {
         }
 
         (queue, pool, dirty)
+    }
+
+    /// The order and the pool as stored; empty where nothing is.
+    fn read_blobs(storage: &StateStorage) -> Result<(Queue, SongPool)> {
+        let Some(queue) = storage
+            .load_binary::<Queue>(KEY_QUEUE_ORDER)
+            .context("queue order")?
+        else {
+            return Ok((Queue::default(), SongPool::default()));
+        };
+        let pool = storage
+            .load_binary::<SongPool>(KEY_QUEUE_SONGS)
+            .context("queue songs")?;
+        Ok((queue, pool.unwrap_or_default()))
     }
 
     // ── Song Pool Accessors ──

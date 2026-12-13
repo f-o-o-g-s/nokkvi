@@ -21,7 +21,9 @@ use super::{KEY_QUEUE_ORDER, KEY_QUEUE_SONGS};
 use crate::{
     services::{
         state_storage::{StateStorage, StorageTxn},
-        storage_keys::{ACTIVE_LIBRARY_IDS, QUEUE_OWNER, QUEUE_SLOT_PREFIX},
+        storage_keys::{
+            ACTIVE_LIBRARY_IDS, QUEUE_OWNER, QUEUE_SLOT_PREFIX, QUEUE_UNREADABLE_PREFIX,
+        },
     },
     types::{active_playlist::ActivePlaylistRecord, queue::Queue},
 };
@@ -104,6 +106,36 @@ impl SlotPart {
 
 fn slot_key(owner_key: &str, part: SlotPart) -> String {
     format!("{QUEUE_SLOT_PREFIX}{SEP}{owner_key}{SEP}{}", part.name())
+}
+
+/// Where an unreadable `part` of `owner_key`'s queue is kept. Per owner: what
+/// made one session's queue unreadable (an older nokkvi reading a newer one's)
+/// does the same to every parked one, and each is found by its own login.
+fn unreadable_key(owner_key: &str, part: SlotPart) -> String {
+    format!(
+        "{QUEUE_UNREADABLE_PREFIX}{SEP}{owner_key}{SEP}{}",
+        part.name()
+    )
+}
+
+/// Copy the live queue's blobs, one of which couldn't be read, to keys of
+/// their own ([`unreadable`](crate::services::unreadable)) before the queue
+/// that starts empty in their place is saved over them.
+pub(super) fn set_aside_unreadable(storage: &StateStorage) -> Result<()> {
+    let owner = live_owner(storage)?.unwrap_or_default();
+    let whose = owner
+        .split_once(SEP)
+        .map_or_else(String::new, |(server, user)| format!(" of {user}@{server}"));
+    crate::services::unreadable::set_aside(
+        storage,
+        &[
+            (KEY_QUEUE_ORDER, &unreadable_key(&owner, SlotPart::Order)),
+            (KEY_QUEUE_SONGS, &unreadable_key(&owner, SlotPart::Songs)),
+        ],
+        Some(format!(
+            "Couldn't read the saved queue{whose}, so it starts empty. The old data is kept in app.redb."
+        )),
+    )
 }
 
 /// Whether an unowned (pre-stamp) live queue belongs to the session claiming
@@ -598,6 +630,125 @@ mod tests {
         assert_eq!(
             legacy_sample(&storage).expect("sample"),
             LegacySample::Empty
+        );
+    }
+
+    /// Replace the live song list with bytes no build can decode, as a blob
+    /// from a newer nokkvi reads to an older one. Returns the raw order and
+    /// song blobs as they now stand.
+    fn break_the_song_list(storage: &StateStorage, marker: u8) -> (Vec<u8>, Vec<u8>) {
+        let broken = vec![0xFF, marker, 0xFF, 0xFF];
+        storage
+            .save_binary_batch(&[(KEY_QUEUE_SONGS, &broken)])
+            .expect("break the pool");
+        let order = storage
+            .load_raw(KEY_QUEUE_ORDER)
+            .expect("read")
+            .expect("order");
+        (order, broken)
+    }
+
+    fn kept(storage: &StateStorage, owner: &str, part: SlotPart) -> Option<Vec<u8>> {
+        storage
+            .load_raw(&unreadable_key(owner, part))
+            .expect("read")
+    }
+
+    /// The bug: an unreadable song list read as "no songs", so every row was
+    /// pruned and the empty queue saved over both blobs at once.
+    #[test]
+    fn an_unreadable_song_list_is_kept_and_the_user_is_told_once() {
+        let (storage, _temp) = storage();
+        save_live_queue(&storage, &["l1", "l2"]);
+        stamp(&storage, &local());
+        let (order, songs) = break_the_song_list(&storage, 1);
+
+        assert!(live_ids(&storage).is_empty(), "nothing to play from it");
+
+        let owner = local().key().to_owned();
+        assert_eq!(kept(&storage, &owner, SlotPart::Order), Some(order));
+        assert_eq!(kept(&storage, &owner, SlotPart::Songs), Some(songs));
+        let notices = crate::services::unreadable::take_notices(&storage);
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(
+            notices[0].contains("foogs@http://localhost:4533"),
+            "names whose queue: {notices:?}"
+        );
+
+        assert!(live_ids(&storage).is_empty());
+        assert!(
+            crate::services::unreadable::take_notices(&storage).is_empty(),
+            "the empty queue reads fine: nothing more to tell"
+        );
+    }
+
+    /// The order blob is what names the rows: unreadable, the next save
+    /// wrote over it and the song list was an orphan.
+    #[test]
+    fn an_unreadable_order_is_kept_too() {
+        let (storage, _temp) = storage();
+        save_live_queue(&storage, &["l1"]);
+        let songs = storage.load_raw(KEY_QUEUE_SONGS).expect("read");
+        storage
+            .save_binary_batch(&[(KEY_QUEUE_ORDER, &[0xFF, 0xFF, 0xFF])])
+            .expect("break the order");
+
+        assert!(live_ids(&storage).is_empty());
+
+        assert_eq!(
+            kept(&storage, "", SlotPart::Order),
+            Some(vec![0xFF, 0xFF, 0xFF]),
+            "a queue with no owner stamp is kept under the empty one"
+        );
+        assert_eq!(kept(&storage, "", SlotPart::Songs), songs);
+        assert_eq!(crate::services::unreadable::take_notices(&storage).len(), 1);
+    }
+
+    /// What breaks one account's queue breaks every parked one the same way:
+    /// the second must not land on the first's copy.
+    #[test]
+    fn each_accounts_unreadable_queue_is_kept_apart() {
+        let (storage, _temp) = storage();
+        save_live_queue(&storage, &["l1"]);
+        stamp(&storage, &local());
+        break_the_song_list(&storage, 1);
+        claim(&storage, &demo(), None, LegacyVerdict::Unknown).expect("claim demo");
+        save_live_queue(&storage, &["d1"]);
+        break_the_song_list(&storage, 2);
+
+        assert!(live_ids(&storage).is_empty(), "the demo's");
+        claim(&storage, &local(), None, LegacyVerdict::Unknown).expect("claim local");
+        assert!(live_ids(&storage).is_empty(), "the local one's");
+
+        let marker =
+            |owner: &QueueOwner| kept(&storage, owner.key(), SlotPart::Songs).map(|bytes| bytes[1]);
+        assert_eq!(marker(&local()), Some(1));
+        assert_eq!(marker(&demo()), Some(2));
+        assert_eq!(crate::services::unreadable::take_notices(&storage).len(), 2);
+    }
+
+    /// With no copy made, the original is the only one: it stays where it is.
+    #[test]
+    fn an_unreadable_queue_that_could_not_be_copied_is_left_alone() {
+        let (storage, _temp) = storage();
+        save_live_queue(&storage, &["l1"]);
+        let (order, songs) = break_the_song_list(&storage, 1);
+
+        // Every write fails from here on, the rescue copy's included; a
+        // rescue that only skipped the copy would still write the empty
+        // queue, so the manager must not save either once writes are back.
+        storage.fail_writes_for_test(true);
+        let queue = QueueManager::new(storage.clone()).expect("queue manager");
+        storage.fail_writes_for_test(false);
+
+        assert!(queue.is_queue_empty());
+        assert_eq!(
+            storage.load_raw(KEY_QUEUE_ORDER).expect("read"),
+            Some(order)
+        );
+        assert_eq!(
+            storage.load_raw(KEY_QUEUE_SONGS).expect("read"),
+            Some(songs)
         );
     }
 }

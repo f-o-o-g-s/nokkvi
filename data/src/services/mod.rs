@@ -26,4 +26,5 @@ pub(crate) mod storage_keys;
 pub mod task_manager;
 pub mod theme_loader;
 pub mod toml_settings_io;
+pub mod unreadable;
 pub mod waveform;

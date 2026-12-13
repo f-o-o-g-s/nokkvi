@@ -225,11 +225,15 @@ async fn finish_login(
     let resolved_url = shell.auth().get_server_url().await;
     let username = shell.auth().username().await;
     let user_id = shell.auth().user_id().await;
+    // After the queue claim above, which can find this session's parked queue
+    // unreadable.
+    let unreadable = nokkvi_data::services::unreadable::take_notices(shell.storage());
     Ok(crate::app_message::LoginSuccess {
         shell,
         resolved_url,
         username,
         user_id,
+        unreadable,
     })
 }
 
@@ -1169,6 +1173,7 @@ impl Nokkvi {
                     resolved_url,
                     username,
                     user_id,
+                    unreadable,
                 } = success;
                 // Persist the RESOLVED server URL (the candidate that actually
                 // connected) so config save, SSE registration, and the resume
@@ -1189,6 +1194,10 @@ impl Nokkvi {
                 ) {
                     warn!(" Failed to save credentials: {e:#}");
                     self.toast_warn(format!("Couldn't save login to config.toml: {e}"));
+                }
+
+                for problem in unreadable {
+                    self.toast_error(problem);
                 }
 
                 // The session's tokens are already saved, stamped with their

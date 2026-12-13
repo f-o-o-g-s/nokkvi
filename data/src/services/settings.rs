@@ -82,21 +82,7 @@ fn needs_migration(sections: &Result<crate::services::toml_settings_io::TomlSect
 impl SettingsManager {
     pub fn new(storage: StateStorage) -> Result<Self> {
         // Phase 1: redb (always needed for volume, playlist IDs, etc.)
-        let redb_settings =
-            match storage.load::<UserSettings>(crate::services::storage_keys::USER_SETTINGS) {
-                Ok(Some(s)) => s,
-                Ok(None) => UserSettings::default(),
-                Err(e) => {
-                    tracing::warn!("Settings deserialization failed, resetting to defaults: {e}");
-                    let defaults = UserSettings::default();
-                    if let Err(e) =
-                        storage.save(crate::services::storage_keys::USER_SETTINGS, &defaults)
-                    {
-                        tracing::warn!("Saving the reset settings failed: {e}");
-                    }
-                    defaults
-                }
-            };
+        let redb_settings = Self::load_saved(&storage);
         let mut redb_settings = redb_settings;
         // Saved state from before the mini player was the bar's own style.
         redb_settings.player.settle_player_bar_style();
@@ -165,6 +151,65 @@ impl SettingsManager {
 
         manager.note_loaded();
         Ok(manager)
+    }
+
+    /// The settings redb holds, value by value when the blob doesn't read
+    /// whole: one written by a newer nokkvi can name a mode, a sort or a
+    /// hotkey this build lacks, and the volume and the default playlist are
+    /// stored nowhere else. The original is kept before what could be read
+    /// replaces it ([`unreadable`](crate::services::unreadable)).
+    fn load_saved(storage: &StateStorage) -> UserSettings {
+        use crate::services::{
+            storage_keys::{USER_SETTINGS, USER_SETTINGS_UNREADABLE},
+            unreadable,
+        };
+
+        let whole = match storage.load::<UserSettings>(USER_SETTINGS) {
+            Ok(saved) => return saved.unwrap_or_default(),
+            Err(e) => e,
+        };
+        tracing::warn!("The saved settings don't read whole, trying value by value: {whole:#}");
+
+        let mut rejected = Vec::new();
+        let read = storage
+            .load::<serde_json::Value>(USER_SETTINGS)
+            .ok()
+            .flatten()
+            .and_then(|value| {
+                unreadable::readable_part(
+                    value,
+                    "",
+                    &|v| serde_json::from_value::<UserSettings>(v).is_ok(),
+                    &mut rejected,
+                )
+            })
+            .and_then(|value| serde_json::from_value::<UserSettings>(value).ok());
+        let notice = match &read {
+            Some(_) => {
+                tracing::warn!(
+                    "Saved settings left at their defaults: {}",
+                    rejected.join(", ")
+                );
+                None
+            }
+            None => Some(
+                "Couldn't read the saved volume and default playlist, so they are back to their \
+                 defaults. The old data is kept in app.redb."
+                    .to_owned(),
+            ),
+        };
+        let settings = read.unwrap_or_default();
+
+        let replaced = unreadable::set_aside(
+            storage,
+            &[(USER_SETTINGS, USER_SETTINGS_UNREADABLE)],
+            notice,
+        )
+        .and_then(|()| storage.save(USER_SETTINGS, &settings));
+        if let Err(e) = replaced {
+            tracing::warn!("Could not keep a copy of the unreadable settings: {e:#}");
+        }
+        settings
     }
 
     /// Read config.toml over the settings now in effect.
@@ -2867,6 +2912,119 @@ name = "sentinel preset"
     /// `save_binary` (bincode-next) instead of `save` (serde_json), bincode
     /// IS sensitive to struct names — this test will then need to be paired
     /// with a migration. Today the path is JSON, so the rename is safe.
+    /// A settings blob as a newer nokkvi would leave it: `edit` changes the
+    /// JSON of settings whose volume and default playlist are the user's.
+    fn saved_settings_with(
+        edit: impl FnOnce(&mut serde_json::Value),
+    ) -> (StateStorage, Vec<u8>, tempfile::TempDir) {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let storage = StateStorage::new(temp.path().join("settings.redb")).expect("redb");
+        let mut user = UserSettings::default();
+        user.player.volume = 0.31;
+        user.player.default_playlist_id = Some("pl-1".to_owned());
+        user.player.default_playlist_name = "Evening".to_owned();
+        user.views.albums = SortPreferences::new(SortMode::Name, true);
+        user.hotkeys.set_binding(
+            HotkeyAction::ToggleRandom,
+            KeyCombo::key(crate::types::hotkey_config::KeyCode::Char('q')),
+        );
+        let mut json = serde_json::to_value(&user).expect("to json");
+        edit(&mut json);
+        storage
+            .save(crate::services::storage_keys::USER_SETTINGS, &json)
+            .expect("save");
+        let raw = storage
+            .load_raw(crate::services::storage_keys::USER_SETTINGS)
+            .expect("read")
+            .expect("blob");
+        (storage, raw, temp)
+    }
+
+    fn kept_settings(storage: &StateStorage) -> Option<Vec<u8>> {
+        storage
+            .load_raw(crate::services::storage_keys::USER_SETTINGS_UNREADABLE)
+            .expect("read")
+    }
+
+    /// The bug: one value this build doesn't know (a visualizer mode, a sort
+    /// or a hotkey added by a newer nokkvi) reset every saved setting, and
+    /// the volume and the default playlist are saved nowhere else.
+    #[test]
+    fn a_saved_value_that_cant_be_read_costs_that_value_only() {
+        let (storage, raw, _temp) = saved_settings_with(|json| {
+            json["player"]["visualization_mode"] = "hologram".into();
+            json["views"]["songs"]["sort_mode"] = "by_smell".into();
+            json["hotkeys"]["bindings"]["BrewCoffee"] =
+                json["hotkeys"]["bindings"]["ToggleRandom"].clone();
+        });
+
+        let loaded = SettingsManager::load_saved(&storage);
+
+        let defaults = UserSettings::default();
+        assert_eq!(loaded.player.volume, 0.31);
+        assert_eq!(loaded.player.default_playlist_id.as_deref(), Some("pl-1"));
+        assert_eq!(loaded.player.default_playlist_name, "Evening");
+        assert_eq!(
+            loaded.player.visualization_mode,
+            defaults.player.visualization_mode
+        );
+        assert_eq!(loaded.views.albums.sort_mode, SortMode::Name);
+        assert_eq!(loaded.views.songs.sort_mode, defaults.views.songs.sort_mode);
+        assert_eq!(
+            loaded.hotkeys.get_binding(&HotkeyAction::ToggleRandom),
+            KeyCombo::key(crate::types::hotkey_config::KeyCode::Char('q'))
+        );
+        assert_eq!(kept_settings(&storage), Some(raw), "the original is kept");
+        assert!(
+            crate::services::unreadable::take_notices(&storage).is_empty(),
+            "nothing the user would miss"
+        );
+        let saved: UserSettings = storage
+            .load(crate::services::storage_keys::USER_SETTINGS)
+            .expect("reads whole from now on")
+            .expect("saved");
+        assert_eq!(saved.player.volume, 0.31);
+    }
+
+    #[test]
+    fn a_settings_blob_that_is_no_settings_is_kept_and_the_user_is_told() {
+        let (storage, raw, _temp) = saved_settings_with(|json| *json = "gibberish".into());
+
+        let loaded = SettingsManager::load_saved(&storage);
+
+        assert_eq!(loaded.player.volume, UserSettings::default().player.volume);
+        assert_eq!(kept_settings(&storage), Some(raw));
+        let notices = crate::services::unreadable::take_notices(&storage);
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(notices[0].contains("volume"), "{notices:?}");
+    }
+
+    #[test]
+    fn unreadable_settings_that_could_not_be_copied_are_left_alone() {
+        let (storage, raw, _temp) = saved_settings_with(|json| *json = "gibberish".into());
+        let save = storage.session_view();
+        save.retire();
+
+        // A retired view reads and refuses to write, like a full disk.
+        let _ = SettingsManager::load_saved(&save);
+
+        assert_eq!(
+            storage
+                .load_raw(crate::services::storage_keys::USER_SETTINGS)
+                .expect("read"),
+            Some(raw)
+        );
+    }
+
+    #[test]
+    fn readable_settings_are_not_copied() {
+        let (storage, _raw, _temp) = saved_settings_with(|_| {});
+
+        assert_eq!(SettingsManager::load_saved(&storage).player.volume, 0.31);
+
+        assert_eq!(kept_settings(&storage), None);
+    }
+
     #[test]
     fn persisted_player_settings_redb_roundtrip() {
         use crate::types::settings::UserSettings;

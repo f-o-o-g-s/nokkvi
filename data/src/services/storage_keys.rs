@@ -18,6 +18,12 @@
 //! drift.
 
 pub(crate) const USER_SETTINGS: &str = "user_settings";
+/// The last `USER_SETTINGS` blob with something in it nokkvi couldn't read,
+/// byte for byte. See `services::unreadable`.
+pub(crate) const USER_SETTINGS_UNREADABLE: &str = "user_settings_unreadable";
+/// What the user is still to be told about unreadable saved state: a JSON
+/// list of sentences. See `services::unreadable`.
+pub(crate) const UNREADABLE_NOTICES: &str = "unreadable_notices";
 pub(crate) const JWT_TOKEN: &str = "jwt_token";
 pub(crate) const SUBSONIC_CREDENTIAL: &str = "subsonic_credential";
 /// Who the stored session (`JWT_TOKEN` + `SUBSONIC_CREDENTIAL`) belongs to:
@@ -45,6 +51,10 @@ pub(crate) const QUEUE_OWNER: &str = "queue_owner";
 /// owner key + separator + part (`order`, `songs`, `playlist`). See
 /// `services::queue::slots`.
 pub(crate) const QUEUE_SLOT_PREFIX: &str = "queue_slot";
+/// Prefix of the last queue of each session that couldn't be read, byte for
+/// byte: `queue_unreadable` + separator + owner key + separator + part
+/// (`order`, `songs`). See `services::queue::slots`.
+pub(crate) const QUEUE_UNREADABLE_PREFIX: &str = "queue_unreadable";
 /// The user's multi-library (music folder) selection: a bincode
 /// `HashSet<i32>`. An empty set is "no filter", the same shape a fresh
 /// state reports.
@@ -89,6 +99,8 @@ mod tests {
     #[test]
     fn storage_keys_string_values_are_pinned() {
         assert_eq!(USER_SETTINGS, "user_settings");
+        assert_eq!(USER_SETTINGS_UNREADABLE, "user_settings_unreadable");
+        assert_eq!(UNREADABLE_NOTICES, "unreadable_notices");
         assert_eq!(JWT_TOKEN, "jwt_token");
         assert_eq!(SUBSONIC_CREDENTIAL, "subsonic_credential");
         assert_eq!(SESSION_OWNER, "session_owner");
@@ -99,6 +111,7 @@ mod tests {
         assert_eq!(QUEUE_SONGS, "queue_songs");
         assert_eq!(QUEUE_OWNER, "queue_owner");
         assert_eq!(QUEUE_SLOT_PREFIX, "queue_slot");
+        assert_eq!(QUEUE_UNREADABLE_PREFIX, "queue_unreadable");
         assert_eq!(ACTIVE_LIBRARY_IDS, "active_library_ids");
         assert_eq!(RADIO_ART_INDEX, "radio_art_index_v2");
         assert_eq!(RADIO_ART_INDEX_LEGACY, "radio_art_index");

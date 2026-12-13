@@ -99,6 +99,9 @@ pub struct LoginSuccess {
     /// the playlist ownership gate. Empty when unavailable — conservative:
     /// every ownership check then reads "not owned".
     pub user_id: String,
+    /// Saved state that couldn't be read, for the user: a sentence each
+    /// (`nokkvi_data::services::unreadable`).
+    pub unreadable: Vec<String>,
 }
 
 /// Why a login or resume ended without a session.

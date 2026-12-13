@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Restore Defaults on the Visualizer tab resets the bars, lines, scope and MilkDrop settings too, not only the general ones.
+- A saved queue nokkvi can't read is kept in `app.redb` and a message says so, instead of an empty queue being saved over it.
+- One saved setting nokkvi doesn't recognize no longer resets the volume and the default playlist.
 
 ### Removed
 
