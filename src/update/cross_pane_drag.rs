@@ -467,7 +467,7 @@ impl Nokkvi {
     /// The dragged index is a FLATTENED slot index: under an expanded parent
     /// it counts the child rows too, so the expansion views resolve it
     /// through their `ExpansionState` and never index the parent list with it
-    /// (gotchas/slot-lists.md).
+    /// (gotchas/expansion.md).
     pub(crate) fn drag_preview_row(&self) -> Option<DragPreviewRow<'_>> {
         use crate::views::{artists::discography::DiscographyRow, expansion::SlotListEntry};
 
