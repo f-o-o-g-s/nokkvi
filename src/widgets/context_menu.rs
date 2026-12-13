@@ -154,41 +154,37 @@ pub(crate) fn library_entries_with_folder() -> Vec<LibraryContextEntry> {
     ])
 }
 
-/// Context entries for a track row expanded under a playlist parent.
-/// `RemoveFromPlaylist` (destructive, its own last group) is hidden for
-/// smart parents — the server rejects track mutations on smart playlists
-/// (error 50/403), so the entry must never be offered there.
+/// Opens a panel about a song: songs like it, its artist's top songs and
+/// similar artists.
+const SONG_PANELS: &[LibraryContextEntry] = &[
+    LibraryContextEntry::FindSimilar,
+    LibraryContextEntry::TopSongs,
+    LibraryContextEntry::SimilarArtists,
+];
+
+/// About the song row itself.
+const SONG_ABOUT: &[LibraryContextEntry] = &[
+    LibraryContextEntry::GetInfo,
+    LibraryContextEntry::ShowInFolder,
+];
+
+/// Context entries for a track row expanded under a playlist parent: a
+/// song row's, then `RemoveFromPlaylist` (destructive, its own last group),
+/// which is hidden for smart parents — the server rejects track mutations on
+/// smart playlists (error 50/403), so the entry must never be offered there.
 pub(crate) fn playlist_child_entries(parent_is_smart: bool) -> Vec<LibraryContextEntry> {
     let remove: &[LibraryContextEntry] = if parent_is_smart {
         &[]
     } else {
         &[LibraryContextEntry::RemoveFromPlaylist]
     };
-    library_groups(&[
-        PLAYS,
-        ADDS,
-        &[LibraryContextEntry::SimilarArtists],
-        &[LibraryContextEntry::GetInfo],
-        remove,
-    ])
+    library_groups(&[PLAYS, ADDS, SONG_PANELS, SONG_ABOUT, remove])
 }
 
 /// Context entries for a song row (Songs view, and the track rows expanded
-/// under an album). Includes Find Similar + Top Songs.
+/// under an album or a playlist). Includes Find Similar + Top Songs.
 pub(crate) fn song_entries_with_folder() -> Vec<LibraryContextEntry> {
-    library_groups(&[
-        PLAYS,
-        ADDS,
-        &[
-            LibraryContextEntry::FindSimilar,
-            LibraryContextEntry::TopSongs,
-            LibraryContextEntry::SimilarArtists,
-        ],
-        &[
-            LibraryContextEntry::GetInfo,
-            LibraryContextEntry::ShowInFolder,
-        ],
-    ])
+    library_groups(&[PLAYS, ADDS, SONG_PANELS, SONG_ABOUT])
 }
 
 /// Context entries for an artist row (includes Find Similar + Top Songs;

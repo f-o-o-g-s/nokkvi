@@ -95,11 +95,16 @@ pub(crate) enum MenuRow<'a> {
     Section,
 }
 
-/// A song row, in the shape its view holds it.
+/// A song row, in the shape its view holds it and from where it came.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum SongRow<'a> {
-    /// The Songs view, and the tracks under an album or a playlist.
+    /// The Songs view and the tracks under an album: the native API's rows,
+    /// whose path is the file's.
     Library(&'a SongUIViewData),
+    /// A track under a playlist: Subsonic's `getPlaylist` row, whose path
+    /// Navidrome makes up (album artist / album / track - title) unless the
+    /// player reports real paths, so its folder is asked for by id.
+    Playlist(&'a SongUIViewData),
     /// A Similar / Top Songs result.
     Found(&'a Song),
     /// A queue row.
@@ -110,7 +115,7 @@ impl<'a> SongRow<'a> {
     /// The song's id, title, artist and artist id.
     fn fields(self) -> (&'a str, &'a str, &'a str, Option<&'a str>) {
         match self {
-            Self::Library(song) => (
+            Self::Library(song) | Self::Playlist(song) => (
                 &song.id,
                 &song.title,
                 &song.artist,
@@ -129,7 +134,7 @@ impl<'a> SongRow<'a> {
     /// The song as the queue and the Trawl crate take it.
     fn song(self) -> Song {
         match self {
-            Self::Library(song) => song.clone().into(),
+            Self::Library(song) | Self::Playlist(song) => song.clone().into(),
             Self::Found(song) => song.clone(),
             // A queue row is a projection: rebuild a playable song from it
             // (streaming keys on the id).
@@ -155,7 +160,7 @@ impl<'a> SongRow<'a> {
 
     fn info(self) -> InfoTarget {
         match self {
-            Self::Library(song) => {
+            Self::Library(song) | Self::Playlist(song) => {
                 InfoTarget::Item(Box::new(InfoModalItem::from_song_view_data(song)))
             }
             Self::Found(song) => InfoTarget::Item(Box::new(InfoModalItem::from_song(song))),
@@ -167,6 +172,7 @@ impl<'a> SongRow<'a> {
         match self {
             Self::Library(song) => FolderTarget::Path(song.path.clone()),
             Self::Found(song) => FolderTarget::Path(song.path.clone()),
+            Self::Playlist(song) => FolderTarget::Song(song.id.clone()),
             Self::Queued(row) => FolderTarget::Song(row.id.clone()),
         }
     }

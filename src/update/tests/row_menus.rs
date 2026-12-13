@@ -585,3 +585,45 @@ fn a_single_row_entry_acts_on_the_clicked_row_and_keeps_the_ticks() {
         }
     }
 }
+
+fn entry_names(entries: Vec<LibraryContextEntry>) -> Vec<String> {
+    entries
+        .into_iter()
+        .map(|entry| format!("{entry:?}"))
+        .collect()
+}
+
+/// A playlist's track offers what the same song offers under an album, and
+/// Remove from Playlist (last, on its own) under a playlist the server lets
+/// the user edit. It once lacked Find Similar, Top Songs and Show in File
+/// Manager.
+#[test]
+fn a_playlist_track_offers_the_song_menu() {
+    let song_menu = entry_names(AlbumsPage::child_menu());
+    assert_eq!(entry_names(playlist_child_entries(true)), song_menu);
+
+    let mut with_remove = song_menu;
+    with_remove.extend(entry_names(vec![
+        LibraryContextEntry::Separator,
+        LibraryContextEntry::RemoveFromPlaylist,
+    ]));
+    assert_eq!(entry_names(playlist_child_entries(false)), with_remove);
+}
+
+/// Show in File Manager on a playlist's track asks the server for the song's
+/// path: the tracks come from `getPlaylist`, whose paths Navidrome makes up
+/// (album artist / album / track - title) unless the player reports real
+/// paths.
+#[test]
+fn a_playlist_track_shows_its_folder_by_song_id() {
+    use crate::views::row_menu::FolderTarget;
+    let click = playlists_click(&[], CHILD_ROW, LibraryContextEntry::ShowInFolder);
+    assert!(
+        matches!(
+            click.row,
+            Some(RowAction::ShowInFolder(FolderTarget::Song(ref id))) if id == "s1"
+        ),
+        "{}",
+        click.action
+    );
+}

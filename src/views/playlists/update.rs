@@ -26,7 +26,7 @@ impl PlaylistsPage {
     fn menu_row(row: PlaylistsRow<'_>) -> MenuRow<'_> {
         match row {
             SlotListEntry::Parent(playlist) => MenuRow::Playlist(playlist),
-            SlotListEntry::Child(song, _) => MenuRow::Song(SongRow::Library(song)),
+            SlotListEntry::Child(song, _) => MenuRow::Song(SongRow::Playlist(song)),
         }
     }
 
