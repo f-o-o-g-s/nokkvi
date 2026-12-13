@@ -244,27 +244,29 @@ impl SongsApiService {
         Ok(!Self::parse_song_response(&response_text)?.is_empty())
     }
 
-    /// Load songs for an album
+    /// Load every song of an album, by disc and track number.
+    ///
+    /// Pages through [`Self::load_songs`] like a genre does: an album can be
+    /// any size ("[Unknown Album]" holds whatever has no album tag).
     pub async fn load_album_songs(&self, album_id: &str) -> Result<Vec<Song>> {
-        // Use "_sort=album" to leverage Navidrome's sort mapping which expands to:
-        // "order_album_name, album_id, disc_number, track_number, order_artist_name, title"
-        // The raw "_sort=disc_number,track_number" was silently dropped by Navidrome's
-        // sanitizeSort because it treats comma-separated values as a single field name.
-        let params = vec![
-            ("album_id", album_id),
-            ("_sort", "album"),
-            ("_order", "ASC"),
-            ("_start", "0"),
-            ("_end", "500"),
-        ];
-
-        let response_text = self
-            .client
-            .get("/api/song", &params)
+        let filter = LibraryFilter::AlbumId {
+            id: album_id.to_owned(),
+            title: String::new(),
+        };
+        // Navidrome expands the `album` sort to "order_album_name, album_id,
+        // disc_number, track_number, order_artist_name, title". A raw
+        // "disc_number,track_number" is dropped silently: its sanitizeSort
+        // reads a comma-separated value as one field name.
+        let query = LibraryQuery {
+            sort_mode: "album",
+            sort_order: "ASC",
+            filter: Some(&filter),
+            ..Default::default()
+        };
+        let (mut songs, _) = self
+            .load_songs(&query, None, None)
             .await
             .context("Failed to fetch album songs from API")?;
-
-        let mut songs = Self::parse_song_response(&response_text)?;
 
         // Sort songs by disc number and track number
         songs.sort_by(|a, b| {
@@ -394,6 +396,7 @@ pub(crate) fn collect_library_id_strings(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::api::test_server::ScriptedServer;
 
     /// Native `/api/song` sends `hasCoverArt` and no `coverArt`: a song whose
     /// file carries art is marked with its `mf-<id>` cover, in both response
@@ -420,6 +423,48 @@ mod tests {
         let json = r#"[{"id": "s1", "title": "T", "coverArt": "al-a1_ff", "hasCoverArt": true}]"#;
         let songs = SongsApiService::parse_song_response(json).expect("parse");
         assert_eq!(songs[0].cover_art.as_deref(), Some("al-a1_ff"));
+    }
+
+    /// Navidrome files everything untagged under one "[Unknown Album]", which
+    /// can hold thousands of tracks. The request asked for the first 500 and
+    /// the rest was missing wherever an album is opened, played or queued.
+    #[tokio::test]
+    async fn an_albums_songs_load_past_every_page() {
+        const TRACKS: usize = FULL_LOAD_PAGE_SIZE as usize + 2;
+        let server = ScriptedServer::start_with_headers(
+            vec![("X-Total-Count".to_owned(), TRACKS.to_string())],
+            |request| {
+                let bound = |name| request.param(name).and_then(|v| v.parse::<usize>().ok());
+                let (start, end) = (bound("_start").unwrap(), bound("_end").unwrap());
+                let rows: Vec<_> = (start..end.min(TRACKS))
+                    .map(|i| {
+                        serde_json::json!({
+                            "id": format!("s{i}"), "title": "T", "albumId": "unknown",
+                            "discNumber": 1, "trackNumber": i + 1,
+                        })
+                    })
+                    .collect();
+                (200, serde_json::Value::Array(rows).to_string())
+            },
+        )
+        .await;
+        let url = url::Url::parse(&server.base_url).expect("server url");
+        let client = ApiClient::new(url, "jwt".to_owned());
+
+        let songs = SongsApiService::new(client)
+            .load_album_songs("unknown")
+            .await
+            .expect("loads");
+
+        assert_eq!(songs.len(), TRACKS);
+        assert_eq!(songs.last().map(|s| s.id.as_str()), Some("s5001"));
+        let requests = server.requests();
+        assert_eq!(requests.len(), 2, "one per page");
+        for request in &requests {
+            assert_eq!(request.param("album_id").as_deref(), Some("unknown"));
+            assert_eq!(request.param("_sort").as_deref(), Some("album"));
+            assert_eq!(request.param("_order").as_deref(), Some("ASC"));
+        }
     }
 
     /// Empty `library_ids` slice + no `LibraryFilter::LibraryIds` means

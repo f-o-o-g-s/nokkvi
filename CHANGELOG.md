@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file.
 - Shift+C centers the playing song in the focused library browser tab instead of the queue, and keeps ticked rows when it isn't listed.
 - Get Info, Find Similar and other single-song menu entries in Songs no longer clear the rows you ticked.
 - Clicking an artist, album or genre in the playlist editor selects the row instead of opening Get Info for the first song.
+- Albums with more than 500 tracks, such as Navidrome's [Unknown Album], open, play and queue in full.
 
 ### Removed
 
