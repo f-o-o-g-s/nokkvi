@@ -1207,13 +1207,12 @@ impl Nokkvi {
 
     /// Replace the queue with a batch and navigate to the Queue view.
     ///
-    /// Sibling of [`Self::add_or_insert_batch_to_queue_task`] /
-    /// [`Self::play_next_batch_task`] for the third batch-action shape:
-    /// queue replacement + navigation, used by the five library views'
-    /// PlayBatch arms and Harbour. The queue is being replaced, so the helper
-    /// runs the play prologue itself ([`Self::guard_play_action`] +
-    /// [`Self::enter_new_playback_context`]) and uses `shell_task` +
-    /// `Navigation::SwitchView(Queue)` on success.
+    /// Sibling of [`Self::add_or_insert_batch_to_queue_task`] for the
+    /// queue-replacing batch shape: queue replacement + navigation, used by
+    /// the five library views' PlayBatch arms and Harbour. The queue is
+    /// being replaced, so the helper runs the play prologue itself
+    /// ([`Self::guard_play_action`] + [`Self::enter_new_playback_context`])
+    /// and uses `shell_task` + `Navigation::SwitchView(Queue)` on success.
     ///
     /// Callers should clear their per-view `selected_indices` BEFORE invoking
     /// this helper (selection state is per-view and not accessible from here).
@@ -1313,21 +1312,6 @@ impl Nokkvi {
             self.toast_success(format!("Added {} to the mix", Noun::SEED.count(added)));
         }
         Task::none()
-    }
-
-    /// Fire a play-next-batch task, warning if shuffle is active.
-    pub(crate) fn play_next_batch_task(
-        &mut self,
-        payload: nokkvi_data::types::batch::BatchPayload,
-    ) -> Task<Message> {
-        if self.modes.random {
-            self.toast_warn("Shuffle is on — next tracks will be random, not these");
-        }
-        self.shell_fire_and_forget_task(
-            move |shell| async move { shell.play_next_batch(payload).await },
-            "Added batch to play next".to_string(),
-            "play next batch",
-        )
     }
 
     /// Fresh-fetch a song by id and open the Get Info modal with the full

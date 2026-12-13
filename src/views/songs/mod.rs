@@ -140,13 +140,11 @@ pub enum SongsAction {
     ToggleStar(String, bool), // (song_id, star)
     SetRating(String, usize), // (song_id, rating) - set absolute rating
     LoadLargeArtwork(String), // album_id for artwork
-    LoadPage(usize),          // offset - trigger fetch of next page
 
     SearchChanged(String),                                  // trigger reload
     SortModeChanged(crate::widgets::view_header::SortMode), // trigger reload
     SortOrderChanged(bool),                                 // trigger reload
     RefreshViewData,                                        // trigger reload
-    PlayNextBatch(nokkvi_data::types::batch::BatchPayload), // Batch payload
     /// Context-menu Shuffle Play: replace the queue with the clicked row, or
     /// the selection it belongs to, and play it shuffled once (`true`).
     PlayBatch(nokkvi_data::types::batch::BatchPayload, bool),

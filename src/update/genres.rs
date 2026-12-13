@@ -353,9 +353,6 @@ impl Nokkvi {
             GenresAction::AddBatchToPlaylist(payload) => {
                 return self.handle_add_batch_to_playlist(payload);
             }
-            GenresAction::PlayNextBatch(payload) => {
-                return self.play_next_batch_task(payload);
-            }
             GenresAction::FindSimilar(id, seed_name) => {
                 return Task::done(Message::Find(FindMessage::Similar { id, seed_name }));
             }
@@ -366,9 +363,6 @@ impl Nokkvi {
             }
             GenresAction::ShowAlbumInFolder(album_id) => {
                 return self.show_album_in_folder_task(album_id);
-            }
-            GenresAction::ShowSongInFolder(path) => {
-                return self.handle_show_in_folder(path);
             }
             GenresAction::ColumnVisibilityChanged(col, value) => {
                 return self.persist_column_visibility(col, value);

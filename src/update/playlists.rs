@@ -518,9 +518,6 @@ impl Nokkvi {
                 );
                 return self.set_item_rating_task(item_id, kind, new_rating, current);
             }
-            PlaylistsAction::PlayNextBatch(payload) => {
-                return self.play_next_batch_task(payload);
-            }
             PlaylistsAction::AddBatchToPlaylist(payload) => {
                 return self.handle_add_batch_to_playlist(payload);
             }

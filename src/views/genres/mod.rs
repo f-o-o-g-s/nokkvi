@@ -157,14 +157,12 @@ pub enum GenresAction {
     SortOrderChanged(bool), // trigger reload
     RefreshViewData,     // trigger reload
     ToggleStar(String, ItemKind, bool), // (item_id, kind, starred)
-    PlayNextBatch(nokkvi_data::types::batch::BatchPayload),
     AddBatchToPlaylist(nokkvi_data::types::batch::BatchPayload),
     /// Add the resolved selection to the Trawl crate as labeled seeds.
     AddBatchToMix(Vec<nokkvi_data::types::trawl::TrawlSeed>),
     FindSimilar(String, String), // (entity_id, seed_name) - open similar tab
     ShowInfo(Box<nokkvi_data::types::info_modal::InfoModalItem>), // Open info modal
     ShowAlbumInFolder(String),   // album_id - fetch a song path and open containing folder
-    ShowSongInFolder(String),    // song path - open containing folder directly
     CenterOnPlaying,
     NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter),
     NavigateAndExpandArtist(String), // artist_id - navigate to Artists and auto-expand

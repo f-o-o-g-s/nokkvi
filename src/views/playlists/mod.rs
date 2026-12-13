@@ -240,7 +240,6 @@ pub enum PlaylistsAction {
     ToggleStar(String, ItemKind, bool), // (item_id, kind, starred)
     /// Set an absolute rating on a playlist row (item_id, kind, rating).
     SetRating(String, ItemKind, usize),
-    PlayNextBatch(nokkvi_data::types::batch::BatchPayload),
     DeletePlaylist(String),                     // playlist_id
     RenamePlaylist(String),                     // playlist_id — triggers rename flow
     EditPlaylist(String, String, String, bool), // (playlist_id, playlist_name, comment, public) — enter split-view edit mode

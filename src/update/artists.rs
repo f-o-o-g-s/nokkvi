@@ -868,12 +868,6 @@ impl Nokkvi {
 
                 return Task::batch([artwork_task, albums_task]);
             }
-            ArtistsAction::StarArtist(artist_id) => {
-                return self.toggle_star_with_revert_task(artist_id, ItemKind::Artist, true);
-            }
-            ArtistsAction::UnstarArtist(artist_id) => {
-                return self.toggle_star_with_revert_task(artist_id, ItemKind::Artist, false);
-            }
             ArtistsAction::SetRating(item_id, kind, new_rating) => {
                 let current = if matches!(kind, ItemKind::Artist) {
                     Self::find_current_rating(
@@ -895,9 +889,6 @@ impl Nokkvi {
             ArtistsAction::ToggleStar(item_id, kind, star) => {
                 return self.toggle_star_with_revert_task(item_id, kind, star);
             }
-            ArtistsAction::LoadPage(offset) => {
-                return self.handle_artists_load_page(offset);
-            }
             ArtistsAction::AddBatchToMix(seeds) => {
                 return self.add_seeds_to_mix(seeds);
             }
@@ -907,9 +898,6 @@ impl Nokkvi {
             ArtistsAction::AddBatchToPlaylist(payload) => {
                 return self.handle_add_batch_to_playlist(payload);
             }
-            ArtistsAction::PlayNextBatch(payload) => {
-                return self.play_next_batch_task(payload);
-            }
             ArtistsAction::ShowInfo(item) => {
                 return self.update(Message::InfoModal(
                     crate::widgets::info_modal::InfoModalMessage::Open(item),
@@ -917,9 +905,6 @@ impl Nokkvi {
             }
             ArtistsAction::ShowAlbumInFolder(album_id) => {
                 return self.show_album_in_folder_task(album_id);
-            }
-            ArtistsAction::ShowSongInFolder(path) => {
-                return self.handle_show_in_folder(path);
             }
             ArtistsAction::FindSimilar(id, seed_name) => {
                 return Task::done(Message::Find(FindMessage::Similar { id, seed_name }));

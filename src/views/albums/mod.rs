@@ -177,12 +177,10 @@ pub enum AlbumsAction {
     /// Star/unstar item (item_id, kind, new_starred)
     ToggleStar(String, ItemKind, bool),
 
-    LoadPage(usize),       // offset - trigger fetch of next page
-    SearchChanged(String), // trigger reload
+    SearchChanged(String),                                  // trigger reload
     SortModeChanged(crate::widgets::view_header::SortMode), // trigger reload
-    SortOrderChanged(bool), // trigger reload
-    RefreshViewData,       // trigger reload
-    PlayNext(String),      // album_id - insert after currently playing
+    SortOrderChanged(bool),                                 // trigger reload
+    RefreshViewData,                                        // trigger reload
     AddBatchToPlaylist(nokkvi_data::types::batch::BatchPayload),
     /// Add the resolved selection to the Trawl crate as labeled seeds.
     AddBatchToMix(Vec<nokkvi_data::types::trawl::TrawlSeed>),

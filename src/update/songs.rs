@@ -332,9 +332,6 @@ impl Nokkvi {
 
                 return Task::batch(tasks);
             }
-            SongsAction::LoadPage(offset) => {
-                return self.handle_songs_load_page(offset);
-            }
             SongsAction::AddBatchToMix(seeds) => {
                 return self.add_seeds_to_mix(seeds);
             }
@@ -350,9 +347,6 @@ impl Nokkvi {
                 // Let's resolve the batch *after* the user chooses a playlist, but `fetch_playlists_for_add_to_playlist`
                 // just stores the IDs in `self.pending_add_to_playlist`.
                 return self.handle_add_batch_to_playlist(payload);
-            }
-            SongsAction::PlayNextBatch(payload) => {
-                return self.play_next_batch_task(payload);
             }
             SongsAction::PlayBatch(payload, force) => {
                 self.songs_page

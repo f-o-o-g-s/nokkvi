@@ -2075,12 +2075,6 @@ impl AppService {
         self.add_source_to_queue(SongSource::Batch(batch)).await
     }
 
-    /// Add a batch right after the currently playing track.
-    pub async fn play_next_batch(&self, batch: crate::types::batch::BatchPayload) -> Result<()> {
-        self.dispatch(SongSource::Batch(batch), QueueVerb::PlayNext)
-            .await
-    }
-
     /// Insert a batch at a specific position in the queue. Returns the number
     /// of songs inserted, as [`Self::add_batch_to_queue`] does.
     pub async fn insert_batch_at_position(

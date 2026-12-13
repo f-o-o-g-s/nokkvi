@@ -1139,9 +1139,6 @@ impl Nokkvi {
                     }
                 }
             }
-            AlbumsAction::LoadPage(offset) => {
-                return self.handle_albums_load_page(offset);
-            }
             AlbumsAction::ExpandAlbum(album_id) => {
                 // Load tracks for the album and send them back to the view
                 let id = album_id.clone();
@@ -1222,11 +1219,6 @@ impl Nokkvi {
             }
             AlbumsAction::AddBatchToPlaylist(payload) => {
                 return self.handle_add_batch_to_playlist(payload);
-            }
-            AlbumsAction::PlayNext(id) => {
-                use nokkvi_data::types::batch::{BatchItem, BatchPayload};
-                let payload = BatchPayload::new().with_item(BatchItem::Album(id));
-                return self.play_next_batch_task(payload);
             }
             AlbumsAction::ShowInfo(item) => {
                 return self.update(Message::InfoModal(

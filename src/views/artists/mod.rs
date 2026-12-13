@@ -189,8 +189,6 @@ pub enum ArtistsAction {
     PlaySelection(nokkvi_data::types::batch::BatchPayload, bool),
     AddBatchToQueue(nokkvi_data::types::batch::BatchPayload),
     PlayAlbum(String, bool), // (album_id, force_shuffle) - play child album
-    StarArtist(String),      // artist_id - star the artist
-    UnstarArtist(String),    // artist_id - unstar the artist
     /// Set absolute rating on item (item_id, kind, rating)
     SetRating(String, ItemKind, usize),
     /// Star/unstar item by click (item_id, kind, new_starred)
@@ -203,18 +201,15 @@ pub enum ArtistsAction {
     /// Find and expand another artist of this view (a similar-artist chip).
     /// Routed by `handle_common_view_action`, which picks the pane.
     NavigateAndExpandArtist(String),
-    LoadPage(usize),       // offset - trigger fetch of next page
-    SearchChanged(String), // trigger reload
+    SearchChanged(String),                                  // trigger reload
     SortModeChanged(crate::widgets::view_header::SortMode), // trigger reload
-    SortOrderChanged(bool), // trigger reload
-    RefreshViewData,       // trigger reload
-    PlayNextBatch(nokkvi_data::types::batch::BatchPayload), // artist_id or album_id - insert after currently playing
+    SortOrderChanged(bool),                                 // trigger reload
+    RefreshViewData,                                        // trigger reload
     AddBatchToPlaylist(nokkvi_data::types::batch::BatchPayload),
     /// Add the resolved selection to the Trawl crate as labeled seeds.
     AddBatchToMix(Vec<nokkvi_data::types::trawl::TrawlSeed>),
     ShowInfo(Box<nokkvi_data::types::info_modal::InfoModalItem>), // Open info modal
     ShowAlbumInFolder(String), // album_id - fetch a song path and open containing folder
-    ShowSongInFolder(String),  // song path - open containing folder directly
     FindSimilar(String, String), // (entity_id, seed_name) - open similar tab
     TopSongs(String, Option<String>), // (artist_name, artist_id) - open similar tab for top songs
     /// The row's artist, for the Similar Artists modal (a row menu entry).
