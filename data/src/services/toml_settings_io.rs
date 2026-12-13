@@ -1,8 +1,12 @@
-//! TOML settings I/O — read/write [settings], [hotkeys], and [views] sections
+//! TOML settings I/O — read/write [settings], [hotkeys], [views] and
+//! [visualizer]
 //!
-//! All functions operate on the shared `config.toml` file using `toml_edit`
-//! for surgical section replacement that preserves comments and formatting
-//! in other sections.
+//! All functions operate on the shared `config.toml` file. A write patches a
+//! section key by key with `toml_edit` (`SectionWrite`): the keys memory
+//! holds are written or dropped, everything else in the file (unknown keys,
+//! comments, other sections, an inline layout) is left as it is. What the
+//! format has been, and the keys it retired, live in
+//! [`config_format`](crate::services::config_format).
 
 use anyhow::{Context, Result};
 use toml_edit::{DocumentMut, Item};
@@ -20,6 +24,17 @@ use crate::{
 // Readers
 // =============================================================================
 
+/// Parse config.toml's text, with each renamed key also under its new name
+/// (`config_format::apply_renames`).
+fn parse_config(content: &str) -> Result<toml::Value> {
+    let mut doc: toml::Value = toml::from_str(content).context("Failed to parse config.toml")?;
+    crate::services::config_format::apply_renames(
+        &mut doc,
+        crate::services::config_format::KEY_CHANGES,
+    );
+    Ok(doc)
+}
+
 /// Read one top-level section from config.toml and deserialize it into `T`.
 /// Returns `Ok(None)` when the file or the section doesn't exist.
 fn read_section<T: serde::de::DeserializeOwned>(section: &str) -> Result<Option<T>> {
@@ -29,7 +44,7 @@ fn read_section<T: serde::de::DeserializeOwned>(section: &str) -> Result<Option<
     }
 
     let content = std::fs::read_to_string(&config_path).context("Failed to read config.toml")?;
-    let doc: toml::Value = toml::from_str(&content).context("Failed to parse config.toml")?;
+    let doc = parse_config(&content)?;
 
     doc.get(section)
         .map(|s| {
@@ -195,7 +210,14 @@ pub fn read_all_toml_sections(current: &CurrentSections) -> Result<TomlSections>
         return Ok(TomlSections::default());
     }
     let content = std::fs::read_to_string(&config_path).context("Failed to read config.toml")?;
-    let doc: toml::Value = toml::from_str(&content).context("Failed to parse config.toml")?;
+    let doc = parse_config(&content)?;
+    let format = crate::services::config_format::format_of(&doc);
+    if format > crate::services::config_format::CONFIG_FORMAT {
+        tracing::info!(
+            "config.toml was written by a newer nokkvi (format {format}); keys this build \
+             doesn't know are kept as they are"
+        );
+    }
     // The caller puts these sections in memory: from here a file that reads
     // differently holds an edit memory has not taken in (`SectionWrite`).
     crate::utils::paths::record_loaded(&config_path, &content);
@@ -283,9 +305,6 @@ impl SectionImages {
 /// One section about to be written from memory.
 struct SectionWrite<'a> {
     name: &'static str,
-    /// The section as a write over a file memory matches leaves it: pruned of
-    /// defaults unless `verbose`.
-    whole: toml::Value,
     /// Every key as memory holds it now.
     full: toml::Value,
     /// Every key at its default.
@@ -295,6 +314,12 @@ struct SectionWrite<'a> {
     keep: &'static [&'static str],
     /// Every key as memory held it when it last matched the file.
     loaded: Option<&'a toml::Value>,
+    /// The section goes when the write leaves it empty: `[visualizer]`,
+    /// where an absent section reads as every default.
+    drop_empty: bool,
+    /// A `# description` above one key, when this write adds it: its dotted
+    /// path inside the section and the text.
+    describe: Option<(&'a str, &'a str)>,
 }
 
 impl SectionWrite<'_> {
@@ -305,12 +330,13 @@ impl SectionWrite<'_> {
     ) -> Result<SectionWrite<'a>> {
         Ok(SectionWrite {
             name: "settings",
-            whole: settings_value(settings, verbose)?,
             full: toml::Value::try_from(settings)?,
             defaults: toml::Value::try_from(TomlSettings::default())?,
             verbose,
             keep: SETTINGS_ANCHOR,
             loaded,
+            drop_empty: false,
+            describe: None,
         })
     }
 
@@ -321,12 +347,13 @@ impl SectionWrite<'_> {
     ) -> Result<SectionWrite<'a>> {
         Ok(SectionWrite {
             name: "hotkeys",
-            whole: toml::Value::try_from(hotkeys.to_toml_map(verbose))?,
             full: toml::Value::try_from(hotkeys.to_toml_map(true))?,
             defaults: toml::Value::try_from(HotkeyConfig::default().to_toml_map(true))?,
             verbose,
             keep: &[],
             loaded,
+            drop_empty: false,
+            describe: None,
         })
     }
 
@@ -337,68 +364,232 @@ impl SectionWrite<'_> {
     ) -> Result<SectionWrite<'a>> {
         Ok(SectionWrite {
             name: "views",
-            whole: views_value(views, verbose)?,
             full: toml::Value::try_from(views)?,
             defaults: toml::Value::try_from(TomlViewPreferences::default())?,
             verbose,
             keep: &[],
             loaded,
+            drop_empty: false,
+            describe: None,
         })
     }
 
-    /// Put the section in `doc`. Over a file memory matches, the whole
-    /// section is replaced. `unloaded_edit` says the file holds an edit from
-    /// outside that memory has not loaded: what memory holds for the keys the
-    /// app did not touch is then older than the file, so only the keys the
-    /// app changed since `loaded` are written and the rest of the section
-    /// stands as the file has it (the reload that follows brings it in).
+    /// Put the section in `doc`, key by key. A key memory holds is written
+    /// where the file has it (its comments and place stay), or goes when it
+    /// is back at its default outside verbose; a key it holds as the file
+    /// does is left as written; a key nokkvi doesn't know stays, unless
+    /// `config_format::KEY_CHANGES` retired it. A section the file lacks is
+    /// written whole.
+    ///
+    /// `unloaded_edit` says the file holds an edit from outside that memory
+    /// has not loaded: what memory holds for the keys the app did not touch
+    /// is then older than the file, so only the keys the app changed since
+    /// `loaded` are written and the rest stands as the file has it (the
+    /// reload that follows brings it in).
     fn write_into(&self, doc: &mut DocumentMut, unloaded_edit: bool) -> Result<()> {
-        if unloaded_edit
-            && let Some(loaded) = self.loaded
-            && let Some(section) = doc.get_mut(self.name)
-        {
-            let inline = section.is_inline_table();
-            if let Some(on_file) = section.as_table_like_mut() {
-                return self.write_changed_keys(on_file, inline, loaded);
+        let loaded = self.loaded.filter(|_| unloaded_edit);
+        let described = self
+            .describe
+            .filter(|(path, _)| !has_path(doc, self.name, path));
+        match doc.get_mut(self.name) {
+            Some(section) if section.is_table_like() => {
+                let inline = section.is_inline_table();
+                let on_file = item_value(section);
+                let Some(table) = section.as_table_like_mut() else {
+                    anyhow::bail!("[{}] is not a table", self.name);
+                };
+                let patch = Patch {
+                    verbose: self.verbose,
+                    keep: self.keep,
+                };
+                patch.table(
+                    table,
+                    inline,
+                    &self.full,
+                    Some(&self.defaults),
+                    on_file.as_ref(),
+                    loaded,
+                )?;
+                for key in crate::services::config_format::dropped_in(
+                    self.name,
+                    crate::services::config_format::KEY_CHANGES,
+                ) {
+                    if crate::services::config_format::remove_path(table, key) {
+                        debug!(" [TOML I/O] Dropped retired [{}] {key}", self.name);
+                    }
+                }
+                if self.drop_empty && table.is_empty() {
+                    doc.remove(self.name);
+                }
+            }
+            Some(_) | None => {
+                let whole = if self.verbose {
+                    Some(self.full.clone())
+                } else {
+                    pruned(&self.full, Some(&self.defaults), self.keep)
+                };
+                match whole {
+                    Some(whole) => insert_section(doc, self.name, &whole)?,
+                    None if self.drop_empty => {
+                        doc.remove(self.name);
+                    }
+                    None => {
+                        insert_section(doc, self.name, &toml::Value::Table(toml::Table::new()))?;
+                    }
+                }
             }
         }
-        insert_section(doc, self.name, &self.whole)
+        if let Some((path, text)) = described {
+            describe_key(doc, self.name, path, text);
+        }
+        if unloaded_edit && loaded.is_some() {
+            debug!(
+                " [TOML I/O] [{}] was edited from outside: wrote only the keys changed here",
+                self.name
+            );
+        }
+        Ok(())
     }
+}
 
-    fn write_changed_keys(
+/// How a write treats the keys it knows.
+struct Patch {
+    /// Every key is written, the defaults too.
+    verbose: bool,
+    /// Keys at the section's top that are written even at their default.
+    keep: &'static [&'static str],
+}
+
+impl Patch {
+    /// Patch `on_file` (a table, or an inline one when `inline`) to hold
+    /// `now`. `defaults` is the same table at its defaults, `file` what
+    /// `on_file` holds as data, and `loaded` (set only over an unloaded edit)
+    /// what memory held at the last load or write: a key that reads as it
+    /// did then is left to the file. A table that both sides hold as a table
+    /// is patched inside, so a hand edit or a comment in `[visualizer.bars]`
+    /// stays.
+    fn table(
         &self,
         on_file: &mut dyn toml_edit::TableLike,
         inline: bool,
-        loaded: &toml::Value,
+        now: &toml::Value,
+        defaults: Option<&toml::Value>,
+        file: Option<&toml::Value>,
+        loaded: Option<&toml::Value>,
     ) -> Result<()> {
-        let keys: std::collections::BTreeSet<&String> = [&self.full, loaded]
+        let keys: std::collections::BTreeSet<&String> = [Some(now), loaded]
             .into_iter()
+            .flatten()
             .filter_map(toml::Value::as_table)
             .flat_map(toml::Table::keys)
             .collect();
         for key in keys {
-            let now = self.full.get(key);
-            if now == loaded.get(key) {
+            let target = now.get(key);
+            if let Some(loaded) = loaded
+                && target == loaded.get(key)
+            {
                 continue;
             }
-            match now {
-                Some(value)
-                    if self.verbose
-                        || self.keep.contains(&key.as_str())
-                        || self.defaults.get(key) != Some(value) =>
-                {
-                    set_key_keeping_comments(on_file, inline, key, key_item(key, value)?);
+            let Some(value) = target else {
+                on_file.remove(key);
+                continue;
+            };
+            let default = defaults.and_then(|d| d.get(key));
+            let file_value = file.and_then(|f| f.get(key));
+            if value.is_table()
+                && let Some(item) = on_file.get_mut(key)
+                && item.is_table_like()
+            {
+                let child_inline = inline || item.is_inline_table();
+                if let Some(child) = item.as_table_like_mut() {
+                    let nested = Self {
+                        verbose: self.verbose,
+                        keep: &[],
+                    };
+                    nested.table(
+                        child,
+                        child_inline,
+                        value,
+                        default,
+                        file_value,
+                        loaded.and_then(|l| l.get(key)),
+                    )?;
+                    if child.is_empty() && !self.verbose {
+                        on_file.remove(key);
+                    }
                 }
-                Some(_) | None => {
+                continue;
+            }
+            let want = if self.verbose || self.keep.contains(&key.as_str()) {
+                Some(value.clone())
+            } else {
+                pruned(value, default, &[])
+            };
+            match want {
+                None => {
                     on_file.remove(key);
                 }
+                Some(want) if file_value == Some(&want) => {}
+                Some(want) => set_key_keeping_comments(on_file, inline, key, key_item(key, &want)?),
             }
         }
-        debug!(
-            " [TOML I/O] [{}] was edited from outside: wrote only the keys changed here",
-            self.name
-        );
         Ok(())
+    }
+}
+
+/// `value` without what equals `defaults`: `None` for a value at its default
+/// or a table left empty. Tables are pruned inside; `keep` names top-level
+/// keys that stay at their default.
+fn pruned(
+    value: &toml::Value,
+    defaults: Option<&toml::Value>,
+    keep: &[&str],
+) -> Option<toml::Value> {
+    let toml::Value::Table(table) = value else {
+        return (defaults != Some(value)).then(|| value.clone());
+    };
+    let defaults = defaults.and_then(toml::Value::as_table);
+    let kept: toml::Table = table
+        .iter()
+        .filter_map(|(key, value)| {
+            if keep.contains(&key.as_str()) {
+                return Some((key.clone(), value.clone()));
+            }
+            pruned(value, defaults.and_then(|d| d.get(key)), &[]).map(|v| (key.clone(), v))
+        })
+        .collect();
+    (!kept.is_empty()).then_some(toml::Value::Table(kept))
+}
+
+/// What `item` holds, as data (comments and layout gone).
+fn item_value(item: &Item) -> Option<toml::Value> {
+    let mut alone = DocumentMut::new();
+    alone.insert("item", item.clone());
+    let mut table: toml::Table = toml::from_str(&alone.to_string()).ok()?;
+    table.remove("item")
+}
+
+/// Whether `doc` has the dotted `path` inside `section`.
+fn has_path(doc: &DocumentMut, section: &str, path: &str) -> bool {
+    let mut item = doc.get(section);
+    for part in path.split('.') {
+        item = item.and_then(Item::as_table_like).and_then(|t| t.get(part));
+    }
+    item.is_some()
+}
+
+/// Put `text` as a `# ` comment above the key at `path` inside `section`.
+fn describe_key(doc: &mut DocumentMut, section: &str, path: &str, text: &str) {
+    let (parents, leaf) = path.rsplit_once('.').map_or(("", path), |(p, l)| (p, l));
+    let mut table = doc.get_mut(section).and_then(Item::as_table_like_mut);
+    for part in parents.split('.').filter(|p| !p.is_empty()) {
+        table = table
+            .and_then(|t| t.get_mut(part))
+            .and_then(Item::as_table_like_mut);
+    }
+    if let Some(mut key) = table.and_then(|t| t.key_mut(leaf)) {
+        let prefix: String = text.lines().map(|line| format!("# {line}\n")).collect();
+        key.leaf_decor_mut().set_prefix(prefix);
     }
 }
 
@@ -485,6 +676,7 @@ fn write_sections(config_path: &std::path::Path, sections: &[SectionWrite<'_>]) 
             section.write_into(doc, unloaded_edit)?;
             debug!(" [TOML I/O] Updated [{}] in config.toml", section.name);
         }
+        crate::services::config_format::stamp(doc, crate::services::config_format::KEY_CHANGES);
         Ok(())
     })
 }
@@ -536,63 +728,37 @@ pub fn write_toml_views(
     Ok(section.full)
 }
 
-/// `[settings]` keeps this key even at its default, as the section's anchor
-/// ([`settings_value`]).
+/// `[settings]` keeps this key even at its default, as the section's anchor:
+/// a fully-default `[settings]` would otherwise strip to nothing, drop the
+/// section, and re-trigger the full-dump migration (`needs_migration` in
+/// `SettingsManager::new`) on next launch.
 const SETTINGS_ANCHOR: &[&str] = &["verbose_config"];
 
-/// Serialize `[settings]` to a TOML value, pruning default-valued keys when
-/// `verbose` is false. `verbose_config` is always retained as a section anchor:
-/// a fully-default `[settings]` would otherwise strip to nothing, drop the
-/// section, and re-trigger the full-dump migration (the `has_toml` gate in
-/// `SettingsManager::new`) on next launch.
+/// `[settings]` as a write of the whole section leaves it: pruned of defaults
+/// (all but the anchor) unless `verbose`.
+#[cfg(test)]
 fn settings_value(settings: &TomlSettings, verbose: bool) -> Result<toml::Value> {
     let full = toml::Value::try_from(settings)?;
     if verbose {
         return Ok(full);
     }
     let defaults = toml::Value::try_from(TomlSettings::default())?;
-    Ok(prune_default_keys(full, &defaults, SETTINGS_ANCHOR))
+    Ok(pruned(&full, Some(&defaults), SETTINGS_ANCHOR)
+        .unwrap_or_else(|| toml::Value::Table(toml::Table::new())))
 }
 
-/// Serialize `[views]` to a TOML value, pruning default-valued keys when
-/// `verbose` is false. No anchor is needed — the migration gate keys on
-/// `[settings]`, so an all-default (empty) `[views]` reads back as the default
-/// without re-triggering anything.
+/// `[views]` as a write of the whole section leaves it. No anchor is needed:
+/// the migration gate keys on `[settings]`, so an all-default (empty)
+/// `[views]` reads back as the default without re-triggering anything.
+#[cfg(test)]
 fn views_value(views: &TomlViewPreferences, verbose: bool) -> Result<toml::Value> {
     let full = toml::Value::try_from(views)?;
     if verbose {
         return Ok(full);
     }
     let defaults = toml::Value::try_from(TomlViewPreferences::default())?;
-    Ok(prune_default_keys(full, &defaults, &[]))
-}
-
-/// Remove every top-level key whose value equals the same key in `defaults`,
-/// except keys listed in `keep`. `full` and `defaults` must be produced by the
-/// same serializer so float rounding etc. compares equal.
-///
-/// Round-trip safety (an omitted key reads back as its struct default) is
-/// pinned by the `empty_table_deserializes_to_struct_default` guards on
-/// `TomlSettings` / `TomlViewPreferences`.
-fn prune_default_keys(full: toml::Value, defaults: &toml::Value, keep: &[&str]) -> toml::Value {
-    let toml::Value::Table(mut table) = full else {
-        return full;
-    };
-    if let Some(defaults) = defaults.as_table() {
-        let mut to_remove: Vec<String> = Vec::new();
-        for (key, value) in &table {
-            if keep.contains(&key.as_str()) {
-                continue;
-            }
-            if defaults.get(key.as_str()) == Some(value) {
-                to_remove.push(key.clone());
-            }
-        }
-        for key in to_remove {
-            table.remove(key.as_str());
-        }
-    }
-    toml::Value::Table(table)
+    Ok(pruned(&full, Some(&defaults), &[])
+        .unwrap_or_else(|| toml::Value::Table(toml::Table::new())))
 }
 
 /// Serialize `value` to a TOML string, re-parse it as a `toml_edit` table (so
@@ -1209,13 +1375,18 @@ volume_normalization = true
             assert!(text.contains("# my own note"), "{text}");
             assert!(text.contains("[visualizer]\nopacity = 0.5"), "{text}");
 
-            // Over a file memory matches, the section is memory's, whole.
+            // Over a file memory matches, every key reads as memory holds it,
+            // and the note stays above its key.
             let mut doc: DocumentMut = file.parse().expect("parse");
             write.write_into(&mut doc, false).expect("write");
             let on_file = settings_on_file(&doc);
             assert_eq!(on_file.artwork_cover, ArtworkCover::HideInTheater);
             assert_eq!(on_file.pane_layout, "row(40, main, queue)");
-            assert!(!doc.to_string().contains("# my own note"));
+            assert!(
+                doc.to_string()
+                    .contains("# my own note\nartwork_cover = \"hide_in_theater\""),
+                "{doc}"
+            );
         }
 
         #[test]
@@ -1536,6 +1707,124 @@ volume_normalization = true
             assert_eq!(on_file.eq_bands, now.eq_bands);
             assert_eq!(on_file.eq_profiles, now.eq_profiles);
             assert_eq!(on_file.start_view, "Albums");
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    //  An everyday save, over a file memory matches
+    // ══════════════════════════════════════════════════════════════════
+
+    mod a_save_patches_by_key {
+        use toml_edit::DocumentMut;
+
+        use super::super::{SectionWrite, write_sections};
+        use crate::types::toml_settings::TomlSettings;
+
+        fn image(settings: &TomlSettings) -> toml::Value {
+            toml::Value::try_from(settings).expect("serialize [settings]")
+        }
+
+        fn saved(file: &str, now: &TomlSettings, verbose: bool) -> String {
+            let mut doc: DocumentMut = file.parse().expect("parse");
+            SectionWrite::settings(now, verbose, Some(&image(&TomlSettings::default())))
+                .expect("section")
+                .write_into(&mut doc, false)
+                .expect("write");
+            doc.to_string()
+        }
+
+        fn moved_layout() -> TomlSettings {
+            TomlSettings {
+                pane_layout: "row(40, main, queue)".to_string(),
+                ..TomlSettings::default()
+            }
+        }
+
+        /// A key this build doesn't know (one a newer nokkvi wrote, or a hand
+        /// note) stays, with its comments. A save replaced the whole section
+        /// until 2026-12-12, so an older nokkvi deleted every newer key.
+        #[test]
+        fn a_key_it_does_not_know_stays_with_its_comments() {
+            let file = "[settings]\n# from a newer nokkvi\nfuture_key = 5 # keep me\nverbose_config = \"clean\"\n";
+            let text = saved(file, &moved_layout(), false);
+            assert!(
+                text.contains("# from a newer nokkvi\nfuture_key = 5 # keep me\n"),
+                "{text}"
+            );
+            assert!(
+                text.contains("pane_layout = \"row(40, main, queue)\""),
+                "{text}"
+            );
+        }
+
+        /// A key the save leaves as it is keeps its place, its comments and
+        /// how it was written.
+        #[test]
+        fn an_unchanged_key_is_left_as_written() {
+            let now = TomlSettings {
+                start_view: "Albums".to_string(),
+                ..moved_layout()
+            };
+            let file = "[settings]\n# where I start\nstart_view   =   \"Albums\"   # mine\nverbose_config = \"clean\"\n";
+            let text = saved(file, &now, false);
+            assert!(
+                text.starts_with(
+                    "[settings]\n# where I start\nstart_view   =   \"Albums\"   # mine\nverbose_config = \"clean\"\n"
+                ),
+                "{text}"
+            );
+        }
+
+        /// A section written inline stays inline.
+        #[test]
+        fn an_inline_section_stays_inline() {
+            let file = "settings = { future_key = 5, verbose_config = \"clean\" }\n";
+            let text = saved(file, &moved_layout(), false);
+            assert!(text.starts_with("settings = {"), "{text}");
+            assert!(text.contains("future_key = 5"), "{text}");
+            assert!(
+                text.contains("pane_layout = \"row(40, main, queue)\""),
+                "{text}"
+            );
+            assert!(!text.contains("[settings]"), "{text}");
+        }
+
+        /// Outside verbose, a key back at its default goes; the anchor stays.
+        #[test]
+        fn a_key_back_at_its_default_goes() {
+            let file = "[settings]\nstart_view = \"Albums\"\nverbose_config = \"clean\"\n";
+            let text = saved(file, &TomlSettings::default(), false);
+            assert_eq!(text, "[settings]\nverbose_config = \"clean\"\n");
+        }
+
+        /// A retired key goes on the next save (`config_format::KEY_CHANGES`).
+        #[test]
+        fn a_retired_key_goes() {
+            let file = "[settings]\nnav_harbour_at_start = true\nverbose_config = \"clean\"\n";
+            let text = saved(file, &TomlSettings::default(), false);
+            assert!(!text.contains("nav_harbour_at_start"), "{text}");
+        }
+
+        /// Every save stamps the file with the format it follows, and never
+        /// lowers a newer file's stamp.
+        #[test]
+        fn a_save_stamps_the_format() {
+            let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
+            let dir = tempfile::TempDir::new().expect("tempdir");
+            let path = dir.path().join("config.toml");
+            std::fs::write(&path, "theme = \"svalbard\"\n").expect("seed");
+            let write = SectionWrite::settings(&moved_layout(), false, None).expect("section");
+            write_sections(&path, std::slice::from_ref(&write)).expect("write");
+            let text = std::fs::read_to_string(&path).expect("read");
+            assert!(
+                text.starts_with("theme = \"svalbard\"\nconfig_format = 1\n"),
+                "{text}"
+            );
+
+            std::fs::write(&path, "config_format = 7\n").expect("seed");
+            write_sections(&path, std::slice::from_ref(&write)).expect("write");
+            let text = std::fs::read_to_string(&path).expect("read");
+            assert!(text.starts_with("config_format = 7\n"), "{text}");
         }
     }
 }

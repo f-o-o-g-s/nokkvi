@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - Holding a key acts once, except list movement, seeking, rating, zoom, moving a track and the Settings arrows, which keep repeating.
+- Keys in config.toml that nokkvi doesn't know, such as a newer version's settings, stay there when it saves.
 
 ### Fixed
 
@@ -47,6 +48,7 @@ All notable changes to this project will be documented in this file.
 - Space after stopping a station with an empty queue starts the station again instead of saying the queue is empty.
 - Reset to Default on Row Density, Merged Mode and Suppress Library Refresh Toasts gives the value a fresh install starts with.
 - The login screen at launch draws your rounded corners, row density and the rest of your look instead of square corners.
+- Saving a setting keeps your comments in config.toml's `[settings]`, `[hotkeys]` and `[views]` sections.
 
 ### Removed
 
