@@ -128,3 +128,110 @@ fn a_window_verb_needs_an_open_window() {
         assert_eq!(refused, *verb == "theater", "{verb}: {resp:?}");
     }
 }
+
+/// The MPRIS commands that act on playback, which nobody can hear before a
+/// login. `Raise` (the window) works logged out.
+fn mpris_playback_events() -> Vec<crate::services::mpris::MprisEvent> {
+    use crate::services::mpris::MprisEvent as E;
+    vec![
+        E::PlayPause,
+        E::Play,
+        E::Pause,
+        E::Stop,
+        E::Next,
+        E::Previous,
+        E::Seek(5_000_000),
+        E::SetPosition {
+            track_id: "/org/mpris/MediaPlayer2/Track/x".into(),
+            position_us: 0,
+        },
+        E::SetVolume(0.2),
+        E::SetLoopStatus(mpris_server::LoopStatus::Track),
+        E::SetShuffle(true),
+    ]
+}
+
+/// What a playback command visibly changes: the transport flags, the
+/// volume, the modes and the toasts.
+fn playback_marks(app: &Nokkvi) -> (bool, bool, u32, bool, bool, usize) {
+    (
+        app.playback.playing,
+        app.playback.paused,
+        (app.settings.volume * 1000.0).round() as u32,
+        app.modes.random,
+        app.modes.repeat,
+        app.toast.toasts.len(),
+    )
+}
+
+/// On the login screen a desktop widget's Play toasted "Queue is empty" over
+/// the login form, Pause left the bar paused with nothing loaded, and a
+/// volume change moved the setting while its save was dropped.
+#[test]
+fn mpris_playback_commands_before_a_login_do_nothing() {
+    for event in mpris_playback_events() {
+        let mut app = test_app();
+        assert_eq!(event.needs(), crate::update::needs::Needs::Session);
+        let label = format!("{event:?}");
+        let before = playback_marks(&app);
+        drop(app.handle_mpris(event));
+        assert_eq!(playback_marks(&app), before, "{label} acted logged out");
+    }
+}
+
+/// Signed in, the same commands reach their handlers.
+#[test]
+fn mpris_playback_commands_in_a_session_still_act() {
+    use crate::services::mpris::MprisEvent as E;
+    for event in [
+        E::PlayPause,
+        E::Play,
+        E::Pause,
+        E::SetVolume(0.2),
+        E::SetLoopStatus(mpris_server::LoopStatus::Track),
+        E::SetShuffle(true),
+    ] {
+        let mut app = home_app();
+        let label = format!("{event:?}");
+        let before = playback_marks(&app);
+        drop(app.handle_mpris(event));
+        assert_ne!(playback_marks(&app), before, "{label} did nothing");
+    }
+}
+
+#[test]
+fn the_tray_plays_nothing_before_a_login() {
+    use crate::services::tray::TrayEvent as E;
+    for event in [E::PlayPause, E::Next, E::Previous] {
+        assert_eq!(event.needs(), crate::update::needs::Needs::Session);
+        let label = format!("{event:?}");
+        let mut app = test_app();
+        drop(app.handle_tray(event));
+        assert!(
+            app.toast.toasts.is_empty(),
+            "{label}: {:?}",
+            app.toast.toasts
+        );
+    }
+    // Signed in, Play/Pause on an empty queue says so.
+    let mut app = home_app();
+    drop(app.handle_tray(E::PlayPause));
+    assert_eq!(app.toast.toasts.len(), 1);
+}
+
+/// Private Mode and the window answer on the login screen too.
+#[test]
+fn the_tray_and_mpris_window_commands_work_logged_out() {
+    let mut app = test_app();
+    let private = app.private_mode.is_on();
+    drop(app.handle_tray(crate::services::tray::TrayEvent::TogglePrivateMode));
+    assert_ne!(app.private_mode.is_on(), private, "Private Mode toggles");
+
+    let mut app = test_app();
+    app.tray_window_hidden = true;
+    drop(app.handle_mpris(crate::services::mpris::MprisEvent::Raise));
+    assert!(
+        !app.tray_window_hidden,
+        "Raise reopens the window logged out"
+    );
+}

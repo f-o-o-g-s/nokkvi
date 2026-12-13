@@ -206,7 +206,7 @@ const UNTOUCHED: f32 = -7.0;
 
 #[test]
 fn a_stale_or_out_of_range_set_position_does_not_seek() {
-    let mut app = test_app();
+    let mut app = crate::test_helpers::home_app();
     app.mpris_track = song_track();
     app.scrobble.last_position = UNTOUCHED;
 
@@ -224,7 +224,7 @@ fn a_stale_or_out_of_range_set_position_does_not_seek() {
 
 #[test]
 fn a_current_set_position_seeks() {
-    let mut app = test_app();
+    let mut app = crate::test_helpers::home_app();
     app.mpris_track = song_track();
     app.scrobble.last_position = UNTOUCHED;
 
@@ -281,7 +281,7 @@ fn a_stale_tick_leaves_the_published_track_alone() {
 use crate::services::mpris::{MprisCommand, MprisConnection};
 
 fn connected_app() -> (crate::Nokkvi, std::sync::mpsc::Receiver<MprisCommand>) {
-    let mut app = test_app();
+    let mut app = crate::test_helpers::home_app();
     let (conn, rx) = MprisConnection::test_pair();
     app.mpris_connection = Some(conn);
     (app, rx)
@@ -416,7 +416,7 @@ fn a_transcode_the_engine_reopens_publishes_a_seekable_song() {
 
 #[test]
 fn a_set_position_on_a_live_transcode_does_not_seek() {
-    let mut app = test_app();
+    let mut app = crate::test_helpers::home_app();
     let _ = app.handle_playback_state_updated(live_transcode_update());
     app.scrobble.last_position = UNTOUCHED;
 

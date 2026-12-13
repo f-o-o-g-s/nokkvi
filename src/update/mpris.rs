@@ -1,13 +1,14 @@
 //! MPRIS event handlers
 //!
-//! Converts MPRIS D-Bus events to existing app messages.
+//! Converts MPRIS D-Bus events into calls to the handlers the player bar and
+//! the `nokkvi` verbs use, once their `needs()` is met (`update/needs.rs`).
 
 use iced::Task;
 use mpris_server::LoopStatus;
 use nokkvi_data::types::queue::RepeatMode;
 use tracing::debug;
 
-use crate::{Message, Nokkvi, app_message::PlaybackMessage, services::mpris::MprisEvent};
+use crate::{Message, Nokkvi, services::mpris::MprisEvent, update::needs::Needs};
 
 /// Map MPRIS `LoopStatus` to the project's `RepeatMode`.
 ///
@@ -25,9 +26,39 @@ pub(crate) fn loop_status_to_repeat_mode(status: LoopStatus) -> RepeatMode {
     }
 }
 
+impl MprisEvent {
+    /// What the command needs before it acts (`update/needs.rs`). Exhaustive
+    /// on purpose: a new MPRIS method is placed here before it compiles.
+    pub(crate) const fn needs(&self) -> Needs {
+        match self {
+            // The connection and the window answer on the login screen too.
+            Self::Connected(_) | Self::Raise => Needs::Nothing,
+            // Playback: nobody can hear anything before a login, and the
+            // handlers' work goes through the backend.
+            Self::PlayPause
+            | Self::Play
+            | Self::Pause
+            | Self::Stop
+            | Self::Next
+            | Self::Previous
+            | Self::Seek(_)
+            | Self::SetPosition { .. }
+            | Self::SetVolume(_)
+            | Self::SetLoopStatus(_)
+            | Self::SetShuffle(_) => Needs::Session,
+        }
+    }
+}
+
 impl Nokkvi {
-    /// Handle MPRIS events from D-Bus
+    /// Handle MPRIS events from D-Bus. A command checks its
+    /// [`MprisEvent::needs`] first, then calls the same handler the player
+    /// bar and the `nokkvi` verbs call.
     pub fn handle_mpris(&mut self, event: MprisEvent) -> Task<Message> {
+        if let Some(unmet) = self.unmet(event.needs()) {
+            debug!(" MPRIS: ignored {event:?} ({})", unmet.reason());
+            return Task::none();
+        }
         match event {
             MprisEvent::Connected(connection) => {
                 debug!(" MPRIS connected - storing connection handle");
@@ -37,22 +68,22 @@ impl Nokkvi {
 
             MprisEvent::PlayPause => {
                 debug!(" MPRIS: PlayPause");
-                Task::done(Message::Playback(PlaybackMessage::TogglePlay))
+                self.handle_toggle_play()
             }
 
             MprisEvent::Play => {
                 debug!(" MPRIS: Play");
-                Task::done(Message::Playback(PlaybackMessage::Play))
+                self.handle_play()
             }
 
             MprisEvent::Pause => {
                 debug!(" MPRIS: Pause");
-                Task::done(Message::Playback(PlaybackMessage::Pause))
+                self.handle_pause()
             }
 
             MprisEvent::Stop => {
                 debug!(" MPRIS: Stop");
-                Task::done(Message::Playback(PlaybackMessage::Stop))
+                self.handle_stop()
             }
 
             MprisEvent::Raise => {
@@ -64,12 +95,12 @@ impl Nokkvi {
 
             MprisEvent::Next => {
                 debug!(" MPRIS: Next");
-                Task::done(Message::Playback(PlaybackMessage::NextTrack))
+                self.handle_next_track()
             }
 
             MprisEvent::Previous => {
                 debug!(" MPRIS: Previous");
-                Task::done(Message::Playback(PlaybackMessage::PrevTrack))
+                self.handle_prev_track()
             }
 
             // The spec: Seek has no effect while CanSeek is false (a station,
@@ -87,7 +118,7 @@ impl Nokkvi {
                 // read one frozen base and land as a single 5 s jump.
                 let offset_s = (offset_us as f64 / 1_000_000.0) as f32;
                 debug!(" MPRIS: Seek offset={offset_us}µs → {offset_s}s relative");
-                Task::done(Message::Playback(PlaybackMessage::SeekRelative(offset_s)))
+                self.handle_seek_relative(offset_s)
             }
 
             MprisEvent::SetPosition {
@@ -120,9 +151,7 @@ impl Nokkvi {
                 // VolumeChanged throttle so rapid presses don't drop on next launch.
                 let volume_f32 = (volume as f32).clamp(0.0, 1.0);
                 debug!(" MPRIS: SetVolume {volume} → {volume_f32}");
-                Task::done(Message::Playback(PlaybackMessage::VolumeCommitted(
-                    volume_f32,
-                )))
+                self.handle_volume_committed(volume_f32)
             }
 
             MprisEvent::SetLoopStatus(status) => {
@@ -131,14 +160,14 @@ impl Nokkvi {
                 // to RepeatMode and dispatch the direct setter so we never
                 // cycle past the requested mode (the bug NF1 fixed).
                 let mode = loop_status_to_repeat_mode(status);
-                Task::done(Message::Playback(PlaybackMessage::SetRepeatMode(mode)))
+                self.handle_set_repeat_mode(mode)
             }
 
             MprisEvent::SetShuffle(shuffle) => {
                 debug!(" MPRIS: SetShuffle {shuffle}");
                 // Only toggle if the requested state differs from current
                 if shuffle != self.modes.random {
-                    Task::done(Message::Playback(PlaybackMessage::ToggleRandom))
+                    self.handle_toggle_random()
                 } else {
                     Task::none()
                 }

@@ -37,6 +37,7 @@ All notable changes to this project will be documented in this file.
 - Shift+C in Artists finds the playing song's artist when the song credits several artists, without reloading the list from the top.
 - Shift+C in Artists tells two artists with the same name apart.
 - Every `nokkvi` command that needs a signed-in session reports an error on the login screen instead of claiming it worked.
+- Media controls from a desktop widget or the tray do nothing on the login screen, where they showed "Queue is empty" or moved the volume.
 
 ### Removed
 

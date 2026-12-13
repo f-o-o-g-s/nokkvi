@@ -36,7 +36,22 @@ use iced::{
 };
 use tracing::{debug, warn};
 
-use crate::{Message, Nokkvi, app_message::PlaybackMessage, services::tray::TrayEvent};
+use crate::{Message, Nokkvi, services::tray::TrayEvent, update::needs::Needs};
+
+impl TrayEvent {
+    /// What the menu item needs before it acts (`update/needs.rs`).
+    /// Exhaustive on purpose: a new item is placed here before it compiles.
+    pub(crate) const fn needs(&self) -> Needs {
+        match self {
+            // The window, Private Mode and Quit answer on the login screen.
+            Self::Connected(_) | Self::Activate | Self::TogglePrivateMode | Self::Quit => {
+                Needs::Nothing
+            }
+            // Playback: nothing plays before a login.
+            Self::PlayPause | Self::Next | Self::Previous => Needs::Session,
+        }
+    }
+}
 
 /// What [`Nokkvi::show_window`] did. The `show` IPC verb echoes it as
 /// `{"window": <as_str()>}`.
@@ -73,8 +88,14 @@ const _: () = assert!(
 );
 
 impl Nokkvi {
-    /// Handle a tray menu activation or icon click.
+    /// Handle a tray menu activation or icon click. A command checks its
+    /// [`TrayEvent::needs`] first, then calls the same handler the player bar
+    /// and the `nokkvi` verbs call.
     pub fn handle_tray(&mut self, event: TrayEvent) -> Task<Message> {
+        if let Some(unmet) = self.unmet(event.needs()) {
+            debug!(" Tray: ignored {event:?} ({})", unmet.reason());
+            return Task::none();
+        }
         match event {
             TrayEvent::Connected(connection) => {
                 debug!(" Tray connected — storing handle");
@@ -89,12 +110,10 @@ impl Nokkvi {
                 Task::none()
             }
             TrayEvent::Activate => self.toggle_window_visibility(),
-            TrayEvent::PlayPause => Task::done(Message::Playback(PlaybackMessage::TogglePlay)),
-            TrayEvent::Next => Task::done(Message::Playback(PlaybackMessage::NextTrack)),
-            TrayEvent::Previous => Task::done(Message::Playback(PlaybackMessage::PrevTrack)),
-            TrayEvent::TogglePrivateMode => {
-                Task::done(Message::Playback(PlaybackMessage::TogglePrivateMode))
-            }
+            TrayEvent::PlayPause => self.handle_toggle_play(),
+            TrayEvent::Next => self.handle_next_track(),
+            TrayEvent::Previous => self.handle_prev_track(),
+            TrayEvent::TogglePrivateMode => self.handle_toggle_private_mode(),
             TrayEvent::Quit => Task::done(Message::QuitApp),
         }
     }
