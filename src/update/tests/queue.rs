@@ -451,7 +451,7 @@ fn a_sort_centres_the_playing_copy_of_a_song_queued_twice() {
         make_queue_song_full("c", "Third", "Artist", "Album", 3, 300, "Pop"),
     ];
     let playing = app.library.queue_songs[2].entry_id;
-    app.scrobble.current_song_id = Some("a".to_string());
+    app.scrobble.tracked_song_id = Some("a".to_string());
     app.queue_current.entry_id = Some(playing);
     app.queue_page.queue_sort_mode = QueueSortMode::Title;
     app.queue_page.common.sort_ascending = true;
@@ -2793,7 +2793,7 @@ fn sort_mode_selected_recenters_on_playing_song_in_full_queue() {
     use crate::views::QueueMessage;
 
     let mut app = app_with_sortable_queue();
-    app.scrobble.current_song_id = Some("s2".to_string());
+    app.scrobble.tracked_song_id = Some("s2".to_string());
 
     let _ = app.handle_queue(QueueMessage::SortModeSelected(QueueSortMode::Title));
 
@@ -2817,7 +2817,7 @@ fn sort_mode_selected_under_search_recenters_on_filtered_position() {
 
     let mut app = app_with_sortable_queue();
     app.queue_page.common.search_query = "beta".to_string();
-    app.scrobble.current_song_id = Some("s2".to_string());
+    app.scrobble.tracked_song_id = Some("s2".to_string());
 
     let _ = app.handle_queue(QueueMessage::SortModeSelected(QueueSortMode::Title));
 
@@ -2843,7 +2843,7 @@ fn sort_mode_selected_under_search_clamps_to_start_when_playing_song_hidden() {
     let mut app = app_with_sortable_queue();
     app.queue_page.common.search_query = "beta".to_string();
     // Alpha doesn't match the search.
-    app.scrobble.current_song_id = Some("s1".to_string());
+    app.scrobble.tracked_song_id = Some("s1".to_string());
     app.queue_page.common.slot_list.viewport_offset = 2;
 
     let _ = app.handle_queue(QueueMessage::SortModeSelected(QueueSortMode::Title));
@@ -2860,7 +2860,7 @@ fn sort_order_toggle_under_search_recenters_on_filtered_position() {
     let mut app = app_with_sortable_queue();
     app.queue_page.queue_sort_mode = QueueSortMode::Title;
     app.queue_page.common.search_query = "beta".to_string();
-    app.scrobble.current_song_id = Some("s3".to_string());
+    app.scrobble.tracked_song_id = Some("s3".to_string());
 
     // Ascending → descending: Zulu Beta, Mike Beta, Echo, Bravo Beta, Alpha.
     let _ = app.handle_queue(QueueMessage::SlotList(SlotListPageMessage::ToggleSortOrder));

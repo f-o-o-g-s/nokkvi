@@ -23,7 +23,7 @@ fn own_cover_song(id: &str) -> nokkvi_data::backend::queue::QueueSongUIViewData 
 }
 
 fn playing(app: &mut crate::Nokkvi, songs: Vec<nokkvi_data::backend::queue::QueueSongUIViewData>) {
-    app.scrobble.current_song_id = songs.first().map(|s| s.id.clone());
+    app.scrobble.tracked_song_id = songs.first().map(|s| s.id.clone());
     app.library.queue_songs = songs;
 }
 

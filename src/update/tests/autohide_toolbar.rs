@@ -147,7 +147,7 @@ fn center_on_playing_does_not_reveal_toolbar() {
     // exercises the path where a reveal could be re-introduced.
     let mut app = songs_app();
     seed_songs(&mut app, songs_indexed(20));
-    app.scrobble.current_song_id = Some("s5".to_string());
+    app.scrobble.tracked_song_id = Some("s5".to_string());
 
     let _ = app.handle_center_on_playing();
 

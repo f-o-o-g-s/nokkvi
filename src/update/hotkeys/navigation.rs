@@ -525,7 +525,7 @@ impl Nokkvi {
         // user immediately focuses another OS window mid-reveal.
 
         // Get the current song ID from scrobble state (already tracked)
-        let song_id = match self.scrobble.current_song_id.as_deref() {
+        let song_id = match self.scrobble.tracked_song_id.as_deref() {
             Some(id) => id,
             None => {
                 trace!(" CenterOnPlaying: No current song playing");

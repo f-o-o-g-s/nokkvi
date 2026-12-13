@@ -1198,7 +1198,7 @@ fn the_queues_panel_coming_up_under_a_queue_that_stayed_on_screen_asks_for_the_l
     // resolves nothing.
     let mut app = app_with_layout(View::Queue, "row(50, main, queue)");
     app.settings.lyrics_mode = LyricsMode::On;
-    app.scrobble.current_song_id = Some("s1".to_string());
+    app.scrobble.tracked_song_id = Some("s1".to_string());
     assert_eq!(app.current_view, View::Queue);
     assert!(!app.on_screen().queue_panel);
     let asked = app.lyrics.load_epoch.current();
@@ -1213,7 +1213,7 @@ fn the_queues_panel_coming_up_under_a_queue_that_stayed_on_screen_asks_for_the_l
     // The other pane closing leaves the queue the only pane: the same.
     let mut app = app_with_layout(View::Queue, "row(50, now-playing, queue)");
     app.settings.lyrics_mode = LyricsMode::On;
-    app.scrobble.current_song_id = Some("s1".to_string());
+    app.scrobble.tracked_song_id = Some("s1".to_string());
     let asked = app.lyrics.load_epoch.current();
     let cover = pane(&app, PanelKind::NowPlaying);
     let _ = app.update(Message::Layout(LayoutMessage::Close(cover)));
@@ -3527,7 +3527,7 @@ fn the_track_info_table_is_the_songs_get_info_less_its_heading() {
         "row(60, main, col(50, track-info, now-playing))",
     );
     app.playback.title = "Calais Ferryport".to_string();
-    app.scrobble.current_song_id = Some("song-1".to_string());
+    app.scrobble.tracked_song_id = Some("song-1".to_string());
     assert_eq!(app.track_info_song(), Some("song-1"));
     // Nothing fetched yet: the heading stands alone.
     assert!(app.track_info_details().is_empty());
@@ -3580,7 +3580,7 @@ fn the_track_info_table_is_the_songs_get_info_less_its_heading() {
     assert_eq!(app.track_info_details().len(), 6);
 
     // The next song: its rows are not the last one's.
-    app.scrobble.current_song_id = Some("song-2".to_string());
+    app.scrobble.tracked_song_id = Some("song-2".to_string());
     assert!(app.track_info_details().is_empty());
 }
 
@@ -3611,7 +3611,7 @@ fn the_track_info_tick_asks_nothing_without_a_session() {
         "row(60, main, col(50, track-info, now-playing))",
     );
     app.playback.title = "Calais Ferryport".to_string();
-    app.scrobble.current_song_id = Some("song-1".to_string());
+    app.scrobble.tracked_song_id = Some("song-1".to_string());
     // No backend (the test app has none): nothing is claimed, so the first
     // tick of a session still asks.
     assert!(app.track_info_tick().is_none());
@@ -6703,7 +6703,7 @@ fn the_artwork_pane_going_back_to_the_playing_song_asks_for_the_lyrics() {
     // changes there resolves nothing.
     let mut app = app_with_layout(View::Albums, "row(40, browsing-art, row(50, main, queue))");
     app.settings.lyrics_mode = LyricsMode::On;
-    app.scrobble.current_song_id = Some("s1".to_string());
+    app.scrobble.tracked_song_id = Some("s1".to_string());
     // Settle once, so the pane's subject is on record.
     let _ = app.update(Message::Layout(LayoutMessage::PaneClicked(pane(
         &app,

@@ -77,20 +77,8 @@ impl Nokkvi {
         }
         let position = position.filter(|_| item_current)?;
         // Radio shows the ICY artist and track, like MPRIS does.
-        let (title, artist, is_radio) =
-            if let crate::state::ActivePlayback::Radio(ref state) = self.active_playback {
-                (
-                    state.icy_title.as_deref().unwrap_or(&self.playback.title),
-                    state.icy_artist.as_deref().unwrap_or(&self.playback.artist),
-                    true,
-                )
-            } else {
-                (
-                    self.playback.title.as_str(),
-                    self.playback.artist.as_str(),
-                    false,
-                )
-            };
+        let is_radio = self.active_playback.is_radio();
+        let crate::update::components::PlayingText { title, artist } = self.playing_text();
         let mut presence = presence_for(
             title,
             artist,

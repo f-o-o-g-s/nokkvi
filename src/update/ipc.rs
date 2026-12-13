@@ -788,8 +788,8 @@ panels (pane layouts)");
     "selection"   => act      (|app: &mut Nokkvi| Ok((Task::none(), selection_json(app)))), help ("", "Print the focused view's centered item (JSON)");
     // Toggle star on whatever's currently playing — the original seed's pain
     // ("rate from a WM hotkey without focusing the window"). Acts on
-    // `scrobble.current_song_id` (authoritative for "the playing track")
-    // rather than the slot-list centered item the in-app hotkey targets.
+    // `Nokkvi::playing()` rather than the slot-list centered item the in-app
+    // hotkey targets.
     // A logout keeps that id, so the session is asked for first.
     "love"        => act      (|app: &mut Nokkvi| {
         needs_session(app, "love")?;
@@ -1159,18 +1159,17 @@ fn needs_session(app: &Nokkvi, verb: &str) -> Result<(), (&'static str, String)>
 /// during radio playback. Used by every
 /// playing-track-scoped verb (`love`, `rate`, future `current` queries).
 fn current_playing_song_id(app: &Nokkvi) -> Result<String, (&'static str, String)> {
-    // Under radio `scrobble.current_song_id` still names the last queue song,
-    // and a station has no library track to star or rate.
-    if app.active_playback.is_radio() {
-        return Err((
+    match app.playing() {
+        crate::update::components::Playing::Song(song) => Ok(song.song_id.to_owned()),
+        // A station has no library track to star or rate.
+        crate::update::components::Playing::Station(_) => Err((
             "unavailable",
             "love and rate are not available during radio playback".to_string(),
-        ));
+        )),
+        crate::update::components::Playing::Nothing => {
+            Err(("no_playing_track", "no track is currently playing".into()))
+        }
     }
-    app.scrobble
-        .current_song_id
-        .clone()
-        .ok_or_else(|| ("no_playing_track", "no track is currently playing".into()))
 }
 
 /// Best-effort lookup of the currently-known starred state for a song id,

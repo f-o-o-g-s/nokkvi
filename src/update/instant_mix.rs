@@ -350,16 +350,11 @@ impl Nokkvi {
     /// and the key where no row is focused). A station has no song to mix
     /// from.
     pub(crate) fn instant_mix_for_playing_track(&mut self) -> Task<Message> {
-        let song_id = if self.active_playback.is_radio() {
-            None
-        } else {
-            self.scrobble.current_song_id.clone()
-        };
-        let Some(song_id) = song_id else {
+        let Some(song_id) = self.playing().song_id().map(str::to_owned) else {
             self.toast_warn("No track is currently playing");
             return Task::none();
         };
-        let title = self.playback.title.clone();
+        let title = self.playing_text().title.to_owned();
         self.start_instant_mix(MixRequest::for_queue_song(song_id, &title))
     }
 }

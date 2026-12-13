@@ -192,7 +192,7 @@ fn reset_session_state_releases_the_scrobble_latches() {
 
     let _guard = sse_slot_guard();
     let mut app = test_app();
-    app.scrobble.current_song_id = Some("s1".into());
+    app.scrobble.tracked_song_id = Some("s1".into());
     app.scrobble.submission_in_flight = true;
     // A radio track whose submit was dispatched (the latch is set).
     let _ = app.radio_scrobble.observe("Artist", "Title", 100);
@@ -210,7 +210,7 @@ fn reset_session_state_releases_the_scrobble_latches() {
 
     let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
 
-    assert_eq!(app.scrobble.current_song_id.as_deref(), Some("s1"));
+    assert_eq!(app.scrobble.tracked_song_id.as_deref(), Some("s1"));
     assert!(
         !app.scrobble.submission_in_flight,
         "the queue scrobble latch is released at logout"

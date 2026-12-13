@@ -139,7 +139,7 @@ fn queue_menu_instant_mix_asks_for_the_row() {
 #[test]
 fn strip_menu_instant_mix_asks_for_the_playing_song() {
     let mut app = test_app();
-    app.scrobble.current_song_id = Some("q1".into());
+    app.scrobble.tracked_song_id = Some("q1".into());
     app.playback.title = "Nightcrawler".into();
 
     let _ = app.update(Message::StripContextAction(StripContextEntry::InstantMix));

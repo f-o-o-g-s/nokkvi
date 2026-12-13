@@ -346,7 +346,7 @@ fn similar_and_queue_of_twenty() -> crate::Nokkvi {
 #[test]
 fn centering_under_similar_focus_keeps_the_ticks_and_the_queue() {
     let mut app = similar_and_queue_of_twenty();
-    app.scrobble.current_song_id = Some("q12".into());
+    app.scrobble.tracked_song_id = Some("q12".into());
 
     let _ = app.handle_center_on_playing();
 
@@ -362,7 +362,7 @@ fn centering_under_similar_focus_keeps_the_ticks_and_the_queue() {
 fn centering_under_similar_focus_finds_the_playing_result() {
     let mut app = similar_and_queue_of_twenty();
     app.library.queue_songs[12].id = "s9".into();
-    app.scrobble.current_song_id = Some("s9".into());
+    app.scrobble.tracked_song_id = Some("s9".into());
 
     let _ = app.handle_center_on_playing();
 
@@ -376,7 +376,7 @@ fn centering_under_a_library_tabs_focus_centres_that_tab() {
     open_browser_pane(&mut app, BrowsingView::Songs);
     seed_songs(&mut app, songs_indexed(20));
     app.library.queue_songs[12].id = "s9".into();
-    app.scrobble.current_song_id = Some("s9".into());
+    app.scrobble.tracked_song_id = Some("s9".into());
 
     let _ = app.handle_center_on_playing();
 
@@ -390,7 +390,7 @@ fn centering_under_a_library_tabs_focus_centres_that_tab() {
 fn centering_an_unloaded_song_in_a_library_tab_searches_for_the_pane() {
     let mut app = similar_and_queue_of_twenty();
     open_browser_pane(&mut app, BrowsingView::Songs);
-    app.scrobble.current_song_id = Some("q12".into());
+    app.scrobble.tracked_song_id = Some("q12".into());
 
     let _ = app.handle_center_on_playing();
 
@@ -410,7 +410,7 @@ fn centering_an_unloaded_song_in_a_library_tab_searches_for_the_pane() {
 #[test]
 fn the_strips_go_to_queue_centres_the_queue_under_similar_focus() {
     let mut app = similar_and_queue_of_twenty();
-    app.scrobble.current_song_id = Some("q12".into());
+    app.scrobble.tracked_song_id = Some("q12".into());
 
     let _ = app.strip_navigate(View::Queue, true);
 

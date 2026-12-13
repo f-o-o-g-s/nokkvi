@@ -1043,7 +1043,7 @@ impl Nokkvi {
         let mut tasks: Vec<Task<Message>> = Vec::new();
 
         // Scrobble: song change detection + previous-song submission
-        let song_changed = self.scrobble.current_song_id != song_id;
+        let song_changed = self.scrobble.tracked_song_id != song_id;
 
         // PipeWire stream description update
         let pw_title = if is_stopped || self.playback.title.is_empty() {
@@ -1090,7 +1090,7 @@ impl Nokkvi {
 
         if queue_tick {
             if song_changed {
-                // Reset gapless flag BEFORE scrobble updates current_song_id.
+                // Reset gapless flag BEFORE scrobble updates tracked_song_id.
                 // Must happen here because consume mode can cause the queue index
                 // to round-trip (0→1→0), making the index-based reset in
                 // handle_queue_focus_change miss the song transition.
@@ -1104,7 +1104,7 @@ impl Nokkvi {
                 // so skipping to a track that's filtered out of / scrolled away
                 // from the view leaves its album cold and the thumbnail gray
                 // until the row is scrolled in. `now_playing_artwork_to_warm`
-                // (resolved after `reset_for_new_song` updated current_song_id
+                // (resolved after `reset_for_new_song` updated tracked_song_id
                 // above, so it names the LANDED track) returns the cold album;
                 // fetch its 80px mini into `album_art`, the LRU the mini-player
                 // fallback reads. Deduped (Some only when neither LRU is warm
@@ -1303,7 +1303,7 @@ impl Nokkvi {
                 {
                     let pct = self.settings.rating_reminder_percent;
                     if pos.saturating_mul(100) >= pct.saturating_mul(dur)
-                        && let Some(song_id) = self.scrobble.current_song_id.clone()
+                        && let Some(song_id) = self.scrobble.tracked_song_id.clone()
                     {
                         self.maybe_fire_rating_reminder(&song_id);
                     }
@@ -1453,7 +1453,7 @@ impl Nokkvi {
     /// (`current_song_duration`, captured at the last `reset_for_new_song`),
     /// never `self.playback.duration`, which by then holds the successor's.
     pub(crate) fn finished_song_to_submit(&self) -> Option<String> {
-        let song_id = self.scrobble.current_song_id.as_ref()?;
+        let song_id = self.scrobble.tracked_song_id.as_ref()?;
         if self.hides_song(song_id) {
             return None;
         }
@@ -1631,29 +1631,19 @@ impl Nokkvi {
 
         let duration_us = i64::from(u.duration) * 1_000_000;
 
-        // For radio streams, override title/artist with ICY metadata so MPRIS
-        // consumers see the actual artist/track instead of the station name.
-        // self.playback.title/artist are set to station name / empty by handle_tick;
-        // the richer ICY data lives in RadioPlaybackState.
-        let (mpris_title, mpris_artist) =
-            if let crate::state::ActivePlayback::Radio(ref state) = self.active_playback {
-                let title = state.icy_title.as_deref().unwrap_or(&self.playback.title);
-                let artist = state.icy_artist.as_deref().unwrap_or(&self.playback.artist);
-                (title, artist)
-            } else {
-                (self.playback.title.as_str(), self.playback.artist.as_str())
-            };
-
         // Push state via channel (synchronous, non-blocking)
         conn.set_playback_status(status);
         // CanSeek rides along with every current tick, like the metadata:
         // mpris-server drops an unchanged value, so a fresh player or a failed
         // emit is corrected on the next tick with no bookkeeping here.
         if u.metadata_current {
+            // A station's stream names its track in its ICY metadata, so MPRIS
+            // consumers see the actual artist/track instead of the station name.
+            let text = self.playing_text();
             conn.set_metadata(
                 &self.mpris_track.track_id,
-                mpris_title,
-                mpris_artist,
+                text.title,
+                text.artist,
                 u.album,
                 duration_us,
                 u.art_url,
@@ -1684,10 +1674,8 @@ impl Nokkvi {
 
         // Mirror Play/Pause label + tooltip title to the system tray.
         if let Some(ref tray) = self.tray_connection {
-            tray.set_playing_state(
-                u.playing && !u.paused,
-                tray_title(mpris_title, mpris_artist),
-            );
+            let text = self.playing_text();
+            tray.set_playing_state(u.playing && !u.paused, tray_title(text.title, text.artist));
         }
     }
 }
@@ -3376,7 +3364,7 @@ impl Nokkvi {
             debug!(" [SCROBBLE] Initializing scrobble state with song: {}", id);
             // The same song after a re-login keeps its seconds; another one
             // (an account switch) starts on its own.
-            if self.scrobble.current_song_id.as_deref() != Some(id.as_str()) {
+            if self.scrobble.tracked_song_id.as_deref() != Some(id.as_str()) {
                 self.scrobble.reset_for_new_song(Some(id), 0.0, 0);
             }
         } else {

@@ -418,10 +418,10 @@ impl Nokkvi {
         // one (a click that overtook a lap, with its tick already in)
         // submits and resets nothing: that song's own change is the tick's
         // to handle, and a reset here would hide it from the tick.
-        if self.scrobble.current_song_id.as_deref() != Some(song_id.as_str()) {
+        if self.scrobble.tracked_song_id.as_deref() != Some(song_id.as_str()) {
             debug!(
                 "📊 [SCROBBLE] New play of {} ignored: tracking {:?}",
-                song_id, self.scrobble.current_song_id
+                song_id, self.scrobble.tracked_song_id
             );
             return Task::none();
         }

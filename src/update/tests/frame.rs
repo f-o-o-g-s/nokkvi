@@ -114,7 +114,7 @@ fn a_hidden_lyrics_layer_wants_no_clock_frames() {
     app.playback.playing = true;
     // Auto with no verdict for the playing song: the layer stays hidden.
     app.settings.lyrics_mode = LyricsMode::Auto;
-    app.scrobble.current_song_id = Some("s1".into());
+    app.scrobble.tracked_song_id = Some("s1".into());
     app.lyrics.matched_song_id = Some("s1".into());
     app.lyrics.doc.synced = true;
     assert!(!app.lyrics_layer_wanted());

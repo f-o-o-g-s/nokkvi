@@ -37,6 +37,7 @@ use crate::{
 mod artwork_prefetch;
 pub(crate) mod cover_job;
 pub(crate) mod custom_artwork;
+mod playing;
 mod row_activation;
 // Canonical artwork-prefetch helpers live in the `artwork_prefetch` submodule
 // (the one path-reached unit here); re-exported so call sites keep using
@@ -45,6 +46,9 @@ mod row_activation;
 // besides its callers inside `artwork_prefetch`, the playlist custom-cover
 // prefetch (`update/playlist_artwork.rs`) routes through it too.
 pub(crate) use artwork_prefetch::should_refetch;
+#[cfg(test)]
+pub(crate) use playing::PlayingSong;
+pub(crate) use playing::{Playing, PlayingText};
 pub(crate) use row_activation::{ReplaceWith, RowItems};
 
 /// The prologue a queue play runs ([`Nokkvi::queue_play_task`] and its
@@ -1491,20 +1495,16 @@ impl Nokkvi {
     /// Whether the currently playing track is starred.
     /// Used to render the star/unstar label in the strip context menu.
     pub(crate) fn is_current_track_starred(&self) -> bool {
-        let Some(song_id) = &self.scrobble.current_song_id else {
-            return false;
-        };
-        self.library
-            .queue_songs
-            .iter()
-            .find(|s| &s.id == song_id)
-            .is_some_and(|s| s.starred)
+        self.playing()
+            .song()
+            .and_then(|song| self.queue_row(song))
+            .is_some_and(|row| row.starred)
     }
 
     /// Toggle star on the currently playing track via the strip context menu.
     /// Uses the existing `star_item_task` pattern with optimistic update.
     pub(crate) fn handle_toggle_star_for_playing_track(&mut self) -> Task<Message> {
-        let Some(song_id) = self.scrobble.current_song_id.clone() else {
+        let Some(song_id) = self.playing().song_id().map(str::to_owned) else {
             self.toast_warn("No track is currently playing");
             return Task::none();
         };
@@ -1566,7 +1566,7 @@ impl Nokkvi {
 
     /// Open Find Similar tab for the currently playing track.
     pub(crate) fn handle_find_similar_for_playing_track(&mut self) -> Task<Message> {
-        let Some(song_id) = self.scrobble.current_song_id.clone() else {
+        let Some(song_id) = self.scrobble.tracked_song_id.clone() else {
             self.toast_warn("No track is currently playing");
             return Task::none();
         };
@@ -1589,7 +1589,7 @@ impl Nokkvi {
             None
         } else {
             self.scrobble
-                .current_song_id
+                .tracked_song_id
                 .as_deref()
                 .and_then(|sid| self.library.queue_songs.iter().find(|s| s.id == sid))
                 .map(|s| s.artist_id.clone())
@@ -1602,7 +1602,7 @@ impl Nokkvi {
 
     /// Open the currently playing track's folder in the file manager.
     pub(crate) fn handle_show_in_folder_for_playing_track(&mut self) -> Task<Message> {
-        let Some(song_id) = self.scrobble.current_song_id.clone() else {
+        let Some(song_id) = self.playing().song_id().map(str::to_owned) else {
             self.toast_warn("No track is currently playing");
             return Task::none();
         };

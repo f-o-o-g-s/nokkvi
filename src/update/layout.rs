@@ -1998,10 +1998,10 @@ impl Nokkvi {
     /// The queue song the Track Info panel names, by id; `None` for a
     /// station or with nothing loaded.
     pub(crate) fn track_info_song(&self) -> Option<&str> {
-        if self.active_playback.is_radio() || self.playback.title.is_empty() {
+        if self.playback.title.is_empty() {
             return None;
         }
-        self.scrobble.current_song_id.as_deref()
+        self.playing().song_id()
     }
 
     /// Ask for the playing song's details when the Track Info panel lists

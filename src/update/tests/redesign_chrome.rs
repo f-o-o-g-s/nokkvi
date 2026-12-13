@@ -315,7 +315,7 @@ fn mini_player_artwork_only_when_mini_player_mode_active() {
     let song_id = "s1";
     let song = make_queue_song(song_id, "T", "A", "Alb");
     let album_id = song.album_id.clone();
-    app.scrobble.current_song_id = Some(song_id.to_string());
+    app.scrobble.tracked_song_id = Some(song_id.to_string());
     app.library.queue_songs.push(song);
     let handle = iced::widget::image::Handle::from_bytes(vec![0u8; 64]);
     app.artwork.large_artwork.put(album_id, handle);
@@ -351,7 +351,7 @@ fn mini_player_artwork_none_without_current_song() {
 
     let app = test_app();
     assert!(
-        app.scrobble.current_song_id.is_none(),
+        app.scrobble.tracked_song_id.is_none(),
         "test_app baseline has no current song",
     );
     assert!(

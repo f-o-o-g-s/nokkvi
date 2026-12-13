@@ -1068,7 +1068,7 @@ fn tiny_png() -> Vec<u8> {
 fn app_with_cover() -> (Nokkvi, iced::advanced::image::Id) {
     let mut app = md_app();
     app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")];
-    app.scrobble.current_song_id = Some("s1".to_string());
+    app.scrobble.tracked_song_id = Some("s1".to_string());
     let handle = iced::widget::image::Handle::from_bytes(tiny_png());
     let id = handle.id();
     app.artwork
@@ -1163,7 +1163,7 @@ fn a_new_album_without_art_gets_a_neutral_cover_not_the_last_one() {
     let mut other = make_queue_song("s2", "T2", "B", "Bl");
     other.album_id = "album_nothing".to_string();
     app.library.queue_songs.push(other);
-    app.scrobble.current_song_id = Some("s2".to_string());
+    app.scrobble.tracked_song_id = Some("s2".to_string());
     tick(&mut app);
     assert!(
         app.milkdrop.shared.cover_version() > version,

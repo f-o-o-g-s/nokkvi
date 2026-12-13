@@ -12,13 +12,13 @@ fn scrobble_state_reset_for_new_song() {
         listening_time: 120.0,
         last_position: 120.0,
         submitted: true,
-        current_song_id: Some("old".to_string()),
+        tracked_song_id: Some("old".to_string()),
         ..Default::default()
     };
 
     state.reset_for_new_song(Some("new".to_string()), 0.0, 240);
 
-    assert_eq!(state.current_song_id.as_deref(), Some("new"));
+    assert_eq!(state.tracked_song_id.as_deref(), Some("new"));
     assert_eq!(state.listening_time, 0.0);
     assert_eq!(state.last_position, 0.0);
     assert!(!state.submitted);
@@ -75,7 +75,7 @@ fn should_scrobble_returns_true_when_threshold_met() {
     let state = crate::state::ScrobbleState {
         listening_time: 120.0,
         submitted: false,
-        current_song_id: Some("song".to_string()),
+        tracked_song_id: Some("song".to_string()),
         ..Default::default()
     };
     // 120s listened, track is 200s, threshold 50% → need 100s → should scrobble
@@ -87,7 +87,7 @@ fn should_scrobble_returns_false_when_already_submitted() {
     let state = crate::state::ScrobbleState {
         listening_time: 120.0,
         submitted: true,
-        current_song_id: Some("song".to_string()),
+        tracked_song_id: Some("song".to_string()),
         ..Default::default()
     };
     assert!(
@@ -101,7 +101,7 @@ fn should_scrobble_returns_false_for_zero_duration() {
     let state = crate::state::ScrobbleState {
         listening_time: 120.0,
         submitted: false,
-        current_song_id: Some("song".to_string()),
+        tracked_song_id: Some("song".to_string()),
         ..Default::default()
     };
     assert!(
@@ -119,7 +119,7 @@ fn should_scrobble_absolute_four_minute_arm() {
     let state = crate::state::ScrobbleState {
         listening_time: 240.0,
         submitted: false,
-        current_song_id: Some("song".to_string()),
+        tracked_song_id: Some("song".to_string()),
         ..Default::default()
     };
     assert!(state.should_scrobble(3600, 0.50));

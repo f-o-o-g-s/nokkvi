@@ -27,8 +27,12 @@ pub struct ScrobbleState {
     /// private mode takes back when it goes on. `None` before the first one
     /// and after it was taken back.
     pub now_playing_song: Option<String>,
-    /// Current song ID for scrobble tracking
-    pub current_song_id: Option<String>,
+    /// The queue song this tracker counts listening time for. It keeps the
+    /// last queue song while a station plays and through a logout (song
+    /// change detection needs it), so it is the scrobbler's own: what plays
+    /// is `Nokkvi::playing()`, the queue's song `Nokkvi::queue_song()`
+    /// (`the_tracked_song_is_the_scrobblers_own` holds the readers to that).
+    pub tracked_song_id: Option<String>,
     /// Duration (seconds) of the song currently being tracked. Captured at
     /// `reset_for_new_song` so the song-change scrobble fallback evaluates the
     /// FINISHED song against its own duration rather than the volatile shared
@@ -58,7 +62,7 @@ impl ScrobbleState {
     /// `current_song_duration` so the next song-change fallback can judge this
     /// song's listening time against its own duration.
     pub fn reset_for_new_song(&mut self, song_id: Option<String>, position: f32, duration: u32) {
-        self.current_song_id = song_id;
+        self.tracked_song_id = song_id;
         self.listening_time = 0.0;
         self.last_position = position;
         self.submitted = false;

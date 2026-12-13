@@ -432,15 +432,8 @@ impl Nokkvi {
     /// player, warm, accent, MilkDrop, Theater, the lyrics frost) so they
     /// cannot drift on which cover "what is playing" means.
     pub(crate) fn current_queue_song_cover_key(&self) -> Option<&str> {
-        if self.active_playback.is_radio() {
-            return None;
-        }
-        let sid = self.scrobble.current_song_id.as_deref()?;
-        self.library
-            .queue_songs
-            .iter()
-            .find(|s| s.id == sid)
-            .and_then(|s| s.cover_key(self.settings.track_artwork))
+        self.queue_row(self.playing().song()?)?
+            .cover_key(self.settings.track_artwork)
     }
 
     /// The artwork of what is playing: the current queue song's cover, or the
@@ -471,8 +464,8 @@ impl Nokkvi {
     /// - `track_info_display() != TrackInfoDisplay::MiniPlayer` (every other
     ///   strip mode hides the mini-player section, so resolving artwork is
     ///   wasted work — short-circuit before walking the queue).
-    /// - Radio playback is active, no `scrobble.current_song_id`, or the
-    ///   current song isn't in `library.queue_songs` (see
+    /// - No queue song plays ([`Nokkvi::playing`]: a station, or nothing), or
+    ///   the current song isn't in `library.queue_songs` (see
     ///   [`current_queue_song_cover_key`](Self::current_queue_song_cover_key)).
     /// - Neither the large nor the mini LRU has a cached handle for the song's
     ///   `album_id`.
@@ -2706,7 +2699,10 @@ impl Nokkvi {
             window_height: chrome.window_height,
             chrome,
             modifiers: self.window.keyboard_modifiers,
-            current_playing_song_id: self.scrobble.current_song_id.clone(),
+            // The queue's own song, also while a station plays: the Queue
+            // view shows the queue (its playing row, its big cover), and the
+            // Radios view the station (the owner's call, 2026-12-12).
+            current_playing_song_id: self.queue_song_id().map(str::to_owned),
             current_playing_entry_id: self.queue_current.entry_id,
             // Playing locks the panel to the playing track's cover; so does a
             // pause under the lyrics layer (`lyrics` is `Some` only while the
@@ -2767,16 +2763,14 @@ impl Nokkvi {
     pub(crate) fn queue_lyrics_panel_data(
         &self,
     ) -> Option<crate::widgets::lyrics_viewport::LyricsPanelData<'_>> {
-        // `is_queue()` is the DEFAULT ActivePlayback (true when stopped/never
-        // played), and `current_song_id` is BOTH seeded from the restored
-        // queue at login and retained after a CLI/MPRIS stop (the queue cursor
-        // survives `stop()`) — so neither means audio is live. The real gate
-        // is the transport: playing or paused. Stopped / never-played leaves
-        // the cover art bare.
+        // A queue song is BOTH seeded from the restored queue at login and
+        // retained after a CLI/MPRIS stop (the queue cursor survives
+        // `stop()`), so `playing()` naming one does not mean audio is live.
+        // The real gate is the transport: playing or paused. Stopped /
+        // never-played leaves the cover art bare.
         (self.lyrics_layer_wanted()
-            && self.active_playback.is_queue()
             && (self.playback.playing || self.playback.paused)
-            && self.scrobble.current_song_id.is_some())
+            && self.playing().song().is_some())
         .then(|| {
             // The outgoing sheet's dissolve progress is read continuously here
             // (the per-frame tick redraws); the 100 ms playback tick
@@ -2798,8 +2792,7 @@ impl Nokkvi {
             let resolved_no_match = self.lyrics.doc.lines.is_empty()
                 && dissolve.is_none()
                 && self.lyrics.matched_song_id.is_some()
-                && self.lyrics.matched_song_id.as_deref()
-                    == self.scrobble.current_song_id.as_deref();
+                && self.lyrics.matched_song_id.as_deref() == self.queue_song_id();
             crate::widgets::lyrics_viewport::LyricsPanelData {
                 lines: &self.lyrics.doc.lines,
                 synced: self.lyrics.doc.synced,

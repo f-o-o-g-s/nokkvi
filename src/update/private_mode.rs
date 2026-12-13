@@ -43,7 +43,7 @@ impl Nokkvi {
     /// on, then the tracked song if any of it was heard with it on.
     pub(crate) fn hides_song(&self, song_id: &str) -> bool {
         self.private_mode.is_on()
-            || (self.scrobble.private && self.scrobble.current_song_id.as_deref() == Some(song_id))
+            || (self.scrobble.private && self.scrobble.tracked_song_id.as_deref() == Some(song_id))
     }
 
     /// Whether a radio track must go unreported.
@@ -81,7 +81,7 @@ impl Nokkvi {
             }
             None => {
                 let heard = self.scrobble.listening_time > 0.0;
-                if self.scrobble.current_song_id.is_some() && (heard || !stopped) {
+                if self.scrobble.tracked_song_id.is_some() && (heard || !stopped) {
                     self.scrobble.private = true;
                 }
             }

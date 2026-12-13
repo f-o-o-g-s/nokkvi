@@ -53,6 +53,7 @@ mod modals;
 mod mpris;
 mod panel_art;
 mod placeholders;
+mod playing;
 #[macro_use]
 mod navigation_macros;
 mod navigation;

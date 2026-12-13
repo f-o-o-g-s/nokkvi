@@ -30,15 +30,14 @@ impl Nokkvi {
     /// changed: no job starts while one is in flight or once the playing song
     /// and the next are settled.
     pub(crate) fn waveform_tick(&mut self) -> Task<Message> {
-        let wanted = theme::active_seekbar_style() == SeekbarStyle::Waveform
-            && self.active_playback.is_queue()
-            && self.playback.has_track();
+        let wanted =
+            theme::active_seekbar_style() == SeekbarStyle::Waveform && self.playback.has_track();
         let playing = if wanted {
-            self.scrobble.current_song_id.as_deref()
+            self.playing().song_id().map(str::to_owned)
         } else {
             None
         };
-        self.waveform.follow(playing);
+        self.waveform.follow(playing.as_deref());
         match self
             .waveform
             .plan(self.playback.position, std::time::Instant::now())
@@ -175,10 +174,9 @@ impl Nokkvi {
     /// belongs to the song that is playing (between a track change and the
     /// tick that follows it, the old one would draw under the new song).
     pub(crate) fn waveform_for_bar(&self) -> Option<Arc<Waveform>> {
-        (self.active_playback.is_queue()
-            && self.waveform.current.is_some()
-            && self.waveform.current == self.scrobble.current_song_id)
-            .then(|| self.waveform.shown.clone())
-            .flatten()
+        (self.waveform.current.is_some()
+            && self.waveform.current.as_deref() == self.playing().song_id())
+        .then(|| self.waveform.shown.clone())
+        .flatten()
     }
 }

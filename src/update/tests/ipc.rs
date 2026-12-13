@@ -1260,7 +1260,7 @@ fn switch_view_rejects_playlist_editor_name() {
 
 #[test]
 fn love_with_no_playing_track_returns_no_playing_track_error() {
-    // A fresh app has scrobble.current_song_id = None, so `love` should bail
+    // A fresh app has scrobble.tracked_song_id = None, so `love` should bail
     // with a structured error rather than dispatching anything.
     let resp = drive_on(&mut home_app(), "love");
     let err = resp.error.expect("no playing track → error");
@@ -1276,7 +1276,7 @@ fn love_with_playing_track_responds_ok() {
     // toggle has nothing to find in the empty queue — both paths are no-ops
     // at the level we're pinning here (IPC responder fires ok with no data).
     let mut app = home_app();
-    app.scrobble.current_song_id = Some("song-123".into());
+    app.scrobble.tracked_song_id = Some("song-123".into());
     let (incoming, rx) = make_incoming("love");
 
     let dispatched = app.update(Message::Ipc(Box::new(incoming)));
@@ -1295,7 +1295,7 @@ fn love_pushes_an_in_window_toast() {
     // IPC curation should surface the same in-window toast the Shift+L hotkey
     // shows, so a `nokkvi love` from a WM keybind gives visible feedback.
     let mut app = home_app();
-    app.scrobble.current_song_id = Some("song-123".into());
+    app.scrobble.tracked_song_id = Some("song-123".into());
     app.playback.title = "Below The Waterfall Room".into();
     let (incoming, rx) = make_incoming("love");
 
@@ -1317,7 +1317,7 @@ fn love_pushes_an_in_window_toast() {
     assert_eq!(toast.level, nokkvi_data::types::toast::ToastLevel::Success);
 }
 
-/// A logout keeps `scrobble.current_song_id` (the tracker compares against it
+/// A logout keeps `scrobble.tracked_song_id` (the tracker compares against it
 /// after the next login), so the song is still named with nobody logged in.
 /// `love` answered `{"loved":true}` and toasted while nothing was sent.
 #[test]
@@ -1325,7 +1325,7 @@ fn love_and_rate_after_a_logout_are_refused() {
     for (verb, args) in [("love", json!({})), ("rate", json!({"delta": "+1"}))] {
         let mut app = test_app();
         assert_eq!(app.screen, crate::Screen::Login);
-        app.scrobble.current_song_id = Some("last-song".into());
+        app.scrobble.tracked_song_id = Some("last-song".into());
         app.playback.title = "Last Song".into();
 
         let (incoming, rx) = make_incoming_with_args(verb, args);
@@ -1354,14 +1354,14 @@ fn the_mode_verbs_before_a_login_are_refused() {
     }
 }
 
-/// During radio playback `scrobble.current_song_id` still names the last
+/// During radio playback `scrobble.tracked_song_id` still names the last
 /// queue song, so `love` and `rate` must refuse instead of starring or rating
 /// a track that isn't the one on air.
 #[test]
 fn love_and_rate_during_radio_return_unavailable() {
     for (verb, args) in [("love", json!({})), ("rate", json!({"delta": "+1"}))] {
         let mut app = home_app();
-        app.scrobble.current_song_id = Some("last-queue-song".into());
+        app.scrobble.tracked_song_id = Some("last-queue-song".into());
         app.playback.title = "Chillhop Music".into();
         app.active_playback =
             crate::state::ActivePlayback::Radio(crate::state::RadioPlaybackState {
@@ -1408,7 +1408,7 @@ fn rate_missing_arg_returns_invalid_args_error() {
     // Even with a playing track, an absent delta arg should error before
     // reaching the playing-track resolver. (Order: arg check first.)
     let mut app = home_app();
-    app.scrobble.current_song_id = Some("song-123".into());
+    app.scrobble.tracked_song_id = Some("song-123".into());
     let (incoming, rx) = make_incoming_with_args("rate", json!({}));
 
     let dispatched = app.update(Message::Ipc(Box::new(incoming)));
@@ -1422,7 +1422,7 @@ fn rate_missing_arg_returns_invalid_args_error() {
 
 fn drive_rate_with_song(delta: &str) -> IpcResponse {
     let mut app = home_app();
-    app.scrobble.current_song_id = Some("song-123".into());
+    app.scrobble.tracked_song_id = Some("song-123".into());
     let (incoming, rx) = make_incoming_with_args("rate", json!({"delta": delta}));
 
     let dispatched = app.update(Message::Ipc(Box::new(incoming)));
@@ -1461,7 +1461,7 @@ fn rate_pushes_an_in_window_toast() {
     // IPC rating should surface the same in-window toast the rating hotkey
     // shows, so a `nokkvi rate` from a WM keybind gives visible feedback.
     let mut app = home_app();
-    app.scrobble.current_song_id = Some("song-123".into());
+    app.scrobble.tracked_song_id = Some("song-123".into());
     app.playback.title = "Below The Waterfall Room".into();
     app.playback.artist = "Hello Meteor".into();
     let (incoming, rx) = make_incoming_with_args("rate", json!({"delta": "4"}));

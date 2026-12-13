@@ -60,7 +60,7 @@ fn accent_app() -> (Nokkvi, iced::advanced::image::Id) {
         make_queue_song("s1", "T", "A", "Al"),
         make_queue_song("s2", "T2", "A", "Al2"),
     ];
-    app.scrobble.current_song_id = Some("s1".to_string());
+    app.scrobble.tracked_song_id = Some("s1".to_string());
     let handle = Handle::from_bytes(png_of([200, 30, 30]));
     let id = handle.id();
     app.artwork.album_art.put("album_s1".to_string(), handle);
@@ -211,7 +211,7 @@ fn turning_the_setting_off_returns_to_the_theme_accent() {
 fn a_track_without_art_holds_then_falls_back() {
     let _guard = THEME_MODE_LOCK.lock();
     let (mut app, _id) = shown_app();
-    app.scrobble.current_song_id = Some("s2".to_string());
+    app.scrobble.tracked_song_id = Some("s2".to_string());
     for _ in 0..ACCENT_HOLD_TICKS {
         tick(&mut app);
         assert!(
@@ -235,7 +235,7 @@ fn a_track_without_art_holds_then_falls_back() {
 fn a_cover_arriving_during_the_hold_is_read() {
     let _guard = THEME_MODE_LOCK.lock();
     let (mut app, _id) = shown_app();
-    app.scrobble.current_song_id = Some("s2".to_string());
+    app.scrobble.tracked_song_id = Some("s2".to_string());
     tick(&mut app);
     let handle = Handle::from_bytes(png_of([30, 60, 200]));
     let id2 = handle.id();
@@ -258,13 +258,13 @@ fn a_replayed_album_recolors_from_the_cache() {
     let _guard = THEME_MODE_LOCK.lock();
     let (mut app, id) = shown_app();
     // Move to s2 (no art) and let the hold run out.
-    app.scrobble.current_song_id = Some("s2".to_string());
+    app.scrobble.tracked_song_id = Some("s2".to_string());
     for _ in 0..=ACCENT_HOLD_TICKS {
         tick(&mut app);
     }
     assert!(!app.dynamic_accent.applied);
     // Back to s1: its seed is remembered.
-    app.scrobble.current_song_id = Some("s1".to_string());
+    app.scrobble.tracked_song_id = Some("s1".to_string());
     tick(&mut app);
     assert!(app.dynamic_accent.applied, "recolored on the first tick");
     assert_eq!(app.dynamic_accent.pending, None, "without a second read");
@@ -319,7 +319,7 @@ fn a_replaced_cover_is_read_again() {
 fn a_late_result_for_another_track_is_not_shown() {
     let (mut app, id) = accent_app();
     tick(&mut app);
-    app.scrobble.current_song_id = Some("s2".to_string());
+    app.scrobble.tracked_song_id = Some("s2".to_string());
     extracted(&mut app, "album_s1", id, Some(seed()));
     tick(&mut app);
     assert!(!app.dynamic_accent.applied);

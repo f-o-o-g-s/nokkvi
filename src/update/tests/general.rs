@@ -1068,7 +1068,7 @@ fn reset_session_state_preserves_non_session_fields() {
     app.login_page.username = "listener".into();
     app.rules_editor.preview_column_visibility.genre = false;
     app.playback.title = "Still Playing".into();
-    app.scrobble.current_song_id = Some("s1".into());
+    app.scrobble.tracked_song_id = Some("s1".into());
     // Toast queue intentionally survives (session-expired's toast must
     // remain visible after reset returns).
     app.toast_info("pre-reset toast");
@@ -1115,7 +1115,7 @@ fn reset_session_state_preserves_non_session_fields() {
         "track display stays until the next session's first update"
     );
     assert_eq!(
-        app.scrobble.current_song_id.as_deref(),
+        app.scrobble.tracked_song_id.as_deref(),
         Some("s1"),
         "song-change detection keys on it, so it stays with the track"
     );

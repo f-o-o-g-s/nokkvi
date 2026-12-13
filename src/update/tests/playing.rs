@@ -1,0 +1,129 @@
+//! What is playing (`Nokkvi::playing`, `update/components/playing.rs`) and
+//! the features that name the playing item through it.
+
+use crate::{
+    state::{ActivePlayback, RadioPlaybackState},
+    test_helpers::*,
+    update::components::{Playing, PlayingSong},
+};
+
+/// A station playing, with the stream's ICY artist and title.
+fn station(icy_artist: Option<&str>, icy_title: Option<&str>) -> ActivePlayback {
+    ActivePlayback::Radio(RadioPlaybackState {
+        station: nokkvi_data::types::radio_station::RadioStation {
+            id: "r1".into(),
+            name: "Night FM".into(),
+            stream_url: "http://example.invalid/stream".into(),
+            home_page_url: None,
+            cover_art: None,
+        },
+        icy_artist: icy_artist.map(str::to_owned),
+        icy_title: icy_title.map(str::to_owned),
+        icy_url: None,
+    })
+}
+
+/// A queue resting on "q1" (title "Queued", artist "Queue Artist"), as a
+/// login restores it or a station leaves it, the tick's fields included.
+fn app_with_a_queue_song() -> crate::Nokkvi {
+    let mut app = test_app();
+    let row = make_queue_song("q1", "Queued", "Queue Artist", "Album");
+    app.queue_current.entry_id = Some(row.entry_id);
+    app.library.queue_songs = vec![row];
+    app.scrobble.tracked_song_id = Some("q1".into());
+    app.playback.title = "Queued".into();
+    app.playback.artist = "Queue Artist".into();
+    app
+}
+
+// ============================================================================
+// The one answer
+// ============================================================================
+
+#[test]
+fn a_station_is_what_plays_while_the_tracker_keeps_the_queue_song() {
+    let mut app = app_with_a_queue_song();
+    app.active_playback = station(None, None);
+
+    assert!(
+        matches!(app.playing(), Playing::Station(radio) if radio.station.id == "r1"),
+        "{:?}",
+        app.playing()
+    );
+    assert_eq!(app.playing().song(), None);
+    assert_eq!(
+        app.queue_song().map(|song| song.song_id),
+        Some("q1"),
+        "the queue still rests on its song"
+    );
+}
+
+#[test]
+fn the_queue_song_is_what_plays_in_queue_mode() {
+    let app = app_with_a_queue_song();
+
+    assert_eq!(app.playing().song_id(), Some("q1"));
+    assert_eq!(
+        app.playing().song().and_then(|song| song.entry_id),
+        app.queue_current.entry_id
+    );
+    assert!(matches!(app.playing(), Playing::Song(_)));
+}
+
+#[test]
+fn nothing_plays_without_a_station_or_a_queue_song() {
+    let app = test_app();
+
+    assert_eq!(app.playing(), Playing::Nothing);
+    assert_eq!(app.queue_song(), None);
+}
+
+#[test]
+fn the_playing_row_is_found_by_its_entry_then_by_its_song() {
+    let rows = vec![
+        make_queue_song("a", "A", "X", "Y"),
+        make_queue_song("b", "B", "X", "Y"),
+        make_queue_song("a", "A", "X", "Y"),
+    ];
+    let song = |entry_id| PlayingSong {
+        song_id: "a",
+        entry_id,
+    };
+
+    assert_eq!(
+        song(Some(rows[2].entry_id)).position_in(&rows),
+        Some(2),
+        "the second copy plays"
+    );
+    assert_eq!(
+        song(None).position_in(&rows),
+        Some(0),
+        "no tick has named a row"
+    );
+    assert_eq!(
+        song(Some(u64::MAX)).position_in(&rows),
+        Some(0),
+        "rows that predate the playing row"
+    );
+}
+
+#[test]
+fn a_stations_text_is_its_streams_track_or_its_name() {
+    let mut app = app_with_a_queue_song();
+
+    app.active_playback = station(Some("Stream Artist"), Some("Stream Title"));
+    let text = app.playing_text();
+    assert_eq!((text.title, text.artist), ("Stream Title", "Stream Artist"));
+
+    app.active_playback = station(None, None);
+    let text = app.playing_text();
+    assert_eq!((text.title, text.artist), ("Night FM", ""));
+}
+
+#[test]
+fn a_songs_text_is_the_ticks() {
+    let app = app_with_a_queue_song();
+
+    let text = app.playing_text();
+    assert_eq!((text.title, text.artist), ("Queued", "Queue Artist"));
+}

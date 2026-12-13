@@ -73,7 +73,7 @@ fn submit_dispatch_does_not_latch_submitted_on_intent() {
     let mut app = test_app();
     // Same song already tracked; nearly all of it listened (200s track, 50%
     // default threshold crossed). The tick pushes a Submit.
-    app.scrobble.current_song_id = Some("s".to_string());
+    app.scrobble.tracked_song_id = Some("s".to_string());
     app.scrobble.current_song_duration = 200;
     app.scrobble.last_position = 100.0;
     app.scrobble.listening_time = 105.0;
@@ -235,7 +235,7 @@ fn the_play_befores_submission_carries_its_own_number() {
         "got {submit:?}"
     );
     assert!(!app.scrobble.play.accepts(play_before), "b is a new play");
-    assert_eq!(app.scrobble.current_song_id.as_deref(), Some("b"));
+    assert_eq!(app.scrobble.tracked_song_id.as_deref(), Some("b"));
     assert!(
         app.track_new_play(None, Some("c".into()), 0.0, 180)
             .is_none(),
@@ -447,7 +447,7 @@ fn now_playing_refresh_noop_when_radio() {
 fn resuming_a_station_arms_no_now_playing_for_the_queue_song() {
     let mut app = radio_app();
     app.settings.scrobbling_enabled = true;
-    app.scrobble.current_song_id = Some("s".to_string());
+    app.scrobble.tracked_song_id = Some("s".to_string());
     app.scrobble.now_playing_timer_id = 5;
     app.playback.playing = true;
     app.playback.paused = true;
@@ -469,7 +469,7 @@ fn resuming_a_station_arms_no_now_playing_for_the_queue_song() {
 fn a_now_playing_that_comes_due_under_a_station_is_not_sent() {
     let mut app = test_app();
     app.settings.scrobbling_enabled = true;
-    app.scrobble.current_song_id = Some("s".to_string());
+    app.scrobble.tracked_song_id = Some("s".to_string());
     let _ = app.arm_now_playing("s".to_string());
     let armed = app.scrobble.now_playing_timer_id;
     app.active_playback = radio_app().active_playback;
@@ -490,7 +490,7 @@ fn a_now_playing_that_comes_due_under_a_station_is_not_sent() {
 fn a_now_playing_that_comes_due_with_nothing_playing_is_not_sent() {
     let mut app = test_app();
     app.settings.scrobbling_enabled = true;
-    app.scrobble.current_song_id = Some("s".to_string());
+    app.scrobble.tracked_song_id = Some("s".to_string());
     app.playback.playing = true;
 
     let _ = app.arm_now_playing("s".to_string());
@@ -542,7 +542,7 @@ fn a_lap_signal_for_another_song_credits_and_resets_nothing() {
     let _ = app.handle_scrobble_song_started_again("b".to_string());
 
     assert_eq!(
-        app.scrobble.current_song_id.as_deref(),
+        app.scrobble.tracked_song_id.as_deref(),
         Some("a"),
         "the tracker still names the song it timed"
     );
@@ -939,7 +939,7 @@ fn a_station_tick_in_queue_mode_is_no_song_change() {
         ..super::playback::make_playback_update()
     });
 
-    assert_eq!(app.scrobble.current_song_id.as_deref(), Some("a"));
+    assert_eq!(app.scrobble.tracked_song_id.as_deref(), Some("a"));
     assert!((app.scrobble.listening_time - 100.0).abs() < f32::EPSILON);
     assert_eq!(
         app.scrobble.play.current(),

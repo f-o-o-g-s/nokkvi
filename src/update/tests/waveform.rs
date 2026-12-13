@@ -30,7 +30,7 @@ fn wf() -> Arc<Waveform> {
 fn playing(id: &str) -> Nokkvi {
     let mut app = test_app();
     app.playback.playing = true;
-    app.scrobble.current_song_id = Some(id.to_owned());
+    app.scrobble.tracked_song_id = Some(id.to_owned());
     app
 }
 
@@ -93,7 +93,7 @@ fn a_cached_envelope_reaches_the_bar_for_the_playing_song() {
     assert!(app.waveform_for_bar().is_some());
     // Between a track change and the next tick, the old song's envelope never
     // draws under the new song.
-    app.scrobble.current_song_id = Some("b".into());
+    app.scrobble.tracked_song_id = Some("b".into());
     assert!(app.waveform_for_bar().is_none());
 }
 
