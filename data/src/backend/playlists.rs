@@ -139,6 +139,12 @@ impl crate::types::collage_artwork::CollageArtworkItem for PlaylistUIViewData {
     fn artwork_album_ids(&self) -> &[String] {
         &self.artwork_album_ids
     }
+
+    /// When the playlist last changed, and its length: an edit to its tracks
+    /// changes both.
+    fn collage_version(&self) -> String {
+        format!("{}:{}", self.updated_at, self.song_count)
+    }
 }
 
 #[cfg(test)]

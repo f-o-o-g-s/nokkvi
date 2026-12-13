@@ -228,6 +228,9 @@ mod tests {
         fn artwork_album_ids(&self) -> &[String] {
             &self.album_ids
         }
+        fn collage_version(&self) -> String {
+            String::new()
+        }
     }
 
     fn fake(id: &str) -> FakeItem {

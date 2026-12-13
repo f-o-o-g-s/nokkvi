@@ -1072,6 +1072,33 @@ impl Nokkvi {
         }
     }
 
+    /// [`Self::shell_task`] for work that answers more than once: `f` builds
+    /// a stream on `AppService`, and each item it yields becomes one message
+    /// through `map`, stamped with the session generation of dispatch time
+    /// like a `shell_task` result (the root drops one from an ended session).
+    pub(crate) fn shell_stream<F, S, T>(
+        &self,
+        f: F,
+        map: impl Fn(T) -> Message + Send + 'static,
+    ) -> Task<Message>
+    where
+        F: FnOnce(AppService) -> S,
+        S: futures::Stream<Item = T> + Send + 'static,
+        T: Send + 'static,
+    {
+        if let Some(shell) = &self.app_service {
+            let generation = self.session_generation.current();
+            Task::run(f(shell.clone()), move |item| {
+                Self::session_scoped(generation, map(item))
+            })
+        } else {
+            tracing::debug!(
+                "shell_stream called before app_service initialized (pre-login?) — task dropped"
+            );
+            Task::none()
+        }
+    }
+
     /// Fire-and-forget an async operation on `AppService` via the task manager.
     ///
     /// Encapsulates:

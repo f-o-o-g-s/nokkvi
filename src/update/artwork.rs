@@ -15,7 +15,7 @@ use crate::{
 
 /// Fetch album IDs for a genre from the API.
 /// Used as the `fetch_album_ids_fn` closure for genre collage artwork loading.
-async fn load_genre_album_ids(
+pub(super) async fn load_genre_album_ids(
     client: nokkvi_data::services::api::client::ApiClient,
     server_url: String,
     subsonic_credential: String,
@@ -34,7 +34,7 @@ async fn load_genre_album_ids(
 
 /// Fetch album IDs for a playlist from the API.
 /// Used as the `fetch_album_ids_fn` closure for playlist collage artwork loading.
-async fn load_playlist_album_ids(
+pub(super) async fn load_playlist_album_ids(
     client: nokkvi_data::services::api::client::ApiClient,
     server_url: String,
     subsonic_credential: String,
@@ -132,37 +132,7 @@ impl Nokkvi {
                     ),
                 }
             }
-            ArtworkMessage::StartCollagePrefetch(target) => {
-                // Collect items needing album IDs from the appropriate library
-                let items_needing_ids: Vec<(String, String)> = match target {
-                    CollageTarget::Genre => self
-                        .library
-                        .genres
-                        .iter()
-                        .filter(|g| g.artwork_album_ids.is_empty())
-                        .map(|g| (g.id.clone(), g.name.clone()))
-                        .collect(),
-                    CollageTarget::Playlist => self
-                        .library
-                        .playlists
-                        .iter()
-                        .filter(|p| p.artwork_album_ids.is_empty())
-                        .map(|p| (p.id.clone(), p.name.clone()))
-                        .collect(),
-                };
-                match target {
-                    CollageTarget::Genre => self.handle_start_collage_prefetch(
-                        target,
-                        items_needing_ids,
-                        load_genre_album_ids,
-                    ),
-                    CollageTarget::Playlist => self.handle_start_collage_prefetch(
-                        target,
-                        items_needing_ids,
-                        load_playlist_album_ids,
-                    ),
-                }
-            }
+            ArtworkMessage::StartCollagePrefetch(target) => self.start_collage_prefetch(target),
             ArtworkMessage::CollageAlbumIdsLoaded(target, results) => {
                 self.handle_collage_album_ids_loaded(target, results)
             }

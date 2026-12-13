@@ -623,6 +623,16 @@ pub enum CollageTarget {
     Playlist,
 }
 
+/// The album ids one genre's or playlist's collage resolved to, with the
+/// row version they were asked for (`CollageArtworkItem::collage_version`).
+/// Empty when the request failed or the item holds no album.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollageIds {
+    pub id: String,
+    pub version: String,
+    pub album_ids: Vec<String>,
+}
+
 /// Outcome of a mini (80px) cover fetch, so the loaded-handlers can tell a
 /// DETERMINISTIC "no art for this id" (safe to negative-cache) from a TRANSIENT
 /// failure (HTTP 429 throttle / timeout / empty body — re-attempt on the next
@@ -754,7 +764,7 @@ pub enum ArtworkMessage {
     /// On a typical settle this drops total request volume from ~250 to ~25.
     LoadCollageMini(CollageTarget, String, String, String, Vec<String>),
     StartCollagePrefetch(CollageTarget),
-    CollageAlbumIdsLoaded(CollageTarget, Vec<(String, Vec<String>)>),
+    CollageAlbumIdsLoaded(CollageTarget, Vec<CollageIds>),
     CollageMiniLoaded(CollageTarget, String, Option<image::Handle>),
     CollageLoaded(
         CollageTarget,

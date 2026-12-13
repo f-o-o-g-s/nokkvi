@@ -9,4 +9,8 @@ pub trait CollageArtworkItem {
     fn id(&self) -> &str;
     /// Album IDs used to compose the collage (up to 9)
     fn artwork_album_ids(&self) -> &[String];
+    /// What the collage's albums depend on, as this row read it: album ids
+    /// kept from an earlier row with the same version still stand, a changed
+    /// version reads them again.
+    fn collage_version(&self) -> String;
 }

@@ -73,6 +73,12 @@ impl crate::types::collage_artwork::CollageArtworkItem for GenreUIViewData {
     fn artwork_album_ids(&self) -> &[String] {
         &self.artwork_album_ids
     }
+
+    /// The genre's album and song counts: an album that joins or leaves it
+    /// changes them.
+    fn collage_version(&self) -> String {
+        format!("{}:{}", self.album_count, self.song_count)
+    }
 }
 
 #[cfg(test)]

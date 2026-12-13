@@ -11,9 +11,13 @@ use iced::{Task, widget::image};
 
 use crate::{
     Nokkvi,
-    app_message::{ArtworkMessage, CollageTarget, Message},
+    app_message::{ArtworkMessage, CollageIds, CollageTarget, Message},
     state::CollageArtworkCache,
 };
+
+/// Most collage album-id requests in flight at once, and the most ids one
+/// landing message carries.
+const COLLAGE_ID_REQUESTS: usize = 4;
 
 impl Nokkvi {
     /// Returns a mutable reference to the collage artwork cache for the given target.
@@ -363,75 +367,150 @@ impl Nokkvi {
         )
     }
 
-    /// Unified album-ID prefetch for collage artwork (genres and playlists).
+    /// Collage album-id prefetch for the Genres and Playlists views.
     ///
-    /// Collects items that still need album IDs (`artwork_album_ids` is empty),
-    /// fetches them in parallel via the supplied closure, and emits
-    /// `CollageAlbumIdsLoaded` when done. Once stored on the library items,
-    /// these IDs let the viewport-driven `LoadArtwork` path skip a per-item
-    /// album-list roundtrip; mini/collage artwork itself is loaded lazily by
-    /// that viewport-driven path, not eagerly here, so the bounded mini LRU
-    /// can't be thrashed by a serial fetch over every genre/playlist.
-    pub(crate) fn handle_start_collage_prefetch<F, Fut>(
+    /// Rows whose ids the cache still holds for their version get them at
+    /// once; the rest are asked for nearest the centre row first (the rows on
+    /// screen), [`COLLAGE_ID_REQUESTS`] at a time, and land as they arrive
+    /// ([`Self::fetch_collage_ids`]). Once stored on the rows, the ids let
+    /// the viewport-driven `LoadArtwork` path skip a per-item album-list
+    /// roundtrip and the rows' 2x2 quads warm their tiles; mini and collage
+    /// artwork itself is loaded lazily by that viewport path, not here, so
+    /// the bounded mini LRU can't be thrashed by a fetch over every row.
+    ///
+    /// Until 2026-12-13 this asked for every row at once and showed nothing
+    /// until the last answer (20 s against the demo server), and every
+    /// reload (a search keystroke, a sort, a server event) asked again.
+    pub(crate) fn start_collage_prefetch(&mut self, target: CollageTarget) -> Task<Message> {
+        let centre = self.collage_centre_row(target);
+        let plan = match target {
+            CollageTarget::Genre => {
+                plan_collage_ids(&self.library.genres, &self.artwork.genre, centre)
+            }
+            CollageTarget::Playlist => {
+                plan_collage_ids(&self.library.playlists, &self.artwork.playlist, centre)
+            }
+        };
+        let filled = !plan.fill.is_empty();
+        for (id, album_ids) in plan.fill {
+            self.set_collage_row_album_ids(target, &id, album_ids);
+        }
+        let mut tasks = Vec::new();
+        if filled {
+            tasks.extend(self.quad_prefetch_tasks(target));
+        }
+        if !plan.fetch.is_empty() && self.app_service.is_some() {
+            let pending = &mut self.collage_cache_mut(target).ids_pending;
+            pending.extend(plan.fetch.iter().map(|(id, _)| id.clone()));
+            tasks.push(match target {
+                CollageTarget::Genre => {
+                    self.fetch_collage_ids(target, plan.fetch, super::artwork::load_genre_album_ids)
+                }
+                CollageTarget::Playlist => self.fetch_collage_ids(
+                    target,
+                    plan.fetch,
+                    super::artwork::load_playlist_album_ids,
+                ),
+            });
+        }
+        Task::batch(tasks)
+    }
+
+    /// The parent row at the centre of the target's list (0 when nothing
+    /// is centred), which the prefetch asks for first.
+    fn collage_centre_row(&self, target: CollageTarget) -> usize {
+        match target {
+            CollageTarget::Genre => {
+                let parents = &self.library.genres;
+                let expansion = &self.genres_page.expansion;
+                let total = expansion.flattened_len(parents);
+                self.genres_page
+                    .common
+                    .get_center_item_index(total)
+                    .and_then(|flat| expansion.owning_parent_index(flat, parents, |g| &g.id))
+            }
+            CollageTarget::Playlist => {
+                let parents = &self.library.playlists;
+                let expansion = &self.playlists_page.expansion;
+                let total = expansion.flattened_len(parents);
+                self.playlists_page
+                    .common
+                    .get_center_item_index(total)
+                    .and_then(|flat| expansion.owning_parent_index(flat, parents, |p| &p.id))
+            }
+        }
+        .unwrap_or(0)
+    }
+
+    /// Ask for `items`' album ids, [`COLLAGE_ID_REQUESTS`] at a time in the
+    /// order given, each landing as soon as it (and whatever else is ready
+    /// with it) arrives as one `CollageAlbumIdsLoaded`. Every item lands,
+    /// with empty ids when its request failed or there was no client, so its
+    /// `ids_pending` mark always clears.
+    fn fetch_collage_ids<F, Fut>(
         &self,
         target: CollageTarget,
-        items_needing_ids: Vec<(String, String)>,
+        items: Vec<(String, String)>,
         fetch_album_ids_fn: F,
     ) -> Task<Message>
     where
         F: Fn(nokkvi_data::services::api::client::ApiClient, String, String, String) -> Fut
             + Send
             + 'static,
-        Fut: Future<Output = Vec<String>> + Send,
+        Fut: Future<Output = Vec<String>> + Send + 'static,
     {
-        if items_needing_ids.is_empty() {
-            return Task::none();
-        }
+        use futures::{StreamExt, stream};
 
         tracing::debug!(
-            " Starting collage prefetch for {} {:?} items",
-            items_needing_ids.len(),
+            " Starting collage id prefetch for {} {:?} items",
+            items.len(),
             target
         );
-
-        // Fetch album IDs for all items in parallel
-        self.shell_task(
-            move |shell| async move {
-                let auth_vm = shell.auth().clone();
-                let (server_url, subsonic_credential) = auth_vm.server_config().await;
-
-                let client = match auth_vm.get_client().await {
-                    Some(c) => c,
-                    None => return Vec::new(),
-                };
-
-                let futures: Vec<_> = items_needing_ids
-                    .into_iter()
-                    .map(|(item_id, _name)| {
-                        let server_url = server_url.clone();
-                        let subsonic_credential = subsonic_credential.clone();
-                        let client = client.clone();
-
-                        let fetch = &fetch_album_ids_fn;
-                        let fut = fetch(client, server_url, subsonic_credential, item_id.clone());
-
-                        async move {
-                            let album_ids = fut.await;
-                            (item_id, album_ids)
-                        }
-                    })
-                    .collect();
-
-                futures::future::join_all(futures).await
+        self.shell_stream(
+            move |shell| {
+                stream::once(async move {
+                    let auth = shell.auth().clone();
+                    let (server_url, subsonic_credential) = auth.server_config().await;
+                    let client = auth.get_client().await;
+                    // Built up front, not in a `stream.map(closure)`: see
+                    // `instant_mix::resolve_mix` (rust-lang/rust#102211).
+                    let fetches: Vec<_> = items
+                        .into_iter()
+                        .map(|(id, version)| {
+                            let request = client.clone().map(|client| {
+                                fetch_album_ids_fn(
+                                    client,
+                                    server_url.clone(),
+                                    subsonic_credential.clone(),
+                                    id.clone(),
+                                )
+                            });
+                            async move {
+                                let album_ids = match request {
+                                    Some(request) => request.await,
+                                    None => Vec::new(),
+                                };
+                                CollageIds {
+                                    id,
+                                    version,
+                                    album_ids,
+                                }
+                            }
+                        })
+                        .collect();
+                    // Unordered: which row's ids come first changes nothing
+                    // but how soon each shows.
+                    stream::iter(fetches).buffer_unordered(COLLAGE_ID_REQUESTS)
+                })
+                .flatten()
+                .ready_chunks(COLLAGE_ID_REQUESTS)
             },
-            move |results: Vec<(String, Vec<String>)>| {
-                Message::Artwork(ArtworkMessage::CollageAlbumIdsLoaded(target, results))
-            },
+            move |landed| Message::Artwork(ArtworkMessage::CollageAlbumIdsLoaded(target, landed)),
         )
     }
 
-    /// Updates artwork_album_ids for the item matching `item_id` in the correct list.
-    fn set_collage_item_album_ids(
+    /// Put `album_ids` on the target list's row `item_id`, if it is listed.
+    fn set_collage_row_album_ids(
         &mut self,
         target: CollageTarget,
         item_id: &str,
@@ -449,6 +528,39 @@ impl Nokkvi {
                     .update_by(|p| p.id == item_id, |p| p.artwork_album_ids = album_ids);
             }
         }
+    }
+
+    /// Store the album ids a collage load resolved for `item_id`: on its
+    /// row, and in the cache under the row's version, so a reload's prefetch
+    /// takes them back.
+    fn set_collage_item_album_ids(
+        &mut self,
+        target: CollageTarget,
+        item_id: &str,
+        album_ids: Vec<String>,
+    ) {
+        use crate::services::collage_artwork::CollageArtworkItem;
+
+        let version = match target {
+            CollageTarget::Genre => self
+                .library
+                .genres
+                .iter()
+                .find(|g| g.id == item_id)
+                .map(CollageArtworkItem::collage_version),
+            CollageTarget::Playlist => self
+                .library
+                .playlists
+                .iter()
+                .find(|p| p.id == item_id)
+                .map(CollageArtworkItem::collage_version),
+        };
+        if let Some(version) = version {
+            self.collage_cache_mut(target)
+                .album_ids
+                .insert(item_id.to_owned(), (version, album_ids.clone()));
+        }
+        self.set_collage_row_album_ids(target, item_id, album_ids);
     }
 
     // ---- Unified result handlers ----
@@ -497,20 +609,40 @@ impl Nokkvi {
         Task::none()
     }
 
-    /// Handle album IDs resolution result — store IDs on items so the
-    /// viewport-driven `LoadArtwork` path can skip a per-item album-list
-    /// roundtrip when scrolling fetches its mini/collage artwork.
+    /// Album ids landed from [`Self::fetch_collage_ids`]: clear each item's
+    /// in-flight mark, keep a real answer in the cache under the version it
+    /// was asked for and put it on the row. An empty answer (a failed
+    /// request, or an item with no album) is not kept, so the next prefetch
+    /// asks again.
     pub(crate) fn handle_collage_album_ids_loaded(
         &mut self,
         target: CollageTarget,
-        results: Vec<(String, Vec<String>)>,
+        results: Vec<CollageIds>,
     ) -> Task<Message> {
-        for (item_id, album_ids) in results {
-            self.set_collage_item_album_ids(target, &item_id, album_ids);
+        tracing::debug!(" Collage ids landed for {} {target:?} items", results.len());
+        let mut filled = false;
+        for CollageIds {
+            id,
+            version,
+            album_ids,
+        } in results
+        {
+            let cache = self.collage_cache_mut(target);
+            cache.ids_pending.remove(&id);
+            if album_ids.is_empty() {
+                continue;
+            }
+            cache
+                .album_ids
+                .insert(id.clone(), (version, album_ids.clone()));
+            self.set_collage_row_album_ids(target, &id, album_ids);
+            filled = true;
         }
-        // The bulk id prefetch lands AFTER the post-load `LoadArtwork(0)`
-        // pass, which therefore saw only empty id lists — re-dispatch the
-        // viewport quad prefetch now that rows know their albums.
+        if !filled {
+            return Task::none();
+        }
+        // The rows now know their albums: warm the viewport's quad tiles
+        // (the post-load `LoadArtwork(0)` pass saw only empty id lists).
         Task::batch(self.quad_prefetch_tasks(target))
     }
 }
@@ -549,6 +681,17 @@ mod tests {
         assert_eq!(mini.id(), handles[0].id());
     }
 
+    /// The prefetch order walks outward from the centre, one below then one
+    /// above, and a centre past the end starts at the last row.
+    #[test]
+    fn nearest_first_walks_outward_from_the_centre() {
+        let order = |len, centre| nearest_first(len, centre).collect::<Vec<_>>();
+        assert_eq!(order(4, 1), [1, 2, 0, 3]);
+        assert_eq!(order(5, 0), [0, 1, 2, 3, 4]);
+        assert_eq!(order(5, 9), [4, 3, 2, 1, 0]);
+        assert!(order(0, 0).is_empty());
+    }
+
     /// A failed first tile leaves no mini, even when later tiles loaded.
     #[test]
     fn failed_first_tile_leaves_no_mini() {
@@ -556,4 +699,51 @@ mod tests {
         assert!(mini.is_none());
         assert_eq!(handles.len(), 1);
     }
+}
+
+/// What one collage id prefetch does with a list's rows.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct CollageIdPlan {
+    /// Rows whose ids the cache still holds for their version: (id, ids).
+    pub fill: Vec<(String, Vec<String>)>,
+    /// Rows to ask the server about, nearest the centre first: (id, version).
+    pub fetch: Vec<(String, String)>,
+}
+
+/// Plan a collage id prefetch over `rows` around the `centre` row: rows
+/// that have ids are done; rows the cache holds ids for at their version take
+/// those; rows a prefetch is already asking about wait for it; the rest are
+/// asked for, nearest the centre first.
+pub(crate) fn plan_collage_ids<T: crate::services::collage_artwork::CollageArtworkItem>(
+    rows: &[T],
+    cache: &CollageArtworkCache,
+    centre: usize,
+) -> CollageIdPlan {
+    let mut plan = CollageIdPlan::default();
+    for row in nearest_first(rows.len(), centre).filter_map(|index| rows.get(index)) {
+        if !row.artwork_album_ids().is_empty() || cache.ids_pending.contains(row.id()) {
+            continue;
+        }
+        let version = row.collage_version();
+        match cache.album_ids.get(row.id()) {
+            Some((cached, album_ids)) if *cached == version => {
+                plan.fill.push((row.id().to_owned(), album_ids.clone()));
+            }
+            Some(_) | None => plan.fetch.push((row.id().to_owned(), version)),
+        }
+    }
+    plan
+}
+
+/// The indices `0..len` by their distance from `centre` (clamped into the
+/// list): the centre, then one below and one above, and so on outward.
+fn nearest_first(len: usize, centre: usize) -> impl Iterator<Item = usize> {
+    let centre = centre.min(len.saturating_sub(1));
+    (0..len)
+        .flat_map(move |step| {
+            let below = centre.checked_add(step).filter(|&i| i < len);
+            let above = (step > 0).then(|| centre.checked_sub(step)).flatten();
+            below.into_iter().chain(above)
+        })
+        .take(len)
 }

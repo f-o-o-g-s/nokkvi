@@ -378,6 +378,15 @@ pub struct CollageArtworkCache {
     pub collage: SnapshottedLru<String, Vec<image::Handle>>,
     /// IDs with pending artwork loads (prevents duplicate in-flight requests).
     pub pending: HashSet<String>,
+    /// The album ids each item's collage resolved to, by item id, with the
+    /// row version they were asked for. A reload brings its rows back
+    /// without ids; the next prefetch takes them from here while the version
+    /// still matches. One entry per genre or playlist (at most nine ids
+    /// each), dropped with the rest of the artwork state at logout.
+    pub album_ids: HashMap<String, (String, Vec<String>)>,
+    /// Items whose album ids a prefetch is asking for, so the reload a search
+    /// keystroke sends doesn't ask again.
+    pub ids_pending: HashSet<String>,
 }
 
 impl CollageArtworkCache {
@@ -386,6 +395,8 @@ impl CollageArtworkCache {
             mini: SnapshottedLru::new(COLLAGE_MINI_CACHE_CAPACITY),
             collage: SnapshottedLru::new(COLLAGE_ARTWORK_CACHE_CAPACITY),
             pending: HashSet::new(),
+            album_ids: HashMap::new(),
+            ids_pending: HashSet::new(),
         }
     }
 }

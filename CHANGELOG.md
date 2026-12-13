@@ -15,6 +15,8 @@ All notable changes to this project will be documented in this file.
 - The queue is saved at most once a second, instead of rewritten whole for every page a Play All adds, every scrobble and every rating.
 - Playing or adding an artist asks the server for its songs in batches of albums instead of one album at a time.
 - A selection of albums, artists, genres or playlists, or a Trawl mix, loads four items at a time instead of one by one.
+- Genres and Playlists show each row's cover grid as soon as it is found, rows on screen first, not after the last one.
+- Searching or reloading Genres and Playlists no longer asks the server again for every row's cover grid.
 
 ### Fixed
 
