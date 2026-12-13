@@ -20,6 +20,7 @@ All notable changes to this project will be documented in this file.
 - Get Info, Find Similar and other single-song menu entries in Songs no longer clear the rows you ticked.
 - Clicking an artist, album or genre in the playlist editor selects the row instead of opening Get Info for the first song.
 - Albums with more than 500 tracks, such as Navidrome's [Unknown Album], open, play and queue in full.
+- A redirect from Last.fm or ListenBrainz can no longer send your radio scrobbling session key to another host.
 
 ### Removed
 

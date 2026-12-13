@@ -46,6 +46,18 @@ use crate::{
 /// bare `crate::USER_AGENT` used for Navidrome).
 const RADIO_SCROBBLE_USER_AGENT: &str = "nokkvi (+https://github.com/f-o-o-g-s/nokkvi)";
 
+/// The client radio plays go to ListenBrainz and Last.fm through.
+fn radio_scrobble_client() -> reqwest::Client {
+    crate::utils::http::client_base()
+        // Its own name: the scrobble services see it, not the server.
+        .user_agent(RADIO_SCROBBLE_USER_AGENT)
+        .read_timeout(std::time::Duration::from_secs(20))
+        // Every request carries the user's token or session key.
+        .redirect(crate::utils::redirects::server_only())
+        .build()
+        .expect("Failed to build radio-scrobble HTTP client")
+}
+
 /// Whether saving a Last.fm app key must drop the stored session. A session
 /// only works with the API key that minted it, so any change of the effective
 /// key ends it, including setting a key while none resolves (the session's
@@ -213,14 +225,7 @@ impl AppService {
         let active_library_ids = stored_library_selection(&storage);
 
         let task_manager = Arc::new(TaskManager::new());
-        let radio_scrobble_http = Arc::new(
-            crate::utils::http::client_base()
-                // Its own name: the scrobble services see it, not the server.
-                .user_agent(RADIO_SCROBBLE_USER_AGENT)
-                .read_timeout(std::time::Duration::from_secs(20))
-                .build()
-                .expect("Failed to build radio-scrobble HTTP client"),
-        );
+        let radio_scrobble_http = Arc::new(radio_scrobble_client());
         let albums_service = AlbumsService::new().with_auth(auth_gateway.clone());
         let artists_service = ArtistsService::new().with_auth(auth_gateway.clone());
         let songs_service = SongsService::new().with_auth(auth_gateway.clone());
@@ -4549,5 +4554,35 @@ mod tests {
         assert_eq!(app.queue().get_songs().len(), 3, "the projection follows");
         drop(app);
         let _ = std::fs::remove_file(&db_path);
+    }
+
+    /// A Last.fm scrobble is a form with the session key in it, and a 307 or
+    /// 308 asks the client to send that form again wherever it points.
+    #[tokio::test]
+    async fn a_redirected_scrobble_does_not_take_the_session_key_elsewhere() {
+        use crate::services::api::test_server::ScriptedServer;
+
+        let elsewhere = ScriptedServer::start(|_| (200, "{}".to_owned())).await;
+        // The same machine by another name: another host to the policy.
+        let target = elsewhere.base_url.replace("127.0.0.1", "localhost");
+        let service = ScriptedServer::start_with_headers(
+            vec![("Location".to_owned(), format!("{target}/collect"))],
+            |_| (307, String::new()),
+        )
+        .await;
+
+        let answer = radio_scrobble_client()
+            .post(format!("{}/2.0/", service.base_url))
+            .body("method=track.scrobble&sk=session-key")
+            .send()
+            .await
+            .expect("the redirect itself is the answer");
+
+        assert!(
+            elsewhere.requests().is_empty(),
+            "sent on: {:?}",
+            elsewhere.requests()
+        );
+        assert_eq!(answer.status(), 307, "a failed send, which is retried");
     }
 }

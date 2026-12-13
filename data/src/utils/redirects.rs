@@ -33,9 +33,10 @@ pub fn carries_credential(url: &Url) -> bool {
         .any(|(key, _)| crate::utils::url_redaction::is_secret_param(&key))
 }
 
-/// The policy for a client that only talks to the Navidrome server and sends
-/// its credential in a body or a header (the API client, the login, the event
-/// stream): follow a redirect only while it stays on the server.
+/// The policy for a client that sends a credential in a body or a header (the
+/// Navidrome API client, the login, the event stream, radio scrobbles to
+/// ListenBrainz and Last.fm): follow a redirect only while it stays on the
+/// server the request went to.
 pub fn server_only() -> Policy {
     Policy::custom(|attempt| {
         if attempt.previous().len() >= MAX_REDIRECTS {
