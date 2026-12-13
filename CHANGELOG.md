@@ -64,6 +64,8 @@ All notable changes to this project will be documented in this file.
 - Opening the library browser over a narrow queue pane fetches the playing song's lyrics and full-size cover.
 - Playing or adding an artist reports an error when the server fails one of its albums, instead of silently leaving that album out.
 - Playing an artist with two albums of the same name plays each album through instead of alternating their tracks.
+- An output chosen for nokkvi in pavucontrol stays after a restart or a bit-perfect rate change instead of falling back to the default.
+- Mixers such as pavucontrol list nokkvi by name with its icon, instead of only the playing song's title.
 
 ### Removed
 

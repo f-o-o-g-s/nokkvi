@@ -79,27 +79,60 @@ fn set_channel_volumes(stream: &pw::stream::Stream, vol: f32) {
 /// (`state-stream.lua`): no restoring saved volumes onto it, no saving them.
 const STATE_RESTORE_PROPS: &str = "state.restore-props";
 
+/// The app as PipeWire names it. The id and the icon are the installed
+/// `.desktop` id and icon, the same id MPRIS (`desktop_entry`), the
+/// notifications and the window (`application_id`) give.
+const APP_NAME: &str = "Nokkvi";
+const APP_ID: &str = "org.nokkvi.nokkvi";
+const APP_ICON_NAME: &str = "org.nokkvi.nokkvi";
+
+/// The stream node's `node.name`. `probe_sink_holder("Nokkvi")` (the
+/// bit-perfect badge's "who holds the device") finds nokkvi's node by it.
+const NODE_NAME: &str = "Nokkvi";
+
+/// Properties of the PipeWire context (the client).
+fn context_properties() -> pw::properties::PropertiesBox {
+    properties! {
+        *pw::keys::APP_NAME => APP_NAME,
+        *pw::keys::APP_ID => APP_ID,
+        *pw::keys::APP_ICON_NAME => APP_ICON_NAME,
+    }
+}
+
 /// Node properties for the output stream.
+///
+/// The node names the app itself (`application.id` / `.name` /
+/// `.icon-name`), as `pw-play` does: libpipewire copies none of the
+/// context's onto the node (it only derives `node.name` from them), and
+/// WirePlumber files a stream's saved state under the first of
+/// `application.id`, `application.name`, `media.name`, `node.name` the node
+/// carries (`formKey`, `state-stream.lua`). Named on the context alone,
+/// nokkvi was filed under `media.name`, the per-track title, so an output
+/// picked in pavucontrol was saved under one song and never restored.
+/// `media.name` stays the playing title, which mixers show under the app.
 ///
 /// `state.restore-props = false` keeps WirePlumber's hands off the node's
 /// volume. Nokkvi owns it: the music bridge re-sends the user's level to every
 /// freshly built node (`MusicOutputBridge::publish`). WirePlumber restores
-/// asynchronously AFTER the node appears, so it lands on top of that re-send.
-/// Its key is this node's `MEDIA_NAME` (the per-track title; the app name sits
-/// on the context, not the node), so a key it has never seen restored the
-/// 100% default: a bit-perfect sample-rate rebuild played the next track at
-/// full volume under a slider showing the user's level, until the slider
-/// moved. The saving side also left one state entry per track title.
+/// asynchronously AFTER the node appears, so it lands on top of that re-send:
+/// back when it filed the node under the title, a bit-perfect sample-rate
+/// rebuild played the next track at the 100% default under a slider showing
+/// the user's level, until the slider moved. Restoring the output it was
+/// moved to is left on.
 fn stream_properties(
-    node_name: &str,
+    media_name: &str,
     rate: u32,
     request_native_rate: bool,
 ) -> pw::properties::PropertiesBox {
     let mut stream_props = properties! {
+        *pw::keys::APP_NAME => APP_NAME,
+        *pw::keys::APP_ID => APP_ID,
+        *pw::keys::APP_ICON_NAME => APP_ICON_NAME,
+        *pw::keys::NODE_NAME => NODE_NAME,
         *pw::keys::MEDIA_TYPE => "Audio",
         *pw::keys::MEDIA_CATEGORY => "Playback",
         *pw::keys::MEDIA_ROLE => "Music",
-        *pw::keys::MEDIA_NAME => node_name,
+        *pw::keys::MEDIA_NAME => media_name,
         STATE_RESTORE_PROPS => "false",
     };
     if request_native_rate {
@@ -145,19 +178,14 @@ impl NativePipeWireSink {
                     }
                 };
 
-                let context = match pw::context::ContextRc::new(
-                    &mainloop,
-                    Some(properties! {
-                        *pw::keys::APP_NAME => "Nokkvi",
-                        *pw::keys::APP_ICON_NAME => "nokkvi",
-                    }),
-                ) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        tracing::error!("Failed to initialize pipewire context: {}", e);
-                        return;
-                    }
-                };
+                let context =
+                    match pw::context::ContextRc::new(&mainloop, Some(context_properties())) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            tracing::error!("Failed to initialize pipewire context: {}", e);
+                            return;
+                        }
+                    };
 
                 let core = match context.connect_rc(None) {
                     Ok(c) => c,
@@ -415,6 +443,34 @@ mod tests {
         assert_eq!(native.get(*pw::keys::NODE_RATE), Some("1/96000"));
         let shared = stream_properties("Nokkvi", 96_000, false);
         assert_eq!(shared.get(*pw::keys::NODE_RATE), None);
+    }
+
+    /// The node names the app itself, as `pw-play` does: WirePlumber files a
+    /// stream's saved state under the first of `application.id`,
+    /// `application.name`, `media.name`, `node.name` the NODE carries. With the
+    /// app named only on the context it fell to `media.name`, the per-track
+    /// title, so an output picked in pavucontrol was saved under one song and
+    /// never restored. The icon is the installed one, and `node.name` stays
+    /// what the bit-perfect probe looks for.
+    #[test]
+    fn stream_names_the_app_on_the_node() {
+        for native in [false, true] {
+            let props = stream_properties("Some Song", 44_100, native);
+            assert_eq!(props.get(*pw::keys::APP_ID), Some("org.nokkvi.nokkvi"));
+            assert_eq!(props.get(*pw::keys::APP_NAME), Some("Nokkvi"));
+            assert_eq!(
+                props.get(*pw::keys::APP_ICON_NAME),
+                Some("org.nokkvi.nokkvi")
+            );
+            assert_eq!(props.get(*pw::keys::NODE_NAME), Some(NODE_NAME));
+            assert_eq!(props.get(*pw::keys::MEDIA_NAME), Some("Some Song"));
+        }
+        let context = context_properties();
+        assert_eq!(
+            context.get(*pw::keys::APP_ICON_NAME),
+            Some("org.nokkvi.nokkvi")
+        );
+        assert_eq!(context.get(*pw::keys::APP_ID), Some("org.nokkvi.nokkvi"));
     }
 }
 
