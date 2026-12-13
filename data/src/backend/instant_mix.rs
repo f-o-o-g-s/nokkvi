@@ -112,8 +112,8 @@ pub(crate) trait MixSource: Sync {
 }
 
 /// [`MixSource`] over the live server: Subsonic `getSimilarSongs2` /
-/// `getRandomSongs`, and the orchestrator's per-entity `resolve_*` for a
-/// seed's own tracks.
+/// `getRandomSongs`, and the orchestrator's `resolve_item` for a seed's own
+/// tracks.
 pub(crate) struct ServerMixSource<'o, 'a> {
     pub(crate) orch: &'o LibraryOrchestrator<'a>,
     /// The active libraries, scoping the same-genre rung like Harbour's
@@ -144,13 +144,7 @@ impl MixSource for ServerMixSource<'_, '_> {
     }
 
     async fn own_tracks(&self, seed: &BatchItem) -> Result<Vec<Song>> {
-        match seed {
-            BatchItem::Song(song) => Ok(vec![(**song).clone()]),
-            BatchItem::Album(id) => self.orch.resolve_album(id).await,
-            BatchItem::Artist(id) => self.orch.resolve_artist(id).await,
-            BatchItem::Genre(genre) => self.orch.resolve_genre(genre).await,
-            BatchItem::Playlist(id) => self.orch.resolve_playlist(id).await,
-        }
+        self.orch.resolve_item(seed.clone()).await
     }
 
     async fn artist_tracks(&self, artist_id: &str) -> Result<Vec<Song>> {

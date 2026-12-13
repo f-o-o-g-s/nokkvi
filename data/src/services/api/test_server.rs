@@ -4,7 +4,13 @@
 //! Every request is recorded and answered by the test's handler, one
 //! connection per request (`Connection: close`).
 
-use std::sync::Arc;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 use parking_lot::Mutex;
 use tokio::{
@@ -63,6 +69,9 @@ type Handler = dyn Fn(&Recorded) -> (u16, String) + Send + Sync;
 pub(crate) struct ScriptedServer {
     pub base_url: String,
     requests: Arc<Mutex<Vec<Recorded>>>,
+    /// Most requests read and not yet answered at one time
+    /// ([`Self::start_concurrent`]; always at most 1 otherwise).
+    max_in_flight: Arc<AtomicUsize>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -118,6 +127,60 @@ impl ScriptedServer {
         Self {
             base_url,
             requests,
+            max_in_flight: Arc::new(AtomicUsize::new(1)),
+            task,
+        }
+    }
+
+    /// A server that answers each connection on its own task, `delay_for`
+    /// the request after reading it, so requests sent together overlap;
+    /// [`Self::max_in_flight`] says how many did at most. Requests are
+    /// recorded in the order they arrive. Real sockets and a real sleep: its
+    /// test runs on the real clock.
+    pub(crate) async fn start_concurrent(
+        delay_for: impl Fn(&Recorded) -> Duration + Send + Sync + 'static,
+        handler: impl Fn(&Recorded) -> (u16, String) + Send + Sync + 'static,
+    ) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let base_url = format!("http://{}", listener.local_addr().expect("local addr"));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let handler: Arc<Handler> = Arc::new(handler);
+        let delay_for: Arc<dyn Fn(&Recorded) -> Duration + Send + Sync> = Arc::new(delay_for);
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let max_in_flight = Arc::new(AtomicUsize::new(0));
+        let (seen, most) = (requests.clone(), max_in_flight.clone());
+        let task = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let (handler, delay_for) = (handler.clone(), delay_for.clone());
+                let (seen, in_flight, most) = (seen.clone(), in_flight.clone(), most.clone());
+                tokio::spawn(async move {
+                    let Some(request) = read_request(&mut socket).await else {
+                        return;
+                    };
+                    let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(now, Ordering::SeqCst);
+                    let (status, body) = handler(&request);
+                    let delay = delay_for(&request);
+                    seen.lock().push(request);
+                    tokio::time::sleep(delay).await;
+                    in_flight.fetch_sub(1, Ordering::SeqCst);
+                    let response = format!(
+                        "HTTP/1.1 {status} {}\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        reason(status),
+                        body.len()
+                    );
+                    let _ = socket.write_all(response.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        Self {
+            base_url,
+            requests,
+            max_in_flight,
             task,
         }
     }
@@ -125,6 +188,11 @@ impl ScriptedServer {
     /// Every request so far, oldest first.
     pub(crate) fn requests(&self) -> Vec<Recorded> {
         self.requests.lock().clone()
+    }
+
+    /// Most requests the server held at once.
+    pub(crate) fn max_in_flight(&self) -> usize {
+        self.max_in_flight.load(Ordering::SeqCst)
     }
 }
 

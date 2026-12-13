@@ -17,10 +17,11 @@
 use std::collections::HashSet;
 
 use anyhow::Result;
+use futures::{FutureExt, Stream, StreamExt, future::BoxFuture, stream};
 
 use crate::{
     backend::{albums::AlbumsService, artists::ArtistsService, auth::AuthGateway},
-    services::api::{playlists::PlaylistsApiService, songs::SongsApiService},
+    services::api::{CONCURRENT_REQUESTS, playlists::PlaylistsApiService, songs::SongsApiService},
     types::{
         batch::{BatchItem, BatchPayload},
         error::NokkviError,
@@ -115,7 +116,11 @@ impl<'a> LibraryOrchestrator<'a> {
     /// "Genre identity"). Constructs `SongsApiService` on demand through the shared
     /// [`AuthGateway::build_native_api`] factory path.
     pub(crate) async fn resolve_genre(&self, genre: &GenreRef) -> Result<Vec<Song>> {
-        let songs_api = self.auth.build_native_api(SongsApiService::new).await?;
+        Self::genre_songs(self.auth, genre).await
+    }
+
+    async fn genre_songs(auth: &AuthGateway, genre: &GenreRef) -> Result<Vec<Song>> {
+        let songs_api = auth.build_native_api(SongsApiService::new).await?;
         let (songs, _) = songs_api.load_songs_by_genre(genre).await?;
         Ok(songs)
     }
@@ -124,10 +129,11 @@ impl<'a> LibraryOrchestrator<'a> {
     /// [`AuthGateway::build_subsonic_api`] path (the one
     /// `AppService::playlists_api()` takes).
     pub async fn resolve_playlist(&self, playlist_id: &str) -> Result<Vec<Song>> {
-        let playlists_api = self
-            .auth
-            .build_subsonic_api(PlaylistsApiService::new)
-            .await?;
+        Self::playlist_songs(self.auth, playlist_id).await
+    }
+
+    async fn playlist_songs(auth: &AuthGateway, playlist_id: &str) -> Result<Vec<Song>> {
+        let playlists_api = auth.build_subsonic_api(PlaylistsApiService::new).await?;
         // The playlist-level attrs (OpenSubsonic readonly) matter to the
         // play-flow context lane, not to batch/entity resolution — drop
         // them here.
@@ -135,9 +141,45 @@ impl<'a> LibraryOrchestrator<'a> {
         Ok(songs)
     }
 
-    /// Flatten + dedup a `BatchPayload` to `Vec<Song>`. Per-item dispatch goes
-    /// through the per-entity `resolve_*` methods so the entity quirks (genre's
-    /// tag-id filter, playlist's on-demand API construction) stay encapsulated.
+    /// One batch item's songs: a song is itself, any other item takes the
+    /// same per-entity load as its `resolve_*` (so the entity quirks, genre's
+    /// tag-id filter and playlist's on-demand API construction, stay in one
+    /// place). The one place a [`BatchItem`] turns into songs: a selection, a
+    /// Trawl seed and an instant mix seed's own tracks all come here.
+    ///
+    /// Boxed, so a selection of thousands of songs holds thousands of tiny
+    /// ready futures rather than as many copies of the largest resolve's
+    /// state machine.
+    pub(crate) fn resolve_item(&self, item: BatchItem) -> BoxFuture<'a, Result<Vec<Song>>> {
+        let (albums, artists, auth) = (self.albums, self.artists, self.auth);
+        match item {
+            BatchItem::Song(song) => futures::future::ready(Ok(vec![*song])).boxed(),
+            BatchItem::Album(id) => async move { albums.load_album_songs(&id).await }.boxed(),
+            BatchItem::Artist(id) => async move { artists.load_artist_songs(&id).await }.boxed(),
+            BatchItem::Genre(genre) => async move { Self::genre_songs(auth, &genre).await }.boxed(),
+            BatchItem::Playlist(id) => async move { Self::playlist_songs(auth, &id).await }.boxed(),
+        }
+    }
+
+    /// `items`' songs, at most [`CONCURRENT_REQUESTS`] items at once, each
+    /// answer in the items' order (`buffered`, never `buffer_unordered`: a
+    /// selection's order is the queue's). The futures are built up front
+    /// (see `instant_mix::resolve_mix` for why). Dropping the stream
+    /// cancels what is still in flight.
+    fn resolve_in_order(
+        &self,
+        items: impl IntoIterator<Item = BatchItem>,
+    ) -> impl Stream<Item = Result<Vec<Song>>> + Send + 'a {
+        let resolutions: Vec<_> = items
+            .into_iter()
+            .map(|item| self.resolve_item(item))
+            .collect();
+        stream::iter(resolutions).buffered(CONCURRENT_REQUESTS)
+    }
+
+    /// Flatten + dedup a `BatchPayload` to `Vec<Song>`, the items asked
+    /// about [`CONCURRENT_REQUESTS`] at a time in their order
+    /// ([`Self::resolve_in_order`]).
     ///
     /// An item the server fails is skipped (one dead album must not cancel
     /// the rest; the skips are counted into one `warn!`), except a rejected
@@ -151,14 +193,8 @@ impl<'a> LibraryOrchestrator<'a> {
         let total = batch.items.len();
         let mut skipped = 0usize;
 
-        for item in batch.items {
-            let songs_result = match item {
-                BatchItem::Song(song) => Ok(vec![*song]),
-                BatchItem::Album(id) => self.resolve_album(&id).await,
-                BatchItem::Artist(id) => self.resolve_artist(&id).await,
-                BatchItem::Genre(genre) => self.resolve_genre(&genre).await,
-                BatchItem::Playlist(id) => self.resolve_playlist(&id).await,
-            };
+        let mut answers = self.resolve_in_order(batch.items);
+        while let Some(songs_result) = answers.next().await {
             match songs_result {
                 Ok(songs) => {
                     for song in songs {
@@ -187,9 +223,9 @@ impl<'a> LibraryOrchestrator<'a> {
 
     /// Resolve a trawl crate into its blended track list.
     ///
-    /// Per seed: fetch songs through the per-entity `resolve_*` helpers
-    /// (a failed seed is skipped and a rejected session ends the mix, like
-    /// [`Self::resolve_batch`]), apply the
+    /// Per seed: fetch songs through [`Self::resolve_item`], four seeds at a
+    /// time in crate order (a failed seed is skipped and a rejected session
+    /// ends the mix, like [`Self::resolve_batch`]), apply the
     /// length and rating filters (hand-picked Song seeds exempt), sample
     /// artist and genre seeds down to
     /// [`crate::types::trawl::TRAWL_SEED_SAMPLE_CAP`], then merge everything
@@ -209,13 +245,10 @@ impl<'a> LibraryOrchestrator<'a> {
         let mut pre_filter_total = 0usize;
         let mut skipped = 0usize;
 
+        let mut answers = self.resolve_in_order(mix.seeds.iter().map(|seed| seed.item.clone()));
         for seed in &mix.seeds {
-            let songs_result = match &seed.item {
-                BatchItem::Song(song) => Ok(vec![(**song).clone()]),
-                BatchItem::Album(id) => self.resolve_album(id).await,
-                BatchItem::Artist(id) => self.resolve_artist(id).await,
-                BatchItem::Genre(genre) => self.resolve_genre(genre).await,
-                BatchItem::Playlist(id) => self.resolve_playlist(id).await,
+            let Some(songs_result) = answers.next().await else {
+                break;
             };
             match songs_result {
                 Ok(mut songs) => {
@@ -708,5 +741,113 @@ mod tests {
             all_off.to_string().contains("No songs found for the mix"),
             "filters off cannot blame the filters"
         );
+    }
+
+    // ---- bounded, ordered resolution -------------------------------------
+
+    use std::time::Duration;
+
+    use crate::services::api::{CONCURRENT_REQUESTS, test_server::ScriptedServer};
+
+    /// A server whose every album holds one song, `<album id>-s`, and whose
+    /// album `al0` answers last.
+    async fn one_song_albums_server() -> ScriptedServer {
+        ScriptedServer::start_concurrent(
+            |r| {
+                if r.param("album_id").as_deref() == Some("al0") {
+                    Duration::from_millis(150)
+                } else {
+                    Duration::from_millis(30)
+                }
+            },
+            |r| {
+                let album = r.param("album_id").unwrap_or_default();
+                let song = serde_json::json!([{
+                    "id": format!("{album}-s"), "title": "T", "albumId": album,
+                    "duration": 200,
+                }]);
+                (200, song.to_string())
+            },
+        )
+        .await
+    }
+
+    async fn resumed_fixtures(
+        server: &ScriptedServer,
+    ) -> (AuthGateway, AlbumsService, ArtistsService) {
+        let (auth, albums, artists) = make_orchestrator_fixtures();
+        auth.resume_session(
+            server.base_url.clone(),
+            "u".into(),
+            "jwt".into(),
+            "u=u".into(),
+        )
+        .await
+        .expect("a resumed session seeds the API client");
+        (auth, albums, artists)
+    }
+
+    /// More than one request at once (not one after another), never more
+    /// than [`CONCURRENT_REQUESTS`]. Not an exact count: on a loaded test
+    /// runner the short requests can finish before the last of a group is
+    /// read.
+    fn assert_overlapped_and_bounded(server: &ScriptedServer) {
+        let most = server.max_in_flight();
+        assert!(
+            (2..=CONCURRENT_REQUESTS).contains(&most),
+            "{most} requests at once"
+        );
+    }
+
+    fn album_ids(range: std::ops::Range<usize>) -> Vec<String> {
+        range.map(|i| format!("al{i}")).collect()
+    }
+
+    /// A selection's items are asked about four at a time, not one after
+    /// another, and their songs still come in the selection's order (it is
+    /// the queue's order), even when the first album answers last.
+    #[tokio::test]
+    async fn resolve_batch_asks_four_items_at_a_time_and_keeps_their_order() {
+        let server = one_song_albums_server().await;
+        let (auth, albums, artists) = resumed_fixtures(&server).await;
+        let orch = LibraryOrchestrator::new(&auth, &albums, &artists);
+        let mut payload = BatchPayload::new().with_item(BatchItem::Song(Box::new(
+            Song::test_default("first", "First"),
+        )));
+        for id in album_ids(0..8) {
+            payload = payload.with_item(BatchItem::Album(id));
+        }
+        payload = payload.with_item(BatchItem::Song(Box::new(Song::test_default(
+            "last", "Last",
+        ))));
+
+        let out = orch.resolve_batch(payload).await.expect("resolves");
+
+        let ids: Vec<&str> = out.iter().map(|s| s.id.as_str()).collect();
+        let mut expected = vec!["first".to_owned()];
+        expected.extend(album_ids(0..8).iter().map(|id| format!("{id}-s")));
+        expected.push("last".to_owned());
+        assert_eq!(ids, expected);
+        assert_overlapped_and_bounded(&server);
+    }
+
+    /// A Trawl crate's seeds are asked about the same way: four at a time,
+    /// blended in the crate's order.
+    #[tokio::test]
+    async fn resolve_trawl_asks_four_seeds_at_a_time_in_crate_order() {
+        let server = one_song_albums_server().await;
+        let (auth, albums, artists) = resumed_fixtures(&server).await;
+        let orch = LibraryOrchestrator::new(&auth, &albums, &artists);
+        let mut mix = TrawlCrate::default();
+        for id in album_ids(0..6) {
+            mix.add(TrawlSeed::new(BatchItem::Album(id.clone()), &id, "Artist"));
+        }
+
+        let out = orch.resolve_trawl(&mix).await.expect("resolves");
+
+        let ids: Vec<&str> = out.iter().map(|s| s.id.as_str()).collect();
+        let expected: Vec<String> = album_ids(0..6).iter().map(|id| format!("{id}-s")).collect();
+        assert_eq!(ids, expected);
+        assert_overlapped_and_bounded(&server);
     }
 }
