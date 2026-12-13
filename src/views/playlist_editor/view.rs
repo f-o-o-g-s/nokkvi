@@ -211,9 +211,9 @@ impl PlaylistEditorState {
             // Map the neutral row vocabulary to editor messages. Slot routing
             // (selection/navigation/scroll/hover) is fully functional. Drag is
             // emitted (handler lands in Phase 4). Title-click and the
-            // nav/rating/love affordances route to ContextMenuAction /
-            // currently-no-op variants — the editor surfaces metadata edits and
-            // removal, not library navigation or per-row scrobble mutations.
+            // rating/love affordances open the row's Get Info — the editor
+            // surfaces metadata edits and removal, not per-row scrobble
+            // mutations.
             |e| match e {
                 SongListRowEvent::Slot(m) => EditorMessage::SlotList(m),
                 SongListRowEvent::Drag(d) => EditorMessage::DragReorder(d),
@@ -222,14 +222,10 @@ impl PlaylistEditorState {
                 | SongListRowEvent::ToggleLove(i) => {
                     EditorMessage::ContextMenuAction(i, QueueContextEntry::GetInfo)
                 }
-                // Navigation away from the editor is not offered while editing;
-                // map to a no-op metadata action so the row stays inert.
-                SongListRowEvent::NavArtist(_)
-                | SongListRowEvent::NavAlbum(_)
-                | SongListRowEvent::NavGenre(_) => {
-                    EditorMessage::ContextMenuAction(0, QueueContextEntry::GetInfo)
-                }
             },
+            // Navigation away from the editor is not offered while editing:
+            // the artist, album and genre are plain text.
+            None,
             // Editor-specific context menu: Get Info, Remove from Playlist,
             // Remove Duplicates.
             move |slot_button, item_idx| {

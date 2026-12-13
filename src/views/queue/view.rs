@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     app_message::OpenMenu,
-    views::song_list_pane::{SongListPaneParams, SongListRowEvent, song_list_pane},
+    views::song_list_pane::{SongListPaneParams, SongListRowEvent, SongRowLink, song_list_pane},
     widgets::{
         self,
         view_header::{HeaderButton, ViewHeaderConfig},
@@ -896,12 +896,14 @@ impl QueuePage {
                 SongListRowEvent::TitleClick(i) => {
                     QueueMessage::ContextMenuAction(i, QueueContextEntry::GetInfo)
                 }
-                SongListRowEvent::NavArtist(a) => QueueMessage::NavigateAndExpandArtist(a),
-                SongListRowEvent::NavAlbum(a) => QueueMessage::NavigateAndExpandAlbum(a),
-                SongListRowEvent::NavGenre(g) => QueueMessage::NavigateAndExpandGenre(g),
                 SongListRowEvent::SetRating(i, s) => QueueMessage::ClickSetRating(i, s),
                 SongListRowEvent::ToggleLove(i) => QueueMessage::ClickToggleStar(i),
             },
+            Some(|link| match link {
+                SongRowLink::Artist(id) => QueueMessage::NavigateAndExpandArtist(id),
+                SongRowLink::Album(id) => QueueMessage::NavigateAndExpandAlbum(id),
+                SongRowLink::Genre(name) => QueueMessage::NavigateAndExpandGenre(name),
+            }),
             move |slot_button, item_idx| {
                 // Wrap in the queue's row context menu (`queue_row_entries`).
                 use crate::widgets::context_menu::{context_menu, menu_button, menu_separator};

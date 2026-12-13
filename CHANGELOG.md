@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file.
 - The sort keys (Shift+Left and Shift+Right) no longer re-sort the queue while a tab of the library browser beside it has the keyboard.
 - Shift+C centers the playing song in the focused library browser tab instead of the queue, and keeps ticked rows when it isn't listed.
 - Get Info, Find Similar and other single-song menu entries in Songs no longer clear the rows you ticked.
+- Clicking an artist, album or genre in the playlist editor selects the row instead of opening Get Info for the first song.
 
 ### Removed
 
