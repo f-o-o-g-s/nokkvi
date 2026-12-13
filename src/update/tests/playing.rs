@@ -160,3 +160,54 @@ fn find_similar_seeds_from_the_playing_queue_song() {
         "{ask:?}"
     );
 }
+
+// ============================================================================
+// Top Songs (Shift+T, the strip's entry)
+// ============================================================================
+
+/// The strip shows the stream's artist, so Top Songs asks for that name (a
+/// station's ICY artist names no library artist, so no id).
+#[test]
+fn top_songs_on_a_station_asks_for_the_streams_artist() {
+    let mut app = app_with_a_queue_song();
+    app.active_playback = station(Some("Stream Artist"), Some("Stream Title"));
+    // The station's tick: its name as the title, no artist.
+    app.playback.title = "Night FM".into();
+    app.playback.artist = String::new();
+
+    let _ = app.handle_find_top_songs_for_playing_track();
+
+    assert!(app.toast.toasts.is_empty(), "{:?}", app.toast.toasts);
+    let ask = app.top_songs_for_playing();
+    assert!(
+        matches!(
+            ask,
+            Ok(crate::app_message::FindMessage::TopSongs { ref artist_name, artist_id: None })
+                if artist_name == "Stream Artist"
+        ),
+        "{ask:?}"
+    );
+}
+
+#[test]
+fn top_songs_on_a_station_without_an_artist_says_so() {
+    let mut app = app_with_a_queue_song();
+    app.active_playback = station(None, Some("Stream Title"));
+
+    assert!(app.top_songs_for_playing().is_err());
+}
+
+#[test]
+fn top_songs_for_a_queue_song_asks_by_its_artist_id() {
+    let app = app_with_a_queue_song();
+
+    let ask = app.top_songs_for_playing();
+    assert!(
+        matches!(
+            ask,
+            Ok(crate::app_message::FindMessage::TopSongs { ref artist_name, artist_id: Some(ref id) })
+                if artist_name == "Queue Artist" && id == "artist_q1"
+        ),
+        "{ask:?}"
+    );
+}

@@ -1591,26 +1591,35 @@ impl Nokkvi {
 
     /// Open Top Songs tab for the currently playing track's artist.
     pub(crate) fn handle_find_top_songs_for_playing_track(&mut self) -> Task<Message> {
-        let artist = self.playback.artist.clone();
-        if artist.is_empty() {
-            self.toast_warn("No artist metadata for currently playing track");
-            return Task::none();
+        match self.top_songs_for_playing() {
+            Ok(ask) => Task::done(Message::Find(ask)),
+            Err(why) => {
+                self.toast_warn(why);
+                Task::none()
+            }
         }
-        // A station's ICY artist names no library artist; a queue track's row
-        // carries the id the server can look up unambiguously.
-        let artist_id = if self.active_playback.is_radio() {
-            None
-        } else {
-            self.scrobble
-                .tracked_song_id
-                .as_deref()
-                .and_then(|sid| self.library.queue_songs.iter().find(|s| s.id == sid))
-                .map(|s| s.artist_id.clone())
-        };
-        Task::done(Message::Find(FindMessage::TopSongs {
-            artist_name: artist,
+    }
+
+    /// What Top Songs asks for the playing track's artist, or why it asks
+    /// nothing.
+    /// The artist is the one the player bar shows ([`Self::playing_text`]):
+    /// a station's is its stream's ICY artist, which names no library
+    /// artist, so it goes by name; a queue song's row carries the id the
+    /// server can look up unambiguously.
+    pub(crate) fn top_songs_for_playing(&self) -> Result<FindMessage, &'static str> {
+        let artist = self.playing_text().artist;
+        if artist.is_empty() {
+            return Err("No artist metadata for currently playing track");
+        }
+        let artist_id = self
+            .playing()
+            .song()
+            .and_then(|song| self.queue_row(song))
+            .map(|row| row.artist_id.clone());
+        Ok(FindMessage::TopSongs {
+            artist_name: artist.to_owned(),
             artist_id,
-        }))
+        })
     }
 
     /// Open the currently playing track's folder in the file manager.
