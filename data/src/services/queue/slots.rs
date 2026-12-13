@@ -125,7 +125,9 @@ pub(super) fn set_aside_unreadable(storage: &StateStorage) -> Result<()> {
     let owner = live_owner(storage)?.unwrap_or_default();
     let whose = owner
         .split_once(SEP)
-        .map_or_else(String::new, |(server, user)| format!(" of {user}@{server}"));
+        .map_or_else(String::new, |(server, user)| {
+            format!(" of {user}@{}", crate::accounts::display_host(server))
+        });
     crate::services::unreadable::set_aside(
         storage,
         &[
@@ -671,8 +673,8 @@ mod tests {
         let notices = crate::services::unreadable::take_notices(&storage);
         assert_eq!(notices.len(), 1, "{notices:?}");
         assert!(
-            notices[0].contains("foogs@http://localhost:4533"),
-            "names whose queue: {notices:?}"
+            notices[0].contains("queue of foogs@localhost:4533,"),
+            "names whose queue, the way the account list does: {notices:?}"
         );
 
         assert!(live_ids(&storage).is_empty());

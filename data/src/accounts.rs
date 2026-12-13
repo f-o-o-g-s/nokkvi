@@ -113,7 +113,7 @@ impl SavedAccount {
 
 /// `server_url` without its scheme and trailing slash; input that is not a
 /// URL is shown as typed.
-fn display_host(server_url: &str) -> String {
+pub(crate) fn display_host(server_url: &str) -> String {
     let trimmed = server_url.trim();
     match url::Url::parse(trimmed) {
         Ok(url) => match url.host_str() {
