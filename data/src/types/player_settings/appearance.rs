@@ -222,8 +222,7 @@ mod tests {
         for set in [IconSet::Lucide, IconSet::Phosphor] {
             assert_eq!(IconSet::from_label(set.as_label()), set);
         }
-        // Phosphor is the shipped default; the ui_meta default literal and the
-        // settings projection both depend on this.
+        // Phosphor is the shipped default; the Settings row resets to it.
         assert_eq!(IconSet::default(), IconSet::Phosphor);
         assert_eq!(IconSet::Phosphor.as_label(), "Phosphor");
     }

@@ -25,8 +25,8 @@ use crate::{
             BitPerfectMode, CROSSFADE_DURATION_MAX_SECS, CROSSFADE_DURATION_MIN_SECS,
             CROSSFADE_MIN_TRACK_MAX_SECS, CROSSFADE_MIN_TRACK_MIN_SECS, CROSSFADE_OFFSET_MAX_SECS,
             CROSSFADE_OFFSET_MIN_SECS, CrossfadeCurve, FADE_SKIP_SECS_MAX, FADE_SKIP_SECS_MIN,
-            FadeOnSkip, LYRICS_TEXT_SIZE_DEFAULT, LYRICS_TEXT_SIZE_MAX, LYRICS_TEXT_SIZE_MIN,
-            LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight,
+            FadeOnSkip, LYRICS_TEXT_SIZE_MAX, LYRICS_TEXT_SIZE_MIN, LyricsAlignment,
+            LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight,
             NormalizationLevel, RATING_REMINDER_PERCENT_MAX, RATING_REMINDER_PERCENT_MIN,
             RatingReminderTrigger, RoundedMode, SCROBBLE_THRESHOLD_PCT_MAX,
             SCROBBLE_THRESHOLD_PCT_MIN, SongChangeNotification, StreamFormat, StreamMaxBitrate,
@@ -47,6 +47,9 @@ define_settings! {
     apply_fn: apply_toml_playback_tab,
     dump_fn: dump_playback_tab_player_settings,
     write_fn: write_playback_tab_toml,
+    shipped: crate::types::settings_data::PlaybackSettingsData::from_live(
+        &crate::services::settings_tables::shipped_live_settings(),
+    ),
     settings: [
         // -- Playback ---------------------------------------------------------
         CrossfadeEnabled {
@@ -64,7 +67,6 @@ define_settings! {
                      gapless with no overlap. Mutually exclusive with Bit-Perfect — turning \
                      Crossfade on switches Bit-Perfect off.",
                 ),
-                default: true,
                 read_field: |d| d.crossfade_enabled,
             },
         },
@@ -85,7 +87,6 @@ define_settings! {
                      Toggle Lyrics hides or shows them for the playing song. Off: no lyrics, \
                      nothing looked up.",
                 ),
-                default: "Off",
                 options: LyricsMode::LABELS,
                 read_field: |d| d.lyrics_mode.as_ref(),
             },
@@ -105,7 +106,6 @@ define_settings! {
                      cached locally for next time. Off resolves lyrics only from the local store and \
                      your Navidrome server.",
                 ),
-                default: true,
                 read_field: |d| d.lyrics_fetch_online,
             },
         },
@@ -126,7 +126,6 @@ define_settings! {
                      the lyrics; Heavy melts it to a color wash. Blurred once per track, \
                      cached.",
                 ),
-                default: "Off",
                 options: LyricsBackdropBlur::LABELS,
                 read_field: |d| d.lyrics_backdrop_blur.as_ref(),
             },
@@ -149,7 +148,6 @@ define_settings! {
                      lights each word whole as it starts; Off keeps the whole line in accent. \
                      Line-synced and plain lyrics look the same whichever you pick.",
                 ),
-                default: "Sweep",
                 options: LyricsWordHighlight::LABELS,
                 read_field: |d| d.lyrics_word_highlight.as_ref(),
             },
@@ -169,7 +167,6 @@ define_settings! {
                      every line at the left edge, Center centers each line, Right ends every \
                      line at the right edge. Each row of a wrapped line follows the setting.",
                 ),
-                default: "Center",
                 options: LyricsAlignment::LABELS,
                 read_field: |d| d.lyrics_alignment.as_ref(),
             },
@@ -189,7 +186,6 @@ define_settings! {
                      bigger panel. 50% halves the text so more lines fit, 200% doubles it for \
                      reading across the room. Applies to every lyrics panel.",
                 ),
-                default: f64::from(LYRICS_TEXT_SIZE_DEFAULT),
                 min: f64::from(LYRICS_TEXT_SIZE_MIN),
                 max: f64::from(LYRICS_TEXT_SIZE_MAX),
                 step: 0.05_f64,
@@ -212,7 +208,6 @@ define_settings! {
                      as clear as the current line, Normal is the usual fade, Dim and Faint \
                      push them back until the current line stands alone.",
                 ),
-                default: "Normal",
                 options: LyricsOtherLines::LABELS,
                 read_field: |d| d.lyrics_other_lines.as_ref(),
             },
@@ -239,7 +234,6 @@ define_settings! {
                      re-clock live without a gap. Needs PipeWire rate-switching (allowed-rates) \
                      configured.",
                 ),
-                default: "Off",
                 options: BitPerfectMode::LABELS,
                 read_field: |d| d.bit_perfect.as_ref(),
             },
@@ -255,7 +249,6 @@ define_settings! {
                 label: "Crossfade Duration",
                 category: "Playback",
                 subtitle: Some("1s = quick blend, 12s = long overlap. Applies as tracks change, not when you skip."),
-                default: 7_i64,
                 min: i64::from(CROSSFADE_DURATION_MIN_SECS),
                 max: i64::from(CROSSFADE_DURATION_MAX_SECS),
                 step: 1_i64,
@@ -279,7 +272,6 @@ define_settings! {
                      smoother for same-album material. Linear is a plain straight-line fade with \
                      harder ends.",
                 ),
-                default: "Equal Power",
                 options: CrossfadeCurve::LABELS,
                 read_field: |d| d.crossfade_curve.as_ref(),
             },
@@ -299,7 +291,6 @@ define_settings! {
                      everything including interludes; 30 keeps segues sharp and only blends \
                      full-length songs.",
                 ),
-                default: 10_i64,
                 min: i64::from(CROSSFADE_MIN_TRACK_MIN_SECS),
                 max: i64::from(CROSSFADE_MIN_TRACK_MAX_SECS),
                 step: 1_i64,
@@ -322,7 +313,6 @@ define_settings! {
                      gapless segues stay tight. Crossfade still applies between different \
                      albums, on shuffle, and on compilations.",
                 ),
-                default: false,
                 read_field: |d| d.crossfade_album_gapless,
             },
         },
@@ -342,7 +332,6 @@ define_settings! {
                      seek lands mid-waveform. Off restores an instant, honest onset. Bit-perfect \
                      streams always start instantly.",
                 ),
-                default: true,
                 read_field: |d| d.smooth_track_starts,
             },
         },
@@ -361,7 +350,6 @@ define_settings! {
                      cutting mid-waveform. Off pauses and resumes instantly. Bit-perfect streams \
                      always cut instantly.",
                 ),
-                default: false,
                 read_field: |d| d.fade_on_pause,
             },
         },
@@ -378,7 +366,6 @@ define_settings! {
                 subtitle: Some(
                     "20ms barely rounds the cut edge; 500ms is a slow dip and swell.",
                 ),
-                default: 100_i64,
                 min: i64::from(TRANSPORT_FADE_MS_MIN),
                 max: i64::from(TRANSPORT_FADE_MS_MAX),
                 step: 10_i64,
@@ -400,7 +387,6 @@ define_settings! {
                     "Ease the sound out when playback stops instead of a hard cut. Track \
                      changes are not affected. Off stops instantly.",
                 ),
-                default: false,
                 read_field: |d| d.fade_on_stop,
             },
         },
@@ -418,7 +404,6 @@ define_settings! {
                     "20ms barely rounds the cut edge; 500ms is a long ease-out — stopping \
                      waits for it to finish.",
                 ),
-                default: 100_i64,
                 min: i64::from(TRANSPORT_FADE_MS_MIN),
                 max: i64::from(TRANSPORT_FADE_MS_MAX),
                 step: 10_i64,
@@ -441,7 +426,6 @@ define_settings! {
                      radio station or returning to the queue, instead of a hard cut. The \
                      fade-in waits for the station's first audio. Off switches instantly.",
                 ),
-                default: false,
                 read_field: |d| d.fade_radio_transitions,
             },
         },
@@ -462,7 +446,6 @@ define_settings! {
                      an automatic track change — falling back to the boundary fade when a \
                      blend is blocked. Bit-perfect streams always cut instantly.",
                 ),
-                default: "Off",
                 options: FadeOnSkip::LABELS,
                 read_field: |d| d.fade_on_skip.as_ref(),
             },
@@ -481,7 +464,6 @@ define_settings! {
                     "1s = quick blend on every manual skip, 4s = long overlap. Also the \
                      Boundary Fade ease-out length.",
                 ),
-                default: 2_i64,
                 min: i64::from(FADE_SKIP_SECS_MIN),
                 max: i64::from(FADE_SKIP_SECS_MAX),
                 step: 1_i64,
@@ -505,7 +487,6 @@ define_settings! {
                      next track was prepared in advance. Off plays every recorded second. \
                      Bit-perfect streams never trim.",
                 ),
-                default: false,
                 read_field: |d| d.skip_silence,
             },
         },
@@ -525,7 +506,6 @@ define_settings! {
                      of silence between tracks on gapless joins — a live crossfade overrides \
                      the gap, and seamless-album joins stay tight.",
                 ),
-                default: 0_i64,
                 min: i64::from(CROSSFADE_OFFSET_MIN_SECS),
                 max: i64::from(CROSSFADE_OFFSET_MAX_SECS),
                 step: 1_i64,
@@ -548,7 +528,6 @@ define_settings! {
                      through the blend. Needs BPM tags; ignored when a track has none. No \
                      effect between tracks at different tempos.",
                 ),
-                default: false,
                 read_field: |d| d.crossfade_bar_snap,
             },
         },
@@ -565,7 +544,6 @@ define_settings! {
                 subtitle: Some(
                     "Previous restarts the current track if it's played past 5s, instead of skipping back",
                 ),
-                default: false,
                 read_field: |d| d.rewind_on_previous,
             },
         },
@@ -583,7 +561,6 @@ define_settings! {
                     "Keeps the music going when the queue runs low: adds songs like the last \
                      ones played.\nOff = playback stops when the queue ends",
                 ),
-                default: false,
                 read_field: |d| d.autoplay_enabled,
             },
         },
@@ -607,7 +584,6 @@ define_settings! {
                      never show BIT-PERFECT. Applies from the next song. MP3 can add a short gap \
                      between songs that run together.",
                 ),
-                default: "Original",
                 options: StreamFormat::LABELS,
                 read_field: |d| d.stream_format.as_ref(),
             },
@@ -630,7 +606,6 @@ define_settings! {
                      and other already-compressed songs up to a quarter above it. Used only with \
                      Opus or MP3.",
                 ),
-                default: "128 kbps",
                 options: StreamMaxBitrate::LABELS,
                 read_field: |d| d.stream_max_bitrate.as_ref(),
             },
@@ -648,7 +623,6 @@ define_settings! {
                 label: "Volume Normalization",
                 category: "Playback",
                 subtitle: Some("Off · ReplayGain (track or album) · AGC (real-time)"),
-                default: "Off",
                 options: VolumeNormalizationMode::LABELS,
                 read_field: |d| d.volume_normalization.as_ref(),
             },
@@ -715,7 +689,6 @@ define_settings! {
                      too, and its link shows them your server's address; otherwise nokkvi's \
                      icon shows. Off shows nothing.",
                 ),
-                default: false,
                 read_field: |d| d.discord_presence,
             },
         },
@@ -737,7 +710,6 @@ define_settings! {
                      of your own app from discord.com/developers shows its name and icon \
                      instead · press Enter to edit",
                 ),
-                default: "",
                 read_field: |d| d.discord_app_id.as_ref(),
             },
         },
@@ -754,7 +726,6 @@ define_settings! {
                 label: "Scrobbling Enabled",
                 category: "Scrobbling",
                 subtitle: Some("Report listening activity to server"),
-                default: true,
                 read_field: |d| d.scrobbling_enabled,
             },
         },
@@ -774,7 +745,6 @@ define_settings! {
                 label: "Scrobble Threshold",
                 category: "Scrobbling",
                 subtitle: Some("% of track, or 4 min, to scrobble"),
-                default: 50_i64,
                 min: i64::from(SCROBBLE_THRESHOLD_PCT_MIN),
                 max: i64::from(SCROBBLE_THRESHOLD_PCT_MAX),
                 step: 5_i64,
@@ -795,7 +765,6 @@ define_settings! {
                 label: "Scrobble Radio",
                 category: "Radio Scrobbling",
                 subtitle: Some("Submit internet-radio tracks (from the stream's ICY title) to ListenBrainz and Last.fm. Needs a ListenBrainz token or a connected Last.fm account."),
-                default: false,
                 read_field: |d| d.radio_scrobbling_enabled,
             },
         },
@@ -812,7 +781,6 @@ define_settings! {
                 label: "Radio Listen Threshold",
                 category: "Radio Scrobbling",
                 subtitle: Some("Seconds a radio track must play before it scrobbles. Lower catches short songs; higher skips station IDs and ads."),
-                default: 60_i64,
                 min: i64::from(crate::types::settings::RADIO_SCROBBLE_THRESHOLD_MIN),
                 max: i64::from(crate::types::settings::RADIO_SCROBBLE_THRESHOLD_MAX),
                 step: 10_i64,
@@ -831,7 +799,6 @@ define_settings! {
                 label: "Send Radio Now-Playing",
                 category: "Radio Scrobbling",
                 subtitle: Some("Update your now-playing each time the radio track changes."),
-                default: true,
                 read_field: |d| d.radio_now_playing_enabled,
             },
         },
@@ -852,7 +819,6 @@ define_settings! {
                 subtitle: Some(
                     "Desktop notification with the cover when a new song starts · When Unfocused: only while another window has focus, or nokkvi is closed to the tray",
                 ),
-                default: "Off",
                 options: SongChangeNotification::LABELS,
                 read_field: |d| d.song_change_notification.as_ref(),
             },
@@ -872,7 +838,6 @@ define_settings! {
                 subtitle: Some(
                     "Desktop notification reminding you to rate the current track",
                 ),
-                default: false,
                 read_field: |d| d.rating_reminder_enabled,
             },
         },
@@ -895,7 +860,6 @@ define_settings! {
                 subtitle: Some(
                     "Desktop notification with the new star rating when you rate by hotkey or CLI · silent when you click stars in-window",
                 ),
-                default: false,
                 read_field: |d| d.rating_change_notification_enabled,
             },
         },
@@ -918,7 +882,6 @@ define_settings! {
                 subtitle: Some(
                     "Desktop notification when you love or unlove by hotkey or CLI · silent when you click in-window",
                 ),
-                default: false,
                 read_field: |d| d.love_change_notification_enabled,
             },
         },
@@ -937,7 +900,6 @@ define_settings! {
                 subtitle: Some(
                     "Fire when the track scrobbles, or once a set percentage has played",
                 ),
-                default: "On Scrobble",
                 options: RatingReminderTrigger::LABELS,
                 read_field: |d| d.rating_reminder_trigger.as_ref(),
             },
@@ -955,7 +917,6 @@ define_settings! {
                 subtitle: Some(
                     "Percent of the track that must play before the reminder fires",
                 ),
-                default: 75_i64,
                 min: i64::from(RATING_REMINDER_PERCENT_MIN),
                 max: i64::from(RATING_REMINDER_PERCENT_MAX),
                 step: 5_i64,
@@ -976,7 +937,6 @@ define_settings! {
                 label: "Quick Add to Playlist",
                 category: "Playlists",
                 subtitle: Some("Skip the playlist picker dialog · uses default playlist"),
-                default: false,
                 read_field: |d| d.quick_add_to_playlist,
             },
         },
@@ -993,7 +953,6 @@ define_settings! {
                 subtitle: Some(
                     "Display the default playlist chip in the queue view's header",
                 ),
-                default: false,
                 read_field: |d| d.queue_show_default_playlist,
             },
         },
@@ -1741,7 +1700,7 @@ mod tests {
         let (mut mgr, _tmp) = make_test_manager();
         assert_eq!(
             mgr.get_player_settings().lyrics_text_size,
-            LYRICS_TEXT_SIZE_DEFAULT
+            crate::types::player_settings::LYRICS_TEXT_SIZE_DEFAULT
         );
         let size = |val: f64| SettingValue::Float {
             val,
@@ -2241,93 +2200,5 @@ mod tests {
             ts.stream_max_bitrate,
             crate::types::player_settings::StreamMaxBitrate::Kbps192
         );
-    }
-
-    /// Parity guard: every Playback-tab row's `ui_meta.default` must agree with
-    /// the canonical `PersistedPlayerSettings::default()` projected through the
-    /// production `dump_playback_tab_player_settings` -> `PlaybackSettingsData`
-    /// path (the same projection the live UI builds in `update/settings.rs`).
-    ///
-    /// This mirrors the live `ResetToDefault` guard (`views/settings/mod.rs`),
-    /// which compares `value.display() != default.display()`: on a fresh-default
-    /// build the two must be equal so that "restore default" is a correct no-op.
-    /// When the macro `ui_meta.default` literals drift away from the struct
-    /// `Default` impl (as crossfade did in 7e8dc60), this trips — catching the
-    /// whole ui_meta-vs-canonical-default drift class for Playback rows.
-    #[test]
-    fn ui_meta_defaults_match_persisted_player_settings_defaults() {
-        let p = PersistedPlayerSettings::default();
-        let mut live = crate::types::player_settings::LivePlayerSettings::default();
-        dump_playback_tab_player_settings(&p, &mut live);
-
-        let data = PlaybackSettingsData {
-            crossfade_enabled: live.crossfade_enabled,
-            lyrics_mode: live.lyrics_mode.as_label().into(),
-            lyrics_fetch_online: live.lyrics_fetch_online,
-            lyrics_backdrop_blur: live.lyrics_backdrop_blur.as_label().into(),
-            lyrics_word_highlight: live.lyrics_word_highlight.as_label().into(),
-            lyrics_alignment: live.lyrics_alignment.as_label().into(),
-            lyrics_text_size: f64::from(live.lyrics_text_size),
-            lyrics_other_lines: live.lyrics_other_lines.as_label().into(),
-            bit_perfect: live.bit_perfect.as_label().into(),
-            crossfade_duration_secs: i64::from(live.crossfade_duration_secs),
-            crossfade_curve: live.crossfade_curve.as_label().into(),
-            crossfade_min_track_secs: i64::from(live.crossfade_min_track_secs),
-            crossfade_album_gapless: live.crossfade_album_gapless,
-            smooth_track_starts: live.smooth_track_starts,
-            fade_on_pause: live.fade_on_pause,
-            fade_pause_ms: i64::from(live.fade_pause_ms),
-            fade_on_stop: live.fade_on_stop,
-            fade_stop_ms: i64::from(live.fade_stop_ms),
-            fade_radio_transitions: live.fade_radio_transitions,
-            fade_on_skip: live.fade_on_skip.as_label().into(),
-            fade_skip_secs: i64::from(live.fade_skip_secs),
-            skip_silence: live.skip_silence,
-            crossfade_offset_secs: i64::from(live.crossfade_offset_secs),
-            crossfade_bar_snap: live.crossfade_bar_snap,
-            rewind_on_previous: live.rewind_on_previous,
-            autoplay_enabled: live.autoplay_enabled,
-            stream_format: live.stream_format.as_label().into(),
-            stream_max_bitrate: live.stream_max_bitrate.as_label().into(),
-            volume_normalization: live.volume_normalization.as_label().into(),
-            normalization_level: live.normalization_level.as_label().into(),
-            replay_gain_preamp_db: live.replay_gain_preamp_db.round() as i64,
-            replay_gain_fallback_db: live.replay_gain_fallback_db.round() as i64,
-            replay_gain_fallback_to_agc: live.replay_gain_fallback_to_agc,
-            replay_gain_prevent_clipping: live.replay_gain_prevent_clipping,
-            scrobbling_enabled: live.scrobbling_enabled,
-            scrobble_threshold: f64::from(live.scrobble_threshold),
-            radio_scrobbling_enabled: live.radio_scrobbling_enabled,
-            radio_scrobble_threshold_secs: i64::from(live.radio_scrobble_threshold_secs),
-            radio_now_playing_enabled: live.radio_now_playing_enabled,
-            discord_presence: live.discord_presence,
-            discord_app_id: live.discord_app_id.clone().into(),
-            // Connection status is sourced from redb in build_settings_view_data,
-            // not from LivePlayerSettings — not part of this macro round-trip.
-            listenbrainz_source: crate::services::radio_scrobble::source::CredSource::Unset,
-            lastfm_credentials_source: crate::services::radio_scrobble::source::CredSource::Unset,
-            lastfm_username: String::new().into(),
-            quick_add_to_playlist: live.quick_add_to_playlist,
-            default_playlist_name: live.default_playlist_name.clone().into(),
-            queue_show_default_playlist: live.queue_show_default_playlist,
-            rating_reminder_enabled: live.rating_reminder_enabled,
-            rating_change_notification_enabled: live.rating_change_notification_enabled,
-            love_change_notification_enabled: live.love_change_notification_enabled,
-            song_change_notification: live.song_change_notification.as_label().into(),
-            rating_reminder_trigger: live.rating_reminder_trigger.as_label().into(),
-            rating_reminder_percent: i64::from(live.rating_reminder_percent),
-            server_player_override: None,
-        };
-
-        for e in build_playback_tab_settings_items(&data) {
-            if let SettingsEntry::Item(item) = e {
-                assert_eq!(
-                    item.value.display(),
-                    item.default.display(),
-                    "ui_meta default for {} disagrees with PersistedPlayerSettings::default()",
-                    item.key
-                );
-            }
-        }
     }
 }

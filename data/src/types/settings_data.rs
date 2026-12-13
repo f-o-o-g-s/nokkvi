@@ -49,6 +49,37 @@ pub struct GeneralSettingsData {
     pub close_to_tray: bool,
 }
 
+impl GeneralSettingsData {
+    /// The rows' values for `live`. The two login mirrors (`server_url`,
+    /// `username`) are not settings and stay empty: the app fills them from
+    /// the login form.
+    pub fn from_live(live: &crate::types::player_settings::LivePlayerSettings) -> Self {
+        Self {
+            server_url: Cow::Borrowed(""),
+            username: Cow::Borrowed(""),
+            start_view: live.start_view.clone().into(),
+            stable_viewport: live.stable_viewport,
+            auto_follow_playing: live.auto_follow_playing,
+            enter_behavior: live.enter_behavior.as_label().into(),
+            enter_shuffle: live.enter_shuffle,
+            harbour_expandable_shelves: live.harbour_expandable_shelves,
+            seek_step_secs: i64::from(live.seek_step_secs),
+            local_music_path: live.local_music_path.clone().into(),
+            verbose_config: live.verbose_config.as_label().into(),
+            library_page_size: live.library_page_size.as_label().into(),
+            artwork_resolution: live.artwork_resolution.as_label().into(),
+            track_artwork: live.track_artwork.as_label().into(),
+            show_album_artists_only: live.show_album_artists_only,
+            similar_artists_online: live.similar_artists_online,
+            similar_artists_deezer: live.similar_artists_deezer,
+            group_artist_albums: live.group_artist_albums,
+            suppress_library_refresh_toasts: live.suppress_library_refresh_toasts,
+            show_tray_icon: live.show_tray_icon,
+            close_to_tray: live.close_to_tray,
+        }
+    }
+}
+
 impl Default for GeneralSettingsData {
     fn default() -> Self {
         Self {
@@ -382,6 +413,71 @@ pub struct PlaybackSettingsData {
     /// (`AppService::server_player_override`), shown read-only under
     /// Streaming Quality; `None` hides the row.
     pub server_player_override: Option<crate::types::player_override::PlayerOverride>,
+}
+
+impl PlaybackSettingsData {
+    /// The rows' values for `live`. What is not a setting stays neutral: the
+    /// radio-scrobble credential sources and the Last.fm name (read from redb
+    /// by the app) and the server's player override (asked of the server).
+    pub fn from_live(live: &crate::types::player_settings::LivePlayerSettings) -> Self {
+        use crate::services::radio_scrobble::source::CredSource;
+        Self {
+            crossfade_enabled: live.crossfade_enabled,
+            lyrics_mode: live.lyrics_mode.as_label().into(),
+            lyrics_fetch_online: live.lyrics_fetch_online,
+            lyrics_backdrop_blur: live.lyrics_backdrop_blur.as_label().into(),
+            lyrics_word_highlight: live.lyrics_word_highlight.as_label().into(),
+            lyrics_alignment: live.lyrics_alignment.as_label().into(),
+            lyrics_text_size: f64::from(live.lyrics_text_size),
+            lyrics_other_lines: live.lyrics_other_lines.as_label().into(),
+            bit_perfect: live.bit_perfect.as_label().into(),
+            crossfade_duration_secs: i64::from(live.crossfade_duration_secs),
+            crossfade_curve: live.crossfade_curve.as_label().into(),
+            crossfade_min_track_secs: i64::from(live.crossfade_min_track_secs),
+            crossfade_album_gapless: live.crossfade_album_gapless,
+            smooth_track_starts: live.smooth_track_starts,
+            fade_on_pause: live.fade_on_pause,
+            fade_pause_ms: i64::from(live.fade_pause_ms),
+            fade_on_stop: live.fade_on_stop,
+            fade_stop_ms: i64::from(live.fade_stop_ms),
+            fade_radio_transitions: live.fade_radio_transitions,
+            fade_on_skip: live.fade_on_skip.as_label().into(),
+            fade_skip_secs: i64::from(live.fade_skip_secs),
+            skip_silence: live.skip_silence,
+            crossfade_offset_secs: i64::from(live.crossfade_offset_secs),
+            crossfade_bar_snap: live.crossfade_bar_snap,
+            rewind_on_previous: live.rewind_on_previous,
+            autoplay_enabled: live.autoplay_enabled,
+            stream_format: live.stream_format.as_label().into(),
+            stream_max_bitrate: live.stream_max_bitrate.as_label().into(),
+            volume_normalization: live.volume_normalization.as_label().into(),
+            normalization_level: live.normalization_level.as_label().into(),
+            replay_gain_preamp_db: live.replay_gain_preamp_db.round() as i64,
+            replay_gain_fallback_db: live.replay_gain_fallback_db.round() as i64,
+            replay_gain_fallback_to_agc: live.replay_gain_fallback_to_agc,
+            replay_gain_prevent_clipping: live.replay_gain_prevent_clipping,
+            scrobbling_enabled: live.scrobbling_enabled,
+            scrobble_threshold: f64::from(live.scrobble_threshold),
+            radio_scrobbling_enabled: live.radio_scrobbling_enabled,
+            radio_scrobble_threshold_secs: i64::from(live.radio_scrobble_threshold_secs),
+            radio_now_playing_enabled: live.radio_now_playing_enabled,
+            discord_presence: live.discord_presence,
+            discord_app_id: live.discord_app_id.clone().into(),
+            listenbrainz_source: CredSource::Unset,
+            lastfm_credentials_source: CredSource::Unset,
+            lastfm_username: Cow::Borrowed(""),
+            quick_add_to_playlist: live.quick_add_to_playlist,
+            default_playlist_name: live.default_playlist_name.clone().into(),
+            queue_show_default_playlist: live.queue_show_default_playlist,
+            rating_reminder_enabled: live.rating_reminder_enabled,
+            rating_change_notification_enabled: live.rating_change_notification_enabled,
+            love_change_notification_enabled: live.love_change_notification_enabled,
+            song_change_notification: live.song_change_notification.as_label().into(),
+            rating_reminder_trigger: live.rating_reminder_trigger.as_label().into(),
+            rating_reminder_percent: i64::from(live.rating_reminder_percent),
+            server_player_override: None,
+        }
+    }
 }
 
 impl Default for PlaybackSettingsData {

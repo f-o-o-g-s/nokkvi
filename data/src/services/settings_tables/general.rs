@@ -20,8 +20,8 @@ use crate::{
     define_settings,
     types::{
         player_settings::{
-            ArtworkResolution, EnterBehavior, LibraryPageSize, SEEK_STEP_DEFAULT_SECS,
-            SEEK_STEP_MAX_SECS, SEEK_STEP_MIN_SECS, TrackArtwork, VerboseConfig,
+            ArtworkResolution, EnterBehavior, LibraryPageSize, SEEK_STEP_MAX_SECS,
+            SEEK_STEP_MIN_SECS, TrackArtwork, VerboseConfig,
         },
         setting_def::Tab,
         settings_data::GeneralSettingsData,
@@ -41,6 +41,9 @@ define_settings! {
     apply_fn: apply_toml_general_tab,
     dump_fn: dump_general_tab_player_settings,
     write_fn: write_general_tab_toml,
+    shipped: crate::types::settings_data::GeneralSettingsData::from_live(
+        &crate::services::settings_tables::shipped_live_settings(),
+    ),
     settings: [
         StableViewport {
             key: "general.stable_viewport",
@@ -53,7 +56,6 @@ define_settings! {
                 label: "Stable Viewport",
                 category: "Mouse Behavior",
                 subtitle: Some("Click highlights in-place without scrolling"),
-                default: true,
                 read_field: |d| d.stable_viewport,
             },
         },
@@ -68,7 +70,6 @@ define_settings! {
                 label: "Start View",
                 category: "Application",
                 subtitle: Some("View shown after login"),
-                default: "Harbour",
                 options: &[
                     "Queue",
                     "Albums",
@@ -94,7 +95,6 @@ define_settings! {
                 subtitle: Some(
                     "What Enter or a click on the highlighted row does in the library views (not the Queue). Play All and Play Single replace the queue: Play All queues the whole Songs list and starts at that song, Play Single queues that song alone. Append & Play keeps the queue, adds the item and plays it.",
                 ),
-                default: "Play All",
                 options: EnterBehavior::LABELS,
                 read_field: |d| d.enter_behavior.as_ref(),
             },
@@ -112,7 +112,6 @@ define_settings! {
                 subtitle: Some(
                     "On: Enter/click opens a Harbour shelf to browse its picks · Off: plays it in one press",
                 ),
-                default: false,
                 read_field: |d| d.harbour_expandable_shelves,
             },
         },
@@ -129,7 +128,6 @@ define_settings! {
                 subtitle: Some(
                     "On: Enter/click plays the collection in a fresh random order · Off: plays in list order",
                 ),
-                default: false,
                 read_field: |d| d.enter_shuffle,
             },
         },
@@ -146,7 +144,6 @@ define_settings! {
                 subtitle: Some(
                     "Seconds the Seek Backward / Seek Forward keys jump. 1s = fine nudge, 60s = leap through a long mix.",
                 ),
-                default: i64::from(SEEK_STEP_DEFAULT_SECS),
                 min: i64::from(SEEK_STEP_MIN_SECS),
                 max: i64::from(SEEK_STEP_MAX_SECS),
                 step: 1_i64,
@@ -167,7 +164,6 @@ define_settings! {
                 subtitle: Some(
                     "Items fetched per API request · larger = fewer loads, more memory",
                 ),
-                default: "Default (500)",
                 options: LibraryPageSize::LABELS,
                 read_field: |d| d.library_page_size.as_ref(),
             },
@@ -183,7 +179,6 @@ define_settings! {
                 label: "Suppress Library Refresh Toasts",
                 category: "Application",
                 subtitle: Some("Hide the notification shown when the server reports a library refresh"),
-                default: false,
                 read_field: |d| d.suppress_library_refresh_toasts,
             },
         },
@@ -198,7 +193,6 @@ define_settings! {
                 label: "Auto-Follow Playing Track",
                 category: "Mouse Behavior",
                 subtitle: Some("Scroll to current track on track changes"),
-                default: true,
                 read_field: |d| d.auto_follow_playing,
             },
         },
@@ -216,7 +210,6 @@ define_settings! {
                     "Register a system tray icon · requires a status bar with tray support \
                      (e.g. waybar with the `tray` module on Hyprland)",
                 ),
-                default: false,
                 read_field: |d| d.show_tray_icon,
             },
         },
@@ -234,7 +227,6 @@ define_settings! {
                     "X button hides the window into the tray instead of quitting · \
                      requires Show Tray Icon",
                 ),
-                default: false,
                 read_field: |d| d.close_to_tray,
             },
         },
@@ -280,7 +272,6 @@ define_settings! {
                     "Path to music on this machine for 'Open in File Manager' · \
                      press Enter to edit",
                 ),
-                default: "",
                 read_field: |d| d.local_music_path.as_ref(),
             },
         },
@@ -299,7 +290,6 @@ define_settings! {
                     "Only show artists that have explicitly released albums, \
                      hiding compilation/guest artists",
                 ),
-                default: true,
                 read_field: |d| d.show_album_artists_only,
             },
         },
@@ -320,7 +310,6 @@ define_settings! {
                      Sends the artist's MusicBrainz id to listenbrainz.org. Off sends \
                      nothing there.",
                 ),
-                default: true,
                 read_field: |d| d.similar_artists_online,
             },
         },
@@ -341,7 +330,6 @@ define_settings! {
                      the artist's name to api.deezer.com, with no account or key. Off \
                      sends nothing there.",
                 ),
-                default: true,
                 read_field: |d| d.similar_artists_deezer,
             },
         },
@@ -360,7 +348,6 @@ define_settings! {
                      Live, Compilations, Appears On and more) that play or fold their \
                      section · Off: one list, newest first",
                 ),
-                default: true,
                 read_field: |d| d.group_artist_albums,
             },
         },
@@ -382,7 +369,6 @@ define_settings! {
                 subtitle: Some(
                     "Panel image quality · higher = sharper on HiDPI, larger cache",
                 ),
-                default: "Default (1000px)",
                 options: ArtworkResolution::LABELS,
                 read_field: |d| d.artwork_resolution.as_ref(),
             },
@@ -402,7 +388,6 @@ define_settings! {
                      Cover: the album's. Track's Own Cover: the art in each file, else the \
                      album's; fetched once per track.",
                 ),
-                default: "Album Cover",
                 options: TrackArtwork::LABELS,
                 read_field: |d| d.track_artwork.as_ref(),
             },
@@ -429,7 +414,6 @@ define_settings! {
                      Off: only changed settings, with comments · \
                      Clean: only changed settings, no comments",
                 ),
-                default: "Clean",
                 // A verbosity gradient, not default-first: see the enum.
                 options: VerboseConfig::LABELS,
                 read_field: |d| d.verbose_config.as_ref(),
@@ -945,78 +929,5 @@ mod tests {
             VerboseConfig::On,
             "setter must run synchronously even though the TOML write defers to the UI handler"
         );
-    }
-
-    /// Parity guard: every General-tab row's `ui_meta.default` must agree with
-    /// the canonical `PersistedPlayerSettings::default()` projected through
-    /// the production `dump_general_tab_player_settings` ->
-    /// `GeneralSettingsData` path (the same projection the live UI builds in
-    /// `update/settings.rs`). Mirrors the Playback guard in `playback.rs`.
-    ///
-    /// Keys in `KNOWN_SPLITS` are pre-existing intentional ui_meta-vs-struct-
-    /// `Default` disagreements awaiting an owner ruling (retune the ui_meta
-    /// literal vs retune the `Default` impl — the latter changes fresh-install
-    /// behavior, the former changes Restore Default). They are pinned with
-    /// `assert_ne!` so each exception self-expires: the moment either side
-    /// moves, the pin fails and the entry must be removed.
-    #[test]
-    fn ui_meta_defaults_match_persisted_player_settings_defaults() {
-        // general.suppress_library_refresh_toasts: ui_meta default is `false`
-        // (matching the serde-fill default for pre-feature redb rows) while
-        // the struct `Default` impl ships `true` (settings.rs).
-        const KNOWN_SPLITS: &[&str] = &["general.suppress_library_refresh_toasts"];
-
-        let p = PersistedPlayerSettings::default();
-        let mut live = crate::types::player_settings::LivePlayerSettings::default();
-        dump_general_tab_player_settings(&p, &mut live);
-
-        // Mirrors the `GeneralSettingsData` construction in the UI crate's
-        // `build_settings_view_data` (src/update/settings.rs). `server_url` /
-        // `username` are read-only login mirrors with no macro rows — empty
-        // strings are fine since the loop only sees macro-emitted items.
-        let data = GeneralSettingsData {
-            server_url: "".into(),
-            username: "".into(),
-            start_view: live.start_view.clone().into(),
-            stable_viewport: live.stable_viewport,
-            auto_follow_playing: live.auto_follow_playing,
-            enter_behavior: live.enter_behavior.as_label().into(),
-            enter_shuffle: live.enter_shuffle,
-            harbour_expandable_shelves: live.harbour_expandable_shelves,
-            seek_step_secs: i64::from(live.seek_step_secs),
-            local_music_path: live.local_music_path.clone().into(),
-            verbose_config: live.verbose_config.as_label().into(),
-            library_page_size: live.library_page_size.as_label().into(),
-            artwork_resolution: live.artwork_resolution.as_label().into(),
-            track_artwork: live.track_artwork.as_label().into(),
-            show_album_artists_only: live.show_album_artists_only,
-            similar_artists_online: live.similar_artists_online,
-            similar_artists_deezer: live.similar_artists_deezer,
-            group_artist_albums: live.group_artist_albums,
-            suppress_library_refresh_toasts: live.suppress_library_refresh_toasts,
-            show_tray_icon: live.show_tray_icon,
-            close_to_tray: live.close_to_tray,
-        };
-
-        for e in build_general_tab_settings_items(&data) {
-            if let SettingsEntry::Item(item) = e {
-                if KNOWN_SPLITS.contains(&item.key.as_ref()) {
-                    assert_ne!(
-                        item.value.display(),
-                        item.default.display(),
-                        "{} is pinned as a known ui_meta-vs-Default split but now agrees — \
-                         remove it from KNOWN_SPLITS",
-                        item.key
-                    );
-                } else {
-                    assert_eq!(
-                        item.value.display(),
-                        item.default.display(),
-                        "ui_meta default for {} disagrees with PersistedPlayerSettings::default()",
-                        item.key
-                    );
-                }
-            }
-        }
     }
 }

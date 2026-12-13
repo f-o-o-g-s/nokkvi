@@ -47,3 +47,131 @@ pub use playback::{
 pub use visualizer::{TAB_VISUALIZER_SETTINGS, dispatch_visualizer_tab_setting};
 
 pub use crate::types::settings_side_effect::SettingsSideEffect;
+use crate::types::{
+    player_settings::LivePlayerSettings, settings::PersistedPlayerSettings,
+    visualizer_config::VisualizerConfig,
+};
+
+/// The live settings for `p` and `visualizer`: the runtime-only fields, then
+/// every tab's `read:` copy steps. `SettingsManager::get_player_settings`
+/// and [`shipped_live_settings`] both come through here, so a fresh install's
+/// values and the ones a load hands the UI are projected the same way.
+pub fn live_from_persisted(
+    p: &PersistedPlayerSettings,
+    visualizer: &VisualizerConfig,
+) -> LivePlayerSettings {
+    let mut out = LivePlayerSettings {
+        // Runtime-only fields: they live in redb only and never round-trip
+        // through config.toml, so the dumpers below do NOT touch them.
+        volume: p.volume as f32,
+        default_playlist_id: p.default_playlist_id.clone(),
+        default_playlist_name: p.default_playlist_name.clone(),
+        active_playlist_id: p.active_playlist_id.clone(),
+        active_playlist_name: p.active_playlist_name.clone(),
+        active_playlist_comment: p.active_playlist_comment.clone(),
+        active_playlist_duration: p.active_playlist_duration,
+        active_playlist_updated: p.active_playlist_updated.clone(),
+        active_playlist_public: p.active_playlist_public,
+        active_playlist_song_count: p.active_playlist_song_count,
+
+        // config.toml `[visualizer]` only (never redb): mirrored wholesale,
+        // not through a dumper.
+        visualizer: visualizer.clone(),
+
+        ..Default::default()
+    };
+    dump_general_tab_player_settings(p, &mut out);
+    dump_interface_tab_player_settings(p, &mut out);
+    dump_playback_tab_player_settings(p, &mut out);
+    // The consolidated view-column dumper: every column boolean of the
+    // slot-list views and the rules preview.
+    dump_columns_tab_player_settings(p, &mut out);
+    out
+}
+
+/// What a fresh install runs with: [`PersistedPlayerSettings::default`] and
+/// [`VisualizerConfig::default`], projected as a load projects them. Every
+/// Settings row resets to its value here (`define_settings!`'s `shipped:`),
+/// and the UI starts from it before the first load.
+pub fn shipped_live_settings() -> LivePlayerSettings {
+    live_from_persisted(
+        &PersistedPlayerSettings::default(),
+        &VisualizerConfig::default(),
+    )
+}
+
+#[cfg(test)]
+mod reset_tests {
+    use crate::types::{
+        setting_item::SettingsEntry,
+        settings_data::{
+            GeneralSettingsData, InterfaceSettingsData, PlaybackSettingsData,
+            VisualizerSettingsData,
+        },
+        visualizer_config::VisualizerConfig,
+    };
+
+    fn default_of(entries: Vec<SettingsEntry>, key: &str) -> String {
+        entries
+            .into_iter()
+            .find_map(|e| match e {
+                SettingsEntry::Item(item) if item.key == key => Some(item.default.display()),
+                SettingsEntry::Item(_) | SettingsEntry::Header { .. } => None,
+            })
+            .unwrap_or_else(|| panic!("no row {key}"))
+    }
+
+    /// Reset to Default gives what a fresh install has (the owner's call,
+    /// 2026-12-12). These three rows reset to another value from June to
+    /// 2026-12-12: Row Density to Default, Merged Mode and Suppress Library
+    /// Refresh Toasts to off.
+    #[test]
+    fn the_rows_that_disagreed_reset_to_the_shipped_value() {
+        let interface =
+            super::interface::build_interface_tab_settings_items(&InterfaceSettingsData::default());
+        assert_eq!(
+            default_of(interface.clone(), "general.slot_row_height"),
+            "Compact"
+        );
+        assert_eq!(default_of(interface, "general.strip_merged_mode"), "On");
+        let general =
+            super::general::build_general_tab_settings_items(&GeneralSettingsData::default());
+        assert_eq!(
+            default_of(general, "general.suppress_library_refresh_toasts"),
+            "On"
+        );
+    }
+
+    /// On a fresh install every row reads its reset value, so Reset to
+    /// Default is a no-op there (the Settings page skips the write when the
+    /// two display alike). A row's default is its own `read_field` over the
+    /// tab's `shipped:` data, so this holds by construction once the tabs
+    /// build that data from the shipped settings, which is what it checks.
+    #[test]
+    fn a_fresh_install_reads_every_rows_reset_value() {
+        let live = super::shipped_live_settings();
+        let tabs = [
+            super::general::build_general_tab_settings_items(&GeneralSettingsData::from_live(
+                &live,
+            )),
+            super::interface::build_interface_tab_settings_items(
+                &InterfaceSettingsData::from_live(&live),
+            ),
+            super::playback::build_playback_tab_settings_items(&PlaybackSettingsData::from_live(
+                &live,
+            )),
+            super::visualizer::build_visualizer_tab_settings_items(&VisualizerSettingsData::from(
+                &VisualizerConfig::default(),
+            )),
+        ];
+        let mut rows = 0;
+        for item in tabs.into_iter().flatten().filter_map(|e| match e {
+            SettingsEntry::Item(item) => Some(item),
+            SettingsEntry::Header { .. } => None,
+        }) {
+            rows += 1;
+            assert_eq!(item.value.display(), item.default.display(), "{}", item.key);
+        }
+        assert!(rows > 150, "only {rows} rows were built");
+    }
+}

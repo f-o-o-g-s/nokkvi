@@ -14,14 +14,13 @@ use crate::{
     define_settings,
     types::{
         player_settings::{
-            ARTWORK_AUTO_MAX_PCT_DEFAULT, ARTWORK_AUTO_MAX_PCT_MAX, ARTWORK_AUTO_MAX_PCT_MIN,
-            ARTWORK_VERTICAL_HEIGHT_PCT_DEFAULT, ARTWORK_VERTICAL_HEIGHT_PCT_MAX,
+            ARTWORK_AUTO_MAX_PCT_MAX, ARTWORK_AUTO_MAX_PCT_MIN, ARTWORK_VERTICAL_HEIGHT_PCT_MAX,
             ARTWORK_VERTICAL_HEIGHT_PCT_MIN, AUTOHIDE_TOOLBAR_HEIGHT_MAX,
             AUTOHIDE_TOOLBAR_HEIGHT_MIN, ArtworkColumnMode, ArtworkCover, ArtworkStretchFit,
             CollapsedAppearance, CoverPaneFit, IconSet, NavDisplayMode, NavLayout, PlayerBarStyle,
             ScrollbarVisibility, SeekbarStyle, SlotRowHeight, StripClickAction, StripSeparator,
-            TheaterControls, ToolbarStyle, TrackInfoDisplay, UI_SCALE_DEFAULT, UI_SCALE_MAX,
-            UI_SCALE_MIN, UI_SCALE_SLIDER_STEP,
+            TheaterControls, ToolbarStyle, TrackInfoDisplay, UI_SCALE_MAX, UI_SCALE_MIN,
+            UI_SCALE_SLIDER_STEP,
         },
         setting_def::Tab,
         settings_data::InterfaceSettingsData,
@@ -46,6 +45,9 @@ define_settings! {
     apply_fn: apply_toml_interface_tab,
     dump_fn: dump_interface_tab_player_settings,
     write_fn: write_interface_tab_toml,
+    shipped: crate::types::settings_data::InterfaceSettingsData::from_live(
+        &crate::services::settings_tables::shipped_live_settings(),
+    ),
     settings: [
         // --- Layout ---
         NavLayoutSetting {
@@ -61,7 +63,6 @@ define_settings! {
                 subtitle: Some(
                     "Top bar tabs, vertical sidebar, or no navigation chrome. A Navigation pane in the layout takes the bar's place",
                 ),
-                default: "Top",
                 options: NavLayout::LABELS,
                 read_field: |d| d.nav_layout.as_ref(),
             },
@@ -77,7 +78,6 @@ define_settings! {
                 label: "Nav Display",
                 category: "Layout",
                 subtitle: Some("Show text, icons, or both in navigation tabs"),
-                default: "Text Only",
                 options: NavDisplayMode::LABELS,
                 read_field: |d| d.nav_display_mode.as_ref(),
             },
@@ -96,7 +96,6 @@ define_settings! {
                     "On: 1 to 7 open the first to seventh tab, wherever you dragged them. Off: each \
                      number keeps its view. A number bound to anything but a tab keeps it.",
                 ),
-                default: false,
                 read_field: |d| d.number_keys_follow_tab_order,
             },
         },
@@ -116,7 +115,6 @@ define_settings! {
                      turned off. Off: it stays in the overflow menu, whose button shows a dot \
                      while a mode in it is on.",
                 ),
-                default: false,
                 read_field: |d| d.player_bar_show_active_modes,
             },
         },
@@ -134,7 +132,6 @@ define_settings! {
                     "On: the gaps between panes resize them only while the layout editor is \
                      open. Off: drag a gap at any time.",
                 ),
-                default: false,
                 read_field: |d| d.lock_pane_sizes,
             },
         },
@@ -151,7 +148,6 @@ define_settings! {
                 subtitle: Some(
                     "On: the app menu button sits at the right end of the top bar, or the                      bottom of the sidebar. Off: at the left end, or the top.",
                 ),
-                default: false,
                 read_field: |d| d.nav_menu_at_end,
             },
         },
@@ -166,7 +162,6 @@ define_settings! {
                 label: "Metadata Strip",
                 category: "Layout",
                 subtitle: Some("Where to show the now-playing metadata strip"),
-                default: "Player Bar Above",
                 options: TrackInfoDisplay::PLACEMENT_LABELS,
                 read_field: |d| d.track_info_display.as_ref(),
             },
@@ -184,7 +179,6 @@ define_settings! {
                 subtitle: Some(
                     "Controls how many rows are visible · fewer rows = larger artwork & text",
                 ),
-                default: "Default",
                 options: SlotRowHeight::LABELS,
                 read_field: |d| d.slot_row_height.as_ref(),
             },
@@ -200,7 +194,6 @@ define_settings! {
                 label: "Horizontal Volume Controls",
                 category: "Layout",
                 subtitle: Some("Stack volume sliders horizontally in the player bar"),
-                default: false,
                 read_field: |d| d.horizontal_volume,
             },
         },
@@ -217,7 +210,6 @@ define_settings! {
                 subtitle: Some(
                     "Full is the tall sort and search bar. Compact is a one-line strip with the same controls that never changes height, so the rows under it never move.",
                 ),
-                default: "Full",
                 options: ToolbarStyle::LABELS,
                 read_field: |d| d.toolbar_style.as_ref(),
             },
@@ -235,7 +227,6 @@ define_settings! {
                 subtitle: Some(
                     "Collapse the sort & search bar to a thin line until you hover it or use a sort/search shortcut",
                 ),
-                default: false,
                 read_field: |d| d.autohide_toolbar,
             },
         },
@@ -250,7 +241,6 @@ define_settings! {
                 label: "Toolbar Hidden Height",
                 category: "Slot List",
                 subtitle: Some("Height of the collapsed toolbar's hover strip"),
-                default: 4_i64,
                 min: i64::from(AUTOHIDE_TOOLBAR_HEIGHT_MIN),
                 max: i64::from(AUTOHIDE_TOOLBAR_HEIGHT_MAX),
                 step: 1_i64,
@@ -271,7 +261,6 @@ define_settings! {
                 subtitle: Some(
                     "Show a centered accent bar on the collapsed toolbar as a hover hint",
                 ),
-                default: true,
                 read_field: |d| d.autohide_toolbar_grip,
             },
         },
@@ -288,7 +277,6 @@ define_settings! {
                 label: "Collapsed Appearance",
                 category: "Slot List",
                 subtitle: Some("What stays on screen while the bar is hidden"),
-                default: "Count strip",
                 options: CollapsedAppearance::LABELS,
                 read_field: |d| d.autohide_collapsed_appearance.as_ref(),
             },
@@ -310,7 +298,6 @@ define_settings! {
                      Always: a permanent track keeps a column reserved on the right · \
                      Hidden: no scrollbar at all",
                 ),
-                default: "Always",
                 options: ScrollbarVisibility::LABELS,
                 read_field: |d| d.scrollbar_visibility.as_ref(),
             },
@@ -329,7 +316,6 @@ define_settings! {
                     "Phosphor: the default solid glyphs (a nod to Claude) · \
                      Lucide: the original thin-outline alternate",
                 ),
-                default: "Phosphor",
                 options: IconSet::LABELS,
                 read_field: |d| d.icon_set.as_ref(),
             },
@@ -377,7 +363,6 @@ define_settings! {
                      song itself, so a Metadata Strip set to the player bar is not shown with \
                      it.",
                 ),
-                default: "Standard",
                 options: PlayerBarStyle::LABELS,
                 read_field: |d| d.player_bar_style.as_ref(),
             },
@@ -393,7 +378,6 @@ define_settings! {
                 label: "Seekbar Style",
                 category: "Player Bar",
                 subtitle: Some(SEEKBAR_STYLE_SUBTITLE),
-                default: "Classic",
                 options: SeekbarStyle::LABELS,
                 read_field: |d| d.seekbar_style.as_ref(),
             },
@@ -411,7 +395,6 @@ define_settings! {
                 label: "Seekbar Style",
                 category: "Player Bar",
                 subtitle: Some(SEEKBAR_STYLE_SUBTITLE),
-                default: "Capsule",
                 options: SeekbarStyle::LABELS,
                 read_field: |d| d.mini_player_seekbar_style.as_ref(),
             },
@@ -430,7 +413,6 @@ define_settings! {
                 subtitle: Some(
                     "Make title and artist text clickable to navigate to albums and artists",
                 ),
-                default: false,
                 read_field: |d| d.slot_text_links,
             },
         },
@@ -513,7 +495,6 @@ define_settings! {
                     "Render artist/album/title as a single scrolling unit \
                      with one set of bookends",
                 ),
-                default: false,
                 read_field: |d| d.strip_merged_mode,
             },
         },
@@ -530,7 +511,6 @@ define_settings! {
                 subtitle: Some(
                     "Prefix each field with its name (title:, artist:, album:)",
                 ),
-                default: true,
                 read_field: |d| d.strip_show_labels,
             },
         },
@@ -545,7 +525,6 @@ define_settings! {
                 label: "Field Separator",
                 category: "Metadata Strip",
                 subtitle: Some("Character used to join fields in merged mode"),
-                default: "Slash /",
                 options: StripSeparator::LABELS,
                 read_field: |d| d.strip_separator.as_ref(),
             },
@@ -561,7 +540,6 @@ define_settings! {
                 label: "Click Action",
                 category: "Metadata Strip",
                 subtitle: Some("What happens when you click the track info strip"),
-                default: "Go to Queue",
                 options: StripClickAction::LABELS,
                 read_field: |d| d.strip_click_action.as_ref(),
             },
@@ -582,7 +560,6 @@ define_settings! {
                      Always (Vertical): stack artwork above the slot list · \
                      Never: hidden everywhere",
                 ),
-                default: "Auto",
                 options: ArtworkColumnMode::LABELS,
                 read_field: |d| d.artwork_column_mode.as_ref(),
             },
@@ -616,7 +593,6 @@ define_settings! {
                      mode) so the visualizer stands out; lyrics and the visualizer stay. Hide \
                      in Theater Mode keeps covers in the Queue and Radios columns",
                 ),
-                default: "Show",
                 options: ArtworkCover::LABELS,
                 read_field: |d| d.artwork_cover.as_ref(),
             },
@@ -637,7 +613,6 @@ define_settings! {
                      backdrop beside it, Crop to Fill fills the pane and cuts off what does \
                      not fit, Stretch fills it edge to edge · also in the cover's right-click menu",
                 ),
-                default: "Native",
                 options: CoverPaneFit::LABELS,
                 read_field: |d| d.cover_pane_fit.as_ref(),
             },
@@ -658,7 +633,6 @@ define_settings! {
                      not fit, Stretch fills it edge to edge · also in Theater Mode's \
                      right-click menu",
                 ),
-                default: "Native",
                 options: CoverPaneFit::LABELS,
                 read_field: |d| d.theater_cover_fit.as_ref(),
             },
@@ -678,7 +652,6 @@ define_settings! {
                      key activity and brings it back on any movement. Always shown keeps it on \
                      screen. Always hidden keeps it away; hotkeys still work",
                 ),
-                default: "Auto-hide",
                 options: TheaterControls::LABELS,
                 read_field: |d| d.theater_controls.as_ref(),
             },
@@ -698,7 +671,6 @@ define_settings! {
                      restores it. Off: only the layout changes; your compositor's fullscreen \
                      key still works on top",
                 ),
-                default: false,
                 read_field: |d| d.theater_window_fullscreen,
             },
         },
@@ -715,7 +687,6 @@ define_settings! {
                 subtitle: Some(
                     "Maximum fraction of the window's short axis the Auto-mode artwork can grow to",
                 ),
-                default: f64::from(ARTWORK_AUTO_MAX_PCT_DEFAULT),
                 min: f64::from(ARTWORK_AUTO_MAX_PCT_MIN),
                 max: f64::from(ARTWORK_AUTO_MAX_PCT_MAX),
                 step: 0.05_f64, unit: "",
@@ -737,7 +708,6 @@ define_settings! {
                      Always (Vertical Native / Stretched) modes · drag the handle \
                      below the artwork for live resize",
                 ),
-                default: f64::from(ARTWORK_VERTICAL_HEIGHT_PCT_DEFAULT),
                 min: f64::from(ARTWORK_VERTICAL_HEIGHT_PCT_MIN),
                 max: f64::from(ARTWORK_VERTICAL_HEIGHT_PCT_MAX),
                 step: 0.05_f64, unit: "",
@@ -760,7 +730,6 @@ define_settings! {
                      everything twice as big. Zoom In / Zoom Out (Ctrl+= / Ctrl+- by default) \
                      step it 10%, Reset Zoom (Ctrl+0) goes back to 100%",
                 ),
-                default: f64::from(UI_SCALE_DEFAULT),
                 min: f64::from(UI_SCALE_MIN),
                 max: f64::from(UI_SCALE_MAX),
                 step: f64::from(UI_SCALE_SLIDER_STEP), unit: "%",
@@ -939,16 +908,13 @@ mod tests {
         }
     }
 
-    /// The Field Separator row's `ui_meta.default` must equal the shipped
-    /// `StripSeparator::default()` label, so "Restore Default" is a correct
-    /// no-op on a fresh install. Pins the 6b179e4 default retune: the literal
-    /// silently lagged at "Dot ·" while the real default moved to Slash.
-    /// (The full per-tab drift class is covered by
-    /// `ui_meta_defaults_match_persisted_player_settings_defaults` below;
-    /// this pin stays because it asserts label-vs-enum rather than the
-    /// projection path.)
+    /// The Field Separator row resets to the shipped
+    /// `StripSeparator::default()` label. Pins the 6b179e4 default retune: a
+    /// hand-written row default lagged at "Dot ·" while the real default
+    /// moved to Slash (rows have had no defaults of their own since
+    /// 2026-12-12; `a_fresh_install_reads_every_rows_reset_value`).
     #[test]
-    fn strip_separator_ui_meta_default_matches_enum_default() {
+    fn strip_separator_resets_to_the_enum_default() {
         use crate::types::player_settings::StripSeparator;
         let item = build_interface_tab_settings_items(&default_interface_data())
             .into_iter()
@@ -960,7 +926,7 @@ mod tests {
         assert_eq!(
             item.default.display(),
             StripSeparator::default().as_label(),
-            "ui_meta default for general.strip_separator must equal StripSeparator::default()'s label",
+            "general.strip_separator must reset to StripSeparator::default()'s label",
         );
     }
 
@@ -1297,65 +1263,6 @@ mod tests {
         assert!((ts.artwork_auto_max_pct - 0.55).abs() < f32::EPSILON);
         assert!((ts.artwork_vertical_height_pct - 0.65).abs() < f32::EPSILON);
         assert!((ts.ui_scale - 1.25).abs() < f32::EPSILON);
-    }
-
-    /// Parity guard: every Interface-tab row's `ui_meta.default` must agree
-    /// with the canonical `PersistedPlayerSettings::default()` projected
-    /// through the production `dump_interface_tab_player_settings` ->
-    /// `InterfaceSettingsData` path. The live UI builds this data from the
-    /// `crate::theme` atomics (src/update/settings.rs), but those atomics are
-    /// synced FROM `LivePlayerSettings` on `PlayerSettingsLoaded`, so the
-    /// dump projection here is the same canonical source. Mirrors the
-    /// Playback guard in `playback.rs`.
-    ///
-    /// Keys in `KNOWN_SPLITS` are pre-existing intentional ui_meta-vs-struct-
-    /// `Default` disagreements awaiting an owner ruling (retune the ui_meta
-    /// literal vs retune the `Default` impl — the latter changes fresh-install
-    /// behavior, the former changes Restore Default). They are pinned with
-    /// `assert_ne!` so each exception self-expires: the moment either side
-    /// moves, the pin fails and the entry must be removed.
-    #[test]
-    fn ui_meta_defaults_match_persisted_player_settings_defaults() {
-        const KNOWN_SPLITS: &[&str] = &[
-            // ui_meta "Default" vs `SlotRowHeight::Compact` ("Compact") in
-            // the struct `Default` impl (settings.rs).
-            "general.slot_row_height",
-            // ui_meta `false` (matching the serde-fill default for
-            // pre-feature redb rows) vs `true` in the struct `Default` impl.
-            "general.strip_merged_mode",
-        ];
-
-        let p = PersistedPlayerSettings::default();
-        let mut live = crate::types::player_settings::LivePlayerSettings::default();
-        dump_interface_tab_player_settings(&p, &mut live);
-
-        // The rows the UI builds from the theme atomics, which the load
-        // handler fills from `live` (held to this by the UI crate's
-        // `every_interface_field_is_applied_on_settings_load`).
-        // `font_family` has no macro row (it routes through
-        // `SettingsAction::WriteFontFamily`) — its value is never visited by the loop.
-        let data = InterfaceSettingsData::from_live(&live);
-
-        for e in build_interface_tab_settings_items(&data) {
-            if let SettingsEntry::Item(item) = e {
-                if KNOWN_SPLITS.contains(&item.key.as_ref()) {
-                    assert_ne!(
-                        item.value.display(),
-                        item.default.display(),
-                        "{} is pinned as a known ui_meta-vs-Default split but now agrees — \
-                         remove it from KNOWN_SPLITS",
-                        item.key
-                    );
-                } else {
-                    assert_eq!(
-                        item.value.display(),
-                        item.default.display(),
-                        "ui_meta default for {} disagrees with PersistedPlayerSettings::default()",
-                        item.key
-                    );
-                }
-            }
-        }
     }
 
     /// Each bar starts at the seek bar it shipped with (the handle bar, the

@@ -1703,48 +1703,13 @@ impl SettingsManager {
     // Getters
     // -------------------------------------------------------------------------
 
-    /// Get player settings for Message::PlayerSettingsLoaded.
-    ///
-    /// Composition: start from default UI-facing `LivePlayerSettings`,
-    /// populate the runtime-only fields (volume, playlist IDs that don't
-    /// round-trip through `config.toml`), then run the 3 per-tab dumpers
-    /// (whose `read:`/copy-only closures cover every user-facing field)
-    /// plus the consolidated view-columns dumper.
+    /// Get player settings for Message::PlayerSettingsLoaded
+    /// ([`live_from_persisted`](crate::services::settings_tables::live_from_persisted)).
     pub fn get_player_settings(&self) -> crate::types::player_settings::LivePlayerSettings {
-        let p = &self.settings.player;
-        let mut out = crate::types::player_settings::LivePlayerSettings {
-            // Runtime-only fields — these live in redb only and never
-            // round-trip through config.toml. The dumpers below intentionally
-            // do NOT touch these.
-            volume: p.volume as f32,
-            default_playlist_id: p.default_playlist_id.clone(),
-            default_playlist_name: p.default_playlist_name.clone(),
-            active_playlist_id: p.active_playlist_id.clone(),
-            active_playlist_name: p.active_playlist_name.clone(),
-            active_playlist_comment: p.active_playlist_comment.clone(),
-            active_playlist_duration: p.active_playlist_duration,
-            active_playlist_updated: p.active_playlist_updated.clone(),
-            active_playlist_public: p.active_playlist_public,
-            active_playlist_song_count: p.active_playlist_song_count,
-
-            // In-memory visualizer config (config.toml `[visualizer]`-only;
-            // never redb) — mirrored wholesale, not via a dumper.
-            visualizer: self.visualizer.clone(),
-
-            ..Default::default()
-        };
-
-        // Per-tab macro-emitted dumpers (define_settings! `read:` closures).
-        crate::services::settings_tables::dump_general_tab_player_settings(p, &mut out);
-        crate::services::settings_tables::dump_interface_tab_player_settings(p, &mut out);
-        crate::services::settings_tables::dump_playback_tab_player_settings(p, &mut out);
-
-        // Consolidated view-column dumper (define_settings! `view_columns:`
-        // clause) — all 57 column booleans across the 7 slot-list views + the
-        // rules preview.
-        crate::services::settings_tables::dump_columns_tab_player_settings(p, &mut out);
-
-        out
+        crate::services::settings_tables::live_from_persisted(
+            &self.settings.player,
+            &self.visualizer,
+        )
     }
 
     /// Get all view preferences

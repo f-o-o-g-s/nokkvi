@@ -206,8 +206,8 @@ mod tests {
         ] {
             assert_eq!(ScrollbarVisibility::from_label(m.as_label()), m);
         }
-        // Default is the always-visible gutter track — the picker default and
-        // the ui_meta default literal both depend on this exact label.
+        // Default is the always-visible gutter track: the picker and the
+        // Settings row's reset both read this label.
         assert_eq!(ScrollbarVisibility::default(), ScrollbarVisibility::Always);
         assert_eq!(ScrollbarVisibility::Always.as_label(), "Always");
     }

@@ -45,6 +45,7 @@ All notable changes to this project will be documented in this file.
 - Before anything has played, Space, the tray and `nokkvi play-pause` start the highlighted queue row, as the Play button does.
 - Play after stopping a station starts the station again, instead of a queue song under the station's name.
 - Space after stopping a station with an empty queue starts the station again instead of saying the queue is empty.
+- Reset to Default on Row Density, Merged Mode and Suppress Library Refresh Toasts gives the value a fresh install starts with.
 
 ### Removed
 

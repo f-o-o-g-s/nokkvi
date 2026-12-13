@@ -53,6 +53,8 @@ crate::define_settings! {
     apply_fn: apply_toml_columns_tab,
     dump_fn: dump_columns_tab_player_settings,
     write_fn: write_columns_tab_toml,
+    // Unused with no rows, but required by the grammar.
+    shipped: crate::types::settings_data::InterfaceSettingsData::default(),
     settings: [],
     view_columns: {
         fields: [

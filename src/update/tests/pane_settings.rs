@@ -1698,9 +1698,7 @@ fn the_resets_defaults_are_the_settings_rows_own() {
         default(PaneSetting::StripSeparator),
         Some(Choice("Slash /"))
     );
-    // The Merged Mode row resets to off, as its Settings row does, while a
-    // fresh install starts with it on: the data crate pins that split
-    // (`ui_meta_defaults_match_persisted_player_settings_defaults`) until
-    // the owner rules on it, and the menu follows the row either way.
-    assert_eq!(default(PaneSetting::StripMergedMode), Some(Toggle(false)));
+    // Merged Mode resets to on, as a fresh install starts (it reset to off
+    // until 2026-12-12); the menu follows its Settings row.
+    assert_eq!(default(PaneSetting::StripMergedMode), Some(Toggle(true)));
 }

@@ -84,6 +84,7 @@ pub struct SettingDef {
 ///     apply_fn: apply_toml_general_tab,
 ///     dump_fn: dump_general_tab_player_settings,
 ///     write_fn: write_general_tab_toml,
+///     shipped: GeneralSettingsData::from_live(&shipped_live_settings()),
 ///     settings: [
 ///         StableViewport {
 ///             key: "general.stable_viewport",
@@ -96,7 +97,6 @@ pub struct SettingDef {
 ///                 label: "Stable Viewport",
 ///                 category: "Mouse Behavior",
 ///                 subtitle: Some("Click highlights in-place without scrolling"),
-///                 default: true,
 ///                 read_field: |d| d.stable_viewport,
 ///             },
 ///         },
@@ -163,7 +163,6 @@ pub struct SettingDef {
 /// - `category: &'static str` — section header label (matches the surrounding
 ///   `SettingsEntry::Header.label` in the UI crate's items builder).
 /// - `subtitle: Option<&'static str>` — description text shown in the footer.
-/// - `default: <typed>` — default value the row resets to.
 /// - `options: &[&'static str]` — required for `Enum` entries, a list of
 ///   selectable labels.
 /// - `min`/`max`/`step`/`unit:` — required for `Int`/`Float` entries.
@@ -171,6 +170,13 @@ pub struct SettingDef {
 ///   from the per-tab `data_type`. The macro evaluates this expression with
 ///   `d` bound to the data borrow and passes the result to the right
 ///   `SettingItem::*` constructor based on `value_type`.
+///
+/// A row has no default of its own: the tab's `shipped:` expression builds
+/// the `data_type` a fresh install shows (from
+/// [`shipped_live_settings`](crate::services::settings_tables::shipped_live_settings)
+/// or `VisualizerConfig::default()`), and the row resets to its `read_field`
+/// over that. Before 2026-12-12 each row carried a hand-written `default:`,
+/// and three had reset to another value than a fresh install has since June.
 #[macro_export]
 macro_rules! define_settings {
     (
@@ -184,6 +190,7 @@ macro_rules! define_settings {
         apply_fn: $apply_fn:ident,
         dump_fn: $dump_fn:ident,
         write_fn: $write_fn:ident,
+        shipped: $shipped:expr,
         settings: [
             $(
                 $variant:ident {
@@ -197,8 +204,7 @@ macro_rules! define_settings {
                     $(, ui_meta: {
                         label: $label:literal,
                         category: $cat:literal,
-                        subtitle: $sub:expr,
-                        default: $default:expr
+                        subtitle: $sub:expr
                         $(, options: $options:expr)?
                         $(, min: $min:expr, max: $max:expr, step: $step:expr, unit: $unit:literal)?
                         , read_field: |$rfd:ident| $rfbody:expr
@@ -401,15 +407,24 @@ macro_rules! define_settings {
         ) -> ::std::vec::Vec<$crate::types::setting_item::SettingsEntry> {
             let mut out: ::std::vec::Vec<$crate::types::setting_item::SettingsEntry> =
                 ::std::vec::Vec::new();
+            // What a fresh install's rows read: every row resets to its own
+            // `read_field` over this, so a default is never written twice.
+            let __shipped: $data_type = $shipped;
             $(
                 $(
                     {
-                        let $rfd: &$data_type = data;
-                        let __value = $rfbody;
+                        let __value = {
+                            let $rfd: &$data_type = data;
+                            $rfbody
+                        };
+                        let __default = {
+                            let $rfd: &$data_type = &__shipped;
+                            $rfbody
+                        };
                         out.push($crate::define_settings_build_item_arm!(
                             $vtype,
                             $key, $label, $cat, $sub,
-                            __value, $default
+                            __value, __default
                             $(, options: $options)?
                             $(, min: $min, max: $max, step: $step, unit: $unit)?
                         ));
@@ -739,6 +754,7 @@ mod tests {
         apply_fn: mock_apply_toml,
         dump_fn: mock_dump_ps,
         write_fn: mock_write_toml,
+        shipped: crate::types::settings_data::GeneralSettingsData::default(),
         settings: [
             MockFlag {
                 key: "mock.flag",
@@ -790,6 +806,7 @@ mod tests {
         apply_fn: mock_columns_apply_toml,
         dump_fn: mock_columns_dump_ps,
         write_fn: mock_columns_write_toml,
+        shipped: crate::types::settings_data::GeneralSettingsData::default(),
         settings: [],
         view_columns: {
             fields: [queue_show_select, queue_show_stars],
