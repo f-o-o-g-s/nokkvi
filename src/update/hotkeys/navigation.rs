@@ -487,7 +487,7 @@ impl Nokkvi {
         }
 
         // Standard views: use ViewPage trait dispatch
-        let current_view = self.current_view;
+        let list = self.current_target_view();
         if let Some(page) = self.current_view_page_mut() {
             // INVARIANT: If this handler runs, text_input is NOT focused (it would have consumed arrow keys)
             // Clear stale flag from Escape-unfocused state
@@ -497,7 +497,7 @@ impl Nokkvi {
                 let new_type = SortMode::cycle(current, options, forward);
                 debug!(
                     "🔄 CycleSortMode ({:?}): {:?} -> {:?}",
-                    current_view, current, new_type
+                    list, current, new_type
                 );
                 return if let Some(msg) = page.sort_mode_selected_message(new_type) {
                     Task::done(msg)
@@ -785,7 +785,7 @@ impl Nokkvi {
             let ascending = page.common().sort_ascending;
             debug!(
                 "🔄 ToggleSortOrder ({:?}): {} -> {}",
-                self.current_view,
+                self.current_target_view(),
                 if ascending { "ASC" } else { "DESC" },
                 if !ascending { "ASC" } else { "DESC" }
             );
