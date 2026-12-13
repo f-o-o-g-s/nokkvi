@@ -48,6 +48,14 @@ impl<'a> Playing<'a> {
     pub(crate) fn song_id(self) -> Option<&'a str> {
         self.song().map(|song| song.song_id)
     }
+
+    /// The station, while one plays.
+    pub(crate) fn station(self) -> Option<&'a RadioPlaybackState> {
+        match self {
+            Self::Station(radio) => Some(radio),
+            Self::Song(_) | Self::Nothing => None,
+        }
+    }
 }
 
 impl PlayingSong<'_> {

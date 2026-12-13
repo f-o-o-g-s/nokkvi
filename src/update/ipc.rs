@@ -502,7 +502,7 @@ define_commands! {
     "ping"        => respond  (json!("pong")), help ("", "Probe the running instance over the IPC socket");
     // Read-only snapshot of transport + now-playing + modes. Pure read of
     // resident state (never a prediction), so it always reports ground truth.
-    "status"      => act      (|app: &mut Nokkvi| Ok((Task::none(), status_json(app)))), help ("", "Print playback state, track, volume, modes, Theater Mode and account (JSON)");
+    "status"      => act      (|app: &mut Nokkvi| Ok((Task::none(), status_json(app)))), help ("", "Print playback state, track, station, volume, modes, Theater Mode and account (JSON)");
     "next"        => dispatch (Message::Playback(PlaybackMessage::NextTrack)), help ("", "Skip to the next track in the queue");
     "previous"    => dispatch (Message::Playback(PlaybackMessage::PrevTrack)), help ("", "Return to the previous track in the queue");
     // Transport verbs call the real handler directly (the `PlaybackMessage`
@@ -1219,10 +1219,14 @@ fn status_json(app: &Nokkvi) -> serde_json::Value {
         }
         crate::state::TransportState::Stopped => (&stopped, 0),
     };
+    // What plays, named as MPRIS names it: a station's stream track (its
+    // name where the stream names none), with the station beside it.
+    let text = app.playing_text();
     json!({
         "state": transport.ipc_token(),
-        "title": app.playback.title,
-        "artist": app.playback.artist,
+        "title": text.title,
+        "artist": text.artist,
+        "station": app.playing().station().map(|radio| &radio.station.name),
         "album": app.playback.album,
         "position": app.playback.position,
         "duration": app.playback.duration,

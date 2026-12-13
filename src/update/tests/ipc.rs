@@ -479,6 +479,7 @@ fn status_returns_a_full_state_snapshot() {
         "seekable",
         "seek_kind",
         "account",
+        "station",
     ] {
         assert!(
             data.get(key).is_some(),
@@ -2580,4 +2581,63 @@ fn zoom_refuses_a_bad_step_and_the_login_screen() {
         resp.error.as_ref().map(|e| e.code.as_str()),
         Some("unavailable")
     );
+}
+
+/// A station playing with the stream's ICY artist and title; the tick has put
+/// the station's name in the title and left the artist blank.
+fn app_on_a_station(icy_artist: Option<&str>, icy_title: Option<&str>) -> Nokkvi {
+    let mut app = test_app();
+    app.scrobble.tracked_song_id = Some("q1".into());
+    app.active_playback = crate::state::ActivePlayback::Radio(crate::state::RadioPlaybackState {
+        station: nokkvi_data::types::radio_station::RadioStation {
+            id: "r1".into(),
+            name: "Night FM".into(),
+            stream_url: "http://example.invalid/stream".into(),
+            home_page_url: None,
+            cover_art: None,
+        },
+        icy_artist: icy_artist.map(str::to_owned),
+        icy_title: icy_title.map(str::to_owned),
+        icy_url: None,
+    });
+    app.playback.title = "Night FM".into();
+    app.playback.artist = String::new();
+    app
+}
+
+/// `status` names a station's track as MPRIS does, and the station apart.
+#[test]
+fn status_on_a_station_names_the_streams_track_and_the_station() {
+    let mut app = app_on_a_station(Some("Stream Artist"), Some("Stream Title"));
+
+    let data = drive_on(&mut app, "status").data.expect("data");
+
+    assert_eq!(data.get("title"), Some(&json!("Stream Title")));
+    assert_eq!(data.get("artist"), Some(&json!("Stream Artist")));
+    assert_eq!(data.get("station"), Some(&json!("Night FM")));
+}
+
+#[test]
+fn status_on_a_station_naming_no_track_gives_its_name_as_the_title() {
+    let mut app = app_on_a_station(None, None);
+
+    let data = drive_on(&mut app, "status").data.expect("data");
+
+    assert_eq!(data.get("title"), Some(&json!("Night FM")));
+    assert_eq!(data.get("artist"), Some(&json!("")));
+    assert_eq!(data.get("station"), Some(&json!("Night FM")));
+}
+
+#[test]
+fn status_for_a_queue_song_names_no_station() {
+    let mut app = test_app();
+    app.scrobble.tracked_song_id = Some("q1".into());
+    app.playback.title = "Queued".into();
+    app.playback.artist = "Queue Artist".into();
+
+    let data = drive_on(&mut app, "status").data.expect("data");
+
+    assert_eq!(data.get("title"), Some(&json!("Queued")));
+    assert_eq!(data.get("artist"), Some(&json!("Queue Artist")));
+    assert_eq!(data.get("station"), Some(&serde_json::Value::Null));
 }

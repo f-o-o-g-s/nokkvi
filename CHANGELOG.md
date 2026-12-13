@@ -29,6 +29,8 @@ All notable changes to this project will be documented in this file.
 - Find Similar (Shift+S) while a station plays says it isn't available instead of finding songs like the last queue song.
 - Top Songs (Shift+T) while a station plays opens the top songs of the artist the stream names, instead of saying there is none.
 - Copy Track Info on a station copies the stream's artist and title, or the station's name, instead of a dash and the name.
+- `nokkvi status` on a station reports the stream's title and artist, as MPRIS does, instead of the station's name and a blank artist.
+- `nokkvi status` names the playing station in a new `station` field.
 
 ### Removed
 
