@@ -31,6 +31,7 @@ mod discography;
 mod discord;
 mod dynamic_accent;
 mod editor;
+mod enter_route;
 mod eq_modal;
 mod focused_row;
 mod frame;

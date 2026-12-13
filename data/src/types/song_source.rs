@@ -9,7 +9,11 @@
 //! dispatch over trait + ZST. 5 actions × 1 dispatch = 5 methods. Caller
 //! writes `app.play(SongSource::Album(id)).await?`.
 
-use crate::types::{batch::BatchPayload, genre::GenreRef, song::Song};
+use crate::types::{
+    batch::{BatchItem, BatchPayload},
+    genre::GenreRef,
+    song::Song,
+};
 
 #[derive(Debug, Clone)]
 pub enum SongSource {
@@ -59,6 +63,21 @@ impl SongSource {
             SongSource::Playlist(id) => format!("playlist {id}"),
             SongSource::Preloaded(songs) => format!("{} preloaded songs", songs.len()),
             SongSource::Batch(_) => "batch".to_string(),
+        }
+    }
+}
+
+/// One row of a batch, resolved as that entity alone: an album row plays its
+/// album with the album's own error and empty message, and a playlist keeps
+/// the songs it lists twice (a `Batch` drops repeats across its rows).
+impl From<BatchItem> for SongSource {
+    fn from(item: BatchItem) -> Self {
+        match item {
+            BatchItem::Song(song) => Self::Preloaded(vec![*song]),
+            BatchItem::Album(id) => Self::Album(id),
+            BatchItem::Artist(id) => Self::Artist(id),
+            BatchItem::Genre(genre) => Self::Genre(genre),
+            BatchItem::Playlist(id) => Self::Playlist(id),
         }
     }
 }
@@ -117,5 +136,22 @@ mod tests {
             "1 preloaded songs"
         );
         assert_eq!(SongSource::Batch(BatchPayload::new()).log_label(), "batch");
+    }
+
+    /// A batch row becomes its own entity's source, a song its preloaded self.
+    #[test]
+    fn a_batch_row_resolves_as_its_entity() {
+        let label = |item: BatchItem| SongSource::from(item).log_label();
+        assert_eq!(
+            label(BatchItem::Song(Box::new(Song::test_default("s1", "One")))),
+            "1 preloaded songs"
+        );
+        assert_eq!(label(BatchItem::Album("al-1".into())), "album al-1");
+        assert_eq!(label(BatchItem::Artist("ar-1".into())), "artist ar-1");
+        assert_eq!(
+            label(BatchItem::Genre(GenreRef::new("g-jazz", "Jazz"))),
+            "genre 'Jazz'"
+        );
+        assert_eq!(label(BatchItem::Playlist("pl-1".into())), "playlist pl-1");
     }
 }

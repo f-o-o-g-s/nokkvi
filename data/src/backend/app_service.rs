@@ -873,7 +873,17 @@ impl AppService {
         &self,
         batch: crate::types::batch::BatchPayload,
     ) -> Result<Vec<crate::backend::queue::QueueSongUIViewData>> {
-        let songs = self.library_orchestrator().resolve_batch(batch).await?;
+        self.resolve_source_for_editor(SongSource::Batch(batch))
+            .await
+    }
+
+    /// [`Self::resolve_batch_for_editor`] for any source: a row dropped into
+    /// the playlist editor resolves as the row it is.
+    pub async fn resolve_source_for_editor(
+        &self,
+        source: SongSource,
+    ) -> Result<Vec<crate::backend::queue::QueueSongUIViewData>> {
+        let songs = self.library_orchestrator().resolve(source).await?;
         Ok(self.project_songs_for_editor(&songs).await)
     }
 
@@ -919,173 +929,6 @@ impl AppService {
             SongSource::Preloaded(songs),
             QueueVerb::Play(StartPosition::Index(start_index)),
             shuffle,
-        )
-        .await
-    }
-
-    // =========================================================================
-    // Add-to-Queue Orchestration Methods
-    //
-    // These methods add songs to the existing queue WITHOUT clearing it or
-    // starting playback. They mirror the "play X" methods above.
-    // =========================================================================
-
-    /// Add an album's songs to the queue (without starting playback).
-    pub async fn add_album_to_queue(&self, album_id: &str) -> Result<()> {
-        self.dispatch(SongSource::Album(album_id.to_owned()), QueueVerb::Enqueue)
-            .await
-    }
-
-    /// Add an artist's songs to the queue (without starting playback).
-    pub async fn add_artist_to_queue(&self, artist_id: &str) -> Result<()> {
-        self.dispatch(SongSource::Artist(artist_id.to_owned()), QueueVerb::Enqueue)
-            .await
-    }
-
-    /// Add a single song to the queue (without starting playback).
-    pub async fn add_song_to_queue(&self, song: crate::types::song::Song) -> Result<()> {
-        self.dispatch(SongSource::Preloaded(vec![song]), QueueVerb::Enqueue)
-            .await
-    }
-
-    /// Add a single song to the queue and immediately start playing it.
-    ///
-    /// Used by `EnterBehavior::AppendAndPlay` — preserves existing queue.
-    pub async fn add_song_and_play(&self, song: crate::types::song::Song) -> Result<()> {
-        self.dispatch(SongSource::Preloaded(vec![song]), QueueVerb::EnqueueAndPlay)
-            .await
-    }
-
-    /// Add a single song to the queue by ID (loads from album first).
-    pub async fn add_song_to_queue_by_id(&self, song_id: &str, album_id: &str) -> Result<()> {
-        let songs = self.albums_service.load_album_songs(album_id).await?;
-        if let Some(song) = songs.into_iter().find(|s| s.id == song_id) {
-            self.queue_orchestrator().enqueue(vec![song]).await?;
-            debug!("➕ Added song {} to queue", song_id);
-            Ok(())
-        } else {
-            Err(anyhow::anyhow!(
-                "Song {song_id} not found in album {album_id}"
-            ))
-        }
-    }
-
-    /// Add all songs in a genre to the queue (without starting playback).
-    pub async fn add_genre_to_queue(&self, genre: &GenreRef) -> Result<()> {
-        self.dispatch(SongSource::Genre(genre.clone()), QueueVerb::Enqueue)
-            .await
-    }
-
-    /// Add all songs in a playlist to the queue (without starting playback).
-    pub async fn add_playlist_to_queue(&self, playlist_id: &str) -> Result<()> {
-        self.dispatch(
-            SongSource::Playlist(playlist_id.to_owned()),
-            QueueVerb::Enqueue,
-        )
-        .await
-    }
-
-    // =========================================================================
-    // Append-and-Play helpers  (EnterBehavior::AppendAndPlay)
-    //
-    // Each loads songs, appends to queue, then starts playing the first one.
-    // =========================================================================
-
-    /// Append an album's songs to the queue and start playing the first one.
-    pub async fn add_album_and_play(&self, album_id: &str, shuffle: OneShotShuffle) -> Result<()> {
-        self.dispatch_shuffled(
-            SongSource::Album(album_id.to_owned()),
-            QueueVerb::EnqueueAndPlay,
-            shuffle,
-        )
-        .await
-    }
-
-    /// Append an artist's songs to the queue and start playing the first one.
-    pub async fn add_artist_and_play(
-        &self,
-        artist_id: &str,
-        shuffle: OneShotShuffle,
-    ) -> Result<()> {
-        self.dispatch_shuffled(
-            SongSource::Artist(artist_id.to_owned()),
-            QueueVerb::EnqueueAndPlay,
-            shuffle,
-        )
-        .await
-    }
-
-    /// Append a genre's songs to the queue and start playing the first one.
-    pub async fn add_genre_and_play(
-        &self,
-        genre: &GenreRef,
-        shuffle: OneShotShuffle,
-    ) -> Result<()> {
-        self.dispatch_shuffled(
-            SongSource::Genre(genre.clone()),
-            QueueVerb::EnqueueAndPlay,
-            shuffle,
-        )
-        .await
-    }
-
-    /// Append a playlist's songs to the queue and start playing the first one.
-    pub async fn add_playlist_and_play(
-        &self,
-        playlist_id: &str,
-        shuffle: OneShotShuffle,
-    ) -> Result<()> {
-        self.dispatch_shuffled(
-            SongSource::Playlist(playlist_id.to_owned()),
-            QueueVerb::EnqueueAndPlay,
-            shuffle,
-        )
-        .await
-    }
-
-    // =========================================================================
-    // Insert-at-Position Orchestration Methods
-    //
-    // These mirror the add-to-queue methods above but insert at a specific
-    // queue index (used by cross-pane drag-and-drop).
-    // =========================================================================
-
-    /// Insert an album's songs at a specific position in the queue.
-    pub async fn insert_album_at_position(&self, album_id: &str, position: usize) -> Result<()> {
-        self.dispatch(
-            SongSource::Album(album_id.to_owned()),
-            QueueVerb::InsertAt(position),
-        )
-        .await
-    }
-
-    /// Insert an artist's songs at a specific position in the queue.
-    pub async fn insert_artist_at_position(&self, artist_id: &str, position: usize) -> Result<()> {
-        self.dispatch(
-            SongSource::Artist(artist_id.to_owned()),
-            QueueVerb::InsertAt(position),
-        )
-        .await
-    }
-
-    /// Insert a single song at a specific position in the queue.
-    pub async fn insert_song_at_position(
-        &self,
-        song: crate::types::song::Song,
-        position: usize,
-    ) -> Result<()> {
-        self.dispatch(
-            SongSource::Preloaded(vec![song]),
-            QueueVerb::InsertAt(position),
-        )
-        .await
-    }
-
-    /// Insert all songs in a genre at a specific position in the queue.
-    pub async fn insert_genre_at_position(&self, genre: &GenreRef, position: usize) -> Result<()> {
-        self.dispatch(
-            SongSource::Genre(genre.clone()),
-            QueueVerb::InsertAt(position),
         )
         .await
     }
@@ -2229,12 +2072,7 @@ impl AppService {
         &self,
         batch: crate::types::batch::BatchPayload,
     ) -> Result<usize> {
-        self.dispatch_counted(
-            SongSource::Batch(batch),
-            QueueVerb::Enqueue,
-            OneShotShuffle::None,
-        )
-        .await
+        self.add_source_to_queue(SongSource::Batch(batch)).await
     }
 
     /// Add a batch right after the currently playing track.
@@ -2250,12 +2088,41 @@ impl AppService {
         batch: crate::types::batch::BatchPayload,
         position: usize,
     ) -> Result<usize> {
-        self.dispatch_counted(
-            SongSource::Batch(batch),
-            QueueVerb::InsertAt(position),
-            OneShotShuffle::None,
-        )
-        .await
+        self.insert_source_at_position(SongSource::Batch(batch), position)
+            .await
+    }
+
+    /// Add what `source` resolves to at the end of the queue (ahead of
+    /// pending Autoplay rows). Returns the number of songs added. The row
+    /// route's add (Enter in the split view's library pane) and every batch
+    /// add go through it.
+    pub async fn add_source_to_queue(&self, source: SongSource) -> Result<usize> {
+        self.dispatch_counted(source, QueueVerb::Enqueue, OneShotShuffle::None)
+            .await
+    }
+
+    /// Insert what `source` resolves to at `position` in the queue. Returns
+    /// the number of songs inserted.
+    pub async fn insert_source_at_position(
+        &self,
+        source: SongSource,
+        position: usize,
+    ) -> Result<usize> {
+        self.dispatch_counted(source, QueueVerb::InsertAt(position), OneShotShuffle::None)
+            .await
+    }
+
+    /// Enter / Click Behavior = Append & Play: keep the queue, add what
+    /// `source` resolves to (one-shot shuffled when asked), and play the
+    /// first song added, by the `entry_id` its append handed out. Returns the
+    /// number of songs added.
+    pub async fn add_source_and_play(
+        &self,
+        source: SongSource,
+        shuffle: OneShotShuffle,
+    ) -> Result<usize> {
+        self.dispatch_counted(source, QueueVerb::EnqueueAndPlay, shuffle)
+            .await
     }
 
     // =========================================================================

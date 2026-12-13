@@ -29,6 +29,7 @@ use nokkvi_data::{
     },
 };
 
+use super::components::RowItems;
 use crate::{
     Nokkvi, View,
     app_message::{
@@ -274,7 +275,7 @@ async fn resolve_playlist_album_ids(
 /// `genre_name` is the genre NAME: Navidrome's `getRandomSongs?genre=` matches
 /// against the tag VALUE, while `Genre::id` from `/api/genre` is a separate
 /// `tag.id` hash.
-async fn random_genre_songs(
+pub(super) async fn random_genre_songs(
     shell: &AppService,
     genre_name: &str,
 ) -> anyhow::Result<Vec<nokkvi_data::types::song::Song>> {
@@ -530,19 +531,20 @@ impl Nokkvi {
                 // previews; only a shelves reload re-rolls it.
                 if let Some(HarbourRow::RandomPlay { kind }) = center.and_then(|i| rows.get(i)) {
                     let kind = *kind;
-                    return self.play_random_kind(kind, force);
+                    return self.activate_random_kind(kind, force);
                 }
                 // A one-press shelf plays what the row shows.
                 if let Some(HarbourRow::ShelfPlay { id, .. }) = center.and_then(|i| rows.get(i)) {
                     let id = *id;
                     return self.play_harbour_shelf(id, force);
                 }
-                if let Some(HarbourRow::Item { play, .. }) = center.and_then(|i| rows.get(i)) {
-                    let play = play.clone();
+                if let Some(HarbourRow::Item { play, title, .. }) = center.and_then(|i| rows.get(i))
+                {
+                    let (play, title) = (play.clone(), title.clone());
                     // `force` carries Ctrl+Enter's one-shot shuffle intent — thread
                     // it through so a Harbour item honors Shuffle Play like every
                     // other view (genre-random is already random and ignores it).
-                    self.play_harbour_target(play, force)
+                    self.activate_harbour_target(play, Some(title), force)
                 } else {
                     Task::none()
                 }
@@ -1140,11 +1142,33 @@ impl Nokkvi {
         }
     }
 
+    /// Enter on a Harbour pick: the row route
+    /// ([`Self::activate_row_task`]) with the pick as the item, so Append &
+    /// Play appends it (a genre's draw, a shelf's songs) and keeps the queue,
+    /// and Play All / Play Single replace the queue with it. `name` names it
+    /// in the append's toast; a shelf's pick goes unnamed and its toast
+    /// counts the songs.
+    fn activate_harbour_target(
+        &mut self,
+        play: PlayTarget,
+        name: Option<String>,
+        force: bool,
+    ) -> Task<Message> {
+        let items = match &play {
+            PlayTarget::Item(item) => RowItems::item(item.clone(), name),
+            PlayTarget::GenreRandom(genre) => RowItems::genre_draw(genre.clone()),
+            PlayTarget::Songs(songs) => RowItems::songs(songs.clone()),
+        };
+        self.activate_row_task(View::Harbour, items, force, move |app, _| {
+            app.play_harbour_target(play, force)
+        })
+    }
+
     /// Play a one-press shelf: exactly what its row shows
     /// ([`crate::views::harbour::shelf_play_target`]).
     fn play_harbour_shelf(&mut self, id: HarbourSectionId, force: bool) -> Task<Message> {
         match crate::views::harbour::shelf_play_target(&self.harbour, id) {
-            Some(target) => self.play_harbour_target(target, force),
+            Some(target) => self.activate_harbour_target(target, None, force),
             None => self.shelf_empty_toast(),
         }
     }
@@ -1252,6 +1276,40 @@ impl Nokkvi {
             ));
         }
         Task::none()
+    }
+
+    /// Enter on a RandomPlay row: the row route
+    /// ([`Self::activate_row_task`]) with the row's PRE-DRAWN pick as the
+    /// item; the replacing play is [`Self::play_random_kind`]. No pick yet
+    /// toasts, as there.
+    fn activate_random_kind(&mut self, kind: RandomKind, force: bool) -> Task<Message> {
+        let harbour = &self.harbour;
+        let items = match kind {
+            RandomKind::Albums => harbour
+                .random_album
+                .as_ref()
+                .map(|a| RowItems::row(BatchItem::Album(a.id.clone()), a.name.clone())),
+            RandomKind::Artists => harbour
+                .random_artist
+                .as_ref()
+                .map(|a| RowItems::row(BatchItem::Artist(a.id.clone()), a.name.clone())),
+            RandomKind::Songs => (!harbour.random_songs.is_empty())
+                .then(|| RowItems::songs(harbour.random_songs.clone())),
+            RandomKind::Genres => harbour
+                .random_genre
+                .as_ref()
+                .map(|g| RowItems::genre_draw(g.name.clone())),
+            RandomKind::Playlists => harbour
+                .random_playlist
+                .as_ref()
+                .map(|p| RowItems::row(BatchItem::Playlist(p.id.clone()), p.name.clone())),
+        };
+        match items {
+            Some(items) => self.activate_row_task(View::Harbour, items, force, move |app, _| {
+                app.play_random_kind(kind, force)
+            }),
+            None => self.random_no_pick_toast(kind),
+        }
     }
 
     /// Activate a RandomPlay row: play the row's PRE-DRAWN pick — exactly what

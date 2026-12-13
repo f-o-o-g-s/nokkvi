@@ -2,7 +2,7 @@
 
 use crate::{View, state::ActivePlaylistContext, test_helpers::*};
 
-fn make_playlist_ctx() -> ActivePlaylistContext {
+pub(super) fn make_playlist_ctx() -> ActivePlaylistContext {
     ActivePlaylistContext {
         id: "pl_42".to_string(),
         name: "Sunday Set".to_string(),
@@ -534,25 +534,6 @@ fn artist_enter_leaves_the_station_in_its_own_play() {
 }
 
 #[test]
-fn entity_play_on_a_missing_row_keeps_radio() {
-    let mut app = test_app();
-    seed_radio_playback(&mut app);
-
-    let _ = app.play_entity_task(
-        |app| &app.library.albums,
-        "3",
-        "album",
-        |album| album.id.clone(),
-        |_shell, _id| async { Ok(()) },
-    );
-
-    assert!(
-        app.active_playback.is_radio(),
-        "nothing played, so radio stays"
-    );
-}
-
-#[test]
 fn logout_forgets_the_station_left_for_play() {
     // A pre-logout play that fails afterwards must not bring back a station
     // from the previous session.
@@ -1053,65 +1034,6 @@ fn browsing_panel_genre_album_enter_adds_without_leaving_radio() {
 }
 
 // ============================================================================
-// redirect_play_to_queue_in_browsing_panel (components.rs)
-// ============================================================================
-
-#[test]
-fn redirect_play_returns_none_when_browsing_panel_closed() {
-    // Single-pane play actions must NOT be redirected — the caller proceeds
-    // to its normal "replace queue" play flow.
-    let mut app = test_app();
-    assert!(app.browsing_panel.is_none());
-
-    let mut add_fired = false;
-    let mut insert_fired = false;
-    let task = app.redirect_play_to_queue_in_browsing_panel(
-        View::Albums,
-        |_app| {
-            add_fired = true;
-            iced::Task::none()
-        },
-        |_app, _pos| {
-            insert_fired = true;
-            iced::Task::none()
-        },
-    );
-
-    assert!(task.is_none(), "no redirect without browsing panel");
-    assert!(!add_fired, "add closure must not fire when closed");
-    assert!(!insert_fired, "insert closure must not fire when closed");
-}
-
-#[test]
-fn redirect_play_invokes_add_when_no_pending_insert() {
-    // Browsing panel open, no drag-drop position → append branch.
-    let mut app = test_app();
-    app.browsing_panel = Some(crate::views::BrowsingPanel::new());
-    app.cross_pane_drag.pending_queue_insert_position = None;
-
-    let mut add_fired = false;
-    let mut insert_fired = false;
-    let task = app.redirect_play_to_queue_in_browsing_panel(
-        View::Albums,
-        |_app| {
-            add_fired = true;
-            iced::Task::none()
-        },
-        |_app, _pos| {
-            insert_fired = true;
-            iced::Task::none()
-        },
-    );
-
-    assert!(task.is_some(), "browsing-panel redirect must return Some");
-    assert!(
-        add_fired,
-        "add closure must run when no insert position pending"
-    );
-    assert!(!insert_fired, "insert closure must NOT run");
-}
-
-// ============================================================================
 // find_current_rating (components.rs)
 // ============================================================================
 
@@ -1224,41 +1146,6 @@ fn activate_shuffle_directive_resolves_from_setting_and_force() {
     assert_eq!(
         app.activate_shuffle_directive(false, true),
         OneShotShuffle::AnchorFirst
-    );
-}
-
-#[test]
-fn redirect_play_invokes_insert_and_consumes_position() {
-    // Browsing panel open with a drag-drop position → insert branch, AND
-    // the position is consumed via `take()` so the next play sees None.
-    let mut app = test_app();
-    app.browsing_panel = Some(crate::views::BrowsingPanel::new());
-    app.cross_pane_drag.pending_queue_insert_position = Some(3);
-
-    let mut add_fired = false;
-    let mut received_pos: Option<usize> = None;
-    let task = app.redirect_play_to_queue_in_browsing_panel(
-        View::Albums,
-        |_app| {
-            add_fired = true;
-            iced::Task::none()
-        },
-        |_app, pos| {
-            received_pos = Some(pos);
-            iced::Task::none()
-        },
-    );
-
-    assert!(task.is_some(), "browsing-panel redirect must return Some");
-    assert!(!add_fired, "add closure must NOT run");
-    assert_eq!(
-        received_pos,
-        Some(3),
-        "insert closure receives the position"
-    );
-    assert!(
-        app.cross_pane_drag.pending_queue_insert_position.is_none(),
-        "pending_queue_insert_position must be consumed via take()"
     );
 }
 

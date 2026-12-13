@@ -3,7 +3,7 @@
 use iced::{Task, widget::image};
 use nokkvi_data::{
     backend::albums::AlbumUIViewData,
-    types::{ItemKind, album::AlbumInfo, paged_buffer::PageSlot},
+    types::{ItemKind, album::AlbumInfo, batch::BatchItem, paged_buffer::PageSlot},
 };
 use tracing::debug;
 
@@ -11,7 +11,7 @@ use crate::{
     Nokkvi, View,
     app_message::{ArtworkMessage, FindMessage, Message, MiniArt, NavigationMessage},
     state::CENTRE_SETTLE,
-    update::{AlbumsTarget, PagedLoad, Reload},
+    update::{AlbumsTarget, PagedLoad, Reload, components::RowItems},
     views::{self, AlbumsAction, AlbumsMessage, HasCommonAction},
 };
 
@@ -1061,68 +1061,23 @@ impl Nokkvi {
 
         match action {
             AlbumsAction::PlayAlbum(album_id_str, force) => {
-                // Browsing panel: redirect play → add to queue (insert at
-                // drag-drop position when one is pending, else append). An
-                // add, so it runs before the play prologue.
-                let id_ref = album_id_str.as_str();
-                if let Some(task) = self.redirect_play_to_queue_in_browsing_panel(
-                    crate::View::Albums,
-                    |app| {
-                        app.add_entity_to_queue_task(
-                            &app.library.albums,
-                            id_ref,
-                            "album",
-                            |a| a.id.clone(),
-                            |a| a.name.clone(),
-                            |shell, id| async move { shell.add_album_to_queue(&id).await },
-                        )
-                    },
-                    |app, pos| {
-                        app.insert_entity_to_queue_at_position_task(
-                            &app.library.albums,
-                            id_ref,
-                            "album",
-                            pos,
-                            |a| a.id.clone(),
-                            |a| a.name.clone(),
-                            |shell, id, position| async move {
-                                shell.insert_album_at_position(&id, position).await
-                            },
-                        )
-                    },
-                ) {
-                    return task;
-                }
-                // Each branch runs its own play prologue once it has a row to
-                // play: Append and Play only guards (it keeps the queue and
-                // anything still filling it); `play_entity_task` guards and
-                // enters a new playback context.
-                // AppendAndPlay: append album songs to queue and start playing
-                use nokkvi_data::types::player_settings::EnterBehavior;
-                if self.settings.enter_behavior == EnterBehavior::AppendAndPlay
-                    && let Ok(index) = album_id_str.parse::<usize>()
-                    && let Some(album) = self.library.albums.get(index)
-                {
-                    let id = album.id.clone();
-                    let name = album.name.clone();
-                    let shuffle = self.activate_shuffle_directive(force, false);
-                    self.guard_play_action();
-                    self.clear_active_playlist();
-                    return self.shell_fire_and_forget_task(
-                        move |shell| async move { shell.add_album_and_play(&id, shuffle).await },
-                        format!("Playing '{name}'"),
-                        "append album and play",
-                    );
-                }
-                // PlayAll / PlaySingle: replace queue with album (PlaySingle = PlayAll for albums)
-                let shuffle = self.activate_shuffle_directive(force, false);
-                return self.play_entity_task(
-                    |app| &app.library.albums,
-                    &album_id_str,
-                    "album",
-                    |a| a.id.clone(),
-                    move |shell, id| async move { shell.play_album(&id, shuffle).await },
-                );
+                let Some(album) = album_id_str
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|index| self.library.albums.get(index))
+                else {
+                    return Task::none();
+                };
+                let album_id = album.id.clone();
+                let items = RowItems::row(BatchItem::Album(album.id.clone()), album.name.clone());
+                return self.activate_row_task(View::Albums, items, force, move |app, _| {
+                    let shuffle = app.activate_shuffle_directive(force, false);
+                    app.queue_play_task(
+                        move |shell| async move { shell.play_album(&album_id, shuffle).await },
+                        || Message::Navigation(NavigationMessage::QueueAfterPlay),
+                        "Failed to play album".into(),
+                    )
+                });
             }
             AlbumsAction::AddBatchToQueue(payload) => {
                 return self.add_or_insert_batch_to_queue_task(payload);
@@ -1214,42 +1169,27 @@ impl Nokkvi {
                 return Task::batch([artwork_task, info_task, tracks_task]);
             }
             AlbumsAction::PlayAlbumFromTrack(album_id, track_idx, force) => {
-                // Browsing panel: redirect play → add song to queue, before
-                // the play prologue since it is an add.
-                if self.library_play_adds_to_queue(crate::View::Albums) {
-                    let song_id = self
-                        .albums_page
-                        .expansion
-                        .children
-                        .get(track_idx)
-                        .map(|s| s.id.clone());
-                    if let Some(sid) = song_id {
-                        let title = self
-                            .albums_page
-                            .expansion
-                            .children
-                            .get(track_idx)
-                            .map_or_else(|| "song".to_string(), |s| s.title.clone());
-                        return self.shell_fire_and_forget_task(
-                            move |shell| async move {
-                                shell.add_song_to_queue_by_id(&sid, &album_id).await
-                            },
-                            format!("Added '{title}' to queue"),
-                            "add song to queue",
-                        );
-                    }
+                // The item is the track itself: Append & Play adds that one
+                // track, Play All plays its album from it.
+                let Some(track) = self.albums_page.expansion.children.get(track_idx) else {
                     return Task::none();
-                }
-                let shuffle = self.activate_shuffle_directive(force, true);
-                return self.queue_play_task(
-                    move |shell| async move {
-                        shell
-                            .play_album_from_track(&album_id, track_idx, shuffle)
-                            .await
-                    },
-                    || Message::Navigation(NavigationMessage::QueueAfterPlay),
-                    "Failed to play album from track".into(),
+                };
+                let items = RowItems::row(
+                    BatchItem::Song(Box::new(track.clone().into())),
+                    track.title.clone(),
                 );
+                return self.activate_row_task(View::Albums, items, force, move |app, _| {
+                    let shuffle = app.activate_shuffle_directive(force, true);
+                    app.queue_play_task(
+                        move |shell| async move {
+                            shell
+                                .play_album_from_track(&album_id, track_idx, shuffle)
+                                .await
+                        },
+                        || Message::Navigation(NavigationMessage::QueueAfterPlay),
+                        "Failed to play album from track".into(),
+                    )
+                });
             }
 
             AlbumsAction::SetRating(item_id, kind, new_rating) => {

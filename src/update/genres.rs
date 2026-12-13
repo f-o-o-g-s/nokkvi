@@ -1,13 +1,13 @@
 //! Genre data loading and component message handlers
 
 use iced::Task;
-use nokkvi_data::backend::genres::GenreUIViewData;
+use nokkvi_data::{backend::genres::GenreUIViewData, types::batch::BatchItem};
 use tracing::debug;
 
 use crate::{
     Nokkvi, View,
     app_message::{ArtworkMessage, CollageTarget, FindMessage, Message, NavigationMessage},
-    update::GenresTarget,
+    update::{GenresTarget, components::RowItems},
     views::{self, GenresAction, GenresMessage, HasCommonAction},
 };
 
@@ -194,58 +194,15 @@ impl Nokkvi {
 
         match action {
             GenresAction::PlayGenre(genre, force) => {
-                // Browsing panel: redirect play → add to queue (insert at
-                // drag-drop position when one is pending, else append). An
-                // add, so it runs before the play prologue.
-                let genre_ref = &genre;
-                if let Some(task) = self.redirect_play_to_queue_in_browsing_panel(
-                    View::Genres,
-                    |app| {
-                        let label = format!("Added '{}' to queue", genre_ref.name);
-                        let genre = genre_ref.clone();
-                        app.shell_fire_and_forget_task(
-                            move |shell| async move { shell.add_genre_to_queue(&genre).await },
-                            label,
-                            "add genre to queue",
-                        )
-                    },
-                    |app, pos| {
-                        let label =
-                            format!("Inserted '{}' at position {}", genre_ref.name, pos + 1);
-                        let genre = genre_ref.clone();
-                        app.shell_fire_and_forget_task(
-                            move |shell| async move {
-                                shell.insert_genre_at_position(&genre, pos).await
-                            },
-                            label,
-                            "insert genre to queue",
-                        )
-                    },
-                ) {
-                    return task;
-                }
-                // Both branches play. Append and Play keeps the queue and
-                // anything still filling it, so it only guards; the replacing
-                // play runs the whole prologue inside `queue_play_task`.
-                use nokkvi_data::types::player_settings::EnterBehavior;
-                if self.settings.enter_behavior == EnterBehavior::AppendAndPlay {
-                    self.guard_play_action();
-                    self.clear_active_playlist();
-                    let label = format!("Playing '{}'", genre.name);
-                    let shuffle = self.activate_shuffle_directive(force, false);
-                    return self.shell_fire_and_forget_task(
-                        move |shell| async move { shell.add_genre_and_play(&genre, shuffle).await },
-                        label,
-                        "append genre and play",
-                    );
-                }
-                // PlayAll / PlaySingle: replace queue with genre
-                let shuffle = self.activate_shuffle_directive(force, false);
-                return self.queue_play_task(
-                    move |shell| async move { shell.play_genre(&genre, shuffle).await },
-                    || Message::Navigation(NavigationMessage::QueueAfterPlay),
-                    "Failed to play genre".into(),
-                );
+                let items = RowItems::row(BatchItem::Genre(genre.clone()), genre.name.clone());
+                return self.activate_row_task(View::Genres, items, force, move |app, _| {
+                    let shuffle = app.activate_shuffle_directive(force, false);
+                    app.queue_play_task(
+                        move |shell| async move { shell.play_genre(&genre, shuffle).await },
+                        || Message::Navigation(NavigationMessage::QueueAfterPlay),
+                        "Failed to play genre".into(),
+                    )
+                });
             }
             GenresAction::PlayBatch(payload, force) => {
                 self.genres_page
@@ -265,28 +222,22 @@ impl Nokkvi {
                 return self.add_or_insert_batch_to_queue_task(payload);
             }
             GenresAction::PlayAlbum(album_id, force) => {
-                // Browsing panel: redirect play → add to queue, before the
-                // play prologue since it is an add.
-                if self.library_play_adds_to_queue(View::Genres) {
-                    let name = self
-                        .genres_page
-                        .expansion
-                        .children
-                        .iter()
-                        .find(|a| a.id == album_id)
-                        .map_or_else(|| "album".to_string(), |a| a.name.clone());
-                    return self.shell_fire_and_forget_task(
-                        move |shell| async move { shell.add_album_to_queue(&album_id).await },
-                        format!("Added '{name}' to queue"),
-                        "add album to queue from genre",
-                    );
-                }
-                let shuffle = self.activate_shuffle_directive(force, false);
-                return self.queue_play_task(
-                    move |shell| async move { shell.play_album(&album_id, shuffle).await },
-                    || Message::Navigation(NavigationMessage::QueueAfterPlay),
-                    "Failed to play album from genre".into(),
-                );
+                let name = self
+                    .genres_page
+                    .expansion
+                    .children
+                    .iter()
+                    .find(|a| a.id == album_id)
+                    .map_or_else(|| "album".to_string(), |a| a.name.clone());
+                let items = RowItems::row(BatchItem::Album(album_id.clone()), name);
+                return self.activate_row_task(View::Genres, items, force, move |app, _| {
+                    let shuffle = app.activate_shuffle_directive(force, false);
+                    app.queue_play_task(
+                        move |shell| async move { shell.play_album(&album_id, shuffle).await },
+                        || Message::Navigation(NavigationMessage::QueueAfterPlay),
+                        "Failed to play album from genre".into(),
+                    )
+                });
             }
 
             GenresAction::ExpandGenre(genre_id) => {

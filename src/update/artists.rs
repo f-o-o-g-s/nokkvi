@@ -6,6 +6,7 @@ use nokkvi_data::{
     types::{
         ItemKind,
         artist_recs::{ARTIST_RECS_SHOWN, ArtistRec, RecSources},
+        batch::BatchItem,
         paged_buffer::PageSlot,
     },
 };
@@ -15,7 +16,7 @@ use crate::{
     Nokkvi, View,
     app_message::{ArtworkMessage, FindMessage, Message, NavigationMessage},
     state::CENTRE_SETTLE,
-    update::{ArtistsTarget, PagedLoad, Reload},
+    update::{ArtistsTarget, PagedLoad, Reload, components::RowItems},
     views::{self, ArtistsAction, ArtistsMessage, HasCommonAction},
     widgets,
 };
@@ -782,68 +783,24 @@ impl Nokkvi {
 
         match action {
             ArtistsAction::PlayArtist(artist_id_str, force) => {
-                // Browsing panel: redirect play → add to queue (insert at
-                // drag-drop position when one is pending, else append). An
-                // add, so it runs before the play prologue.
-                let id_ref = artist_id_str.as_str();
-                if let Some(task) = self.redirect_play_to_queue_in_browsing_panel(
-                    crate::View::Artists,
-                    |app| {
-                        app.add_entity_to_queue_task(
-                            &app.library.artists,
-                            id_ref,
-                            "artist",
-                            |a| a.id.clone(),
-                            |a| a.name.clone(),
-                            |shell, id| async move { shell.add_artist_to_queue(&id).await },
-                        )
-                    },
-                    |app, pos| {
-                        app.insert_entity_to_queue_at_position_task(
-                            &app.library.artists,
-                            id_ref,
-                            "artist",
-                            pos,
-                            |a| a.id.clone(),
-                            |a| a.name.clone(),
-                            |shell, id, position| async move {
-                                shell.insert_artist_at_position(&id, position).await
-                            },
-                        )
-                    },
-                ) {
-                    return task;
-                }
-                // Each branch runs its own play prologue once it has a row to
-                // play: Append and Play only guards (it keeps the queue and
-                // anything still filling it); `play_entity_task` guards and
-                // enters a new playback context.
-                // AppendAndPlay: append artist songs to queue and start playing
-                use nokkvi_data::types::player_settings::EnterBehavior;
-                if self.settings.enter_behavior == EnterBehavior::AppendAndPlay
-                    && let Ok(index) = artist_id_str.parse::<usize>()
-                    && let Some(artist) = self.library.artists.get(index)
-                {
-                    let id = artist.id.clone();
-                    let name = artist.name.clone();
-                    let shuffle = self.activate_shuffle_directive(force, false);
-                    self.guard_play_action();
-                    self.clear_active_playlist();
-                    return self.shell_fire_and_forget_task(
-                        move |shell| async move { shell.add_artist_and_play(&id, shuffle).await },
-                        format!("Playing '{name}'"),
-                        "append artist and play",
-                    );
-                }
-                // PlayAll / PlaySingle: replace queue with artist (PlaySingle = PlayAll for artists)
-                let shuffle = self.activate_shuffle_directive(force, false);
-                return self.play_entity_task(
-                    |app| &app.library.artists,
-                    &artist_id_str,
-                    "artist",
-                    |a| a.id.clone(),
-                    move |shell, id| async move { shell.play_artist(&id, shuffle).await },
-                );
+                let Some(artist) = artist_id_str
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|index| self.library.artists.get(index))
+                else {
+                    return Task::none();
+                };
+                let artist_id = artist.id.clone();
+                let items =
+                    RowItems::row(BatchItem::Artist(artist.id.clone()), artist.name.clone());
+                return self.activate_row_task(View::Artists, items, force, move |app, _| {
+                    let shuffle = app.activate_shuffle_directive(force, false);
+                    app.queue_play_task(
+                        move |shell| async move { shell.play_artist(&artist_id, shuffle).await },
+                        || Message::Navigation(NavigationMessage::QueueAfterPlay),
+                        "Failed to play artist".into(),
+                    )
+                });
             }
             ArtistsAction::PlayBatch(payload, force) => {
                 self.artists_page
@@ -863,26 +820,20 @@ impl Nokkvi {
                 return self.add_or_insert_batch_to_queue_task(payload);
             }
             ArtistsAction::PlayAlbum(album_id, force) => {
-                // Browsing panel: redirect play → add to queue, before the
-                // play prologue since it is an add.
-                if self.library_play_adds_to_queue(crate::View::Artists) {
-                    let name = self
-                        .artists_page
-                        .expanded_albums()
-                        .find(|a| a.id == album_id)
-                        .map_or_else(|| "album".to_string(), |a| a.name.clone());
-                    return self.shell_fire_and_forget_task(
-                        move |shell| async move { shell.add_album_to_queue(&album_id).await },
-                        format!("Added '{name}' to queue"),
-                        "add album to queue",
-                    );
-                }
-                let shuffle = self.activate_shuffle_directive(force, false);
-                return self.queue_play_task(
-                    move |shell| async move { shell.play_album(&album_id, shuffle).await },
-                    || Message::Navigation(NavigationMessage::QueueAfterPlay),
-                    "Failed to play album".into(),
-                );
+                let name = self
+                    .artists_page
+                    .expanded_albums()
+                    .find(|a| a.id == album_id)
+                    .map_or_else(|| "album".to_string(), |a| a.name.clone());
+                let items = RowItems::row(BatchItem::Album(album_id.clone()), name);
+                return self.activate_row_task(View::Artists, items, force, move |app, _| {
+                    let shuffle = app.activate_shuffle_directive(force, false);
+                    app.queue_play_task(
+                        move |shell| async move { shell.play_album(&album_id, shuffle).await },
+                        || Message::Navigation(NavigationMessage::QueueAfterPlay),
+                        "Failed to play album".into(),
+                    )
+                });
             }
 
             ArtistsAction::ExpandArtist(artist_id) => {

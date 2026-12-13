@@ -21,6 +21,11 @@ All notable changes to this project will be documented in this file.
 - Clicking an artist, album or genre in the playlist editor selects the row instead of opening Get Info for the first song.
 - Albums with more than 500 tracks, such as Navidrome's [Unknown Album], open, play and queue in full.
 - A redirect from Last.fm or ListenBrainz can no longer send your radio scrobbling session key to another host.
+- Under Append & Play, Enter on a track under an album or playlist adds that track and plays it instead of replacing the queue.
+- Under Append & Play, Enter on an album under an artist or genre adds that album and starts it.
+- Under Append & Play, Enter on ticked rows or an artist's release-type header adds them and plays the first.
+- Under Append & Play, Enter on a Harbour item, shelf or Random pick adds it and plays it.
+- An Append & Play that fails while a station plays gives the station's controls back, as a failed Play All does.
 
 ### Removed
 

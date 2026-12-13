@@ -3,18 +3,150 @@
 use iced::Task;
 use nokkvi_data::{
     backend::songs::SongUIViewData,
-    types::{ItemKind, OneShotShuffle, library_query::LibraryQuery, paged_buffer::PageSlot},
+    types::{
+        ItemKind, OneShotShuffle, batch::BatchItem, library_query::LibraryQuery,
+        paged_buffer::PageSlot,
+    },
 };
 use tracing::debug;
 
 use crate::{
     Nokkvi, View,
     app_message::{ArtworkMessage, Message, MiniArt, NavigationMessage},
-    update::{PagedLoad, Reload, SongsTarget},
+    update::{
+        PagedLoad, Reload, SongsTarget,
+        components::{ReplaceWith, RowItems},
+    },
     views::{self, HasCommonAction, SongsAction},
 };
 
 impl Nokkvi {
+    /// Play Single on a Songs row: replace the queue with the song alone.
+    fn play_single_song(&mut self, index: usize) -> Task<Message> {
+        let Some(song) = self.library.songs.get(index) else {
+            return Task::none();
+        };
+        let song: nokkvi_data::types::song::Song = song.clone().into();
+        self.queue_play_task(
+            move |shell| async move { shell.play_songs(vec![song], 0, OneShotShuffle::None).await },
+            || Message::Navigation(NavigationMessage::QueueAfterPlay),
+            "Failed to play song".into(),
+        )
+    }
+
+    /// Play All on a Songs row: replace the queue with the whole list, from
+    /// the pressed song. The loaded rows play at once and the rest of the
+    /// list follows page by page (the progressive load); a shuffled play
+    /// with rows still unloaded fetches the whole list first, so the shuffle
+    /// covers all of it.
+    fn play_songs_list_from(&mut self, index: usize, force: bool) -> Task<Message> {
+        // Play the list already on screen: a re-fetch would come back in
+        // another order under the Random sort and start the wrong song.
+        // Capture pagination state for progressive queue building
+        let loaded_count = self.library.songs.loaded_count();
+        let total_count = self.library.songs.total_count();
+        let needs_more = loaded_count < total_count;
+
+        // Capture sort/search params for fetching remaining pages
+        let sort_mode =
+            views::SongsPage::sort_mode_to_api_string(self.songs_page.common.current_sort_mode)
+                .to_string();
+        let sort_order = if self.songs_page.common.sort_ascending {
+            "ASC".to_string()
+        } else {
+            "DESC".to_string()
+        };
+        let search_query = if self.songs_page.common.search_query.is_empty() {
+            None
+        } else {
+            Some(self.songs_page.common.search_query.clone())
+        };
+
+        let shuffle = self.activate_shuffle_directive(force, false);
+
+        // Resolve-full (Q3): shuffling the whole Songs view fetches
+        // the COMPLETE filtered list in one request, then shuffles it,
+        // so the queue is a uniform shuffle of the entire library —
+        // not just the loaded buffer. A single (un-paged) request keeps
+        // a "random" server sort internally consistent (no dup/gap from
+        // re-randomized pages). Only needed when not everything is
+        // loaded yet; otherwise Phase 1 below already has the full set.
+        if shuffle.shuffles() && needs_more {
+            // This branch always returns, so the Phase-2 consumers
+            // below are unreachable here — move the sort/search
+            // originals into the closure instead of cloning.
+            // Preserve the active library filter (e.g. arrived via
+            // NavigateAndFilter) so the full-resolve shuffles the
+            // FILTERED population, not the whole library.
+            let filter = self.songs_page.common.active_filter.clone();
+            return self.queue_play_task(
+                move |shell| async move {
+                    let library_ids = shell.active_library_ids_vec();
+                    let all = shell
+                        .songs()
+                        .load_raw_songs_page_with_libraries(
+                            &LibraryQuery {
+                                sort_mode: &sort_mode,
+                                sort_order: &sort_order,
+                                search_query: search_query.as_deref(),
+                                filter: filter.as_ref(),
+                                library_ids: &library_ids,
+                            },
+                            0,
+                            total_count,
+                        )
+                        .await?;
+                    shell.play_songs(all, 0, OneShotShuffle::Full).await
+                },
+                || Message::Navigation(NavigationMessage::QueueAfterPlay),
+                "Failed to shuffle songs".into(),
+            );
+        }
+
+        // Phase 1: Play immediately with the loaded buffer. When
+        // shuffling with everything already loaded, this shuffles the
+        // full set; Phase 2 stays suppressed under shuffle.
+        let songs: Vec<nokkvi_data::types::song::Song> = self
+            .library
+            .songs
+            .iter()
+            .cloned()
+            .map(|ui| ui.into())
+            .collect();
+        let play_task = self.queue_play_task(
+            move |shell| async move { shell.play_songs(songs, index, shuffle).await },
+            || Message::Navigation(NavigationMessage::QueueAfterPlay),
+            "Failed to play song".into(),
+        );
+
+        // Phase 2: Background-fetch remaining pages and append to queue.
+        // Only the non-shuffle path reaches here — shuffle + needs_more
+        // already took the resolve-full branch above.
+        if needs_more && !shuffle.shuffles() {
+            // Show "X of Y songs" in the queue header; the
+            // generation bump stops any stale chain.
+            let generation = self.library.start_progressive_queue_load(total_count);
+
+            debug!(
+                "📄 Progressive queue: will fetch {} remaining songs in background (generation={})",
+                total_count - loaded_count,
+                generation
+            );
+            let first_page = Task::done(Message::ProgressiveQueueAppendPage {
+                sort_mode,
+                sort_order,
+                search_query,
+                filter: self.songs_page.common.active_filter.clone(),
+                offset: loaded_count,
+                total_count,
+                generation,
+            });
+            return Task::batch(vec![play_task, first_page]);
+        }
+
+        play_task
+    }
+
     /// Per-entity fetch closure for `Nokkvi::load_paged::<SongsTarget>`.
     ///
     /// The shared invariant body (page_size, defensive gate, `PaginatedFetch`,
@@ -147,188 +279,24 @@ impl Nokkvi {
 
         match action {
             SongsAction::PlaySongFromIndex(index, force) => {
-                // Browsing panel: redirect play → add to queue (insert at
-                // drag-drop position when one is pending, else append). An
-                // add, so it runs before the play prologue.
-                if self.library_play_adds_to_queue(View::Songs) {
-                    let Some(song_view) = self.library.songs.get(index) else {
-                        return Task::none();
-                    };
-                    let title = song_view.title.clone();
-                    let song: nokkvi_data::types::song::Song = song_view.clone().into();
-                    let song_for_add = song.clone();
-                    let title_for_add = title.clone();
-                    return self
-                        .redirect_play_to_queue_in_browsing_panel(
-                            View::Songs,
-                            move |app| {
-                                app.shell_fire_and_forget_task(
-                                    move |shell| async move {
-                                        shell.add_song_to_queue(song_for_add).await
-                                    },
-                                    format!("Added '{title_for_add}' to queue"),
-                                    "add song to queue",
-                                )
-                            },
-                            move |app, pos| {
-                                app.shell_fire_and_forget_task(
-                                    move |shell| async move {
-                                        shell.insert_song_at_position(song, pos).await
-                                    },
-                                    format!("Inserted '{title}' at position {}", pos + 1),
-                                    "insert song to queue",
-                                )
-                            },
-                        )
-                        .unwrap_or_else(Task::none);
-                }
-                // Every branch plays. Append and Play keeps the queue and
-                // anything still filling it, so it only guards; the replacing
-                // branches run the whole prologue inside `queue_play_task`. A
-                // stale index plays nothing, so it must not leave radio mode.
-                if let Some(song) = self.library.songs.get(index) {
-                    debug!(" Playing song from index: {} - {}", song.title, song.artist);
-
-                    use nokkvi_data::types::player_settings::EnterBehavior;
-                    match self.settings.enter_behavior {
-                        EnterBehavior::PlaySingle => {
-                            // Replace queue with just this song
-                            let song: nokkvi_data::types::song::Song = song.clone().into();
-                            return self.queue_play_task(
-                                move |shell| async move {
-                                    shell.play_songs(vec![song], 0, OneShotShuffle::None).await
-                                },
-                                || Message::Navigation(NavigationMessage::QueueAfterPlay),
-                                "Failed to play song".into(),
-                            );
-                        }
-                        EnterBehavior::AppendAndPlay => {
-                            // Append to existing queue and start playing
-                            let song: nokkvi_data::types::song::Song = song.clone().into();
-                            let title = song.title.clone();
-                            self.guard_play_action();
-                            self.clear_active_playlist();
-                            return self.shell_fire_and_forget_task(
-                                move |shell| async move { shell.add_song_and_play(song).await },
-                                format!("Playing '{title}'"),
-                                "append and play song",
-                            );
-                        }
-                        EnterBehavior::PlayAll => {
-                            // Current behavior: replace queue with all songs
-                            // CRITICAL FIX: Use the already-displayed songs list directly.
-                            // Re-fetching would return a different random order for "random" sort mode,
-                            // causing the wrong song to play. Convert SongUIViewData -> Song.
-                            // Capture pagination state for progressive queue building
-                            let loaded_count = self.library.songs.loaded_count();
-                            let total_count = self.library.songs.total_count();
-                            let needs_more = loaded_count < total_count;
-
-                            // Capture sort/search params for fetching remaining pages
-                            let sort_mode = views::SongsPage::sort_mode_to_api_string(
-                                self.songs_page.common.current_sort_mode,
-                            )
-                            .to_string();
-                            let sort_order = if self.songs_page.common.sort_ascending {
-                                "ASC".to_string()
-                            } else {
-                                "DESC".to_string()
-                            };
-                            let search_query = if self.songs_page.common.search_query.is_empty() {
-                                None
-                            } else {
-                                Some(self.songs_page.common.search_query.clone())
-                            };
-
-                            let shuffle = self.activate_shuffle_directive(force, false);
-
-                            // Resolve-full (Q3): shuffling the whole Songs view fetches
-                            // the COMPLETE filtered list in one request, then shuffles it,
-                            // so the queue is a uniform shuffle of the entire library —
-                            // not just the loaded buffer. A single (un-paged) request keeps
-                            // a "random" server sort internally consistent (no dup/gap from
-                            // re-randomized pages). Only needed when not everything is
-                            // loaded yet; otherwise Phase 1 below already has the full set.
-                            if shuffle.shuffles() && needs_more {
-                                // This branch always returns, so the Phase-2 consumers
-                                // below are unreachable here — move the sort/search
-                                // originals into the closure instead of cloning.
-                                // Preserve the active library filter (e.g. arrived via
-                                // NavigateAndFilter) so the full-resolve shuffles the
-                                // FILTERED population, not the whole library.
-                                let filter = self.songs_page.common.active_filter.clone();
-                                return self.queue_play_task(
-                                    move |shell| async move {
-                                        let library_ids = shell.active_library_ids_vec();
-                                        let all = shell
-                                            .songs()
-                                            .load_raw_songs_page_with_libraries(
-                                                &LibraryQuery {
-                                                    sort_mode: &sort_mode,
-                                                    sort_order: &sort_order,
-                                                    search_query: search_query.as_deref(),
-                                                    filter: filter.as_ref(),
-                                                    library_ids: &library_ids,
-                                                },
-                                                0,
-                                                total_count,
-                                            )
-                                            .await?;
-                                        shell.play_songs(all, 0, OneShotShuffle::Full).await
-                                    },
-                                    || Message::Navigation(NavigationMessage::QueueAfterPlay),
-                                    "Failed to shuffle songs".into(),
-                                );
-                            }
-
-                            // Phase 1: Play immediately with the loaded buffer. When
-                            // shuffling with everything already loaded, this shuffles the
-                            // full set; Phase 2 stays suppressed under shuffle.
-                            let songs: Vec<nokkvi_data::types::song::Song> = self
-                                .library
-                                .songs
-                                .iter()
-                                .cloned()
-                                .map(|ui| ui.into())
-                                .collect();
-                            let play_task = self.queue_play_task(
-                                move |shell| async move {
-                                    shell.play_songs(songs, index, shuffle).await
-                                },
-                                || Message::Navigation(NavigationMessage::QueueAfterPlay),
-                                "Failed to play song".into(),
-                            );
-
-                            // Phase 2: Background-fetch remaining pages and append to queue.
-                            // Only the non-shuffle path reaches here — shuffle + needs_more
-                            // already took the resolve-full branch above.
-                            if needs_more && !shuffle.shuffles() {
-                                // Show "X of Y songs" in the queue header; the
-                                // generation bump stops any stale chain.
-                                let generation =
-                                    self.library.start_progressive_queue_load(total_count);
-
-                                debug!(
-                                    "📄 Progressive queue: will fetch {} remaining songs in background (generation={})",
-                                    total_count - loaded_count,
-                                    generation
-                                );
-                                let first_page = Task::done(Message::ProgressiveQueueAppendPage {
-                                    sort_mode,
-                                    sort_order,
-                                    search_query,
-                                    filter: self.songs_page.common.active_filter.clone(),
-                                    offset: loaded_count,
-                                    total_count,
-                                    generation,
-                                });
-                                return Task::batch(vec![play_task, first_page]);
-                            }
-
-                            return play_task;
-                        }
-                    }
-                }
+                // A stale index plays nothing, so it must not leave radio mode.
+                let Some(song) = self.library.songs.get(index) else {
+                    return Task::none();
+                };
+                debug!(" Playing song from index: {} - {}", song.title, song.artist);
+                let items = RowItems::row(
+                    BatchItem::Song(Box::new(song.clone().into())),
+                    song.title.clone(),
+                );
+                return self.activate_row_task(
+                    View::Songs,
+                    items,
+                    force,
+                    move |app, with| match with {
+                        ReplaceWith::Single => app.play_single_song(index),
+                        ReplaceWith::All => app.play_songs_list_from(index, force),
+                    },
+                );
             }
             SongsAction::AddBatchToQueue(payload) => {
                 return self.add_or_insert_batch_to_queue_task(payload);

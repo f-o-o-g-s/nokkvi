@@ -11,18 +11,24 @@ pub const AUTOHIDE_TOOLBAR_HEIGHT_MIN: u32 = 4;
 pub const AUTOHIDE_TOOLBAR_HEIGHT_MAX: u32 = 24;
 
 define_labeled_enum! {
-    /// What happens when pressing Enter on a song in the Songs view.
+    /// What Enter or a click on a library row does (General → Enter / Click
+    /// Behavior). Every row kind reads it through the UI's one row route
+    /// (`Nokkvi::activate_row_task`).
     ///
     /// Serializes to snake_case strings for redb storage.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
     pub enum EnterBehavior {
-        /// Replace queue with all songs in the current view, play from selected index
+        /// Replace the queue: the Songs view queues its whole list and starts at
+        /// the pressed song; any other row plays its entity (an album from the
+        /// pressed track).
         #[default]
         PlayAll { label: "Play All", wire: "play_all" },
-        /// Replace queue with just the selected song
+        /// Replace the queue: the Songs view queues the pressed song alone; any
+        /// other row plays as Play All does.
         PlaySingle { label: "Play Single", wire: "play_single" },
-        /// Append the selected song to the existing queue and start playing it
+        /// Keep the queue, append the pressed row (a track, an album, the
+        /// selection) and play the first song it added.
         AppendAndPlay { label: "Append & Play", wire: "append_and_play" },
     }
 }
