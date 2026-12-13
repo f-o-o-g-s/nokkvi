@@ -271,53 +271,64 @@ fn setting_value_to_toml(value: &SettingValue) -> Item {
 
 /// Reset all `[visualizer]` settings to defaults while preserving user color
 /// palettes (`bars.dark`, `bars.light`, `lines.dark`, `lines.light`).
-///
-/// Serializes the default `VisualizerConfig`, strips color sub-tables from the
-/// defaults, then merges the remaining keys into the user's existing config.
 pub(crate) fn reset_visualizer_defaults_preserving_colors() -> Result<()> {
-    let default_config = crate::visualizer_config::VisualizerConfig::default();
-    let toml_str = toml::to_string_pretty(&default_config)
-        .context("Failed to serialize default VisualizerConfig")?;
-
     let config_path =
         nokkvi_data::utils::paths::get_config_path().context("Failed to get config path")?;
-    edit_config_doc(&config_path, |doc| {
-        // Build a default [visualizer] table, then strip color sub-tables
-        // so the user's existing dark/light color palettes are preserved.
-        let mut default_doc: DocumentMut = format!("[visualizer]\n{toml_str}")
+    edit_config_doc(&config_path, reset_visualizer_doc)
+}
+
+/// The document half of [`reset_visualizer_defaults_preserving_colors`]: every
+/// setting the section names goes back to its default where it stands, so the
+/// comments, the order and whatever nokkvi doesn't know (the color palettes)
+/// stay. A setting it doesn't name is at its default already.
+fn reset_visualizer_doc(doc: &mut DocumentMut) -> Result<()> {
+    let defaults: DocumentMut =
+        toml::to_string_pretty(&crate::visualizer_config::VisualizerConfig::default())
+            .context("Failed to serialize default VisualizerConfig")?
             .parse()
             .context("Failed to parse default visualizer TOML")?;
 
-        if let Some(viz) = default_doc.get_mut("visualizer") {
-            for section in ["bars", "lines"] {
-                if let Some(s) = viz.get_mut(section)
-                    && let Some(tbl) = s.as_table_like_mut()
-                {
-                    tbl.remove("dark");
-                    tbl.remove("light");
+    if let Some(section) = doc.get_mut("visualizer") {
+        if let Some(table) = section.as_table_like_mut() {
+            reset_to_defaults(table, defaults.as_table());
+        } else {
+            // Not a section at all: without it every setting is its default.
+            doc.remove("visualizer");
+        }
+    }
+    Ok(())
+}
+
+/// Put every key of `table` that `defaults` knows back to the value there,
+/// through the sub-tables. A key that holds a table where a value belongs, or
+/// the other way round, goes: an absent key reads as its default.
+fn reset_to_defaults(table: &mut dyn toml_edit::TableLike, defaults: &toml_edit::Table) {
+    for (key, default) in defaults {
+        let Some(item) = table.get_mut(key) else {
+            continue;
+        };
+        match (default, item.is_table_like()) {
+            (Item::Table(default), true) => {
+                if let Some(inner) = item.as_table_like_mut() {
+                    reset_to_defaults(inner, default);
                 }
             }
-        }
-
-        // Merge default values into existing doc, preserving colors.
-        if let Some(default_viz) = default_doc.get("visualizer")
-            && let Some(default_tbl) = default_viz.as_table()
-        {
-            // Ensure [visualizer] exists in the user's config
-            if doc.get("visualizer").is_none() {
-                doc.insert("visualizer", Item::Table(toml_edit::Table::new()));
-            }
-            if let Some(user_viz) = doc.get_mut("visualizer")
-                && let Some(user_tbl) = user_viz.as_table_like_mut()
-            {
-                for (key, value) in default_tbl.iter() {
-                    user_tbl.insert(key, value.clone());
+            (Item::Value(default), false) => {
+                let mut value = default.clone();
+                if let Some(old) = item.as_value() {
+                    // The space and the comment around the old value.
+                    *value.decor_mut() = old.decor().clone();
                 }
+                *item = Item::Value(value);
+            }
+            (Item::Table(_), false)
+            | (Item::Value(_), true)
+            // The serialized defaults hold neither of these.
+            | (Item::ArrayOfTables(_) | Item::None, _) => {
+                table.remove(key);
             }
         }
-
-        Ok(())
-    })
+    }
 }
 
 /// Write full `[visualizer]` section to config.toml,
@@ -1121,5 +1132,135 @@ trails = 0.6
             Some(0.6),
             "the per-mode visualizer.bars.trails must survive, got:\n{stripped}"
         );
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    //  Restore Defaults ([visualizer])
+    // ══════════════════════════════════════════════════════════════════
+
+    /// The `[visualizer]` config `doc` holds, as the app reads it back.
+    fn visualizer_in(doc: &DocumentMut) -> crate::visualizer_config::VisualizerConfig {
+        let value: toml::Value = toml::from_str(&doc.to_string()).unwrap();
+        value["visualizer"].clone().try_into().unwrap()
+    }
+
+    /// The default `[visualizer]` section with every value in it swapped for
+    /// one that is no default.
+    fn visualizer_with_nothing_at_its_default() -> DocumentMut {
+        fn change(table: &mut dyn toml_edit::TableLike) {
+            for (_, item) in table.iter_mut() {
+                if let Some(inner) = item.as_table_like_mut() {
+                    change(inner);
+                } else {
+                    *item = toml_edit::value("changed");
+                }
+            }
+        }
+        let defaults = crate::visualizer_config::VisualizerConfig::default();
+        let mut section: DocumentMut = toml::to_string_pretty(&defaults).unwrap().parse().unwrap();
+        change(section.as_table_mut());
+        let mut doc = DocumentMut::new();
+        doc.insert("visualizer", Item::Table(section.as_table().clone()));
+        doc.to_string().parse().unwrap()
+    }
+
+    /// The button says every visualizer setting goes back: the per-mode
+    /// tables (bars, lines, scope, milkdrop) as well as the general keys.
+    #[test]
+    fn restore_defaults_resets_every_mode() {
+        let mut doc = visualizer_with_nothing_at_its_default();
+
+        reset_visualizer_doc(&mut doc).unwrap();
+
+        assert!(!doc.to_string().contains("changed"), "still set:\n{doc}");
+        assert_eq!(
+            visualizer_in(&doc),
+            crate::visualizer_config::VisualizerConfig::default()
+        );
+    }
+
+    #[test]
+    fn restore_defaults_keeps_colors_comments_and_other_sections() {
+        let mut doc: DocumentMut = "\
+[settings]
+volume = 1
+
+# my look
+[visualizer]
+# how much it bounces
+monstercat = 0.0
+
+[visualizer.bars]
+# wide ones
+bar_width_max = 40
+
+[visualizer.bars.dark]
+border_color = \"#1d2021\"
+
+[visualizer.lines.light]
+border_color = \"#fbf1c7\"
+
+[radio_scrobble]
+lastfm_username = \"me\"
+"
+        .parse()
+        .unwrap();
+
+        reset_visualizer_doc(&mut doc).unwrap();
+
+        let defaults = crate::visualizer_config::VisualizerConfig::default();
+        let expected = format!(
+            "\
+[settings]
+volume = 1
+
+# my look
+[visualizer]
+# how much it bounces
+monstercat = {:?}
+
+[visualizer.bars]
+# wide ones
+bar_width_max = {:?}
+
+[visualizer.bars.dark]
+border_color = \"#1d2021\"
+
+[visualizer.lines.light]
+border_color = \"#fbf1c7\"
+
+[radio_scrobble]
+lastfm_username = \"me\"
+",
+            defaults.monstercat, defaults.bars.bar_width_max
+        );
+        assert_eq!(doc.to_string(), expected);
+    }
+
+    /// `bars = 3` makes the whole section unreadable, so every setting in it
+    /// runs at its default already: the reset clears the bad value too.
+    #[test]
+    fn restore_defaults_clears_a_value_of_the_wrong_shape() {
+        for broken in ["[visualizer]\nbars = 3\n", "visualizer = 3\n"] {
+            let mut doc: DocumentMut = broken.parse().unwrap();
+
+            reset_visualizer_doc(&mut doc).unwrap();
+
+            assert!(!doc.to_string().contains('3'), "still there:\n{doc}");
+        }
+    }
+
+    /// A section written inline (`bars = { .. }`) resets and stays inline.
+    #[test]
+    fn restore_defaults_resets_an_inline_mode_table() {
+        let mut doc: DocumentMut = "[visualizer]\nbars = { bar_width_max = 40 }\n"
+            .parse()
+            .unwrap();
+
+        reset_visualizer_doc(&mut doc).unwrap();
+
+        let defaults = crate::visualizer_config::VisualizerConfig::default();
+        assert_eq!(visualizer_in(&doc), defaults);
+        assert_eq!(doc.to_string().lines().count(), 2, "{doc}");
     }
 }
