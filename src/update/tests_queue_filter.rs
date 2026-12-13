@@ -20,8 +20,8 @@ fn empty_filter_returns_all() {
 
     let filtered = app.filter_queue_songs();
     assert_eq!(filtered.len(), 3, "empty query should return all songs");
-    // Cow::Borrowed when no filter is active
-    assert!(matches!(filtered, std::borrow::Cow::Borrowed(_)));
+    // Every row, borrowed, when no filter is active
+    assert!(!filtered.is_filtered());
 }
 
 #[test]
@@ -37,8 +37,14 @@ fn filter_returns_subset_matching_query() {
 
     let filtered = app.filter_queue_songs();
     assert_eq!(filtered.len(), 2, "only Rock songs should match");
-    assert_eq!(filtered[0].title, "Rock Anthem");
-    assert_eq!(filtered[1].title, "Rock Ballad");
+    assert_eq!(filtered.get(0).unwrap().title, "Rock Anthem");
+    assert_eq!(filtered.get(1).unwrap().title, "Rock Ballad");
+    // The matches are the queue's own rows, borrowed: the view rebuilds at
+    // the display's rate, and a copy per match cost 6 ms a frame at 20k rows.
+    assert!(std::ptr::eq(
+        filtered.get(1).unwrap(),
+        &app.library.queue_songs[2]
+    ));
 }
 
 #[test]
@@ -54,10 +60,10 @@ fn filtered_index_maps_to_correct_unfiltered_song() {
     app.queue_page.common.search_query = "Rock".to_string();
 
     let filtered = app.filter_queue_songs();
-    // filtered[0] = "Rock Song 1" (s2, unfiltered index 1)
-    // filtered[1] = "Rock Song 2" (s4, unfiltered index 3)
-    assert_eq!(filtered[0].id, "s2");
-    assert_eq!(filtered[1].id, "s4");
+    // filtered.get(0).unwrap() = "Rock Song 1" (s2, unfiltered index 1)
+    // filtered.get(1).unwrap() = "Rock Song 2" (s4, unfiltered index 3)
+    assert_eq!(filtered.get(0).unwrap().id, "s2");
+    assert_eq!(filtered.get(1).unwrap().id, "s4");
 }
 
 #[test]
@@ -69,7 +75,7 @@ fn star_filtered_song_targets_correct_unfiltered_entry() {
         make_queue_song("s3", "Beta Bop", "C", "Album"),
     ];
 
-    // Star "s2" (which would be filtered[0] if query="Beta")
+    // Star "s2" (which would be filtered.get(0).unwrap() if query="Beta")
     let _ = app.handle_song_starred_status_updated("s2".to_string(), true);
     assert!(app.library.queue_songs[1].starred, "s2 should be starred");
     assert!(
@@ -113,5 +119,53 @@ fn case_insensitive_filter() {
 
     let filtered = app.filter_queue_songs();
     assert_eq!(filtered.len(), 1, "filter should be case-insensitive");
-    assert_eq!(filtered[0].id, "s1");
+    assert_eq!(filtered.get(0).unwrap().id, "s1");
+}
+
+/// Under a search the view draws, and a row menu acts on, the same row at a
+/// slot: both read `filter_queue_songs`' match rule and order (the view's
+/// borrowed rows, `handle_queue`'s kept positions). Removing shown row 1
+/// takes the row the view drew there, and the rows the view shows next are
+/// the search's other match.
+#[test]
+fn a_search_removal_takes_the_row_the_view_draws_at_that_slot() {
+    use crate::{
+        views::{QueueMessage, queue::QueueContextEntry},
+        widgets::base_slot_list_layout::ArtworkBleed,
+    };
+
+    let mut app = test_app();
+    app.library.queue_songs = vec![
+        make_queue_song_full("s1", "Pop Song", "A", "Album", 1, 180, "Pop"),
+        make_queue_song_full("s2", "Rock Song 1", "B", "Album", 2, 180, "Rock"),
+        make_queue_song_full("s3", "Jazz Song", "C", "Album", 3, 180, "Jazz"),
+        make_queue_song_full("s4", "Rock Song 2", "D", "Album", 4, 180, "Rock"),
+    ];
+    app.queue_page.common.search_query = "rock".to_string();
+    let drawn = app
+        .build_queue_view_data(ArtworkBleed::NONE)
+        .queue_songs
+        .get(1)
+        .map(|row| row.id.clone());
+    assert_eq!(drawn.as_deref(), Some("s4"));
+
+    let _ = app.handle_queue(QueueMessage::ContextMenuAction(
+        1,
+        QueueContextEntry::RemoveFromQueue,
+    ));
+
+    let left: Vec<&str> = app
+        .library
+        .queue_songs
+        .iter()
+        .map(|s| s.id.as_str())
+        .collect();
+    assert_eq!(left, ["s1", "s2", "s3"], "the drawn row went, and only it");
+    let shown: Vec<String> = app
+        .build_queue_view_data(ArtworkBleed::NONE)
+        .queue_songs
+        .iter()
+        .map(|row| row.id.clone())
+        .collect();
+    assert_eq!(shown, ["s2"]);
 }

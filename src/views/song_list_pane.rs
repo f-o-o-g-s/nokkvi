@@ -21,7 +21,10 @@ use iced::{
     Alignment, Element, Length, Widget as _,
     widget::{Row, column, container},
 };
-use nokkvi_data::{backend::queue::QueueSongUIViewData, utils::noun::Noun};
+use nokkvi_data::{
+    backend::queue::QueueSongUIViewData,
+    utils::{noun::Noun, search::ShownRows},
+};
 
 use super::queue::{QueueColumnVisibility, QueueSortMode};
 use crate::widgets::{
@@ -132,7 +135,8 @@ pub(crate) enum SongRowLink {
 /// `'a` borrow from `QueueViewData<'a>`, so this is the existing contract.
 pub(crate) struct SongListPaneParams<'a, 'b> {
     pub slot_list: &'b SlotListView,
-    pub songs: &'b [QueueSongUIViewData],
+    /// The rows the list shows (a client-side search's matches, borrowed).
+    pub songs: &'b ShownRows<'b, QueueSongUIViewData>,
     pub list_config: &'b SlotListConfig,
     pub drop_indicator_slot: Option<usize>,
     pub columns: QueueColumnVisibility,

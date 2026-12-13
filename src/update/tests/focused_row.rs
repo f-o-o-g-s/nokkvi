@@ -261,7 +261,7 @@ fn play_cold_start_takes_the_highlighted_row_of_the_searched_queue() {
     let _ = app.update(Message::Queue(QueueMessage::SlotList(
         SlotListPageMessage::SetOffset(3, iced::keyboard::Modifiers::default()),
     )));
-    let shown = app.filter_queue_songs()[3].clone();
+    let shown = app.filter_queue_songs().get(3).unwrap().clone();
     assert_eq!(shown.title, "Song 12", "row 3 of the search results");
 
     assert_eq!(app.cold_start_entry_id(), Some(shown.entry_id));

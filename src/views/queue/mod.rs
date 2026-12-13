@@ -110,7 +110,7 @@ super::define_view_columns! {
 
 /// View data passed from root (read-only)
 pub struct QueueViewData<'a> {
-    pub queue_songs: std::borrow::Cow<'a, [QueueSongUIViewData]>,
+    pub queue_songs: nokkvi_data::utils::search::ShownRows<'a, QueueSongUIViewData>,
     pub album_art: &'a std::collections::HashMap<String, iced::widget::image::Handle>,
     /// Blurred stand-ins for album covers on their way, wherever nokkvi holds
     /// the album's row (`ArtworkState::placeholders`).

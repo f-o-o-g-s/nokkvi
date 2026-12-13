@@ -14,7 +14,10 @@ use tracing::{debug, trace};
 use super::{QueueAction, QueueContextEntry, QueueMessage, QueuePage};
 use crate::{
     views::row_menu::{MenuRow, SongRow, row_action},
-    widgets::{SlotListPageAction, context_menu::LibraryContextEntry, drag_column::DragEvent},
+    widgets::{
+        SlotListPageAction, context_menu::LibraryContextEntry, drag_column::DragEvent,
+        slot_list::SlotRows,
+    },
 };
 
 impl QueuePage {
@@ -29,13 +32,13 @@ impl QueuePage {
     fn take_context_entry_ids(
         &mut self,
         clicked_idx: usize,
-        queue_songs: &[QueueSongUIViewData],
+        queue_songs: &(impl SlotRows<QueueSongUIViewData> + ?Sized),
     ) -> Vec<u64> {
         let target_indices = self.common.evaluate_context_menu(clicked_idx);
         self.common.clear_multi_selection();
         target_indices
             .iter()
-            .filter_map(|&idx| queue_songs.get(idx).map(|s| s.entry_id))
+            .filter_map(|&idx| queue_songs.row(idx).map(|s| s.entry_id))
             .collect()
     }
 
@@ -46,15 +49,15 @@ impl QueuePage {
         &mut self,
         clicked_idx: usize,
         entry: LibraryContextEntry,
-        queue_songs: &[QueueSongUIViewData],
+        queue_songs: &(impl SlotRows<QueueSongUIViewData> + ?Sized),
     ) -> QueueAction {
         let targets = self.common.menu_targets(clicked_idx, entry);
-        let Some(song) = queue_songs.get(clicked_idx) else {
+        let Some(song) = queue_songs.row(clicked_idx) else {
             return QueueAction::None;
         };
         let targets: Vec<MenuRow<'_>> = targets
             .into_iter()
-            .filter_map(|i| queue_songs.get(i))
+            .filter_map(|i| queue_songs.row(i))
             .map(|song| MenuRow::Song(SongRow::Queued(song)))
             .collect();
         row_action(entry, MenuRow::Song(SongRow::Queued(song)), &targets)
@@ -65,9 +68,9 @@ impl QueuePage {
     pub fn update(
         &mut self,
         message: QueueMessage,
-        queue_songs: &[QueueSongUIViewData],
+        queue_songs: &(impl SlotRows<QueueSongUIViewData> + ?Sized),
     ) -> (Task<QueueMessage>, QueueAction) {
-        let total_items = queue_songs.len();
+        let total_items = queue_songs.row_count();
         match message {
             QueueMessage::SlotList(msg) => {
                 match self.common.handle(msg, total_items) {
@@ -148,7 +151,7 @@ impl QueuePage {
             QueueMessage::PushQueue => (Task::none(), QueueAction::PushQueue),
             QueueMessage::PullQueue => (Task::none(), QueueAction::PullQueue),
             QueueMessage::ClickSetRating(item_index, rating) => {
-                if let Some(song) = queue_songs.get(item_index) {
+                if let Some(song) = queue_songs.row(item_index) {
                     use nokkvi_data::utils::formatters::compute_rating_toggle;
                     let current = song.rating.unwrap_or(0) as usize;
                     let new_rating = compute_rating_toggle(current, rating);
@@ -161,7 +164,7 @@ impl QueuePage {
                 }
             }
             QueueMessage::ClickToggleStar(item_index) => {
-                if let Some(song) = queue_songs.get(item_index) {
+                if let Some(song) = queue_songs.row(item_index) {
                     (
                         Task::none(),
                         QueueAction::ToggleStar(song.id.clone(), !song.starred),
@@ -278,7 +281,7 @@ impl QueuePage {
                                     .slot_list
                                     .selected_indices
                                     .iter()
-                                    .filter_map(|&i| queue_songs.get(i).map(|s| s.entry_id))
+                                    .filter_map(|&i| queue_songs.row(i).map(|s| s.entry_id))
                                     .collect();
                                 self.drag_source = (!ids.is_empty()).then_some(ids);
                             } else {
@@ -286,7 +289,7 @@ impl QueuePage {
                                 // capture its identity.
                                 self.common.slot_list.set_selected(item_index, total_items);
                                 self.drag_source =
-                                    queue_songs.get(item_index).map(|s| vec![s.entry_id]);
+                                    queue_songs.row(item_index).map(|s| vec![s.entry_id]);
                             }
                         } else {
                             // Picked an empty/padding slot — nothing to drag.

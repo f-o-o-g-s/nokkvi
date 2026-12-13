@@ -541,7 +541,7 @@ impl Nokkvi {
         let gate = ArtworkGate::new(&self.artwork);
         let (queued, mut tasks) = queue_row_artwork_tasks(
             &editor.common.slot_list,
-            &editor.songs,
+            editor.songs.as_slice(),
             &gate,
             shell.albums().clone(),
             mode,

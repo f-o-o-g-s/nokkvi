@@ -879,7 +879,7 @@ impl QueuePage {
         let slot_list_content = song_list_pane(
             SongListPaneParams {
                 slot_list: &self.common.slot_list,
-                songs: queue_songs.as_ref(),
+                songs: &queue_songs,
                 list_config: &config,
                 drop_indicator_slot: data.drop_indicator_slot,
                 columns: column_visibility,

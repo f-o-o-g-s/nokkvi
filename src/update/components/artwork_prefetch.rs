@@ -31,7 +31,7 @@ use nokkvi_data::{
 use crate::{
     app_message::{ArtworkMessage, Message, MiniArt},
     state::ArtworkState,
-    widgets::SlotListView,
+    widgets::{SlotListView, slot_list::SlotRows},
 };
 
 /// The read side of the thumbnail dedup, borrowed from [`ArtworkState`] for
@@ -187,14 +187,14 @@ where
 /// so the gate is testable without an `AlbumsService`.
 pub(crate) fn plan_album_artwork_fetches<F, T>(
     slot_list: &SlotListView,
-    items: &[T],
+    items: &(impl SlotRows<T> + ?Sized),
     gate: &ArtworkGate<'_>,
     extract_id_url: F,
 ) -> Vec<(String, Option<String>, String)>
 where
     F: Fn(&T) -> (String, Option<String>, String),
 {
-    let total = items.len();
+    let total = items.row_count();
     if total == 0 {
         return Vec::new();
     }
@@ -203,7 +203,7 @@ where
 
     slot_list
         .prefetch_indices(total)
-        .filter_map(|idx| items.get(idx))
+        .filter_map(|idx| items.row(idx))
         .filter_map(|item| {
             let (id, updated_at, url) = extract_id_url(item);
             // Nothing to fetch for an empty id/URL (e.g. a queue song with no
@@ -340,14 +340,14 @@ where
 /// dispatch for this viewport, in prefetch order: the pure planning half.
 pub(crate) fn plan_song_artwork_fetches<T, F>(
     slot_list: &SlotListView,
-    songs: &[T],
+    songs: &(impl SlotRows<T> + ?Sized),
     gate: &ArtworkGate<'_>,
     cover_key: F,
 ) -> Vec<(String, Option<String>)>
 where
     F: Fn(&T) -> Option<(&str, Option<String>)>,
 {
-    let total = songs.len();
+    let total = songs.row_count();
     if total == 0 {
         return Vec::new();
     }
@@ -356,7 +356,7 @@ where
 
     slot_list
         .prefetch_indices(total)
-        .filter_map(|idx| songs.get(idx))
+        .filter_map(|idx| songs.row(idx))
         .filter_map(|song| {
             cover_key(song).and_then(|(id, updated_at)| {
                 let id = id.to_owned();
@@ -422,7 +422,7 @@ fn song_mini_tasks(
 /// `(queued_ids, tasks)` like the other planners.
 pub(crate) fn queue_row_artwork_tasks(
     slot_list: &SlotListView,
-    rows: &[QueueSongUIViewData],
+    rows: &(impl SlotRows<QueueSongUIViewData> + ?Sized),
     gate: &ArtworkGate<'_>,
     albums_vm: AlbumsService,
     mode: TrackArtwork,
@@ -470,7 +470,7 @@ pub(crate) struct QueueRowMinis {
 /// cover twice. Every version is [`passive_artwork_version`]'s `None`.
 pub(crate) fn plan_queue_row_minis(
     slot_list: &SlotListView,
-    rows: &[QueueSongUIViewData],
+    rows: &(impl SlotRows<QueueSongUIViewData> + ?Sized),
     gate: &ArtworkGate<'_>,
     mode: TrackArtwork,
 ) -> QueueRowMinis {

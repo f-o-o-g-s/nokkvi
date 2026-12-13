@@ -24,6 +24,54 @@ use crate::{
     widgets::{HoveredSlot, SlotListPageMessage, SlotListView},
 };
 
+/// The rows a slot list draws, read by position: a slice, or the rows a
+/// client-side search shows (`ShownRows`, borrowed). The slot list reads
+/// only how many there are and the one at an item index.
+pub trait SlotRows<T> {
+    fn row_count(&self) -> usize;
+    fn row(&self, index: usize) -> Option<&T>;
+}
+
+impl<T> SlotRows<T> for [T] {
+    fn row_count(&self) -> usize {
+        self.len()
+    }
+
+    fn row(&self, index: usize) -> Option<&T> {
+        self.get(index)
+    }
+}
+
+impl<T, const N: usize> SlotRows<T> for [T; N] {
+    fn row_count(&self) -> usize {
+        N
+    }
+
+    fn row(&self, index: usize) -> Option<&T> {
+        self.get(index)
+    }
+}
+
+impl<T> SlotRows<T> for Vec<T> {
+    fn row_count(&self) -> usize {
+        self.len()
+    }
+
+    fn row(&self, index: usize) -> Option<&T> {
+        self.get(index)
+    }
+}
+
+impl<T> SlotRows<T> for nokkvi_data::utils::search::ShownRows<'_, T> {
+    fn row_count(&self) -> usize {
+        self.len()
+    }
+
+    fn row(&self, index: usize) -> Option<&T> {
+        self.get(index)
+    }
+}
+
 /// Per-slot hover callbacks for `build_slot_list_slots`. Each slot is
 /// wrapped in a `mouse_area` that fires `on_enter` when the cursor crosses
 /// into the slot's rendered bounds, and `on_exit` when it leaves. The
@@ -1047,7 +1095,7 @@ pub(crate) fn slot_list_view_with_scroll<'a, T, Message: Clone + 'a>(
 )]
 pub(crate) fn slot_list_view_with_drag<'a, T, Message: Clone + 'a>(
     sl: &SlotListView,
-    items: &[T],
+    items: &(impl SlotRows<T> + ?Sized),
     config: &SlotListConfig,
     on_scroll_up: Message,
     on_scroll_down: Message,
@@ -1061,7 +1109,7 @@ pub(crate) fn slot_list_view_with_drag<'a, T, Message: Clone + 'a>(
 
     use crate::widgets::drag_column::DragColumn;
 
-    let total_items = items.len();
+    let total_items = items.row_count();
     let row_height = config.row_height();
     let slots = build_slot_list_slots(sl, items, config, &mut render_item, on_hover);
 
@@ -1147,13 +1195,13 @@ pub(crate) fn slot_list_view_with_drag<'a, T, Message: Clone + 'a>(
 /// instead of reconstructing slot positions from chrome constants.
 fn build_slot_list_slots<'a, T, Message: Clone + 'a>(
     sl: &SlotListView,
-    items: &[T],
+    items: &(impl SlotRows<T> + ?Sized),
     config: &SlotListConfig,
     render_item: &mut impl FnMut(&T, SlotListRowContext) -> Element<'a, Message>,
     on_hover: Option<SlotHoverCallback<'a, Message>>,
 ) -> Vec<Element<'a, Message>> {
     let row_height = config.row_height();
-    let total_items = items.len();
+    let total_items = items.row_count();
 
     // Dynamic center: adapts based on position in the list.
     // When fewer items than slots exist, center=0 so items pack to the top
@@ -1209,7 +1257,7 @@ fn build_slot_list_slots<'a, T, Message: Clone + 'a>(
         );
 
         let slot_content: Element<'a, Message> = if let Some(item_index) = item_index_opt {
-            if let Some(item) = items.get(item_index) {
+            if let Some(item) = items.row(item_index) {
                 let disable_fallback_center = config.modifiers.shift()
                     || config.modifiers.control()
                     || sl.selected_indices.len() > 1;

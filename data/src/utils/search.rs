@@ -51,28 +51,168 @@ pub fn build_searchable_lower<S: AsRef<str>>(parts: &[S]) -> String {
     out
 }
 
-/// Filter a collection of items based on a search query.
+/// The rows a client-filtered list shows: every row, or the ones a search
+/// matched, in list order, borrowed from the list itself.
 ///
-/// Lowercases the query once and then defers to `Searchable::matches_query`
-/// per item. Returns `Cow::Borrowed` when the query is empty (zero-cost
-/// passthrough), or `Cow::Owned` with the filtered results otherwise.
+/// A list that is filtered on the client (the Queue) builds this on every
+/// view rebuild, which runs at the display's rate while a visualizer or timed
+/// lyrics play, so a search costs one position per match and never a copy of
+/// a row. The slot indices a view hands out are indices into these rows;
+/// [`Self::get`] maps one back to its row.
+#[derive(Debug, Clone)]
+pub struct ShownRows<'a, T> {
+    rows: &'a [T],
+    /// The positions in `rows` of the rows a search matched, ascending;
+    /// `None` while no search is active (every row shows).
+    matched: Option<Cow<'a, [usize]>>,
+}
+
+impl<'a, T> ShownRows<'a, T> {
+    /// Every row of `rows`, as with no search.
+    #[must_use]
+    pub const fn all(rows: &'a [T]) -> Self {
+        Self {
+            rows,
+            matched: None,
+        }
+    }
+
+    /// The rows of `rows` at `matched` (ascending positions an earlier
+    /// [`shown_rows`] over the same rows gave, kept with
+    /// [`Self::into_positions`]), or every row for `None`.
+    #[must_use]
+    pub fn at_positions(rows: &'a [T], matched: Option<&'a [usize]>) -> Self {
+        Self {
+            rows,
+            matched: matched.map(Cow::Borrowed),
+        }
+    }
+
+    /// How many rows show.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.matched.as_ref().map_or(self.rows.len(), |m| m.len())
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Whether a search is active, so the rows shown are its matches.
+    #[must_use]
+    pub const fn is_filtered(&self) -> bool {
+        self.matched.is_some()
+    }
+
+    /// The row shown at `index` (a slot index of the view).
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<&'a T> {
+        match &self.matched {
+            None => self.rows.get(index),
+            Some(matched) => matched.get(index).and_then(|&at| self.rows.get(at)),
+        }
+    }
+
+    /// The rows shown, in order.
+    #[must_use]
+    pub fn iter(&self) -> ShownIter<'_, 'a, T> {
+        ShownIter {
+            rows: self.rows,
+            at: match &self.matched {
+                None => ShownAt::All(self.rows.iter()),
+                Some(matched) => ShownAt::Matched(matched.iter()),
+            },
+        }
+    }
+
+    /// The matched positions, owned, to rebuild the same rows later with
+    /// [`Self::at_positions`] once a borrow of the list had to end; `None`
+    /// while every row shows.
+    #[must_use]
+    pub fn into_positions(self) -> Option<Vec<usize>> {
+        self.matched.map(Cow::into_owned)
+    }
+}
+
+/// The iterator of [`ShownRows::iter`]: the rows shown, in order.
+#[derive(Debug, Clone)]
+pub struct ShownIter<'s, 'a, T> {
+    rows: &'a [T],
+    at: ShownAt<'s, 'a, T>,
+}
+
+#[derive(Debug, Clone)]
+enum ShownAt<'s, 'a, T> {
+    All(std::slice::Iter<'a, T>),
+    Matched(std::slice::Iter<'s, usize>),
+}
+
+impl<'a, T> Iterator for ShownIter<'_, 'a, T> {
+    type Item = &'a T;
+
+    fn next(&mut self) -> Option<&'a T> {
+        match &mut self.at {
+            ShownAt::All(rows) => rows.next(),
+            ShownAt::Matched(at) => {
+                let rows = self.rows;
+                at.find_map(|&at| rows.get(at))
+            }
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match &self.at {
+            ShownAt::All(rows) => rows.size_hint(),
+            ShownAt::Matched(at) => (0, at.size_hint().1),
+        }
+    }
+}
+
+impl<'s, 'a, T> IntoIterator for &'s ShownRows<'a, T> {
+    type Item = &'a T;
+    type IntoIter = ShownIter<'s, 'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+/// The rows of `rows` a search for `query` shows: every row for an empty or
+/// blank query, else the rows whose [`Searchable::matches_query`] holds for
+/// the query lowercased once, in list order. The one match rule of every
+/// client-filtered list ([`filter_items`] reads it too).
+pub fn shown_rows<'a, T: Searchable>(rows: &'a [T], query: &str) -> ShownRows<'a, T> {
+    if query.trim().is_empty() {
+        return ShownRows::all(rows);
+    }
+    let query_lower = query.to_lowercase();
+    let matched: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.matches_query(&query_lower))
+        .map(|(at, _)| at)
+        .collect();
+    ShownRows {
+        rows,
+        matched: Some(Cow::Owned(matched)),
+    }
+}
+
+/// Filter a collection of items based on a search query, by [`shown_rows`]'
+/// rule: `Cow::Borrowed` when the query is empty (zero-cost passthrough),
+/// `Cow::Owned` with copies of the matching items otherwise. A list filtered
+/// on every view rebuild takes [`shown_rows`] instead, which copies nothing.
 pub fn filter_items<'a, T>(items: &'a [T], query: &str) -> Cow<'a, [T]>
 where
     T: Searchable + Clone,
 {
-    if query.trim().is_empty() {
-        return Cow::Borrowed(items);
+    let shown = shown_rows(items, query);
+    if shown.is_filtered() {
+        Cow::Owned(shown.iter().cloned().collect())
+    } else {
+        Cow::Borrowed(items)
     }
-
-    let query_lower = query.to_lowercase();
-
-    Cow::Owned(
-        items
-            .iter()
-            .filter(|item| item.matches_query(&query_lower))
-            .cloned()
-            .collect(),
-    )
 }
 
 #[cfg(test)]
@@ -110,6 +250,52 @@ mod tests {
     fn build_lower_handles_unicode_case_folding() {
         let s = build_searchable_lower(&["BÉATLES"]);
         assert_eq!(s, "béatles");
+    }
+
+    /// A search shows the matching rows in list order, borrowed from the
+    /// list (no copies); no search shows every row; a blank query is none.
+    #[test]
+    fn shown_rows_borrow_the_matches_in_order() {
+        let items = vec![
+            TestItem::new("The Beatles", "Rock"),
+            TestItem::new("Miles Davis", "Jazz"),
+            TestItem::new("The Rolling Stones", "Rock"),
+        ];
+
+        let shown = shown_rows(&items, "ROCK");
+        assert!(shown.is_filtered());
+        assert_eq!(shown.len(), 2);
+        assert!(std::ptr::eq(shown.get(0).unwrap(), &items[0]));
+        assert!(std::ptr::eq(shown.get(1).unwrap(), &items[2]));
+        assert!(shown.get(2).is_none());
+        let names: Vec<&str> = shown.iter().map(|i| i.description.as_str()).collect();
+        assert_eq!(names, ["Rock", "Rock"]);
+
+        let none = shown_rows(&items, "   ");
+        assert!(!none.is_filtered());
+        assert_eq!(none.len(), 3);
+        assert!(std::ptr::eq(none.get(1).unwrap(), &items[1]));
+        assert_eq!(none.iter().count(), 3);
+
+        let empty = shown_rows(&items, "polka");
+        assert!(empty.is_empty());
+        assert_eq!(empty.iter().count(), 0);
+    }
+
+    /// Positions kept from one search rebuild the same rows later.
+    #[test]
+    fn kept_positions_rebuild_the_same_rows() {
+        let items = vec![
+            TestItem::new("a", "x"),
+            TestItem::new("b", "y"),
+            TestItem::new("c", "x"),
+        ];
+        let kept = shown_rows(&items, "x").into_positions();
+        assert_eq!(kept.as_deref(), Some(&[0, 2][..]));
+        let again = ShownRows::at_positions(&items, kept.as_deref());
+        assert!(std::ptr::eq(again.get(1).unwrap(), &items[2]));
+        assert_eq!(shown_rows(&items, "").into_positions(), None);
+        assert_eq!(ShownRows::at_positions(&items, None).len(), 3);
     }
 
     #[test]

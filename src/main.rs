@@ -1098,12 +1098,14 @@ impl Nokkvi {
     // SECTION: Helpers (KEEP IN main.rs)
     // =========================================================================
 
-    /// Filter queue songs based on search query (client-side).
-    /// Returns `Cow::Borrowed` when no search is active (zero-cost).
+    /// The rows the Queue shows: every row, or the ones its search matched,
+    /// borrowed (client-side; the view rebuilds at the display's rate, so a
+    /// search copies no row). Slot indices index these rows.
     pub fn filter_queue_songs(
         &self,
-    ) -> std::borrow::Cow<'_, [nokkvi_data::backend::queue::QueueSongUIViewData]> {
-        nokkvi_data::utils::search::filter_items(
+    ) -> nokkvi_data::utils::search::ShownRows<'_, nokkvi_data::backend::queue::QueueSongUIViewData>
+    {
+        nokkvi_data::utils::search::shown_rows(
             &self.library.queue_songs,
             &self.queue_page.common.search_query,
         )

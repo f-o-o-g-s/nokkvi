@@ -189,7 +189,7 @@ impl PlaylistEditorState {
         )
         .with_modifiers(data.modifiers);
 
-        let songs = data.songs.as_ref();
+        let songs = nokkvi_data::utils::search::ShownRows::all(data.songs.as_ref());
         let album_art = data.album_art;
         let placeholders = data.placeholders;
         let large_artwork = data.large_artwork;
@@ -203,7 +203,7 @@ impl PlaylistEditorState {
         let slot_list_content = song_list_pane(
             SongListPaneParams {
                 slot_list: &self.common.slot_list,
-                songs,
+                songs: &songs,
                 list_config: &config,
                 drop_indicator_slot: data.drop_indicator_slot,
                 columns,

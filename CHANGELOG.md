@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 
 - Holding a key acts once, except list movement, seeking, rating, zoom, moving a track and the Settings arrows, which keep repeating.
 - Keys in config.toml that nokkvi doesn't know, such as a newer version's settings, stay there when it saves.
+- A search left in a large queue no longer slows the window while a visualizer or timed lyrics play.
 
 ### Fixed
 

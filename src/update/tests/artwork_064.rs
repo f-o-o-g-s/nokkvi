@@ -501,7 +501,7 @@ mod background_reload {
     fn planned(app: &crate::Nokkvi) -> Vec<String> {
         plan_album_artwork_fetches(
             &app.albums_page.common.slot_list,
-            &app.library.albums,
+            &app.library.albums[..],
             &ArtworkGate::new(&app.artwork),
             album_prefetch_entry,
         )

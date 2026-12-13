@@ -1342,8 +1342,10 @@ fn probe_per_event(
 
 /// Manual perf probe for the huge-queue drag freeze: the per-event cost of
 /// `handle_queue` on a 20,000-row queue for the per-cursor-move drag message,
-/// a keyboard step, and the hover fast path as the control, then the view's
-/// row list with and without a search, plus one multi-selection drop. Asserts nothing about time (wall-clock thresholds
+/// a keyboard step, and the hover fast path as the control, plus one
+/// multi-selection drop, then the view's row list with and without a search
+/// (last: copies of the rows grow the heap, which would hide the drop's own
+/// allocation cost). Asserts nothing about time (wall-clock thresholds
 /// stay out of CI); the owner runs release builds, so the optimized figure is
 /// the one to quote.
 ///
@@ -1412,27 +1414,6 @@ async fn queue_perf_probe() {
         Message::Queue(QueueMessage::SlotList(SlotListPageMessage::NavigateDown))
     });
 
-    // A view rebuild's row list (`build_queue_view_data`), with no search and
-    // with a one-letter search left in the box: the view rebuilds at the
-    // display's rate while a visualizer or timed lyrics run.
-    for (label, query) in [("view, no search", ""), ("view, search t", "t")] {
-        app.queue_page.common.search_query = query.to_string();
-        let shown = app
-            .build_queue_view_data(ArtworkBleed::NONE)
-            .queue_songs
-            .len();
-        let start = std::time::Instant::now();
-        for _ in 0..EVENTS {
-            let data = app.build_queue_view_data(ArtworkBleed::NONE);
-            std::hint::black_box(&data);
-        }
-        let per_build = start.elapsed() / EVENTS;
-        eprintln!(
-            "[queue_perf_probe] {label:<14} {per_build:>12.2?} per build ({shown} rows shown)"
-        );
-    }
-    app.queue_page.common.search_query.clear();
-
     // A multi-selection drop: every 4th row (5,000 rows) dropped above the
     // row under slot 1. Each drop needs its pick-time snapshot re-armed, so
     // this one times its own loop.
@@ -1463,6 +1444,26 @@ async fn queue_perf_probe() {
         elapsed / DROPS,
         picked.len()
     );
+
+    // A view rebuild's row list (`build_queue_view_data`), with no search and
+    // with a one-letter search left in the box: the view rebuilds at the
+    // display's rate while a visualizer or timed lyrics run.
+    for (label, query) in [("view, no search", ""), ("view, search t", "t")] {
+        app.queue_page.common.search_query = query.to_string();
+        let shown = app
+            .build_queue_view_data(ArtworkBleed::NONE)
+            .queue_songs
+            .len();
+        let start = std::time::Instant::now();
+        for _ in 0..EVENTS {
+            let data = app.build_queue_view_data(ArtworkBleed::NONE);
+            std::hint::black_box(&data);
+        }
+        let per_build = start.elapsed() / EVENTS;
+        eprintln!(
+            "[queue_perf_probe] {label:<14} {per_build:>12.2?} per build ({shown} rows shown)"
+        );
+    }
 
     let _ = std::fs::remove_file(db_path);
 }

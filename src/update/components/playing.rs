@@ -64,10 +64,13 @@ impl PlayingSong<'_> {
     /// named a row yet or the rows predate it (a queue just replaced, before
     /// its reload). The one rule for "the playing row": the sort's re-centre
     /// and Shift+C both take it.
-    pub(crate) fn position_in(&self, rows: &[QueueSongUIViewData]) -> Option<usize> {
+    pub(crate) fn position_in<'r>(
+        &self,
+        rows: impl IntoIterator<Item = &'r QueueSongUIViewData> + Copy,
+    ) -> Option<usize> {
         self.entry_id
-            .and_then(|entry_id| rows.iter().position(|row| row.entry_id == entry_id))
-            .or_else(|| rows.iter().position(|row| row.id == self.song_id))
+            .and_then(|entry_id| rows.into_iter().position(|row| row.entry_id == entry_id))
+            .or_else(|| rows.into_iter().position(|row| row.id == self.song_id))
     }
 }
 
