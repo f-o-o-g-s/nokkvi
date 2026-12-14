@@ -863,7 +863,7 @@ impl Visualizer {
             bar_spacing: self.bar_spacing,
             edge_spacing: self.edge_spacing,
             led_bars: cfg.bars.led_bars,
-            led_segment_height: cfg.bars.led_segment_height,
+            led_segment_share: cfg.bars.led_segment_height_percent,
             led_border_opacity: colors.led_border_opacity,
             border_opacity: colors.border_opacity,
             gradient_mode: cfg.bars.get_gradient_mode_value(),

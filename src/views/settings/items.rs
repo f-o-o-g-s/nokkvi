@@ -248,7 +248,7 @@ mod tests {
                 vkeys::BARS_BAR_SPACING,
                 vkeys::BARS_BORDER_WIDTH,
                 vkeys::BARS_LED_BARS,
-                vkeys::BARS_LED_SEGMENT_HEIGHT,
+                vkeys::BARS_LED_SEGMENT_HEIGHT_PERCENT,
                 vkeys::BARS_GRADIENT_MODE,
                 vkeys::BARS_GRADIENT_ORIENTATION,
                 vkeys::BARS_PEAK_GRADIENT_MODE,

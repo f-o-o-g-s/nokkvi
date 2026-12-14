@@ -151,6 +151,15 @@ fn snap_bars_to_grid(config: &mut VisualizerConfig, canvas_w: f32, [sx, sy]: [f3
     }
 }
 
+/// An LED segment's height in logical px: `share` of the bars' full height
+/// (`scene_h`), so a column holds about as many LEDs in a small window as in
+/// a fullscreen one, where a fixed pixel height drew a few chunky LEDs in the
+/// one and a column of thin stripes in the other. [`snap_bars_to_grid`] then
+/// rounds it to whole target px, at least one.
+fn led_segment_height(share: f32, scene_h: f32) -> f32 {
+    (share * scene_h).max(0.0)
+}
+
 /// The offscreen targets' size in target px: the canvas (`width` x
 /// `canvas_h` logical px) scaled and rounded up to whole px.
 fn offscreen_size(width: f32, canvas_h: f32, scale: f32) -> (u32, u32) {
@@ -286,7 +295,7 @@ pub(crate) struct VisualizerConfig {
     pub edge_spacing: f32,            // Edge spacing for centering bars in pixels
     pub time: f32,                    // Time in seconds for animation
     pub led_bars: u32,                // 0 = normal bars, 1 = LED segmented bars
-    pub led_segment_height: f32,      // Height of each LED segment in pixels
+    pub led_segment_height: f32,      // LED segment height in logical px (`prepare` sizes it)
     pub led_border_opacity: f32, // 0.0 = transparent, 1.0 = opaque (outline around each LED, LED mode)
     pub border_opacity: f32,     // 0.0 = transparent, 1.0 = opaque (bar outline, non-LED mode)
     pub gradient_mode: u32,      // 0=static, 2=wave, 3=drift, 4=swell, 5=pulse, 6=ripple (1 unused)
@@ -416,6 +425,9 @@ pub(crate) struct VisualizerPrimitive {
     /// How far down the Reflection's water may hang below the widget
     /// (`ShaderParams::spill_floor`).
     pub spill_floor: Option<f32>,
+    /// Bars LED mode: each segment's share of the bars' full height
+    /// (`ShaderParams::led_segment_share`), sized into `config` in prepare().
+    pub led_segment_share: f32,
     /// Scope: the Tunnel's receding rings (tunnel.wgsl), drawn behind the ring
     /// from this snapshot (uploaded into the peak buffer, which Scope never
     /// reads otherwise). Empty when the Tunnel is off.
@@ -452,8 +464,9 @@ pub(crate) struct ShaderParams {
     pub edge_spacing: f32,
     /// Enable LED-style segmented bars
     pub led_bars: bool,
-    /// Height of each LED segment in pixels
-    pub led_segment_height: f32,
+    /// LED segment height as a share of the bars' full height (0.02 = 2%);
+    /// `prepare` turns it into whole screen pixels for the canvas it draws on
+    pub led_segment_share: f32,
     /// Border opacity in LED mode (0.0-1.0)
     pub led_border_opacity: f32,
     /// Border opacity in non-LED mode (0.0-1.0)
@@ -604,7 +617,9 @@ impl VisualizerPrimitive {
             edge_spacing: params.edge_spacing,
             time: get_elapsed_time(),
             led_bars: if params.led_bars { 1 } else { 0 },
-            led_segment_height: params.led_segment_height,
+            // Sized per frame in `prepare` from `led_segment_share`, once the
+            // canvas height is known.
+            led_segment_height: 0.0,
             led_border_opacity: params.led_border_opacity,
             border_opacity: params.border_opacity,
             gradient_mode: params.gradient_mode,
@@ -739,6 +754,7 @@ impl VisualizerPrimitive {
             horizon_data,
             headroom: params.headroom,
             spill_floor: params.spill_floor,
+            led_segment_share: params.led_segment_share,
             tunnel_data,
         }
     }
@@ -1386,19 +1402,17 @@ impl VisualizerPrimitive {
         } else {
             [scale, scale]
         };
+        // The bars stand in `scene_h` logical px of the canvas.
+        let scene_h = band.scene * canvas_h;
         let mut config = self.config;
         if self.mode == VisualizationMode::Bars {
+            config.led_segment_height = led_segment_height(self.led_segment_share, scene_h);
             snap_bars_to_grid(&mut config, bounds.width, pixel_grid);
         }
 
         // Update uniforms
         let uniforms = Uniforms {
-            viewport: [
-                bounds.x,
-                bounds.y + self.headroom,
-                bounds.width,
-                band.scene * canvas_h,
-            ],
+            viewport: [bounds.x, bounds.y + self.headroom, bounds.width, scene_h],
             gradient_colors: self.gradient_colors,
             peak_gradient_colors: self.peak_gradient_colors,
             peak_color: self.peak_color,
@@ -2681,6 +2695,38 @@ mod pixel_grid_tests {
             ),
             (12.0, 2.0, 1.0, 3.0)
         );
+    }
+
+    /// An LED is a share of the bars' height, so a window three times as
+    /// tall draws LEDs three times as tall (the same count per column) where
+    /// a fixed pixel height tripled the count, and each lands on whole
+    /// screen px at any zoom.
+    #[test]
+    fn led_segments_keep_their_share_of_the_bars() {
+        for scale in [1.0_f32, 1.25, 1.6, 2.0] {
+            let sized = |scene_h: f32| {
+                let mut cfg = bars(40, 12.0, 2.0, 1.0, 3.0);
+                cfg.led_segment_height = led_segment_height(0.02, scene_h);
+                snap_bars_to_grid(&mut cfg, 603.0, [scale, scale]);
+                cfg.led_segment_height
+            };
+            let (small, large) = (sized(250.0), sized(750.0));
+            assert!(on_grid(small, scale) && on_grid(large, scale), "{scale}");
+            // 2% of 250 and of 750 px, each within half a screen px.
+            assert!(
+                (small - 5.0).abs() * scale <= 0.5 + 1e-3,
+                "{scale}: {small}"
+            );
+            assert!(
+                (large - 15.0).abs() * scale <= 0.5 + 1e-3,
+                "{scale}: {large}"
+            );
+        }
+        // A share of a sliver still draws one row.
+        let mut cfg = bars(40, 12.0, 2.0, 1.0, 3.0);
+        cfg.led_segment_height = led_segment_height(0.005, 20.0);
+        snap_bars_to_grid(&mut cfg, 603.0, [1.0, 1.0]);
+        assert_eq!(cfg.led_segment_height, 1.0);
     }
 
     /// A border stays at least one screen pixel at any zoom, and no border

@@ -76,6 +76,13 @@ pub const KEY_CHANGES: &[KeyChange] = &[
         key: "visualizer.echo",
         change: Change::Retired,
     },
+    // LED Segment Height in pixels gave way to a share of the bars' height
+    // (`led_segment_height_percent`), which keeps the LED count at any
+    // window size; a pixel count has no share to carry over.
+    KeyChange {
+        key: "visualizer.bars.led_segment_height",
+        change: Change::Retired,
+    },
     // Themes moved to their own files; config.toml names one with
     // `theme = "name"`.
     KeyChange {
@@ -233,7 +240,24 @@ mod tests {
         assert!(dropped.contains(&"old_name"));
         assert!(!dropped.contains(&"theme"));
         let visualizer: Vec<&str> = dropped_in("visualizer", &changes).collect();
-        assert_eq!(visualizer, ["trails", "echo"]);
+        assert_eq!(visualizer, ["trails", "echo", "bars.led_segment_height"]);
+    }
+
+    /// A retired key in a sub-table (`[visualizer.bars]`) goes too, and the
+    /// rest of that sub-table stays.
+    #[test]
+    fn a_retired_key_leaves_its_sub_table() {
+        let mut doc: DocumentMut = "[visualizer]\nopacity = 0.5\n\n[visualizer.bars]\nled_segment_height = 7.0\nled_bars = true\n"
+            .parse()
+            .expect("doc");
+        let table = doc["visualizer"].as_table_like_mut().expect("table");
+        for key in dropped_in("visualizer", KEY_CHANGES) {
+            remove_path(table, key);
+        }
+        let bars = &doc["visualizer"]["bars"];
+        assert!(bars.get("led_segment_height").is_none());
+        assert_eq!(bars["led_bars"].as_bool(), Some(true));
+        assert_eq!(doc["visualizer"]["opacity"].as_float(), Some(0.5));
     }
 
     /// The stamp never goes down, and a `[theme]` table goes while the

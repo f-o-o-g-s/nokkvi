@@ -852,7 +852,7 @@ keyword_table! {
         "visualizer.waves_smoothing" => &["spline", "rolling hills", "wave amount", "catmull-rom"],
         "visualizer.monstercat" => &["spread", "falloff", "blur", "cava"],
         "visualizer.bars.led_bars" => &["vu meter", "segments", "blocks"],
-        "visualizer.bars.led_segment_height" => &["block", "segment size", "vu"],
+        "visualizer.bars.led_segment_height_percent" => &["block", "segment size", "vu"],
         "visualizer.bars.max_bars" => &["bands", "resolution", "number of bars"],
         "visualizer.bars.bar_spacing" => &["gap", "padding", "separation", "led"],
         "visualizer.bars.bar_width_min" => &["thin bars", "narrow", "bar size"],

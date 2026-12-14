@@ -199,10 +199,12 @@ pub struct BarsConfig {
     /// Default: false
     pub led_bars: bool,
 
-    /// Height of each LED segment in pixels.
+    /// Height of each LED segment as a share of the bars' full height
+    /// (0.02 = 2%), so a column holds about as many LEDs in a small window
+    /// as in a fullscreen one. Drawn in whole screen pixels.
     /// Only used when led_bars is true.
-    /// Default: 5.0
-    pub led_segment_height: f32,
+    /// Default: 0.02, range 0.005–0.10
+    pub led_segment_height_percent: f32,
 
     /// Bar gradient color mode. See [`BarsGradientMode`] for variants.
     ///
@@ -241,7 +243,7 @@ pub struct BarsConfig {
     pub peak_fade_time: u32,
 
     /// Peak bar height as percentage of bar_width (non-LED mode only).
-    /// In LED mode, peak height always equals led_segment_height.
+    /// In LED mode, the peak is one LED segment tall.
     /// Default: 35 (35%), range 10-100
     pub peak_height_ratio: u32,
 
@@ -310,7 +312,7 @@ impl Default for BarsConfig {
             bar_spacing: 2.0,
             border_width: 2.0,
             led_bars: false,
-            led_segment_height: 5.0,
+            led_segment_height_percent: 0.02,
             gradient_mode: BarsGradientMode::Wave,
             gradient_orientation: BarsGradientOrientation::Vertical,
             peak_gradient_mode: BarsPeakGradientMode::Static,
@@ -701,7 +703,7 @@ pub mod keys {
     pub const BARS_BAR_SPACING: &str = "visualizer.bars.bar_spacing";
     pub const BARS_BORDER_WIDTH: &str = "visualizer.bars.border_width";
     pub const BARS_LED_BARS: &str = "visualizer.bars.led_bars";
-    pub const BARS_LED_SEGMENT_HEIGHT: &str = "visualizer.bars.led_segment_height";
+    pub const BARS_LED_SEGMENT_HEIGHT_PERCENT: &str = "visualizer.bars.led_segment_height_percent";
     pub const BARS_GRADIENT_MODE: &str = "visualizer.bars.gradient_mode";
     pub const BARS_GRADIENT_ORIENTATION: &str = "visualizer.bars.gradient_orientation";
     pub const BARS_PEAK_GRADIENT_MODE: &str = "visualizer.bars.peak_gradient_mode";
@@ -790,7 +792,7 @@ pub mod keys {
         BARS_BAR_SPACING,
         BARS_BORDER_WIDTH,
         BARS_LED_BARS,
-        BARS_LED_SEGMENT_HEIGHT,
+        BARS_LED_SEGMENT_HEIGHT_PERCENT,
         BARS_GRADIENT_MODE,
         BARS_GRADIENT_ORIENTATION,
         BARS_PEAK_GRADIENT_MODE,
@@ -1000,7 +1002,8 @@ impl VisualizerConfig {
         // NaN-safe as-is: f32::max ignores a NaN operand (returns 0.0).
         self.bars.bar_spacing = self.bars.bar_spacing.max(0.0);
         self.bars.border_width = finite_clamp32(self.bars.border_width, 0.0, 5.0);
-        self.bars.led_segment_height = finite_clamp32(self.bars.led_segment_height, 2.0, 20.0);
+        self.bars.led_segment_height_percent =
+            finite_clamp32(self.bars.led_segment_height_percent, 0.005, 0.10);
         self.bars.bar_depth_3d = finite_clamp32(self.bars.bar_depth_3d, 0.0, 20.0);
         self.bars.flash_intensity = finite_clamp32(self.bars.flash_intensity, 0.0, 1.0);
         self.bars.peak_height_ratio = self.bars.peak_height_ratio.clamp(10, 100);

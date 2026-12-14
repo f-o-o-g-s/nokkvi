@@ -184,7 +184,7 @@ pub(crate) fn build_visualizer_items(
     e.push(m.take(keys::BARS_BAR_SPACING));
     e.push(m.take(keys::BARS_BORDER_WIDTH));
     e.push(m.take(keys::BARS_LED_BARS));
-    e.push(m.take(keys::BARS_LED_SEGMENT_HEIGHT));
+    e.push(m.take(keys::BARS_LED_SEGMENT_HEIGHT_PERCENT));
     e.push(m.take(keys::BARS_GRADIENT_MODE));
     e.push(m.take(keys::BARS_GRADIENT_ORIENTATION));
     e.push(m.take(keys::BARS_PEAK_GRADIENT_MODE));

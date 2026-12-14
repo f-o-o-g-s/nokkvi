@@ -24,9 +24,9 @@
 //! re-exported; the orchestrators must never call them.
 //!
 //! Value-type note: several `f32` config fields (`bar_width_*`, `bar_spacing`,
-//! `border_width`, `led_segment_height`, `bar_depth_3d`) surface as INT rows
-//! (whole pixels) — their entries take `Int` and cast `v as f32`, matching
-//! what the GUI emits. `every_visualizer_macro_row_dispatches` pins the
+//! `border_width`, `bar_depth_3d`) surface as INT rows (whole pixels) —
+//! their entries take `Int` and cast `v as f32`, matching what the GUI
+//! emits. `every_visualizer_macro_row_dispatches` pins the
 //! row-value ↔ dispatch-arm agreement for every entry.
 //!
 //! Each row resets to its `read_field` over `VisualizerConfig::default()`
@@ -406,21 +406,21 @@ define_settings! {
                 read_field: |d| d.bars_led_bars,
             },
         },
-        BarsLedSegmentHeight {
-            key: "visualizer.bars.led_segment_height",
-            value_type: Int,
-            setter: |mgr, v: i64| mgr.with_visualizer(|vz| vz.bars.led_segment_height = v as f32),
+        BarsLedSegmentHeightPercent {
+            key: "visualizer.bars.led_segment_height_percent",
+            value_type: Float,
+            setter: |mgr, v: f64| mgr.with_visualizer(|vz| vz.bars.led_segment_height_percent = v as f32),
             toml_apply: |_ts, _p| {},
             read: |_src, _out| {},
             write: |_ps, _ts| {},
             ui_meta: {
                 label: "LED Segment Height",
                 category: "Bars",
-                subtitle: Some("Height of each LED segment in pixels"),
-                min: 2,
-                max: 20,
-                step: 1, unit: " px",
-                read_field: |d| d.bars_led_segment_height,
+                subtitle: Some("Each LED as a % of the bars' full height, so a column keeps its number of LEDs at any window size. 0.5% = fine stripes, 10% = big blocks"),
+                min: 0.005,
+                max: 0.10,
+                step: 0.005, unit: "%",
+                read_field: |d| d.bars_led_segment_height_percent,
             },
         },
         BarsGradientMode {

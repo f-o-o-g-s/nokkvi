@@ -62,7 +62,17 @@ impl SettingValue {
                 val, unit, step, ..
             } => {
                 if *unit == "%" {
-                    format!("{:.0}{}", val * 100.0, unit)
+                    // The step in percent points sets the decimals: 5% steps
+                    // read "40%", half-point steps "1.5%" (a bare `{:.0}`
+                    // drew 0.5% as "0%"). Rounded first, so an f32 step
+                    // widened to f64 (0.05 → 0.0500000007) stays whole.
+                    let points = (step * 100.0 * 1e6).round() / 1e6;
+                    format!(
+                        "{:.prec$}{}",
+                        val * 100.0,
+                        unit,
+                        prec = decimal_places(points)
+                    )
                 } else {
                     let precision = decimal_places(*step);
                     format!(
@@ -293,5 +303,33 @@ impl SettingValue {
             }
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn percent(val: f64, step: f64) -> String {
+        SettingValue::Float {
+            val,
+            min: 0.0,
+            max: 1.0,
+            step,
+            unit: "%",
+        }
+        .display()
+    }
+
+    /// A percent row shows as many decimals as its step needs: whole-point
+    /// steps stay whole, half-point steps show the half.
+    #[test]
+    fn percent_rows_show_the_decimals_their_step_needs() {
+        assert_eq!(percent(0.40, 0.05), "40%");
+        assert_eq!(percent(0.03, 0.01), "3%");
+        assert_eq!(percent(0.005, 0.005), "0.5%");
+        assert_eq!(percent(0.02, 0.005), "2.0%");
+        // An f32 step widened to f64 (Interface Scale's) stays whole.
+        assert_eq!(percent(1.0, f64::from(0.05_f32)), "100%");
     }
 }
