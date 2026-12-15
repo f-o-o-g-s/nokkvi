@@ -448,8 +448,10 @@ impl Nokkvi {
         self.layout.bar_lifted = lifted;
         theme::set_bar_lifted(lifted);
         // The bar moved between its dock and a cover: whatever the pointer
-        // was on, it is not this bar until the next move says so.
+        // was on, it is not this bar until the next move says so, and a press
+        // held on the card was on another surface.
         self.lifted_bar.bar_hovered = false;
+        self.lifted_bar.card_pressed = false;
         // The bar just left its dock: show where it went.
         if lifted {
             self.stamp_lifted_bar_activity();
@@ -573,11 +575,10 @@ impl Nokkvi {
     /// moves while it drags, so the hover holds see none of them). The Card
     /// style only: the Bar style keeps its behaviour.
     pub(crate) fn lifted_bar_pressed(&mut self) {
-        if !self.layout.bar_lifted || !self.lifted_bar.chrome.is_shown() {
-            return;
-        }
         let now = Instant::now();
-        self.lifted_bar.card_pressed = self.cover_card_style()
+        self.lifted_bar.card_pressed = self.layout.bar_lifted
+            && self.lifted_bar.chrome.is_shown()
+            && self.cover_card_style()
             && self.lifted_bar.pointer.is_some_and(|pointer| {
                 self.cover_card_rect(now)
                     .is_some_and(|card| card.contains(pointer))

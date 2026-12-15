@@ -1868,10 +1868,18 @@ mod card {
         app.lifted_bar_pointer(Point::new(card.x - 8.0, card.center_y()));
         let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Pressed));
         assert!(!app.lifted_bar.card_pressed);
-        // Nor does one on a card still down.
+        // Nor does one on a card still down, and it lets go of a press the
+        // card missed the release of.
         let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        app.lifted_bar.card_pressed = true;
         app.lifted_bar_pointer(card.center());
         app.lifted_bar_pressed();
+        assert!(!app.lifted_bar.card_pressed);
+        // Docking forgets a press held on the card.
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        app.lifted_bar.card_pressed = true;
+        app.settings.player_bar_over_cover = false;
+        let _ = app.settle_pane_layout();
         assert!(!app.lifted_bar.card_pressed);
     }
 
