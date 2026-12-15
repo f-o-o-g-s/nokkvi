@@ -160,6 +160,8 @@ pub struct TomlSettings {
     /// Whether a mode button kept in the menu shows in the bar while its
     /// mode is on.
     pub player_bar_show_active_modes: bool,
+    /// Whether the player bar shows over the cover (Over the Cover).
+    pub player_bar_over_cover: bool,
     /// Whether 1 to 7 open the tab in that place instead of a fixed view.
     pub number_keys_follow_tab_order: bool,
     /// The window's pane layout as a spec; empty = the main view alone.
@@ -498,6 +500,7 @@ impl Default for TomlSettings {
             nav_hidden_items: Vec::new(),
             player_bar_menu_modes: Vec::new(),
             player_bar_show_active_modes: false,
+            player_bar_over_cover: false,
             number_keys_follow_tab_order: false,
             pane_layout: String::new(),
             saved_layouts: Vec::new(),

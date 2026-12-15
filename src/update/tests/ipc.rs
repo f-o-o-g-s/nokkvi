@@ -470,6 +470,8 @@ fn status_returns_a_full_state_snapshot() {
         "autoplay",
         "private",
         "theater",
+        "bar",
+        "bar_host",
         "visualizer",
         "preset",
         "codec",
@@ -492,6 +494,8 @@ fn status_returns_a_full_state_snapshot() {
     assert_eq!(data.get("autoplay"), Some(&json!(false)));
     assert_eq!(data.get("private"), Some(&json!(false)));
     assert_eq!(data.get("theater"), Some(&json!(false)));
+    assert_eq!(data.get("bar"), Some(&json!("docked")));
+    assert_eq!(data.get("bar_host"), Some(&serde_json::Value::Null));
     assert_eq!(data.get("visualizer"), Some(&json!("bars")));
     assert_eq!(data.get("preset"), Some(&serde_json::Value::Null));
 }

@@ -31,6 +31,13 @@ pub(super) struct UiModeFlags {
     /// Whether a pane of the layout draws the seek bar right now, so the
     /// player bar carries none (see [`seek_in_pane`])
     pub(super) seek_in_pane: AtomicBool,
+    /// Whether the player bar is lifted off its dock to show over a cover
+    /// (Over the Cover), so it takes no room (see [`bar_lifted`])
+    #[cfg_attr(
+        test,
+        expect(dead_code, reason = "the test build keeps the flag per thread")
+    )]
+    pub(super) bar_lifted: AtomicBool,
     /// Navigation layout (`NavLayout` discriminant: Top / Side / None)
     pub(super) nav_layout: AtomicU8,
     /// Whether a pane of the layout draws the navigation right now, so no
@@ -137,6 +144,7 @@ pub(super) static UI_MODE: UiModeFlags = UiModeFlags {
     strip_in_pane: AtomicBool::new(false),
     player_bar_style: AtomicU8::new(PlayerBarStyle::Standard as u8),
     seek_in_pane: AtomicBool::new(false),
+    bar_lifted: AtomicBool::new(false),
     nav_layout: AtomicU8::new(NavLayout::Top as u8),
     nav_in_pane: AtomicBool::new(false),
     nav_display_mode: AtomicU8::new(NavDisplayMode::TextOnly as u8),
@@ -265,6 +273,47 @@ pub(crate) fn set_seek_in_pane(in_pane: bool) {
     UI_MODE.seek_in_pane.store(in_pane, Ordering::Relaxed);
 }
 
+/// Whether the player bar is lifted off its dock right now (Over the Cover,
+/// `Nokkvi::bar_place`): it takes no room from the content area and is drawn
+/// over a cover, or floating over the window's bottom edge. The reserve
+/// (`widgets::player_bar::player_bar_reserve`) is zero while it is set, and a
+/// Standard bar carries its metadata strip above its controls
+/// ([`player_bar_strip_edge`]).
+///
+/// The test build keeps it per thread (each test runs on its own): a test
+/// that lifts the bar changes every page's room, and the suite's slot-count
+/// tests read that room while the Over the Cover tests run beside them.
+#[cfg(not(test))]
+#[inline]
+pub(crate) fn bar_lifted() -> bool {
+    UI_MODE.bar_lifted.load(Ordering::Relaxed)
+}
+
+/// Say whether the player bar is lifted. `Nokkvi::sync_bar_host` is the one
+/// caller.
+#[cfg(not(test))]
+#[inline]
+pub(crate) fn set_bar_lifted(lifted: bool) {
+    UI_MODE.bar_lifted.store(lifted, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+thread_local! {
+    static BAR_LIFTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`bar_lifted`], per test thread.
+#[cfg(test)]
+pub(crate) fn bar_lifted() -> bool {
+    BAR_LIFTED.with(std::cell::Cell::get)
+}
+
+/// [`set_bar_lifted`], per test thread.
+#[cfg(test)]
+pub(crate) fn set_bar_lifted(lifted: bool) {
+    BAR_LIFTED.with(|flag| flag.set(lifted));
+}
+
 /// The edge of the player bar the strip mode puts the metadata strip on,
 /// whether or not a pane has taken the strip from the bar. The pane layout
 /// sizes its grid by this (the strip's height comes off the bar while the
@@ -325,12 +374,45 @@ pub(crate) enum PlayerBarStripEdge {
 /// **Single source of truth** — the match (in
 /// [`player_bar_strip_mode_edge`]) is exhaustive, so a new
 /// `TrackInfoDisplay` variant has to say whether the player bar carries it.
+///
+/// A lifted bar ([`bar_lifted`]) names the song it plays over a cover: the
+/// Standard bar carries the strip above its controls whatever the strip mode
+/// says, unless the strip is drawn elsewhere on screen (a Metadata Strip
+/// pane, or the top chrome's strip row). The mini player names it itself.
 #[inline]
 pub(crate) fn player_bar_strip_edge() -> Option<PlayerBarStripEdge> {
+    if bar_lifted() {
+        return lifted_strip_edge();
+    }
+    docked_player_bar_strip_edge()
+}
+
+/// The edge [`player_bar_strip_edge`] answers for the bar docked, whether or
+/// not it is lifted right now: what the pane grid measures the bar with.
+#[inline]
+pub(crate) fn docked_player_bar_strip_edge() -> Option<PlayerBarStripEdge> {
     if strip_in_pane() {
         return None;
     }
     player_bar_strip_mode_edge()
+}
+
+/// The strip edge of a lifted bar (see [`player_bar_strip_edge`]).
+#[inline]
+fn lifted_strip_edge() -> Option<PlayerBarStripEdge> {
+    if strip_in_pane() || is_mini_player() {
+        return None;
+    }
+    match track_info_display() {
+        // The top chrome's strip row (or the strip inline in the top bar)
+        // names the song already: the strip is drawn in one place.
+        TrackInfoDisplay::TopBar | TrackInfoDisplay::TopBarUnder => None,
+        TrackInfoDisplay::Off
+        | TrackInfoDisplay::PlayerBar
+        | TrackInfoDisplay::PlayerBarAbove
+        // Read only, as above.
+        | TrackInfoDisplay::MiniPlayer => Some(PlayerBarStripEdge::Above),
+    }
 }
 
 /// Whether the player bar carries the metadata strip, on either edge of its

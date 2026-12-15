@@ -143,6 +143,8 @@ pub struct InterfaceSettingsData {
     pub player_bar_menu_modes: Vec<String>,
     /// Show Active Mode Buttons toggle.
     pub player_bar_show_active_modes: bool,
+    /// Over the Cover toggle.
+    pub player_bar_over_cover: bool,
     /// Lock Pane Sizes toggle.
     pub lock_pane_sizes: bool,
     /// App Menu Button at End toggle.
@@ -215,6 +217,7 @@ impl InterfaceSettingsData {
             nav_hidden_items: live.nav_hidden_items.clone(),
             player_bar_menu_modes: live.player_bar_menu_modes.clone(),
             player_bar_show_active_modes: live.player_bar_show_active_modes,
+            player_bar_over_cover: live.player_bar_over_cover,
             lock_pane_sizes: live.lock_pane_sizes,
             nav_menu_at_end: live.nav_menu_at_end,
             scrollbar_visibility: live.scrollbar_visibility.as_label().into(),
@@ -273,6 +276,7 @@ impl Default for InterfaceSettingsData {
             nav_hidden_items: Vec::new(),
             player_bar_menu_modes: Vec::new(),
             player_bar_show_active_modes: false,
+            player_bar_over_cover: false,
             lock_pane_sizes: false,
             nav_menu_at_end: false,
             scrollbar_visibility: Cow::Borrowed("test-default"),

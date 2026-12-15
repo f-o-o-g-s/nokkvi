@@ -819,10 +819,16 @@ impl Nokkvi {
         // A bar that is a pane's own panel is drawn scaled up to the pane
         // (`player_bar_scale`), so it lays out in that much less width.
         let player_bar_scale = self.player_bar_scale();
-        let player_bar_width = lowered_bar_width.or_else(|| {
-            self.chrome_pane_width(Chrome::PlayerBar)
-                .map(|width| width / player_bar_scale)
-        });
+        // Over the Cover: a bar lifted off its dock is drawn in a layer of
+        // its own, at its host's width (`lifted_bar_layer`).
+        let lifted_box = self.lifted_bar_box();
+        let player_bar_width = match lifted_box {
+            Some((host, _)) => Some(host.width),
+            None => lowered_bar_width.or_else(|| {
+                self.chrome_pane_width(Chrome::PlayerBar)
+                    .map(|width| width / player_bar_scale)
+            }),
+        };
 
         // Optional radio metadata mapping
         let (radio_name, icy_artist, icy_title) = match &self.active_playback {
@@ -1070,9 +1076,13 @@ impl Nokkvi {
         let mut window_bottom: Vec<Element<'_, Message>> = Vec::new();
         let mut pane_chrome: Vec<crate::layout_view::PaneChrome<'_>> = Vec::new();
         let mut panel_bar: Option<Element<'_, Message>> = None;
+        let (docked_bar, lifted_bar) = match lifted_box {
+            Some(_) => (None, Some(player_bar)),
+            None => (Some(player_bar), None),
+        };
         let bars = [
             (Chrome::NavBar, top_chrome),
-            (Chrome::PlayerBar, Some(player_bar)),
+            (Chrome::PlayerBar, docked_bar),
         ];
         for (chrome, bar) in bars {
             let Some(bar) = bar else {
@@ -1156,6 +1166,8 @@ impl Nokkvi {
         // list only, clear of the artwork column.
         let stack =
             self.bottom_band_layers(Stack::new().push(base_layer), self.bottom_chrome_reserve());
+        // The lifted player bar: one layer at a fixed index, there or not.
+        let stack = stack.push(Self::lifted_bar_layer(lifted_bar, lifted_box));
         // Where a bar carried in the layout editor would land.
         let stack = match self.chrome_drop_highlight() {
             Some(highlight) => stack.push(highlight),
@@ -1165,6 +1177,40 @@ impl Nokkvi {
         self.pane_drag_layers()
             .into_iter()
             .fold(stack, Stack::push)
+            .boxed()
+    }
+
+    /// The player bar lifted over a cover (Over the Cover), or a placeholder
+    /// while it is docked, so the home stack keeps one layer count. The bar
+    /// is placed on its host's edge (`lifted_bar_box`) inside a box the size
+    /// of the host, whose `OverflowPin` scissors it to the host for real
+    /// (a container's `clip` is no scissor), and is opaque to the pointer
+    /// over its own rectangle: a press, a wheel or a right-click on it never
+    /// reaches the cover underneath, while the cover keeps everything
+    /// outside it (its own right-click menu included).
+    fn lifted_bar_layer<'a>(
+        bar: Option<Element<'a, Message>>,
+        place: Option<(iced::Rectangle, crate::update::bar_over_cover::LiftEdge)>,
+    ) -> Element<'a, Message> {
+        use crate::{update::bar_over_cover::LiftEdge, widgets::overflow_pin::OverflowPin};
+        let (Some(bar), Some((host, edge))) = (bar, place) else {
+            return iced::widget::Space::new()
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .boxed();
+        };
+        let bar_height = widgets::player_bar::player_bar_height();
+        let y = match edge {
+            LiftEdge::Bottom => (host.height - bar_height).max(0.0),
+            LiftEdge::Top => 0.0,
+        };
+        let in_host = container(
+            OverflowPin::new(iced::widget::opaque(bar)).position(iced::Point::new(0.0, y)),
+        )
+        .width(Length::Fixed(host.width))
+        .height(Length::Fixed(host.height));
+        OverflowPin::new(in_host)
+            .position(iced::Point::new(host.x, host.y))
             .boxed()
     }
 
@@ -1740,6 +1786,7 @@ impl Nokkvi {
                 (1.0 - offset) * widgets::player_bar::player_bar_height() + 12.0
             } else if self.screen == Screen::Home {
                 self.bottom_chrome_reserve()
+                    .max(self.lifted_bar_on_window_bottom())
             } else {
                 12.0 // Just a bit of margin from bottom
             };

@@ -265,8 +265,34 @@ pub(crate) const PLAYER_BAR_STRIP_EXTENT: f32 = 1.0 + INFO_STRIP_WITH_SEPARATOR;
 /// separator between the strip and the controls, so the chrome math here must
 /// add 1 more px for the player-bar's own top separator.
 pub(crate) fn player_bar_height() -> f32 {
+    bar_height_with_strip(crate::theme::show_player_bar_strip())
+}
+
+/// The height [`player_bar_height`] answers for the bar docked, whether or
+/// not it is lifted right now (a lifted Standard bar carries the strip:
+/// `theme::player_bar_strip_edge`). The pane grid measures with this one, so
+/// whether the panes fit never depends on where the bar is drawn.
+pub(crate) fn docked_player_bar_height() -> f32 {
+    bar_height_with_strip(crate::theme::docked_player_bar_strip_edge().is_some())
+}
+
+/// The room the player bar takes from the content area right now: its
+/// height docked, none while it is lifted over a cover (Over the Cover,
+/// `theme::bar_lifted`). Everything that keeps room for the bar (the slot
+/// counts, the docked chrome a pane adds back, `chrome_rect`) reads this;
+/// what draws the bar reads [`player_bar_height`].
+pub(crate) fn player_bar_reserve() -> f32 {
+    if crate::theme::bar_lifted() {
+        0.0
+    } else {
+        player_bar_height()
+    }
+}
+
+/// The bar's height with or without the metadata strip on it.
+fn bar_height_with_strip(strip: bool) -> f32 {
     let base = base_player_bar_height();
-    if crate::theme::show_player_bar_strip() {
+    if strip {
         base + PLAYER_BAR_STRIP_EXTENT
     } else if theme::is_mini_player() {
         if theme::seek_in_pane() {

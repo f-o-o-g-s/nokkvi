@@ -330,6 +330,15 @@ keyword_table! {
             "right side",
             "bottom of sidebar",
         ],
+        "general.player_bar_over_cover" => &[
+            "overlay",
+            "over cover",
+            "float player bar",
+            "hide player bar",
+            "auto hide bar",
+            "controls on artwork",
+            "transport over cover",
+        ],
         "general.player_bar_show_active_modes" => &[
             "auto show mode",
             "active modes",

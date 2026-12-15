@@ -42,6 +42,7 @@ mod accounts;
 mod albums;
 mod artists;
 mod artwork;
+pub(crate) mod bar_over_cover;
 mod boat;
 mod browsing_panel;
 pub(crate) mod chrome;

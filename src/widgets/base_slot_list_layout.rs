@@ -1372,7 +1372,7 @@ where
     // positions when the bar moves. The slot-count chrome still counts
     // `player_bar_height()`, so the list keeps its rows.
     let bottom_band_height = if lowered_list_width.is_some() {
-        crate::widgets::player_bar::player_bar_height()
+        crate::widgets::player_bar::player_bar_reserve()
     } else {
         0.0
     };

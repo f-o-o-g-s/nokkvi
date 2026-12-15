@@ -367,6 +367,25 @@ define_settings! {
                 read_field: |d| d.player_bar_style.as_ref(),
             },
         },
+        PlayerBarOverCover {
+            key: "general.player_bar_over_cover",
+            value_type: Bool,
+            setter: |mgr, v: bool| mgr.set_player_bar_over_cover(v),
+            toml_apply: |ts, p| p.player_bar_over_cover = ts.player_bar_over_cover,
+            read: |src, out| out.player_bar_over_cover = src.player_bar_over_cover,
+            write: |ps, ts| ts.player_bar_over_cover = ps.player_bar_over_cover,
+            ui_meta: {
+                label: "Over the Cover",
+                category: "Player Bar",
+                subtitle: Some(
+                    "On: while the Queue's cover or a Now Playing, Browsing Art, Visualizer or \
+                     Lyrics pane is on screen, the player bar leaves the bottom edge and shows \
+                     over the bottom of that cover, naming the song. Off: the bar stays \
+                     docked where the layout puts it.",
+                ),
+                read_field: |d| d.player_bar_over_cover,
+            },
+        },
         SeekbarStyleSetting {
             key: "general.seekbar_style",
             value_type: Enum,
@@ -858,6 +877,7 @@ mod tests {
             nav_hidden_items: Vec::new(),
             player_bar_menu_modes: Vec::new(),
             player_bar_show_active_modes: false,
+            player_bar_over_cover: false,
             lock_pane_sizes: false,
             nav_menu_at_end: false,
             scrollbar_visibility: "Always".into(),
@@ -888,10 +908,11 @@ mod tests {
         }
     }
 
-    /// 28 entries get ui_meta — 7 Layout + 5 Slot List (autohide toggle +
+    /// 29 entries get ui_meta — 7 Layout + 5 Slot List (autohide toggle +
     /// collapsed-appearance + hidden-height + grip + scrollbar visibility) +
-    /// 1 Views + 1 Appearance (icon set) + 4 Player Bar (the bar's style, the
-    /// two seek bar styles, Show Active Mode Buttons) + 4 Metadata Strip + 5 Artwork Column
+    /// 1 Views + 1 Appearance (icon set) + 5 Player Bar (the bar's style, Over
+    /// the Cover, the two seek bar styles, Show Active Mode Buttons) + 4
+    /// Metadata Strip + 5 Artwork Column
     /// (mode dropdown + cover art dropdown + cover pane fit dropdown +
     /// auto-max-pct slider + vertical-height slider) + 3 Theater (cover fit + controls + fills the screen) +
     /// 1 Interface Scale slider (Font & Icons). The
@@ -899,10 +920,10 @@ mod tests {
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_thirty_three_rows() {
+    fn build_interface_tab_settings_items_emits_thirty_four_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 33);
+        assert_eq!(entries.len(), 34);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1204,8 +1225,9 @@ mod tests {
         assert!(keys.contains(&"general.nav_menu_at_end"));
         assert!(keys.contains(&"general.player_bar_show_active_modes"));
         assert!(keys.contains(&"general.player_bar_style"));
+        assert!(keys.contains(&"general.player_bar_over_cover"));
         assert!(keys.contains(&"general.ui_scale"));
-        assert_eq!(keys.len(), 45);
+        assert_eq!(keys.len(), 46);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated

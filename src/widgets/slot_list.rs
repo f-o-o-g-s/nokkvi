@@ -829,8 +829,6 @@ pub(crate) fn collapsed_view_header_chrome() -> f32 {
 /// Height of the browsing panel tab bar.
 pub(crate) const TAB_BAR_HEIGHT: f32 = 32.0;
 
-use super::player_bar::player_bar_height;
-
 /// Height of the chrome docked above the page: the nav bar in top nav mode,
 /// plus the metadata strip row when one shows. In top nav that is the
 /// `TopBarUnder` strip, in its own row beneath the nav bar (see
@@ -865,7 +863,7 @@ pub(crate) fn chrome_height_with_header(collapsed_header: bool) -> f32 {
     } else {
         view_header_chrome()
     };
-    top_chrome_height() + player_bar_height() + header_chrome
+    top_chrome_height() + crate::widgets::player_bar::player_bar_reserve() + header_chrome
 }
 
 /// Chrome height for a view whose own bar fully **replaces** the view header

@@ -966,6 +966,11 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_player_bar_over_cover(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.player_bar_over_cover = enabled;
+        self.save()
+    }
+
     pub fn set_lock_pane_sizes(&mut self, enabled: bool) -> Result<()> {
         self.settings.player.lock_pane_sizes = enabled;
         self.save()
@@ -1945,6 +1950,7 @@ mod sentinel_roundtrip_tests {
             nav_hidden_items: vec!["genres".to_string(), "harbour".to_string()], // default empty
             player_bar_menu_modes: vec!["lyrics".to_string(), "sfx".to_string()], // default empty
             player_bar_show_active_modes: true,                       // default false
+            player_bar_over_cover: true,                              // default false
             number_keys_follow_tab_order: true,                       // default false
             pane_layout: "row(62, main, queue)".to_string(),          // default empty
             saved_layouts: vec!["Desk: row(62, main, queue)".to_string()], // default empty

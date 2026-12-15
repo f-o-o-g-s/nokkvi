@@ -1185,6 +1185,8 @@ fn the_player_bars_menu_lists_its_style_and_its_mode_buttons() {
         shown,
         menu(&[
             &text(&["# Player Bar Style", "[x] Standard", "[ ] Mini Player"]),
+            // Where the bar lives, beside what it looks like.
+            &text(&["---", "[ ] Over the Cover"]),
             &text(&["---", "# Seekbar Style"]),
             &choices(SeekbarStyle::LABELS, "Line"),
             &text(&[
@@ -1245,11 +1247,13 @@ fn the_mini_players_menu_lists_its_visible_controls_and_its_own_style() {
     crate::theme::set_mini_player_show_artwork(saved.2);
 
     assert_eq!(
-        shown[..9],
+        shown[..11],
         text(&[
             "# Player Bar Style",
             "[ ] Standard",
             "[x] Mini Player",
+            "---",
+            "[ ] Over the Cover",
             "---",
             "# Visible Controls",
             "[ ] Artwork",
@@ -1258,7 +1262,7 @@ fn the_mini_players_menu_lists_its_visible_controls_and_its_own_style() {
             "---",
         ])[..]
     );
-    assert_eq!(shown[9], "# Seekbar Style");
+    assert_eq!(shown[11], "# Seekbar Style");
     assert!(shown.contains(&"[x] Cells".to_string()));
     assert_eq!(shown.last().map(String::as_str), Some(RESET));
 }

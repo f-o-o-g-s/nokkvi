@@ -99,6 +99,9 @@ pub enum PaneSetting {
     /// Whether a mode button kept in the menu comes back while its mode is
     /// on.
     BarShowActiveModes,
+    /// Over the Cover: the bar leaves its dock and shows over a cover. On
+    /// the bar's own menu, so a lifted bar can put itself back.
+    BarOverCover,
     /// Where the navigation is: the top bar, the sidebar, or nowhere. On no
     /// pane's menu: the layout editor's banner lists it, so the navigation
     /// can be hidden (and brought back) while arranging the panes.
@@ -133,6 +136,7 @@ impl PaneSetting {
             Self::MiniShowModes => Some("general.mini_player_show_modes"),
             Self::BarMode(mode) => Some(mode.setting_key()),
             Self::BarShowActiveModes => Some("general.player_bar_show_active_modes"),
+            Self::BarOverCover => Some("general.player_bar_over_cover"),
             Self::NavLayout => Some("general.nav_layout"),
         }
     }
@@ -303,6 +307,7 @@ fn setting_words(setting: PaneSetting) -> Option<SettingWords> {
         | PaneSetting::MiniShowModes
         | PaneSetting::BarMode(_)
         | PaneSetting::BarShowActiveModes
+        | PaneSetting::BarOverCover
         | PaneSetting::NavLayout => None,
     }
 }
@@ -420,6 +425,7 @@ impl Nokkvi {
                 if crate::theme::is_mini_player() {
                     &[
                         Choices(S::BarStyle),
+                        Checks(&[S::BarOverCover]),
                         Checks(&[S::MiniShowArtwork, S::MiniShowVolume, S::MiniShowModes]),
                         Choices(S::MiniSeekbarStyle),
                         Checks(QUEUE_MODE_BUTTONS),
@@ -429,6 +435,7 @@ impl Nokkvi {
                 } else {
                     &[
                         Choices(S::BarStyle),
+                        Checks(&[S::BarOverCover]),
                         Choices(S::SeekbarStyle),
                         Checks(QUEUE_MODE_BUTTONS),
                         Checks(AUDIO_MODE_BUTTONS),
@@ -507,6 +514,7 @@ impl Nokkvi {
             PaneSetting::MiniShowModes => Toggle(crate::theme::mini_player_show_modes()),
             PaneSetting::BarMode(mode) => Toggle(!self.bar_menu_modes().contains(mode)),
             PaneSetting::BarShowActiveModes => Toggle(self.settings.player_bar_show_active_modes),
+            PaneSetting::BarOverCover => Toggle(self.settings.player_bar_over_cover),
             PaneSetting::NavLayout => Choice(crate::theme::nav_layout().as_label()),
         }
     }

@@ -23,6 +23,7 @@ mod artwork_drag;
 mod autohide_toolbar;
 mod autoplay;
 mod background_reload;
+mod bar_over_cover;
 mod boat;
 mod collage_ids;
 mod command_needs;

@@ -183,6 +183,8 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         // The bar's shape first: the mini player was a choice of the Metadata
         // Strip row once, though it changes the bar and places no strip.
         macro_rows.take("general.player_bar_style"),
+        // Where the bar lives, beside what it looks like.
+        macro_rows.take("general.player_bar_over_cover"),
         macro_rows.take("general.horizontal_volume"),
         // One "Seekbar Style" row, editing whichever bar is on screen: the mini
         // player's value in the Mini Player style, the Standard bar's otherwise. Both
@@ -736,7 +738,13 @@ mod tests {
         let items = build_interface_items(&InterfaceSettingsData::default());
         let style = key_pos(&items, "general.player_bar_style").expect("the style row");
         let volume = key_pos(&items, "general.horizontal_volume").expect("the volume row");
-        assert_eq!(style + 1, volume, "the style opens the Player Bar section");
+        let over = key_pos(&items, "general.player_bar_over_cover").expect("Over the Cover");
+        assert_eq!(style + 1, over, "the style opens the Player Bar section");
+        assert_eq!(
+            over + 1,
+            volume,
+            "where the bar lives, beside what it looks like"
+        );
         let strip = items
             .iter()
             .find_map(|e| match e {

@@ -155,6 +155,11 @@ crate::player_settings_schema! {
     /// menu).
     #[serde(default)]
     same player_bar_show_active_modes: bool = false,
+    /// Whether the player bar leaves its dock and shows over the cover
+    /// while a cover that can host it is on screen (Over the Cover,
+    /// default: false, the bar stays docked).
+    #[serde(default)]
+    same player_bar_over_cover: bool = false,
     /// Whether the plain number keys open the tab in that place of the order
     /// shown, like workspace keys, instead of a fixed view (default: false).
     #[serde(default)]
