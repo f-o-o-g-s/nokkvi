@@ -3985,20 +3985,20 @@ impl Nokkvi {
         // too (Settings, Theater Mode, the window's size), and the metadata
         // strip and the seek bar go back to their bar with them: the bars
         // change height.
-        if self.sync_pane_hosts() {
-            self.resync_slot_counts();
-        }
+        // The counts are read after the fit below, which sizes the panes for
+        // the bars' new heights (a Player Bar pane steps aside or back with
+        // Over the Cover): read before it, they held for one message.
+        let hosts_changed = self.sync_pane_hosts();
         // A new song or station, a play, a pause or a mode brings the lifted
         // player bar up, whichever route changed it.
         self.note_bar_changes();
         // The grid's size changes by routes all over the app (the window, a
         // strip or nav setting, the editor): keep every pane at its minimum.
         // A fit can take a square Browsing Art pane off screen or bring it back,
-        // and the views' own artwork columns with it: the slot counts were
-        // read before this ran.
+        // and the views' own artwork columns with it.
         let art_pane = self.artwork_pane_on_screen();
         self.fit_panes();
-        if art_pane != self.artwork_pane_on_screen() {
+        if hosts_changed || art_pane != self.artwork_pane_on_screen() {
             self.resync_slot_counts();
         }
         if (self.layout.dragging.is_some() || self.layout.carrying.is_some())

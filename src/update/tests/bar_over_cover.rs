@@ -484,6 +484,27 @@ fn a_square_cover_keeps_its_room_beside_a_stepped_aside_bar_pane() {
     assert_eq!(app.bar_place(), host_pane(&app, PanelKind::NowPlaying));
 }
 
+/// Turning the setting on or off steps a Player Bar pane aside or back,
+/// which the fit after the hosts' sync does: the lists' stored slot counts
+/// are read after that fit, in the same message, never from the panes as
+/// they were before it.
+#[test]
+fn a_flip_reads_the_slot_counts_after_the_fit() {
+    let _guard = BarGuard::take();
+    let mut app = app(
+        View::Queue,
+        "col(90, row(60, main, now-playing), player-bar)",
+        false,
+    );
+    for over in [true, false, true] {
+        app.settings.player_bar_over_cover = over;
+        let _ = app.settle_pane_layout();
+        let stored = app.queue_page.common.slot_list.slot_count;
+        app.resync_slot_counts();
+        assert_eq!(app.queue_page.common.slot_list.slot_count, stored, "{over}");
+    }
+}
+
 #[test]
 fn a_player_bar_pane_carrying_the_navigation_stays_on_screen() {
     let _guard = BarGuard::take();
