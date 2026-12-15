@@ -12,7 +12,7 @@ paths:
 
 ## What it draws
 
-- **The bar's own view data and messages** (`CoverCardData { bar: &PlayerBarViewData, starred, ground, size, cover }` → `Element<PlayerBarMessage>`), so every press runs the bar's handlers. `player_bar_with_menu` wraps it: a right press on the card opens the bar's own menu.
+- **The bar's own view data and messages** (`CoverCardData { bar: &PlayerBarViewData, starred, song_menu, has_local_path, ground, size, cover }` → `Element<PlayerBarMessage>`), so every press runs the bar's handlers. `cover_card_with_menu` wraps it under its own menu ("Its menus").
 - **Rows**: the song (title, artist · album, the heart through `StripContextEntry::ToggleStar`, the ≡ where `bar_has_app_menu()`, the ⋯); the seek row (the user's seek style with `ProgressBar::unplayed` in the card's ink; elapsed and remaining as the card's own labels outside the track, in boxes as wide as the song's widest time); the transport (shuffle and repeat as plain glyphs with the accent pill when on, prev · play · next, the volume icon and slider). Radio: the station and the ICY title, no heart, an inert 2 px line and a LIVE tag for the seek row.
 - **The ⋯ is the bar's modes menu, bare** (`PlayerModesMenu::bare`, `OpenMenu::PlayerModes`, anchored on the ⋯'s bounds): `player_bar::card_mode_rows` lists every mode the card draws no button for, in `KEBAB_GROUPS` order through `mode_descriptor`, whatever the bar's Mode Buttons list says (the card has no row of mode buttons). No badge: some mode in it is nearly always on. Open, the ⋯ wears the accent pill.
 - **The ≡ is the bar's `HamburgerMenu`, bare**: the bar keeps modes (kebab) and actions (hamburger) apart, and `PlayerModesMenu` draws check rows only.
@@ -20,6 +20,12 @@ paths:
 - **Edges**: the text sits at the padding, the buttons `BUTTON_INSET` closer, so glyphs line up with the text; the ⋯ is `KEBAB_WIDTH` wide (a vertical ellipsis inks its middle).
 - **Corners** take `ui_radius_lg_player()` (player chrome). Text and icons keep the theme's colours on every ground: the ground keeps them legible.
 - **A fixed layer count**: `GROUND_LAYERS` ground layers under one content layer whatever the ground, so a ground change never moves the content's widget state (a marquee, a slider drag; gotchas/view-tree.md "`Stack` diffs by position").
+
+## Its menus
+
+- **A right press on the card opens the card's own menu** (`ContextMenuId::CoverCard`, `Nokkvi::cover_card_menu`): the settings that shape the card and none of the docked bar's (its style, the mode-button checks, Show Active Mode Buttons: the card draws none of them). `cover_card_setting_groups` is the one list its rows and its Reset to Defaults (`LayoutMessage::ResetCoverCardSettings` → `reset_writes`) read: Over the Cover (`BAR_OVER_COVER`, the way out), Over the Cover Style, Card Surface (`PaneSetting::CardSurface`, on this menu only), Auto-Hide, the seek style in force (`seek_style_in_force`: the mini player's own under the Mini Player, as the Seek Bar pane). Built by `settings_menu`, the pane menus' builder: the Settings rows' words, ticks and write path. Its reset turns Over the Cover off, as the bar's and the cover's do.
+- **A right press on the song (title, artist · album) opens the song's menu**, the strip's (`wrap_strip_context_menu_as`), under `ContextMenuId::CoverCardSong`: a top strip can be on screen beside the card, and under the strip's id one right press would open both. A station has none, so the press reaches the card's menu, as on the bar's radio strip. The card's wrapper is `inner_menus_first`, so the song keeps its press.
+- `bar_menu_open()` holds the card up while either is open; unfocus closes them.
 
 ## Geometry: on the cover, not the host
 
@@ -31,7 +37,7 @@ paths:
 
 ## The ground (Card Surface)
 
-- `settings.player_bar_card_surface` (`CoverCardSurface`: `Tinted`, the default, or `Theme`), a row under the style row, shown for the Card style; not on the menus. `cover_card_ground` (app_view.rs) picks `CardGround::Tinted { color, shown }` or `Theme`.
+- `settings.player_bar_card_surface` (`CoverCardSurface`: `Tinted`, the default, or `Theme`), a row under the style row, shown for the Card style; on the card's own menu, not the bar's or the cover's. `cover_card_ground` (app_view.rs) picks `CardGround::Tinted { color, shown }` or `Theme`.
 - **Tinted** is the playing cover's main colour (`CoverPalette::primary`) at Oklch L 0.27 in dark mode, 0.90 in light, keeping its share of chroma (`AccentSeed::tone`), with chroma held to `TINT_WARM_CHROMA` on warm hues (`warm_weight`: 40-120° with a 10° ramp at each end; orange and yellow went rust and olive). Opaque: a translucent ground let the visualizer's bricks and the cover's lettering read through.
 - **The tint is read as the dynamic accent reads a cover** (`update/cover_card.rs`; `cover_card_tint_task`, level-set from the 100 ms tick, only while the card is lifted on Tinted): nothing while the slot (`artwork.cover_card_tint`) or the job on its way (`cover_card_tint_pending`) holds this cover from either cached size; the accent's palette where `dynamic_accent.seeds` has read this cover; else the mini through the shared `cover_job`. `handle_cover_card_tint_ready` clears the guard for its own job and lands only for the cover playing now. A failed read lands as no tint (Theme).
 - **Over a cover that is not the playing one, every surface is Theme** (`host_shows_playing_cover(host)` false: Browsing Art following a view shows the view's album). Floating keeps the setting: no picture under it contradicts the colour, which names the song the card shows.
@@ -48,4 +54,4 @@ paths:
 
 ## Tests
 
-`src/update/tests/bar_over_cover.rs` `mod card`: the host rule and the door in, the short cover, the floating card, the hover and press holds, the song reveal, the tint reads, the theater icon, the toasts and the editor. The widget's geometry and the tint's tones test in their own `#[cfg(test)]` modules.
+`src/update/tests/bar_over_cover.rs` `mod card`: the host rule and the door in, the short cover, the floating card, the hover and press holds, the song reveal, the tint reads, the theater icon, the toasts and the editor; `mod card_menu`: its menu's rows, its reset, the holds, Auto-Hide on the other menus. The widget's geometry and the tint's tones test in their own `#[cfg(test)]` modules.

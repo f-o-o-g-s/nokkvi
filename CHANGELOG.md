@@ -21,7 +21,9 @@ All notable changes to this project will be documented in this file.
 - Over a Browsing Art pane following a library view, the card takes the theme's surface whatever Card Surface says.
 - The card or bar can sit over the Queue's cover or over a Now Playing, Browsing Art, Visualizer or Lyrics pane.
 - With Over the Cover on, the card or bar slides over the cover when you point at it or press a playback key.
-- The card or bar over a cover slides away once the pointer rests on the cover or leaves it.
+- By default the card or bar over a cover slides away once the pointer rests on the cover or leaves it.
+- Turning off Auto-Hide, under Over the Cover in Settings, keeps the card or bar up over its cover, even in a background window.
+- With Auto-Hide off, a card or bar waiting below the bottom edge still slides away.
 - A song that starts by itself brings the card up.
 - Pressing on the card keeps it up until you let go.
 - Where no cover on screen has room, the card or bar waits below the bottom edge and comes up when you point there.
@@ -29,9 +31,12 @@ All notable changes to this project will be documented in this file.
 - A Standard bar over a cover shows the metadata strip above its controls unless a Metadata Strip pane or the top bar does.
 - A Player Bar pane gives its room to its neighbours while the card or bar is over a cover.
 - Where the card or bar would cover the Theater Mode icon, the icon rides above it and hides while it's down.
-- The player bar's right-click menu, also on the card, has a row to turn Over the Cover on or off.
+- The player bar's right-click menu has a row to turn Over the Cover on or off.
 - The cover the card or bar sits on, or would sit on, lists the same row in its right-click menu.
-- With Over the Cover on, both menus also list Over the Cover Style.
+- With Over the Cover on, both menus also list Over the Cover Style and Auto-Hide.
+- Right-clicking the Now Playing card opens its own menu, with Over the Cover, its style, Card Surface, Auto-Hide and the seek bar style.
+- The card menu's Reset to Defaults resets only what that menu lists, Over the Cover included.
+- Right-clicking the song's title or artist on the card opens the song's menu, as on the metadata strip.
 - `nokkvi status` reports where the player bar is: docked, over a cover, or at the bottom edge.
 
 ### Changed
