@@ -93,7 +93,7 @@ impl Drop for ThemeGuard {
 
 /// A panel menu as text, one line per row: `---` for a divider, `# Title`
 /// for a group's title, `[x]` / `[ ]` for a check row.
-fn lines(entries: &[PanelMenuEntry<Message>]) -> Vec<String> {
+pub(super) fn lines(entries: &[PanelMenuEntry<Message>]) -> Vec<String> {
     let mut lines = Vec::new();
     for entry in entries {
         match entry.lead {
@@ -384,6 +384,14 @@ fn over_the_cover(lyrics: Option<bool>, visualizer: Option<bool>) -> Vec<String>
     rows
 }
 
+/// [`over_the_cover`] on a Now Playing pane the player bar would sit on
+/// with Over the Cover on (off by default): its row follows the layers.
+fn np_over_the_cover(lyrics: Option<bool>, visualizer: Option<bool>) -> Vec<String> {
+    let mut rows = over_the_cover(lyrics, visualizer);
+    rows.push("[ ] Player Bar".to_string());
+    rows
+}
+
 /// The visualizer's modes on a cover pane's menu, `checked` ticked.
 fn visualizer_modes(checked: &str) -> Vec<String> {
     menu(&[
@@ -411,7 +419,7 @@ fn now_playing_lists_the_layers_it_would_draw() {
         now_playing_menu_in("row(50, main, now-playing)"),
         menu(&[
             &fit,
-            &over_the_cover(Some(true), Some(true)),
+            &np_over_the_cover(Some(true), Some(true)),
             &modes,
             &reset
         ])
@@ -419,29 +427,30 @@ fn now_playing_lists_the_layers_it_would_draw() {
     // A Lyrics pane has the lyrics.
     assert_eq!(
         now_playing_menu_in("row(50, main, col(50, now-playing, lyrics))"),
-        menu(&[&fit, &over_the_cover(None, Some(true)), &modes, &reset])
+        menu(&[&fit, &np_over_the_cover(None, Some(true)), &modes, &reset])
     );
     // A Visualizer pane has the visualizer.
     assert_eq!(
         now_playing_menu_in("row(50, main, col(50, now-playing, visualizer))"),
-        menu(&[&fit, &over_the_cover(Some(true), None), &reset])
+        menu(&[&fit, &np_over_the_cover(Some(true), None), &reset])
     );
-    // Both have panes of their own: the cover's fit alone.
+    // Both have panes of their own: the cover's fit, and the player bar
+    // it would host.
     assert_eq!(
         now_playing_menu_in("row(50, main, col(30, now-playing, col(50, lyrics, visualizer)))"),
-        menu(&[&fit, &reset])
+        menu(&[&fit, &np_over_the_cover(None, None), &reset])
     );
     // Left off, a layer's row stays, unticked; the modes go with the
     // visualizer.
     assert_eq!(
         now_playing_menu_in("row(50, main, now-playing:lyrics)"),
-        menu(&[&fit, &over_the_cover(Some(true), Some(false)), &reset])
+        menu(&[&fit, &np_over_the_cover(Some(true), Some(false)), &reset])
     );
     assert_eq!(
         now_playing_menu_in("row(50, main, now-playing:visualizer)"),
         menu(&[
             &fit,
-            &over_the_cover(Some(false), Some(true)),
+            &np_over_the_cover(Some(false), Some(true)),
             &modes,
             &reset
         ])
@@ -457,7 +466,7 @@ fn now_playing_lists_its_layers_with_the_cover_hidden() {
         now_playing_menu_in("row(50, main, now-playing)"),
         menu(&[
             &text(&["Enter Theater Mode"]),
-            &over_the_cover(Some(true), Some(true)),
+            &np_over_the_cover(Some(true), Some(true)),
             &visualizer_modes("Scope"),
             &text(&["---", RESET]),
         ])
@@ -527,7 +536,7 @@ fn now_playing_as_the_cover_alone_ignores_the_cover_hide() {
         lines(&app.playing_panel_menu(PlayingSurface::NowPlaying, false)),
         menu(&[
             &text(NOW_PLAYING_FIT),
-            &over_the_cover(Some(false), Some(false)),
+            &np_over_the_cover(Some(false), Some(false)),
             &text(&["---", RESET])
         ])
     );
@@ -661,6 +670,7 @@ fn now_playings_reset_gives_the_pane_its_layers_back() {
             PaneSetting::CoverFit,
             layer(PlayingLayer::Lyrics),
             layer(PlayingLayer::Visualizer),
+            PaneSetting::BarOverCover,
             PaneSetting::VisualizerMode
         ]
     );
@@ -729,16 +739,16 @@ fn now_playing_lists_the_reset_with_only_its_lyrics_row() {
     let app = app_showing("row(50, main, col(50, now-playing, visualizer))");
     assert_eq!(
         app.pane_menu_settings(PanelKind::NowPlaying),
-        [PaneSetting::PaneLayer(
-            PanelKind::NowPlaying,
-            PlayingLayer::Lyrics
-        )]
+        [
+            PaneSetting::PaneLayer(PanelKind::NowPlaying, PlayingLayer::Lyrics),
+            PaneSetting::BarOverCover
+        ]
     );
     assert_eq!(
         lines(&app.playing_panel_menu(PlayingSurface::NowPlaying, false)),
         menu(&[
             &text(&["Enter Theater Mode"]),
-            &over_the_cover(Some(true), None),
+            &np_over_the_cover(Some(true), None),
             &text(&["---", RESET]),
         ])
     );

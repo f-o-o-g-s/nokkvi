@@ -143,6 +143,10 @@ pub struct QueueViewData<'a> {
     /// reaches up from its bottom right now: Theater Mode's corner icon
     /// rides that far up, above the bar.
     pub theater_corner_rise: f32,
+    /// The Over the Cover setting while this cover hosts the lifted player
+    /// bar or would with it on (`Nokkvi::bar_would_host`): the cover's menu
+    /// lists it as its Over the Cover row. `None`: no row.
+    pub bar_over_cover_row: Option<bool>,
     /// MilkDrop is the over-cover mode: the cover menu gains the preset rows.
     pub milkdrop_on: bool,
     pub milkdrop_locked: bool,
@@ -337,6 +341,8 @@ pub enum QueueMessage {
     RefreshArtwork(String),
     /// Enter Theater Mode (the cover's corner icon and its menu row).
     EnterTheater,
+    /// The cover menu's Over the Cover row: turn the setting on or off.
+    SetBarOverCover(bool),
     /// A MilkDrop preset control from the cover's menu (bubbled to the root).
     Milkdrop(crate::app_message::MilkdropControl),
     /// Navigate to a view and apply an ID filter
@@ -427,6 +433,7 @@ pub enum QueueAction {
     EditPlaylist,           // enter edit mode from playlist context bar
     RefreshArtwork(String), // album_id - refresh artwork from server
     EnterTheater,           // enter Theater Mode from the now-playing cover
+    SetBarOverCover(bool),  // the cover menu's Over the Cover row
     Milkdrop(crate::app_message::MilkdropControl), // a MilkDrop preset control
     NavigateAndFilter(crate::View, nokkvi_data::types::filter::LibraryFilter), // Navigate to target view and filter
     NavigateAndExpandAlbum(String), // album_id - navigate to Albums and auto-expand

@@ -105,6 +105,11 @@ pub struct LiftedBarState {
     /// a play, a pause, a mode turned on or off or the volume brings the bar
     /// up, from whatever route did it.
     pub face: Option<BarFace>,
+    /// The box the bar was drawn in at the last settle and whether it hung
+    /// from that box's top edge: when either changes (another host, the
+    /// editor's title bars, a tab brought up over the cover) the pointer is
+    /// not on the bar until its next move says so.
+    pub last_box: Option<(iced::Rectangle, bool)>,
 }
 
 /// What the lifted bar's controls show: the transport, the modes and the
@@ -134,6 +139,7 @@ impl Default for LiftedBarState {
             },
             item: None,
             face: None,
+            last_box: None,
         }
     }
 }

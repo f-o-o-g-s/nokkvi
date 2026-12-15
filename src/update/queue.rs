@@ -317,6 +317,7 @@ impl Nokkvi {
             | QueueMessage::QuickSavePlaylist
             | QueueMessage::RefreshArtwork(_)
             | QueueMessage::EnterTheater
+            | QueueMessage::SetBarOverCover(_)
             | QueueMessage::Milkdrop(_)
             | QueueMessage::NavigateAndFilter(..)
             | QueueMessage::NavigateAndExpandAlbum(_)
@@ -761,6 +762,15 @@ impl Nokkvi {
             }
             QueueAction::EnterTheater => {
                 return Task::batch([cmd.map(Message::Queue), self.enter_theater()]);
+            }
+            QueueAction::SetBarOverCover(on) => {
+                return Task::batch([
+                    cmd.map(Message::Queue),
+                    self.handle_set_pane_setting(
+                        crate::update::pane_settings::PaneSetting::BarOverCover,
+                        crate::update::pane_settings::PaneSettingValue::Toggle(on),
+                    ),
+                ]);
             }
             QueueAction::Milkdrop(control) => {
                 return Task::batch([

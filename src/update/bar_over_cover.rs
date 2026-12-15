@@ -164,6 +164,29 @@ impl Nokkvi {
         })
     }
 
+    /// The cover the lifted bar sits on right now, or would sit on with
+    /// Over the Cover turned on: the menus of that cover list the setting
+    /// (a second door to the one global value, on the cover the user sees
+    /// the bar on). `None` where the bar would not be lifted, or would
+    /// float.
+    pub(crate) fn bar_would_host(&self) -> Option<BarHost> {
+        if self.screen != crate::Screen::Home || self.theater.active {
+            return None;
+        }
+        if !self.layout_active()
+            && (self.split_view_active()
+                || theme::artwork_column_mode() == ArtworkColumnMode::Never)
+        {
+            return None;
+        }
+        self.lifted_bar_host()
+    }
+
+    /// Whether the pane showing `kind` is [`Self::bar_would_host`]'s cover.
+    pub(crate) fn panel_could_host_bar(&self, kind: PanelKind) -> bool {
+        matches!(self.bar_would_host(), Some(BarHost::Pane(_, host)) if host == kind)
+    }
+
     /// Whether `rect` has room for the lifted bar.
     fn roomy(rect: Rectangle) -> bool {
         rect.width >= LIFTED_BAR_MIN_WIDTH
@@ -278,6 +301,7 @@ impl Nokkvi {
     /// which resizes every page. `LayoutState::bar_lifted` is this app's own
     /// record, so an app that never lifts the bar never writes the flag.
     pub(crate) fn sync_bar_host(&mut self) -> bool {
+        self.forget_hover_on_a_new_box();
         let lifted = self.bar_lift_eligible();
         if lifted == self.layout.bar_lifted {
             return false;
@@ -293,6 +317,20 @@ impl Nokkvi {
             self.stamp_lifted_bar_activity();
         }
         true
+    }
+
+    /// The bar's box moved (another host, the editor opening, a tab brought
+    /// up over its cover, the window resized) with no pointer move: the
+    /// pointer was on the bar where it was drawn, which says nothing of
+    /// where it is now, and a stale hover would hold it up on the new box.
+    fn forget_hover_on_a_new_box(&mut self) {
+        let drawn = self
+            .lifted_bar_box()
+            .map(|(rect, edge)| (rect, edge == LiftEdge::Top));
+        if drawn != self.lifted_bar.last_box {
+            self.lifted_bar.bar_hovered = false;
+            self.lifted_bar.last_box = drawn;
+        }
     }
 
     /// Whether `pane` is a Player Bar pane that steps aside while the bar is

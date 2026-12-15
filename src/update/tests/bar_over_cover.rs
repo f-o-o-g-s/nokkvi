@@ -593,6 +593,29 @@ mod motion {
     }
 
     #[test]
+    fn a_new_box_forgets_the_pointer_on_the_bar() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let _ = app.settle_pane_layout();
+        app.lifted_bar.chrome = crate::state::ChromeMotion::Shown {
+            since: Instant::now() - SLIDE_DURATION * 4,
+            from: 1.0,
+        };
+        let bar = app.lifted_bar_rect(Instant::now()).expect("lifted");
+        app.lifted_bar_pointer(bar.center());
+        assert!(app.lifted_bar.bar_hovered);
+        // Nothing moved: the hover holds through a settle.
+        let _ = app.settle_pane_layout();
+        assert!(app.lifted_bar.bar_hovered);
+        // The editor's title bars move the box with no pointer move.
+        let _ = app.update(Message::Layout(
+            crate::app_message::LayoutMessage::ToggleEdit,
+        ));
+        let _ = app.settle_pane_layout();
+        assert!(!app.lifted_bar.bar_hovered);
+    }
+
+    #[test]
     fn a_hidden_bar_is_never_hovered() {
         let _guard = BarGuard::take();
         let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
@@ -817,5 +840,154 @@ mod motion {
         assert!(app.lifted_bar.pointer_until.is_none());
         assert!(app.lifted_bar.item.is_none());
         assert!(!app.lifted_bar.chrome.is_shown());
+    }
+}
+
+// ============================================================================
+// §7, the menus: Over the Cover on the cover the bar sits on
+// ============================================================================
+
+mod menus {
+    use nokkvi_data::types::pane_layout::PanelKind;
+
+    use super::{BarGuard, NOW_PLAYING_BESIDE, app};
+    use crate::{
+        View,
+        update::{
+            bar_over_cover::{BarHost, BarPlace},
+            pane_settings::{PaneSetting, PaneSettingValue},
+        },
+        widgets::context_menu::join_panel_groups,
+    };
+
+    /// `panel`'s settings rows, as the menu lists them.
+    fn rows(app: &crate::Nokkvi, panel: PanelKind) -> Vec<String> {
+        super::super::pane_settings::lines(&join_panel_groups(app.pane_setting_menu(panel)))
+    }
+
+    /// The rows from `# Over the Cover` to the next divider.
+    fn over_the_cover(rows: &[String]) -> Vec<String> {
+        rows.iter()
+            .skip_while(|row| row.as_str() != "# Over the Cover")
+            .skip(1)
+            .take_while(|row| row.as_str() != "---")
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn the_cover_the_bar_sits_on_lists_it_under_over_the_cover() {
+        let _guard = BarGuard::take();
+        let app = app(View::Albums, NOW_PLAYING_BESIDE, true);
+        assert_eq!(
+            over_the_cover(&rows(&app, PanelKind::NowPlaying)),
+            ["[x] Lyrics", "[x] Visualizer", "[x] Player Bar"]
+        );
+        // With the setting off it is listed on the cover it would sit on,
+        // so it can be turned on from there too.
+        let app = super::app(View::Albums, NOW_PLAYING_BESIDE, false);
+        assert_eq!(app.bar_place(), BarPlace::Docked);
+        assert_eq!(
+            over_the_cover(&rows(&app, PanelKind::NowPlaying)),
+            ["[x] Lyrics", "[x] Visualizer", "[ ] Player Bar"]
+        );
+    }
+
+    #[test]
+    fn only_the_cover_that_hosts_lists_it() {
+        let _guard = BarGuard::take();
+        // Now Playing comes first in the host order: Browsing Art and the
+        // Visualizer pane list nothing for the bar.
+        let app = app(
+            View::Albums,
+            "row(50, main, col(50, now-playing, row(50, browsing-art, visualizer)))",
+            true,
+        );
+        assert_eq!(
+            app.bar_place(),
+            super::host_pane(&app, PanelKind::NowPlaying)
+        );
+        for panel in [PanelKind::Artwork, PanelKind::Visualizer] {
+            assert!(
+                !rows(&app, panel)
+                    .iter()
+                    .any(|row| row.ends_with("Player Bar")),
+                "{panel:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_visualizer_or_lyrics_pane_that_hosts_lists_it_last() {
+        let _guard = BarGuard::take();
+        for (spec, panel) in [
+            ("row(50, main, visualizer)", PanelKind::Visualizer),
+            ("row(50, main, lyrics)", PanelKind::Lyrics),
+        ] {
+            let app = app(View::Albums, spec, true);
+            assert_eq!(app.bar_place(), super::host_pane(&app, panel));
+            let rows = rows(&app, panel);
+            let at = rows
+                .iter()
+                .position(|row| row == "# Over the Cover")
+                .expect("an Over the Cover group");
+            assert_eq!(
+                rows[at..],
+                [
+                    "# Over the Cover",
+                    "[x] Player Bar",
+                    "---",
+                    "Reset to Defaults"
+                ],
+                "{panel:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn its_row_writes_the_one_global_setting() {
+        let _guard = BarGuard::take();
+        let app = app(View::Albums, NOW_PLAYING_BESIDE, true);
+        let menu = join_panel_groups(app.pane_setting_menu(PanelKind::NowPlaying));
+        let row = menu
+            .iter()
+            .find(|entry| entry.label == "Player Bar")
+            .expect("the row");
+        // The Settings row's own write path, as the bar's menu row uses.
+        assert!(matches!(
+            row.message,
+            crate::app_message::Message::Layout(crate::app_message::LayoutMessage::SetPaneSetting(
+                PaneSetting::BarOverCover,
+                PaneSettingValue::Toggle(false)
+            ))
+        ));
+        assert_eq!(
+            PaneSetting::BarOverCover.settings_key(),
+            Some("general.player_bar_over_cover")
+        );
+    }
+
+    #[test]
+    fn the_classic_queue_cover_offers_it_where_its_column_is_drawn() {
+        let _guard = BarGuard::take();
+        for over in [true, false] {
+            let app = app(View::Queue, "main", over);
+            assert_eq!(app.bar_would_host(), Some(BarHost::QueueArtwork), "{over}");
+        }
+        // Column dropped by width, the split view, Never: no row.
+        let mut narrow = app(View::Queue, "main", true);
+        let _ = narrow.handle_window_resized(900.0, 800.0);
+        let _ = narrow.settle_pane_layout();
+        assert_eq!(narrow.bar_would_host(), None);
+        let mut split = app(View::Queue, "main", true);
+        split.browsing_panel = Some(crate::views::BrowsingPanel::new());
+        let _ = split.settle_pane_layout();
+        assert_eq!(split.bar_would_host(), None);
+        crate::theme::set_artwork_column_mode(
+            nokkvi_data::types::player_settings::ArtworkColumnMode::Never,
+        );
+        assert_eq!(app(View::Queue, "main", false).bar_would_host(), None);
+        // A library view: no host.
+        assert_eq!(app(View::Albums, "main", true).bar_would_host(), None);
     }
 }

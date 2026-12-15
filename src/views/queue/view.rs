@@ -1060,6 +1060,24 @@ impl QueuePage {
         panel_menu_entries.push(crate::widgets::context_menu::PanelMenuEntry::enter_theater(
             QueueMessage::EnterTheater,
         ));
+        // Over the Cover, while this cover hosts the lifted player bar (or
+        // would with the setting on): the way to turn it off from where it
+        // shows, as the cover panes list it.
+        let bar_entries: Vec<_> = data
+            .bar_over_cover_row
+            .map(|on| {
+                let mut row = crate::widgets::context_menu::PanelMenuEntry::check(
+                    crate::update::pane_settings::PLAYER_BAR_LAYER_LABEL,
+                    on,
+                    QueueMessage::SetBarOverCover(!on),
+                );
+                row.lead = crate::widgets::context_menu::PanelMenuLead::Title(
+                    crate::update::pane_settings::OVER_THE_COVER_TITLE,
+                );
+                row
+            })
+            .into_iter()
+            .collect();
         // The MilkDrop preset rows are a group of their own, under a divider.
         let preset_entries = if data.milkdrop_on {
             crate::widgets::context_menu::milkdrop_panel_entries(
@@ -1072,6 +1090,7 @@ impl QueuePage {
         };
         let panel_menu_entries = crate::widgets::context_menu::join_panel_groups(vec![
             panel_menu_entries,
+            bar_entries,
             preset_entries,
         ]);
         let (artwork_menu_open, artwork_menu_position, on_artwork_menu_change) =

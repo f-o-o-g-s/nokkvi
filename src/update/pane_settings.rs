@@ -159,8 +159,9 @@ enum PaneSettingGroup {
     /// On/off settings as check rows. Badges of one Settings row sit under
     /// that row's name.
     Checks(&'static [PaneSetting]),
-    /// A cover pane's Over the Cover rows: the first `len` of `rows`.
-    Layers { rows: [PaneSetting; 2], len: usize },
+    /// A cover pane's Over the Cover rows: the first `len` of `rows` (its
+    /// layers, then the player bar while the pane hosts it).
+    Layers { rows: [PaneSetting; 3], len: usize },
 }
 
 impl PaneSettingGroup {
@@ -203,7 +204,27 @@ const VISUALIZER_MODE_TITLE: &str = "Mode";
 const VISUALIZER_TITLE: &str = "Visualizer Mode";
 
 /// The heading of a cover pane's own layer rows.
-const OVER_THE_COVER_TITLE: &str = "Over the Cover";
+pub(crate) const OVER_THE_COVER_TITLE: &str = "Over the Cover";
+
+/// The player bar's row under a cover's Over the Cover heading (the Over
+/// the Cover setting, `PaneSetting::BarOverCover`): there the bar is one
+/// more thing drawn over the cover, beside the lyrics and the visualizer.
+pub(crate) const PLAYER_BAR_LAYER_LABEL: &str = "Player Bar";
+
+/// What a row of a cover's Over the Cover group says: a layer's own words,
+/// and the player bar's row under the group's heading.
+fn layer_words(setting: PaneSetting) -> Option<SettingWords> {
+    let words = setting_words(setting)?;
+    Some(if setting == PaneSetting::BarOverCover {
+        SettingWords {
+            label: PLAYER_BAR_LAYER_LABEL,
+            row: Some(OVER_THE_COVER_TITLE),
+            ..words
+        }
+    } else {
+        words
+    })
+}
 
 /// The Settings view's Interface and Playback rows, built once: the pane
 /// menus read each listed setting's label, choices and reset value here.
@@ -330,10 +351,20 @@ impl Nokkvi {
     fn pane_setting_groups(&self, panel: PanelKind) -> Vec<PaneSettingGroup> {
         match panel {
             PanelKind::NowPlaying | PanelKind::Artwork => self.playing_setting_groups(panel),
+            // They show the playing song and host the lifted bar after the
+            // covers: Over the Cover on the one it sits on.
+            PanelKind::Visualizer | PanelKind::Lyrics => {
+                let mut groups = Self::fixed_setting_groups(panel).to_vec();
+                if self.panel_could_host_bar(panel) {
+                    groups.push(PaneSettingGroup::Layers {
+                        rows: [PaneSetting::BarOverCover; 3],
+                        len: 1,
+                    });
+                }
+                groups
+            }
             PanelKind::Main
             | PanelKind::View(_)
-            | PanelKind::Visualizer
-            | PanelKind::Lyrics
             | PanelKind::TrackInfo
             | PanelKind::MetadataStrip
             | PanelKind::SeekBar
@@ -353,7 +384,9 @@ impl Nokkvi {
     /// the layout, or a pane before it in the layer's order, taking it;
     /// Browsing Art comes after Now Playing, on the playing song, and takes
     /// the visualizer alone over a station's panel while it follows
-    /// Radios), then the visualizer's modes while it draws the visualizer.
+    /// Radios) and the player bar while the pane hosts it or would with the
+    /// setting on (`panel_could_host_bar`), then the visualizer's modes
+    /// while it draws the visualizer.
     /// So the pane can be stripped to the cover from its own menu, and
     /// nothing else loses a layer.
     fn playing_setting_groups(&self, panel: PanelKind) -> Vec<PaneSettingGroup> {
@@ -371,13 +404,17 @@ impl Nokkvi {
         if surface.is_none_or(|surface| !self.playing_cover_hidden(surface)) {
             groups.push(Choices(S::CoverFit));
         }
-        let mut rows = [S::PaneLayer(panel, PlayingLayer::Lyrics); 2];
+        let mut rows = [S::PaneLayer(panel, PlayingLayer::Lyrics); 3];
         let mut len = 0;
         for layer in PlayingLayer::ALL {
             if self.panel_could_host(panel, layer) {
                 rows[len] = S::PaneLayer(panel, layer);
                 len += 1;
             }
+        }
+        if self.panel_could_host_bar(panel) {
+            rows[len] = S::BarOverCover;
+            len += 1;
         }
         if len > 0 {
             groups.push(PaneSettingGroup::Layers { rows, len });
@@ -534,8 +571,10 @@ impl Nokkvi {
             .into_iter()
             .map(|group| match group {
                 PaneSettingGroup::Choices(setting) => self.pane_choice_rows(panel, setting),
-                PaneSettingGroup::Checks(settings) => self.pane_check_rows(settings),
-                PaneSettingGroup::Layers { rows, len } => self.pane_check_rows(&rows[..len]),
+                PaneSettingGroup::Checks(settings) => self.pane_check_rows(settings, setting_words),
+                PaneSettingGroup::Layers { rows, len } => {
+                    self.pane_check_rows(&rows[..len], layer_words)
+                }
             })
             .filter(|group| !group.is_empty())
             .collect();
@@ -590,12 +629,16 @@ impl Nokkvi {
 
     /// On/off settings as check rows, each sending the other state. The
     /// badges of one Settings row go under that row's name.
-    fn pane_check_rows(&self, settings: &[PaneSetting]) -> Vec<PanelMenuEntry<Message>> {
+    fn pane_check_rows(
+        &self,
+        settings: &[PaneSetting],
+        words_of: fn(PaneSetting) -> Option<SettingWords>,
+    ) -> Vec<PanelMenuEntry<Message>> {
         let mut title = None;
         let entries = settings
             .iter()
             .filter_map(|&setting| {
-                let words = setting_words(setting)?;
+                let words = words_of(setting)?;
                 title = title.or(words.row);
                 let on = self.pane_setting_now(setting) == PaneSettingValue::Toggle(true);
                 Some(PanelMenuEntry::check(
