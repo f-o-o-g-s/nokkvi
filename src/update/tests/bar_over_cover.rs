@@ -363,11 +363,27 @@ fn with_the_setting_off_nothing_changes() {
             "row(60, main, col(90, browsing-art, player-bar))",
         ),
     ] {
-        let app = app(view, spec, false);
+        let mut app = app(view, spec, false);
         assert_eq!(app.bar_place(), BarPlace::Docked, "{spec}");
         assert!(!crate::theme::bar_lifted());
         assert!(app.chrome_movable(Chrome::PlayerBar));
         assert!(app.layout.collapsed.is_empty());
+        // The bar keeps its room, and is drawn at the height it keeps.
+        assert_eq!(
+            crate::widgets::player_bar::player_bar_reserve(),
+            crate::widgets::player_bar::player_bar_height(),
+            "{spec}"
+        );
+        assert_eq!(app.lifted_bar_box(), None, "{spec}");
+        assert_eq!(app.lifted_bar_on_window_bottom(), 0.0, "{spec}");
+        if let Some(pane) = app.layout.pane_of(PanelKind::PlayerBar) {
+            assert!(!app.bar_pane_steps_aside(pane), "{spec}");
+        }
+        // The editor, a held pane and a picker draw the docked bar as ever.
+        app.layout.editing = true;
+        app.layout.choosing_panel = app.layout.pane_of(PanelKind::NowPlaying);
+        assert!(!app.bar_withheld(), "{spec}");
+        assert!(app.chrome_movable(Chrome::PlayerBar));
     }
 }
 
@@ -1057,6 +1073,43 @@ mod motion {
         app.layout.dragging = Some(pane);
         assert!(!app.bar_withheld());
         assert!(app.lifted_bar_box().is_some());
+    }
+
+    /// With the setting off (every user's default) the events the lifted bar
+    /// listens to change nothing main did not: unfocus keeps the bar's menu
+    /// open, a play, a seek, a skip or a pointer over the cover asks for no
+    /// frame, and the theater corner sits in the cover's corner.
+    #[test]
+    fn with_the_setting_off_its_events_change_nothing() {
+        use crate::app_message::CrossPaneDragMessage;
+        let _guard = BarGuard::take();
+        let mut app = app(View::Queue, NOW_PLAYING_BESIDE, false);
+        app.window.focused = true;
+        let cover = app
+            .pane_body_rect(
+                app.layout
+                    .pane_of(super::PanelKind::NowPlaying)
+                    .expect("held"),
+            )
+            .center();
+        let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Moved(cover)));
+        assert!(!app.lifted_bar.bar_hovered);
+        app.playback.playing = true;
+        let _ = app.settle_pane_layout();
+        let _ = app.update(Message::Playback(PlaybackMessage::Seek(12.0)));
+        let _ = app.update(Message::CursorLeftWindow);
+        let now = Instant::now();
+        tick(&mut app, now);
+        assert!(!app.lifted_bar.chrome.is_shown());
+        assert!(!app.lifted_bar_in_motion(now), "no frames asked for");
+        assert_eq!(
+            app.theater_corner_rise_on(super::PanelKind::NowPlaying),
+            Some(0.0)
+        );
+
+        app.open_menu = Some(OpenMenu::PlayerModes);
+        let _ = app.update(Message::WindowUnfocused);
+        assert_eq!(app.open_menu, Some(OpenMenu::PlayerModes), "as on main");
     }
 
     #[test]
