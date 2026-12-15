@@ -1544,6 +1544,22 @@ mod card {
         assert_eq!(app.cover_card_place(), None);
     }
 
+    /// Every surface draws Theme over a cover that is not the playing one
+    /// (`cover_card_ground` reads this): the playing cover's frost or
+    /// colour over the view's album would be another album's.
+    #[test]
+    fn a_card_over_the_views_album_knows_it_is_not_the_playing_cover() {
+        let _guard = BarGuard::take();
+        let app = app(View::Albums, "row(60, main, browsing-art)", true);
+        let (host, _, from_top) = app.cover_card_place().expect("a card");
+        assert!(from_top);
+        assert!(!app.host_shows_playing_cover(host));
+
+        let app = super::app(View::Albums, NOW_PLAYING_BESIDE, true);
+        let (host, _, _) = app.cover_card_place().expect("a card");
+        assert!(app.host_shows_playing_cover(host));
+    }
+
     #[test]
     fn with_the_setting_off_there_is_no_card() {
         let _guard = BarGuard::take();

@@ -1295,7 +1295,7 @@ impl Nokkvi {
         cover_card::cover_card(CoverCardData {
             bar,
             starred: self.is_current_track_starred(),
-            ground: self.cover_card_ground(host, rest, from_top),
+            ground: self.cover_card_ground(host, rest),
             size: rest.size(),
             cover_width: cover.width,
             // Under the kebab, at the card's top right.
@@ -1304,59 +1304,69 @@ impl Nokkvi {
     }
 
     /// The card's ground: the Card Surface setting, read against what the
-    /// cover's frost job has made. Frosted needs the blurred cover and sits
-    /// only over the playing cover (Browsing Art following a view shows
-    /// another one, so the card is Tinted there); Tinted needs the cover's
-    /// colour. Each falls back a step until it has what it needs.
+    /// cover's frost job has made. Over a cover that is not the playing one
+    /// (Browsing Art following a view) every surface is Theme: the playing
+    /// cover's frost or colour there would be another album's. Frosted
+    /// needs the frosted cover and Tinted the cover's colour; each falls
+    /// back a step until it has what it needs, and fades in over the Theme
+    /// ground when it arrives.
     fn cover_card_ground(
         &self,
         host: crate::update::bar_over_cover::BarHost,
         card: iced::Rectangle,
-        from_top: bool,
     ) -> crate::widgets::cover_card::CardGround {
         use nokkvi_data::types::player_settings::CoverCardSurface;
 
-        use crate::widgets::cover_card::{CardGround, crop_under};
-        let light = crate::theme::is_light_mode();
-        let frost = self.cover_card_frost();
+        use crate::{
+            theme,
+            update::cover_card::frost_veil_alpha,
+            widgets::cover_card::{CardGround, crop_under},
+        };
+        if !self.host_shows_playing_cover(host) {
+            return CardGround::Theme;
+        }
+        let light = theme::is_light_mode();
+        let Some(made) = self.cover_card_frost() else {
+            return CardGround::Theme;
+        };
+        let shown = self.cover_card_ground_shown(std::time::Instant::now());
+        let tint = made
+            .tint
+            .map(|(dark, light_tone)| if light { light_tone } else { dark });
         let tinted = || {
-            frost
-                .and_then(|f| f.tint)
-                .map_or(CardGround::Theme, |(dark, light_tone)| {
-                    let tone = if light { light_tone } else { dark };
-                    CardGround::Tinted(tone)
-                })
+            tint.map_or(CardGround::Theme, |color| CardGround::Tinted {
+                color,
+                shown,
+            })
         };
         match self.settings.player_bar_card_surface {
             CoverCardSurface::Theme => CardGround::Theme,
             CoverCardSurface::Tinted => tinted(),
             CoverCardSurface::Frosted => {
-                let Some(((handle, w, h), low)) =
-                    frost.and_then(|f| f.frost.as_ref().map(|img| (img, f.low_lightness)))
-                else {
+                let Some(frost) = made.frost.as_ref() else {
                     return tinted();
                 };
-                if from_top {
-                    return tinted();
-                }
-                let (_, drawn) =
-                    self.host_cover_geometry(host, iced::Size::new(*w as f32, *h as f32));
-                // The veil darkens (lightens, in light mode) the frost as
-                // far as the cover under the card needs: a white cover takes
-                // a heavier veil than a dark one, so the theme's text reads
-                // on both (a fixed 65 % left a mid grey under white text).
-                let (veil, against) = if light {
-                    (crate::theme::bg0(), 1.0 - low)
+                let (_, drawn) = self.host_cover_geometry(
+                    host,
+                    iced::Size::new(frost.width as f32, frost.height as f32),
+                );
+                // A light veil, heavier only where the frost's brightest
+                // (in light mode, darkest) pixels under the card would leave
+                // the secondary text under 4.5:1.
+                let (image, veil, base, worst) = if light {
+                    (&frost.light, theme::bg0(), 0.30, frost.light_worst)
                 } else {
-                    (crate::theme::bg0_hard(), low)
+                    (&frost.dark, theme::bg0_hard(), 0.25, frost.dark_worst)
                 };
                 CardGround::Frosted {
-                    frost: handle.clone(),
-                    crop: crop_under(card, drawn, iced::Size::new(*w, *h)),
+                    frost: image.clone(),
+                    crop: crop_under(card, drawn, iced::Size::new(frost.width, frost.height)),
                     veil: iced::Color {
-                        a: (0.56 + 0.36 * against).clamp(0.6, 0.9),
+                        a: frost_veil_alpha(worst, theme::fg2(), veil, base),
                         ..veil
                     },
+                    tint,
+                    shown,
                 }
             }
         }

@@ -611,16 +611,34 @@ pub struct CoverCardFrost {
     pub owner: String,
     /// The id of the sharp handle this was made from.
     pub source_id: iced::advanced::image::Id,
-    /// The blurred cover and its pixel size; `None` when the bytes did not
-    /// decode (negative cache for this exact source).
-    pub frost: Option<(image::Handle, u32, u32)>,
-    /// The frost's mean lightness (0 black .. 1 white, a cube root of the
-    /// mean luminance) across its bottom band, where a card on a cover that
-    /// fills its host sits: how strong the veil over it must be.
-    pub low_lightness: f32,
+    /// The frosted cover, one per mode; `None` when the bytes did not decode
+    /// (negative cache for this exact source).
+    pub frost: Option<CardFrost>,
     /// The cover's most prominent colour (the dynamic accent's reading),
     /// toned for the Tinted card: `(dark mode, light mode)`.
     pub tint: Option<(iced::Color, iced::Color)>,
+    /// When this cover's ground first arrived: the card fades it in over
+    /// the Theme ground from here (`update/cover_card.rs` `GROUND_FADE`).
+    /// A sharper source for the same cover keeps the first one's.
+    pub arrived: std::time::Instant,
+}
+
+/// The Frosted card's ground for one cover: the blurred cover with its
+/// colour lifted and its lightness pressed into a band the theme's text
+/// reads on, for each mode, and the luminance of its worst pixels across
+/// the bottom band a card sits on (what the legibility guard veils for).
+#[derive(Debug, Clone)]
+pub struct CardFrost {
+    pub dark: image::Handle,
+    pub light: image::Handle,
+    pub width: u32,
+    pub height: u32,
+    /// The dark frost's 95th-percentile relative luminance over its bottom
+    /// band: the brightest ground light text must read on.
+    pub dark_worst: f32,
+    /// The light frost's 5th-percentile relative luminance there: the
+    /// darkest ground dark text must read on.
+    pub light_worst: f32,
 }
 
 /// The cached blurred cover behind the lyrics overlay. See

@@ -224,11 +224,19 @@ impl Nokkvi {
 
     /// The edge of `host` the lifted bar sits on.
     pub(crate) fn lifted_bar_edge(&self, host: BarHost) -> LiftEdge {
+        if self.host_shows_playing_cover(host) {
+            LiftEdge::Bottom
+        } else {
+            LiftEdge::Top
+        }
+    }
+
+    /// Whether `host` shows the playing song's cover: every host but
+    /// Browsing Art following a library view, which shows the view's album.
+    pub(crate) fn host_shows_playing_cover(&self, host: BarHost) -> bool {
         match host {
-            BarHost::Pane(_, PanelKind::Artwork) if !self.artwork_pane_shows_playing() => {
-                LiftEdge::Top
-            }
-            BarHost::Pane(..) | BarHost::QueueArtwork => LiftEdge::Bottom,
+            BarHost::Pane(_, PanelKind::Artwork) => self.artwork_pane_shows_playing(),
+            BarHost::Pane(..) | BarHost::QueueArtwork => true,
         }
     }
 

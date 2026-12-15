@@ -49,7 +49,7 @@ pub(crate) mod chrome;
 mod collage;
 mod components;
 mod config;
-mod cover_card;
+pub(crate) mod cover_card;
 mod cross_pane_drag;
 mod default_playlist_picker;
 mod discord;

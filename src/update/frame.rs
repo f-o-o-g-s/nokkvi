@@ -153,6 +153,7 @@ impl Nokkvi {
             || self.visualizer_settling(now)
             || self.theater_in_motion(now)
             || self.lifted_bar_in_motion(now)
+            || self.cover_card_fading(now)
             || self.lyrics_in_motion(now)
         {
             FrameDemand::Display

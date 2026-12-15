@@ -76,6 +76,8 @@ pub(crate) struct VolumeSlider<'a, Message> {
     height: f32,
     variant: SliderVariant,
     horizontal: bool,
+    /// The unfilled track's colour; `None` is `theme::bg0()`.
+    track: Option<Color>,
 }
 
 impl<'a, Message> VolumeSlider<'a, Message> {
@@ -92,6 +94,7 @@ impl<'a, Message> VolumeSlider<'a, Message> {
             height: VERTICAL_HEIGHT,
             variant: SliderVariant::default(),
             horizontal: false,
+            track: None,
         }
     }
 
@@ -149,6 +152,14 @@ impl<'a, Message> VolumeSlider<'a, Message> {
         } else {
             self.height = length;
         }
+        self
+    }
+
+    /// The unfilled track's colour, for a slider over a ground that is not
+    /// the theme's chrome (the Now Playing card over a cover), where
+    /// `theme::bg0()` all but vanishes.
+    pub(crate) fn track_color(mut self, color: Color) -> Self {
+        self.track = Some(color);
         self
     }
 
@@ -322,7 +333,7 @@ impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for VolumeSlider<'_,
 
         let accent = self.variant.accent_color();
         let border = crate::theme::border();
-        let track_bg = crate::theme::bg0();
+        let track_bg = self.track.unwrap_or_else(crate::theme::bg0);
 
         if self.horizontal {
             Self::draw_horizontal(renderer, bounds, volume, accent, border, track_bg);

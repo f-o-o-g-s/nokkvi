@@ -6,10 +6,15 @@
 //! goes through the bar's handlers. Where it goes and when it shows is the
 //! lifted bar's (`update/bar_over_cover.rs`); this file only draws it.
 //!
-//! Three grounds ([`CardGround`]): the cover under the card, blurred and
-//! veiled with the theme's background (Frosted); the cover's main colour,
-//! darkened (Tinted); the theme's raised surface (Theme). Text and icons keep
-//! the theme's colours on all three: the ground is what keeps them legible.
+//! Three grounds ([`CardGround`]): the cover under the card, blurred, its
+//! colour lifted and its lightness pressed into a band the theme's text
+//! reads on, under a light veil (Frosted); the cover's main colour, darkened
+//! (Tinted); the theme's raised surface (Theme). Text and icons keep the
+//! theme's colours on all three: the ground is what keeps them legible.
+//!
+//! Edges: the buttons sit [`BUTTON_INSET`] px inside the text's inset, so
+//! their glyphs (centred in a wider button) line up with the title, the
+//! times and the volume slider on one left and one right edge.
 
 use iced::{
     Alignment, Border, Color, Element, Length, Point, Rectangle, Shadow, Size, Theme, Vector,
@@ -38,12 +43,16 @@ pub(crate) const COMPACT_COVER_WIDTH: f32 = 440.0;
 /// Under this cover width the card's padding tightens.
 const TIGHT_COVER_WIDTH: f32 = 400.0;
 
-const SONG_ROW: f32 = 40.0;
+const SONG_ROW: f32 = 42.0;
 const SEEK_ROW: f32 = 20.0;
 const TRANSPORT_ROW: f32 = 48.0;
 const ROW_GAP: f32 = 8.0;
 
-const TITLE_SIZE: f32 = 15.5;
+/// The title's size: a step over the queue rows beside the cover, so the
+/// card reads as the song, not one more row; under [`COMPACT_COVER_WIDTH`]
+/// the smaller one.
+const TITLE_SIZE: f32 = 17.0;
+const TITLE_SIZE_COMPACT: f32 = 15.5;
 /// The seek row's elapsed and remaining times.
 const TIME_SIZE: f32 = 11.5;
 const SUBTITLE_SIZE: f32 = 13.0;
@@ -55,6 +64,9 @@ const SKIP_ICON: f32 = 20.0;
 const PLAY_BUTTON: f32 = 48.0;
 const PLAY_ICON: f32 = 22.0;
 const VOLUME_LENGTH: f32 = 88.0;
+/// How much closer to the card's edge a button sits than the text: a 16 px
+/// glyph centred in a 28 px button starts 6 px inside it.
+const BUTTON_INSET: f32 = (SMALL_BUTTON - SMALL_ICON) / 2.0;
 
 /// The card's inset from the cover's edges: 4 % of the cover's width, held
 /// between 16 and 32 px.
@@ -62,6 +74,8 @@ pub(crate) fn card_margin(cover_width: f32) -> f32 {
     (0.04 * cover_width).clamp(16.0, 32.0)
 }
 
+/// The inset of the card's text and glyphs from its edges (the buttons sit
+/// [`BUTTON_INSET`] closer).
 fn card_padding(cover_width: f32) -> f32 {
     if cover_width < TIGHT_COVER_WIDTH {
         12.0
@@ -129,17 +143,21 @@ pub(crate) fn crop_under(card: Rectangle, drawn: Rectangle, image: Size<u32>) ->
     }
 }
 
-/// What the card is drawn on.
+/// What the card is drawn on. A cover's ground fades in over the Theme
+/// ground when it arrives (`shown`, 0..=1).
 #[derive(Debug, Clone)]
 pub(crate) enum CardGround {
-    /// The blurred cover cropped to the card, under `veil`.
+    /// The frosted cover cropped to the card, under `veil`, over the cover's
+    /// colour (`tint`, what shows should the picture miss a frame).
     Frosted {
         frost: image::Handle,
         crop: Rectangle<u32>,
         veil: Color,
+        tint: Option<Color>,
+        shown: f32,
     },
     /// One colour from the cover.
-    Tinted(Color),
+    Tinted { color: Color, shown: f32 },
     /// The theme's raised surface.
     Theme,
 }
@@ -238,25 +256,59 @@ fn rim_layer<'a>(size: Size) -> Element<'a, PlayerBarMessage> {
         .boxed()
 }
 
-/// The card's layers under its content.
-fn ground_layers<'a>(ground: CardGround, size: Size) -> Vec<Element<'a, PlayerBarMessage>> {
-    match ground {
-        CardGround::Frosted { frost, crop, veil } => vec![
-            solid_layer(size, theme::bg0_hard(), true),
-            image(frost)
-                .crop(crop)
-                .content_fit(iced::ContentFit::Fill)
-                .width(Length::Fixed(size.width))
-                .height(Length::Fixed(size.height))
-                .border_radius(radius())
-                .boxed(),
-            solid_layer(size, veil, false),
-            rim_layer(size),
-        ],
-        CardGround::Tinted(color) => vec![solid_layer(size, color, true), rim_layer(size)],
-        CardGround::Theme => vec![solid_layer(size, theme::bg1(), true), rim_layer(size)],
+fn faded(color: Color, shown: f32) -> Color {
+    Color {
+        a: color.a * shown,
+        ..color
     }
 }
+
+/// The card's layers under its content, always [`GROUND_LAYERS`] of them
+/// (a `Stack` matches its children's state by position, so the content on
+/// top keeps its marquee and a drag of its sliders as the ground changes):
+/// the Theme ground with the shadow, then the cover's colour, the frost and
+/// its veil, each faded in by `shown` (or a placeholder), then the rim.
+fn ground_layers<'a>(ground: CardGround, size: Size) -> Vec<Element<'a, PlayerBarMessage>> {
+    let none = || Space::new().boxed();
+    let (tint, frost, veil) = match ground {
+        CardGround::Frosted {
+            frost,
+            crop,
+            veil,
+            tint,
+            shown,
+        } => (
+            tint.map(|t| solid_layer(size, faded(t, shown), false)),
+            Some(
+                image(frost)
+                    .crop(crop)
+                    .content_fit(iced::ContentFit::Fill)
+                    .width(Length::Fixed(size.width))
+                    .height(Length::Fixed(size.height))
+                    .border_radius(radius())
+                    .opacity(shown)
+                    .boxed(),
+            ),
+            Some(solid_layer(size, faded(veil, shown), false)),
+        ),
+        CardGround::Tinted { color, shown } => (
+            Some(solid_layer(size, faded(color, shown), false)),
+            None,
+            None,
+        ),
+        CardGround::Theme => (None, None, None),
+    };
+    vec![
+        solid_layer(size, theme::bg1(), true),
+        tint.unwrap_or_else(none),
+        frost.unwrap_or_else(none),
+        veil.unwrap_or_else(none),
+        rim_layer(size),
+    ]
+}
+
+/// How many layers [`ground_layers`] returns.
+const GROUND_LAYERS: usize = 5;
 
 /// A flat icon button: no fill unless `on`, the hover wash from
 /// `HoverOverlay`.
@@ -292,20 +344,8 @@ fn icon_button<'a>(
 fn mode_toggle<'a>(
     icon: &'static str,
     on: bool,
-    enabled: bool,
     message: PlayerBarMessage,
 ) -> Element<'a, PlayerBarMessage> {
-    if !enabled {
-        let dim = Color {
-            a: 0.35,
-            ..theme::fg2()
-        };
-        return fixed_centered(
-            svg_icon(icon, SMALL_ICON, dim).boxed(),
-            SMALL_BUTTON,
-            SMALL_BUTTON,
-        );
-    }
     let color = if on {
         theme::on_accent_fill()
     } else {
@@ -388,9 +428,14 @@ fn song_lines(bar: &PlayerBarViewData, compact: bool) -> (String, String) {
 fn song_row(data: &CoverCardData<'_>, compact: bool) -> Element<'static, PlayerBarMessage> {
     let bar = data.bar;
     let (title, subtitle) = song_lines(bar, compact);
+    let title_size = if compact {
+        TITLE_SIZE_COMPACT
+    } else {
+        TITLE_SIZE
+    };
     let lines = column![
         widgets::marquee_text::marquee_text(title)
-            .size(TITLE_SIZE)
+            .size(title_size)
             .font(theme::weighted_ui_font(Weight::Semibold))
             .color(theme::fg0()),
         widgets::marquee_text::marquee_text(subtitle)
@@ -398,6 +443,7 @@ fn song_row(data: &CoverCardData<'_>, compact: bool) -> Element<'static, PlayerB
             .color(theme::fg2()),
     ]
     .spacing(2)
+    .padding(iced::Padding::default().left(BUTTON_INSET))
     .width(Length::Fill);
     let heart: Option<Element<'static, PlayerBarMessage>> = bar.radio_name.is_none().then(|| {
         let (icon, color) = if data.starred {
@@ -435,58 +481,113 @@ fn song_row(data: &CoverCardData<'_>, compact: bool) -> Element<'static, PlayerB
         .boxed()
 }
 
-fn seek_row(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
-    if bar.is_radio {
-        let live = container(
-            text("LIVE")
-                .size(11)
-                .font(theme::weighted_ui_font(Weight::Bold))
-                .color(theme::on_accent_fill()),
-        )
-        .padding([1.0, 8.0])
-        .style(|_: &Theme| container::Style {
-            background: Some(theme::accent_fill().into()),
-            border: Border {
-                radius: theme::ui_radius_pill_player(),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-        return container(live)
-            .height(Length::Fixed(SEEK_ROW))
-            .center_y(Length::Fixed(SEEK_ROW))
-            .boxed();
-    }
-    let position = bar.playback_position;
-    let duration = bar.playback_duration;
-    let (elapsed, length) = widgets::player_bar::seek_times(position, duration, false);
-    let left = duration.saturating_sub(position);
-    let remaining = format!("-{}:{:02}", left / 60, left % 60);
-    // Both times sit in boxes as wide as the widest the song can need
-    // (every digit a 0), so the bar holds still as the numbers move and
-    // stays centred, and the times line up with the title and the
-    // buttons (the seek bar's own caps sit inset in the track).
+/// The width of the seek row's time boxes: the widest either time can be
+/// for this song (every digit a 0), so the track holds still as the numbers
+/// move and stays centred; on a station, also the LIVE tag's.
+fn time_box_width(elapsed: &str, length: &str, live: bool) -> f32 {
     let face = TextFace::new(TIME_SIZE, theme::ui_font());
     let zeros = |s: &str| -> String {
         s.chars()
             .map(|c| if c.is_ascii_digit() { '0' } else { c })
             .collect()
     };
-    let width = text_width(&zeros(&format!("-{length}")), face)
-        .max(text_width(&zeros(&elapsed), face))
-        .ceil();
-    let time = |label: String, align: Alignment| {
-        container(
-            text(label)
-                .size(TIME_SIZE)
-                .font(theme::ui_font())
-                .color(theme::fg2()),
-        )
-        .width(Length::Fixed(width))
-        .align_x(align)
+    let times =
+        text_width(&zeros(&format!("-{length}")), face).max(text_width(&zeros(elapsed), face));
+    let tag = if live {
+        text_width(
+            "LIVE",
+            TextFace::new(LIVE_SIZE, theme::weighted_ui_font(Weight::Bold)),
+        ) + 2.0 * LIVE_PAD
+    } else {
+        0.0
     };
+    times.max(tag).ceil()
+}
+
+const LIVE_SIZE: f32 = 11.0;
+const LIVE_PAD: f32 = 8.0;
+
+fn time_label(label: String, width: f32, align: Alignment) -> Element<'static, PlayerBarMessage> {
+    container(
+        text(label)
+            .size(TIME_SIZE)
+            .font(theme::ui_font())
+            .color(theme::fg2()),
+    )
+    .width(Length::Fixed(width))
+    .align_x(align)
+    .boxed()
+}
+
+/// A station's seek row: how long it has been listened to, an inert line
+/// where a song's track would be, and LIVE where its time left would be.
+fn live_row(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
+    let (elapsed, length) = widgets::player_bar::seek_times(bar.playback_position, 0, true);
+    let width = time_box_width(&elapsed, &length, true);
+    let live = container(
+        text("LIVE")
+            .size(LIVE_SIZE)
+            .font(theme::weighted_ui_font(Weight::Bold))
+            .color(theme::on_accent_fill()),
+    )
+    .padding([1.0, LIVE_PAD])
+    .style(|_: &Theme| container::Style {
+        background: Some(theme::accent_fill().into()),
+        border: Border {
+            radius: theme::ui_radius_pill_player(),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let line = container(Space::new())
+        .width(Length::Fill)
+        .height(Length::Fixed(2.0))
+        .style(|_: &Theme| container::Style {
+            background: Some(on_ground(0.20, 0.20).into()),
+            border: Border {
+                radius: theme::ui_radius_pill_player(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
     row![
-        time(elapsed, Alignment::Start),
+        time_label(elapsed, width, Alignment::Start),
+        line,
+        container(live)
+            .width(Length::Fixed(width))
+            .align_x(Alignment::End),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center)
+    .height(Length::Fixed(SEEK_ROW))
+    .boxed()
+}
+
+/// The theme's main text colour at `dark` alpha in dark mode, `light` in
+/// light mode: a mark that reads on any of the card's grounds (the theme's
+/// own tiers are tuned for its own chrome, not a cover's colour).
+fn on_ground(dark: f32, light: f32) -> Color {
+    Color {
+        a: if theme::is_light_mode() { light } else { dark },
+        ..theme::fg0()
+    }
+}
+
+fn seek_row(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
+    if bar.is_radio {
+        return live_row(bar);
+    }
+    let position = bar.playback_position;
+    let duration = bar.playback_duration;
+    let (elapsed, length) = widgets::player_bar::seek_times(position, duration, false);
+    let left = duration.saturating_sub(position);
+    let remaining = format!("-{}:{:02}", left / 60, left % 60);
+    // The times are the card's own labels outside the track, so they line
+    // up with the title and the buttons (the seek bar's own caps sit inset
+    // in the track).
+    let width = time_box_width(&elapsed, &length, false);
+    row![
+        time_label(elapsed, width, Alignment::Start),
         widgets::progress_bar::progress_bar(
             position as f32,
             duration as f32,
@@ -499,7 +600,7 @@ fn seek_row(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
         .interactive(bar.seekable)
         .width(Length::Fill)
         .height(SEEK_ROW),
-        time(remaining, Alignment::End),
+        time_label(remaining, width, Alignment::End),
     ]
     .spacing(10)
     .align_y(Alignment::Center)
@@ -508,28 +609,32 @@ fn seek_row(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
 }
 
 fn transport_row(bar: &PlayerBarViewData, compact: bool) -> Element<'static, PlayerBarMessage> {
-    let queue_modes = !bar.is_radio;
     let repeat_icon = if bar.is_repeat_queue_mode {
         "assets/icons/repeat-2.svg"
     } else {
         "assets/icons/repeat-1.svg"
     };
-    let modes = row![
-        mode_toggle(
-            "assets/icons/shuffle.svg",
-            bar.is_random_mode,
-            queue_modes,
-            PlayerBarMessage::ToggleRandom,
-        ),
-        mode_toggle(
-            repeat_icon,
-            bar.is_repeat_mode || bar.is_repeat_queue_mode,
-            queue_modes,
-            PlayerBarMessage::ToggleRepeat,
-        ),
-    ]
-    .spacing(4)
-    .align_y(Alignment::Center);
+    // A station has no queue to shuffle or repeat: the toggles go, and the
+    // Fill sides keep the transport centred.
+    let modes: Element<'static, PlayerBarMessage> = if bar.is_radio {
+        Space::new().boxed()
+    } else {
+        row![
+            mode_toggle(
+                "assets/icons/shuffle.svg",
+                bar.is_random_mode,
+                PlayerBarMessage::ToggleRandom,
+            ),
+            mode_toggle(
+                repeat_icon,
+                bar.is_repeat_mode || bar.is_repeat_queue_mode,
+                PlayerBarMessage::ToggleRepeat,
+            ),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center)
+        .boxed()
+    };
     let skip_color = theme::fg0();
     let transport = row![
         icon_button(
@@ -574,9 +679,11 @@ fn transport_row(bar: &PlayerBarViewData, compact: bool) -> Element<'static, Pla
                 .on_release(PlayerBarMessage::VolumeCommitted)
                 .on_scroll(PlayerBarMessage::ScrollVolume)
                 .horizontal(true)
-                .length(VOLUME_LENGTH),
+                .length(VOLUME_LENGTH)
+                .track_color(on_ground(0.18, 0.14)),
         ]
         .spacing(2)
+        .padding(iced::Padding::default().right(BUTTON_INSET))
         .align_y(Alignment::Center)
         .boxed()
     };
@@ -603,15 +710,16 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
     let content = container(
         column![
             song_row(&data, compact),
-            seek_row(data.bar),
+            container(seek_row(data.bar)).padding([0.0, BUTTON_INSET]),
             transport_row(data.bar, compact),
         ]
         .spacing(ROW_GAP),
     )
-    .padding(padding)
+    .padding([padding, padding - BUTTON_INSET])
     .width(Length::Fixed(data.size.width))
     .height(Length::Fixed(data.size.height));
     let mut layers = ground_layers(data.ground, data.size);
+    debug_assert_eq!(layers.len(), GROUND_LAYERS);
     layers.push(content.boxed());
     Stack::with_children(layers)
         .width(Length::Fixed(data.size.width))

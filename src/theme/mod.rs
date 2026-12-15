@@ -16,9 +16,9 @@ mod style;
 mod ui_mode;
 
 pub(crate) use colors::*;
-#[cfg(test)]
-pub(crate) use dynamic_accent::AccentSeed;
-pub(crate) use dynamic_accent::{CoverPalette, palette_from_encoded, palette_from_rgba};
+pub(crate) use dynamic_accent::{
+    AccentSeed, CoverPalette, palette_from_encoded, palette_from_rgba,
+};
 pub(crate) use font::*;
 pub(crate) use look::apply_settings_look;
 pub(crate) use radius::*;
