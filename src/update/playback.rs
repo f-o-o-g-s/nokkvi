@@ -1957,6 +1957,8 @@ impl Nokkvi {
     }
 
     pub(crate) fn handle_next_track(&mut self) -> Task<Message> {
+        // A skip from any route shows the lifted bar, which may name no song.
+        self.stamp_lifted_bar_activity();
         if self.active_playback.is_radio() {
             return self.cycle_radio_station(true);
         }
@@ -1972,6 +1974,8 @@ impl Nokkvi {
     }
 
     pub(crate) fn handle_prev_track(&mut self) -> Task<Message> {
+        // As Next: a skip shows the lifted bar.
+        self.stamp_lifted_bar_activity();
         if self.active_playback.is_radio() {
             return self.cycle_radio_station(false);
         }

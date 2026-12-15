@@ -379,9 +379,9 @@ define_settings! {
                 category: "Player Bar",
                 subtitle: Some(
                     "On: while the Queue's cover or a Now Playing, Browsing Art, Visualizer or \
-                     Lyrics pane is on screen, the player bar leaves the bottom edge and shows \
-                     over the bottom of that cover, naming the song, when you point at the cover \
-                     or press a playback key. Off: the bar stays docked where the layout puts it.",
+                     Lyrics pane is on screen, the player bar leaves the bottom edge and slides \
+                     over that cover when you point at it or press a playback key, then slides \
+                     away. Off: the bar stays docked where the layout puts it.",
                 ),
                 read_field: |d| d.player_bar_over_cover,
             },

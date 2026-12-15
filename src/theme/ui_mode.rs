@@ -415,6 +415,14 @@ fn lifted_strip_edge() -> Option<PlayerBarStripEdge> {
     }
 }
 
+/// Whether the lifted bar names what plays: the mini player always does, the
+/// Standard bar while it carries the strip ([`lifted_strip_edge`]). A song
+/// that changes by itself brings the lifted bar up only then.
+#[inline]
+pub(crate) fn lifted_bar_names_song() -> bool {
+    is_mini_player() || lifted_strip_edge().is_some()
+}
+
 /// Whether the player bar carries the metadata strip, on either edge of its
 /// control row (see [`player_bar_strip_edge`]).
 ///

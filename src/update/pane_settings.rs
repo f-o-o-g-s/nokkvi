@@ -159,8 +159,9 @@ enum PaneSettingGroup {
     /// On/off settings as check rows. Badges of one Settings row sit under
     /// that row's name.
     Checks(&'static [PaneSetting]),
-    /// A cover pane's Over the Cover rows: the first `len` of `rows` (its
-    /// layers, then the player bar while the pane hosts it).
+    /// Over the Cover rows under that heading: the first `len` of `rows` (a
+    /// cover pane's layers, then the player bar while the pane hosts it; the
+    /// player bar's row alone on the bar's own menu).
     Layers { rows: [PaneSetting; 3], len: usize },
 }
 
@@ -210,6 +211,14 @@ pub(crate) const OVER_THE_COVER_TITLE: &str = "Over the Cover";
 /// the Cover setting, `PaneSetting::BarOverCover`): there the bar is one
 /// more thing drawn over the cover, beside the lyrics and the visualizer.
 pub(crate) const PLAYER_BAR_LAYER_LABEL: &str = "Player Bar";
+
+/// The bar's own menu lists Over the Cover in the cover menus' words: an
+/// "Over the Cover" group holding one "Player Bar" row, right after the
+/// style (where the bar lives, beside what it looks like).
+const BAR_OVER_COVER: PaneSettingGroup = PaneSettingGroup::Layers {
+    rows: [PaneSetting::BarOverCover; 3],
+    len: 1,
+};
 
 /// What a row of a cover's Over the Cover group says: a layer's own words,
 /// and the player bar's row under the group's heading.
@@ -356,10 +365,7 @@ impl Nokkvi {
             PanelKind::Visualizer | PanelKind::Lyrics => {
                 let mut groups = Self::fixed_setting_groups(panel).to_vec();
                 if self.panel_could_host_bar(panel) {
-                    groups.push(PaneSettingGroup::Layers {
-                        rows: [PaneSetting::BarOverCover; 3],
-                        len: 1,
-                    });
+                    groups.push(BAR_OVER_COVER);
                 }
                 groups
             }
@@ -462,7 +468,7 @@ impl Nokkvi {
                 if crate::theme::is_mini_player() {
                     &[
                         Choices(S::BarStyle),
-                        Checks(&[S::BarOverCover]),
+                        BAR_OVER_COVER,
                         Checks(&[S::MiniShowArtwork, S::MiniShowVolume, S::MiniShowModes]),
                         Choices(S::MiniSeekbarStyle),
                         Checks(QUEUE_MODE_BUTTONS),
@@ -472,7 +478,7 @@ impl Nokkvi {
                 } else {
                     &[
                         Choices(S::BarStyle),
-                        Checks(&[S::BarOverCover]),
+                        BAR_OVER_COVER,
                         Choices(S::SeekbarStyle),
                         Checks(QUEUE_MODE_BUTTONS),
                         Checks(AUDIO_MODE_BUTTONS),

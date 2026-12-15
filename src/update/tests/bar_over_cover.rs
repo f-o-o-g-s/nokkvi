@@ -21,22 +21,32 @@ use crate::{
 /// The theme lock, with the artwork column on Auto at its shipped share.
 /// The lifted-bar flag every settle writes is per thread in the test build
 /// (`theme::bar_lifted`), cleared here all the same.
-struct BarGuard(
-    #[expect(dead_code, reason = "held for the lock")] parking_lot::MutexGuard<'static, ()>,
-);
+/// The strip mode and the bar style a test may change are put back on drop.
+struct BarGuard {
+    #[expect(dead_code, reason = "held for the lock")]
+    lock: parking_lot::MutexGuard<'static, ()>,
+    strip_mode: nokkvi_data::types::player_settings::TrackInfoDisplay,
+    bar_style: nokkvi_data::types::player_settings::PlayerBarStyle,
+}
 
 impl BarGuard {
     fn take() -> Self {
-        let guard = crate::theme::THEME_MODE_LOCK.lock();
+        let lock = crate::theme::THEME_MODE_LOCK.lock();
         crate::theme::set_artwork_column_mode(ArtworkColumnMode::Auto);
         crate::theme::set_artwork_auto_max_pct(0.40);
         crate::theme::set_bar_lifted(false);
-        Self(guard)
+        Self {
+            lock,
+            strip_mode: crate::theme::track_info_display(),
+            bar_style: crate::theme::player_bar_style(),
+        }
     }
 }
 
 impl Drop for BarGuard {
     fn drop(&mut self) {
+        crate::theme::set_track_info_display(self.strip_mode);
+        crate::theme::set_player_bar_style(self.bar_style);
         crate::theme::set_bar_lifted(false);
         crate::theme::set_artwork_column_mode(ArtworkColumnMode::Auto);
         // No test here puts a strip or seek bar pane on screen; should one,
@@ -748,6 +758,61 @@ mod motion {
             !app.lifted_bar_target(Instant::now()),
             "the station's next title"
         );
+    }
+
+    /// A song that changes by itself brings the bar up only while the bar
+    /// names it (it carries the strip, or it is the mini player): a bar that
+    /// names nothing has nothing to announce, and the strip drawn elsewhere
+    /// already says it. A skip is a playback action and still shows it.
+    #[test]
+    fn a_new_song_brings_it_up_only_while_it_names_the_song() {
+        use nokkvi_data::types::player_settings::{PlayerBarStyle, TrackInfoDisplay};
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        app.scrobble.tracked_song_id = Some("first".into());
+        app.note_bar_changes();
+
+        // The top chrome names the song: the Standard bar carries no strip.
+        crate::theme::set_track_info_display(TrackInfoDisplay::TopBar);
+        assert!(crate::theme::player_bar_strip_edge().is_none());
+        app.scrobble.tracked_song_id = Some("second".into());
+        app.note_bar_changes();
+        assert!(
+            !app.lifted_bar_target(Instant::now()),
+            "a bar naming no song stays down"
+        );
+        // Next and Previous, from any route, are the bar's own transport.
+        let _ = app.update(Message::Playback(PlaybackMessage::NextTrack));
+        assert!(app.lifted_bar_target(Instant::now()), "a skip");
+        app.lifted_bar.release();
+        let _ = app.update(Message::Playback(PlaybackMessage::PrevTrack));
+        assert!(app.lifted_bar_target(Instant::now()), "back");
+
+        // The mini player names the song itself.
+        app.lifted_bar.release();
+        crate::theme::set_player_bar_style(PlayerBarStyle::MiniPlayer);
+        app.scrobble.tracked_song_id = Some("third".into());
+        app.note_bar_changes();
+        assert!(app.lifted_bar_target(Instant::now()), "the mini player");
+
+        // A new station shows it whatever the bar names.
+        app.lifted_bar.release();
+        crate::theme::set_player_bar_style(PlayerBarStyle::Standard);
+        app.active_playback =
+            crate::state::ActivePlayback::Radio(crate::state::RadioPlaybackState {
+                station: nokkvi_data::types::radio_station::RadioStation {
+                    id: "station".into(),
+                    name: "Station".into(),
+                    stream_url: "http://example.invalid/stream".into(),
+                    home_page_url: None,
+                    cover_art: None,
+                },
+                icy_artist: None,
+                icy_title: None,
+                icy_url: None,
+            });
+        app.note_bar_changes();
+        assert!(app.lifted_bar_target(Instant::now()), "a new station");
     }
 
     #[test]

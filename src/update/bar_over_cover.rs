@@ -527,13 +527,14 @@ impl Nokkvi {
         }
     }
 
-    /// Note what plays and what the bar's controls show: a new song or a
-    /// new station (not the first item a session names, not a station's
-    /// next ICY title), a play or pause, a mode turned on or off, the volume,
-    /// brings the
-    /// bar up for [`HIDE_DELAY`]. Run after every message, so every route
-    /// is covered (a key, the bar, MPRIS, the CLI, a song ending) with no
-    /// hook in any handler.
+    /// Note what plays and what the bar's controls show: a new station, a
+    /// new song while the bar names it (`theme::lifted_bar_names_song`; not
+    /// the first item a session names, not a station's next ICY title), a
+    /// play or pause, a mode turned on or off, the volume, brings the bar up
+    /// for [`HIDE_DELAY`]. Run after every message, so every route is covered
+    /// (a key, the bar, MPRIS, the CLI, a song ending) with no hook in any
+    /// handler. Next and Previous stamp in their handlers: a skip shows the
+    /// bar even while it names nothing.
     pub(crate) fn note_bar_changes(&mut self) {
         let face = BarFace {
             volume: self.settings.volume.to_bits(),
@@ -568,7 +569,15 @@ impl Nokkvi {
             Playing::Station(radio) => Some(LiftedBarItem::Station(radio.station.id.clone())),
             Playing::Nothing => None,
         };
-        if self.lifted_bar.item.is_some() && now_playing.is_some() {
+        // A bar that names no song has nothing to announce on a new one
+        // (the strip drawn elsewhere already says it); a station's name is
+        // what the radio bar shows, so a new station always does.
+        let announce = match &now_playing {
+            Some(LiftedBarItem::Song(_)) => theme::lifted_bar_names_song(),
+            Some(LiftedBarItem::Station(_)) => true,
+            None => false,
+        };
+        if self.lifted_bar.item.is_some() && announce {
             self.stamp_lifted_bar_activity();
         }
         self.lifted_bar.item = now_playing;
