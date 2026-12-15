@@ -110,6 +110,10 @@ pub struct LiftedBarState {
     /// editor's title bars, a tab brought up over the cover) the pointer is
     /// not on the bar until its next move says so.
     pub last_box: Option<(iced::Rectangle, bool)>,
+    /// Whether the lifted bar floated at the bottom edge (`true`) or sat
+    /// over a cover (`false`) at the last settle; `None` while docked. A
+    /// move between the two shows where the bar went, as the lift does.
+    pub last_floating: Option<bool>,
 }
 
 /// What the lifted bar's controls show: the transport, the modes and the
@@ -140,6 +144,7 @@ impl Default for LiftedBarState {
             item: None,
             face: None,
             last_box: None,
+            last_floating: None,
         }
     }
 }

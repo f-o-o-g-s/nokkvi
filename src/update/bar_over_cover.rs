@@ -278,7 +278,9 @@ impl Nokkvi {
 
     /// How far up from the window's bottom edge the lifted bar reaches when
     /// it sits on that edge (floating, or over a host that touches it), so
-    /// the toast strip rides above it; 0 otherwise.
+    /// the toast strip rides above it, flush on its top as on a docked bar's
+    /// (theater's 12 px gap showed a sliver of the list's row between the
+    /// two); 0 otherwise.
     pub(crate) fn lifted_bar_on_window_bottom(&self) -> f32 {
         let floor = self.floating_bar_rect();
         let floor = floor.y + floor.height;
@@ -291,7 +293,7 @@ impl Nokkvi {
                 if shown <= 0.0 {
                     return 0.0;
                 }
-                self.window.height - floor + shown + 12.0
+                self.window.height - floor + shown
             }
             Some(_) | None => 0.0,
         }
@@ -304,6 +306,7 @@ impl Nokkvi {
     /// record, so an app that never lifts the bar never writes the flag.
     pub(crate) fn sync_bar_host(&mut self) -> bool {
         self.forget_hover_on_a_new_box();
+        self.show_a_move_to_or_from_the_edge();
         let lifted = self.bar_lift_eligible();
         if lifted == self.layout.bar_lifted {
             return false;
@@ -319,6 +322,26 @@ impl Nokkvi {
             self.stamp_lifted_bar_activity();
         }
         true
+    }
+
+    /// The lifted bar moved between a cover and the bottom edge (the cover
+    /// went behind a tab or came back, the window narrowed past the bar's
+    /// width): show where it went for [`HIDE_DELAY`], as the lift does.
+    /// Floating, the bar is otherwise out of sight with nothing on screen to
+    /// say it is there. A move between two covers, or the Browsing Art edge
+    /// flipping with the view, is no such move: the user knows the cover.
+    fn show_a_move_to_or_from_the_edge(&mut self) {
+        let floating = match self.bar_place() {
+            BarPlace::Docked => None,
+            BarPlace::OverCover(_) => Some(false),
+            BarPlace::Floating => Some(true),
+        };
+        if let (Some(was), Some(now)) = (self.lifted_bar.last_floating, floating)
+            && was != now
+        {
+            self.stamp_lifted_bar_activity();
+        }
+        self.lifted_bar.last_floating = floating;
     }
 
     /// The bar's box moved (another host, the editor opening, a tab brought

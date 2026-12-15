@@ -830,6 +830,60 @@ mod motion {
     }
 
     #[test]
+    fn moving_between_the_cover_and_the_bottom_edge_shows_where_it_went() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Queue, "row(60, main, tabs(*now-playing, albums))");
+        assert!(matches!(app.bar_place(), BarPlace::OverCover(_)));
+        let _ = app.settle_pane_layout();
+        assert!(!app.lifted_bar_target(Instant::now()), "at rest");
+
+        // The cover goes behind a tab: the bar now floats at the bottom
+        // edge, out of sight, with nothing to say so but a reveal.
+        let pane = app
+            .layout
+            .pane_of(super::PanelKind::NowPlaying)
+            .expect("held");
+        let _ = app.update(Message::Layout(super::LayoutMessage::ShowTab(
+            pane,
+            super::PanelKind::View(nokkvi_data::types::pane_layout::PaneView::Albums),
+        )));
+        assert_eq!(app.bar_place(), BarPlace::Floating);
+        assert!(app.lifted_bar_target(Instant::now()), "shows where it went");
+
+        // And back on the cover, once the first hold is over.
+        app.lifted_bar.release();
+        let _ = app.update(Message::Layout(super::LayoutMessage::ShowTab(
+            pane,
+            super::PanelKind::NowPlaying,
+        )));
+        assert!(matches!(app.bar_place(), BarPlace::OverCover(_)));
+        assert!(app.lifted_bar_target(Instant::now()), "shows where it went");
+
+        // Neither a settle that moves nothing nor a docked bar reveals it.
+        app.lifted_bar.release();
+        let _ = app.settle_pane_layout();
+        assert!(!app.lifted_bar_target(Instant::now()));
+    }
+
+    #[test]
+    fn a_toast_sits_on_the_lifted_bar_as_on_a_docked_one() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Queue, "row(60, main, tabs(*albums, now-playing))");
+        assert_eq!(app.bar_place(), BarPlace::Floating);
+        assert_eq!(app.lifted_bar_on_window_bottom(), 0.0, "down: the edge");
+        app.lifted_bar.chrome = crate::state::ChromeMotion::Shown {
+            since: Instant::now() - SLIDE_DURATION * 4,
+            from: 0.0,
+        };
+        // Flush on its top, as above the docked bar: a gap there showed a
+        // sliver of the list's row between the toast and the bar.
+        assert_eq!(
+            app.lifted_bar_on_window_bottom(),
+            crate::widgets::player_bar::player_bar_height()
+        );
+    }
+
+    #[test]
     fn docking_and_lifting_again_forgets_the_pointer_on_the_bar() {
         let _guard = BarGuard::take();
         let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
