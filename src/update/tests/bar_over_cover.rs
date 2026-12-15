@@ -945,6 +945,19 @@ mod menus {
     }
 
     #[test]
+    fn browsing_art_following_a_view_lists_it_under_the_views_rows() {
+        let _guard = BarGuard::take();
+        let app = app(View::Albums, "row(60, main, browsing-art)", true);
+        assert!(!app.artwork_pane_shows_playing());
+        assert_eq!(app.bar_place(), super::host_pane(&app, PanelKind::Artwork));
+        // Following a view the pane draws no layer: the bar's row alone.
+        assert_eq!(
+            over_the_cover(&rows(&app, PanelKind::Artwork)),
+            ["[x] Player Bar"]
+        );
+    }
+
+    #[test]
     fn its_row_writes_the_one_global_setting() {
         let _guard = BarGuard::take();
         let app = app(View::Albums, NOW_PLAYING_BESIDE, true);
