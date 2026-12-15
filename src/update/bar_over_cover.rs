@@ -26,7 +26,7 @@ use tracing::debug;
 use crate::{
     Nokkvi, View,
     app_message::{ContextMenuId, OpenMenu},
-    state::{HIDE_DELAY, LiftedBarItem, TransientChrome},
+    state::{BarFace, HIDE_DELAY, LiftedBarItem, TransientChrome},
     theme,
     update::components::Playing,
 };
@@ -455,11 +455,31 @@ impl Nokkvi {
         }
     }
 
-    /// Note what plays: a new song or a new station (not the first item a
-    /// session names, not a station's next ICY title) brings the bar up for
-    /// [`HIDE_DELAY`]. Run after every message, so every route that changes
-    /// the song is covered.
-    pub(crate) fn note_playing_item(&mut self) {
+    /// Note what plays and what the bar's controls show: a new song or a
+    /// new station (not the first item a session names, not a station's
+    /// next ICY title), a play or pause, a mode turned on or off, brings the
+    /// bar up for [`HIDE_DELAY`]. Run after every message, so every route
+    /// is covered (a key, the bar, MPRIS, the CLI, a song ending) with no
+    /// hook in any handler.
+    pub(crate) fn note_bar_changes(&mut self) {
+        let face = BarFace {
+            playing: self.playback.playing,
+            paused: self.playback.paused,
+            random: self.modes.random,
+            repeat: self.modes.repeat,
+            repeat_queue: self.modes.repeat_queue,
+            consume: self.modes.consume,
+            autoplay: self.settings.autoplay_enabled,
+        };
+        if self.lifted_bar.face.is_some_and(|was| was != face) {
+            self.stamp_lifted_bar_activity();
+        }
+        self.lifted_bar.face = Some(face);
+        self.note_playing_item();
+    }
+
+    /// The song or station half of [`Self::note_bar_changes`].
+    fn note_playing_item(&mut self) {
         let same = match (self.playing(), &self.lifted_bar.item) {
             (Playing::Song(song), Some(LiftedBarItem::Song(id))) => song.song_id == id,
             (Playing::Station(radio), Some(LiftedBarItem::Station(id))) => radio.station.id == *id,

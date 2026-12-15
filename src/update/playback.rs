@@ -3449,23 +3449,6 @@ impl Nokkvi {
     /// watchdog + active-progress toast polling) inline because it is
     /// strictly per-tick state-poll work that has no other natural home.
     pub(super) fn dispatch_playback(&mut self, msg: PlaybackMessage) -> Task<Message> {
-        // A transport or mode action, from any source (a key, the bar, MPRIS,
-        // the CLI), brings the lifted player bar up to show what changed.
-        if matches!(
-            msg,
-            PlaybackMessage::TogglePlay
-                | PlaybackMessage::Play
-                | PlaybackMessage::Pause
-                | PlaybackMessage::Stop
-                | PlaybackMessage::NextTrack
-                | PlaybackMessage::PrevTrack
-                | PlaybackMessage::ToggleRandom
-                | PlaybackMessage::ToggleRepeat
-                | PlaybackMessage::SetRepeatMode(_)
-                | PlaybackMessage::ToggleConsume
-        ) {
-            self.stamp_lifted_bar_activity();
-        }
         match msg {
             PlaybackMessage::Tick => {
                 self.stamp_transport(std::time::Instant::now());

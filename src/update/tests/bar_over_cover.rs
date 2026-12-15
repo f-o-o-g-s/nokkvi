@@ -651,12 +651,28 @@ mod motion {
     }
 
     #[test]
-    fn a_playback_action_brings_it_up() {
+    fn a_play_a_pause_or_a_mode_brings_it_up_from_any_route() {
         let _guard = BarGuard::take();
         let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
-        let _ = app.update(Message::Playback(PlaybackMessage::ToggleRandom));
-        assert!(app.lifted_bar_target(Instant::now()));
+        // The settle after any message sees the change: a key, the bar,
+        // MPRIS and the CLI all end in it.
+        app.modes.random = true;
+        let _ = app.settle_pane_layout();
+        assert!(app.lifted_bar_target(Instant::now()), "a mode");
         assert!(!app.lifted_bar_target(Instant::now() + HIDE_DELAY + EPS));
+
+        app.lifted_bar.release();
+        app.playback.playing = true;
+        let _ = app.settle_pane_layout();
+        assert!(app.lifted_bar_target(Instant::now()), "a play");
+
+        app.lifted_bar.release();
+        let _ = app.settle_pane_layout();
+        assert!(!app.lifted_bar_target(Instant::now()), "nothing changed");
+
+        // A seek, from any producer.
+        let _ = app.update(Message::Playback(PlaybackMessage::Seek(12.0)));
+        assert!(app.lifted_bar_target(Instant::now()), "a seek");
     }
 
     #[test]
@@ -664,19 +680,19 @@ mod motion {
         let _guard = BarGuard::take();
         let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
         app.scrobble.tracked_song_id = Some("first".into());
-        app.note_playing_item();
+        app.note_bar_changes();
         assert!(
             !app.lifted_bar_target(Instant::now()),
             "the first song a session names"
         );
         app.queue_current.entry_id = Some(7);
-        app.note_playing_item();
+        app.note_bar_changes();
         assert!(
             !app.lifted_bar_target(Instant::now()),
             "a tick naming the row of the same song"
         );
         app.scrobble.tracked_song_id = Some("second".into());
-        app.note_playing_item();
+        app.note_bar_changes();
         assert!(app.lifted_bar_target(Instant::now()), "a new song");
 
         app.lifted_bar.release();
@@ -693,13 +709,13 @@ mod motion {
                 icy_title: None,
                 icy_url: None,
             });
-        app.note_playing_item();
+        app.note_bar_changes();
         assert!(app.lifted_bar_target(Instant::now()), "a new station");
         app.lifted_bar.release();
         if let crate::state::ActivePlayback::Radio(radio) = &mut app.active_playback {
             radio.icy_title = Some("next title".into());
         }
-        app.note_playing_item();
+        app.note_bar_changes();
         assert!(
             !app.lifted_bar_target(Instant::now()),
             "the station's next title"

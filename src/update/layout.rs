@@ -3945,9 +3945,9 @@ impl Nokkvi {
         if self.sync_pane_hosts() {
             self.resync_slot_counts();
         }
-        // A new song or station brings the lifted player bar up, whichever
-        // route changed it.
-        self.note_playing_item();
+        // A new song or station, a play, a pause or a mode brings the lifted
+        // player bar up, whichever route changed it.
+        self.note_bar_changes();
         // The grid's size changes by routes all over the app (the window, a
         // strip or nav setting, the editor): keep every pane at its minimum.
         // A fit can take a square Browsing Art pane off screen or bring it back,
