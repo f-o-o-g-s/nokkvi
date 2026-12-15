@@ -457,16 +457,42 @@ impl Nokkvi {
     /// strip, the app menu while the bar carries it. Never just "a menu is
     /// open": the app menu is shared by three bars, and a list's menu must
     /// not hold the bar over the cover.
+    ///
+    /// Exhaustive on purpose, where widgets-overlays.md has menus held by
+    /// surface go through `OpenMenu::anchor()`: `MenuAnchor::Chrome` is
+    /// every bar's (the navigation's too), and this is the player bar's
+    /// alone, so a new menu says here whether it hangs from the bar.
     pub(crate) fn bar_menu_open(&self) -> bool {
-        match &self.open_menu {
-            Some(OpenMenu::PlayerModes) => true,
-            Some(OpenMenu::Context { id, .. }) => match id {
+        let Some(menu) = &self.open_menu else {
+            return false;
+        };
+        match menu {
+            OpenMenu::PlayerModes => true,
+            OpenMenu::Hamburger => self.bar_has_app_menu(),
+            OpenMenu::Context { id, .. } => match id {
                 ContextMenuId::PlayerBar => true,
                 ContextMenuId::Strip => theme::player_bar_strip_edge().is_some(),
-                _ => false,
+                // The navigation's items and the content's rows and panels.
+                ContextMenuId::NavTab(_)
+                | ContextMenuId::NavButton(_)
+                | ContextMenuId::NavPaneItem(_)
+                | ContextMenuId::LibraryRow { .. }
+                | ContextMenuId::QueueRow(_)
+                | ContextMenuId::EditorRow(_)
+                | ContextMenuId::RadioRow(_)
+                | ContextMenuId::SimilarRow(_)
+                | ContextMenuId::ArtworkPanel(_)
+                | ContextMenuId::TheaterPanel
+                | ContextMenuId::LayoutPanel(_) => false,
             },
-            Some(OpenMenu::Hamburger) => self.bar_has_app_menu(),
-            Some(_) | None => false,
+            // The navigation's library picker and the views' header menus.
+            OpenMenu::LibrarySelector { .. }
+            | OpenMenu::NavPaneMenu
+            | OpenMenu::CheckboxDropdown { .. }
+            | OpenMenu::CheckboxDropdownSimilar { .. }
+            | OpenMenu::CheckboxDropdownPreview { .. }
+            | OpenMenu::PlaylistsCreate { .. }
+            | OpenMenu::QueueSync { .. } => false,
         }
     }
 
