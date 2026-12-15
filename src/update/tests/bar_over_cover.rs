@@ -1472,6 +1472,8 @@ mod menus {
                     "[ ] Card",
                     "[x] Bar",
                     "---",
+                    "[x] Auto-Hide",
+                    "---",
                     "Reset to Defaults"
                 ],
                 "{panel:?}"
@@ -2261,5 +2263,368 @@ mod card {
         let held = app.lifted_bar_target(later);
         crate::theme::set_nav_layout(nav);
         assert!(held, "the app menu");
+    }
+}
+
+// ============================================================================
+// Auto-Hide (plan §6a): off, the card or bar stays up while it sits on a cover
+// ============================================================================
+
+mod auto_hide {
+    use std::time::{Duration, Instant};
+
+    use iced::Point;
+    use nokkvi_data::types::player_settings::{CoverPaneFit, OverCoverStyle};
+
+    use super::*;
+    use crate::{
+        app_message::Message,
+        state::{HIDE_DELAY, SLIDE_DURATION},
+        update::bar_over_cover::{LEAVE_DELAY, tick},
+    };
+
+    const EPS: Duration = Duration::from_millis(5);
+    const BOTH: [OverCoverStyle; 2] = [OverCoverStyle::Card, OverCoverStyle::Bar];
+    const FLOATING: &str = "row(60, main, tabs(*albums, now-playing))";
+
+    /// `spec` in `style`, focused, every hold released, the card or bar down
+    /// at rest.
+    fn quiet(style: OverCoverStyle, view: View, spec: &str) -> crate::Nokkvi {
+        let mut app = styled_app(view, spec, true, style);
+        app.window.focused = true;
+        app.lifted_bar.release();
+        app.lifted_bar.chrome = crate::state::ChromeMotion::Hidden {
+            since: Instant::now() - SLIDE_DURATION * 4,
+            from: 1.0,
+        };
+        app
+    }
+
+    /// Off, over a cover it is up whatever the focus, the pointer or the
+    /// holds (a nokkvi on a second monitor keeps showing it); on, today's
+    /// rules hide it.
+    #[test]
+    fn off_it_stays_up_over_a_cover_unfocused_and_untouched() {
+        let _guard = BarGuard::take();
+        for style in BOTH {
+            let mut app = quiet(style, View::Albums, NOW_PLAYING_BESIDE);
+            assert!(
+                matches!(app.bar_place(), BarPlace::OverCover(_)),
+                "{style:?}"
+            );
+            app.lifted_bar_pointer_left();
+            let _ = app.update(Message::WindowUnfocused);
+            let later = Instant::now() + HIDE_DELAY * 4;
+            assert!(!app.lifted_bar_target(later), "{style:?}: on, hidden");
+            app.settings.player_bar_over_cover_auto_hide = false;
+            assert!(app.lifted_bar_target(later), "{style:?}: off, up");
+        }
+    }
+
+    /// Off but floating (no cover fits it), it still slides away: always up
+    /// it would sit over the bottom rows of a list that does not know it is
+    /// there.
+    #[test]
+    fn off_a_floating_card_or_bar_still_hides() {
+        let _guard = BarGuard::take();
+        for style in BOTH {
+            let mut app = quiet(style, View::Queue, FLOATING);
+            app.settings.player_bar_over_cover_auto_hide = false;
+            assert_eq!(app.bar_place(), BarPlace::Floating, "{style:?}");
+            assert!(!app.lifted_bar_target(Instant::now()), "{style:?}");
+            let area = app.floating_bar_rect();
+            app.lifted_bar_pointer(Point::new(area.center_x(), area.y + area.height - 2.0));
+            let now = Instant::now();
+            assert!(app.lifted_bar_target(now), "{style:?}: the catch strip");
+            assert!(!app.lifted_bar_target(now + LEAVE_DELAY + EPS), "{style:?}");
+        }
+    }
+
+    /// Turning it off slides the card in once, and up at rest it asks for
+    /// no frames; turning it back on hands it to the usual holds.
+    #[test]
+    fn flipping_it_slides_once_then_rests_without_frames() {
+        let _guard = BarGuard::take();
+        for style in BOTH {
+            let mut app = quiet(style, View::Albums, NOW_PLAYING_BESIDE);
+            let now = Instant::now();
+            app.settings.player_bar_over_cover_auto_hide = false;
+            assert!(app.lifted_bar_in_motion(now), "{style:?}: due to flip");
+            tick(&mut app, now);
+            assert!(app.lifted_bar.chrome.is_shown(), "{style:?}");
+            let rest = now + SLIDE_DURATION + EPS;
+            assert!(!app.lifted_bar_in_motion(rest), "{style:?}: at rest");
+            tick(&mut app, rest + HIDE_DELAY * 4);
+            assert!(app.lifted_bar.chrome.is_shown(), "{style:?}: still up");
+            assert!(
+                !app.lifted_bar_in_motion(rest + HIDE_DELAY * 4),
+                "{style:?}"
+            );
+
+            // On again, a move over the cover (the card's: a Native square in
+            // its pane) holds it as it always did.
+            app.settings.player_bar_over_cover_auto_hide = true;
+            let (host, _) = app.lifted_bar_box().expect("lifted");
+            let cover = app.cover_card_place().map_or(host, |place| place.area);
+            app.lifted_bar_pointer(Point::new(cover.center_x(), cover.y + 4.0));
+            let moved = Instant::now();
+            assert!(app.lifted_bar_target(moved), "{style:?}");
+            assert!(
+                !app.lifted_bar_target(moved + HIDE_DELAY + EPS),
+                "{style:?}"
+            );
+        }
+    }
+
+    /// Pinned up on a cover it reaches the corner of, the card carries the
+    /// theater icon on its top and the toast lands on it, as while shown.
+    #[test]
+    fn a_pinned_card_carries_the_theater_corner_and_the_toast() {
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
+        let mut app = quiet(
+            OverCoverStyle::Card,
+            View::Albums,
+            "row(75, main, now-playing)",
+        );
+        app.settings.player_bar_over_cover_auto_hide = false;
+        let _ = app.update(Message::WindowUnfocused);
+        tick(&mut app, Instant::now() - SLIDE_DURATION * 4);
+        assert!(app.lifted_bar.chrome.is_shown());
+        let cover = app.cover_card_place().expect("a card").area;
+        let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
+        let rise = app
+            .theater_corner_rise_on(PanelKind::NowPlaying)
+            .expect("above the card");
+        assert!((rise - (cover.y + cover.height - card.y)).abs() < 0.5);
+        assert!((app.lifted_bar_on_window_bottom() - (app.window.height - card.y)).abs() < 0.5);
+    }
+}
+
+// ============================================================================
+// The card's own menu (plan §6b)
+// ============================================================================
+
+mod card_menu {
+    use std::time::Instant;
+
+    use iced::Point;
+    use nokkvi_data::types::player_settings::{
+        CoverCardSurface, OverCoverStyle, SeekbarStyle, TrackInfoDisplay,
+    };
+
+    use super::*;
+    use crate::{
+        app_message::{ContextMenuId, Message, OpenMenu},
+        state::{HIDE_DELAY, SLIDE_DURATION},
+        update::pane_settings::{PaneSetting, PaneSettingValue},
+        widgets::context_menu::join_panel_groups,
+    };
+
+    fn lines(menu: Vec<Vec<crate::widgets::context_menu::PanelMenuEntry<Message>>>) -> Vec<String> {
+        super::super::pane_settings::lines(&join_panel_groups(menu))
+    }
+
+    fn text(rows: &[&str]) -> Vec<String> {
+        rows.iter().map(|row| (*row).to_string()).collect()
+    }
+
+    /// `labels` as check rows, `on` ticked.
+    fn choices(labels: &[&str], on: &str) -> Vec<String> {
+        labels
+            .iter()
+            .map(|label| {
+                let mark = if *label == on { "[x]" } else { "[ ]" };
+                format!("{mark} {label}")
+            })
+            .collect()
+    }
+
+    /// The settings that shape the card, the seek style the card draws (the
+    /// mini player's own in its style), and a reset: none of the docked
+    /// bar's own (its style, its mode buttons, Show Active Mode Buttons).
+    #[test]
+    fn it_lists_the_settings_that_shape_the_card_and_nothing_else() {
+        let _guard = BarGuard::take();
+        let seek = (
+            crate::theme::seekbar_style(),
+            crate::theme::mini_player_seekbar_style(),
+        );
+        crate::theme::set_strip_or_mini(TrackInfoDisplay::Off);
+        crate::theme::set_seekbar_style(SeekbarStyle::Waveform);
+        crate::theme::set_mini_player_seekbar_style(SeekbarStyle::Cells);
+        let app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, true);
+        let standard = (
+            lines(app.cover_card_menu()),
+            crate::Nokkvi::cover_card_menu_settings(),
+        );
+        crate::theme::set_strip_or_mini(TrackInfoDisplay::MiniPlayer);
+        let mini = (
+            lines(app.cover_card_menu()),
+            crate::Nokkvi::cover_card_menu_settings(),
+        );
+        crate::theme::set_seekbar_style(seek.0);
+        crate::theme::set_mini_player_seekbar_style(seek.1);
+
+        let head = text(&[
+            "# Over the Cover",
+            "[x] Player Bar",
+            "---",
+            "# Over the Cover Style",
+            "[x] Card",
+            "[ ] Bar",
+            "---",
+            "# Card Surface",
+            "[x] Tinted",
+            "[ ] Theme",
+            "---",
+            "[x] Auto-Hide",
+            "---",
+            "# Seekbar Style",
+        ]);
+        let want = |on: &str| -> Vec<String> {
+            [
+                head.clone(),
+                choices(SeekbarStyle::LABELS, on),
+                text(&["---", "Reset to Defaults"]),
+            ]
+            .concat()
+        };
+        assert_eq!(standard.0, want("Waveform"));
+        assert_eq!(mini.0, want("Cells"), "the mini player's own style");
+        use PaneSetting as S;
+        let listed = |seek| {
+            vec![
+                S::BarOverCover,
+                S::BarOverCoverStyle,
+                S::CardSurface,
+                S::BarOverCoverAutoHide,
+                seek,
+            ]
+        };
+        assert_eq!(standard.1, listed(S::SeekbarStyle));
+        assert_eq!(mini.1, listed(S::MiniSeekbarStyle));
+    }
+
+    /// Its Reset to Defaults is its own and writes exactly what the menu
+    /// lists, nothing of the bar's (the one list owns both).
+    #[test]
+    fn its_reset_puts_back_exactly_what_it_lists() {
+        use PaneSettingValue::{Choice, Toggle};
+        let _guard = BarGuard::take();
+        let seek = crate::theme::seekbar_style();
+        crate::theme::set_strip_or_mini(TrackInfoDisplay::Off);
+        crate::theme::set_seekbar_style(SeekbarStyle::Waveform);
+        let mut app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, true);
+        app.settings.player_bar_card_surface = CoverCardSurface::Theme;
+        app.settings.player_bar_over_cover_auto_hide = false;
+        // The bar's own, which the card menu does not list.
+        app.settings.player_bar_show_active_modes = true;
+        app.settings.player_bar_menu_modes = vec!["repeat".to_string()];
+        let writes = app.cover_card_reset_writes();
+        let menu = app.cover_card_menu();
+        crate::theme::set_seekbar_style(seek);
+
+        assert_eq!(
+            writes,
+            [
+                (PaneSetting::BarOverCover, Toggle(false)),
+                (PaneSetting::CardSurface, Choice("Tinted")),
+                (PaneSetting::BarOverCoverAutoHide, Toggle(true)),
+                (PaneSetting::SeekbarStyle, Choice("Classic")),
+            ]
+        );
+        let reset = menu
+            .last()
+            .and_then(|group| group.first())
+            .expect("a reset");
+        assert!(matches!(
+            reset.message,
+            Message::Layout(crate::app_message::LayoutMessage::ResetCoverCardSettings)
+        ));
+        // The bar's own menu still resets the bar's.
+        assert!(
+            app.pane_menu_settings(PanelKind::PlayerBar)
+                .contains(&PaneSetting::BarShowActiveModes)
+        );
+    }
+
+    /// The card's menu and its song row's menu hold it up, as the bar's
+    /// menus hold the bar; the top strip's song menu beside it does not, and
+    /// unfocus closes them.
+    #[test]
+    fn its_menus_hold_it_and_unfocus_closes_them() {
+        let _guard = BarGuard::take();
+        crate::theme::set_track_info_display(TrackInfoDisplay::TopBar);
+        let mut app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, true);
+        app.window.focused = true;
+        app.lifted_bar.release();
+        let later = Instant::now() + HIDE_DELAY * 2 + SLIDE_DURATION;
+        let at = |id| OpenMenu::Context {
+            id,
+            position: Point::ORIGIN,
+        };
+        for id in [ContextMenuId::CoverCard, ContextMenuId::CoverCardSong] {
+            app.open_menu = Some(at(id.clone()));
+            assert!(app.bar_menu_open(), "{id:?}");
+            assert!(app.lifted_bar_target(later), "{id:?}");
+        }
+        app.open_menu = Some(at(ContextMenuId::Strip));
+        assert!(!app.bar_menu_open(), "the top strip's");
+        app.open_menu = Some(at(ContextMenuId::CoverCard));
+        let _ = app.update(Message::WindowUnfocused);
+        assert_eq!(app.open_menu, None);
+    }
+
+    /// Auto-Hide sits right after the style wherever the style is listed
+    /// (the bar's menu, the cover it sits on, the classic Queue column), for
+    /// both styles; Card Surface stays on the card's own menu.
+    #[test]
+    fn auto_hide_follows_the_style_wherever_it_is_listed() {
+        let _guard = BarGuard::take();
+        let rows = |app: &crate::Nokkvi, panel| lines(app.pane_setting_menu(panel));
+        let after_style = |rows: &[String]| -> Vec<String> {
+            rows.iter()
+                .skip_while(|row| row.as_str() != "# Over the Cover Style")
+                .skip_while(|row| row.as_str() != "---")
+                .take(2)
+                .cloned()
+                .collect()
+        };
+        for style in [OverCoverStyle::Card, OverCoverStyle::Bar] {
+            let mut app = styled_app(View::Albums, NOW_PLAYING_BESIDE, true, style);
+            for panel in [PanelKind::PlayerBar, PanelKind::NowPlaying] {
+                let rows = rows(&app, panel);
+                assert_eq!(
+                    after_style(&rows),
+                    ["---", "[x] Auto-Hide"],
+                    "{style:?} {panel:?}"
+                );
+                assert!(!rows.contains(&"# Card Surface".to_string()), "{panel:?}");
+            }
+            app.settings.player_bar_over_cover_auto_hide = false;
+            assert!(rows(&app, PanelKind::PlayerBar).contains(&"[ ] Auto-Hide".to_string()));
+        }
+        // Off, the style changes nothing on screen, nor does Auto-Hide.
+        let app = styled_app(
+            View::Albums,
+            NOW_PLAYING_BESIDE,
+            false,
+            OverCoverStyle::Card,
+        );
+        for panel in [PanelKind::PlayerBar, PanelKind::NowPlaying] {
+            let rows = rows(&app, panel);
+            assert!(
+                !rows.iter().any(|row| row.contains("Auto-Hide")),
+                "{panel:?}"
+            );
+        }
+        // The classic Queue column, in the same words.
+        let column =
+            crate::update::pane_settings::bar_over_cover_auto_hide_rows(false, |_| Message::NoOp);
+        assert_eq!(
+            super::super::pane_settings::lines(&column),
+            ["[ ] Auto-Hide"]
+        );
     }
 }

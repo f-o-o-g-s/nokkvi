@@ -569,11 +569,17 @@ impl Nokkvi {
     /// Whether the lifted bar should be on screen at `now`: always over a
     /// cover in the layout editor (its preview; a floating bar has no cover
     /// to preview, and forced up it would sit over the bottom of the panes
-    /// being arranged); otherwise while the window has focus and the pointer
-    /// is on the bar, a menu FROM the bar is open, or an action or the
-    /// pointer still holds it ([`LiftedBarState::held`]).
+    /// being arranged) and with Auto-Hide off (whatever the focus, the
+    /// pointer or the holds: a window on a second monitor keeps showing it);
+    /// otherwise while the window has focus and the pointer is on the bar, a
+    /// menu FROM the bar is open, or an action or the pointer still holds it
+    /// ([`LiftedBarState::held`]). Floating, Auto-Hide off changes nothing:
+    /// always up, it would cover the bottom rows of a list that does not
+    /// know it is there.
     pub(crate) fn lifted_bar_target(&self, now: Instant) -> bool {
-        if self.layout.editing && matches!(self.bar_place(), BarPlace::OverCover(_)) {
+        if (self.layout.editing || !self.settings.player_bar_over_cover_auto_hide)
+            && matches!(self.bar_place(), BarPlace::OverCover(_))
+        {
             return true;
         }
         self.window.focused
@@ -607,7 +613,8 @@ impl Nokkvi {
 
     /// A menu opened from the player bar is open: its modes kebab, its own
     /// right-click menu, the strip's song menu while the bar carries the
-    /// strip, the app menu while the bar carries it. Never just "a menu is
+    /// strip, the app menu while the bar carries it, the Now Playing card's
+    /// own menu and its song row's. Never just "a menu is
     /// open": the app menu is shared by three bars, and a list's menu must
     /// not hold the bar over the cover.
     ///
@@ -623,7 +630,10 @@ impl Nokkvi {
             OpenMenu::PlayerModes => true,
             OpenMenu::Hamburger => self.bar_has_app_menu(),
             OpenMenu::Context { id, .. } => match id {
-                ContextMenuId::PlayerBar => true,
+                ContextMenuId::PlayerBar
+                // The Now Playing card's own menu and its song row's.
+                | ContextMenuId::CoverCard
+                | ContextMenuId::CoverCardSong => true,
                 ContextMenuId::Strip => theme::player_bar_strip_edge().is_some(),
                 // The navigation's items and the content's rows and panels.
                 ContextMenuId::NavTab(_)

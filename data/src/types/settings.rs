@@ -170,6 +170,11 @@ crate::player_settings_schema! {
     /// Tinted).
     #[serde(default)]
     same player_bar_card_surface: CoverCardSurface = CoverCardSurface::default(),
+    /// Whether the Over the Cover card (or bar) slides away once the pointer
+    /// rests or leaves its cover (default: true). Off, it stays up while it
+    /// sits on a cover; floating, it still slides away.
+    #[serde(default = "default_true")]
+    same player_bar_over_cover_auto_hide: bool = true,
     /// Whether the plain number keys open the tab in that place of the order
     /// shown, like workspace keys, instead of a fixed view (default: false).
     #[serde(default)]

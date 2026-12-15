@@ -106,6 +106,12 @@ pub enum PaneSetting {
     /// the Over the Cover row wherever it is listed, while the setting is
     /// on (the Settings row shows only then too).
     BarOverCoverStyle,
+    /// Whether the card or bar Over the Cover slides away when idle. After
+    /// the style wherever the style is listed, and on the card's own menu.
+    BarOverCoverAutoHide,
+    /// What the Now Playing card is drawn on (Tinted / Theme). On the card's
+    /// own menu only.
+    CardSurface,
     /// Where the navigation is: the top bar, the sidebar, or nowhere. On no
     /// pane's menu: the layout editor's banner lists it, so the navigation
     /// can be hidden (and brought back) while arranging the panes.
@@ -142,6 +148,8 @@ impl PaneSetting {
             Self::BarShowActiveModes => Some("general.player_bar_show_active_modes"),
             Self::BarOverCover => Some("general.player_bar_over_cover"),
             Self::BarOverCoverStyle => Some("general.player_bar_over_cover_style"),
+            Self::BarOverCoverAutoHide => Some("general.player_bar_over_cover_auto_hide"),
+            Self::CardSurface => Some("general.player_bar_card_surface"),
             Self::NavLayout => Some("general.nav_layout"),
         }
     }
@@ -344,6 +352,8 @@ fn setting_words(setting: PaneSetting) -> Option<SettingWords> {
         | PaneSetting::BarShowActiveModes
         | PaneSetting::BarOverCover
         | PaneSetting::BarOverCoverStyle
+        | PaneSetting::BarOverCoverAutoHide
+        | PaneSetting::CardSurface
         | PaneSetting::NavLayout => None,
     }
 }
@@ -394,6 +404,18 @@ pub(crate) fn bar_over_cover_style_rows<M>(
     })
 }
 
+/// The Auto-Hide row for a cover menu outside the pane grid (the classic
+/// Queue column's), after its style group: the cover panes' words, `on`
+/// ticked, the row's message from `pick` (the state it sets).
+pub(crate) fn bar_over_cover_auto_hide_rows<M>(
+    on: bool,
+    pick: impl Fn(bool) -> M,
+) -> Vec<PanelMenuEntry<M>> {
+    setting_words(PaneSetting::BarOverCoverAutoHide).map_or_else(Vec::new, |words| {
+        vec![PanelMenuEntry::check(words.label, on, pick(!on))]
+    })
+}
+
 impl Nokkvi {
     /// The groups of settings `panel`'s right-click menu lists right now;
     /// none for a panel that lists no setting. The one table the menu's rows
@@ -407,14 +429,14 @@ impl Nokkvi {
                 let mut groups = Self::fixed_setting_groups(panel).to_vec();
                 if self.panel_could_host_bar(panel) {
                     groups.push(BAR_OVER_COVER);
-                    groups.extend(self.bar_over_cover_style_group());
+                    groups.extend(self.bar_over_cover_groups());
                 }
                 groups
             }
             PanelKind::PlayerBar => {
                 let mut groups = Self::fixed_setting_groups(panel).to_vec();
                 if let Some(at) = groups.iter().position(|group| *group == BAR_OVER_COVER) {
-                    groups.splice(at + 1..at + 1, self.bar_over_cover_style_group());
+                    groups.splice(at + 1..at + 1, self.bar_over_cover_groups());
                 }
                 groups
             }
@@ -428,14 +450,47 @@ impl Nokkvi {
         }
     }
 
-    /// The Over the Cover style's choices (Card / Bar), right after the Over
-    /// the Cover row wherever a menu lists it, while the setting is on: off,
-    /// the style changes nothing on screen, and the Settings view hides its
-    /// row too.
-    fn bar_over_cover_style_group(&self) -> Option<PaneSettingGroup> {
-        self.settings
-            .player_bar_over_cover
-            .then_some(PaneSettingGroup::Choices(PaneSetting::BarOverCoverStyle))
+    /// The Over the Cover style's choices (Card / Bar), then Auto-Hide,
+    /// right after the Over the Cover row wherever a menu lists it, while the
+    /// setting is on: off, neither changes anything on screen, and the
+    /// Settings view hides their rows too.
+    fn bar_over_cover_groups(&self) -> Vec<PaneSettingGroup> {
+        if !self.settings.player_bar_over_cover {
+            return Vec::new();
+        }
+        vec![
+            PaneSettingGroup::Choices(PaneSetting::BarOverCoverStyle),
+            PaneSettingGroup::Checks(&[PaneSetting::BarOverCoverAutoHide]),
+        ]
+    }
+
+    /// The groups of the Now Playing card's own menu: the settings that
+    /// shape the card and nothing of the docked bar's (its style, its mode
+    /// buttons: the card draws none of them). Over the Cover first (off
+    /// docks the bar: the way out), its style, the card's surface,
+    /// Auto-Hide, then the seek style the card draws. The one list the
+    /// menu's rows and its Reset to Defaults read.
+    fn cover_card_setting_groups() -> [PaneSettingGroup; 5] {
+        use PaneSetting as S;
+        use PaneSettingGroup::{Checks, Choices};
+        [
+            BAR_OVER_COVER,
+            Choices(S::BarOverCoverStyle),
+            Choices(S::CardSurface),
+            Checks(&[S::BarOverCoverAutoHide]),
+            Choices(Self::seek_style_in_force()),
+        ]
+    }
+
+    /// The seek bar style in force, the one the player bar, the Seek Bar
+    /// pane and the card draw (`theme::active_seekbar_style`): the mini
+    /// player has its own.
+    fn seek_style_in_force() -> PaneSetting {
+        if crate::theme::is_mini_player() {
+            PaneSetting::MiniSeekbarStyle
+        } else {
+            PaneSetting::SeekbarStyle
+        }
     }
 
     /// The groups of the two panes that show a cover, Now Playing and
@@ -484,7 +539,7 @@ impl Nokkvi {
             groups.push(PaneSettingGroup::Layers { rows, len });
         }
         if self.panel_could_host_bar(panel) {
-            groups.extend(self.bar_over_cover_style_group());
+            groups.extend(self.bar_over_cover_groups());
         }
         if self.panel_hosts_visualizer(panel) {
             groups.push(Choices(S::VisualizerMode));
@@ -516,13 +571,10 @@ impl Nokkvi {
                 Choices(S::StripSeparator),
             ],
             // The style in force: the mini player has its own.
-            PanelKind::SeekBar => {
-                if crate::theme::is_mini_player() {
-                    &[Choices(S::MiniSeekbarStyle)]
-                } else {
-                    &[Choices(S::SeekbarStyle)]
-                }
-            }
+            PanelKind::SeekBar => match Self::seek_style_in_force() {
+                S::MiniSeekbarStyle => &[Choices(S::MiniSeekbarStyle)],
+                _ => &[Choices(S::SeekbarStyle)],
+            },
             // The player bar's own menu, docked or in a pane: its seek
             // bar's style and the mode buttons it shows.
             PanelKind::PlayerBar => {
@@ -622,6 +674,10 @@ impl Nokkvi {
             PaneSetting::BarOverCoverStyle => {
                 Choice(self.settings.player_bar_over_cover_style.as_label())
             }
+            PaneSetting::BarOverCoverAutoHide => {
+                Toggle(self.settings.player_bar_over_cover_auto_hide)
+            }
+            PaneSetting::CardSurface => Choice(self.settings.player_bar_card_surface.as_label()),
             PaneSetting::NavLayout => Choice(crate::theme::nav_layout().as_label()),
         }
     }
@@ -632,7 +688,59 @@ impl Nokkvi {
     /// listed setting has a default for it to write. Empty for a panel that
     /// lists no setting.
     pub(crate) fn pane_setting_menu(&self, panel: PanelKind) -> Vec<Vec<PanelMenuEntry<Message>>> {
-        let listed = self.pane_setting_groups(panel);
+        self.settings_menu(
+            Some(panel),
+            self.pane_setting_groups(panel),
+            Message::Layout(LayoutMessage::ResetPaneSettings(panel)),
+        )
+    }
+
+    /// The Now Playing card's own right-click menu
+    /// ([`Self::cover_card_setting_groups`]), then Reset to Defaults.
+    pub(crate) fn cover_card_menu(&self) -> Vec<Vec<PanelMenuEntry<Message>>> {
+        self.settings_menu(
+            None,
+            Self::cover_card_setting_groups().to_vec(),
+            Message::Layout(LayoutMessage::ResetCoverCardSettings),
+        )
+    }
+
+    /// Every setting the card's menu lists, in menu order: what its Reset
+    /// to Defaults puts back.
+    pub(crate) fn cover_card_menu_settings() -> Vec<PaneSetting> {
+        Self::cover_card_setting_groups()
+            .iter()
+            .flat_map(|group| group.settings().iter().copied())
+            .collect()
+    }
+
+    /// The writes the card menu's Reset to Defaults makes.
+    pub(crate) fn cover_card_reset_writes(&self) -> Vec<(PaneSetting, PaneSettingValue)> {
+        self.reset_writes(Self::cover_card_menu_settings())
+    }
+
+    /// The card menu's Reset to Defaults: every setting it lists back to its
+    /// default, each through its own write path. Over the Cover goes off
+    /// with it, as on the bar's menu and the cover's.
+    pub(crate) fn handle_reset_cover_card_settings(&mut self) -> Task<Message> {
+        self.open_menu = None;
+        let tasks: Vec<_> = self
+            .cover_card_reset_writes()
+            .into_iter()
+            .map(|(setting, value)| self.write_pane_setting(setting, value))
+            .collect();
+        Task::batch(tasks)
+    }
+
+    /// A menu of settings: `listed`'s groups (titled for `panel`'s menu, or
+    /// the card's with `None`), then `reset` alone, where a listed setting
+    /// has a default for it to write.
+    fn settings_menu(
+        &self,
+        panel: Option<PanelKind>,
+        listed: Vec<PaneSettingGroup>,
+        reset: Message,
+    ) -> Vec<Vec<PanelMenuEntry<Message>>> {
         let resettable = listed
             .iter()
             .flat_map(PaneSettingGroup::settings)
@@ -649,9 +757,7 @@ impl Nokkvi {
             .filter(|group| !group.is_empty())
             .collect();
         if resettable && !groups.is_empty() {
-            groups.push(vec![PanelMenuEntry::reset_to_defaults(Message::Layout(
-                LayoutMessage::ResetPaneSettings(panel),
-            ))]);
+            groups.push(vec![PanelMenuEntry::reset_to_defaults(reset)]);
         }
         groups
     }
@@ -660,7 +766,7 @@ impl Nokkvi {
     /// ticked.
     fn pane_choice_rows(
         &self,
-        panel: PanelKind,
+        panel: Option<PanelKind>,
         setting: PaneSetting,
     ) -> Vec<PanelMenuEntry<Message>> {
         // The cover's fit keeps the rows its panes have always listed.
@@ -678,15 +784,15 @@ impl Nokkvi {
         });
         // "Lyrics: Alignment" is "Alignment" on the Lyrics pane's own menu,
         // and the visualizer's modes are "Mode" on the Visualizer pane's.
-        let title = if setting == PaneSetting::VisualizerMode && panel == PanelKind::Visualizer {
-            VISUALIZER_MODE_TITLE
-        } else {
-            words
-                .label
-                .strip_prefix(panel.label())
-                .and_then(|rest| rest.strip_prefix(": "))
-                .unwrap_or(words.label)
-        };
+        let title =
+            if setting == PaneSetting::VisualizerMode && panel == Some(PanelKind::Visualizer) {
+                VISUALIZER_MODE_TITLE
+            } else {
+                panel
+                    .and_then(|panel| words.label.strip_prefix(panel.label()))
+                    .and_then(|rest| rest.strip_prefix(": "))
+                    .unwrap_or(words.label)
+            };
         titled(entries, Some(title))
     }
 
@@ -733,15 +839,11 @@ impl Nokkvi {
     /// alone, as the Settings view's reset leaves it.
     pub(crate) fn handle_reset_pane_settings(&mut self, panel: PanelKind) -> Task<Message> {
         self.open_menu = None;
-        let mut tasks = Vec::new();
-        for setting in self.pane_menu_settings(panel) {
-            let Some(default) = Self::pane_setting_default(setting) else {
-                continue;
-            };
-            if self.pane_setting_now(setting) != default {
-                tasks.push(self.write_pane_setting(setting, default));
-            }
-        }
+        let mut tasks: Vec<_> = self
+            .reset_writes(self.pane_menu_settings(panel))
+            .into_iter()
+            .map(|(setting, value)| self.write_pane_setting(setting, value))
+            .collect();
         // A cover pane gets both layers back, the ones it lists no row for
         // right now too (a Lyrics pane holding the lyrics, Browsing Art
         // following a view): they are the pane's, and would stay off when
@@ -750,6 +852,19 @@ impl Nokkvi {
             tasks.push(self.set_panel_layer(panel, layer, true));
         }
         Task::batch(tasks)
+    }
+
+    /// What a Reset to Defaults over `settings` writes: each one that has a
+    /// default and is not at it, to that default. A setting already there is
+    /// left alone, as the Settings view's reset leaves it.
+    fn reset_writes(&self, settings: Vec<PaneSetting>) -> Vec<(PaneSetting, PaneSettingValue)> {
+        settings
+            .into_iter()
+            .filter_map(|setting| {
+                let default = Self::pane_setting_default(setting)?;
+                (self.pane_setting_now(setting) != default).then_some((setting, default))
+            })
+            .collect()
     }
 
     /// Write one listed setting: through `handle_settings_general` for a

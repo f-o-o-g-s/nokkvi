@@ -166,6 +166,8 @@ pub struct TomlSettings {
     pub player_bar_over_cover_style: OverCoverStyle,
     /// What the Over the Cover card is drawn on (default Tinted).
     pub player_bar_card_surface: CoverCardSurface,
+    /// Whether the Over the Cover card or bar slides away when idle.
+    pub player_bar_over_cover_auto_hide: bool,
     /// Whether 1 to 7 open the tab in that place instead of a fixed view.
     pub number_keys_follow_tab_order: bool,
     /// The window's pane layout as a spec; empty = the main view alone.
@@ -507,6 +509,7 @@ impl Default for TomlSettings {
             player_bar_over_cover: false,
             player_bar_over_cover_style: OverCoverStyle::default(),
             player_bar_card_surface: CoverCardSurface::default(),
+            player_bar_over_cover_auto_hide: true,
             number_keys_follow_tab_order: false,
             pane_layout: String::new(),
             saved_layouts: Vec::new(),

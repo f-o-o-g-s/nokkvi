@@ -1078,11 +1078,18 @@ impl QueuePage {
             })
             .into_iter()
             .collect();
-        // Over the Cover Style, right after that row while the setting is on.
+        // Over the Cover Style, right after that row while the setting is on,
+        // then Auto-Hide.
         let style_entries = data.bar_over_cover_style.map_or_else(Vec::new, |now| {
             crate::update::pane_settings::bar_over_cover_style_rows(
                 now,
                 QueueMessage::SetBarOverCoverStyle,
+            )
+        });
+        let auto_hide_entries = data.bar_over_cover_auto_hide.map_or_else(Vec::new, |on| {
+            crate::update::pane_settings::bar_over_cover_auto_hide_rows(
+                on,
+                QueueMessage::SetBarOverCoverAutoHide,
             )
         });
         // The MilkDrop preset rows are a group of their own, under a divider.
@@ -1099,6 +1106,7 @@ impl QueuePage {
             panel_menu_entries,
             bar_entries,
             style_entries,
+            auto_hide_entries,
             preset_entries,
         ]);
         let (artwork_menu_open, artwork_menu_position, on_artwork_menu_change) =

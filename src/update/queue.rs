@@ -319,6 +319,7 @@ impl Nokkvi {
             | QueueMessage::EnterTheater
             | QueueMessage::SetBarOverCover(_)
             | QueueMessage::SetBarOverCoverStyle(_)
+            | QueueMessage::SetBarOverCoverAutoHide(_)
             | QueueMessage::Milkdrop(_)
             | QueueMessage::NavigateAndFilter(..)
             | QueueMessage::NavigateAndExpandAlbum(_)
@@ -779,6 +780,15 @@ impl Nokkvi {
                     self.handle_set_pane_setting(
                         crate::update::pane_settings::PaneSetting::BarOverCoverStyle,
                         crate::update::pane_settings::PaneSettingValue::Choice(style),
+                    ),
+                ]);
+            }
+            QueueAction::SetBarOverCoverAutoHide(on) => {
+                return Task::batch([
+                    cmd.map(Message::Queue),
+                    self.handle_set_pane_setting(
+                        crate::update::pane_settings::PaneSetting::BarOverCoverAutoHide,
+                        crate::update::pane_settings::PaneSettingValue::Toggle(on),
                     ),
                 ]);
             }

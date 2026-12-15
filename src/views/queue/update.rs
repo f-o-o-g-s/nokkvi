@@ -358,6 +358,9 @@ impl QueuePage {
             QueueMessage::SetBarOverCoverStyle(style) => {
                 (Task::none(), QueueAction::SetBarOverCoverStyle(style))
             }
+            QueueMessage::SetBarOverCoverAutoHide(on) => {
+                (Task::none(), QueueAction::SetBarOverCoverAutoHide(on))
+            }
             QueueMessage::Milkdrop(control) => (Task::none(), QueueAction::Milkdrop(control)),
             QueueMessage::RefreshArtwork(album_id) => {
                 (Task::none(), QueueAction::RefreshArtwork(album_id))

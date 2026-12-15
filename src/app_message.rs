@@ -1217,6 +1217,9 @@ pub enum LayoutMessage {
     /// A pane menu's "Reset to Defaults": every setting that panel's menu
     /// lists goes back to its default.
     ResetPaneSettings(nokkvi_data::types::pane_layout::PanelKind),
+    /// The Now Playing card's Reset to Defaults: every setting its menu
+    /// lists back to its default.
+    ResetCoverCardSettings,
     /// Replace the layout with a built-in one, by its key.
     ApplyPreset(&'static str),
     /// Replace the layout with one the user saved, by its name.
@@ -2010,6 +2013,8 @@ impl OpenMenu {
                 // The nav bars are chrome, like the strip they can carry.
                 ContextMenuId::Strip
                 | ContextMenuId::PlayerBar
+                | ContextMenuId::CoverCard
+                | ContextMenuId::CoverCardSong
                 | ContextMenuId::NavTab(_)
                 | ContextMenuId::NavButton(_) => MenuAnchor::Chrome,
                 ContextMenuId::LibraryRow { .. }
@@ -2067,6 +2072,13 @@ pub enum ContextMenuId {
     Strip,
     /// The player bar itself (one on screen): the settings that shape it.
     PlayerBar,
+    /// The Now Playing card (Over the Cover's Card style, drawn in the bar's
+    /// place): the settings that shape the card.
+    CoverCard,
+    /// The card's song row: the strip's song menu, under an id of its own,
+    /// since a top strip can be on screen beside the card and one id would
+    /// open both.
+    CoverCardSong,
     /// A row in the main library slot list.
     LibraryRow { view: View, item_index: usize },
     /// A row in the queue view.
@@ -2120,6 +2132,8 @@ impl ContextMenuId {
             | Self::NavPaneItem(NavPaneTarget::Button(NavButton::Menu))
             | Self::Strip
             | Self::PlayerBar
+            | Self::CoverCard
+            | Self::CoverCardSong
             | Self::LibraryRow { .. }
             | Self::QueueRow(_)
             | Self::EditorRow(_)

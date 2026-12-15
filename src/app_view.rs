@@ -1071,18 +1071,20 @@ impl Nokkvi {
             build_top_strip(false)
         };
         // Over the Cover's Card style: the Now Playing card in the bar's
-        // place (on its cover, or floating), under the bar's own right-click
-        // menu.
+        // place (on its cover, or floating), under its own right-click menu.
         let card_place = self.cover_card_place();
-        let player_bar = self.player_bar_with_menu(match card_place {
-            Some(place) => self
-                .cover_card(&player_bar_data, place)
-                .map(Message::PlayerBar)
-                .boxed(),
-            None => widgets::player_bar(&player_bar_data, player_strip)
-                .map(Message::PlayerBar)
-                .boxed(),
-        });
+        let player_bar = match card_place {
+            Some(place) => self.cover_card_with_menu(
+                self.cover_card(&player_bar_data, place)
+                    .map(Message::PlayerBar)
+                    .boxed(),
+            ),
+            None => self.player_bar_with_menu(
+                widgets::player_bar(&player_bar_data, player_strip)
+                    .map(Message::PlayerBar)
+                    .boxed(),
+            ),
+        };
         // Each bar goes where the pane layout docks it (`chrome_place`): a
         // window edge, around the content, or an edge of one pane, inside
         // the grid. On a shared edge the navigation is the outer one. While
@@ -1296,6 +1298,11 @@ impl Nokkvi {
         cover_card::cover_card(CoverCardData {
             bar,
             starred: self.is_current_track_starred(),
+            song_menu: crate::widgets::context_menu::open_state_for(
+                self.open_menu.as_ref(),
+                &crate::app_message::ContextMenuId::CoverCardSong,
+            ),
+            has_local_path: !self.settings.local_music_path.is_empty(),
             ground: self.cover_card_ground(place.host),
             size: rest.size(),
             cover: place.area.size(),
@@ -1343,16 +1350,39 @@ impl Nokkvi {
     /// keeps its own right press (the metadata strip's song menu).
     fn player_bar_with_menu<'a>(&'a self, bar: Element<'a, Message>) -> Element<'a, Message> {
         use nokkvi_data::types::pane_layout::PanelKind;
-
-        use crate::{app_message::ContextMenuId, widgets::context_menu};
-        let entries = context_menu::join_panel_groups(self.pane_setting_menu(PanelKind::PlayerBar));
-        let (is_open, position, on_change) = context_menu::panel_menu_open_state(
-            ContextMenuId::PlayerBar,
-            self.open_menu.as_ref(),
-            Message::SetOpenMenu,
-        );
-        context_menu::context_menu(
+        self.chrome_with_settings_menu(
             bar,
+            crate::app_message::ContextMenuId::PlayerBar,
+            self.pane_setting_menu(PanelKind::PlayerBar),
+        )
+    }
+
+    /// The Now Playing card under its own right-click menu
+    /// (`cover_card_menu`: the settings that shape the card, none of the
+    /// docked bar's). Its song row keeps its own right press (the song's
+    /// menu, `widgets::cover_card`).
+    fn cover_card_with_menu<'a>(&'a self, card: Element<'a, Message>) -> Element<'a, Message> {
+        self.chrome_with_settings_menu(
+            card,
+            crate::app_message::ContextMenuId::CoverCard,
+            self.cover_card_menu(),
+        )
+    }
+
+    /// `base` under a right-click menu of settings `groups`, as `id`. A menu
+    /// inside `base` keeps its own right press.
+    fn chrome_with_settings_menu<'a>(
+        &'a self,
+        base: Element<'a, Message>,
+        id: crate::app_message::ContextMenuId,
+        groups: Vec<Vec<widgets::context_menu::PanelMenuEntry<Message>>>,
+    ) -> Element<'a, Message> {
+        use crate::widgets::context_menu;
+        let entries = context_menu::join_panel_groups(groups);
+        let (is_open, position, on_change) =
+            context_menu::panel_menu_open_state(id, self.open_menu.as_ref(), Message::SetOpenMenu);
+        context_menu::context_menu(
+            base,
             entries,
             |entry, _length| entry.view(),
             is_open,
@@ -2864,6 +2894,9 @@ impl Nokkvi {
             bar_over_cover_style: (self.queue_column_lists_bar_over_cover()
                 && self.settings.player_bar_over_cover)
                 .then(|| self.settings.player_bar_over_cover_style.as_label()),
+            bar_over_cover_auto_hide: (self.queue_column_lists_bar_over_cover()
+                && self.settings.player_bar_over_cover)
+                .then_some(self.settings.player_bar_over_cover_auto_hide),
             queue_songs: self.filter_queue_songs(),
             album_art: &self.artwork.album_art.snapshot,
             placeholders: &self.artwork.placeholders.snapshot,

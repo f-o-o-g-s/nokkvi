@@ -15,14 +15,15 @@
 //! times and the volume slider on one left and one right edge.
 
 use iced::{
-    Alignment, Border, Color, Element, Length, Rectangle, Shadow, Size, Theme, Vector, Widget as _,
+    Alignment, Border, Color, Element, Length, Point, Rectangle, Shadow, Size, Theme, Vector,
+    Widget as _,
     font::Weight,
     widget::{Space, Stack, button, column, container, mouse_area, row, text},
 };
 
 use super::player_bar::{PlayerBarMessage, PlayerBarViewData, fixed_centered, svg_icon};
 use crate::{
-    app_message::OpenMenu,
+    app_message::{ContextMenuId, OpenMenu},
     theme,
     widgets::{
         self,
@@ -215,6 +216,11 @@ pub(crate) struct CoverCardData<'a> {
     pub bar: &'a PlayerBarViewData,
     /// The playing song is starred (the heart).
     pub starred: bool,
+    /// The song row's own menu (the strip's song actions, under
+    /// `ContextMenuId::CoverCardSong`): whether it is open, and where.
+    pub song_menu: (bool, Option<Point>),
+    /// A local music path is set (the song menu's Show in File Manager).
+    pub has_local_path: bool,
     pub ground: CardGround,
     /// The card's own size ([`card_size`]).
     pub size: Size,
@@ -569,6 +575,20 @@ fn song_row(
     .spacing(2)
     .padding(iced::Padding::default().left(BUTTON_INSET))
     .width(Length::Fill);
+    // A right press on the song opens the song's menu, as on the bar's
+    // strip; elsewhere on the card it opens the card's own (`app_view`).
+    // A station has no song menu: the press goes to the card's.
+    let lines = widgets::context_menu::wrap_strip_context_menu_as(
+        ContextMenuId::CoverCardSong,
+        lines.boxed(),
+        bar.radio_name.is_some(),
+        data.has_local_path,
+        data.starred,
+        data.song_menu,
+        PlayerBarMessage::StripContextAction,
+        PlayerBarMessage::SetOpenMenu,
+        Vec::new(),
+    );
     let heart: Option<Element<'static, PlayerBarMessage>> = bar.radio_name.is_none().then(|| {
         let (icon, color) = if data.starred {
             ("assets/icons/heart-filled.svg", theme::love_color())
@@ -588,7 +608,7 @@ fn song_row(
     // card carries it in the bar's place, or it is out of reach.
     let app_menu = bar.layout.app_menu.then(|| app_menu_button(bar));
     iced::widget::Row::<Element<'static, PlayerBarMessage>>::new()
-        .push(lines.boxed())
+        .push(lines)
         .extend(heart)
         .extend(app_menu)
         .push(modes_menu(bar, narrow))

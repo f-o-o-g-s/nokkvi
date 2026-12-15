@@ -2916,6 +2916,7 @@ impl Nokkvi {
                 self.handle_set_pane_setting(setting, value)
             }
             LayoutMessage::ResetPaneSettings(panel) => self.handle_reset_pane_settings(panel),
+            LayoutMessage::ResetCoverCardSettings => self.handle_reset_cover_card_settings(),
             LayoutMessage::ChromeGrabbed(chrome) => {
                 if self.chrome_handles_shown() && self.chrome_movable(chrome) {
                     self.layout.carrying = Some(Carried::Bar(chrome));

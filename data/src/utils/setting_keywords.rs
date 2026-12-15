@@ -350,6 +350,15 @@ keyword_table! {
             "full width bar",
             "over cover look",
         ],
+        "general.player_bar_over_cover_auto_hide" => &[
+            "autohide",
+            "auto hide card",
+            "always show card",
+            "pin card",
+            "keep controls up",
+            "sticky",
+            "second monitor",
+        ],
         "general.player_bar_card_surface" => &[
             "tint",
             "background",
