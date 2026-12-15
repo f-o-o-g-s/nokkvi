@@ -14,18 +14,18 @@ use std::{
 use iced::{Task, widget::image::Handle};
 use nokkvi_data::types::{hotkey_config::HotkeyAction, player_settings::TheaterControls};
 
+// The theater tests name the slide's length through this module.
+#[cfg(test)]
+pub(crate) use crate::state::SLIDE_DURATION;
+// The hold, the slide and its easing are every transient bar's
+// (`state::transient_chrome`); theater's bar is one of them.
+pub(crate) use crate::state::{HIDE_DELAY, slide_offset};
 use crate::{
     Nokkvi, Screen,
     app_message::{ArtworkMessage, Message, TheaterMessage},
-    state::{ChromeMotion, TheaterState},
+    state::{ChromeMotion, TheaterState, TransientChrome},
     update::layout::{LyricsHost, OverCoverHost, PlayingSurface},
 };
-
-/// Idle time before the auto-hiding bar (and the cursor) leave; the same
-/// hold as the auto-hide toolbar's hotkey reveal.
-pub(crate) const HIDE_DELAY: Duration = Duration::from_millis(2500);
-/// How long the bar takes to slide fully in or out.
-pub(crate) const SLIDE_DURATION: Duration = Duration::from_millis(220);
 
 /// How long after an exit's restore request a contradicting mode report is
 /// treated as the compositor not having caught up yet.
@@ -79,18 +79,6 @@ fn activity_recent(state: &TheaterState, now: Instant) -> bool {
         .is_some_and(|at| now.saturating_duration_since(at) < HIDE_DELAY)
 }
 
-/// The chrome's slide offset at `now`: 0 = fully shown, 1 = fully hidden,
-/// easing from the flip's recorded `from`.
-pub(crate) fn slide_offset(chrome: ChromeMotion, now: Instant) -> f32 {
-    let (since, from, target) = match chrome {
-        ChromeMotion::Shown { since, from } => (since, from, 0.0),
-        ChromeMotion::Hidden { since, from } => (since, from, 1.0),
-    };
-    let t = now.saturating_duration_since(since).as_secs_f32() / SLIDE_DURATION.as_secs_f32();
-    let eased = crate::widgets::lyrics_viewport::ease_out_expo(t.clamp(0.0, 1.0));
-    (from + (target - from) * eased).clamp(0.0, 1.0)
-}
-
 /// Whether the cursor hides over the theater panel. Its own rule,
 /// independent of focus and of the controls setting: with the bar always
 /// hidden the user must still be able to aim a right-click, and a pointer
@@ -112,15 +100,7 @@ pub(crate) fn tick(app: &mut Nokkvi, now: Instant) {
         app.open_menu.is_some(),
         app.theater_controls(),
     );
-    let current = app.theater.chrome;
-    if target != current.is_shown() {
-        let from = slide_offset(current, now);
-        app.theater.chrome = if target {
-            ChromeMotion::Shown { since: now, from }
-        } else {
-            ChromeMotion::Hidden { since: now, from }
-        };
-    }
+    app.theater.steer(target, now);
 }
 
 /// What a hotkey does while Theater Mode is active. See

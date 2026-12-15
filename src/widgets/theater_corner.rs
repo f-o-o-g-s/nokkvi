@@ -63,16 +63,24 @@ pub(crate) fn corner_button<'a, Message: Clone + 'a>(
 }
 
 /// Lay `button` in the bottom-right corner of a `Fill` layer, `CORNER_INSET`
-/// from the edges. Only the button is interactive; the rest of the layer is
-/// empty and event-transparent.
+/// from the edges, and `rise` higher: the height of the player bar lifted
+/// over the cover right now (Over the Cover), so the icon rides above the
+/// bar as theater's exit icon rides above its own. Only the button is
+/// interactive; the rest of the layer is empty and event-transparent.
 pub(crate) fn bottom_right<'a, Message: 'a>(
     button: impl iced::Widget<Message> + 'a,
+    rise: f32,
 ) -> Element<'a, Message> {
     container(button)
         .width(Length::Fill)
         .height(Length::Fill)
         .align_x(iced::alignment::Horizontal::Right)
         .align_y(iced::alignment::Vertical::Bottom)
-        .padding(CORNER_INSET)
+        .padding(iced::Padding {
+            top: CORNER_INSET,
+            right: CORNER_INSET,
+            bottom: CORNER_INSET + rise,
+            left: CORNER_INSET,
+        })
         .boxed()
 }

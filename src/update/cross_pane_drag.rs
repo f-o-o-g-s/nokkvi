@@ -221,6 +221,8 @@ impl Nokkvi {
     /// Cursor moved while tracking — check threshold and update drag position.
     pub(crate) fn handle_cross_pane_drag_moved(&mut self, position: iced::Point) -> Task<Message> {
         self.cross_pane_drag.last_cursor_position = position;
+        // The player bar lifted over a cover follows the pointer.
+        self.lifted_bar_pointer(position);
         if self.theater.active {
             return Task::none();
         }

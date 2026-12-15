@@ -1167,7 +1167,7 @@ impl Nokkvi {
         let stack =
             self.bottom_band_layers(Stack::new().push(base_layer), self.bottom_chrome_reserve());
         // The lifted player bar: one layer at a fixed index, there or not.
-        let stack = stack.push(Self::lifted_bar_layer(lifted_bar, lifted_box));
+        let stack = stack.push(self.lifted_bar_layer(lifted_bar, lifted_box));
         // Where a bar carried in the layout editor would land.
         let stack = match self.chrome_drop_highlight() {
             Some(highlight) => stack.push(highlight),
@@ -1184,15 +1184,24 @@ impl Nokkvi {
     /// while it is docked, so the home stack keeps one layer count. The bar
     /// is placed on its host's edge (`lifted_bar_box`) inside a box the size
     /// of the host, whose `OverflowPin` scissors it to the host for real
-    /// (a container's `clip` is no scissor), and is opaque to the pointer
-    /// over its own rectangle: a press, a wheel or a right-click on it never
-    /// reaches the cover underneath, while the cover keeps everything
-    /// outside it (its own right-click menu included).
+    /// (a container's `clip` is no scissor), and slides off that edge as it
+    /// hides (`TransientChrome`, translated, never resized). It is opaque to
+    /// the pointer over its own rectangle while it shows: a press, a wheel
+    /// or a right-click on it never reaches the cover underneath, while the
+    /// cover keeps everything outside it (its own right-click menu
+    /// included). Hidden or sliding away it takes no pointer at all
+    /// (`PointerGate`), and the gate's bounds are the host, so the part of
+    /// a sliding bar past the host's edge never takes one either.
     fn lifted_bar_layer<'a>(
+        &self,
         bar: Option<Element<'a, Message>>,
         place: Option<(iced::Rectangle, crate::update::bar_over_cover::LiftEdge)>,
     ) -> Element<'a, Message> {
-        use crate::{update::bar_over_cover::LiftEdge, widgets::overflow_pin::OverflowPin};
+        use crate::{
+            state::TransientChrome,
+            update::bar_over_cover::LiftEdge,
+            widgets::{overflow_pin::OverflowPin, pointer_gate::PointerGate},
+        };
         let (Some(bar), Some((host, edge))) = (bar, place) else {
             return iced::widget::Space::new()
                 .width(Length::Fill)
@@ -1200,13 +1209,15 @@ impl Nokkvi {
                 .boxed();
         };
         let bar_height = widgets::player_bar::player_bar_height();
+        let offset = self.lifted_bar.offset(std::time::Instant::now());
         let y = match edge {
-            LiftEdge::Bottom => (host.height - bar_height).max(0.0),
-            LiftEdge::Top => 0.0,
+            LiftEdge::Bottom => host.height - bar_height + offset * bar_height,
+            LiftEdge::Top => -offset * bar_height,
         };
-        let in_host = container(
+        let in_host = container(PointerGate::new(
             OverflowPin::new(iced::widget::opaque(bar)).position(iced::Point::new(0.0, y)),
-        )
+            self.lifted_bar.chrome.is_shown(),
+        ))
         .width(Length::Fixed(host.width))
         .height(Length::Fixed(host.height));
         OverflowPin::new(in_host)
@@ -2738,6 +2749,8 @@ impl Nokkvi {
             self.over_cover_overlays_for(crate::update::layout::OverCoverHost::Queue);
         let chrome = self.queue_chrome_inputs();
         views::QueueViewData {
+            theater_corner_rise: self
+                .lifted_bar_rise(crate::update::bar_over_cover::BarHost::QueueArtwork),
             queue_songs: self.filter_queue_songs(),
             album_art: &self.artwork.album_art.snapshot,
             placeholders: &self.artwork.placeholders.snapshot,

@@ -14,14 +14,22 @@
 //! pane's width follows the grid's height). What is drawn only picks between
 //! a host and floating.
 
-use iced::{Rectangle, widget::pane_grid::Pane};
+use std::time::{Duration, Instant};
+
+use iced::{Point, Rectangle, widget::pane_grid::Pane};
 use nokkvi_data::types::{
     pane_layout::{Chrome, ChromeEdge, PanelKind},
     player_settings::ArtworkColumnMode,
 };
 use tracing::debug;
 
-use crate::{Nokkvi, View, theme};
+use crate::{
+    Nokkvi, View,
+    app_message::{ContextMenuId, OpenMenu},
+    state::{HIDE_DELAY, LiftedBarItem, TransientChrome},
+    theme,
+    update::components::Playing,
+};
 
 /// The narrowest host the lifted bar is drawn in: the bar's own floor for
 /// room to lay out the transport, a seek bar worth using, the modes' kebab,
@@ -251,7 +259,14 @@ impl Nokkvi {
         let floor = floor.y + floor.height;
         match self.lifted_bar_box() {
             Some((host, LiftEdge::Bottom)) if host.y + host.height >= floor - 0.5 => {
-                self.window.height - floor + crate::widgets::player_bar::player_bar_height() + 12.0
+                // Follow the sliding bar, as theater's toast does.
+                let shown = self
+                    .lifted_bar_rect(Instant::now())
+                    .map_or(0.0, |bar| bar.height);
+                if shown <= 0.0 {
+                    return 0.0;
+                }
+                self.window.height - floor + shown + 12.0
             }
             Some(_) | None => 0.0,
         }
@@ -270,6 +285,10 @@ impl Nokkvi {
         debug!(" [LAYOUT] the player bar is lifted over the cover: {lifted}");
         self.layout.bar_lifted = lifted;
         theme::set_bar_lifted(lifted);
+        // The bar just left its dock: show where it went.
+        if lifted {
+            self.stamp_lifted_bar_activity();
+        }
         true
     }
 
@@ -285,5 +304,187 @@ impl Nokkvi {
             && self.layout.grid.get(pane) == Some(&PanelKind::PlayerBar)
             && self.layout.tabs(pane).is_none()
             && !self.pane_carries_chrome(pane)
+    }
+}
+
+/// How long the lifted bar stays once the pointer leaves its host (floating:
+/// the catch strip and the bar). Short, so a bar over a list gives the rows
+/// back at once; a playback action's hold is never cut by it.
+pub(crate) const LEAVE_DELAY: Duration = Duration::from_millis(400);
+
+/// The strip along the bottom of a floating bar's box that brings it up
+/// (logical px): the window's bottom edge, or the top of a navigation bar
+/// along it.
+pub(crate) const CATCH_STRIP: f32 = 6.0;
+
+/// Per-frame step (from the frame tick): flip the lifted bar when its target
+/// changed. The only place it flips.
+pub(crate) fn tick(app: &mut Nokkvi, now: Instant) {
+    if !app.layout.bar_lifted {
+        return;
+    }
+    let target = app.lifted_bar_target(now);
+    app.lifted_bar.steer(target, now);
+}
+
+impl Nokkvi {
+    /// Whether the lifted bar should be on screen at `now`: always in the
+    /// layout editor (its preview); otherwise while the window has focus and
+    /// the pointer is on the bar, a menu FROM the bar is open, or an action
+    /// or the pointer still holds it ([`LiftedBarState::held`]).
+    pub(crate) fn lifted_bar_target(&self, now: Instant) -> bool {
+        if self.layout.editing {
+            return true;
+        }
+        self.window.focused
+            && (self.lifted_bar.bar_hovered || self.bar_menu_open() || self.lifted_bar.held(now))
+    }
+
+    /// A menu opened from the player bar is open: its modes kebab, its own
+    /// right-click menu, the strip's song menu while the bar carries the
+    /// strip, the app menu while the bar carries it. Never just "a menu is
+    /// open": the app menu is shared by three bars, and a list's menu must
+    /// not hold the bar over the cover.
+    pub(crate) fn bar_menu_open(&self) -> bool {
+        match &self.open_menu {
+            Some(OpenMenu::PlayerModes) => true,
+            Some(OpenMenu::Context { id, .. }) => match id {
+                ContextMenuId::PlayerBar => true,
+                ContextMenuId::Strip => theme::player_bar_strip_edge().is_some(),
+                _ => false,
+            },
+            Some(OpenMenu::Hamburger) => self.bar_has_app_menu(),
+            Some(_) | None => false,
+        }
+    }
+
+    /// The part of the lifted bar on screen at `now`, in window coordinates
+    /// (inside its box, on the box's edge); `None` while it is docked.
+    pub(crate) fn lifted_bar_rect(&self, now: Instant) -> Option<Rectangle> {
+        let (host, edge) = self.lifted_bar_box()?;
+        let shown = (crate::widgets::player_bar::player_bar_height()
+            * (1.0 - self.lifted_bar.offset(now)))
+        .min(host.height);
+        let y = match edge {
+            LiftEdge::Bottom => host.y + host.height - shown,
+            LiftEdge::Top => host.y,
+        };
+        Some(Rectangle {
+            x: host.x,
+            y,
+            width: host.width,
+            height: shown,
+        })
+    }
+
+    /// How far the lifted bar reaches up from the bottom of `host` right now
+    /// (0 while it is docked, hidden, on another host or on its top edge):
+    /// the theater corner icon rides that far above the cover's corner.
+    pub(crate) fn lifted_bar_rise(&self, host: BarHost) -> f32 {
+        if self.bar_place() != BarPlace::OverCover(host)
+            || self.lifted_bar_edge(host) != LiftEdge::Bottom
+        {
+            return 0.0;
+        }
+        self.lifted_bar_rect(Instant::now())
+            .map_or(0.0, |bar| bar.height)
+    }
+
+    /// [`Self::lifted_bar_rise`] for the pane showing `kind`, if it hosts.
+    pub(crate) fn lifted_bar_rise_on(&self, kind: PanelKind) -> f32 {
+        self.layout
+            .pane_of(kind)
+            .map_or(0.0, |pane| self.lifted_bar_rise(BarHost::Pane(pane, kind)))
+    }
+
+    /// The pointer moved to `position` (the window's cursor stream, which
+    /// the app already receives for the cross-pane drag). Over the cover it
+    /// brings the bar up and holds it [`HIDE_DELAY`] past its last move;
+    /// leaving the cover cuts that to [`LEAVE_DELAY`]. Floating, the catch
+    /// strip and the bar hold it [`LEAVE_DELAY`]. On the bar it holds.
+    pub(crate) fn lifted_bar_pointer(&mut self, position: Point) {
+        if !self.layout.bar_lifted {
+            self.lifted_bar.bar_hovered = false;
+            return;
+        }
+        let now = Instant::now();
+        let Some((host, _)) = self.lifted_bar_box() else {
+            self.lifted_bar.bar_hovered = false;
+            return;
+        };
+        let on_bar = self.lifted_bar.chrome.is_shown()
+            && self
+                .lifted_bar_rect(now)
+                .is_some_and(|bar| bar.contains(position));
+        self.lifted_bar.bar_hovered = on_bar;
+        if self.bar_place() == BarPlace::Floating {
+            let floor = host.y + host.height;
+            let in_catch = position.x >= host.x
+                && position.x < host.x + host.width
+                && position.y >= floor - CATCH_STRIP
+                && position.y <= floor;
+            if in_catch || on_bar {
+                self.lifted_bar.stamp_pointer(now, LEAVE_DELAY);
+            }
+        } else if host.contains(position) {
+            self.lifted_bar.stamp_pointer(now, HIDE_DELAY);
+        } else {
+            self.lifted_bar.cut_pointer(now, LEAVE_DELAY);
+        }
+    }
+
+    /// The pointer left the window: the bar is not under it any more.
+    pub(crate) fn lifted_bar_pointer_left(&mut self) {
+        self.lifted_bar.bar_hovered = false;
+        self.lifted_bar.cut_pointer(Instant::now(), LEAVE_DELAY);
+    }
+
+    /// A playback action (a key, a click, MPRIS, the CLI): the bar comes up
+    /// for [`HIDE_DELAY`] to show what changed. Harmless while docked.
+    pub(crate) fn stamp_lifted_bar_activity(&mut self) {
+        self.lifted_bar.stamp_activity(Instant::now(), HIDE_DELAY);
+    }
+
+    /// The window lost focus: every hold goes, and a menu from the bar
+    /// closes (it would hang at the edge of a bar that slid away). The bar
+    /// comes back on the next real activity, not on focus alone.
+    pub(crate) fn lifted_bar_unfocused(&mut self) {
+        self.lifted_bar.release();
+        if self.layout.bar_lifted && self.bar_menu_open() {
+            self.open_menu = None;
+        }
+    }
+
+    /// Note what plays: a new song or a new station (not the first item a
+    /// session names, not a station's next ICY title) brings the bar up for
+    /// [`HIDE_DELAY`]. Run after every message, so every route that changes
+    /// the song is covered.
+    pub(crate) fn note_playing_item(&mut self) {
+        let same = match (self.playing(), &self.lifted_bar.item) {
+            (Playing::Song(song), Some(LiftedBarItem::Song(id))) => song.song_id == id,
+            (Playing::Station(radio), Some(LiftedBarItem::Station(id))) => radio.station.id == *id,
+            (Playing::Nothing, None) => true,
+            (Playing::Song(_) | Playing::Station(_) | Playing::Nothing, _) => false,
+        };
+        if same {
+            return;
+        }
+        let now_playing = match self.playing() {
+            Playing::Song(song) => Some(LiftedBarItem::Song(song.song_id.to_owned())),
+            Playing::Station(radio) => Some(LiftedBarItem::Station(radio.station.id.clone())),
+            Playing::Nothing => None,
+        };
+        if self.lifted_bar.item.is_some() && now_playing.is_some() {
+            self.stamp_lifted_bar_activity();
+        }
+        self.lifted_bar.item = now_playing;
+    }
+
+    /// Whether the lifted bar is sliding or due to flip: a term of the
+    /// frame demand (`frame.rs`).
+    pub(crate) fn lifted_bar_in_motion(&self, now: Instant) -> bool {
+        self.layout.bar_lifted
+            && self.lifted_bar_box().is_some()
+            && self.lifted_bar.in_motion(self.lifted_bar_target(now), now)
     }
 }

@@ -1154,6 +1154,7 @@ impl QueuePage {
                         crate::widgets::theater_corner::ENTER_ICON,
                         QueueMessage::EnterTheater,
                     ),
+                    data.theater_corner_rise,
                 ),
             )
             .boxed(),

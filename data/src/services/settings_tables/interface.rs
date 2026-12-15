@@ -380,8 +380,8 @@ define_settings! {
                 subtitle: Some(
                     "On: while the Queue's cover or a Now Playing, Browsing Art, Visualizer or \
                      Lyrics pane is on screen, the player bar leaves the bottom edge and shows \
-                     over the bottom of that cover, naming the song. Off: the bar stays \
-                     docked where the layout puts it.",
+                     over the bottom of that cover, naming the song, when you point at the cover \
+                     or press a playback key. Off: the bar stays docked where the layout puts it.",
                 ),
                 read_field: |d| d.player_bar_over_cover,
             },

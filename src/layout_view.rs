@@ -953,6 +953,9 @@ impl Nokkvi {
                         crate::widgets::theater_corner::ENTER_ICON,
                         Message::Theater(crate::app_message::TheaterMessage::Toggle),
                     ),
+                    surface
+                        .panel()
+                        .map_or(0.0, |kind| self.lifted_bar_rise_on(kind)),
                 ),
             )
             .boxed()

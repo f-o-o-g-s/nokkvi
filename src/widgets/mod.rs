@@ -40,6 +40,7 @@ pub(crate) mod picker_modal;
 pub(crate) mod pill_segmented_button;
 pub(crate) mod player_bar;
 pub(crate) mod player_modes_menu;
+pub(crate) mod pointer_gate;
 pub(crate) mod press_first;
 pub(crate) mod scaled;
 pub(crate) mod scroll_indicator;

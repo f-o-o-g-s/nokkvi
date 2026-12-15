@@ -1708,6 +1708,8 @@ impl Nokkvi {
             pending_expand: _,
             roulette: _,
             theater: _,
+            // Its holds and motion; the next session's bar starts hidden.
+            lifted_bar: _,
             // Renderer, picker and cover; the preset library stays.
             milkdrop: _,
             dynamic_accent: _,
@@ -1807,6 +1809,7 @@ impl Nokkvi {
         // Theater Mode never survives to the Login screen (logout or session
         // expiry); its layout must not greet the next login.
         let exit_theater = self.exit_theater();
+        self.lifted_bar = crate::state::LiftedBarState::default();
         // The MilkDrop renderer and cover belong to the session; drop them.
         self.milkdrop_release();
         self.milkdrop_clear_cover();

@@ -495,3 +495,292 @@ fn the_lifted_bar_gives_its_room_to_the_pages() {
         docked_grid + crate::widgets::player_bar::docked_player_bar_height()
     );
 }
+
+// ============================================================================
+// When the lifted bar shows (plan §5): its holds, its menus, its motion
+// ============================================================================
+
+mod motion {
+    use std::time::{Duration, Instant};
+
+    use iced::Point;
+
+    use super::{BarGuard, NOW_PLAYING_BESIDE, app};
+    use crate::{
+        View,
+        app_message::{ContextMenuId, Message, OpenMenu, PlaybackMessage},
+        state::{HIDE_DELAY, SLIDE_DURATION, TransientChrome},
+        update::bar_over_cover::{BarPlace, LEAVE_DELAY, tick},
+    };
+
+    const EPS: Duration = Duration::from_millis(5);
+
+    /// [`app`] with the window focused and every hold the lift left
+    /// released, the bar at rest out of sight.
+    fn quiet(view: View, spec: &str) -> crate::Nokkvi {
+        let mut app = app(view, spec, true);
+        app.window.focused = true;
+        app.lifted_bar.release();
+        let past = Instant::now() - SLIDE_DURATION * 4;
+        app.lifted_bar.chrome = crate::state::ChromeMotion::Hidden {
+            since: past,
+            from: 1.0,
+        };
+        app
+    }
+
+    /// The centre of the box the bar is lifted into.
+    fn host_centre(app: &crate::Nokkvi) -> Point {
+        let (host, _) = app.lifted_bar_box().expect("lifted");
+        host.center()
+    }
+
+    #[test]
+    fn the_bar_comes_up_when_it_lifts_and_hides_after_the_delay() {
+        let _guard = BarGuard::take();
+        let mut app = app(View::Albums, NOW_PLAYING_BESIDE, true);
+        app.window.focused = true;
+        let now = Instant::now();
+        assert!(app.lifted_bar_target(now), "the lift shows where it went");
+        assert!(!app.lifted_bar_target(now + HIDE_DELAY + EPS));
+    }
+
+    #[test]
+    fn the_pointer_over_the_cover_shows_it_until_it_rests_or_leaves() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let now = Instant::now();
+        assert!(!app.lifted_bar_target(now), "at rest it is hidden");
+
+        app.lifted_bar_pointer(host_centre(&app));
+        let moved = Instant::now();
+        assert!(app.lifted_bar_target(moved));
+        assert!(
+            !app.lifted_bar_target(moved + HIDE_DELAY + EPS),
+            "a pointer resting on the cover lets it go"
+        );
+
+        // Leaving the cover cuts the hold short.
+        app.lifted_bar_pointer(Point::new(5.0, 300.0));
+        let left = Instant::now();
+        assert!(!app.lifted_bar_target(left + LEAVE_DELAY + EPS));
+
+        // So does leaving the window.
+        app.lifted_bar_pointer(host_centre(&app));
+        app.lifted_bar_pointer_left();
+        assert!(!app.lifted_bar_target(Instant::now() + LEAVE_DELAY + EPS));
+    }
+
+    #[test]
+    fn the_pointer_on_the_bar_holds_it() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        app.lifted_bar_pointer(host_centre(&app));
+        // Up and at rest.
+        app.lifted_bar.chrome = crate::state::ChromeMotion::Shown {
+            since: Instant::now() - SLIDE_DURATION * 4,
+            from: 1.0,
+        };
+        let bar = app.lifted_bar_rect(Instant::now()).expect("lifted");
+        assert!(bar.height > 0.0);
+        app.lifted_bar_pointer(bar.center());
+        assert!(app.lifted_bar.bar_hovered);
+        assert!(app.lifted_bar_target(Instant::now() + HIDE_DELAY * 4));
+        // A pointer on the cover above the bar is not on it.
+        let (host, _) = app.lifted_bar_box().expect("lifted");
+        app.lifted_bar_pointer(Point::new(host.center_x(), host.y + 4.0));
+        assert!(!app.lifted_bar.bar_hovered);
+    }
+
+    #[test]
+    fn a_hidden_bar_is_never_hovered() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let (host, _) = app.lifted_bar_box().expect("lifted");
+        // Where the bar would be, while it is down.
+        app.lifted_bar_pointer(Point::new(host.center_x(), host.y + host.height - 10.0));
+        assert!(!app.lifted_bar.bar_hovered);
+    }
+
+    #[test]
+    fn only_a_menu_from_the_bar_holds_it() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let later = Instant::now() + HIDE_DELAY * 2;
+        app.open_menu = Some(OpenMenu::PlayerModes);
+        assert!(app.bar_menu_open());
+        assert!(app.lifted_bar_target(later));
+        app.open_menu = Some(OpenMenu::Context {
+            id: ContextMenuId::PlayerBar,
+            position: Point::ORIGIN,
+        });
+        assert!(app.bar_menu_open());
+        // The cover's own menu and a list's are not the bar's.
+        app.open_menu = Some(OpenMenu::Context {
+            id: ContextMenuId::LayoutPanel(super::PanelKind::NowPlaying),
+            position: Point::ORIGIN,
+        });
+        assert!(!app.bar_menu_open());
+        assert!(!app.lifted_bar_target(later));
+        // The app menu is the bar's only while the bar carries it.
+        app.open_menu = Some(OpenMenu::Hamburger);
+        assert_eq!(app.bar_menu_open(), app.bar_has_app_menu());
+    }
+
+    #[test]
+    fn losing_focus_hides_it_and_closes_its_menu_only() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        app.lifted_bar_pointer(host_centre(&app));
+        app.open_menu = Some(OpenMenu::PlayerModes);
+        let _ = app.update(Message::WindowUnfocused);
+        assert!(app.open_menu.is_none(), "the bar's menu closes");
+        assert!(!app.lifted_bar_target(Instant::now()));
+
+        // A menu that is not the bar's stays.
+        let _ = app.update(Message::WindowFocused);
+        let panel_menu = OpenMenu::Context {
+            id: ContextMenuId::LayoutPanel(super::PanelKind::NowPlaying),
+            position: Point::ORIGIN,
+        };
+        app.open_menu = Some(panel_menu.clone());
+        app.lifted_bar_unfocused();
+        assert_eq!(app.open_menu, Some(panel_menu));
+        // Refocus alone does not bring the bar back.
+        assert!(!app.lifted_bar_target(Instant::now()));
+    }
+
+    #[test]
+    fn a_playback_action_brings_it_up() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let _ = app.update(Message::Playback(PlaybackMessage::ToggleRandom));
+        assert!(app.lifted_bar_target(Instant::now()));
+        assert!(!app.lifted_bar_target(Instant::now() + HIDE_DELAY + EPS));
+    }
+
+    #[test]
+    fn a_new_song_brings_it_up_but_not_the_first_song_or_a_new_title() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        app.scrobble.tracked_song_id = Some("first".into());
+        app.note_playing_item();
+        assert!(
+            !app.lifted_bar_target(Instant::now()),
+            "the first song a session names"
+        );
+        app.queue_current.entry_id = Some(7);
+        app.note_playing_item();
+        assert!(
+            !app.lifted_bar_target(Instant::now()),
+            "a tick naming the row of the same song"
+        );
+        app.scrobble.tracked_song_id = Some("second".into());
+        app.note_playing_item();
+        assert!(app.lifted_bar_target(Instant::now()), "a new song");
+
+        app.lifted_bar.release();
+        app.active_playback =
+            crate::state::ActivePlayback::Radio(crate::state::RadioPlaybackState {
+                station: nokkvi_data::types::radio_station::RadioStation {
+                    id: "station".into(),
+                    name: "Station".into(),
+                    stream_url: "http://example.invalid/stream".into(),
+                    home_page_url: None,
+                    cover_art: None,
+                },
+                icy_artist: None,
+                icy_title: None,
+                icy_url: None,
+            });
+        app.note_playing_item();
+        assert!(app.lifted_bar_target(Instant::now()), "a new station");
+        app.lifted_bar.release();
+        if let crate::state::ActivePlayback::Radio(radio) = &mut app.active_playback {
+            radio.icy_title = Some("next title".into());
+        }
+        app.note_playing_item();
+        assert!(
+            !app.lifted_bar_target(Instant::now()),
+            "the station's next title"
+        );
+    }
+
+    #[test]
+    fn a_floating_bar_comes_up_from_the_catch_strip_and_leaves_fast() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Queue, "row(60, main, tabs(*albums, now-playing))");
+        assert_eq!(app.bar_place(), BarPlace::Floating);
+        let (rect, _) = app.lifted_bar_box().expect("floating");
+        // Over the list, nothing.
+        app.lifted_bar_pointer(rect.center());
+        assert!(!app.lifted_bar_target(Instant::now()));
+        // At the bottom edge it comes up, and goes soon after.
+        app.lifted_bar_pointer(Point::new(rect.center_x(), rect.y + rect.height - 2.0));
+        let now = Instant::now();
+        assert!(app.lifted_bar_target(now));
+        assert!(!app.lifted_bar_target(now + LEAVE_DELAY + EPS));
+    }
+
+    #[test]
+    fn the_editor_previews_it_shown() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        app.window.focused = false;
+        app.layout.editing = true;
+        assert!(app.lifted_bar_target(Instant::now() + HIDE_DELAY * 4));
+    }
+
+    #[test]
+    fn it_slides_once_and_asks_for_frames_only_while_moving() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let start = Instant::now();
+        assert!(!app.lifted_bar_in_motion(start), "at rest, hidden");
+        app.lifted_bar_pointer(host_centre(&app));
+        let now = Instant::now();
+        assert!(app.lifted_bar_in_motion(now), "due to flip");
+        tick(&mut app, now);
+        let first = app.lifted_bar.chrome;
+        assert!(first.is_shown());
+        tick(&mut app, now + Duration::from_millis(16));
+        assert_eq!(app.lifted_bar.chrome, first, "one flip");
+        assert!(app.lifted_bar_in_motion(now + Duration::from_millis(16)));
+        assert!(app.lifted_bar.offset(now + Duration::from_millis(16)) < 1.0);
+        assert!(!app.lifted_bar_in_motion(now + SLIDE_DURATION + EPS));
+        assert_eq!(app.lifted_bar.offset(now + SLIDE_DURATION + EPS), 0.0);
+    }
+
+    #[test]
+    fn the_theater_corner_rides_above_the_bar_while_it_is_up() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        assert_eq!(
+            app.lifted_bar_rise_on(super::PanelKind::NowPlaying),
+            0.0,
+            "hidden"
+        );
+        app.lifted_bar.chrome = crate::state::ChromeMotion::Shown {
+            since: Instant::now() - SLIDE_DURATION * 4,
+            from: 0.0,
+        };
+        assert_eq!(
+            app.lifted_bar_rise_on(super::PanelKind::NowPlaying),
+            crate::widgets::player_bar::player_bar_height()
+        );
+        // No other pane hosts it.
+        assert_eq!(app.lifted_bar_rise_on(super::PanelKind::Artwork), 0.0);
+    }
+
+    #[test]
+    fn a_session_end_forgets_it() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        app.lifted_bar_pointer(host_centre(&app));
+        app.lifted_bar.item = Some(crate::state::LiftedBarItem::Song("a".into()));
+        let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
+        assert!(app.lifted_bar.pointer_until.is_none());
+        assert!(app.lifted_bar.item.is_none());
+        assert!(!app.lifted_bar.chrome.is_shown());
+    }
+}

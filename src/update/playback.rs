@@ -2750,6 +2750,8 @@ impl Nokkvi {
     /// The single funnel every seek producer goes through — slider, capsule,
     /// MPRIS, the IPC verb, the seek keys and Previous's rewind.
     fn dispatch_seek(&mut self, req: crate::state::SeekRequest) -> Task<Message> {
+        // Every seek producer comes through here: the lifted bar shows it.
+        self.stamp_lifted_bar_activity();
         // Without a shell `shell_task` drops the task, so no `SeekApplied`
         // would ever come back to clear the flag. Return before touching the
         // cluster rather than wedging it for the rest of the session.
@@ -3447,6 +3449,23 @@ impl Nokkvi {
     /// watchdog + active-progress toast polling) inline because it is
     /// strictly per-tick state-poll work that has no other natural home.
     pub(super) fn dispatch_playback(&mut self, msg: PlaybackMessage) -> Task<Message> {
+        // A transport or mode action, from any source (a key, the bar, MPRIS,
+        // the CLI), brings the lifted player bar up to show what changed.
+        if matches!(
+            msg,
+            PlaybackMessage::TogglePlay
+                | PlaybackMessage::Play
+                | PlaybackMessage::Pause
+                | PlaybackMessage::Stop
+                | PlaybackMessage::NextTrack
+                | PlaybackMessage::PrevTrack
+                | PlaybackMessage::ToggleRandom
+                | PlaybackMessage::ToggleRepeat
+                | PlaybackMessage::SetRepeatMode(_)
+                | PlaybackMessage::ToggleConsume
+        ) {
+            self.stamp_lifted_bar_activity();
+        }
         match msg {
             PlaybackMessage::Tick => {
                 self.stamp_transport(std::time::Instant::now());

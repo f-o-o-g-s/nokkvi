@@ -2334,6 +2334,9 @@ pub enum Message {
     /// transient reveals; the toolbar stays collapsed until a genuine cursor
     /// move re-fires the header hover (no auto-reveal on focus).
     WindowFocused,
+    /// The pointer left the window: the player bar lifted over a cover
+    /// (Over the Cover) is no longer under it.
+    CursorLeftWindow,
     /// A mouse move, wheel, click or key press heard by the ambient-input
     /// listener, which runs only while an idle-gated animation (the Harbour
     /// scene with nothing playing) could hold still. Stamps

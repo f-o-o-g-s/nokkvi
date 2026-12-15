@@ -314,6 +314,9 @@ pub struct Nokkvi {
     /// Theater Mode: the now-playing layout toggled by F11 (see
     /// `update/theater.rs`). Transient, never persisted.
     pub theater: crate::state::TheaterState,
+    /// Over the Cover: when the player bar lifted over a cover shows (see
+    /// `update/bar_over_cover.rs`). Transient, never persisted.
+    pub lifted_bar: crate::state::LiftedBarState,
     /// MilkDrop mode: the preset library, the load pipeline and the state
     /// shared with the render side (see `update/milkdrop.rs`).
     pub milkdrop: crate::state::MilkdropState,
@@ -632,6 +635,7 @@ impl Default for Nokkvi {
             window: crate::state::WindowState::default(),
             player_bar_layout: crate::widgets::player_bar::PlayerBarLayout::default(),
             theater: crate::state::TheaterState::default(),
+            lifted_bar: crate::state::LiftedBarState::default(),
             milkdrop: crate::state::MilkdropState::default(),
             dynamic_accent: crate::state::DynamicAccentState::default(),
             waveform: crate::state::WaveformState::default(),
@@ -813,6 +817,9 @@ impl Nokkvi {
             // Wayland surface).
             Event::Window(iced::window::Event::Unfocused) => Some(Message::WindowUnfocused),
             Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused),
+            // The lifted player bar's pointer test reads the cursor stream
+            // below; this says the pointer is gone from the window.
+            Event::Mouse(iced::mouse::Event::CursorLeft) => Some(Message::CursorLeftWindow),
             // Cross-pane drag mouse tracking (handlers no-op when panel is closed).
             // CursorMoved: skip when a widget (e.g. scrollbar) captured the event —
             // prevents scrollbar drags from exceeding the 5px threshold and

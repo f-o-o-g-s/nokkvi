@@ -13,8 +13,8 @@ use crate::{
     Nokkvi,
     app_message::Message,
     state::{
-        AMBIENT_IDLE_AFTER, AMBIENT_INPUT_REARM, ChromeMotion, TICK_IDLE, TICK_LIVELY,
-        TICK_LIVELY_HOLD, VISUALIZER_SETTLE,
+        AMBIENT_IDLE_AFTER, AMBIENT_INPUT_REARM, TICK_IDLE, TICK_LIVELY, TICK_LIVELY_HOLD,
+        TransientChrome, VISUALIZER_SETTLE,
     },
 };
 
@@ -23,6 +23,7 @@ use crate::{
 pub(crate) fn handle_frame_tick(app: &mut Nokkvi, now: Instant) -> Task<Message> {
     app.stamp_transport(now);
     crate::update::theater::tick(app, now);
+    crate::update::bar_over_cover::tick(app, now);
     // The Harbour Trawl scene's sea is procedural (a pure function of a phase
     // this step advances), so it is independent of the visualizer mode, the
     // `lines.boat` toggle, AND the audio-pause freeze: the scene keeps
@@ -151,6 +152,7 @@ impl Nokkvi {
         if self.lyric_clock_running()
             || self.visualizer_settling(now)
             || self.theater_in_motion(now)
+            || self.lifted_bar_in_motion(now)
             || self.lyrics_in_motion(now)
         {
             FrameDemand::Display
@@ -265,18 +267,13 @@ impl Nokkvi {
         if !self.theater.active {
             return false;
         }
-        let chrome = self.theater.chrome;
-        let since = match chrome {
-            ChromeMotion::Shown { since, .. } | ChromeMotion::Hidden { since, .. } => since,
-        };
-        let sliding = now.saturating_duration_since(since) < super::theater::SLIDE_DURATION;
-        let flip_due = super::theater::chrome_target(
+        let target = super::theater::chrome_target(
             &self.theater,
             now,
             self.open_menu.is_some(),
             self.theater_controls(),
-        ) != chrome.is_shown();
-        sliding || flip_due
+        );
+        self.theater.in_motion(target, now)
     }
 
     /// A sheet dissolving out, a synced sheet's glide still easing toward
