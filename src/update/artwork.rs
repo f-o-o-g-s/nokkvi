@@ -67,6 +67,10 @@ impl Nokkvi {
             ArtworkMessage::LyricsBlurReady(album_id, level, source_id, handle) => {
                 self.handle_lyrics_blur_ready(album_id, level, source_id, handle)
             }
+            ArtworkMessage::CoverCardFrostReady(frost) => {
+                self.handle_cover_card_frost_ready(*frost);
+                Task::none()
+            }
             ArtworkMessage::LyricsCoverHeld {
                 frosted,
                 cover,

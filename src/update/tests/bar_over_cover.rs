@@ -1518,3 +1518,55 @@ mod menus {
         assert_eq!(app(View::Albums, "main", true).bar_would_host(), None);
     }
 }
+
+// ============================================================================
+// The Now Playing card (Over the Cover's Card style)
+// ============================================================================
+
+mod card {
+    use nokkvi_data::types::player_settings::{CoverPaneFit, OverCoverStyle};
+
+    use super::*;
+
+    #[test]
+    fn the_card_sits_on_the_cover_that_hosts_the_bar_and_the_bar_style_draws_none() {
+        let _guard = BarGuard::take();
+        let mut app = app(View::Albums, NOW_PLAYING_BESIDE, true);
+        // Card is the shipped style.
+        let (host, _, from_top) = app.cover_card_place().expect("a card");
+        assert_eq!(
+            BarPlace::OverCover(host),
+            host_pane(&app, PanelKind::NowPlaying)
+        );
+        assert!(!from_top);
+
+        app.settings.player_bar_over_cover_style = OverCoverStyle::Bar;
+        assert_eq!(app.cover_card_place(), None);
+    }
+
+    #[test]
+    fn with_the_setting_off_there_is_no_card() {
+        let _guard = BarGuard::take();
+        let app = app(View::Albums, NOW_PLAYING_BESIDE, false);
+        assert_eq!(app.cover_card_place(), None);
+    }
+
+    #[test]
+    fn a_native_cover_puts_the_card_on_its_centred_square_and_a_crop_on_the_whole_pane() {
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Native);
+        // A wide, short pane: its Native cover is a square as tall as it.
+        let app = app(View::Albums, "col(60, main, now-playing)", true);
+        let (host, cover, _) = app.cover_card_place().expect("a card");
+        let pane = app.lifted_bar_host_rect(host);
+        assert!(pane.width > pane.height);
+        assert_eq!(cover.width, pane.height);
+        assert_eq!(cover.height, pane.height);
+        assert!((cover.center_x() - pane.center_x()).abs() < 0.5);
+
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Crop);
+        let app = super::app(View::Albums, "col(60, main, now-playing)", true);
+        let (host, cover, _) = app.cover_card_place().expect("a card");
+        assert_eq!(cover, app.lifted_bar_host_rect(host));
+    }
+}

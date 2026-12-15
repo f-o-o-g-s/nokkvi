@@ -219,6 +219,7 @@ const NAME_MAP: &[(&str, &str)] = &[
         "assets/icons-phosphor/arrows-out-line-vertical-regular.svg",
     ),
     ("user-round", "assets/icons-phosphor/user-regular.svg"),
+    ("volume-2", "assets/icons-phosphor/speaker-high-regular.svg"),
     ("x", "assets/icons-phosphor/x-regular.svg"),
 ];
 

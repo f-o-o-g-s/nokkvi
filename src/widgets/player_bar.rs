@@ -350,7 +350,7 @@ pub(crate) fn seekless_fold_credit(has_hamburger: bool) -> f32 {
 
 /// The elapsed time and the duration as the seek bar's labels show them. A
 /// station has no length.
-fn seek_times(position: u32, duration: u32, is_radio: bool) -> (String, String) {
+pub(crate) fn seek_times(position: u32, duration: u32, is_radio: bool) -> (String, String) {
     let clock = |seconds: u32| format!("{}:{:02}", seconds / 60, seconds % 60);
     let duration = if is_radio {
         "--:--".to_string()
@@ -1307,7 +1307,7 @@ pub enum PlayerBarMessage {
 /// background otherwise. Hover/press feedback is owned by the wrapping
 /// `HoverOverlay` (the accent-wash helpers), matching the nav-bar convention —
 /// this style encodes only active-vs-idle.
-fn transport_button_style(
+pub(crate) fn transport_button_style(
     active: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style + 'static {
     move |_theme, _status| {
@@ -1367,7 +1367,7 @@ fn mode_toggle_style(active: bool) -> impl Fn(&Theme, button::Status) -> button:
 }
 
 /// Build a tinted SVG element sized for an inline icon button.
-fn svg_icon(icon_path: &'static str, size: f32, color: Color) -> Svg<'static, Theme> {
+pub(crate) fn svg_icon(icon_path: &'static str, size: f32, color: Color) -> Svg<'static, Theme> {
     let svg_content = crate::embedded_svg::get_svg(icon_path);
     let handle = Handle::from_memory(svg_content.as_bytes());
     svg(handle)
@@ -1384,7 +1384,11 @@ fn svg_icon(icon_path: &'static str, size: f32, color: Color) -> Svg<'static, Th
 /// just above. We want a truly fixed-size container so the wrapping button
 /// reports `Shrink` and doesn't stretch when placed inside a non-Shrink
 /// (e.g. fixed-width section) parent.
-fn fixed_centered<'a, M: 'a>(child: Element<'a, M>, width: f32, height: f32) -> Element<'a, M> {
+pub(crate) fn fixed_centered<'a, M: 'a>(
+    child: Element<'a, M>,
+    width: f32,
+    height: f32,
+) -> Element<'a, M> {
     container(child)
         .width(Length::Fixed(width))
         .height(Length::Fixed(height))

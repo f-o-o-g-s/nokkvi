@@ -592,6 +592,35 @@ pub struct ArtworkState {
     /// In-flight blur guard `(album_id, level)` — the blur runs on a blocking
     /// thread; without this the 100 ms tick would pile up duplicate jobs.
     pub lyrics_blur_pending: Option<(String, LyricsBackdropBlur)>,
+    /// The Now Playing card's frosted ground (Over the Cover, style Card):
+    /// the playing cover blurred at the card's own fixed sigma, with the
+    /// cover's main colour for the Tinted surface. Single slot like
+    /// [`Self::lyrics_blurred`], keyed by the cover's owner and the SOURCE
+    /// handle's id (`update/cover_card.rs`).
+    pub cover_card_frost: Option<CoverCardFrost>,
+    /// In-flight guard for the card's frost job: `(owner, source id)`.
+    pub cover_card_frost_pending: Option<(String, iced::advanced::image::Id)>,
+}
+
+/// The playing cover as the Now Playing card's ground. See
+/// [`ArtworkState::cover_card_frost`].
+#[derive(Debug, Clone)]
+pub struct CoverCardFrost {
+    /// [`crate::app_view`]'s `PlayingCover::owner`: an album / `mf-` cover
+    /// key, or `radio:<station id>`.
+    pub owner: String,
+    /// The id of the sharp handle this was made from.
+    pub source_id: iced::advanced::image::Id,
+    /// The blurred cover and its pixel size; `None` when the bytes did not
+    /// decode (negative cache for this exact source).
+    pub frost: Option<(image::Handle, u32, u32)>,
+    /// The frost's mean lightness (0 black .. 1 white, a cube root of the
+    /// mean luminance) across its bottom band, where a card on a cover that
+    /// fills its host sits: how strong the veil over it must be.
+    pub low_lightness: f32,
+    /// The cover's most prominent colour (the dynamic accent's reading),
+    /// toned for the Tinted card: `(dark mode, light mode)`.
+    pub tint: Option<(iced::Color, iced::Color)>,
 }
 
 /// The cached blurred cover behind the lyrics overlay. See
@@ -778,6 +807,8 @@ impl Default for ArtworkState {
             loading_large_artwork: None,
             lyrics_blurred: None,
             lyrics_blur_pending: None,
+            cover_card_frost: None,
+            cover_card_frost_pending: None,
         }
     }
 }

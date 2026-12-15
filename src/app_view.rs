@@ -1076,6 +1076,17 @@ impl Nokkvi {
         let mut window_bottom: Vec<Element<'_, Message>> = Vec::new();
         let mut pane_chrome: Vec<crate::layout_view::PaneChrome<'_>> = Vec::new();
         let mut panel_bar: Option<Element<'_, Message>> = None;
+        // Over the Cover's Card style: the Now Playing card in the bar's
+        // place on its cover, under the bar's own right-click menu.
+        let card_place = self.cover_card_place();
+        let player_bar = match card_place {
+            Some(place) => self.player_bar_with_menu(
+                self.cover_card(&player_bar_data, place)
+                    .map(Message::PlayerBar)
+                    .boxed(),
+            ),
+            None => player_bar,
+        };
         let (docked_bar, lifted_bar) = match lifted_box {
             Some(_) => (None, Some(player_bar)),
             // Lifted but withheld in the editor: drawn in neither place (its
@@ -1170,7 +1181,10 @@ impl Nokkvi {
         let stack =
             self.bottom_band_layers(Stack::new().push(base_layer), self.bottom_chrome_reserve());
         // The lifted player bar: one layer at a fixed index, there or not.
-        let stack = stack.push(self.lifted_bar_layer(lifted_bar, lifted_box));
+        let stack = stack.push(match card_place {
+            Some((_, cover, from_top)) => self.cover_card_layer(lifted_bar, cover, from_top),
+            None => self.lifted_bar_layer(lifted_bar, lifted_box),
+        });
         // Where a bar carried in the layout editor would land.
         let stack = match self.chrome_drop_highlight() {
             Some(highlight) => stack.push(highlight),
@@ -1226,6 +1240,126 @@ impl Nokkvi {
         OverflowPin::new(in_host)
             .position(iced::Point::new(host.x, host.y))
             .boxed()
+    }
+
+    /// The Now Playing card on `cover` (window coordinates), or the docked
+    /// placeholder: the lifted bar's layer for the Card style. The box is
+    /// the cover, so its `OverflowPin` scissors the card to the cover, and
+    /// the card rises into place from past the cover's edge
+    /// ([`crate::widgets::cover_card::card_travel`]) as the bar slides.
+    fn cover_card_layer<'a>(
+        &self,
+        card: Option<Element<'a, Message>>,
+        cover: iced::Rectangle,
+        from_top: bool,
+    ) -> Element<'a, Message> {
+        use crate::{
+            state::TransientChrome,
+            widgets::{cover_card, overflow_pin::OverflowPin, pointer_gate::PointerGate},
+        };
+        let Some(card) = card else {
+            return iced::widget::Space::new()
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .boxed();
+        };
+        let rest = cover_card::card_rect(cover, from_top);
+        let travel = cover_card::card_travel(cover.width);
+        let offset = self.lifted_bar.offset(std::time::Instant::now()) * travel;
+        let y = rest.y - cover.y + if from_top { -offset } else { offset };
+        let in_cover = container(PointerGate::new(
+            OverflowPin::new(iced::widget::opaque(card))
+                .position(iced::Point::new(rest.x - cover.x, y)),
+            self.lifted_bar.chrome.is_shown(),
+        ))
+        .width(Length::Fixed(cover.width))
+        .height(Length::Fixed(cover.height));
+        OverflowPin::new(in_cover)
+            .position(iced::Point::new(cover.x, cover.y))
+            .boxed()
+    }
+
+    /// The Now Playing card for the cover `place` names, on the ground the
+    /// Card Surface setting picks.
+    fn cover_card(
+        &self,
+        bar: &widgets::PlayerBarViewData,
+        (host, cover, from_top): (
+            crate::update::bar_over_cover::BarHost,
+            iced::Rectangle,
+            bool,
+        ),
+    ) -> Element<'static, widgets::PlayerBarMessage> {
+        use crate::widgets::cover_card::{self, CoverCardData};
+        let rest = cover_card::card_rect(cover, from_top);
+        cover_card::cover_card(CoverCardData {
+            bar,
+            starred: self.is_current_track_starred(),
+            ground: self.cover_card_ground(host, rest, from_top),
+            size: rest.size(),
+            cover_width: cover.width,
+            // Under the kebab, at the card's top right.
+            menu_at: iced::Point::new(rest.x + rest.width - 24.0, rest.y + 36.0),
+        })
+    }
+
+    /// The card's ground: the Card Surface setting, read against what the
+    /// cover's frost job has made. Frosted needs the blurred cover and sits
+    /// only over the playing cover (Browsing Art following a view shows
+    /// another one, so the card is Tinted there); Tinted needs the cover's
+    /// colour. Each falls back a step until it has what it needs.
+    fn cover_card_ground(
+        &self,
+        host: crate::update::bar_over_cover::BarHost,
+        card: iced::Rectangle,
+        from_top: bool,
+    ) -> crate::widgets::cover_card::CardGround {
+        use nokkvi_data::types::player_settings::CoverCardSurface;
+
+        use crate::widgets::cover_card::{CardGround, crop_under};
+        let light = crate::theme::is_light_mode();
+        let frost = self.cover_card_frost();
+        let tinted = || {
+            frost
+                .and_then(|f| f.tint)
+                .map_or(CardGround::Theme, |(dark, light_tone)| {
+                    let tone = if light { light_tone } else { dark };
+                    CardGround::Tinted(tone)
+                })
+        };
+        match self.settings.player_bar_card_surface {
+            CoverCardSurface::Theme => CardGround::Theme,
+            CoverCardSurface::Tinted => tinted(),
+            CoverCardSurface::Frosted => {
+                let Some(((handle, w, h), low)) =
+                    frost.and_then(|f| f.frost.as_ref().map(|img| (img, f.low_lightness)))
+                else {
+                    return tinted();
+                };
+                if from_top {
+                    return tinted();
+                }
+                let (_, drawn) =
+                    self.host_cover_geometry(host, iced::Size::new(*w as f32, *h as f32));
+                // The veil darkens (lightens, in light mode) the frost as
+                // far as the cover under the card needs: a white cover takes
+                // a heavier veil than a dark one, so the theme's text reads
+                // on both (a fixed 65 % left a mid grey under white text).
+                let (veil, against) = if light {
+                    (crate::theme::bg0(), 1.0 - low)
+                } else {
+                    (crate::theme::bg0_hard(), low)
+                };
+                CardGround::Frosted {
+                    frost: handle.clone(),
+                    crop: crop_under(card, drawn, iced::Size::new(*w, *h)),
+                    veil: iced::Color {
+                        a: (0.56 + 0.36 * against).clamp(0.6, 0.9),
+                        ..veil
+                    },
+                }
+            }
+        }
     }
 
     /// Theater Mode's layout (see `update/theater.rs`). A fixed four-layer

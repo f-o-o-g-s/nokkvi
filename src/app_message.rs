@@ -738,6 +738,8 @@ pub enum ArtworkMessage {
         iced::advanced::image::Id,
         Option<image::Handle>,
     ),
+    /// Result of the Now Playing card's frost job (`update/cover_card.rs`).
+    CoverCardFrostReady(Box<crate::state::CoverCardFrost>),
     /// The renderer's answer to keeping one of the lyrics backdrop's covers on
     /// the GPU: `cover` is the frosted cover itself or its sharp source, and
     /// `frosted` names the cached blur it was asked for. `answer` is `None`

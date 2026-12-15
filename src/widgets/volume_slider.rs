@@ -141,6 +141,17 @@ impl<'a, Message> VolumeSlider<'a, Message> {
         self
     }
 
+    /// Override the length along the drag axis (width when horizontal,
+    /// height when vertical): the Now Playing card's longer slider.
+    pub(crate) fn length(mut self, length: f32) -> Self {
+        if self.horizontal {
+            self.width = length;
+        } else {
+            self.height = length;
+        }
+        self
+    }
+
     /// Override the cross-axis thickness (height when horizontal, width when vertical).
     /// Used to size stacked horizontal sliders so their combined height matches button height.
     pub(crate) fn thickness(mut self, size: f32) -> Self {

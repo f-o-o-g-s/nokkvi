@@ -1232,6 +1232,10 @@ impl Nokkvi {
             if let Some(task) = self.lyrics_blur_task() {
                 tasks.push(task);
             }
+            // The Now Playing card's ground (Over the Cover, style Card).
+            if let Some(task) = self.cover_card_frost_task() {
+                tasks.push(task);
+            }
 
             if self.settings.lyrics_mode.is_active()
                 && self.lyrics.matched_song_id == song_id

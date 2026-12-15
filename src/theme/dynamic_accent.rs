@@ -34,6 +34,14 @@ pub(crate) struct AccentSeed {
 }
 
 impl AccentSeed {
+    /// The seed's hue at Oklch lightness `l`, keeping its share of the
+    /// chroma sRGB holds there ([`saturation`]): the cover's colour made
+    /// darker or lighter without washing it out (the Now Playing card's
+    /// Tinted ground).
+    pub(crate) fn tone(self, l: f32) -> Color {
+        seed_color_at(self, saturation(self), l)
+    }
+
     #[cfg(test)]
     pub(crate) fn from_color(color: Color) -> Self {
         let Oklch { l, c, h, .. } = color.into_oklch();

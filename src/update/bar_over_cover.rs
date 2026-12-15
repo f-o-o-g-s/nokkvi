@@ -303,6 +303,22 @@ impl Nokkvi {
         }
     }
 
+    /// Where the Now Playing card is drawn (Over the Cover, style Card):
+    /// its host, the cover it sits on (window coordinates) and whether it
+    /// hangs from the cover's top edge. `None` while the bar is docked,
+    /// withheld or floating (a floating lift keeps the bar for now), or the
+    /// style is Bar.
+    pub(crate) fn cover_card_place(&self) -> Option<(BarHost, Rectangle, bool)> {
+        if !self.cover_card_style() || self.bar_withheld() {
+            return None;
+        }
+        let BarPlace::OverCover(host) = self.bar_place() else {
+            return None;
+        };
+        let (cover, _) = self.host_cover_geometry(host, iced::Size::new(1.0, 1.0));
+        Some((host, cover, self.lifted_bar_edge(host) == LiftEdge::Top))
+    }
+
     /// How far up from the window's bottom edge the lifted bar reaches when
     /// it sits on that edge (floating, or over a host that touches it), so
     /// the toast strip rides above it, flush on its top as on a docked bar's
@@ -550,6 +566,18 @@ impl Nokkvi {
     /// cover that fills the host (Crop / Stretch, a stretched column) and
     /// for the hosts that draw no cover.
     fn cover_gap_below(&self, host: BarHost) -> f32 {
+        if self.host_cover_fill(host).is_some() {
+            return 0.0;
+        }
+        let rect = self.lifted_bar_host_rect(host);
+        ((rect.height - rect.width.min(rect.height)) / 2.0).max(0.0)
+    }
+
+    /// How `host` draws its picture: `None` for a centred `min(w, h)` square
+    /// (a Native cover, the classic column's square modes), else how the
+    /// cover fills the whole host. A host that draws no cover of its own
+    /// (Visualizer, Lyrics) counts as a cover cropped to fill it.
+    fn host_cover_fill(&self, host: BarHost) -> Option<iced::ContentFit> {
         use crate::widgets::base_slot_list_layout::PanelShape;
         let shape = match host {
             BarHost::Pane(_, PanelKind::NowPlaying) => {
@@ -558,14 +586,45 @@ impl Nokkvi {
             BarHost::Pane(_, PanelKind::Artwork) => {
                 self.playing_panel_shape(crate::update::layout::PlayingSurface::Artwork)
             }
-            BarHost::Pane(..) => return 0.0,
+            BarHost::Pane(..) => return Some(iced::ContentFit::Cover),
             BarHost::QueueArtwork => PanelShape::FollowColumnMode,
         };
-        if shape.fills() {
-            return 0.0;
-        }
+        shape.fill_fit()
+    }
+
+    /// The cover on `host` in window coordinates, the rect the Now Playing
+    /// card sits on and rises inside, and how a picture of `image` pixels is
+    /// drawn over it: the rect that picture covers (past the cover's edges
+    /// for a crop). A Native cover is the host's centred `min(w, h)` square,
+    /// with the picture fitted inside it.
+    pub(crate) fn host_cover_geometry(
+        &self,
+        host: BarHost,
+        image: iced::Size,
+    ) -> (Rectangle, Rectangle) {
         let rect = self.lifted_bar_host_rect(host);
-        ((rect.height - rect.width.min(rect.height)) / 2.0).max(0.0)
+        let fit = |into: Rectangle, fit: iced::ContentFit| {
+            let size = fit.fit(image, into.size());
+            Rectangle {
+                x: into.x + (into.width - size.width) / 2.0,
+                y: into.y + (into.height - size.height) / 2.0,
+                width: size.width,
+                height: size.height,
+            }
+        };
+        match self.host_cover_fill(host) {
+            Some(content_fit) => (rect, fit(rect, content_fit)),
+            None => {
+                let side = rect.width.min(rect.height);
+                let square = Rectangle {
+                    x: rect.x + (rect.width - side) / 2.0,
+                    y: rect.y + (rect.height - side) / 2.0,
+                    width: side,
+                    height: side,
+                };
+                (square, fit(square, iced::ContentFit::Contain))
+            }
+        }
     }
 
     /// [`Self::theater_corner_rise`] for the pane showing `kind`.
