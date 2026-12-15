@@ -1653,6 +1653,45 @@ mod menus {
         assert_eq!(app.open_menu, None);
     }
 
+    /// The classic Queue column lists Auto-Hide after its style group while
+    /// the setting is on (none while off), ticked as it stands; a pick sends
+    /// the flipped value and takes the panes' write path.
+    #[test]
+    fn the_classic_queue_cover_lists_auto_hide_and_a_pick_writes_it() {
+        use crate::{views::QueueMessage, widgets::base_slot_list_layout::ArtworkBleed};
+        let _guard = BarGuard::take();
+        let mut app = app(View::Queue, "main", true);
+        assert!(app.queue_column_lists_bar_over_cover());
+        app.settings.player_bar_over_cover_auto_hide = false;
+        let listed = |app: &crate::Nokkvi| {
+            app.build_queue_view_data(ArtworkBleed::NONE)
+                .bar_over_cover_auto_hide
+        };
+        assert_eq!(listed(&app), Some(false));
+        // The row the column draws from it: unticked, and a pick turns it on.
+        let rows = crate::update::pane_settings::bar_over_cover_auto_hide_rows(
+            false,
+            QueueMessage::SetBarOverCoverAutoHide,
+        );
+        assert!(matches!(
+            rows.as_slice(),
+            [row] if matches!(row.message, QueueMessage::SetBarOverCoverAutoHide(true))
+        ));
+        // Off, the column lists neither the style nor Auto-Hide.
+        app.settings.player_bar_over_cover = false;
+        assert_eq!(listed(&app), None);
+        app.settings.player_bar_over_cover = true;
+
+        app.open_menu = Some(crate::app_message::OpenMenu::Context {
+            id: crate::app_message::ContextMenuId::ArtworkPanel(View::Queue),
+            position: iced::Point::ORIGIN,
+        });
+        let _ = app.update(crate::app_message::Message::Queue(
+            QueueMessage::SetBarOverCoverAutoHide(true),
+        ));
+        assert_eq!(app.open_menu, None);
+    }
+
     fn rows_of(app: &crate::Nokkvi, panel: PanelKind) -> Vec<String> {
         rows(app, panel)
     }
@@ -1685,14 +1724,7 @@ mod card {
 
     /// [`card_app`] focused, every hold released, the card down at rest.
     fn quiet(view: View, spec: &str) -> crate::Nokkvi {
-        let mut app = card_app(view, spec, true);
-        app.window.focused = true;
-        app.lifted_bar.release();
-        app.lifted_bar.chrome = crate::state::ChromeMotion::Hidden {
-            since: Instant::now() - SLIDE_DURATION * 4,
-            from: 1.0,
-        };
-        app
+        super::auto_hide::quiet(OverCoverStyle::Card, view, spec)
     }
 
     /// The card up at rest.
@@ -2289,7 +2321,7 @@ mod auto_hide {
 
     /// `spec` in `style`, focused, every hold released, the card or bar down
     /// at rest.
-    fn quiet(style: OverCoverStyle, view: View, spec: &str) -> crate::Nokkvi {
+    pub(super) fn quiet(style: OverCoverStyle, view: View, spec: &str) -> crate::Nokkvi {
         let mut app = styled_app(view, spec, true, style);
         app.window.focused = true;
         app.lifted_bar.release();
@@ -2372,6 +2404,45 @@ mod auto_hide {
             assert!(
                 !app.lifted_bar_target(moved + HIDE_DELAY + EPS),
                 "{style:?}"
+            );
+        }
+    }
+
+    /// Off, a card or bar that docks (the view leaves the cover, Settings,
+    /// Over the Cover off) and lifts again slides in as every lift does: it
+    /// rests hidden while docked, where nothing else would move it.
+    #[test]
+    fn off_it_slides_in_again_when_it_lifts_after_a_dock() {
+        let _guard = BarGuard::take();
+        for style in BOTH {
+            let mut app = quiet(style, View::Albums, NOW_PLAYING_BESIDE);
+            app.settings.player_bar_over_cover_auto_hide = false;
+            app.lifted_bar.chrome = crate::state::ChromeMotion::Shown {
+                since: Instant::now() - SLIDE_DURATION * 4,
+                from: 1.0,
+            };
+            assert!(
+                !app.lifted_bar_in_motion(Instant::now()),
+                "{style:?}: up at rest"
+            );
+
+            app.settings.player_bar_over_cover = false;
+            let _ = app.settle_pane_layout();
+            assert!(!app.layout.bar_lifted, "{style:?}: docked");
+            app.settings.player_bar_over_cover = true;
+            let _ = app.settle_pane_layout();
+            assert!(app.layout.bar_lifted, "{style:?}: lifted again");
+
+            let lifted = Instant::now();
+            assert!(
+                app.lifted_bar_in_motion(lifted),
+                "{style:?}: the lift slides it in"
+            );
+            tick(&mut app, lifted);
+            assert!(app.lifted_bar.chrome.is_shown(), "{style:?}");
+            assert!(
+                !app.lifted_bar_in_motion(lifted + SLIDE_DURATION + EPS),
+                "{style:?}: then rests"
             );
         }
     }

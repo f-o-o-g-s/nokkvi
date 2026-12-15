@@ -971,11 +971,12 @@ mod tests {
         }
     }
 
-    /// 31 entries get ui_meta — 7 Layout + 5 Slot List (autohide toggle +
-    /// collapsed-appearance + hidden-height + grip + scrollbar visibility) +
-    /// 1 Views + 1 Appearance (icon set) + 8 Player Bar (the bar's style, Over
-    /// the Cover, its style, card surface and Auto-Hide, the two seek bar
-    /// styles, Show Active Mode Buttons) + 4 Metadata Strip + 5 Artwork Column
+    /// 37 entries get ui_meta — 7 Layout + 1 Navigation (menu at the end) +
+    /// 6 Slot List (toolbar style + autohide toggle + collapsed-appearance +
+    /// hidden-height + grip + scrollbar visibility) + 1 Views + 1 Appearance
+    /// (icon set) + 8 Player Bar (the bar's style, Over the Cover, its style,
+    /// card surface and Auto-Hide, the two seek bar styles, Show Active Mode
+    /// Buttons) + 4 Metadata Strip + 5 Artwork Column
     /// (mode dropdown + cover art dropdown + cover pane fit dropdown +
     /// auto-max-pct slider + vertical-height slider) + 3 Theater (cover fit + controls + fills the screen) +
     /// 1 Interface Scale slider (Font & Icons). The
@@ -1449,7 +1450,7 @@ mod tests {
     /// persists through its setter, and config.toml's values load and write
     /// back.
     #[test]
-    fn the_over_the_cover_style_and_card_surface_persist_and_round_trip() {
+    fn the_over_the_cover_style_card_surface_and_auto_hide_persist_and_round_trip() {
         let (mut mgr, _tmp) = make_test_manager();
         let live = mgr.get_player_settings();
         assert_eq!(live.player_bar_over_cover_style, OverCoverStyle::Card);

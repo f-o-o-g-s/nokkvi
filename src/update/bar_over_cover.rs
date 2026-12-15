@@ -464,9 +464,16 @@ impl Nokkvi {
         // held on the card was on another surface.
         self.lifted_bar.bar_hovered = false;
         self.lifted_bar.card_pressed = false;
-        // The bar just left its dock: show where it went.
         if lifted {
+            // The bar just left its dock: show where it went.
             self.stamp_lifted_bar_activity();
+        } else {
+            // Docked, nothing steers the motion, so it rests hidden: the next
+            // lift slides in, even one left up (Auto-Hide off) when it docked.
+            self.lifted_bar.chrome = crate::state::ChromeMotion::Hidden {
+                since: Instant::now(),
+                from: 1.0,
+            };
         }
         true
     }

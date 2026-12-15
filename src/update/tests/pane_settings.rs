@@ -1685,6 +1685,72 @@ fn the_reset_restores_the_settings_its_menu_lists_and_only_those() {
     let _ = std::fs::remove_file(path);
 }
 
+/// The Now Playing card's own Reset to Defaults, run through the root:
+/// every setting its menu lists goes back on its default (Over the Cover
+/// off with them, as the bar's and the cover's resets turn it off), the
+/// bar's own settings keep what they were set to, and the menu closes.
+#[test]
+fn the_card_menus_reset_restores_what_it_lists_and_only_that() {
+    use PaneSettingValue::{Choice, Toggle};
+    let _theme = ThemeGuard::take();
+    let (mut app, runtime, path) = app_with_backend();
+    let _entered = runtime.enter();
+    start_from_the_defaults(&mut app);
+
+    const CARD: [PaneSetting; 5] = [
+        PaneSetting::BarOverCover,
+        PaneSetting::BarOverCoverStyle,
+        PaneSetting::CardSurface,
+        PaneSetting::BarOverCoverAutoHide,
+        PaneSetting::SeekbarStyle,
+    ];
+    let defaults = CARD.map(|setting| {
+        crate::Nokkvi::pane_setting_default(setting)
+            .unwrap_or_else(|| panic!("{setting:?} has a default"))
+    });
+    let now = |app: &crate::Nokkvi| CARD.map(|setting| app.pane_setting_now(setting));
+    assert_eq!(
+        now(&app),
+        defaults,
+        "every listed setting starts on its default"
+    );
+    let changed = [
+        Toggle(true),
+        Choice("Bar"),
+        Choice("Theme"),
+        Toggle(false),
+        Choice("Waveform"),
+    ];
+    for (setting, value) in CARD.into_iter().zip(changed) {
+        set(&mut app, setting, value);
+    }
+    assert_eq!(now(&app), changed);
+    // One of the bar's own, which the card's menu does not list.
+    let Some(Toggle(shown)) = crate::Nokkvi::pane_setting_default(PaneSetting::BarShowActiveModes)
+    else {
+        panic!("Show Active Mode Buttons is a check with a default");
+    };
+    set(&mut app, PaneSetting::BarShowActiveModes, Toggle(!shown));
+
+    app.open_menu = Some(crate::app_message::OpenMenu::Context {
+        id: crate::app_message::ContextMenuId::CoverCard,
+        position: iced::Point::ORIGIN,
+    });
+    let _ = app.update(Message::Layout(LayoutMessage::ResetCoverCardSettings));
+
+    assert_eq!(app.open_menu, None);
+    assert_eq!(now(&app), defaults);
+    assert_eq!(
+        app.pane_setting_now(PaneSetting::BarShowActiveModes),
+        Toggle(!shown),
+        "the bar's own setting is left alone"
+    );
+
+    leave_the_shipped_settings(&mut app);
+    drop(app);
+    let _ = std::fs::remove_file(path);
+}
+
 /// The reset writes what the Settings view's own reset would: the row's
 /// default, which the menu never retypes. Pinned here against the shipped
 /// settings so a change of either shows.

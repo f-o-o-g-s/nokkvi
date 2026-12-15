@@ -478,18 +478,20 @@ impl Nokkvi {
             Choices(S::BarOverCoverStyle),
             Choices(S::CardSurface),
             Checks(&[S::BarOverCoverAutoHide]),
-            Choices(Self::seek_style_in_force()),
+            *Self::seek_style_in_force(),
         ]
     }
 
-    /// The seek bar style in force, the one the player bar, the Seek Bar
-    /// pane and the card draw (`theme::active_seekbar_style`): the mini
-    /// player has its own.
-    fn seek_style_in_force() -> PaneSetting {
+    /// The choices of the seek bar style in force, the one the player bar,
+    /// the Seek Bar pane and the card draw (`theme::active_seekbar_style`):
+    /// the mini player has its own.
+    fn seek_style_in_force() -> &'static PaneSettingGroup {
+        const STANDARD: PaneSettingGroup = PaneSettingGroup::Choices(PaneSetting::SeekbarStyle);
+        const MINI: PaneSettingGroup = PaneSettingGroup::Choices(PaneSetting::MiniSeekbarStyle);
         if crate::theme::is_mini_player() {
-            PaneSetting::MiniSeekbarStyle
+            &MINI
         } else {
-            PaneSetting::SeekbarStyle
+            &STANDARD
         }
     }
 
@@ -571,10 +573,7 @@ impl Nokkvi {
                 Choices(S::StripSeparator),
             ],
             // The style in force: the mini player has its own.
-            PanelKind::SeekBar => match Self::seek_style_in_force() {
-                S::MiniSeekbarStyle => &[Choices(S::MiniSeekbarStyle)],
-                _ => &[Choices(S::SeekbarStyle)],
-            },
+            PanelKind::SeekBar => std::slice::from_ref(Self::seek_style_in_force()),
             // The player bar's own menu, docked or in a pane: its seek
             // bar's style and the mode buttons it shows.
             PanelKind::PlayerBar => {
