@@ -667,6 +667,11 @@ mod motion {
         assert!(app.lifted_bar_target(Instant::now()), "a play");
 
         app.lifted_bar.release();
+        app.settings.volume = 0.3;
+        let _ = app.settle_pane_layout();
+        assert!(app.lifted_bar_target(Instant::now()), "the volume");
+
+        app.lifted_bar.release();
         let _ = app.settle_pane_layout();
         assert!(!app.lifted_bar_target(Instant::now()), "nothing changed");
 
@@ -786,6 +791,20 @@ mod motion {
         );
         // No other pane hosts it.
         assert_eq!(app.lifted_bar_rise_on(super::PanelKind::Artwork), 0.0);
+    }
+
+    #[test]
+    fn docking_and_lifting_again_forgets_the_pointer_on_the_bar() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        app.lifted_bar.bar_hovered = true;
+        app.settings.player_bar_over_cover = false;
+        let _ = app.settle_pane_layout();
+        assert!(!app.lifted_bar.bar_hovered);
+        app.lifted_bar.bar_hovered = true;
+        app.settings.player_bar_over_cover = true;
+        let _ = app.settle_pane_layout();
+        assert!(!app.lifted_bar.bar_hovered);
     }
 
     #[test]

@@ -285,6 +285,9 @@ impl Nokkvi {
         debug!(" [LAYOUT] the player bar is lifted over the cover: {lifted}");
         self.layout.bar_lifted = lifted;
         theme::set_bar_lifted(lifted);
+        // The bar moved between its dock and a cover: whatever the pointer
+        // was on, it is not this bar until the next move says so.
+        self.lifted_bar.bar_hovered = false;
         // The bar just left its dock: show where it went.
         if lifted {
             self.stamp_lifted_bar_activity();
@@ -457,12 +460,14 @@ impl Nokkvi {
 
     /// Note what plays and what the bar's controls show: a new song or a
     /// new station (not the first item a session names, not a station's
-    /// next ICY title), a play or pause, a mode turned on or off, brings the
+    /// next ICY title), a play or pause, a mode turned on or off, the volume,
+    /// brings the
     /// bar up for [`HIDE_DELAY`]. Run after every message, so every route
     /// is covered (a key, the bar, MPRIS, the CLI, a song ending) with no
     /// hook in any handler.
     pub(crate) fn note_bar_changes(&mut self) {
         let face = BarFace {
+            volume: self.settings.volume.to_bits(),
             playing: self.playback.playing,
             paused: self.playback.paused,
             random: self.modes.random,

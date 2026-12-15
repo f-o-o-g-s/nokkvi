@@ -102,15 +102,17 @@ pub struct LiftedBarState {
     /// new station brings the bar up once.
     pub item: Option<LiftedBarItem>,
     /// What the bar's controls showed at the last settle ([`BarFace`]), so
-    /// a play, a pause or a mode turned on or off brings the bar up, from
-    /// whatever route did it.
+    /// a play, a pause, a mode turned on or off or the volume brings the bar
+    /// up, from whatever route did it.
     pub face: Option<BarFace>,
 }
 
-/// What the lifted bar's controls show: the transport and the modes. A
-/// change of any of them brings the bar up to show it.
+/// What the lifted bar's controls show: the transport, the modes and the
+/// volume. A change of any of them brings the bar up to show it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BarFace {
+    /// The volume's bits (`f32` has no `Eq`): any change counts.
+    pub volume: u32,
     pub playing: bool,
     pub paused: bool,
     pub random: bool,
