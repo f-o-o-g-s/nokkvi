@@ -1232,10 +1232,6 @@ impl Nokkvi {
             if let Some(task) = self.lyrics_blur_task() {
                 tasks.push(task);
             }
-            // The Now Playing card's ground (Over the Cover, style Card).
-            if let Some(task) = self.cover_card_frost_task() {
-                tasks.push(task);
-            }
 
             if self.settings.lyrics_mode.is_active()
                 && self.lyrics.matched_song_id == song_id
@@ -3528,7 +3524,18 @@ impl Nokkvi {
                 // ── Waveform seek bar: envelope for the playing song ────
                 let waveform = self.waveform_tick();
 
-                Task::batch([autoscroll, milkdrop, accent, waveform, self.handle_tick()])
+                // ── The Now Playing card's ground: the playing cover's frost
+                // (a station's logo too, so not in the queue tick) ────────
+                let card = self.cover_card_frost_task().unwrap_or_else(Task::none);
+
+                Task::batch([
+                    autoscroll,
+                    milkdrop,
+                    accent,
+                    waveform,
+                    card,
+                    self.handle_tick(),
+                ])
             }
             PlaybackMessage::PlaybackStateUpdated(update) => {
                 self.handle_playback_state_updated(*update)
