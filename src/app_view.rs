@@ -1250,7 +1250,7 @@ impl Nokkvi {
     /// placeholder: the lifted bar's layer for the Card style. The box is
     /// the cover, so its `OverflowPin` scissors the card to the cover, and
     /// the card rises into place from past the cover's edge
-    /// ([`crate::widgets::cover_card::card_travel`]) as the bar slides.
+    /// ([`crate::widgets::cover_card::card_slid_rect`]) as the bar slides.
     fn cover_card_layer<'a>(
         &self,
         card: Option<Element<'a, Message>>,

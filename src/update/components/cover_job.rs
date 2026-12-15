@@ -1,6 +1,6 @@
-//! Off-thread read of an artwork handle, shared by the MilkDrop cover sampler
-//! and the dynamic accent: both take the playing cover's pixels into
-//! something of their own on a blocking thread.
+//! Off-thread read of an artwork handle, shared by the MilkDrop cover sampler,
+//! the dynamic accent and the Now Playing card's tint: each takes the playing
+//! cover's pixels into something of its own on a blocking thread.
 
 use iced::widget::image::Handle;
 
