@@ -286,7 +286,7 @@ fn every_interface_field_is_applied_on_settings_load() {
         player_bar_show_active_modes: !shipped.player_bar_show_active_modes,
         player_bar_over_cover: !shipped.player_bar_over_cover,
         player_bar_over_cover_style: nokkvi_data::types::player_settings::OverCoverStyle::Bar,
-        player_bar_card_surface: nokkvi_data::types::player_settings::CoverCardSurface::Tinted,
+        player_bar_card_surface: nokkvi_data::types::player_settings::CoverCardSurface::Theme,
         lock_pane_sizes: !shipped.lock_pane_sizes,
         nav_menu_at_end: !shipped.nav_menu_at_end,
         scrollbar_visibility: ScrollbarVisibility::Hidden,

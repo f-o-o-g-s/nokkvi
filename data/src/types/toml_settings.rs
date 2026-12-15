@@ -164,7 +164,7 @@ pub struct TomlSettings {
     pub player_bar_over_cover: bool,
     /// What Over the Cover draws over the cover (default Card).
     pub player_bar_over_cover_style: OverCoverStyle,
-    /// What the Over the Cover card is drawn on (default Frosted).
+    /// What the Over the Cover card is drawn on (default Tinted).
     pub player_bar_card_surface: CoverCardSurface,
     /// Whether 1 to 7 open the tab in that place instead of a fixed view.
     pub number_keys_follow_tab_order: bool,

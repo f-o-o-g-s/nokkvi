@@ -124,6 +124,8 @@ pub(crate) struct ProgressBar<'a, Message> {
     time_labels: Option<(CapLabel, CapLabel)>,
     /// The track's envelope for the Waveform style; `None` draws Line.
     waveform: Option<Arc<Waveform>>,
+    /// See [`Self::unplayed`].
+    unplayed: Option<Color>,
 }
 
 /// Classic: track thickness within the widget bounds. The bounds may be
@@ -186,6 +188,7 @@ impl<'a, Message> ProgressBar<'a, Message> {
             style: SeekbarStyle::Classic,
             time_labels: None,
             waveform: None,
+            unplayed: None,
         }
     }
 
@@ -200,6 +203,13 @@ impl<'a, Message> ProgressBar<'a, Message> {
     /// [`CapLabel`].
     pub(crate) fn time_labels(mut self, left: CapLabel, right: CapLabel) -> Self {
         self.time_labels = Some((left, right));
+        self
+    }
+
+    /// The unplayed part's colour, for a bar over a ground that is not the
+    /// theme's chrome; `None` keeps each style's own.
+    pub(crate) fn unplayed(mut self, color: Option<Color>) -> Self {
+        self.unplayed = color;
         self
     }
 
@@ -682,7 +692,7 @@ impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for ProgressBar<'_, 
                 self.draw_line(renderer, track, progress, active, 1.0);
             }
             SeekbarStyle::Capsule => self.draw_capsule(renderer, track, progress, hover),
-            SeekbarStyle::Cells => draw_cells(renderer, track, progress, hover),
+            SeekbarStyle::Cells => draw_cells(renderer, track, progress, hover, self.unplayed),
             SeekbarStyle::Waveform => {
                 let fade = state.waveform_since.as_ref().map_or(1.0, |(_, since)| {
                     (since.elapsed().as_secs_f32() / WAVE_FADE_SECS).min(1.0)
@@ -691,7 +701,15 @@ impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for ProgressBar<'_, 
                     self.draw_line(renderer, track, progress, false, 1.0 - fade);
                 }
                 if let Some(waveform) = &self.waveform {
-                    draw_waveform(renderer, track, progress, hover, waveform, fade);
+                    draw_waveform(
+                        renderer,
+                        track,
+                        progress,
+                        hover,
+                        waveform,
+                        fade,
+                        self.unplayed,
+                    );
                 }
             }
         }
@@ -796,7 +814,7 @@ impl<Message> ProgressBar<'_, Message> {
                 },
                 ..Default::default()
             },
-            crate::theme::bg2(),
+            self.unplayed.unwrap_or_else(crate::theme::bg2),
         );
 
         // The fill runs to the handle center.
@@ -868,7 +886,7 @@ impl<Message> ProgressBar<'_, Message> {
                 },
                 ..Default::default()
             },
-            with_alpha(crate::theme::bg2(), alpha),
+            with_alpha(self.unplayed.unwrap_or_else(crate::theme::bg2), alpha),
         );
         let fill_width = (progress * track.width).clamp(0.0, track.width);
         if fill_width > 0.0 {
@@ -1041,7 +1059,13 @@ fn draw_handle(renderer: &mut iced::Renderer, clip: Rectangle, handle: Rectangle
 
 /// Cells: played cells in `accent_fill()`, the playhead's cell lifted toward
 /// the foreground, the hovered range washed.
-fn draw_cells(renderer: &mut iced::Renderer, track: Rectangle, progress: f32, hover: Option<f32>) {
+fn draw_cells(
+    renderer: &mut iced::Renderer,
+    track: Rectangle,
+    progress: f32,
+    hover: Option<f32>,
+    unplayed: Option<Color>,
+) {
     use iced::advanced::Renderer;
 
     let n = cell_count(track.width);
@@ -1056,13 +1080,14 @@ fn draw_cells(renderer: &mut iced::Renderer, track: Rectangle, progress: f32, ho
     let hovered = hover.map(index_at);
 
     let played = crate::theme::accent_fill();
+    let track_color = unplayed.unwrap_or_else(crate::theme::bg2);
     let colors = |role: CellRole| match role {
         CellRole::Playhead => crate::theme::toward_foreground(played, PLAYHEAD_LIFT),
         CellRole::Played => played,
         CellRole::PlayedHovered => crate::theme::toward_foreground(played, HOVER_LIFT),
-        CellRole::Unplayed => crate::theme::bg2(),
+        CellRole::Unplayed => track_color,
         CellRole::UnplayedHovered => {
-            crate::theme::toward_foreground(crate::theme::bg2(), UNPLAYED_HOVER_LIFT)
+            crate::theme::toward_foreground(track_color, UNPLAYED_HOVER_LIFT)
         }
     };
     let radius = cell_radius();
@@ -1096,6 +1121,7 @@ fn draw_waveform(
     hover: Option<f32>,
     waveform: &Waveform,
     alpha: f32,
+    unplayed: Option<Color>,
 ) {
     use iced::advanced::Renderer;
 
@@ -1111,7 +1137,7 @@ fn draw_waveform(
 
     let played = crate::theme::accent_fill();
     let played_hovered = crate::theme::toward_foreground(played, HOVER_LIFT);
-    let unplayed = crate::theme::fg4();
+    let unplayed = unplayed.unwrap_or_else(crate::theme::fg4);
     let unplayed_hovered = crate::theme::fg2();
 
     let mut quad = |x: f32, width: f32, height: f32, color: Color| {

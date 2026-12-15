@@ -104,10 +104,8 @@ define_labeled_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
     pub enum CoverCardSurface {
-        /// The cover under the card, blurred, under a theme tint.
-        #[default]
-        Frosted { label: "Frosted", wire: "frosted" },
         /// The cover's main colour, darkened.
+        #[default]
         Tinted { label: "Tinted", wire: "tinted" },
         /// The theme's own raised surface.
         Theme { label: "Theme", wire: "theme" },
@@ -260,8 +258,8 @@ mod tests {
     fn the_over_the_cover_enums_list_their_choices_and_wire_strings() {
         assert_eq!(OverCoverStyle::LABELS, ["Card", "Bar"]);
         assert_eq!(OverCoverStyle::default(), OverCoverStyle::Card);
-        assert_eq!(CoverCardSurface::LABELS, ["Frosted", "Tinted", "Theme"]);
-        assert_eq!(CoverCardSurface::default(), CoverCardSurface::Frosted);
+        assert_eq!(CoverCardSurface::LABELS, ["Tinted", "Theme"]);
+        assert_eq!(CoverCardSurface::default(), CoverCardSurface::Tinted);
         for style in [OverCoverStyle::Card, OverCoverStyle::Bar] {
             let wire = serde_json::to_string(&style).unwrap();
             assert_eq!(wire, format!("\"{style}\""));
@@ -271,11 +269,7 @@ mod tests {
             );
             assert_eq!(OverCoverStyle::from_label(style.as_label()), style);
         }
-        for surface in [
-            CoverCardSurface::Frosted,
-            CoverCardSurface::Tinted,
-            CoverCardSurface::Theme,
-        ] {
+        for surface in [CoverCardSurface::Tinted, CoverCardSurface::Theme] {
             let wire = serde_json::to_string(&surface).unwrap();
             assert_eq!(wire, format!("\"{surface}\""));
             assert_eq!(

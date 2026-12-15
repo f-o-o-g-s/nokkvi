@@ -6,11 +6,9 @@
 //! goes through the bar's handlers. Where it goes and when it shows is the
 //! lifted bar's (`update/bar_over_cover.rs`); this file only draws it.
 //!
-//! Three grounds ([`CardGround`]): the cover under the card, blurred, its
-//! colour lifted and its lightness pressed into a band the theme's text
-//! reads on, under a light veil (Frosted); the cover's main colour, darkened
-//! (Tinted); the theme's raised surface (Theme). Text and icons keep the
-//! theme's colours on all three: the ground is what keeps them legible.
+//! Two grounds ([`CardGround`]): the cover's main colour, darkened (Tinted),
+//! and the theme's raised surface (Theme). Text and icons keep the theme's
+//! colours on both: the ground is what keeps them legible.
 //!
 //! Edges: the buttons sit [`BUTTON_INSET`] px inside the text's inset, so
 //! their glyphs (centred in a wider button) line up with the title, the
@@ -20,7 +18,7 @@ use iced::{
     Alignment, Border, Color, Element, Length, Point, Rectangle, Shadow, Size, Theme, Vector,
     Widget as _,
     font::Weight,
-    widget::{Space, Stack, button, column, container, image, mouse_area, row, text},
+    widget::{Space, Stack, button, column, container, mouse_area, row, text},
 };
 
 use super::player_bar::{PlayerBarMessage, PlayerBarViewData, fixed_centered, svg_icon};
@@ -43,35 +41,78 @@ pub(crate) const COMPACT_COVER_WIDTH: f32 = 440.0;
 /// Under this cover width the card's padding tightens.
 const TIGHT_COVER_WIDTH: f32 = 400.0;
 
-const SONG_ROW: f32 = 42.0;
 const SEEK_ROW: f32 = 20.0;
-const TRANSPORT_ROW: f32 = 48.0;
-const ROW_GAP: f32 = 8.0;
 
-/// The title's size: a step over the queue rows beside the cover, so the
-/// card reads as the song, not one more row; under [`COMPACT_COVER_WIDTH`]
-/// the smaller one.
-const TITLE_SIZE: f32 = 17.0;
-const TITLE_SIZE_COMPACT: f32 = 15.5;
 /// The seek row's elapsed and remaining times.
 const TIME_SIZE: f32 = 11.5;
 const SUBTITLE_SIZE: f32 = 13.0;
 /// Heart, kebab, shuffle and repeat.
 const SMALL_BUTTON: f32 = 28.0;
 const SMALL_ICON: f32 = 16.0;
-const SKIP_BUTTON: f32 = 36.0;
 const SKIP_ICON: f32 = 20.0;
-const PLAY_BUTTON: f32 = 48.0;
 const PLAY_ICON: f32 = 22.0;
 const VOLUME_LENGTH: f32 = 88.0;
+/// The kebab's button width (see `song_row`).
+const KEBAB_WIDTH: f32 = 18.0;
 /// How much closer to the card's edge a button sits than the text: a 16 px
 /// glyph centred in a 28 px button starts 6 px inside it.
 const BUTTON_INSET: f32 = (SMALL_BUTTON - SMALL_ICON) / 2.0;
 
-/// The card's inset from the cover's edges: 4 % of the cover's width, held
+/// The card's rows and buttons over a cover of one width.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Metrics {
+    song_row: f32,
+    transport_row: f32,
+    row_gap: f32,
+    /// The title's size: a step over the queue rows beside the cover, so
+    /// the card reads as the song, not one more row.
+    title: f32,
+    play: f32,
+    skip: f32,
+}
+
+impl Metrics {
+    /// The full card, or under [`COMPACT_COVER_WIDTH`] a shorter one: it
+    /// covers a third of a small cover instead of two fifths. A flat play
+    /// button is a step smaller than a round one, whose corners it fills.
+    fn for_cover(cover_width: f32) -> Self {
+        if cover_width < COMPACT_COVER_WIDTH {
+            Self {
+                song_row: 36.0,
+                transport_row: 40.0,
+                row_gap: 6.0,
+                title: 15.5,
+                play: 40.0,
+                skip: 32.0,
+            }
+        } else {
+            Self {
+                song_row: 42.0,
+                transport_row: 48.0,
+                row_gap: 8.0,
+                title: 17.0,
+                play: if theme::is_rounded_for_player() {
+                    48.0
+                } else {
+                    44.0
+                },
+                skip: 36.0,
+            }
+        }
+    }
+}
+
+/// The card's inset from the cover's sides: 4 % of the cover's width, held
 /// between 16 and 32 px.
 pub(crate) fn card_margin(cover_width: f32) -> f32 {
     (0.04 * cover_width).clamp(16.0, 32.0)
+}
+
+/// The card's inset from the cover edge it sits on: 5 % of the cover's
+/// width, held between 16 and 40 px, a step over the sides' so the card
+/// reads as placed on the cover, not docked to its edge.
+pub(crate) fn card_gutter(cover_width: f32) -> f32 {
+    (0.05 * cover_width).clamp(16.0, 40.0)
 }
 
 /// The inset of the card's text and glyphs from its edges (the buttons sit
@@ -87,20 +128,21 @@ fn card_padding(cover_width: f32) -> f32 {
 /// The card's size over a cover `cover_width` wide.
 pub(crate) fn card_size(cover_width: f32) -> Size {
     let width = (cover_width - 2.0 * card_margin(cover_width)).clamp(0.0, CARD_MAX_WIDTH);
+    let m = Metrics::for_cover(cover_width);
     let height =
-        2.0 * card_padding(cover_width) + SONG_ROW + SEEK_ROW + TRANSPORT_ROW + 2.0 * ROW_GAP;
+        2.0 * card_padding(cover_width) + m.song_row + SEEK_ROW + m.transport_row + 2.0 * m.row_gap;
     Size::new(width, height)
 }
 
-/// Where the card sits on `cover`, shown: centred, [`card_margin`] above the
+/// Where the card sits on `cover`, shown: centred, [`card_gutter`] above the
 /// cover's bottom edge, or below its top edge when it hangs from the top.
 pub(crate) fn card_rect(cover: Rectangle, from_top: bool) -> Rectangle {
     let size = card_size(cover.width);
-    let margin = card_margin(cover.width);
+    let gutter = card_gutter(cover.width);
     let y = if from_top {
-        cover.y + margin
+        cover.y + gutter
     } else {
-        cover.y + cover.height - margin - size.height
+        cover.y + cover.height - gutter - size.height
     };
     Rectangle {
         x: cover.x + (cover.width - size.width) / 2.0,
@@ -111,51 +153,15 @@ pub(crate) fn card_rect(cover: Rectangle, from_top: bool) -> Rectangle {
 }
 
 /// How far the card moves to be out of sight past the cover's edge: its
-/// height and its margin.
+/// height and its gutter.
 pub(crate) fn card_travel(cover_width: f32) -> f32 {
-    card_size(cover_width).height + card_margin(cover_width)
-}
-
-/// The part of a picture `image` pixels big, drawn over `drawn` (window
-/// coordinates), that lies under `card`: the Frosted ground's crop.
-pub(crate) fn crop_under(card: Rectangle, drawn: Rectangle, image: Size<u32>) -> Rectangle<u32> {
-    if drawn.width <= 0.0 || drawn.height <= 0.0 {
-        return Rectangle {
-            x: 0,
-            y: 0,
-            width: image.width,
-            height: image.height,
-        };
-    }
-    let sx = image.width as f32 / drawn.width;
-    let sy = image.height as f32 / drawn.height;
-    let clamp_x = |v: f32| v.clamp(0.0, image.width as f32);
-    let clamp_y = |v: f32| v.clamp(0.0, image.height as f32);
-    let x0 = clamp_x((card.x - drawn.x) * sx);
-    let y0 = clamp_y((card.y - drawn.y) * sy);
-    let x1 = clamp_x((card.x + card.width - drawn.x) * sx);
-    let y1 = clamp_y((card.y + card.height - drawn.y) * sy);
-    Rectangle {
-        x: x0.round() as u32,
-        y: y0.round() as u32,
-        width: ((x1 - x0).round() as u32).max(1),
-        height: ((y1 - y0).round() as u32).max(1),
-    }
+    card_size(cover_width).height + card_gutter(cover_width)
 }
 
 /// What the card is drawn on. A cover's ground fades in over the Theme
 /// ground when it arrives (`shown`, 0..=1).
 #[derive(Debug, Clone)]
 pub(crate) enum CardGround {
-    /// The frosted cover cropped to the card, under `veil`, over the cover's
-    /// colour (`tint`, what shows should the picture miss a frame).
-    Frosted {
-        frost: image::Handle,
-        crop: Rectangle<u32>,
-        veil: Color,
-        tint: Option<Color>,
-        shown: f32,
-    },
     /// One colour from the cover.
     Tinted { color: Color, shown: f32 },
     /// The theme's raised surface.
@@ -265,50 +271,19 @@ fn faded(color: Color, shown: f32) -> Color {
 
 /// The card's layers under its content, always [`GROUND_LAYERS`] of them
 /// (a `Stack` matches its children's state by position, so the content on
-/// top keeps its marquee and a drag of its sliders as the ground changes):
-/// the Theme ground with the shadow, then the cover's colour, the frost and
-/// its veil, each faded in by `shown` (or a placeholder), then the rim.
+/// top keeps its marquee and a drag of its slider as the ground changes):
+/// the Theme ground with the shadow, the cover's colour faded in by `shown`
+/// (or a placeholder), then the rim.
 fn ground_layers<'a>(ground: CardGround, size: Size) -> Vec<Element<'a, PlayerBarMessage>> {
-    let none = || Space::new().boxed();
-    let (tint, frost, veil) = match ground {
-        CardGround::Frosted {
-            frost,
-            crop,
-            veil,
-            tint,
-            shown,
-        } => (
-            tint.map(|t| solid_layer(size, faded(t, shown), false)),
-            Some(
-                image(frost)
-                    .crop(crop)
-                    .content_fit(iced::ContentFit::Fill)
-                    .width(Length::Fixed(size.width))
-                    .height(Length::Fixed(size.height))
-                    .border_radius(radius())
-                    .opacity(shown)
-                    .boxed(),
-            ),
-            Some(solid_layer(size, faded(veil, shown), false)),
-        ),
-        CardGround::Tinted { color, shown } => (
-            Some(solid_layer(size, faded(color, shown), false)),
-            None,
-            None,
-        ),
-        CardGround::Theme => (None, None, None),
+    let tint = match ground {
+        CardGround::Tinted { color, shown } => solid_layer(size, faded(color, shown), false),
+        CardGround::Theme => Space::new().boxed(),
     };
-    vec![
-        solid_layer(size, theme::bg1(), true),
-        tint.unwrap_or_else(none),
-        frost.unwrap_or_else(none),
-        veil.unwrap_or_else(none),
-        rim_layer(size),
-    ]
+    vec![solid_layer(size, theme::bg1(), true), tint, rim_layer(size)]
 }
 
 /// How many layers [`ground_layers`] returns.
-const GROUND_LAYERS: usize = 5;
+const GROUND_LAYERS: usize = 3;
 
 /// A flat icon button: no fill unless `on`, the hover wash from
 /// `HoverOverlay`.
@@ -320,7 +295,23 @@ fn icon_button<'a>(
     on: bool,
     message: PlayerBarMessage,
 ) -> Element<'a, PlayerBarMessage> {
-    let face = fixed_centered(svg_icon(icon, icon_size, color).boxed(), side, side);
+    icon_button_sized(icon, Size::new(side, side), icon_size, color, on, message)
+}
+
+/// [`icon_button`] in a button `size` big.
+fn icon_button_sized<'a>(
+    icon: &'static str,
+    size: Size,
+    icon_size: f32,
+    color: Color,
+    on: bool,
+    message: PlayerBarMessage,
+) -> Element<'a, PlayerBarMessage> {
+    let face = fixed_centered(
+        svg_icon(icon, icon_size, color).boxed(),
+        size.width,
+        size.height,
+    );
     let btn = button(face)
         .padding(0)
         .style(move |_: &Theme, _| button::Style {
@@ -355,7 +346,7 @@ fn mode_toggle<'a>(
 }
 
 /// The play / pause button: the card's one filled button.
-fn play_button(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
+fn play_button(bar: &PlayerBarViewData, side: f32) -> Element<'static, PlayerBarMessage> {
     let (icon, message) = if bar.playback_playing {
         ("assets/icons/pause.svg", PlayerBarMessage::Pause)
     } else {
@@ -363,8 +354,8 @@ fn play_button(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
     };
     let face = fixed_centered(
         svg_icon(icon, PLAY_ICON, theme::on_accent_fill()).boxed(),
-        PLAY_BUTTON,
-        PLAY_BUTTON,
+        side,
+        side,
     );
     let btn = button(face)
         .padding(0)
@@ -425,17 +416,16 @@ fn song_lines(bar: &PlayerBarViewData, compact: bool) -> (String, String) {
     }
 }
 
-fn song_row(data: &CoverCardData<'_>, compact: bool) -> Element<'static, PlayerBarMessage> {
+fn song_row(
+    data: &CoverCardData<'_>,
+    compact: bool,
+    m: Metrics,
+) -> Element<'static, PlayerBarMessage> {
     let bar = data.bar;
     let (title, subtitle) = song_lines(bar, compact);
-    let title_size = if compact {
-        TITLE_SIZE_COMPACT
-    } else {
-        TITLE_SIZE
-    };
     let lines = column![
         widgets::marquee_text::marquee_text(title)
-            .size(title_size)
+            .size(m.title)
             .font(theme::weighted_ui_font(Weight::Semibold))
             .color(theme::fg0()),
         widgets::marquee_text::marquee_text(subtitle)
@@ -460,9 +450,12 @@ fn song_row(data: &CoverCardData<'_>, compact: bool) -> Element<'static, PlayerB
             PlayerBarMessage::StripContextAction(StripContextEntry::ToggleStar),
         )
     });
-    let menu = icon_button(
+    // A narrow button for the kebab: its dots sit in the middle of the
+    // glyph's box, so a full-width button left them short of the right edge
+    // the times and the volume slider end on.
+    let menu = icon_button_sized(
         "assets/icons/ellipsis-vertical.svg",
-        SMALL_BUTTON,
+        Size::new(KEBAB_WIDTH, SMALL_BUTTON),
         SMALL_ICON,
         theme::fg2(),
         false,
@@ -477,7 +470,7 @@ fn song_row(data: &CoverCardData<'_>, compact: bool) -> Element<'static, PlayerB
         .push(menu)
         .spacing(4)
         .align_y(Alignment::Center)
-        .height(Length::Fixed(SONG_ROW))
+        .height(Length::Fixed(m.song_row))
         .boxed()
 }
 
@@ -598,6 +591,9 @@ fn seek_row(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
         .is_playing(bar.playback_playing)
         .hide_handle(!bar.seekable)
         .interactive(bar.seekable)
+        // The unplayed part in the theme's text colour at a fixed share, so it
+        // takes the ground's hue (a fixed grey read dirty on a coloured card).
+        .unplayed(Some(on_ground(0.38, 0.32)))
         .width(Length::Fill)
         .height(SEEK_ROW),
         time_label(remaining, width, Alignment::End),
@@ -608,7 +604,11 @@ fn seek_row(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
     .boxed()
 }
 
-fn transport_row(bar: &PlayerBarViewData, compact: bool) -> Element<'static, PlayerBarMessage> {
+fn transport_row(
+    bar: &PlayerBarViewData,
+    compact: bool,
+    m: Metrics,
+) -> Element<'static, PlayerBarMessage> {
     let repeat_icon = if bar.is_repeat_queue_mode {
         "assets/icons/repeat-2.svg"
     } else {
@@ -639,16 +639,16 @@ fn transport_row(bar: &PlayerBarViewData, compact: bool) -> Element<'static, Pla
     let transport = row![
         icon_button(
             "assets/icons/skip-back.svg",
-            SKIP_BUTTON,
+            m.skip,
             SKIP_ICON,
             skip_color,
             false,
             PlayerBarMessage::PrevTrack,
         ),
-        play_button(bar),
+        play_button(bar, m.play),
         icon_button(
             "assets/icons/skip-forward.svg",
-            SKIP_BUTTON,
+            m.skip,
             SKIP_ICON,
             skip_color,
             false,
@@ -699,21 +699,22 @@ fn transport_row(bar: &PlayerBarViewData, compact: bool) -> Element<'static, Pla
             .align_x(Alignment::End),
     ]
     .align_y(Alignment::Center)
-    .height(Length::Fixed(TRANSPORT_ROW))
+    .height(Length::Fixed(m.transport_row))
     .boxed()
 }
 
 /// The card, `data.size` big.
 pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarMessage> {
     let compact = data.cover_width < COMPACT_COVER_WIDTH;
+    let m = Metrics::for_cover(data.cover_width);
     let padding = card_padding(data.cover_width);
     let content = container(
         column![
-            song_row(&data, compact),
+            song_row(&data, compact, m),
             container(seek_row(data.bar)).padding([0.0, BUTTON_INSET]),
-            transport_row(data.bar, compact),
+            transport_row(data.bar, compact, m),
         ]
-        .spacing(ROW_GAP),
+        .spacing(m.row_gap),
     )
     .padding([padding, padding - BUTTON_INSET])
     .width(Length::Fixed(data.size.width))
@@ -732,10 +733,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_margin_follows_the_cover_between_16_and_32() {
+    fn the_side_margin_and_the_gutter_follow_the_cover() {
         assert_eq!(card_margin(300.0), 16.0);
         assert_eq!(card_margin(600.0), 24.0);
         assert_eq!(card_margin(1200.0), 32.0);
+        assert_eq!(card_gutter(300.0), 16.0);
+        assert!((card_gutter(712.0) - 35.6).abs() < 0.01);
+        assert_eq!(card_gutter(1200.0), 40.0);
     }
 
     #[test]
@@ -744,9 +748,9 @@ mod tests {
         let card = card_rect(cover, false);
         assert_eq!(card.width, CARD_MAX_WIDTH);
         assert!((card.center_x() - cover.center_x()).abs() < 0.01);
-        assert!((cover.y + cover.height - (card.y + card.height) - 32.0).abs() < 0.01);
+        assert!((cover.y + cover.height - (card.y + card.height) - 40.0).abs() < 0.01);
         let top = card_rect(cover, true);
-        assert!((top.y - (cover.y + 32.0)).abs() < 0.01);
+        assert!((top.y - (cover.y + 40.0)).abs() < 0.01);
     }
 
     #[test]
@@ -757,29 +761,10 @@ mod tests {
     }
 
     #[test]
-    fn the_crop_maps_the_card_into_the_picture() {
-        // A 400 px picture drawn over an 800 px cover at (0, 0).
-        let drawn = Rectangle::new(Point::ORIGIN, Size::new(800.0, 800.0));
-        let card = Rectangle::new(Point::new(100.0, 600.0), Size::new(600.0, 160.0));
-        let crop = crop_under(card, drawn, Size::new(400, 400));
-        assert_eq!(
-            crop,
-            Rectangle {
-                x: 50,
-                y: 300,
-                width: 300,
-                height: 80
-            }
-        );
-    }
-
-    #[test]
-    fn the_crop_stays_inside_the_picture() {
-        // The card reaches past a picture fitted inside its square.
-        let drawn = Rectangle::new(Point::new(0.0, 100.0), Size::new(800.0, 600.0));
-        let card = Rectangle::new(Point::new(0.0, 650.0), Size::new(800.0, 120.0));
-        let crop = crop_under(card, drawn, Size::new(400, 300));
-        assert!(crop.y + crop.height <= 300);
-        assert!(crop.height >= 1);
+    fn a_small_cover_takes_the_shorter_card() {
+        // 2 x 12 padding + 36 + 20 + 40 + 2 x 6 against 2 x 16 + 42 + 20 + 48
+        // + 2 x 8: a third of a 372 px cover, not two fifths.
+        assert_eq!(card_size(372.0).height, 132.0);
+        assert_eq!(card_size(712.0).height, 158.0);
     }
 }

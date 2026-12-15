@@ -420,8 +420,8 @@ define_settings! {
                 label: "Card Surface",
                 category: "Player Bar",
                 subtitle: Some(
-                    "Frosted: the cover under the card, blurred, under a theme tint. Tinted: \
-                     the cover's main colour, darkened. Theme: the theme's own raised surface.",
+                    "Tinted: the cover's main colour, darkened. Theme: the theme's own raised \
+                     surface.",
                 ),
                 options: CoverCardSurface::LABELS,
                 read_field: |d| d.player_bar_card_surface.as_ref(),
@@ -920,7 +920,7 @@ mod tests {
             player_bar_show_active_modes: false,
             player_bar_over_cover: false,
             player_bar_over_cover_style: "Card".into(),
-            player_bar_card_surface: "Frosted".into(),
+            player_bar_card_surface: "Tinted".into(),
             lock_pane_sizes: false,
             nav_menu_at_end: false,
             scrollbar_visibility: "Always".into(),
@@ -1431,11 +1431,11 @@ mod tests {
         let (mut mgr, _tmp) = make_test_manager();
         let live = mgr.get_player_settings();
         assert_eq!(live.player_bar_over_cover_style, OverCoverStyle::Card);
-        assert_eq!(live.player_bar_card_surface, CoverCardSurface::Frosted);
+        assert_eq!(live.player_bar_card_surface, CoverCardSurface::Tinted);
 
         for (key, val) in [
             ("general.player_bar_over_cover_style", "Bar"),
-            ("general.player_bar_card_surface", "Tinted"),
+            ("general.player_bar_card_surface", "Theme"),
         ] {
             let result = dispatch_interface_tab_setting(
                 key,
@@ -1449,7 +1449,7 @@ mod tests {
         }
         let live = mgr.get_player_settings();
         assert_eq!(live.player_bar_over_cover_style, OverCoverStyle::Bar);
-        assert_eq!(live.player_bar_card_surface, CoverCardSurface::Tinted);
+        assert_eq!(live.player_bar_card_surface, CoverCardSurface::Theme);
 
         let ts: TomlSettings = toml::from_str(
             "player_bar_over_cover_style = \"bar\"\nplayer_bar_card_surface = \"theme\"\n",

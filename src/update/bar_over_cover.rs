@@ -323,7 +323,7 @@ impl Nokkvi {
         let BarPlace::OverCover(host) = self.bar_place() else {
             return None;
         };
-        let (cover, _) = self.host_cover_geometry(host, iced::Size::new(1.0, 1.0));
+        let cover = self.host_cover_rect(host);
         Some((host, cover, self.lifted_bar_edge(host) == LiftEdge::Top))
     }
 
@@ -601,37 +601,19 @@ impl Nokkvi {
     }
 
     /// The cover on `host` in window coordinates, the rect the Now Playing
-    /// card sits on and rises inside, and how a picture of `image` pixels is
-    /// drawn over it: the rect that picture covers (past the cover's edges
-    /// for a crop). A Native cover is the host's centred `min(w, h)` square,
-    /// with the picture fitted inside it.
-    pub(crate) fn host_cover_geometry(
-        &self,
-        host: BarHost,
-        image: iced::Size,
-    ) -> (Rectangle, Rectangle) {
+    /// card sits on and rises inside: a Native cover is the host's centred
+    /// `min(w, h)` square, any other fill the whole host.
+    pub(crate) fn host_cover_rect(&self, host: BarHost) -> Rectangle {
         let rect = self.lifted_bar_host_rect(host);
-        let fit = |into: Rectangle, fit: iced::ContentFit| {
-            let size = fit.fit(image, into.size());
-            Rectangle {
-                x: into.x + (into.width - size.width) / 2.0,
-                y: into.y + (into.height - size.height) / 2.0,
-                width: size.width,
-                height: size.height,
-            }
-        };
-        match self.host_cover_fill(host) {
-            Some(content_fit) => (rect, fit(rect, content_fit)),
-            None => {
-                let side = rect.width.min(rect.height);
-                let square = Rectangle {
-                    x: rect.x + (rect.width - side) / 2.0,
-                    y: rect.y + (rect.height - side) / 2.0,
-                    width: side,
-                    height: side,
-                };
-                (square, fit(square, iced::ContentFit::Contain))
-            }
+        if self.host_cover_fill(host).is_some() {
+            return rect;
+        }
+        let side = rect.width.min(rect.height);
+        Rectangle {
+            x: rect.x + (rect.width - side) / 2.0,
+            y: rect.y + (rect.height - side) / 2.0,
+            width: side,
+            height: side,
         }
     }
 

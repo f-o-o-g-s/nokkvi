@@ -1295,7 +1295,7 @@ impl Nokkvi {
         cover_card::cover_card(CoverCardData {
             bar,
             starred: self.is_current_track_starred(),
-            ground: self.cover_card_ground(host, rest),
+            ground: self.cover_card_ground(host),
             size: rest.size(),
             cover_width: cover.width,
             // Under the kebab, at the card's top right.
@@ -1304,72 +1304,30 @@ impl Nokkvi {
     }
 
     /// The card's ground: the Card Surface setting, read against what the
-    /// cover's frost job has made. Over a cover that is not the playing one
-    /// (Browsing Art following a view) every surface is Theme: the playing
-    /// cover's frost or colour there would be another album's. Frosted
-    /// needs the frosted cover and Tinted the cover's colour; each falls
-    /// back a step until it has what it needs, and fades in over the Theme
-    /// ground when it arrives.
+    /// cover's tint job has read. Over a cover that is not the playing one
+    /// (Browsing Art following a view) it is Theme whatever the setting: the
+    /// playing cover's colour there would be another album's. Tinted is
+    /// Theme until the cover's colour is read, then fades it in.
     fn cover_card_ground(
         &self,
         host: crate::update::bar_over_cover::BarHost,
-        card: iced::Rectangle,
     ) -> crate::widgets::cover_card::CardGround {
         use nokkvi_data::types::player_settings::CoverCardSurface;
 
-        use crate::{
-            theme,
-            update::cover_card::frost_veil_alpha,
-            widgets::cover_card::{CardGround, crop_under},
-        };
-        if !self.host_shows_playing_cover(host) {
+        use crate::widgets::cover_card::CardGround;
+        if self.settings.player_bar_card_surface == CoverCardSurface::Theme
+            || !self.host_shows_playing_cover(host)
+        {
             return CardGround::Theme;
         }
-        let light = theme::is_light_mode();
-        let Some(made) = self.cover_card_frost() else {
-            return CardGround::Theme;
-        };
-        let shown = self.cover_card_ground_shown(std::time::Instant::now());
-        let tint = made
-            .tint
-            .map(|(dark, light_tone)| if light { light_tone } else { dark });
-        let tinted = || {
-            tint.map_or(CardGround::Theme, |color| CardGround::Tinted {
-                color,
-                shown,
-            })
-        };
-        match self.settings.player_bar_card_surface {
-            CoverCardSurface::Theme => CardGround::Theme,
-            CoverCardSurface::Tinted => tinted(),
-            CoverCardSurface::Frosted => {
-                let Some(frost) = made.frost.as_ref() else {
-                    return tinted();
-                };
-                let (_, drawn) = self.host_cover_geometry(
-                    host,
-                    iced::Size::new(frost.width as f32, frost.height as f32),
-                );
-                // A light veil, heavier only where the frost's brightest
-                // (in light mode, darkest) pixels under the card would leave
-                // the secondary text under 4.5:1.
-                let (image, veil, base, worst) = if light {
-                    (&frost.light, theme::bg0(), 0.30, frost.light_worst)
-                } else {
-                    (&frost.dark, theme::bg0_hard(), 0.25, frost.dark_worst)
-                };
-                CardGround::Frosted {
-                    frost: image.clone(),
-                    crop: crop_under(card, drawn, iced::Size::new(frost.width, frost.height)),
-                    veil: iced::Color {
-                        a: frost_veil_alpha(worst, theme::fg2(), veil, base),
-                        ..veil
-                    },
-                    tint,
-                    shown,
-                }
-            }
-        }
+        let light = crate::theme::is_light_mode();
+        self.cover_card_tint().and_then(|t| t.tint).map_or(
+            CardGround::Theme,
+            |(dark, light_tone)| CardGround::Tinted {
+                color: if light { light_tone } else { dark },
+                shown: self.cover_card_ground_shown(std::time::Instant::now()),
+            },
+        )
     }
 
     /// Theater Mode's layout (see `update/theater.rs`). A fixed four-layer

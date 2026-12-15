@@ -349,10 +349,6 @@ keyword_table! {
             "over cover look",
         ],
         "general.player_bar_card_surface" => &[
-            "frosted",
-            "blur",
-            "glass",
-            "acrylic",
             "tint",
             "background",
             "card colour",

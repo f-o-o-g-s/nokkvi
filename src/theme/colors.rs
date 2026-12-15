@@ -307,7 +307,7 @@ pub(crate) fn hover_tint_on_accent() -> Color {
 
 /// WCAG 2.1 relative luminance.
 #[inline]
-pub(crate) fn relative_luminance(c: Color) -> f32 {
+pub(super) fn relative_luminance(c: Color) -> f32 {
     let channel = |v: f32| {
         if v <= 0.03928 {
             v / 12.92

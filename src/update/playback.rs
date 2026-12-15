@@ -3524,9 +3524,9 @@ impl Nokkvi {
                 // ── Waveform seek bar: envelope for the playing song ────
                 let waveform = self.waveform_tick();
 
-                // ── The Now Playing card's ground: the playing cover's frost
+                // ── The Now Playing card's ground: the playing cover's colour
                 // (a station's logo too, so not in the queue tick) ────────
-                let card = self.cover_card_frost_task().unwrap_or_else(Task::none);
+                let card = self.cover_card_tint_task().unwrap_or_else(Task::none);
 
                 Task::batch([
                     autoscroll,

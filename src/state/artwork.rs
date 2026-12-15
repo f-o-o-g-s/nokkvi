@@ -592,53 +592,32 @@ pub struct ArtworkState {
     /// In-flight blur guard `(album_id, level)` — the blur runs on a blocking
     /// thread; without this the 100 ms tick would pile up duplicate jobs.
     pub lyrics_blur_pending: Option<(String, LyricsBackdropBlur)>,
-    /// The Now Playing card's frosted ground (Over the Cover, style Card):
-    /// the playing cover blurred at the card's own fixed sigma, with the
-    /// cover's main colour for the Tinted surface. Single slot like
-    /// [`Self::lyrics_blurred`], keyed by the cover's owner and the SOURCE
-    /// handle's id (`update/cover_card.rs`).
-    pub cover_card_frost: Option<CoverCardFrost>,
-    /// In-flight guard for the card's frost job: `(owner, source id)`.
-    pub cover_card_frost_pending: Option<(String, iced::advanced::image::Id)>,
+    /// The Now Playing card's Tinted ground (Over the Cover, style Card):
+    /// the playing cover's main colour, read once per cover whether or not
+    /// Accent From Album Art is on. Single slot, keyed by the cover's owner
+    /// and the SOURCE handle's id (`update/cover_card.rs`).
+    pub cover_card_tint: Option<CoverCardTint>,
+    /// In-flight guard for the card's tint job: `(owner, source id)`.
+    pub cover_card_tint_pending: Option<(String, iced::advanced::image::Id)>,
 }
 
-/// The playing cover as the Now Playing card's ground. See
-/// [`ArtworkState::cover_card_frost`].
+/// The playing cover's colour as the Now Playing card's ground. See
+/// [`ArtworkState::cover_card_tint`].
 #[derive(Debug, Clone)]
-pub struct CoverCardFrost {
+pub struct CoverCardTint {
     /// [`crate::app_view`]'s `PlayingCover::owner`: an album / `mf-` cover
     /// key, or `radio:<station id>`.
     pub owner: String,
-    /// The id of the sharp handle this was made from.
+    /// The id of the sharp handle this was read from.
     pub source_id: iced::advanced::image::Id,
-    /// The frosted cover, one per mode; `None` when the bytes did not decode
-    /// (negative cache for this exact source).
-    pub frost: Option<CardFrost>,
     /// The cover's most prominent colour (the dynamic accent's reading),
-    /// toned for the Tinted card: `(dark mode, light mode)`.
+    /// toned for the card: `(dark mode, light mode)`. `None` when the bytes
+    /// did not decode (negative cache for this exact source).
     pub tint: Option<(iced::Color, iced::Color)>,
-    /// When this cover's ground first arrived: the card fades it in over
-    /// the Theme ground from here (`update/cover_card.rs` `GROUND_FADE`).
-    /// A sharper source for the same cover keeps the first one's.
+    /// When this cover's colour first arrived: the card fades it in over the
+    /// Theme ground from here (`update/cover_card.rs` `GROUND_FADE`). A
+    /// sharper source for the same cover keeps the first one's.
     pub arrived: std::time::Instant,
-}
-
-/// The Frosted card's ground for one cover: the blurred cover with its
-/// colour lifted and its lightness pressed into a band the theme's text
-/// reads on, for each mode, and the luminance of its worst pixels across
-/// the bottom band a card sits on (what the legibility guard veils for).
-#[derive(Debug, Clone)]
-pub struct CardFrost {
-    pub dark: image::Handle,
-    pub light: image::Handle,
-    pub width: u32,
-    pub height: u32,
-    /// The dark frost's 95th-percentile relative luminance over its bottom
-    /// band: the brightest ground light text must read on.
-    pub dark_worst: f32,
-    /// The light frost's 5th-percentile relative luminance there: the
-    /// darkest ground dark text must read on.
-    pub light_worst: f32,
 }
 
 /// The cached blurred cover behind the lyrics overlay. See
@@ -825,8 +804,8 @@ impl Default for ArtworkState {
             loading_large_artwork: None,
             lyrics_blurred: None,
             lyrics_blur_pending: None,
-            cover_card_frost: None,
-            cover_card_frost_pending: None,
+            cover_card_tint: None,
+            cover_card_tint_pending: None,
         }
     }
 }
