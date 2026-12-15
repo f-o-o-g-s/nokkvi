@@ -641,6 +641,19 @@ impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for ProgressBar<'_, 
             Event::Mouse(mouse::Event::CursorLeft) if state.hover.take().is_some() => {
                 shell.request_redraw();
             }
+            // A bar that moves under a pointer at rest (the lifted bar or the
+            // Now Playing card sliding in or out, Theater's bar) sees no
+            // cursor move: the hover is re-read against where the track is
+            // drawn this frame, or the time tooltip stays wherever the last
+            // move left it (over the card's volume slider, say). The frame
+            // draws after this update, so no redraw is asked for.
+            Event::Window(iced::window::Event::RedrawRequested(_))
+                if !self.style.has_grab_handle() =>
+            {
+                state.hover = cursor
+                    .position_over(track)
+                    .map(|p| self.fraction_at(p.x, track));
+            }
             _ => {}
         }
     }
