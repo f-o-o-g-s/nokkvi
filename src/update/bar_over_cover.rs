@@ -420,24 +420,30 @@ impl Nokkvi {
         })
     }
 
-    /// How far the lifted bar reaches up from the bottom of `host` right now
-    /// (0 while it is docked, hidden, on another host or on its top edge):
-    /// the theater corner icon rides that far above the cover's corner.
-    pub(crate) fn lifted_bar_rise(&self, host: BarHost) -> f32 {
+    /// Where Theater Mode's corner icon sits on the cover `host`: `Some(rise)`,
+    /// that far above the cover's corner (how far the lifted bar reaches up
+    /// from the cover's bottom right now; 0 while the bar is docked, on
+    /// another host or on the top edge), or `None` while the bar sits on
+    /// this cover's bottom edge and is down. The icon goes with the bar
+    /// there: left in the corner, it would sit where the bar slides in on
+    /// the next move, so a click aimed at it would land on the bar's volume
+    /// or kebab (seen live). It comes back with the bar, already above it.
+    pub(crate) fn theater_corner_rise(&self, host: BarHost) -> Option<f32> {
         if self.bar_place() != BarPlace::OverCover(host)
             || self.lifted_bar_edge(host) != LiftEdge::Bottom
         {
-            return 0.0;
+            return Some(0.0);
         }
         self.lifted_bar_rect(Instant::now())
-            .map_or(0.0, |bar| bar.height)
+            .map(|bar| bar.height)
+            .filter(|rise| *rise > 0.0)
     }
 
-    /// [`Self::lifted_bar_rise`] for the pane showing `kind`, if it hosts.
-    pub(crate) fn lifted_bar_rise_on(&self, kind: PanelKind) -> f32 {
-        self.layout
-            .pane_of(kind)
-            .map_or(0.0, |pane| self.lifted_bar_rise(BarHost::Pane(pane, kind)))
+    /// [`Self::theater_corner_rise`] for the pane showing `kind`.
+    pub(crate) fn theater_corner_rise_on(&self, kind: PanelKind) -> Option<f32> {
+        self.layout.pane_of(kind).map_or(Some(0.0), |pane| {
+            self.theater_corner_rise(BarHost::Pane(pane, kind))
+        })
     }
 
     /// The pointer moved to `position` (the window's cursor stream, which

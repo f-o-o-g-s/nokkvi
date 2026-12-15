@@ -1168,11 +1168,8 @@ impl QueuePage {
         let artwork_content = Some(
             iced::widget::hover(
                 panel,
-                crate::widgets::theater_corner::bottom_right(
-                    crate::widgets::theater_corner::corner_button(
-                        crate::widgets::theater_corner::ENTER_ICON,
-                        QueueMessage::EnterTheater,
-                    ),
+                crate::widgets::theater_corner::enter_layer(
+                    QueueMessage::EnterTheater,
                     data.theater_corner_rise,
                 ),
             )

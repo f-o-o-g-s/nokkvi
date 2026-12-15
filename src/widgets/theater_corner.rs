@@ -84,3 +84,20 @@ pub(crate) fn bottom_right<'a, Message: 'a>(
         })
         .boxed()
 }
+
+/// The hover layer over a now-playing cover: the enter icon in its corner,
+/// `rise` above it (`Nokkvi::theater_corner_rise`), or nothing while the
+/// player bar lifted over this cover is down (`None`): the icon goes with
+/// the bar, as theater's exit icon goes with its own.
+pub(crate) fn enter_layer<'a, Message: Clone + 'a>(
+    on_press: Message,
+    rise: Option<f32>,
+) -> Element<'a, Message> {
+    match rise {
+        Some(rise) => bottom_right(corner_button(ENTER_ICON, on_press), rise),
+        None => iced::widget::Space::new()
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .boxed(),
+    }
+}

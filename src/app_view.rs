@@ -2750,7 +2750,7 @@ impl Nokkvi {
         let chrome = self.queue_chrome_inputs();
         views::QueueViewData {
             theater_corner_rise: self
-                .lifted_bar_rise(crate::update::bar_over_cover::BarHost::QueueArtwork),
+                .theater_corner_rise(crate::update::bar_over_cover::BarHost::QueueArtwork),
             bar_over_cover_row: (self.bar_would_host()
                 == Some(crate::update::bar_over_cover::BarHost::QueueArtwork))
             .then_some(self.settings.player_bar_over_cover),

@@ -139,10 +139,11 @@ pub struct QueueViewData<'a> {
     /// the sheet's cover for the centered row's). Otherwise it follows the
     /// centered row.
     pub cover_locks_to_playing: bool,
-    /// How far the player bar lifted over this cover (Over the Cover)
-    /// reaches up from its bottom right now: Theater Mode's corner icon
-    /// rides that far up, above the bar.
-    pub theater_corner_rise: f32,
+    /// Where Theater Mode's corner icon sits (`Nokkvi::theater_corner_rise`):
+    /// that far above the cover's corner, riding above the player bar lifted
+    /// over this cover (Over the Cover), or `None` while that bar is down
+    /// (the icon goes with it).
+    pub theater_corner_rise: Option<f32>,
     /// The Over the Cover setting while this cover hosts the lifted player
     /// bar or would with it on (`Nokkvi::bar_would_host`): the cover's menu
     /// lists it as its Over the Cover row. `None`: no row.

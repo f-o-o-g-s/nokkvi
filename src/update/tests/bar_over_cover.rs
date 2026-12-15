@@ -796,24 +796,37 @@ mod motion {
     }
 
     #[test]
-    fn the_theater_corner_rides_above_the_bar_while_it_is_up() {
+    fn the_theater_corner_rides_above_the_bar_and_goes_with_it() {
         let _guard = BarGuard::take();
         let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        // Down, the bar would slide in over the corner the icon sits in on
+        // the next move, and a click meant for the icon would land on the
+        // bar's volume or kebab: the icon goes with the bar.
         assert_eq!(
-            app.lifted_bar_rise_on(super::PanelKind::NowPlaying),
-            0.0,
-            "hidden"
+            app.theater_corner_rise_on(super::PanelKind::NowPlaying),
+            None,
+            "hidden with the bar"
         );
         app.lifted_bar.chrome = crate::state::ChromeMotion::Shown {
             since: Instant::now() - SLIDE_DURATION * 4,
             from: 0.0,
         };
         assert_eq!(
-            app.lifted_bar_rise_on(super::PanelKind::NowPlaying),
-            crate::widgets::player_bar::player_bar_height()
+            app.theater_corner_rise_on(super::PanelKind::NowPlaying),
+            Some(crate::widgets::player_bar::player_bar_height())
         );
-        // No other pane hosts it.
-        assert_eq!(app.lifted_bar_rise_on(super::PanelKind::Artwork), 0.0);
+        // No other pane hosts it: its icon keeps its own corner.
+        assert_eq!(
+            app.theater_corner_rise_on(super::PanelKind::Artwork),
+            Some(0.0)
+        );
+        // Docked, every cover keeps its corner.
+        app.settings.player_bar_over_cover = false;
+        let _ = app.settle_pane_layout();
+        assert_eq!(
+            app.theater_corner_rise_on(super::PanelKind::NowPlaying),
+            Some(0.0)
+        );
     }
 
     #[test]

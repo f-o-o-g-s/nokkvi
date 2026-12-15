@@ -948,14 +948,11 @@ impl Nokkvi {
             // captures only its left press.
             iced::widget::hover(
                 playing,
-                crate::widgets::theater_corner::bottom_right(
-                    crate::widgets::theater_corner::corner_button(
-                        crate::widgets::theater_corner::ENTER_ICON,
-                        Message::Theater(crate::app_message::TheaterMessage::Toggle),
-                    ),
+                crate::widgets::theater_corner::enter_layer(
+                    Message::Theater(crate::app_message::TheaterMessage::Toggle),
                     surface
                         .panel()
-                        .map_or(0.0, |kind| self.lifted_bar_rise_on(kind)),
+                        .map_or(Some(0.0), |kind| self.theater_corner_rise_on(kind)),
                 ),
             )
             .boxed()
