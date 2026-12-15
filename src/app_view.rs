@@ -1063,11 +1063,19 @@ impl Nokkvi {
         } else {
             build_top_strip(false)
         };
-        let player_bar = self.player_bar_with_menu(
-            widgets::player_bar(&player_bar_data, player_strip)
+        // Over the Cover's Card style: the Now Playing card in the bar's
+        // place (on its cover, or floating), under the bar's own right-click
+        // menu.
+        let card_place = self.cover_card_place();
+        let player_bar = self.player_bar_with_menu(match card_place {
+            Some(place) => self
+                .cover_card(&player_bar_data, place)
                 .map(Message::PlayerBar)
                 .boxed(),
-        );
+            None => widgets::player_bar(&player_bar_data, player_strip)
+                .map(Message::PlayerBar)
+                .boxed(),
+        });
         // Each bar goes where the pane layout docks it (`chrome_place`): a
         // window edge, around the content, or an edge of one pane, inside
         // the grid. On a shared edge the navigation is the outer one. While
@@ -1076,17 +1084,6 @@ impl Nokkvi {
         let mut window_bottom: Vec<Element<'_, Message>> = Vec::new();
         let mut pane_chrome: Vec<crate::layout_view::PaneChrome<'_>> = Vec::new();
         let mut panel_bar: Option<Element<'_, Message>> = None;
-        // Over the Cover's Card style: the Now Playing card in the bar's
-        // place on its cover, under the bar's own right-click menu.
-        let card_place = self.cover_card_place();
-        let player_bar = match card_place {
-            Some(place) => self.player_bar_with_menu(
-                self.cover_card(&player_bar_data, place)
-                    .map(Message::PlayerBar)
-                    .boxed(),
-            ),
-            None => player_bar,
-        };
         let (docked_bar, lifted_bar) = match lifted_box {
             Some(_) => (None, Some(player_bar)),
             // Lifted but withheld in the editor: drawn in neither place (its
@@ -1182,7 +1179,7 @@ impl Nokkvi {
             self.bottom_band_layers(Stack::new().push(base_layer), self.bottom_chrome_reserve());
         // The lifted player bar: one layer at a fixed index, there or not.
         let stack = stack.push(match card_place {
-            Some((_, cover, from_top)) => self.cover_card_layer(lifted_bar, cover, from_top),
+            Some(place) => self.cover_card_layer(lifted_bar, place.area, place.from_top),
             None => self.lifted_bar_layer(lifted_bar, lifted_box),
         });
         // Where a bar carried in the layout editor would land.
@@ -1284,39 +1281,36 @@ impl Nokkvi {
     fn cover_card(
         &self,
         bar: &widgets::PlayerBarViewData,
-        (host, cover, from_top): (
-            crate::update::bar_over_cover::BarHost,
-            iced::Rectangle,
-            bool,
-        ),
+        place: crate::update::bar_over_cover::CardPlace,
     ) -> Element<'static, widgets::PlayerBarMessage> {
         use crate::widgets::cover_card::{self, CoverCardData};
-        let rest = cover_card::card_rect(cover, from_top);
+        let rest = cover_card::card_rect(place.area, place.from_top);
         cover_card::cover_card(CoverCardData {
             bar,
             starred: self.is_current_track_starred(),
-            ground: self.cover_card_ground(host),
+            ground: self.cover_card_ground(place.host),
             size: rest.size(),
-            cover_width: cover.width,
-            // Under the kebab, at the card's top right.
-            menu_at: iced::Point::new(rest.x + rest.width - 24.0, rest.y + 36.0),
+            cover_width: place.area.width,
         })
     }
 
     /// The card's ground: the Card Surface setting, read against what the
     /// cover's tint job has read. Over a cover that is not the playing one
     /// (Browsing Art following a view) it is Theme whatever the setting: the
-    /// playing cover's colour there would be another album's. Tinted is
-    /// Theme until the cover's colour is read, then fades it in.
+    /// playing cover's colour there would be another album's. Floating
+    /// (`host` `None`) it keeps the setting: the colour is the playing
+    /// song's, which the card names, and no other picture sits under it to
+    /// contradict it. Tinted is Theme until the cover's colour is read, then
+    /// fades it in.
     fn cover_card_ground(
         &self,
-        host: crate::update::bar_over_cover::BarHost,
+        host: Option<crate::update::bar_over_cover::BarHost>,
     ) -> crate::widgets::cover_card::CardGround {
         use nokkvi_data::types::player_settings::CoverCardSurface;
 
         use crate::widgets::cover_card::CardGround;
         if self.settings.player_bar_card_surface == CoverCardSurface::Theme
-            || !self.host_shows_playing_cover(host)
+            || host.is_some_and(|host| !self.host_shows_playing_cover(host))
         {
             return CardGround::Theme;
         }

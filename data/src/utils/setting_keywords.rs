@@ -338,6 +338,8 @@ keyword_table! {
             "auto hide bar",
             "controls on artwork",
             "transport over cover",
+            "now playing card",
+            "card",
         ],
         "general.player_bar_over_cover_style" => &[
             "card",

@@ -85,10 +85,15 @@ impl Nokkvi {
                 // Any left click ends keyboard focus on the nav bar (a click on
                 // a tab switches the view, which clears it too).
                 self.nav_focus = None;
+                // A press on the Now Playing card holds it up to the release.
+                self.lifted_bar_pressed();
                 self.handle_cross_pane_drag_pressed()
             }
             CrossPaneDragMessage::Moved(pos) => self.handle_cross_pane_drag_moved(pos),
-            CrossPaneDragMessage::Released => self.handle_cross_pane_drag_released(),
+            CrossPaneDragMessage::Released => {
+                self.lifted_bar_released();
+                self.handle_cross_pane_drag_released()
+            }
             CrossPaneDragMessage::Cancel => {
                 self.cancel_cross_pane_drag();
                 Task::none()

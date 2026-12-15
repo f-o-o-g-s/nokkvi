@@ -118,6 +118,10 @@ pub struct LiftedBarState {
     /// it left. A bar that slides in under a pointer that stopped there is
     /// under it, though no move says so (`bar_over_cover::tick`).
     pub pointer: Option<iced::Point>,
+    /// A left press that began on the shown Now Playing card is held down:
+    /// the card stays up until its release (`lifted_bar_pressed`), so a
+    /// seek or volume drag never loses it.
+    pub card_pressed: bool,
 }
 
 /// What the lifted bar's controls show: the transport, the modes and the
@@ -150,6 +154,7 @@ impl Default for LiftedBarState {
             last_box: None,
             last_floating: None,
             pointer: None,
+            card_pressed: false,
         }
     }
 }
@@ -184,6 +189,7 @@ impl LiftedBarState {
         self.activity_until = None;
         self.pointer_until = None;
         self.bar_hovered = false;
+        self.card_pressed = false;
     }
 }
 

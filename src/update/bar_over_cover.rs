@@ -90,6 +90,23 @@ impl BarHost {
     }
 }
 
+/// Where the Now Playing card is drawn ([`Nokkvi::cover_card_place`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct CardPlace {
+    /// The cover it sits on; `None` while it floats.
+    pub host: Option<BarHost>,
+    /// The box it sits in and rises inside, in window coordinates: the
+    /// host's cover (a Native cover's centred square), or the floating box.
+    pub area: Rectangle,
+    /// It hangs from the area's top edge (Browsing Art following a view).
+    pub from_top: bool,
+}
+
+/// The narrowest cover the Now Playing card sits on: under it the card
+/// floats ([`Nokkvi::cover_card_place`]). The card's song row keeps a title
+/// worth reading beside its buttons down to here.
+pub(crate) const CARD_MIN_COVER_WIDTH: f32 = 260.0;
+
 /// The edge of the host the lifted bar sits on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LiftEdge {
@@ -159,17 +176,41 @@ impl Nokkvi {
     /// The first cover drawn right now that is roomy enough for the bar.
     fn lifted_bar_host(&self) -> Option<BarHost> {
         if !self.layout_active() {
-            let rect = self.queue_artwork_rect()?;
-            return Self::roomy(rect).then_some(BarHost::QueueArtwork);
+            self.queue_artwork_rect()?;
+            let host = BarHost::QueueArtwork;
+            return self.host_roomy(host).then_some(host);
         }
         COVER_HOSTS.into_iter().find_map(|kind| {
             // Shown: its tab is up and it is not a square without room.
             if !self.layout.has(kind) {
                 return None;
             }
-            let pane = self.layout.pane_of(kind)?;
-            Self::roomy(self.pane_body_rect(pane)).then_some(BarHost::Pane(pane, kind))
+            let host = BarHost::Pane(self.layout.pane_of(kind)?, kind);
+            self.host_roomy(host).then_some(host)
         })
+    }
+
+    /// Whether `host` has room for what Over the Cover draws on it: the
+    /// bar's width and height on the host ([`Self::roomy`]), or for the
+    /// Card style the card on the host's COVER ([`Self::cover_fits_card`]):
+    /// the card is narrower than the bar and sits on the cover, so it takes
+    /// covers the bar passes over, and leaves a short one the bar would sit
+    /// on.
+    fn host_roomy(&self, host: BarHost) -> bool {
+        if self.cover_card_style() {
+            Self::cover_fits_card(self.host_cover_rect(host))
+        } else {
+            Self::roomy(self.lifted_bar_host_rect(host))
+        }
+    }
+
+    /// Whether the Now Playing card fits on `cover`: at least
+    /// [`CARD_MIN_COVER_WIDTH`] wide, and as tall as the card with its
+    /// gutter above and below.
+    fn cover_fits_card(cover: Rectangle) -> bool {
+        use crate::widgets::cover_card::{card_gutter, card_size};
+        cover.width >= CARD_MIN_COVER_WIDTH
+            && cover.height >= card_size(cover.width).height + 2.0 * card_gutter(cover.width)
     }
 
     /// The cover the lifted bar sits on right now, or would sit on with
@@ -312,19 +353,51 @@ impl Nokkvi {
     }
 
     /// Where the Now Playing card is drawn (Over the Cover, style Card):
-    /// its host, the cover it sits on (window coordinates) and whether it
-    /// hangs from the cover's top edge. `None` while the bar is docked,
-    /// withheld or floating (a floating lift keeps the bar for now), or the
-    /// style is Bar.
-    pub(crate) fn cover_card_place(&self) -> Option<(BarHost, Rectangle, bool)> {
+    /// on its host's cover, or floating at the bottom centre of the content
+    /// column ([`Self::floating_bar_rect`]) where no cover has room for it.
+    /// `None` while the bar is docked or withheld, or the style is Bar.
+    pub(crate) fn cover_card_place(&self) -> Option<CardPlace> {
         if !self.cover_card_style() || self.bar_withheld() {
             return None;
         }
-        let BarPlace::OverCover(host) = self.bar_place() else {
-            return None;
+        match self.bar_place() {
+            BarPlace::Docked => None,
+            BarPlace::OverCover(host) => Some(CardPlace {
+                host: Some(host),
+                area: self.host_cover_rect(host),
+                from_top: self.lifted_bar_edge(host) == LiftEdge::Top,
+            }),
+            BarPlace::Floating => Some(CardPlace {
+                host: None,
+                area: self.floating_bar_rect(),
+                from_top: false,
+            }),
+        }
+    }
+
+    /// The part of the Now Playing card on screen at `now`, in window
+    /// coordinates: its resting place ([`card_rect`](crate::widgets::cover_card::card_rect))
+    /// moved by the slide and cut to its area, which scissors it. `None`
+    /// where no card is drawn; a card out of sight is a zero-height rect.
+    pub(crate) fn cover_card_rect(&self, now: Instant) -> Option<Rectangle> {
+        use crate::widgets::cover_card::{card_rect, card_travel};
+        let place = self.cover_card_place()?;
+        let area = place.area;
+        let rest = card_rect(area, place.from_top);
+        let offset = self.lifted_bar.offset(now) * card_travel(area.width);
+        let y = if place.from_top {
+            rest.y - offset
+        } else {
+            rest.y + offset
         };
-        let cover = self.host_cover_rect(host);
-        Some((host, cover, self.lifted_bar_edge(host) == LiftEdge::Top))
+        let top = y.max(area.y);
+        let bottom = (y + rest.height).min(area.y + area.height);
+        Some(Rectangle {
+            x: rest.x,
+            y: top.min(bottom),
+            width: rest.width,
+            height: (bottom - top).max(0.0),
+        })
     }
 
     /// How far up from the window's bottom edge the lifted bar reaches when
@@ -335,6 +408,15 @@ impl Nokkvi {
     pub(crate) fn lifted_bar_on_window_bottom(&self) -> f32 {
         let floor = self.floating_bar_rect();
         let floor = floor.y + floor.height;
+        if self.cover_card_style() {
+            // The card: only where it reaches the band the toast takes above
+            // the floor (a card on a cover's gutter leaves the toast its
+            // place under it), flush on the card's top.
+            return self
+                .cover_card_rect(Instant::now())
+                .filter(|card| card.height > 0.0 && card.y + card.height > floor - TOAST_BAND)
+                .map_or(0.0, |card| self.window.height - card.y);
+        }
         match self.lifted_bar_box() {
             Some((host, LiftEdge::Bottom)) if host.y + host.height >= floor - 0.5 => {
                 // Follow the sliding bar, as theater's toast does.
@@ -434,6 +516,11 @@ pub(crate) const LEAVE_DELAY: Duration = Duration::from_millis(400);
 /// along it.
 pub(crate) const CATCH_STRIP: f32 = 6.0;
 
+/// The band above the window's bottom chrome the toast strip takes (its
+/// 14 px line, 4 px padding each side and a 1 px border, with a little
+/// air): a card whose bottom reaches into it would sit under a toast.
+pub(crate) const TOAST_BAND: f32 = 32.0;
+
 /// Per-frame step (from the frame tick): flip the lifted bar when its target
 /// changed. The only place it flips.
 pub(crate) fn tick(app: &mut Nokkvi, now: Instant) {
@@ -473,7 +560,33 @@ impl Nokkvi {
             return true;
         }
         self.window.focused
-            && (self.lifted_bar.bar_hovered || self.bar_menu_open() || self.lifted_bar.held(now))
+            && (self.lifted_bar.bar_hovered
+                || self.lifted_bar.card_pressed
+                || self.bar_menu_open()
+                || self.lifted_bar.held(now))
+    }
+
+    /// The left button went down (the window's press stream, captured or
+    /// not): a press on the shown card holds it up until the release, so a
+    /// seek or volume drag that leaves the card, the cover or the window
+    /// never has it slide away under the pointer (a slider captures the
+    /// moves while it drags, so the hover holds see none of them). The Card
+    /// style only: the Bar style keeps its behaviour.
+    pub(crate) fn lifted_bar_pressed(&mut self) {
+        if !self.layout.bar_lifted || !self.lifted_bar.chrome.is_shown() {
+            return;
+        }
+        let now = Instant::now();
+        self.lifted_bar.card_pressed = self.cover_card_style()
+            && self.lifted_bar.pointer.is_some_and(|pointer| {
+                self.cover_card_rect(now)
+                    .is_some_and(|card| card.contains(pointer))
+            });
+    }
+
+    /// The left button came up: a press on the card holds it no longer.
+    pub(crate) fn lifted_bar_released(&mut self) {
+        self.lifted_bar.card_pressed = false;
     }
 
     /// A menu opened from the player bar is open: its modes kebab, its own
@@ -522,7 +635,13 @@ impl Nokkvi {
 
     /// The part of the lifted bar on screen at `now`, in window coordinates
     /// (inside its box, on the box's edge); `None` while it is docked.
+    /// For the Card style it is the card's ([`Self::cover_card_rect`]): the
+    /// hover hold, the stopped-pointer re-test and the toasts read the
+    /// card, not a strip as wide as its host.
     pub(crate) fn lifted_bar_rect(&self, now: Instant) -> Option<Rectangle> {
+        if self.cover_card_style() {
+            return self.cover_card_rect(now);
+        }
         let (host, edge) = self.lifted_bar_box()?;
         let shown = (crate::widgets::player_bar::player_bar_height()
             * (1.0 - self.lifted_bar.offset(now)))
@@ -559,6 +678,9 @@ impl Nokkvi {
         {
             return Some(0.0);
         }
+        if self.cover_card_style() {
+            return self.theater_corner_rise_over_card(host);
+        }
         let gap = self.cover_gap_below(host);
         if gap >= crate::widgets::player_bar::player_bar_height() {
             return Some(0.0);
@@ -567,6 +689,32 @@ impl Nokkvi {
             .map(|bar| bar.height)
             .filter(|shown| *shown > 0.0)
             .map(|shown| (shown - gap).max(0.0))
+    }
+
+    /// [`Self::theater_corner_rise`] under the Now Playing card: where the
+    /// card at rest covers the icon's place in the cover's corner, the icon
+    /// goes while the card is down and rides on the card's top while it
+    /// shows (its corner inset above it); elsewhere (a cover wider than the
+    /// card's cap, a card on a gutter under the icon) it stays in its
+    /// corner, rise 0.
+    fn theater_corner_rise_over_card(&self, host: BarHost) -> Option<f32> {
+        use crate::widgets::{
+            cover_card::card_rect,
+            theater_corner::{CORNER_BUTTON_SIZE, CORNER_INSET},
+        };
+        let cover = self.host_cover_rect(host);
+        let icon = Rectangle {
+            x: cover.x + cover.width - CORNER_INSET - CORNER_BUTTON_SIZE,
+            y: cover.y + cover.height - CORNER_INSET - CORNER_BUTTON_SIZE,
+            width: CORNER_BUTTON_SIZE,
+            height: CORNER_BUTTON_SIZE,
+        };
+        if card_rect(cover, false).intersection(&icon).is_none() {
+            return Some(0.0);
+        }
+        self.cover_card_rect(Instant::now())
+            .filter(|card| card.height > 0.0)
+            .map(|card| (cover.y + cover.height - card.y).max(0.0))
     }
 
     /// How far above the host's bottom edge its cover ends: the band under a
@@ -640,6 +788,9 @@ impl Nokkvi {
             self.lifted_bar.bar_hovered = false;
             return;
         };
+        // The card lives on the cover (a Native cover's square, not the
+        // pane's band around it), so the cover is what brings it up.
+        let host = self.cover_card_place().map_or(host, |place| place.area);
         let on_bar = self.lifted_bar.chrome.is_shown()
             && self
                 .lifted_bar_rect(now)

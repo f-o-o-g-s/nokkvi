@@ -102,6 +102,10 @@ pub enum PaneSetting {
     /// Over the Cover: the bar leaves its dock and shows over a cover. On
     /// the bar's own menu, so a lifted bar can put itself back.
     BarOverCover,
+    /// What Over the Cover draws: the Now Playing card or the bar. Beside
+    /// the Over the Cover row wherever it is listed, while the setting is
+    /// on (the Settings row shows only then too).
+    BarOverCoverStyle,
     /// Where the navigation is: the top bar, the sidebar, or nowhere. On no
     /// pane's menu: the layout editor's banner lists it, so the navigation
     /// can be hidden (and brought back) while arranging the panes.
@@ -137,6 +141,7 @@ impl PaneSetting {
             Self::BarMode(mode) => Some(mode.setting_key()),
             Self::BarShowActiveModes => Some("general.player_bar_show_active_modes"),
             Self::BarOverCover => Some("general.player_bar_over_cover"),
+            Self::BarOverCoverStyle => Some("general.player_bar_over_cover_style"),
             Self::NavLayout => Some("general.nav_layout"),
         }
     }
@@ -338,6 +343,7 @@ fn setting_words(setting: PaneSetting) -> Option<SettingWords> {
         | PaneSetting::BarMode(_)
         | PaneSetting::BarShowActiveModes
         | PaneSetting::BarOverCover
+        | PaneSetting::BarOverCoverStyle
         | PaneSetting::NavLayout => None,
     }
 }
@@ -366,6 +372,14 @@ impl Nokkvi {
                 let mut groups = Self::fixed_setting_groups(panel).to_vec();
                 if self.panel_could_host_bar(panel) {
                     groups.push(BAR_OVER_COVER);
+                    groups.extend(self.bar_over_cover_style_group());
+                }
+                groups
+            }
+            PanelKind::PlayerBar => {
+                let mut groups = Self::fixed_setting_groups(panel).to_vec();
+                if let Some(at) = groups.iter().position(|group| *group == BAR_OVER_COVER) {
+                    groups.splice(at + 1..at + 1, self.bar_over_cover_style_group());
                 }
                 groups
             }
@@ -374,10 +388,19 @@ impl Nokkvi {
             | PanelKind::TrackInfo
             | PanelKind::MetadataStrip
             | PanelKind::SeekBar
-            | PanelKind::PlayerBar
             | PanelKind::Navigation
             | PanelKind::Empty => Self::fixed_setting_groups(panel).to_vec(),
         }
+    }
+
+    /// The Over the Cover style's choices (Card / Bar), right after the Over
+    /// the Cover row wherever a menu lists it, while the setting is on: off,
+    /// the style changes nothing on screen, and the Settings view hides its
+    /// row too.
+    fn bar_over_cover_style_group(&self) -> Option<PaneSettingGroup> {
+        self.settings
+            .player_bar_over_cover
+            .then_some(PaneSettingGroup::Choices(PaneSetting::BarOverCoverStyle))
     }
 
     /// The groups of the two panes that show a cover, Now Playing and
@@ -424,6 +447,9 @@ impl Nokkvi {
         }
         if len > 0 {
             groups.push(PaneSettingGroup::Layers { rows, len });
+        }
+        if self.panel_could_host_bar(panel) {
+            groups.extend(self.bar_over_cover_style_group());
         }
         if self.panel_hosts_visualizer(panel) {
             groups.push(Choices(S::VisualizerMode));
@@ -558,6 +584,9 @@ impl Nokkvi {
             PaneSetting::BarMode(mode) => Toggle(!self.bar_menu_modes().contains(mode)),
             PaneSetting::BarShowActiveModes => Toggle(self.settings.player_bar_show_active_modes),
             PaneSetting::BarOverCover => Toggle(self.settings.player_bar_over_cover),
+            PaneSetting::BarOverCoverStyle => {
+                Choice(self.settings.player_bar_over_cover_style.as_label())
+            }
             PaneSetting::NavLayout => Choice(crate::theme::nav_layout().as_label()),
         }
     }

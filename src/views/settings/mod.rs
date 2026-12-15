@@ -57,17 +57,28 @@ pub(crate) fn interface_and_playback_rows() -> Vec<items::SettingItem> {
         items_playback::build_playback_items(&items_playback::PlaybackSettingsData::default());
     // The rows only the Mini Player bar style shows (its Visible Controls,
     // its own Seekbar Style), after the rest: a key both hold is found in
-    // the default rows first.
+    // the default rows first (the Over the Cover toggle's default stays off).
     let mini = items_interface::build_interface_items(&items_interface::InterfaceSettingsData {
         player_bar_style: nokkvi_data::types::player_settings::PlayerBarStyle::MiniPlayer
             .as_label()
             .into(),
         ..Default::default()
     });
+    // Over the Cover's own rows (its style, the card's surface), which show
+    // only while it is on, in its Card style.
+    let over_cover =
+        items_interface::build_interface_items(&items_interface::InterfaceSettingsData {
+            player_bar_over_cover: true,
+            player_bar_over_cover_style: nokkvi_data::types::player_settings::OverCoverStyle::Card
+                .as_label()
+                .into(),
+            ..Default::default()
+        });
     interface
         .into_iter()
         .chain(playback)
         .chain(mini)
+        .chain(over_cover)
         .filter_map(|entry| match entry {
             SettingsEntry::Item(item) => Some(item),
             SettingsEntry::Header { .. } => None,

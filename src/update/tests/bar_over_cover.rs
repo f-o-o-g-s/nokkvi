@@ -60,11 +60,28 @@ impl Drop for BarGuard {
 }
 
 /// An app showing `spec` in a 1920 x 1080 window, focused on `view`, with
-/// Over the Cover on (`over`).
+/// Over the Cover on (`over`) in its Bar style: these tests are the bar's
+/// (the card's, the shipped style, are [`card::card_app`]'s).
 fn app(view: View, spec: &str, over: bool) -> crate::Nokkvi {
+    styled_app(
+        view,
+        spec,
+        over,
+        nokkvi_data::types::player_settings::OverCoverStyle::Bar,
+    )
+}
+
+/// [`app`] in the Over the Cover style `style`.
+fn styled_app(
+    view: View,
+    spec: &str,
+    over: bool,
+    style: nokkvi_data::types::player_settings::OverCoverStyle,
+) -> crate::Nokkvi {
     let mut app = test_app();
     app.screen = crate::Screen::Home;
     app.settings.player_bar_over_cover = over;
+    app.settings.player_bar_over_cover_style = style;
     app.current_view = view;
     app.sync_main_view();
     let _ = app.handle_window_resized(1920.0, 1080.0);
@@ -1451,6 +1468,10 @@ mod menus {
                     "# Over the Cover",
                     "[x] Player Bar",
                     "---",
+                    "# Over the Cover Style",
+                    "[ ] Card",
+                    "[x] Bar",
+                    "---",
                     "Reset to Defaults"
                 ],
                 "{panel:?}"
@@ -1494,6 +1515,71 @@ mod menus {
         );
     }
 
+    /// The style (Card / Bar) follows the Over the Cover row on the bar's
+    /// own menu and on the cover that hosts it, while the setting is on, in
+    /// the Settings row's words.
+    #[test]
+    fn the_style_choice_follows_the_over_the_cover_row_while_it_is_on() {
+        let _guard = BarGuard::take();
+        let style_rows = |rows: &[String]| -> Vec<String> {
+            rows.iter()
+                .skip_while(|row| row.as_str() != "# Over the Cover Style")
+                .take_while(|row| row.as_str() != "---")
+                .cloned()
+                .collect()
+        };
+        let app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, true);
+        for panel in [PanelKind::PlayerBar, PanelKind::NowPlaying] {
+            let rows = rows(&app, panel);
+            assert_eq!(
+                style_rows(&rows),
+                ["# Over the Cover Style", "[x] Card", "[ ] Bar"],
+                "{panel:?}"
+            );
+            // Right after the Over the Cover group.
+            let over = rows
+                .iter()
+                .position(|row| row == "# Over the Cover")
+                .expect("the group");
+            let style = rows
+                .iter()
+                .position(|row| row == "# Over the Cover Style")
+                .expect("the style");
+            assert_eq!(
+                rows[over..style].iter().filter(|row| *row == "---").count(),
+                1,
+                "{panel:?}: {rows:?}"
+            );
+        }
+        // Off, the style changes nothing on screen: no rows.
+        let app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, false);
+        for panel in [PanelKind::PlayerBar, PanelKind::NowPlaying] {
+            assert!(style_rows(&rows(&app, panel)).is_empty(), "{panel:?}");
+        }
+        // The Settings row's own words and write path.
+        assert_eq!(
+            crate::Nokkvi::pane_setting_choices(PaneSetting::BarOverCoverStyle),
+            ["Card", "Bar"]
+        );
+        assert_eq!(
+            PaneSetting::BarOverCoverStyle.settings_key(),
+            Some("general.player_bar_over_cover_style")
+        );
+        let app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, true);
+        let menu = join_panel_groups(app.pane_setting_menu(PanelKind::PlayerBar));
+        let bar = menu
+            .iter()
+            .find(|entry| entry.label == "Bar")
+            .expect("the Bar row");
+        assert!(matches!(
+            bar.message,
+            crate::app_message::Message::Layout(crate::app_message::LayoutMessage::SetPaneSetting(
+                PaneSetting::BarOverCoverStyle,
+                PaneSettingValue::Choice("Bar")
+            ))
+        ));
+    }
+
     #[test]
     fn the_classic_queue_cover_offers_it_where_its_column_is_drawn() {
         let _guard = BarGuard::take();
@@ -1524,47 +1610,94 @@ mod menus {
 // ============================================================================
 
 mod card {
+    use std::time::{Duration, Instant};
+
+    use iced::Point;
     use nokkvi_data::types::player_settings::{CoverPaneFit, OverCoverStyle};
 
     use super::*;
+    use crate::{
+        app_message::{CrossPaneDragMessage, Message, OpenMenu},
+        state::{HIDE_DELAY, SLIDE_DURATION},
+        update::bar_over_cover::{CARD_MIN_COVER_WIDTH, CardPlace, LEAVE_DELAY, TOAST_BAND, tick},
+        widgets::cover_card::card_rect,
+    };
+
+    const EPS: Duration = Duration::from_millis(5);
+
+    /// [`super::app`] in the Card style, the shipped one.
+    pub(super) fn card_app(view: View, spec: &str, over: bool) -> crate::Nokkvi {
+        styled_app(view, spec, over, OverCoverStyle::Card)
+    }
+
+    /// [`card_app`] focused, every hold released, the card down at rest.
+    fn quiet(view: View, spec: &str) -> crate::Nokkvi {
+        let mut app = card_app(view, spec, true);
+        app.window.focused = true;
+        app.lifted_bar.release();
+        app.lifted_bar.chrome = crate::state::ChromeMotion::Hidden {
+            since: Instant::now() - SLIDE_DURATION * 4,
+            from: 1.0,
+        };
+        app
+    }
+
+    /// The card up at rest.
+    fn shown(app: &mut crate::Nokkvi) {
+        app.lifted_bar.chrome = crate::state::ChromeMotion::Shown {
+            since: Instant::now() - SLIDE_DURATION * 4,
+            from: 1.0,
+        };
+    }
+
+    fn place(app: &crate::Nokkvi) -> CardPlace {
+        app.cover_card_place().expect("a card")
+    }
 
     #[test]
     fn the_card_sits_on_the_cover_that_hosts_the_bar_and_the_bar_style_draws_none() {
         let _guard = BarGuard::take();
-        let mut app = app(View::Albums, NOW_PLAYING_BESIDE, true);
-        // Card is the shipped style.
-        let (host, _, from_top) = app.cover_card_place().expect("a card");
+        assert_eq!(
+            crate::test_helpers::test_app()
+                .settings
+                .player_bar_over_cover_style,
+            OverCoverStyle::Card,
+            "Card is the shipped style"
+        );
+        let mut app = card_app(View::Albums, NOW_PLAYING_BESIDE, true);
+        let place = place(&app);
+        let host = place.host.expect("on a cover");
         assert_eq!(
             BarPlace::OverCover(host),
             host_pane(&app, PanelKind::NowPlaying)
         );
-        assert!(!from_top);
+        assert!(!place.from_top);
 
         app.settings.player_bar_over_cover_style = OverCoverStyle::Bar;
         assert_eq!(app.cover_card_place(), None);
     }
 
     /// Every surface draws Theme over a cover that is not the playing one
-    /// (`cover_card_ground` reads this): the playing cover's frost or
-    /// colour over the view's album would be another album's.
+    /// (`cover_card_ground` reads this): the playing cover's colour over
+    /// the view's album would be another album's.
     #[test]
     fn a_card_over_the_views_album_knows_it_is_not_the_playing_cover() {
         let _guard = BarGuard::take();
-        let app = app(View::Albums, "row(60, main, browsing-art)", true);
-        let (host, _, from_top) = app.cover_card_place().expect("a card");
-        assert!(from_top);
-        assert!(!app.host_shows_playing_cover(host));
+        let app = card_app(View::Albums, "row(60, main, browsing-art)", true);
+        let place = place(&app);
+        assert!(place.from_top);
+        assert!(!app.host_shows_playing_cover(place.host.expect("a cover")));
 
-        let app = super::app(View::Albums, NOW_PLAYING_BESIDE, true);
-        let (host, _, _) = app.cover_card_place().expect("a card");
-        assert!(app.host_shows_playing_cover(host));
+        let app = card_app(View::Albums, NOW_PLAYING_BESIDE, true);
+        assert!(app.host_shows_playing_cover(super::card::place(&app).host.expect("a cover")));
     }
 
     #[test]
     fn with_the_setting_off_there_is_no_card() {
         let _guard = BarGuard::take();
-        let app = app(View::Albums, NOW_PLAYING_BESIDE, false);
+        let app = card_app(View::Albums, NOW_PLAYING_BESIDE, false);
         assert_eq!(app.cover_card_place(), None);
+        assert_eq!(app.cover_card_rect(Instant::now()), None);
     }
 
     #[test]
@@ -1572,17 +1705,291 @@ mod card {
         let _guard = BarGuard::take();
         crate::theme::set_cover_pane_fit(CoverPaneFit::Native);
         // A wide, short pane: its Native cover is a square as tall as it.
-        let app = app(View::Albums, "col(60, main, now-playing)", true);
-        let (host, cover, _) = app.cover_card_place().expect("a card");
-        let pane = app.lifted_bar_host_rect(host);
+        let app = card_app(View::Albums, "col(60, main, now-playing)", true);
+        let place = place(&app);
+        let pane = app.lifted_bar_host_rect(place.host.expect("a cover"));
         assert!(pane.width > pane.height);
-        assert_eq!(cover.width, pane.height);
-        assert_eq!(cover.height, pane.height);
-        assert!((cover.center_x() - pane.center_x()).abs() < 0.5);
+        assert_eq!(place.area.width, pane.height);
+        assert_eq!(place.area.height, pane.height);
+        assert!((place.area.center_x() - pane.center_x()).abs() < 0.5);
 
         crate::theme::set_cover_pane_fit(CoverPaneFit::Crop);
-        let app = super::app(View::Albums, "col(60, main, now-playing)", true);
-        let (host, cover, _) = app.cover_card_place().expect("a card");
-        assert_eq!(cover, app.lifted_bar_host_rect(host));
+        let app = card_app(View::Albums, "col(60, main, now-playing)", true);
+        let place = super::card::place(&app);
+        assert_eq!(
+            place.area,
+            app.lifted_bar_host_rect(place.host.expect("a cover"))
+        );
+    }
+
+    // ── Where it goes ───────────────────────────────────────────────────
+
+    /// The card is narrower than the bar and sits on the cover: a cover pane
+    /// too narrow for the bar hosts the card, one under
+    /// `CARD_MIN_COVER_WIDTH` floats it, and so does a cover too short for
+    /// the card and its gutters.
+    #[test]
+    fn the_card_takes_covers_by_its_own_size_and_floats_off_the_rest() {
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Native);
+        // ~480 px: too narrow for the bar, room for the card.
+        let spec = "row(75, main, now-playing)";
+        assert_eq!(
+            app(View::Albums, spec, true).bar_place(),
+            BarPlace::Floating
+        );
+        let app = card_app(View::Albums, spec, true);
+        assert_eq!(app.bar_place(), host_pane(&app, PanelKind::NowPlaying));
+
+        // ~250 px: under the card's floor.
+        let app = card_app(View::Albums, "row(87, main, now-playing)", true);
+        let pane = app.layout.pane_of(PanelKind::NowPlaying).expect("held");
+        assert!(app.pane_body_rect(pane).width < CARD_MIN_COVER_WIDTH);
+        assert_eq!(app.bar_place(), BarPlace::Floating);
+        let place = super::card::place(&app);
+        assert_eq!(place.host, None);
+        assert_eq!(place.area, app.floating_bar_rect());
+        assert!(!place.from_top);
+
+        // A wide pane 150 px tall: its square is shorter than the card and
+        // its gutters (the bar would sit on its Crop cover).
+        let mut app = card_app(View::Albums, "col(86, main, now-playing)", true);
+        let _ = app.handle_window_resized(1920.0, 1080.0);
+        let _ = app.settle_pane_layout();
+        let pane = app.layout.pane_of(PanelKind::NowPlaying).expect("held");
+        let body = app.pane_body_rect(pane);
+        assert!(body.height < 200.0, "{body:?}");
+        assert_eq!(app.bar_place(), BarPlace::Floating);
+    }
+
+    /// Floating, the card sits at the bottom centre of the content column,
+    /// out of sight until the catch strip brings it up.
+    #[test]
+    fn a_floating_card_sits_bottom_centre_and_comes_up_from_the_catch_strip() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Queue, "row(60, main, tabs(*albums, now-playing))");
+        assert_eq!(app.bar_place(), BarPlace::Floating);
+        let area = app.floating_bar_rect();
+        let rest = card_rect(area, false);
+        assert!((rest.center_x() - area.center_x()).abs() < 0.5);
+        assert!(rest.y + rest.height < area.y + area.height);
+        // Down: nothing of it shows.
+        let card = app.cover_card_rect(Instant::now()).expect("drawn");
+        assert_eq!(card.height, 0.0);
+        // Over the list, nothing; at the bottom edge it comes up.
+        app.lifted_bar_pointer(area.center());
+        assert!(!app.lifted_bar_target(Instant::now()));
+        app.lifted_bar_pointer(Point::new(area.center_x(), area.y + area.height - 2.0));
+        let now = Instant::now();
+        assert!(app.lifted_bar_target(now));
+        assert!(!app.lifted_bar_target(now + LEAVE_DELAY + EPS));
+        // Up, it is where it rests, and the pointer on it holds it.
+        shown(&mut app);
+        assert_eq!(app.cover_card_rect(Instant::now()), Some(rest));
+        app.lifted_bar_pointer(rest.center());
+        assert!(app.lifted_bar.bar_hovered);
+        assert!(app.lifted_bar_target(Instant::now() + HIDE_DELAY * 4));
+    }
+
+    // ── The card's rect is the bar's ────────────────────────────────────
+
+    /// The card, not a strip as wide as its cover, is what the pointer
+    /// holds: beside the card, where the bar would have been, is the cover.
+    #[test]
+    fn the_pointer_on_the_card_holds_it_and_beside_it_does_not() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let place = place(&app);
+        shown(&mut app);
+        let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
+        assert_eq!(card, card_rect(place.area, false));
+        assert!(card.width < place.area.width);
+        app.lifted_bar_pointer(card.center());
+        assert!(app.lifted_bar.bar_hovered);
+        assert!(app.lifted_bar_target(Instant::now() + HIDE_DELAY * 4));
+        // Level with the card, in the margin beside it.
+        app.lifted_bar_pointer(Point::new(place.area.x + 4.0, card.center_y()));
+        assert!(!app.lifted_bar.bar_hovered);
+        // Under it, in its gutter.
+        app.lifted_bar_pointer(Point::new(card.center_x(), card.y + card.height + 4.0));
+        assert!(!app.lifted_bar.bar_hovered);
+    }
+
+    #[test]
+    fn a_card_rising_under_a_stopped_pointer_is_hovered() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let rest = card_rect(place(&app).area, false);
+        app.lifted_bar_pointer(rest.center());
+        assert!(!app.lifted_bar.bar_hovered, "down: not on it yet");
+        let now = Instant::now();
+        tick(&mut app, now);
+        tick(&mut app, now + SLIDE_DURATION * 2);
+        assert!(app.lifted_bar.bar_hovered);
+    }
+
+    /// A Native cover is a square in its pane: the band of pane around it
+    /// is not the cover, and does not bring the card up.
+    #[test]
+    fn the_cover_not_the_pane_around_it_brings_the_card_up() {
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Native);
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let place = place(&app);
+        let pane = app.lifted_bar_host_rect(place.host.expect("a cover"));
+        assert!(pane.height > place.area.height + 40.0, "a tall pane");
+        app.lifted_bar_pointer(Point::new(pane.center_x(), pane.y + 10.0));
+        assert!(!app.lifted_bar_target(Instant::now()));
+        app.lifted_bar_pointer(place.area.center());
+        assert!(app.lifted_bar_target(Instant::now()));
+    }
+
+    /// A seek or volume drag never loses the card: the slider captures the
+    /// moves, so no hover hold sees them, and the pointer may leave the
+    /// card, the cover or the window before the release.
+    #[test]
+    fn a_press_on_the_card_holds_it_until_the_release() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        shown(&mut app);
+        let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
+        app.lifted_bar_pointer(card.center());
+        let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Pressed));
+        assert!(app.lifted_bar.card_pressed);
+        // The drag leaves the window: the hover goes, the press holds.
+        app.lifted_bar_pointer_left();
+        let later = Instant::now() + HIDE_DELAY * 4;
+        assert!(app.lifted_bar_target(later));
+        let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Released));
+        assert!(!app.lifted_bar.card_pressed);
+        assert!(!app.lifted_bar_target(later));
+
+        // A press on the cover beside the card holds nothing.
+        app.lifted_bar_pointer(Point::new(card.x - 8.0, card.center_y()));
+        let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Pressed));
+        assert!(!app.lifted_bar.card_pressed);
+        // Nor does one on a card still down.
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        app.lifted_bar_pointer(card.center());
+        app.lifted_bar_pressed();
+        assert!(!app.lifted_bar.card_pressed);
+    }
+
+    /// The Bar style keeps its behaviour: a press is no hold there.
+    #[test]
+    fn a_press_on_the_bar_style_holds_nothing() {
+        let _guard = BarGuard::take();
+        let mut app = super::app(View::Albums, NOW_PLAYING_BESIDE, true);
+        app.window.focused = true;
+        shown(&mut app);
+        let bar = app.lifted_bar_rect(Instant::now()).expect("drawn");
+        app.lifted_bar_pointer(bar.center());
+        app.lifted_bar_pressed();
+        assert!(!app.lifted_bar.card_pressed);
+    }
+
+    #[test]
+    fn losing_focus_lets_a_pressed_card_go() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        shown(&mut app);
+        let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
+        app.lifted_bar_pointer(card.center());
+        app.lifted_bar_pressed();
+        app.lifted_bar_unfocused();
+        assert!(!app.lifted_bar.card_pressed);
+    }
+
+    // ── The theater corner and the toasts ───────────────────────────────
+
+    /// The icon moves only where the card at rest would cover it: a cover
+    /// wider than the card's cap leaves the corner free.
+    #[test]
+    fn the_theater_corner_moves_only_where_the_card_covers_it() {
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
+        let np = PanelKind::NowPlaying;
+        // A 768 px cover: the 520 px card leaves 124 px each side.
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        assert!(place(&app).area.width > 700.0);
+        assert_eq!(app.theater_corner_rise_on(np), Some(0.0), "down");
+        shown(&mut app);
+        assert_eq!(app.theater_corner_rise_on(np), Some(0.0), "up");
+
+        // A 480 px cover: the card reaches the corner.
+        let mut app = quiet(View::Albums, "row(75, main, now-playing)");
+        let cover = place(&app).area;
+        assert!(cover.width < 500.0);
+        assert_eq!(app.theater_corner_rise_on(np), None, "down: goes with it");
+        shown(&mut app);
+        let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
+        let rise = app.theater_corner_rise_on(np).expect("up: above it");
+        assert!((rise - (cover.y + cover.height - card.y)).abs() < 0.5);
+    }
+
+    /// A toast rides on the card only where the card reaches the band the
+    /// toast takes along the window's bottom; on a big cover the card's
+    /// gutter leaves the toast its place under it.
+    #[test]
+    fn a_toast_sits_on_the_card_only_where_it_reaches_the_bottom_band() {
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
+        // The 768 px cover's 38 px gutter clears the band.
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        shown(&mut app);
+        let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
+        assert!(card.y + card.height < app.window.height - TOAST_BAND);
+        assert_eq!(app.lifted_bar_on_window_bottom(), 0.0);
+
+        // A 480 px cover's 24 px gutter does not: the toast sits on the card.
+        let mut app = quiet(View::Albums, "row(75, main, now-playing)");
+        assert_eq!(app.lifted_bar_on_window_bottom(), 0.0, "down");
+        shown(&mut app);
+        let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
+        assert!(card.y + card.height > app.window.height - TOAST_BAND);
+        assert!((app.lifted_bar_on_window_bottom() - (app.window.height - card.y)).abs() < 0.5);
+
+        // A card hanging from the top never does.
+        let mut app = quiet(View::Albums, "row(75, main, browsing-art)");
+        shown(&mut app);
+        assert!(place(&app).from_top);
+        assert_eq!(app.lifted_bar_on_window_bottom(), 0.0);
+    }
+
+    // ── The editor ──────────────────────────────────────────────────────
+
+    #[test]
+    fn the_editor_previews_the_card_and_withholds_it_with_the_bar() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+        let _ = app.settle_pane_layout();
+        assert!(app.layout.editing);
+        assert!(app.cover_card_place().is_some(), "the preview");
+        assert!(app.lifted_bar_target(Instant::now() + HIDE_DELAY * 4));
+        // A pane held by its title bar: withheld, as the bar is.
+        let pane = app.layout.pane_of(PanelKind::NowPlaying).expect("held");
+        app.layout.choosing_panel = Some(pane);
+        assert!(app.bar_withheld());
+        assert_eq!(app.cover_card_place(), None);
+        assert_eq!(app.cover_card_rect(Instant::now()), None);
+    }
+
+    // ── Its menus ───────────────────────────────────────────────────────
+
+    #[test]
+    fn its_menus_hold_it() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let later = Instant::now() + HIDE_DELAY * 2;
+        app.open_menu = Some(OpenMenu::PlayerModes);
+        assert!(app.lifted_bar_target(later), "the ellipsis");
+        // The app menu is the card's where no navigation draws it.
+        crate::theme::set_nav_layout(nokkvi_data::types::player_settings::NavLayout::None);
+        app.open_menu = Some(OpenMenu::Hamburger);
+        let held = app.lifted_bar_target(later);
+        crate::theme::set_nav_layout(nokkvi_data::types::player_settings::NavLayout::Top);
+        assert!(app.bar_has_app_menu() || held);
+        assert!(held, "the app menu");
     }
 }

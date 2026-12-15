@@ -132,6 +132,8 @@ pub(crate) struct PlayerModesMenu<Message> {
     is_open: bool,
     /// Emitted with `true` to request open, `false` to request close.
     on_open_change: Box<dyn Fn(bool) -> Message>,
+    /// The trigger's size when it draws nothing itself ([`Self::bare`]).
+    bare: Option<Size>,
 }
 
 impl<Message: Clone + 'static> PlayerModesMenu<Message> {
@@ -148,7 +150,24 @@ impl<Message: Clone + 'static> PlayerModesMenu<Message> {
             rows,
             is_open,
             on_open_change: Box::new(on_open_change),
+            bare: None,
         }
+    }
+
+    /// Draw nothing for the trigger, `size` big: the caller draws its own
+    /// face under it (the Now Playing card's ellipsis, which carries no
+    /// badge: the card shows no mode buttons, so some mode in its menu is
+    /// nearly always on and a dot would say nothing), and this widget is the
+    /// press target and the menu's anchor over it.
+    pub(crate) fn bare(mut self, size: Size) -> Self {
+        self.bare = Some(size);
+        self
+    }
+
+    /// The trigger's size.
+    fn trigger_size(&self) -> Size {
+        self.bare
+            .unwrap_or(Size::new(TRIGGER_BUTTON_SIZE, TRIGGER_BUTTON_SIZE))
     }
 
     fn any_active(&self) -> bool {
@@ -174,9 +193,10 @@ impl<Message> iced::advanced::widget::Meta for PlayerModesMenu<Message> {}
 
 impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for PlayerModesMenu<Message> {
     fn size(&self) -> Size<Length> {
+        let size = self.trigger_size();
         Size {
-            width: Length::Fixed(TRIGGER_BUTTON_SIZE),
-            height: Length::Fixed(TRIGGER_BUTTON_SIZE),
+            width: Length::Fixed(size.width),
+            height: Length::Fixed(size.height),
         }
     }
 
@@ -186,7 +206,7 @@ impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for Player
         _renderer: &iced::Renderer,
         _limits: &layout::Limits,
     ) {
-        tree.size = Size::new(TRIGGER_BUTTON_SIZE, TRIGGER_BUTTON_SIZE);
+        tree.size = self.trigger_size();
     }
 
     fn update(
@@ -226,6 +246,9 @@ impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for Player
     ) {
         use iced::advanced::{Renderer, svg::Renderer as SvgRenderer};
 
+        if self.bare.is_some() {
+            return;
+        }
         let bounds = layout.bounds();
 
         // Flat trigger chrome — inverted accent fill / dark glyph when open,
@@ -309,19 +332,15 @@ impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for Player
             return Vec::new();
         }
 
-        let bounds = layout.bounds();
-        // Bottom-right anchor of the trigger button (icon sits in player bar);
-        // overlay positions itself ABOVE the bar since there's no room below.
-        let anchor = Point::new(
-            bounds.x + bounds.width + translation.x,
-            bounds.y + translation.y,
-        );
+        // The trigger in window coordinates: the menu hangs above it (the
+        // player bar has no room below), right-aligned to it.
+        let trigger = layout.bounds() + translation;
 
         vec![overlay::Element::new(Box::new(MenuOverlay {
             on_open_change: &self.on_open_change,
             check_handle: &self.check_handle,
             rows: &self.rows,
-            bounds: menu_bounds(anchor, self.menu_inner_height(), window),
+            bounds: menu_bounds(trigger, self.menu_inner_height(), window),
         }))]
     }
 }
@@ -372,12 +391,13 @@ impl<Message: Clone> MenuOverlay<'_, Message> {
     }
 }
 
-/// The visible menu rectangle. `anchor` is the trigger's top-right corner
-/// in window coordinates: the menu hangs its bottom-right from it so it
-/// floats above the player bar with the kebab as the visual hinge, clamped
-/// into the `window`.
-fn menu_bounds(anchor: Point, menu_inner_height: f32, window: Size) -> Rectangle {
+/// The visible menu rectangle. `trigger` is the trigger's bounds in window
+/// coordinates: the menu hangs its bottom-right from the trigger's top-right
+/// corner so it floats above the player bar with the kebab as the visual
+/// hinge, clamped into the `window`.
+fn menu_bounds(trigger: Rectangle, menu_inner_height: f32, window: Size) -> Rectangle {
     let menu_height = menu_inner_height + MENU_PADDING * 2.0;
+    let anchor = Point::new(trigger.x + trigger.width, trigger.y);
 
     // Right-align: anchor.x is the trigger's right edge.
     let mut x = anchor.x - MENU_WIDTH;
@@ -396,7 +416,7 @@ fn menu_bounds(anchor: Point, menu_inner_height: f32, window: Size) -> Rectangle
     if y < padding {
         // Fall back to anchoring below the trigger if the window is so
         // short that opening upward clips off the top.
-        y = (anchor.y + TRIGGER_BUTTON_SIZE + 4.0)
+        y = (anchor.y + trigger.height + 4.0)
             .min(window.height - menu_height - padding)
             .max(padding);
     }

@@ -900,6 +900,56 @@ fn kebab_rows(
     rows
 }
 
+/// What a row of the app menu sends from the player bar, or from the Now
+/// Playing card that stands in for it (Over the Cover).
+pub(crate) fn app_menu_message(
+    action: crate::widgets::hamburger_menu::MenuAction,
+) -> PlayerBarMessage {
+    use crate::widgets::hamburger_menu::MenuAction;
+    match action {
+        MenuAction::ToggleLightMode => PlayerBarMessage::ToggleLightMode,
+        MenuAction::SwitchAccount => PlayerBarMessage::SwitchAccount,
+        MenuAction::TogglePrivateMode => PlayerBarMessage::TogglePrivateMode,
+        MenuAction::OpenSettings => PlayerBarMessage::OpenSettings,
+        MenuAction::EditLayout => PlayerBarMessage::EditLayout,
+        MenuAction::About => PlayerBarMessage::About,
+        MenuAction::CloseToTray => PlayerBarMessage::CloseToTray,
+        MenuAction::Quit => PlayerBarMessage::Quit,
+    }
+}
+
+/// The Now Playing card's ellipsis menu (Over the Cover, style Card): every
+/// mode the card draws no button for, in [`KEBAB_GROUPS`] order, from the
+/// same [`mode_descriptor`] as the bar's kebab. The card draws shuffle and
+/// repeat itself unless `with_shuffle_repeat` (a narrow card folds them in
+/// here); every other mode is here at every width, whatever the bar's own
+/// mode buttons are set to show, because the card has no row of them.
+pub(crate) fn card_mode_rows(
+    data: &PlayerBarViewData,
+    with_shuffle_repeat: bool,
+) -> Vec<crate::widgets::player_modes_menu::ModeMenuRow<PlayerBarMessage>> {
+    use crate::widgets::player_modes_menu::{mode_menu_item, mode_menu_separator};
+    let mut rows = Vec::new();
+    for group in KEBAB_GROUPS {
+        let mut items = group
+            .iter()
+            .copied()
+            .filter(|&mode| {
+                with_shuffle_repeat || !matches!(mode, ModeId::Shuffle | ModeId::Repeat)
+            })
+            .map(|mode| {
+                let d = mode_descriptor(mode, data);
+                mode_menu_item(d.kebab_label, d.active, d.message, d.enabled)
+            })
+            .peekable();
+        if items.peek().is_some() && !rows.is_empty() {
+            rows.push(mode_menu_separator());
+        }
+        rows.extend(items);
+    }
+    rows
+}
+
 /// The inline button for one mode, by its face.
 fn inline_mode_button(d: ModeDescriptor) -> Element<'static, PlayerBarMessage> {
     match d.face {
@@ -1953,20 +2003,11 @@ pub(crate) fn player_bar<'a>(
     // Side has it in the side nav column, and a Navigation pane has it among
     // its items.
     if data.layout.app_menu {
-        use crate::widgets::hamburger_menu::{HamburgerMenu, MenuAction};
+        use crate::widgets::hamburger_menu::HamburgerMenu;
         let is_light = data.is_light_mode;
         let hamburger_open = data.hamburger_open;
         let hamburger = HamburgerMenu::new(
-            |action| match action {
-                MenuAction::ToggleLightMode => PlayerBarMessage::ToggleLightMode,
-                MenuAction::SwitchAccount => PlayerBarMessage::SwitchAccount,
-                MenuAction::TogglePrivateMode => PlayerBarMessage::TogglePrivateMode,
-                MenuAction::OpenSettings => PlayerBarMessage::OpenSettings,
-                MenuAction::EditLayout => PlayerBarMessage::EditLayout,
-                MenuAction::About => PlayerBarMessage::About,
-                MenuAction::CloseToTray => PlayerBarMessage::CloseToTray,
-                MenuAction::Quit => PlayerBarMessage::Quit,
-            },
+            app_menu_message,
             |open| {
                 PlayerBarMessage::SetOpenMenu(
                     open.then_some(crate::app_message::OpenMenu::Hamburger),
@@ -3573,6 +3614,44 @@ mod mode_descriptor_tests {
                 ModeMenuRow::Separator => None,
             })
             .collect()
+    }
+
+    /// The Now Playing card's ellipsis lists every mode the card draws no
+    /// button for, at any bar layout (the card has no mode row): all but
+    /// shuffle and repeat, and those too on a narrow card.
+    #[test]
+    fn the_cards_menu_lists_every_mode_it_draws_no_button_for() {
+        use crate::widgets::player_modes_menu::ModeMenuRow;
+        let labels = |rows: Vec<ModeMenuRow<PlayerBarMessage>>| -> Vec<Option<String>> {
+            rows.into_iter()
+                .map(|row| match row {
+                    ModeMenuRow::Item(item) => Some(item.label),
+                    ModeMenuRow::Separator => None,
+                })
+                .collect()
+        };
+        // A wide bar with no mode folded into its own kebab.
+        let mut data = sample_data();
+        data.layout = layout_with_kebab(0);
+        let wide = labels(super::card_mode_rows(&data, false));
+        assert_eq!(
+            wide,
+            [
+                Some("Consume: Off".to_string()),
+                Some("Autoplay: Off".into()),
+                None,
+                Some("Crossfade: Off".into()),
+                Some("Bit-Perfect: Off".into()),
+                Some("Equalizer: Off".into()),
+                Some("Visualizer: Off".into()),
+                Some("UI Sound Effects: Off".into()),
+                Some("Lyrics: Off".into()),
+            ]
+        );
+        let narrow = labels(super::card_mode_rows(&data, true));
+        assert_eq!(narrow.len(), wide.len() + 2);
+        assert_eq!(narrow[0].as_deref(), Some("Shuffle: Off"));
+        assert_eq!(narrow[1].as_deref(), Some("Repeat: Off"));
     }
 
     /// The kebab's display order is a second hand-kept list beside

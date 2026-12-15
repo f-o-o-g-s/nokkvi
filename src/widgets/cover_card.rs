@@ -15,15 +15,14 @@
 //! times and the volume slider on one left and one right edge.
 
 use iced::{
-    Alignment, Border, Color, Element, Length, Point, Rectangle, Shadow, Size, Theme, Vector,
-    Widget as _,
+    Alignment, Border, Color, Element, Length, Rectangle, Shadow, Size, Theme, Vector, Widget as _,
     font::Weight,
     widget::{Space, Stack, button, column, container, mouse_area, row, text},
 };
 
 use super::player_bar::{PlayerBarMessage, PlayerBarViewData, fixed_centered, svg_icon};
 use crate::{
-    app_message::{ContextMenuId, OpenMenu},
+    app_message::OpenMenu,
     theme,
     widgets::{
         self,
@@ -40,6 +39,10 @@ pub(crate) const CARD_MAX_WIDTH: f32 = 520.0;
 pub(crate) const COMPACT_COVER_WIDTH: f32 = 440.0;
 /// Under this cover width the card's padding tightens.
 const TIGHT_COVER_WIDTH: f32 = 400.0;
+/// Under this cover width shuffle and repeat leave the transport row for the
+/// ellipsis menu: the row keeps the transport centred with the volume icon
+/// beside it, and the title its room.
+pub(crate) const NARROW_COVER_WIDTH: f32 = 360.0;
 
 const SEEK_ROW: f32 = 20.0;
 
@@ -176,10 +179,8 @@ pub(crate) struct CoverCardData<'a> {
     pub ground: CardGround,
     /// The card's own size ([`card_size`]).
     pub size: Size,
-    /// The width of the cover under it (the compact step).
+    /// The width of the cover under it (the compact and narrow steps).
     pub cover_width: f32,
-    /// Where the kebab's menu opens, in window coordinates.
-    pub menu_at: Point,
 }
 
 fn radius() -> iced::border::Radius {
@@ -416,9 +417,101 @@ fn song_lines(bar: &PlayerBarViewData, compact: bool) -> (String, String) {
     }
 }
 
+/// A menu trigger's face: the glyph, on an accent pill while its menu is
+/// open (the card's on state), `size` big.
+fn menu_face(
+    icon: &'static str,
+    size: Size,
+    color: Color,
+    open: bool,
+) -> Element<'static, PlayerBarMessage> {
+    let color = if open { theme::on_accent_fill() } else { color };
+    container(svg_icon(icon, SMALL_ICON, color))
+        .center_x(Length::Fixed(size.width))
+        .center_y(Length::Fixed(size.height))
+        .style(move |_: &Theme| container::Style {
+            background: open.then(|| theme::accent_fill().into()),
+            border: Border {
+                radius: theme::ui_radius_pill_player(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .boxed()
+}
+
+/// A menu trigger that draws nothing (`trigger`) over its `face`, under the
+/// card's hover wash.
+fn menu_button(
+    face: Element<'static, PlayerBarMessage>,
+    trigger: Element<'static, PlayerBarMessage>,
+    size: Size,
+) -> Element<'static, PlayerBarMessage> {
+    HoverOverlay::new(
+        Stack::with_children([face, trigger])
+            .width(Length::Fixed(size.width))
+            .height(Length::Fixed(size.height)),
+    )
+    .border_radius(theme::ui_radius_pill_player())
+    .boxed()
+}
+
+/// The ellipsis: the player bar's modes menu (`OpenMenu::PlayerModes`)
+/// listing every mode the card draws no button for
+/// (`player_bar::card_mode_rows`), shuffle and repeat too on a narrow card,
+/// hung from the button itself. A narrow button: its dots sit in the middle
+/// of the glyph's box, so a full-width one left them short of the right
+/// edge the times and the volume slider end on.
+fn modes_menu(bar: &PlayerBarViewData, narrow: bool) -> Element<'static, PlayerBarMessage> {
+    use crate::widgets::player_modes_menu::PlayerModesMenu;
+    let size = Size::new(KEBAB_WIDTH, SMALL_BUTTON);
+    let open = bar.player_modes_open;
+    let trigger = PlayerModesMenu::new(
+        widgets::player_bar::card_mode_rows(bar, narrow),
+        |open| PlayerBarMessage::SetOpenMenu(open.then_some(OpenMenu::PlayerModes)),
+        open,
+    )
+    .bare(size);
+    menu_button(
+        menu_face(
+            "assets/icons/ellipsis-vertical.svg",
+            size,
+            theme::fg2(),
+            open,
+        ),
+        trigger.boxed(),
+        size,
+    )
+}
+
+/// The app menu's button (`OpenMenu::Hamburger`), as the player bar draws
+/// it where no navigation does: its glyph, or private mode's in the accent.
+fn app_menu_button(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
+    use crate::widgets::hamburger_menu::HamburgerMenu;
+    let size = Size::new(SMALL_BUTTON, SMALL_BUTTON);
+    let open = bar.hamburger_open;
+    let (icon, color) = if bar.private_mode {
+        ("assets/icons/hat-glasses.svg", theme::accent())
+    } else {
+        ("assets/icons/menu.svg", theme::fg2())
+    };
+    let trigger = HamburgerMenu::new(
+        widgets::player_bar::app_menu_message,
+        |open| PlayerBarMessage::SetOpenMenu(open.then_some(OpenMenu::Hamburger)),
+        open,
+        bar.is_light_mode,
+    )
+    .close_to_tray(bar.show_close_to_tray)
+    .private_mode(bar.private_mode)
+    .bare()
+    .chassis(size.width, size.height);
+    menu_button(menu_face(icon, size, color, open), trigger.boxed(), size)
+}
+
 fn song_row(
     data: &CoverCardData<'_>,
     compact: bool,
+    narrow: bool,
     m: Metrics,
 ) -> Element<'static, PlayerBarMessage> {
     let bar = data.bar;
@@ -450,24 +543,14 @@ fn song_row(
             PlayerBarMessage::StripContextAction(StripContextEntry::ToggleStar),
         )
     });
-    // A narrow button for the kebab: its dots sit in the middle of the
-    // glyph's box, so a full-width button left them short of the right edge
-    // the times and the volume slider end on.
-    let menu = icon_button_sized(
-        "assets/icons/ellipsis-vertical.svg",
-        Size::new(KEBAB_WIDTH, SMALL_BUTTON),
-        SMALL_ICON,
-        theme::fg2(),
-        false,
-        PlayerBarMessage::SetOpenMenu(Some(OpenMenu::Context {
-            id: ContextMenuId::PlayerBar,
-            position: data.menu_at,
-        })),
-    );
+    // Where the bar would carry the app menu (no navigation draws it), the
+    // card carries it in the bar's place, or it is out of reach.
+    let app_menu = bar.layout.app_menu.then(|| app_menu_button(bar));
     iced::widget::Row::<Element<'static, PlayerBarMessage>>::new()
         .push(lines.boxed())
         .extend(heart)
-        .push(menu)
+        .extend(app_menu)
+        .push(modes_menu(bar, narrow))
         .spacing(4)
         .align_y(Alignment::Center)
         .height(Length::Fixed(m.song_row))
@@ -607,6 +690,7 @@ fn seek_row(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
 fn transport_row(
     bar: &PlayerBarViewData,
     compact: bool,
+    narrow: bool,
     m: Metrics,
 ) -> Element<'static, PlayerBarMessage> {
     let repeat_icon = if bar.is_repeat_queue_mode {
@@ -615,8 +699,9 @@ fn transport_row(
         "assets/icons/repeat-1.svg"
     };
     // A station has no queue to shuffle or repeat: the toggles go, and the
-    // Fill sides keep the transport centred.
-    let modes: Element<'static, PlayerBarMessage> = if bar.is_radio {
+    // Fill sides keep the transport centred. A narrow card has them in its
+    // ellipsis menu.
+    let modes: Element<'static, PlayerBarMessage> = if bar.is_radio || narrow {
         Space::new().boxed()
     } else {
         row![
@@ -706,13 +791,14 @@ fn transport_row(
 /// The card, `data.size` big.
 pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarMessage> {
     let compact = data.cover_width < COMPACT_COVER_WIDTH;
+    let narrow = data.cover_width < NARROW_COVER_WIDTH;
     let m = Metrics::for_cover(data.cover_width);
     let padding = card_padding(data.cover_width);
     let content = container(
         column![
-            song_row(&data, compact, m),
+            song_row(&data, compact, narrow, m),
             container(seek_row(data.bar)).padding([0.0, BUTTON_INSET]),
-            transport_row(data.bar, compact, m),
+            transport_row(data.bar, compact, narrow, m),
         ]
         .spacing(m.row_gap),
     )
@@ -730,6 +816,8 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
 
 #[cfg(test)]
 mod tests {
+    use iced::Point;
+
     use super::*;
 
     #[test]
