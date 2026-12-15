@@ -6,6 +6,19 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- Over the Cover, a new Player Bar setting, moves the player bar from its dock onto a cover on screen.
+- The bar can sit over the Queue's cover or over a Now Playing, Browsing Art, Visualizer or Lyrics pane.
+- With Over the Cover on, the bar slides over the cover when you point at it or press a playback key.
+- The bar over a cover slides away once the pointer rests on the cover or leaves it.
+- With the cover pane behind a tab or too narrow, the bar waits below the bottom edge and comes up when you point there.
+- Over a Browsing Art pane following a library view, the bar comes down from the pane's top edge.
+- A Standard bar over a cover carries the metadata strip above its controls unless a Metadata Strip pane or the top bar shows it.
+- A Player Bar pane gives its room to its neighbours while the bar is over a cover.
+- On the cover the bar sits on, the Theater Mode icon shows above the bar and hides with it.
+- The player bar's right-click menu has a row to turn Over the Cover on or off.
+- The cover the bar sits on, or would sit on, lists the same row in its right-click menu.
+- `nokkvi status` reports where the player bar is: docked, over a cover, or at the bottom edge.
+
 ### Changed
 
 - Holding a key acts once, except list movement, seeking, rating, zoom, moving a track and the Settings arrows, which keep repeating.
