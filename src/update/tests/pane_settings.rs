@@ -731,24 +731,28 @@ fn now_playings_reset_gives_the_pane_its_layers_back() {
 
 /// The Over the Cover rows alone have a default, so a menu listing only
 /// them (the cover hidden, the visualizer in a pane of its own) still ends
-/// with Reset to Defaults.
+/// with Reset to Defaults. The panes are narrower than the lifted bar, so
+/// no Player Bar row (a default of its own) is listed beside the layer's.
 #[test]
 fn now_playing_lists_the_reset_with_only_its_lyrics_row() {
     let _theme = ThemeGuard::take();
     crate::theme::set_artwork_cover(ArtworkCover::HideEverywhere);
-    let app = app_showing("row(50, main, col(50, now-playing, visualizer))");
+    let mut app = app_showing("row(80, main, col(50, now-playing, visualizer))");
+    let _ = app.handle_window_resized(1920.0, 1080.0);
+    let _ = app.settle_pane_layout();
+    assert_eq!(app.bar_would_host(), None);
     assert_eq!(
         app.pane_menu_settings(PanelKind::NowPlaying),
-        [
-            PaneSetting::PaneLayer(PanelKind::NowPlaying, PlayingLayer::Lyrics),
-            PaneSetting::BarOverCover
-        ]
+        [PaneSetting::PaneLayer(
+            PanelKind::NowPlaying,
+            PlayingLayer::Lyrics
+        )]
     );
     assert_eq!(
         lines(&app.playing_panel_menu(PlayingSurface::NowPlaying, false)),
         menu(&[
             &text(&["Enter Theater Mode"]),
-            &np_over_the_cover(Some(true), None),
+            &text(&["---", "# Over the Cover", "[x] Lyrics"]),
             &text(&["---", RESET]),
         ])
     );

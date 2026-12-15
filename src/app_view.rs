@@ -1078,6 +1078,9 @@ impl Nokkvi {
         let mut panel_bar: Option<Element<'_, Message>> = None;
         let (docked_bar, lifted_bar) = match lifted_box {
             Some(_) => (None, Some(player_bar)),
+            // Lifted but withheld in the editor: drawn in neither place (its
+            // dock keeps no room for it).
+            None if self.bar_withheld() => (None, None),
             None => (Some(player_bar), None),
         };
         let bars = [

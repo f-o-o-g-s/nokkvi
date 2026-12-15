@@ -114,6 +114,10 @@ pub struct LiftedBarState {
     /// over a cover (`false`) at the last settle; `None` while docked. A
     /// move between the two shows where the bar went, as the lift does.
     pub last_floating: Option<bool>,
+    /// Where the pointer was at its last move over the window; `None` once
+    /// it left. A bar that slides in under a pointer that stopped there is
+    /// under it, though no move says so (`bar_over_cover::tick`).
+    pub pointer: Option<iced::Point>,
 }
 
 /// What the lifted bar's controls show: the transport, the modes and the
@@ -145,6 +149,7 @@ impl Default for LiftedBarState {
             face: None,
             last_box: None,
             last_floating: None,
+            pointer: None,
         }
     }
 }

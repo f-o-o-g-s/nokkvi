@@ -215,7 +215,7 @@ pub(crate) enum SideNavPlace {
 
 /// The least height of a Track Info pane: its three lines and the format
 /// at their smallest.
-const TRACK_INFO_MIN_HEIGHT: f32 = 72.0;
+pub(crate) const TRACK_INFO_MIN_HEIGHT: f32 = 72.0;
 /// How thick a split's hairline is.
 pub(crate) const PANE_LINE: f32 = 1.0;
 /// How far into the gap between two panes the hairline sits: a whole pixel,
@@ -512,14 +512,25 @@ impl Nokkvi {
             pane_grid::Node::Pane(pane) => self.pane_min_size(*pane, editor),
             pane_grid::Node::Split { id, axis, a, b, .. } => {
                 // A Player Bar pane that steps aside for the lifted bar
-                // asks for nothing either.
+                // asks for nothing, but the split still lays its gap out
+                // (`fit_node` gives the other side the length less the gap),
+                // so the split asks for that: a short pane beside it (the
+                // owner's Metadata Strip) keeps its whole minimum.
                 if !editor {
                     let aside = |side: &pane_grid::Node| matches!(side, pane_grid::Node::Pane(pane) if self.bar_pane_steps_aside(*pane));
-                    if aside(a) {
-                        return self.node_min_size(b, editor);
-                    }
-                    if aside(b) {
-                        return self.node_min_size(a, editor);
+                    let kept = if aside(a) {
+                        Some(b)
+                    } else if aside(b) {
+                        Some(a)
+                    } else {
+                        None
+                    };
+                    if let Some(kept) = kept {
+                        let kept = self.node_min_size(kept, editor);
+                        return match axis {
+                            Axis::Vertical => Size::new(kept.width + PANE_SPACING, kept.height),
+                            Axis::Horizontal => Size::new(kept.width, kept.height + PANE_SPACING),
+                        };
                     }
                 }
                 // A side that steps aside when it has no room asks for
@@ -752,6 +763,27 @@ impl Nokkvi {
                 ..
             } => {
                 let lock = self.layout.fixed.get(id).copied();
+                // A Player Bar pane stepping aside for the lifted bar asks
+                // for nothing but its split's gap, which is still laid out
+                // (`node_min_size`).
+                if !editor {
+                    let aside = |side: &pane_grid::Node| matches!(side, pane_grid::Node::Pane(pane) if self.bar_pane_steps_aside(*pane));
+                    let rest = if aside(a) {
+                        Some(b)
+                    } else if aside(b) {
+                        Some(a)
+                    } else {
+                        None
+                    };
+                    if let Some(rest) = rest {
+                        let room = self.square_neighbour_room(rest, axis, editor);
+                        return if *split_axis == axis {
+                            room + PANE_SPACING
+                        } else {
+                            room
+                        };
+                    }
+                }
                 // A square side of its own that may step aside asks for
                 // nothing here either (`node_min_size`).
                 if !editor
@@ -2498,6 +2530,17 @@ impl Nokkvi {
                     .get(&event.split)
                     .is_some_and(|side| side.is_square())
                 {
+                    return Task::none();
+                }
+                // Nor beside a Player Bar pane stepping aside for the lifted
+                // bar (Over the Cover): it moves nothing now, and a saved
+                // drag would bring the pane back at that share.
+                if self.layout.collapsed.iter().any(|&pane| {
+                    self.bar_pane_steps_aside(pane)
+                        && self
+                            .pane_parent_split(pane)
+                            .is_some_and(|(split, ..)| split == event.split)
+                }) {
                     return Task::none();
                 }
                 // Where the user put the divider is the split's intent; the

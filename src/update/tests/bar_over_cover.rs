@@ -27,6 +27,7 @@ struct BarGuard {
     lock: parking_lot::MutexGuard<'static, ()>,
     strip_mode: nokkvi_data::types::player_settings::TrackInfoDisplay,
     bar_style: nokkvi_data::types::player_settings::PlayerBarStyle,
+    cover_fit: nokkvi_data::types::player_settings::CoverPaneFit,
 }
 
 impl BarGuard {
@@ -39,6 +40,7 @@ impl BarGuard {
             lock,
             strip_mode: crate::theme::track_info_display(),
             bar_style: crate::theme::player_bar_style(),
+            cover_fit: crate::theme::cover_pane_fit(),
         }
     }
 }
@@ -47,6 +49,7 @@ impl Drop for BarGuard {
     fn drop(&mut self) {
         crate::theme::set_track_info_display(self.strip_mode);
         crate::theme::set_player_bar_style(self.bar_style);
+        crate::theme::set_cover_pane_fit(self.cover_fit);
         crate::theme::set_bar_lifted(false);
         crate::theme::set_artwork_column_mode(ArtworkColumnMode::Auto);
         // No test here puts a strip or seek bar pane on screen; should one,
@@ -405,6 +408,82 @@ fn a_player_bar_pane_steps_aside_while_the_bar_is_lifted() {
     );
 }
 
+/// The owner's layout puts the Player Bar pane under a short pane (their
+/// Metadata Strip; a Track Info pane here, whose minimum is the same kind of
+/// fixed height and sets no global flag). The bar's pane asks for no room,
+/// but the split's gap is still laid out, so the split asks for it: the
+/// short pane keeps its whole minimum (it lost the gap's 4 px).
+#[test]
+fn the_pane_beside_a_stepped_aside_bar_pane_keeps_its_minimum() {
+    let _guard = BarGuard::take();
+    let app = app(
+        View::Queue,
+        "row(40, main, col(98.8, browsing-art, col(99, track-info, player-bar)))",
+        true,
+    );
+    let bar_pane = app.layout.pane_of(PanelKind::PlayerBar).expect("held");
+    assert!(app.layout.collapsed.contains(&bar_pane));
+    let info = app.layout.pane_of(PanelKind::TrackInfo).expect("held");
+    let regions = app.layout.regions(app.layout_grid_size());
+    let height = regions.get(&info).expect("drawn").height;
+    assert_eq!(height, crate::update::layout::TRACK_INFO_MIN_HEIGHT);
+}
+
+/// The divider beside a stepped-aside bar pane moves nothing now, and a
+/// drag on its 4 px gap would be saved: the pane would come back at the
+/// dragged share once the setting is off. It is not the user's to drag,
+/// like a square's.
+#[test]
+fn the_divider_beside_a_stepped_aside_bar_pane_does_not_drag() {
+    use iced::widget::pane_grid::ResizeEvent;
+    let _guard = BarGuard::take();
+    let mut app = app(View::Queue, ART_OVER_BAR_PANE, true);
+    let bar_pane = app.layout.pane_of(PanelKind::PlayerBar).expect("held");
+    assert!(app.layout.collapsed.contains(&bar_pane));
+    let (split, ..) = app.pane_parent_split(bar_pane).expect("in a split");
+    let before = app.layout.intent.get(&split).copied();
+    let _ = app.handle_layout(LayoutMessage::Resized(ResizeEvent { split, ratio: 0.5 }));
+    assert_eq!(app.layout.intent.get(&split).copied(), before);
+
+    // Docked, the divider is the user's again.
+    app.settings.player_bar_over_cover = false;
+    let _ = app.settle_pane_layout();
+    let (split, ..) = app.pane_parent_split(bar_pane).expect("in a split");
+    let _ = app.handle_layout(LayoutMessage::Resized(ResizeEvent { split, ratio: 0.5 }));
+    assert_eq!(app.layout.intent.get(&split).copied(), Some(0.5));
+}
+
+/// A square cover asks whether its neighbour has room; a Player Bar pane
+/// stepping aside in that neighbour asks for none (but its split's gap,
+/// which is still laid out), or the square steps aside too early and the
+/// bar floats where it could sit on the cover.
+#[test]
+fn a_square_cover_keeps_its_room_beside_a_stepped_aside_bar_pane() {
+    let _guard = BarGuard::take();
+    let mut app = app(
+        View::Queue,
+        "col(square, now-playing, col(10, player-bar, main))",
+        true,
+    );
+    // Leave the list exactly its least height plus the gap under the square.
+    let need = crate::update::layout::SQUARE_LIST_MIN_HEIGHT + 2.0 * crate::state::PANE_SPACING;
+    let _ = app.handle_window_resized(1000.0, 1400.0);
+    let _ = app.settle_pane_layout();
+    let grid = app.layout_grid_size();
+    let height = 1400.0 - (grid.height - grid.width - need);
+    let _ = app.handle_window_resized(1000.0, height);
+    let _ = app.settle_pane_layout();
+    let grid = app.layout_grid_size();
+    assert!((grid.height - grid.width - need).abs() < 0.5, "{grid:?}");
+
+    let np = app.layout.pane_of(PanelKind::NowPlaying).expect("held");
+    assert!(
+        !app.layout.collapsed.contains(&np),
+        "the cover keeps its room"
+    );
+    assert_eq!(app.bar_place(), host_pane(&app, PanelKind::NowPlaying));
+}
+
 #[test]
 fn a_player_bar_pane_carrying_the_navigation_stays_on_screen() {
     let _guard = BarGuard::take();
@@ -514,6 +593,7 @@ mod motion {
     use std::time::{Duration, Instant};
 
     use iced::Point;
+    use nokkvi_data::types::pane_layout::Chrome;
 
     use super::{BarGuard, NOW_PLAYING_BESIDE, app};
     use crate::{
@@ -623,6 +703,36 @@ mod motion {
         ));
         let _ = app.settle_pane_layout();
         assert!(!app.lifted_bar.bar_hovered);
+    }
+
+    /// The pointer moves onto the bar's place while it is still down and
+    /// stops there: once the bar has slid in under it, the pointer is on the
+    /// bar and holds it, though no move says so. A pointer parked there long
+    /// before (a key brought the bar up) does not.
+    #[test]
+    fn a_bar_sliding_in_under_a_stopped_pointer_is_hovered() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let (host, _) = app.lifted_bar_box().expect("lifted");
+        let spot = Point::new(host.center_x(), host.y + host.height - 20.0);
+        app.lifted_bar_pointer(spot);
+        assert!(!app.lifted_bar.bar_hovered, "down: not on it yet");
+        let now = Instant::now();
+        tick(&mut app, now);
+        tick(&mut app, now + SLIDE_DURATION * 2);
+        assert!(app.lifted_bar.bar_hovered);
+        assert!(app.lifted_bar_target(now + HIDE_DELAY * 2), "held");
+
+        // Parked there: a key brings the bar up, and it goes again.
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        app.lifted_bar_pointer(spot);
+        app.lifted_bar.release();
+        app.stamp_lifted_bar_activity();
+        let now = Instant::now();
+        tick(&mut app, now);
+        tick(&mut app, now + SLIDE_DURATION * 2);
+        assert!(!app.lifted_bar.bar_hovered);
+        assert!(!app.lifted_bar_target(now + HIDE_DELAY + EPS));
     }
 
     #[test]
@@ -840,6 +950,94 @@ mod motion {
         assert!(app.lifted_bar_target(Instant::now() + HIDE_DELAY * 4));
     }
 
+    /// The preview is a bar ON a cover: a floating bar has no cover to
+    /// preview, and forced up it would sit opaque over the bottom of the
+    /// panes being arranged. It comes and goes as outside the editor.
+    #[test]
+    fn the_editor_previews_only_a_bar_over_a_cover() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Queue, "row(60, main, tabs(*albums, now-playing))");
+        let _ = app.update(Message::Layout(
+            crate::app_message::LayoutMessage::ToggleEdit,
+        ));
+        let _ = app.settle_pane_layout();
+        assert!(app.layout.editing);
+        assert_eq!(app.bar_place(), BarPlace::Floating);
+        assert!(!app.lifted_bar_target(Instant::now() + HIDE_DELAY * 4));
+        // Its catch strip still brings it up.
+        let (rect, _) = app.lifted_bar_box().expect("floating");
+        app.lifted_bar_pointer(Point::new(rect.center_x(), rect.y + rect.height - 2.0));
+        assert!(app.lifted_bar_target(Instant::now()));
+    }
+
+    /// While the editor holds a pane by its title bar, carries a bar, or a
+    /// pane's body is a panel picker (choosing another panel, adding a
+    /// tab), the bar is withheld: drawn neither on its cover (it would cover
+    /// the drop and the choices) nor in its dock (it would sit over the
+    /// grid, which keeps no room for it). The lift itself holds.
+    #[test]
+    fn the_editor_withholds_the_bar_while_a_pane_is_held_or_a_picker_is_open() {
+        use crate::state::Carried;
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let _ = app.update(Message::Layout(
+            crate::app_message::LayoutMessage::ToggleEdit,
+        ));
+        let _ = app.settle_pane_layout();
+        assert!(app.lifted_bar_box().is_some(), "the preview");
+        assert!(!app.bar_withheld());
+        let pane = app
+            .layout
+            .pane_of(super::PanelKind::NowPlaying)
+            .expect("held");
+        let main = app.layout.pane_of(super::PanelKind::Main).expect("held");
+
+        type Edit = fn(&mut crate::state::LayoutState, iced::widget::pane_grid::Pane);
+        // (what, the edit, whether it withholds the bar when it is on
+        // another pane than the cover): a held pane or a carried bar can drop
+        // on the cover; a picker is covered only on the cover itself.
+        let edits: [(&str, Edit, bool); 4] = [
+            (
+                "a pane held",
+                |layout, pane| layout.dragging = Some(pane),
+                true,
+            ),
+            (
+                "another panel chosen",
+                |layout, pane| layout.choosing_panel = Some(pane),
+                false,
+            ),
+            (
+                "a tab added",
+                |layout, pane| layout.adding_tab = Some(pane),
+                false,
+            ),
+            (
+                "a bar carried",
+                |layout, _| layout.carrying = Some(Carried::Bar(Chrome::NavBar)),
+                true,
+            ),
+        ];
+        for (what, edit, elsewhere) in edits {
+            for (on, withheld) in [(pane, true), (main, elsewhere)] {
+                edit(&mut app.layout, on);
+                assert_eq!(app.bar_withheld(), withheld, "{what}");
+                assert_eq!(app.lifted_bar_box().is_none(), withheld, "{what}");
+                assert_ne!(app.bar_place(), BarPlace::Docked, "{what}: still lifted");
+                app.layout.dragging = None;
+                app.layout.choosing_panel = None;
+                app.layout.adding_tab = None;
+                app.layout.carrying = None;
+                assert!(!app.bar_withheld());
+            }
+        }
+        // Outside the editor nothing withholds it.
+        app.layout.editing = false;
+        app.layout.dragging = Some(pane);
+        assert!(!app.bar_withheld());
+        assert!(app.lifted_bar_box().is_some());
+    }
+
     #[test]
     fn it_slides_once_and_asks_for_frames_only_while_moving() {
         let _guard = BarGuard::take();
@@ -863,6 +1061,10 @@ mod motion {
     #[test]
     fn the_theater_corner_rides_above_the_bar_and_goes_with_it() {
         let _guard = BarGuard::take();
+        // The cover fills the pane, so its corner is the pane's.
+        crate::theme::set_cover_pane_fit(
+            nokkvi_data::types::player_settings::CoverPaneFit::Stretch,
+        );
         let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
         // Down, the bar would slide in over the corner the icon sits in on
         // the next move, and a click meant for the icon would land on the
@@ -891,6 +1093,55 @@ mod motion {
         assert_eq!(
             app.theater_corner_rise_on(super::PanelKind::NowPlaying),
             Some(0.0)
+        );
+    }
+
+    /// A Native cover is a centred square: in a pane taller than wide it
+    /// ends above the pane's bottom, and the icon sits on ITS corner. A bar
+    /// that never reaches that corner leaves the icon where it is; one that
+    /// does pushes it up only by the part that overlaps.
+    #[test]
+    fn the_theater_corner_rises_only_where_the_bar_reaches_the_cover() {
+        use nokkvi_data::types::player_settings::CoverPaneFit;
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Native);
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let (host, _) = app.lifted_bar_box().expect("lifted");
+        let bar = crate::widgets::player_bar::player_bar_height();
+        let gap = (host.height - host.width.min(host.height)) / 2.0;
+        assert!(gap > bar, "a tall pane: {host:?}");
+        let np = super::PanelKind::NowPlaying;
+        assert_eq!(app.theater_corner_rise_on(np), Some(0.0), "down");
+        app.lifted_bar.chrome = crate::state::ChromeMotion::Shown {
+            since: Instant::now() - SLIDE_DURATION * 4,
+            from: 0.0,
+        };
+        assert_eq!(
+            app.theater_corner_rise_on(np),
+            Some(0.0),
+            "up, below the cover"
+        );
+
+        // A pane just taller than wide: the square ends 20 px above the
+        // bottom, so the bar covers its corner by its height less 20.
+        let width = host.width;
+        let _ = app.handle_window_resized(1920.0, width + 40.0 + (1080.0 - host.height));
+        let _ = app.settle_pane_layout();
+        let (host, _) = app.lifted_bar_box().expect("lifted");
+        let gap = (host.height - host.width.min(host.height)) / 2.0;
+        assert!(gap > 0.0 && gap < bar, "{gap}");
+        let rise = app
+            .theater_corner_rise_on(np)
+            .expect("shown while the bar is up");
+        assert!((rise - (bar - gap)).abs() < 0.5, "{rise} vs {}", bar - gap);
+        app.lifted_bar.chrome = crate::state::ChromeMotion::Hidden {
+            since: Instant::now() - SLIDE_DURATION * 4,
+            from: 0.0,
+        };
+        assert_eq!(
+            app.theater_corner_rise_on(np),
+            None,
+            "down, it would cover the icon"
         );
     }
 
@@ -972,6 +1223,63 @@ mod motion {
         assert!(app.lifted_bar.pointer_until.is_none());
         assert!(app.lifted_bar.item.is_none());
         assert!(!app.lifted_bar.chrome.is_shown());
+        assert!(!app.lifted_bar_target(Instant::now()), "nothing holds it");
+        // On the login screen the bar docks, its record and the theme's
+        // flag with it, and no motion asks for frames.
+        app.screen = crate::Screen::Login;
+        let _ = app.settle_pane_layout();
+        assert_eq!(app.bar_place(), BarPlace::Docked);
+        assert!(!crate::theme::bar_lifted());
+        assert!(!app.lifted_bar_in_motion(Instant::now()));
+    }
+
+    /// The pointer reaches the bar through the root's own routes: the
+    /// window's cursor stream and the window's cursor-left event.
+    #[test]
+    fn the_cursor_stream_and_leaving_the_window_reach_it() {
+        use crate::app_message::CrossPaneDragMessage;
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Moved(
+            host_centre(&app),
+        )));
+        let now = Instant::now();
+        assert!(app.lifted_bar_target(now), "a move over the cover");
+        assert!(app.lifted_bar_target(now + LEAVE_DELAY + EPS), "held 2.5 s");
+        let _ = app.update(Message::CursorLeftWindow);
+        assert!(
+            !app.lifted_bar_target(Instant::now() + LEAVE_DELAY + EPS),
+            "gone soon after the pointer leaves the window"
+        );
+    }
+
+    /// The app menu holds the bar only while the bar carries it (Navigation
+    /// Layout None), and the strip's menu only while the bar carries the
+    /// strip: both menus are shared with other bars.
+    #[test]
+    fn the_app_menu_and_the_strip_menu_hold_it_only_from_the_bar() {
+        use nokkvi_data::types::player_settings::{NavLayout, TrackInfoDisplay};
+        let _guard = BarGuard::take();
+        let nav = crate::theme::nav_layout();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        app.open_menu = Some(OpenMenu::Hamburger);
+        crate::theme::set_nav_layout(NavLayout::None);
+        let none = (app.bar_has_app_menu(), app.bar_menu_open());
+        crate::theme::set_nav_layout(NavLayout::Top);
+        let top = (app.bar_has_app_menu(), app.bar_menu_open());
+        crate::theme::set_nav_layout(nav);
+        assert_eq!(none, (true, true), "the bar carries the app menu");
+        assert_eq!(top, (false, false), "the top bar's app menu");
+
+        app.open_menu = Some(OpenMenu::Context {
+            id: ContextMenuId::Strip,
+            position: Point::ORIGIN,
+        });
+        crate::theme::set_track_info_display(TrackInfoDisplay::PlayerBar);
+        assert!(crate::theme::player_bar_strip_edge().is_some());
+        assert!(app.bar_menu_open(), "the strip on the bar");
+        crate::theme::set_track_info_display(TrackInfoDisplay::TopBar);
+        assert!(!app.bar_menu_open(), "the strip in the top chrome");
     }
 }
 

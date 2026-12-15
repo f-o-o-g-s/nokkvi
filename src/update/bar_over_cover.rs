@@ -257,14 +257,41 @@ impl Nokkvi {
         }
     }
 
+    /// Whether the lifted bar is drawn nowhere for now: in the layout
+    /// editor while a pane is held by its title bar or a bar by its handle
+    /// (either can drop on the cover), or while the cover's own body is a
+    /// panel picker (choosing another panel, adding a tab). The bar's
+    /// preview would cover the drop and the choices, and its dock keeps no
+    /// room for it (the lift holds: `bar_place` is structural), so the view
+    /// draws it in neither place. A picker on another pane leaves the
+    /// preview on its cover.
+    pub(crate) fn bar_withheld(&self) -> bool {
+        if !self.layout.editing {
+            return false;
+        }
+        let place = self.bar_place();
+        if place == BarPlace::Docked {
+            return false;
+        }
+        if self.lifted_pane().is_some() || self.layout.carrying.is_some() {
+            return true;
+        }
+        let picking = |pane: Option<Pane>| match place {
+            BarPlace::OverCover(BarHost::Pane(host, _)) => pane == Some(host),
+            // No cover to cover: the floating bar shows only when brought
+            // up, as outside the editor.
+            BarPlace::OverCover(BarHost::QueueArtwork) | BarPlace::Floating | BarPlace::Docked => {
+                false
+            }
+        };
+        picking(self.layout.choosing_panel) || picking(self.layout.adding_tab)
+    }
+
     /// Where the lifted bar is drawn right now, and on which edge of that
-    /// box; `None` while the bar is docked, and in the layout editor while a
-    /// pane is held by its title bar or its body is a panel picker (the
-    /// bar's preview would cover the drop and the choices).
+    /// box; `None` while the bar is docked or withheld
+    /// ([`Self::bar_withheld`]).
     pub(crate) fn lifted_bar_box(&self) -> Option<(Rectangle, LiftEdge)> {
-        if self.layout.editing
-            && (self.lifted_pane().is_some() || self.layout.choosing_panel.is_some())
-        {
+        if self.bar_withheld() {
             return None;
         }
         match self.bar_place() {
@@ -391,15 +418,34 @@ pub(crate) fn tick(app: &mut Nokkvi, now: Instant) {
     }
     let target = app.lifted_bar_target(now);
     app.lifted_bar.steer(target, now);
+    // The pointer brought the bar up (its hold from a move still runs) and
+    // stopped where the bar slid in: it is on the bar now, and holds it as
+    // a move there would. A pointer parked long before (a key brought the
+    // bar up) is no aim at the bar and does not.
+    if !app.lifted_bar.bar_hovered
+        && app.lifted_bar.chrome.is_shown()
+        && app
+            .lifted_bar
+            .pointer_until
+            .is_some_and(|until| until > now)
+        && let Some(pointer) = app.lifted_bar.pointer
+        && app
+            .lifted_bar_rect(now)
+            .is_some_and(|bar| bar.contains(pointer))
+    {
+        app.lifted_bar.bar_hovered = true;
+    }
 }
 
 impl Nokkvi {
-    /// Whether the lifted bar should be on screen at `now`: always in the
-    /// layout editor (its preview); otherwise while the window has focus and
-    /// the pointer is on the bar, a menu FROM the bar is open, or an action
-    /// or the pointer still holds it ([`LiftedBarState::held`]).
+    /// Whether the lifted bar should be on screen at `now`: always over a
+    /// cover in the layout editor (its preview; a floating bar has no cover
+    /// to preview, and forced up it would sit over the bottom of the panes
+    /// being arranged); otherwise while the window has focus and the pointer
+    /// is on the bar, a menu FROM the bar is open, or an action or the
+    /// pointer still holds it ([`LiftedBarState::held`]).
     pub(crate) fn lifted_bar_target(&self, now: Instant) -> bool {
-        if self.layout.editing {
+        if self.layout.editing && matches!(self.bar_place(), BarPlace::OverCover(_)) {
             return true;
         }
         self.window.focused
@@ -451,15 +497,49 @@ impl Nokkvi {
     /// there: left in the corner, it would sit where the bar slides in on
     /// the next move, so a click aimed at it would land on the bar's volume
     /// or kebab (seen live). It comes back with the bar, already above it.
+    ///
+    /// The icon sits on the COVER's corner: a Native cover is a centred
+    /// `min(w, h)` square, which in a host taller than wide ends
+    /// [`Self::cover_gap_below`] above the host's bottom. A bar that never
+    /// reaches that corner leaves the icon in it; one that does pushes it up
+    /// by the part that overlaps.
     pub(crate) fn theater_corner_rise(&self, host: BarHost) -> Option<f32> {
         if self.bar_place() != BarPlace::OverCover(host)
             || self.lifted_bar_edge(host) != LiftEdge::Bottom
         {
             return Some(0.0);
         }
+        let gap = self.cover_gap_below(host);
+        if gap >= crate::widgets::player_bar::player_bar_height() {
+            return Some(0.0);
+        }
         self.lifted_bar_rect(Instant::now())
             .map(|bar| bar.height)
-            .filter(|rise| *rise > 0.0)
+            .filter(|shown| *shown > 0.0)
+            .map(|shown| (shown - gap).max(0.0))
+    }
+
+    /// How far above the host's bottom edge its cover ends: the band under a
+    /// Native cover's centred square in a host taller than wide; 0 for a
+    /// cover that fills the host (Crop / Stretch, a stretched column) and
+    /// for the hosts that draw no cover.
+    fn cover_gap_below(&self, host: BarHost) -> f32 {
+        use crate::widgets::base_slot_list_layout::PanelShape;
+        let shape = match host {
+            BarHost::Pane(_, PanelKind::NowPlaying) => {
+                self.playing_panel_shape(crate::update::layout::PlayingSurface::NowPlaying)
+            }
+            BarHost::Pane(_, PanelKind::Artwork) => {
+                self.playing_panel_shape(crate::update::layout::PlayingSurface::Artwork)
+            }
+            BarHost::Pane(..) => return 0.0,
+            BarHost::QueueArtwork => PanelShape::FollowColumnMode,
+        };
+        if shape.fills() {
+            return 0.0;
+        }
+        let rect = self.lifted_bar_host_rect(host);
+        ((rect.height - rect.width.min(rect.height)) / 2.0).max(0.0)
     }
 
     /// [`Self::theater_corner_rise`] for the pane showing `kind`.
@@ -475,6 +555,7 @@ impl Nokkvi {
     /// leaving the cover cuts that to [`LEAVE_DELAY`]. Floating, the catch
     /// strip and the bar hold it [`LEAVE_DELAY`]. On the bar it holds.
     pub(crate) fn lifted_bar_pointer(&mut self, position: Point) {
+        self.lifted_bar.pointer = Some(position);
         if !self.layout.bar_lifted {
             self.lifted_bar.bar_hovered = false;
             return;
@@ -507,6 +588,7 @@ impl Nokkvi {
 
     /// The pointer left the window: the bar is not under it any more.
     pub(crate) fn lifted_bar_pointer_left(&mut self) {
+        self.lifted_bar.pointer = None;
         self.lifted_bar.bar_hovered = false;
         self.lifted_bar.cut_pointer(Instant::now(), LEAVE_DELAY);
     }
