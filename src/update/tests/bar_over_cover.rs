@@ -1603,6 +1603,57 @@ mod menus {
         // A library view: no host.
         assert_eq!(app(View::Albums, "main", true).bar_would_host(), None);
     }
+
+    /// The classic Queue column lists the style after its Over the Cover row
+    /// while the setting is on, in the cover panes' words and ticks, and a
+    /// pick writes it through the panes' path.
+    #[test]
+    fn the_classic_queue_cover_lists_the_style_and_a_pick_writes_it() {
+        use nokkvi_data::types::player_settings::OverCoverStyle;
+
+        use crate::views::QueueMessage;
+        let _guard = BarGuard::take();
+        let rows = |now| {
+            let rows = crate::update::pane_settings::bar_over_cover_style_rows(now, |_| {
+                crate::app_message::Message::NoOp
+            });
+            super::super::pane_settings::lines(&rows)
+        };
+        assert_eq!(
+            rows("Bar"),
+            ["---", "# Over the Cover Style", "[ ] Card", "[x] Bar"]
+        );
+        // The pane's group, in the same words.
+        let card = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, true);
+        let pane = rows_of(&card, PanelKind::NowPlaying);
+        let at = pane
+            .iter()
+            .position(|row| row == "# Over the Cover Style")
+            .expect("the pane's style group");
+        assert_eq!(pane[at..at + 3], rows("Card")[1..]);
+
+        // The column lists it while it is the host and the setting is on.
+        let mut app = app(View::Queue, "main", true);
+        assert!(app.queue_column_lists_bar_over_cover());
+        assert_eq!(
+            app.settings.player_bar_over_cover_style,
+            OverCoverStyle::Bar
+        );
+        // A pick takes the panes' write path (which closes the menu first;
+        // the write itself needs a backend, `pane_settings`' tests).
+        app.open_menu = Some(crate::app_message::OpenMenu::Context {
+            id: crate::app_message::ContextMenuId::ArtworkPanel(View::Queue),
+            position: iced::Point::ORIGIN,
+        });
+        let _ = app.update(crate::app_message::Message::Queue(
+            QueueMessage::SetBarOverCoverStyle("Card"),
+        ));
+        assert_eq!(app.open_menu, None);
+    }
+
+    fn rows_of(app: &crate::Nokkvi, panel: PanelKind) -> Vec<String> {
+        rows(app, panel)
+    }
 }
 
 // ============================================================================
@@ -1760,6 +1811,172 @@ mod card {
         let body = app.pane_body_rect(pane);
         assert!(body.height < 200.0, "{body:?}");
         assert_eq!(app.bar_place(), BarPlace::Floating);
+    }
+
+    /// With the setting off, the menus' door in names the cover the style in
+    /// force would take once it is on: the card's rule for the Card style
+    /// (a ~480 px cover the bar passes over).
+    #[test]
+    fn with_the_setting_off_the_door_in_follows_the_style() {
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Native);
+        let spec = "row(75, main, now-playing)";
+        let app = card_app(View::Albums, spec, false);
+        assert_eq!(app.bar_place(), BarPlace::Docked);
+        assert!(app.panel_could_host_bar(PanelKind::NowPlaying));
+        assert_eq!(
+            card_app(View::Albums, spec, true).bar_place(),
+            host_pane(&app, PanelKind::NowPlaying)
+        );
+        // The Bar style keeps the bar's rule.
+        assert!(!super::app(View::Albums, spec, false).panel_could_host_bar(PanelKind::NowPlaying));
+    }
+
+    /// A short wide cover (a strip along the window's bottom) hosts the
+    /// compact card with tighter gutters, inside the cover, where the full
+    /// card with its usual gutters would have floated over the strip and
+    /// the list above it.
+    #[test]
+    fn a_short_wide_cover_hosts_the_compact_card_inside_it() {
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
+        let mut app = quiet(View::Albums, "col(84, main, now-playing)");
+        let cover = place(&app).area;
+        assert!(cover.height < 200.0 && cover.width > 1000.0, "{cover:?}");
+        assert_eq!(app.bar_place(), host_pane(&app, PanelKind::NowPlaying));
+        shown(&mut app);
+        let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
+        assert!(
+            (card.height - 132.0).abs() < 0.01,
+            "the compact rows: {card:?}"
+        );
+        assert!(card.y > cover.y && card.y + card.height < cover.y + cover.height);
+    }
+
+    /// The card always names the song: one that changes by itself brings it
+    /// up wherever the strip is drawn (the bar's rule reads the strip).
+    #[test]
+    fn a_new_song_brings_the_card_up_wherever_the_strip_is() {
+        use nokkvi_data::types::player_settings::TrackInfoDisplay;
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        crate::theme::set_track_info_display(TrackInfoDisplay::TopBar);
+        assert!(!crate::theme::lifted_bar_names_song());
+        app.scrobble.tracked_song_id = Some("first".into());
+        app.note_bar_changes();
+        assert!(!app.lifted_bar_target(Instant::now()), "the first song");
+        app.scrobble.tracked_song_id = Some("second".into());
+        app.note_bar_changes();
+        assert!(app.lifted_bar_target(Instant::now()), "a new song");
+    }
+
+    // ── The Tinted ground's read ────────────────────────────────────────
+
+    /// `app` playing station `id`, its logo's mini (and large) cached.
+    fn playing_station(app: &mut crate::Nokkvi, id: &str, large: bool) -> String {
+        use iced::widget::image::Handle;
+        app.active_playback =
+            crate::state::ActivePlayback::Radio(crate::state::RadioPlaybackState {
+                station: nokkvi_data::types::radio_station::RadioStation {
+                    id: id.into(),
+                    name: id.into(),
+                    stream_url: "http://example.invalid/stream".into(),
+                    home_page_url: None,
+                    cover_art: None,
+                },
+                icy_artist: None,
+                icy_title: None,
+                icy_url: None,
+            });
+        let pixel = || Handle::from_rgba(1, 1, vec![200, 40, 40, 255]);
+        if !app.artwork.radio_art.contains(&id.to_string()) {
+            app.artwork.radio_art.put(id.into(), pixel());
+        }
+        if large {
+            app.artwork.radio_large_art.put(id.into(), pixel());
+        }
+        format!("radio:{id}")
+    }
+
+    fn mini_id(app: &crate::Nokkvi, id: &str) -> iced::advanced::image::Id {
+        app.artwork
+            .radio_art
+            .peek(&id.to_string())
+            .expect("cached")
+            .id()
+    }
+
+    fn read(owner: &str, source_id: iced::advanced::image::Id) -> crate::state::CoverCardTint {
+        crate::state::CoverCardTint {
+            owner: owner.into(),
+            source_id,
+            tint: Some((iced::Color::BLACK, iced::Color::WHITE)),
+            arrived: Instant::now(),
+        }
+    }
+
+    /// One read per cover: the mini is read, and the large landing after it
+    /// starts no second read (a second reading could move the colour
+    /// mid-song, with no fade).
+    #[test]
+    fn the_large_cover_landing_after_the_mini_starts_no_second_read() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let owner = playing_station(&mut app, "s", false);
+        assert!(app.cover_card_tint_task().is_some(), "the mini is read");
+        let mini = mini_id(&app, "s");
+        assert_eq!(
+            app.artwork.cover_card_tint_pending,
+            Some((owner.clone(), mini))
+        );
+        assert!(app.cover_card_tint_task().is_none(), "one read at a time");
+        app.handle_cover_card_tint_ready(read(&owner, mini));
+        assert!(app.cover_card_tint().is_some_and(|t| t.tint.is_some()));
+        assert_eq!(app.artwork.cover_card_tint_pending, None);
+        playing_station(&mut app, "s", true);
+        assert!(
+            app.cover_card_tint_task().is_none(),
+            "the large is not read again"
+        );
+    }
+
+    /// A read for a song skipped past (here, skipped to and back from) clears
+    /// the guard but never takes the slot from the playing cover's colour.
+    #[test]
+    fn a_late_read_for_a_cover_no_longer_playing_leaves_the_slot_alone() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let a = playing_station(&mut app, "a", false);
+        let a_mini = mini_id(&app, "a");
+        let b = playing_station(&mut app, "b", false);
+        let b_mini = mini_id(&app, "b");
+        app.handle_cover_card_tint_ready(read(&b, b_mini));
+        app.artwork.cover_card_tint_pending = Some((a.clone(), a_mini));
+        app.handle_cover_card_tint_ready(read(&a, a_mini));
+        assert_eq!(app.artwork.cover_card_tint_pending, None);
+        assert_eq!(app.cover_card_tint().map(|t| t.owner.clone()), Some(b));
+    }
+
+    /// Where the dynamic accent has read the cover, the card takes its
+    /// palette: no second read.
+    #[test]
+    fn the_accents_reading_of_the_cover_is_the_cards() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let owner = playing_station(&mut app, "s", false);
+        let mini = mini_id(&app, "s");
+        let palette = crate::theme::CoverPalette::from_colors(
+            vec![crate::theme::AccentSeed::from_color(
+                iced::Color::from_rgb8(30, 60, 220),
+            )],
+            0.5,
+        );
+        app.dynamic_accent.seeds.put(owner, (mini, palette));
+        assert!(app.cover_card_tint_task().is_none());
+        assert!(
+            app.cover_card_tint()
+                .is_some_and(|t| t.tint.is_some() && t.source_id == mini)
+        );
     }
 
     /// Floating, the card sits at the bottom centre of the content column,
@@ -1935,6 +2152,51 @@ mod card {
         assert!((rise - (cover.y + cover.height - card.y)).abs() < 0.5);
     }
 
+    /// A short cover whose card covers the corner leaves no room above the
+    /// card for the icon: it goes while the card shows, rather than being
+    /// squeezed to nothing.
+    #[test]
+    fn the_theater_corner_goes_where_no_room_is_left_above_the_card() {
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
+        let np = PanelKind::NowPlaying;
+        let mut app = quiet(View::Albums, "row(84, main, col(84, empty, now-playing))");
+        let cover = place(&app).area;
+        assert!(cover.width < 400.0 && cover.height < 200.0, "{cover:?}");
+        assert_eq!(app.bar_place(), host_pane(&app, np));
+        shown(&mut app);
+        assert_eq!(app.theater_corner_rise_on(np), None);
+    }
+
+    /// Mid-slide, the toast follows the card only where the card at rest
+    /// reaches the band: on a big cover the sliding card passes through the
+    /// band without carrying the toast up and dropping it.
+    #[test]
+    fn a_sliding_card_carries_the_toast_only_where_it_rests_in_the_band() {
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
+        let mid = |app: &mut crate::Nokkvi| {
+            app.lifted_bar.chrome = crate::state::ChromeMotion::Shown {
+                since: Instant::now() - SLIDE_DURATION / 8,
+                from: 1.0,
+            };
+        };
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        mid(&mut app);
+        let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
+        assert!(card.height > 0.0, "{card:?}");
+        assert!(
+            card.y + card.height > app.window.height - TOAST_BAND,
+            "in the band: {card:?}"
+        );
+        assert_eq!(app.lifted_bar_on_window_bottom(), 0.0);
+
+        let mut app = quiet(View::Albums, "row(75, main, now-playing)");
+        mid(&mut app);
+        let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
+        assert!((app.lifted_bar_on_window_bottom() - (app.window.height - card.y)).abs() < 0.5);
+    }
+
     /// A toast rides on the card only where the card reaches the band the
     /// toast takes along the window's bottom; on a big cover the card's
     /// gutter leaves the toast its place under it.
@@ -1993,11 +2255,11 @@ mod card {
         app.open_menu = Some(OpenMenu::PlayerModes);
         assert!(app.lifted_bar_target(later), "the ellipsis");
         // The app menu is the card's where no navigation draws it.
+        let nav = crate::theme::nav_layout();
         crate::theme::set_nav_layout(nokkvi_data::types::player_settings::NavLayout::None);
         app.open_menu = Some(OpenMenu::Hamburger);
         let held = app.lifted_bar_target(later);
-        crate::theme::set_nav_layout(nokkvi_data::types::player_settings::NavLayout::Top);
-        assert!(app.bar_has_app_menu() || held);
+        crate::theme::set_nav_layout(nav);
         assert!(held, "the app menu");
     }
 }

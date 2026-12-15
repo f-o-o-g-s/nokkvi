@@ -343,6 +343,11 @@ fn the_cover_panes_keep_their_fit_rows_and_gain_the_reset() {
 /// An app on the Home screen showing the pane layout `spec`.
 fn app_showing(spec: &str) -> crate::Nokkvi {
     let mut app = test_app();
+    // These menus are the panes' own rows: the Bar style's 560 px floor keeps
+    // the door-in Player Bar row off the narrow panes they lay out (the
+    // Card style's, which takes a 260 px cover, is `bar_over_cover.rs`').
+    app.settings.player_bar_over_cover_style =
+        nokkvi_data::types::player_settings::OverCoverStyle::Bar;
     app.screen = crate::Screen::Home;
     app.current_view = crate::View::Albums;
     app.sync_main_view();

@@ -165,9 +165,9 @@ crate::player_settings_schema! {
     /// the player bar itself across its bottom (default: Card).
     #[serde(default)]
     same player_bar_over_cover_style: OverCoverStyle = OverCoverStyle::default(),
-    /// What the Over the Cover card is drawn on: the cover blurred under a
-    /// theme tint, the cover's main colour darkened, or the theme's raised
-    /// surface (default: Frosted).
+    /// What the Over the Cover card is drawn on: the cover's main colour,
+    /// toned for the theme's text, or the theme's raised surface (default:
+    /// Tinted).
     #[serde(default)]
     same player_bar_card_surface: CoverCardSurface = CoverCardSurface::default(),
     /// Whether the plain number keys open the tab in that place of the order

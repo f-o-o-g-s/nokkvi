@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use iced::{Point, Rectangle, widget::pane_grid::Pane};
 use nokkvi_data::types::{
     pane_layout::{Chrome, ChromeEdge, PanelKind},
-    player_settings::ArtworkColumnMode,
+    player_settings::{ArtworkColumnMode, OverCoverStyle},
 };
 use tracing::debug;
 
@@ -196,8 +196,12 @@ impl Nokkvi {
     /// the card is narrower than the bar and sits on the cover, so it takes
     /// covers the bar passes over, and leaves a short one the bar would sit
     /// on.
+    ///
+    /// It reads the style alone, not the setting: with Over the Cover off,
+    /// [`Self::bar_would_host`] names the cover the style in force would
+    /// take once it is on, for the menus' door in.
     fn host_roomy(&self, host: BarHost) -> bool {
-        if self.cover_card_style() {
+        if self.settings.player_bar_over_cover_style == OverCoverStyle::Card {
             Self::cover_fits_card(self.host_cover_rect(host))
         } else {
             Self::roomy(self.lifted_bar_host_rect(host))
@@ -208,9 +212,7 @@ impl Nokkvi {
     /// [`CARD_MIN_COVER_WIDTH`] wide, and as tall as the card with its
     /// gutter above and below.
     fn cover_fits_card(cover: Rectangle) -> bool {
-        use crate::widgets::cover_card::{card_gutter, card_size};
-        cover.width >= CARD_MIN_COVER_WIDTH
-            && cover.height >= card_size(cover.width).height + 2.0 * card_gutter(cover.width)
+        cover.width >= CARD_MIN_COVER_WIDTH && crate::widgets::cover_card::card_fits(cover.size())
     }
 
     /// The cover the lifted bar sits on right now, or would sit on with
@@ -228,6 +230,13 @@ impl Nokkvi {
     /// Whether the pane showing `kind` is [`Self::bar_would_host`]'s cover.
     pub(crate) fn panel_could_host_bar(&self, kind: PanelKind) -> bool {
         matches!(self.bar_would_host(), Some(BarHost::Pane(_, host)) if host == kind)
+    }
+
+    /// Whether the classic Queue column is [`Self::bar_would_host`]'s cover:
+    /// its menu then lists the Over the Cover row (and, with the setting on,
+    /// the style).
+    pub(crate) fn queue_column_lists_bar_over_cover(&self) -> bool {
+        self.bar_would_host() == Some(BarHost::QueueArtwork)
     }
 
     /// Whether `rect` has room for the lifted bar.
@@ -380,22 +389,19 @@ impl Nokkvi {
     /// moved by the slide and cut to its area, which scissors it. `None`
     /// where no card is drawn; a card out of sight is a zero-height rect.
     pub(crate) fn cover_card_rect(&self, now: Instant) -> Option<Rectangle> {
-        use crate::widgets::cover_card::{card_rect, card_travel};
         let place = self.cover_card_place()?;
         let area = place.area;
-        let rest = card_rect(area, place.from_top);
-        let offset = self.lifted_bar.offset(now) * card_travel(area.width);
-        let y = if place.from_top {
-            rest.y - offset
-        } else {
-            rest.y + offset
-        };
-        let top = y.max(area.y);
-        let bottom = (y + rest.height).min(area.y + area.height);
+        let card = crate::widgets::cover_card::card_slid_rect(
+            area,
+            place.from_top,
+            self.lifted_bar.offset(now),
+        );
+        let top = card.y.max(area.y);
+        let bottom = (card.y + card.height).min(area.y + area.height);
         Some(Rectangle {
-            x: rest.x,
+            x: card.x,
             y: top.min(bottom),
-            width: rest.width,
+            width: card.width,
             height: (bottom - top).max(0.0),
         })
     }
@@ -409,12 +415,18 @@ impl Nokkvi {
         let floor = self.floating_bar_rect();
         let floor = floor.y + floor.height;
         if self.cover_card_style() {
-            // The card: only where it reaches the band the toast takes above
-            // the floor (a card on a cover's gutter leaves the toast its
-            // place under it), flush on the card's top.
+            // The card: only where it reaches, at rest, the band the toast
+            // takes above the floor (a card on a cover's gutter leaves the
+            // toast its place under it), flush on the card's top as it
+            // slides. Judged at rest: a card judged where it slides passed
+            // through the band and dragged the toast up and dropped it.
+            let reaches = self.cover_card_place().is_some_and(|place| {
+                let rest = crate::widgets::cover_card::card_rect(place.area, place.from_top);
+                !place.from_top && rest.y + rest.height > floor - TOAST_BAND
+            });
             return self
                 .cover_card_rect(Instant::now())
-                .filter(|card| card.height > 0.0 && card.y + card.height > floor - TOAST_BAND)
+                .filter(|card| reaches && card.height > 0.0)
                 .map_or(0.0, |card| self.window.height - card.y);
         }
         match self.lifted_bar_box() {
@@ -519,9 +531,12 @@ pub(crate) const LEAVE_DELAY: Duration = Duration::from_millis(400);
 pub(crate) const CATCH_STRIP: f32 = 6.0;
 
 /// The band above the window's bottom chrome the toast strip takes (its
-/// 14 px line, 4 px padding each side and a 1 px border, with a little
+/// line at iced's 1.3 line height, its padding and border, with a little
 /// air): a card whose bottom reaches into it would sit under a toast.
-pub(crate) const TOAST_BAND: f32 = 32.0;
+pub(crate) const TOAST_BAND: f32 = {
+    use crate::app_view::{TOAST_BORDER, TOAST_PAD_Y, TOAST_TEXT_SIZE};
+    TOAST_TEXT_SIZE * 1.3 + 2.0 * (TOAST_PAD_Y + TOAST_BORDER) + 4.0
+};
 
 /// Per-frame step (from the frame tick): flip the lifted bar when its target
 /// changed. The only place it flips.
@@ -713,9 +728,13 @@ impl Nokkvi {
         if card_rect(cover, false).intersection(&icon).is_none() {
             return Some(0.0);
         }
+        // Above the card only while the icon and its insets fit between the
+        // card's top and the cover's (a short cover leaves no room: the icon
+        // goes, rather than squeezed to nothing).
         self.cover_card_rect(Instant::now())
             .filter(|card| card.height > 0.0)
             .map(|card| (cover.y + cover.height - card.y).max(0.0))
+            .filter(|rise| rise + 2.0 * CORNER_INSET + CORNER_BUTTON_SIZE <= cover.height)
     }
 
     /// How far above the host's bottom edge its cover ends: the band under a
@@ -723,18 +742,15 @@ impl Nokkvi {
     /// cover that fills the host (Crop / Stretch, a stretched column) and
     /// for the hosts that draw no cover.
     fn cover_gap_below(&self, host: BarHost) -> f32 {
-        if self.host_cover_fill(host).is_some() {
-            return 0.0;
-        }
         let rect = self.lifted_bar_host_rect(host);
-        ((rect.height - rect.width.min(rect.height)) / 2.0).max(0.0)
+        let cover = self.host_cover_rect(host);
+        (rect.y + rect.height - (cover.y + cover.height)).max(0.0)
     }
 
-    /// How `host` draws its picture: `None` for a centred `min(w, h)` square
-    /// (a Native cover, the classic column's square modes), else how the
-    /// cover fills the whole host. A host that draws no cover of its own
-    /// (Visualizer, Lyrics) counts as a cover cropped to fill it.
-    fn host_cover_fill(&self, host: BarHost) -> Option<iced::ContentFit> {
+    /// Whether `host`'s picture fills it: false for a centred `min(w, h)`
+    /// square (a Native cover, the classic column's square modes). A host
+    /// that draws no cover of its own (Visualizer, Lyrics) counts as filled.
+    fn host_cover_fills(&self, host: BarHost) -> bool {
         use crate::widgets::base_slot_list_layout::PanelShape;
         let shape = match host {
             BarHost::Pane(_, PanelKind::NowPlaying) => {
@@ -743,10 +759,10 @@ impl Nokkvi {
             BarHost::Pane(_, PanelKind::Artwork) => {
                 self.playing_panel_shape(crate::update::layout::PlayingSurface::Artwork)
             }
-            BarHost::Pane(..) => return Some(iced::ContentFit::Cover),
+            BarHost::Pane(..) => return true,
             BarHost::QueueArtwork => PanelShape::FollowColumnMode,
         };
-        shape.fill_fit()
+        shape.fills()
     }
 
     /// The cover on `host` in window coordinates, the rect the Now Playing
@@ -754,7 +770,7 @@ impl Nokkvi {
     /// `min(w, h)` square, any other fill the whole host.
     pub(crate) fn host_cover_rect(&self, host: BarHost) -> Rectangle {
         let rect = self.lifted_bar_host_rect(host);
-        if self.host_cover_fill(host).is_some() {
+        if self.host_cover_fills(host) {
             return rect;
         }
         let side = rect.width.min(rect.height);
@@ -882,7 +898,10 @@ impl Nokkvi {
         // (the strip drawn elsewhere already says it); a station's name is
         // what the radio bar shows, so a new station always does.
         let announce = match &now_playing {
-            Some(LiftedBarItem::Song(_)) => theme::lifted_bar_names_song(),
+            // The card always names the song.
+            Some(LiftedBarItem::Song(_)) => {
+                self.cover_card_style() || theme::lifted_bar_names_song()
+            }
             Some(LiftedBarItem::Station(_)) => true,
             None => false,
         };

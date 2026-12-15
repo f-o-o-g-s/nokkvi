@@ -352,7 +352,7 @@ fn progress_frame(track_width: f32, duration: f32) -> Duration {
 /// A time string for the widest elapsed time the left cap can show: the
 /// longer of `elapsed` and `duration`, every digit swapped for `0` (the
 /// widest digit in most UI fonts).
-fn widest_time_template(elapsed: &str, duration: &str) -> String {
+pub(crate) fn widest_time_template(elapsed: &str, duration: &str) -> String {
     let longer = if elapsed.chars().count() >= duration.chars().count() {
         elapsed
     } else {

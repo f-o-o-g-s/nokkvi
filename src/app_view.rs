@@ -359,6 +359,13 @@ impl LibraryPage {
     ];
 }
 
+/// The toast strip's text size, its padding above and below the line, and
+/// its border: what rides above the bottom chrome reads them
+/// (`bar_over_cover::TOAST_BAND`).
+pub(crate) const TOAST_TEXT_SIZE: f32 = 14.0;
+pub(crate) const TOAST_PAD_Y: f32 = 4.0;
+pub(crate) const TOAST_BORDER: f32 = 1.0;
+
 /// What [`Nokkvi::playing_cover`] resolves: the playing item and whichever of
 /// its artwork handles the session caches hold.
 pub(crate) struct PlayingCover<'a> {
@@ -1260,13 +1267,14 @@ impl Nokkvi {
                 .height(Length::Fill)
                 .boxed();
         };
-        let rest = cover_card::card_rect(cover, from_top);
-        let travel = cover_card::card_travel(cover.width);
-        let offset = self.lifted_bar.offset(std::time::Instant::now()) * travel;
-        let y = rest.y - cover.y + if from_top { -offset } else { offset };
+        let card_at = cover_card::card_slid_rect(
+            cover,
+            from_top,
+            self.lifted_bar.offset(std::time::Instant::now()),
+        );
         let in_cover = container(PointerGate::new(
             OverflowPin::new(iced::widget::opaque(card))
-                .position(iced::Point::new(rest.x - cover.x, y)),
+                .position(iced::Point::new(card_at.x - cover.x, card_at.y - cover.y)),
             self.lifted_bar.chrome.is_shown(),
         ))
         .width(Length::Fixed(cover.width))
@@ -1290,7 +1298,7 @@ impl Nokkvi {
             starred: self.is_current_track_starred(),
             ground: self.cover_card_ground(place.host),
             size: rest.size(),
-            cover_width: place.area.width,
+            cover: place.area.size(),
         })
     }
 
@@ -1879,7 +1887,7 @@ impl Nokkvi {
             let toast_text = iced::widget::text(&toast.message)
                 .color(crate::theme::toast_level_color(toast.level))
                 .font(crate::theme::ui_font())
-                .size(14)
+                .size(TOAST_TEXT_SIZE)
                 .width(Length::Fill)
                 .align_x(h_align);
 
@@ -1904,12 +1912,12 @@ impl Nokkvi {
             let (left_inset, right_inset) = self.toast_insets();
             let toast_bar = container(
                 container(toast_text)
-                    .padding([4, 12])
+                    .padding([TOAST_PAD_Y, 12.0])
                     .style(|_theme: &iced::Theme| container::Style {
                         background: Some(crate::theme::bg0_hard().into()),
                         border: iced::Border {
                             color: crate::theme::bg3(),
-                            width: 1.0,
+                            width: TOAST_BORDER,
                             radius: crate::theme::ui_border_radius(),
                         },
                         ..Default::default()
@@ -2850,9 +2858,12 @@ impl Nokkvi {
         views::QueueViewData {
             theater_corner_rise: self
                 .theater_corner_rise(crate::update::bar_over_cover::BarHost::QueueArtwork),
-            bar_over_cover_row: (self.bar_would_host()
-                == Some(crate::update::bar_over_cover::BarHost::QueueArtwork))
-            .then_some(self.settings.player_bar_over_cover),
+            bar_over_cover_row: self
+                .queue_column_lists_bar_over_cover()
+                .then_some(self.settings.player_bar_over_cover),
+            bar_over_cover_style: (self.queue_column_lists_bar_over_cover()
+                && self.settings.player_bar_over_cover)
+                .then(|| self.settings.player_bar_over_cover_style.as_label()),
             queue_songs: self.filter_queue_songs(),
             album_art: &self.artwork.album_art.snapshot,
             placeholders: &self.artwork.placeholders.snapshot,

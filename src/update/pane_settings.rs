@@ -349,14 +349,49 @@ fn setting_words(setting: PaneSetting) -> Option<SettingWords> {
 }
 
 /// `entries` under `title`, when there is one.
-fn titled(
-    mut entries: Vec<PanelMenuEntry<Message>>,
+fn titled<M>(
+    mut entries: Vec<PanelMenuEntry<M>>,
     title: Option<&'static str>,
-) -> Vec<PanelMenuEntry<Message>> {
+) -> Vec<PanelMenuEntry<M>> {
     if let (Some(title), Some(first)) = (title, entries.first_mut()) {
         first.lead = PanelMenuLead::Title(title);
     }
     entries
+}
+
+/// A setting's `choices` as check rows, `now` ticked, each row's message
+/// from `pick`.
+fn choice_entries<M>(
+    choices: &'static [&'static str],
+    now: PaneSettingValue,
+    pick: impl Fn(&'static str) -> M,
+) -> Vec<PanelMenuEntry<M>> {
+    choices
+        .iter()
+        .map(|&choice| {
+            PanelMenuEntry::check(
+                choice,
+                now == PaneSettingValue::Choice(choice),
+                pick(choice),
+            )
+        })
+        .collect()
+}
+
+/// The Over the Cover Style group for a cover menu outside the pane grid
+/// (the classic Queue column's), under its Player Bar row: the cover panes'
+/// words and rows, `now` (the style's label) ticked, each row's message from
+/// `pick`, which goes to [`PaneSetting::BarOverCoverStyle`]'s write path.
+pub(crate) fn bar_over_cover_style_rows<M>(
+    now: &'static str,
+    pick: impl Fn(&'static str) -> M,
+) -> Vec<PanelMenuEntry<M>> {
+    setting_words(PaneSetting::BarOverCoverStyle).map_or_else(Vec::new, |words| {
+        titled(
+            choice_entries(words.choices, PaneSettingValue::Choice(now), pick),
+            Some(words.label),
+        )
+    })
 }
 
 impl Nokkvi {
@@ -635,19 +670,12 @@ impl Nokkvi {
         let Some(words) = setting_words(setting) else {
             return Vec::new();
         };
-        let now = self.pane_setting_now(setting);
-        let entries = words
-            .choices
-            .iter()
-            .map(|&choice| {
-                let value = PaneSettingValue::Choice(choice);
-                PanelMenuEntry::check(
-                    choice,
-                    now == value,
-                    Message::Layout(LayoutMessage::SetPaneSetting(setting, value)),
-                )
-            })
-            .collect();
+        let entries = choice_entries(words.choices, self.pane_setting_now(setting), |choice| {
+            Message::Layout(LayoutMessage::SetPaneSetting(
+                setting,
+                PaneSettingValue::Choice(choice),
+            ))
+        });
         // "Lyrics: Alignment" is "Alignment" on the Lyrics pane's own menu,
         // and the visualizer's modes are "Mode" on the Visualizer pane's.
         let title = if setting == PaneSetting::VisualizerMode && panel == PanelKind::Visualizer {

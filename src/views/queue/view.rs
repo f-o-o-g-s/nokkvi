@@ -1078,6 +1078,13 @@ impl QueuePage {
             })
             .into_iter()
             .collect();
+        // Over the Cover Style, right after that row while the setting is on.
+        let style_entries = data.bar_over_cover_style.map_or_else(Vec::new, |now| {
+            crate::update::pane_settings::bar_over_cover_style_rows(
+                now,
+                QueueMessage::SetBarOverCoverStyle,
+            )
+        });
         // The MilkDrop preset rows are a group of their own, under a divider.
         let preset_entries = if data.milkdrop_on {
             crate::widgets::context_menu::milkdrop_panel_entries(
@@ -1091,6 +1098,7 @@ impl QueuePage {
         let panel_menu_entries = crate::widgets::context_menu::join_panel_groups(vec![
             panel_menu_entries,
             bar_entries,
+            style_entries,
             preset_entries,
         ]);
         let (artwork_menu_open, artwork_menu_position, on_artwork_menu_change) =

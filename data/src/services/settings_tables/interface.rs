@@ -421,8 +421,8 @@ define_settings! {
                 label: "Card Surface",
                 category: "Player Bar",
                 subtitle: Some(
-                    "Tinted: the cover's main colour, darkened. Theme: the theme's own raised \
-                     surface.",
+                    "Tinted: the cover's main colour, darkened under light text or lightened \
+                     under dark. Theme: the theme's own raised surface.",
                 ),
                 options: CoverCardSurface::LABELS,
                 read_field: |d| d.player_bar_card_surface.as_ref(),

@@ -348,10 +348,14 @@ pub(crate) fn seekless_fold_credit(has_hamburger: bool) -> f32 {
         - SEEKLESS_GAP
 }
 
+/// A time on the seek bar's clock: `m:ss`.
+pub(crate) fn clock(seconds: u32) -> String {
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
 /// The elapsed time and the duration as the seek bar's labels show them. A
 /// station has no length.
 pub(crate) fn seek_times(position: u32, duration: u32, is_radio: bool) -> (String, String) {
-    let clock = |seconds: u32| format!("{}:{:02}", seconds / 60, seconds % 60);
     let duration = if is_radio {
         "--:--".to_string()
     } else {
@@ -1357,7 +1361,7 @@ pub enum PlayerBarMessage {
 /// background otherwise. Hover/press feedback is owned by the wrapping
 /// `HoverOverlay` (the accent-wash helpers), matching the nav-bar convention —
 /// this style encodes only active-vs-idle.
-pub(crate) fn transport_button_style(
+fn transport_button_style(
     active: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style + 'static {
     move |_theme, _status| {

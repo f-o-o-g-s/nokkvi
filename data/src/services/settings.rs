@@ -1968,7 +1968,7 @@ mod sentinel_roundtrip_tests {
             player_bar_show_active_modes: true,                       // default false
             player_bar_over_cover: true,                              // default false
             player_bar_over_cover_style: crate::types::player_settings::OverCoverStyle::Bar, // default Card
-            player_bar_card_surface: crate::types::player_settings::CoverCardSurface::Theme, // default Frosted
+            player_bar_card_surface: crate::types::player_settings::CoverCardSurface::Theme, // default Tinted
             number_keys_follow_tab_order: true, // default false
             pane_layout: "row(62, main, queue)".to_string(), // default empty
             saved_layouts: vec!["Desk: row(62, main, queue)".to_string()], // default empty

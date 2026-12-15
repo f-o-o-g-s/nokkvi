@@ -147,7 +147,7 @@ pub struct InterfaceSettingsData {
     pub player_bar_over_cover: bool,
     /// Over the Cover Style label (Card / Bar).
     pub player_bar_over_cover_style: Cow<'static, str>,
-    /// Card Surface label (Frosted / Tinted / Theme).
+    /// Card Surface label (Tinted / Theme).
     pub player_bar_card_surface: Cow<'static, str>,
     /// Lock Pane Sizes toggle.
     pub lock_pane_sizes: bool,

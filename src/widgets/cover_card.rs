@@ -33,16 +33,16 @@ use crate::{
 };
 
 /// The widest the card is drawn, whatever the cover's width.
-pub(crate) const CARD_MAX_WIDTH: f32 = 520.0;
+const CARD_MAX_WIDTH: f32 = 520.0;
 /// Under this cover width the card drops the album and keeps the volume's
 /// icon alone (its wheel still sets the volume).
-pub(crate) const COMPACT_COVER_WIDTH: f32 = 440.0;
+const COMPACT_COVER_WIDTH: f32 = 440.0;
 /// Under this cover width the card's padding tightens.
 const TIGHT_COVER_WIDTH: f32 = 400.0;
 /// Under this cover width shuffle and repeat leave the transport row for the
 /// ellipsis menu: the row keeps the transport centred with the volume icon
 /// beside it, and the title its room.
-pub(crate) const NARROW_COVER_WIDTH: f32 = 360.0;
+const NARROW_COVER_WIDTH: f32 = 360.0;
 
 const SEEK_ROW: f32 = 20.0;
 
@@ -78,16 +78,9 @@ impl Metrics {
     /// The full card, or under [`COMPACT_COVER_WIDTH`] a shorter one: it
     /// covers a third of a small cover instead of two fifths. A flat play
     /// button is a step smaller than a round one, whose corners it fills.
-    fn for_cover(cover_width: f32) -> Self {
+    fn for_width(cover_width: f32) -> Self {
         if cover_width < COMPACT_COVER_WIDTH {
-            Self {
-                song_row: 36.0,
-                transport_row: 40.0,
-                row_gap: 6.0,
-                title: 15.5,
-                play: 40.0,
-                skip: 32.0,
-            }
+            Self::compact()
         } else {
             Self {
                 song_row: 42.0,
@@ -103,49 +96,101 @@ impl Metrics {
             }
         }
     }
+
+    fn compact() -> Self {
+        Self {
+            song_row: 36.0,
+            transport_row: 40.0,
+            row_gap: 6.0,
+            title: 15.5,
+            play: 40.0,
+            skip: 32.0,
+        }
+    }
+
+    /// The card's height with these rows inside `padding`.
+    fn height(self, padding: f32) -> f32 {
+        2.0 * padding + self.song_row + SEEK_ROW + self.transport_row + 2.0 * self.row_gap
+    }
 }
 
 /// The card's inset from the cover's sides: 4 % of the cover's width, held
 /// between 16 and 32 px.
-pub(crate) fn card_margin(cover_width: f32) -> f32 {
+fn card_margin(cover_width: f32) -> f32 {
     (0.04 * cover_width).clamp(16.0, 32.0)
 }
 
-/// The card's inset from the cover edge it sits on: 5 % of the cover's
-/// width, held between 16 and 40 px, a step over the sides' so the card
-/// reads as placed on the cover, not docked to its edge.
-pub(crate) fn card_gutter(cover_width: f32) -> f32 {
+/// The card's usual inset from the cover edge it sits on: 5 % of the
+/// cover's width, held between 16 and 40 px, a step over the sides' so the
+/// card reads as placed on the cover, not docked to its edge.
+fn usual_gutter(cover_width: f32) -> f32 {
     (0.05 * cover_width).clamp(16.0, 40.0)
 }
 
-/// The inset of the card's text and glyphs from its edges (the buttons sit
-/// [`BUTTON_INSET`] closer).
-fn card_padding(cover_width: f32) -> f32 {
-    if cover_width < TIGHT_COVER_WIDTH {
+/// The least the card leaves between itself and the cover's edges, top and
+/// bottom, on a cover too short for its usual gutters; a cover shorter than
+/// the compact card and these has no room for it ([`card_fits`]).
+const CARD_MIN_GUTTER: f32 = 12.0;
+
+/// The card's rows and padding over `cover`: by its width the full card or
+/// the compact one (with the tight padding under [`TIGHT_COVER_WIDTH`]); a
+/// cover too short for that card and its usual gutters (a strip along the
+/// window's bottom) takes the compact rows and the tight padding whatever
+/// its width, so the card still sits on it. The width alone keeps the album
+/// and the volume slider ([`COMPACT_COVER_WIDTH`] in [`cover_card`]).
+fn card_body(cover: Size) -> (Metrics, f32) {
+    let m = Metrics::for_width(cover.width);
+    let padding = if cover.width < TIGHT_COVER_WIDTH {
         12.0
     } else {
         16.0
+    };
+    if cover.height >= m.height(padding) + 2.0 * usual_gutter(cover.width) {
+        (m, padding)
+    } else {
+        (Metrics::compact(), 12.0)
     }
 }
 
-/// The card's size over a cover `cover_width` wide.
-pub(crate) fn card_size(cover_width: f32) -> Size {
-    let width = (cover_width - 2.0 * card_margin(cover_width)).clamp(0.0, CARD_MAX_WIDTH);
-    let m = Metrics::for_cover(cover_width);
-    let height =
-        2.0 * card_padding(cover_width) + m.song_row + SEEK_ROW + m.transport_row + 2.0 * m.row_gap;
-    Size::new(width, height)
+/// The card's size over `cover`.
+fn card_size(cover: Size) -> Size {
+    let width = (cover.width - 2.0 * card_margin(cover.width)).clamp(0.0, CARD_MAX_WIDTH);
+    let (m, padding) = card_body(cover);
+    Size::new(width, m.height(padding))
+}
+
+/// The card's inset from the cover edge it sits on: its usual gutter, or on
+/// a cover too short for that, what the card leaves of the cover's height
+/// split in two, down to [`CARD_MIN_GUTTER`].
+fn card_gutter(cover: Size) -> f32 {
+    let spare = (cover.height - card_size(cover).height) / 2.0;
+    usual_gutter(cover.width).min(spare.max(CARD_MIN_GUTTER))
+}
+
+/// Whether the card has room on `cover` with its gutters (its width floor
+/// is the host rule's, `CARD_MIN_COVER_WIDTH`).
+pub(crate) fn card_fits(cover: Size) -> bool {
+    cover.height >= card_size(cover).height + 2.0 * CARD_MIN_GUTTER
 }
 
 /// Where the card sits on `cover`, shown: centred, [`card_gutter`] above the
 /// cover's bottom edge, or below its top edge when it hangs from the top.
 pub(crate) fn card_rect(cover: Rectangle, from_top: bool) -> Rectangle {
-    let size = card_size(cover.width);
-    let gutter = card_gutter(cover.width);
+    card_slid_rect(cover, from_top, 0.0)
+}
+
+/// [`card_rect`] moved `offset` of the way out of sight past the cover's
+/// edge (0 at rest, 1 gone: its height and its gutter), not cut to the
+/// cover. The one place the slide moves the card: the drawing and the
+/// pointer's tests both read it.
+pub(crate) fn card_slid_rect(cover: Rectangle, from_top: bool, offset: f32) -> Rectangle {
+    let size = card_size(cover.size());
+    let gutter = card_gutter(cover.size());
+    let travel = offset * (size.height + gutter);
     let y = if from_top {
-        cover.y + gutter
+        cover.y + gutter - travel
     } else {
-        cover.y + cover.height - gutter - size.height
+        cover.y + cover.height - gutter - size.height + travel
     };
     Rectangle {
         x: cover.x + (cover.width - size.width) / 2.0,
@@ -153,12 +198,6 @@ pub(crate) fn card_rect(cover: Rectangle, from_top: bool) -> Rectangle {
         width: size.width,
         height: size.height,
     }
-}
-
-/// How far the card moves to be out of sight past the cover's edge: its
-/// height and its gutter.
-pub(crate) fn card_travel(cover_width: f32) -> f32 {
-    card_size(cover_width).height + card_gutter(cover_width)
 }
 
 /// What the card is drawn on. A cover's ground fades in over the Theme
@@ -179,12 +218,14 @@ pub(crate) struct CoverCardData<'a> {
     pub ground: CardGround,
     /// The card's own size ([`card_size`]).
     pub size: Size,
-    /// The width of the cover under it (the compact and narrow steps).
-    pub cover_width: f32,
+    /// The cover under it (the compact and narrow steps, the rows).
+    pub cover: Size,
 }
 
+/// The card's corners: player chrome, so they round under Rounded Mode's
+/// player-only setting too, as its buttons do.
 fn radius() -> iced::border::Radius {
-    theme::ui_radius_lg()
+    theme::ui_radius_lg_player()
 }
 
 /// The 1 px rim around the card, lighter at the top for nokkvi's bevel
@@ -562,13 +603,10 @@ fn song_row(
 /// move and stays centred; on a station, also the LIVE tag's.
 fn time_box_width(elapsed: &str, length: &str, live: bool) -> f32 {
     let face = TextFace::new(TIME_SIZE, theme::ui_font());
-    let zeros = |s: &str| -> String {
-        s.chars()
-            .map(|c| if c.is_ascii_digit() { '0' } else { c })
-            .collect()
-    };
-    let times =
-        text_width(&zeros(&format!("-{length}")), face).max(text_width(&zeros(elapsed), face));
+    let times = text_width(
+        &widgets::progress_bar::widest_time_template(elapsed, &format!("-{length}")),
+        face,
+    );
     let tag = if live {
         text_width(
             "LIVE",
@@ -656,8 +694,10 @@ fn seek_row(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
     let position = bar.playback_position;
     let duration = bar.playback_duration;
     let (elapsed, length) = widgets::player_bar::seek_times(position, duration, false);
-    let left = duration.saturating_sub(position);
-    let remaining = format!("-{}:{:02}", left / 60, left % 60);
+    let remaining = format!(
+        "-{}",
+        widgets::player_bar::clock(duration.saturating_sub(position))
+    );
     // The times are the card's own labels outside the track, so they line
     // up with the title and the buttons (the seek bar's own caps sit inset
     // in the track).
@@ -790,10 +830,9 @@ fn transport_row(
 
 /// The card, `data.size` big.
 pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarMessage> {
-    let compact = data.cover_width < COMPACT_COVER_WIDTH;
-    let narrow = data.cover_width < NARROW_COVER_WIDTH;
-    let m = Metrics::for_cover(data.cover_width);
-    let padding = card_padding(data.cover_width);
+    let compact = data.cover.width < COMPACT_COVER_WIDTH;
+    let narrow = data.cover.width < NARROW_COVER_WIDTH;
+    let (m, padding) = card_body(data.cover);
     let content = container(
         column![
             song_row(&data, compact, narrow, m),
@@ -820,14 +859,54 @@ mod tests {
 
     use super::*;
 
+    fn square(side: f32) -> Size {
+        Size::new(side, side)
+    }
+
     #[test]
     fn the_side_margin_and_the_gutter_follow_the_cover() {
         assert_eq!(card_margin(300.0), 16.0);
         assert_eq!(card_margin(600.0), 24.0);
         assert_eq!(card_margin(1200.0), 32.0);
-        assert_eq!(card_gutter(300.0), 16.0);
-        assert!((card_gutter(712.0) - 35.6).abs() < 0.01);
-        assert_eq!(card_gutter(1200.0), 40.0);
+        assert_eq!(card_gutter(square(300.0)), 16.0);
+        assert!((card_gutter(square(712.0)) - 35.6).abs() < 0.01);
+        assert_eq!(card_gutter(square(1200.0)), 40.0);
+    }
+
+    /// A strip of a cover along the window's bottom (1587 x 160 on the
+    /// owner's 712 px window) takes the compact rows and the tight padding,
+    /// and gutters cut to what is left: the card sits on it rather than
+    /// floating over it and the list above.
+    #[test]
+    fn a_short_wide_cover_takes_the_compact_card_with_tighter_gutters() {
+        let strip = Rectangle::new(Point::new(0.0, 552.0), Size::new(1587.0, 160.0));
+        assert!(card_fits(strip.size()));
+        assert_eq!(card_size(strip.size()).height, 132.0);
+        assert_eq!(card_size(strip.size()).width, CARD_MAX_WIDTH);
+        let card = card_rect(strip, false);
+        assert!((card.y - (strip.y + 14.0)).abs() < 0.01, "{card:?}");
+        assert!(card.y + card.height <= strip.y + strip.height);
+        // Shorter than the compact card and the least gutters: no room.
+        assert!(!card_fits(Size::new(
+            1587.0,
+            132.0 + 2.0 * CARD_MIN_GUTTER - 1.0
+        )));
+        // A tall cover keeps the full card and its usual gutter.
+        assert_eq!(card_size(Size::new(1587.0, 712.0)).height, 158.0);
+        assert_eq!(card_gutter(Size::new(1587.0, 712.0)), 40.0);
+    }
+
+    /// The slide moves the resting card by its height and gutter, down from
+    /// the bottom edge or up past the top one.
+    #[test]
+    fn the_slide_takes_the_card_out_past_its_edge() {
+        let cover = Rectangle::new(Point::new(0.0, 0.0), square(712.0));
+        let rest = card_rect(cover, false);
+        let gone = card_slid_rect(cover, false, 1.0);
+        assert!((gone.y - (cover.y + cover.height)).abs() < 0.01);
+        assert_eq!(gone.size(), rest.size());
+        let gone = card_slid_rect(cover, true, 1.0);
+        assert!((gone.y + gone.height - cover.y).abs() < 0.01);
     }
 
     #[test]
@@ -852,7 +931,7 @@ mod tests {
     fn a_small_cover_takes_the_shorter_card() {
         // 2 x 12 padding + 36 + 20 + 40 + 2 x 6 against 2 x 16 + 42 + 20 + 48
         // + 2 x 8: a third of a 372 px cover, not two fifths.
-        assert_eq!(card_size(372.0).height, 132.0);
-        assert_eq!(card_size(712.0).height, 158.0);
+        assert_eq!(card_size(square(372.0)).height, 132.0);
+        assert_eq!(card_size(square(712.0)).height, 158.0);
     }
 }

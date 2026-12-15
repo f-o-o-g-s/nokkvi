@@ -455,7 +455,7 @@ impl PanelShape {
 
     /// How the cover fills the panel's whole rect; `None` for the centred
     /// `min(w, h)` square.
-    pub(crate) fn fill_fit(self) -> Option<ContentFit> {
+    fn fill_fit(self) -> Option<ContentFit> {
         let column_fit = || match theme::artwork_column_stretch_fit() {
             ArtworkStretchFit::Cover => ContentFit::Cover,
             ArtworkStretchFit::Fill => ContentFit::Fill,

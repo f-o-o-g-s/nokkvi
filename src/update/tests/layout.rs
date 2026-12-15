@@ -6998,6 +6998,10 @@ fn a_right_click_on_the_artwork_pane_opens_a_menu_under_every_view() {
 
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with_layout(View::Albums, ARTWORK);
+    // The pane's own rows: the Bar style's floor keeps the door-in Player Bar
+    // row off this pane (`bar_over_cover.rs` holds the Card style's).
+    app.settings.player_bar_over_cover_style =
+        nokkvi_data::types::player_settings::OverCoverStyle::Bar;
     seed_albums(&mut app, albums_indexed(5));
     seed_artists(&mut app, artists_indexed(5));
     seed_songs(&mut app, songs_indexed(5));

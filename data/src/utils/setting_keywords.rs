@@ -355,7 +355,7 @@ keyword_table! {
             "background",
             "card colour",
             "card color",
-            "translucent",
+            "cover colour",
         ],
         "general.player_bar_show_active_modes" => &[
             "auto show mode",

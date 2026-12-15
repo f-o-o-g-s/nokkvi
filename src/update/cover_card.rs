@@ -1,9 +1,11 @@
 //! The Now Playing card's Tinted ground (Over the Cover, style Card): the
-//! playing cover's main colour, darkened (lightened in light mode), read once
-//! per cover off the UI thread.
+//! playing cover's main colour, darkened (lightened in light mode).
 //!
-//! Level-set from the 100 ms playback tick like the lyrics frost: idempotent,
-//! one compare when the slot already holds this cover.
+//! Level-set from the 100 ms playback tick like the dynamic accent, and read
+//! the way the accent reads it: the cover's palette off the UI thread through
+//! the shared `cover_job`, once per cover (a tint read from either cached
+//! size settles it), and not at all where the accent has read that cover
+//! already (its palette is the card's too).
 
 use std::time::{Duration, Instant};
 
@@ -14,11 +16,9 @@ use crate::{
     Nokkvi,
     app_message::{ArtworkMessage, Message},
     state::CoverCardTint,
+    theme::CoverPalette,
+    update::components::cover_job::cover_job,
 };
-
-/// The longest side the cover is shrunk to before its colour is read: the
-/// palette needs the cover's areas, not its detail.
-const TINT_READ_SIDE: u32 = 400;
 
 /// Oklch lightness of the Tinted ground in dark mode: dark enough for the
 /// theme's light text at every hue.
@@ -51,22 +51,24 @@ fn tint_at(seed: crate::theme::AccentSeed, l: f32) -> Color {
     Color::from_oklch(Oklch { l, c, h, a })
 }
 
-/// Decode → shrink → read the main colour. Blocking; `tint: None` when the
-/// bytes do not decode.
-fn read_tint(owner: String, source_id: Id, bytes: &[u8]) -> CoverCardTint {
-    let tint = image::load_from_memory(bytes).ok().and_then(|img| {
-        let rgba = img.thumbnail(TINT_READ_SIDE, TINT_READ_SIDE).to_rgba8();
-        crate::theme::palette_from_rgba(rgba.width(), rgba.height(), rgba.as_raw()).map(|palette| {
-            let seed = palette.primary();
-            (tint_at(seed, TINT_DARK_L), tint_at(seed, TINT_LIGHT_L))
-        })
-    });
-    CoverCardTint {
-        owner,
-        source_id,
-        tint,
-        arrived: Instant::now(),
-    }
+/// The card's two tones of a cover's palette: `(dark mode, light mode)`.
+fn tones(palette: &CoverPalette) -> (Color, Color) {
+    let seed = palette.primary();
+    (tint_at(seed, TINT_DARK_L), tint_at(seed, TINT_LIGHT_L))
+}
+
+/// What one tick decided for the card's tint, worked out while the artwork
+/// caches are borrowed.
+enum TintStep {
+    /// The slot, or the job on its way, holds this cover already.
+    Keep,
+    /// The accent's palette for this cover, read from a cached handle.
+    FromAccent(Id, Option<CoverPalette>),
+    /// Read this handle; `None` when it holds no pixels (a path handle).
+    Read(
+        Id,
+        Option<crate::update::components::cover_job::CoverJob<CoverPalette>>,
+    ),
 }
 
 impl Nokkvi {
@@ -76,8 +78,11 @@ impl Nokkvi {
             && self.settings.player_bar_over_cover_style == OverCoverStyle::Card
     }
 
-    /// Start the card's tint job when the card is lifted on the Tinted
-    /// surface and the slot holds another cover (or none).
+    /// Settle the card's tint for the playing cover when the card is lifted
+    /// on the Tinted surface: nothing while the slot (or the job on its
+    /// way) holds this cover from either cached size, the accent's palette
+    /// where it read this cover, else a read of the mini (which decodes
+    /// fastest; either size carries the same colour).
     pub(crate) fn cover_card_tint_task(&mut self) -> Option<Task<Message>> {
         if !self.cover_card_style()
             || !self.layout.bar_lifted
@@ -86,50 +91,98 @@ impl Nokkvi {
             return None;
         }
         let cover = self.playing_cover()?;
-        let source = cover.large.or(cover.mini)?;
-        let source_id = source.id();
-        let owner = cover.owner;
-        if self
-            .artwork
-            .cover_card_tint
-            .as_ref()
-            .is_some_and(|t| t.owner == owner && t.source_id == source_id)
-        {
-            return None;
-        }
-        let pending = (owner.clone(), source_id);
-        if self.artwork.cover_card_tint_pending.as_ref() == Some(&pending) {
-            return None;
-        }
-        let Handle::Bytes(_, bytes) = source else {
-            return None;
+        let preferred = cover.mini.or(cover.large)?;
+        let ids = [cover.mini.map(Handle::id), cover.large.map(Handle::id)];
+        let cached = |id: &Id| ids.contains(&Some(*id));
+        let held = |slot: Option<(&String, &Id)>| {
+            slot.is_some_and(|(owner, id)| *owner == cover.owner && cached(id))
         };
-        let bytes = bytes.clone();
-        self.artwork.cover_card_tint_pending = Some(pending);
-        Some(Task::perform(
-            async move {
-                tokio::task::spawn_blocking(move || read_tint(owner, source_id, &bytes))
-                    .await
-                    .ok()
-            },
-            |tint| match tint {
-                Some(tint) => Message::Artwork(ArtworkMessage::CoverCardTintReady(Box::new(tint))),
-                None => Message::NoOp,
-            },
-        ))
+        let step = if held(
+            self.artwork
+                .cover_card_tint
+                .as_ref()
+                .map(|t| (&t.owner, &t.source_id)),
+        ) || held(
+            self.artwork
+                .cover_card_tint_pending
+                .as_ref()
+                .map(|(o, id)| (o, id)),
+        ) {
+            TintStep::Keep
+        } else if let Some((source, palette)) = self.dynamic_accent.seeds.peek(&cover.owner)
+            && cached(source)
+        {
+            TintStep::FromAccent(*source, palette.clone())
+        } else {
+            TintStep::Read(
+                preferred.id(),
+                cover_job(
+                    preferred,
+                    crate::theme::palette_from_encoded,
+                    crate::theme::palette_from_rgba,
+                ),
+            )
+        };
+        let owner = cover.owner;
+        match step {
+            TintStep::Keep => None,
+            TintStep::FromAccent(source_id, palette) => {
+                self.store_cover_card_tint(CoverCardTint {
+                    owner,
+                    source_id,
+                    tint: palette.as_ref().map(tones),
+                    arrived: Instant::now(),
+                });
+                None
+            }
+            // Nothing to decode: the Theme ground, and no read again.
+            TintStep::Read(source_id, None) => {
+                self.store_cover_card_tint(CoverCardTint {
+                    owner,
+                    source_id,
+                    tint: None,
+                    arrived: Instant::now(),
+                });
+                None
+            }
+            TintStep::Read(source_id, Some(job)) => {
+                self.artwork.cover_card_tint_pending = Some((owner.clone(), source_id));
+                Some(Task::perform(
+                    async move { tokio::task::spawn_blocking(job).await.ok().flatten() },
+                    move |palette| {
+                        Message::Artwork(ArtworkMessage::CoverCardTintReady(Box::new(
+                            CoverCardTint {
+                                owner: owner.clone(),
+                                source_id,
+                                tint: palette.as_ref().map(tones),
+                                arrived: Instant::now(),
+                            },
+                        )))
+                    },
+                ))
+            }
+        }
     }
 
-    /// Store a finished tint. One for a cover no longer playing is dropped
-    /// unless it is the job the guard waits on (a slow job from a skipped
-    /// track never overwrites a fresher slot). A sharper source for the cover
-    /// already shown keeps its arrival, so the ground does not fade in again.
-    pub(crate) fn handle_cover_card_tint_ready(&mut self, mut tint: CoverCardTint) {
+    /// Store a finished read. It clears the guard when it is the job the
+    /// guard waits on, and lands only for the cover playing now: a read for
+    /// a song skipped past (or skipped back from) never takes the slot from
+    /// the playing one's, whose own read the next tick starts if it needs
+    /// one. A failed read lands as no tint (the Theme ground).
+    pub(crate) fn handle_cover_card_tint_ready(&mut self, tint: CoverCardTint) {
         let pending = (tint.owner.clone(), tint.source_id);
         if self.artwork.cover_card_tint_pending.as_ref() == Some(&pending) {
             self.artwork.cover_card_tint_pending = None;
-        } else if self.playing_cover().map(|c| c.owner) != Some(tint.owner.clone()) {
+        }
+        if self.playing_cover().map(|c| c.owner) != Some(tint.owner.clone()) {
             return;
         }
+        self.store_cover_card_tint(tint);
+    }
+
+    /// Put `tint` in the slot. Another reading of the cover already shown
+    /// keeps its arrival, so the ground does not fade in again.
+    fn store_cover_card_tint(&mut self, mut tint: CoverCardTint) {
         tint.arrived = match &self.artwork.cover_card_tint {
             Some(old) if old.owner == tint.owner => old.arrived,
             _ => Instant::now(),
