@@ -6,15 +6,16 @@ use crate::{
         hotkey_config::HotkeyConfig,
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
-            CollapsedAppearance, CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
-            LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsOtherLines,
-            LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel, PlayerBarStyle,
-            RatingReminderTrigger, RoundedMode, ScrollbarVisibility, SeekbarStyle, SlotRowHeight,
-            SongChangeNotification, StreamFormat, StreamMaxBitrate, StripClickAction,
-            StripSeparator, TheaterControls, ToolbarStyle, TrackArtwork, TrackInfoDisplay,
-            VerboseConfig, VisualizationMode, VolumeNormalizationMode,
-            deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
-            deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
+            CollapsedAppearance, CoverCardSurface, CoverPaneFit, CrossfadeCurve, EnterBehavior,
+            FadeOnSkip, IconSet, LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode,
+            LyricsOtherLines, LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel,
+            OverCoverStyle, PlayerBarStyle, RatingReminderTrigger, RoundedMode,
+            ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification, StreamFormat,
+            StreamMaxBitrate, StripClickAction, StripSeparator, TheaterControls, ToolbarStyle,
+            TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
+            VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
+            deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
+            deserialize_verbose_config_with_bool_compat,
         },
         queue::{QueueSortPreferences, SortPreferences},
         queue_sort_mode::QueueSortMode,
@@ -160,6 +161,15 @@ crate::player_settings_schema! {
     /// default: false, the bar stays docked).
     #[serde(default)]
     same player_bar_over_cover: bool = false,
+    /// What Over the Cover draws over the cover: a card inset over it, or
+    /// the player bar itself across its bottom (default: Card).
+    #[serde(default)]
+    same player_bar_over_cover_style: OverCoverStyle = OverCoverStyle::default(),
+    /// What the Over the Cover card is drawn on: the cover blurred under a
+    /// theme tint, the cover's main colour darkened, or the theme's raised
+    /// surface (default: Frosted).
+    #[serde(default)]
+    same player_bar_card_surface: CoverCardSurface = CoverCardSurface::default(),
     /// Whether the plain number keys open the tab in that place of the order
     /// shown, like workspace keys, instead of a fixed view (default: false).
     #[serde(default)]

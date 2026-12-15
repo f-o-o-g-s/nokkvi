@@ -50,6 +50,10 @@ fn all_variants() -> Vec<SettingsViewData> {
         autohide_toolbar: true,
         autohide_collapsed_appearance: "Hairline".into(),
         player_bar_style: "Mini Player".into(),
+        // Over the Cover on in its Card style: its style and Card Surface
+        // rows show.
+        player_bar_over_cover: true,
+        player_bar_over_cover_style: "Card".into(),
         artwork_column_mode: "Always (Stretched)".into(),
         ..Default::default()
     };

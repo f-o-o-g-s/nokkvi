@@ -145,6 +145,10 @@ pub struct InterfaceSettingsData {
     pub player_bar_show_active_modes: bool,
     /// Over the Cover toggle.
     pub player_bar_over_cover: bool,
+    /// Over the Cover Style label (Card / Bar).
+    pub player_bar_over_cover_style: Cow<'static, str>,
+    /// Card Surface label (Frosted / Tinted / Theme).
+    pub player_bar_card_surface: Cow<'static, str>,
     /// Lock Pane Sizes toggle.
     pub lock_pane_sizes: bool,
     /// App Menu Button at End toggle.
@@ -218,6 +222,8 @@ impl InterfaceSettingsData {
             player_bar_menu_modes: live.player_bar_menu_modes.clone(),
             player_bar_show_active_modes: live.player_bar_show_active_modes,
             player_bar_over_cover: live.player_bar_over_cover,
+            player_bar_over_cover_style: live.player_bar_over_cover_style.as_label().into(),
+            player_bar_card_surface: live.player_bar_card_surface.as_label().into(),
             lock_pane_sizes: live.lock_pane_sizes,
             nav_menu_at_end: live.nav_menu_at_end,
             scrollbar_visibility: live.scrollbar_visibility.as_label().into(),
@@ -277,6 +283,8 @@ impl Default for InterfaceSettingsData {
             player_bar_menu_modes: Vec::new(),
             player_bar_show_active_modes: false,
             player_bar_over_cover: false,
+            player_bar_over_cover_style: Cow::Borrowed("test-default"),
+            player_bar_card_surface: Cow::Borrowed("test-default"),
             lock_pane_sizes: false,
             nav_menu_at_end: false,
             scrollbar_visibility: Cow::Borrowed("test-default"),

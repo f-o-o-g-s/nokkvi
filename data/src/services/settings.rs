@@ -971,6 +971,22 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_player_bar_over_cover_style(
+        &mut self,
+        style: crate::types::player_settings::OverCoverStyle,
+    ) -> Result<()> {
+        self.settings.player.player_bar_over_cover_style = style;
+        self.save()
+    }
+
+    pub fn set_player_bar_card_surface(
+        &mut self,
+        surface: crate::types::player_settings::CoverCardSurface,
+    ) -> Result<()> {
+        self.settings.player.player_bar_card_surface = surface;
+        self.save()
+    }
+
     pub fn set_lock_pane_sizes(&mut self, enabled: bool) -> Result<()> {
         self.settings.player.lock_pane_sizes = enabled;
         self.save()
@@ -1951,12 +1967,14 @@ mod sentinel_roundtrip_tests {
             player_bar_menu_modes: vec!["lyrics".to_string(), "sfx".to_string()], // default empty
             player_bar_show_active_modes: true,                       // default false
             player_bar_over_cover: true,                              // default false
-            number_keys_follow_tab_order: true,                       // default false
-            pane_layout: "row(62, main, queue)".to_string(),          // default empty
+            player_bar_over_cover_style: crate::types::player_settings::OverCoverStyle::Bar, // default Card
+            player_bar_card_surface: crate::types::player_settings::CoverCardSurface::Theme, // default Frosted
+            number_keys_follow_tab_order: true, // default false
+            pane_layout: "row(62, main, queue)".to_string(), // default empty
             saved_layouts: vec!["Desk: row(62, main, queue)".to_string()], // default empty
-            layout_rules: vec!["w<=900: Desk".to_string()],           // default empty
-            lock_pane_sizes: true,                                    // default false
-            nav_menu_at_end: true,                                    // default false
+            layout_rules: vec!["w<=900: Desk".to_string()], // default empty
+            lock_pane_sizes: true,              // default false
+            nav_menu_at_end: true,              // default false
 
             // Playback / crossfade
             crossfade_enabled: true,                          // default false
@@ -2341,6 +2359,14 @@ mod sentinel_roundtrip_tests {
         assert_eq!(
             ui_ps1.mini_player_seekbar_style,
             ui_ps2.mini_player_seekbar_style
+        );
+        assert_eq!(
+            ui_ps1.player_bar_over_cover_style,
+            ui_ps2.player_bar_over_cover_style
+        );
+        assert_eq!(
+            ui_ps1.player_bar_card_surface,
+            ui_ps2.player_bar_card_surface
         );
         assert_eq!(ui_ps1.font_family, ui_ps2.font_family);
 

@@ -17,10 +17,10 @@ use crate::{
             ARTWORK_AUTO_MAX_PCT_MAX, ARTWORK_AUTO_MAX_PCT_MIN, ARTWORK_VERTICAL_HEIGHT_PCT_MAX,
             ARTWORK_VERTICAL_HEIGHT_PCT_MIN, AUTOHIDE_TOOLBAR_HEIGHT_MAX,
             AUTOHIDE_TOOLBAR_HEIGHT_MIN, ArtworkColumnMode, ArtworkCover, ArtworkStretchFit,
-            CollapsedAppearance, CoverPaneFit, IconSet, NavDisplayMode, NavLayout, PlayerBarStyle,
-            ScrollbarVisibility, SeekbarStyle, SlotRowHeight, StripClickAction, StripSeparator,
-            TheaterControls, ToolbarStyle, TrackInfoDisplay, UI_SCALE_MAX, UI_SCALE_MIN,
-            UI_SCALE_SLIDER_STEP,
+            CollapsedAppearance, CoverCardSurface, CoverPaneFit, IconSet, NavDisplayMode,
+            NavLayout, OverCoverStyle, PlayerBarStyle, ScrollbarVisibility, SeekbarStyle,
+            SlotRowHeight, StripClickAction, StripSeparator, TheaterControls, ToolbarStyle,
+            TrackInfoDisplay, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_SLIDER_STEP,
         },
         setting_def::Tab,
         settings_data::InterfaceSettingsData,
@@ -384,6 +384,47 @@ define_settings! {
                      away. Off: the bar stays docked where the layout puts it.",
                 ),
                 read_field: |d| d.player_bar_over_cover,
+            },
+        },
+        PlayerBarOverCoverStyle {
+            key: "general.player_bar_over_cover_style",
+            value_type: Enum,
+            setter: |mgr, v: String| {
+                mgr.set_player_bar_over_cover_style(OverCoverStyle::from_label(&v))
+            },
+            toml_apply: |ts, p| p.player_bar_over_cover_style = ts.player_bar_over_cover_style,
+            read: |src, out| out.player_bar_over_cover_style = src.player_bar_over_cover_style,
+            write: |ps, ts| ts.player_bar_over_cover_style = ps.player_bar_over_cover_style,
+            ui_meta: {
+                label: "Over the Cover Style",
+                category: "Player Bar",
+                subtitle: Some(
+                    "Card: a panel inset over the cover with the song, the seek bar, the \
+                     transport and the volume. Bar: the player bar itself, across the bottom \
+                     of the cover.",
+                ),
+                options: OverCoverStyle::LABELS,
+                read_field: |d| d.player_bar_over_cover_style.as_ref(),
+            },
+        },
+        PlayerBarCardSurface {
+            key: "general.player_bar_card_surface",
+            value_type: Enum,
+            setter: |mgr, v: String| {
+                mgr.set_player_bar_card_surface(CoverCardSurface::from_label(&v))
+            },
+            toml_apply: |ts, p| p.player_bar_card_surface = ts.player_bar_card_surface,
+            read: |src, out| out.player_bar_card_surface = src.player_bar_card_surface,
+            write: |ps, ts| ts.player_bar_card_surface = ps.player_bar_card_surface,
+            ui_meta: {
+                label: "Card Surface",
+                category: "Player Bar",
+                subtitle: Some(
+                    "Frosted: the cover under the card, blurred, under a theme tint. Tinted: \
+                     the cover's main colour, darkened. Theme: the theme's own raised surface.",
+                ),
+                options: CoverCardSurface::LABELS,
+                read_field: |d| d.player_bar_card_surface.as_ref(),
             },
         },
         SeekbarStyleSetting {
@@ -878,6 +919,8 @@ mod tests {
             player_bar_menu_modes: Vec::new(),
             player_bar_show_active_modes: false,
             player_bar_over_cover: false,
+            player_bar_over_cover_style: "Card".into(),
+            player_bar_card_surface: "Frosted".into(),
             lock_pane_sizes: false,
             nav_menu_at_end: false,
             scrollbar_visibility: "Always".into(),
@@ -908,11 +951,11 @@ mod tests {
         }
     }
 
-    /// 29 entries get ui_meta — 7 Layout + 5 Slot List (autohide toggle +
+    /// 31 entries get ui_meta — 7 Layout + 5 Slot List (autohide toggle +
     /// collapsed-appearance + hidden-height + grip + scrollbar visibility) +
-    /// 1 Views + 1 Appearance (icon set) + 5 Player Bar (the bar's style, Over
-    /// the Cover, the two seek bar styles, Show Active Mode Buttons) + 4
-    /// Metadata Strip + 5 Artwork Column
+    /// 1 Views + 1 Appearance (icon set) + 7 Player Bar (the bar's style, Over
+    /// the Cover, its style and card surface, the two seek bar styles, Show
+    /// Active Mode Buttons) + 4 Metadata Strip + 5 Artwork Column
     /// (mode dropdown + cover art dropdown + cover pane fit dropdown +
     /// auto-max-pct slider + vertical-height slider) + 3 Theater (cover fit + controls + fills the screen) +
     /// 1 Interface Scale slider (Font & Icons). The
@@ -920,10 +963,10 @@ mod tests {
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_thirty_four_rows() {
+    fn build_interface_tab_settings_items_emits_thirty_six_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 34);
+        assert_eq!(entries.len(), 36);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1226,8 +1269,10 @@ mod tests {
         assert!(keys.contains(&"general.player_bar_show_active_modes"));
         assert!(keys.contains(&"general.player_bar_style"));
         assert!(keys.contains(&"general.player_bar_over_cover"));
+        assert!(keys.contains(&"general.player_bar_over_cover_style"));
+        assert!(keys.contains(&"general.player_bar_card_surface"));
         assert!(keys.contains(&"general.ui_scale"));
-        assert_eq!(keys.len(), 46);
+        assert_eq!(keys.len(), 48);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated
@@ -1377,6 +1422,51 @@ mod tests {
         let live = mgr.get_player_settings();
         assert_eq!(live.mini_player_seekbar_style, SeekbarStyle::Waveform);
         assert_eq!(live.seekbar_style, SeekbarStyle::Classic);
+    }
+
+    /// Over the Cover Style and Card Surface: a row's label persists through
+    /// its setter, and config.toml's wire strings load and write back.
+    #[test]
+    fn the_over_the_cover_style_and_card_surface_persist_and_round_trip() {
+        let (mut mgr, _tmp) = make_test_manager();
+        let live = mgr.get_player_settings();
+        assert_eq!(live.player_bar_over_cover_style, OverCoverStyle::Card);
+        assert_eq!(live.player_bar_card_surface, CoverCardSurface::Frosted);
+
+        for (key, val) in [
+            ("general.player_bar_over_cover_style", "Bar"),
+            ("general.player_bar_card_surface", "Tinted"),
+        ] {
+            let result = dispatch_interface_tab_setting(
+                key,
+                SettingValue::Enum {
+                    val: val.into(),
+                    options: vec![],
+                },
+                &mut mgr,
+            );
+            assert!(matches!(result, Some(Ok(_))), "{key}: dispatch claimed it");
+        }
+        let live = mgr.get_player_settings();
+        assert_eq!(live.player_bar_over_cover_style, OverCoverStyle::Bar);
+        assert_eq!(live.player_bar_card_surface, CoverCardSurface::Tinted);
+
+        let ts: TomlSettings = toml::from_str(
+            "player_bar_over_cover_style = \"bar\"\nplayer_bar_card_surface = \"theme\"\n",
+        )
+        .expect("parse [settings]");
+        let mut p = PersistedPlayerSettings::default();
+        apply_toml_interface_tab(&ts, &mut p);
+        assert_eq!(p.player_bar_over_cover_style, OverCoverStyle::Bar);
+        assert_eq!(p.player_bar_card_surface, CoverCardSurface::Theme);
+
+        let mut live = crate::types::player_settings::LivePlayerSettings::default();
+        live.player_bar_over_cover_style = p.player_bar_over_cover_style;
+        live.player_bar_card_surface = p.player_bar_card_surface;
+        let mut back = TomlSettings::default();
+        write_interface_tab_toml(&live, &mut back);
+        assert_eq!(back.player_bar_over_cover_style, OverCoverStyle::Bar);
+        assert_eq!(back.player_bar_card_surface, CoverCardSurface::Theme);
     }
 
     /// Player Bar Above is the shipped metadata strip: the Mini Player's

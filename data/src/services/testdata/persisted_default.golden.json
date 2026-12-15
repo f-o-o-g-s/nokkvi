@@ -32,6 +32,8 @@
   "player_bar_menu_modes": [],
   "player_bar_show_active_modes": false,
   "player_bar_over_cover": false,
+  "player_bar_over_cover_style": "card",
+  "player_bar_card_surface": "frosted",
   "number_keys_follow_tab_order": false,
   "pane_layout": "",
   "saved_layouts": [],

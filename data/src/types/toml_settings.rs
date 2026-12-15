@@ -11,15 +11,15 @@ use crate::{
     types::{
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
-            CollapsedAppearance, CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
-            LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsOtherLines,
-            LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel, PlayerBarStyle,
-            RatingReminderTrigger, RoundedMode, ScrollbarVisibility, SeekbarStyle, SlotRowHeight,
-            SongChangeNotification, StreamFormat, StreamMaxBitrate, StripClickAction,
-            TheaterControls, ToolbarStyle, TrackArtwork, TrackInfoDisplay, VerboseConfig,
-            VisualizationMode, VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
-            deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
-            deserialize_verbose_config_with_bool_compat,
+            CollapsedAppearance, CoverCardSurface, CoverPaneFit, CrossfadeCurve, EnterBehavior,
+            FadeOnSkip, IconSet, LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode,
+            LyricsOtherLines, LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel,
+            OverCoverStyle, PlayerBarStyle, RatingReminderTrigger, RoundedMode,
+            ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification, StreamFormat,
+            StreamMaxBitrate, StripClickAction, TheaterControls, ToolbarStyle, TrackArtwork,
+            TrackInfoDisplay, VerboseConfig, VisualizationMode, VolumeNormalizationMode,
+            deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
+            deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
         },
         view_columns::ViewColumns,
     },
@@ -162,6 +162,10 @@ pub struct TomlSettings {
     pub player_bar_show_active_modes: bool,
     /// Whether the player bar shows over the cover (Over the Cover).
     pub player_bar_over_cover: bool,
+    /// What Over the Cover draws over the cover (default Card).
+    pub player_bar_over_cover_style: OverCoverStyle,
+    /// What the Over the Cover card is drawn on (default Frosted).
+    pub player_bar_card_surface: CoverCardSurface,
     /// Whether 1 to 7 open the tab in that place instead of a fixed view.
     pub number_keys_follow_tab_order: bool,
     /// The window's pane layout as a spec; empty = the main view alone.
@@ -501,6 +505,8 @@ impl Default for TomlSettings {
             player_bar_menu_modes: Vec::new(),
             player_bar_show_active_modes: false,
             player_bar_over_cover: false,
+            player_bar_over_cover_style: OverCoverStyle::default(),
+            player_bar_card_surface: CoverCardSurface::default(),
             number_keys_follow_tab_order: false,
             pane_layout: String::new(),
             saved_layouts: Vec::new(),

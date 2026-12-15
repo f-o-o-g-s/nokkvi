@@ -79,6 +79,42 @@ define_labeled_enum! {
 }
 
 define_labeled_enum! {
+    /// What Over the Cover draws over the cover (`player_bar_over_cover_style`).
+    ///
+    /// Serializes to snake_case strings in `config.toml` and the redb-backed
+    /// `PersistedPlayerSettings`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum OverCoverStyle {
+        /// A panel inset over the cover with the song, the seek bar, the
+        /// transport and the volume.
+        #[default]
+        Card { label: "Card", wire: "card" },
+        /// The player bar itself, across the bottom of the cover.
+        Bar { label: "Bar", wire: "bar" },
+    }
+}
+
+define_labeled_enum! {
+    /// What the Card style of Over the Cover is drawn on
+    /// (`player_bar_card_surface`).
+    ///
+    /// Serializes to snake_case strings in `config.toml` and the redb-backed
+    /// `PersistedPlayerSettings`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum CoverCardSurface {
+        /// The cover under the card, blurred, under a theme tint.
+        #[default]
+        Frosted { label: "Frosted", wire: "frosted" },
+        /// The cover's main colour, darkened.
+        Tinted { label: "Tinted", wire: "tinted" },
+        /// The theme's own raised surface.
+        Theme { label: "Theme", wire: "theme" },
+    }
+}
+
+define_labeled_enum! {
     /// Strip click action — controls what happens when clicking the track info strip.
     ///
     /// Serializes to snake_case strings for redb storage.
@@ -216,6 +252,38 @@ mod tests {
             serde_json::to_string(&PlayerBarStyle::MiniPlayer).unwrap(),
             "\"mini_player\""
         );
+    }
+
+    /// The two Over the Cover enums: their rows' choices in cycle order, the
+    /// defaults a fresh install has, and the wire strings config.toml holds.
+    #[test]
+    fn the_over_the_cover_enums_list_their_choices_and_wire_strings() {
+        assert_eq!(OverCoverStyle::LABELS, ["Card", "Bar"]);
+        assert_eq!(OverCoverStyle::default(), OverCoverStyle::Card);
+        assert_eq!(CoverCardSurface::LABELS, ["Frosted", "Tinted", "Theme"]);
+        assert_eq!(CoverCardSurface::default(), CoverCardSurface::Frosted);
+        for style in [OverCoverStyle::Card, OverCoverStyle::Bar] {
+            let wire = serde_json::to_string(&style).unwrap();
+            assert_eq!(wire, format!("\"{style}\""));
+            assert_eq!(
+                serde_json::from_str::<OverCoverStyle>(&wire).unwrap(),
+                style
+            );
+            assert_eq!(OverCoverStyle::from_label(style.as_label()), style);
+        }
+        for surface in [
+            CoverCardSurface::Frosted,
+            CoverCardSurface::Tinted,
+            CoverCardSurface::Theme,
+        ] {
+            let wire = serde_json::to_string(&surface).unwrap();
+            assert_eq!(wire, format!("\"{surface}\""));
+            assert_eq!(
+                serde_json::from_str::<CoverCardSurface>(&wire).unwrap(),
+                surface
+            );
+            assert_eq!(CoverCardSurface::from_label(surface.as_label()), surface);
+        }
     }
 
     /// `MiniPlayer` serializes back as `"mini_player"` (not the alias) so
