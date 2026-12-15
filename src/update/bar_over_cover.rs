@@ -106,10 +106,15 @@ impl Nokkvi {
     /// reads `layout_active` (which reads the grid's fit): the player bar's
     /// grid height, its dock and its pane's room follow it.
     pub(crate) fn grid_bar_lifted(&self) -> bool {
-        self.settings.player_bar_over_cover
-            && COVER_HOSTS
-                .into_iter()
-                .any(|kind| self.layout.pane_of(kind).is_some())
+        self.settings.player_bar_over_cover && self.layout_holds_cover()
+    }
+
+    /// Whether the layout HOLDS one of [`COVER_HOSTS`] (behind a tab or a
+    /// collapsed square counts).
+    fn layout_holds_cover(&self) -> bool {
+        COVER_HOSTS
+            .into_iter()
+            .any(|kind| self.layout.pane_of(kind).is_some())
     }
 
     /// Whether the bar is lifted right now: the setting is on, the screen is
@@ -125,14 +130,17 @@ impl Nokkvi {
     /// stays put across views, while the classic column comes and goes with
     /// its view, so the bar would dock and lift at every view switch.
     pub(crate) fn bar_lift_eligible(&self) -> bool {
-        if !self.settings.player_bar_over_cover
-            || self.screen != crate::Screen::Home
-            || self.theater.active
-        {
+        self.settings.player_bar_over_cover && self.screen_can_lift_bar()
+    }
+
+    /// [`Self::bar_lift_eligible`] less the setting: what the screen state
+    /// says, which [`Self::bar_would_host`] asks too.
+    fn screen_can_lift_bar(&self) -> bool {
+        if self.screen != crate::Screen::Home || self.theater.active {
             return false;
         }
         if self.layout_active() {
-            return self.grid_bar_lifted();
+            return self.layout_holds_cover();
         }
         self.current_view == View::Queue
             && !self.split_view_active()
@@ -170,13 +178,7 @@ impl Nokkvi {
     /// the bar on). `None` where the bar would not be lifted, or would
     /// float.
     pub(crate) fn bar_would_host(&self) -> Option<BarHost> {
-        if self.screen != crate::Screen::Home || self.theater.active {
-            return None;
-        }
-        if !self.layout_active()
-            && (self.split_view_active()
-                || theme::artwork_column_mode() == ArtworkColumnMode::Never)
-        {
+        if !self.screen_can_lift_bar() {
             return None;
         }
         self.lifted_bar_host()
