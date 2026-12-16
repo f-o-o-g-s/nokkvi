@@ -185,11 +185,13 @@ pub(crate) fn card_rect(cover: Rectangle, position: CoverCardPosition) -> Rectan
 }
 
 /// [`card_rect`] moved `offset` of the way out of sight (0 at rest, 1 gone),
-/// not cut to anything: Top up past the cover's top edge and Bottom down
-/// past its bottom edge, each by its height and its gutter; Middle down out
-/// of its slot ([`card_clip`]), by its height and its shadow's reach twice,
-/// so the shadow leaves the slot with it. The one place the slide moves the
-/// card: the drawing and the pointer's tests both read it.
+/// not cut to anything: Bottom down past the cover's bottom edge by its
+/// height and its gutter; Top up past its top edge by those and its
+/// shadow's reach, since the shadow falls down into the cover (stopped on
+/// the edge, a gone card left it drawn there); Middle down out of its slot
+/// ([`card_clip`]), by its height and its shadow's reach twice, so the
+/// shadow leaves the slot with it. The one place the slide moves the card:
+/// the drawing and the pointer's tests both read it.
 pub(crate) fn card_slid_rect(
     cover: Rectangle,
     position: CoverCardPosition,
@@ -198,7 +200,7 @@ pub(crate) fn card_slid_rect(
     let size = card_size(cover.size());
     let gutter = card_gutter(cover.size());
     let y = match position {
-        CoverCardPosition::Top => cover.y + gutter - offset * (size.height + gutter),
+        CoverCardPosition::Top => cover.y + gutter - offset * (size.height + gutter + card_halo()),
         CoverCardPosition::Middle => {
             cover.y
                 + (cover.height - size.height) / 2.0
@@ -989,8 +991,16 @@ mod tests {
         let gone = card_slid_rect(cover, CoverCardPosition::Bottom, 1.0);
         assert!((gone.y - (cover.y + cover.height)).abs() < 0.01);
         assert_eq!(gone.size(), rest.size());
+        // Top goes until its shadow, which falls down into the cover, has
+        // left it too: stopped on the edge, it left the shadow drawn along
+        // the cover's top (iced draws a container whose bounds overlap its
+        // clip by any amount, and f32 sums leave a few 1e-5 px on some
+        // sizes, such as this 559 px square).
         let gone = card_slid_rect(cover, CoverCardPosition::Top, 1.0);
-        assert!((gone.y + gone.height - cover.y).abs() < 0.01);
+        assert!((gone.y + gone.height + card_halo() - cover.y).abs() < 0.01);
+        let odd = Rectangle::new(Point::new(0.0, 240.0), square(559.0));
+        let gone = card_slid_rect(odd, CoverCardPosition::Top, 1.0);
+        assert!(gone.intersection(&odd).is_none(), "{gone:?} on {odd:?}");
 
         let slot = card_clip(cover, CoverCardPosition::Middle);
         let gone = card_slid_rect(cover, CoverCardPosition::Middle, 1.0);
