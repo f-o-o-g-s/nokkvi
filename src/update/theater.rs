@@ -22,7 +22,7 @@ pub(crate) use crate::state::SLIDE_DURATION;
 pub(crate) use crate::state::{HIDE_DELAY, slide_offset};
 use crate::{
     Nokkvi, Screen,
-    app_message::{ArtworkMessage, Message, TheaterMessage},
+    app_message::{Message, TheaterMessage},
     state::{ChromeMotion, TheaterState, TransientChrome},
     update::layout::{LyricsHost, OverCoverHost, PlayingSurface},
 };
@@ -460,18 +460,18 @@ impl Nokkvi {
         )
     }
 
-    /// Load the playing album's large cover when the large LRU is cold. The
-    /// Queue view warms it through its centered-row prefetch, but theater can
-    /// be entered from any view and a song can change while it is active;
-    /// without this the panel would upscale the 80 px thumbnail.
-    pub(crate) fn theater_large_art_task(&self) -> Option<Task<Message>> {
+    /// Load the playing song's cover at full size when the large LRU is
+    /// cold, for every surface that draws it (Theater Mode, the playing
+    /// panes, the queue's own panel): without this the panel would upscale
+    /// the 80 px thumbnail. It calls the loader directly, as a load for the
+    /// playing song does (gotchas/artwork-panel.md).
+    pub(crate) fn theater_large_art_task(&mut self) -> Option<Task<Message>> {
         let album_id = self.current_queue_song_cover_key()?;
         if self.artwork.large_artwork.snapshot.contains_key(album_id) {
             return None;
         }
-        Some(Task::done(Message::Artwork(ArtworkMessage::LoadLarge(
-            album_id.to_string(),
-        ))))
+        let album_id = album_id.to_owned();
+        Some(self.handle_load_large_artwork(album_id))
     }
 
     /// Whether Theater Mode's panel draws the black backdrop instead of the

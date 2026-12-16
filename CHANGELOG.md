@@ -10,6 +10,9 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- After a song change, Theater Mode, Now Playing and Browsing Art could keep the new song's blurry thumbnail instead of its full-size cover.
+- With Auto-Follow Playing Track off, the Queue's cover could stay a blurry thumbnail after a song change.
+
 ### Removed
 
 ## v0.36.0 — 2026-12-16

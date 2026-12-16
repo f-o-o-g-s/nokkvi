@@ -1126,6 +1126,22 @@ impl Nokkvi {
         self.scrobble.heard = heard;
 
         if queue_tick {
+            // The playing row's mirror names this tick's row before anything
+            // below reads the playing row (`queue_song`, the cover key).
+            // Refreshed after the song-change block, it still named the row
+            // before at a song change, so the landed song's full-size cover
+            // and thumbnail were looked up under the previous song's cover
+            // (a cached one asked for nothing, and the panel kept the
+            // thumbnail). Refreshed on EVERY queue tick, index change or
+            // not: a same-index queue swap (a genre played at index 0 over a
+            // queue parked at index 0) stamps a fresh entry id at that row,
+            // and a mirror gated on the index left `entry_id` stale, failing
+            // the entry-id half of the queue view's `is_current` test (the
+            // playing row's glow and sheen never armed).
+            let prev_index = self.queue_current.index;
+            self.queue_current.index = current_index;
+            self.queue_current.entry_id = current_entry_id;
+
             if song_changed {
                 // Reset gapless flag BEFORE scrobble updates tracked_song_id.
                 // Must happen here because consume mode can cause the queue index
@@ -1153,10 +1169,12 @@ impl Nokkvi {
                     tasks.push(task);
                 }
 
-                // Theater Mode shows the playing cover full-window, and only
-                // the Queue's centered-row prefetch loads large art; load the
-                // landed album's large cover here while theater is active.
-                if (self.theater.active || self.playing_art_panel_on_screen())
+                // Every surface that draws the playing cover needs the landed
+                // song's at full size. The queue's reload loads its centred
+                // row's, which is the playing one only once auto-follow has
+                // moved the centre there first: never with auto-follow off,
+                // and not when a click left the follow suppressed.
+                if self.playing_cover_drawn_full_size()
                     && let Some(task) = self.theater_large_art_task()
                 {
                     tasks.push(task);
@@ -1304,7 +1322,7 @@ impl Nokkvi {
             }
 
             // Queue focus tracking + gapless preparation
-            self.handle_queue_focus_change(current_index, current_entry_id, &mut tasks);
+            self.handle_queue_focus_change(prev_index, current_index, current_entry_id, &mut tasks);
             // The engine threw its prepared next track away since the last
             // tick (a queue edit, a mode toggle, a transition-shaping
             // setting, a skip plan): reopen the latch so the 80% trigger
@@ -1575,7 +1593,9 @@ impl Nokkvi {
         }
     }
 
-    /// Handle queue focus changes when the current track index changes.
+    /// Handle queue focus changes when the current track index changes
+    /// (`prev_index`, the index before this tick; the tick has already put
+    /// its row in `queue_current`).
     ///
     /// Resets the gapless preparation flag and focuses the queue view on
     /// the currently playing song (by queue index for correct duplicate handling).
@@ -1585,28 +1605,12 @@ impl Nokkvi {
     /// index adjustment can cause the index to round-trip and appear unchanged.
     fn handle_queue_focus_change(
         &mut self,
+        prev_index: Option<usize>,
         current_index: Option<usize>,
         current_entry_id: Option<u64>,
         tasks: &mut Vec<Task<Message>>,
     ) {
-        let index_changed = self.queue_current.index != current_index;
-        let prev_index = self.queue_current.index;
-
-        // Refresh the now-playing identity mirror on EVERY call, before the
-        // index-change early-return. `current_entry_id` is the authoritative
-        // per-row id of the playing track (`entry_id_at(current_index)`). A
-        // same-index queue swap — e.g. playing a genre at index 0 while the
-        // prior queue was also parked at index 0 — leaves the index unchanged
-        // but stamps a fresh, never-reused entry_id at that row. Gating the
-        // mirror on index change alone left `queue_current.entry_id`
-        // stale, failing the entry_id half of the queue view's `is_current`
-        // test, so the now-playing row's breathing glow + sheen never armed
-        // until the next real index change. The focus + gapless side effects
-        // below still run only on a true index transition.
-        self.queue_current.index = current_index;
-        self.queue_current.entry_id = current_entry_id;
-
-        if !index_changed {
+        if prev_index == current_index {
             return;
         }
 
@@ -3009,7 +3013,7 @@ impl Nokkvi {
     pub(crate) fn track_artwork_changed(&mut self) -> Task<Message> {
         let mut tasks = vec![self.prefetch_on_screen_artwork()];
         tasks.extend(self.now_playing_warm_task());
-        if self.theater.active || self.playing_art_panel_on_screen() {
+        if self.playing_cover_drawn_full_size() {
             tasks.extend(self.theater_large_art_task());
         }
         Task::batch(tasks)

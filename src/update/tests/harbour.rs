@@ -4386,7 +4386,9 @@ fn a_pause_with_another_row_centred_warms_nothing() {
 #[test]
 fn a_pause_behind_another_view_is_warmed_by_the_return_to_harbour() {
     let mut app = centred_mix_app();
-    app.current_view = View::Queue;
+    // A view that draws no playing cover: the Queue's own panel does, and
+    // the first tick's song change asks for that cover there.
+    app.current_view = View::Albums;
 
     let _ = app.handle_playback_state_updated(cursor_tick(&app, true, false));
     let _ = app.handle_playback_state_updated(cursor_tick(&app, false, true));
