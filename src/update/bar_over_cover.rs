@@ -109,6 +109,17 @@ pub(crate) struct CardPlace {
     pub clip: Rectangle,
 }
 
+impl CardPlace {
+    /// Whether the card sits along the top of its cover, by the position in
+    /// force (a Bottom card hung from the top on Browsing Art following a
+    /// view included): its ⋯ opens below itself there
+    /// (`CoverCardData::at_top`), not up out of the cover over the tab
+    /// strip, the pane above or the top navigation.
+    pub(crate) fn at_top(&self) -> bool {
+        self.position == CoverCardPosition::Top
+    }
+}
+
 /// The narrowest cover the Now Playing card sits on: under it the card
 /// floats ([`Nokkvi::cover_card_place`]). The card's song row keeps a title
 /// worth reading beside its buttons down to here.

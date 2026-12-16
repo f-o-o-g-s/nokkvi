@@ -2673,6 +2673,13 @@ mod card {
         ] {
             let app = at(setting, View::Albums, spec);
             assert_eq!(place(&app).position, in_force, "{setting:?}");
+            // The ⋯ of a card along the top opens below it, hung there by
+            // the setting or by the flip, or it opens up over the tabs.
+            assert_eq!(
+                place(&app).at_top(),
+                in_force == CoverCardPosition::Top,
+                "{setting:?}"
+            );
         }
     }
 

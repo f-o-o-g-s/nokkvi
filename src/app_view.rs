@@ -1316,7 +1316,7 @@ impl Nokkvi {
             ground: self.cover_card_ground(place.host),
             size: rest.size(),
             cover: place.area.size(),
-            at_top: place.position == nokkvi_data::types::player_settings::CoverCardPosition::Top,
+            at_top: place.at_top(),
         })
     }
 
