@@ -64,8 +64,8 @@ pub(crate) fn interface_and_playback_rows() -> Vec<items::SettingItem> {
             .into(),
         ..Default::default()
     });
-    // Over the Cover's own rows (its style, the card's surface), which show
-    // only while it is on, in its Card style.
+    // Over the Cover's own rows (its style and Auto-Hide, and in its Card
+    // style the card's surface), which show only while it is on.
     let over_cover =
         items_interface::build_interface_items(&items_interface::InterfaceSettingsData {
             player_bar_over_cover: true,

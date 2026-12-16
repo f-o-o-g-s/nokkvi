@@ -104,7 +104,8 @@ define_labeled_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
     pub enum CoverCardSurface {
-        /// The cover's main colour, darkened.
+        /// A shade of the cover's main colour: dark in dark mode, light in
+        /// light mode.
         #[default]
         Tinted { label: "Tinted", wire: "tinted" },
         /// The theme's own raised surface.

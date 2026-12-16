@@ -1892,7 +1892,7 @@ fn player_bar_pane<'a>(bar: Option<Element<'a, Message>>, lifted: bool) -> Eleme
     let bar = bar.unwrap_or_else(|| {
         if lifted {
             container(
-                text("Over the Cover: the player bar shows over the cover")
+                text("Over the Cover: the player bar leaves this pane")
                     .size(12)
                     .font(theme::ui_font())
                     .color(theme::fg3()),

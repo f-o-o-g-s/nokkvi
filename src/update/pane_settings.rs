@@ -22,8 +22,9 @@
 //! player bar button's: the menu names its modes with
 //! `VisualizationMode::label` and writes through the button's path
 //! (`Nokkvi::set_visualization_mode`), so Off there is off everywhere, and
-//! the group says so in its name. The Over the Cover rows are the pane's
-//! own, not a setting: which of the lyrics and the visualizer this cover
+//! the group says so in its name. The Over the Cover group's layer rows are
+//! the pane's own, not a setting (its Player Bar row is the global Over the
+//! Cover setting): which of the lyrics and the visualizer this cover
 //! pane draws, kept in the layout (`PanelLayers`, written in the spec as
 //! `now-playing:cover`) and written through `Nokkvi::set_panel_layer`. A
 //! layer one pane leaves off goes to the next panel in its order or to no

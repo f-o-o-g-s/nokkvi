@@ -641,8 +641,8 @@ impl Nokkvi {
     ///
     /// Lowered, the current view's Horizontal artwork column runs the
     /// window's full height, and the chrome above and below the view (the top
-    /// nav bar, the top metadata strip row, the player bar) docks beside it,
-    /// over the slot list only. The returned width is the slot list's:
+    /// nav bar, the top metadata strip row, the player bar unless Over the
+    /// Cover lifts it) docks beside it, over the slot list only. The returned width is the slot list's:
     /// `home_view` sizes that chrome to it and the view pins its slot-list
     /// column to it (`ArtworkBleed::bottom`), so the edges meet.
     ///

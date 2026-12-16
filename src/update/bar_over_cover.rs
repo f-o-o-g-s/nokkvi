@@ -730,6 +730,8 @@ impl Nokkvi {
     /// there: left in the corner, it would sit where the bar slides in on
     /// the next move, so a click aimed at it would land on the bar's volume
     /// or kebab (seen live). It comes back with the bar, already above it.
+    /// The card moves it only where it covers it
+    /// ([`Self::theater_corner_rise_over_card`]).
     ///
     /// The icon sits on the COVER's corner: a Native cover is a centred
     /// `min(w, h)` square, which in a host taller than wide ends
@@ -926,7 +928,8 @@ impl Nokkvi {
 
     /// Note what plays and what the bar's controls show: a new station, a
     /// new song while the bar names it (`theme::lifted_bar_names_song`; not
-    /// the first item a session names, not a station's next ICY title), a
+    /// an item after none, such as the first at a launch, nor a station's
+    /// next ICY title), a
     /// play or pause, a mode turned on or off, the volume, brings the bar up
     /// for [`HIDE_DELAY`]. Run after every message, so every route is covered
     /// (a key, the bar, MPRIS, the CLI, a song ending) with no hook in any

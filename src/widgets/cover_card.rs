@@ -1,4 +1,4 @@
-//! The Now Playing card: Over the Cover's Card style (ui-bar-over-cover.md).
+//! The Now Playing card: Over the Cover's Card style (ui-cover-card.md).
 //!
 //! A floating panel inset over the playing cover, holding the song, the seek
 //! bar with its times, the transport and the volume. It is built from the
@@ -6,8 +6,9 @@
 //! goes through the bar's handlers. Where it goes and when it shows is the
 //! lifted bar's (`update/bar_over_cover.rs`); this file only draws it.
 //!
-//! Two grounds ([`CardGround`]): the cover's main colour, darkened (Tinted),
-//! and the theme's raised surface (Theme). Text and icons keep the theme's
+//! Two grounds ([`CardGround`]): a shade of the cover's main colour (Tinted:
+//! dark in dark mode, light in light mode) and the theme's raised surface
+//! (Theme). Text and icons keep the theme's
 //! colours on both: the ground is what keeps them legible.
 //!
 //! Edges: the buttons sit [`BUTTON_INSET`] px inside the text's inset, so
@@ -343,23 +344,7 @@ fn icon_button<'a>(
     on: bool,
     message: PlayerBarMessage,
 ) -> Element<'a, PlayerBarMessage> {
-    icon_button_sized(icon, Size::new(side, side), icon_size, color, on, message)
-}
-
-/// [`icon_button`] in a button `size` big.
-fn icon_button_sized<'a>(
-    icon: &'static str,
-    size: Size,
-    icon_size: f32,
-    color: Color,
-    on: bool,
-    message: PlayerBarMessage,
-) -> Element<'a, PlayerBarMessage> {
-    let face = fixed_centered(
-        svg_icon(icon, icon_size, color).boxed(),
-        size.width,
-        size.height,
-    );
+    let face = fixed_centered(svg_icon(icon, icon_size, color).boxed(), side, side);
     let btn = button(face)
         .padding(0)
         .style(move |_: &Theme, _| button::Style {

@@ -353,6 +353,7 @@ keyword_table! {
         "general.player_bar_over_cover_auto_hide" => &[
             "autohide",
             "auto hide card",
+            "auto hide bar",
             "always show card",
             "pin card",
             "keep controls up",

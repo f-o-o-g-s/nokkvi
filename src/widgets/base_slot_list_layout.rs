@@ -145,8 +145,9 @@ pub struct ArtworkBleed {
     /// (`slot_list::top_chrome_height()`, `0.0` when neither does).
     pub top: Option<f32>,
     /// Lowered player bar: `Some(list_width)` pins the slot-list column to
-    /// `list_width` and ends it with a `player_bar_height()` band, while the
-    /// artwork column takes the rest of the row down to the bottom edge.
+    /// `list_width` and ends it with a band as tall as the bar's reserve
+    /// (`player_bar_reserve()`: 0 while Over the Cover lifts the bar), while
+    /// the artwork column takes the rest of the row down to the bottom edge.
     /// `home_view` draws the player bar over that band at the same width.
     pub bottom: Option<f32>,
 }
@@ -1369,8 +1370,8 @@ where
     let spacer_height = config.bleed.top.unwrap_or(0.0);
     // The lowered player bar's band: the same `Space` treatment at the
     // bottom, last in the column so the header and list keep their tree
-    // positions when the bar moves. The slot-count chrome still counts
-    // `player_bar_height()`, so the list keeps its rows.
+    // positions when the bar moves. The slot-count chrome counts the same
+    // reserve, so the list keeps its rows.
     let bottom_band_height = if lowered_list_width.is_some() {
         crate::widgets::player_bar::player_bar_reserve()
     } else {
