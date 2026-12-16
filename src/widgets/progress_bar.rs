@@ -1124,9 +1124,6 @@ fn draw_cells(
     }
 }
 
-/// Waveform: one bar per [`WAVE_PITCH`], played bars in `accent_fill()` (the
-/// bar under the playhead split at it), the hovered range lifted, all at
-/// `alpha` while fading in.
 /// The unplayed part's colour in `style`: the bar's own `unplayed` where one
 /// is given (the Now Playing card's ink, `ProgressBar::unplayed`), else the
 /// style's theme colour. Every style reads it here, so none can skip the
@@ -1140,6 +1137,9 @@ fn unplayed_colour(style: SeekbarStyle, unplayed: Option<Color>) -> Color {
     })
 }
 
+/// Waveform: one bar per [`WAVE_PITCH`], played bars in `accent_fill()` (the
+/// bar under the playhead split at it), the hovered range lifted, all at
+/// `alpha` while fading in.
 fn draw_waveform(
     renderer: &mut iced::Renderer,
     track: Rectangle,

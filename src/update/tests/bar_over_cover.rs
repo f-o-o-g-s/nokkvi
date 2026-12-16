@@ -1400,6 +1400,15 @@ mod motion {
         assert_eq!(app.bar_place(), host_pane(&app, PanelKind::NowPlaying));
         up(&mut app);
         assert_eq!(app.lifted_bar_on_window_bottom(), 0.0, "mid-window");
+        // So does a bar hanging from its host's top edge (Browsing Art
+        // following a view), however far down that host reaches.
+        let mut app = quiet(View::Albums, "row(60, main, browsing-art)");
+        let BarPlace::OverCover(host) = app.bar_place() else {
+            panic!("lifted onto the art")
+        };
+        assert_eq!(app.lifted_bar_edge(host), super::LiftEdge::Top);
+        up(&mut app);
+        assert_eq!(app.lifted_bar_on_window_bottom(), 0.0, "from the top");
     }
 
     /// A toast rides on the lifted bar only where it sits over it: in the
@@ -2371,6 +2380,36 @@ mod card {
         assert!(!app.lifted_bar_target(Instant::now()));
     }
 
+    /// The heart is the playing song's: none with nothing queued or on a
+    /// station, where a click stars nothing (it toasted "No track is
+    /// currently playing").
+    #[test]
+    fn the_cards_heart_is_there_only_for_a_song() {
+        let _guard = BarGuard::take();
+        let mut app = card_app(View::Albums, NOW_PLAYING_BESIDE, true);
+        assert_eq!(app.cover_card_starred(), None, "nothing queued");
+        app.scrobble.tracked_song_id = Some("song-1".into());
+        assert_eq!(app.cover_card_starred(), Some(false), "a song");
+        app.active_playback =
+            crate::state::ActivePlayback::Radio(crate::state::RadioPlaybackState {
+                station: nokkvi_data::types::radio_station::RadioStation {
+                    id: "r1".into(),
+                    name: "KEXP".into(),
+                    stream_url: "http://example.invalid/kexp".into(),
+                    home_page_url: None,
+                    cover_art: None,
+                },
+                icy_artist: None,
+                icy_title: None,
+                icy_url: None,
+            });
+        assert_eq!(
+            app.cover_card_starred(),
+            None,
+            "a station, a queue song behind it"
+        );
+    }
+
     #[test]
     fn losing_focus_lets_a_pressed_card_go() {
         let _guard = BarGuard::take();
@@ -2555,7 +2594,7 @@ mod auto_hide {
 
     use super::*;
     use crate::{
-        app_message::Message,
+        app_message::{Message, OpenMenu},
         state::{HIDE_DELAY, SLIDE_DURATION},
         update::bar_over_cover::{LEAVE_DELAY, tick},
     };
@@ -2628,6 +2667,7 @@ mod auto_hide {
                         bar.y + bar.height / 2.0,
                     ));
                     assert!(app.lifted_bar_target(now), "{case}: up before");
+                    app.open_menu = Some(OpenMenu::PlayerModes);
 
                     let _ = if by_the_x {
                         app.handle_window_close_requested(id)
@@ -2636,6 +2676,10 @@ mod auto_hide {
                     };
                     assert!(app.tray_window_hidden, "{case}: closed");
                     assert!(!app.lifted_bar.chrome.is_shown(), "{case}: rests hidden");
+                    // Let go as an unfocus lets go, or the next window opens
+                    // with the bar under a pointer long gone and its menu.
+                    assert!(!app.lifted_bar.bar_hovered, "{case}: the hover");
+                    assert_eq!(app.open_menu, None, "{case}: the bar's menu");
                     let later = Instant::now() + SLIDE_DURATION + EPS;
                     assert!(!app.lifted_bar_in_motion(later), "{case}: no frames");
                     app.lifted_bar_pressed();

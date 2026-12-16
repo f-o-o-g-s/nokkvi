@@ -528,3 +528,19 @@ pub(crate) fn volume_slider<'a, Message: Clone + 'a>(
 ) -> VolumeSlider<'a, Message> {
     VolumeSlider::new(volume, on_change)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{mouse, wheel_step};
+
+    /// A wheel notch is 1 % and a touchpad pixel a tenth of that, wherever
+    /// the wheel lands (the slider, the bar's body, the card). The card's
+    /// own tests read their step from this function, so this pins the step.
+    #[test]
+    fn a_notch_is_one_percent_and_a_pixel_a_tenth_of_that() {
+        let step = |delta| wheel_step(delta);
+        assert!((step(mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 }) - 0.01).abs() < 1e-6);
+        assert!((step(mouse::ScrollDelta::Lines { x: 0.0, y: -2.0 }) + 0.02).abs() < 1e-6);
+        assert!((step(mouse::ScrollDelta::Pixels { x: 0.0, y: 1.0 }) - 0.001).abs() < 1e-6);
+    }
+}

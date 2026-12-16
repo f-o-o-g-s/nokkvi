@@ -1,5 +1,6 @@
 //! `PointerGate`: hand the pointer to a child only while it is live and the
-//! pointer is inside the gate's own bounds. The player bar lifted over a
+//! pointer is inside the gate's own bounds (a drag the child took while live
+//! keeps it to the release). The player bar lifted over a
 //! cover (Over the Cover) sits in a window-level layer and slides out of its
 //! host when it hides; `OverflowPin` forwards every event and only the
 //! drawing is scissored, so without a gate a hidden or half-slid bar would
@@ -320,9 +321,24 @@ mod tests {
             event: &Event,
             at: Point,
         ) -> (Vec<Option<Point>>, window::RedrawRequest) {
+            self.send_after(false, live, event, at)
+        }
+
+        /// [`Self::send`], with the event already taken (`taken`) by a layer
+        /// above the gate.
+        fn send_after(
+            &mut self,
+            taken: bool,
+            live: bool,
+            event: &Event,
+            at: Point,
+        ) -> (Vec<Option<Point>>, window::RedrawRequest) {
             static HEADLESS: window::Headless = window::Headless;
             let mut bus = Bus::new();
             let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
+            if taken {
+                shell.capture_event();
+            }
             let layout = Layout::new(self.tree.size).move_to(PLACE);
             PointerGate::new(Probe, live).update(
                 &mut self.tree,
@@ -388,13 +404,34 @@ mod tests {
     }
 
     /// A press the gate never handed over arms nothing: one while hidden, one
-    /// outside its bounds.
+    /// outside its bounds, one a layer above the gate took. Every press sets
+    /// the hold again, so one while hidden ends a hold whose release never
+    /// came.
     #[test]
     fn a_press_the_child_never_took_holds_nothing() {
         let mut mounted = Mounted::new();
         let _ = mounted.send(false, &press(), INSIDE);
         assert_eq!(mounted.send(true, &moved(OUTSIDE), OUTSIDE).0, [None]);
         let _ = mounted.send(true, &press(), OUTSIDE);
+        assert_eq!(mounted.send(true, &moved(OUTSIDE), OUTSIDE).0, [None]);
+        let _ = mounted.send_after(true, true, &press(), INSIDE);
+        assert_eq!(mounted.send(true, &moved(OUTSIDE), OUTSIDE).0, [None]);
+        // Held, then a press while hidden with no release between.
+        let _ = mounted.send(true, &press(), INSIDE);
+        let _ = mounted.send(false, &press(), INSIDE);
+        assert_eq!(mounted.send(true, &moved(OUTSIDE), OUTSIDE).0, [None]);
+    }
+
+    /// A lifted finger ends the hold as the button's release does.
+    #[test]
+    fn a_lifted_finger_ends_the_hold() {
+        let mut mounted = Mounted::new();
+        let _ = mounted.send(true, &press(), INSIDE);
+        let lifted = Event::Touch(iced::touch::Event::FingerLifted {
+            id: iced::touch::Finger(0),
+            position: OUTSIDE,
+        });
+        let _ = mounted.send(true, &lifted, OUTSIDE);
         assert_eq!(mounted.send(true, &moved(OUTSIDE), OUTSIDE).0, [None]);
     }
 }

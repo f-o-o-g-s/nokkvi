@@ -563,9 +563,10 @@ pub(crate) const LEAVE_DELAY: Duration = Duration::from_millis(400);
 /// along it.
 pub(crate) const CATCH_STRIP: f32 = 6.0;
 
-/// The band above the window's bottom chrome the toast strip takes (its
-/// line at iced's 1.3 line height, its padding and border, with a little
-/// air): a card whose bottom reaches into it would sit under a toast.
+/// The band the toast strip takes above the floor (`floating_bar_rect`'s
+/// bottom: its line at iced's 1.3 line height, its padding and border, with
+/// a little air): a card or bar whose bottom, at rest, reaches into it sits
+/// under a toast.
 pub(crate) const TOAST_BAND: f32 = {
     use crate::app_view::{TOAST_BORDER, TOAST_PAD_Y, TOAST_TEXT_SIZE};
     TOAST_TEXT_SIZE * 1.3 + 2.0 * (TOAST_PAD_Y + TOAST_BORDER) + 4.0
@@ -826,8 +827,9 @@ impl Nokkvi {
     /// that draws no cover of its own (Visualizer, Lyrics) counts as filled.
     /// Browsing Art following a view draws the view's picture at Cover Pane
     /// Fit (`artwork_view_parts`), whatever Cover Art says of the playing
-    /// cover. A collage view (Genres, Playlists, Harbour) draws a centred
-    /// square in any fit, which this does not know.
+    /// cover. A collage (a Genres or Playlists row of two albums or more, a
+    /// Harbour playlist or genre) draws a centred square in any fit, which
+    /// this does not know.
     fn host_cover_fills(&self, host: BarHost) -> bool {
         use crate::widgets::base_slot_list_layout::PanelShape;
         let shape = match host {

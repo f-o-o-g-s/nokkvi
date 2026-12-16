@@ -1212,9 +1212,10 @@ impl Nokkvi {
     /// the pointer over its own rectangle while it shows: a press, a wheel
     /// or a right-click on it never reaches the cover underneath, while the
     /// cover keeps everything outside it (its own right-click menu
-    /// included). Hidden or sliding away it takes no pointer at all
-    /// (`PointerGate`), and the gate's bounds are the host, so the part of
-    /// a sliding bar past the host's edge never takes one either.
+    /// included). Hidden or sliding away it takes no new press, hover or
+    /// wheel (`PointerGate`), and the gate's bounds are the host, so the part
+    /// of a sliding bar past the host's edge takes none either; a drag it
+    /// took while shown keeps the pointer to its release.
     fn lifted_bar_layer<'a>(
         &self,
         bar: Option<Element<'a, Message>>,
@@ -1285,6 +1286,14 @@ impl Nokkvi {
             .boxed()
     }
 
+    /// The card's heart: the playing song's star, `None` with no song
+    /// playing (a station, nothing queued), where the card draws none.
+    pub(crate) fn cover_card_starred(&self) -> Option<bool> {
+        self.playing()
+            .song()
+            .map(|_| self.is_current_track_starred())
+    }
+
     /// The Now Playing card for the cover `place` names, on the ground the
     /// Card Surface setting picks.
     fn cover_card(
@@ -1296,10 +1305,7 @@ impl Nokkvi {
         let rest = cover_card::card_rect(place.area, place.from_top);
         cover_card::cover_card(CoverCardData {
             bar,
-            starred: self
-                .playing()
-                .song()
-                .map(|_| self.is_current_track_starred()),
+            starred: self.cover_card_starred(),
             song_menu: crate::widgets::context_menu::open_state_for(
                 self.open_menu.as_ref(),
                 &crate::app_message::ContextMenuId::CoverCardSong,

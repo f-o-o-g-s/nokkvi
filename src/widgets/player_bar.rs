@@ -230,8 +230,9 @@ pub(crate) fn show_mini_player_section(
 }
 
 /// Whether previous and next are lit: there is a queue or a station to skip
-/// through. Dimmed, they still send their message (a no-op). The Now Playing
-/// card dims its own by the same rule.
+/// through. Dimmed, they still send their message: with nothing queued, Next
+/// toasts "No next track" and Previous does nothing. The Now Playing card
+/// dims its own by the same rule.
 pub(crate) fn skip_buttons_lit(data: &PlayerBarViewData) -> bool {
     data.has_queue || data.is_radio
 }

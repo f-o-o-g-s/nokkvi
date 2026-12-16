@@ -707,6 +707,16 @@ fn remaining_time(position: u32, duration: u32) -> String {
     }
 }
 
+/// Previous and next's colour: dimmed with nothing to skip through, by the
+/// docked bar's rule ([`widgets::player_bar::skip_buttons_lit`]).
+fn skip_color(bar: &PlayerBarViewData) -> Color {
+    if widgets::player_bar::skip_buttons_lit(bar) {
+        theme::fg0()
+    } else {
+        theme::fg4()
+    }
+}
+
 fn seek_row(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
     if bar.is_radio {
         return live_row(bar);
@@ -777,12 +787,7 @@ fn transport_row(
         .align_y(Alignment::Center)
         .boxed()
     };
-    // Dimmed with nothing to skip through, by the docked bar's rule.
-    let skip_color = if widgets::player_bar::skip_buttons_lit(bar) {
-        theme::fg0()
-    } else {
-        theme::fg4()
-    };
+    let skip_color = skip_color(bar);
     let transport = row![
         icon_button(
             "assets/icons/skip-back.svg",
@@ -1139,9 +1144,8 @@ mod tests {
         }
 
         /// The heart stars the playing song; with no song playing (nothing
-        /// queued) the card draws none, as the docked bar shows none, and a
-        /// click there stars nothing (it toasted "No track is currently
-        /// playing").
+        /// queued) the card draws none, and a click there stars nothing (it
+        /// toasted "No track is currently playing").
         #[tokio::test]
         async fn the_heart_is_there_only_for_a_song() {
             let renderer = software_renderer().await;
@@ -1192,13 +1196,17 @@ mod tests {
     /// queue, no station), by the docked bar's own rule.
     #[test]
     fn the_skip_buttons_are_lit_by_the_bars_rule() {
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let mut bar = widgets::player_bar::mode_descriptor_tests::sample_data();
         assert!(!widgets::player_bar::skip_buttons_lit(&bar));
+        assert_eq!(skip_color(&bar), theme::fg4(), "dimmed");
         bar.has_queue = true;
         assert!(widgets::player_bar::skip_buttons_lit(&bar));
+        assert_eq!(skip_color(&bar), theme::fg0(), "lit");
         bar.has_queue = false;
         bar.is_radio = true;
         assert!(widgets::player_bar::skip_buttons_lit(&bar));
+        assert_eq!(skip_color(&bar), theme::fg0(), "a station");
     }
 
     #[test]
