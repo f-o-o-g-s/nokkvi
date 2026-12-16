@@ -1219,12 +1219,18 @@ impl<T, Message> ContextMenu<'_, T, Message> {
 #[derive(Debug)]
 struct State {
     menu_tree: widget::Tree,
+    /// The last press on the open menu was taken by its content: a row's
+    /// button, or the scrollbar of a menu taller than the window. A release
+    /// the content does not take after one is the scrollbar's (a row's button
+    /// takes the release of its own press), and leaves the menu open.
+    press_taken: bool,
 }
 
 impl State {
     fn new() -> Self {
         Self {
             menu_tree: widget::Tree::empty(),
+            press_taken: false,
         }
     }
 }
@@ -1577,6 +1583,7 @@ impl<Message> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOverlay<'
         }
 
         // Delegate to the menu content (buttons handle their own clicks)
+        let captured = shell.is_event_captured();
         self.menu.update(
             &mut self.state.menu_tree,
             event,
@@ -1586,16 +1593,25 @@ impl<Message> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOverlay<'
             shell,
             &menu_layout.bounds(),
         );
+        let taken = !captured && shell.is_event_captured();
 
-        // Close menu after a button click inside it.
+        if menu_dismiss::press_began(event) && cursor_over.is_some() {
+            self.state.press_taken = taken;
+        }
+
+        // Close menu after a click inside it, a row's or its ground's.
         // Must use ButtonReleased (not ButtonPressed) because iced buttons
         // fire on_press during the release event. Closing on press would
-        // destroy the overlay before the button can emit its message.
+        // destroy the overlay before the button can emit its message. The
+        // scrollbar's press and release (a drag of the scroller, a click on
+        // its rail) leave it open: its release closed the menu, so only the
+        // wheel scrolled a menu taller than the window.
         if matches!(
             event,
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
                 | Event::Touch(touch::Event::FingerLifted { .. })
         ) && cursor_over.is_some()
+            && !(std::mem::take(&mut self.state.press_taken) && !taken)
         {
             shell.publish((self.on_open_change)(None));
             shell.request_redraw();
@@ -2160,6 +2176,27 @@ mod tests {
                 .collect()
         }
 
+        /// Everything the overlay sends for `event` at `at`, its close
+        /// request ([`CLOSE`]) included.
+        fn send_all(
+            overlay: &mut MenuOverlay<'_, '_, usize>,
+            renderer: &iced::Renderer,
+            event: &Event,
+            at: Point,
+        ) -> Vec<usize> {
+            static HEADLESS: window::Headless = window::Headless;
+            let mut bus = Bus::new();
+            let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
+            overlay::Overlay::update(
+                overlay,
+                event,
+                mouse::Cursor::Available(at),
+                renderer,
+                &mut shell,
+            );
+            bus.drain().map(|(row, _)| row).collect()
+        }
+
         fn click(
             overlay: &mut MenuOverlay<'_, '_, usize>,
             renderer: &iced::Renderer,
@@ -2227,6 +2264,56 @@ mod tests {
                 bounds.center(),
             );
             assert_eq!(click(&mut overlay, &renderer, bottom), vec![19]);
+        }
+
+        /// The scrollbar of a menu taller than the window scrolls it without
+        /// closing it: a drag of its scroller picks nothing and leaves the
+        /// menu open (its release closed the menu, so only the wheel could
+        /// reach the last rows). A row's click still picks the row and closes
+        /// the menu, and a click on the menu's own ground still closes it.
+        #[tokio::test]
+        async fn its_scrollbar_scrolls_it_without_closing_it() {
+            let renderer = software_renderer().await;
+            let (mut menu, mut state) = menu_of(20);
+            let window = Size::new(400.0, 300.0);
+            let close = |_: Option<Point>| CLOSE;
+            let mut overlay = MenuOverlay::new(
+                &mut menu,
+                &mut state,
+                &close,
+                Point::new(20.0, 40.0),
+                &renderer,
+                window,
+            );
+            let bounds = overlay.layout.bounds();
+            let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+            let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+            // The scroller: the 3 px bar inside the 4 px padding on the right,
+            // at the top of its track.
+            let grab = Point::new(bounds.x + bounds.width - 4.0 - 1.5, bounds.y + 4.0 + 6.0);
+            let to = Point::new(grab.x, grab.y + 60.0);
+            let mut sent = send_all(&mut overlay, &renderer, &press, grab);
+            sent.extend(send_all(
+                &mut overlay,
+                &renderer,
+                &Event::Mouse(mouse::Event::CursorMoved { position: to }),
+                to,
+            ));
+            sent.extend(send_all(&mut overlay, &renderer, &release, to));
+            assert!(sent.is_empty(), "the scroller's drag sent {sent:?}");
+            // A row: picked, and the menu closes.
+            let row = Point::new(bounds.center_x(), bounds.y + 40.0);
+            let mut sent = send_all(&mut overlay, &renderer, &press, row);
+            sent.extend(send_all(&mut overlay, &renderer, &release, row));
+            assert!(
+                matches!(sent.as_slice(), [picked, CLOSE] if *picked != CLOSE),
+                "{sent:?}"
+            );
+            // The menu's own padding: no row, and the menu closes, as before.
+            let ground = Point::new(bounds.x + 1.5, bounds.y + 1.5);
+            let mut sent = send_all(&mut overlay, &renderer, &press, ground);
+            sent.extend(send_all(&mut overlay, &renderer, &release, ground));
+            assert_eq!(sent, vec![CLOSE]);
         }
 
         /// A menu that fits is laid out as it was before menus could scroll:
