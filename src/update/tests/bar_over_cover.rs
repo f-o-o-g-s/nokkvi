@@ -3064,10 +3064,10 @@ mod card_menu {
         assert_eq!(app.open_menu, Some(OpenMenu::PlayerModes), "the bar's ⋯");
     }
 
-    /// The song's menu closes once a station plays: the card's song row has
-    /// no menu for a station, so nothing drew it or could dismiss it, and it
-    /// held the card up. The card's own menu stays: the card draws it for a
-    /// station too.
+    /// The song's menu closes once a station plays: the card's song row, and
+    /// the strip the lifted bar carries, have no menu for a station, so
+    /// nothing drew it or could dismiss it, and it held the card or bar up.
+    /// The card's own menu stays: the card draws it for a station too.
     #[test]
     fn the_songs_menu_closes_once_a_station_plays() {
         let _guard = BarGuard::take();
@@ -3102,6 +3102,26 @@ mod card_menu {
             app.open_menu,
             Some(at(ContextMenuId::CoverCard)),
             "the card's own"
+        );
+        // The strip's song menu from the lifted Bar style (Track Info off: the
+        // lifted bar carries the strip): no strip draws a menu for a station.
+        crate::theme::set_strip_or_mini(TrackInfoDisplay::Off);
+        let mut app = super::app(View::Albums, NOW_PLAYING_BESIDE, true);
+        assert!(app.layout.bar_lifted);
+        app.open_menu = Some(at(ContextMenuId::Strip));
+        assert!(app.bar_menu_open(), "it holds the bar");
+        app.active_playback = station();
+        let _ = app.settle_pane_layout();
+        assert_eq!(app.open_menu, None, "the strip's song menu");
+        // With the setting off, as before it existed.
+        let mut app = super::app(View::Albums, NOW_PLAYING_BESIDE, false);
+        app.open_menu = Some(at(ContextMenuId::Strip));
+        app.active_playback = station();
+        let _ = app.settle_pane_layout();
+        assert_eq!(
+            app.open_menu,
+            Some(at(ContextMenuId::Strip)),
+            "the setting off"
         );
     }
 
