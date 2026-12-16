@@ -105,11 +105,16 @@ pub struct LiftedBarState {
     /// a play, a pause, a mode turned on or off or the volume brings the bar
     /// up, from whatever route did it.
     pub face: Option<BarFace>,
-    /// The box the bar was drawn in at the last settle and whether it hung
-    /// from that box's top edge: when either changes (another host, the
-    /// editor's title bars, a tab brought up over the cover) the pointer is
-    /// not on the bar until its next move says so.
-    pub last_box: Option<(iced::Rectangle, bool)>,
+    /// The box the bar was drawn in at the last settle, whether it hung
+    /// from that box's top edge, and where the card sat on it (its position
+    /// in force; `None` for the Bar style): when any changes (another host,
+    /// the editor's title bars, a tab brought up over the cover, a new Card
+    /// Position) the pointer is not on the bar until its next move says so.
+    pub last_box: Option<(
+        iced::Rectangle,
+        bool,
+        Option<nokkvi_data::types::player_settings::CoverCardPosition>,
+    )>,
     /// Whether the lifted bar floated at the bottom edge (`true`) or sat
     /// over a cover (`false`) at the last settle; `None` while docked. A
     /// move between the two shows where the bar went, as the lift does.

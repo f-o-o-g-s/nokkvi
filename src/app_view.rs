@@ -1188,7 +1188,7 @@ impl Nokkvi {
             self.bottom_band_layers(Stack::new().push(base_layer), self.bottom_chrome_reserve());
         // The lifted player bar: one layer at a fixed index, there or not.
         let stack = stack.push(match card_place {
-            Some(place) => self.cover_card_layer(lifted_bar, place.area, place.from_top),
+            Some(place) => self.cover_card_layer(lifted_bar, place),
             None => self.lifted_bar_layer(lifted_bar, lifted_box),
         });
         // Where a bar carried in the layout editor would land.
@@ -1248,16 +1248,17 @@ impl Nokkvi {
             .boxed()
     }
 
-    /// The Now Playing card on `cover` (window coordinates), or the docked
-    /// placeholder: the lifted bar's layer for the Card style. The box is
-    /// the cover, so its `OverflowPin` scissors the card to the cover, and
-    /// the card rises into place from past the cover's edge
+    /// The Now Playing card at `place`, or the docked placeholder: the
+    /// lifted bar's layer for the Card style. The box is the card's clip
+    /// (`place.clip`: the cover, or the card's own slot in the middle), so
+    /// its `OverflowPin` scissors the card to it and its `PointerGate` takes
+    /// the pointer only inside it, and the card rises into place from past
+    /// the cover's edge or from under its slot
     /// ([`crate::widgets::cover_card::card_slid_rect`]) as the bar slides.
     fn cover_card_layer<'a>(
         &self,
         card: Option<Element<'a, Message>>,
-        cover: iced::Rectangle,
-        from_top: bool,
+        place: crate::update::bar_over_cover::CardPlace,
     ) -> Element<'a, Message> {
         use crate::{
             state::TransientChrome,
@@ -1269,20 +1270,21 @@ impl Nokkvi {
                 .height(Length::Fill)
                 .boxed();
         };
+        let clip = place.clip;
         let card_at = cover_card::card_slid_rect(
-            cover,
-            from_top,
+            place.area,
+            place.position,
             self.lifted_bar.offset(std::time::Instant::now()),
         );
-        let in_cover = container(PointerGate::new(
+        let in_clip = container(PointerGate::new(
             OverflowPin::new(iced::widget::opaque(card))
-                .position(iced::Point::new(card_at.x - cover.x, card_at.y - cover.y)),
+                .position(iced::Point::new(card_at.x - clip.x, card_at.y - clip.y)),
             self.lifted_bar.chrome.is_shown(),
         ))
-        .width(Length::Fixed(cover.width))
-        .height(Length::Fixed(cover.height));
-        OverflowPin::new(in_cover)
-            .position(iced::Point::new(cover.x, cover.y))
+        .width(Length::Fixed(clip.width))
+        .height(Length::Fixed(clip.height));
+        OverflowPin::new(in_clip)
+            .position(iced::Point::new(clip.x, clip.y))
             .boxed()
     }
 
@@ -1302,7 +1304,7 @@ impl Nokkvi {
         place: crate::update::bar_over_cover::CardPlace,
     ) -> Element<'static, widgets::PlayerBarMessage> {
         use crate::widgets::cover_card::{self, CoverCardData};
-        let rest = cover_card::card_rect(place.area, place.from_top);
+        let rest = cover_card::card_rect(place.area, place.position);
         cover_card::cover_card(CoverCardData {
             bar,
             starred: self.cover_card_starred(),

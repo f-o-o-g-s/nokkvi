@@ -21,6 +21,7 @@ use iced::{
     font::Weight,
     widget::{Space, Stack, button, column, container, mouse_area, row, text},
 };
+pub(crate) use nokkvi_data::types::player_settings::CoverCardPosition;
 
 use super::player_bar::{PlayerBarMessage, PlayerBarViewData, fixed_centered, svg_icon};
 use crate::{
@@ -175,24 +176,37 @@ pub(crate) fn card_fits(cover: Size) -> bool {
     cover.height >= card_size(cover).height + 2.0 * CARD_MIN_GUTTER
 }
 
-/// Where the card sits on `cover`, shown: centred, [`card_gutter`] above the
-/// cover's bottom edge, or below its top edge when it hangs from the top.
-pub(crate) fn card_rect(cover: Rectangle, from_top: bool) -> Rectangle {
-    card_slid_rect(cover, from_top, 0.0)
+/// Where the card sits on `cover` at `position` (the one in force:
+/// `Nokkvi::cover_card_place`), shown: centred side to side, and
+/// [`card_gutter`] below the cover's top edge (Top), centred on its height
+/// (Middle) or [`card_gutter`] above its bottom edge (Bottom).
+pub(crate) fn card_rect(cover: Rectangle, position: CoverCardPosition) -> Rectangle {
+    card_slid_rect(cover, position, 0.0)
 }
 
-/// [`card_rect`] moved `offset` of the way out of sight past the cover's
-/// edge (0 at rest, 1 gone: its height and its gutter), not cut to the
-/// cover. The one place the slide moves the card: the drawing and the
-/// pointer's tests both read it.
-pub(crate) fn card_slid_rect(cover: Rectangle, from_top: bool, offset: f32) -> Rectangle {
+/// [`card_rect`] moved `offset` of the way out of sight (0 at rest, 1 gone),
+/// not cut to anything: Top up past the cover's top edge and Bottom down
+/// past its bottom edge, each by its height and its gutter; Middle down out
+/// of its slot ([`card_clip`]), by its height and its shadow's reach twice,
+/// so the shadow leaves the slot with it. The one place the slide moves the
+/// card: the drawing and the pointer's tests both read it.
+pub(crate) fn card_slid_rect(
+    cover: Rectangle,
+    position: CoverCardPosition,
+    offset: f32,
+) -> Rectangle {
     let size = card_size(cover.size());
     let gutter = card_gutter(cover.size());
-    let travel = offset * (size.height + gutter);
-    let y = if from_top {
-        cover.y + gutter - travel
-    } else {
-        cover.y + cover.height - gutter - size.height + travel
+    let y = match position {
+        CoverCardPosition::Top => cover.y + gutter - offset * (size.height + gutter),
+        CoverCardPosition::Middle => {
+            cover.y
+                + (cover.height - size.height) / 2.0
+                + offset * (size.height + 2.0 * card_halo())
+        }
+        CoverCardPosition::Bottom => {
+            cover.y + cover.height - gutter - size.height + offset * (size.height + gutter)
+        }
     };
     Rectangle {
         x: cover.x + (cover.width - size.width) / 2.0,
@@ -200,6 +214,40 @@ pub(crate) fn card_slid_rect(cover: Rectangle, from_top: bool, offset: f32) -> R
         width: size.width,
         height: size.height,
     }
+}
+
+/// What the card at `position` on `cover` is clipped to, in window
+/// coordinates: the cover on an edge (it slides out through that edge); in
+/// the middle its own slot, its resting rect grown by its shadow's reach
+/// ([`card_halo`]) and cut to the cover, so it rises into its place from
+/// under it and passes over nothing else on the cover. The layer's scissor,
+/// its pointer gate and the pointer's tests all read it.
+pub(crate) fn card_clip(cover: Rectangle, position: CoverCardPosition) -> Rectangle {
+    match position {
+        CoverCardPosition::Top | CoverCardPosition::Bottom => cover,
+        CoverCardPosition::Middle => {
+            let rest = card_rect(cover, position);
+            let halo = card_halo();
+            let slot = Rectangle {
+                x: rest.x - halo,
+                y: rest.y - halo,
+                width: rest.width + 2.0 * halo,
+                height: rest.height + 2.0 * halo,
+            };
+            slot.intersection(&cover).unwrap_or(Rectangle {
+                height: 0.0,
+                ..rest
+            })
+        }
+    }
+}
+
+/// How far the card's shadow reaches past its edges on any side: its blur
+/// and its offset (iced grows a shadow's quad by both), read from
+/// [`card_shadow`] so the slot follows a change to it.
+fn card_halo() -> f32 {
+    let shadow = card_shadow();
+    shadow.blur_radius + shadow.offset.x.abs().max(shadow.offset.y.abs())
 }
 
 /// What the card is drawn on. A cover's ground fades in over the Theme
@@ -909,7 +957,7 @@ mod tests {
         assert!(card_fits(strip.size()));
         assert_eq!(card_size(strip.size()).height, 132.0);
         assert_eq!(card_size(strip.size()).width, CARD_MAX_WIDTH);
-        let card = card_rect(strip, false);
+        let card = card_rect(strip, CoverCardPosition::Bottom);
         assert!((card.y - (strip.y + 14.0)).abs() < 0.01, "{card:?}");
         assert!(card.y + card.height <= strip.y + strip.height);
         // Shorter than the compact card and the least gutters: no room.
@@ -923,33 +971,77 @@ mod tests {
     }
 
     /// The slide moves the resting card by its height and gutter, down from
-    /// the bottom edge or up past the top one.
+    /// the bottom edge or up past the top one; the middle card drops out of
+    /// its slot, its shadow with it.
     #[test]
     fn the_slide_takes_the_card_out_past_its_edge() {
         let cover = Rectangle::new(Point::new(0.0, 0.0), square(712.0));
-        let rest = card_rect(cover, false);
-        let gone = card_slid_rect(cover, false, 1.0);
+        let rest = card_rect(cover, CoverCardPosition::Bottom);
+        let gone = card_slid_rect(cover, CoverCardPosition::Bottom, 1.0);
         assert!((gone.y - (cover.y + cover.height)).abs() < 0.01);
         assert_eq!(gone.size(), rest.size());
-        let gone = card_slid_rect(cover, true, 1.0);
+        let gone = card_slid_rect(cover, CoverCardPosition::Top, 1.0);
         assert!((gone.y + gone.height - cover.y).abs() < 0.01);
+
+        let slot = card_clip(cover, CoverCardPosition::Middle);
+        let gone = card_slid_rect(cover, CoverCardPosition::Middle, 1.0);
+        assert!(
+            (gone.y - card_halo() - (slot.y + slot.height)).abs() < 0.01,
+            "the card's shadow has left its slot: {gone:?} {slot:?}"
+        );
+        let half = card_slid_rect(cover, CoverCardPosition::Middle, 0.5);
+        let rest = card_rect(cover, CoverCardPosition::Middle);
+        assert!(half.y > rest.y && half.y < slot.y + slot.height);
     }
 
+    /// Top and Bottom sit their gutter in from their edge; Middle centred on
+    /// the cover's height. All three keep the width and the centring.
     #[test]
-    fn the_card_is_centred_and_never_wider_than_its_cap() {
+    fn the_three_positions_place_the_card_on_the_cover() {
         let cover = Rectangle::new(Point::new(100.0, 50.0), Size::new(900.0, 900.0));
-        let card = card_rect(cover, false);
+        let card = card_rect(cover, CoverCardPosition::Bottom);
         assert_eq!(card.width, CARD_MAX_WIDTH);
         assert!((card.center_x() - cover.center_x()).abs() < 0.01);
         assert!((cover.y + cover.height - (card.y + card.height) - 40.0).abs() < 0.01);
-        let top = card_rect(cover, true);
+        let top = card_rect(cover, CoverCardPosition::Top);
         assert!((top.y - (cover.y + 40.0)).abs() < 0.01);
+        let middle = card_rect(cover, CoverCardPosition::Middle);
+        assert!((middle.center_y() - cover.center_y()).abs() < 0.01);
+        for card in [top, middle] {
+            assert_eq!(card.size(), top.size());
+            assert_eq!(card.x, top.x);
+        }
+    }
+
+    /// The card is clipped to the cover on its edges and to its own slot in
+    /// the middle: its rest rect grown by its shadow's reach, cut to the
+    /// cover, so it rises from under its own place and sweeps nothing.
+    #[test]
+    fn the_middle_card_is_clipped_to_its_slot_and_the_edges_to_the_cover() {
+        let cover = Rectangle::new(Point::new(100.0, 50.0), Size::new(700.0, 700.0));
+        for position in [CoverCardPosition::Top, CoverCardPosition::Bottom] {
+            assert_eq!(card_clip(cover, position), cover);
+        }
+        let rest = card_rect(cover, CoverCardPosition::Middle);
+        let slot = card_clip(cover, CoverCardPosition::Middle);
+        let halo = card_halo();
+        assert!(halo > 0.0);
+        assert!((slot.y - (rest.y - halo)).abs() < 0.01);
+        assert!((slot.height - (rest.height + 2.0 * halo)).abs() < 0.01);
+        assert!((slot.x - (rest.x - halo)).abs() < 0.01);
+        // A short cover cuts the slot to itself.
+        let strip = Rectangle::new(Point::new(0.0, 552.0), Size::new(1587.0, 160.0));
+        let slot = card_clip(strip, CoverCardPosition::Middle);
+        assert!(slot.y >= strip.y && slot.y + slot.height <= strip.y + strip.height + 0.01);
+        let rest = card_rect(strip, CoverCardPosition::Middle);
+        assert!((rest.center_y() - strip.center_y()).abs() < 0.01);
+        assert!(rest.y >= strip.y && rest.y + rest.height <= strip.y + strip.height);
     }
 
     #[test]
     fn a_narrow_cover_keeps_a_margin_each_side() {
         let cover = Rectangle::new(Point::ORIGIN, Size::new(420.0, 420.0));
-        let card = card_rect(cover, false);
+        let card = card_rect(cover, CoverCardPosition::Bottom);
         assert!((card.width - (420.0 - 2.0 * card_margin(420.0))).abs() < 0.01);
     }
 

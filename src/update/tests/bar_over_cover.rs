@@ -1843,7 +1843,7 @@ mod card {
     use std::time::{Duration, Instant};
 
     use iced::Point;
-    use nokkvi_data::types::player_settings::{CoverPaneFit, OverCoverStyle};
+    use nokkvi_data::types::player_settings::{CoverCardPosition, CoverPaneFit, OverCoverStyle};
 
     use super::*;
     use crate::{
@@ -1894,7 +1894,7 @@ mod card {
             BarPlace::OverCover(host),
             host_pane(&app, PanelKind::NowPlaying)
         );
-        assert!(!place.from_top);
+        assert_eq!(place.position, CoverCardPosition::Bottom);
 
         app.settings.player_bar_over_cover_style = OverCoverStyle::Bar;
         assert_eq!(app.cover_card_place(), None);
@@ -1908,7 +1908,7 @@ mod card {
         let _guard = BarGuard::take();
         let app = card_app(View::Albums, "row(60, main, browsing-art)", true);
         let place = place(&app);
-        assert!(place.from_top);
+        assert_eq!(place.position, CoverCardPosition::Top);
         assert!(!app.host_shows_playing_cover(place.host.expect("a cover")));
 
         let app = card_app(View::Albums, NOW_PLAYING_BESIDE, true);
@@ -1996,7 +1996,7 @@ mod card {
         let place = super::card::place(&app);
         assert_eq!(place.host, None);
         assert_eq!(place.area, app.floating_bar_rect());
-        assert!(!place.from_top);
+        assert_eq!(place.position, CoverCardPosition::Bottom);
 
         // A wide pane 150 px tall: its square is shorter than the card and
         // its gutters (the bar would sit on its Crop cover).
@@ -2183,7 +2183,7 @@ mod card {
         let mut app = quiet(View::Queue, "row(60, main, tabs(*albums, now-playing))");
         assert_eq!(app.bar_place(), BarPlace::Floating);
         let area = app.floating_bar_rect();
-        let rest = card_rect(area, false);
+        let rest = card_rect(area, CoverCardPosition::Bottom);
         assert!((rest.center_x() - area.center_x()).abs() < 0.5);
         assert!(rest.y + rest.height < area.y + area.height);
         // Down: nothing of it shows.
@@ -2215,7 +2215,7 @@ mod card {
         let place = place(&app);
         shown(&mut app);
         let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
-        assert_eq!(card, card_rect(place.area, false));
+        assert_eq!(card, card_rect(place.area, CoverCardPosition::Bottom));
         assert!(card.width < place.area.width);
         app.lifted_bar_pointer(card.center());
         assert!(app.lifted_bar.bar_hovered);
@@ -2232,7 +2232,7 @@ mod card {
     fn a_card_rising_under_a_stopped_pointer_is_hovered() {
         let _guard = BarGuard::take();
         let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
-        let rest = card_rect(place(&app).area, false);
+        let rest = card_rect(place(&app).area, CoverCardPosition::Bottom);
         app.lifted_bar_pointer(rest.center());
         assert!(!app.lifted_bar.bar_hovered, "down: not on it yet");
         let now = Instant::now();
@@ -2519,7 +2519,7 @@ mod card {
         // A card hanging from the top never does.
         let mut app = quiet(View::Albums, "row(75, main, browsing-art)");
         shown(&mut app);
-        assert!(place(&app).from_top);
+        assert_eq!(place(&app).position, CoverCardPosition::Top);
         assert_eq!(app.lifted_bar_on_window_bottom(), 0.0);
     }
 
@@ -2534,7 +2534,7 @@ mod card {
         let _ = app.settle_pane_layout();
         assert_eq!(app.bar_place(), BarPlace::OverCover(BarHost::QueueArtwork));
         shown(&mut app);
-        let rest = card_rect(place(&app).area, false);
+        let rest = card_rect(place(&app).area, CoverCardPosition::Bottom);
         assert!(
             rest.y + rest.height > app.window.height - TOAST_BAND,
             "in the band: {rest:?}"
@@ -2561,6 +2561,157 @@ mod card {
         assert!(app.bar_withheld());
         assert_eq!(app.cover_card_place(), None);
         assert_eq!(app.cover_card_rect(Instant::now()), None);
+    }
+
+    // ── Card Position ───────────────────────────────────────────────────
+
+    /// [`quiet`] with the card at `position`.
+    fn at(position: CoverCardPosition, view: View, spec: &str) -> crate::Nokkvi {
+        let mut app = quiet(view, spec);
+        app.settings.player_bar_card_position = position;
+        let _ = app.settle_pane_layout();
+        app
+    }
+
+    /// The setting moves the card on its cover: along the top edge, across
+    /// the middle (clipped to its own slot), along the bottom edge.
+    #[test]
+    fn the_card_position_places_the_card_on_its_cover() {
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
+        for position in [
+            CoverCardPosition::Top,
+            CoverCardPosition::Middle,
+            CoverCardPosition::Bottom,
+        ] {
+            let mut app = at(position, View::Albums, NOW_PLAYING_BESIDE);
+            let place = place(&app);
+            assert_eq!(place.position, position);
+            let rest = card_rect(place.area, position);
+            shown(&mut app);
+            assert_eq!(
+                app.cover_card_rect(Instant::now()),
+                Some(rest),
+                "{position:?}"
+            );
+            match position {
+                CoverCardPosition::Top => assert!(rest.y < place.area.center_y()),
+                CoverCardPosition::Middle => {
+                    assert!((rest.center_y() - place.area.center_y()).abs() < 0.5);
+                    assert!(place.clip.height < place.area.height, "its own slot");
+                    assert!(place.clip.contains(rest.center()));
+                }
+                CoverCardPosition::Bottom => assert!(rest.y > place.area.center_y()),
+            }
+            if position != CoverCardPosition::Middle {
+                assert_eq!(place.clip, place.area);
+            }
+        }
+    }
+
+    /// Browsing Art following a view keeps its pill and links at the bottom:
+    /// Bottom hangs from the top edge there, Top and Middle stay put.
+    #[test]
+    fn browsing_art_on_a_view_hangs_only_a_bottom_card_from_the_top() {
+        let _guard = BarGuard::take();
+        let spec = "row(60, main, browsing-art)";
+        for (setting, in_force) in [
+            (CoverCardPosition::Top, CoverCardPosition::Top),
+            (CoverCardPosition::Middle, CoverCardPosition::Middle),
+            (CoverCardPosition::Bottom, CoverCardPosition::Top),
+        ] {
+            let app = at(setting, View::Albums, spec);
+            assert_eq!(place(&app).position, in_force, "{setting:?}");
+        }
+    }
+
+    /// A floating card keeps to the bottom of the content column: at the
+    /// top it would sit on the view's header and search field.
+    #[test]
+    fn a_floating_card_keeps_to_the_bottom_whatever_the_position() {
+        let _guard = BarGuard::take();
+        for position in [CoverCardPosition::Top, CoverCardPosition::Middle] {
+            let app = at(
+                position,
+                View::Queue,
+                "row(60, main, tabs(*albums, now-playing))",
+            );
+            assert_eq!(app.bar_place(), BarPlace::Floating);
+            let place = place(&app);
+            assert_eq!(place.position, CoverCardPosition::Bottom);
+            assert_eq!(place.clip, place.area);
+        }
+    }
+
+    /// Mid-slide the middle card shows only inside its slot, and the parts
+    /// of the slide past its resting place claim no parked pointer: the
+    /// stopped-pointer re-test reads where it rests.
+    #[test]
+    fn a_middle_card_rising_past_a_parked_pointer_does_not_claim_it() {
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
+        let mut app = at(CoverCardPosition::Middle, View::Albums, NOW_PLAYING_BESIDE);
+        let place = place(&app);
+        let rest = card_rect(place.area, CoverCardPosition::Middle);
+        // Under the card's resting place, inside its slot.
+        let below = Point::new(rest.center_x(), rest.y + rest.height + 8.0);
+        assert!(place.clip.contains(below));
+        app.lifted_bar_pointer(below);
+        let now = Instant::now();
+        tick(&mut app, now);
+        let mid = (1..8)
+            .map(|step| now + SLIDE_DURATION * step / 8)
+            .find(|at| {
+                app.cover_card_rect(*at)
+                    .is_some_and(|card| card.contains(below))
+            })
+            .expect("the rising card passes over the pointer");
+        let card = app.cover_card_rect(mid).expect("drawn");
+        assert!(card.y >= place.clip.y && card.y + card.height <= place.clip.y + place.clip.height);
+        tick(&mut app, mid);
+        assert!(!app.lifted_bar.bar_hovered, "it only passed over it");
+        tick(&mut app, now + SLIDE_DURATION * 2);
+        assert!(!app.lifted_bar.bar_hovered, "at rest it is not under it");
+        // On the resting card, the rise claims it.
+        let mut app = at(CoverCardPosition::Middle, View::Albums, NOW_PLAYING_BESIDE);
+        app.lifted_bar_pointer(rest.center());
+        let now = Instant::now();
+        tick(&mut app, now);
+        tick(&mut app, now + SLIDE_DURATION * 2);
+        assert!(app.lifted_bar.bar_hovered);
+    }
+
+    /// The icon in the cover's bottom-right corner stays there under a Top
+    /// or Middle card that does not cover it, down or up.
+    #[test]
+    fn a_top_or_middle_card_leaves_the_theater_corner_alone() {
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
+        let np = PanelKind::NowPlaying;
+        for position in [CoverCardPosition::Top, CoverCardPosition::Middle] {
+            // A 480 px cover: a Bottom card there reaches the corner.
+            let mut app = at(position, View::Albums, "row(75, main, now-playing)");
+            assert_eq!(
+                app.theater_corner_rise_on(np),
+                Some(0.0),
+                "{position:?} down"
+            );
+            shown(&mut app);
+            assert_eq!(app.theater_corner_rise_on(np), Some(0.0), "{position:?} up");
+        }
+    }
+
+    /// Toasts ride on a card only where it rests in the band: a Top or
+    /// Middle card on a tall cover never carries them.
+    #[test]
+    fn a_top_or_middle_card_on_a_tall_cover_leaves_the_toast_on_the_floor() {
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
+        for position in [CoverCardPosition::Top, CoverCardPosition::Middle] {
+            let mut app = at(position, View::Albums, "row(75, main, now-playing)");
+            shown(&mut app);
+            assert_eq!(app.lifted_bar_on_window_bottom(), 0.0, "{position:?}");
+        }
     }
 
     // ── Its menus ───────────────────────────────────────────────────────
