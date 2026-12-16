@@ -1416,14 +1416,32 @@ where
     T: Clone + 'a,
     Message: 'a,
 {
-    // Shared menu-panel chrome — see `widgets::menu_chrome`.
-    container(column(
-        entries.iter().cloned().map(|e| entry_view(e, Length::Fill)),
-    ))
+    use iced::widget::scrollable::{self, Scrollbar};
+
+    // Shared menu-panel chrome — see `widgets::menu_chrome`. The rows scroll
+    // where the menu is taller than the window ([`MenuOverlay::new`] caps its
+    // height); a menu that fits lays out exactly as the bare rows, and draws
+    // no scrollbar.
+    container(
+        iced::widget::scrollable(column(
+            entries.iter().cloned().map(|e| entry_view(e, Length::Fill)),
+        ))
+        .direction(scrollable::Direction::Vertical(
+            Scrollbar::new()
+                .width(MENU_SCROLLBAR_WIDTH)
+                .scroller_width(MENU_SCROLLBAR_WIDTH)
+                .margin(0),
+        ))
+        .style(theme::settings_scrollable_style),
+    )
     .padding(4)
     .style(super::menu_chrome::container_style)
     .boxed()
 }
+
+/// The scrollbar of a menu taller than the window: thin, over the rows'
+/// right padding (the rows keep their width).
+const MENU_SCROLLBAR_WIDTH: f32 = 3.0;
 
 #[expect(
     clippy::too_many_arguments,
@@ -1484,7 +1502,10 @@ struct MenuOverlay<'a, 'b, Message> {
 
 impl<'a, 'b, Message> MenuOverlay<'a, 'b, Message> {
     /// Lays the menu out at `position` (window coordinates), clamped inside
-    /// the `window` with a small inset.
+    /// the `window` with a small inset. A menu taller than that inset is cut
+    /// to it and its rows scroll ([`build_menu_element`]): laid out against
+    /// the whole window, the player bar's menu ran past a 712 px window's
+    /// bottom edge and its last row (Reset to Defaults) was out of reach.
     fn new(
         menu: &'b mut Element<'a, Message>,
         state: &'b mut State,
@@ -1493,18 +1514,21 @@ impl<'a, 'b, Message> MenuOverlay<'a, 'b, Message> {
         renderer: &iced::Renderer,
         window: Size,
     ) -> Self {
-        let limits = layout::Limits::new(Size::ZERO, window)
+        let padding = 5.0;
+        let viewport = Rectangle::new(
+            Point::new(padding, padding),
+            Size::new(
+                (window.width - 2.0 * padding).max(0.0),
+                (window.height - 2.0 * padding).max(0.0),
+            ),
+        );
+        let limits = layout::Limits::new(Size::ZERO, viewport.size())
             .width(Length::Shrink)
             .height(Length::Shrink);
 
         menu.layout(&mut state.menu_tree, renderer, &limits);
         let menu_size = state.menu_tree.size;
 
-        let padding = 5.0;
-        let viewport = Rectangle::new(
-            Point::new(padding, padding),
-            Size::new(window.width - 2.0 * padding, window.height - 2.0 * padding),
-        );
         let mut menu_bounds = Rectangle::new(position, menu_size);
 
         // Clamp to viewport
@@ -2075,5 +2099,167 @@ mod tests {
 
         // No rows, no title.
         assert!(with_menu_title::<i32>("Album", Vec::new()).is_empty());
+    }
+
+    /// The menu overlay on the software renderer (tiny-skia, no GPU), as the
+    /// window lays it out.
+    mod fit {
+        use iced::{
+            advanced::{
+                renderer::{Headless, Settings},
+                shell::{Bus, Waker},
+            },
+            time::{Duration, Instant},
+            window,
+        };
+
+        use super::super::*;
+
+        /// What the overlay's own close request sends here.
+        const CLOSE: usize = usize::MAX;
+
+        async fn software_renderer() -> iced::Renderer {
+            <iced::Renderer as Headless>::new(Settings::default(), Some("tiny-skia"))
+                .await
+                .expect("the software renderer needs no GPU")
+        }
+
+        fn row_view(row: usize, _: Length) -> Element<'static, usize> {
+            menu_button(None, &format!("Row {row}"), row)
+        }
+
+        /// A menu of `rows` rows, its tree diffed as `build_overlay` diffs it.
+        fn menu_of(rows: usize) -> (Element<'static, usize>, State) {
+            let rows: Vec<usize> = (0..rows).collect();
+            let mut menu = build_menu_element(&rows, &row_view);
+            let mut state = State::new();
+            state.menu_tree.diff(&mut menu);
+            (menu, state)
+        }
+
+        /// The rows a menu picks from `event` at `at` (its close request left out).
+        fn send(
+            overlay: &mut MenuOverlay<'_, '_, usize>,
+            renderer: &iced::Renderer,
+            event: &Event,
+            at: Point,
+        ) -> Vec<usize> {
+            static HEADLESS: window::Headless = window::Headless;
+            let mut bus = Bus::new();
+            let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
+            overlay::Overlay::update(
+                overlay,
+                event,
+                mouse::Cursor::Available(at),
+                renderer,
+                &mut shell,
+            );
+            bus.drain()
+                .map(|(row, _)| row)
+                .filter(|row| *row != CLOSE)
+                .collect()
+        }
+
+        fn click(
+            overlay: &mut MenuOverlay<'_, '_, usize>,
+            renderer: &iced::Renderer,
+            at: Point,
+        ) -> Vec<usize> {
+            let mut picked = send(
+                overlay,
+                renderer,
+                &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                at,
+            );
+            picked.extend(send(
+                overlay,
+                renderer,
+                &Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+                at,
+            ));
+            picked
+        }
+
+        /// A menu taller than the window (the player bar's settings menu ran
+        /// past a 712 px window's bottom edge at 125 % Interface Scale and
+        /// lost Reset to Defaults) fits inside the window's inset and scrolls:
+        /// the wheel brings its last row into reach.
+        #[tokio::test]
+        async fn a_menu_taller_than_the_window_fits_in_it_and_scrolls() {
+            let renderer = software_renderer().await;
+            let (mut menu, mut state) = menu_of(20);
+            let window = Size::new(400.0, 300.0);
+            let close = |_: Option<Point>| CLOSE;
+            let mut overlay = MenuOverlay::new(
+                &mut menu,
+                &mut state,
+                &close,
+                Point::new(20.0, 40.0),
+                &renderer,
+                window,
+            );
+            let bounds = overlay.layout.bounds();
+            assert!(
+                bounds.y >= 0.0 && bounds.y + bounds.height <= window.height,
+                "{bounds:?} in a {window:?} window"
+            );
+            let bottom = Point::new(bounds.center_x(), bounds.y + bounds.height - 12.0);
+            let shown_last = click(&mut overlay, &renderer, bottom);
+            assert!(
+                matches!(shown_last.as_slice(), [row] if *row < 19),
+                "{shown_last:?}"
+            );
+            send(
+                &mut overlay,
+                &renderer,
+                &Event::Mouse(mouse::Event::WheelScrolled {
+                    delta: mouse::ScrollDelta::Lines { x: 0.0, y: -40.0 },
+                }),
+                bounds.center(),
+            );
+            // The smooth scroll runs on frames: one well after it ends.
+            send(
+                &mut overlay,
+                &renderer,
+                &Event::Window(window::Event::RedrawRequested(
+                    Instant::now() + Duration::from_secs(5),
+                )),
+                bounds.center(),
+            );
+            assert_eq!(click(&mut overlay, &renderer, bottom), vec![19]);
+        }
+
+        /// A menu that fits is laid out as it was before menus could scroll:
+        /// the size of its rows and padding, wherever it opens.
+        #[tokio::test]
+        async fn a_menu_that_fits_keeps_its_size() {
+            let renderer = software_renderer().await;
+            let rows: Vec<usize> = (0..4).collect();
+            let mut bare = container(column(rows.iter().map(|row| row_view(*row, Length::Fill))))
+                .padding(4)
+                .boxed();
+            let mut bare_tree = widget::Tree::new(&bare);
+            bare_tree.diff(&mut bare);
+            let window = Size::new(1400.0, 700.0);
+            bare.layout(
+                &mut bare_tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, window)
+                    .width(Length::Shrink)
+                    .height(Length::Shrink),
+            );
+            let (mut menu, mut state) = menu_of(4);
+            let close = |_: Option<Point>| CLOSE;
+            let overlay = MenuOverlay::new(
+                &mut menu,
+                &mut state,
+                &close,
+                Point::new(100.0, 120.0),
+                &renderer,
+                window,
+            );
+            assert_eq!(overlay.layout.bounds().size(), bare_tree.size);
+            assert_eq!(overlay.layout.bounds().position(), Point::new(100.0, 120.0));
+        }
     }
 }
