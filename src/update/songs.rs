@@ -208,6 +208,25 @@ impl Nokkvi {
         )
     }
 
+    /// Load the next chunk of a chunked first page: chunk-sized rows past
+    /// `offset`, chained by the fill while the buffer holds fewer rows than
+    /// the page size (`next_chunk_offset`). Lands through the same
+    /// `PageLoaded` message as a scroll page.
+    pub(crate) fn handle_songs_load_chunk(&mut self, offset: usize) -> Task<Message> {
+        let slot = self.library.songs.page_slot(offset);
+        self.load_paged::<SongsTarget, _, _, _>(
+            PagedLoad::Chunk(offset),
+            move |outcome| {
+                Message::SongsLoader(crate::app_message::SongsLoaderMessage::PageLoaded {
+                    slot,
+                    result: outcome.result,
+                    total_count: outcome.total_count,
+                })
+            },
+            Self::fetch_songs_page,
+        )
+    }
+
     /// Force-load a songs page regardless of the scroll-edge `needs_fetch`
     /// gate. Used by `try_resolve_pending_expand_song` to walk the full
     /// library while the viewport stays at 0 (the user pressed Shift+C and

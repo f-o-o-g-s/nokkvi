@@ -8,7 +8,11 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Albums, Artists and Songs fill in as the first page arrives chunk by chunk, instead of appearing all at once.
+
 ### Fixed
+
+- A genre's or playlist's cover grid shows the row's current albums after the row changes, not a stale set from before.
 
 ### Removed
 

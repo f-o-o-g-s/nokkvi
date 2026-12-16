@@ -117,6 +117,30 @@ impl Nokkvi {
         )
     }
 
+    /// Load the next chunk of a chunked first page: chunk-sized rows past
+    /// `offset`, chained by the fill while the buffer holds fewer rows than
+    /// the page size (`next_chunk_offset`). Lands through the same
+    /// `PageLoaded` message as a scroll page.
+    pub(crate) fn handle_artists_load_chunk(&mut self, offset: usize) -> Task<Message> {
+        let is_rating_sort =
+            self.artists_page.common.current_sort_mode == widgets::view_header::SortMode::Rating;
+        let album_artists_only = self.settings.show_album_artists_only;
+        let slot = self.library.artists.page_slot(offset);
+        self.load_paged::<ArtistsTarget, _, _, _>(
+            PagedLoad::Chunk(offset),
+            move |outcome| {
+                Message::ArtistsLoader(crate::app_message::ArtistsLoaderMessage::PageLoaded {
+                    slot,
+                    result: outcome.result,
+                    total_count: outcome.total_count,
+                })
+            },
+            move |shell, params| {
+                Self::fetch_artists_page(shell, params, is_rating_sort, album_artists_only)
+            },
+        )
+    }
+
     /// Force-load an artists page regardless of the scroll-edge gate. Used
     /// by `try_resolve_pending_expand_artist` to walk the full library.
     pub(crate) fn force_load_artists_page(&mut self, offset: usize) -> Task<Message> {

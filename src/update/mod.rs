@@ -68,7 +68,7 @@ mod ipc;
 pub(crate) mod layout;
 mod library_filter;
 mod library_refresh;
-mod loader_target;
+pub(crate) mod loader_target;
 mod lyrics;
 mod menus;
 pub(crate) mod milkdrop;

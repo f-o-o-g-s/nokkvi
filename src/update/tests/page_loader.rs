@@ -391,6 +391,172 @@ fn apply_viewport_on_load_background_clears_stale_multiselection() {
     );
 }
 
+// ============================================================================
+// Chunked first page (loader_target.rs)
+// ============================================================================
+//
+// A paged view's first page arrives as chunks instead of one atomic swap:
+// `PagedLoad::First` fetches one chunk (`chunk_rows`), and each landing
+// chains the next while the buffer holds fewer rows than `library_page_size`
+// and the server has more. The list grows in as the chunks land — the first
+// paint waits on a chunk-sized query, not the whole page. The tests pin the
+// chain's observable contracts: the continuation dispatch after a partial
+// landing, both stop conditions, the epoch guard against a replaced list,
+// and the error path. Tests run without `app_service`, so the chained
+// dispatches are `Task::none()` — but `load_paged`'s pre-dispatch loading
+// flip runs synchronously, which is exactly what the chain is observed by.
+
+#[test]
+fn chunk_rows_is_a_fifth_of_the_page_never_under_100() {
+    use crate::update::loader_target::chunk_rows;
+    // Default (500): five chunks of 100.
+    assert_eq!(chunk_rows(500, 0), 100);
+    // Mid-fill: a full chunk.
+    assert_eq!(chunk_rows(500, 400), 100);
+    // Clamped so the fill never overshoots the page.
+    assert_eq!(chunk_rows(500, 450), 50);
+    // Small (100): one chunk — a 100-row page is not chopped.
+    assert_eq!(chunk_rows(100, 0), 100);
+    // Large / Massive: still five chunks.
+    assert_eq!(chunk_rows(1000, 0), 200);
+    assert_eq!(chunk_rows(5000, 0), 1000);
+}
+
+#[test]
+fn foreground_first_load_chains_the_next_chunk() {
+    let mut app = test_app();
+    let _ = app.handle_load_albums(None);
+    assert!(
+        app.library.albums.is_loading(),
+        "precondition: the first load covers the rows"
+    );
+
+    // Chunk 0 lands: 100 of 1000 on the server.
+    let _ = app.handle_albums_loaded(Ok(albums_indexed(100)), 1000, false, None, None);
+    assert_eq!(app.library.albums.loaded_count(), 100);
+    assert!(
+        !app.library.albums.shows_loading(),
+        "the chunk's rows are on screen — the fill must not re-cover them"
+    );
+    assert!(
+        app.library.albums.is_loading(),
+        "the next chunk must be chained while the buffer holds fewer rows \
+         than the page size and the server has more"
+    );
+}
+
+#[test]
+fn chunk_chain_stops_at_the_page_size() {
+    let mut app = test_app();
+    let _ = app.handle_load_albums(None);
+    let _ = app.handle_albums_loaded(Ok(albums_indexed(100)), 1000, false, None, None);
+    // Chunks land until the buffer holds the full page (500 on the default).
+    for _ in 0..4 {
+        let slot = app
+            .library
+            .albums
+            .page_slot(app.library.albums.loaded_count());
+        let _ = app.handle_albums_page_loaded(slot, Ok(albums_indexed(100)), 1000);
+    }
+    assert_eq!(app.library.albums.loaded_count(), 500);
+    assert!(
+        !app.library.albums.is_loading(),
+        "the fill stops at the page size — scroll-driven pages take over from there"
+    );
+}
+
+#[test]
+fn chunk_chain_stops_when_fully_loaded() {
+    let mut app = test_app();
+    let _ = app.handle_load_albums(None);
+    let _ = app.handle_albums_loaded(Ok(albums_indexed(100)), 250, false, None, None);
+    assert!(app.library.albums.is_loading());
+    let slot = app.library.albums.page_slot(100);
+    let _ = app.handle_albums_page_loaded(slot, Ok(albums_indexed(100)), 250);
+    assert_eq!(app.library.albums.loaded_count(), 200);
+    assert!(app.library.albums.is_loading());
+    // The last chunk is the remainder: 50 of the 250.
+    let slot = app.library.albums.page_slot(200);
+    let _ = app.handle_albums_page_loaded(slot, Ok(albums_indexed(50)), 250);
+    assert_eq!(app.library.albums.loaded_count(), 250);
+    assert!(
+        !app.library.albums.is_loading(),
+        "a fully loaded buffer chains no more chunks"
+    );
+}
+
+#[test]
+fn small_page_size_does_not_chunk_the_first_load() {
+    let mut app = test_app();
+    app.settings.library_page_size = nokkvi_data::types::player_settings::LibraryPageSize::Small;
+    let _ = app.handle_load_albums(None);
+    let _ = app.handle_albums_loaded(Ok(albums_indexed(100)), 1000, false, None, None);
+    assert_eq!(app.library.albums.loaded_count(), 100);
+    assert!(
+        !app.library.albums.is_loading(),
+        "a 100-row page is one chunk — the fill must not chain past the page size"
+    );
+}
+
+#[test]
+fn stale_chunk_is_dropped_after_the_list_is_replaced() {
+    let mut app = test_app();
+    let _ = app.handle_load_albums(None);
+    let _ = app.handle_albums_loaded(Ok(albums_indexed(100)), 1000, false, None, None);
+    // The chunk the fill chained, asked for on the old list.
+    let stale_slot = app.library.albums.page_slot(100);
+    // A newer list-replacing load (sort / search) lands over the fill.
+    let _ = app.handle_load_albums(None);
+    let _ = app.handle_albums_loaded(Ok(albums_indexed(30)), 1000, false, None, None);
+    assert_eq!(app.library.albums.loaded_count(), 30);
+    // The old chunk lands: the epoch guard must drop it, not append over the
+    // rows of the list it was no longer a part of.
+    let _ = app.handle_albums_page_loaded(stale_slot, Ok(albums_indexed(100)), 1000);
+    assert_eq!(
+        app.library.albums.loaded_count(),
+        30,
+        "a chunk of the replaced list must not append over the new one"
+    );
+}
+
+#[test]
+fn chunk_error_stops_the_fill() {
+    let mut app = test_app();
+    let _ = app.handle_load_albums(None);
+    let _ = app.handle_albums_loaded(Ok(albums_indexed(100)), 1000, false, None, None);
+    let slot = app.library.albums.page_slot(100);
+    let _ = app.handle_albums_page_loaded(slot, Err("boom".to_string()), 1000);
+    assert_eq!(app.library.albums.loaded_count(), 100);
+    assert!(
+        !app.library.albums.is_loading(),
+        "a failed chunk clears the loading flag and chains nothing more"
+    );
+}
+
+#[test]
+fn songs_first_load_chains_the_next_chunk() {
+    let mut app = test_app();
+    let _ = app.handle_load_songs(None);
+    let _ = app.handle_songs_loaded(Ok(songs_indexed(100)), 1000, false, None, None);
+    assert_eq!(app.library.songs.loaded_count(), 100);
+    assert!(
+        app.library.songs.is_loading(),
+        "Songs chains its first page's next chunk like Albums does"
+    );
+}
+
+#[test]
+fn artists_first_load_chains_the_next_chunk() {
+    let mut app = test_app();
+    let _ = app.handle_load_artists(None);
+    let _ = app.handle_artists_loaded(Ok(artists_indexed(100)), 1000, false, None, None);
+    assert_eq!(app.library.artists.loaded_count(), 100);
+    assert!(
+        app.library.artists.is_loading(),
+        "Artists chains its first page's next chunk like Albums does"
+    );
+}
+
 #[test]
 fn apply_viewport_on_load_foreground_clears_anchor_index() {
     use crate::update::SongsTarget;

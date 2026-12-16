@@ -40,8 +40,10 @@ use crate::{
 /// What a `Nokkvi::load_paged` call fetches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PagedLoad {
-    /// One page from the top: a fresh list (view entry, sort, search,
-    /// filter).
+    /// The first chunk of a fresh list from the top (view entry, sort,
+    /// search, filter): a chunked first page, [`chunk_rows`] at a time,
+    /// each landing chaining the next while the buffer holds fewer rows
+    /// than the page size.
     First,
     /// A background reload's rows from the top ([`Reload`]).
     Reload(usize),
@@ -51,6 +53,10 @@ pub(crate) enum PagedLoad {
     /// The page at this offset for a find chain, past the `needs_fetch`
     /// gate.
     ForcedPage(usize),
+    /// A chunk of a chunked first page at this offset: chunk-sized rows,
+    /// no `needs_fetch` gate (the fill drives itself), appended in order
+    /// while the buffer still holds fewer rows than the page size.
+    Chunk(usize),
 }
 
 /// A paged view's background reload (`handle_library_changed`): `rows`
@@ -89,6 +95,22 @@ pub(crate) struct PagedOutcome<I> {
 /// more and megabytes (5,000 songs took 0.45 s from a local server).
 pub(crate) const MAX_RELOAD_ROWS: usize = 10_000;
 
+/// The floor on a chunked first page's chunk: never below this, so a small
+/// library page size doesn't chop the first paint into many tiny requests.
+pub(crate) const MIN_FIRST_PAGE_CHUNK: usize = 100;
+
+/// Rows one chunk of a chunked first page asks for at `offset`: a fifth of
+/// the library page size (so at most five chunks fill it), never under
+/// [`MIN_FIRST_PAGE_CHUNK`], clamped so the fill never overshoots the page.
+/// A page size at or below the floor is one chunk — the first load is not
+/// chopped at all.
+pub(crate) fn chunk_rows(page_size: usize, offset: usize) -> usize {
+    (page_size / 5)
+        .max(MIN_FIRST_PAGE_CHUNK)
+        .min(page_size.saturating_sub(offset))
+        .max(1)
+}
+
 /// Rows a background reload fetches from the top: down past the last
 /// visible row and the fetch look-ahead below it, in whole pages, so the row
 /// the viewport is on is in the new buffer and no page fetch is due once it
@@ -102,6 +124,18 @@ pub(crate) fn reload_rows(slot_list: &SlotListView, page_size: usize) -> Option<
         + nokkvi_data::types::player_settings::pagination_fetch_threshold(page_size);
     let rows = through.div_ceil(page_size).max(1) * page_size;
     (rows <= MAX_RELOAD_ROWS.max(page_size)).then_some(rows)
+}
+
+/// The offset of the next chunk of a chunked first page: the buffer's
+/// loaded end, while a landing that appended `appended` rows still leaves
+/// the buffer holding fewer rows than the page size and the server holding
+/// more. `None` stops the fill — including an empty landing, which would
+/// otherwise re-ask for the same rows forever.
+fn next_chunk_offset<T: LoaderTarget>(app: &Nokkvi, appended: usize) -> Option<usize> {
+    let page_size = app.settings.library_page_size.to_usize();
+    let library = T::library(app);
+    let loaded = library.loaded_count();
+    (appended > 0 && loaded < page_size && !library.fully_loaded()).then_some(loaded)
 }
 
 /// Per-view hooks driving `handle_loaded_with` and `handle_page_loaded_with`.
@@ -194,6 +228,16 @@ pub(crate) trait LoaderTarget {
     /// tasks click row 0, which a reload that keeps its place must not.
     fn background_prefetch_artwork_tasks(app: &mut Nokkvi) -> Vec<Task<Message>> {
         Self::prefetch_artwork_tasks(app)
+    }
+
+    // ── Defaulted: chunked first page ──────────────────────────────────────
+    /// Dispatch the next chunk of a chunked first page, starting at
+    /// `offset` (the buffer's loaded end). The fill chains one chunk per
+    /// landing while [`next_chunk_offset`] finds rows to fill. Default:
+    /// `Task::none()` — views that don't load through `load_paged`
+    /// (Playlists, Genres) never chain.
+    fn chunk_fill_task(_app: &mut Nokkvi, _offset: usize) -> Task<Message> {
+        Task::none()
     }
 
     // ── Required: pending expand ──────────────────────────────────────────
@@ -433,6 +477,10 @@ impl LoaderTarget for AlbumsTarget {
         app.try_resolve_pending_expand_album()
     }
 
+    fn chunk_fill_task(app: &mut Nokkvi, offset: usize) -> Task<Message> {
+        app.handle_albums_load_chunk(offset)
+    }
+
     fn page_common(app: &Nokkvi) -> &SlotListPageState {
         &app.albums_page.common
     }
@@ -510,6 +558,10 @@ impl LoaderTarget for ArtistsTarget {
         app.try_resolve_pending_expand_artist()
     }
 
+    fn chunk_fill_task(app: &mut Nokkvi, offset: usize) -> Task<Message> {
+        app.handle_artists_load_chunk(offset)
+    }
+
     fn page_common(app: &Nokkvi) -> &SlotListPageState {
         &app.artists_page.common
     }
@@ -582,6 +634,10 @@ impl LoaderTarget for SongsTarget {
 
     fn try_resolve_pending_expand(app: &mut Nokkvi) -> Option<Task<Message>> {
         app.try_resolve_pending_expand_song()
+    }
+
+    fn chunk_fill_task(app: &mut Nokkvi, offset: usize) -> Task<Message> {
+        app.handle_songs_load_chunk(offset)
     }
 
     fn page_common(app: &Nokkvi) -> &SlotListPageState {
@@ -829,9 +885,10 @@ impl Nokkvi {
         let page_size = self.settings.library_page_size.to_usize();
         let viewport_offset = T::page_common(self).slot_list.viewport_offset;
         let (offset, rows) = match load {
-            PagedLoad::First => (0, page_size),
+            PagedLoad::First => (0, chunk_rows(page_size, 0)),
             PagedLoad::Reload(rows) => (0, rows),
             PagedLoad::Page(offset) | PagedLoad::ForcedPage(offset) => (offset, page_size),
+            PagedLoad::Chunk(offset) => (offset, chunk_rows(page_size, offset)),
         };
         // A load that replaces the list takes its place in line, so a newer
         // one (the user's search or sort) outranks it when it lands.
@@ -870,7 +927,10 @@ impl Nokkvi {
         let buffer = T::library_mut(self);
         match load {
             PagedLoad::First => buffer.set_loading(true),
-            PagedLoad::Reload(_) | PagedLoad::Page(_) | PagedLoad::ForcedPage(_) => {
+            PagedLoad::Reload(_)
+            | PagedLoad::Page(_)
+            | PagedLoad::ForcedPage(_)
+            | PagedLoad::Chunk(_) => {
                 buffer.set_loading_quiet();
             }
         }
@@ -984,12 +1044,13 @@ impl Nokkvi {
         }
         match result {
             Ok(items) => {
+                let appended = items.len();
                 // The header count follows the rows: a failed reload keeps
                 // both, instead of "0 genres" above the rows it kept.
                 *T::count_mut(self) = total_count;
                 debug!(
                     "✅ Loaded {} {} (total: {})",
-                    items.len(),
+                    appended,
                     T::entity_label(),
                     total_count
                 );
@@ -1023,6 +1084,14 @@ impl Nokkvi {
                 }
                 if let Some(task) = T::try_resolve_pending_expand(self) {
                     tasks.push(task);
+                }
+                // A chunked first page still has rows to fill toward the
+                // page size: chain the next chunk, so the list grows in as
+                // the chunks land instead of one atomic swap. Only the
+                // foreground first load chains — a background reload
+                // replaces the whole list at once and keeps its rows.
+                if !background && let Some(offset) = next_chunk_offset::<T>(self, appended) {
+                    tasks.push(T::chunk_fill_task(self, offset));
                 }
                 if !tasks.is_empty() {
                     return Task::batch(tasks);
@@ -1094,8 +1163,18 @@ impl Nokkvi {
                     T::library(self).loaded_count(),
                     total_count,
                 );
+                let mut tasks: Vec<Task<Message>> = Vec::new();
                 if let Some(task) = T::try_resolve_pending_expand(self) {
-                    return task;
+                    tasks.push(task);
+                }
+                // A chunk landing keeps the fill going: the next chunk
+                // chains while the buffer still holds fewer rows than the
+                // page size and the server has more.
+                if let Some(offset) = next_chunk_offset::<T>(self, count) {
+                    tasks.push(T::chunk_fill_task(self, offset));
+                }
+                if !tasks.is_empty() {
+                    return Task::batch(tasks);
                 }
             }
             Err(e) => {
