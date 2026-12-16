@@ -119,6 +119,11 @@ pub struct LiftedBarState {
     /// over a cover (`false`) at the last settle; `None` while docked. A
     /// move between the two shows where the bar went, as the lift does.
     pub last_floating: Option<bool>,
+    /// The Card Position setting at the last settle while a card sat on a
+    /// cover; `None` otherwise (docked, floating, the Bar style, withheld).
+    /// A change between two recorded values shows the card where it went
+    /// (`show_a_new_card_position`).
+    pub last_card_position: Option<nokkvi_data::types::player_settings::CoverCardPosition>,
     /// Where the pointer was at its last move over the window; `None` once
     /// it left. A bar that slides in under a pointer that stopped there is
     /// under it, though no move says so (`bar_over_cover::tick`).
@@ -163,6 +168,7 @@ impl Default for LiftedBarState {
             face: None,
             last_box: None,
             last_floating: None,
+            last_card_position: None,
             pointer: None,
             card_pressed: false,
             captured_moves: false,

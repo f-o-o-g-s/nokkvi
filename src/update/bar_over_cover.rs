@@ -497,6 +497,7 @@ impl Nokkvi {
     pub(crate) fn sync_bar_host(&mut self) -> bool {
         self.forget_hover_on_a_new_box();
         self.show_a_move_to_or_from_the_edge();
+        self.show_a_new_card_position();
         self.close_the_cards_menus_once_it_goes();
         let lifted = self.bar_lift_eligible();
         if lifted == self.layout.bar_lifted {
@@ -581,6 +582,30 @@ impl Nokkvi {
             self.stamp_lifted_bar_activity();
         }
         self.lifted_bar.last_floating = floating;
+    }
+
+    /// The Card Position setting changed while the card sits on a cover, by
+    /// any route (Settings, the card's own menu, whose pick closes the menu,
+    /// a hand edit of config.toml): the card moves at once, and shows where
+    /// it went for [`HIDE_DELAY`]. Detected here, not hooked. Recorded only
+    /// while a card sits on a cover (`None` otherwise), and shown only on a
+    /// change between two recorded values: the settle runs on the shipped
+    /// settings before the user's load, so a first value would read Bottom
+    /// and show a Top card at launch, and a change under the Bar style
+    /// would bring the bar up. The card coming back to a cover shows itself
+    /// (`show_a_move_to_or_from_the_edge`), and Browsing Art's edge
+    /// flipping with the view is no new setting.
+    fn show_a_new_card_position(&mut self) {
+        let position = self
+            .cover_card_place()
+            .and_then(|place| place.host)
+            .map(|_| self.settings.player_bar_card_position);
+        if let (Some(was), Some(now)) = (self.lifted_bar.last_card_position, position)
+            && was != now
+        {
+            self.stamp_lifted_bar_activity();
+        }
+        self.lifted_bar.last_card_position = position;
     }
 
     /// The bar's box moved (another host, the editor opening, a tab brought

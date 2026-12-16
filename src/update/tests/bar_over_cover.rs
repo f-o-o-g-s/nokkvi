@@ -2570,7 +2570,56 @@ mod card {
         let mut app = quiet(view, spec);
         app.settings.player_bar_card_position = position;
         let _ = app.settle_pane_layout();
+        // The new position's reveal, which these tests do not ask about.
+        app.lifted_bar.release();
         app
+    }
+
+    /// A new Card Position, from any route (Settings, the card's menu, whose
+    /// pick closes it, a hand edit of config.toml), moves the card at once
+    /// and shows it where it went: detected in the settle.
+    #[test]
+    fn a_new_card_position_shows_the_card_where_it_went() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let _ = app.settle_pane_layout();
+        assert!(!app.lifted_bar_target(Instant::now()), "at rest, down");
+        // The pointer was on the card where it sat: nothing says it is on
+        // the card in its new place.
+        app.lifted_bar.bar_hovered = true;
+        app.settings.player_bar_card_position = CoverCardPosition::Middle;
+        let _ = app.settle_pane_layout();
+        assert!(!app.lifted_bar.bar_hovered, "a new place forgets the hover");
+        let now = Instant::now();
+        assert!(app.lifted_bar_target(now), "shown where it went");
+        assert!(!app.lifted_bar_target(now + HIDE_DELAY + EPS));
+        // The same position again shows nothing.
+        let _ = app.settle_pane_layout();
+        assert!(!app.lifted_bar_target(Instant::now() + HIDE_DELAY + EPS));
+    }
+
+    /// Only a change between two positions a card sat at on a cover shows
+    /// it: under the Bar style (no card) or floating (no position) a change
+    /// shows nothing, and neither does the card coming back to a cover at
+    /// the new position (that move shows it on its own), nor Browsing Art's
+    /// edge flipping with the view.
+    #[test]
+    fn a_position_changed_where_no_card_sits_on_a_cover_shows_nothing() {
+        let _guard = BarGuard::take();
+        let mut app =
+            super::auto_hide::quiet(OverCoverStyle::Bar, View::Albums, NOW_PLAYING_BESIDE);
+        let _ = app.settle_pane_layout();
+        app.settings.player_bar_card_position = CoverCardPosition::Top;
+        let _ = app.settle_pane_layout();
+        assert!(!app.lifted_bar_target(Instant::now()), "the Bar style");
+
+        let mut app = quiet(View::Queue, "row(60, main, tabs(*albums, now-playing))");
+        assert_eq!(app.bar_place(), BarPlace::Floating);
+        let _ = app.settle_pane_layout();
+        app.settings.player_bar_card_position = CoverCardPosition::Top;
+        let _ = app.settle_pane_layout();
+        assert!(!app.lifted_bar_target(Instant::now()), "floating");
+        assert_eq!(app.lifted_bar.last_card_position, None);
     }
 
     /// The setting moves the card on its cover: along the top edge, across
