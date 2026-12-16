@@ -26,12 +26,16 @@
 //! It draws OUTSIDE those bounds, into the field the square is centred in,
 //! whose size the panel's `responsive` hands it. Each gap is drawn in a
 //! layer of its own, clipped to the gap, and the fade (a quad) in a layer
-//! above that: within one layer iced draws quads before images.
+//! above that: within one layer iced draws quads before images. Under the
+//! lyrics the cover is dimmed by their scrim, so each gap takes the scrim
+//! too, in a layer between the strips and the fade ([`scrim_over`]); MilkDrop
+//! over the cover replaces it, and the panel fills no gap then
+//! (`PanelShape::fills_beside_cover`).
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use iced::{
-    Color, Event, Gradient, Length, Radians, Rectangle, Size, Vector,
+    Background, Color, Event, Gradient, Length, Radians, Rectangle, Size, Vector,
     advanced::{
         Layout, Shell, Widget, image, layout, mouse, overlay, renderer,
         widget::{Operation, Tree},
@@ -219,6 +223,16 @@ fn fade(side: Side, backdrop: Color) -> Gradient {
     )
 }
 
+/// The lyrics scrim over the gap on `side`, carried on from the cover's
+/// edge: beside the cover (left, right) the gap shares the cover's rows, so
+/// it takes the scrim's own ramp; above and below, the scrim's edge shade.
+pub(crate) fn scrim_over(side: Side) -> Background {
+    match side {
+        Side::Left | Side::Right => crate::widgets::lyrics_viewport::scrim_gradient().into(),
+        Side::Top | Side::Bottom => crate::widgets::lyrics_viewport::scrim_edge_color().into(),
+    }
+}
+
 /// See the module docs.
 pub(crate) struct CoverEdgeFill<W> {
     content: W,
@@ -226,6 +240,8 @@ pub(crate) struct CoverEdgeFill<W> {
     picture: Option<image::Handle>,
     field: Size,
     backdrop: Color,
+    /// Whether the lyrics scrim dims the cover, so the gaps take it too.
+    scrim: bool,
 }
 
 impl<W> CoverEdgeFill<W> {
@@ -243,7 +259,16 @@ impl<W> CoverEdgeFill<W> {
             picture,
             field,
             backdrop,
+            scrim: false,
         }
+    }
+
+    /// The cover is dimmed by the lyrics scrim
+    /// (`lyrics_viewport::lyrics_scrim`): each gap is dimmed alike under its
+    /// fade, or a bright band would frame the dimmed cover.
+    pub(crate) fn under_scrim(mut self, scrim: bool) -> Self {
+        self.scrim = scrim;
+        self
     }
 
     fn draw_fill<Renderer>(&self, renderer: &mut Renderer, square: Rectangle, viewport: &Rectangle)
@@ -279,6 +304,19 @@ impl<W> CoverEdgeFill<W> {
                         picture_bounds(picture, line, gap, *shift),
                         clip,
                     );
+                }
+                // Each in a layer above the strips: within one layer iced
+                // draws quads before images.
+                if self.scrim {
+                    renderer.with_layer(clip, |renderer| {
+                        renderer.fill_quad(
+                            renderer::Quad {
+                                bounds: gap.rect,
+                                ..renderer::Quad::default()
+                            },
+                            scrim_over(gap.side),
+                        );
+                    });
                 }
                 renderer.with_layer(clip, |renderer| {
                     renderer.fill_quad(
@@ -556,6 +594,22 @@ mod tests {
         let mean = values.iter().sum::<f32>() / values.len() as f32;
         assert!((blended - mean).abs() < 1e-6, "{blended} vs {mean}");
         assert_eq!(copy_opacity(0), 1.0, "the first copy hides the backdrop");
+    }
+
+    /// Under the lyrics scrim a gap beside the cover takes the scrim's own
+    /// ramp (it shares the cover's rows), and a gap above or below it the
+    /// scrim's edge shade, so the dimmed cover's edges carry on dimmed.
+    #[test]
+    fn the_scrim_carries_on_from_the_covers_edge() {
+        use crate::widgets::lyrics_viewport::{scrim_edge_color, scrim_gradient};
+        // Both sides read the live palette.
+        let _theme = crate::theme::THEME_MODE_LOCK.lock();
+        for side in [Side::Left, Side::Right] {
+            assert_eq!(scrim_over(side), Background::from(scrim_gradient()));
+        }
+        for side in [Side::Top, Side::Bottom] {
+            assert_eq!(scrim_over(side), Background::from(scrim_edge_color()));
+        }
     }
 
     /// The fade starts (clear) on the cover's side of each gap and ends on

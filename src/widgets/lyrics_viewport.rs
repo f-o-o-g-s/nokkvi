@@ -1316,31 +1316,38 @@ pub(crate) fn lyrics_scrim<'a, Message: 'a>(width: f32, height: f32) -> Element<
     container(iced::widget::Space::new())
         .width(Length::Fixed(width))
         .height(Length::Fixed(height))
-        .style(|_theme| {
-            let bg = theme::bg0_hard();
-            let edge = Color {
-                a: SCRIM_EDGE_ALPHA,
-                ..bg
-            };
-            let center = Color {
-                a: SCRIM_CENTER_ALPHA,
-                ..bg
-            };
-            container::Style {
-                background: Some(
-                    iced::Gradient::Linear(
-                        iced::gradient::Linear::new(iced::Radians(0.0))
-                            .add_stop(0.0, edge)
-                            .add_stop(0.35, center)
-                            .add_stop(0.65, center)
-                            .add_stop(1.0, edge),
-                    )
-                    .into(),
-                ),
-                ..Default::default()
-            }
+        .style(|_theme| container::Style {
+            background: Some(scrim_gradient().into()),
+            ..Default::default()
         })
         .boxed()
+}
+
+/// The scrim's ramp, bottom to top over the panel's height. Extend Cover
+/// Edges lays the same ramp over the gaps beside a cover (left and right,
+/// which share the cover's rows) so a dimmed cover's edges carry on dimmed
+/// (`widgets::cover_edge_fill`).
+pub(crate) fn scrim_gradient() -> iced::Gradient {
+    let center = Color {
+        a: SCRIM_CENTER_ALPHA,
+        ..theme::bg0_hard()
+    };
+    iced::Gradient::Linear(
+        iced::gradient::Linear::new(iced::Radians(0.0))
+            .add_stop(0.0, scrim_edge_color())
+            .add_stop(0.35, center)
+            .add_stop(0.65, center)
+            .add_stop(1.0, scrim_edge_color()),
+    )
+}
+
+/// The scrim at the panel's top and bottom edges, what the gaps above and
+/// below a dimmed cover take.
+pub(crate) fn scrim_edge_color() -> Color {
+    Color {
+        a: SCRIM_EDGE_ALPHA,
+        ..theme::bg0_hard()
+    }
 }
 
 /// The lyric text layer (the event-transparent viewport alone — the scrim is
