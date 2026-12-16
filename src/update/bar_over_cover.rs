@@ -490,7 +490,9 @@ impl Nokkvi {
     /// The card's two menus close once no card is placed (the bar docked,
     /// the style turned to Bar, the editor withholding it): nothing draws
     /// them then, so nothing could dismiss them, and `bar_menu_open` held
-    /// the bar up. The bar's own menus stay while the bar draws them.
+    /// the bar up. So does the song's menu once a station plays: the card's
+    /// song row has none for a station. The bar's own menus stay while the
+    /// bar draws them.
     fn close_the_cards_menus_once_it_goes(&mut self) {
         let card_menu = matches!(
             &self.open_menu,
@@ -499,7 +501,16 @@ impl Nokkvi {
                 ..
             })
         );
-        if card_menu && self.cover_card_place().is_none() {
+        let song_menu = matches!(
+            &self.open_menu,
+            Some(OpenMenu::Context {
+                id: ContextMenuId::CoverCardSong,
+                ..
+            })
+        );
+        if (card_menu && self.cover_card_place().is_none())
+            || (song_menu && self.active_playback.is_radio())
+        {
             self.open_menu = None;
         }
     }

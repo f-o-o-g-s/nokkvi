@@ -3015,6 +3015,24 @@ mod card_menu {
         let _ = app.update(toggle());
         assert_eq!(app.bar_place(), BarPlace::OverCover(BarHost::QueueArtwork));
         assert_eq!(app.open_menu, None, "lifted");
+        // The strip's menu from a lifted Standard bar, which carries the strip
+        // only while lifted (Track Info off): asked once the bar had docked,
+        // the menu read as no bar's and stayed, with nothing to dismiss it.
+        crate::theme::set_strip_or_mini(TrackInfoDisplay::Off);
+        let mut app = super::app(View::Queue, "main", true);
+        assert_eq!(app.bar_place(), BarPlace::OverCover(BarHost::QueueArtwork));
+        assert!(
+            crate::theme::player_bar_strip_edge().is_some(),
+            "lifted, it names the song"
+        );
+        app.open_menu = Some(at(ContextMenuId::Strip));
+        let _ = app.update(toggle());
+        assert_eq!(app.bar_place(), BarPlace::Docked);
+        assert!(
+            crate::theme::player_bar_strip_edge().is_none(),
+            "docked, no strip"
+        );
+        assert_eq!(app.open_menu, None, "the strip's menu");
     }
 
     /// The card's menus close once no card is placed while the bar stays
@@ -3044,6 +3062,47 @@ mod card_menu {
         app.settings.player_bar_over_cover_style = OverCoverStyle::Bar;
         let _ = app.settle_pane_layout();
         assert_eq!(app.open_menu, Some(OpenMenu::PlayerModes), "the bar's ⋯");
+    }
+
+    /// The song's menu closes once a station plays: the card's song row has
+    /// no menu for a station, so nothing drew it or could dismiss it, and it
+    /// held the card up. The card's own menu stays: the card draws it for a
+    /// station too.
+    #[test]
+    fn the_songs_menu_closes_once_a_station_plays() {
+        let _guard = BarGuard::take();
+        let station = || {
+            crate::state::ActivePlayback::Radio(crate::state::RadioPlaybackState {
+                station: nokkvi_data::types::radio_station::RadioStation {
+                    id: "r1".into(),
+                    name: "KEXP".into(),
+                    stream_url: "http://example.invalid/kexp".into(),
+                    home_page_url: None,
+                    cover_art: None,
+                },
+                icy_artist: None,
+                icy_title: None,
+                icy_url: None,
+            })
+        };
+        let at = |id| OpenMenu::Context {
+            id,
+            position: Point::ORIGIN,
+        };
+        let mut app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, true);
+        app.open_menu = Some(at(ContextMenuId::CoverCardSong));
+        app.active_playback = station();
+        let _ = app.settle_pane_layout();
+        assert_eq!(app.open_menu, None, "the song's menu");
+        let mut app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, true);
+        app.open_menu = Some(at(ContextMenuId::CoverCard));
+        app.active_playback = station();
+        let _ = app.settle_pane_layout();
+        assert_eq!(
+            app.open_menu,
+            Some(at(ContextMenuId::CoverCard)),
+            "the card's own"
+        );
     }
 
     /// Auto-Hide sits right after the style wherever the style is listed
