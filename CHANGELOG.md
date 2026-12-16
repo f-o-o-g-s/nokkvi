@@ -12,11 +12,12 @@ All notable changes to this project will be documented in this file.
 - The card's ⋯ button opens a menu of every playback mode the card has no button for, such as Consume, Crossfade and the Equalizer.
 - With no navigation bar or Navigation pane on screen, the card has a ≡ button for the app menu.
 - On a cover under 440 pixels wide the card leaves out the album name.
-- On a cover under 440 pixels wide the card's volume is an icon, and the scroll wheel over it still sets the volume.
+- On a cover under 440 pixels wide the card's volume is an icon alone.
+- The scroll wheel over the card's volume icon sets the volume.
 - On a cover under 360 pixels wide, shuffle and repeat move from the card into its ⋯ menu.
 - The card fits on covers too narrow for the player bar.
 - Over the Cover Style, under Over the Cover in Settings, switches between the Now Playing card and the full player bar.
-- Card Surface draws the card in the playing cover's main color (Tinted, the default) or on the theme's own surface (Theme).
+- Card Surface draws the card in a shade of the playing cover's main color (Tinted, the default) or on the theme's own surface (Theme).
 - When a song with another cover starts, the card's color fades in from the theme's surface.
 - Over a Browsing Art pane following a library view, the card takes the theme's surface whatever Card Surface says.
 - The card or bar can sit over the Queue's cover or over a Now Playing, Browsing Art, Visualizer or Lyrics pane.
@@ -55,6 +56,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- In Theater Mode, the seek bar's time tooltip shows when the bar slides up under a pointer that isn't moving.
 - Restore Defaults on the Visualizer tab resets the bars, lines, scope and MilkDrop settings too, not only the general ones.
 - A saved queue nokkvi can't read is kept in `app.redb` and a message says so, instead of an empty queue being saved over it.
 - One saved setting nokkvi doesn't recognize no longer resets the volume and the default playlist.
