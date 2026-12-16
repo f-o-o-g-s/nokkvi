@@ -452,11 +452,19 @@ impl Nokkvi {
     pub(crate) fn sync_bar_host(&mut self) -> bool {
         self.forget_hover_on_a_new_box();
         self.show_a_move_to_or_from_the_edge();
+        self.close_the_cards_menus_once_it_goes();
         let lifted = self.bar_lift_eligible();
         if lifted == self.layout.bar_lifted {
             return false;
         }
         debug!(" [LAYOUT] the player bar is lifted over the cover: {lifted}");
+        // A menu from the bar hangs where the bar was: nothing draws it where
+        // the bar went, so nothing could dismiss it, and it came back with
+        // the bar and held it up. Asked before the flag flips: the strip's
+        // menu is the bar's only while the bar it leaves carries the strip.
+        if self.bar_menu_open() {
+            self.open_menu = None;
+        }
         self.layout.bar_lifted = lifted;
         theme::set_bar_lifted(lifted);
         // The bar moved between its dock and a cover: whatever the pointer
@@ -476,6 +484,23 @@ impl Nokkvi {
             };
         }
         true
+    }
+
+    /// The card's two menus close once no card is placed (the bar docked,
+    /// the style turned to Bar, the editor withholding it): nothing draws
+    /// them then, so nothing could dismiss them, and `bar_menu_open` held
+    /// the bar up. The bar's own menus stay while the bar draws them.
+    fn close_the_cards_menus_once_it_goes(&mut self) {
+        let card_menu = matches!(
+            &self.open_menu,
+            Some(OpenMenu::Context {
+                id: ContextMenuId::CoverCard | ContextMenuId::CoverCardSong,
+                ..
+            })
+        );
+        if card_menu && self.cover_card_place().is_none() {
+            self.open_menu = None;
+        }
     }
 
     /// The lifted bar moved between a cover and the bottom edge (the cover

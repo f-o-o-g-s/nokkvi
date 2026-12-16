@@ -2660,6 +2660,69 @@ mod card_menu {
         assert_eq!(app.open_menu, None);
     }
 
+    /// A menu from the card or the bar closes when the bar docks or lifts:
+    /// nothing draws it where the bar went, so nothing could dismiss it, and
+    /// it came back with the card and held it up (Ctrl+E on the classic
+    /// Queue docks the bar; Ctrl+E again lifts it).
+    #[test]
+    fn a_dock_or_a_lift_closes_the_menus_from_the_bar() {
+        use crate::app_message::SplitViewMessage;
+        let _guard = BarGuard::take();
+        let toggle = || Message::SplitView(SplitViewMessage::ToggleBrowsingPanel);
+        let at = |id| OpenMenu::Context {
+            id,
+            position: Point::ORIGIN,
+        };
+        for menu in [
+            at(ContextMenuId::CoverCard),
+            at(ContextMenuId::CoverCardSong),
+            OpenMenu::PlayerModes,
+        ] {
+            let mut app = super::card::card_app(View::Queue, "main", true);
+            assert_eq!(app.bar_place(), BarPlace::OverCover(BarHost::QueueArtwork));
+            app.open_menu = Some(menu.clone());
+            let _ = app.update(toggle());
+            assert_eq!(app.bar_place(), BarPlace::Docked, "{menu:?}");
+            assert_eq!(app.open_menu, None, "{menu:?}: docked");
+        }
+        // The docked bar's menu, then the split closes: the bar lifts.
+        let mut app = super::card::card_app(View::Queue, "main", true);
+        let _ = app.update(toggle());
+        app.open_menu = Some(OpenMenu::PlayerModes);
+        let _ = app.update(toggle());
+        assert_eq!(app.bar_place(), BarPlace::OverCover(BarHost::QueueArtwork));
+        assert_eq!(app.open_menu, None, "lifted");
+    }
+
+    /// The card's menus close once no card is placed while the bar stays
+    /// lifted (a config.toml reload turning the style to Bar): nothing draws
+    /// them, and `bar_menu_open` held the bar up. The bar's own menus stay:
+    /// the bar draws them.
+    #[test]
+    fn the_cards_menus_close_once_no_card_is_placed() {
+        let _guard = BarGuard::take();
+        let at = |id| OpenMenu::Context {
+            id,
+            position: Point::ORIGIN,
+        };
+        for id in [ContextMenuId::CoverCard, ContextMenuId::CoverCardSong] {
+            let mut app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, true);
+            app.open_menu = Some(at(id.clone()));
+            app.settings.player_bar_over_cover_style = OverCoverStyle::Bar;
+            let _ = app.settle_pane_layout();
+            assert!(
+                matches!(app.bar_place(), BarPlace::OverCover(_)),
+                "{id:?}: still lifted"
+            );
+            assert_eq!(app.open_menu, None, "{id:?}");
+        }
+        let mut app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, true);
+        app.open_menu = Some(OpenMenu::PlayerModes);
+        app.settings.player_bar_over_cover_style = OverCoverStyle::Bar;
+        let _ = app.settle_pane_layout();
+        assert_eq!(app.open_menu, Some(OpenMenu::PlayerModes), "the bar's ⋯");
+    }
+
     /// Auto-Hide sits right after the style wherever the style is listed
     /// (the bar's menu, the cover it sits on, the classic Queue column), for
     /// both styles; Card Surface stays on the card's own menu.
