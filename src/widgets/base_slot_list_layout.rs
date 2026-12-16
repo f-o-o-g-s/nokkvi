@@ -617,14 +617,17 @@ fn single_artwork_panel_inner<'a, Message: 'a + 'static>(
                 lyrics,
                 lyrics_on_wheel,
             );
-            // Nothing beside a cover that fills the field, but the square
-            // branch's wrapper is here too, so a Cover Fit change keeps the
-            // tree's shape (the lyrics' and the visualizer's state).
-            crate::widgets::cover_edge_fill::CoverEdgeFill::new(
+            // Nothing beside a cover that fills the field (the shape fills no
+            // gap), but the square branch's wrapper is here too, so a Cover
+            // Fit change keeps the tree's shape (the lyrics' and the
+            // visualizer's state).
+            edge_fill(
                 panel,
-                None,
+                artwork_handle,
+                shape,
+                over_art.as_ref(),
+                lyrics.is_some(),
                 size,
-                artwork_outer_bg(),
             )
             .boxed()
         })
@@ -660,15 +663,14 @@ fn single_artwork_panel_inner<'a, Message: 'a + 'static>(
             lyrics,
             lyrics_on_wheel,
         );
-        crate::widgets::cover_edge_fill::CoverEdgeFill::new(
+        edge_fill(
             panel,
-            artwork_handle
-                .filter(|_| shape.fills_beside_cover(milkdrop_over_art(over_art.as_ref())))
-                .cloned(),
+            artwork_handle,
+            shape,
+            over_art.as_ref(),
+            lyrics.is_some(),
             size,
-            artwork_outer_bg(),
         )
-        .under_scrim(lyrics.is_some())
         .boxed()
     })
     .width(Length::Shrink)
@@ -831,6 +833,34 @@ fn compose_cover_panel<'a, Message: 'a + 'static>(
     } else {
         panel
     }
+}
+
+/// The wrapper every panel [`single_artwork_panel_inner`] builds sits in
+/// ([`CoverEdgeFill`](crate::widgets::cover_edge_fill::CoverEdgeFill)):
+/// filling the gaps of a `size` field from the cover where `shape` asks for
+/// it and the cover shows ([`PanelShape::fills_beside_cover`]), under the
+/// lyrics scrim when `scrim` (the lyrics are drawn over the cover).
+fn edge_fill<'a, Message: 'a>(
+    panel: Element<'a, Message>,
+    artwork_handle: Option<&iced::widget::image::Handle>,
+    shape: PanelShape,
+    over_art: Option<&(
+        crate::widgets::visualizer::Visualizer,
+        crate::widgets::visualizer::VisualizationMode,
+        f32,
+    )>,
+    scrim: bool,
+    size: iced::Size,
+) -> crate::widgets::cover_edge_fill::CoverEdgeFill<Element<'a, Message>> {
+    crate::widgets::cover_edge_fill::CoverEdgeFill::new(
+        panel,
+        artwork_handle
+            .filter(|_| shape.fills_beside_cover(milkdrop_over_art(over_art)))
+            .cloned(),
+        size,
+        artwork_outer_bg(),
+    )
+    .under_scrim(scrim)
 }
 
 /// Whether MilkDrop is drawn over the cover: it replaces the cover, so the
@@ -1658,6 +1688,54 @@ mod tests {
         theme::set_cover_extend_edges(false);
         assert!(!PanelShape::CoverPane(CoverPaneFit::Native).extends_edges());
         theme::set_cover_extend_edges(shipped);
+    }
+
+    /// The panel's wrapper fills from the cover exactly where the setting
+    /// and the shape ask for it, and takes the scrim with the lyrics.
+    #[test]
+    fn the_panels_wrapper_fills_from_its_cover_only_where_asked() {
+        let _g = lock_atomics();
+        let shipped = theme::cover_extend_edges();
+        let handle = iced::widget::image::Handle::from_bytes(Vec::<u8>::new());
+        let size = iced::Size::new(300.0, 200.0);
+        let fills = |shape: PanelShape| {
+            edge_fill::<()>(
+                iced::widget::Space::new().boxed(),
+                Some(&handle),
+                shape,
+                None,
+                false,
+                size,
+            )
+            .picture()
+            .is_some()
+        };
+        theme::set_cover_extend_edges(true);
+        let native = fills(PanelShape::CoverPane(CoverPaneFit::Native));
+        let others = [
+            PanelShape::CoverPane(CoverPaneFit::Crop),
+            PanelShape::CoverPane(CoverPaneFit::Stretch),
+            PanelShape::FollowColumnMode,
+            PanelShape::Fill,
+        ]
+        .map(fills);
+        theme::set_cover_extend_edges(false);
+        let off = fills(PanelShape::CoverPane(CoverPaneFit::Native));
+        theme::set_cover_extend_edges(shipped);
+        let no_cover = edge_fill::<()>(
+            iced::widget::Space::new().boxed(),
+            None,
+            PanelShape::CoverPane(CoverPaneFit::Native),
+            None,
+            true,
+            size,
+        );
+
+        assert!(native);
+        assert_eq!(others, [false; 4]);
+        assert!(!off);
+        assert!(no_cover.picture().is_none());
+        assert!(no_cover.is_under_scrim());
     }
 
     /// MilkDrop over the cover replaces it: the gaps beside it take no edges

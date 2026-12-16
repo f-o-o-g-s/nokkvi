@@ -23,6 +23,8 @@
 //!
 //! The widget wraps the cover square and keeps the square's bounds, so the
 //! panel's menu, its hover corner and every layer on the cover keep theirs.
+//! (It wraps a cover that fills its field too, with no picture, so a fit
+//! change keeps the panel's tree: `base_slot_list_layout::edge_fill`.)
 //! It draws OUTSIDE those bounds, into the field the square is centred in,
 //! whose size the panel's `responsive` hands it. Each gap is drawn in a
 //! layer of its own, clipped to the gap, and the fade (a quad) in a layer
@@ -245,9 +247,11 @@ pub(crate) struct CoverEdgeFill<W> {
 }
 
 impl<W> CoverEdgeFill<W> {
-    /// `content` is the cover square, `picture` the cover it shows (`None`:
-    /// fill nothing), `field` the size of the field it is centred in, and
-    /// `backdrop` the field's colour, which the strips fade into.
+    /// `content` is the cover panel (a square centred in its field, or one
+    /// that fills it), `picture` the cover to fill from (`None`: fill
+    /// nothing, always so for a panel that fills its field), `field` the
+    /// size of the field, and `backdrop` the field's colour, which the
+    /// strips fade into.
     pub(crate) fn new(
         content: W,
         picture: Option<image::Handle>,
@@ -261,6 +265,19 @@ impl<W> CoverEdgeFill<W> {
             backdrop,
             scrim: false,
         }
+    }
+
+    /// The cover to fill from, for tests of the panel builder.
+    #[cfg(test)]
+    pub(crate) fn picture(&self) -> Option<&image::Handle> {
+        self.picture.as_ref()
+    }
+
+    /// Whether the gaps take the lyrics scrim, for tests of the panel
+    /// builder.
+    #[cfg(test)]
+    pub(crate) fn is_under_scrim(&self) -> bool {
+        self.scrim
     }
 
     /// The cover is dimmed by the lyrics scrim
