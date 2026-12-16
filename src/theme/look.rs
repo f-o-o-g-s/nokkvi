@@ -70,6 +70,7 @@ pub(crate) fn apply_settings_look(settings: &LivePlayerSettings) {
     super::set_artwork_cover(settings.artwork_cover);
     super::set_cover_pane_fit(settings.cover_pane_fit);
     super::set_theater_cover_fit(settings.theater_cover_fit);
+    super::set_cover_extend_edges(settings.cover_extend_edges);
     super::set_track_artwork(settings.track_artwork);
     super::set_artwork_column_width_pct(settings.artwork_column_width_pct);
     super::set_artwork_auto_max_pct(settings.artwork_auto_max_pct);

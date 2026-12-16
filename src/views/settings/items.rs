@@ -656,6 +656,7 @@ mod tests {
                 "general.artwork_column_mode",
                 "general.artwork_cover",
                 "general.cover_pane_fit",
+                "general.cover_extend_edges",
                 "general.artwork_auto_max_pct",
                 "general.artwork_vertical_height_pct",
                 "general.theater_cover_fit",

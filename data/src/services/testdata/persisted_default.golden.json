@@ -201,6 +201,7 @@
   "artwork_cover": "show",
   "cover_pane_fit": "native",
   "theater_cover_fit": "native",
+  "cover_extend_edges": true,
   "theater_controls": "auto_hide",
   "theater_window_fullscreen": false,
   "artwork_column_width_pct": 0.4,

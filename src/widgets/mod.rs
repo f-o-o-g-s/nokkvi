@@ -10,6 +10,7 @@ pub(crate) mod badge_pip;
 pub(crate) mod base_slot_list_layout;
 pub(crate) mod boat;
 pub(crate) mod cover_card;
+pub(crate) mod cover_edge_fill;
 pub(crate) mod drag_column;
 pub(crate) mod drag_strip;
 pub(crate) mod eq_autoeq;

@@ -184,6 +184,8 @@ pub struct InterfaceSettingsData {
     pub cover_pane_fit: Cow<'static, str>,
     /// Theater Cover Fit label (Native / Crop to Fill / Stretch).
     pub theater_cover_fit: Cow<'static, str>,
+    /// Extend Cover Edges toggle.
+    pub cover_extend_edges: bool,
     /// Theater Controls label (Auto-hide / Always shown / Always hidden).
     pub theater_controls: Cow<'static, str>,
     /// Theater Fills the Screen toggle.
@@ -252,6 +254,7 @@ impl InterfaceSettingsData {
             artwork_cover: live.artwork_cover.as_label().into(),
             cover_pane_fit: live.cover_pane_fit.as_label().into(),
             theater_cover_fit: live.theater_cover_fit.as_label().into(),
+            cover_extend_edges: live.cover_extend_edges,
             theater_controls: live.theater_controls.as_label().into(),
             theater_window_fullscreen: live.theater_window_fullscreen,
             artwork_auto_max_pct: f64::from(live.artwork_auto_max_pct),
@@ -315,6 +318,7 @@ impl Default for InterfaceSettingsData {
             artwork_cover: Cow::Borrowed("test-default"),
             cover_pane_fit: Cow::Borrowed("test-default"),
             theater_cover_fit: Cow::Borrowed("test-default"),
+            cover_extend_edges: true,
             theater_controls: Cow::Borrowed("test-default"),
             theater_window_fullscreen: false,
             artwork_auto_max_pct: 0.0,

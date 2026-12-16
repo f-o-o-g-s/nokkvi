@@ -710,12 +710,31 @@ define_settings! {
                 category: "Artwork Column",
                 subtitle: Some(
                     "How the Now Playing and Browsing Art panes of a pane layout size the cover, \
-                     whatever the artwork column's mode · Native keeps its shape with the \
-                     backdrop beside it, Crop to Fill fills the pane and cuts off what does \
+                     whatever the artwork column's mode · Native keeps its shape, the space \
+                     beside it plain or filled by Extend Cover Edges, Crop to Fill fills the pane and cuts off what does \
                      not fit, Stretch fills it edge to edge · also in the cover's right-click menu",
                 ),
                 options: CoverPaneFit::LABELS,
                 read_field: |d| d.cover_pane_fit.as_ref(),
+            },
+        },
+        CoverExtendEdges {
+            key: "general.cover_extend_edges",
+            value_type: Bool,
+            setter: |mgr, v: bool| mgr.set_cover_extend_edges(v),
+            toml_apply: |ts, p| p.cover_extend_edges = ts.cover_extend_edges,
+            read: |src, out| out.cover_extend_edges = src.cover_extend_edges,
+            write: |ps, ts| ts.cover_extend_edges = ps.cover_extend_edges,
+            ui_meta: {
+                label: "Extend Cover Edges",
+                category: "Artwork Column",
+                subtitle: Some(
+                    "With Native Shape, the cover's outer edges stretch across the empty space \
+                     beside it and fade into the backdrop, in the Now Playing and Browsing Art \
+                     panes and Theater Mode · Off leaves the plain backdrop · also in the \
+                     cover's right-click menu",
+                ),
+                read_field: |d| d.cover_extend_edges,
             },
         },
         TheaterCoverFitSetting {
@@ -729,8 +748,8 @@ define_settings! {
                 label: "Theater Cover Fit",
                 category: "Theater",
                 subtitle: Some(
-                    "How Theater Mode sizes the cover · Native keeps its shape with the \
-                     backdrop beside it, Crop to Fill fills the screen and cuts off what does \
+                    "How Theater Mode sizes the cover · Native keeps its shape, the space \
+                     beside it plain or filled by Extend Cover Edges, Crop to Fill fills the screen and cuts off what does \
                      not fit, Stretch fills it edge to edge · also in Theater Mode's \
                      right-click menu",
                 ),
@@ -986,6 +1005,7 @@ mod tests {
             artwork_cover: "Show".into(),
             cover_pane_fit: "Native".into(),
             theater_cover_fit: "Native".into(),
+            cover_extend_edges: true,
             theater_controls: "Auto-hide".into(),
             theater_window_fullscreen: false,
             artwork_auto_max_pct: 0.40,
@@ -994,23 +1014,23 @@ mod tests {
         }
     }
 
-    /// 38 entries get ui_meta — 7 Layout + 1 Navigation (menu at the end) +
+    /// 39 entries get ui_meta — 7 Layout + 1 Navigation (menu at the end) +
     /// 6 Slot List (toolbar style + autohide toggle + collapsed-appearance +
     /// hidden-height + grip + scrollbar visibility) + 1 Views + 1 Appearance
     /// (icon set) + 9 Player Bar (the bar's style, Over the Cover, its style,
     /// card surface, card position and Auto-Hide, the two seek bar styles,
-    /// Show Active Mode Buttons) + 4 Metadata Strip + 5 Artwork Column
+    /// Show Active Mode Buttons) + 4 Metadata Strip + 6 Artwork Column
     /// (mode dropdown + cover art dropdown + cover pane fit dropdown +
-    /// auto-max-pct slider + vertical-height slider) + 3 Theater (cover fit + controls + fills the screen) +
+    /// Extend Cover Edges + auto-max-pct slider + vertical-height slider) + 3 Theater (cover fit + controls + fills the screen) +
     /// 1 Interface Scale slider (Font & Icons). The
     /// mini-player show-volume/show-modes toggles and the 8 ToggleSet sub-keys
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_thirty_eight_rows() {
+    fn build_interface_tab_settings_items_emits_thirty_nine_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 38);
+        assert_eq!(entries.len(), 39);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1308,6 +1328,7 @@ mod tests {
         assert!(keys.contains(&"general.number_keys_follow_tab_order"));
         assert!(keys.contains(&"general.cover_pane_fit"));
         assert!(keys.contains(&"general.theater_cover_fit"));
+        assert!(keys.contains(&"general.cover_extend_edges"));
         assert!(keys.contains(&"general.lock_pane_sizes"));
         assert!(keys.contains(&"general.nav_menu_at_end"));
         assert!(keys.contains(&"general.player_bar_show_active_modes"));
@@ -1318,7 +1339,7 @@ mod tests {
         assert!(keys.contains(&"general.player_bar_card_position"));
         assert!(keys.contains(&"general.player_bar_over_cover_auto_hide"));
         assert!(keys.contains(&"general.ui_scale"));
-        assert_eq!(keys.len(), 50);
+        assert_eq!(keys.len(), 51);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated

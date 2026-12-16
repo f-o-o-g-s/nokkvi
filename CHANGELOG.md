@@ -44,6 +44,10 @@ All notable changes to this project will be documented in this file.
 - The card menu's Reset to Defaults resets only what that menu lists, Over the Cover included.
 - Right-clicking the song's title or artist on the card opens the song's menu, as on the metadata strip.
 - `nokkvi status` reports where the player bar is: docked, over a cover, or at the bottom edge.
+- Extend Cover Edges, on by default, stretches a cover's outer edges across the empty space beside it at Native Shape, fading into the background.
+- Extend Cover Edges works in the Now Playing and Browsing Art panes and in Theater Mode.
+- Turning off Extend Cover Edges, under Cover Pane Fit in Settings, leaves the plain background beside the cover.
+- At Native Shape, the cover's right-click menu and Theater Mode's list Extend Cover Edges after Cover Fit.
 
 ### Changed
 

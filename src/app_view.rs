@@ -1624,11 +1624,13 @@ impl Nokkvi {
             groups.extend(self.pane_setting_menu(panel));
         } else if !self.playing_cover_hidden(surface) {
             // Theater Mode is no pane: its menu lists its own cover fit,
-            // while it shows the cover as a picture.
+            // while it shows the cover as a picture, and at Native Shape
+            // whether the cover's edges fill the screen beside it.
             groups.push(Self::cover_fit_rows(
                 crate::update::pane_settings::PaneSetting::TheaterCoverFit,
                 crate::theme::theater_cover_fit(),
             ));
+            groups.push(self.theater_extend_edges_rows());
         }
         groups.push(preset_group);
         let entries = crate::widgets::context_menu::join_panel_groups(groups);

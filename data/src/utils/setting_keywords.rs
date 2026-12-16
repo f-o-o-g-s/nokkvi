@@ -498,6 +498,16 @@ keyword_table! {
             "immersive",
             "fullscreen player",
         ],
+        "general.cover_extend_edges" => &[
+            "fill gaps",
+            "empty space",
+            "letterbox",
+            "pillarbox",
+            "bars beside cover",
+            "stretch edges",
+            "ambient",
+            "backdrop",
+        ],
         "general.cover_pane_fit" => &[
             "cover pane",
             "now playing pane",

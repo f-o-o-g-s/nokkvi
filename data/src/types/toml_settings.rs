@@ -85,6 +85,8 @@ pub struct TomlSettings {
     pub cover_pane_fit: CoverPaneFit,
     #[serde(default)]
     pub theater_cover_fit: CoverPaneFit,
+    /// Whether a Native Shape cover's edges stretch across the backdrop.
+    pub cover_extend_edges: bool,
     #[serde(default)]
     pub theater_controls: TheaterControls,
     #[serde(default)]
@@ -484,6 +486,7 @@ impl Default for TomlSettings {
             artwork_cover: ArtworkCover::default(),
             cover_pane_fit: CoverPaneFit::default(),
             theater_cover_fit: CoverPaneFit::default(),
+            cover_extend_edges: true,
             theater_controls: TheaterControls::default(),
             theater_window_fullscreen: false,
             artwork_column_width_pct: default_artwork_column_width_pct(),

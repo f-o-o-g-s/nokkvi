@@ -33,6 +33,7 @@ struct ThemeGuard {
     _lock: parking_lot::MutexGuard<'static, ()>,
     cover_fit: CoverPaneFit,
     cover: ArtworkCover,
+    extend_edges: bool,
     strip: StripLook,
 }
 
@@ -78,6 +79,7 @@ impl ThemeGuard {
             _lock: crate::theme::THEME_MODE_LOCK.lock(),
             cover_fit: crate::theme::cover_pane_fit(),
             cover: crate::theme::artwork_cover(),
+            extend_edges: crate::theme::cover_extend_edges(),
             strip: StripLook::live(),
         }
     }
@@ -87,6 +89,7 @@ impl Drop for ThemeGuard {
     fn drop(&mut self) {
         crate::theme::set_cover_pane_fit(self.cover_fit);
         crate::theme::set_artwork_cover(self.cover);
+        crate::theme::set_cover_extend_edges(self.extend_edges);
         self.strip.apply();
     }
 }
@@ -673,6 +676,7 @@ fn now_playings_reset_gives_the_pane_its_layers_back() {
         app.pane_menu_settings(PanelKind::NowPlaying),
         [
             PaneSetting::CoverFit,
+            PaneSetting::CoverExtendEdges,
             layer(PlayingLayer::Lyrics),
             layer(PlayingLayer::Visualizer),
             PaneSetting::BarOverCover,
@@ -1017,16 +1021,20 @@ fn theaters_menu_lists_its_cover_fit_and_no_pane_settings() {
     crate::theme::set_artwork_cover(ArtworkCover::Show);
     let theater_fit = crate::theme::theater_cover_fit();
     crate::theme::set_theater_cover_fit(nokkvi_data::types::player_settings::CoverPaneFit::Native);
+    crate::theme::set_cover_extend_edges(true);
     let mut app = test_app();
     // Non-default values everywhere: none of them may add a row.
     app.settings.lyrics_alignment = LyricsAlignment::Left;
     app.settings.visualization_mode = VisualizationMode::Scope;
+    // At Native Shape, Extend Cover Edges after the fit.
     let fit = [
         "---",
         "# Cover Fit",
         "[x] Native Shape",
         "[ ] Crop to Fill",
         "[ ] Stretch to Fill",
+        "---",
+        "[x] Extend Cover Edges",
     ];
 
     let plain = lines(&app.playing_panel_menu(PlayingSurface::Theater, true));
@@ -1053,6 +1061,102 @@ fn theaters_menu_lists_its_cover_fit_and_no_pane_settings() {
         ]
         .concat()
     );
+}
+
+/// Native Shape leaves backdrop beside the cover, which Extend Cover Edges
+/// fills: a cover pane lists the toggle right after its fit while the fit
+/// is Native, and not under Crop to Fill or Stretch to Fill, where the cover
+/// fills the pane and nothing is beside it.
+#[test]
+fn a_native_cover_pane_lists_extend_cover_edges_after_its_fit() {
+    let _theme = ThemeGuard::take();
+    crate::theme::set_artwork_cover(ArtworkCover::Show);
+    crate::theme::set_cover_pane_fit(CoverPaneFit::Native);
+    crate::theme::set_cover_extend_edges(true);
+    let app = test_app();
+    let menu =
+        |app: &crate::Nokkvi| lines(&app.playing_panel_menu(PlayingSurface::NowPlaying, false));
+
+    assert_eq!(
+        menu(&app),
+        text(&[
+            "Enter Theater Mode",
+            "---",
+            "# Cover Fit",
+            "[x] Native Shape",
+            "[ ] Crop to Fill",
+            "[ ] Stretch to Fill",
+            "---",
+            "[x] Extend Cover Edges",
+            "---",
+            RESET,
+        ])
+    );
+    assert_eq!(
+        app.pane_menu_settings(PanelKind::NowPlaying),
+        [PaneSetting::CoverFit, PaneSetting::CoverExtendEdges]
+    );
+
+    crate::theme::set_cover_extend_edges(false);
+    assert!(menu(&app).contains(&"[ ] Extend Cover Edges".to_string()));
+
+    for fit in [CoverPaneFit::Crop, CoverPaneFit::Stretch] {
+        crate::theme::set_cover_pane_fit(fit);
+        assert!(
+            !menu(&app)
+                .iter()
+                .any(|line| line.contains("Extend Cover Edges")),
+            "{fit:?} fills the pane: nothing beside the cover to extend into"
+        );
+    }
+}
+
+/// Theater Mode lists the toggle after its own fit while that is Native,
+/// whatever the panes' fit says.
+#[test]
+fn theaters_menu_lists_extend_cover_edges_only_at_its_own_native_shape() {
+    let _theme = ThemeGuard::take();
+    crate::theme::set_artwork_cover(ArtworkCover::Show);
+    let theater_fit = crate::theme::theater_cover_fit();
+    crate::theme::set_cover_pane_fit(CoverPaneFit::Native);
+    let app = test_app();
+    let lists = |fit| {
+        crate::theme::set_theater_cover_fit(fit);
+        lines(&app.playing_panel_menu(PlayingSurface::Theater, false))
+            .iter()
+            .any(|line| line.contains("Extend Cover Edges"))
+    };
+    let native = lists(CoverPaneFit::Native);
+    let crop = lists(CoverPaneFit::Crop);
+    crate::theme::set_theater_cover_fit(theater_fit);
+    assert!(native);
+    assert!(!crop, "a cropped Theater cover fills the screen");
+}
+
+/// The row writes the Settings row's own setting (the theme the panels draw
+/// from follows), and the pane's Reset to Defaults turns it back on.
+#[test]
+fn the_extend_cover_edges_row_writes_the_setting_and_the_reset_restores_it() {
+    let _theme = ThemeGuard::take();
+    let (mut app, runtime, _path) = app_with_backend();
+    let _entered = runtime.enter();
+    start_from_the_defaults(&mut app);
+    crate::theme::set_artwork_cover(ArtworkCover::Show);
+    assert_eq!(crate::theme::cover_pane_fit(), CoverPaneFit::Native);
+    assert!(crate::theme::cover_extend_edges(), "it ships on");
+
+    set(
+        &mut app,
+        PaneSetting::CoverExtendEdges,
+        PaneSettingValue::Toggle(false),
+    );
+    assert!(!crate::theme::cover_extend_edges());
+    assert!(!app.settings.cover_extend_edges);
+
+    reset(&mut app, PanelKind::NowPlaying);
+    assert!(crate::theme::cover_extend_edges());
+    assert!(app.settings.cover_extend_edges);
+    leave_the_shipped_settings(&mut app);
 }
 
 #[test]

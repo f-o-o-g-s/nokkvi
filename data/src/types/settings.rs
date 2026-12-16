@@ -548,6 +548,10 @@ crate::player_settings_schema! {
     /// How Theater Mode sizes the cover (Native / Crop to Fill / Stretch).
     #[serde(default)]
     same theater_cover_fit: CoverPaneFit = CoverPaneFit::default(),
+    /// Whether a cover at Native Shape (a cover pane, Theater Mode) has its
+    /// outer edges stretched across the backdrop beside it (default: true).
+    #[serde(default = "default_true")]
+    same cover_extend_edges: bool = true,
     /// How Theater Mode shows the player bar (auto-hide / always / never).
     #[serde(default)]
     same theater_controls: TheaterControls = TheaterControls::default(),

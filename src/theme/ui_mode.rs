@@ -119,6 +119,8 @@ pub(super) struct UiModeFlags {
     pub(super) cover_pane_fit: AtomicU8,
     /// How Theater Mode sizes the cover (`CoverPaneFit` discriminant)
     pub(super) theater_cover_fit: AtomicU8,
+    /// Whether a Native Shape cover's edges stretch across the backdrop
+    pub(super) cover_extend_edges: AtomicBool,
     /// Which cover a song shows (`TrackArtwork` discriminant)
     pub(super) track_artwork: AtomicU8,
     /// Artwork column width as fraction of window width (f32 bits, 0.05..=0.80)
@@ -181,6 +183,7 @@ pub(super) static UI_MODE: UiModeFlags = UiModeFlags {
     artwork_cover: AtomicU8::new(ArtworkCover::Show as u8),
     cover_pane_fit: AtomicU8::new(CoverPaneFit::Native as u8),
     theater_cover_fit: AtomicU8::new(CoverPaneFit::Native as u8),
+    cover_extend_edges: AtomicBool::new(true),
     track_artwork: AtomicU8::new(TrackArtwork::AlbumCover as u8),
     // Initial values mirror the data-crate defaults in
     // `nokkvi_data::types::player_settings::artwork`. `f32::to_bits` is `const`
@@ -1271,6 +1274,20 @@ pub(crate) fn set_theater_cover_fit(fit: CoverPaneFit) {
     UI_MODE
         .theater_cover_fit
         .store(fit.to_u8(), Ordering::Relaxed);
+}
+
+/// Returns the Extend Cover Edges setting: whether a cover drawn at Native
+/// Shape (a cover pane, Theater Mode) has its outer edges stretched across
+/// the backdrop beside it (`widgets::cover_edge_fill`).
+#[inline]
+pub(crate) fn cover_extend_edges() -> bool {
+    UI_MODE.cover_extend_edges.load(Ordering::Relaxed)
+}
+
+/// Set the Extend Cover Edges setting.
+#[inline]
+pub(crate) fn set_cover_extend_edges(enabled: bool) {
+    UI_MODE.cover_extend_edges.store(enabled, Ordering::Relaxed);
 }
 
 /// Returns the Track Artwork setting (which cover a song shows), for the

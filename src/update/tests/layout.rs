@@ -7019,6 +7019,7 @@ fn a_right_click_on_the_artwork_pane_opens_a_menu_under_every_view() {
         "Native Shape",
         "Crop to Fill",
         "Stretch to Fill",
+        "Extend Cover Edges",
         "Reset to Defaults",
     ];
 

@@ -469,6 +469,14 @@ impl PanelShape {
             Self::CoverPane(CoverPaneFit::Stretch) => Some(ContentFit::Fill),
         }
     }
+
+    /// Whether the cover's edges are stretched across the backdrop beside
+    /// it: a cover pane (or Theater Mode) at Native Shape with Extend Cover
+    /// Edges on (`widgets::cover_edge_fill`). The views' own columns shrink
+    /// to the square, so they have no backdrop beside it to fill.
+    pub(crate) fn extends_edges(self) -> bool {
+        self == Self::CoverPane(CoverPaneFit::Native) && theme::cover_extend_edges()
+    }
 }
 
 impl ArtworkPlaceholder {
@@ -610,7 +618,11 @@ fn single_artwork_panel_inner<'a, Message: 'a + 'static>(
     // Square (Auto / AlwaysNative, a Native cover pane): the cover and every
     // layer above it sit in
     // a centered `min(w, h)` square (so the lyric text matches the cover rect,
-    // not the raw column).
+    // not the raw column). A Native cover pane centres it in a field of
+    // `size` and, with Extend Cover Edges on, fills the backdrop beside it
+    // from the cover's edges. The wrapper is there either way, with no
+    // picture when nothing is filled, so the setting or a cover arriving
+    // never changes the tree's shape.
     iced::widget::responsive(move |size| {
         let square_size = size.width.min(size.height).max(0.0);
         let cover = cover_layer(
@@ -620,7 +632,7 @@ fn single_artwork_panel_inner<'a, Message: 'a + 'static>(
             square_size,
             square_size,
         );
-        compose_cover_panel(
+        let panel = compose_cover_panel(
             cover,
             square_size,
             square_size,
@@ -628,7 +640,14 @@ fn single_artwork_panel_inner<'a, Message: 'a + 'static>(
             boat,
             lyrics,
             lyrics_on_wheel,
+        );
+        crate::widgets::cover_edge_fill::CoverEdgeFill::new(
+            panel,
+            artwork_handle.filter(|_| shape.extends_edges()).cloned(),
+            size,
+            artwork_outer_bg(),
         )
+        .boxed()
     })
     .width(Length::Shrink)
     .height(Length::Shrink)
@@ -1582,6 +1601,28 @@ mod tests {
         );
         assert_eq!(PanelShape::CoverPane(CoverPaneFit::Native).fill_fit(), None);
         reset_atomics();
+    }
+
+    /// Only a cover at Native Shape has backdrop beside it, and only a cover
+    /// pane (or Theater Mode) has a field around its square: the views'
+    /// columns shrink to the square.
+    #[test]
+    fn only_a_native_cover_pane_extends_its_edges() {
+        let _g = lock_atomics();
+        let shipped = theme::cover_extend_edges();
+        theme::set_cover_extend_edges(true);
+        assert!(PanelShape::CoverPane(CoverPaneFit::Native).extends_edges());
+        for shape in [
+            PanelShape::CoverPane(CoverPaneFit::Crop),
+            PanelShape::CoverPane(CoverPaneFit::Stretch),
+            PanelShape::FollowColumnMode,
+            PanelShape::Fill,
+        ] {
+            assert!(!shape.extends_edges(), "{shape:?}");
+        }
+        theme::set_cover_extend_edges(false);
+        assert!(!PanelShape::CoverPane(CoverPaneFit::Native).extends_edges());
+        theme::set_cover_extend_edges(shipped);
     }
 
     #[test]
