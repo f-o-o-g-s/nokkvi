@@ -827,7 +827,7 @@ impl<Message> ProgressBar<'_, Message> {
                 },
                 ..Default::default()
             },
-            self.unplayed.unwrap_or_else(crate::theme::bg2),
+            unplayed_colour(SeekbarStyle::Classic, self.unplayed),
         );
 
         // The fill runs to the handle center.
@@ -899,7 +899,7 @@ impl<Message> ProgressBar<'_, Message> {
                 },
                 ..Default::default()
             },
-            with_alpha(self.unplayed.unwrap_or_else(crate::theme::bg2), alpha),
+            with_alpha(unplayed_colour(SeekbarStyle::Line, self.unplayed), alpha),
         );
         let fill_width = (progress * track.width).clamp(0.0, track.width);
         if fill_width > 0.0 {
@@ -954,7 +954,7 @@ impl<Message> ProgressBar<'_, Message> {
                 bounds: track,
                 ..Default::default()
             },
-            crate::theme::bg0(),
+            unplayed_colour(SeekbarStyle::Capsule, self.unplayed),
         );
         let fill_width = (progress * track.width).clamp(0.0, track.width);
         if fill_width > 0.0 {
@@ -1093,7 +1093,7 @@ fn draw_cells(
     let hovered = hover.map(index_at);
 
     let played = crate::theme::accent_fill();
-    let track_color = unplayed.unwrap_or_else(crate::theme::bg2);
+    let track_color = unplayed_colour(SeekbarStyle::Cells, unplayed);
     let colors = |role: CellRole| match role {
         CellRole::Playhead => crate::theme::toward_foreground(played, PLAYHEAD_LIFT),
         CellRole::Played => played,
@@ -1127,6 +1127,19 @@ fn draw_cells(
 /// Waveform: one bar per [`WAVE_PITCH`], played bars in `accent_fill()` (the
 /// bar under the playhead split at it), the hovered range lifted, all at
 /// `alpha` while fading in.
+/// The unplayed part's colour in `style`: the bar's own `unplayed` where one
+/// is given (the Now Playing card's ink, `ProgressBar::unplayed`), else the
+/// style's theme colour. Every style reads it here, so none can skip the
+/// card's ink (the Capsule did: a dark theme block on a tinted card).
+fn unplayed_colour(style: SeekbarStyle, unplayed: Option<Color>) -> Color {
+    unplayed.unwrap_or_else(match style {
+        SeekbarStyle::Classic | SeekbarStyle::Line | SeekbarStyle::Cells => crate::theme::bg2,
+        // The darker block sets the Capsule apart from the bar.
+        SeekbarStyle::Capsule => crate::theme::bg0,
+        SeekbarStyle::Waveform => crate::theme::fg4,
+    })
+}
+
 fn draw_waveform(
     renderer: &mut iced::Renderer,
     track: Rectangle,
@@ -1150,7 +1163,7 @@ fn draw_waveform(
 
     let played = crate::theme::accent_fill();
     let played_hovered = crate::theme::toward_foreground(played, HOVER_LIFT);
-    let unplayed = unplayed.unwrap_or_else(crate::theme::fg4);
+    let unplayed = unplayed_colour(SeekbarStyle::Waveform, unplayed);
     let unplayed_hovered = crate::theme::fg2();
 
     let mut quad = |x: f32, width: f32, height: f32, color: Color| {
@@ -1379,6 +1392,24 @@ pub(crate) fn progress_bar<'a, Message: Clone + 'a>(
 
 #[cfg(test)]
 mod tests {
+    /// Every style draws its unplayed part in the bar's own colour where one
+    /// is given: the Now Playing card's ink, on every seek style.
+    #[test]
+    fn every_style_takes_the_given_unplayed_colour() {
+        use iced::Color;
+
+        use super::{SeekbarStyle, unplayed_colour};
+        let ink = Color::from_rgba(0.1, 0.2, 0.3, 0.4);
+        for style in [
+            SeekbarStyle::Classic,
+            SeekbarStyle::Line,
+            SeekbarStyle::Capsule,
+            SeekbarStyle::Cells,
+            SeekbarStyle::Waveform,
+        ] {
+            assert_eq!(unplayed_colour(style, Some(ink)), ink, "{style:?}");
+        }
+    }
 
     #[test]
     fn the_playing_fill_redraws_per_half_pixel_within_bounds() {
