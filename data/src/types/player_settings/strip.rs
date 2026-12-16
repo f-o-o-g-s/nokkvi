@@ -274,7 +274,7 @@ mod tests {
         );
     }
 
-    /// The two Over the Cover enums: their rows' choices in cycle order, the
+    /// The Over the Cover enums: their rows' choices in cycle order, the
     /// defaults a fresh install has, and the wire strings config.toml holds.
     #[test]
     fn the_over_the_cover_enums_list_their_choices_and_wire_strings() {
@@ -282,6 +282,8 @@ mod tests {
         assert_eq!(OverCoverStyle::default(), OverCoverStyle::Card);
         assert_eq!(CoverCardSurface::LABELS, ["Tinted", "Theme"]);
         assert_eq!(CoverCardSurface::default(), CoverCardSurface::Tinted);
+        assert_eq!(CoverCardPosition::LABELS, ["Top", "Middle", "Bottom"]);
+        assert_eq!(CoverCardPosition::default(), CoverCardPosition::Bottom);
         for style in [OverCoverStyle::Card, OverCoverStyle::Bar] {
             let wire = serde_json::to_string(&style).unwrap();
             assert_eq!(wire, format!("\"{style}\""));
@@ -299,6 +301,18 @@ mod tests {
                 surface
             );
             assert_eq!(CoverCardSurface::from_label(surface.as_label()), surface);
+        }
+        for (position, wire) in [
+            (CoverCardPosition::Top, "\"top\""),
+            (CoverCardPosition::Middle, "\"middle\""),
+            (CoverCardPosition::Bottom, "\"bottom\""),
+        ] {
+            assert_eq!(serde_json::to_string(&position).unwrap(), wire);
+            assert_eq!(
+                serde_json::from_str::<CoverCardPosition>(wire).unwrap(),
+                position
+            );
+            assert_eq!(CoverCardPosition::from_label(position.as_label()), position);
         }
     }
 

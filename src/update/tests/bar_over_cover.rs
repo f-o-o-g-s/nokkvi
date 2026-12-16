@@ -2516,7 +2516,9 @@ mod card {
         assert!(card.y + card.height > app.window.height - TOAST_BAND);
         assert!((app.lifted_bar_on_window_bottom() - (app.window.height - card.y)).abs() < 0.5);
 
-        // A card hanging from the top never does.
+        // Nor does a card hanging from the top of a tall cover (a Top card
+        // on a short cover along the floor does: `mod card`'s Card
+        // Position tests).
         let mut app = quiet(View::Albums, "row(75, main, browsing-art)");
         shown(&mut app);
         assert_eq!(place(&app).position, CoverCardPosition::Top);
@@ -2593,16 +2595,16 @@ mod card {
         let now = Instant::now();
         assert!(app.lifted_bar_target(now), "shown where it went");
         assert!(!app.lifted_bar_target(now + HIDE_DELAY + EPS));
-        // The same position again shows nothing.
+        // The same position again shows nothing: with the reveal let go, a
+        // settle that showed it again would hold it up now.
+        app.lifted_bar.release();
         let _ = app.settle_pane_layout();
-        assert!(!app.lifted_bar_target(Instant::now() + HIDE_DELAY + EPS));
+        assert!(!app.lifted_bar_target(Instant::now()), "the same position");
     }
 
     /// Only a change between two positions a card sat at on a cover shows
     /// it: under the Bar style (no card) or floating (no position) a change
-    /// shows nothing, and neither does the card coming back to a cover at
-    /// the new position (that move shows it on its own), nor Browsing Art's
-    /// edge flipping with the view.
+    /// shows nothing, and nothing is recorded floating.
     #[test]
     fn a_position_changed_where_no_card_sits_on_a_cover_shows_nothing() {
         let _guard = BarGuard::take();
@@ -2761,6 +2763,64 @@ mod card {
             shown(&mut app);
             assert_eq!(app.lifted_bar_on_window_bottom(), 0.0, "{position:?}");
         }
+    }
+
+    /// A short, narrow cover along the window's bottom, in its corner.
+    const SHORT_CORNER: &str = "row(84, main, col(84, empty, now-playing))";
+
+    /// On a short, narrow cover a Top or Middle card covers the icon too,
+    /// and leaves no room above itself: the icon goes, down and up.
+    #[test]
+    fn a_top_or_middle_card_covering_the_theater_corner_takes_it_away() {
+        use crate::widgets::theater_corner::{CORNER_BUTTON_SIZE, CORNER_INSET};
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
+        let np = PanelKind::NowPlaying;
+        for position in [CoverCardPosition::Top, CoverCardPosition::Middle] {
+            let mut app = at(position, View::Albums, SHORT_CORNER);
+            let cover = place(&app).area;
+            let rest = card_rect(cover, position);
+            let corner = CORNER_INSET + CORNER_BUTTON_SIZE;
+            assert!(
+                rest.y + rest.height > cover.y + cover.height - corner
+                    && rest.x + rest.width > cover.x + cover.width - corner,
+                "{position:?} covers the icon: {rest:?} on {cover:?}"
+            );
+            assert_eq!(app.theater_corner_rise_on(np), None, "{position:?} down");
+            shown(&mut app);
+            assert_eq!(app.theater_corner_rise_on(np), None, "{position:?} up");
+        }
+    }
+
+    /// A Top card on a short cover along the floor rests in the band, so
+    /// the toast sits on its top. It leaves through the cover's top, where
+    /// its shown part sticks: the toast keeps to its resting top meanwhile,
+    /// rather than climbing to the cover's top and dropping.
+    #[test]
+    fn a_top_card_in_the_band_keeps_the_toast_at_its_resting_top() {
+        let _guard = BarGuard::take();
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
+        let mut app = at(CoverCardPosition::Top, View::Albums, SHORT_CORNER);
+        let cover = place(&app).area;
+        let rest = card_rect(cover, CoverCardPosition::Top);
+        assert!(
+            rest.y + rest.height > app.window.height - TOAST_BAND,
+            "in the band: {rest:?}"
+        );
+        shown(&mut app);
+        let on_rest = app.window.height - rest.y;
+        assert!((app.lifted_bar_on_window_bottom() - on_rest).abs() < 0.5);
+        // Mid-slide: the shown part starts at the cover's top.
+        app.lifted_bar.chrome = crate::state::ChromeMotion::Shown {
+            since: Instant::now() - SLIDE_DURATION / 8,
+            from: 1.0,
+        };
+        let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
+        assert!(
+            card.height > 0.0 && (card.y - cover.y).abs() < 0.5,
+            "{card:?} on {cover:?}"
+        );
+        assert!((app.lifted_bar_on_window_bottom() - on_rest).abs() < 0.5);
     }
 
     // ── Its menus ───────────────────────────────────────────────────────
@@ -3358,7 +3418,12 @@ mod card_menu {
                     ["---", "[x] Auto-Hide"],
                     "{style:?} {panel:?}"
                 );
-                assert!(!rows.contains(&"# Card Surface".to_string()), "{panel:?}");
+                for card_only in ["# Card Surface", "# Card Position"] {
+                    assert!(
+                        !rows.contains(&card_only.to_string()),
+                        "{card_only} {panel:?}"
+                    );
+                }
             }
             app.settings.player_bar_over_cover_auto_hide = false;
             assert!(rows(&app, PanelKind::PlayerBar).contains(&"[ ] Auto-Hide".to_string()));
