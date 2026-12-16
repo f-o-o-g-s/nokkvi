@@ -441,9 +441,10 @@ define_settings! {
                 label: "Card Position",
                 category: "Player Bar",
                 subtitle: Some(
-                    "Where the card sits on a cover. Top: along its top edge. Middle: across \
-                     its middle. Bottom: along its bottom edge. With no cover roomy enough, \
-                     the card floats at the bottom whatever this says.",
+                    "Top: along the cover's top edge. Middle: across its middle. Bottom: along \
+                     its bottom edge, or its top edge over a Browsing Art pane following a \
+                     library view, whose details sit at the bottom. Where no cover has room \
+                     for it, the card comes up from the window's bottom edge instead.",
                 ),
                 options: CoverCardPosition::LABELS,
                 read_field: |d| d.player_bar_card_position.as_ref(),
