@@ -1296,7 +1296,10 @@ impl Nokkvi {
         let rest = cover_card::card_rect(place.area, place.from_top);
         cover_card::cover_card(CoverCardData {
             bar,
-            starred: self.is_current_track_starred(),
+            starred: self
+                .playing()
+                .song()
+                .map(|_| self.is_current_track_starred()),
             song_menu: crate::widgets::context_menu::open_state_for(
                 self.open_menu.as_ref(),
                 &crate::app_message::ContextMenuId::CoverCardSong,

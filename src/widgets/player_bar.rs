@@ -229,6 +229,13 @@ pub(crate) fn show_mini_player_section(
     theme::is_mini_player() && width >= mini_player_min_width(width, layout, private_mode)
 }
 
+/// Whether previous and next are lit: there is a queue or a station to skip
+/// through. Dimmed, they still send their message (a no-op). The Now Playing
+/// card dims its own by the same rule.
+pub(crate) fn skip_buttons_lit(data: &PlayerBarViewData) -> bool {
+    data.has_queue || data.is_radio
+}
+
 /// The wheel anywhere on the player bar sets the volume, by the volume
 /// slider's own step ([`super::volume_slider::wheel_step`]). The Now Playing
 /// card wraps itself in the same message, so the wheel acts there exactly as
@@ -1838,8 +1845,7 @@ pub(crate) fn player_bar<'a>(
     info_strip: Option<PlayerBarStrip<'a>>,
 ) -> Element<'a, PlayerBarMessage> {
     // Player controls with SVG icons
-    let has_queue = data.has_queue && !data.is_radio;
-    let controls_active = has_queue || data.is_radio;
+    let controls_active = skip_buttons_lit(data);
     let playback_playing = data.playback_playing;
     let playback_paused = data.playback_paused;
 

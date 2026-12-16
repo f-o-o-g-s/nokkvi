@@ -215,8 +215,9 @@ pub(crate) enum CardGround {
 /// What the card draws from.
 pub(crate) struct CoverCardData<'a> {
     pub bar: &'a PlayerBarViewData,
-    /// The playing song is starred (the heart).
-    pub starred: bool,
+    /// Whether the playing song is starred (the heart); `None` where no song
+    /// plays (a station, nothing queued), which has nothing to star.
+    pub starred: Option<bool>,
     /// The song row's own menu (the strip's song actions, under
     /// `ContextMenuId::CoverCardSong`): whether it is open, and where.
     pub song_menu: (bool, Option<Point>),
@@ -568,14 +569,16 @@ fn song_row(
         lines.boxed(),
         bar.radio_name.is_some(),
         data.has_local_path,
-        data.starred,
+        data.starred.unwrap_or(false),
         data.song_menu,
         PlayerBarMessage::StripContextAction,
         PlayerBarMessage::SetOpenMenu,
         Vec::new(),
     );
-    let heart: Option<Element<'static, PlayerBarMessage>> = bar.radio_name.is_none().then(|| {
-        let (icon, color) = if data.starred {
+    // A heart only where a song plays: a station or nothing queued has
+    // nothing to star (`starred` is `None`).
+    let heart: Option<Element<'static, PlayerBarMessage>> = data.starred.map(|starred| {
+        let (icon, color) = if starred {
             ("assets/icons/heart-filled.svg", theme::love_color())
         } else {
             ("assets/icons/heart.svg", theme::fg2())
@@ -692,6 +695,18 @@ fn on_ground(dark: f32, light: f32) -> Color {
     }
 }
 
+/// The seek row's right-hand time: what is left of the song, counting down;
+/// with nothing loaded (no length) the length itself, 0:00, as the docked
+/// bar shows then.
+fn remaining_time(position: u32, duration: u32) -> String {
+    let left = widgets::player_bar::clock(duration.saturating_sub(position));
+    if duration == 0 {
+        left
+    } else {
+        format!("-{left}")
+    }
+}
+
 fn seek_row(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
     if bar.is_radio {
         return live_row(bar);
@@ -699,10 +714,7 @@ fn seek_row(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
     let position = bar.playback_position;
     let duration = bar.playback_duration;
     let (elapsed, length) = widgets::player_bar::seek_times(position, duration, false);
-    let remaining = format!(
-        "-{}",
-        widgets::player_bar::clock(duration.saturating_sub(position))
-    );
+    let remaining = remaining_time(position, duration);
     // The times are the card's own labels outside the track, so they line
     // up with the title and the buttons (the seek bar's own caps sit inset
     // in the track).
@@ -765,7 +777,12 @@ fn transport_row(
         .align_y(Alignment::Center)
         .boxed()
     };
-    let skip_color = theme::fg0();
+    // Dimmed with nothing to skip through, by the docked bar's rule.
+    let skip_color = if widgets::player_bar::skip_buttons_lit(bar) {
+        theme::fg0()
+    } else {
+        theme::fg4()
+    };
     let transport = row![
         icon_button(
             "assets/icons/skip-back.svg",
@@ -931,9 +948,9 @@ mod tests {
         assert!((card.width - (420.0 - 2.0 * card_margin(420.0))).abs() < 0.01);
     }
 
-    /// The wheel on the card, laid out by the software renderer as the
-    /// window lays it out (no GPU needed).
-    mod wheel {
+    /// The card on screen: laid out by the software renderer as the window
+    /// lays it out (no GPU needed), and pressed or wheeled.
+    mod on_screen {
         use iced::{
             Event, Point, Rectangle, Size,
             advanced::{
@@ -956,25 +973,33 @@ mod tests {
                 .expect("the software renderer needs no GPU")
         }
 
-        /// What one wheel notch at `at` (card coordinates) sends to the card
-        /// drawn for `cover`, behind the layer's gate `live` or not.
-        fn wheel_at(
-            renderer: &iced::Renderer,
-            cover: Size,
-            live: bool,
-            at: Point,
-        ) -> Vec<PlayerBarMessage> {
+        /// A song playing 20 s into 3:20, with a queue behind it.
+        fn playing_bar() -> PlayerBarViewData {
             let mut bar = sample_data();
             bar.track_title = "A Song".to_owned();
             bar.track_artist = "An Artist".to_owned();
             bar.has_queue = true;
             bar.playback_duration = 200;
             bar.playback_position = 20;
+            bar
+        }
+
+        /// What `events` at `at` (card coordinates) send to the card drawn
+        /// for `cover` from `bar`, behind the layer's gate `live` or not.
+        fn card_events(
+            renderer: &iced::Renderer,
+            bar: &PlayerBarViewData,
+            starred: Option<bool>,
+            cover: Size,
+            live: bool,
+            events: &[Event],
+            at: Point,
+        ) -> Vec<PlayerBarMessage> {
             let size = card_size(cover);
             let mut card = PointerGate::new(
                 cover_card(CoverCardData {
-                    bar: &bar,
-                    starred: false,
+                    bar,
+                    starred,
                     song_menu: (false, None),
                     has_local_path: false,
                     ground: CardGround::Theme,
@@ -988,20 +1013,40 @@ mod tests {
             card.layout(&mut tree, renderer, &layout::Limits::new(Size::ZERO, size));
             static HEADLESS: window::Headless = window::Headless;
             let mut bus = Bus::new();
-            let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
             let laid_out = Layout::new(tree.size);
-            card.update(
-                &mut tree,
-                &Event::Mouse(mouse::Event::WheelScrolled {
-                    delta: mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 },
-                }),
-                laid_out,
-                mouse::Cursor::Available(at),
-                renderer,
-                &mut shell,
-                &Rectangle::with_size(size),
-            );
+            for event in events {
+                let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
+                card.update(
+                    &mut tree,
+                    event,
+                    laid_out,
+                    mouse::Cursor::Available(at),
+                    renderer,
+                    &mut shell,
+                    &Rectangle::with_size(size),
+                );
+            }
             bus.drain().map(|(message, _)| message).collect()
+        }
+
+        /// What one wheel notch at `at` sends to the playing song's card.
+        fn wheel_at(
+            renderer: &iced::Renderer,
+            cover: Size,
+            live: bool,
+            at: Point,
+        ) -> Vec<PlayerBarMessage> {
+            card_events(
+                renderer,
+                &playing_bar(),
+                Some(false),
+                cover,
+                live,
+                &[Event::Mouse(mouse::Event::WheelScrolled {
+                    delta: mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 },
+                })],
+                at,
+            )
         }
 
         /// The volume steps one wheel notch makes, read from what was sent.
@@ -1063,6 +1108,59 @@ mod tests {
             );
         }
 
+        /// The heart's centre on the full card over `cover`: left of the ⋯,
+        /// at the song row's middle.
+        fn heart_spot(cover: Size) -> Point {
+            let size = card_size(cover);
+            let (m, padding) = card_body(cover);
+            let right = size.width - (padding - BUTTON_INSET);
+            Point::new(
+                right - KEBAB_WIDTH - 4.0 - SMALL_BUTTON / 2.0,
+                padding + m.song_row / 2.0,
+            )
+        }
+
+        fn click() -> [Event; 2] {
+            [
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ]
+        }
+
+        fn stars(sent: &[PlayerBarMessage]) -> usize {
+            sent.iter()
+                .filter(|message| {
+                    matches!(
+                        message,
+                        PlayerBarMessage::StripContextAction(StripContextEntry::ToggleStar)
+                    )
+                })
+                .count()
+        }
+
+        /// The heart stars the playing song; with no song playing (nothing
+        /// queued) the card draws none, as the docked bar shows none, and a
+        /// click there stars nothing (it toasted "No track is currently
+        /// playing").
+        #[tokio::test]
+        async fn the_heart_is_there_only_for_a_song() {
+            let renderer = software_renderer().await;
+            let cover = Size::new(712.0, 712.0);
+            let at = heart_spot(cover);
+            let sent = card_events(
+                &renderer,
+                &playing_bar(),
+                Some(false),
+                cover,
+                true,
+                &click(),
+                at,
+            );
+            assert_eq!(stars(&sent), 1, "{sent:?}");
+            let sent = card_events(&renderer, &sample_data(), None, cover, true, &click(), at);
+            assert_eq!(stars(&sent), 0, "{sent:?}");
+        }
+
         /// A hidden card is inert (its layer's `PointerGate`): the wheel over
         /// where it sits reaches the cover, not the volume.
         #[tokio::test]
@@ -1080,6 +1178,27 @@ mod tests {
                 .is_empty()
             );
         }
+    }
+
+    /// A song's seek row counts down what is left; with nothing loaded it
+    /// reads 0:00 at both ends, as the docked bar does (it read -0:00).
+    #[test]
+    fn the_remaining_time_counts_down_a_song_and_reads_0_00_with_none() {
+        assert_eq!(remaining_time(20, 200), "-3:00");
+        assert_eq!(remaining_time(0, 0), "0:00");
+    }
+
+    /// Previous and next are dimmed while there is nothing to skip to (no
+    /// queue, no station), by the docked bar's own rule.
+    #[test]
+    fn the_skip_buttons_are_lit_by_the_bars_rule() {
+        let mut bar = widgets::player_bar::mode_descriptor_tests::sample_data();
+        assert!(!widgets::player_bar::skip_buttons_lit(&bar));
+        bar.has_queue = true;
+        assert!(widgets::player_bar::skip_buttons_lit(&bar));
+        bar.has_queue = false;
+        bar.is_radio = true;
+        assert!(widgets::player_bar::skip_buttons_lit(&bar));
     }
 
     #[test]
