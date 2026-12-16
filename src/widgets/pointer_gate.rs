@@ -50,9 +50,10 @@ impl<W> PointerGate<W> {
 }
 
 /// Whether a drag the child took is held: a left press it captured while the
-/// gate was live and the pointer inside, until the left button comes up.
-/// Set again at every press, so a release the gate never saw (one outside
-/// the window) arms nothing for long.
+/// gate was live and the pointer inside, until the left button comes up or
+/// the window loses its focus. Cleared at every press before the press is
+/// handed on, so a release the gate never saw arms nothing past the next
+/// press.
 #[derive(Debug, Default)]
 struct State {
     dragging: bool,
@@ -120,6 +121,14 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        // A press starts afresh: a hold whose release never came (one the
+        // window lost with its focus) hands this press no cursor.
+        if matches!(
+            event,
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+        ) {
+            tree.state.downcast_mut::<State>().dragging = false;
+        }
         let gated = self.cursor_in(tree, layout, cursor);
         let captured = shell.is_event_captured();
         let redraw = shell.redraw_request();
@@ -153,10 +162,15 @@ where
                     && !captured
                     && shell.is_event_captured();
             }
+            // The release ends the hold; so does a focus loss, which is how a
+            // release gets lost (a workspace key pressed with the button held
+            // sends it elsewhere). The child's own release still ends its
+            // drag, with no cursor, at its last move.
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
             | Event::Touch(
                 iced::touch::Event::FingerLifted { .. } | iced::touch::Event::FingerLost { .. },
-            ) => {
+            )
+            | Event::Window(iced::window::Event::Unfocused) => {
                 tree.state.downcast_mut::<State>().dragging = false;
             }
             _ => {}
@@ -389,8 +403,8 @@ mod tests {
 
     /// A press the child took while shown keeps the real pointer until the
     /// release, so a seek or volume drag past the gate's edge follows the
-    /// hand (it froze there); hidden mid-drag (an unfocus), the release still
-    /// lands where the hand is. After it, outside is no one's again.
+    /// hand (it froze there); hidden mid-drag, the release still lands where
+    /// the hand is. After it, outside is no one's again.
     #[test]
     fn a_drag_the_child_took_follows_the_pointer_past_the_edge() {
         let mut mounted = Mounted::new();
@@ -420,6 +434,26 @@ mod tests {
         let _ = mounted.send(true, &press(), INSIDE);
         let _ = mounted.send(false, &press(), INSIDE);
         assert_eq!(mounted.send(true, &moved(OUTSIDE), OUTSIDE).0, [None]);
+    }
+
+    /// A release the gate never saw (a workspace key pressed with the button
+    /// held: the window loses its focus and the release goes elsewhere)
+    /// leaves no hold behind: the focus loss ends it, and the next press
+    /// reaches a hidden child with no cursor whatever came before it.
+    #[test]
+    fn a_lost_release_hands_a_hidden_child_nothing() {
+        let mut mounted = Mounted::new();
+        let _ = mounted.send(true, &press(), INSIDE);
+        let _ = mounted.send(false, &Event::Window(window::Event::Unfocused), INSIDE);
+        assert_eq!(mounted.send(false, &moved(INSIDE), INSIDE).0, [None]);
+        let wheel = Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 },
+        });
+        assert_eq!(mounted.send(false, &wheel, INSIDE).0, [None]);
+        // Held again, with no focus loss: the next press, hidden, sees no
+        // cursor either.
+        let _ = mounted.send(true, &press(), INSIDE);
+        assert_eq!(mounted.send(false, &press(), INSIDE).0, [None]);
     }
 
     /// A lifted finger ends the hold as the button's release does.
