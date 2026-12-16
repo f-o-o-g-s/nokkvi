@@ -1891,6 +1891,30 @@ mod card {
         );
     }
 
+    /// Browsing Art following a view draws the view's album at Cover Pane
+    /// Fit, whatever Cover Art says of the playing cover, so the card takes
+    /// that shape: under Hide Everywhere it took the playing cover's Fill and
+    /// spanned the pane over the band beside a Native square.
+    #[test]
+    fn browsing_art_on_a_view_puts_the_card_on_the_views_cover() {
+        let _guard = BarGuard::take();
+        let cover_art = crate::theme::artwork_cover();
+        crate::theme::set_artwork_cover(
+            nokkvi_data::types::player_settings::ArtworkCover::HideEverywhere,
+        );
+        crate::theme::set_cover_pane_fit(CoverPaneFit::Native);
+        let app = card_app(View::Albums, "col(60, main, browsing-art)", true);
+        let subject = app.artwork_pane_subject();
+        let place = app.cover_card_place();
+        crate::theme::set_artwork_cover(cover_art);
+        assert_eq!(subject, Some(crate::state::ArtSubject::View(View::Albums)));
+        let place = place.expect("a card");
+        let pane = app.lifted_bar_host_rect(place.host.expect("a cover"));
+        assert!(pane.width > pane.height);
+        assert_eq!(place.area.width, pane.height, "the album's square");
+        assert!((place.area.center_x() - pane.center_x()).abs() < 0.5);
+    }
+
     // ── Where it goes ───────────────────────────────────────────────────
 
     /// The card is narrower than the bar and sits on the cover: a cover pane

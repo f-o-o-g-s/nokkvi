@@ -798,15 +798,24 @@ impl Nokkvi {
     /// Whether `host`'s picture fills it: false for a centred `min(w, h)`
     /// square (a Native cover, the classic column's square modes). A host
     /// that draws no cover of its own (Visualizer, Lyrics) counts as filled.
+    /// Browsing Art following a view draws the view's picture at Cover Pane
+    /// Fit (`artwork_view_parts`), whatever Cover Art says of the playing
+    /// cover. A collage view (Genres, Playlists, Harbour) draws a centred
+    /// square in any fit, which this does not know.
     fn host_cover_fills(&self, host: BarHost) -> bool {
         use crate::widgets::base_slot_list_layout::PanelShape;
         let shape = match host {
             BarHost::Pane(_, PanelKind::NowPlaying) => {
                 self.playing_panel_shape(crate::update::layout::PlayingSurface::NowPlaying)
             }
-            BarHost::Pane(_, PanelKind::Artwork) => {
-                self.playing_panel_shape(crate::update::layout::PlayingSurface::Artwork)
-            }
+            BarHost::Pane(_, PanelKind::Artwork) => match self.artwork_pane_subject() {
+                Some(crate::state::ArtSubject::View(_)) => {
+                    PanelShape::CoverPane(theme::cover_pane_fit())
+                }
+                Some(crate::state::ArtSubject::Playing) | None => {
+                    self.playing_panel_shape(crate::update::layout::PlayingSurface::Artwork)
+                }
+            },
             BarHost::Pane(..) => return true,
             BarHost::QueueArtwork => PanelShape::FollowColumnMode,
         };
