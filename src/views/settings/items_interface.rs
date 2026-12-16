@@ -23,8 +23,8 @@
 //! the Player Bar Style is Mini Player. Over the Cover's macro rows
 //! (`general.player_bar_over_cover_style`, then
 //! `general.player_bar_card_surface` and `general.player_bar_card_position`
-//! for the Card style only, then `general.player_bar_over_cover_auto_hide`) are inserted beneath its toggle
-//! only while it is on. Section headers, the
+//! for the Card style only, then `general.player_bar_over_cover_auto_hide`)
+//! are inserted beneath its toggle only while it is on. Section headers, the
 //! seven ToggleSet rows (`__toggle_nav_tabs`, `__toggle_nav_buttons`,
 //! `__toggle_bar_modes_queue`, `__toggle_bar_modes_audio` (the player bar's
 //! mode buttons: one list, `player_bar_menu_modes`, like the nav's hidden
