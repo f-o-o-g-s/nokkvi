@@ -571,6 +571,25 @@ pub(crate) const TOAST_BAND: f32 = {
     TOAST_TEXT_SIZE * 1.3 + 2.0 * (TOAST_PAD_Y + TOAST_BORDER) + 4.0
 };
 
+/// Where the Bar style's lifted bar is at slide `offset` (0 shown, 1 hidden)
+/// on `host`, whole and in window coordinates: on its edge, moved its own
+/// height past it as it hides. The layer draws it there and the pointer's
+/// tests read its part inside the host ([`Nokkvi::lifted_bar_rect`]), so the
+/// two never drift (the card's twin is `cover_card::card_slid_rect`).
+pub(crate) fn bar_slid_rect(host: Rectangle, edge: LiftEdge, offset: f32) -> Rectangle {
+    let height = crate::widgets::player_bar::player_bar_height();
+    let y = match edge {
+        LiftEdge::Bottom => host.y + host.height - height + offset * height,
+        LiftEdge::Top => host.y - offset * height,
+    };
+    Rectangle {
+        x: host.x,
+        y,
+        width: host.width,
+        height,
+    }
+}
+
 /// Per-frame step (from the frame tick): flip the lifted bar when its target
 /// changed. The only place it flips.
 pub(crate) fn tick(app: &mut Nokkvi, now: Instant) {
@@ -707,18 +726,14 @@ impl Nokkvi {
             return self.cover_card_rect(now);
         }
         let (host, edge) = self.lifted_bar_box()?;
-        let shown = (crate::widgets::player_bar::player_bar_height()
-            * (1.0 - self.lifted_bar.offset(now)))
-        .min(host.height);
-        let y = match edge {
-            LiftEdge::Bottom => host.y + host.height - shown,
-            LiftEdge::Top => host.y,
-        };
+        let bar = bar_slid_rect(host, edge, self.lifted_bar.offset(now));
+        let top = bar.y.max(host.y);
+        let bottom = (bar.y + bar.height).min(host.y + host.height);
         Some(Rectangle {
             x: host.x,
-            y,
+            y: top,
             width: host.width,
-            height: shown,
+            height: (bottom - top).max(0.0),
         })
     }
 

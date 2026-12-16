@@ -1288,6 +1288,48 @@ mod motion {
         assert!(!app.lifted_bar_target(Instant::now()));
     }
 
+    /// The Bar style's slide: on its edge at rest, its own height past that
+    /// edge hidden, on either edge; what the pointer's tests read is the part
+    /// inside the host, the same rect the layer draws.
+    #[test]
+    fn the_bar_slides_its_own_height_past_its_edge() {
+        use crate::update::bar_over_cover::{LiftEdge, bar_slid_rect};
+        let _guard = BarGuard::take();
+        let host = iced::Rectangle {
+            x: 10.0,
+            y: 20.0,
+            width: 600.0,
+            height: 400.0,
+        };
+        let floor = host.y + host.height;
+        let up = bar_slid_rect(host, LiftEdge::Bottom, 0.0);
+        assert_eq!(up.y + up.height, floor);
+        assert_eq!(bar_slid_rect(host, LiftEdge::Bottom, 1.0).y, floor);
+        assert_eq!(bar_slid_rect(host, LiftEdge::Top, 0.0).y, host.y);
+        let gone = bar_slid_rect(host, LiftEdge::Top, 1.0);
+        assert_eq!(gone.y + gone.height, host.y);
+
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        let now = Instant::now();
+        app.lifted_bar.chrome = crate::state::ChromeMotion::Shown {
+            since: now - SLIDE_DURATION / 2,
+            from: 1.0,
+        };
+        let (host, edge) = app.lifted_bar_box().expect("lifted");
+        let drawn = bar_slid_rect(host, edge, app.lifted_bar.offset(now));
+        let seen = app.lifted_bar_rect(now).expect("drawn");
+        assert!(seen.height > 0.0 && seen.height < drawn.height, "{seen:?}");
+        let bottom = (drawn.y + drawn.height).min(host.y + host.height);
+        assert!(
+            (seen.y - drawn.y.max(host.y)).abs() < 0.01,
+            "{seen:?} {drawn:?}"
+        );
+        assert!(
+            (seen.y + seen.height - bottom).abs() < 0.01,
+            "{seen:?} {drawn:?}"
+        );
+    }
+
     #[test]
     fn a_toast_sits_on_the_lifted_bar_as_on_a_docked_one() {
         let _guard = BarGuard::take();

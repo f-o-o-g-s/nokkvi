@@ -1222,7 +1222,6 @@ impl Nokkvi {
     ) -> Element<'a, Message> {
         use crate::{
             state::TransientChrome,
-            update::bar_over_cover::LiftEdge,
             widgets::{overflow_pin::OverflowPin, pointer_gate::PointerGate},
         };
         let (Some(bar), Some((host, edge))) = (bar, place) else {
@@ -1231,14 +1230,14 @@ impl Nokkvi {
                 .height(Length::Fill)
                 .boxed();
         };
-        let bar_height = widgets::player_bar::player_bar_height();
-        let offset = self.lifted_bar.offset(std::time::Instant::now());
-        let y = match edge {
-            LiftEdge::Bottom => host.height - bar_height + offset * bar_height,
-            LiftEdge::Top => -offset * bar_height,
-        };
+        let bar_at = crate::update::bar_over_cover::bar_slid_rect(
+            host,
+            edge,
+            self.lifted_bar.offset(std::time::Instant::now()),
+        );
         let in_host = container(PointerGate::new(
-            OverflowPin::new(iced::widget::opaque(bar)).position(iced::Point::new(0.0, y)),
+            OverflowPin::new(iced::widget::opaque(bar))
+                .position(iced::Point::new(0.0, bar_at.y - host.y)),
             self.lifted_bar.chrome.is_shown(),
         ))
         .width(Length::Fixed(host.width))
