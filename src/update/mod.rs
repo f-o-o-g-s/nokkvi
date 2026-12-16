@@ -590,6 +590,10 @@ impl Nokkvi {
                 self.lifted_bar_pointer_left();
                 Task::none()
             }
+            Message::CursorMovedCaptured(position) => {
+                self.lifted_bar_pointer_captured(position);
+                Task::none()
+            }
             Message::UserActivity => {
                 self.idle.last_input = Some(std::time::Instant::now());
                 Task::none()

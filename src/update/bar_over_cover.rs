@@ -663,9 +663,18 @@ impl Nokkvi {
             });
     }
 
-    /// The left button came up: a press on the card holds it no longer.
+    /// The left button came up: a press on the card holds it no longer, and
+    /// after moves a widget captured (the volume slider, the Classic seek
+    /// handle) the hover is tested where the drag ended, as a move there
+    /// would. Untested, the card or bar stayed up on the hover from before
+    /// the press until the hand next moved.
     pub(crate) fn lifted_bar_released(&mut self) {
         self.lifted_bar.card_pressed = false;
+        if std::mem::take(&mut self.lifted_bar.captured_moves)
+            && let Some(pointer) = self.lifted_bar.pointer
+        {
+            self.lifted_bar_pointer(pointer);
+        }
     }
 
     /// A menu opened from the player bar is open: its modes kebab, its own
@@ -870,6 +879,8 @@ impl Nokkvi {
     /// strip and the bar hold it [`LEAVE_DELAY`]. On the bar it holds.
     pub(crate) fn lifted_bar_pointer(&mut self, position: Point) {
         self.lifted_bar.pointer = Some(position);
+        // This move's test answers for the captured ones before it.
+        self.lifted_bar.captured_moves = false;
         if !self.layout.bar_lifted {
             self.lifted_bar.bar_hovered = false;
             return;
@@ -901,6 +912,16 @@ impl Nokkvi {
         } else {
             self.lifted_bar.cut_pointer(now, LEAVE_DELAY);
         }
+    }
+
+    /// The pointer moved to `position` while a widget captured the moves
+    /// (a slider or a seek handle dragging): noted, not tested. A drag that
+    /// leaves the bar is no aim away from it, so its hover and holds stay
+    /// as they were until the release tests them where the drag ended
+    /// ([`Self::lifted_bar_released`]).
+    pub(crate) fn lifted_bar_pointer_captured(&mut self, position: Point) {
+        self.lifted_bar.pointer = Some(position);
+        self.lifted_bar.captured_moves = true;
     }
 
     /// The pointer left the window: the bar is not under it any more.

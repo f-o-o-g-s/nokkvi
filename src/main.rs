@@ -833,6 +833,13 @@ impl Nokkvi {
                     app_message::CrossPaneDragMessage::Moved(position),
                 ))
             }
+            // The moves a widget captured (a slider or a seek handle
+            // dragging) go only to the lifted player bar, which tests the
+            // hover where the drag ended at its release. Sent from this
+            // listener so they arrive in order with that release.
+            Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                Some(Message::CursorMovedCaptured(position))
+            }
             Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)) => Some(
                 Message::CrossPaneDrag(app_message::CrossPaneDragMessage::Pressed),
             ),

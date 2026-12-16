@@ -122,6 +122,11 @@ pub struct LiftedBarState {
     /// the card stays up until its release (`lifted_bar_pressed`), so a
     /// seek or volume drag never loses it.
     pub card_pressed: bool,
+    /// The pointer moved where only a widget saw it (a slider or a seek
+    /// handle captured the moves while it dragged): `bar_hovered` still
+    /// says where it was before, and the next release tests the hover at
+    /// `pointer` (`lifted_bar_released`).
+    pub captured_moves: bool,
 }
 
 /// What the lifted bar's controls show: the transport, the modes and the
@@ -155,6 +160,7 @@ impl Default for LiftedBarState {
             last_floating: None,
             pointer: None,
             card_pressed: false,
+            captured_moves: false,
         }
     }
 }
@@ -190,6 +196,7 @@ impl LiftedBarState {
         self.pointer_until = None;
         self.bar_hovered = false;
         self.card_pressed = false;
+        self.captured_moves = false;
     }
 }
 

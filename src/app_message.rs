@@ -2353,6 +2353,11 @@ pub enum Message {
     /// The pointer left the window: the player bar lifted over a cover
     /// (Over the Cover) is no longer under it.
     CursorLeftWindow,
+    /// The pointer moved while a widget held the moves (a slider or a seek
+    /// handle dragging), which the cursor stream skips for the cross-pane
+    /// drag: the player bar lifted over a cover notes where the pointer
+    /// went, and its release runs the hover test there.
+    CursorMovedCaptured(iced::Point),
     /// A mouse move, wheel, click or key press heard by the ambient-input
     /// listener, which runs only while an idle-gated animation (the Harbour
     /// scene with nothing playing) could hold still. Stamps

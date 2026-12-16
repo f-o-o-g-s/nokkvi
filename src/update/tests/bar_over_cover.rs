@@ -1130,6 +1130,9 @@ mod motion {
         app.playback.playing = true;
         let _ = app.settle_pane_layout();
         let _ = app.update(Message::Playback(PlaybackMessage::Seek(12.0)));
+        let _ = app.update(Message::CursorMovedCaptured(cover));
+        let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Released));
+        assert!(!app.lifted_bar.bar_hovered);
         let _ = app.update(Message::CursorLeftWindow);
         let now = Instant::now();
         tick(&mut app, now);
@@ -2295,6 +2298,77 @@ mod card {
         app.lifted_bar_pointer(bar.center());
         app.lifted_bar_pressed();
         assert!(!app.lifted_bar.card_pressed);
+    }
+
+    /// A slider or the Classic seek handle captures the moves while it
+    /// drags, so the cursor stream never says the pointer left the card or
+    /// the bar: the release tests the hover where the drag ended. It stayed
+    /// up on the hover from before the press until the hand next moved.
+    #[test]
+    fn a_captured_drag_tests_the_hover_at_its_release() {
+        let _guard = BarGuard::take();
+        for style in [OverCoverStyle::Card, OverCoverStyle::Bar] {
+            let fresh = || {
+                let mut app = super::auto_hide::quiet(style, View::Albums, NOW_PLAYING_BESIDE);
+                shown(&mut app);
+                let bar = app.lifted_bar_rect(Instant::now()).expect("drawn");
+                let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Moved(
+                    bar.center(),
+                )));
+                assert!(app.lifted_bar.bar_hovered, "{style:?}: on it");
+                let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Pressed));
+                (app, bar)
+            };
+            let release = |app: &mut crate::Nokkvi, at: Point| {
+                let _ = app.update(Message::CursorMovedCaptured(at));
+                let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Released));
+            };
+
+            // Dragged below the window: up through the drag, resting after.
+            let (mut app, bar) = fresh();
+            let _ = app.update(Message::CursorMovedCaptured(Point::new(
+                bar.center_x(),
+                bar.y - 40.0,
+            )));
+            assert!(
+                app.lifted_bar_target(Instant::now() + HIDE_DELAY * 4),
+                "{style:?}: the drag keeps it up"
+            );
+            release(&mut app, Point::new(bar.center_x(), 1080.0 + 100.0));
+            assert!(!app.lifted_bar.bar_hovered, "{style:?}");
+            assert!(
+                !app.lifted_bar_target(Instant::now() + LEAVE_DELAY + EPS),
+                "{style:?}: off the cover, it goes as the pointer leaving it"
+            );
+
+            // Released on the cover off the bar: it rests after the delay.
+            let (mut app, bar) = fresh();
+            let (host, _) = app.lifted_bar_box().expect("lifted");
+            let cover = app.cover_card_place().map_or(host, |place| place.area);
+            release(&mut app, Point::new(cover.x + 4.0, cover.y + 4.0));
+            assert!(!bar.contains(Point::new(cover.x + 4.0, cover.y + 4.0)));
+            assert!(!app.lifted_bar.bar_hovered, "{style:?}");
+            let released = Instant::now();
+            assert!(app.lifted_bar_target(released + LEAVE_DELAY + EPS));
+            assert!(
+                !app.lifted_bar_target(released + HIDE_DELAY + EPS),
+                "{style:?}: a pointer resting on the cover lets it go"
+            );
+
+            // Released back on it: the pointer holds it.
+            let (mut app, bar) = fresh();
+            release(&mut app, bar.center());
+            assert!(app.lifted_bar.bar_hovered, "{style:?}");
+            assert!(app.lifted_bar_target(Instant::now() + HIDE_DELAY * 4));
+        }
+
+        // A click with no captured move tests nothing: a press on the cover
+        // under a pointer long at rest brings no card up.
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        app.lifted_bar.pointer = Some(place(&app).area.center());
+        let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Pressed));
+        let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Released));
+        assert!(!app.lifted_bar_target(Instant::now()));
     }
 
     #[test]
