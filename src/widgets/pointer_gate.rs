@@ -11,15 +11,18 @@ use iced::{
     Event, Length, Rectangle, Size, Vector,
     advanced::{
         Layout, Shell, Widget, layout, mouse, overlay, renderer,
-        widget::{Operation, Tree},
+        widget::{Operation, Tree, tree},
     },
 };
 
 /// Wraps a child that sees the pointer only while `live` and inside the
 /// gate's bounds. Everywhere else the child gets every event with no cursor,
-/// so a release still ends a drag and its own redraws keep coming, while
-/// nothing in it can be pressed, hovered or scrolled, and the gate reports
-/// no interaction, so the layers beneath keep the pointer. While live, a
+/// so a release still ends a drag, while nothing in it can be pressed,
+/// hovered or scrolled, and the gate reports no interaction, so the layers
+/// beneath keep the pointer. One exception: a left press the child took
+/// while live keeps the real pointer until its release ([`State`]), so a
+/// seek or volume drag that leaves the bar or the card follows the hand as
+/// on the docked bar, instead of freezing at the gate's edge. While live, a
 /// wheel over the child (anywhere it reports an interaction) stops there.
 /// While not live, the frames the child asks for are dropped, as iced's
 /// `hover` drops an invisible layer's: the card's marquee kept the window
@@ -45,6 +48,26 @@ impl<W> PointerGate<W> {
     }
 }
 
+/// Whether a drag the child took is held: a left press it captured while the
+/// gate was live and the pointer inside, until the left button comes up.
+/// Set again at every press, so a release the gate never saw (one outside
+/// the window) arms nothing for long.
+#[derive(Debug, Default)]
+struct State {
+    dragging: bool,
+}
+
+impl<W> PointerGate<W> {
+    /// The cursor the child sees, a held drag counted.
+    fn cursor_in(&self, tree: &Tree, layout: Layout, cursor: mouse::Cursor) -> mouse::Cursor {
+        if tree.state.downcast_ref::<State>().dragging {
+            cursor
+        } else {
+            self.cursor(layout, cursor)
+        }
+    }
+}
+
 impl<W> iced::advanced::widget::Meta for PointerGate<W> {}
 
 impl<W, Message, Theme, Renderer> Widget<Message, Theme, Renderer> for PointerGate<W>
@@ -52,6 +75,14 @@ where
     W: Widget<Message, Theme, Renderer>,
     Renderer: iced::advanced::Renderer,
 {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<State>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(State::default())
+    }
+
     fn diff(&mut self, tree: &mut Tree) {
         tree.diff_children(std::slice::from_mut(&mut self.content));
     }
@@ -88,7 +119,8 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let gated = self.cursor(layout, cursor);
+        let gated = self.cursor_in(tree, layout, cursor);
+        let captured = shell.is_event_captured();
         let redraw = shell.redraw_request();
         let (child_layout, child_tree) = only_mut(layout, tree);
         self.content.update(
@@ -113,6 +145,21 @@ where
         {
             shell.capture_event();
         }
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                tree.state.downcast_mut::<State>().dragging = self.live
+                    && cursor.is_over(layout.bounds())
+                    && !captured
+                    && shell.is_event_captured();
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | Event::Touch(
+                iced::touch::Event::FingerLifted { .. } | iced::touch::Event::FingerLost { .. },
+            ) => {
+                tree.state.downcast_mut::<State>().dragging = false;
+            }
+            _ => {}
+        }
     }
 
     fn mouse_interaction(
@@ -123,10 +170,11 @@ where
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        if !self.live {
+        let dragging = tree.state.downcast_ref::<State>().dragging;
+        if !self.live && !dragging {
             return mouse::Interaction::None;
         }
-        let gated = self.cursor(layout, cursor);
+        let gated = self.cursor_in(tree, layout, cursor);
         let (layout, tree) = only(layout, tree);
         self.content
             .mouse_interaction(tree, layout, gated, viewport, renderer)
@@ -142,7 +190,7 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let gated = self.cursor(layout, cursor);
+        let gated = self.cursor_in(tree, layout, cursor);
         let (layout, tree) = only(layout, tree);
         self.content
             .draw(tree, renderer, theme, style, layout, gated, viewport);
@@ -313,5 +361,40 @@ mod tests {
             mounted.send(true, &moved(OUTSIDE), OUTSIDE),
             (vec![None], window::RedrawRequest::NextFrame)
         );
+    }
+
+    fn press() -> Event {
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+    }
+
+    fn release() -> Event {
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+    }
+
+    /// A press the child took while shown keeps the real pointer until the
+    /// release, so a seek or volume drag past the gate's edge follows the
+    /// hand (it froze there); hidden mid-drag (an unfocus), the release still
+    /// lands where the hand is. After it, outside is no one's again.
+    #[test]
+    fn a_drag_the_child_took_follows_the_pointer_past_the_edge() {
+        let mut mounted = Mounted::new();
+        let _ = mounted.send(true, &press(), INSIDE);
+        assert_eq!(
+            mounted.send(true, &moved(OUTSIDE), OUTSIDE).0,
+            [Some(OUTSIDE)]
+        );
+        assert_eq!(mounted.send(false, &release(), OUTSIDE).0, [Some(OUTSIDE)]);
+        assert_eq!(mounted.send(true, &moved(OUTSIDE), OUTSIDE).0, [None]);
+    }
+
+    /// A press the gate never handed over arms nothing: one while hidden, one
+    /// outside its bounds.
+    #[test]
+    fn a_press_the_child_never_took_holds_nothing() {
+        let mut mounted = Mounted::new();
+        let _ = mounted.send(false, &press(), INSIDE);
+        assert_eq!(mounted.send(true, &moved(OUTSIDE), OUTSIDE).0, [None]);
+        let _ = mounted.send(true, &press(), OUTSIDE);
+        assert_eq!(mounted.send(true, &moved(OUTSIDE), OUTSIDE).0, [None]);
     }
 }
