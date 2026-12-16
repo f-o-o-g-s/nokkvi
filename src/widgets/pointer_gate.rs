@@ -3,7 +3,9 @@
 //! cover (Over the Cover) sits in a window-level layer and slides out of its
 //! host when it hides; `OverflowPin` forwards every event and only the
 //! drawing is scissored, so without a gate a hidden or half-slid bar would
-//! still take clicks, hovers and wheels over the cover and the pane below.
+//! still take clicks, hovers and wheels over the cover and the pane below,
+//! and a hidden one's own frames (a marquee, the seek bar's glide) would
+//! redraw the window for nothing on screen.
 
 use iced::{
     Event, Length, Rectangle, Size, Vector,
@@ -19,6 +21,10 @@ use iced::{
 /// nothing in it can be pressed, hovered or scrolled, and the gate reports
 /// no interaction, so the layers beneath keep the pointer. While live, a
 /// wheel over the child (anywhere it reports an interaction) stops there.
+/// While not live, the frames the child asks for are dropped, as iced's
+/// `hover` drops an invisible layer's: the card's marquee kept the window
+/// redrawing 60 times a second behind a slid-away card. The slide itself
+/// runs on the app's frames (`lifted_bar_in_motion`).
 pub(crate) struct PointerGate<W> {
     content: W,
     live: bool,
@@ -83,6 +89,7 @@ where
         viewport: &Rectangle,
     ) {
         let gated = self.cursor(layout, cursor);
+        let redraw = shell.redraw_request();
         let (child_layout, child_tree) = only_mut(layout, tree);
         self.content.update(
             child_tree,
@@ -93,6 +100,9 @@ where
             shell,
             viewport,
         );
+        if !self.live {
+            Shell::replace_redraw_request(shell, redraw);
+        }
         if self.live
             && !shell.is_event_captured()
             && matches!(event, Event::Mouse(mouse::Event::WheelScrolled { .. }))
@@ -167,4 +177,141 @@ fn only_mut(layout: Layout, tree: &mut Tree) -> (Layout, &mut Tree) {
         .iter_mut(&mut tree.children)
         .next()
         .expect("PointerGate always lays out exactly one child")
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::{
+        Point, Theme,
+        advanced::{
+            shell::{Bus, Waker},
+            widget::Meta,
+        },
+        window,
+    };
+
+    use super::*;
+
+    /// A slider's stand-in: it fills the gate, takes a left press over it,
+    /// asks for a frame at every event (as a marquee does), and says which
+    /// cursor it saw.
+    struct Probe;
+
+    impl Meta for Probe {}
+
+    impl Widget<Option<Point>, Theme, ()> for Probe {
+        fn size(&self) -> Size<Length> {
+            Size::new(Length::Fill, Length::Fill)
+        }
+
+        fn layout(&mut self, tree: &mut Tree, _renderer: &(), limits: &layout::Limits) {
+            tree.size = limits.max;
+        }
+
+        fn update(
+            &mut self,
+            _tree: &mut Tree,
+            event: &Event,
+            layout: Layout,
+            cursor: mouse::Cursor,
+            _renderer: &(),
+            shell: &mut Shell<'_, Option<Point>>,
+            _viewport: &Rectangle,
+        ) {
+            shell.publish(cursor.position());
+            shell.request_redraw();
+            if matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            ) && cursor.is_over(layout.bounds())
+            {
+                shell.capture_event();
+            }
+        }
+
+        fn draw(
+            &self,
+            _tree: &Tree,
+            _renderer: &mut (),
+            _theme: &Theme,
+            _style: &renderer::Style,
+            _layout: Layout,
+            _cursor: mouse::Cursor,
+            _viewport: &Rectangle,
+        ) {
+        }
+    }
+
+    /// The gate's box on screen, a point inside it and one below it.
+    const SIZE: Size = Size::new(200.0, 50.0);
+    const PLACE: Point = Point::new(100.0, 100.0);
+    const INSIDE: Point = Point::new(150.0, 120.0);
+    const OUTSIDE: Point = Point::new(150.0, 400.0);
+
+    /// A gate over a probe, its tree kept from event to event as the runtime
+    /// keeps it while each view builds the gate anew.
+    struct Mounted {
+        tree: Tree,
+    }
+
+    impl Mounted {
+        fn new() -> Self {
+            let mut gate = PointerGate::new(Probe, true);
+            let mut tree = Tree::new::<Option<Point>, Theme, ()>(&gate);
+            tree.diff::<Option<Point>, Theme, ()>(&mut gate);
+            let limits = layout::Limits::new(Size::ZERO, SIZE);
+            Widget::<Option<Point>, Theme, ()>::layout(&mut gate, &mut tree, &(), &limits);
+            Self { tree }
+        }
+
+        /// `event`, the pointer at `at`, through a gate `live` or not: the
+        /// cursor the probe saw and the frame the shell is left asking for.
+        fn send(
+            &mut self,
+            live: bool,
+            event: &Event,
+            at: Point,
+        ) -> (Vec<Option<Point>>, window::RedrawRequest) {
+            static HEADLESS: window::Headless = window::Headless;
+            let mut bus = Bus::new();
+            let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
+            let layout = Layout::new(self.tree.size).move_to(PLACE);
+            PointerGate::new(Probe, live).update(
+                &mut self.tree,
+                event,
+                layout,
+                mouse::Cursor::Available(at),
+                &(),
+                &mut shell,
+                &Rectangle::with_size(Size::new(1600.0, 900.0)),
+            );
+            let redraw = shell.redraw_request();
+            (bus.drain().map(|(seen, _)| seen).collect(), redraw)
+        }
+    }
+
+    fn moved(to: Point) -> Event {
+        Event::Mouse(mouse::Event::CursorMoved { position: to })
+    }
+
+    /// Hidden, the child still gets its events, with no cursor, and the frame
+    /// it asks for is dropped (the slid-away card's marquee redrew the window
+    /// 60 times a second); shown, it sees the pointer and its frame goes
+    /// through.
+    #[test]
+    fn a_hidden_childs_frames_are_dropped() {
+        let mut mounted = Mounted::new();
+        assert_eq!(
+            mounted.send(false, &moved(INSIDE), INSIDE),
+            (vec![None], window::RedrawRequest::Wait)
+        );
+        assert_eq!(
+            mounted.send(true, &moved(INSIDE), INSIDE),
+            (vec![Some(INSIDE)], window::RedrawRequest::NextFrame)
+        );
+        assert_eq!(
+            mounted.send(true, &moved(OUTSIDE), OUTSIDE),
+            (vec![None], window::RedrawRequest::NextFrame)
+        );
+    }
 }
