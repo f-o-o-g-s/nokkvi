@@ -114,6 +114,27 @@ define_labeled_enum! {
 }
 
 define_labeled_enum! {
+    /// Where the Card style of Over the Cover sits on its cover
+    /// (`player_bar_card_position`). Listed top to bottom, as the card sits.
+    /// A floating card (no cover has room) keeps to the bottom whatever this
+    /// says.
+    ///
+    /// Serializes to snake_case strings in `config.toml` and the redb-backed
+    /// `PersistedPlayerSettings`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum CoverCardPosition {
+        /// Along the cover's top edge, sliding out through it.
+        Top { label: "Top", wire: "top" },
+        /// Across the cover's middle, rising into its own slot.
+        Middle { label: "Middle", wire: "middle" },
+        /// Along the cover's bottom edge, sliding out through it.
+        #[default]
+        Bottom { label: "Bottom", wire: "bottom" },
+    }
+}
+
+define_labeled_enum! {
     /// Strip click action — controls what happens when clicking the track info strip.
     ///
     /// Serializes to snake_case strings for redb storage.

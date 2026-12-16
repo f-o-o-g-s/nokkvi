@@ -6,13 +6,13 @@ use crate::{
         hotkey_config::HotkeyConfig,
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
-            CollapsedAppearance, CoverCardSurface, CoverPaneFit, CrossfadeCurve, EnterBehavior,
-            FadeOnSkip, IconSet, LibraryPageSize, LyricsAlignment, LyricsBackdropBlur, LyricsMode,
-            LyricsOtherLines, LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel,
-            OverCoverStyle, PlayerBarStyle, RatingReminderTrigger, RoundedMode,
-            ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification, StreamFormat,
-            StreamMaxBitrate, StripClickAction, StripSeparator, TheaterControls, ToolbarStyle,
-            TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
+            CollapsedAppearance, CoverCardPosition, CoverCardSurface, CoverPaneFit, CrossfadeCurve,
+            EnterBehavior, FadeOnSkip, IconSet, LibraryPageSize, LyricsAlignment,
+            LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight, NavDisplayMode,
+            NavLayout, NormalizationLevel, OverCoverStyle, PlayerBarStyle, RatingReminderTrigger,
+            RoundedMode, ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification,
+            StreamFormat, StreamMaxBitrate, StripClickAction, StripSeparator, TheaterControls,
+            ToolbarStyle, TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
             VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
             deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
             deserialize_verbose_config_with_bool_compat,
@@ -170,6 +170,10 @@ crate::player_settings_schema! {
     /// Tinted).
     #[serde(default)]
     same player_bar_card_surface: CoverCardSurface = CoverCardSurface::default(),
+    /// Where the Over the Cover card sits on its cover: along the top edge,
+    /// across the middle or along the bottom edge (default: Bottom).
+    #[serde(default)]
+    same player_bar_card_position: CoverCardPosition = CoverCardPosition::default(),
     /// Whether the Over the Cover card (or bar) slides away once the pointer
     /// rests or leaves its cover (default: true). Off, it stays up while it
     /// sits on a cover; floating, it still slides away.

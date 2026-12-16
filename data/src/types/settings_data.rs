@@ -149,6 +149,8 @@ pub struct InterfaceSettingsData {
     pub player_bar_over_cover_style: Cow<'static, str>,
     /// Card Surface label (Tinted / Theme).
     pub player_bar_card_surface: Cow<'static, str>,
+    /// Card Position label (Top / Middle / Bottom).
+    pub player_bar_card_position: Cow<'static, str>,
     /// Over the Cover's Auto-Hide toggle.
     pub player_bar_over_cover_auto_hide: bool,
     /// Lock Pane Sizes toggle.
@@ -226,6 +228,7 @@ impl InterfaceSettingsData {
             player_bar_over_cover: live.player_bar_over_cover,
             player_bar_over_cover_style: live.player_bar_over_cover_style.as_label().into(),
             player_bar_card_surface: live.player_bar_card_surface.as_label().into(),
+            player_bar_card_position: live.player_bar_card_position.as_label().into(),
             player_bar_over_cover_auto_hide: live.player_bar_over_cover_auto_hide,
             lock_pane_sizes: live.lock_pane_sizes,
             nav_menu_at_end: live.nav_menu_at_end,
@@ -288,6 +291,7 @@ impl Default for InterfaceSettingsData {
             player_bar_over_cover: false,
             player_bar_over_cover_style: Cow::Borrowed("test-default"),
             player_bar_card_surface: Cow::Borrowed("test-default"),
+            player_bar_card_position: Cow::Borrowed("test-default"),
             player_bar_over_cover_auto_hide: true,
             lock_pane_sizes: false,
             nav_menu_at_end: false,

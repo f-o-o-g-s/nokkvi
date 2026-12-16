@@ -360,6 +360,16 @@ keyword_table! {
             "sticky",
             "second monitor",
         ],
+        "general.player_bar_card_position" => &[
+            "card position",
+            "card placement",
+            "move card",
+            "card top",
+            "card middle",
+            "card center",
+            "card bottom",
+            "where the card sits",
+        ],
         "general.player_bar_card_surface" => &[
             "tint",
             "background",
