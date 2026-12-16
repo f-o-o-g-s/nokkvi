@@ -1,7 +1,8 @@
 //! Over the Cover: where the player bar goes (`Nokkvi::bar_place`), one test
-//! per row of the plan's table (local/plans/cover-overlay-2026-12-14.md §8),
-//! the Player Bar pane stepping aside, and the room the lifted bar gives
-//! back.
+//! per screen state, the Player Bar pane stepping aside, and the room the
+//! lifted bar gives back; then when it shows (`mod motion`), the menus that
+//! list it, the Now Playing card, Auto-Hide and the card's own menu
+//! (ui-bar-over-cover.md "Tests").
 
 use nokkvi_data::types::{
     pane_layout::{Chrome, ChromeDock, ChromeEdge, PaneLayout, PanelKind},
@@ -100,7 +101,7 @@ fn host_pane(app: &crate::Nokkvi, kind: PanelKind) -> BarPlace {
 const NOW_PLAYING_BESIDE: &str = "row(60, main, now-playing)";
 
 // ============================================================================
-// §8, one test per row
+// Where the bar goes, one test per screen state
 // ============================================================================
 
 #[test]
@@ -405,7 +406,7 @@ fn with_the_setting_off_nothing_changes() {
 }
 
 // ============================================================================
-// The Player Bar pane, hosts' edges, and P3
+// The Player Bar pane, hosts' edges, and eligibility that never reads the bar
 // ============================================================================
 
 /// The owner's own layout shape: Browsing Art over a Player Bar pane.
@@ -591,8 +592,8 @@ fn now_playing_comes_before_browsing_art_in_the_host_order() {
     assert_eq!(app.bar_place(), host_pane(&app, PanelKind::NowPlaying));
 }
 
-/// P3: whether the bar is lifted never reads where it is drawn, so the room
-/// it gives back cannot dock it again.
+/// Whether the bar is lifted never reads where it is drawn, so the room it
+/// gives back cannot dock it again.
 #[test]
 fn eligibility_ignores_the_bar() {
     let _guard = BarGuard::take();
@@ -640,7 +641,7 @@ fn the_lifted_bar_gives_its_room_to_the_pages() {
 }
 
 // ============================================================================
-// When the lifted bar shows (plan §5): its holds, its menus, its motion
+// When the lifted bar shows: its holds, its menus, its motion
 // ============================================================================
 
 mod motion {
@@ -789,14 +790,29 @@ mod motion {
         assert!(!app.lifted_bar_target(now + HIDE_DELAY + EPS));
     }
 
+    /// A bar or card on its way down is not hovered though part of it is
+    /// still drawn (floating, a move there would bring it straight back);
+    /// at rest out of sight it has no height to be on.
     #[test]
     fn a_hidden_bar_is_never_hovered() {
+        use nokkvi_data::types::player_settings::OverCoverStyle;
         let _guard = BarGuard::take();
-        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
-        let (host, _) = app.lifted_bar_box().expect("lifted");
-        // Where the bar would be, while it is down.
-        app.lifted_bar_pointer(Point::new(host.center_x(), host.y + host.height - 10.0));
-        assert!(!app.lifted_bar.bar_hovered);
+        for style in [OverCoverStyle::Bar, OverCoverStyle::Card] {
+            let mut app = super::auto_hide::quiet(style, View::Albums, NOW_PLAYING_BESIDE);
+            let (host, _) = app.lifted_bar_box().expect("lifted");
+            // Where the bar would be, while it is down.
+            app.lifted_bar_pointer(Point::new(host.center_x(), host.y + host.height - 10.0));
+            assert!(!app.lifted_bar.bar_hovered, "{style:?}: down");
+            // It has just turned to go: all of it is still on screen.
+            app.lifted_bar.chrome = crate::state::ChromeMotion::Hidden {
+                since: Instant::now(),
+                from: 0.0,
+            };
+            let bar = app.lifted_bar_rect(Instant::now()).expect("lifted");
+            assert!(bar.height > 0.0, "{style:?}: still drawn");
+            app.lifted_bar_pointer(bar.center());
+            assert!(!app.lifted_bar.bar_hovered, "{style:?}: on its way down");
+        }
     }
 
     #[test]
@@ -1375,7 +1391,7 @@ mod motion {
 }
 
 // ============================================================================
-// §7, the menus: Over the Cover on the cover the bar sits on
+// The menus: Over the Cover on the cover the bar sits on
 // ============================================================================
 
 mod menus {
@@ -1615,24 +1631,24 @@ mod menus {
 
         use crate::views::QueueMessage;
         let _guard = BarGuard::take();
-        let rows = |now| {
+        let style_rows = |now| {
             let rows = crate::update::pane_settings::bar_over_cover_style_rows(now, |_| {
                 crate::app_message::Message::NoOp
             });
             super::super::pane_settings::lines(&rows)
         };
         assert_eq!(
-            rows("Bar"),
+            style_rows("Bar"),
             ["---", "# Over the Cover Style", "[ ] Card", "[x] Bar"]
         );
         // The pane's group, in the same words.
         let card = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, true);
-        let pane = rows_of(&card, PanelKind::NowPlaying);
+        let pane = rows(&card, PanelKind::NowPlaying);
         let at = pane
             .iter()
             .position(|row| row == "# Over the Cover Style")
             .expect("the pane's style group");
-        assert_eq!(pane[at..at + 3], rows("Card")[1..]);
+        assert_eq!(pane[at..at + 3], style_rows("Card")[1..]);
 
         // The column lists it while it is the host and the setting is on.
         let mut app = app(View::Queue, "main", true);
@@ -1641,8 +1657,9 @@ mod menus {
             app.settings.player_bar_over_cover_style,
             OverCoverStyle::Bar
         );
-        // A pick takes the panes' write path (which closes the menu first;
-        // the write itself needs a backend, `pane_settings`' tests).
+        // A pick takes the panes' write path, which closes the menu first
+        // (the write itself needs a backend:
+        // `pane_settings::the_classic_queue_columns_picks_write_the_setting`).
         app.open_menu = Some(crate::app_message::OpenMenu::Context {
             id: crate::app_message::ContextMenuId::ArtworkPanel(View::Queue),
             position: iced::Point::ORIGIN,
@@ -1690,10 +1707,6 @@ mod menus {
             QueueMessage::SetBarOverCoverAutoHide(true),
         ));
         assert_eq!(app.open_menu, None);
-    }
-
-    fn rows_of(app: &crate::Nokkvi, panel: PanelKind) -> Vec<String> {
-        rows(app, panel)
     }
 }
 
@@ -2299,7 +2312,7 @@ mod card {
 }
 
 // ============================================================================
-// Auto-Hide (plan §6a): off, the card or bar stays up while it sits on a cover
+// Auto-Hide: off, the card or bar stays up while it sits on a cover
 // ============================================================================
 
 mod auto_hide {
@@ -2473,7 +2486,7 @@ mod auto_hide {
 }
 
 // ============================================================================
-// The card's own menu (plan §6b)
+// The card's own menu
 // ============================================================================
 
 mod card_menu {

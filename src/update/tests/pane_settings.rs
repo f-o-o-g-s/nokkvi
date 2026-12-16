@@ -1751,6 +1751,51 @@ fn the_card_menus_reset_restores_what_it_lists_and_only_that() {
     let _ = std::fs::remove_file(path);
 }
 
+/// The classic Queue column's Over the Cover rows write the one global
+/// setting each names, through the panes' write path.
+#[test]
+fn the_classic_queue_columns_picks_write_the_setting() {
+    use PaneSettingValue::{Choice, Toggle};
+
+    use crate::views::QueueMessage;
+    let _theme = ThemeGuard::take();
+    let (mut app, runtime, path) = app_with_backend();
+    let _entered = runtime.enter();
+    start_from_the_defaults(&mut app);
+    const LISTED: [PaneSetting; 3] = [
+        PaneSetting::BarOverCover,
+        PaneSetting::BarOverCoverStyle,
+        PaneSetting::BarOverCoverAutoHide,
+    ];
+    let now = |app: &crate::Nokkvi| LISTED.map(|setting| app.pane_setting_now(setting));
+    // The shipped values, whatever an earlier test left.
+    for (setting, value) in LISTED
+        .into_iter()
+        .zip([Toggle(false), Choice("Card"), Toggle(true)])
+    {
+        set(&mut app, setting, value);
+    }
+    assert_eq!(now(&app), [Toggle(false), Choice("Card"), Toggle(true)]);
+
+    let _ = app.update(Message::Queue(QueueMessage::SetBarOverCover(true)));
+    assert_eq!(now(&app), [Toggle(true), Choice("Card"), Toggle(true)]);
+    let _ = app.update(Message::Queue(QueueMessage::SetBarOverCoverStyle("Bar")));
+    assert_eq!(now(&app), [Toggle(true), Choice("Bar"), Toggle(true)]);
+    let _ = app.update(Message::Queue(QueueMessage::SetBarOverCoverAutoHide(false)));
+    assert_eq!(now(&app), [Toggle(true), Choice("Bar"), Toggle(false)]);
+
+    for (setting, value) in [
+        (PaneSetting::BarOverCoverAutoHide, Toggle(true)),
+        (PaneSetting::BarOverCoverStyle, Choice("Card")),
+        (PaneSetting::BarOverCover, Toggle(false)),
+    ] {
+        set(&mut app, setting, value);
+    }
+    leave_the_shipped_settings(&mut app);
+    drop(app);
+    let _ = std::fs::remove_file(path);
+}
+
 /// The reset writes what the Settings view's own reset would: the row's
 /// default, which the menu never retypes. Pinned here against the shipped
 /// settings so a change of either shows.
