@@ -2,7 +2,8 @@
 //!
 //! A pane of the pane layout lists, on its right-click menu, the settings
 //! that shape what it shows: the cover's fit on the Now Playing and
-//! Browsing Art panes (and on either which layers it draws over its cover
+//! Browsing Art panes, with Extend Cover Edges at Native Shape (and on
+//! either which layers it draws over its cover
 //! and the visualizer's mode while it draws it), the lyrics' look on the
 //! Lyrics pane, the visualizer's mode on the Visualizer pane, the strip's
 //! fields on the Metadata Strip pane. Each but the layers is the Settings
@@ -16,7 +17,8 @@
 //! - **a write** goes through `handle_settings_general`, the Settings row's
 //!   own path (saved, mirrored into the theme, side effects run);
 //! - **Reset to Defaults** writes each listed setting's `default`, the value
-//!   the Settings view's own reset writes.
+//!   the Settings view's own reset writes, and the default of a row that
+//!   reset brings on screen (Extend Cover Edges, back with the Native fit).
 //!
 //! Two listed settings have no Settings row. The visualizer mode is the
 //! player bar button's: the menu names its modes with
@@ -163,6 +165,48 @@ impl PaneSetting {
             Self::CardSurface => Some("general.player_bar_card_surface"),
             Self::CardPosition => Some("general.player_bar_card_position"),
             Self::NavLayout => Some("general.nav_layout"),
+        }
+    }
+
+    /// A row the menu lists only while this setting holds its default, so a
+    /// reset of this setting brings it on screen: the reset writes it too.
+    /// Cover Fit back at Native lists Extend Cover Edges, which a reset from
+    /// Crop to Fill or Stretch to Fill would otherwise show off its default;
+    /// the Standard bar, back from the Mini Player, lists its own seek bar
+    /// style.
+    fn row_shown_at_default(self) -> Option<Self> {
+        match self {
+            Self::CoverFit => Some(Self::CoverExtendEdges),
+            Self::BarStyle => Some(Self::SeekbarStyle),
+            // Nothing the menu hides depends on these.
+            Self::TheaterCoverFit
+            | Self::CoverExtendEdges
+            | Self::LyricsAlignment
+            | Self::LyricsWordHighlight
+            | Self::LyricsOtherLines
+            | Self::LyricsBackdropBlur
+            | Self::VisualizerMode
+            | Self::PaneLayer(..)
+            | Self::StripShowTitle
+            | Self::StripShowArtist
+            | Self::StripShowAlbum
+            | Self::StripShowFormatInfo
+            | Self::StripShowLabels
+            | Self::StripMergedMode
+            | Self::StripSeparator
+            | Self::SeekbarStyle
+            | Self::MiniSeekbarStyle
+            | Self::MiniShowArtwork
+            | Self::MiniShowVolume
+            | Self::MiniShowModes
+            | Self::BarMode(_)
+            | Self::BarShowActiveModes
+            | Self::BarOverCover
+            | Self::BarOverCoverStyle
+            | Self::BarOverCoverAutoHide
+            | Self::CardSurface
+            | Self::CardPosition
+            | Self::NavLayout => None,
         }
     }
 
@@ -535,7 +579,8 @@ impl Nokkvi {
     /// Browsing Art: the cover's fit while the pane shows one as a picture
     /// (the playing song's with Cover Art hidden is none, except on a Now
     /// Playing pane that draws neither layer, `playing_cover_hidden`; the
-    /// views' panels show theirs whatever that setting hides), then Over the
+    /// views' panels show theirs whatever that setting hides), with Extend
+    /// Cover Edges after it at Native Shape, then Over the
     /// Cover: a check row for each layer the pane would draw if it let
     /// itself (`panel_could_host`: not with a Lyrics or Visualizer pane in
     /// the layout, or a pane before it in the layer's order, taking it;
@@ -652,12 +697,28 @@ impl Nokkvi {
     }
 
     /// Every setting `panel`'s right-click menu lists, in menu order: what
-    /// its Reset to Defaults puts back.
+    /// its Reset to Defaults puts back, with the rows that reset brings on
+    /// screen ([`Self::pane_reset_settings`]).
     pub(crate) fn pane_menu_settings(&self, panel: PanelKind) -> Vec<PaneSetting> {
         self.pane_setting_groups(panel)
             .iter()
             .flat_map(|group| group.settings().iter().copied())
             .collect()
+    }
+
+    /// Every setting `panel`'s Reset to Defaults puts back: what its menu
+    /// lists, and each row a listed setting brings on screen at its default
+    /// ([`PaneSetting::row_shown_at_default`]), so no row is left showing
+    /// off its default after the reset.
+    pub(crate) fn pane_reset_settings(&self, panel: PanelKind) -> Vec<PaneSetting> {
+        let mut settings = self.pane_menu_settings(panel);
+        let revealed: Vec<_> = settings
+            .iter()
+            .filter_map(|setting| setting.row_shown_at_default())
+            .filter(|row| !settings.contains(row))
+            .collect();
+        settings.extend(revealed);
+        settings
     }
 
     /// The choices of a setting, as its Settings row lists them; empty for
@@ -880,7 +941,7 @@ impl Nokkvi {
     pub(crate) fn handle_reset_pane_settings(&mut self, panel: PanelKind) -> Task<Message> {
         self.open_menu = None;
         let mut tasks: Vec<_> = self
-            .reset_writes(self.pane_menu_settings(panel))
+            .reset_writes(self.pane_reset_settings(panel))
             .into_iter()
             .map(|(setting, value)| self.write_pane_setting(setting, value))
             .collect();

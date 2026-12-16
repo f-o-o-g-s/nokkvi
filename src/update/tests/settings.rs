@@ -313,6 +313,7 @@ fn player_settings_loaded_mirrors_all_theme_atomics() {
     let prior_artwork_cover = crate::theme::artwork_cover();
     let prior_cover_pane_fit = crate::theme::cover_pane_fit();
     let prior_theater_cover_fit = crate::theme::theater_cover_fit();
+    let prior_cover_extend_edges = crate::theme::cover_extend_edges();
     let prior_artwork_column_width_pct = crate::theme::artwork_column_width_pct();
     let prior_artwork_auto_max_pct = crate::theme::artwork_auto_max_pct();
     let prior_artwork_vertical_height_pct = crate::theme::artwork_vertical_height_pct();
@@ -347,6 +348,7 @@ fn player_settings_loaded_mirrors_all_theme_atomics() {
     crate::theme::set_artwork_cover(nokkvi_data::types::player_settings::ArtworkCover::Show);
     crate::theme::set_cover_pane_fit(nokkvi_data::types::player_settings::CoverPaneFit::Native);
     crate::theme::set_theater_cover_fit(nokkvi_data::types::player_settings::CoverPaneFit::Native);
+    crate::theme::set_cover_extend_edges(false);
     crate::theme::set_artwork_column_width_pct(0.99);
     crate::theme::set_artwork_auto_max_pct(0.99);
     crate::theme::set_artwork_vertical_height_pct(0.99);
@@ -381,6 +383,7 @@ fn player_settings_loaded_mirrors_all_theme_atomics() {
         artwork_cover: nokkvi_data::types::player_settings::ArtworkCover::HideEverywhere,
         cover_pane_fit: nokkvi_data::types::player_settings::CoverPaneFit::Stretch,
         theater_cover_fit: nokkvi_data::types::player_settings::CoverPaneFit::Crop,
+        cover_extend_edges: true,
         artwork_column_width_pct: 0.37,
         artwork_auto_max_pct: 0.55,
         artwork_vertical_height_pct: 0.42,
@@ -524,6 +527,11 @@ fn player_settings_loaded_mirrors_all_theme_atomics() {
         "theater_cover_fit not mirrored (missing set_theater_cover_fit)"
     );
     assert_eq!(
+        crate::theme::cover_extend_edges(),
+        settings.cover_extend_edges,
+        "cover_extend_edges not mirrored (missing set_cover_extend_edges)"
+    );
+    assert_eq!(
         crate::theme::artwork_column_width_pct(),
         settings.artwork_column_width_pct,
         "artwork_column_width_pct not mirrored (missing set_artwork_column_width_pct)"
@@ -566,6 +574,7 @@ fn player_settings_loaded_mirrors_all_theme_atomics() {
     crate::theme::set_artwork_cover(prior_artwork_cover);
     crate::theme::set_cover_pane_fit(prior_cover_pane_fit);
     crate::theme::set_theater_cover_fit(prior_theater_cover_fit);
+    crate::theme::set_cover_extend_edges(prior_cover_extend_edges);
     crate::theme::set_artwork_column_width_pct(prior_artwork_column_width_pct);
     crate::theme::set_artwork_auto_max_pct(prior_artwork_auto_max_pct);
     crate::theme::set_artwork_vertical_height_pct(prior_artwork_vertical_height_pct);

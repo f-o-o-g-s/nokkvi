@@ -1118,19 +1118,25 @@ fn theaters_menu_lists_extend_cover_edges_only_at_its_own_native_shape() {
     let _theme = ThemeGuard::take();
     crate::theme::set_artwork_cover(ArtworkCover::Show);
     let theater_fit = crate::theme::theater_cover_fit();
-    crate::theme::set_cover_pane_fit(CoverPaneFit::Native);
     let app = test_app();
-    let lists = |fit| {
-        crate::theme::set_theater_cover_fit(fit);
+    // (the panes' fit, Theater Mode's fit)
+    let lists = |panes, theater| {
+        crate::theme::set_cover_pane_fit(panes);
+        crate::theme::set_theater_cover_fit(theater);
         lines(&app.playing_panel_menu(PlayingSurface::Theater, false))
             .iter()
             .any(|line| line.contains("Extend Cover Edges"))
     };
-    let native = lists(CoverPaneFit::Native);
-    let crop = lists(CoverPaneFit::Crop);
+    let native_beside_cropped_panes = lists(CoverPaneFit::Crop, CoverPaneFit::Native);
+    let cropped_beside_native_panes = lists(CoverPaneFit::Native, CoverPaneFit::Crop);
+    let stretched = lists(CoverPaneFit::Native, CoverPaneFit::Stretch);
     crate::theme::set_theater_cover_fit(theater_fit);
-    assert!(native);
-    assert!(!crop, "a cropped Theater cover fills the screen");
+    assert!(native_beside_cropped_panes);
+    assert!(
+        !cropped_beside_native_panes,
+        "a cropped Theater cover fills the screen"
+    );
+    assert!(!stretched, "a stretched Theater cover fills the screen");
 }
 
 /// The row writes the Settings row's own setting (the theme the panels draw
@@ -1156,6 +1162,63 @@ fn the_extend_cover_edges_row_writes_the_setting_and_the_reset_restores_it() {
     reset(&mut app, PanelKind::NowPlaying);
     assert!(crate::theme::cover_extend_edges());
     assert!(app.settings.cover_extend_edges);
+    leave_the_shipped_settings(&mut app);
+}
+
+/// A Mini Player bar's menu lists its own seek bar style. Its reset puts
+/// the bar back to Standard, whose menu lists the Standard bar's seek bar
+/// style, so the reset puts that back too, or the menu would show it off
+/// its default.
+#[test]
+fn the_player_bars_reset_from_the_mini_player_restores_the_standard_seek_bar() {
+    use PaneSettingValue::Choice;
+    let _theme = ThemeGuard::take();
+    let (mut app, runtime, _path) = app_with_backend();
+    let _entered = runtime.enter();
+    start_from_the_defaults(&mut app);
+    let default = |setting| {
+        crate::Nokkvi::pane_setting_default(setting)
+            .unwrap_or_else(|| panic!("{setting:?} has a default"))
+    };
+    let other = |setting| {
+        let Choice(now) = default(setting) else {
+            panic!("{setting:?} is a choice");
+        };
+        let other = crate::Nokkvi::pane_setting_choices(setting)
+            .iter()
+            .copied()
+            .find(|choice| *choice != now)
+            .unwrap_or_else(|| panic!("{setting:?} has another choice"));
+        Choice(other)
+    };
+    // Off its default under the Standard bar, then the Mini Player.
+    set(
+        &mut app,
+        PaneSetting::SeekbarStyle,
+        other(PaneSetting::SeekbarStyle),
+    );
+    set(
+        &mut app,
+        PaneSetting::BarStyle,
+        other(PaneSetting::BarStyle),
+    );
+    assert!(
+        !app.pane_menu_settings(PanelKind::PlayerBar)
+            .contains(&PaneSetting::SeekbarStyle),
+        "the Mini Player's menu lists its own seek bar"
+    );
+
+    reset(&mut app, PanelKind::PlayerBar);
+    assert_eq!(
+        app.pane_setting_now(PaneSetting::BarStyle),
+        default(PaneSetting::BarStyle)
+    );
+    assert_eq!(
+        app.pane_setting_now(PaneSetting::SeekbarStyle),
+        default(PaneSetting::SeekbarStyle),
+        "the Standard bar's seek bar, back on its menu, is back at its default"
+    );
+    drive(&runtime);
     leave_the_shipped_settings(&mut app);
 }
 
@@ -1693,8 +1756,9 @@ fn the_reset_restores_the_settings_its_menu_lists_and_only_those() {
     start_from_the_defaults(&mut app);
     use PaneSettingValue::{Choice, Toggle};
 
-    const ALL: [PaneSetting; 13] = [
+    const ALL: [PaneSetting; 14] = [
         PaneSetting::CoverFit,
+        PaneSetting::CoverExtendEdges,
         PaneSetting::LyricsAlignment,
         PaneSetting::LyricsWordHighlight,
         PaneSetting::LyricsOtherLines,
@@ -1761,11 +1825,28 @@ fn the_reset_restores_the_settings_its_menu_lists_and_only_those() {
         change_all(&mut app);
         let listed = app.pane_menu_settings(panel);
         assert!(!listed.is_empty(), "{panel:?} lists settings");
+        let resets = app.pane_reset_settings(panel);
+        assert!(
+            listed.iter().all(|setting| resets.contains(setting)),
+            "{panel:?}: the reset covers every row"
+        );
 
         reset(&mut app, panel);
 
+        // Nothing the menu lists after the reset is off its default: a row
+        // the reset brought on screen (Extend Cover Edges, listed only at
+        // the Native fit the reset put back) was reset with it.
+        for setting in app.pane_menu_settings(panel) {
+            if let Some(default) = crate::Nokkvi::pane_setting_default(setting) {
+                assert_eq!(
+                    app.pane_setting_now(setting),
+                    default,
+                    "{panel:?}: {setting:?} shows off its default after the reset"
+                );
+            }
+        }
         for ((setting, default), changed) in ALL.into_iter().zip(&defaults).zip(&changed) {
-            let expected = if listed.contains(&setting) {
+            let expected = if resets.contains(&setting) {
                 default
             } else {
                 changed

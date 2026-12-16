@@ -7005,6 +7005,9 @@ fn a_right_click_on_the_artwork_pane_opens_a_menu_under_every_view() {
     seed_albums(&mut app, albums_indexed(5));
     seed_artists(&mut app, artists_indexed(5));
     seed_songs(&mut app, songs_indexed(5));
+    // At Native Shape the fit is followed by Extend Cover Edges.
+    let prior_fit = crate::theme::cover_pane_fit();
+    crate::theme::set_cover_pane_fit(nokkvi_data::types::player_settings::CoverPaneFit::Native);
     let shape = PanelShape::CoverPane(crate::theme::cover_pane_fit());
     let labels = |app: &crate::Nokkvi, view: View| -> Vec<&'static str> {
         let parts = app
@@ -7052,6 +7055,7 @@ fn a_right_click_on_the_artwork_pane_opens_a_menu_under_every_view() {
         !app.playing_panel_menu(crate::update::layout::PlayingSurface::Artwork, false)
             .is_empty()
     );
+    crate::theme::set_cover_pane_fit(prior_fit);
 }
 
 #[test]

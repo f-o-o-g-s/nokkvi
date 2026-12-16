@@ -1473,6 +1473,18 @@ mod tests {
         assert!(old.mini_player_show_artwork);
     }
 
+    /// Extend Cover Edges ships on, and a config.toml or redb row from
+    /// before it loads it on.
+    #[test]
+    fn extend_cover_edges_ships_on_and_an_old_config_loads_it_on() {
+        assert!(PersistedPlayerSettings::default().cover_extend_edges);
+        assert!(TomlSettings::default().cover_extend_edges);
+        let old: PersistedPlayerSettings = serde_json::from_str("{}").expect("empty row");
+        assert!(old.cover_extend_edges);
+        let old_toml: TomlSettings = toml::from_str("").expect("empty [settings]");
+        assert!(old_toml.cover_extend_edges);
+    }
+
     #[test]
     fn dispatch_mini_player_seekbar_style_leaves_the_bar_style_alone() {
         use crate::types::player_settings::SeekbarStyle;
