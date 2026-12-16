@@ -49,7 +49,7 @@ paths:
 - **A left press on the shown card holds it until the release** (`LiftedBarState::card_pressed`, from the window's press stream, captured or not): a slider captures the moves while it drags, so no hover hold sees them. Unfocus and a dock / lift flip release it.
 - **The card always names the song**: a song that changes by itself reveals it wherever the strip is drawn (`note_bar_changes` asks `cover_card_style() || lifted_bar_names_song()`).
 - **The theater corner icon** (`theater_corner_rise_over_card`) moves only where the card AT REST covers the icon's rect (`CORNER_BUTTON_SIZE`, `CORNER_INSET` in from the cover's corner): gone while the card is down, riding on the card's top with its inset while it shows, gone while no room is left above the card. Elsewhere rise 0; the floating card moves no icon.
-- **Toasts ride on the card only where the card AT REST reaches into `TOAST_BAND`** (derived from `app_view::TOAST_*`). Judged where it slides, a card passed through the band, carried the toast up, then dropped it.
+- **Toasts ride on the card only where the card AT REST reaches into `TOAST_BAND`** (derived from `app_view::TOAST_*`) under the toast's span, as on the bar (ui-bar-over-cover.md "When it shows"). Judged where it slides, a card passed through the band, carried the toast up, then dropped it.
 - **The card draws its own seek bar and song name even while a Seek Bar or Metadata Strip pane draws them**: it is one self-contained object.
 
 ## Tests

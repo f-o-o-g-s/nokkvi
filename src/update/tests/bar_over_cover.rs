@@ -648,14 +648,14 @@ mod motion {
     use std::time::{Duration, Instant};
 
     use iced::Point;
-    use nokkvi_data::types::pane_layout::Chrome;
+    use nokkvi_data::types::pane_layout::{Chrome, PanelKind};
 
-    use super::{BarGuard, NOW_PLAYING_BESIDE, app};
+    use super::{BarGuard, NOW_PLAYING_BESIDE, app, host_pane};
     use crate::{
         View,
         app_message::{ContextMenuId, Message, OpenMenu, PlaybackMessage},
         state::{HIDE_DELAY, SLIDE_DURATION, TransientChrome},
-        update::bar_over_cover::{BarPlace, LEAVE_DELAY, tick},
+        update::bar_over_cover::{BarHost, BarPlace, LEAVE_DELAY, tick},
     };
 
     const EPS: Duration = Duration::from_millis(5);
@@ -1304,6 +1304,77 @@ mod motion {
             app.lifted_bar_on_window_bottom(),
             crate::widgets::player_bar::player_bar_height()
         );
+    }
+
+    /// Up and at rest.
+    fn up(app: &mut crate::Nokkvi) {
+        app.lifted_bar.chrome = crate::state::ChromeMotion::Shown {
+            since: Instant::now() - SLIDE_DURATION * 4,
+            from: 0.0,
+        };
+    }
+
+    /// The toast rides flush on the bar's top wherever the bar at rest
+    /// reaches the band the toast takes on the window's bottom, not only
+    /// where its host ends exactly on the floor: a cover over a Player Bar
+    /// pane that steps aside ends at the split's 4 px gap (the toast at the
+    /// window's edge covered the bar's controls), and a nav docked under a
+    /// pane in the other column lifts the floor above the cover's bottom (the
+    /// toast hung a nav's height above the bar).
+    #[test]
+    fn a_toast_rides_on_the_bar_wherever_the_bar_reaches_its_band() {
+        let _guard = BarGuard::take();
+        for (spec, short) in [
+            ("col(90, row(60, main, now-playing), player-bar)", true),
+            ("row(60, under(main, nav), now-playing)", false),
+        ] {
+            let mut app = quiet(View::Albums, spec);
+            assert_eq!(app.bar_place(), host_pane(&app, PanelKind::NowPlaying));
+            let (host, _) = app.lifted_bar_box().expect("lifted");
+            let gap = app.window.height - (host.y + host.height);
+            if short {
+                assert!(gap > 0.5 && gap < 8.0, "{spec}: the split's gap {gap}");
+            } else {
+                let floor = app.floating_bar_rect();
+                assert!(
+                    floor.y + floor.height < host.y + host.height - 0.5,
+                    "{spec}"
+                );
+            }
+            up(&mut app);
+            let bar = app.lifted_bar_rect(Instant::now()).expect("drawn");
+            assert!(
+                (app.lifted_bar_on_window_bottom() - (app.window.height - bar.y)).abs() < 0.5,
+                "{spec}: {} vs {}",
+                app.lifted_bar_on_window_bottom(),
+                app.window.height - bar.y
+            );
+        }
+        // A cover ending mid-window leaves the toast on the window's edge.
+        let mut app = quiet(View::Albums, "col(50, now-playing, main)");
+        assert_eq!(app.bar_place(), host_pane(&app, PanelKind::NowPlaying));
+        up(&mut app);
+        assert_eq!(app.lifted_bar_on_window_bottom(), 0.0, "mid-window");
+    }
+
+    /// A toast rides on the lifted bar only where it sits over it: in the
+    /// classic layout the toast spans the list, and the bar sits on the
+    /// Queue's artwork column beside it, so the toast stays on the window's
+    /// bottom edge instead of bobbing with every slide.
+    #[test]
+    fn a_toast_beside_the_lifted_bar_stays_on_the_window_bottom() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Queue, "main");
+        assert_eq!(app.bar_place(), BarPlace::OverCover(BarHost::QueueArtwork));
+        up(&mut app);
+        let bar = app.lifted_bar_rect(Instant::now()).expect("drawn");
+        assert!(bar.height > 0.0);
+        let span = app.bottom_chrome_span();
+        assert!(
+            span.left + span.width <= bar.x + 0.5,
+            "the toast spans the list: {span:?} {bar:?}"
+        );
+        assert_eq!(app.lifted_bar_on_window_bottom(), 0.0);
     }
 
     #[test]
@@ -2270,6 +2341,27 @@ mod card {
         let mut app = quiet(View::Albums, "row(75, main, browsing-art)");
         shown(&mut app);
         assert!(place(&app).from_top);
+        assert_eq!(app.lifted_bar_on_window_bottom(), 0.0);
+    }
+
+    /// Nor does a card beside the toast: on a short window the card on the
+    /// classic Queue column reaches the band, but the toast spans the list
+    /// beside the column, with nothing under it to ride on.
+    #[test]
+    fn a_toast_beside_the_card_stays_on_the_window_bottom() {
+        let _guard = BarGuard::take();
+        let mut app = quiet(View::Queue, "main");
+        let _ = app.handle_window_resized(1920.0, 540.0);
+        let _ = app.settle_pane_layout();
+        assert_eq!(app.bar_place(), BarPlace::OverCover(BarHost::QueueArtwork));
+        shown(&mut app);
+        let rest = card_rect(place(&app).area, false);
+        assert!(
+            rest.y + rest.height > app.window.height - TOAST_BAND,
+            "in the band: {rest:?}"
+        );
+        let span = app.bottom_chrome_span();
+        assert!(span.left + span.width <= rest.x, "{span:?} {rest:?}");
         assert_eq!(app.lifted_bar_on_window_bottom(), 0.0);
     }
 

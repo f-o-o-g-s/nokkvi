@@ -406,42 +406,43 @@ impl Nokkvi {
         })
     }
 
-    /// How far up from the window's bottom edge the lifted bar reaches when
-    /// it sits on that edge (floating, or over a host that touches it), so
-    /// the toast strip rides above it, flush on its top as on a docked bar's
-    /// (theater's 12 px gap showed a sliver of the list's row between the
-    /// two); 0 otherwise.
+    /// How far up from the window's bottom edge the lifted bar or card
+    /// reaches where the toast strip would sit on it, so the toast rides
+    /// flush on its top as on a docked bar's (theater's 12 px gap showed a
+    /// sliver of the list's row between the two); 0 otherwise. It is under
+    /// the toast where, AT REST, it reaches into the band the toast takes
+    /// above the floor (`TOAST_BAND`; a card on a cover's gutter leaves the
+    /// toast its place under it) across the toast's own span
+    /// (`bottom_chrome_span`: the classic layout's toast spans the list,
+    /// beside the Queue's column). Judged at rest: a card judged where it
+    /// slides passed through the band and dragged the toast up and dropped
+    /// it; then the toast follows the slide.
     pub(crate) fn lifted_bar_on_window_bottom(&self) -> f32 {
         let floor = self.floating_bar_rect();
         let floor = floor.y + floor.height;
-        if self.cover_card_style() {
-            // The card: only where it reaches, at rest, the band the toast
-            // takes above the floor (a card on a cover's gutter leaves the
-            // toast its place under it), flush on the card's top as it
-            // slides. Judged at rest: a card judged where it slides passed
-            // through the band and dragged the toast up and dropped it.
-            let reaches = self.cover_card_place().is_some_and(|place| {
-                let rest = crate::widgets::cover_card::card_rect(place.area, place.from_top);
-                !place.from_top && rest.y + rest.height > floor - TOAST_BAND
-            });
-            return self
-                .cover_card_rect(Instant::now())
-                .filter(|card| reaches && card.height > 0.0)
-                .map_or(0.0, |card| self.window.height - card.y);
-        }
-        match self.lifted_bar_box() {
-            Some((host, LiftEdge::Bottom)) if host.y + host.height >= floor - 0.5 => {
-                // Follow the sliding bar, as theater's toast does.
-                let shown = self
-                    .lifted_bar_rect(Instant::now())
-                    .map_or(0.0, |bar| bar.height);
-                if shown <= 0.0 {
-                    return 0.0;
-                }
-                self.window.height - floor + shown
+        let rest = if self.cover_card_style() {
+            self.cover_card_place()
+                .filter(|place| !place.from_top)
+                .map(|place| crate::widgets::cover_card::card_rect(place.area, place.from_top))
+        } else {
+            match self.lifted_bar_box() {
+                // At rest the bar sits on its box's bottom edge.
+                Some((host, LiftEdge::Bottom)) => Some(host),
+                Some((_, LiftEdge::Top)) | None => None,
             }
-            Some(_) | None => 0.0,
+        };
+        let span = self.bottom_chrome_span();
+        let under_the_toast = rest.is_some_and(|rest| {
+            rest.y + rest.height > floor - TOAST_BAND
+                && rest.x < span.left + span.width
+                && rest.x + rest.width > span.left
+        });
+        if !under_the_toast {
+            return 0.0;
         }
+        self.lifted_bar_rect(Instant::now())
+            .filter(|bar| bar.height > 0.0)
+            .map_or(0.0, |bar| self.window.height - bar.y)
     }
 
     /// Tell the bars whether the player bar is lifted (`theme::bar_lifted`):
