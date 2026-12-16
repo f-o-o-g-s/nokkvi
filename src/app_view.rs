@@ -1667,11 +1667,27 @@ impl Nokkvi {
         }
         match surface {
             PlayingSurface::Theater => PanelShape::CoverPane(crate::theme::theater_cover_fit()),
-            PlayingSurface::NowPlaying | PlayingSurface::Artwork => {
-                PanelShape::CoverPane(crate::theme::cover_pane_fit())
-            }
+            PlayingSurface::NowPlaying | PlayingSurface::Artwork => self.cover_pane_shape(),
             // Never reached: these two always hide the cover.
             PlayingSurface::Visualizer | PlayingSurface::Lyrics => PanelShape::Fill,
+        }
+    }
+
+    /// The shape of a pane that shows a cover at Cover Pane Fit: Now
+    /// Playing, Browsing Art on the playing song or following a view. While
+    /// a pane is held in the layout editor a Native cover leaves the
+    /// backdrop beside it plain ([`PanelShape::PlainNative`]), so the drop
+    /// region `pane_grid` paints under the panes shows in the bands, as it
+    /// did before Extend Cover Edges. Theater Mode never has the editor open.
+    ///
+    /// [`PanelShape::PlainNative`]: crate::widgets::base_slot_list_layout::PanelShape::PlainNative
+    pub(crate) fn cover_pane_shape(&self) -> crate::widgets::base_slot_list_layout::PanelShape {
+        use nokkvi_data::types::player_settings::CoverPaneFit;
+
+        use crate::widgets::base_slot_list_layout::PanelShape;
+        match crate::theme::cover_pane_fit() {
+            CoverPaneFit::Native if self.lifted_pane().is_some() => PanelShape::PlainNative,
+            fit => PanelShape::CoverPane(fit),
         }
     }
 

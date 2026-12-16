@@ -443,6 +443,12 @@ pub(crate) enum PanelShape {
     /// decides (Cover Pane Fit, Theater Cover Fit), whatever the artwork
     /// column's mode is (the surface is not that column).
     CoverPane(CoverPaneFit),
+    /// A cover pane at Native Shape whose backdrop stays plain whatever
+    /// Extend Cover Edges says: while a pane is held in the layout editor
+    /// (`Nokkvi::cover_pane_shape`). `pane_grid` paints its drop region
+    /// under every layer a pane opens, so with the gaps filled only the
+    /// title bar showed which side a drop would split.
+    PlainNative,
 }
 
 impl PanelShape {
@@ -464,7 +470,7 @@ impl PanelShape {
         match self {
             Self::FollowColumnMode => theme::artwork_column_mode().is_stretched().then(column_fit),
             Self::Fill => Some(column_fit()),
-            Self::CoverPane(CoverPaneFit::Native) => None,
+            Self::CoverPane(CoverPaneFit::Native) | Self::PlainNative => None,
             Self::CoverPane(CoverPaneFit::Crop) => Some(ContentFit::Cover),
             Self::CoverPane(CoverPaneFit::Stretch) => Some(ContentFit::Fill),
         }
@@ -473,7 +479,8 @@ impl PanelShape {
     /// Whether the cover's edges are stretched across the backdrop beside
     /// it: a cover pane (or Theater Mode) at Native Shape with Extend Cover
     /// Edges on (`widgets::cover_edge_fill`). The views' own columns shrink
-    /// to the square, so they have no backdrop beside it to fill.
+    /// to the square, so they have no backdrop beside it to fill, and
+    /// [`Self::PlainNative`] is the Native square drawn plain on purpose.
     pub(crate) fn extends_edges(self) -> bool {
         self == Self::CoverPane(CoverPaneFit::Native) && theme::cover_extend_edges()
     }
@@ -1648,6 +1655,7 @@ mod tests {
             theme::set_artwork_column_mode(mode);
             assert_eq!(PanelShape::FollowColumnMode.fill_fit(), None);
             assert_eq!(PanelShape::CoverPane(CoverPaneFit::Native).fill_fit(), None);
+            assert_eq!(PanelShape::PlainNative.fill_fit(), None);
             assert_eq!(
                 PanelShape::CoverPane(CoverPaneFit::Crop).fill_fit(),
                 Some(ContentFit::Cover)
@@ -1682,6 +1690,7 @@ mod tests {
             PanelShape::CoverPane(CoverPaneFit::Stretch),
             PanelShape::FollowColumnMode,
             PanelShape::Fill,
+            PanelShape::PlainNative,
         ] {
             assert!(!shape.extends_edges(), "{shape:?}");
         }
@@ -1717,6 +1726,7 @@ mod tests {
             PanelShape::CoverPane(CoverPaneFit::Stretch),
             PanelShape::FollowColumnMode,
             PanelShape::Fill,
+            PanelShape::PlainNative,
         ]
         .map(fills);
         theme::set_cover_extend_edges(false);
@@ -1732,7 +1742,7 @@ mod tests {
         );
 
         assert!(native);
-        assert_eq!(others, [false; 4]);
+        assert_eq!(others, [false; 5]);
         assert!(!off);
         assert!(no_cover.picture().is_none());
         assert!(no_cover.is_under_scrim());

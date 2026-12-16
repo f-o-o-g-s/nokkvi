@@ -997,11 +997,11 @@ impl Nokkvi {
     /// While it is on screen no view in a pane draws an artwork column
     /// (`SlotListChrome::show_artwork`), so each panel is drawn once.
     pub(crate) fn artwork_pane(&self) -> Element<'_, Message> {
-        use crate::{state::ArtSubject, widgets::base_slot_list_layout::PanelShape};
+        use crate::state::ArtSubject;
         let Some(ArtSubject::View(view)) = self.artwork_pane_subject() else {
             return self.playing_pane(PlayingSurface::Artwork);
         };
-        let shape = PanelShape::CoverPane(theme::cover_pane_fit());
+        let shape = self.cover_pane_shape();
         let Some(parts) = self.artwork_view_parts(view, shape) else {
             return self.playing_pane(PlayingSurface::Artwork);
         };

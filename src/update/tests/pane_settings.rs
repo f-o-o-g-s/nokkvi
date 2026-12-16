@@ -778,12 +778,11 @@ const BROWSING_ART: &str = "row(40, browsing-art, main)";
 /// rows and the pane's settings; showing the playing song, the playing
 /// panel's menu.
 fn browsing_art_menu(app: &crate::Nokkvi) -> Vec<String> {
-    use crate::{state::ArtSubject, widgets::base_slot_list_layout::PanelShape};
+    use crate::state::ArtSubject;
     match app.artwork_pane_subject() {
         Some(ArtSubject::View(view)) => {
-            let shape = PanelShape::CoverPane(crate::theme::cover_pane_fit());
             let parts = app
-                .artwork_view_parts(view, shape)
+                .artwork_view_parts(view, app.cover_pane_shape())
                 .expect("a library view has a panel");
             lines(&app.artwork_pane_view_menu(view, parts.menu))
         }
@@ -1109,6 +1108,57 @@ fn a_native_cover_pane_lists_extend_cover_edges_after_its_fit() {
             "{fit:?} fills the pane: nothing beside the cover to extend into"
         );
     }
+}
+
+/// While a pane is held in the layout editor, a Native cover pane leaves the
+/// backdrop beside its square plain: `pane_grid` paints the drop region
+/// under every layer a pane opens, so with the gaps filled only the title
+/// bar showed which side a drop would split. Let go, the edges come back.
+/// The square stays a square, and Crop to Fill is untouched.
+#[test]
+fn a_held_pane_leaves_a_native_covers_backdrop_plain() {
+    use crate::widgets::base_slot_list_layout::PanelShape;
+    let _theme = ThemeGuard::take();
+    crate::theme::set_artwork_cover(ArtworkCover::Show);
+    crate::theme::set_cover_pane_fit(CoverPaneFit::Native);
+    crate::theme::set_cover_extend_edges(true);
+    let mut app = app_showing("row(40, col(50, browsing-art, now-playing), main)");
+    let shapes = |app: &crate::Nokkvi| -> [PanelShape; 3] {
+        [
+            app.playing_panel_shape(PlayingSurface::NowPlaying),
+            app.playing_panel_shape(PlayingSurface::Artwork),
+            // Browsing Art following a view.
+            app.cover_pane_shape(),
+        ]
+    };
+    let held = app.layout.pane_of(PanelKind::Main).expect("the main pane");
+
+    let before = shapes(&app);
+    app.layout.editing = true;
+    let editing = shapes(&app);
+    app.layout.dragging = Some(held);
+    let while_held = shapes(&app);
+    app.layout.dragging = None;
+    let let_go = shapes(&app);
+    crate::theme::set_cover_pane_fit(CoverPaneFit::Crop);
+    app.layout.dragging = Some(held);
+    let cropped_while_held = shapes(&app);
+
+    assert!(before.iter().all(|shape| shape.extends_edges()));
+    assert!(
+        editing.iter().all(|shape| shape.extends_edges()),
+        "the open editor alone changes nothing"
+    );
+    assert!(while_held.iter().all(|shape| !shape.extends_edges()));
+    assert!(
+        while_held.iter().all(|shape| !shape.fills()),
+        "still the centred square"
+    );
+    assert!(let_go.iter().all(|shape| shape.extends_edges()));
+    assert_eq!(
+        cropped_while_held,
+        [PanelShape::CoverPane(CoverPaneFit::Crop); 3]
+    );
 }
 
 /// Theater Mode lists the toggle after its own fit while that is Native,

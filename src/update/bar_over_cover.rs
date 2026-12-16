@@ -964,9 +964,7 @@ impl Nokkvi {
                 self.playing_panel_shape(crate::update::layout::PlayingSurface::NowPlaying)
             }
             BarHost::Pane(_, PanelKind::Artwork) => match self.artwork_pane_subject() {
-                Some(crate::state::ArtSubject::View(_)) => {
-                    PanelShape::CoverPane(theme::cover_pane_fit())
-                }
+                Some(crate::state::ArtSubject::View(_)) => self.cover_pane_shape(),
                 Some(crate::state::ArtSubject::Playing) | None => {
                     self.playing_panel_shape(crate::update::layout::PlayingSurface::Artwork)
                 }
