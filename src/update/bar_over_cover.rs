@@ -599,7 +599,9 @@ pub(crate) fn tick(app: &mut Nokkvi, now: Instant) {
 }
 
 impl Nokkvi {
-    /// Whether the lifted bar should be on screen at `now`: always over a
+    /// Whether the lifted bar should be on screen at `now`: never while the
+    /// window is closed to the tray (no window draws it, and wanted up it
+    /// would ask for frames none sends); always over a
     /// cover in the layout editor (its preview; a floating bar has no cover
     /// to preview, and forced up it would sit over the bottom of the panes
     /// being arranged) and with Auto-Hide off (whatever the focus, the
@@ -610,6 +612,9 @@ impl Nokkvi {
     /// always up, it would cover the bottom rows of a list that does not
     /// know it is there.
     pub(crate) fn lifted_bar_target(&self, now: Instant) -> bool {
+        if self.tray_window_hidden {
+            return false;
+        }
         if (self.layout.editing || !self.settings.player_bar_over_cover_auto_hide)
             && matches!(self.bar_place(), BarPlace::OverCover(_))
         {
@@ -893,6 +898,21 @@ impl Nokkvi {
         if self.layout.bar_lifted && self.bar_menu_open() {
             self.open_menu = None;
         }
+    }
+
+    /// The window closed to the tray (both close paths): no frame comes to
+    /// steer the bar until a window opens again, so it is let go as an
+    /// unfocus lets it go and rests hidden, as on a dock. Left up with its
+    /// target down, it counted as in motion and kept the tick at 10 Hz in
+    /// the tray, and the next window opened with it up, to slide away on
+    /// its first frame. Resting hidden also keeps a press that lands after
+    /// the close (a menu item fires on the press) from holding the card.
+    pub(crate) fn lifted_bar_window_closed(&mut self) {
+        self.lifted_bar_unfocused();
+        self.lifted_bar.chrome = crate::state::ChromeMotion::Hidden {
+            since: Instant::now(),
+            from: 1.0,
+        };
     }
 
     /// Note what plays and what the bar's controls show: a new station, a

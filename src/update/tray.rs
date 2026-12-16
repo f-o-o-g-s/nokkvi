@@ -146,6 +146,7 @@ impl Nokkvi {
             // Theater Mode must not greet the next window.
             self.exit_theater_for_closing_window();
             self.milkdrop_on_window_closed();
+            self.lifted_bar_window_closed();
             self.tray_window_hidden = true;
             self.main_window_id = None;
             self.window.focused = false;
@@ -249,6 +250,7 @@ impl Nokkvi {
             // open_events subscription → handle_window_opened).
             self.exit_theater_for_closing_window();
             self.milkdrop_on_window_closed();
+            self.lifted_bar_window_closed();
             let Some(id) = self.main_window_id.take() else {
                 debug!(" Tray hide requested but no main window — nothing to close");
                 return Task::none();

@@ -2458,6 +2458,53 @@ mod auto_hide {
         }
     }
 
+    /// Closed to the tray, by the X or the menu, it rests hidden and asks for
+    /// no frames, Auto-Hide on or off: no frame comes to steer it there, so
+    /// left up with its target down it counted as in motion and kept the
+    /// tick at 10 Hz in the tray, and the next window opened with it up. A
+    /// press that lands after the close holds nothing.
+    #[test]
+    fn closed_to_the_tray_it_rests_and_asks_for_no_frames() {
+        let _guard = BarGuard::take();
+        for style in BOTH {
+            for auto_hide in [true, false] {
+                for by_the_x in [false, true] {
+                    let case = format!("{style:?}, auto-hide {auto_hide}, by the X {by_the_x}");
+                    let mut app = quiet(style, View::Albums, NOW_PLAYING_BESIDE);
+                    app.settings.player_bar_over_cover_auto_hide = auto_hide;
+                    app.settings.show_tray_icon = true;
+                    app.settings.close_to_tray = true;
+                    let id = iced::window::Id::unique();
+                    app.main_window_id = Some(id);
+                    // Up, under the pointer.
+                    let now = Instant::now();
+                    app.lifted_bar.chrome = crate::state::ChromeMotion::Shown {
+                        since: now - SLIDE_DURATION * 4,
+                        from: 0.0,
+                    };
+                    let bar = app.lifted_bar_rect(now).expect("drawn");
+                    app.lifted_bar_pointer(Point::new(
+                        bar.x + bar.width / 2.0,
+                        bar.y + bar.height / 2.0,
+                    ));
+                    assert!(app.lifted_bar_target(now), "{case}: up before");
+
+                    let _ = if by_the_x {
+                        app.handle_window_close_requested(id)
+                    } else {
+                        app.handle_close_to_tray()
+                    };
+                    assert!(app.tray_window_hidden, "{case}: closed");
+                    assert!(!app.lifted_bar.chrome.is_shown(), "{case}: rests hidden");
+                    let later = Instant::now() + SLIDE_DURATION + EPS;
+                    assert!(!app.lifted_bar_in_motion(later), "{case}: no frames");
+                    app.lifted_bar_pressed();
+                    assert!(!app.lifted_bar.card_pressed, "{case}: a late press");
+                }
+            }
+        }
+    }
+
     /// Off but floating (no cover fits it), it still slides away: always up
     /// it would sit over the bottom rows of a list that does not know it is
     /// there.
