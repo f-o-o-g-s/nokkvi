@@ -1796,6 +1796,126 @@ fn the_classic_queue_columns_picks_write_the_setting() {
     let _ = std::fs::remove_file(path);
 }
 
+/// [`app_with_backend`] on a runtime with no worker thread: a task a
+/// handler spawns runs only while the test drives the runtime
+/// ([`drive`]), never inside `update`, so a write that saves on a task is
+/// still unsaved when the next write of the same message reads the store.
+fn app_with_backend_on_one_thread() -> (crate::Nokkvi, tokio::runtime::Runtime, std::path::PathBuf)
+{
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let (mut app, path) = runtime.block_on(super::library::test_app_with_shell());
+    app.start_view_applied = true;
+    (app, runtime, path)
+}
+
+/// Let the saves the handlers spawned land.
+fn drive(runtime: &tokio::runtime::Runtime) {
+    runtime.block_on(tokio::time::sleep(std::time::Duration::from_millis(50)));
+}
+
+/// [`drive`] until the store's copy of the settings passes `landed`, for at
+/// most five seconds: a save still on its way would leave the store as the
+/// reset finds it, and the test would pass with nothing to put back.
+fn drive_until(
+    app: &crate::Nokkvi,
+    runtime: &tokio::runtime::Runtime,
+    landed: impl Fn(&nokkvi_data::types::player_settings::LivePlayerSettings) -> bool,
+) {
+    let stored = || {
+        app.app_service
+            .as_ref()
+            .expect("a backend")
+            .settings()
+            .settings_manager()
+            .blocking_lock()
+            .get_player_settings()
+    };
+    for _ in 0..100 {
+        if landed(&stored()) {
+            return;
+        }
+        drive(runtime);
+    }
+    panic!("the save never landed");
+}
+
+/// A reset writes the Settings rows first and what saves on a task after
+/// them (the visualizer mode, the Mode Buttons, a pane's layers): a Settings
+/// row's write reloads the app's settings from the store, which still held
+/// the value before the reset. A Visualizer pane's reset with the card on
+/// it turned Over the Cover off and put back the Scope it had reset; the
+/// player bar's put back the mode buttons it had reset.
+#[test]
+fn a_reset_writes_the_settings_rows_before_what_saves_on_a_task() {
+    use PaneSettingValue::{Choice, Toggle};
+
+    use crate::widgets::player_bar::ModeId;
+    let _theme = ThemeGuard::take();
+    let (mut app, runtime, path) = app_with_backend_on_one_thread();
+    let _entered = runtime.enter();
+    start_from_the_defaults(&mut app);
+    drive(&runtime);
+    app.screen = crate::Screen::Home;
+    let _ = app.handle_window_resized(1920.0, 1080.0);
+    let _ = app.apply_pane_layout(
+        &nokkvi_data::types::pane_layout::PaneLayout::parse("row(60, main, visualizer)")
+            .expect("a spec"),
+    );
+    set(&mut app, PaneSetting::BarOverCover, Toggle(true));
+    let listed = app.pane_menu_settings(PanelKind::Visualizer);
+    assert!(listed.contains(&PaneSetting::VisualizerMode), "{listed:?}");
+    assert!(listed.contains(&PaneSetting::BarOverCover), "{listed:?}");
+    set(
+        &mut app,
+        PaneSetting::VisualizerMode,
+        Choice(VisualizationMode::Scope.label()),
+    );
+    drive_until(&app, &runtime, |stored| {
+        stored.visualization_mode == VisualizationMode::Scope
+    });
+
+    reset(&mut app, PanelKind::Visualizer);
+    assert!(!app.settings.player_bar_over_cover);
+    assert_eq!(
+        app.settings.visualization_mode,
+        nokkvi_data::types::settings::PersistedPlayerSettings::default().visualization_mode
+    );
+    drive(&runtime);
+
+    // The player bar's: a mode button in its menu, Show Active Mode Buttons
+    // off its default.
+    let Some(Toggle(shown)) = crate::Nokkvi::pane_setting_default(PaneSetting::BarShowActiveModes)
+    else {
+        panic!("an on/off setting");
+    };
+    set(
+        &mut app,
+        PaneSetting::BarMode(ModeId::Lyrics),
+        Toggle(false),
+    );
+    drive_until(&app, &runtime, |stored| {
+        stored.player_bar_menu_modes == ["lyrics"]
+    });
+    set(&mut app, PaneSetting::BarShowActiveModes, Toggle(!shown));
+    drive(&runtime);
+    assert_eq!(app.settings.player_bar_menu_modes, ["lyrics"]);
+
+    reset(&mut app, PanelKind::PlayerBar);
+    assert!(app.settings.player_bar_menu_modes.is_empty());
+    assert_eq!(
+        app.pane_setting_now(PaneSetting::BarShowActiveModes),
+        Toggle(shown)
+    );
+    drive(&runtime);
+    leave_the_shipped_settings(&mut app);
+    drive(&runtime);
+    drop(app);
+    let _ = std::fs::remove_file(path);
+}
+
 /// The reset writes what the Settings view's own reset would: the row's
 /// default, which the menu never retypes. Pinned here against the shipped
 /// settings so a change of either shows.

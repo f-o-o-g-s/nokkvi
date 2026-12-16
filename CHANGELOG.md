@@ -56,6 +56,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- The player bar menu's Reset to Defaults moves every mode button back onto the bar, even with Show Active Mode Buttons also changed.
 - In Theater Mode, the seek bar's time tooltip shows when the bar slides up under a pointer that isn't moving.
 - Restore Defaults on the Visualizer tab resets the bars, lines, scope and MilkDrop settings too, not only the general ones.
 - A saved queue nokkvi can't read is kept in `app.redb` and a message says so, instead of an empty queue being saved over it.

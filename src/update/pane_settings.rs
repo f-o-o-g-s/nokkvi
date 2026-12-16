@@ -153,6 +153,17 @@ impl PaneSetting {
             Self::NavLayout => Some("general.nav_layout"),
         }
     }
+
+    /// Whether a write sets the app's copy at once and saves it on a task:
+    /// the visualizer mode and a pane's layers (no Settings row), and a
+    /// Mode Buttons badge (`handle_settings_general` hands those to
+    /// `set_bar_mode_shown` before the tables). A Settings table row's write
+    /// instead reloads the app's settings from the store on the spot, which
+    /// puts back the value such a write is still saving.
+    fn saves_on_a_task(self) -> bool {
+        self.settings_key()
+            .is_none_or(|key| crate::widgets::player_bar::ModeId::from_setting_key(key).is_some())
+    }
 }
 
 /// What a pane-menu row sets its setting to, and what a setting holds.
@@ -854,16 +865,23 @@ impl Nokkvi {
     }
 
     /// What a Reset to Defaults over `settings` writes: each one that has a
-    /// default and is not at it, to that default. A setting already there is
-    /// left alone, as the Settings view's reset leaves it.
+    /// default and is not at it, to that default, every value read before the
+    /// first write. A setting already there is left alone, as the Settings
+    /// view's reset leaves it. The Settings rows come first, in the menu's
+    /// order, then what saves on a task (`PaneSetting::saves_on_a_task`): a
+    /// row's write reloads the app's settings from the store, which would put
+    /// back a value written before it and still being saved (a Visualizer
+    /// pane's reset kept the mode it reset).
     fn reset_writes(&self, settings: Vec<PaneSetting>) -> Vec<(PaneSetting, PaneSettingValue)> {
-        settings
+        let mut writes: Vec<_> = settings
             .into_iter()
             .filter_map(|setting| {
                 let default = Self::pane_setting_default(setting)?;
                 (self.pane_setting_now(setting) != default).then_some((setting, default))
             })
-            .collect()
+            .collect();
+        writes.sort_by_key(|(setting, _)| setting.saves_on_a_task());
+        writes
     }
 
     /// Write one listed setting: through `handle_settings_general` for a
