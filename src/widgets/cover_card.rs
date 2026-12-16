@@ -276,6 +276,9 @@ pub(crate) struct CoverCardData<'a> {
     pub size: Size,
     /// The cover under it (the compact and narrow steps, the rows).
     pub cover: Size,
+    /// It sits along the top of its cover: its ⋯ opens below itself
+    /// (`PlayerModesMenu::prefer_below`), not up out of the cover.
+    pub at_top: bool,
 }
 
 /// The card's corners: player chrome, so they round under Rounded Mode's
@@ -540,10 +543,15 @@ fn menu_button(
 /// The ellipsis: the player bar's modes menu (`OpenMenu::PlayerModes`)
 /// listing every mode the card draws no button for
 /// (`player_bar::card_mode_rows`), shuffle and repeat too on a narrow card,
-/// hung from the button itself. A narrow button: its dots sit in the middle
+/// hung from the button itself: above it, or `below` it on a card along the
+/// top of its cover. A narrow button: its dots sit in the middle
 /// of the glyph's box, so a full-width one left them short of the right
 /// edge the times and the volume slider end on.
-fn modes_menu(bar: &PlayerBarViewData, narrow: bool) -> Element<'static, PlayerBarMessage> {
+fn modes_menu(
+    bar: &PlayerBarViewData,
+    narrow: bool,
+    below: bool,
+) -> Element<'static, PlayerBarMessage> {
     use crate::widgets::player_modes_menu::PlayerModesMenu;
     let size = Size::new(KEBAB_WIDTH, SMALL_BUTTON);
     let open = bar.player_modes_open;
@@ -552,7 +560,8 @@ fn modes_menu(bar: &PlayerBarViewData, narrow: bool) -> Element<'static, PlayerB
         |open| PlayerBarMessage::SetOpenMenu(open.then_some(OpenMenu::PlayerModes)),
         open,
     )
-    .bare(size);
+    .bare(size)
+    .prefer_below(below);
     menu_button(
         menu_face(
             "assets/icons/ellipsis-vertical.svg",
@@ -647,7 +656,7 @@ fn song_row(
         .push(lines)
         .extend(heart)
         .extend(app_menu)
-        .push(modes_menu(bar, narrow))
+        .push(modes_menu(bar, narrow, data.at_top))
         .spacing(4)
         .align_y(Alignment::Center)
         .height(Length::Fixed(m.song_row))
@@ -1102,6 +1111,7 @@ mod tests {
                     ground: CardGround::Theme,
                     size,
                     cover,
+                    at_top: false,
                 }),
                 live,
             );

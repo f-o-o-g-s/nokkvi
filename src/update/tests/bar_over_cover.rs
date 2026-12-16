@@ -3036,6 +3036,11 @@ mod card_menu {
             "[x] Tinted",
             "[ ] Theme",
             "---",
+            "# Card Position",
+            "[ ] Top",
+            "[ ] Middle",
+            "[x] Bottom",
+            "---",
             "[x] Auto-Hide",
             "---",
             "# Seekbar Style",
@@ -3056,6 +3061,7 @@ mod card_menu {
                 S::BarOverCover,
                 S::BarOverCoverStyle,
                 S::CardSurface,
+                S::CardPosition,
                 S::BarOverCoverAutoHide,
                 seek,
             ]
@@ -3075,6 +3081,8 @@ mod card_menu {
         crate::theme::set_seekbar_style(SeekbarStyle::Waveform);
         let mut app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, true);
         app.settings.player_bar_card_surface = CoverCardSurface::Theme;
+        app.settings.player_bar_card_position =
+            nokkvi_data::types::player_settings::CoverCardPosition::Middle;
         app.settings.player_bar_over_cover_auto_hide = false;
         // The bar's own, which the card menu does not list.
         app.settings.player_bar_show_active_modes = true;
@@ -3088,6 +3096,7 @@ mod card_menu {
             [
                 (PaneSetting::BarOverCover, Toggle(false)),
                 (PaneSetting::CardSurface, Choice("Tinted")),
+                (PaneSetting::CardPosition, Choice("Bottom")),
                 (PaneSetting::BarOverCoverAutoHide, Toggle(true)),
                 (PaneSetting::SeekbarStyle, Choice("Classic")),
             ]

@@ -134,6 +134,9 @@ pub(crate) struct PlayerModesMenu<Message> {
     on_open_change: Box<dyn Fn(bool) -> Message>,
     /// The trigger's size when it draws nothing itself ([`Self::bare`]).
     bare: Option<Size>,
+    /// Open below the trigger, above only where below has no room
+    /// ([`Self::prefer_below`]).
+    below: bool,
 }
 
 impl<Message: Clone + 'static> PlayerModesMenu<Message> {
@@ -151,7 +154,18 @@ impl<Message: Clone + 'static> PlayerModesMenu<Message> {
             is_open,
             on_open_change: Box::new(on_open_change),
             bare: None,
+            below: false,
         }
+    }
+
+    /// Open below the trigger while `below`, falling back above only where
+    /// the window has no room below: the Now Playing card at the top of its
+    /// cover sets it, or the menu would open up out of the cover over the
+    /// tab strip, the pane above or the top navigation. The player bar
+    /// leaves it off (it has no room below).
+    pub(crate) fn prefer_below(mut self, below: bool) -> Self {
+        self.below = below;
+        self
     }
 
     /// Draw nothing for the trigger, `size` big: the caller draws its own
@@ -333,14 +347,15 @@ impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for Player
         }
 
         // The trigger in window coordinates: the menu hangs above it (the
-        // player bar has no room below), right-aligned to it.
+        // player bar has no room below), or below it where asked, right-
+        // aligned to it.
         let trigger = layout.bounds() + translation;
 
         vec![overlay::Element::new(Box::new(MenuOverlay {
             on_open_change: &self.on_open_change,
             check_handle: &self.check_handle,
             rows: &self.rows,
-            bounds: menu_bounds(trigger, self.menu_inner_height(), window),
+            bounds: menu_bounds(trigger, self.menu_inner_height(), window, self.below),
         }))]
     }
 }
@@ -394,8 +409,10 @@ impl<Message: Clone> MenuOverlay<'_, Message> {
 /// The visible menu rectangle. `trigger` is the trigger's bounds in window
 /// coordinates: the menu hangs its bottom-right from the trigger's top-right
 /// corner so it floats above the player bar with the kebab as the visual
-/// hinge, clamped into the `window`.
-fn menu_bounds(trigger: Rectangle, menu_inner_height: f32, window: Size) -> Rectangle {
+/// hinge, clamped into the `window`. With `below` it hangs its top-right
+/// from the trigger's bottom-right instead, and goes above only where the
+/// window has no room below.
+fn menu_bounds(trigger: Rectangle, menu_inner_height: f32, window: Size, below: bool) -> Rectangle {
     let menu_height = menu_inner_height + MENU_PADDING * 2.0;
     let anchor = Point::new(trigger.x + trigger.width, trigger.y);
 
@@ -403,7 +420,8 @@ fn menu_bounds(trigger: Rectangle, menu_inner_height: f32, window: Size) -> Rect
     let mut x = anchor.x - MENU_WIDTH;
     // Float above the player bar — anchor.y is the trigger's top edge,
     // so subtract the menu height (plus a 4px gap).
-    let mut y = anchor.y - menu_height - 4.0;
+    let above = anchor.y - menu_height - 4.0;
+    let under = anchor.y + trigger.height + 4.0;
 
     // Clamp to viewport with a small inset.
     let padding = 4.0;
@@ -413,13 +431,22 @@ fn menu_bounds(trigger: Rectangle, menu_inner_height: f32, window: Size) -> Rect
     if x + MENU_WIDTH > window.width - padding {
         x = (window.width - padding - MENU_WIDTH).max(padding);
     }
-    if y < padding {
+    let y = if below {
+        if under + menu_height <= window.height - padding {
+            under
+        } else {
+            // No room below: above, as the bar's, or pinned to the top.
+            above.max(padding)
+        }
+    } else if above < padding {
         // Fall back to anchoring below the trigger if the window is so
         // short that opening upward clips off the top.
-        y = (anchor.y + trigger.height + 4.0)
+        under
             .min(window.height - menu_height - padding)
-            .max(padding);
-    }
+            .max(padding)
+    } else {
+        above
+    };
 
     Rectangle::new(Point::new(x, y), Size::new(MENU_WIDTH, menu_height))
 }
@@ -641,6 +668,27 @@ mod tests {
 
     fn make_menu(rows: Vec<ModeMenuRow<TestMessage>>) -> PlayerModesMenu<TestMessage> {
         PlayerModesMenu::new(rows, |_| String::new(), false)
+    }
+
+    /// The bar's menu opens above its trigger; the card at the top of its
+    /// cover asks for below, and gets above only where below has no room.
+    #[test]
+    fn the_menu_opens_above_unless_asked_below_and_below_has_room() {
+        let window = Size::new(1600.0, 900.0);
+        let trigger = Rectangle::new(Point::new(800.0, 400.0), Size::new(18.0, 28.0));
+        let up = menu_bounds(trigger, 200.0, window, false);
+        assert!(up.y + up.height <= trigger.y, "{up:?}");
+        let down = menu_bounds(trigger, 200.0, window, true);
+        assert!(down.y >= trigger.y + trigger.height, "{down:?}");
+        assert_eq!(down.x, up.x);
+        // Near the window's bottom, below has no room.
+        let low = Rectangle::new(Point::new(800.0, 800.0), Size::new(18.0, 28.0));
+        let up = menu_bounds(low, 200.0, window, true);
+        assert!(up.y + up.height <= low.y, "{up:?}");
+        // Near the top, the bar's opens below as before.
+        let high = Rectangle::new(Point::new(800.0, 20.0), Size::new(18.0, 28.0));
+        let down = menu_bounds(high, 200.0, window, false);
+        assert!(down.y >= high.y + high.height, "{down:?}");
     }
 
     #[test]

@@ -113,6 +113,9 @@ pub enum PaneSetting {
     /// What the Now Playing card is drawn on (Tinted / Theme). On the card's
     /// own menu only.
     CardSurface,
+    /// Where the Now Playing card sits on its cover (Top / Middle / Bottom).
+    /// On the card's own menu only.
+    CardPosition,
     /// Where the navigation is: the top bar, the sidebar, or nowhere. On no
     /// pane's menu: the layout editor's banner lists it, so the navigation
     /// can be hidden (and brought back) while arranging the panes.
@@ -151,6 +154,7 @@ impl PaneSetting {
             Self::BarOverCoverStyle => Some("general.player_bar_over_cover_style"),
             Self::BarOverCoverAutoHide => Some("general.player_bar_over_cover_auto_hide"),
             Self::CardSurface => Some("general.player_bar_card_surface"),
+            Self::CardPosition => Some("general.player_bar_card_position"),
             Self::NavLayout => Some("general.nav_layout"),
         }
     }
@@ -366,6 +370,7 @@ fn setting_words(setting: PaneSetting) -> Option<SettingWords> {
         | PaneSetting::BarOverCoverStyle
         | PaneSetting::BarOverCoverAutoHide
         | PaneSetting::CardSurface
+        | PaneSetting::CardPosition
         | PaneSetting::NavLayout => None,
     }
 }
@@ -479,16 +484,17 @@ impl Nokkvi {
     /// The groups of the Now Playing card's own menu: the settings that
     /// shape the card and nothing of the docked bar's (its style, its mode
     /// buttons: the card draws none of them). Over the Cover first (off
-    /// docks the bar: the way out), its style, the card's surface,
-    /// Auto-Hide, then the seek style the card draws. The one list the
-    /// menu's rows and its Reset to Defaults read.
-    fn cover_card_setting_groups() -> [PaneSettingGroup; 5] {
+    /// docks the bar: the way out), its style, the card's surface and its
+    /// position, Auto-Hide, then the seek style the card draws. The one list
+    /// the menu's rows and its Reset to Defaults read.
+    fn cover_card_setting_groups() -> [PaneSettingGroup; 6] {
         use PaneSetting as S;
         use PaneSettingGroup::{Checks, Choices};
         [
             BAR_OVER_COVER,
             Choices(S::BarOverCoverStyle),
             Choices(S::CardSurface),
+            Choices(S::CardPosition),
             Checks(&[S::BarOverCoverAutoHide]),
             *Self::seek_style_in_force(),
         ]
@@ -689,6 +695,7 @@ impl Nokkvi {
                 Toggle(self.settings.player_bar_over_cover_auto_hide)
             }
             PaneSetting::CardSurface => Choice(self.settings.player_bar_card_surface.as_label()),
+            PaneSetting::CardPosition => Choice(self.settings.player_bar_card_position.as_label()),
             PaneSetting::NavLayout => Choice(crate::theme::nav_layout().as_label()),
         }
     }
