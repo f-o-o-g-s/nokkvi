@@ -13,7 +13,7 @@ All notable changes to this project will be documented in this file.
 - With no navigation bar or Navigation pane on screen, the card has a ≡ button for the app menu.
 - On a cover under 440 pixels wide the card leaves out the album name.
 - On a cover under 440 pixels wide the card's volume is an icon alone.
-- The scroll wheel over the card's volume icon sets the volume.
+- The scroll wheel anywhere on the card sets the volume, as on the player bar.
 - On a cover under 360 pixels wide, shuffle and repeat move from the card into its ⋯ menu.
 - The card fits on covers too narrow for the player bar.
 - Over the Cover Style, under Over the Cover in Settings, switches between the Now Playing card and the full player bar.

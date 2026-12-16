@@ -37,7 +37,7 @@ use crate::{
 /// The widest the card is drawn, whatever the cover's width.
 const CARD_MAX_WIDTH: f32 = 520.0;
 /// Under this cover width the card drops the album and keeps the volume's
-/// icon alone (its wheel still sets the volume).
+/// icon alone (the wheel anywhere on the card still sets the volume).
 const COMPACT_COVER_WIDTH: f32 = 440.0;
 /// Under this cover width the card's padding tightens.
 const TIGHT_COVER_WIDTH: f32 = 400.0;
@@ -792,14 +792,6 @@ fn transport_row(
         SMALL_BUTTON,
         SMALL_BUTTON,
     );
-    // The wheel over the icon sets the volume as over the slider (1 % a
-    // line, finer by pixels), so the compact card keeps it.
-    let volume_icon = mouse_area(volume_icon).on_scroll(|delta| {
-        PlayerBarMessage::ScrollVolume(match delta {
-            iced::mouse::ScrollDelta::Lines { y, .. } => y * 0.01,
-            iced::mouse::ScrollDelta::Pixels { y, .. } => y * 0.001,
-        })
-    });
     let volume: Element<'static, PlayerBarMessage> = if compact {
         volume_icon.boxed()
     } else {
@@ -852,10 +844,17 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
     let mut layers = ground_layers(data.ground, data.size);
     debug_assert_eq!(layers.len(), GROUND_LAYERS);
     layers.push(content.boxed());
-    Stack::with_children(layers)
-        .width(Length::Fixed(data.size.width))
-        .height(Length::Fixed(data.size.height))
-        .boxed()
+    // The wheel anywhere on the card sets the volume, as anywhere on the
+    // docked bar (the same message; the slider takes its own wheel first).
+    // A hidden card gets no cursor from its layer's gate, so the wheel there
+    // reaches the cover.
+    mouse_area(
+        Stack::with_children(layers)
+            .width(Length::Fixed(data.size.width))
+            .height(Length::Fixed(data.size.height)),
+    )
+    .on_scroll(widgets::player_bar::wheel_volume)
+    .boxed()
 }
 
 #[cfg(test)]
@@ -930,6 +929,157 @@ mod tests {
         let cover = Rectangle::new(Point::ORIGIN, Size::new(420.0, 420.0));
         let card = card_rect(cover, false);
         assert!((card.width - (420.0 - 2.0 * card_margin(420.0))).abs() < 0.01);
+    }
+
+    /// The wheel on the card, laid out by the software renderer as the
+    /// window lays it out (no GPU needed).
+    mod wheel {
+        use iced::{
+            Event, Point, Rectangle, Size,
+            advanced::{
+                Layout, Shell, Widget as _, layout,
+                renderer::{Headless, Settings},
+                shell::{Bus, Waker},
+                widget::Tree,
+            },
+            mouse, window,
+        };
+
+        use super::super::*;
+        use crate::widgets::{
+            player_bar::mode_descriptor_tests::sample_data, pointer_gate::PointerGate,
+        };
+
+        async fn software_renderer() -> iced::Renderer {
+            <iced::Renderer as Headless>::new(Settings::default(), Some("tiny-skia"))
+                .await
+                .expect("the software renderer needs no GPU")
+        }
+
+        /// What one wheel notch at `at` (card coordinates) sends to the card
+        /// drawn for `cover`, behind the layer's gate `live` or not.
+        fn wheel_at(
+            renderer: &iced::Renderer,
+            cover: Size,
+            live: bool,
+            at: Point,
+        ) -> Vec<PlayerBarMessage> {
+            let mut bar = sample_data();
+            bar.track_title = "A Song".to_owned();
+            bar.track_artist = "An Artist".to_owned();
+            bar.has_queue = true;
+            bar.playback_duration = 200;
+            bar.playback_position = 20;
+            let size = card_size(cover);
+            let mut card = PointerGate::new(
+                cover_card(CoverCardData {
+                    bar: &bar,
+                    starred: false,
+                    song_menu: (false, None),
+                    has_local_path: false,
+                    ground: CardGround::Theme,
+                    size,
+                    cover,
+                }),
+                live,
+            );
+            let mut tree = Tree::new(&card);
+            tree.diff(&mut card);
+            card.layout(&mut tree, renderer, &layout::Limits::new(Size::ZERO, size));
+            static HEADLESS: window::Headless = window::Headless;
+            let mut bus = Bus::new();
+            let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
+            let laid_out = Layout::new(tree.size);
+            card.update(
+                &mut tree,
+                &Event::Mouse(mouse::Event::WheelScrolled {
+                    delta: mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 },
+                }),
+                laid_out,
+                mouse::Cursor::Available(at),
+                renderer,
+                &mut shell,
+                &Rectangle::with_size(size),
+            );
+            bus.drain().map(|(message, _)| message).collect()
+        }
+
+        /// The volume steps one wheel notch makes, read from what was sent.
+        fn volume_steps(sent: &[PlayerBarMessage]) -> Vec<f32> {
+            sent.iter()
+                .filter_map(|message| match message {
+                    PlayerBarMessage::ScrollVolume(step) => Some(*step),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// The wheel anywhere on the shown card sets the volume by the bar's
+        /// own step, as anywhere on the docked bar: on the title, on the seek
+        /// row's elapsed time, on the card's padding, and on the volume
+        /// slider once (the slider takes it, the card adds no second step).
+        #[tokio::test]
+        async fn the_wheel_anywhere_on_the_card_sets_the_volume() {
+            let renderer = software_renderer().await;
+            let cover = Size::new(712.0, 712.0);
+            let size = card_size(cover);
+            let (m, padding) = card_body(cover);
+            let step = crate::widgets::volume_slider::wheel_step(mouse::ScrollDelta::Lines {
+                x: 0.0,
+                y: 1.0,
+            });
+            let seek_y = padding + m.song_row + m.row_gap + SEEK_ROW / 2.0;
+            let spots = [
+                ("the title", Point::new(padding + 30.0, padding + 10.0)),
+                ("the elapsed time", Point::new(padding + 3.0, seek_y)),
+                ("the padding", Point::new(4.0, size.height / 2.0)),
+                (
+                    "the volume slider",
+                    Point::new(
+                        size.width - padding - VOLUME_LENGTH / 2.0,
+                        size.height - padding - m.transport_row / 2.0,
+                    ),
+                ),
+            ];
+            for (name, at) in spots {
+                assert_eq!(
+                    volume_steps(&wheel_at(&renderer, cover, true, at)),
+                    vec![step],
+                    "the wheel on {name} at {at:?} on a {size:?} card"
+                );
+            }
+            // The compact card's volume is its icon alone; the wheel there
+            // still sets it.
+            let compact = Size::new(400.0, 400.0);
+            let small = card_size(compact);
+            let (m, padding) = card_body(compact);
+            let icon = Point::new(
+                small.width - padding - SMALL_BUTTON / 2.0,
+                small.height - padding - m.transport_row / 2.0,
+            );
+            assert_eq!(
+                volume_steps(&wheel_at(&renderer, compact, true, icon)),
+                vec![step]
+            );
+        }
+
+        /// A hidden card is inert (its layer's `PointerGate`): the wheel over
+        /// where it sits reaches the cover, not the volume.
+        #[tokio::test]
+        async fn the_wheel_over_a_hidden_card_sets_nothing() {
+            let renderer = software_renderer().await;
+            let cover = Size::new(712.0, 712.0);
+            let (_, padding) = card_body(cover);
+            assert!(
+                volume_steps(&wheel_at(
+                    &renderer,
+                    cover,
+                    false,
+                    Point::new(padding + 30.0, padding + 10.0)
+                ))
+                .is_empty()
+            );
+        }
     }
 
     #[test]

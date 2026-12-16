@@ -22,6 +22,21 @@ use iced::{
 
 use crate::widgets::slider_drag::{self, Axis, SliderDragState};
 
+/// Volume change per wheel line (a mouse wheel notch): 1 %.
+const WHEEL_STEP_LINES: f32 = 0.01;
+/// Volume change per wheel pixel (a touchpad's smooth scroll): finer.
+const WHEEL_STEP_PIXELS: f32 = 0.001;
+
+/// The volume change one wheel event asks for: the one conversion for the
+/// slider, the player bar's body and the Now Playing card, so the wheel
+/// moves the volume by the same step wherever it lands.
+pub(crate) fn wheel_step(delta: mouse::ScrollDelta) -> f32 {
+    match delta {
+        mouse::ScrollDelta::Lines { y, .. } => y * WHEEL_STEP_LINES,
+        mouse::ScrollDelta::Pixels { y, .. } => y * WHEEL_STEP_PIXELS,
+    }
+}
+
 // ───────────────────────── dimensions ─────────────────────────
 // Vertical: single 8 px bar, 44 px tall (matches mode-button height). The
 // player bar renders music + sfx volume as two side-by-side sliders, each
@@ -301,11 +316,7 @@ impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for VolumeSlider<'_,
                 // (no `on_change` / `on_release` fallback that could
                 // reintroduce the stale-base bug).
                 if let Some(ref on_scroll) = self.on_scroll {
-                    let scroll_delta = match delta {
-                        mouse::ScrollDelta::Lines { y, .. } => y * 0.01, // 1% per line
-                        mouse::ScrollDelta::Pixels { y, .. } => y * 0.001, // Finer control for pixels
-                    };
-                    shell.publish(on_scroll(scroll_delta));
+                    shell.publish(on_scroll(wheel_step(*delta)));
                     shell.capture_event();
                     shell.request_redraw();
                 }

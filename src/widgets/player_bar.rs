@@ -229,10 +229,13 @@ pub(crate) fn show_mini_player_section(
     theme::is_mini_player() && width >= mini_player_min_width(width, layout, private_mode)
 }
 
-/// Volume change per scroll line (e.g. mouse wheel notch)
-const SCROLL_VOLUME_STEP_LINES: f32 = 0.01;
-/// Volume change per scroll pixel (e.g. trackpad smooth scrolling)
-const SCROLL_VOLUME_STEP_PIXELS: f32 = 0.001;
+/// The wheel anywhere on the player bar sets the volume, by the volume
+/// slider's own step ([`super::volume_slider::wheel_step`]). The Now Playing
+/// card wraps itself in the same message, so the wheel acts there exactly as
+/// on the bar.
+pub(crate) fn wheel_volume(delta: ScrollDelta) -> PlayerBarMessage {
+    PlayerBarMessage::ScrollVolume(super::volume_slider::wheel_step(delta))
+}
 
 /// Base player-bar height: 72 px in both modes (see
 /// `BASE_PLAYER_BAR_HEIGHT` rationale). Kept as a function so future
@@ -2372,15 +2375,7 @@ pub(crate) fn player_bar<'a>(
     // Wrapped in a mouse_area so scrolling anywhere on the bar adjusts volume.
     let bar = container(bar_body).height(Length::Fixed(player_bar_height()));
 
-    mouse_area(bar)
-        .on_scroll(|delta| {
-            let y = match delta {
-                ScrollDelta::Lines { y, .. } => y * SCROLL_VOLUME_STEP_LINES,
-                ScrollDelta::Pixels { y, .. } => y * SCROLL_VOLUME_STEP_PIXELS,
-            };
-            PlayerBarMessage::ScrollVolume(y)
-        })
-        .boxed()
+    mouse_area(bar).on_scroll(wheel_volume).boxed()
 }
 
 #[cfg(test)]
@@ -3226,7 +3221,7 @@ mod layout_tests {
 }
 
 #[cfg(test)]
-mod mode_descriptor_tests {
+pub(crate) mod mode_descriptor_tests {
     use nokkvi_data::types::player_settings::VisualizationMode;
 
     use super::{
@@ -3237,8 +3232,9 @@ mod mode_descriptor_tests {
     const BP_OFF: crate::state::BitPerfectStatus = crate::state::BitPerfectStatus::Off;
 
     /// Baseline view data with every mode toggled off / neutral. Individual
-    /// tests flip just the fields they exercise.
-    fn sample_data() -> PlayerBarViewData {
+    /// tests flip just the fields they exercise (the Now Playing card's
+    /// tests draw the card from it too).
+    pub(crate) fn sample_data() -> PlayerBarViewData {
         PlayerBarViewData {
             playback_position: 0,
             playback_duration: 0,
