@@ -2482,6 +2482,33 @@ mod card {
         );
     }
 
+    /// A pane card with its cover beside the rows takes the ground nearest
+    /// its proportions: a strip the wide one, a pane about as tall as it is
+    /// wide a square one (the wide ground stretched that tall came out in
+    /// vertical streaks), and a pane taller than wide stacks.
+    #[test]
+    fn a_pane_card_takes_the_ground_nearest_its_proportions() {
+        use crate::widgets::cover_frost::CardShape;
+        let _guard = BarGuard::take();
+        for (spec, shape) in [
+            ("col(78, main, now-playing-card)", CardShape::Wide),
+            ("row(55, main, now-playing-card)", CardShape::Square),
+            ("row(70, main, now-playing-card)", CardShape::Tall),
+        ] {
+            let mut app = card_app(View::Albums, spec, false);
+            app.settings.player_bar_card_surface = CoverCardSurface::Frosted;
+            (app.window.width, app.window.height) = (1587.0, 712.0);
+            playing_station(&mut app, "s", true);
+            assert!(app.cover_card_frost_task().is_some(), "{spec}");
+            let pending = app.artwork.cover_card_frost_pending.as_ref();
+            assert_eq!(
+                pending.map(|(source, _)| source.shape),
+                Some(shape),
+                "{spec}"
+            );
+        }
+    }
+
     /// The full-size cover is asked for once per cover wherever a Frosted
     /// card is drawn, and nothing runs for the other surfaces, the Bar
     /// style or a docked bar.

@@ -21,6 +21,9 @@ use crate::theme;
 pub enum CardShape {
     /// The rows with the small cover at their right.
     Wide,
+    /// The same in a pane about as tall as it is wide
+    /// ([`CardShape::beside_in`]).
+    Square,
     /// A tall pane's, with the cover above the rows, much larger.
     Tall,
 }
@@ -28,11 +31,27 @@ pub enum CardShape {
 impl CardShape {
     /// The ground's picture: half the full card's 616 x 172, which is plenty
     /// for a blur, and half of a tall pane's. The wide one drawn in a tall
-    /// pane came out as vertical streaks.
+    /// pane came out as vertical streaks, and so it did in a pane about as
+    /// tall as wide: a square one there.
     const fn ground_size(self) -> (u32, u32) {
         match self {
             Self::Wide => (308, 86),
+            Self::Square => (240, 240),
             Self::Tall => (172, 308),
+        }
+    }
+
+    /// The shape of a card filling a pane `size` with its cover beside the
+    /// rows: the wide ground, or the square one in a pane nearer square than
+    /// that ground (half way between the two on a log scale, about 1.9:1),
+    /// so the blur is stretched about as much each way.
+    pub(crate) fn beside_in(size: iced::Size) -> Self {
+        let (width, height) = Self::Wide.ground_size();
+        let between = (width as f32 / height as f32).sqrt();
+        if size.width < between * size.height {
+            Self::Square
+        } else {
+            Self::Wide
         }
     }
 
@@ -42,7 +61,7 @@ impl CardShape {
     /// that still uploads in the frame that draws it (2 MiB of RGBA).
     const fn tile_side(self) -> u32 {
         match self {
-            Self::Wide => 280,
+            Self::Wide | Self::Square => 280,
             Self::Tall => 720,
         }
     }
@@ -249,7 +268,7 @@ mod tests {
 
     const LIGHT: Color = Color::from_rgb(0.92, 0.94, 0.93);
     const DARK: Color = Color::from_rgb(0.12, 0.13, 0.14);
-    const SHAPES: [CardShape; 2] = [CardShape::Wide, CardShape::Tall];
+    const SHAPES: [CardShape; 3] = [CardShape::Wide, CardShape::Square, CardShape::Tall];
 
     fn pixels(handle: &Handle) -> (u32, u32, Vec<Color>) {
         let Handle::Rgba {

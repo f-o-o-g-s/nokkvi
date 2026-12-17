@@ -178,14 +178,15 @@ impl Nokkvi {
     }
 
     /// The shape of the card: tall where its pane stacks it
-    /// ([`in_pane`](crate::widgets::cover_card::in_pane)).
+    /// ([`in_pane`](crate::widgets::cover_card::in_pane)), square in a pane
+    /// about as tall as wide ([`CardShape::beside_in`]), else wide.
     fn cover_card_shape(&self) -> CardShape {
-        let room = self
-            .card_pane_body()
-            .map(|body| self.card_in_pane_of(body.size()).0);
-        match room {
-            Some(CardRoom::Pane { stacked: true, .. }) => CardShape::Tall,
-            Some(CardRoom::Pane { .. } | CardRoom::Cover(_)) | None => CardShape::Wide,
+        let Some(body) = self.card_pane_body() else {
+            return CardShape::Wide;
+        };
+        match self.card_in_pane_of(body.size()).0 {
+            CardRoom::Pane { stacked: true, .. } => CardShape::Tall,
+            CardRoom::Pane { .. } | CardRoom::Cover(_) => CardShape::beside_in(body.size()),
         }
     }
 
