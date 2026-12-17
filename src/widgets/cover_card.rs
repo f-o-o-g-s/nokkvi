@@ -410,13 +410,9 @@ pub(crate) fn in_pane(pane: Size, surface: CoverCardSurface) -> (CardRoom, f32) 
         CoverCardSurface::Tinted | CoverCardSurface::Theme => Size::new(PANE_FULL_WIDTH, 158.0),
         CoverCardSurface::Frosted => {
             // The cover goes above the rows where it would cost them a
-            // control beside them, and in a pane so tall that the card would
-            // be a strip across its middle: one with the height for the cover
-            // at the rows' full width.
-            let short_of_width = pane.width < PANE_FROSTED_FULL_WIDTH;
-            let tall =
-                pane.height * PANE_STACKED_FULL.width >= pane.width * PANE_STACKED_FULL.height;
-            if short_of_width || tall {
+            // control beside them, and in a pane at least as tall as it is
+            // wide, where the card would be a strip across its middle.
+            if pane.width < PANE_FROSTED_FULL_WIDTH || pane.height >= pane.width {
                 let stacked = drawn(PANE_STACKED_FULL, true);
                 if stacked_body(stacked.0).is_some() {
                     return stacked;
@@ -1736,9 +1732,13 @@ mod tests {
             let tile = body(width, height).tile.expect("a small cover");
             assert!(!tile.above, "{width} x {height}");
         }
-        // ... unless the pane is so tall that it would be a strip again.
-        let tile = body(640.0, 1300.0).tile.expect("a small cover");
-        assert!(tile.above);
+        // ... unless the pane is at least as tall as it is wide, where the
+        // card would be a strip across its middle (553 x 668 was, beside a
+        // 538 px pane that stacked with a cover four times its size).
+        for (width, height) in [(640.0, 1300.0), (553.0, 668.0), (668.0, 668.0)] {
+            let tile = body(width, height).tile.expect("a small cover");
+            assert!(tile.above, "{width} x {height}");
+        }
         // The other surfaces have no small cover, in any pane.
         let (room, _) = in_pane(Size::new(346.0, 668.0), TINTED);
         assert_eq!(card_body(room, TINTED).tile, None);
