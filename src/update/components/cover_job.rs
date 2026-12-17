@@ -1,5 +1,5 @@
 //! Off-thread read of an artwork handle, shared by the MilkDrop cover sampler,
-//! the dynamic accent and the Now Playing card's tint: each takes the playing
+//! the dynamic accent and the Now Playing card's tint and frost: each takes the playing
 //! cover's pixels into something of its own on a blocking thread.
 
 use iced::widget::image::Handle;
@@ -13,8 +13,8 @@ pub(crate) type CoverJob<T> = Box<dyn FnOnce() -> Option<T> + Send>;
 /// reference-counted, so building the job copies nothing.
 pub(crate) fn cover_job<T: Send + 'static>(
     handle: &Handle,
-    from_encoded: fn(&[u8]) -> Option<T>,
-    from_rgba: fn(u32, u32, &[u8]) -> Option<T>,
+    from_encoded: impl FnOnce(&[u8]) -> Option<T> + Send + 'static,
+    from_rgba: impl FnOnce(u32, u32, &[u8]) -> Option<T> + Send + 'static,
 ) -> Option<CoverJob<T>> {
     match handle {
         Handle::Bytes(_, bytes) => {

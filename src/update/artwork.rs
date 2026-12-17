@@ -71,6 +71,10 @@ impl Nokkvi {
                 self.handle_cover_card_tint_ready(*tint);
                 Task::none()
             }
+            ArtworkMessage::CoverCardFrostReady(read) => {
+                self.handle_cover_card_frost_ready(*read);
+                Task::none()
+            }
             ArtworkMessage::LyricsCoverHeld {
                 frosted,
                 cover,

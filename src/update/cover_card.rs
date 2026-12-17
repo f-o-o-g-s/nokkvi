@@ -1,11 +1,16 @@
-//! The Now Playing card's Tinted ground (Over the Cover, style Card): the
-//! playing cover's main colour, darkened (lightened in light mode).
+//! The Now Playing card's ground (Over the Cover, style Card): Tinted, the
+//! playing cover's main colour, darkened (lightened in light mode), or
+//! Frosted, the whole cover blurred with a small sharp copy of it.
 //!
-//! Level-set from the 100 ms playback tick like the dynamic accent, and read
+//! Both are level-set from the 100 ms playback tick like the dynamic accent, and read
 //! the way the accent reads it: the cover's palette off the UI thread through
 //! the shared `cover_job`, once per cover (a tint read from either cached
 //! size settles it), and not at all where the accent has read that cover
 //! already (its palette is the card's too).
+//!
+//! The frost is made the same way, with one more step: the thumbnail's
+//! pictures go up first, and once the full-size cover is cached the small
+//! cover alone is made again from it ([`frost_work`]).
 
 use std::time::{Duration, Instant};
 
@@ -15,9 +20,12 @@ use nokkvi_data::types::player_settings::{CoverCardSurface, OverCoverStyle};
 use crate::{
     Nokkvi,
     app_message::{ArtworkMessage, Message},
-    state::CoverCardTint,
+    state::{
+        ACCENT_HOLD_TICKS, CoverCardFrost, CoverCardFrostRead, CoverCardFrostSource, CoverCardTint,
+    },
     theme::CoverPalette,
-    update::components::cover_job::cover_job,
+    update::components::cover_job::{CoverJob, cover_job},
+    widgets::cover_frost::{self, CardPictures},
 };
 
 /// Oklch lightness of the Tinted ground in dark mode: dark enough for the
@@ -65,10 +73,71 @@ enum TintStep {
     /// The accent's palette for this cover, read from a cached handle.
     FromAccent(Id, Option<CoverPalette>),
     /// Read this handle; `None` when it holds no pixels (a path handle).
-    Read(
-        Id,
-        Option<crate::update::components::cover_job::CoverJob<CoverPalette>>,
-    ),
+    Read(Id, Option<CoverJob<CoverPalette>>),
+}
+
+/// The colour the ground made from `cover` for text in `ink` is dimmed
+/// toward (raised, under dark text): the Tinted ground's tone of that cover,
+/// so a white cover's card keeps its hue where black would leave a grey slab.
+/// Black (white) for a cover with no colour to read.
+fn frost_toward(cover: &image::DynamicImage, ink: Color) -> Color {
+    let light_ink = cover_frost::ink_is_light(ink);
+    let thumb = cover.thumbnail(64, 64).to_rgba8();
+    let palette = crate::theme::palette_from_rgba(thumb.width(), thumb.height(), thumb.as_raw());
+    match palette.as_ref().map(tones) {
+        Some((dark, light)) => {
+            if light_ink {
+                dark
+            } else {
+                light
+            }
+        }
+        None if light_ink => Color::BLACK,
+        None => Color::WHITE,
+    }
+}
+
+/// What the playing cover still needs of the Frosted job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FrostWork {
+    /// The slot holds what its best source gives.
+    Nothing,
+    /// The full-size cover arrived after the thumbnail: the small cover
+    /// alone, made sharp. The thumbnail's ground is the same to a few levels.
+    Tile,
+    /// Both pictures.
+    Both,
+}
+
+/// What `best`, the playing cover's best cached source, still has to give
+/// over what the slot `held` was made from.
+fn frost_work(held: Option<&CoverCardFrost>, best: &CoverCardFrostSource) -> FrostWork {
+    let Some(frost) = held.filter(|f| f.source.owner == best.owner && f.source.ink == best.ink)
+    else {
+        return FrostWork::Both;
+    };
+    let held = &frost.source;
+    let new_cover = matches!((held.mini, best.mini), (Some(was), Some(now)) if was != now);
+    if new_cover {
+        FrostWork::Both
+    } else if held.id == best.id || (held.large && !best.large) {
+        FrostWork::Nothing
+    } else if best.large && !held.large && frost.pictures.is_some() {
+        FrostWork::Tile
+    } else {
+        FrostWork::Both
+    }
+}
+
+/// Make what `work` asks of `cover`.
+fn make_frost(
+    cover: &image::DynamicImage,
+    ink: Color,
+    work: FrostWork,
+) -> (Option<Handle>, Handle) {
+    let ground = (work != FrostWork::Tile)
+        .then(|| cover_frost::ground(cover, ink, frost_toward(cover, ink)));
+    (ground, cover_frost::tile(cover))
 }
 
 impl Nokkvi {
@@ -76,6 +145,190 @@ impl Nokkvi {
     pub(crate) fn cover_card_style(&self) -> bool {
         self.settings.player_bar_over_cover
             && self.settings.player_bar_over_cover_style == OverCoverStyle::Card
+    }
+
+    /// Whether the card is lifted on the Frosted surface.
+    fn cover_card_frosted(&self) -> bool {
+        self.cover_card_style()
+            && self.layout.bar_lifted
+            && self.settings.player_bar_card_surface == CoverCardSurface::Frosted
+    }
+
+    /// Whether a Frosted card is drawn somewhere: its small cover is then the
+    /// playing cover on screen, whatever sits under the card.
+    pub(crate) fn frosted_card_on_screen(&self) -> bool {
+        self.cover_card_frosted() && self.cover_card_place().is_some()
+    }
+
+    /// The card's work for this tick: whatever its surface still needs of the
+    /// playing cover.
+    pub(crate) fn cover_card_ground_task(&mut self) -> Task<Message> {
+        match self.settings.player_bar_card_surface {
+            CoverCardSurface::Tinted => self.cover_card_tint_task().unwrap_or_else(Task::none),
+            CoverCardSurface::Frosted => {
+                let large = self.cover_card_large_task().unwrap_or_else(Task::none);
+                let frost = self.cover_card_frost_task().unwrap_or_else(Task::none);
+                Task::batch([large, frost])
+            }
+            CoverCardSurface::Theme => Task::none(),
+        }
+    }
+
+    /// Ask for the playing cover at full size while a Frosted card is drawn
+    /// and it is not cached: the card came up, moved to a pane that loads
+    /// none, or just turned Frosted. Once per cover, and again only for a
+    /// new thumbnail of it (the server's cover changed).
+    fn cover_card_large_task(&mut self) -> Option<Task<Message>> {
+        if !self.frosted_card_on_screen() {
+            return None;
+        }
+        let cover = self.playing_cover()?;
+        let ask = (cover.owner, cover.mini.map(Handle::id));
+        if cover.large.is_some() || self.artwork.cover_card_large_asked.as_ref() == Some(&ask) {
+            return None;
+        }
+        self.artwork.cover_card_large_asked = Some(ask);
+        match self.active_playback.radio_station() {
+            Some(station) => {
+                let station = station.id.clone();
+                Some(self.handle_load_radio_large(station))
+            }
+            None => self.theater_large_art_task(),
+        }
+    }
+
+    /// Settle the Frosted pictures for the playing cover while the card is
+    /// lifted on that surface: nothing while the slot, or the job on its way,
+    /// has what the best cached source gives ([`frost_work`]).
+    pub(crate) fn cover_card_frost_task(&mut self) -> Option<Task<Message>> {
+        if !self.cover_card_frosted() {
+            return None;
+        }
+        self.drop_a_stale_frost();
+        let cover = self.playing_cover()?;
+        let handle = cover.large.or(cover.mini)?;
+        let source = CoverCardFrostSource {
+            id: handle.id(),
+            large: cover.large.is_some(),
+            mini: cover.mini.map(Handle::id),
+            ink: crate::theme::fg0(),
+            owner: cover.owner,
+        };
+        if self.artwork.cover_card_frost_pending.as_ref() == Some(&source) {
+            return None;
+        }
+        let work = frost_work(self.artwork.cover_card_frost.as_ref(), &source);
+        if work == FrostWork::Nothing {
+            return None;
+        }
+        let ink = source.ink;
+        let job = cover_job(
+            handle,
+            move |bytes| {
+                let cover = image::load_from_memory(bytes).ok()?;
+                Some(make_frost(&cover, ink, work))
+            },
+            move |width, height, pixels| {
+                let cover = image::RgbaImage::from_raw(width, height, pixels.to_vec())?;
+                Some(make_frost(&cover.into(), ink, work))
+            },
+        );
+        let Some(job) = job else {
+            // Nothing to decode: no picture, and no read again.
+            self.handle_cover_card_frost_ready(CoverCardFrostRead {
+                source,
+                ground: None,
+                tile: None,
+            });
+            return None;
+        };
+        self.artwork.cover_card_frost_pending = Some(source.clone());
+        Some(Task::perform(
+            async move { tokio::task::spawn_blocking(job).await.ok().flatten() },
+            move |made| {
+                let (ground, tile) = made.map_or((None, None), |(g, t)| (g, Some(t)));
+                Message::Artwork(ArtworkMessage::CoverCardFrostReady(Box::new(
+                    CoverCardFrostRead {
+                        source,
+                        ground,
+                        tile,
+                    },
+                )))
+            },
+        ))
+    }
+
+    /// Let the last cover's pictures go once the playing one has none for
+    /// [`ACCENT_HOLD_TICKS`]: a cover takes a moment to arrive, but a song
+    /// without one must not keep the last song's.
+    fn drop_a_stale_frost(&mut self) {
+        let playing = self.playing_cover().map(|cover| cover.owner);
+        let artwork = &mut self.artwork;
+        let stale = artwork
+            .cover_card_frost
+            .as_ref()
+            .is_some_and(|frost| Some(&frost.source.owner) != playing.as_ref());
+        if !stale {
+            artwork.cover_card_frost_stale = 0;
+            return;
+        }
+        artwork.cover_card_frost_stale = artwork.cover_card_frost_stale.saturating_add(1);
+        if artwork.cover_card_frost_stale > ACCENT_HOLD_TICKS {
+            artwork.cover_card_frost = None;
+            artwork.cover_card_frost_stale = 0;
+        }
+    }
+
+    /// Store a finished Frosted read. It clears the guard when it is the job
+    /// the guard waits on, and lands only for the cover playing now and the
+    /// text colour in force. A new cover fades in over the one before it;
+    /// another reading of the cover on screen changes its pictures in place,
+    /// keeps the ground it has where only a sharper source came, and never
+    /// puts a thumbnail back over the full-size cover.
+    pub(crate) fn handle_cover_card_frost_ready(&mut self, read: CoverCardFrostRead) {
+        if self.artwork.cover_card_frost_pending.as_ref() == Some(&read.source) {
+            self.artwork.cover_card_frost_pending = None;
+        }
+        if self.playing_cover().map(|c| c.owner).as_ref() != Some(&read.source.owner)
+            || read.source.ink != crate::theme::fg0()
+        {
+            return;
+        }
+        let CoverCardFrostRead {
+            source,
+            ground,
+            tile,
+        } = read;
+        let held = self.artwork.cover_card_frost.take();
+        let frost = match held {
+            Some(held) if held.source.owner == source.owner => {
+                match frost_work(Some(&held), &source) {
+                    FrostWork::Nothing => held,
+                    work @ (FrostWork::Tile | FrostWork::Both) => {
+                        let (had_ground, had_tile) = held
+                            .pictures
+                            .map_or((None, None), |p| (Some(p.ground), Some(p.tile)));
+                        let ground = if work == FrostWork::Tile {
+                            had_ground.or(ground)
+                        } else {
+                            ground.or(had_ground)
+                        };
+                        CoverCardFrost {
+                            source,
+                            pictures: pictures(ground, tile.or(had_tile)),
+                            ..held
+                        }
+                    }
+                }
+            }
+            before => CoverCardFrost {
+                source,
+                pictures: pictures(ground, tile),
+                under: before.and_then(|frost| frost.pictures),
+                arrived: Instant::now(),
+            },
+        };
+        self.artwork.cover_card_frost = Some(frost);
     }
 
     /// Settle the card's tint for the playing cover when the card is lifted
@@ -203,10 +456,8 @@ impl Nokkvi {
     /// How far the playing cover's colour has faded in over the Theme
     /// ground, 0..=1.
     pub(crate) fn cover_card_ground_shown(&self, now: Instant) -> f32 {
-        self.cover_card_tint().map_or(0.0, |t| {
-            (now.saturating_duration_since(t.arrived).as_secs_f32() / GROUND_FADE.as_secs_f32())
-                .clamp(0.0, 1.0)
-        })
+        self.cover_card_tint()
+            .map_or(0.0, |t| fade_in(t.arrived, now))
     }
 
     /// The card's ground is fading in (a frame demand while it does).
@@ -219,9 +470,28 @@ impl Nokkvi {
                 self.cover_card_tint().is_some_and(|t| t.tint.is_some())
                     && self.cover_card_ground_shown(now) < 1.0
             }
-            CoverCardSurface::Frosted | CoverCardSurface::Theme => false,
+            CoverCardSurface::Frosted => self
+                .artwork
+                .cover_card_frost
+                .as_ref()
+                .is_some_and(|frost| fade_in(frost.arrived, now) < 1.0),
+            CoverCardSurface::Theme => false,
         }
     }
+}
+
+/// How far a cover that arrived at `arrived` has faded in, 0..=1.
+fn fade_in(arrived: Instant, now: Instant) -> f32 {
+    (now.saturating_duration_since(arrived).as_secs_f32() / GROUND_FADE.as_secs_f32())
+        .clamp(0.0, 1.0)
+}
+
+/// Both pictures, or none.
+fn pictures(ground: Option<Handle>, tile: Option<Handle>) -> Option<CardPictures> {
+    Some(CardPictures {
+        ground: ground?,
+        tile: tile?,
+    })
 }
 
 #[cfg(test)]

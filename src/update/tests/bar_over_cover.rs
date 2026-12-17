@@ -2175,6 +2175,209 @@ mod card {
         );
     }
 
+    // ── The Frosted surface ─────────────────────────────────────────────
+
+    /// [`quiet`] on the Frosted surface.
+    fn frosted(spec: &str) -> crate::Nokkvi {
+        let mut app = quiet(View::Albums, spec);
+        app.settings.player_bar_card_surface =
+            nokkvi_data::types::player_settings::CoverCardSurface::Frosted;
+        app
+    }
+
+    /// The Frosted job on its way, finished: pictures marked as made from the
+    /// thumbnail or from the full-size cover ([`frost_marks`]).
+    fn finish_frost(app: &crate::Nokkvi) -> crate::state::CoverCardFrostRead {
+        use iced::widget::image::Handle;
+        let source = app
+            .artwork
+            .cover_card_frost_pending
+            .clone()
+            .expect("a job on its way");
+        let mark = u8::from(source.large);
+        let picture = || Some(Handle::from_rgba(1, 1, vec![mark, mark, mark, 255]));
+        crate::state::CoverCardFrostRead {
+            source,
+            ground: picture(),
+            tile: picture(),
+        }
+    }
+
+    /// What the slot draws: whether its ground and its small cover come from
+    /// the full-size cover.
+    fn frost_marks(app: &crate::Nokkvi) -> (bool, bool) {
+        use iced::widget::image::Handle;
+        let mark = |handle: &Handle| match handle {
+            Handle::Rgba { pixels, .. } => pixels[0] == 1,
+            Handle::Path(..) | Handle::Bytes(..) => panic!("an RGBA picture"),
+        };
+        let pictures = app
+            .artwork
+            .cover_card_frost
+            .as_ref()
+            .and_then(|frost| frost.pictures.as_ref())
+            .expect("pictures");
+        (mark(&pictures.ground), mark(&pictures.tile))
+    }
+
+    fn frost_owner(app: &crate::Nokkvi) -> Option<String> {
+        app.artwork
+            .cover_card_frost
+            .as_ref()
+            .map(|frost| frost.source.owner.clone())
+    }
+
+    /// The thumbnail's pictures go up first; the full-size cover landing
+    /// after it sharpens the small cover, keeps the ground and starts no
+    /// second fade, and then nothing is left to do.
+    #[test]
+    fn the_full_size_cover_sharpens_the_small_cover_alone() {
+        let _guard = BarGuard::take();
+        let mut app = frosted(NOW_PLAYING_BESIDE);
+        playing_station(&mut app, "s", false);
+        assert!(app.cover_card_frost_task().is_some(), "the thumbnail");
+        assert!(app.cover_card_frost_task().is_none(), "one job at a time");
+        let read = finish_frost(&app);
+        app.handle_cover_card_frost_ready(read);
+        assert_eq!(app.artwork.cover_card_frost_pending, None);
+        assert_eq!(frost_marks(&app), (false, false));
+        let arrived = app.artwork.cover_card_frost.as_ref().map(|f| f.arrived);
+        assert!(app.cover_card_frost_task().is_none(), "made once");
+
+        playing_station(&mut app, "s", true);
+        assert!(app.cover_card_frost_task().is_some(), "the full size");
+        let read = finish_frost(&app);
+        app.handle_cover_card_frost_ready(read);
+        assert_eq!(frost_marks(&app), (false, true));
+        assert_eq!(
+            app.artwork.cover_card_frost.as_ref().map(|f| f.arrived),
+            arrived
+        );
+        assert!(app.cover_card_frost_task().is_none(), "nothing is sharper");
+    }
+
+    /// The thumbnail's job finishing after the full-size cover's never puts
+    /// the blurry picture back (the bug class v0.36.1 fixed twice).
+    #[test]
+    fn a_late_thumbnail_never_replaces_the_full_size_cover() {
+        let _guard = BarGuard::take();
+        let mut app = frosted(NOW_PLAYING_BESIDE);
+        playing_station(&mut app, "s", false);
+        assert!(app.cover_card_frost_task().is_some());
+        let mini = finish_frost(&app);
+        playing_station(&mut app, "s", true);
+        assert!(app.cover_card_frost_task().is_some(), "a sharper source");
+        let large = finish_frost(&app);
+        app.handle_cover_card_frost_ready(large);
+        assert_eq!(frost_marks(&app), (true, true));
+        app.handle_cover_card_frost_ready(mini);
+        assert_eq!(frost_marks(&app), (true, true));
+        assert!(app.cover_card_frost_task().is_none());
+    }
+
+    /// A job for a song skipped past clears the guard and takes nothing; the
+    /// cover drawn before stays under the new one while that fades in.
+    #[test]
+    fn the_last_covers_frost_stays_until_the_playing_ones_lands() {
+        let _guard = BarGuard::take();
+        let mut app = frosted(NOW_PLAYING_BESIDE);
+        let a = playing_station(&mut app, "a", true);
+        let _ = app.cover_card_frost_task();
+        let read_a = finish_frost(&app);
+        app.handle_cover_card_frost_ready(read_a.clone());
+        let b = playing_station(&mut app, "b", true);
+        assert!(app.cover_card_frost_task().is_some());
+        assert_eq!(frost_owner(&app), Some(a), "still the last cover's");
+        let read_b = finish_frost(&app);
+        app.handle_cover_card_frost_ready(read_a);
+        assert!(app.artwork.cover_card_frost_pending.is_some());
+        app.handle_cover_card_frost_ready(read_b);
+        assert_eq!(frost_owner(&app), Some(b));
+        assert!(
+            app.artwork
+                .cover_card_frost
+                .as_ref()
+                .is_some_and(|frost| frost.under.is_some())
+        );
+        assert!(app.cover_card_fading(Instant::now()), "it fades in");
+    }
+
+    /// A song with no cover does not keep the last song's: it goes once the
+    /// accent's hold has run out, and not before.
+    #[test]
+    fn the_last_covers_frost_goes_when_no_new_one_comes() {
+        let _guard = BarGuard::take();
+        let mut app = frosted(NOW_PLAYING_BESIDE);
+        let a = playing_station(&mut app, "a", true);
+        let _ = app.cover_card_frost_task();
+        let read = finish_frost(&app);
+        app.handle_cover_card_frost_ready(read);
+        playing_station(&mut app, "b", false);
+        app.artwork.radio_art.pop(&"b".to_string());
+        for _ in 0..crate::state::ACCENT_HOLD_TICKS {
+            assert!(app.cover_card_frost_task().is_none(), "nothing cached");
+        }
+        assert_eq!(frost_owner(&app), Some(a));
+        let _ = app.cover_card_frost_task();
+        assert_eq!(frost_owner(&app), None);
+    }
+
+    /// The ground is dimmed for one text colour: a theme with another makes
+    /// it again. A cover that does not decode is not read again.
+    #[test]
+    fn the_frost_is_made_once_per_cover_and_text_colour() {
+        let _guard = BarGuard::take();
+        let mut app = frosted(NOW_PLAYING_BESIDE);
+        playing_station(&mut app, "s", true);
+        let _ = app.cover_card_frost_task();
+        let mut read = finish_frost(&app);
+        app.handle_cover_card_frost_ready(read.clone());
+        assert!(app.cover_card_frost_task().is_none());
+        if let Some(frost) = &mut app.artwork.cover_card_frost {
+            frost.source.ink = iced::Color::from_rgb(0.5, 0.1, 0.9);
+        }
+        assert!(app.cover_card_frost_task().is_some(), "another text colour");
+
+        app.artwork.cover_card_frost = None;
+        (read.ground, read.tile) = (None, None);
+        app.handle_cover_card_frost_ready(read);
+        assert!(app.cover_card_frost_task().is_none(), "no picture in it");
+    }
+
+    /// The full-size cover is asked for once per cover wherever a Frosted
+    /// card is drawn, and nothing runs for the other surfaces, the Bar
+    /// style or a docked bar.
+    #[test]
+    fn the_frosted_card_asks_for_the_full_size_cover_once() {
+        use nokkvi_data::types::player_settings::CoverCardSurface;
+        let _guard = BarGuard::take();
+        // Browsing Art follows Albums: nothing else there loads the cover.
+        let mut app = frosted("row(60, main, browsing-art)");
+        let owner = playing_station(&mut app, "s", false);
+        assert!(app.playing_cover_drawn_full_size());
+        let _ = app.cover_card_ground_task();
+        let asked = app.artwork.cover_card_large_asked.take();
+        assert_eq!(asked.as_ref().map(|(o, _)| o), Some(&owner));
+        app.artwork.cover_card_large_asked = asked.clone();
+        let _ = app.cover_card_ground_task();
+        assert_eq!(app.artwork.cover_card_large_asked, asked);
+
+        for surface in [CoverCardSurface::Tinted, CoverCardSurface::Theme] {
+            let mut app = frosted("row(60, main, browsing-art)");
+            playing_station(&mut app, "s", true);
+            app.settings.player_bar_card_surface = surface;
+            assert!(!app.playing_cover_drawn_full_size(), "{surface}");
+            let _ = app.cover_card_ground_task();
+            assert_eq!(app.artwork.cover_card_frost_pending, None, "{surface}");
+            assert_eq!(app.artwork.cover_card_large_asked, None, "{surface}");
+        }
+        let mut app = frosted(NOW_PLAYING_BESIDE);
+        playing_station(&mut app, "s", true);
+        app.settings.player_bar_over_cover_style = OverCoverStyle::Bar;
+        let _ = app.cover_card_ground_task();
+        assert_eq!(app.artwork.cover_card_frost_pending, None, "the Bar style");
+    }
+
     /// Floating, the card sits at the bottom centre of the content column,
     /// out of sight until the catch strip brings it up.
     #[test]

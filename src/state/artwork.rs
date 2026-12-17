@@ -599,6 +599,59 @@ pub struct ArtworkState {
     pub cover_card_tint: Option<CoverCardTint>,
     /// In-flight guard for the card's tint job: `(owner, source id)`.
     pub cover_card_tint_pending: Option<(String, iced::advanced::image::Id)>,
+    /// The Now Playing card's Frosted pictures: the cover it last drew, kept
+    /// until the playing one's are made. Single slot (`update/cover_card.rs`).
+    pub cover_card_frost: Option<CoverCardFrost>,
+    /// In-flight guard for the Frosted job.
+    pub cover_card_frost_pending: Option<CoverCardFrostSource>,
+    /// How many ticks the slot has held another cover than the playing one:
+    /// past `ACCENT_HOLD_TICKS` no cover is coming, and the old one goes.
+    pub cover_card_frost_stale: u8,
+    /// The cover whose full size was asked for, for the card's small cover,
+    /// and its thumbnail then: asked once per cover, or the tick would ask
+    /// again after every failure.
+    pub cover_card_large_asked: Option<(String, Option<iced::advanced::image::Id>)>,
+}
+
+/// What a Frosted read was made from: the cover, the handle that held it and
+/// the text colour its ground was dimmed for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoverCardFrostSource {
+    /// [`crate::app_view`]'s `PlayingCover::owner`.
+    pub owner: String,
+    /// The id of the sharp handle read.
+    pub id: iced::advanced::image::Id,
+    /// Whether that was the full-size cover, not the thumbnail.
+    pub large: bool,
+    /// The cover's cached thumbnail at that moment. A new one means the
+    /// server's cover changed, so both pictures are made again.
+    pub mini: Option<iced::advanced::image::Id>,
+    /// The theme's text colour (`theme::fg0`).
+    pub ink: iced::Color,
+}
+
+/// A finished Frosted read. Both pictures `None`: the bytes did not decode.
+#[derive(Debug, Clone)]
+pub struct CoverCardFrostRead {
+    pub source: CoverCardFrostSource,
+    /// The frosted ground; `None` too where only the small cover was made.
+    pub ground: Option<image::Handle>,
+    /// The sharp small cover.
+    pub tile: Option<image::Handle>,
+}
+
+/// The cover the Frosted card draws. See [`ArtworkState::cover_card_frost`].
+#[derive(Debug, Clone)]
+pub struct CoverCardFrost {
+    /// What the small cover was made from (a sharper source of the same
+    /// cover replaces that picture alone).
+    pub source: CoverCardFrostSource,
+    /// `None` when the cover did not decode (negative cache for its source).
+    pub pictures: Option<crate::widgets::cover_frost::CardPictures>,
+    /// The cover drawn before this one, under it while it fades in.
+    pub under: Option<crate::widgets::cover_frost::CardPictures>,
+    /// When this cover's pictures first arrived: they fade in from here.
+    pub arrived: std::time::Instant,
 }
 
 /// The playing cover's colour as the Now Playing card's ground. See
@@ -806,6 +859,10 @@ impl Default for ArtworkState {
             lyrics_blur_pending: None,
             cover_card_tint: None,
             cover_card_tint_pending: None,
+            cover_card_frost: None,
+            cover_card_frost_pending: None,
+            cover_card_frost_stale: 0,
+            cover_card_large_asked: None,
         }
     }
 }

@@ -331,7 +331,7 @@ pub(crate) fn brightest_peak_color(viz: &VisualizerColors) -> Option<Color> {
 
 /// WCAG contrast ratio between two colors. Result is in `[1.0, 21.0]`.
 #[inline]
-pub(super) fn contrast_ratio(a: Color, b: Color) -> f32 {
+pub(crate) fn contrast_ratio(a: Color, b: Color) -> f32 {
     let la = relative_luminance(a);
     let lb = relative_luminance(b);
     let (light, dark) = if la >= lb { (la, lb) } else { (lb, la) };

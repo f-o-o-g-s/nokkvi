@@ -1,0 +1,356 @@
+//! The pictures of the Now Playing card's Frosted surface, made off the UI
+//! thread from the playing cover (`update/cover_card.rs` asks for them,
+//! `cover_card.rs` draws them).
+//!
+//! The ground is the WHOLE cover squeezed to the card's shape, blurred and
+//! then dimmed only as far as the card's small text needs. Squeezing puts
+//! every colour of the cover in the card, and multiplying keeps the
+//! contrast between them: a crop of a blurred cover pressed into a band of
+//! lightness (dropped in a69dd3b8) came out as one flat colour on most
+//! covers.
+
+use iced::{Color, widget::image::Handle};
+use image::{DynamicImage, Rgb, RgbImage, imageops::FilterType};
+
+use crate::theme;
+
+/// The ground's picture: half the full card's 616 x 172, which is plenty for
+/// a blur. Every card draws it stretched to its own size (a compact card is
+/// a little squarer, which a blur does not show), so one picture serves a
+/// cover at every window size.
+const GROUND_SIZE: (u32, u32) = (308, 86);
+/// The blur, in the ground picture's pixels: 2.4 % of its width.
+const BLUR_SIGMA: f32 = 7.5;
+/// The blur averages a cover's colours together, which greys them.
+const SATURATION: f32 = 1.35;
+/// The small cover's picture: twice its drawn side on the full card. Iced
+/// keeps no mipmaps, so the full-size cover drawn this small shimmers.
+const TILE_SIDE: u32 = 280;
+
+/// How much of the theme's light text colour the card's small text takes on
+/// the frost (subtitle, times, icons); the title takes all of it.
+const LIGHT_INK_SMALL: f32 = 0.82;
+/// The contrast the small text is held to over the ground, all but
+/// [`WORST_SHARE`] of it: WCAG AA for small text, with a hair to spare. The
+/// few pixels past it (a bright spot) can be nearer 3.5:1.
+const SMALL_TEXT_CONTRAST: f32 = 4.6;
+/// The share of the ground that may miss [`SMALL_TEXT_CONTRAST`].
+const WORST_SHARE: f32 = 0.02;
+/// The least of itself the ground keeps under light text...
+const LEAST_KEPT_DIMMED: f32 = 0.10;
+/// ... and under dark text, where less would end as a blank white card.
+const LEAST_KEPT_RAISED: f32 = 0.25;
+
+/// The two pictures of one cover.
+#[derive(Debug, Clone)]
+pub struct CardPictures {
+    /// The frosted cover, the card's ground.
+    pub ground: Handle,
+    /// The sharp cover, small.
+    pub tile: Handle,
+}
+
+/// Whether text in `ink` is light, which is what decides the way the ground
+/// moves (darker under light text, lighter under dark). Read from the colour
+/// and never from the light / dark mode: six themes' light palettes keep a
+/// near-white text colour.
+pub(crate) fn ink_is_light(ink: Color) -> bool {
+    theme::legible_text_on(ink) == Color::BLACK
+}
+
+/// The card's small text and icons on the frost, for the theme's text colour
+/// `ink`: a step back from the title under light text; dark text keeps all
+/// of itself, or the ground would have to go nearly white.
+pub(crate) fn small_ink(ink: Color) -> Color {
+    if ink_is_light(ink) {
+        Color {
+            a: LIGHT_INK_SMALL,
+            ..ink
+        }
+    } else {
+        ink
+    }
+}
+
+/// The frosted ground of `cover` for text in `ink`, dimmed (or raised) toward
+/// `toward`.
+pub(crate) fn ground(cover: &DynamicImage, ink: Color, toward: Color) -> Handle {
+    let mut frost = blurred(cover, ink);
+    let kept = kept_share(&frost, ink, toward);
+    for pixel in frost.pixels_mut() {
+        *pixel = to_rgb8(moved(from_rgb8(*pixel), ink, toward, kept));
+    }
+    let (width, height) = frost.dimensions();
+    let rgba = DynamicImage::ImageRgb8(frost).into_rgba8();
+    Handle::from_rgba(width, height, rgba.into_raw())
+}
+
+/// The sharp cover for the card: its centred square (as the rows'
+/// thumbnails are cut), scaled down to [`TILE_SIDE`]. A cover smaller than
+/// that (the 80 px thumbnail) keeps its own size.
+pub(crate) fn tile(cover: &DynamicImage) -> Handle {
+    let side = cover.width().min(cover.height());
+    let square = if cover.width() == cover.height() {
+        None
+    } else {
+        Some(cover.crop_imm(
+            (cover.width() - side) / 2,
+            (cover.height() - side) / 2,
+            side,
+            side,
+        ))
+    };
+    let square = square.as_ref().unwrap_or(cover);
+    let tile = if side > TILE_SIDE {
+        square
+            .resize_exact(TILE_SIDE, TILE_SIDE, FilterType::Lanczos3)
+            .into_rgba8()
+    } else {
+        square.to_rgba8()
+    };
+    Handle::from_rgba(tile.width(), tile.height(), tile.into_raw())
+}
+
+/// `cover` squeezed to [`GROUND_SIZE`], blurred and resaturated. Where it is
+/// see-through (a station's logo) it lies on black under light text, on
+/// white under dark.
+fn blurred(cover: &DynamicImage, ink: Color) -> RgbImage {
+    let (width, height) = GROUND_SIZE;
+    let small = cover.resize_exact(width, height, FilterType::Triangle);
+    let mut flat = if small.color().has_alpha() {
+        let behind = if ink_is_light(ink) { 0.0 } else { 255.0 };
+        let rgba = small.into_rgba8();
+        RgbImage::from_fn(width, height, |x, y| {
+            let [r, g, b, a] = rgba.get_pixel(x, y).0;
+            let a = f32::from(a) / 255.0;
+            Rgb([r, g, b].map(|c| (f32::from(c) * a + behind * (1.0 - a)).round() as u8))
+        })
+    } else {
+        small.into_rgb8()
+    };
+    flat = image::imageops::blur(&flat, BLUR_SIGMA);
+    for pixel in flat.pixels_mut() {
+        let [r, g, b] = pixel.0.map(f32::from);
+        let grey = 0.299 * r + 0.587 * g + 0.114 * b;
+        pixel.0 = [r, g, b].map(|c| (grey + SATURATION * (c - grey)).clamp(0.0, 255.0) as u8);
+    }
+    flat
+}
+
+fn from_rgb8(Rgb([r, g, b]): Rgb<u8>) -> Color {
+    Color::from_rgb8(r, g, b)
+}
+
+fn to_rgb8(color: Color) -> Rgb<u8> {
+    Rgb([color.r, color.g, color.b].map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8))
+}
+
+/// `ground` with `kept` of itself and the rest given to `toward`: under light
+/// text a multiply, so black stays black and white goes to `toward`; under
+/// dark text a screen, its mirror.
+fn moved(ground: Color, ink: Color, toward: Color, kept: f32) -> Color {
+    let light = ink_is_light(ink);
+    let channel = |g: f32, t: f32| {
+        if light {
+            g * (kept + (1.0 - kept) * t)
+        } else {
+            1.0 - (1.0 - g) * (kept + (1.0 - kept) * (1.0 - t))
+        }
+    };
+    Color::from_rgb(
+        channel(ground.r, toward.r),
+        channel(ground.g, toward.g),
+        channel(ground.b, toward.b),
+    )
+}
+
+/// How much of itself the ground keeps: the most at which the small text
+/// still reads at [`SMALL_TEXT_CONTRAST`] on all but [`WORST_SHARE`] of it.
+fn kept_share(frost: &RgbImage, ink: Color, toward: Color) -> f32 {
+    // One pixel in four is enough of a blur.
+    let sample: Vec<Color> = frost
+        .enumerate_pixels()
+        .filter(|(x, y, _)| x % 2 == 0 && y % 2 == 0)
+        .map(|(_, _, pixel)| from_rgb8(*pixel))
+        .collect();
+    let reads = |kept: f32| {
+        let mut contrast: Vec<f32> = sample
+            .iter()
+            .map(|pixel| small_text_contrast(moved(*pixel, ink, toward, kept), ink))
+            .collect();
+        let worst = (contrast.len() as f32 * WORST_SHARE) as usize;
+        let (_, worst, _) = contrast.select_nth_unstable_by(worst, f32::total_cmp);
+        *worst >= SMALL_TEXT_CONTRAST
+    };
+    if reads(1.0) {
+        return 1.0;
+    }
+    let (mut kept, mut lost) = if ink_is_light(ink) {
+        (LEAST_KEPT_DIMMED, 1.0)
+    } else {
+        (LEAST_KEPT_RAISED, 1.0)
+    };
+    // Halving the gap seven times lands within 1 % of the answer.
+    for _ in 0..7 {
+        let middle = f32::midpoint(kept, lost);
+        if reads(middle) {
+            kept = middle;
+        } else {
+            lost = middle;
+        }
+    }
+    kept
+}
+
+/// The contrast of the card's small text drawn on `ground`.
+fn small_text_contrast(ground: Color, ink: Color) -> f32 {
+    let small = small_ink(ink);
+    let drawn = |ink: f32, ground: f32| ink * small.a + ground * (1.0 - small.a);
+    theme::contrast_ratio(
+        Color::from_rgb(
+            drawn(small.r, ground.r),
+            drawn(small.g, ground.g),
+            drawn(small.b, ground.b),
+        ),
+        ground,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIGHT: Color = Color::from_rgb(0.92, 0.94, 0.93);
+    const DARK: Color = Color::from_rgb(0.12, 0.13, 0.14);
+
+    fn pixels(handle: &Handle) -> (u32, u32, Vec<Color>) {
+        let Handle::Rgba {
+            width,
+            height,
+            pixels,
+            ..
+        } = handle
+        else {
+            panic!("an RGBA picture uploads in the frame that draws it: {handle:?}");
+        };
+        let colors = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|[r, g, b, _]| Color::from_rgb8(*r, *g, *b))
+            .collect();
+        (*width, *height, colors)
+    }
+
+    /// A cover whose left half is `left` and right half `right`.
+    fn halves(left: [u8; 3], right: [u8; 3]) -> DynamicImage {
+        DynamicImage::ImageRgb8(RgbImage::from_fn(400, 400, |x, _| {
+            Rgb(if x < 200 { left } else { right })
+        }))
+    }
+
+    /// The share of `ground` the small text misses its contrast on.
+    fn missed(ground: &Handle, ink: Color) -> f32 {
+        let (_, _, pixels) = pixels(ground);
+        let missed = pixels
+            .iter()
+            .filter(|p| small_text_contrast(**p, ink) < 4.5)
+            .count();
+        missed as f32 / pixels.len() as f32
+    }
+
+    /// The whole cover is in the card: both halves' colours, side by side,
+    /// not the crop that would lie under it.
+    #[test]
+    fn the_ground_is_the_whole_cover_squeezed_to_the_card() {
+        let frost = ground(&halves([150, 20, 20], [20, 40, 120]), LIGHT, Color::BLACK);
+        let (width, height, pixels) = pixels(&frost);
+        assert_eq!((width, height), GROUND_SIZE);
+        let row = (height / 2 * width) as usize;
+        let (left, right) = (pixels[row + 10], pixels[row + width as usize - 10]);
+        assert!(left.r > 2.0 * left.b, "{left:?}");
+        assert!(right.b > 2.0 * right.r, "{right:?}");
+    }
+
+    /// The text reads on the worst covers for it: a white one under light
+    /// text, a black one under dark.
+    #[test]
+    fn the_small_text_reads_whatever_the_cover() {
+        for cover in [
+            halves([255; 3], [255; 3]),
+            halves([255; 3], [0; 3]),
+            halves([0; 3], [0; 3]),
+            halves([250, 240, 60], [40, 200, 220]),
+        ] {
+            for (ink, toward) in [(LIGHT, Color::BLACK), (DARK, Color::WHITE)] {
+                let share = missed(&ground(&cover, ink, toward), ink);
+                assert!(share <= 0.03, "{share} of the ground under {ink:?}");
+            }
+        }
+    }
+
+    /// A cover dark enough already is left alone, and dimming keeps its
+    /// contrast: black stays black, whatever it dims toward.
+    #[test]
+    fn it_dims_only_as_far_as_the_text_needs() {
+        let dark = blurred(&halves([30, 10, 60], [0; 3]), LIGHT);
+        assert_eq!(kept_share(&dark, LIGHT, Color::BLACK), 1.0);
+        let white = blurred(&halves([255; 3], [0; 3]), LIGHT);
+        let kept = kept_share(&white, LIGHT, Color::BLACK);
+        assert!((0.2..0.6).contains(&kept), "{kept}");
+        let navy = Color::from_rgb8(16, 24, 70);
+        assert_eq!(moved(Color::BLACK, LIGHT, navy, 0.3), Color::BLACK);
+        assert_eq!(moved(Color::WHITE, LIGHT, navy, 0.0), navy);
+    }
+
+    /// Under dark text the raise stops short of a blank card.
+    #[test]
+    fn a_raised_ground_keeps_some_of_the_cover() {
+        // A grey no ground can give 4.6:1 to.
+        let grey = Color::from_rgb(0.42, 0.42, 0.42);
+        assert!(!ink_is_light(grey));
+        let cover = blurred(&halves([0; 3], [0; 3]), grey);
+        let kept = kept_share(&cover, grey, Color::WHITE);
+        assert!((kept - LEAST_KEPT_RAISED).abs() < 0.01, "{kept}");
+    }
+
+    /// The way the ground moves follows the text's own lightness.
+    #[test]
+    fn a_near_white_text_darkens_the_ground_in_any_mode() {
+        assert!(ink_is_light(LIGHT));
+        assert!(!ink_is_light(DARK));
+        assert_eq!(small_ink(LIGHT).a, LIGHT_INK_SMALL);
+        assert_eq!(small_ink(DARK), DARK, "dark text keeps all of itself");
+    }
+
+    /// A wide cover is cut to its middle, a big one scaled down, and a
+    /// thumbnail left at its own size.
+    #[test]
+    fn the_small_cover_is_the_covers_middle_square() {
+        let wide = DynamicImage::ImageRgb8(RgbImage::from_fn(900, 600, |x, _| {
+            Rgb(if (150..750).contains(&x) {
+                [0, 200, 0]
+            } else {
+                [200, 0, 0]
+            })
+        }));
+        let (width, height, square) = pixels(&tile(&wide));
+        assert_eq!((width, height), (TILE_SIDE, TILE_SIDE));
+        assert!(square.iter().all(|p| p.r < 0.1), "no edge of the cover");
+        let mini = DynamicImage::ImageRgb8(RgbImage::new(80, 80));
+        assert_eq!(pixels(&tile(&mini)).0, 80);
+    }
+
+    /// A see-through logo lies on black under light text, on white under
+    /// dark: its hidden pixels' own colour never shows.
+    #[test]
+    fn a_see_through_cover_lies_on_the_texts_opposite() {
+        let clear = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            90,
+            90,
+            image::Rgba([255, 0, 0, 0]),
+        ));
+        assert!(blurred(&clear, LIGHT).pixels().all(|p| p.0 == [0; 3]));
+        assert!(blurred(&clear, DARK).pixels().all(|p| p.0 == [255; 3]));
+    }
+}

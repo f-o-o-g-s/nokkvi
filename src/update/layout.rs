@@ -1890,10 +1890,14 @@ impl Nokkvi {
     /// Whether anything on screen draws the playing cover at full size:
     /// Theater Mode, a pane that shows it or frosts it
     /// ([`Self::playing_art_panel_on_screen`]), or the queue's own artwork
-    /// panel, which locks to the playing cover while it plays. The one test
+    /// panel, which locks to the playing cover while it plays, or a Frosted
+    /// Now Playing card, whose small cover is made from it. The one test
     /// for loading that cover when the song or its cover key changes.
     pub(crate) fn playing_cover_drawn_full_size(&self) -> bool {
-        self.theater.active || self.playing_art_panel_on_screen() || self.queue_artwork_on_screen()
+        self.theater.active
+            || self.playing_art_panel_on_screen()
+            || self.queue_artwork_on_screen()
+            || self.frosted_card_on_screen()
     }
 
     /// The panels showing the playing song that are drawn right now.
