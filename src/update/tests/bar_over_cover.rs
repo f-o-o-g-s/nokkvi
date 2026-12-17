@@ -2192,10 +2192,11 @@ mod card {
     }
 
     /// The Frosted job on its way, finished: pictures marked as made from the
-    /// thumbnail or from the full-size cover ([`frost_marks`]).
+    /// thumbnail or from the full-size cover ([`frost_marks`]), no ground
+    /// where it makes the small cover alone.
     fn finish_frost(app: &crate::Nokkvi) -> crate::state::CoverCardFrostRead {
         use iced::widget::image::Handle;
-        let source = app
+        let (source, tile_only) = app
             .artwork
             .cover_card_frost_pending
             .clone()
@@ -2204,8 +2205,9 @@ mod card {
         let picture = || Some(Handle::from_rgba(1, 1, vec![mark, mark, mark, 255]));
         crate::state::CoverCardFrostRead {
             source,
-            ground: picture(),
+            ground: picture().filter(|_| !tile_only),
             tile: picture(),
+            tile_only,
         }
     }
 
@@ -2280,6 +2282,48 @@ mod card {
         app.handle_cover_card_frost_ready(mini);
         assert_eq!(frost_marks(&app), (true, true));
         assert!(app.cover_card_frost_task().is_none());
+    }
+
+    /// A job that made the small cover alone (the full-size cover landing
+    /// after the thumbnail) and lands after a skip to another song and back
+    /// takes nothing: it has no ground, so stored over the other song's
+    /// pictures it left the card with none for the rest of the song. It does
+    /// not clear the guard of the full job for that cover either.
+    #[test]
+    fn a_late_small_cover_alone_never_takes_the_slot_from_another_cover() {
+        let _guard = BarGuard::take();
+        let mut app = frosted(NOW_PLAYING_BESIDE);
+        let a = playing_station(&mut app, "a", false);
+        let _ = app.cover_card_frost_task();
+        let read = finish_frost(&app);
+        app.handle_cover_card_frost_ready(read);
+        playing_station(&mut app, "a", true);
+        assert!(
+            app.cover_card_frost_task().is_some(),
+            "the small cover alone"
+        );
+        let late = finish_frost(&app);
+        assert!(late.tile_only && late.ground.is_none());
+
+        let b = playing_station(&mut app, "b", true);
+        assert!(app.cover_card_frost_task().is_some());
+        let read = finish_frost(&app);
+        app.handle_cover_card_frost_ready(read);
+        assert_eq!(frost_owner(&app), Some(b.clone()));
+
+        playing_station(&mut app, "a", false);
+        assert!(app.cover_card_frost_task().is_some(), "both pictures of a");
+        app.handle_cover_card_frost_ready(late);
+        assert_eq!(frost_owner(&app), Some(b), "the late job took nothing");
+        assert!(
+            app.artwork.cover_card_frost_pending.is_some(),
+            "the full job's guard stays"
+        );
+        assert!(app.cover_card_frost_task().is_none(), "one job at a time");
+        let read = finish_frost(&app);
+        app.handle_cover_card_frost_ready(read);
+        assert_eq!(frost_owner(&app), Some(a));
+        assert_eq!(frost_marks(&app), (true, true));
     }
 
     /// A job for a song skipped past clears the guard and takes nothing; the
@@ -2412,7 +2456,7 @@ mod card {
         playing_station(&mut app, "s", true);
         let pending = |app: &crate::Nokkvi| {
             let source = app.artwork.cover_card_frost_pending.as_ref();
-            source.map(|source| source.shape)
+            source.map(|(source, _)| source.shape)
         };
         assert!(app.cover_card_frost_task().is_some());
         assert_eq!(pending(&app), Some(CardShape::Tall));

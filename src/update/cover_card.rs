@@ -134,16 +134,27 @@ fn frost_work(held: Option<&CoverCardFrost>, best: &CoverCardFrostSource) -> Fro
     }
 }
 
-/// Make what `work` asks of `cover`.
+/// Make what `work` asks of `cover`, decoded from the job's start at
+/// `started` (the log line is the job's whole cost).
 fn make_frost(
     cover: &image::DynamicImage,
     shape: CardShape,
     ink: Color,
     work: FrostWork,
+    started: Instant,
 ) -> (Option<Handle>, Handle) {
     let ground = (work != FrostWork::Tile)
         .then(|| cover_frost::ground(cover, shape, ink, frost_toward(cover, ink)));
-    (ground, cover_frost::tile(cover, shape))
+    let tile = cover_frost::tile(cover, shape);
+    tracing::debug!(
+        width = cover.width(),
+        height = cover.height(),
+        ?work,
+        ?shape,
+        took = ?started.elapsed(),
+        "Now Playing card: frosted a cover"
+    );
+    (ground, tile)
 }
 
 impl Nokkvi {
@@ -243,7 +254,12 @@ impl Nokkvi {
             shape: self.cover_card_shape(),
             owner: cover.owner,
         };
-        if self.artwork.cover_card_frost_pending.as_ref() == Some(&source) {
+        if self
+            .artwork
+            .cover_card_frost_pending
+            .as_ref()
+            .is_some_and(|(pending, _)| *pending == source)
+        {
             return None;
         }
         let work = frost_work(self.artwork.cover_card_frost.as_ref(), &source);
@@ -254,12 +270,14 @@ impl Nokkvi {
         let job = cover_job(
             handle,
             move |bytes| {
+                let started = Instant::now();
                 let cover = image::load_from_memory(bytes).ok()?;
-                Some(make_frost(&cover, shape, ink, work))
+                Some(make_frost(&cover, shape, ink, work, started))
             },
             move |width, height, pixels| {
+                let started = Instant::now();
                 let cover = image::RgbaImage::from_raw(width, height, pixels.to_vec())?;
-                Some(make_frost(&cover.into(), shape, ink, work))
+                Some(make_frost(&cover.into(), shape, ink, work, started))
             },
         );
         let Some(job) = job else {
@@ -268,10 +286,12 @@ impl Nokkvi {
                 source,
                 ground: None,
                 tile: None,
+                tile_only: false,
             });
             return None;
         };
-        self.artwork.cover_card_frost_pending = Some(source.clone());
+        let tile_only = work == FrostWork::Tile;
+        self.artwork.cover_card_frost_pending = Some((source.clone(), tile_only));
         Some(Task::perform(
             async move { tokio::task::spawn_blocking(job).await.ok().flatten() },
             move |made| {
@@ -281,6 +301,7 @@ impl Nokkvi {
                         source,
                         ground,
                         tile,
+                        tile_only,
                     },
                 )))
             },
@@ -341,9 +362,12 @@ impl Nokkvi {
     /// colour in force and the card's shape. A new cover fades in over the one before it;
     /// another reading of the cover on screen changes its pictures in place,
     /// keeps the ground it has where only a sharper source came, and never
-    /// puts a thumbnail back over the full-size cover.
+    /// puts a thumbnail back over the full-size cover. A small cover made
+    /// alone lands only where the slot still holds the ground it was made to
+    /// go with.
     pub(crate) fn handle_cover_card_frost_ready(&mut self, read: CoverCardFrostRead) {
-        if self.artwork.cover_card_frost_pending.as_ref() == Some(&read.source) {
+        let job = (read.source.clone(), read.tile_only);
+        if self.artwork.cover_card_frost_pending.as_ref() == Some(&job) {
             self.artwork.cover_card_frost_pending = None;
         }
         if self.playing_cover().map(|c| c.owner).as_ref() != Some(&read.source.owner)
@@ -356,6 +380,7 @@ impl Nokkvi {
             source,
             ground,
             tile,
+            tile_only,
         } = read;
         let held = self.artwork.cover_card_frost.take();
         let frost = match held {
@@ -365,8 +390,12 @@ impl Nokkvi {
                     .as_ref()
                     .is_some_and(|s| s.owner == source.owner) =>
             {
-                match frost_work(Some(&held), &source) {
+                Some(match frost_work(Some(&held), &source) {
                     FrostWork::Nothing => held,
+                    // The slot needs a ground this job did not make (another
+                    // shape or text colour, a changed cover): the next tick
+                    // asks for both.
+                    FrostWork::Both if tile_only => held,
                     work @ (FrostWork::Tile | FrostWork::Both) => {
                         let (had_ground, had_tile) = held
                             .pictures
@@ -382,16 +411,20 @@ impl Nokkvi {
                             ..held
                         }
                     }
-                }
+                })
             }
-            before => CoverCardFrost {
+            // Another cover's slot: a small cover alone has no ground to come
+            // in with, and stored with no pictures it would read as a cover
+            // that did not decode.
+            before if tile_only => before,
+            before => Some(CoverCardFrost {
                 source: Some(source),
                 pictures: pictures(ground, tile),
                 under: before.and_then(|frost| frost.pictures),
                 arrived: Instant::now(),
-            },
+            }),
         };
-        self.artwork.cover_card_frost = Some(frost);
+        self.artwork.cover_card_frost = frost;
     }
 
     /// What the Frosted card draws at `now`: the slot's cover, fading in over

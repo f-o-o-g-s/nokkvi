@@ -602,8 +602,9 @@ pub struct ArtworkState {
     /// The Now Playing card's Frosted pictures: the cover it last drew, kept
     /// until the playing one's are made. Single slot (`update/cover_card.rs`).
     pub cover_card_frost: Option<CoverCardFrost>,
-    /// In-flight guard for the Frosted job.
-    pub cover_card_frost_pending: Option<CoverCardFrostSource>,
+    /// In-flight guard for the Frosted job: its source, and whether it makes
+    /// the small cover alone ([`CoverCardFrostRead::tile_only`]).
+    pub cover_card_frost_pending: Option<(CoverCardFrostSource, bool)>,
     /// How many ticks the slot has held another cover than the playing one:
     /// past `ACCENT_HOLD_TICKS` no cover is coming, and the old one goes.
     pub cover_card_frost_stale: u8,
@@ -640,6 +641,10 @@ pub struct CoverCardFrostRead {
     pub ground: Option<image::Handle>,
     /// The sharp small cover.
     pub tile: Option<image::Handle>,
+    /// The job made the small cover alone, for a slot that holds this
+    /// cover's ground already: with no ground of its own, it is no use to a
+    /// slot that has moved on (another cover, shape or text colour).
+    pub tile_only: bool,
 }
 
 /// The cover the Frosted card draws. See [`ArtworkState::cover_card_frost`].
