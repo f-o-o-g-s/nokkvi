@@ -2590,6 +2590,37 @@ mod card {
         ));
     }
 
+    /// Settings lists Card Surface while the layout holds a card pane with
+    /// Over the Cover off, also when the layout changes with Settings open.
+    #[test]
+    fn settings_lists_the_card_surface_for_a_card_pane() {
+        use crate::views::settings::items::SettingsEntry;
+        let listed = |app: &crate::Nokkvi| {
+            app.settings_page.cached_entries.iter().any(|entry| {
+                matches!(entry, SettingsEntry::Item(row)
+                    if row.key.as_ref() == "general.player_bar_card_surface")
+            })
+        };
+        let _guard = BarGuard::take();
+        let mut app = card_app(View::Settings, "col(70, main, queue)", false);
+        app.screen = crate::Screen::Home;
+        app.settings_page.active_category = crate::views::settings::SettingsTab::Interface;
+        app.settings_page.config_dirty = true;
+        app.refresh_settings_entries_if_dirty();
+        let _ = app.settle_pane_layout();
+        assert!(!listed(&app), "no card in the layout");
+        for (spec, shown) in [
+            ("col(70, main, now-playing-card)", true),
+            ("col(70, main, queue)", false),
+            ("col(70, main, tabs(*queue, now-playing-card))", true),
+        ] {
+            let layout = nokkvi_data::types::pane_layout::PaneLayout::parse(spec).expect(spec);
+            app.layout.set_layout(&layout);
+            let _ = app.settle_pane_layout();
+            assert_eq!(listed(&app), shown, "{spec}");
+        }
+    }
+
     /// Floating, the card sits at the bottom centre of the content column,
     /// out of sight until the catch strip brings it up.
     #[test]

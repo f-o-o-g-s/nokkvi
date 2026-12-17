@@ -4063,6 +4063,13 @@ impl Nokkvi {
             self.layout.dragging = None;
             self.layout.carrying = None;
         }
+        // Settings lists Card Surface for a Now Playing Card pane.
+        let holds_card = self.layout.pane_of(PanelKind::NowPlayingCard).is_some();
+        if holds_card != self.layout.held_card {
+            self.layout.held_card = holds_card;
+            self.settings_page.config_dirty = true;
+            self.refresh_settings_entries_if_dirty();
+        }
         // What came on screen since the last message loads, and a list that
         // left stops, whichever route did it: one comparison against the
         // record, so no route needs a snapshot of its own (a pane kept

@@ -392,27 +392,32 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
     // Over the Cover's own rows sit right under its toggle and show only
     // while it is on: what it draws over the cover, then, for the Card style
     // only, what the card is drawn on and where it sits, then whether it
-    // hides when idle (both styles). Taken unconditionally and pushed conditionally
+    // hides when idle (both styles). A Now Playing Card pane draws on the
+    // Card Surface with none of that on, so that row shows for one too. Taken unconditionally and pushed conditionally
     // (`MacroRows::finish`). Reads `data` rather than `Nokkvi.settings`, so
     // the gate is deterministic in tests.
     let over_cover_style_row = macro_rows.take("general.player_bar_over_cover_style");
     let card_surface_row = macro_rows.take("general.player_bar_card_surface");
     let card_position_row = macro_rows.take("general.player_bar_card_position");
     let auto_hide_row = macro_rows.take("general.player_bar_over_cover_auto_hide");
-    if data.player_bar_over_cover {
+    let over = data.player_bar_over_cover;
+    if over || data.layout_holds_card {
         let insert_at = items
             .iter()
             .position(|e| {
                 matches!(e, SettingsEntry::Item(it) if it.key.as_ref() == "general.player_bar_over_cover")
             })
             .map_or(items.len(), |pos| pos + 1);
-        let card = OverCoverStyle::from_label(data.player_bar_over_cover_style.as_ref())
-            == OverCoverStyle::Card;
-        let rows = std::iter::once(over_cover_style_row)
-            .chain(card.then_some(card_surface_row))
-            .chain(card.then_some(card_position_row))
-            .chain(std::iter::once(auto_hide_row));
-        items.splice(insert_at..insert_at, rows);
+        let card = over
+            && OverCoverStyle::from_label(data.player_bar_over_cover_style.as_ref())
+                == OverCoverStyle::Card;
+        let rows = [
+            over.then_some(over_cover_style_row),
+            (card || data.layout_holds_card).then_some(card_surface_row),
+            card.then_some(card_position_row),
+            over.then_some(auto_hide_row),
+        ];
+        items.splice(insert_at..insert_at, rows.into_iter().flatten());
     }
 
     // Stretched-only knob: image fit applies only when the column is
@@ -844,6 +849,30 @@ mod tests {
         assert!(key_pos(&bar, SURFACE).is_none(), "Bar: no surface row");
         assert!(key_pos(&bar, POSITION).is_none(), "Bar: no position row");
         assert_eq!(key_pos(&bar, AUTO_HIDE), Some(over + 2), "both styles hide");
+
+        // A Now Playing Card pane draws on the Card Surface whatever Over
+        // the Cover says, so the row is there for it, and only that row.
+        let pane = build_interface_items(&InterfaceSettingsData {
+            layout_holds_card: true,
+            ..Default::default()
+        });
+        let over = key_pos(&pane, "general.player_bar_over_cover").expect("Over the Cover");
+        assert_eq!(key_pos(&pane, SURFACE), Some(over + 1));
+        for gone in [STYLE, POSITION, AUTO_HIDE] {
+            assert!(key_pos(&pane, gone).is_none(), "{gone}");
+        }
+        let pane_and_bar = build_interface_items(&InterfaceSettingsData {
+            player_bar_over_cover: true,
+            player_bar_over_cover_style: OverCoverStyle::Bar.as_label().into(),
+            layout_holds_card: true,
+            ..Default::default()
+        });
+        let over = key_pos(&pane_and_bar, "general.player_bar_over_cover").expect("the toggle");
+        assert_eq!(key_pos(&pane_and_bar, SURFACE), Some(over + 2));
+        assert!(
+            key_pos(&pane_and_bar, POSITION).is_none(),
+            "no card on a cover"
+        );
     }
 
     /// The ToggleSet appears ONLY in MiniPlayer mode.

@@ -334,6 +334,9 @@ pub(crate) struct LayoutState {
     /// change is the edge that loads for the new subject. Not part of the
     /// layout.
     pub art_subject: Option<ArtSubject>,
+    /// Whether the panes held a Now Playing Card at the last settle: Settings
+    /// lists its Card Surface while they do.
+    pub held_card: bool,
     /// Whether this app last told the bars that a pane draws the metadata
     /// strip (`theme::strip_in_pane`, `Nokkvi::sync_strip_host`). Not part
     /// of the layout: it is what was said, kept across a layout taken back.
@@ -410,6 +413,7 @@ impl Default for LayoutState {
             saved_spec: String::new(),
             superseded: None,
             art_subject: None,
+            held_card: false,
             strip_drawn: false,
             seek_drawn: false,
             bar_lifted: false,

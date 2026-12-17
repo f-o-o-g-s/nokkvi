@@ -984,6 +984,7 @@ mod tests {
             player_bar_card_surface: "Tinted".into(),
             player_bar_card_position: "Bottom".into(),
             player_bar_over_cover_auto_hide: true,
+            layout_holds_card: false,
             lock_pane_sizes: false,
             nav_menu_at_end: false,
             scrollbar_visibility: "Always".into(),

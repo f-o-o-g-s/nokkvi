@@ -73,6 +73,10 @@ impl Nokkvi {
             player_bar_card_surface: self.settings.player_bar_card_surface.as_label().into(),
             player_bar_card_position: self.settings.player_bar_card_position.as_label().into(),
             player_bar_over_cover_auto_hide: self.settings.player_bar_over_cover_auto_hide,
+            layout_holds_card: self
+                .layout
+                .pane_of(nokkvi_data::types::pane_layout::PanelKind::NowPlayingCard)
+                .is_some(),
             lock_pane_sizes: self.settings.lock_pane_sizes,
             nav_menu_at_end: self.settings.nav_menu_at_end,
             scrollbar_visibility: crate::theme::scrollbar_visibility().as_label().into(),

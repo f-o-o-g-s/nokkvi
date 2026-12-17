@@ -153,6 +153,9 @@ pub struct InterfaceSettingsData {
     pub player_bar_card_position: Cow<'static, str>,
     /// Over the Cover's Auto-Hide toggle.
     pub player_bar_over_cover_auto_hide: bool,
+    /// The pane layout holds a Now Playing Card pane, which draws on the Card
+    /// Surface with Over the Cover off too. No setting: which rows show.
+    pub layout_holds_card: bool,
     /// Lock Pane Sizes toggle.
     pub lock_pane_sizes: bool,
     /// App Menu Button at End toggle.
@@ -232,6 +235,8 @@ impl InterfaceSettingsData {
             player_bar_card_surface: live.player_bar_card_surface.as_label().into(),
             player_bar_card_position: live.player_bar_card_position.as_label().into(),
             player_bar_over_cover_auto_hide: live.player_bar_over_cover_auto_hide,
+            // The app's panes know; the settings hold only a layout's text.
+            layout_holds_card: false,
             lock_pane_sizes: live.lock_pane_sizes,
             nav_menu_at_end: live.nav_menu_at_end,
             scrollbar_visibility: live.scrollbar_visibility.as_label().into(),
@@ -296,6 +301,7 @@ impl Default for InterfaceSettingsData {
             player_bar_card_surface: Cow::Borrowed("test-default"),
             player_bar_card_position: Cow::Borrowed("test-default"),
             player_bar_over_cover_auto_hide: true,
+            layout_holds_card: false,
             lock_pane_sizes: false,
             nav_menu_at_end: false,
             scrollbar_visibility: Cow::Borrowed("test-default"),
