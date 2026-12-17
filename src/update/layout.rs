@@ -476,12 +476,17 @@ impl Nokkvi {
     /// (the pane's title bar, the bars' handles).
     fn pane_min_size(&self, pane: Pane, editor: bool) -> Size {
         let shown = self.layout.grid.get(pane).copied();
-        let (region, body) = self
+        let held = self
             .layout
             .tabs(pane)
             .map(<[PanelKind]>::to_vec)
             .or_else(|| shown.map(|kind| vec![kind]))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // The card is wider than any other panel's least: counted behind a
+        // tab too, as the heights are, or bringing its tab up could push the
+        // panes past the window.
+        let card = held.contains(&PanelKind::NowPlayingCard);
+        let (region, body) = held
             .into_iter()
             .map(|kind| self.panel_min_heights(kind))
             .fold((0.0_f32, 0.0_f32), |most, each| {
@@ -507,7 +512,7 @@ impl Nokkvi {
         } else {
             0.0
         };
-        let width = if shown == Some(PanelKind::NowPlayingCard) && !self.grid_bar_lifted() {
+        let width = if card && !self.grid_bar_lifted() {
             crate::widgets::cover_card::PANE_MIN_CARD.width
         } else {
             PANE_MIN_SIZE

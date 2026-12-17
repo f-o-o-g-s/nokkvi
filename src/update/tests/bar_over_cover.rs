@@ -2606,6 +2606,36 @@ mod card {
         }
     }
 
+    /// A card behind a tab keeps its pane as wide as it needs, as the
+    /// heights take the tallest tab: bringing the card's tab up (a click,
+    /// Ctrl+Tab) never pushes the panes past the window, where they stop
+    /// being drawn and the tab strip with them.
+    #[test]
+    fn a_card_behind_a_tab_keeps_its_panes_width() {
+        let _guard = BarGuard::take();
+        let mut app = card_app(
+            View::Albums,
+            "row(50, main, tabs(*lyrics, now-playing-card))",
+            false,
+        );
+        let pane = app
+            .layout
+            .pane_of(PanelKind::NowPlayingCard)
+            .expect("a pane");
+        let mut fitted = 0;
+        for width in (300..=640).step_by(4) {
+            let _ = app.handle_window_resized(width as f32, 800.0);
+            let _ = app.layout.show_tab(pane, PanelKind::Lyrics);
+            if !app.layout_fits() {
+                continue;
+            }
+            fitted += 1;
+            assert!(app.layout.show_tab(pane, PanelKind::NowPlayingCard));
+            assert!(app.layout_fits(), "the card's tab up at {width} px");
+        }
+        assert!(fitted > 0, "some width fits");
+    }
+
     /// The song's menu opened on a card in a pane stays open: the settle
     /// closes it only where no card is drawn.
     #[test]
