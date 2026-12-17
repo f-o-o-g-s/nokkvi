@@ -1851,7 +1851,10 @@ mod card {
     use crate::{
         app_message::{CrossPaneDragMessage, Message, OpenMenu},
         state::{HIDE_DELAY, SLIDE_DURATION},
-        update::bar_over_cover::{CARD_MIN_COVER_WIDTH, CardPlace, LEAVE_DELAY, TOAST_BAND, tick},
+        update::{
+            bar_over_cover::{CARD_MIN_COVER_WIDTH, CardPlace, LEAVE_DELAY, TOAST_BAND, tick},
+            cover_card::GROUND_FADE,
+        },
         widgets::cover_card::card_rect,
     };
 
@@ -2227,7 +2230,8 @@ mod card {
         app.artwork
             .cover_card_frost
             .as_ref()
-            .map(|frost| frost.source.owner.clone())
+            .and_then(|frost| frost.source.as_ref())
+            .map(|source| source.owner.clone())
     }
 
     /// The thumbnail's pictures go up first; the full-size cover landing
@@ -2321,8 +2325,56 @@ mod card {
             assert!(app.cover_card_frost_task().is_none(), "nothing cached");
         }
         assert_eq!(frost_owner(&app), Some(a));
+        assert!(!app.cover_card_fading(Instant::now() + GROUND_FADE));
         let _ = app.cover_card_frost_task();
         assert_eq!(frost_owner(&app), None);
+        // It fades out to the glyph as it faded in, and is then gone.
+        let now = Instant::now();
+        assert!(app.cover_card_fading(now));
+        let leaving = app.cover_card_frosted_cover(now);
+        assert!(leaving.under.is_some() && leaving.over.is_none());
+        let gone = app.cover_card_frosted_cover(now + GROUND_FADE);
+        assert!(gone.under.is_none() && gone.over.is_none());
+        assert!(!app.cover_card_fading(now + GROUND_FADE));
+
+        // Back to the song it was made for: made again, not taken for a cover
+        // with no picture in it.
+        playing_station(&mut app, "a", true);
+        assert!(app.cover_card_frost_task().is_some());
+    }
+
+    /// A song that changed while the card drew no frost (another surface, the
+    /// bar docked) leaves none of the last song's behind: coming back to
+    /// Frosted never shows that cover beside the new title.
+    #[test]
+    fn coming_back_to_frosted_never_shows_the_last_songs_cover() {
+        let _guard = BarGuard::take();
+        type Leave = fn(&mut crate::Nokkvi, bool);
+        let ways: [Leave; 2] = [
+            |app, away| {
+                app.settings.player_bar_card_surface = if away {
+                    CoverCardSurface::Theme
+                } else {
+                    CoverCardSurface::Frosted
+                };
+            },
+            |app, away| app.settings.player_bar_over_cover = !away,
+        ];
+        for leave in ways {
+            let mut app = frosted(NOW_PLAYING_BESIDE);
+            let a = playing_station(&mut app, "a", true);
+            let _ = app.cover_card_frost_task();
+            let read = finish_frost(&app);
+            app.handle_cover_card_frost_ready(read);
+            leave(&mut app, true);
+            let _ = app.cover_card_ground_task();
+            assert_eq!(frost_owner(&app), Some(a), "the same song: kept");
+            playing_station(&mut app, "b", true);
+            let _ = app.cover_card_ground_task();
+            leave(&mut app, false);
+            let drawn = app.cover_card_frosted_cover(Instant::now());
+            assert!(drawn.under.is_none() && drawn.over.is_none());
+        }
     }
 
     /// The ground is dimmed for one text colour: a theme with another makes
@@ -2336,8 +2388,9 @@ mod card {
         let mut read = finish_frost(&app);
         app.handle_cover_card_frost_ready(read.clone());
         assert!(app.cover_card_frost_task().is_none());
-        if let Some(frost) = &mut app.artwork.cover_card_frost {
-            frost.source.ink = iced::Color::from_rgb(0.5, 0.1, 0.9);
+        let source = app.artwork.cover_card_frost.as_mut();
+        if let Some(source) = source.and_then(|frost| frost.source.as_mut()) {
+            source.ink = iced::Color::from_rgb(0.5, 0.1, 0.9);
         }
         assert!(app.cover_card_frost_task().is_some(), "another text colour");
 

@@ -644,8 +644,9 @@ pub struct CoverCardFrostRead {
 #[derive(Debug, Clone)]
 pub struct CoverCardFrost {
     /// What the small cover was made from (a sharper source of the same
-    /// cover replaces that picture alone).
-    pub source: CoverCardFrostSource,
+    /// cover replaces that picture alone). `None` once the last cover was let
+    /// go with no new one to follow it.
+    pub source: Option<CoverCardFrostSource>,
     /// `None` when the cover did not decode (negative cache for its source).
     pub pictures: Option<crate::widgets::cover_frost::CardPictures>,
     /// The cover drawn before this one, under it while it fades in.

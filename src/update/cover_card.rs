@@ -115,11 +115,12 @@ enum FrostWork {
 /// What `best`, the playing cover's best cached source, still has to give
 /// over what the slot `held` was made from.
 fn frost_work(held: Option<&CoverCardFrost>, best: &CoverCardFrostSource) -> FrostWork {
-    let Some(frost) = held.filter(|f| f.source.owner == best.owner && f.source.ink == best.ink)
+    let Some((frost, held)) = held
+        .and_then(|frost| Some((frost, frost.source.as_ref()?)))
+        .filter(|(_, held)| held.owner == best.owner && held.ink == best.ink)
     else {
         return FrostWork::Both;
     };
-    let held = &frost.source;
     let new_cover = matches!((held.mini, best.mini), (Some(was), Some(now)) if was != now);
     if new_cover {
         FrostWork::Both
@@ -173,6 +174,9 @@ impl Nokkvi {
     /// The card's work for this tick: whatever its surface still needs of the
     /// playing cover.
     pub(crate) fn cover_card_ground_task(&mut self) -> Task<Message> {
+        if !self.cover_card_frosted() {
+            self.forget_another_songs_frost();
+        }
         match self.settings.player_bar_card_surface {
             CoverCardSurface::Tinted => self.cover_card_tint_task().unwrap_or_else(Task::none),
             CoverCardSurface::Frosted => {
@@ -268,24 +272,52 @@ impl Nokkvi {
         ))
     }
 
-    /// Let the last cover's pictures go once the playing one has none for
-    /// [`ACCENT_HOLD_TICKS`]: a cover takes a moment to arrive, but a song
-    /// without one must not keep the last song's.
-    fn drop_a_stale_frost(&mut self) {
-        let playing = self.playing_cover().map(|cover| cover.owner);
-        let artwork = &mut self.artwork;
-        let stale = artwork
+    /// Whether the slot holds another cover than the playing one.
+    fn frost_is_another_covers(&self) -> bool {
+        let source = self
+            .artwork
             .cover_card_frost
             .as_ref()
-            .is_some_and(|frost| Some(&frost.source.owner) != playing.as_ref());
-        if !stale {
-            artwork.cover_card_frost_stale = 0;
+            .and_then(|frost| frost.source.as_ref());
+        source.is_some_and(|source| {
+            self.playing_cover()
+                .is_none_or(|cover| cover.owner != source.owner)
+        })
+    }
+
+    /// Let the last cover's pictures go once the playing one has none for
+    /// [`ACCENT_HOLD_TICKS`]: a cover takes a moment to arrive, but a song
+    /// without one must not keep the last song's. They fade out to the glyph
+    /// that stands in for them.
+    fn drop_a_stale_frost(&mut self) {
+        if !self.frost_is_another_covers() {
+            self.artwork.cover_card_frost_stale = 0;
             return;
         }
-        artwork.cover_card_frost_stale = artwork.cover_card_frost_stale.saturating_add(1);
-        if artwork.cover_card_frost_stale > ACCENT_HOLD_TICKS {
-            artwork.cover_card_frost = None;
-            artwork.cover_card_frost_stale = 0;
+        let ticks = self.artwork.cover_card_frost_stale.saturating_add(1);
+        if ticks <= ACCENT_HOLD_TICKS {
+            self.artwork.cover_card_frost_stale = ticks;
+            return;
+        }
+        self.artwork.cover_card_frost_stale = 0;
+        if let Some(frost) = &mut self.artwork.cover_card_frost {
+            *frost = CoverCardFrost {
+                source: None,
+                under: frost.pictures.take(),
+                pictures: None,
+                arrived: Instant::now(),
+            };
+        }
+    }
+
+    /// Drop the slot at a song change while no Frosted card is drawn, which
+    /// makes no pictures for the new song: the card coming back to Frosted
+    /// (another surface picked, the bar lifted again) would show the old
+    /// song's cover beside the new title until its own was made.
+    fn forget_another_songs_frost(&mut self) {
+        if self.frost_is_another_covers() {
+            self.artwork.cover_card_frost = None;
+            self.artwork.cover_card_frost_stale = 0;
         }
     }
 
@@ -311,7 +343,12 @@ impl Nokkvi {
         } = read;
         let held = self.artwork.cover_card_frost.take();
         let frost = match held {
-            Some(held) if held.source.owner == source.owner => {
+            Some(held)
+                if held
+                    .source
+                    .as_ref()
+                    .is_some_and(|s| s.owner == source.owner) =>
+            {
                 match frost_work(Some(&held), &source) {
                     FrostWork::Nothing => held,
                     work @ (FrostWork::Tile | FrostWork::Both) => {
@@ -324,7 +361,7 @@ impl Nokkvi {
                             ground.or(had_ground)
                         };
                         CoverCardFrost {
-                            source,
+                            source: Some(source),
                             pictures: pictures(ground, tile.or(had_tile)),
                             ..held
                         }
@@ -332,7 +369,7 @@ impl Nokkvi {
                 }
             }
             before => CoverCardFrost {
-                source,
+                source: Some(source),
                 pictures: pictures(ground, tile),
                 under: before.and_then(|frost| frost.pictures),
                 arrived: Instant::now(),
