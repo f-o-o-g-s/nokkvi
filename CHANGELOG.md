@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 - Over a Browsing Art pane following a library view, a Frosted card still draws the playing cover.
 - A new Now Playing Card panel puts the card in a pane of its own, in place of the player bar.
 - The Now Playing Card panel grows with its pane, like the Player Bar panel.
+- The Now Playing Card panel keeps the same small gap from its pane's edges as the rows in a list.
 - In a tall or narrow pane with room for it, a Frosted card puts its cover above the controls.
 - A layout holds the Player Bar panel or the Now Playing Card panel, never both.
 - With Over the Cover on and a cover in the layout, the Now Playing Card panel steps aside for the controls on the cover.

@@ -390,18 +390,34 @@ fn card_size(cover: Size, surface: CoverCardSurface) -> Size {
     Size::new(body.width, body.m.height(body.padding))
 }
 
+/// The space a card pane leaves between its edges and the card, on every
+/// side: the slot list's row cards' inset, so the card reads as one more card
+/// beside or under the rows, never as a slab against the window's edges.
+pub(crate) const PANE_MARGIN: f32 = widgets::slot_list::SLOT_CARD_INSET;
+
 /// The least pane the card takes as a panel of its own: the compact rows in
 /// the tight padding, as wide as the card on the narrowest cover it sits on
-/// (`CARD_MIN_COVER_WIDTH`).
-pub(crate) const PANE_MIN_CARD: Size = Size::new(228.0, 132.0);
+/// (`CARD_MIN_COVER_WIDTH`), and [`PANE_MARGIN`] around them.
+pub(crate) const PANE_MIN_CARD: Size =
+    Size::new(228.0 + 2.0 * PANE_MARGIN, 132.0 + 2.0 * PANE_MARGIN);
+
+/// What a `pane` leaves the card inside its [`PANE_MARGIN`].
+fn inside_margin(pane: Size) -> Size {
+    Size::new(
+        (pane.width - 2.0 * PANE_MARGIN).max(0.0),
+        (pane.height - 2.0 * PANE_MARGIN).max(0.0),
+    )
+}
 
 /// The card as a `pane`'s own panel: the room it is fitted to there, at its
 /// own size, and how many times that size it is drawn. It is drawn as large
 /// as the pane has room for with every control and, on Frosted, the small
 /// cover: every size on the card is a constant, so in a big pane it would be
 /// small print in the middle (as the player bar in its pane,
-/// `player_bar::pane_scale`).
+/// `player_bar::pane_scale`). The card takes the pane inside its
+/// [`PANE_MARGIN`]; the caller draws it there.
 pub(crate) fn in_pane(pane: Size, surface: CoverCardSurface) -> (CardRoom, f32) {
+    let pane = inside_margin(pane);
     let drawn = |whole: Size, stacked: bool| {
         let scale = (pane.width / whole.width).min(pane.height / whole.height);
         let scale = if scale.is_finite() {
@@ -438,9 +454,9 @@ pub(crate) fn in_pane(pane: Size, surface: CoverCardSurface) -> (CardRoom, f32) 
 pub(crate) fn rows_in_pane(pane: Size, surface: CoverCardSurface) -> (f32, f32) {
     let (room, scale) = in_pane(pane, surface);
     let body = card_body(room, surface);
-    let group_top = ((pane.height / scale - body.group_height()) / 2.0).max(0.0);
+    let group_top = ((inside_margin(pane).height / scale - body.group_height()) / 2.0).max(0.0);
     (
-        (group_top + body.above_the_rows()) * scale,
+        PANE_MARGIN + (group_top + body.above_the_rows()) * scale,
         body.m.rows_height() * scale,
     )
 }
@@ -1674,14 +1690,24 @@ mod tests {
         let rounded = crate::theme::rounded_mode();
         crate::theme::set_rounded_mode(nokkvi_data::types::player_settings::RoundedMode::On);
         for surface in [CoverCardSurface::Tinted, CoverCardSurface::Frosted] {
-            for width in (228..1900).step_by(7) {
-                for height in [132.0, 158.0, 172.0, 300.0, 420.0, 600.0, 900.0, 1400.0] {
+            for width in (PANE_MIN_CARD.width as u32..1900).step_by(7) {
+                for height in [
+                    PANE_MIN_CARD.height,
+                    158.0,
+                    172.0,
+                    300.0,
+                    420.0,
+                    600.0,
+                    900.0,
+                    1400.0,
+                ] {
                     let pane = Size::new(width as f32, height);
                     let (room, scale) = in_pane(pane, surface);
                     assert!((1.0..=2.0).contains(&scale));
                     let own = room.size();
-                    assert!((own.width * scale - pane.width).abs() < 0.01);
-                    assert!((own.height * scale - pane.height).abs() < 0.01);
+                    let inside = inside_margin(pane);
+                    assert!((own.width * scale - inside.width).abs() < 0.01);
+                    assert!((own.height * scale - inside.height).abs() < 0.01);
                     let body = card_body(room, surface);
                     assert_eq!(body.width, own.width, "{surface} in {pane:?}");
                     let group = body.group_height();
@@ -1718,13 +1744,45 @@ mod tests {
         assert_eq!(narrower.slider, None);
         assert_eq!(
             PANE_MIN_CARD.height,
-            Metrics::compact().height(TIGHT_PADDING)
+            Metrics::compact().height(TIGHT_PADDING) + 2.0 * PANE_MARGIN
         );
         assert_eq!(
             PANE_MIN_CARD.width,
-            card_size(square(260.0), TINTED).width,
-            "the card on the narrowest cover"
+            card_size(square(260.0), TINTED).width + 2.0 * PANE_MARGIN,
+            "the card on the narrowest cover, and the margin"
         );
+    }
+
+    /// A card pane leaves the slot list's row inset around the card on every
+    /// side (the owner, 2026-12-17: a card hugging the window's edges over
+    /// the Queue "looks funny" beside its inset rows), in either corner mode,
+    /// and the rows it reports for the toasts sit inside that margin.
+    #[test]
+    fn a_card_pane_leaves_the_rows_inset_around_the_card() {
+        assert_eq!(PANE_MARGIN, widgets::slot_list::SLOT_CARD_INSET);
+        for surface in [TINTED, CoverCardSurface::Frosted, CoverCardSurface::Theme] {
+            for pane in [
+                Size::new(587.0, 158.0),
+                Size::new(1587.0, 300.0),
+                Size::new(346.0, 668.0),
+            ] {
+                let (room, scale) = in_pane(pane, surface);
+                let drawn = room.size() * scale;
+                assert!(
+                    (pane.width - drawn.width - 2.0 * PANE_MARGIN).abs() < 0.01,
+                    "{surface} {pane:?}"
+                );
+                assert!(
+                    (pane.height - drawn.height - 2.0 * PANE_MARGIN).abs() < 0.01,
+                    "{surface} {pane:?}"
+                );
+                let (top, height) = rows_in_pane(pane, surface);
+                assert!(
+                    top >= PANE_MARGIN && top + height <= pane.height - PANE_MARGIN,
+                    "{surface} {pane:?}"
+                );
+            }
+        }
     }
 
     /// A tall pane stacks the Frosted card: the cover above the rows, as wide
@@ -1740,16 +1798,22 @@ mod tests {
         // The owner's window split in four: the tall pane was an empty strip
         // of frost with the rows in its middle.
         let tall = body(346.0, 668.0);
-        assert_eq!(tall.tile, Some(Tile::above(346.0 - 2.0 * TIGHT_PADDING)));
+        let inside = inside_margin(Size::new(346.0, 420.0)).width;
+        assert_eq!(tall.tile, Some(Tile::above(inside - 2.0 * TIGHT_PADDING)));
         // Shorter: the cover takes what the rows leave.
         let squat = body(420.0, 420.0);
-        let side = 420.0 - 2.0 * PADDING - TILE_GAP - squat.m.rows_height();
+        let inside = inside_margin(Size::new(420.0, 420.0)).height;
+        let side = inside - 2.0 * PADDING - TILE_GAP - squat.m.rows_height();
         assert_eq!(squat.tile, Some(Tile::above(side)));
         assert!(squat.slider.is_some(), "no control goes for the cover");
         // Too short for a cover as tall as the rows: today's card, cut.
         assert_eq!(body(346.0, 200.0).tile, None);
         // A card with every control and the cover beside them fits: wide.
-        for (width, height) in [(1200.0, 172.0), (700.0, 668.0), (550.0, 500.0)] {
+        for (width, height) in [
+            (1200.0, 172.0 + 2.0 * PANE_MARGIN),
+            (700.0, 668.0),
+            (PANE_FROSTED_FULL_WIDTH + 2.0 * PANE_MARGIN, 500.0),
+        ] {
             let tile = body(width, height).tile.expect("a small cover");
             assert!(!tile.above, "{width} x {height}");
         }
@@ -2132,7 +2196,7 @@ mod tests {
                 (card, room)
             };
             let frosted = CoverCardSurface::Frosted;
-            let wide = Size::new(600.0, 172.0);
+            let wide = Size::new(600.0, 172.0 + 2.0 * PANE_MARGIN);
             for (pane, surface) in [(Size::new(420.0, 420.0), frosted), (wide, TINTED)] {
                 let (mut before, room) = card(wide, frosted);
                 let mut tree = Tree::new(&before);

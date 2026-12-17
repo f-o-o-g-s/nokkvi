@@ -1073,6 +1073,10 @@ impl Nokkvi {
         // Over the Cover's Card style: the Now Playing card in the bar's
         // place (on its cover, or floating), under its own right-click menu.
         let card_place = self.cover_card_place();
+        let card_pane_body = card_place
+            .is_none()
+            .then(|| self.card_pane_body())
+            .flatten();
         let player_bar = match card_place {
             Some(place) => self.cover_card_with_menu(
                 self.cover_card(&player_bar_data, place)
@@ -1081,7 +1085,7 @@ impl Nokkvi {
             ),
             // ... or in a pane of its own, scaled up to it below as the bar
             // is in its pane.
-            None => match self.card_pane_body() {
+            None => match card_pane_body {
                 Some(body) => self.card_pane_with_menu(
                     self.card_in_pane(&player_bar_data, body)
                         .map(Message::PlayerBar)
@@ -1128,8 +1132,16 @@ impl Nokkvi {
                 // The player bar there is drawn as large as the pane has
                 // room for.
                 ChromePlace::Panel(_) => {
-                    panel_bar =
-                        Some(crate::widgets::scaled::Scaled::new(bar, player_bar_scale).boxed());
+                    let scaled = crate::widgets::scaled::Scaled::new(bar, player_bar_scale);
+                    // The card keeps the slot rows' inset from its pane's
+                    // edges (`in_pane` fits it inside that margin).
+                    panel_bar = Some(if card_pane_body.is_some() {
+                        container(scaled)
+                            .padding(crate::widgets::cover_card::PANE_MARGIN)
+                            .boxed()
+                    } else {
+                        scaled.boxed()
+                    });
                 }
             }
         }
