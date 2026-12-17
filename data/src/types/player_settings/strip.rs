@@ -108,6 +108,10 @@ define_labeled_enum! {
         /// light mode.
         #[default]
         Tinted { label: "Tinted", wire: "tinted" },
+        /// The whole cover squeezed to the card's shape, blurred and dimmed
+        /// as far as the card's text needs, with the sharp cover small beside
+        /// the controls.
+        Frosted { label: "Frosted", wire: "frosted" },
         /// The theme's own raised surface.
         Theme { label: "Theme", wire: "theme" },
     }
@@ -280,7 +284,7 @@ mod tests {
     fn the_over_the_cover_enums_list_their_choices_and_wire_strings() {
         assert_eq!(OverCoverStyle::LABELS, ["Card", "Bar"]);
         assert_eq!(OverCoverStyle::default(), OverCoverStyle::Card);
-        assert_eq!(CoverCardSurface::LABELS, ["Tinted", "Theme"]);
+        assert_eq!(CoverCardSurface::LABELS, ["Tinted", "Frosted", "Theme"]);
         assert_eq!(CoverCardSurface::default(), CoverCardSurface::Tinted);
         assert_eq!(CoverCardPosition::LABELS, ["Top", "Middle", "Bottom"]);
         assert_eq!(CoverCardPosition::default(), CoverCardPosition::Bottom);
@@ -293,7 +297,11 @@ mod tests {
             );
             assert_eq!(OverCoverStyle::from_label(style.as_label()), style);
         }
-        for surface in [CoverCardSurface::Tinted, CoverCardSurface::Theme] {
+        for surface in [
+            CoverCardSurface::Tinted,
+            CoverCardSurface::Frosted,
+            CoverCardSurface::Theme,
+        ] {
             let wire = serde_json::to_string(&surface).unwrap();
             assert_eq!(wire, format!("\"{surface}\""));
             assert_eq!(

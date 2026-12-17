@@ -1335,10 +1335,12 @@ impl Nokkvi {
         use nokkvi_data::types::player_settings::CoverCardSurface;
 
         use crate::widgets::cover_card::CardGround;
-        if self.settings.player_bar_card_surface == CoverCardSurface::Theme
-            || host.is_some_and(|host| !self.host_shows_playing_cover(host))
-        {
-            return CardGround::Theme;
+        match self.settings.player_bar_card_surface {
+            CoverCardSurface::Tinted
+                if host.is_none_or(|host| self.host_shows_playing_cover(host)) => {}
+            CoverCardSurface::Tinted | CoverCardSurface::Frosted | CoverCardSurface::Theme => {
+                return CardGround::Theme;
+            }
         }
         let light = crate::theme::is_light_mode();
         self.cover_card_tint().and_then(|t| t.tint).map_or(

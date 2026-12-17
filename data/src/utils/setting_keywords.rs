@@ -372,6 +372,10 @@ keyword_table! {
         ],
         "general.player_bar_card_surface" => &[
             "tint",
+            "frosted",
+            "blur",
+            "glass",
+            "small cover",
             "background",
             "card colour",
             "card color",

@@ -422,7 +422,8 @@ define_settings! {
                 category: "Player Bar",
                 subtitle: Some(
                     "Tinted: the cover's main colour, darkened under light text or lightened \
-                     under dark. Theme: the theme's own raised surface.",
+                     under dark. Frosted: the whole cover, blurred, with a small sharp copy of \
+                     it beside the controls. Theme: the theme's own raised surface.",
                 ),
                 options: CoverCardSurface::LABELS,
                 read_field: |d| d.player_bar_card_surface.as_ref(),
@@ -1569,6 +1570,20 @@ mod tests {
         assert_eq!(back.player_bar_card_surface, CoverCardSurface::Theme);
         assert_eq!(back.player_bar_card_position, CoverCardPosition::Middle);
         assert!(!back.player_bar_over_cover_auto_hide);
+
+        // Every surface reads back from its own word.
+        for (word, surface) in [
+            ("tinted", CoverCardSurface::Tinted),
+            ("frosted", CoverCardSurface::Frosted),
+            ("theme", CoverCardSurface::Theme),
+        ] {
+            let ts: TomlSettings =
+                toml::from_str(&format!("player_bar_card_surface = \"{word}\"\n"))
+                    .expect("parse [settings]");
+            let mut p = PersistedPlayerSettings::default();
+            apply_toml_interface_tab(&ts, &mut p);
+            assert_eq!(p.player_bar_card_surface, surface, "{word}");
+        }
     }
 
     /// Player Bar Above is the shipped metadata strip: the Mini Player's

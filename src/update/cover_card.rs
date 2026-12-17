@@ -84,11 +84,12 @@ impl Nokkvi {
     /// where it read this cover, else a read of the mini (which decodes
     /// fastest; either size carries the same colour).
     pub(crate) fn cover_card_tint_task(&mut self) -> Option<Task<Message>> {
-        if !self.cover_card_style()
-            || !self.layout.bar_lifted
-            || self.settings.player_bar_card_surface == CoverCardSurface::Theme
-        {
+        if !self.cover_card_style() || !self.layout.bar_lifted {
             return None;
+        }
+        match self.settings.player_bar_card_surface {
+            CoverCardSurface::Tinted => {}
+            CoverCardSurface::Frosted | CoverCardSurface::Theme => return None,
         }
         let cover = self.playing_cover()?;
         let preferred = cover.mini.or(cover.large)?;
@@ -210,11 +211,16 @@ impl Nokkvi {
 
     /// The card's ground is fading in (a frame demand while it does).
     pub(crate) fn cover_card_fading(&self, now: Instant) -> bool {
-        self.cover_card_style()
-            && self.layout.bar_lifted
-            && self.settings.player_bar_card_surface == CoverCardSurface::Tinted
-            && self.cover_card_tint().is_some_and(|t| t.tint.is_some())
-            && self.cover_card_ground_shown(now) < 1.0
+        if !self.cover_card_style() || !self.layout.bar_lifted {
+            return false;
+        }
+        match self.settings.player_bar_card_surface {
+            CoverCardSurface::Tinted => {
+                self.cover_card_tint().is_some_and(|t| t.tint.is_some())
+                    && self.cover_card_ground_shown(now) < 1.0
+            }
+            CoverCardSurface::Frosted | CoverCardSurface::Theme => false,
+        }
     }
 }
 

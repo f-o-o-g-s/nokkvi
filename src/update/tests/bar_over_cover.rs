@@ -3150,6 +3150,7 @@ mod card_menu {
             "---",
             "# Card Surface",
             "[x] Tinted",
+            "[ ] Frosted",
             "[ ] Theme",
             "---",
             "# Card Position",
