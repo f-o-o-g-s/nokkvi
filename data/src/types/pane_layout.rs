@@ -166,6 +166,11 @@ pub enum PanelKind {
     /// edge: it can then sit beside another pane (Track Info to its left).
     /// While a pane shows it, no docked player bar is drawn.
     PlayerBar,
+    /// The Now Playing card (what Over the Cover draws on a cover) as a
+    /// pane's panel, filling its pane: the player bar in another shape, so a
+    /// layout holds this or [`PanelKind::PlayerBar`], never both
+    /// ([`PanelKind::is_player_bar`]).
+    NowPlayingCard,
     /// The navigation as a pane's panel: the tabs the bars show (and the
     /// Harbour button), laid out to fit the pane, a row in a wide one and a
     /// list in a tall one, at the pane's size. While a pane shows it, no
@@ -190,6 +195,7 @@ impl PanelKind {
             PanelKind::MetadataStrip => "metadata-strip",
             PanelKind::SeekBar => "seek-bar",
             PanelKind::PlayerBar => "player-bar",
+            PanelKind::NowPlayingCard => "now-playing-card",
             PanelKind::Navigation => "navigation",
             PanelKind::Empty => "empty",
         }
@@ -208,6 +214,7 @@ impl PanelKind {
             PanelKind::MetadataStrip => "Metadata Strip",
             PanelKind::SeekBar => "Seek Bar",
             PanelKind::PlayerBar => "Player Bar",
+            PanelKind::NowPlayingCard => "Now Playing Card",
             PanelKind::Navigation => "Navigation",
             PanelKind::Empty => "Empty",
         }
@@ -238,6 +245,9 @@ impl PanelKind {
             "metadata-strip" | "metadatastrip" | "strip" => Some(PanelKind::MetadataStrip),
             "seek-bar" | "seekbar" | "seek" => Some(PanelKind::SeekBar),
             "player-bar" | "playerbar" | "player" => Some(PanelKind::PlayerBar),
+            "now-playing-card" | "nowplayingcard" | "player-card" | "card" => {
+                Some(PanelKind::NowPlayingCard)
+            }
             // Not `nav`: that names the docked bar in `over(queue, nav)`.
             "navigation" | "nav-panel" | "tabs-panel" => Some(PanelKind::Navigation),
             "empty" => Some(PanelKind::Empty),
@@ -252,6 +262,13 @@ impl PanelKind {
     /// Whether a layout may hold this panel more than once.
     pub const fn repeats(self) -> bool {
         matches!(self, PanelKind::Empty)
+    }
+
+    /// Whether this panel is the player bar, in its own shape or as the Now
+    /// Playing card: a pane that shows it takes the docked bar's place, so a
+    /// layout holds one of them at most (two would open each other's menus).
+    pub const fn is_player_bar(self) -> bool {
+        matches!(self, PanelKind::PlayerBar | PanelKind::NowPlayingCard)
     }
 }
 
@@ -976,6 +993,8 @@ impl std::error::Error for PaneLayoutError {}
 pub enum PlaceError {
     /// The layout already shows this panel in another pane.
     AlreadyShown,
+    /// Another pane is the player bar already, in its other shape.
+    PlayerBarShown,
     /// Pinning this view would leave the main pane with none to show.
     LastUnpinnedView,
 }
@@ -984,6 +1003,7 @@ impl fmt::Display for PlaceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             PlaceError::AlreadyShown => "That panel is already in the layout",
+            PlaceError::PlayerBarShown => "The player bar already has a pane in this layout",
             PlaceError::LastUnpinnedView => "The main view needs one view left to show",
         })
     }
@@ -1159,11 +1179,11 @@ impl PaneLayout {
     /// edge of the pane it was docked on, kept at `bar_px` high (a split's
     /// fixed side), so the bar looks as it did. Split down, the empty pane
     /// under the bar starts as tall as the bar, `gap_px` being the gap
-    /// between two panes. A layout that already holds the Player Bar panel
-    /// is returned as it is.
+    /// between two panes. A layout that already holds the player bar as a
+    /// panel ([`PanelKind::is_player_bar`]) is returned as it is.
     #[must_use]
     pub fn with_player_bar_split(&self, axis: SplitAxis, bar_px: f32, gap_px: f32) -> Self {
-        if self.contains(PanelKind::PlayerBar) {
+        if self.leaves().iter().any(|leaf| leaf.is_player_bar()) {
             return self.clone();
         }
         let bar = PaneNode::Leaf(PanelKind::PlayerBar);
@@ -1336,6 +1356,13 @@ impl PaneLayout {
         if leaves.contains(&kind) {
             return Err(PlaceError::AlreadyShown);
         }
+        if kind.is_player_bar()
+            && leaves
+                .iter()
+                .any(|leaf| leaf.is_player_bar() && *leaf != replacing)
+        {
+            return Err(PlaceError::PlayerBarShown);
+        }
         // The main view needs a view to show, and each view is drawn once:
         // beside a main pane one view stays unpinned. A layout with no main
         // pane may pin all of them, and then takes no main pane.
@@ -1353,7 +1380,8 @@ impl PaneLayout {
     }
 
     /// The same layout within the invariants: ratios clamped and rounded, a
-    /// second copy of a panel emptied (the main view's too) and one view
+    /// second copy of a panel emptied (the main view's and the player bar's
+    /// other shape too) and one view
     /// kept unpinned. A layout that holds no main pane is left without one.
     #[must_use]
     pub fn sanitized(mut self) -> Self {
@@ -1376,7 +1404,8 @@ impl PaneLayout {
             let over_view_limit = has_main
                 && matches!(kind, PanelKind::View(_))
                 && pinned_views + 1 >= PaneView::ALL.len();
-            if seen.contains(&kind) || over_view_limit {
+            let second_bar = kind.is_player_bar() && seen.iter().any(|panel| panel.is_player_bar());
+            if seen.contains(&kind) || second_bar || over_view_limit {
                 return false;
             }
             if matches!(kind, PanelKind::View(_)) {
@@ -1397,7 +1426,7 @@ impl PaneLayout {
 
         // The player bar as a pane's panel is the player bar: there is no
         // second one to dock on an edge.
-        if self.leaves().contains(&PanelKind::PlayerBar) {
+        if self.leaves().iter().any(|leaf| leaf.is_player_bar()) {
             self.chrome.player_bar = ChromeDock::Default;
         }
         // A bar docked on a panel the layout does not hold (or on an empty
@@ -3289,6 +3318,38 @@ mod tests {
             layout.can_place(PanelKind::TrackInfo, PanelKind::Empty),
             Err(PlaceError::AlreadyShown)
         );
+    }
+
+    /// The Now Playing card is the player bar in another shape: a layout
+    /// holds one of the two, each can take the other's pane, and the bar's
+    /// dock goes with either.
+    #[test]
+    fn a_layout_holds_the_player_bar_in_one_shape() {
+        let layout = PaneLayout::parse("row(60, main, now-playing-card)").unwrap();
+        assert!(layout.contains(PanelKind::NowPlayingCard));
+        assert_eq!(layout.to_spec(), "row(60, main, now-playing-card)");
+        assert_eq!(
+            layout.can_place(PanelKind::PlayerBar, PanelKind::Empty),
+            Err(PlaceError::PlayerBarShown)
+        );
+        assert_eq!(
+            layout.can_place(PanelKind::PlayerBar, PanelKind::NowPlayingCard),
+            Ok(())
+        );
+        assert_eq!(
+            layout.with_player_bar_split(SplitAxis::Row, 56.0, 4.0),
+            layout,
+            "the bar has a pane already"
+        );
+        let both = PaneLayout::parse("row(60, player-bar, col(50, card, main))")
+            .unwrap()
+            .sanitized();
+        assert!(both.contains(PanelKind::PlayerBar));
+        assert!(!both.contains(PanelKind::NowPlayingCard), "{both:?}");
+        let docked = PaneLayout::parse("over(row(60, main, card), player-bar)")
+            .unwrap()
+            .sanitized();
+        assert_eq!(docked.chrome().player_bar, ChromeDock::Default);
     }
 
     #[test]

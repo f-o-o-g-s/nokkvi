@@ -2407,6 +2407,98 @@ mod card {
         }
     }
 
+    // ── The card in a pane of its own ───────────────────────────────────
+
+    /// The card as a pane's panel is the player bar: no bar is docked, the
+    /// card fills its pane, and its ground is read there with Over the Cover
+    /// off. Where the panes are not drawn the bar is docked again.
+    #[test]
+    fn a_card_pane_takes_the_docked_bars_place() {
+        use nokkvi_data::types::pane_layout::Chrome;
+
+        use crate::update::layout::ChromePlace;
+        let _guard = BarGuard::take();
+        let mut app = card_app(View::Albums, "col(70, main, now-playing-card)", false);
+        app.settings.player_bar_card_surface = CoverCardSurface::Frosted;
+        let pane = app
+            .layout
+            .pane_of(PanelKind::NowPlayingCard)
+            .expect("a pane");
+        assert_eq!(app.bar_place(), BarPlace::Docked);
+        assert_eq!(
+            app.chrome_place(Chrome::PlayerBar),
+            ChromePlace::Panel(pane)
+        );
+        assert_eq!(app.card_pane_body(), Some(app.pane_body_rect(pane)));
+        assert_eq!(
+            app.chrome_rect(Chrome::PlayerBar),
+            app.pane_body_rect(pane),
+            "it fills the pane"
+        );
+        playing_station(&mut app, "s", false);
+        assert!(app.playing_cover_drawn_full_size(), "for its small cover");
+        assert!(app.cover_card_frost_task().is_some());
+        app.settings.player_bar_card_surface = CoverCardSurface::Tinted;
+        assert!(app.cover_card_tint_task().is_some());
+
+        app.theater.active = true;
+        assert_eq!(app.card_pane_body(), None, "Theater Mode has its own bar");
+    }
+
+    /// The song's menu opened on a card in a pane stays open: the settle
+    /// closes it only where no card is drawn.
+    #[test]
+    fn a_card_panes_song_menu_stays_open() {
+        let _guard = BarGuard::take();
+        for (spec, stays) in [
+            ("col(70, main, now-playing-card)", true),
+            ("col(70, main, queue)", false),
+        ] {
+            let mut app = card_app(View::Albums, spec, false);
+            app.open_menu = Some(OpenMenu::Context {
+                id: crate::app_message::ContextMenuId::CoverCardSong,
+                position: Point::ORIGIN,
+            });
+            let _ = app.settle_pane_layout();
+            assert_eq!(app.open_menu.is_some(), stays, "{spec}");
+        }
+    }
+
+    /// Lifted over a cover, the card leaves its pane, which steps aside as
+    /// the Player Bar's does; with no cover in the layout it stays.
+    #[test]
+    fn a_card_pane_steps_aside_for_the_lifted_card() {
+        let _guard = BarGuard::take();
+        let app = card_app(
+            View::Albums,
+            "col(70, row(60, main, now-playing), now-playing-card)",
+            true,
+        );
+        let pane = app
+            .layout
+            .pane_of(PanelKind::NowPlayingCard)
+            .expect("a pane");
+        assert!(app.cover_card_place().is_some(), "on the cover");
+        assert!(app.bar_pane_steps_aside(pane));
+        assert_eq!(app.card_pane_body(), None);
+        let app = card_app(View::Albums, "col(70, main, now-playing-card)", true);
+        assert!(app.card_pane_body().is_some(), "no cover to go to");
+    }
+
+    /// Its menu lists what shapes it there, and its reset puts back that.
+    #[test]
+    fn a_card_panes_menu_lists_its_surface_and_seek_style() {
+        use crate::update::pane_settings::PaneSetting as S;
+        let _guard = BarGuard::take();
+        let app = card_app(View::Albums, "col(70, main, now-playing-card)", false);
+        let listed = app.pane_menu_settings(PanelKind::NowPlayingCard);
+        assert_eq!(listed.first(), Some(&S::CardSurface));
+        assert!(matches!(
+            listed[1..],
+            [S::SeekbarStyle | S::MiniSeekbarStyle]
+        ));
+    }
+
     /// Floating, the card sits at the bottom centre of the content column,
     /// out of sight until the catch strip brings it up.
     #[test]

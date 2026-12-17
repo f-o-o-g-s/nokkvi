@@ -519,6 +519,13 @@ impl Nokkvi {
                 }
                 groups
             }
+            // The card in a pane of its own: what it is drawn on, and its
+            // seek bar's style. Where it sits and when it hides are the
+            // lifted card's.
+            PanelKind::NowPlayingCard => vec![
+                PaneSettingGroup::Choices(PaneSetting::CardSurface),
+                *Self::seek_style_in_force(),
+            ],
             PanelKind::Main
             | PanelKind::View(_)
             | PanelKind::TrackInfo
@@ -685,12 +692,14 @@ impl Nokkvi {
             // Track Info shares the strip's menu and lists none of the
             // strip's settings: they shape the strip, not its three lines.
             // Now Playing's and Browsing Art's lists are
-            // `playing_setting_groups`.
+            // `playing_setting_groups`, and the card's in
+            // `pane_setting_groups`.
             PanelKind::Main
             | PanelKind::View(_)
             | PanelKind::NowPlaying
             | PanelKind::Artwork
             | PanelKind::TrackInfo
+            | PanelKind::NowPlayingCard
             | PanelKind::Navigation
             | PanelKind::Empty => &[],
         }

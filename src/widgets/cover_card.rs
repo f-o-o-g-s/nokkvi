@@ -154,10 +154,12 @@ const fn volume_side(length: f32) -> f32 {
     SMALL_BUTTON + VOLUME_GAP + length + BUTTON_INSET
 }
 
-/// The card's inset from the cover's sides: 4 % of the cover's width, held
+/// The card's inset from the cover's sides, as a share of its width, held
 /// between 16 and 32 px.
+const SIDE_MARGIN: f32 = 0.04;
+
 fn card_margin(cover_width: f32) -> f32 {
-    (0.04 * cover_width).clamp(16.0, 32.0)
+    (SIDE_MARGIN * cover_width).clamp(16.0, 32.0)
 }
 
 /// The card's usual inset from the cover edge it sits on: 5 % of the
@@ -198,40 +200,78 @@ impl Body {
     }
 }
 
-/// `full` and its padding over `cover`: the tight padding under
-/// [`TIGHT_COVER_WIDTH`]; a cover too short for that card and its usual
-/// gutters (a strip along the window's bottom) takes the compact rows and
-/// the tight padding whatever its width, so the card still sits on it.
-fn rows_for(cover: Size, full: Metrics) -> (Metrics, f32) {
-    let padding = if cover.width < TIGHT_COVER_WIDTH {
+/// What the card is fitted to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum CardRoom {
+    /// A cover it floats over, inset from its edges and no wider than its
+    /// cap.
+    Cover(Size),
+    /// A pane of its own, which it fills.
+    Pane(Size),
+}
+
+impl CardRoom {
+    /// The cover whose width steps the card takes ([`COMPACT_COVER_WIDTH`]
+    /// and the rest): the one under it, or in a pane the one a card this
+    /// wide would be inset in.
+    fn cover_width(self) -> f32 {
+        match self {
+            Self::Cover(cover) => cover.width,
+            Self::Pane(pane) => pane.width / (1.0 - 2.0 * SIDE_MARGIN),
+        }
+    }
+
+    /// The width the card may take, up to `cap` on a cover.
+    fn card_width(self, cap: f32) -> f32 {
+        match self {
+            Self::Cover(cover) => (cover.width - 2.0 * card_margin(cover.width)).clamp(0.0, cap),
+            Self::Pane(pane) => pane.width,
+        }
+    }
+
+    /// Whether a card `height` tall fits, with its usual gutters on a cover.
+    fn fits(self, height: f32) -> bool {
+        match self {
+            Self::Cover(cover) => cover.height >= height + 2.0 * usual_gutter(cover.width),
+            Self::Pane(pane) => pane.height >= height,
+        }
+    }
+}
+
+/// `full` and its padding in `room`: the tight padding under
+/// [`TIGHT_COVER_WIDTH`]; a room too short for that card (a cover along the
+/// window's bottom) takes the compact rows and the tight padding whatever
+/// its width, so the card still sits on it.
+fn rows_for(room: CardRoom, full: Metrics) -> (Metrics, f32) {
+    let padding = if room.cover_width() < TIGHT_COVER_WIDTH {
         TIGHT_PADDING
     } else {
         PADDING
     };
-    if cover.height >= full.height(padding) + 2.0 * usual_gutter(cover.width) {
+    if room.fits(full.height(padding)) {
         (full, padding)
     } else {
         (Metrics::compact(), TIGHT_PADDING)
     }
 }
 
-/// The card over `cover` on `surface`. The cover's width picks the full rows
+/// The card in `room` on `surface`. The cover's width picks the full rows
 /// or the compact ones, and keeps the album and the volume slider
 /// ([`COMPACT_COVER_WIDTH`]). On Frosted the rows share the card with the
 /// small cover while that leaves them room, and the small cover gives way
 /// before the controls do: first the volume slider goes to its icon (under a
 /// 572 px cover), then the small cover (under 472 px), which leaves Tinted's
 /// card.
-fn card_body(cover: Size, surface: CoverCardSurface) -> Body {
-    let inset = cover.width - 2.0 * card_margin(cover.width);
-    let rows_alone = |max: f32, volume: f32| {
-        let (m, padding) = rows_for(cover, Metrics::for_width(cover.width));
+fn card_body(room: CardRoom, surface: CoverCardSurface) -> Body {
+    let cover_width = room.cover_width();
+    let rows_alone = |cap: f32, volume: f32| {
+        let (m, padding) = rows_for(room, Metrics::for_width(cover_width));
         Body {
             m,
             padding,
-            width: inset.clamp(0.0, max),
+            width: room.card_width(cap),
             tile: None,
-            slider: (cover.width >= COMPACT_COVER_WIDTH).then_some(volume),
+            slider: (cover_width >= COMPACT_COVER_WIDTH).then_some(volume),
         }
     };
     match surface {
@@ -241,16 +281,16 @@ fn card_body(cover: Size, surface: CoverCardSurface) -> Body {
         CoverCardSurface::Frosted => {
             let full = Metrics {
                 row_gap: FROSTED_ROW_GAP,
-                ..Metrics::for_width(cover.width)
+                ..Metrics::for_width(cover_width)
             };
-            let (m, padding) = rows_for(cover, full);
-            let width = inset.clamp(0.0, FROSTED_MAX_WIDTH);
+            let (m, padding) = rows_for(room, full);
+            let width = room.card_width(FROSTED_MAX_WIDTH);
             let tile = m.rows_height();
-            let room = Body::rows_width(width, padding, tile);
-            if cover.width < COMPACT_COVER_WIDTH || room < m.transport_needs(MODES_SIDE) {
+            let rows = Body::rows_width(width, padding, tile);
+            if cover_width < COMPACT_COVER_WIDTH || rows < m.transport_needs(MODES_SIDE) {
                 return rows_alone(FROSTED_MAX_WIDTH, FROSTED_VOLUME_LENGTH);
             }
-            let fits_slider = room >= m.transport_needs(volume_side(FROSTED_VOLUME_LENGTH));
+            let fits_slider = rows >= m.transport_needs(volume_side(FROSTED_VOLUME_LENGTH));
             Body {
                 m,
                 padding,
@@ -264,9 +304,38 @@ fn card_body(cover: Size, surface: CoverCardSurface) -> Body {
 
 /// The card's size over `cover` on `surface`.
 fn card_size(cover: Size, surface: CoverCardSurface) -> Size {
-    let body = card_body(cover, surface);
+    let body = card_body(CardRoom::Cover(cover), surface);
     Size::new(body.width, body.m.height(body.padding))
 }
+
+/// The least pane the card takes as a panel of its own: the compact rows in
+/// the tight padding, as wide as the card on the narrowest cover it sits on
+/// (`CARD_MIN_COVER_WIDTH`).
+pub(crate) const PANE_MIN_CARD: Size = Size::new(228.0, 132.0);
+
+/// How many times its own size the card is drawn in a `pane` of its own: as
+/// large as the pane has room for with every control and, on Frosted, the
+/// small cover. Every size on the card is a constant, so in a big pane it
+/// would be small print in the middle (as the player bar in its pane,
+/// `player_bar::pane_scale`).
+pub(crate) fn pane_scale(pane: Size, surface: CoverCardSurface) -> f32 {
+    let (width, height) = match surface {
+        CoverCardSurface::Tinted | CoverCardSurface::Theme => (PANE_FULL_WIDTH, 158.0),
+        CoverCardSurface::Frosted => (PANE_FROSTED_FULL_WIDTH, 172.0),
+    };
+    let scale = (pane.width / width).min(pane.height / height);
+    if scale.is_finite() {
+        scale.clamp(1.0, widgets::player_bar::PANE_SCALE_MAX)
+    } else {
+        1.0
+    }
+}
+
+/// The narrowest card that draws every control: just over the one on a
+/// [`COMPACT_COVER_WIDTH`] cover, and on Frosted the one whose rows leave the
+/// small cover and the volume slider their room.
+const PANE_FULL_WIDTH: f32 = 406.0;
+const PANE_FROSTED_FULL_WIDTH: f32 = 526.0;
 
 /// The card's inset from the cover edge it sits on: its usual gutter, or on
 /// a cover too short for that, what the card leaves of the cover's height
@@ -487,14 +556,15 @@ pub(crate) struct CoverCardData<'a> {
     /// A local music path is set (the song menu's Show in File Manager).
     pub has_local_path: bool,
     pub ground: CardGround,
-    /// The cover under it: with the surface, it picks the card's size, its
-    /// rows and its steps ([`card_body`]).
-    pub cover: Size,
+    /// The cover under it, or its pane: with the surface, it picks the
+    /// card's size, its rows and its steps ([`card_body`]).
+    pub room: CardRoom,
     /// The Card Surface in force ([`CoverCardData::ground`] can still be
     /// Theme on another surface, at that surface's size).
     pub surface: CoverCardSurface,
-    /// It sits along the top of its cover: its ⋯ opens below itself
-    /// (`PlayerModesMenu::prefer_below`), not up out of the cover.
+    /// It sits along the top of its cover, or its pane in the top half of
+    /// the window: its ⋯ opens below itself (`PlayerModesMenu::prefer_below`),
+    /// not up out of the cover or the window.
     pub at_top: bool,
 }
 
@@ -1246,16 +1316,20 @@ fn transport_row(
 
 /// The card.
 pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarMessage> {
-    let compact = data.cover.width < COMPACT_COVER_WIDTH;
-    let narrow = data.cover.width < NARROW_COVER_WIDTH;
-    let size = card_size(data.cover, data.surface);
+    let compact = data.room.cover_width() < COMPACT_COVER_WIDTH;
+    let narrow = data.room.cover_width() < NARROW_COVER_WIDTH;
+    // In a pane the card is the pane, its rows centred in what is left over.
+    let (size, at) = match data.room {
+        CardRoom::Cover(cover) => (card_size(cover, data.surface), Alignment::Start),
+        CardRoom::Pane(pane) => (pane, Alignment::Center),
+    };
     let Body {
         m,
         padding,
         tile,
         slider,
         ..
-    } = card_body(data.cover, data.surface);
+    } = card_body(data.room, data.surface);
     let ink = Ink::on(data.surface);
     let rim = Rim::on(data.surface);
     let rows = column![
@@ -1279,6 +1353,7 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
         None => Space::new().boxed(),
     };
     let content = container(row![rows, beside])
+        .align_y(at)
         .padding([padding, padding - BUTTON_INSET])
         .width(Length::Fixed(size.width))
         .height(Length::Fixed(size.height));
@@ -1349,7 +1424,7 @@ mod tests {
     #[test]
     fn the_frosted_card_has_a_small_cover_as_tall_as_its_rows() {
         let cover = square(712.0);
-        let body = card_body(cover, CoverCardSurface::Frosted);
+        let body = card_body(CardRoom::Cover(cover), CoverCardSurface::Frosted);
         assert_eq!(
             card_size(cover, CoverCardSurface::Frosted),
             Size::new(616.0, 172.0)
@@ -1357,7 +1432,7 @@ mod tests {
         assert_eq!(body.tile, Some(140.0));
         assert_eq!(body.slider, Some(FROSTED_VOLUME_LENGTH));
         for surface in [CoverCardSurface::Tinted, CoverCardSurface::Theme] {
-            let body = card_body(cover, surface);
+            let body = card_body(CardRoom::Cover(cover), surface);
             assert_eq!(card_size(cover, surface), Size::new(520.0, 158.0));
             assert_eq!((body.tile, body.slider), (None, Some(VOLUME_LENGTH)));
         }
@@ -1372,7 +1447,7 @@ mod tests {
         let rounded = crate::theme::rounded_mode();
         crate::theme::set_rounded_mode(nokkvi_data::types::player_settings::RoundedMode::On);
         let at = |width: f32| {
-            let body = card_body(square(width), CoverCardSurface::Frosted);
+            let body = card_body(CardRoom::Cover(square(width)), CoverCardSurface::Frosted);
             (body.tile.is_some(), body.slider.is_some())
         };
         let steps = [572.0, 571.0, 472.0, 471.0, 440.0, 439.0].map(at);
@@ -1400,7 +1475,7 @@ mod tests {
             for height in [160.0, 200.0, 712.0] {
                 for surface in [CoverCardSurface::Tinted, CoverCardSurface::Frosted] {
                     let cover = Size::new(width as f32, height);
-                    let body = card_body(cover, surface);
+                    let body = card_body(CardRoom::Cover(cover), surface);
                     let room = body
                         .tile
                         .map_or(body.width - 2.0 * (body.padding - BUTTON_INSET), |tile| {
@@ -1419,6 +1494,50 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// In a pane of its own the card fills it, and grows with it while every
+    /// control (and Frosted's small cover) keeps its room; a pane smaller
+    /// than the full card takes the steps a cover's width takes.
+    #[test]
+    fn a_card_in_a_pane_fills_it_and_grows_with_it() {
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let rounded = crate::theme::rounded_mode();
+        crate::theme::set_rounded_mode(nokkvi_data::types::player_settings::RoundedMode::On);
+        for surface in [CoverCardSurface::Tinted, CoverCardSurface::Frosted] {
+            for width in (228..1900).step_by(7) {
+                for height in [132.0, 158.0, 172.0, 300.0, 900.0] {
+                    let pane = Size::new(width as f32, height);
+                    let scale = pane_scale(pane, surface);
+                    assert!((1.0..=2.0).contains(&scale));
+                    let own = Size::new(pane.width / scale, pane.height / scale);
+                    let body = card_body(CardRoom::Pane(own), surface);
+                    assert_eq!(body.width, own.width, "{surface} in {pane:?}");
+                    assert!(
+                        body.m.height(body.padding) <= own.height + 0.01,
+                        "{surface} in {pane:?}: {body:?}"
+                    );
+                    if scale > 1.0 {
+                        assert!(body.slider.is_some(), "{surface} in {pane:?}");
+                        assert_eq!(
+                            body.tile.is_some(),
+                            surface == CoverCardSurface::Frosted,
+                            "{pane:?}"
+                        );
+                    }
+                }
+            }
+        }
+        crate::theme::set_rounded_mode(rounded);
+        assert_eq!(
+            PANE_MIN_CARD.height,
+            Metrics::compact().height(TIGHT_PADDING)
+        );
+        assert_eq!(
+            PANE_MIN_CARD.width,
+            card_size(square(260.0), TINTED).width,
+            "the card on the narrowest cover"
+        );
     }
 
     /// Frosted sits everywhere Tinted sits: a cover has room for the card or
@@ -1442,7 +1561,10 @@ mod tests {
             }
         }
         // A strip of a cover: the compact rows, the small cover as tall.
-        let strip = card_body(Size::new(1587.0, 160.0), CoverCardSurface::Frosted);
+        let strip = card_body(
+            CardRoom::Cover(Size::new(1587.0, 160.0)),
+            CoverCardSurface::Frosted,
+        );
         assert_eq!(strip.tile, Some(108.0));
         assert_eq!(strip.m, Metrics::compact());
     }
@@ -1607,7 +1729,7 @@ mod tests {
                     song_menu: (false, None),
                     has_local_path: false,
                     ground,
-                    cover,
+                    room: CardRoom::Cover(cover),
                     surface,
                     at_top: false,
                 }),
@@ -1673,7 +1795,7 @@ mod tests {
             let renderer = software_renderer().await;
             let cover = Size::new(712.0, 712.0);
             let size = card_size(cover, TINTED);
-            let Body { m, padding, .. } = card_body(cover, TINTED);
+            let Body { m, padding, .. } = card_body(CardRoom::Cover(cover), TINTED);
             let step = crate::widgets::volume_slider::wheel_step(mouse::ScrollDelta::Lines {
                 x: 0.0,
                 y: 1.0,
@@ -1702,7 +1824,7 @@ mod tests {
             // still sets it.
             let compact = Size::new(400.0, 400.0);
             let small = card_size(compact, TINTED);
-            let Body { m, padding, .. } = card_body(compact, TINTED);
+            let Body { m, padding, .. } = card_body(CardRoom::Cover(compact), TINTED);
             let icon = Point::new(
                 small.width - padding - SMALL_BUTTON / 2.0,
                 small.height - padding - m.transport_row / 2.0,
@@ -1755,7 +1877,7 @@ mod tests {
         /// at the song row's middle.
         fn heart_spot(cover: Size) -> Point {
             let size = card_size(cover, TINTED);
-            let Body { m, padding, .. } = card_body(cover, TINTED);
+            let Body { m, padding, .. } = card_body(CardRoom::Cover(cover), TINTED);
             let right = size.width - (padding - BUTTON_INSET);
             Point::new(
                 right - KEBAB_WIDTH - 4.0 - SMALL_BUTTON / 2.0,
@@ -1809,7 +1931,7 @@ mod tests {
         async fn the_wheel_over_a_hidden_card_sets_nothing() {
             let renderer = software_renderer().await;
             let cover = Size::new(712.0, 712.0);
-            let Body { padding, .. } = card_body(cover, TINTED);
+            let Body { padding, .. } = card_body(CardRoom::Cover(cover), TINTED);
             assert!(
                 volume_steps(&wheel_at(
                     &renderer,

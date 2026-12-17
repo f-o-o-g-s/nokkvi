@@ -99,6 +99,7 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
         PanelKind::MetadataStrip => "assets/icons/type.svg",
         PanelKind::SeekBar => "assets/icons/sliders-horizontal.svg",
         PanelKind::PlayerBar => "assets/icons/play.svg",
+        PanelKind::NowPlayingCard => "assets/icons/disc-3.svg",
         PanelKind::Navigation => "assets/icons/compass.svg",
         PanelKind::Empty => "assets/icons/plus.svg",
     }
@@ -121,6 +122,10 @@ const fn panel_about(kind: PanelKind) -> &'static str {
         PanelKind::MetadataStrip => "The one-line metadata strip, in place of a bar's",
         PanelKind::SeekBar => "The seek bar, in place of the player bar's",
         PanelKind::PlayerBar => "The player bar, in place of the docked one",
+        PanelKind::NowPlayingCard => {
+            "The song, the seek bar, the transport and the volume as one card, in place of the \
+             docked player bar"
+        }
         PanelKind::Navigation => "The navigation tabs, in place of the docked bar",
         PanelKind::Empty => "Nothing yet",
     }
@@ -142,7 +147,7 @@ fn picker_kinds() -> impl Iterator<Item = PanelKind> {
 /// panel but the views, Main and Empty is here once: [`picker_offers`] and
 /// the check below it refuse to compile a list that leaves one out or holds
 /// one twice.
-const PICKER_PANELS: [PanelKind; 9] = [
+const PICKER_PANELS: [PanelKind; 10] = [
     PanelKind::Artwork,
     PanelKind::NowPlaying,
     PanelKind::Visualizer,
@@ -151,6 +156,7 @@ const PICKER_PANELS: [PanelKind; 9] = [
     PanelKind::MetadataStrip,
     PanelKind::SeekBar,
     PanelKind::PlayerBar,
+    PanelKind::NowPlayingCard,
     PanelKind::Navigation,
 ];
 
@@ -172,6 +178,7 @@ const fn picker_offers(kind: PanelKind) -> bool {
         PanelKind::MetadataStrip => const { picker_lists(PanelKind::MetadataStrip) },
         PanelKind::SeekBar => const { picker_lists(PanelKind::SeekBar) },
         PanelKind::PlayerBar => const { picker_lists(PanelKind::PlayerBar) },
+        PanelKind::NowPlayingCard => const { picker_lists(PanelKind::NowPlayingCard) },
         PanelKind::Navigation => const { picker_lists(PanelKind::Navigation) },
     }
 }
@@ -252,6 +259,7 @@ impl PickerGroup {
             PanelKind::MetadataStrip
             | PanelKind::SeekBar
             | PanelKind::PlayerBar
+            | PanelKind::NowPlayingCard
             | PanelKind::Navigation => Some(Self::Controls),
             PanelKind::Empty => None,
         }
@@ -558,9 +566,9 @@ impl Nokkvi {
             // A bar docked on the pane sits outside that: a press on the
             // player bar is not a press on the pane's view.
             let panel = match kind {
-                // The player bar as this pane's panel, unless the pane is
-                // picking a tab to add.
-                PanelKind::PlayerBar
+                // The player bar (or the Now Playing card) as this pane's
+                // panel, unless the pane is picking a tab to add.
+                PanelKind::PlayerBar | PanelKind::NowPlayingCard
                     if self.layout.adding_tab != Some(pane)
                         && self.layout.choosing_panel != Some(pane) =>
                 {
@@ -576,6 +584,7 @@ impl Nokkvi {
                 | PanelKind::MetadataStrip
                 | PanelKind::SeekBar
                 | PanelKind::PlayerBar
+                | PanelKind::NowPlayingCard
                 | PanelKind::Navigation
                 | PanelKind::Empty => self.panel_content(pane, *kind, &placeable),
             };
@@ -923,7 +932,9 @@ impl Nokkvi {
             PanelKind::SeekBar => self.seek_bar_pane(),
             // The grid hands this pane the player bar `home_view` built
             // (`player_bar_pane`); nothing else draws here.
-            PanelKind::PlayerBar => player_bar_pane(None, self.grid_bar_lifted()),
+            PanelKind::PlayerBar | PanelKind::NowPlayingCard => {
+                player_bar_pane(None, self.grid_bar_lifted())
+            }
             PanelKind::Navigation => self.navigation_pane(),
             PanelKind::Empty => empty_pane_picker(pane, placeable),
         }
@@ -1409,11 +1420,11 @@ impl Nokkvi {
 
     /// What the handle over `chrome` offers beside the drag: the docked
     /// player bar splits into a pane of its own, with room beside it or
-    /// under it (while no pane holds the Player Bar panel, whose title bar
+    /// under it (while no pane holds the bar as its panel, whose title bar
     /// then does that); the navigation hides.
     fn chrome_handle_actions(&self, chrome: Chrome) -> Vec<HandleAction> {
         match chrome {
-            Chrome::PlayerBar if self.layout.pane_of(PanelKind::PlayerBar).is_none() => vec![
+            Chrome::PlayerBar if self.layout.bar_panel().is_none() => vec![
                 HandleAction {
                     icon: "assets/icons/panel-right-open.svg",
                     quarter_turn: false,
@@ -1830,6 +1841,7 @@ impl Nokkvi {
             | PanelKind::MetadataStrip
             | PanelKind::SeekBar
             | PanelKind::PlayerBar
+            | PanelKind::NowPlayingCard
             | PanelKind::Navigation => {
                 controls = controls
                     .push(bar_button(
@@ -1881,7 +1893,7 @@ impl Nokkvi {
 }
 
 /// The Player Bar panel: the bar across the pane, centred in its height on
-/// the bar's own background. `None` (the bar is drawn elsewhere this frame)
+/// the bar's own background, or the Now Playing card filling it. `None` (the bar is drawn elsewhere this frame)
 /// leaves the background.
 ///
 /// While the bar is lifted over a cover (Over the Cover) the pane has no bar
@@ -2040,6 +2052,7 @@ const fn panel_title(kind: PanelKind) -> &'static str {
         | PanelKind::MetadataStrip
         | PanelKind::SeekBar
         | PanelKind::PlayerBar
+        | PanelKind::NowPlayingCard
         | PanelKind::Navigation
         | PanelKind::Empty => kind.label(),
     }
@@ -2742,6 +2755,7 @@ mod tests {
                 PanelKind::MetadataStrip,
                 PanelKind::SeekBar,
                 PanelKind::PlayerBar,
+                PanelKind::NowPlayingCard,
                 PanelKind::Navigation
             ]
         );

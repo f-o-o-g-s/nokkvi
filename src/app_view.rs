@@ -1079,11 +1079,20 @@ impl Nokkvi {
                     .map(Message::PlayerBar)
                     .boxed(),
             ),
-            None => self.player_bar_with_menu(
-                widgets::player_bar(&player_bar_data, player_strip)
-                    .map(Message::PlayerBar)
-                    .boxed(),
-            ),
+            // ... or in a pane of its own, scaled up to it below as the bar
+            // is in its pane.
+            None => match self.card_pane_body() {
+                Some(body) => self.card_pane_with_menu(
+                    self.card_in_pane(&player_bar_data, body, player_bar_scale)
+                        .map(Message::PlayerBar)
+                        .boxed(),
+                ),
+                None => self.player_bar_with_menu(
+                    widgets::player_bar(&player_bar_data, player_strip)
+                        .map(Message::PlayerBar)
+                        .boxed(),
+                ),
+            },
         };
         // Each bar goes where the pane layout docks it (`chrome_place`): a
         // window edge, around the content, or an edge of one pane, inside
@@ -1299,6 +1308,38 @@ impl Nokkvi {
         bar: &widgets::PlayerBarViewData,
         place: crate::update::bar_over_cover::CardPlace,
     ) -> Element<'static, widgets::PlayerBarMessage> {
+        use crate::widgets::cover_card::CardRoom;
+        self.card_fitted(
+            bar,
+            place.host,
+            CardRoom::Cover(place.area.size()),
+            place.at_top(),
+        )
+    }
+
+    /// The Now Playing card as a pane's own panel (`PanelKind::NowPlayingCard`),
+    /// filling the pane's `body` drawn at `scale`.
+    fn card_in_pane(
+        &self,
+        bar: &widgets::PlayerBarViewData,
+        body: iced::Rectangle,
+        scale: f32,
+    ) -> Element<'static, widgets::PlayerBarMessage> {
+        use crate::widgets::cover_card::CardRoom;
+        let own = iced::Size::new(body.width / scale, body.height / scale);
+        let in_top_half = body.center_y() < self.window.height / 2.0;
+        self.card_fitted(bar, None, CardRoom::Pane(own), in_top_half)
+    }
+
+    /// The card fitted to `room`, on the ground the Card Surface setting
+    /// picks over `host` (`None`: over no cover).
+    fn card_fitted(
+        &self,
+        bar: &widgets::PlayerBarViewData,
+        host: Option<crate::update::bar_over_cover::BarHost>,
+        room: crate::widgets::cover_card::CardRoom,
+        at_top: bool,
+    ) -> Element<'static, widgets::PlayerBarMessage> {
         use crate::widgets::cover_card::{self, CoverCardData};
         cover_card::cover_card(CoverCardData {
             bar,
@@ -1308,10 +1349,10 @@ impl Nokkvi {
                 &crate::app_message::ContextMenuId::CoverCardSong,
             ),
             has_local_path: !self.settings.local_music_path.is_empty(),
-            ground: self.cover_card_ground(place.host),
-            cover: place.area.size(),
-            surface: place.surface,
-            at_top: place.at_top(),
+            ground: self.cover_card_ground(host),
+            room,
+            surface: self.settings.player_bar_card_surface,
+            at_top,
         })
     }
 
@@ -1378,6 +1419,18 @@ impl Nokkvi {
             card,
             crate::app_message::ContextMenuId::CoverCard,
             self.cover_card_menu(),
+        )
+    }
+
+    /// The Now Playing card in a pane of its own under that pane's menu (the
+    /// card's surface and its seek bar's style). It is the player bar there,
+    /// so it opens under the bar's id.
+    fn card_pane_with_menu<'a>(&'a self, card: Element<'a, Message>) -> Element<'a, Message> {
+        use nokkvi_data::types::pane_layout::PanelKind;
+        self.chrome_with_settings_menu(
+            card,
+            crate::app_message::ContextMenuId::PlayerBar,
+            self.pane_setting_menu(PanelKind::NowPlayingCard),
         )
     }
 

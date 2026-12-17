@@ -150,17 +150,24 @@ impl Nokkvi {
             && self.settings.player_bar_over_cover_style == OverCoverStyle::Card
     }
 
-    /// Whether the card is lifted on the Frosted surface.
+    /// Whether the card is what the player bar is right now: lifted over a
+    /// cover in the Card style, or a pane's own panel. The card's ground is
+    /// read and made only then.
+    fn cover_card_in_use(&self) -> bool {
+        (self.cover_card_style() && self.layout.bar_lifted) || self.card_pane_body().is_some()
+    }
+
+    /// Whether the card is in use on the Frosted surface.
     fn cover_card_frosted(&self) -> bool {
-        self.cover_card_style()
-            && self.layout.bar_lifted
-            && self.settings.player_bar_card_surface == CoverCardSurface::Frosted
+        self.settings.player_bar_card_surface == CoverCardSurface::Frosted
+            && self.cover_card_in_use()
     }
 
     /// Whether a Frosted card is drawn somewhere: its small cover is then the
     /// playing cover on screen, whatever sits under the card.
     pub(crate) fn frosted_card_on_screen(&self) -> bool {
-        self.cover_card_frosted() && self.cover_card_place().is_some()
+        self.cover_card_frosted()
+            && (self.cover_card_place().is_some() || self.card_pane_body().is_some())
     }
 
     /// The card's work for this tick: whatever its surface still needs of the
@@ -361,7 +368,7 @@ impl Nokkvi {
     /// where it read this cover, else a read of the mini (which decodes
     /// fastest; either size carries the same colour).
     pub(crate) fn cover_card_tint_task(&mut self) -> Option<Task<Message>> {
-        if !self.cover_card_style() || !self.layout.bar_lifted {
+        if !self.cover_card_in_use() {
             return None;
         }
         match self.settings.player_bar_card_surface {
@@ -486,7 +493,7 @@ impl Nokkvi {
 
     /// The card's ground is fading in (a frame demand while it does).
     pub(crate) fn cover_card_fading(&self, now: Instant) -> bool {
-        if !self.cover_card_style() || !self.layout.bar_lifted {
+        if !self.cover_card_in_use() {
             return false;
         }
         match self.settings.player_bar_card_surface {

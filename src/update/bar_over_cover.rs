@@ -580,9 +580,8 @@ impl Nokkvi {
             }) => self.layout.bar_lifted,
             _ => false,
         };
-        if (card_menu && self.cover_card_place().is_none())
-            || (song_menu && self.active_playback.is_radio())
-        {
+        let card_drawn = self.cover_card_place().is_some() || self.card_pane_body().is_some();
+        if (card_menu && !card_drawn) || (song_menu && self.active_playback.is_radio()) {
             self.open_menu = None;
         }
     }
@@ -660,8 +659,8 @@ impl Nokkvi {
         self.lifted_bar.last_box = drawn;
     }
 
-    /// Whether `pane` is a Player Bar pane that steps aside while the bar is
-    /// lifted: it shows the panel with no other tab and nothing docked on it
+    /// Whether `pane` is a Player Bar (or Now Playing Card) pane that steps
+    /// aside while the bar is lifted: it shows the panel with no other tab and nothing docked on it
     /// (a navigation docked there would go with it).
     /// It is given no size and listed in `LayoutState::collapsed`, like a
     /// square pane without room, so its neighbours take the space. Never
@@ -669,7 +668,11 @@ impl Nokkvi {
     /// be removed or kept for when the setting is off.
     pub(crate) fn bar_pane_steps_aside(&self, pane: Pane) -> bool {
         self.grid_bar_lifted()
-            && self.layout.grid.get(pane) == Some(&PanelKind::PlayerBar)
+            && self
+                .layout
+                .grid
+                .get(pane)
+                .is_some_and(|kind| kind.is_player_bar())
             && self.layout.tabs(pane).is_none()
             && !self.pane_carries_chrome(pane)
     }

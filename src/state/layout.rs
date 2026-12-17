@@ -648,6 +648,14 @@ impl LayoutState {
             })
     }
 
+    /// The pane that holds the player bar as its panel, and in which shape:
+    /// the bar or the Now Playing card (a layout holds one of them).
+    pub(crate) fn bar_panel(&self) -> Option<(Pane, PanelKind)> {
+        [PanelKind::PlayerBar, PanelKind::NowPlayingCard]
+            .into_iter()
+            .find_map(|kind| self.pane_of(kind).map(|pane| (pane, kind)))
+    }
+
     /// Whether some pane SHOWS `kind` (a tab that is not up does not count,
     /// nor does a pane a square lock keeps off screen).
     pub(crate) fn has(&self, kind: PanelKind) -> bool {
@@ -739,6 +747,7 @@ impl LayoutState {
             | PanelKind::MetadataStrip
             | PanelKind::SeekBar
             | PanelKind::PlayerBar
+            | PanelKind::NowPlayingCard
             | PanelKind::Navigation
             | PanelKind::Empty => None,
         })

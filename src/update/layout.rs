@@ -103,6 +103,7 @@ impl PlayingSurface {
             | PanelKind::MetadataStrip
             | PanelKind::SeekBar
             | PanelKind::PlayerBar
+            | PanelKind::NowPlayingCard
             | PanelKind::Navigation
             | PanelKind::Empty => None,
         }
@@ -181,7 +182,7 @@ pub(crate) enum ChromePlace {
     Window(ChromeEdge),
     /// On the top or bottom edge of a pane of the grid, across that pane.
     Pane(Pane, ChromeEdge),
-    /// As a pane's own panel (`PanelKind::PlayerBar`): the bar fills the
+    /// As a pane's own panel (`PanelKind::is_player_bar`): the bar fills the
     /// pane's width, centred in its height.
     Panel(Pane),
 }
@@ -440,10 +441,16 @@ impl Nokkvi {
             // Lifted over a cover, the bar's pane steps aside
             // (`bar_pane_steps_aside`); under the open editor it is a strip
             // with a hint.
-            PanelKind::PlayerBar if self.grid_bar_lifted() => (STRIP_HEIGHT, STRIP_HEIGHT),
+            PanelKind::PlayerBar | PanelKind::NowPlayingCard if self.grid_bar_lifted() => {
+                (STRIP_HEIGHT, STRIP_HEIGHT)
+            }
             PanelKind::PlayerBar => {
                 let bar = self.grid_chrome_height(Chrome::PlayerBar);
                 (bar, bar)
+            }
+            PanelKind::NowPlayingCard => {
+                let card = crate::widgets::cover_card::PANE_MIN_CARD.height;
+                (card, card)
             }
             PanelKind::TrackInfo => (TRACK_INFO_MIN_HEIGHT, TRACK_INFO_MIN_HEIGHT),
             PanelKind::MetadataStrip => (STRIP_HEIGHT, STRIP_HEIGHT),
@@ -500,8 +507,13 @@ impl Nokkvi {
         } else {
             0.0
         };
+        let width = if shown == Some(PanelKind::NowPlayingCard) && !self.grid_bar_lifted() {
+            crate::widgets::cover_card::PANE_MIN_CARD.width
+        } else {
+            PANE_MIN_SIZE
+        };
         Size::new(
-            PANE_MIN_SIZE + sidebar,
+            width + sidebar,
             region.max(body + self.pane_tabs_height(pane) + docked + title),
         )
     }
@@ -1279,11 +1291,12 @@ impl Nokkvi {
         if !self.chrome_movable(chrome) {
             return home;
         }
-        // A pane showing the Player Bar panel IS the player bar (a tab of
-        // it that is not up is not: the bar is then docked as usual).
+        // A pane showing the Player Bar panel, or the Now Playing card, IS
+        // the player bar (a tab of it that is not up is not: the bar is then
+        // docked as usual).
         if chrome == Chrome::PlayerBar
-            && self.layout.has(PanelKind::PlayerBar)
-            && let Some(pane) = self.layout.pane_of(PanelKind::PlayerBar)
+            && let Some((pane, kind)) = self.layout.bar_panel()
+            && self.layout.has(kind)
         {
             return ChromePlace::Panel(pane);
         }
@@ -1491,6 +1504,10 @@ impl Nokkvi {
         if let ChromePlace::Panel(pane) = place {
             // The pane's own panel: across its body, centred in its height.
             let body = self.pane_body_rect(pane);
+            // The Now Playing card fills it.
+            if chrome == Chrome::PlayerBar && self.layout.has(PanelKind::NowPlayingCard) {
+                return body;
+            }
             // Drawn as large as the pane has room for (`pane_scale`).
             let height =
                 Self::chrome_height(chrome) * Self::panel_scale(chrome, body.width, body.height);
@@ -1585,6 +1602,18 @@ impl Nokkvi {
         }
     }
 
+    /// The pane body the Now Playing card fills right now as a panel of its
+    /// own; `None` while no pane draws it (none shows it, the panes are not
+    /// drawn, the bar is lifted over a cover).
+    pub(crate) fn card_pane_body(&self) -> Option<Rectangle> {
+        let ChromePlace::Panel(pane) = self.chrome_place(Chrome::PlayerBar) else {
+            return None;
+        };
+        self.layout
+            .has(PanelKind::NowPlayingCard)
+            .then(|| self.pane_body_rect(pane))
+    }
+
     /// How many times its own size the player bar is drawn: 1 on an edge,
     /// and what its pane has room for where it is a pane's own panel.
     pub(crate) fn player_bar_scale(&self) -> f32 {
@@ -1595,11 +1624,15 @@ impl Nokkvi {
         let Some(region) = regions.get(&pane) else {
             return 1.0;
         };
-        Self::panel_scale(
-            Chrome::PlayerBar,
-            self.pane_body_width(pane, region),
-            self.pane_body_height(pane, region),
-        )
+        let width = self.pane_body_width(pane, region);
+        let height = self.pane_body_height(pane, region);
+        if self.layout.has(PanelKind::NowPlayingCard) {
+            return crate::widgets::cover_card::pane_scale(
+                Size::new(width, height),
+                self.settings.player_bar_card_surface,
+            );
+        }
+        Self::panel_scale(Chrome::PlayerBar, width, height)
     }
 
     /// Width `chrome` lays out against when it is docked on a pane; `None`
@@ -2293,6 +2326,7 @@ impl Nokkvi {
                 | PanelKind::MetadataStrip
                 | PanelKind::SeekBar
                 | PanelKind::PlayerBar
+                | PanelKind::NowPlayingCard
                 | PanelKind::Navigation
                 | PanelKind::Empty => None,
             })
@@ -2340,6 +2374,7 @@ impl Nokkvi {
             | PanelKind::MetadataStrip
             | PanelKind::SeekBar
             | PanelKind::PlayerBar
+            | PanelKind::NowPlayingCard
             | PanelKind::Navigation
             | PanelKind::Empty => None,
         }
@@ -2638,9 +2673,7 @@ impl Nokkvi {
                 // Only the docked bar under its handle: a bar that is a
                 // pane already (shown, or behind a tab) has that pane's
                 // title bar to split it by.
-                if !self.chrome_handles_shown()
-                    || self.layout.pane_of(PanelKind::PlayerBar).is_some()
-                {
+                if !self.chrome_handles_shown() || self.layout.bar_panel().is_some() {
                     return Task::none();
                 }
                 let now = self.layout.layout();
@@ -2974,6 +3007,7 @@ impl Nokkvi {
                 | PanelKind::MetadataStrip
                 | PanelKind::SeekBar
                 | PanelKind::PlayerBar
+                | PanelKind::NowPlayingCard
                 | PanelKind::Navigation
                 | PanelKind::Empty => None,
             })
