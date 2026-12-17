@@ -1953,7 +1953,7 @@ impl Nokkvi {
         self.theater.active
             || self.playing_art_panel_on_screen()
             || self.queue_artwork_on_screen()
-            || self.frosted_card_on_screen()
+            || self.frosted_small_cover_on_screen()
     }
 
     /// The panels showing the playing song that are drawn right now.

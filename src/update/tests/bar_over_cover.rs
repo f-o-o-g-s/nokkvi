@@ -2542,6 +2542,32 @@ mod card {
         assert_eq!(app.artwork.cover_card_frost_pending, None, "the Bar style");
     }
 
+    /// A Frosted card too narrow for its small cover (under a 498 px cover)
+    /// asks for no full-size cover: its ground is the thumbnail's to a few
+    /// levels, so it would fetch and decode one per song for nothing. Wider,
+    /// the small cover is drawn and asks for it.
+    #[test]
+    fn a_frosted_card_with_no_small_cover_asks_for_no_full_size_cover() {
+        let _guard = BarGuard::take();
+        // Browsing Art follows Albums: nothing else there loads the cover.
+        let mut app = frosted("row(60, main, browsing-art)");
+        playing_station(&mut app, "s", false);
+        let _ = app.handle_window_resized(1100.0, 900.0);
+        let _ = app.settle_pane_layout();
+        let cover = place(&app).area.width;
+        assert!(cover < 498.0, "a {cover} px cover");
+        assert!(!app.playing_cover_drawn_full_size());
+        let _ = app.cover_card_ground_task();
+        assert_eq!(app.artwork.cover_card_large_asked, None);
+        assert!(app.artwork.cover_card_frost_pending.is_some(), "its ground");
+
+        let _ = app.handle_window_resized(1920.0, 1080.0);
+        let _ = app.settle_pane_layout();
+        assert!(app.playing_cover_drawn_full_size());
+        let _ = app.cover_card_ground_task();
+        assert!(app.artwork.cover_card_large_asked.is_some());
+    }
+
     /// The card's size follows its surface everywhere at once: the hover, the
     /// theater icon and the toasts read the rect that is drawn. A surface
     /// picked from the card's own menu, with the pointer on the card, leaves

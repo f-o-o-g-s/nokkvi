@@ -378,6 +378,12 @@ fn card_body(room: CardRoom, surface: CoverCardSurface) -> Body {
     }
 }
 
+/// Whether the card in `room` on `surface` draws its small cover: what asks
+/// for the playing cover at full size for it.
+pub(crate) fn draws_small_cover(room: CardRoom, surface: CoverCardSurface) -> bool {
+    card_body(room, surface).tile.is_some()
+}
+
 /// The card's size over `cover` on `surface`.
 fn card_size(cover: Size, surface: CoverCardSurface) -> Size {
     let body = card_body(CardRoom::Cover(cover), surface);

@@ -190,11 +190,20 @@ impl Nokkvi {
         }
     }
 
-    /// Whether a Frosted card is drawn somewhere: its small cover is then the
-    /// playing cover on screen, whatever sits under the card.
-    pub(crate) fn frosted_card_on_screen(&self) -> bool {
-        self.cover_card_frosted()
-            && (self.cover_card_place().is_some() || self.card_pane_body().is_some())
+    /// Whether a Frosted card draws its small cover somewhere: that is then
+    /// the playing cover on screen, whatever sits under the card. A card too
+    /// narrow for it (under a 498 px cover) takes its ground from the
+    /// thumbnail, which gives the same to a few levels.
+    pub(crate) fn frosted_small_cover_on_screen(&self) -> bool {
+        if !self.cover_card_frosted() {
+            return false;
+        }
+        let room = match (self.cover_card_place(), self.card_pane_body()) {
+            (Some(place), _) => CardRoom::Cover(place.area.size()),
+            (None, Some(body)) => self.card_in_pane_of(body.size()).0,
+            (None, None) => return false,
+        };
+        crate::widgets::cover_card::draws_small_cover(room, CoverCardSurface::Frosted)
     }
 
     /// The card's work for this tick: whatever its surface still needs of the
@@ -214,12 +223,13 @@ impl Nokkvi {
         }
     }
 
-    /// Ask for the playing cover at full size while a Frosted card is drawn
-    /// and it is not cached: the card came up, moved to a pane that loads
-    /// none, or just turned Frosted. Once per cover, and again only for a
+    /// Ask for the playing cover at full size while a Frosted card draws its
+    /// small cover and it is not cached: the card came up, moved to a pane
+    /// that loads none, grew wide enough for the small cover, or just turned
+    /// Frosted. Once per cover, and again only for a
     /// new thumbnail of it (the server's cover changed).
     fn cover_card_large_task(&mut self) -> Option<Task<Message>> {
-        if !self.frosted_card_on_screen() {
+        if !self.frosted_small_cover_on_screen() {
             return None;
         }
         let cover = self.playing_cover()?;
