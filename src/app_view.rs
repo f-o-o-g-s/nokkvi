@@ -1262,7 +1262,7 @@ impl Nokkvi {
     ) -> Element<'a, Message> {
         use crate::{
             state::TransientChrome,
-            widgets::{cover_card, overflow_pin::OverflowPin, pointer_gate::PointerGate},
+            widgets::{overflow_pin::OverflowPin, pointer_gate::PointerGate},
         };
         let Some(card) = card else {
             return iced::widget::Space::new()
@@ -1271,11 +1271,7 @@ impl Nokkvi {
                 .boxed();
         };
         let clip = place.clip;
-        let card_at = cover_card::card_slid_rect(
-            place.area,
-            place.position,
-            self.lifted_bar.offset(std::time::Instant::now()),
-        );
+        let card_at = place.slid(self.lifted_bar.offset(std::time::Instant::now()));
         let in_clip = container(PointerGate::new(
             OverflowPin::new(iced::widget::opaque(card))
                 .position(iced::Point::new(card_at.x - clip.x, card_at.y - clip.y)),
@@ -1304,7 +1300,6 @@ impl Nokkvi {
         place: crate::update::bar_over_cover::CardPlace,
     ) -> Element<'static, widgets::PlayerBarMessage> {
         use crate::widgets::cover_card::{self, CoverCardData};
-        let rest = cover_card::card_rect(place.area, place.position);
         cover_card::cover_card(CoverCardData {
             bar,
             starred: self.cover_card_starred(),
@@ -1314,8 +1309,8 @@ impl Nokkvi {
             ),
             has_local_path: !self.settings.local_music_path.is_empty(),
             ground: self.cover_card_ground(place.host),
-            size: rest.size(),
             cover: place.area.size(),
+            surface: place.surface,
             at_top: place.at_top(),
         })
     }

@@ -19,14 +19,14 @@ use std::time::{Duration, Instant};
 use iced::{Point, Rectangle, widget::pane_grid::Pane};
 use nokkvi_data::types::{
     pane_layout::{Chrome, ChromeEdge, PanelKind},
-    player_settings::{ArtworkColumnMode, CoverCardPosition, OverCoverStyle},
+    player_settings::{ArtworkColumnMode, CoverCardPosition, CoverCardSurface, OverCoverStyle},
 };
 use tracing::debug;
 
 use crate::{
     Nokkvi, View,
     app_message::{ContextMenuId, OpenMenu},
-    state::{BarFace, HIDE_DELAY, LiftedBarItem, TransientChrome},
+    state::{BarFace, HIDE_DELAY, LiftedBarItem, LiftedBox, TransientChrome},
     theme,
     update::components::Playing,
 };
@@ -103,6 +103,9 @@ pub(crate) struct CardPlace {
     /// the Card Position setting, Bottom hung from the top edge on Browsing
     /// Art following a view, Bottom while floating.
     pub position: CoverCardPosition,
+    /// The Card Surface setting: with `area` it picks the card's size (the
+    /// small cover beside Frosted's rows makes it bigger).
+    pub surface: CoverCardSurface,
     /// What it is clipped to and takes the pointer inside
     /// ([`card_clip`](crate::widgets::cover_card::card_clip)): `area` on an
     /// edge, the card's own slot in the middle.
@@ -110,6 +113,19 @@ pub(crate) struct CardPlace {
 }
 
 impl CardPlace {
+    /// The card at rest, in window coordinates
+    /// ([`card_rect`](crate::widgets::cover_card::card_rect)).
+    pub(crate) fn rest(&self) -> Rectangle {
+        self.slid(0.0)
+    }
+
+    /// The card `offset` of the way out of sight, whole: the drawing and the
+    /// pointer's tests both read it
+    /// ([`card_slid_rect`](crate::widgets::cover_card::card_slid_rect)).
+    pub(crate) fn slid(&self, offset: f32) -> Rectangle {
+        crate::widgets::cover_card::card_slid_rect(self.area, self.position, self.surface, offset)
+    }
+
     /// Whether the card sits along the top of its cover, by the position in
     /// force (a Bottom card hung from the top on Browsing Art following a
     /// view included): its ⋯ opens below itself there
@@ -393,11 +409,13 @@ impl Nokkvi {
             BarPlace::Floating => (None, self.floating_bar_rect()),
         };
         let position = self.card_position_on(host);
+        let surface = self.settings.player_bar_card_surface;
         Some(CardPlace {
             host,
             area,
             position,
-            clip: crate::widgets::cover_card::card_clip(area, position),
+            surface,
+            clip: crate::widgets::cover_card::card_clip(area, position, surface),
         })
     }
 
@@ -421,18 +439,15 @@ impl Nokkvi {
     }
 
     /// The part of the Now Playing card on screen at `now`, in window
-    /// coordinates: its resting place ([`card_rect`](crate::widgets::cover_card::card_rect))
-    /// moved by the slide and cut to its clip (the cover, or its slot in the
+    /// coordinates: its resting place ([`CardPlace::rest`]) moved by the slide and cut to its clip (the cover, or its slot in the
     /// middle), which scissors it. `None` where no card is drawn; a card out
     /// of sight is a zero-height rect.
     pub(crate) fn cover_card_rect(&self, now: Instant) -> Option<Rectangle> {
         let place = self.cover_card_place()?;
-        let card = crate::widgets::cover_card::card_slid_rect(
-            place.area,
-            place.position,
-            self.lifted_bar.offset(now),
-        );
-        Some(cut_to_rows(card, place.clip))
+        Some(cut_to_rows(
+            place.slid(self.lifted_bar.offset(now)),
+            place.clip,
+        ))
     }
 
     /// The part of the card on screen at `now` that is also its resting
@@ -443,8 +458,7 @@ impl Nokkvi {
     fn cover_card_rest_shown(&self, now: Instant) -> Option<Rectangle> {
         let place = self.cover_card_place()?;
         let shown = self.cover_card_rect(now)?;
-        let rest = crate::widgets::cover_card::card_rect(place.area, place.position);
-        Some(cut_to_rows(shown, rest))
+        Some(cut_to_rows(shown, place.rest()))
     }
 
     /// How far up from the window's bottom edge the lifted bar or card
@@ -465,9 +479,7 @@ impl Nokkvi {
         let rest = match card {
             // At rest wherever its position puts it: a Top or Middle card
             // reaches the band only on a short cover along the floor.
-            Some(place) => {
-                place.map(|place| crate::widgets::cover_card::card_rect(place.area, place.position))
-            }
+            Some(place) => place.map(|place| place.rest()),
             None => match self.lifted_bar_box() {
                 // At rest the bar sits on its box's bottom edge.
                 Some((host, LiftEdge::Bottom)) => Some(host),
@@ -623,15 +635,29 @@ impl Nokkvi {
     /// up over its cover, the window resized) with no pointer move: the
     /// pointer was on the bar where it was drawn, which says nothing of
     /// where it is now, and a stale hover would hold it up on the new box.
+    /// A card that only changed size in place (a new Card Surface, picked
+    /// from its own menu with the pointer on it) is tested where it is now:
+    /// the pointer still on it holds it, and one it shrank away from does
+    /// not.
     fn forget_hover_on_a_new_box(&mut self) {
-        let position = self.cover_card_place().map(|place| place.position);
-        let drawn = self
-            .lifted_bar_box()
-            .map(|(rect, edge)| (rect, edge == LiftEdge::Top, position));
-        if drawn != self.lifted_bar.last_box {
-            self.lifted_bar.bar_hovered = false;
-            self.lifted_bar.last_box = drawn;
+        let place = self.cover_card_place();
+        let drawn = self.lifted_bar_box().map(|(area, edge)| LiftedBox {
+            area,
+            top: edge == LiftEdge::Top,
+            card: place.map(|place| (place.position, place.rest().size())),
+        });
+        let was = self.lifted_bar.last_box;
+        if drawn == was {
+            return;
         }
+        let resized = matches!((was, drawn), (Some(was), Some(now))
+            if was.without_the_cards_size() == now.without_the_cards_size());
+        self.lifted_bar.bar_hovered &= resized
+            && self
+                .lifted_bar
+                .pointer
+                .is_some_and(|pointer| place.is_some_and(|place| place.rest().contains(pointer)));
+        self.lifted_bar.last_box = drawn;
     }
 
     /// Whether `pane` is a Player Bar pane that steps aside while the bar is
@@ -927,7 +953,11 @@ impl Nokkvi {
             height: CORNER_BUTTON_SIZE,
         };
         let position = self.card_position_on(Some(host));
-        if card_rect(cover, position).intersection(&icon).is_none() {
+        let surface = self.settings.player_bar_card_surface;
+        if card_rect(cover, position, surface)
+            .intersection(&icon)
+            .is_none()
+        {
             return Some(0.0);
         }
         // Above the card only while the icon and its insets fit between the

@@ -78,6 +78,31 @@ impl TransientChrome for super::TheaterState {
     }
 }
 
+/// Where the lifted bar or card is drawn (`LiftedBarState::last_box`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LiftedBox {
+    /// The box it sits in.
+    pub area: iced::Rectangle,
+    /// Whether it hangs from that box's top edge.
+    pub top: bool,
+    /// The card's position in force and its size; `None` for the Bar style.
+    pub card: Option<(
+        nokkvi_data::types::player_settings::CoverCardPosition,
+        iced::Size,
+    )>,
+}
+
+impl LiftedBox {
+    /// The same place, whatever the card's size: what tells a card that grew
+    /// or shrank where it sits from one that moved.
+    pub(crate) fn without_the_cards_size(self) -> Self {
+        Self {
+            card: self.card.map(|(position, _)| (position, iced::Size::ZERO)),
+            ..self
+        }
+    }
+}
+
 /// The player bar lifted over a cover (`Nokkvi.lifted_bar`, Over the
 /// Cover): when it shows (`update/bar_over_cover.rs`). Transient, never
 /// persisted. It starts hidden: the bar comes up on the pointer, a playback
@@ -105,16 +130,11 @@ pub struct LiftedBarState {
     /// a play, a pause, a mode turned on or off or the volume brings the bar
     /// up, from whatever route did it.
     pub face: Option<BarFace>,
-    /// The box the bar was drawn in at the last settle, whether it hung
-    /// from that box's top edge, and where the card sat on it (its position
-    /// in force; `None` for the Bar style): when any changes (another host,
-    /// the editor's title bars, a tab brought up over the cover, a new Card
-    /// Position) the pointer is not on the bar until its next move says so.
-    pub last_box: Option<(
-        iced::Rectangle,
-        bool,
-        Option<nokkvi_data::types::player_settings::CoverCardPosition>,
-    )>,
+    /// Where the bar was drawn at the last settle: when it moves (another
+    /// host, the editor's title bars, a tab brought up over the cover, a new
+    /// Card Position) the pointer is not on the bar until its next move says
+    /// so.
+    pub last_box: Option<LiftedBox>,
     /// Whether the lifted bar floated at the bottom edge (`true`) or sat
     /// over a cover (`false`) at the last settle; `None` while docked. A
     /// move between the two shows where the bar went, as the lift does.

@@ -1843,7 +1843,9 @@ mod card {
     use std::time::{Duration, Instant};
 
     use iced::Point;
-    use nokkvi_data::types::player_settings::{CoverCardPosition, CoverPaneFit, OverCoverStyle};
+    use nokkvi_data::types::player_settings::{
+        CoverCardPosition, CoverCardSurface, CoverPaneFit, OverCoverStyle,
+    };
 
     use super::*;
     use crate::{
@@ -1854,6 +1856,8 @@ mod card {
     };
 
     const EPS: Duration = Duration::from_millis(5);
+    /// The shipped Card Surface.
+    const TINTED: CoverCardSurface = CoverCardSurface::Tinted;
 
     /// [`super::app`] in the Card style, the shipped one.
     pub(super) fn card_app(view: View, spec: &str, over: bool) -> crate::Nokkvi {
@@ -2180,8 +2184,7 @@ mod card {
     /// [`quiet`] on the Frosted surface.
     fn frosted(spec: &str) -> crate::Nokkvi {
         let mut app = quiet(View::Albums, spec);
-        app.settings.player_bar_card_surface =
-            nokkvi_data::types::player_settings::CoverCardSurface::Frosted;
+        app.settings.player_bar_card_surface = CoverCardSurface::Frosted;
         app
     }
 
@@ -2349,7 +2352,6 @@ mod card {
     /// style or a docked bar.
     #[test]
     fn the_frosted_card_asks_for_the_full_size_cover_once() {
-        use nokkvi_data::types::player_settings::CoverCardSurface;
         let _guard = BarGuard::take();
         // Browsing Art follows Albums: nothing else there loads the cover.
         let mut app = frosted("row(60, main, browsing-art)");
@@ -2378,6 +2380,33 @@ mod card {
         assert_eq!(app.artwork.cover_card_frost_pending, None, "the Bar style");
     }
 
+    /// The card's size follows its surface everywhere at once: the hover, the
+    /// theater icon and the toasts read the rect that is drawn. A surface
+    /// picked from the card's own menu, with the pointer on the card, leaves
+    /// it held; a pointer the smaller card shrank away from lets it go.
+    #[test]
+    fn a_new_card_surface_keeps_the_pointer_that_is_still_on_the_card() {
+        let _guard = BarGuard::take();
+        let mut app = frosted(NOW_PLAYING_BESIDE);
+        shown(&mut app);
+        let _ = app.settle_pane_layout();
+        let frosted_card = app.lifted_bar_rect(Instant::now()).expect("drawn");
+        assert_eq!(frosted_card, place(&app).rest());
+        let on_both = frosted_card.center();
+        let on_frosted = Point::new(frosted_card.x + 4.0, on_both.y);
+        for (pointer, stays) in [(on_both, true), (on_frosted, false)] {
+            app.settings.player_bar_card_surface = CoverCardSurface::Frosted;
+            let _ = app.settle_pane_layout();
+            app.lifted_bar_pointer(pointer);
+            assert!(app.lifted_bar.bar_hovered);
+            app.settings.player_bar_card_surface = CoverCardSurface::Tinted;
+            let _ = app.settle_pane_layout();
+            let tinted = app.lifted_bar_rect(Instant::now()).expect("drawn");
+            assert!(tinted.width < frosted_card.width);
+            assert_eq!(app.lifted_bar.bar_hovered, stays, "{pointer:?}");
+        }
+    }
+
     /// Floating, the card sits at the bottom centre of the content column,
     /// out of sight until the catch strip brings it up.
     #[test]
@@ -2386,7 +2415,7 @@ mod card {
         let mut app = quiet(View::Queue, "row(60, main, tabs(*albums, now-playing))");
         assert_eq!(app.bar_place(), BarPlace::Floating);
         let area = app.floating_bar_rect();
-        let rest = card_rect(area, CoverCardPosition::Bottom);
+        let rest = card_rect(area, CoverCardPosition::Bottom, TINTED);
         assert!((rest.center_x() - area.center_x()).abs() < 0.5);
         assert!(rest.y + rest.height < area.y + area.height);
         // Down: nothing of it shows.
@@ -2418,7 +2447,10 @@ mod card {
         let place = place(&app);
         shown(&mut app);
         let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
-        assert_eq!(card, card_rect(place.area, CoverCardPosition::Bottom));
+        assert_eq!(
+            card,
+            card_rect(place.area, CoverCardPosition::Bottom, TINTED)
+        );
         assert!(card.width < place.area.width);
         app.lifted_bar_pointer(card.center());
         assert!(app.lifted_bar.bar_hovered);
@@ -2435,7 +2467,7 @@ mod card {
     fn a_card_rising_under_a_stopped_pointer_is_hovered() {
         let _guard = BarGuard::take();
         let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
-        let rest = card_rect(place(&app).area, CoverCardPosition::Bottom);
+        let rest = card_rect(place(&app).area, CoverCardPosition::Bottom, TINTED);
         app.lifted_bar_pointer(rest.center());
         assert!(!app.lifted_bar.bar_hovered, "down: not on it yet");
         let now = Instant::now();
@@ -2739,7 +2771,7 @@ mod card {
         let _ = app.settle_pane_layout();
         assert_eq!(app.bar_place(), BarPlace::OverCover(BarHost::QueueArtwork));
         shown(&mut app);
-        let rest = card_rect(place(&app).area, CoverCardPosition::Bottom);
+        let rest = card_rect(place(&app).area, CoverCardPosition::Bottom, TINTED);
         assert!(
             rest.y + rest.height > app.window.height - TOAST_BAND,
             "in the band: {rest:?}"
@@ -2841,7 +2873,7 @@ mod card {
             let mut app = at(position, View::Albums, NOW_PLAYING_BESIDE);
             let place = place(&app);
             assert_eq!(place.position, position);
-            let rest = card_rect(place.area, position);
+            let rest = card_rect(place.area, position, TINTED);
             shown(&mut app);
             assert_eq!(
                 app.cover_card_rect(Instant::now()),
@@ -2913,7 +2945,7 @@ mod card {
         crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
         let mut app = at(CoverCardPosition::Middle, View::Albums, NOW_PLAYING_BESIDE);
         let place = place(&app);
-        let rest = card_rect(place.area, CoverCardPosition::Middle);
+        let rest = card_rect(place.area, CoverCardPosition::Middle, TINTED);
         // Under the card's resting place, inside its slot.
         let below = Point::new(rest.center_x(), rest.y + rest.height + 8.0);
         assert!(place.clip.contains(below));
@@ -2989,7 +3021,7 @@ mod card {
         for position in [CoverCardPosition::Top, CoverCardPosition::Middle] {
             let mut app = at(position, View::Albums, SHORT_CORNER);
             let cover = place(&app).area;
-            let rest = card_rect(cover, position);
+            let rest = card_rect(cover, position, TINTED);
             let corner = CORNER_INSET + CORNER_BUTTON_SIZE;
             assert!(
                 rest.y + rest.height > cover.y + cover.height - corner
@@ -3012,7 +3044,7 @@ mod card {
         crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
         let mut app = at(CoverCardPosition::Top, View::Albums, SHORT_CORNER);
         let cover = place(&app).area;
-        let rest = card_rect(cover, CoverCardPosition::Top);
+        let rest = card_rect(cover, CoverCardPosition::Top, TINTED);
         assert!(
             rest.y + rest.height > app.window.height - TOAST_BAND,
             "in the band: {rest:?}"
