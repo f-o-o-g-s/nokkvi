@@ -152,20 +152,24 @@ pub(crate) enum LiftEdge {
 
 impl Nokkvi {
     /// Whether the bar is lifted wherever the pane grid is drawn: the
-    /// setting is on and the layout HOLDS a cover pane (behind a tab or a
-    /// collapsed square still counts). The grid's own question, so it never
-    /// reads `layout_active` (which reads the grid's fit): the player bar's
-    /// grid height, its dock and its pane's room follow it.
+    /// setting is on and the layout lifts it ([`Self::layout_lifts_bar`]).
+    /// The grid's own question, so it never reads `layout_active` (which
+    /// reads the grid's fit): the player bar's grid height, its dock and its
+    /// pane's room follow it.
     pub(crate) fn grid_bar_lifted(&self) -> bool {
-        self.settings.player_bar_over_cover && self.layout_holds_cover()
+        self.settings.player_bar_over_cover && self.layout_lifts_bar()
     }
 
-    /// Whether the layout HOLDS one of [`COVER_HOSTS`] (behind a tab or a
-    /// collapsed square counts).
-    fn layout_holds_cover(&self) -> bool {
-        COVER_HOSTS
-            .into_iter()
-            .any(|kind| self.layout.pane_of(kind).is_some())
+    /// Whether the layout takes the bar onto a cover: it HOLDS one of
+    /// [`COVER_HOSTS`] (behind a tab or a collapsed square counts) and no
+    /// Now Playing Card pane. That pane is a place the user chose for the
+    /// card, so the card stays in it beside any cover; a Player Bar pane is
+    /// the bar's dock and still gives the bar up to the cover.
+    fn layout_lifts_bar(&self) -> bool {
+        self.layout.pane_of(PanelKind::NowPlayingCard).is_none()
+            && COVER_HOSTS
+                .into_iter()
+                .any(|kind| self.layout.pane_of(kind).is_some())
     }
 
     /// Whether the bar is lifted right now: the setting is on, the screen is
@@ -191,7 +195,7 @@ impl Nokkvi {
             return false;
         }
         if self.layout_active() {
-            return self.layout_holds_cover();
+            return self.layout_lifts_bar();
         }
         self.current_view == View::Queue
             && !self.split_view_active()

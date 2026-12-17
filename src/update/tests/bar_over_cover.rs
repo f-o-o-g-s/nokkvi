@@ -2708,25 +2708,40 @@ mod card {
         }
     }
 
-    /// Lifted over a cover, the card leaves its pane, which steps aside as
-    /// the Player Bar's does; with no cover in the layout it stays.
+    /// A Now Playing Card pane keeps the card beside any cover in the layout,
+    /// with Over the Cover on, in either style: the user put the card there,
+    /// and it left for the cover and the pane gave its room to the cover's
+    /// (the owner, 2026-12-17: a Browsing Art or a Visualizer pane beside it
+    /// "merged" with the card). A Player Bar pane still steps aside.
     #[test]
-    fn a_card_pane_steps_aside_for_the_lifted_card() {
+    fn a_card_pane_keeps_the_card_beside_a_cover() {
         let _guard = BarGuard::take();
+        for cover in ["now-playing", "browsing-art", "visualizer", "lyrics"] {
+            for style in [OverCoverStyle::Card, OverCoverStyle::Bar] {
+                let spec = format!("col(50, now-playing-card, row(50, main, {cover}))");
+                let app = styled_app(View::Queue, &spec, true, style);
+                let pane = app
+                    .layout
+                    .pane_of(PanelKind::NowPlayingCard)
+                    .expect("a pane");
+                assert!(!app.grid_bar_lifted(), "{spec} {style:?}");
+                assert_eq!(app.bar_place(), BarPlace::Docked, "{spec} {style:?}");
+                assert!(app.cover_card_place().is_none(), "{spec} {style:?}");
+                assert!(!app.bar_pane_steps_aside(pane), "{spec} {style:?}");
+                assert!(app.card_pane_body().is_some(), "{spec} {style:?}");
+            }
+        }
+        let app = card_app(View::Albums, "col(70, main, now-playing-card)", true);
+        assert!(app.card_pane_body().is_some(), "no cover at all");
+        // The Player Bar pane is where the bar docks: it still lifts.
         let app = card_app(
             View::Albums,
-            "col(70, row(60, main, now-playing), now-playing-card)",
+            "col(70, row(60, main, now-playing), player-bar)",
             true,
         );
-        let pane = app
-            .layout
-            .pane_of(PanelKind::NowPlayingCard)
-            .expect("a pane");
+        let pane = app.layout.pane_of(PanelKind::PlayerBar).expect("a pane");
         assert!(app.cover_card_place().is_some(), "on the cover");
         assert!(app.bar_pane_steps_aside(pane));
-        assert_eq!(app.card_pane_body(), None);
-        let app = card_app(View::Albums, "col(70, main, now-playing-card)", true);
-        assert!(app.card_pane_body().is_some(), "no cover to go to");
     }
 
     /// Its menu lists what shapes it there, and its reset puts back that.

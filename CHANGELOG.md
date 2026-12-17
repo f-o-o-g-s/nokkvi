@@ -18,7 +18,7 @@ All notable changes to this project will be documented in this file.
 - The Now Playing Card panel keeps the same small gap from its pane's edges as the rows in a list.
 - In a tall or narrow pane with room for it, a Frosted card puts its cover above the controls.
 - A layout holds the Player Bar panel or the Now Playing Card panel, never both.
-- With Over the Cover on and a cover in the layout, the Now Playing Card panel steps aside for the controls on the cover.
+- A layout with a Now Playing Card panel keeps the card there beside any cover, even with Over the Cover on.
 - Right-clicking the Now Playing Card panel offers Card Surface and the seek bar style.
 - Settings lists Card Surface while the layout holds a Now Playing Card panel, even with Over the Cover off.
 - Toasts sit just above a Now Playing Card panel's song title.
