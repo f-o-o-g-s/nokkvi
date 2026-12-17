@@ -8,6 +8,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Library Page Size's description in Settings names the lists it covers: Albums, Artists and Songs.
+
 ### Fixed
 
 ### Removed

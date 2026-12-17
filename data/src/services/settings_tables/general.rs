@@ -162,7 +162,7 @@ define_settings! {
                 label: "Library Page Size",
                 category: "Application",
                 subtitle: Some(
-                    "Items fetched per API request · larger = fewer loads, more memory",
+                    "Rows loaded at a time in Albums, Artists and Songs · larger = fewer loads, more memory",
                 ),
                 options: LibraryPageSize::LABELS,
                 read_field: |d| d.library_page_size.as_ref(),
