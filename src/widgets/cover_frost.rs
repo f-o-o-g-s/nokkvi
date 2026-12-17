@@ -14,18 +14,44 @@ use image::{DynamicImage, Rgb, RgbImage, imageops::FilterType};
 
 use crate::theme;
 
-/// The ground's picture: half the full card's 616 x 172, which is plenty for
-/// a blur. Every card draws it stretched to its own size (a compact card is
-/// a little squarer, which a blur does not show), so one picture serves a
-/// cover at every window size.
-const GROUND_SIZE: (u32, u32) = (308, 86);
-/// The blur, in the ground picture's pixels: 2.4 % of its width.
+/// The shape of the card the pictures are for. Every card of one shape draws
+/// them stretched to its own size (a compact card is a little squarer, which
+/// a blur does not show), so one pair serves a cover at every window size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardShape {
+    /// The rows with the small cover at their right.
+    Wide,
+    /// A tall pane's, with the cover above the rows, much larger.
+    Tall,
+}
+
+impl CardShape {
+    /// The ground's picture: half the full card's 616 x 172, which is plenty
+    /// for a blur, and half of a tall pane's. The wide one drawn in a tall
+    /// pane came out as vertical streaks.
+    const fn ground_size(self) -> (u32, u32) {
+        match self {
+            Self::Wide => (308, 86),
+            Self::Tall => (172, 308),
+        }
+    }
+
+    /// The small cover's picture: twice its drawn side on the full card (iced
+    /// keeps no mipmaps, so the full-size cover drawn this small shimmers).
+    /// Above the rows it is drawn as large as its pane, so it takes the most
+    /// that still uploads in the frame that draws it (2 MiB of RGBA).
+    const fn tile_side(self) -> u32 {
+        match self {
+            Self::Wide => 280,
+            Self::Tall => 720,
+        }
+    }
+}
+
+/// The blur, in the ground picture's pixels: about 15 px of the card.
 const BLUR_SIGMA: f32 = 7.5;
 /// The blur averages a cover's colours together, which greys them.
 const SATURATION: f32 = 1.35;
-/// The small cover's picture: twice its drawn side on the full card. Iced
-/// keeps no mipmaps, so the full-size cover drawn this small shimmers.
-const TILE_SIDE: u32 = 280;
 
 /// How much of the theme's light text colour the card's small text takes on
 /// the frost (subtitle, times, icons); the title takes all of it.
@@ -72,10 +98,10 @@ pub(crate) fn small_ink(ink: Color) -> Color {
     }
 }
 
-/// The frosted ground of `cover` for text in `ink`, dimmed (or raised) toward
-/// `toward`.
-pub(crate) fn ground(cover: &DynamicImage, ink: Color, toward: Color) -> Handle {
-    let mut frost = blurred(cover, ink);
+/// The frosted ground of `cover` for a card of `shape` with text in `ink`,
+/// dimmed (or raised) toward `toward`.
+pub(crate) fn ground(cover: &DynamicImage, shape: CardShape, ink: Color, toward: Color) -> Handle {
+    let mut frost = blurred(cover, shape, ink);
     let kept = kept_share(&frost, ink, toward);
     for pixel in frost.pixels_mut() {
         *pixel = to_rgb8(moved(from_rgb8(*pixel), ink, toward, kept));
@@ -85,10 +111,11 @@ pub(crate) fn ground(cover: &DynamicImage, ink: Color, toward: Color) -> Handle 
     Handle::from_rgba(width, height, rgba.into_raw())
 }
 
-/// The sharp cover for the card: its centred square (as the rows'
-/// thumbnails are cut), scaled down to [`TILE_SIDE`]. A cover smaller than
-/// that (the 80 px thumbnail) keeps its own size.
-pub(crate) fn tile(cover: &DynamicImage) -> Handle {
+/// The sharp cover for a card of `shape`: its centred square (as the rows'
+/// thumbnails are cut), scaled down to [`CardShape::tile_side`]. A cover
+/// smaller than that (the 80 px thumbnail) keeps its own size.
+pub(crate) fn tile(cover: &DynamicImage, shape: CardShape) -> Handle {
+    let most = shape.tile_side();
     let side = cover.width().min(cover.height());
     let square = if cover.width() == cover.height() {
         None
@@ -101,9 +128,9 @@ pub(crate) fn tile(cover: &DynamicImage) -> Handle {
         ))
     };
     let square = square.as_ref().unwrap_or(cover);
-    let tile = if side > TILE_SIDE {
+    let tile = if side > most {
         square
-            .resize_exact(TILE_SIDE, TILE_SIDE, FilterType::Lanczos3)
+            .resize_exact(most, most, FilterType::Lanczos3)
             .into_rgba8()
     } else {
         square.to_rgba8()
@@ -111,11 +138,11 @@ pub(crate) fn tile(cover: &DynamicImage) -> Handle {
     Handle::from_rgba(tile.width(), tile.height(), tile.into_raw())
 }
 
-/// `cover` squeezed to [`GROUND_SIZE`], blurred and resaturated. Where it is
-/// see-through (a station's logo) it lies on black under light text, on
+/// `cover` squeezed to the card's `shape`, blurred and resaturated. Where it
+/// is see-through (a station's logo) it lies on black under light text, on
 /// white under dark.
-fn blurred(cover: &DynamicImage, ink: Color) -> RgbImage {
-    let (width, height) = GROUND_SIZE;
+fn blurred(cover: &DynamicImage, shape: CardShape, ink: Color) -> RgbImage {
+    let (width, height) = shape.ground_size();
     let small = cover.resize_exact(width, height, FilterType::Triangle);
     let mut flat = if small.color().has_alpha() {
         let behind = if ink_is_light(ink) { 0.0 } else { 255.0 };
@@ -222,6 +249,7 @@ mod tests {
 
     const LIGHT: Color = Color::from_rgb(0.92, 0.94, 0.93);
     const DARK: Color = Color::from_rgb(0.12, 0.13, 0.14);
+    const SHAPES: [CardShape; 2] = [CardShape::Wide, CardShape::Tall];
 
     fn pixels(handle: &Handle) -> (u32, u32, Vec<Color>) {
         let Handle::Rgba {
@@ -263,13 +291,16 @@ mod tests {
     /// not the crop that would lie under it.
     #[test]
     fn the_ground_is_the_whole_cover_squeezed_to_the_card() {
-        let frost = ground(&halves([150, 20, 20], [20, 40, 120]), LIGHT, Color::BLACK);
-        let (width, height, pixels) = pixels(&frost);
-        assert_eq!((width, height), GROUND_SIZE);
-        let row = (height / 2 * width) as usize;
-        let (left, right) = (pixels[row + 10], pixels[row + width as usize - 10]);
-        assert!(left.r > 2.0 * left.b, "{left:?}");
-        assert!(right.b > 2.0 * right.r, "{right:?}");
+        let cover = halves([150, 20, 20], [20, 40, 120]);
+        for shape in SHAPES {
+            let frost = ground(&cover, shape, LIGHT, Color::BLACK);
+            let (width, height, pixels) = pixels(&frost);
+            assert_eq!((width, height), shape.ground_size());
+            let row = (height / 2 * width) as usize;
+            let (left, right) = (pixels[row + 10], pixels[row + width as usize - 10]);
+            assert!(left.r > 2.0 * left.b, "{left:?}");
+            assert!(right.b > 2.0 * right.r, "{right:?}");
+        }
     }
 
     /// The text reads on the worst covers for it: a white one under light
@@ -283,8 +314,10 @@ mod tests {
             halves([250, 240, 60], [40, 200, 220]),
         ] {
             for (ink, toward) in [(LIGHT, Color::BLACK), (DARK, Color::WHITE)] {
-                let share = missed(&ground(&cover, ink, toward), ink);
-                assert!(share <= 0.03, "{share} of the ground under {ink:?}");
+                for shape in SHAPES {
+                    let share = missed(&ground(&cover, shape, ink, toward), ink);
+                    assert!(share <= 0.03, "{share} of the ground under {ink:?}");
+                }
             }
         }
     }
@@ -293,9 +326,9 @@ mod tests {
     /// contrast: black stays black, whatever it dims toward.
     #[test]
     fn it_dims_only_as_far_as_the_text_needs() {
-        let dark = blurred(&halves([30, 10, 60], [0; 3]), LIGHT);
+        let dark = blurred(&halves([30, 10, 60], [0; 3]), CardShape::Wide, LIGHT);
         assert_eq!(kept_share(&dark, LIGHT, Color::BLACK), 1.0);
-        let white = blurred(&halves([255; 3], [0; 3]), LIGHT);
+        let white = blurred(&halves([255; 3], [0; 3]), CardShape::Wide, LIGHT);
         let kept = kept_share(&white, LIGHT, Color::BLACK);
         assert!((0.2..0.6).contains(&kept), "{kept}");
         let navy = Color::from_rgb8(16, 24, 70);
@@ -309,7 +342,7 @@ mod tests {
         // A grey no ground can give 4.6:1 to.
         let grey = Color::from_rgb(0.42, 0.42, 0.42);
         assert!(!ink_is_light(grey));
-        let cover = blurred(&halves([0; 3], [0; 3]), grey);
+        let cover = blurred(&halves([0; 3], [0; 3]), CardShape::Wide, grey);
         let kept = kept_share(&cover, grey, Color::WHITE);
         assert!((kept - LEAST_KEPT_RAISED).abs() < 0.01, "{kept}");
     }
@@ -334,11 +367,18 @@ mod tests {
                 [200, 0, 0]
             })
         }));
-        let (width, height, square) = pixels(&tile(&wide));
-        assert_eq!((width, height), (TILE_SIDE, TILE_SIDE));
+        let (width, height, square) = pixels(&tile(&wide, CardShape::Wide));
+        assert_eq!((width, height), (280, 280));
         assert!(square.iter().all(|p| p.r < 0.1), "no edge of the cover");
+        // A tall card draws it several times larger: all the cover has.
+        assert_eq!(pixels(&tile(&wide, CardShape::Tall)).0, 600);
         let mini = DynamicImage::ImageRgb8(RgbImage::new(80, 80));
-        assert_eq!(pixels(&tile(&mini)).0, 80);
+        assert_eq!(pixels(&tile(&mini, CardShape::Wide)).0, 80);
+        // At its largest it is still under the 2 MiB iced uploads in the
+        // frame that draws it; past that a swap would blank for a frame.
+        for shape in SHAPES {
+            assert!(shape.tile_side().pow(2) * 4 < 2 * 1024 * 1024, "{shape:?}");
+        }
     }
 
     /// A see-through logo lies on black under light text, on white under
@@ -350,7 +390,15 @@ mod tests {
             90,
             image::Rgba([255, 0, 0, 0]),
         ));
-        assert!(blurred(&clear, LIGHT).pixels().all(|p| p.0 == [0; 3]));
-        assert!(blurred(&clear, DARK).pixels().all(|p| p.0 == [255; 3]));
+        assert!(
+            blurred(&clear, CardShape::Wide, LIGHT)
+                .pixels()
+                .all(|p| p.0 == [0; 3])
+        );
+        assert!(
+            blurred(&clear, CardShape::Wide, DARK)
+                .pixels()
+                .all(|p| p.0 == [255; 3])
+        );
     }
 }

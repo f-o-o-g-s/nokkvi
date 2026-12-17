@@ -628,6 +628,8 @@ pub struct CoverCardFrostSource {
     pub mini: Option<iced::advanced::image::Id>,
     /// The theme's text colour (`theme::fg0`).
     pub ink: iced::Color,
+    /// The shape of the card the pictures are cut for.
+    pub shape: crate::widgets::cover_frost::CardShape,
 }
 
 /// A finished Frosted read. Both pictures `None`: the bytes did not decode.

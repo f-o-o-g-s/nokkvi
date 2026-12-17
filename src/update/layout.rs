@@ -1614,6 +1614,16 @@ impl Nokkvi {
             .then(|| self.pane_body_rect(pane))
     }
 
+    /// How the Now Playing card fills a pane whose body is `body`, on the
+    /// surface in force
+    /// ([`in_pane`](crate::widgets::cover_card::in_pane)).
+    pub(crate) fn card_in_pane_of(
+        &self,
+        body: Size,
+    ) -> (crate::widgets::cover_card::CardRoom, f32) {
+        crate::widgets::cover_card::in_pane(body, self.settings.player_bar_card_surface)
+    }
+
     /// How many times its own size the player bar is drawn: 1 on an edge,
     /// and what its pane has room for where it is a pane's own panel.
     pub(crate) fn player_bar_scale(&self) -> f32 {
@@ -1627,10 +1637,8 @@ impl Nokkvi {
         let width = self.pane_body_width(pane, region);
         let height = self.pane_body_height(pane, region);
         if self.layout.has(PanelKind::NowPlayingCard) {
-            return crate::widgets::cover_card::pane_scale(
-                Size::new(width, height),
-                self.settings.player_bar_card_surface,
-            );
+            let (_, scale) = self.card_in_pane_of(Size::new(width, height));
+            return scale;
         }
         Self::panel_scale(Chrome::PlayerBar, width, height)
     }

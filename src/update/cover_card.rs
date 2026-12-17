@@ -26,8 +26,8 @@ use crate::{
     theme::CoverPalette,
     update::components::cover_job::{CoverJob, cover_job},
     widgets::{
-        cover_card::FrostedCover,
-        cover_frost::{self, CardPictures},
+        cover_card::{CardRoom, FrostedCover},
+        cover_frost::{self, CardPictures, CardShape},
     },
 };
 
@@ -122,9 +122,10 @@ fn frost_work(held: Option<&CoverCardFrost>, best: &CoverCardFrostSource) -> Fro
         return FrostWork::Both;
     };
     let new_cover = matches!((held.mini, best.mini), (Some(was), Some(now)) if was != now);
-    if new_cover {
+    let blurrier = held.large && !best.large;
+    if new_cover || (held.shape != best.shape && !blurrier) {
         FrostWork::Both
-    } else if held.id == best.id || (held.large && !best.large) {
+    } else if held.id == best.id || blurrier {
         FrostWork::Nothing
     } else if best.large && !held.large && frost.pictures.is_some() {
         FrostWork::Tile
@@ -136,12 +137,13 @@ fn frost_work(held: Option<&CoverCardFrost>, best: &CoverCardFrostSource) -> Fro
 /// Make what `work` asks of `cover`.
 fn make_frost(
     cover: &image::DynamicImage,
+    shape: CardShape,
     ink: Color,
     work: FrostWork,
 ) -> (Option<Handle>, Handle) {
     let ground = (work != FrostWork::Tile)
-        .then(|| cover_frost::ground(cover, ink, frost_toward(cover, ink)));
-    (ground, cover_frost::tile(cover))
+        .then(|| cover_frost::ground(cover, shape, ink, frost_toward(cover, ink)));
+    (ground, cover_frost::tile(cover, shape))
 }
 
 impl Nokkvi {
@@ -162,6 +164,18 @@ impl Nokkvi {
     fn cover_card_frosted(&self) -> bool {
         self.settings.player_bar_card_surface == CoverCardSurface::Frosted
             && self.cover_card_in_use()
+    }
+
+    /// The shape of the card: tall where its pane stacks it
+    /// ([`in_pane`](crate::widgets::cover_card::in_pane)).
+    fn cover_card_shape(&self) -> CardShape {
+        let room = self
+            .card_pane_body()
+            .map(|body| self.card_in_pane_of(body.size()).0);
+        match room {
+            Some(CardRoom::Pane { stacked: true, .. }) => CardShape::Tall,
+            Some(CardRoom::Pane { .. } | CardRoom::Cover(_)) | None => CardShape::Wide,
+        }
     }
 
     /// Whether a Frosted card is drawn somewhere: its small cover is then the
@@ -226,6 +240,7 @@ impl Nokkvi {
             large: cover.large.is_some(),
             mini: cover.mini.map(Handle::id),
             ink: crate::theme::fg0(),
+            shape: self.cover_card_shape(),
             owner: cover.owner,
         };
         if self.artwork.cover_card_frost_pending.as_ref() == Some(&source) {
@@ -235,16 +250,16 @@ impl Nokkvi {
         if work == FrostWork::Nothing {
             return None;
         }
-        let ink = source.ink;
+        let (ink, shape) = (source.ink, source.shape);
         let job = cover_job(
             handle,
             move |bytes| {
                 let cover = image::load_from_memory(bytes).ok()?;
-                Some(make_frost(&cover, ink, work))
+                Some(make_frost(&cover, shape, ink, work))
             },
             move |width, height, pixels| {
                 let cover = image::RgbaImage::from_raw(width, height, pixels.to_vec())?;
-                Some(make_frost(&cover.into(), ink, work))
+                Some(make_frost(&cover.into(), shape, ink, work))
             },
         );
         let Some(job) = job else {
@@ -322,8 +337,8 @@ impl Nokkvi {
     }
 
     /// Store a finished Frosted read. It clears the guard when it is the job
-    /// the guard waits on, and lands only for the cover playing now and the
-    /// text colour in force. A new cover fades in over the one before it;
+    /// the guard waits on, and lands only for the cover playing now, the text
+    /// colour in force and the card's shape. A new cover fades in over the one before it;
     /// another reading of the cover on screen changes its pictures in place,
     /// keeps the ground it has where only a sharper source came, and never
     /// puts a thumbnail back over the full-size cover.
@@ -333,6 +348,7 @@ impl Nokkvi {
         }
         if self.playing_cover().map(|c| c.owner).as_ref() != Some(&read.source.owner)
             || read.source.ink != crate::theme::fg0()
+            || read.source.shape != self.cover_card_shape()
         {
             return;
         }

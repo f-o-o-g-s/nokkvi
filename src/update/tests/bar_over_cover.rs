@@ -2400,6 +2400,44 @@ mod card {
         assert!(app.cover_card_frost_task().is_none(), "no picture in it");
     }
 
+    /// A pane dragged tall stacks the card, whose cover is then drawn several
+    /// times larger on a tall ground: both are made again for that shape, in
+    /// place, and a job for the shape before it takes nothing.
+    #[test]
+    fn a_pane_dragged_tall_takes_pictures_of_that_shape() {
+        use crate::widgets::cover_frost::CardShape;
+        let _guard = BarGuard::take();
+        let mut app = card_app(View::Albums, "row(70, main, now-playing-card)", false);
+        app.settings.player_bar_card_surface = CoverCardSurface::Frosted;
+        playing_station(&mut app, "s", true);
+        let pending = |app: &crate::Nokkvi| {
+            let source = app.artwork.cover_card_frost_pending.as_ref();
+            source.map(|source| source.shape)
+        };
+        assert!(app.cover_card_frost_task().is_some());
+        assert_eq!(pending(&app), Some(CardShape::Tall));
+        let tall = finish_frost(&app);
+        app.handle_cover_card_frost_ready(tall.clone());
+        let arrived = app.artwork.cover_card_frost.as_ref().map(|f| f.arrived);
+        assert!(app.cover_card_frost_task().is_none(), "made once");
+
+        app.window.height = 300.0;
+        assert!(app.cover_card_frost_task().is_some(), "another shape");
+        assert_eq!(pending(&app), Some(CardShape::Wide));
+        let wide = finish_frost(&app);
+        app.handle_cover_card_frost_ready(wide);
+        let frost = app.artwork.cover_card_frost.as_ref().expect("drawn");
+        assert_eq!(Some(frost.arrived), arrived, "no second fade");
+        assert!(app.cover_card_frost_task().is_none());
+        app.handle_cover_card_frost_ready(tall);
+        let frost = app.artwork.cover_card_frost.as_ref().expect("drawn");
+        assert_eq!(
+            frost.source.as_ref().map(|s| s.shape),
+            Some(CardShape::Wide),
+            "a late job for the tall pane"
+        );
+    }
+
     /// The full-size cover is asked for once per cover wherever a Frosted
     /// card is drawn, and nothing runs for the other surfaces, the Bar
     /// style or a docked bar.

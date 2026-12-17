@@ -1083,7 +1083,7 @@ impl Nokkvi {
             // is in its pane.
             None => match self.card_pane_body() {
                 Some(body) => self.card_pane_with_menu(
-                    self.card_in_pane(&player_bar_data, body, player_bar_scale)
+                    self.card_in_pane(&player_bar_data, body)
                         .map(Message::PlayerBar)
                         .boxed(),
                 ),
@@ -1318,17 +1318,16 @@ impl Nokkvi {
     }
 
     /// The Now Playing card as a pane's own panel (`PanelKind::NowPlayingCard`),
-    /// filling the pane's `body` drawn at `scale`.
+    /// filling the pane's `body` (the caller draws it at its scale there,
+    /// `player_bar_scale`).
     fn card_in_pane(
         &self,
         bar: &widgets::PlayerBarViewData,
         body: iced::Rectangle,
-        scale: f32,
     ) -> Element<'static, widgets::PlayerBarMessage> {
-        use crate::widgets::cover_card::CardRoom;
-        let own = iced::Size::new(body.width / scale, body.height / scale);
+        let (room, _) = self.card_in_pane_of(body.size());
         let in_top_half = body.center_y() < self.window.height / 2.0;
-        self.card_fitted(bar, None, CardRoom::Pane(own), in_top_half)
+        self.card_fitted(bar, None, room, in_top_half)
     }
 
     /// The card fitted to `room`, on the ground the Card Surface setting
