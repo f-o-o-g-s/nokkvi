@@ -1488,7 +1488,8 @@ impl Nokkvi {
     /// The window rectangle `chrome` is drawn in right now (the bar itself;
     /// its handle sits above it). Two bars on one edge stack with the
     /// navigation the outer one: over the player bar on a top edge, under it
-    /// on a bottom edge.
+    /// on a bottom edge. The Now Playing card in a pane of its own fills the
+    /// pane, and reports the band of its rows.
     pub(crate) fn chrome_rect(&self, chrome: Chrome) -> Rectangle {
         let place = self.chrome_place(chrome);
         let outside = match chrome {
@@ -1504,9 +1505,18 @@ impl Nokkvi {
         if let ChromePlace::Panel(pane) = place {
             // The pane's own panel: across its body, centred in its height.
             let body = self.pane_body_rect(pane);
-            // The Now Playing card fills it.
+            // The Now Playing card fills it, its rows centred: what rides on
+            // the bar rides on them, as on the bar centred in its pane.
             if chrome == Chrome::PlayerBar && self.layout.has(PanelKind::NowPlayingCard) {
-                return body;
+                let (top, height) = crate::widgets::cover_card::rows_in_pane(
+                    body.size(),
+                    self.settings.player_bar_card_surface,
+                );
+                return Rectangle {
+                    y: body.y + top,
+                    height,
+                    ..body
+                };
             }
             // Drawn as large as the pane has room for (`pane_scale`).
             let height =

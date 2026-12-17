@@ -2565,10 +2565,11 @@ mod card {
             ChromePlace::Panel(pane)
         );
         assert_eq!(app.card_pane_body(), Some(app.pane_body_rect(pane)));
-        assert_eq!(
-            app.chrome_rect(Chrome::PlayerBar),
-            app.pane_body_rect(pane),
-            "it fills the pane"
+        let (bar, body) = (app.chrome_rect(Chrome::PlayerBar), app.pane_body_rect(pane));
+        assert_eq!((bar.x, bar.width), (body.x, body.width), "across the pane");
+        assert!(
+            bar.y > body.y && bar.y + bar.height < body.y + body.height,
+            "what rides on it rides on its rows"
         );
         playing_station(&mut app, "s", false);
         assert!(app.playing_cover_drawn_full_size(), "for its small cover");
@@ -2578,6 +2579,31 @@ mod card {
 
         app.theater.active = true;
         assert_eq!(app.card_pane_body(), None, "Theater Mode has its own bar");
+    }
+
+    /// The toasts and the bottom band ride on the card's rows in its pane,
+    /// as on the player bar in its own: the card's ground fills the pane, and
+    /// riding on its top edge put a toast over the top navigation (a pane
+    /// the window's height tall) or, with the sidebar, out of the window.
+    #[test]
+    fn the_toasts_ride_on_a_card_panes_rows() {
+        let _guard = BarGuard::take();
+        for surface in [CoverCardSurface::Frosted, TINTED] {
+            let mut app = card_app(View::Albums, "row(70, main, now-playing-card)", false);
+            app.settings.player_bar_card_surface = surface;
+            let pane = app
+                .layout
+                .pane_of(PanelKind::NowPlayingCard)
+                .expect("a pane");
+            let body = app.pane_body_rect(pane);
+            let reserve = app.bottom_chrome_reserve();
+            assert!(
+                reserve < app.window.height - body.y - body.height / 4.0,
+                "{surface:?}: {reserve} of a {} px window",
+                app.window.height
+            );
+            assert!(reserve > 0.0, "{surface:?}");
+        }
     }
 
     /// The song's menu opened on a card in a pane stays open: the settle

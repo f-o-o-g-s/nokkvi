@@ -424,6 +424,21 @@ pub(crate) fn in_pane(pane: Size, surface: CoverCardSurface) -> (CardRoom, f32) 
     drawn(wide, false)
 }
 
+/// Where the card's rows sit in a `pane` it fills on `surface`: their top
+/// from the pane's top, and their height, in the pane's own pixels (the card
+/// drawn at its scale, [`in_pane`]). What rides on the player bar (the
+/// toasts, the bottom band) rides on them: the card's ground fills the pane,
+/// whose top edge can be the window's.
+pub(crate) fn rows_in_pane(pane: Size, surface: CoverCardSurface) -> (f32, f32) {
+    let (room, scale) = in_pane(pane, surface);
+    let body = card_body(room, surface);
+    let group_top = ((pane.height / scale - body.group_height()) / 2.0).max(0.0);
+    (
+        (group_top + body.above_the_rows()) * scale,
+        body.m.rows_height() * scale,
+    )
+}
+
 /// The narrowest card that draws every control: just over the one on a
 /// [`COMPACT_COVER_WIDTH`] cover, and on Frosted the one whose rows leave the
 /// small cover and the volume slider their room.
