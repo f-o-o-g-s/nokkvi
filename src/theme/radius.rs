@@ -152,6 +152,13 @@ pub(crate) fn ui_radius_sm_player() -> iced::border::Radius {
     gated_radius(is_rounded_for_player(), R_SM)
 }
 
+/// Player-chrome variant of [`ui_radius_md`] (the Now Playing card's small
+/// cover).
+#[inline]
+pub(crate) fn ui_radius_md_player() -> iced::border::Radius {
+    gated_radius(is_rounded_for_player(), R_MD)
+}
+
 /// Player-chrome variant of [`ui_radius_lg`] (the Now Playing card).
 #[inline]
 pub(crate) fn ui_radius_lg_player() -> iced::border::Radius {

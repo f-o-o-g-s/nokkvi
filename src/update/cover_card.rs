@@ -25,7 +25,10 @@ use crate::{
     },
     theme::CoverPalette,
     update::components::cover_job::{CoverJob, cover_job},
-    widgets::cover_frost::{self, CardPictures},
+    widgets::{
+        cover_card::FrostedCover,
+        cover_frost::{self, CardPictures},
+    },
 };
 
 /// Oklch lightness of the Tinted ground in dark mode: dark enough for the
@@ -329,6 +332,27 @@ impl Nokkvi {
             },
         };
         self.artwork.cover_card_frost = Some(frost);
+    }
+
+    /// What the Frosted card draws at `now`: the slot's cover, fading in over
+    /// the one before it.
+    pub(crate) fn cover_card_frosted_cover(&self, now: Instant) -> FrostedCover {
+        let station = self.active_playback.is_radio();
+        let Some(frost) = &self.artwork.cover_card_frost else {
+            return FrostedCover {
+                under: None,
+                over: None,
+                shown: 1.0,
+                station,
+            };
+        };
+        let shown = fade_in(frost.arrived, now);
+        FrostedCover {
+            under: frost.under.clone().filter(|_| shown < 1.0),
+            over: frost.pictures.clone(),
+            shown,
+            station,
+        }
     }
 
     /// Settle the card's tint for the playing cover when the card is lifted

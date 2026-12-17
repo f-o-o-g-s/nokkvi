@@ -1316,9 +1316,11 @@ impl Nokkvi {
     }
 
     /// The card's ground: the Card Surface setting, read against what the
-    /// cover's tint job has read. Over a cover that is not the playing one
-    /// (Browsing Art following a view) it is Theme whatever the setting: the
-    /// playing cover's colour there would be another album's. Floating
+    /// cover's job has read. Frosted draws wherever the card sits: it shows
+    /// its own cover small, so nothing under it names the wrong album. A
+    /// Tinted card over a cover that is not the playing one (Browsing Art
+    /// following a view) is Theme: the playing cover's colour there would be
+    /// another album's. Floating
     /// (`host` `None`) it keeps the setting: the colour is the playing
     /// song's, which the card names, and no other picture sits under it to
     /// contradict it. Tinted is Theme until the cover's colour is read, then
@@ -1333,8 +1335,10 @@ impl Nokkvi {
         match self.settings.player_bar_card_surface {
             CoverCardSurface::Tinted
                 if host.is_none_or(|host| self.host_shows_playing_cover(host)) => {}
-            CoverCardSurface::Tinted | CoverCardSurface::Frosted | CoverCardSurface::Theme => {
-                return CardGround::Theme;
+            CoverCardSurface::Tinted | CoverCardSurface::Theme => return CardGround::Theme,
+            CoverCardSurface::Frosted => {
+                let cover = self.cover_card_frosted_cover(std::time::Instant::now());
+                return CardGround::Frosted(Box::new(cover));
             }
         }
         let light = crate::theme::is_light_mode();
