@@ -29,7 +29,7 @@
 //! The trigger only emits the open-change message; the popover panel
 //! (built via [`super::checkbox_dropdown::library_selector_popover`])
 //! is mounted separately by the nav-bar row layout (see
-//! [`super::nav_bar`] `library_trigger_slot`) so the visible trigger and
+//! [`super::nav_bar()`]'s `library_trigger_slot`) so the visible trigger and
 //! the overlay panel share the same captured trigger bounds.
 //!
 //! Chassis dimensions match [`super::hamburger_menu`] — 28 px button,

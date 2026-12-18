@@ -186,7 +186,7 @@ impl SlotListView {
     /// the slot→item viewport mapping, shared by rendering and both drag
     /// mappers.
     ///
-    /// `center_slot` is the center source (see [`effective_center`]); callers
+    /// `center_slot` is the center source (see [`Self::effective_center`]); callers
     /// pass `config.center_slot` (renderer) or `slot_count / 2` (drag mappers),
     /// equal by the `center_slot_is_always_middle` invariant.
     ///
@@ -196,7 +196,7 @@ impl SlotListView {
     /// - `true` (drop): allows `target == total_items` (insert-after-last), and
     ///   in top-packing mode caps at `slot <= total_items`.
     ///
-    /// `pub(crate)` for the same cross-module reason as [`effective_center`].
+    /// `pub(crate)` for the same cross-module reason as [`Self::effective_center`].
     pub(crate) fn slot_to_item(
         &self,
         slot_index: usize,
@@ -379,6 +379,8 @@ impl SlotListView {
     /// marker (`selected_offset`). The `SlotListView`-level counterpart of
     /// [`SlotListPageState::clear_multi_selection`], for callers that hold a
     /// bare `&mut SlotListView` and own their own viewport reset.
+    ///
+    /// [`SlotListPageState::clear_multi_selection`]: crate::widgets::SlotListPageState::clear_multi_selection
     pub fn clear_multi_selection(&mut self) {
         self.selected_indices.clear();
         self.anchor_index = None;

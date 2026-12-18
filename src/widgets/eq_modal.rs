@@ -4,7 +4,7 @@
 //! sliders and the Parametric band editor (`eq_parametric.rs`), switched by
 //! the segmented control under the title. The switch picks the layout that
 //! plays (`EqState::set_mode`).
-//! Triggered via hotkey [Q] or from the player bar EQ button.
+//! Triggered via hotkey `Q` or from the player bar EQ button.
 
 use std::sync::Arc;
 

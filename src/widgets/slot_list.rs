@@ -809,6 +809,8 @@ fn compact_view_header_chrome() -> f32 {
 /// thin invisible Hidden catch-zone (no separator), or the Count strip +
 /// separator. Used in place of [`view_header_chrome`] when a view's toolbar is
 /// hidden, so the slot list reclaims the freed height as extra rows.
+///
+/// [`CollapsedAppearance`]: nokkvi_data::types::player_settings::CollapsedAppearance
 pub(crate) fn collapsed_view_header_chrome() -> f32 {
     use nokkvi_data::types::player_settings::CollapsedAppearance;
 
