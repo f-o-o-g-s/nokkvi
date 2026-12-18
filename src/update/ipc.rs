@@ -2,7 +2,7 @@
 //!
 //! # Where the macro lives
 //!
-//! [`define_commands!`] sits here, in the iced UI crate, even though
+//! `define_commands!` (below) sits here, in the iced UI crate, even though
 //! `~/nokkvi-new-feats.md` §14C originally placed it under
 //! `nokkvi-ipc/src/commands.rs`. The macro inputs include
 //! `Message::Playback(PlaybackMessage::NextTrack)`-style references that name

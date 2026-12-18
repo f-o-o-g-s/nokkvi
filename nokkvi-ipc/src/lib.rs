@@ -36,7 +36,7 @@
 //!   path; one request → one response → close.
 //! - [`instance_lock`] — the launch `flock` that keeps two near-simultaneous
 //!   first launches from both booting (never taken by the client path).
-//! - [`socket_path`] — XDG-aware per-PID socket paths and live-instance
+//! - [`socket_path`](mod@socket_path) — XDG-aware per-PID socket paths and live-instance
 //!   enumeration (rmpc-style; replaced the previous single-fixed-path
 //!   design to close the orphan-socket bug class).
 //!

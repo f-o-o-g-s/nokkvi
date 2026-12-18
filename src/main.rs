@@ -1823,7 +1823,7 @@ fn build_ipc_cli_args(verb: &str, positional: Option<&str>) -> serde_json::Value
 /// nokkvi instance, print the response, exit.
 ///
 /// Returns on success. Errors print to stderr and call
-/// [`std::process::exit(1)`] — we don't return `Err(iced::Error)` because the
+/// [`std::process::exit`]`(1)` — we don't return `Err(iced::Error)` because the
 /// caller would otherwise initialize iced just to surface the error.
 ///
 /// Exit codes:

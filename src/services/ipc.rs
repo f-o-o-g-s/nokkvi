@@ -78,7 +78,7 @@ impl From<IncomingRequest> for IpcIncoming {
 
 /// Iced subscription: bind the IPC socket and yield each parsed request.
 ///
-/// Binds at the per-PID path returned by [`nokkvi_ipc::socket_path`]
+/// Binds at the per-PID path returned by [`nokkvi_ipc::socket_path()`]
 /// (`$XDG_RUNTIME_DIR/nokkvi-{pid}.sock`, or a `/tmp` fallback with the UID
 /// in the filename to avoid cross-user collisions). Because each instance
 /// gets a unique filename, a second nokkvi launch cannot accidentally
