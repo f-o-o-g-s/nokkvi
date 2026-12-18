@@ -388,6 +388,20 @@ pub(super) mod card {
         }
     }
 
+    /// The pane the layout shows the Now Playing card in.
+    fn card_pane(app: &crate::Nokkvi) -> iced::widget::pane_grid::Pane {
+        app.layout
+            .pane_of(PanelKind::NowPlayingCard)
+            .expect("a card pane")
+    }
+
+    /// Start the playing cover's frost job and land what it makes.
+    fn land_frost(app: &mut crate::Nokkvi) {
+        assert!(app.cover_card_frost_task().is_some(), "a frost job");
+        let read = finish_frost(app);
+        app.handle_cover_card_frost_ready(read);
+    }
+
     /// What the slot draws: whether its ground and its small cover come from
     /// the full-size cover.
     fn frost_marks(app: &crate::Nokkvi) -> (bool, bool) {
@@ -471,9 +485,7 @@ pub(super) mod card {
         let _guard = BarGuard::take();
         let mut app = frosted(NOW_PLAYING_BESIDE);
         let a = playing_station(&mut app, "a", false);
-        let _ = app.cover_card_frost_task();
-        let read = finish_frost(&app);
-        app.handle_cover_card_frost_ready(read);
+        land_frost(&mut app);
         playing_station(&mut app, "a", true);
         assert!(
             app.cover_card_frost_task().is_some(),
@@ -537,9 +549,7 @@ pub(super) mod card {
         let _guard = BarGuard::take();
         let mut app = frosted(NOW_PLAYING_BESIDE);
         let a = playing_station(&mut app, "a", true);
-        let _ = app.cover_card_frost_task();
-        let read = finish_frost(&app);
-        app.handle_cover_card_frost_ready(read);
+        land_frost(&mut app);
         playing_station(&mut app, "b", false);
         app.artwork.radio_art.pop(&"b".to_string());
         for _ in 0..crate::state::ACCENT_HOLD_TICKS {
@@ -584,9 +594,7 @@ pub(super) mod card {
         for leave in ways {
             let mut app = frosted(NOW_PLAYING_BESIDE);
             let a = playing_station(&mut app, "a", true);
-            let _ = app.cover_card_frost_task();
-            let read = finish_frost(&app);
-            app.handle_cover_card_frost_ready(read);
+            land_frost(&mut app);
             leave(&mut app, true);
             let _ = app.cover_card_ground_task();
             assert_eq!(frost_owner(&app), Some(a), "the same song: kept");
@@ -785,10 +793,7 @@ pub(super) mod card {
         let _guard = BarGuard::take();
         let mut app = card_app(View::Albums, "col(70, main, now-playing-card)", false);
         app.settings.player_bar_card_surface = CoverCardSurface::Frosted;
-        let pane = app
-            .layout
-            .pane_of(PanelKind::NowPlayingCard)
-            .expect("a pane");
+        let pane = card_pane(&app);
         assert_eq!(app.bar_place(), BarPlace::Docked);
         assert_eq!(
             app.chrome_place(Chrome::PlayerBar),
@@ -821,10 +826,7 @@ pub(super) mod card {
         for surface in [CoverCardSurface::Frosted, TINTED] {
             let mut app = card_app(View::Albums, "row(70, main, now-playing-card)", false);
             app.settings.player_bar_card_surface = surface;
-            let pane = app
-                .layout
-                .pane_of(PanelKind::NowPlayingCard)
-                .expect("a pane");
+            let pane = card_pane(&app);
             let body = app.pane_body_rect(pane);
             let reserve = app.bottom_chrome_reserve();
             assert!(
@@ -848,10 +850,7 @@ pub(super) mod card {
             "row(50, main, tabs(*lyrics, now-playing-card))",
             false,
         );
-        let pane = app
-            .layout
-            .pane_of(PanelKind::NowPlayingCard)
-            .expect("a pane");
+        let pane = card_pane(&app);
         let mut fitted = 0;
         for width in (300..=640).step_by(4) {
             let _ = app.handle_window_resized(width as f32, 800.0);
@@ -897,10 +896,7 @@ pub(super) mod card {
             for style in [OverCoverStyle::Card, OverCoverStyle::Bar] {
                 let spec = format!("col(50, now-playing-card, row(50, main, {cover}))");
                 let app = styled_app(View::Queue, &spec, true, style);
-                let pane = app
-                    .layout
-                    .pane_of(PanelKind::NowPlayingCard)
-                    .expect("a pane");
+                let pane = card_pane(&app);
                 assert!(!app.grid_bar_lifted(), "{spec} {style:?}");
                 assert_eq!(app.bar_place(), BarPlace::Docked, "{spec} {style:?}");
                 assert!(app.cover_card_place().is_none(), "{spec} {style:?}");
