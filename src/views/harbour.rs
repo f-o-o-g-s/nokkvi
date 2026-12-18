@@ -502,9 +502,9 @@ pub(crate) fn instant_mix_subtitle(harbour: &crate::state::HarbourState, from: &
     }
 }
 
-/// The seeds named for the row: one is "Like <Title> • <Artist>", two are
-/// "Like <A> and <B>", more name the first two and count the rest ("Like
-/// <A>, <B> and 3 more"), so the line stays readable at five.
+/// The seeds named for the row: one is `Like <Title> • <Artist>`, two are
+/// `Like <A> and <B>`, more name the first two and count the rest (`Like
+/// <A>, <B> and 3 more`), so the line stays readable at five.
 fn seeds_phrase(seeds: &[Song]) -> String {
     match seeds {
         [] => String::new(),
@@ -1351,7 +1351,7 @@ fn push_artist_section(
 }
 
 /// The ` • `-joined item subtitle for a "Recently Added" shelf row: artist,
-/// "Added <relative>" (`created_at`), plus the release year. A blank artist /
+/// `Added <relative>` (`created_at`), plus the release year. A blank artist /
 /// missing date simply shortens the line.
 fn album_item_subtitle(a: &AlbumUIViewData) -> String {
     join_facts(vec![

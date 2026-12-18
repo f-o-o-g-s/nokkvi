@@ -260,6 +260,8 @@ impl AlbumsPage {
     /// menu. Drawn in the view's own artwork column
     /// ([`PanelShape::FollowColumnMode`]) and, with the pane layout's
     /// Browsing Art pane on screen, in that pane instead, at the pane's shape.
+    ///
+    /// [`PanelShape::FollowColumnMode`]: crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode
     pub(crate) fn artwork_panel<'a>(
         &'a self,
         data: &AlbumsViewData<'a>,

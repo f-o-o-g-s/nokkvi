@@ -568,6 +568,8 @@ impl RadiosPage {
     /// ([`PanelShape::FollowColumnMode`]) and, with the pane layout's
     /// Browsing Art pane on screen, in that pane instead, at the pane's shape.
     /// Takes the view data whole: the visualizer in it is drawn once.
+    ///
+    /// [`PanelShape::FollowColumnMode`]: crate::widgets::base_slot_list_layout::PanelShape::FollowColumnMode
     pub(crate) fn artwork_panel<'a>(
         &'a self,
         data: RadiosViewData<'a>,
@@ -713,7 +715,7 @@ impl super::ViewPage for RadiosPage {
     /// so it takes part in the lowered layout like every other artwork view —
     /// without this the nav bar and the player bar span the full window and
     /// the artwork column stops between them instead of running the window's
-    /// full height. See [`Nokkvi::lowered_player_bar_width`].
+    /// full height. See [`crate::Nokkvi::lowered_player_bar_width`].
     fn uses_horizontal_artwork_column(&self) -> bool {
         true
     }

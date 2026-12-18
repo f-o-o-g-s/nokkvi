@@ -18,6 +18,9 @@
 //!
 //! Root-widget stability: every branch returns a `Column` (via
 //! `base_slot_list_*`) so the edit-bar `text_input` focus survives re-renders.
+//!
+//! [`SplitViewMessage::ExitEditMode`]: crate::app_message::SplitViewMessage::ExitEditMode
+//! [`Message`]: crate::app_message::Message
 
 use iced::{
     Alignment, Element, Length, Widget as _,

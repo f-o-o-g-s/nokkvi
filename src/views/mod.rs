@@ -283,8 +283,8 @@ impl ArtistRef {
 ///     search_changed: AlbumsMessage::SearchQueryChanged,
 ///     search_focused: AlbumsMessage::SearchFocused,
 ///     slot_list: AlbumsMessage::SlotList,
-///     on_center: |center| …,
-///     activate: |row, row_idx, force| …,
+///     on_center: |center| /* … */,
+///     activate: |row, row_idx, force| /* … */,
 ///     batch: |rows| rows.filter_map(|row| self.menu_row(row).batch_item()).collect(),
 ///     play_selection: AlbumsAction::PlaySelection,
 ///     row: AlbumsAction::Row,
@@ -790,6 +790,8 @@ impl<'a> RowCovers<'a> {
 /// setting: its album id, or its own `mf-` cover ([`SongCover::cover_key`]).
 /// Views read the setting's mirror atomic (`theme::track_artwork`); the
 /// handlers that fetch the same key read `Nokkvi.settings`, which it mirrors.
+///
+/// [`SongCover::cover_key`]: nokkvi_data::types::song::SongCover::cover_key
 pub(crate) fn song_cover_key<S: nokkvi_data::types::song::SongCover>(song: &S) -> Option<&str> {
     song.cover_key(crate::theme::track_artwork())
 }
