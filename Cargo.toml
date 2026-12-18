@@ -91,6 +91,15 @@ unnecessary_wraps = "warn"
 # one-row-per-case table `expect`s it (views/sort_api.rs, api/sort.rs).
 match_same_arms = "warn"
 
+[workspace.lints.rustdoc]
+# The crates' docs are read with private items: `cargo doc --workspace --no-deps
+# --document-private-items`, which a CI doc step, if one is added, must use too.
+# There a pub item's doc that links a private helper or constant resolves, and
+# rustdoc still flags the link as broken once that item is renamed or removed.
+# Cargo already allows this lint for the binary crate when it documents private
+# items.
+private_intra_doc_links = "allow"
+
 [package]
 name = "nokkvi"
 version = "0.36.1"
