@@ -1,5 +1,5 @@
-//! TOML settings I/O — read/write [settings], [hotkeys], [views] and
-//! [visualizer]
+//! TOML settings I/O — read/write `[settings]`, `[hotkeys]`, `[views]` and
+//! `[visualizer]`
 //!
 //! All functions operate on the shared `config.toml` file. A write patches a
 //! section key by key with `toml_edit` (`SectionWrite`): the keys memory

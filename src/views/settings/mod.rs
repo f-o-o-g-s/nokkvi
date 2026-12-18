@@ -577,6 +577,10 @@ pub(crate) enum SettingsAction {
 /// at this level. `build_settings_view_data` constructs each sub-struct
 /// directly; `entries.rs::build_tab_entries` hands the matching sub-struct
 /// straight to `items::build_*_items`.
+///
+/// [`GeneralSettingsData`]: nokkvi_data::types::settings_data::GeneralSettingsData
+/// [`InterfaceSettingsData`]: nokkvi_data::types::settings_data::InterfaceSettingsData
+/// [`PlaybackSettingsData`]: nokkvi_data::types::settings_data::PlaybackSettingsData
 pub(crate) struct SettingsViewData {
     pub general: nokkvi_data::types::settings_data::GeneralSettingsData,
     pub interface: nokkvi_data::types::settings_data::InterfaceSettingsData,

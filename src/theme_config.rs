@@ -229,7 +229,7 @@ pub(crate) fn load_active_theme_file() -> ThemeFile {
     .unwrap_or_default()
 }
 
-/// Load light_mode from [settings] in config.toml (for hot-reload).
+/// Load light_mode from `[settings]` in config.toml (for hot-reload).
 /// This is used by the ThemeConfigReloaded handler to let scripts
 /// (e.g. visualizer_showcase.py --both-modes) toggle dark/light mode
 /// programmatically without user interaction.

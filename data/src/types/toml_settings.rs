@@ -622,7 +622,7 @@ impl TomlSettings {
     /// prevent the whole-section replace in `write_section` from stomping
     /// the targeted writer's prior value, this entry point reads the
     /// current on-disk value and threads it through. Tests use
-    /// [`from_player_settings_with_existing`] to pin the merge in isolation.
+    /// [`Self::from_player_settings_with_existing`] to pin the merge in isolation.
     pub fn from_player_settings(ps: &crate::types::player_settings::LivePlayerSettings) -> Self {
         let existing_light_mode = crate::services::toml_settings_io::read_toml_settings()
             .ok()
@@ -631,7 +631,7 @@ impl TomlSettings {
         Self::from_player_settings_with_existing(ps, existing_light_mode)
     }
 
-    /// Same as [`from_player_settings`], but accepts an `existing_light_mode`
+    /// Same as [`Self::from_player_settings`], but accepts an `existing_light_mode`
     /// override that the production caller is expected to source from the
     /// on-disk `[settings]` table. Tests pass a known value directly so they
     /// can assert the merge behavior without needing a writable `config.toml`

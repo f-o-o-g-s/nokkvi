@@ -49,6 +49,8 @@ const NUMERIC_TRACK_WIDTH: f32 = 132.0;
 ///   default playlist picker). Reading the flag here avoids stale
 ///   string-match drift between key strings declared in `items_*.rs` and a
 ///   hardcoded match arm in the renderer.
+///
+/// [`SettingsEntry::with_enter_hint`]: nokkvi_data::types::setting_item::SettingsEntry::with_enter_hint
 pub(crate) fn item_needs_enter_hint(item: &SettingItem) -> bool {
     matches!(
         item.value,

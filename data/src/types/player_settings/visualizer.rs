@@ -42,7 +42,7 @@ impl VisualizationMode {
     ];
 
     /// The mode's name as the UI shows it (the player bar's visualizer
-    /// button reads "Visualizer: <name>"). `Lines` is shown as Waveform.
+    /// button reads `Visualizer: <name>`). `Lines` is shown as Waveform.
     pub const fn label(self) -> &'static str {
         match self {
             Self::Off => "Off",

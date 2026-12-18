@@ -1,6 +1,6 @@
 //! Settings macro foundation — `define_settings!` plus its supporting types.
 //!
-//! Each settings tab declares its keys via [`define_settings!`] in
+//! Each settings tab declares its keys via [`define_settings!`](crate::define_settings!) in
 //! `data/src/services/settings_tables/<tab>.rs`. The macro emits five
 //! artifacts per tab:
 //!

@@ -908,6 +908,8 @@ impl Nokkvi {
     /// `crate::update::tests::settings` for direct unit coverage of the
     /// toast / light-mode / `LoadArtists` / verbose-config routing without
     /// having to stand up a full `AppService`.
+    ///
+    /// [`SettingsSideEffect::None`]: nokkvi_data::types::settings_side_effect::SettingsSideEffect::None
     pub(crate) fn dispatch_settings_side_effect(
         &mut self,
         effect: nokkvi_data::services::settings_tables::SettingsSideEffect,

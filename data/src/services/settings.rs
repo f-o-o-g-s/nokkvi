@@ -306,7 +306,7 @@ impl SettingsManager {
         *self.loaded.lock() = self.section_images();
     }
 
-    /// Write [settings] section to config.toml from current internal state.
+    /// Write `[settings]` section to config.toml from current internal state.
     fn write_settings_toml(&self) -> Result<()> {
         let ts = TomlSettings::from_player_settings(&self.get_player_settings());
         let mut loaded = self.loaded.lock();
@@ -319,7 +319,7 @@ impl SettingsManager {
         Ok(())
     }
 
-    /// Write [hotkeys] section to config.toml from current internal state.
+    /// Write `[hotkeys]` section to config.toml from current internal state.
     fn write_hotkeys_toml(&self) -> Result<()> {
         let mut loaded = self.loaded.lock();
         loaded.hotkeys = Some(write_toml_hotkeys(
@@ -331,7 +331,7 @@ impl SettingsManager {
         Ok(())
     }
 
-    /// Write [views] section to config.toml from current internal state.
+    /// Write `[views]` section to config.toml from current internal state.
     fn write_views_toml(&self) -> Result<()> {
         let tv = TomlViewPreferences::from_all_view_prefs(&self.get_view_preferences());
         let mut loaded = self.loaded.lock();
@@ -1721,7 +1721,7 @@ impl SettingsManager {
         self.save_with_views()
     }
 
-    /// Save redb + [views] section in config.toml.
+    /// Save redb + `[views]` section in config.toml.
     fn save_with_views(&self) -> Result<()> {
         self.storage
             .save(crate::services::storage_keys::USER_SETTINGS, &self.settings)?;
@@ -1761,7 +1761,7 @@ impl SettingsManager {
         self.save_with_hotkeys()
     }
 
-    /// Save redb + [hotkeys] section in config.toml.
+    /// Save redb + `[hotkeys]` section in config.toml.
     fn save_with_hotkeys(&self) -> Result<()> {
         self.storage
             .save(crate::services::storage_keys::USER_SETTINGS, &self.settings)?;

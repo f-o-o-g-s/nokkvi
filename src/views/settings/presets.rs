@@ -16,6 +16,8 @@ use tracing::debug;
 /// each theme's parsed [`ThemeFile`] (one read + parse each), sorted by display
 /// name. Safe to call from the UI — falls back to an empty list on errors. The
 /// theme picker needs per-theme colors for its swatch preview.
+///
+/// [`ThemeFile`]: nokkvi_data::types::theme_file::ThemeFile
 pub(crate) fn all_theme_files() -> Vec<(ThemeInfo, nokkvi_data::types::theme_file::ThemeFile)> {
     theme_loader::discover_theme_files().unwrap_or_else(|e| {
         tracing::warn!("Failed to discover themes: {e}");

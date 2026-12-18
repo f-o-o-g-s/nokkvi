@@ -41,7 +41,7 @@ impl MacroRows {
     /// Panics with `"missing macro row for {key}"` if no row matches —
     /// matching the original inline closure's behavior. This is the correct
     /// abort semantic for builder code: a missing macro row means the
-    /// `define_settings!` table and the items_<tab>.rs display order drifted,
+    /// `define_settings!` table and the `items_<tab>.rs` display order drifted,
     /// which would otherwise show up as a silently missing row in the UI.
     pub(crate) fn take(&mut self, key: &str) -> SettingsEntry {
         let pos = self

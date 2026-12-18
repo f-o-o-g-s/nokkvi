@@ -567,6 +567,8 @@ impl SettingsPage {
     /// renderer: each row is painted in its OWN theme's palette (see
     /// [`render_theme_slot`]) and the hover wash is disabled so those colors
     /// stay true, so scrolling the list IS a live preview.
+    ///
+    /// [`render_theme_slot`]: super::rendering::render_theme_slot
     fn render_theme_modal<'a>(
         tsw: &'a super::ThemeSubListState,
         window_height: f32,
