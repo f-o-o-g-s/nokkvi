@@ -29,6 +29,7 @@ use crate::{
     state::{BarFace, HIDE_DELAY, LiftedBarItem, LiftedBox, TransientChrome},
     theme,
     update::components::Playing,
+    widgets::cover_card::CardRoom,
 };
 
 /// The narrowest host the lifted bar is drawn in: the bar's own floor for
@@ -134,6 +135,17 @@ impl CardPlace {
     pub(crate) fn at_top(&self) -> bool {
         self.position == CoverCardPosition::Top
     }
+}
+
+/// Where the Now Playing card is drawn right now ([`Nokkvi::card_site`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum CardSite {
+    /// Lifted in Over the Cover's Card style: on a cover, or floating
+    /// ([`Nokkvi::cover_card_place`]).
+    Cover(CardPlace),
+    /// A Now Playing Card pane's own panel: the pane's body, in window
+    /// coordinates ([`Nokkvi::card_pane_body`]).
+    Pane(Rectangle),
 }
 
 /// The narrowest cover the Now Playing card sits on: under it the card
@@ -415,6 +427,28 @@ impl Nokkvi {
         Some(self.card_place_on(host, area))
     }
 
+    /// Where the Now Playing card is drawn right now: lifted on its cover or
+    /// floating, or in a Now Playing Card pane; `None` where the player bar
+    /// is drawn, or nothing is (the editor withholding the card). The one
+    /// answer the drawing, the work its ground needs, its shape and its
+    /// menus read. The two never hold at once: a lifted bar keeps its home
+    /// dock (`chrome_place`), so no pane draws the card then.
+    pub(crate) fn card_site(&self) -> Option<CardSite> {
+        match self.cover_card_place() {
+            Some(place) => Some(CardSite::Cover(place)),
+            None => self.card_pane_body().map(CardSite::Pane),
+        }
+    }
+
+    /// What the card at `site` is fitted to: the cover it sits on, or its
+    /// pane on the surface in force ([`Self::card_in_pane_of`]).
+    pub(crate) fn card_room(&self, site: CardSite) -> CardRoom {
+        match site {
+            CardSite::Cover(place) => CardRoom::Cover(place.area.size()),
+            CardSite::Pane(body) => self.card_in_pane_of(body.size()).0,
+        }
+    }
+
     /// The card on `area` over `host` (`None`: floating): the position in
     /// force there, the Card Surface setting and the clip they give. What
     /// [`Self::cover_card_place`] answers once it knows where the card goes,
@@ -594,7 +628,7 @@ impl Nokkvi {
             }) => self.layout.bar_lifted,
             _ => false,
         };
-        let card_drawn = self.cover_card_place().is_some() || self.card_pane_body().is_some();
+        let card_drawn = self.card_site().is_some();
         if (card_menu && !card_drawn) || (song_menu && self.active_playback.is_radio()) {
             self.open_menu = None;
         }

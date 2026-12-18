@@ -15,6 +15,7 @@ use crate::{
     Nokkvi, Screen, View,
     app_message::{Message, NavigationMessage},
     update::{
+        bar_over_cover::CardSite,
         layout::{ChromePlace, PlayingSurface, SideNavPlace},
         modals::ActiveModal,
     },
@@ -1072,31 +1073,25 @@ impl Nokkvi {
         };
         // Over the Cover's Card style: the Now Playing card in the bar's
         // place (on its cover, or floating), under its own right-click menu.
-        let card_place = self.cover_card_place();
-        let card_pane_body = card_place
-            .is_none()
-            .then(|| self.card_pane_body())
-            .flatten();
-        let player_bar = match card_place {
-            Some(place) => self.cover_card_with_menu(
-                self.cover_card(&player_bar_data, place)
+        let card_site = self.card_site();
+        let player_bar = match card_site {
+            Some(site @ CardSite::Cover(_)) => self.cover_card_with_menu(
+                self.card_at(&player_bar_data, site)
                     .map(Message::PlayerBar)
                     .boxed(),
             ),
             // ... or in a pane of its own, scaled up to it below as the bar
             // is in its pane.
-            None => match card_pane_body {
-                Some(body) => self.card_pane_with_menu(
-                    self.card_in_pane(&player_bar_data, body)
-                        .map(Message::PlayerBar)
-                        .boxed(),
-                ),
-                None => self.player_bar_with_menu(
-                    widgets::player_bar(&player_bar_data, player_strip)
-                        .map(Message::PlayerBar)
-                        .boxed(),
-                ),
-            },
+            Some(site @ CardSite::Pane(_)) => self.card_pane_with_menu(
+                self.card_at(&player_bar_data, site)
+                    .map(Message::PlayerBar)
+                    .boxed(),
+            ),
+            None => self.player_bar_with_menu(
+                widgets::player_bar(&player_bar_data, player_strip)
+                    .map(Message::PlayerBar)
+                    .boxed(),
+            ),
         };
         // Each bar goes where the pane layout docks it (`chrome_place`): a
         // window edge, around the content, or an edge of one pane, inside
@@ -1135,7 +1130,7 @@ impl Nokkvi {
                     let scaled = crate::widgets::scaled::Scaled::new(bar, player_bar_scale);
                     // The card keeps the slot rows' inset from its pane's
                     // edges (`in_pane` fits it inside that margin).
-                    panel_bar = Some(if card_pane_body.is_some() {
+                    panel_bar = Some(if matches!(card_site, Some(CardSite::Pane(_))) {
                         crate::widgets::cover_card::pane_frame(scaled)
                     } else {
                         scaled.boxed()
@@ -1206,9 +1201,9 @@ impl Nokkvi {
         let stack =
             self.bottom_band_layers(Stack::new().push(base_layer), self.bottom_chrome_reserve());
         // The lifted player bar: one layer at a fixed index, there or not.
-        let stack = stack.push(match card_place {
-            Some(place) => self.cover_card_layer(lifted_bar, place),
-            None => self.lifted_bar_layer(lifted_bar, lifted_box),
+        let stack = stack.push(match card_site {
+            Some(CardSite::Cover(place)) => self.cover_card_layer(lifted_bar, place),
+            Some(CardSite::Pane(_)) | None => self.lifted_bar_layer(lifted_bar, lifted_box),
         });
         // Where a bar carried in the layout editor would land.
         let stack = match self.chrome_drop_highlight() {
@@ -1311,45 +1306,22 @@ impl Nokkvi {
             .map(|_| self.is_current_track_starred())
     }
 
-    /// The Now Playing card for the cover `place` names, on the ground the
-    /// Card Surface setting picks.
-    fn cover_card(
+    /// The Now Playing card at `site`, fitted to its room
+    /// ([`Nokkvi::card_room`]), on the ground the Card Surface setting picks
+    /// over its cover (none floating or in a pane). In a pane of its own
+    /// (`PanelKind::NowPlayingCard`) the caller draws it at its scale there
+    /// (`player_bar_scale`), and its ⋯ opens below it in the window's top
+    /// half.
+    fn card_at(
         &self,
         bar: &widgets::PlayerBarViewData,
-        place: crate::update::bar_over_cover::CardPlace,
-    ) -> Element<'static, widgets::PlayerBarMessage> {
-        use crate::widgets::cover_card::CardRoom;
-        self.card_fitted(
-            bar,
-            place.host,
-            CardRoom::Cover(place.area.size()),
-            place.at_top(),
-        )
-    }
-
-    /// The Now Playing card as a pane's own panel (`PanelKind::NowPlayingCard`),
-    /// filling the pane's `body` (the caller draws it at its scale there,
-    /// `player_bar_scale`).
-    fn card_in_pane(
-        &self,
-        bar: &widgets::PlayerBarViewData,
-        body: iced::Rectangle,
-    ) -> Element<'static, widgets::PlayerBarMessage> {
-        let (room, _) = self.card_in_pane_of(body.size());
-        let in_top_half = body.center_y() < self.window.height / 2.0;
-        self.card_fitted(bar, None, room, in_top_half)
-    }
-
-    /// The card fitted to `room`, on the ground the Card Surface setting
-    /// picks over `host` (`None`: over no cover).
-    fn card_fitted(
-        &self,
-        bar: &widgets::PlayerBarViewData,
-        host: Option<crate::update::bar_over_cover::BarHost>,
-        room: crate::widgets::cover_card::CardRoom,
-        at_top: bool,
+        site: CardSite,
     ) -> Element<'static, widgets::PlayerBarMessage> {
         use crate::widgets::cover_card::{self, CoverCardData};
+        let (host, at_top) = match site {
+            CardSite::Cover(place) => (place.host, place.at_top()),
+            CardSite::Pane(body) => (None, body.center_y() < self.window.height / 2.0),
+        };
         cover_card::cover_card(CoverCardData {
             bar,
             starred: self.cover_card_starred(),
@@ -1359,7 +1331,7 @@ impl Nokkvi {
             ),
             has_local_path: !self.settings.local_music_path.is_empty(),
             ground: self.cover_card_ground(host),
-            room,
+            room: self.card_room(site),
             surface: self.settings.player_bar_card_surface,
             at_top,
         })

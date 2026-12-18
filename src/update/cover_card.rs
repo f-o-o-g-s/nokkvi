@@ -25,7 +25,10 @@ use crate::{
         ACCENT_HOLD_TICKS, CoverCardFrost, CoverCardFrostRead, CoverCardFrostSource, CoverCardTint,
     },
     theme::CoverPalette,
-    update::components::cover_job::{CoverJob, cover_job},
+    update::{
+        bar_over_cover::CardSite,
+        components::cover_job::{CoverJob, cover_job},
+    },
     widgets::{
         cover_card::{CardRoom, FrostedCover},
         cover_frost::{self, CardPictures, CardShape},
@@ -165,11 +168,14 @@ impl Nokkvi {
             && self.settings.player_bar_over_cover_style == OverCoverStyle::Card
     }
 
-    /// Whether the card is what the player bar is right now: lifted over a
-    /// cover in the Card style, or a pane's own panel. The card's ground is
-    /// read and made only then.
+    /// Whether the card is what the player bar is right now: lifted in the
+    /// Card style, on a cover or floating (withheld by the layout editor
+    /// too, so its ground is ready when it comes back), or a pane's own
+    /// panel. The
+    /// card's ground is read and made only then.
     fn cover_card_in_use(&self) -> bool {
-        (self.cover_card_style() && self.layout.bar_lifted) || self.card_pane_body().is_some()
+        (self.cover_card_style() && self.layout.bar_lifted)
+            || matches!(self.card_site(), Some(CardSite::Pane(_)))
     }
 
     /// Whether the card is in use on the Frosted surface.
@@ -182,10 +188,10 @@ impl Nokkvi {
     /// ([`in_pane`](crate::widgets::cover_card::in_pane)), square in a pane
     /// about as tall as wide ([`CardShape::beside_in`]), else wide.
     fn cover_card_shape(&self) -> CardShape {
-        let Some(body) = self.card_pane_body() else {
+        let Some(site @ CardSite::Pane(body)) = self.card_site() else {
             return CardShape::Wide;
         };
-        match self.card_in_pane_of(body.size()).0 {
+        match self.card_room(site) {
             CardRoom::Pane { stacked: true, .. } => CardShape::Tall,
             CardRoom::Pane { .. } | CardRoom::Cover(_) => CardShape::beside_in(body.size()),
         }
@@ -196,15 +202,13 @@ impl Nokkvi {
     /// narrow for it (under a 498 px cover) takes its ground from the
     /// thumbnail, which gives the same to a few levels.
     pub(crate) fn frosted_small_cover_on_screen(&self) -> bool {
-        if !self.cover_card_frosted() {
-            return false;
-        }
-        let room = match (self.cover_card_place(), self.card_pane_body()) {
-            (Some(place), _) => CardRoom::Cover(place.area.size()),
-            (None, Some(body)) => self.card_in_pane_of(body.size()).0,
-            (None, None) => return false,
-        };
-        crate::widgets::cover_card::draws_small_cover(room, CoverCardSurface::Frosted)
+        self.cover_card_frosted()
+            && self.card_site().is_some_and(|site| {
+                crate::widgets::cover_card::draws_small_cover(
+                    self.card_room(site),
+                    CoverCardSurface::Frosted,
+                )
+            })
     }
 
     /// The card's work for this tick: whatever its surface still needs of the
