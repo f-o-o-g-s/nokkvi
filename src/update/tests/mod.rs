@@ -28,6 +28,7 @@ mod boat;
 mod collage_ids;
 mod command_needs;
 mod components;
+mod cover_card;
 mod cross_pane_drag;
 mod default_playlist_picker;
 mod discography;

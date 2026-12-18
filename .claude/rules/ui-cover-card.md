@@ -4,6 +4,7 @@ paths:
   - "src/update/cover_card.rs"
   - "src/update/bar_over_cover.rs"
   - "src/update/tests/bar_over_cover.rs"
+  - "src/update/tests/cover_card.rs"
 ---
 
 # Over the Cover, style Card: the Now Playing card
@@ -72,4 +73,4 @@ paths:
 
 ## Tests
 
-`src/update/tests/bar_over_cover.rs` `mod card`: the host rule and the door in, the short cover, the floating card, Card Position (the three places, the Browsing Art flip, the floating card, the slot and a parked pointer, the theater icon, the toasts, the reveal), the hover and press holds, the song reveal, the tint reads, the frost's slot (the hold, the fade-out, the sharper source, a late small cover, the shapes, the full-size ask), the card pane (the bar's place, the toasts, the tab width, the card kept beside a cover, its menu, the Settings row), the theater icon, the toasts and the editor; `mod card_menu`: its menu's rows, its reset, the holds, Auto-Hide on the other menus. The widget's geometry, steps, stacking and fade test in `cover_card/tests.rs`; the frost's recipe (the squeeze, the dim, the direction, the small cover's crop, the upload size) in `cover_frost.rs`; the tint's tones and the frost's merge (`merge_frost`) in `update/cover_card.rs`.
+`src/update/tests/cover_card.rs` (on `bar_over_cover.rs`'s helpers) `mod card`: the host rule and the door in, the short cover, the floating card, Card Position (the three places, the Browsing Art flip, the floating card, the slot and a parked pointer, the theater icon, the toasts, the reveal), the hover and press holds, the song reveal, the tint reads, the frost's slot (the hold, the fade-out, the sharper source, a late small cover, the shapes, the full-size ask), the card pane (the bar's place, the toasts, the tab width, the card kept beside a cover, its menu, the Settings row), the theater icon, the toasts and the editor; `mod card_menu`: its menu's rows, its reset, the holds, Auto-Hide on the other menus. The widget's geometry, steps, stacking and fade test in `cover_card/tests.rs`; the frost's recipe (the squeeze, the dim, the direction, the small cover's crop, the upload size) in `cover_frost.rs`; the tint's tones and the frost's merge (`merge_frost`) in `update/cover_card.rs`.

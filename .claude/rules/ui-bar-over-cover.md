@@ -50,4 +50,4 @@ paths:
 
 ## Tests
 
-`src/update/tests/bar_over_cover.rs` holds one test per screen state, `mod motion`, `mod menus`, `mod auto_hide` (both styles), `mod card` and `mod card_menu` (ui-cover-card.md). `with_the_setting_off_nothing_changes` and `motion::with_the_setting_off_its_events_change_nothing` pin the off path to the behaviour before the setting existed: keep every new term gated by the setting and they stay green. The default style is Card, so a test of the Bar style's host rule or rows sets `Bar` (`pane_settings.rs` `app_showing` does).
+`src/update/tests/bar_over_cover.rs` holds one test per screen state, `mod motion`, `mod menus` and `mod auto_hide` (both styles); the card's `mod card` and `mod card_menu` are in `src/update/tests/cover_card.rs`, on this file's helpers (ui-cover-card.md). `with_the_setting_off_nothing_changes` and `motion::with_the_setting_off_its_events_change_nothing` pin the off path to the behaviour before the setting existed: keep every new term gated by the setting and they stay green. The default style is Card, so a test of the Bar style's host rule or rows sets `Bar` (`pane_settings.rs` `app_showing` does).
