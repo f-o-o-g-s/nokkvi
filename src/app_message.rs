@@ -1686,7 +1686,7 @@ pub enum ToastMessage {
 ///
 /// Drives the nav-bar library selector popover and the active-library
 /// filter state on `AppService`. Handler bodies live in
-/// [`crate::update::library_filter`].
+/// `update/library_filter.rs` ([`crate::Nokkvi::handle_library_message`]).
 #[derive(Debug, Clone)]
 pub enum LibraryMessage {
     /// Open or close the library selector popover. `trigger_bounds` is

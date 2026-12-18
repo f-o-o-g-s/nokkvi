@@ -3834,6 +3834,8 @@ impl Nokkvi {
     /// is drawn off the Home screen, and a session's first settle only
     /// records (the session start loads its own: `load_pane_layout_setting`).
     /// `None` when nothing changed.
+    ///
+    /// [`LayoutState::shown`]: crate::state::LayoutState::shown
     fn take_screen_change(&mut self) -> Option<ScreenChange> {
         if self.screen != crate::Screen::Home {
             self.layout.shown = None;

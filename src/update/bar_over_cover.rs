@@ -819,6 +819,8 @@ impl Nokkvi {
     /// ([`LiftedBarState::held`]). Floating, Auto-Hide off changes nothing:
     /// always up, it would cover the bottom rows of a list that does not
     /// know it is there.
+    ///
+    /// [`LiftedBarState::held`]: crate::state::LiftedBarState::held
     pub(crate) fn lifted_bar_target(&self, now: Instant) -> bool {
         if self.tray_window_hidden {
             return false;

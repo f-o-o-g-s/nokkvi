@@ -308,7 +308,7 @@ impl Nokkvi {
         )
     }
 
-    /// Mini-only counterpart to [`handle_load_collage_artwork`] for
+    /// Mini-only counterpart to [`Self::handle_load_collage_artwork`] for
     /// non-centered viewport items, which only display the mini in their
     /// slot row (the 3×3 collage panel only renders for the centered
     /// item). Skipping the up-to-9 tile fetches per non-center slot drops

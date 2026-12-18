@@ -403,7 +403,7 @@ pub(crate) fn handle_hotkey(
 }
 
 /// The `HotkeyAction` a key event resolves to under the user's bindings, or
-/// `None` when the key is unbindable or unbound. [`handle_hotkey`] maps it to a
+/// `None` when the key is unbindable or unbound. [`action_to_message`] maps it to a
 /// `Message`; the raw-key handler also reads the action itself (Theater Mode's
 /// key policy classifies actions, not messages). `unnamed` is the Linux code of
 /// a key iced has no name for ([`key_press_to_keycode`]).

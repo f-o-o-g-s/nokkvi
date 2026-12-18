@@ -592,8 +592,8 @@ impl Nokkvi {
     /// Wrap a drag-preview row in the bold ghost style (loud accent fill, legible
     /// text, accent ring — not the quiet border-only in-list selection look),
     /// overlaying a `×N` count badge for multi-selection drags. Shared by the
-    /// cross-pane ghost ([`render_drag_slot`]) and the within-list reorder ghost
-    /// ([`render_within_list_drag_slot`]).
+    /// cross-pane ghost ([`Self::render_drag_slot`]) and the within-list reorder ghost
+    /// ([`Self::render_within_list_drag_slot`]).
     pub(crate) fn wrap_drag_preview_slot(
         slot_content: iced::Element<'_, Message>,
         selection_count: usize,

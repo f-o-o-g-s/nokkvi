@@ -1975,6 +1975,8 @@ impl Nokkvi {
     /// `queued_ids` and easy to omit in a copy, so it lives here once. Takes
     /// owned id groups so callers can materialize them from `self.harbour`
     /// (ending that borrow) before this `&mut self` runs.
+    ///
+    /// [`quad_album_artwork_tasks_for_ids`]: super::components::quad_album_artwork_tasks_for_ids
     pub(crate) fn warm_harbour_quad_ids(
         &mut self,
         albums_vm: &AlbumsService,
