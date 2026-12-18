@@ -121,8 +121,9 @@ pub(crate) fn small_ink(ink: Color) -> Color {
 pub(crate) fn ground(cover: &DynamicImage, shape: CardShape, ink: Color, toward: Color) -> Handle {
     let mut frost = blurred(cover, shape, ink);
     let kept = kept_share(&frost, ink, toward);
+    let light = ink_is_light(ink);
     for pixel in frost.pixels_mut() {
-        *pixel = to_rgb8(moved(from_rgb8(*pixel), ink, toward, kept));
+        *pixel = to_rgb8(moved(from_rgb8(*pixel), light, toward, kept));
     }
     let (width, height) = frost.dimensions();
     let rgba = DynamicImage::ImageRgb8(frost).into_rgba8();
@@ -191,10 +192,9 @@ fn to_rgb8(color: Color) -> Rgb<u8> {
 }
 
 /// `ground` with `kept` of itself and the rest given to `toward`: under light
-/// text a multiply, so black stays black and white goes to `toward`; under
-/// dark text a screen, its mirror.
-fn moved(ground: Color, ink: Color, toward: Color, kept: f32) -> Color {
-    let light = ink_is_light(ink);
+/// text (`light`, [`ink_is_light`]) a multiply, so black stays black and
+/// white goes to `toward`; under dark text a screen, its mirror.
+fn moved(ground: Color, light: bool, toward: Color, kept: f32) -> Color {
     let channel = |g: f32, t: f32| {
         if light {
             g * (kept + (1.0 - kept) * t)
@@ -212,6 +212,9 @@ fn moved(ground: Color, ink: Color, toward: Color, kept: f32) -> Color {
 /// How much of itself the ground keeps: the most at which the small text
 /// still reads at [`SMALL_TEXT_CONTRAST`] on all but [`WORST_SHARE`] of it.
 fn kept_share(frost: &RgbImage, ink: Color, toward: Color) -> f32 {
+    // Read once: they hold for every pixel of the picture.
+    let light = ink_is_light(ink);
+    let small = small_ink(ink);
     // One pixel in four is enough of a blur.
     let sample: Vec<Color> = frost
         .enumerate_pixels()
@@ -221,7 +224,7 @@ fn kept_share(frost: &RgbImage, ink: Color, toward: Color) -> f32 {
     let reads = |kept: f32| {
         let mut contrast: Vec<f32> = sample
             .iter()
-            .map(|pixel| small_text_contrast(moved(*pixel, ink, toward, kept), ink))
+            .map(|pixel| small_text_contrast(moved(*pixel, light, toward, kept), small))
             .collect();
         let worst = (contrast.len() as f32 * WORST_SHARE) as usize;
         let (_, worst, _) = contrast.select_nth_unstable_by(worst, f32::total_cmp);
@@ -230,7 +233,7 @@ fn kept_share(frost: &RgbImage, ink: Color, toward: Color) -> f32 {
     if reads(1.0) {
         return 1.0;
     }
-    let (mut kept, mut lost) = if ink_is_light(ink) {
+    let (mut kept, mut lost) = if light {
         (LEAST_KEPT_DIMMED, 1.0)
     } else {
         (LEAST_KEPT_RAISED, 1.0)
@@ -247,9 +250,9 @@ fn kept_share(frost: &RgbImage, ink: Color, toward: Color) -> f32 {
     kept
 }
 
-/// The contrast of the card's small text drawn on `ground`.
-fn small_text_contrast(ground: Color, ink: Color) -> f32 {
-    let small = small_ink(ink);
+/// The contrast of the card's small text, in `small` ([`small_ink`]), drawn
+/// on `ground`.
+fn small_text_contrast(ground: Color, small: Color) -> f32 {
     let drawn = |ink: f32, ground: f32| ink * small.a + ground * (1.0 - small.a);
     theme::contrast_ratio(
         Color::from_rgb(
@@ -300,7 +303,7 @@ mod tests {
         let (_, _, pixels) = pixels(ground);
         let missed = pixels
             .iter()
-            .filter(|p| small_text_contrast(**p, ink) < 4.5)
+            .filter(|p| small_text_contrast(**p, small_ink(ink)) < 4.5)
             .count();
         missed as f32 / pixels.len() as f32
     }
@@ -350,8 +353,8 @@ mod tests {
         let kept = kept_share(&white, LIGHT, Color::BLACK);
         assert!((0.2..0.6).contains(&kept), "{kept}");
         let navy = Color::from_rgb8(16, 24, 70);
-        assert_eq!(moved(Color::BLACK, LIGHT, navy, 0.3), Color::BLACK);
-        assert_eq!(moved(Color::WHITE, LIGHT, navy, 0.0), navy);
+        assert_eq!(moved(Color::BLACK, true, navy, 0.3), Color::BLACK);
+        assert_eq!(moved(Color::WHITE, true, navy, 0.0), navy);
     }
 
     /// Under dark text the raise stops short of a blank card.
