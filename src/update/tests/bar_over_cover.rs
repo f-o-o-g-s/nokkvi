@@ -2196,7 +2196,7 @@ mod card {
     /// where it makes the small cover alone.
     fn finish_frost(app: &crate::Nokkvi) -> crate::state::CoverCardFrostRead {
         use iced::widget::image::Handle;
-        let (source, tile_only) = app
+        let (source, work) = app
             .artwork
             .cover_card_frost_pending
             .clone()
@@ -2205,9 +2205,9 @@ mod card {
         let picture = || Some(Handle::from_rgba(1, 1, vec![mark, mark, mark, 255]));
         crate::state::CoverCardFrostRead {
             source,
-            ground: picture().filter(|_| !tile_only),
+            ground: picture().filter(|_| work != crate::state::FrostWork::Tile),
             tile: picture(),
-            tile_only,
+            work,
         }
     }
 
@@ -2303,7 +2303,7 @@ mod card {
             "the small cover alone"
         );
         let late = finish_frost(&app);
-        assert!(late.tile_only && late.ground.is_none());
+        assert!(late.work == crate::state::FrostWork::Tile && late.ground.is_none());
 
         let b = playing_station(&mut app, "b", true);
         assert!(app.cover_card_frost_task().is_some());

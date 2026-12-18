@@ -23,6 +23,7 @@ use crate::{
     app_message::{ArtworkMessage, Message},
     state::{
         ACCENT_HOLD_TICKS, CoverCardFrost, CoverCardFrostRead, CoverCardFrostSource, CoverCardTint,
+        FrostWork,
     },
     theme::CoverPalette,
     update::{
@@ -102,18 +103,6 @@ fn frost_toward(cover: &image::DynamicImage, ink: Color) -> Color {
         None if light_ink => Color::BLACK,
         None => Color::WHITE,
     }
-}
-
-/// What the playing cover still needs of the Frosted job.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FrostWork {
-    /// The slot holds what its best source gives.
-    Nothing,
-    /// The full-size cover arrived after the thumbnail: the small cover
-    /// alone, made sharp. The thumbnail's ground is the same to a few levels.
-    Tile,
-    /// Both pictures.
-    Both,
 }
 
 /// What `best`, the playing cover's best cached source, still has to give
@@ -297,17 +286,17 @@ impl Nokkvi {
             },
         );
         let Some(job) = job else {
-            // Nothing to decode: no picture, and no read again.
+            // Nothing to decode: no picture, and no read again. Landed as
+            // both pictures failing, whatever was owed.
             self.handle_cover_card_frost_ready(CoverCardFrostRead {
                 source,
                 ground: None,
                 tile: None,
-                tile_only: false,
+                work: FrostWork::Both,
             });
             return None;
         };
-        let tile_only = work == FrostWork::Tile;
-        self.artwork.cover_card_frost_pending = Some((source.clone(), tile_only));
+        self.artwork.cover_card_frost_pending = Some((source.clone(), work));
         Some(Task::perform(
             async move { tokio::task::spawn_blocking(job).await.ok().flatten() },
             move |made| {
@@ -317,7 +306,7 @@ impl Nokkvi {
                         source,
                         ground,
                         tile,
-                        tile_only,
+                        work,
                     },
                 )))
             },
@@ -382,7 +371,7 @@ impl Nokkvi {
     /// alone lands only where the slot still holds the ground it was made to
     /// go with.
     pub(crate) fn handle_cover_card_frost_ready(&mut self, read: CoverCardFrostRead) {
-        let job = (read.source.clone(), read.tile_only);
+        let job = (read.source.clone(), read.work);
         if self.artwork.cover_card_frost_pending.as_ref() == Some(&job) {
             self.artwork.cover_card_frost_pending = None;
         }
@@ -396,7 +385,7 @@ impl Nokkvi {
             source,
             ground,
             tile,
-            tile_only,
+            work: made,
         } = read;
         let held = self.artwork.cover_card_frost.take();
         let frost = match held {
@@ -411,7 +400,7 @@ impl Nokkvi {
                     // The slot needs a ground this job did not make (another
                     // shape or text colour, a changed cover): the next tick
                     // asks for both.
-                    FrostWork::Both if tile_only => held,
+                    FrostWork::Both if made == FrostWork::Tile => held,
                     work @ (FrostWork::Tile | FrostWork::Both) => {
                         let (had_ground, had_tile) = held
                             .pictures
@@ -432,7 +421,7 @@ impl Nokkvi {
             // Another cover's slot: a small cover alone has no ground to come
             // in with, and stored with no pictures it would read as a cover
             // that did not decode.
-            before if tile_only => before,
+            before if made == FrostWork::Tile => before,
             before => Some(CoverCardFrost {
                 source: Some(source),
                 pictures: pictures(ground, tile),

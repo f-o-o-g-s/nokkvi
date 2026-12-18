@@ -602,9 +602,10 @@ pub struct ArtworkState {
     /// The Now Playing card's Frosted pictures: the cover it last drew, kept
     /// until the playing one's are made. Single slot (`update/cover_card.rs`).
     pub cover_card_frost: Option<CoverCardFrost>,
-    /// In-flight guard for the Frosted job: its source, and whether it makes
-    /// the small cover alone ([`CoverCardFrostRead::tile_only`]).
-    pub cover_card_frost_pending: Option<(CoverCardFrostSource, bool)>,
+    /// In-flight guard for the Frosted job: its source, and the work it does
+    /// ([`FrostWork::Tile`] or [`FrostWork::Both`]; a job with nothing to do
+    /// never starts).
+    pub cover_card_frost_pending: Option<(CoverCardFrostSource, FrostWork)>,
     /// How many ticks the slot has held another cover than the playing one:
     /// past `ACCENT_HOLD_TICKS` no cover is coming, and the old one goes.
     pub cover_card_frost_stale: u8,
@@ -634,6 +635,19 @@ pub struct CoverCardFrostSource {
     pub shape: crate::widgets::cover_frost::CardShape,
 }
 
+/// What the playing cover still needs of the Frosted job
+/// (`update/cover_card.rs` `frost_work`), and what a job made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrostWork {
+    /// The slot holds what its best source gives.
+    Nothing,
+    /// The full-size cover arrived after the thumbnail: the small cover
+    /// alone, made sharp. The thumbnail's ground is the same to a few levels.
+    Tile,
+    /// Both pictures.
+    Both,
+}
+
 /// A finished Frosted read. Both pictures `None`: the bytes did not decode.
 #[derive(Debug, Clone)]
 pub struct CoverCardFrostRead {
@@ -642,10 +656,11 @@ pub struct CoverCardFrostRead {
     pub ground: Option<image::Handle>,
     /// The sharp small cover.
     pub tile: Option<image::Handle>,
-    /// The job made the small cover alone, for a slot that holds this
-    /// cover's ground already: with no ground of its own, it is no use to a
-    /// slot that has moved on (another cover, shape or text colour).
-    pub tile_only: bool,
+    /// What the job made: [`FrostWork::Tile`] is the small cover alone, for
+    /// a slot that holds this cover's ground already: with no ground of its
+    /// own, it is no use to a slot that has moved on (another cover, shape or
+    /// text colour).
+    pub work: FrostWork,
 }
 
 /// The cover the Frosted card draws. See [`ArtworkState::cover_card_frost`].
