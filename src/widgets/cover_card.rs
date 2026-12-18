@@ -98,11 +98,12 @@ struct Metrics {
 }
 
 impl Metrics {
-    /// The full card, or under [`COMPACT_COVER_WIDTH`] a shorter one: it
-    /// covers a third of a small cover instead of two fifths. A flat play
-    /// button is a step smaller than a round one, whose corners it fills.
-    fn for_width(cover_width: f32) -> Self {
-        if cover_width < COMPACT_COVER_WIDTH {
+    /// The full card, or in a compact room ([`CardRoom::compact`]) a shorter
+    /// one: it covers a third of a small cover instead of two fifths. A flat
+    /// play button is a step smaller than a round one, whose corners it
+    /// fills.
+    fn for_room(room: CardRoom) -> Self {
+        if room.compact() {
             Self::compact()
         } else {
             Self {
@@ -256,6 +257,19 @@ impl CardRoom {
         }
     }
 
+    /// Under [`COMPACT_COVER_WIDTH`]: the compact rows, no album in the
+    /// subtitle, and the volume as its icon alone. The width alone decides
+    /// it: a short cover takes the compact rows and keeps both ([`rows_for`]).
+    fn compact(self) -> bool {
+        self.cover_width() < COMPACT_COVER_WIDTH
+    }
+
+    /// Under [`NARROW_COVER_WIDTH`]: shuffle and repeat leave the transport
+    /// row for the ellipsis menu.
+    fn narrow(self) -> bool {
+        self.cover_width() < NARROW_COVER_WIDTH
+    }
+
     /// The width the card may take, up to `cap` on a cover.
     fn card_width(self, cap: f32) -> f32 {
         match self {
@@ -304,12 +318,12 @@ fn stacked_body(room: CardRoom) -> Option<Body> {
     };
     let usual = Metrics {
         row_gap: FROSTED_ROW_GAP,
-        ..Metrics::for_width(room.cover_width())
+        ..Metrics::for_room(room)
     };
     let slider = {
         let rows = size.width - 2.0 * (room.padding() - BUTTON_INSET);
         let fits = rows >= usual.transport_needs(volume_side(FROSTED_VOLUME_LENGTH));
-        (fits && room.cover_width() >= COMPACT_COVER_WIDTH).then_some(FROSTED_VOLUME_LENGTH)
+        (fits && !room.compact()).then_some(FROSTED_VOLUME_LENGTH)
     };
     [(usual, room.padding()), (Metrics::compact(), TIGHT_PADDING)]
         .into_iter()
@@ -335,15 +349,14 @@ fn stacked_body(room: CardRoom) -> Option<Body> {
 /// 598 px cover), then the small cover (under 498 px), which leaves Tinted's
 /// card. In a stacked pane it goes above the rows instead ([`stacked_body`]).
 fn card_body(room: CardRoom, surface: CoverCardSurface) -> Body {
-    let cover_width = room.cover_width();
     let rows_alone = |cap: f32, volume: f32| {
-        let (m, padding) = rows_for(room, Metrics::for_width(cover_width));
+        let (m, padding) = rows_for(room, Metrics::for_room(room));
         Body {
             m,
             padding,
             width: room.card_width(cap),
             tile: None,
-            slider: (cover_width >= COMPACT_COVER_WIDTH).then_some(volume),
+            slider: (!room.compact()).then_some(volume),
         }
     };
     match surface {
@@ -358,13 +371,13 @@ fn card_body(room: CardRoom, surface: CoverCardSurface) -> Body {
             }
             let full = Metrics {
                 row_gap: FROSTED_ROW_GAP,
-                ..Metrics::for_width(cover_width)
+                ..Metrics::for_room(room)
             };
             let (m, padding) = rows_for(room, full);
             let width = room.card_width(FROSTED_MAX_WIDTH);
             let tile = m.rows_height();
             let rows = Body::rows_width(width, padding, tile);
-            if cover_width < COMPACT_COVER_WIDTH || rows < m.transport_needs(MODES_SIDE) {
+            if room.compact() || rows < m.transport_needs(MODES_SIDE) {
                 return rows_alone(FROSTED_MAX_WIDTH, FROSTED_VOLUME_LENGTH);
             }
             let fits_slider = rows >= m.transport_needs(volume_side(FROSTED_VOLUME_LENGTH));
@@ -1456,8 +1469,8 @@ fn transport_row(
 
 /// The card.
 pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarMessage> {
-    let compact = data.room.cover_width() < COMPACT_COVER_WIDTH;
-    let narrow = data.room.cover_width() < NARROW_COVER_WIDTH;
+    let compact = data.room.compact();
+    let narrow = data.room.narrow();
     let body = card_body(data.room, data.surface);
     let Body {
         m,
@@ -1659,7 +1672,7 @@ mod tests {
                         .map_or(body.width - 2.0 * (body.padding - BUTTON_INSET), |tile| {
                             Body::rows_width(body.width, body.padding, tile.side)
                         });
-                    let modes = if cover.width < NARROW_COVER_WIDTH {
+                    let modes = if CardRoom::Cover(cover).narrow() {
                         0.0
                     } else {
                         MODES_SIDE
