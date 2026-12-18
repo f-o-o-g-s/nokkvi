@@ -45,13 +45,13 @@ pub(crate) struct ThemeBarColors {
     pub border_opacity: f32,
 
     /// Gradient colors for the bars (bottom to top), 6 hex color strings.
-    /// Example: ["#458588", "#83a598", "#689d6a", "#8ec07c", "#8ec07c", "#8ec07c"]
+    /// Example: `["#458588", "#83a598", "#689d6a", "#8ec07c", "#8ec07c", "#8ec07c"]`
     /// Default: Blue to aqua gradient
     pub bar_gradient_colors: Vec<String>,
 
     /// Gradient colors for peak breathing animation, 6 hex color strings.
     /// These colors cycle over time for the breathing effect.
-    /// Example: ["#fe8019", "#fabd2f", "#fb4934", "#fe8019", "#fabd2f", "#fb4934"]
+    /// Example: `["#fe8019", "#fabd2f", "#fb4934", "#fe8019", "#fabd2f", "#fb4934"]`
     /// Default: Warm colors (orange, yellow, red)
     pub peak_gradient_colors: Vec<String>,
 }

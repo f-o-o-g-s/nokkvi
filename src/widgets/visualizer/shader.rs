@@ -800,8 +800,8 @@ pub(crate) struct VisualizerPipeline {
     pub(super) blit_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) sampler: wgpu::Sampler,
     pub(super) msaa_size: (u32, u32),
-    /// When a scene was last prepared: targets left undrawn are released
-    /// ([`Self::trim`]).
+    /// When a scene was last prepared: the pipeline's `trim` releases the
+    /// targets left undrawn ([`targets_idle`]).
     pub(super) last_prepared: Option<Instant>,
     /// The last prepared primitive's band within its canvas (`prepare`).
     pub(super) band: BandLayout,

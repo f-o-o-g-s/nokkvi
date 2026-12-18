@@ -624,7 +624,7 @@ pub(crate) struct VisualizerState {
     /// changes (e.g., resize debounce).
     prev_flux_bars: Arc<Mutex<Vec<f64>>>,
     /// Beat pulse: the fast onset envelope auto-scaled by a decaying running
-    /// max, so transients read ~1.0 regardless of song loudness. ~[0,1],
+    /// max, so transients read ~1.0 regardless of song loudness. ~`[0,1]`,
     /// f32-packed for lock-free reads. Drives beat-reactive visual effects
     /// (e.g. the bloom flares on each kick).
     beat_pulse: Arc<AtomicU32>,
@@ -632,7 +632,7 @@ pub(crate) struct VisualizerState {
     /// `beat_pulse` across loud/quiet songs.
     beat_running_max: Arc<AtomicU32>,
     /// Per-band energy: mean of the low / mid / high third of the FFT output,
-    /// each ~[0,1] (auto-sensitivity scaled), f32-packed for lock-free reads.
+    /// each ~`[0,1]` (auto-sensitivity scaled), f32-packed for lock-free reads.
     /// Lets effects respond to bass drops specifically rather than any
     /// transient (the bloom surge weights `band_bass` heavily).
     band_bass: Arc<AtomicU32>,
@@ -670,7 +670,7 @@ struct MilkdropFeed {
 /// envelope doesn't twitch on individual FFT-frame jitter.
 /// Decay/floor for the `beat_pulse` running-max normalizer. The max decays
 /// slowly toward a floor so a sudden quiet section doesn't make stray noise
-/// read as full-scale beats, while loud songs still normalize to ~[0,1].
+/// read as full-scale beats, while loud songs still normalize to ~`[0,1]`.
 const BEAT_MAX_DECAY: f32 = 0.995;
 const BEAT_MAX_FLOOR: f32 = 0.15;
 
@@ -1556,7 +1556,7 @@ impl VisualizerState {
         f32::from_bits(self.long_onset_envelope.load(Ordering::Relaxed))
     }
 
-    /// Normalized beat pulse (~[0,1]) — rises on transients/kicks, decays
+    /// Normalized beat pulse (~`[0,1]`) — rises on transients/kicks, decays
     /// between. Lock-free atomic read. Returns `0.0` mid-clear so effects
     /// don't flare on stale energy across track changes.
     pub(crate) fn current_beat_pulse(&self) -> f32 {
@@ -1599,7 +1599,7 @@ impl VisualizerState {
         }
     }
 
-    /// Per-band energies (bass, mid, treble), each ~[0,1]. Lock-free reads,
+    /// Per-band energies (bass, mid, treble), each ~`[0,1]`. Lock-free reads,
     /// gated to `(0,0,0)` mid-clear so effects don't surge on stale energy.
     pub(crate) fn current_bands(&self) -> (f32, f32, f32) {
         if self.pending_clear.load(Ordering::SeqCst)
