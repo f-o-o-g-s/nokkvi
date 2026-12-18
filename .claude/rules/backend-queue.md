@@ -41,7 +41,7 @@ Queue index gotchas: gotchas/queue.md. Cursor and replacement gotchas: gotchas/q
 
 ## Server queue sync
 
-`play_queue_api` uses OpenSubsonic's index-based `savePlayQueueByIndex` / `getPlayQueueByIndex`, NOT the legacy `savePlayQueue`. `AppService::push_queue` uploads the queue + playhead; `pull_queue` replaces the model with the server's and CUES it (`PlaybackController::cue_pulled_queue`, audio-engine.md), never `play()`.
+`play_queue_api` uses OpenSubsonic's index-based `savePlayQueueByIndex` / `getPlayQueueByIndex`, NOT the legacy `savePlayQueue`. `AppService::push_queue` uploads the queue + playhead; `pull_queue` replaces the model with the server's and CUES it (`PlaybackController::cue_pulled_queue`, audio-engine-loads.md), never `play()`.
 
 ## Autoplay
 

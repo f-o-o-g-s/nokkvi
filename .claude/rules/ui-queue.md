@@ -25,7 +25,7 @@ entry_id rules: see gotchas/queue.md.
 
 ## Queue Server Sync
 
-The Queue header carries a folded server-sync action menu (`OpenMenu::QueueSync`) with push / pull, backed by `push_queue_task` / `pull_queue_task` (`update/queue.rs`) and also reachable via the `queue-push` / `queue-pull` CLI verbs. Shown when `supports_index_based_queue()` (the server advertises the OpenSubsonic indexBasedQueue extension) and radio is inactive; the IPC verbs check both through `guard_queue_sync`. Pull cues without auto-playing — see backend-queue.md / audio-engine.md.
+The Queue header carries a folded server-sync action menu (`OpenMenu::QueueSync`) with push / pull, backed by `push_queue_task` / `pull_queue_task` (`update/queue.rs`) and also reachable via the `queue-push` / `queue-pull` CLI verbs. Shown when `supports_index_based_queue()` (the server advertises the OpenSubsonic indexBasedQueue extension) and radio is inactive; the IPC verbs check both through `guard_queue_sync`. Pull cues without auto-playing: see backend-queue.md, audio-engine-loads.md.
 
 ## Playlist Editing
 
