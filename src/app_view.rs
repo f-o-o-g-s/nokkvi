@@ -1374,10 +1374,6 @@ impl Nokkvi {
         }
     }
 
-    /// Theater Mode's layout (see `update/theater.rs`). A fixed four-layer
-    /// `Stack`, because `Stack` matches child state by position: the panel,
-    /// the two bottom-band layers (real or placeholder), and the chrome, which
-    /// stays mounted at the same index and only moves.
     /// The player bar under its right-click menu: the settings that shape
     /// the bar (`pane_setting_menu(PanelKind::PlayerBar)`: the seek bar's
     /// style, the mode buttons it shows, Reset to Defaults), a second door
@@ -1440,6 +1436,10 @@ impl Nokkvi {
         .boxed()
     }
 
+    /// Theater Mode's layout (see `update/theater.rs`). A fixed four-layer
+    /// `Stack`, because `Stack` matches child state by position: the panel,
+    /// the two bottom-band layers (real or placeholder), and the chrome, which
+    /// stays mounted at the same index and only moves.
     fn theater_view<'a>(&'a self, player_bar: Element<'a, Message>) -> Element<'a, Message> {
         use crate::widgets::{base_slot_list_layout::artwork_outer_bg, overflow_pin::OverflowPin};
 
