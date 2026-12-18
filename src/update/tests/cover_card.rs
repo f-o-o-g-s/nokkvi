@@ -1,7 +1,7 @@
 //! The Now Playing card's handlers (ui-cover-card.md "Tests"): where it sits
 //! and when it shows (`mod card`), and its own menu (`mod card_menu`). The
-//! lifted bar's tests, and the helpers both files build on, are in
-//! `bar_over_cover.rs`.
+//! lifted bar's tests and most of the helpers both files build on are in
+//! `bar_over_cover.rs`; its menu tests build on `card::card_app` from here.
 
 use nokkvi_data::types::pane_layout::PanelKind;
 
