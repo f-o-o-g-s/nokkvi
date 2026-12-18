@@ -215,10 +215,25 @@ struct Body {
 }
 
 impl Body {
-    /// The width the rows get, from the glyphs' inset on one side to the
-    /// other's ([`BUTTON_INSET`] outside the text).
-    fn rows_width(width: f32, padding: f32, tile: f32) -> f32 {
-        width - 2.0 * (padding - BUTTON_INSET) - (TILE_GAP + tile)
+    /// The rows' inset from the card's sides: the padding less
+    /// [`BUTTON_INSET`], where the buttons' glyphs line up with the text.
+    fn rows_inset(padding: f32) -> f32 {
+        padding - BUTTON_INSET
+    }
+
+    /// The width the rows get on a card `width` wide with `beside` px of a
+    /// small cover at their right, its gap included: from the glyphs' inset
+    /// on one side to the other's. The steps and the drawing both read it.
+    fn rows_width(width: f32, padding: f32, beside: f32) -> f32 {
+        width - 2.0 * Self::rows_inset(padding) - beside
+    }
+
+    /// What a small cover beside the rows takes of the card's width, its gap
+    /// included; 0 for one above them, or none.
+    fn beside(&self) -> f32 {
+        self.tile
+            .filter(|tile| !tile.above)
+            .map_or(0.0, |tile| TILE_GAP + tile.side)
     }
 
     /// The height of the rows and a small cover above them.
@@ -286,6 +301,16 @@ impl CardRoom {
         }
     }
 
+    /// Where `body`'s rows (with a small cover above them) start, from the
+    /// card's top: at its padding on a cover; centred in a pane, which the
+    /// card fills. The drawing and [`rows_in_pane`] both read it.
+    fn group_top(self, body: &Body) -> f32 {
+        match self {
+            Self::Cover(_) => body.padding,
+            Self::Pane { size, .. } => ((size.height - body.group_height()) / 2.0).max(0.0),
+        }
+    }
+
     /// The card's padding in it, before a short one tightens it.
     fn padding(self) -> f32 {
         if self.cover_width() < TIGHT_COVER_WIDTH {
@@ -321,7 +346,7 @@ fn stacked_body(room: CardRoom) -> Option<Body> {
         ..Metrics::for_room(room)
     };
     let slider = {
-        let rows = size.width - 2.0 * (room.padding() - BUTTON_INSET);
+        let rows = Body::rows_width(size.width, room.padding(), 0.0);
         let fits = rows >= usual.transport_needs(volume_side(FROSTED_VOLUME_LENGTH));
         (fits && !room.compact()).then_some(FROSTED_VOLUME_LENGTH)
     };
@@ -376,7 +401,7 @@ fn card_body(room: CardRoom, surface: CoverCardSurface) -> Body {
             let (m, padding) = rows_for(room, full);
             let width = room.card_width(FROSTED_MAX_WIDTH);
             let tile = m.rows_height();
-            let rows = Body::rows_width(width, padding, tile);
+            let rows = Body::rows_width(width, padding, TILE_GAP + tile);
             if room.compact() || rows < m.transport_needs(MODES_SIDE) {
                 return rows_alone(FROSTED_MAX_WIDTH, FROSTED_VOLUME_LENGTH);
             }
@@ -468,7 +493,7 @@ pub(crate) fn in_pane(pane: Size, surface: CoverCardSurface) -> (CardRoom, f32) 
 pub(crate) fn rows_in_pane(pane: Size, surface: CoverCardSurface) -> (f32, f32) {
     let (room, scale) = in_pane(pane, surface);
     let body = card_body(room, surface);
-    let group_top = ((inside_margin(pane).height / scale - body.group_height()) / 2.0).max(0.0);
+    let group_top = room.group_top(&body);
     (
         PANE_MARGIN + (group_top + body.above_the_rows()) * scale,
         body.m.rows_height() * scale,
@@ -1481,10 +1506,11 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
     } = body;
     // In a pane the card is the pane, its rows (with a small cover above
     // them) centred in what is left over.
-    let (size, top) = match data.room {
-        CardRoom::Cover(cover) => (card_size(cover, data.surface), padding),
-        CardRoom::Pane { size, .. } => (size, ((size.height - body.group_height()) / 2.0).max(0.0)),
+    let size = match data.room {
+        CardRoom::Cover(cover) => card_size(cover, data.surface),
+        CardRoom::Pane { size, .. } => size,
     };
+    let top = data.room.group_top(&body);
     let ink = Ink::on(data.surface);
     let rim = Rim::on(data.surface);
     let rows = column![
@@ -1504,10 +1530,8 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
             .width(Length::Fixed(size.width))
             .height(Length::Fixed(size.height))
     };
-    let side = padding - BUTTON_INSET;
-    let beside = tile
-        .filter(|tile| !tile.above)
-        .map_or(0.0, |tile| TILE_GAP + tile.side);
+    let side = Body::rows_inset(padding);
+    let beside = body.beside();
     let rows = layer(
         rows.boxed(),
         iced::Padding::default()
@@ -1667,11 +1691,7 @@ mod tests {
                 for surface in [CoverCardSurface::Tinted, CoverCardSurface::Frosted] {
                     let cover = Size::new(width as f32, height);
                     let body = card_body(CardRoom::Cover(cover), surface);
-                    let room = body
-                        .tile
-                        .map_or(body.width - 2.0 * (body.padding - BUTTON_INSET), |tile| {
-                            Body::rows_width(body.width, body.padding, tile.side)
-                        });
+                    let room = Body::rows_width(body.width, body.padding, body.beside());
                     let modes = if CardRoom::Cover(cover).narrow() {
                         0.0
                     } else {
@@ -2264,7 +2284,7 @@ mod tests {
         fn heart_spot(cover: Size) -> Point {
             let size = card_size(cover, TINTED);
             let Body { m, padding, .. } = card_body(CardRoom::Cover(cover), TINTED);
-            let right = size.width - (padding - BUTTON_INSET);
+            let right = size.width - Body::rows_inset(padding);
             Point::new(
                 right - KEBAB_WIDTH - 4.0 - SMALL_BUTTON / 2.0,
                 padding + m.song_row / 2.0,
