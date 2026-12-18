@@ -668,7 +668,7 @@ pub(super) mod card {
     }
 
     /// A pane card with its cover beside the rows takes the ground nearest
-    /// its proportions: a strip the wide one, a pane about as tall as it is
+    /// its proportions: a strip the wide one, a card about as tall as it is
     /// wide a square one (the wide ground stretched that tall came out in
     /// vertical streaks), and a pane taller than wide stacks.
     #[test]

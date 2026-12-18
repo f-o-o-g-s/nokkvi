@@ -20,18 +20,18 @@ use crate::theme;
 pub enum CardShape {
     /// The rows with the small cover at their right.
     Wide,
-    /// The same in a pane about as tall as it is wide
+    /// The same on a card in a pane about as tall as it is wide
     /// ([`CardShape::beside_in`]).
     Square,
-    /// A tall pane's, with the cover above the rows, much larger.
+    /// A stacked pane's, with the cover above the rows, much larger.
     Tall,
 }
 
 impl CardShape {
     /// The ground's picture: half the full card's 616 x 172, which is plenty
-    /// for a blur, and half of a tall pane's. The wide one drawn in a tall
-    /// pane came out as vertical streaks, and so it did in a pane about as
-    /// tall as wide: a square one there.
+    /// for a blur, and half of a stacked pane's. The wide one drawn in a
+    /// stacked pane came out as vertical streaks, and so it did on a card
+    /// about as tall as wide: a square one there.
     const fn ground_size(self) -> (u32, u32) {
         match self {
             Self::Wide => (308, 86),
@@ -40,10 +40,12 @@ impl CardShape {
         }
     }
 
-    /// The shape of a card filling a pane `size` with its cover beside the
-    /// rows: the wide ground, or the square one in a pane nearer square than
-    /// that ground (half way between the two on a log scale, about 1.9:1),
-    /// so the blur is stretched about as much each way.
+    /// The shape of a card of `size` in a pane, with its cover beside the
+    /// rows: the card inside the pane's margin, which the ground is squeezed
+    /// to, never the pane's body. The wide ground, or the square one for a
+    /// card nearer square than that ground (half way between the two on a
+    /// log scale, about 1.9:1), so the blur is stretched about as much each
+    /// way.
     pub(crate) fn beside_in(size: iced::Size) -> Self {
         let (width, height) = Self::Wide.ground_size();
         let between = (width as f32 / height as f32).sqrt();
