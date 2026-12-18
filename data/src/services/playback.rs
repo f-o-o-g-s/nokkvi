@@ -294,6 +294,8 @@ pub struct Landing {
 /// I/O, no further queue mutation — so the orchestrator can drop the queue
 /// lock before applying the plan via
 /// [`PlaybackController::apply_removal_aftermath`].
+///
+/// [`PlaybackController::apply_removal_aftermath`]: crate::backend::playback_controller::PlaybackController::apply_removal_aftermath
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemovalAftermath {
     /// Either nothing was playing or the playing song survived the removal.
@@ -397,7 +399,7 @@ pub enum ClearQueueOutcome {
 /// already moved the queue play cursor (from which the physical index derives).
 ///
 /// Pure — reads inputs only, no I/O, no mutation. Runs after
-/// `QueueManager::remove_songs_by_ids` so the derived playhead already
+/// `QueueManager::remove_entries_by_ids` so the derived playhead already
 /// names whatever now occupies the playing slot (per the clamp in
 /// `QueueManager::remove_song`).
 ///

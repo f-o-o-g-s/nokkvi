@@ -1308,8 +1308,8 @@ impl PlaybackController {
     /// Play an already-queued song addressed by its per-row `entry_id`.
     ///
     /// A click on a queued row, through the one play-from-queue body
-    /// ([`Self::play_queued_entry`]; [`Self::play_song_from_queue`] resolves
-    /// its row to an `entry_id` and comes here). The `entry_id` →
+    /// ([`Self::play_queued_entry`]; the test helper `play_song_from_queue`
+    /// resolves its row to an `entry_id` and comes here). The `entry_id` →
     /// (queue_index, song_id) resolution happens under the queue lock, so a
     /// stale UI snapshot cannot send a wrong raw index.
     /// Duplicate-aware — two queue rows that share a `song_id` carry
@@ -1625,7 +1625,7 @@ impl PlaybackController {
     /// `set_queue` mutates only the queue model + reactives: the engine still
     /// holds the pre-pull song and `play()` would resume it (its non-empty
     /// source early return), and any bare `seek()` would seek the OLD song.
-    /// Deliberately NOT routed through `play_song_from_queue` /
+    /// Deliberately NOT routed through `play_entry_from_queue` /
     /// `load_play_and_set_current`: their `plan_click_play` fade routes would
     /// blend the pulled song in from position 0, so the saved position could
     /// only land afterwards as an audible jump (a seek promotes the blend

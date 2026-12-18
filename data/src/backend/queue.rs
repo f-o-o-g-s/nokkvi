@@ -120,7 +120,7 @@ impl crate::utils::search::Searchable for QueueSongUIViewData {
 ///
 /// Shared by the live-queue projection ([`QueueService::transform_songs_from_pool`])
 /// and the playlist editor's buffer load
-/// ([`crate::backend::AppService::resolve_playlist_for_editor`]) so both produce
+/// ([`crate::backend::app_service::AppService::resolve_playlist_for_editor`]) so both produce
 /// identical rows. The caller supplies `entry_id`: the queue uses
 /// manager-assigned ids; the editor uses the row's buffer index. `autoplay`
 /// marks a queue row Autoplay added (false for the editor).
@@ -464,8 +464,8 @@ impl QueueService {
     /// `entry_id`s, so right-click "Remove from queue" can target a single
     /// duplicate without taking the other with it.
     ///
-    /// The "drop every row matching this song_id" variant lives on the
-    /// inner [`QueueManager::remove_songs_by_ids`] primitive; no async
+    /// The "drop every row matching this song_id" variant survives only as
+    /// the test helper `QueueManager::remove_songs_by_ids`; no async
     /// wrapper is exposed because the UI layer never wants that contract.
     ///
     /// Returns a [`NextTrackResetEffect`] obligation — see [`Self::add_songs`].

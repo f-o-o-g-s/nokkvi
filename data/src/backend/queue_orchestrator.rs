@@ -70,6 +70,8 @@ impl<'a> QueueOrchestrator<'a> {
     /// the engine's pre-buffered next-track decoder is now stale —
     /// discharge the returned [`NextTrackResetEffect`] against the
     /// engine before returning.
+    ///
+    /// [`NextTrackResetEffect`]: crate::types::NextTrackResetEffect
     pub async fn enqueue(&self, songs: Vec<Song>) -> Result<()> {
         let effect = self.queue.add_songs(songs).await;
         effect.apply_to(&self.playback.audio_engine()).await;

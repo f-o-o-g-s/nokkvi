@@ -85,7 +85,7 @@ pub enum PreviousSongResult {
 }
 
 /// UI-facing outcome of a Previous request, threaded up from
-/// [`crate::services::QueueNavigator::play_previous`] through
+/// [`crate::services::playback::QueueNavigator::play_previous`] through
 /// `PlaybackController::previous` to the update layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviousOutcome {
