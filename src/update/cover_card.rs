@@ -229,7 +229,7 @@ impl Nokkvi {
     /// that loads none, grew wide enough for the small cover, or just turned
     /// Frosted. Once per cover, and again only for a
     /// new thumbnail of it (the server's cover changed).
-    fn cover_card_large_task(&mut self) -> Option<Task<Message>> {
+    pub(crate) fn cover_card_large_task(&mut self) -> Option<Task<Message>> {
         if !self.frosted_small_cover_on_screen() {
             return None;
         }

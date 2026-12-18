@@ -2520,10 +2520,10 @@ mod card {
         let owner = playing_station(&mut app, "s", false);
         assert!(app.playing_cover_drawn_full_size());
         let _ = app.cover_card_ground_task();
-        let asked = app.artwork.cover_card_large_asked.take();
+        let asked = app.artwork.cover_card_large_asked.clone();
         assert_eq!(asked.as_ref().map(|(o, _)| o), Some(&owner));
-        app.artwork.cover_card_large_asked = asked.clone();
-        let _ = app.cover_card_ground_task();
+        // Asked once: the next tick asks nothing for the same cover.
+        assert!(app.cover_card_large_task().is_none(), "asked again");
         assert_eq!(app.artwork.cover_card_large_asked, asked);
 
         for surface in [CoverCardSurface::Tinted, CoverCardSurface::Theme] {
@@ -2756,6 +2756,7 @@ mod card {
             listed[1..],
             [S::SeekbarStyle | S::MiniSeekbarStyle]
         ));
+        assert_eq!(app.pane_reset_settings(PanelKind::NowPlayingCard), listed);
     }
 
     /// Settings lists Card Surface while the layout holds a card pane with
