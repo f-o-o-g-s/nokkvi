@@ -412,15 +412,23 @@ impl Nokkvi {
             BarPlace::OverCover(host) => (Some(host), self.host_cover_rect(host)),
             BarPlace::Floating => (None, self.floating_bar_rect()),
         };
+        Some(self.card_place_on(host, area))
+    }
+
+    /// The card on `area` over `host` (`None`: floating): the position in
+    /// force there, the Card Surface setting and the clip they give. What
+    /// [`Self::cover_card_place`] answers once it knows where the card goes,
+    /// and what the theater icon measures against on a cover.
+    fn card_place_on(&self, host: Option<BarHost>, area: Rectangle) -> CardPlace {
         let position = self.card_position_on(host);
         let surface = self.settings.player_bar_card_surface;
-        Some(CardPlace {
+        CardPlace {
             host,
             area,
             position,
             surface,
             clip: crate::widgets::cover_card::card_clip(area, position, surface),
-        })
+        }
     }
 
     /// Where the card sits on `host` (`None`: floating), in force: the Card
@@ -952,10 +960,7 @@ impl Nokkvi {
     /// card's cap, a card on a gutter under the icon) it stays in its
     /// corner, rise 0.
     fn theater_corner_rise_over_card(&self, host: BarHost) -> Option<f32> {
-        use crate::widgets::{
-            cover_card::card_rect,
-            theater_corner::{CORNER_BUTTON_SIZE, CORNER_INSET},
-        };
+        use crate::widgets::theater_corner::{CORNER_BUTTON_SIZE, CORNER_INSET};
         let cover = self.host_cover_rect(host);
         let icon = Rectangle {
             x: cover.x + cover.width - CORNER_INSET - CORNER_BUTTON_SIZE,
@@ -963,9 +968,9 @@ impl Nokkvi {
             width: CORNER_BUTTON_SIZE,
             height: CORNER_BUTTON_SIZE,
         };
-        let position = self.card_position_on(Some(host));
-        let surface = self.settings.player_bar_card_surface;
-        if card_rect(cover, position, surface)
+        if self
+            .card_place_on(Some(host), cover)
+            .rest()
             .intersection(&icon)
             .is_none()
         {
