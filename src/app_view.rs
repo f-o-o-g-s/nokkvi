@@ -1136,9 +1136,7 @@ impl Nokkvi {
                     // The card keeps the slot rows' inset from its pane's
                     // edges (`in_pane` fits it inside that margin).
                     panel_bar = Some(if card_pane_body.is_some() {
-                        container(scaled)
-                            .padding(crate::widgets::cover_card::PANE_MARGIN)
-                            .boxed()
+                        crate::widgets::cover_card::pane_frame(scaled)
                     } else {
                         scaled.boxed()
                     });

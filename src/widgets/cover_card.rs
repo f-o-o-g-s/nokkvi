@@ -437,13 +437,19 @@ fn card_size(cover: Size, surface: CoverCardSurface) -> Size {
 /// The space a card pane leaves between its edges and the card, on every
 /// side: the slot list's row cards' inset, so the card reads as one more card
 /// beside or under the rows, never as a slab against the window's edges.
-pub(crate) const PANE_MARGIN: f32 = widgets::slot_list::SLOT_CARD_INSET;
+const PANE_MARGIN: f32 = widgets::slot_list::SLOT_CARD_INSET;
 
 /// The least pane the card takes as a panel of its own: the compact rows in
 /// the tight padding, as wide as the card on the narrowest cover it sits on
 /// (`CARD_MIN_COVER_WIDTH`), and [`PANE_MARGIN`] around them.
 pub(crate) const PANE_MIN_CARD: Size =
     Size::new(228.0 + 2.0 * PANE_MARGIN, 132.0 + 2.0 * PANE_MARGIN);
+
+/// The card drawn in its pane, at the scale [`in_pane`] gives: inside the
+/// [`PANE_MARGIN`] that `in_pane` fits it to.
+pub(crate) fn pane_frame<'a, M: 'a>(card: impl iced::Widget<M> + 'a) -> Element<'a, M> {
+    container(card).padding(PANE_MARGIN).boxed()
+}
 
 /// What a `pane` leaves the card inside its [`PANE_MARGIN`].
 fn inside_margin(pane: Size) -> Size {
@@ -459,7 +465,7 @@ fn inside_margin(pane: Size) -> Size {
 /// cover: every size on the card is a constant, so in a big pane it would be
 /// small print in the middle (as the player bar in its pane,
 /// `player_bar::pane_scale`). The card takes the pane inside its
-/// [`PANE_MARGIN`]; the caller draws it there.
+/// [`PANE_MARGIN`]; the caller draws it there ([`pane_frame`]).
 pub(crate) fn in_pane(pane: Size, surface: CoverCardSurface) -> (CardRoom, f32) {
     let pane = inside_margin(pane);
     let drawn = |whole: Size, stacked: bool| {
