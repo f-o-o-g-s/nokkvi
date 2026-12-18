@@ -1,5 +1,6 @@
 //! The Now Playing card: Over the Cover's Card style, and the Now Playing
-//! Card panel (ui-cover-card.md).
+//! Card panel (ui-cover-card-rows.md, ui-cover-card-geometry.md,
+//! ui-cover-card-ground.md).
 //!
 //! A panel inset over the playing cover (or floating where no cover has
 //! room), or filling a Now Playing Card pane, holding the song, the seek bar

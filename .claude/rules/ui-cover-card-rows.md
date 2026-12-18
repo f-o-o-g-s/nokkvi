@@ -1,0 +1,18 @@
+---
+paths:
+  - "src/widgets/cover_card/{mod,rows,tests}.rs"
+---
+
+# The Now Playing card's rows and controls
+
+What the card draws (`widgets/cover_card/mod.rs`, `rows.rs`). Where it sits and the card's own menu are ui-cover-card.md; its sizes and steps ui-cover-card-geometry.md; its ground, ink and layers ui-cover-card-ground.md.
+
+## What it draws
+
+- **The bar's own view data and messages** (`CoverCardData`, borrowing the bar's `PlayerBarViewData`; `room` a `CardRoom`: `Cover(size)` or `Pane { size, stacked }` → `Element<PlayerBarMessage>`), so every press runs the bar's handlers. `cover_card_with_menu` wraps it under its own menu (ui-cover-card.md "Its menus").
+- **Rows**: the song (title, artist · album, the heart through `StripContextEntry::ToggleStar` only while a song plays, `starred: Option<bool>` being `None` for a station or nothing queued, the ≡ where `bar_has_app_menu()`, the ⋯); the seek row (the user's seek style with `ProgressBar::unplayed` in the card's ink, which every style reads through `unplayed_colour`; elapsed and remaining as the card's own labels outside the track, in boxes as wide as the song's widest time, the remaining `0:00` with nothing loaded as on the docked bar, `remaining_time`); the transport (shuffle and repeat as plain glyphs with the accent pill when on, prev · play · next, prev and next dimmed by the docked bar's own `player_bar::skip_buttons_lit`, the volume icon and slider). The play button stays the card's one filled button with nothing queued (the docked bar's fills only while playing or paused): the card's look, not matched. Radio: the station and the ICY title, no heart, an inert 2 px line and a LIVE tag for the seek row.
+- **The wheel anywhere on the card sets the volume**, as anywhere on the docked bar: the card is wrapped in the bar's own `player_bar::wheel_volume` (one step for the slider, the bar and the card: `volume_slider::wheel_step`); the slider takes its wheel first. A hidden card gets no cursor from its gate, so the wheel there reaches the cover. `cover_card/tests.rs` `on_screen` lays the card out on the software renderer (`tiny-skia`, no GPU) and wheels on it.
+- **The ⋯ is the bar's modes menu, bare** (`PlayerModesMenu::bare`, `OpenMenu::PlayerModes`, anchored on the ⋯'s bounds; on a card along the top of its cover in force `prefer_below`, through `CoverCardData::at_top` from `CardPlace::at_top` (the Top setting, or a Bottom card hung from the top on Browsing Art following a view), or it opened up out of the cover over the tab strip, the pane above or the top navigation): `player_bar::card_mode_rows` lists every mode the card draws no button for, in `KEBAB_GROUPS` order through `mode_descriptor`, whatever the bar's Mode Buttons list says (the card has no row of mode buttons). No badge: some mode in it is nearly always on. Open, the ⋯ wears the accent pill.
+- **The ≡ is the bar's `HamburgerMenu`, bare**: the bar keeps modes (kebab) and actions (hamburger) apart, and `PlayerModesMenu` draws check rows only.
+- **A right press on the song (title, artist · album) opens the song's menu**, the strip's (`wrap_strip_context_menu_as`), under `ContextMenuId::CoverCardSong`: a top strip can be on screen beside the card, and under the strip's id one right press would open both. A station has none, so the press reaches the card's menu, as on the bar's radio strip. The card's wrapper is `inner_menus_first`, so the song keeps its press.
+- **Edges**: the text sits at the padding, the buttons `BUTTON_INSET` closer, so glyphs line up with the text; the ⋯ is `KEBAB_WIDTH` wide (a vertical ellipsis inks its middle).

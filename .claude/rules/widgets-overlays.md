@@ -26,7 +26,7 @@ An `overlay::Overlay` lays itself out when built (from the trigger bounds + `tra
 - **Modal header icon buttons** are `modal_button::modal_icon_button`, the `mouse_area(HoverOverlay(container(svg)))` chassis.
 - **Menu check boxes** come from `checkbox_glyph` (`element()` for composed rows, `draw()` for `fill_quad` menus); the slot-list multi-select boxes and the dialog's native checkbox are deliberately other families.
 - **Searchable root pickers** build on `picker_modal.rs`: `PickerList<T>` (`refilter(keep)` keeps the centred entry centred while it still passes) and `picker_modal(PickerChrome, &list, render_row)`.
-- **Which way a menu opens**: the modes menu (`PlayerModesMenu`, the bar's kebab and the card's ⋯) opens above its trigger and falls back below only at the window's top; `prefer_below(true)` turns that round (the Now Playing card at the top of its cover sets it, ui-cover-card.md). The hamburger menu opens below first; the right-click menus open down at the press and shift into the window.
+- **Which way a menu opens**: the modes menu (`PlayerModesMenu`, the bar's kebab and the card's ⋯) opens above its trigger and falls back below only at the window's top; `prefer_below(true)` turns that round (the Now Playing card at the top of its cover sets it, ui-cover-card-rows.md). The hamburger menu opens below first; the right-click menus open down at the press and shift into the window.
 - **`pick_list`** takes the app font explicitly (`.font(theme::ui_font())`), or it draws in iced's default.
 
 ## Widget contracts
