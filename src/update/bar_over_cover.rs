@@ -443,8 +443,9 @@ impl Nokkvi {
     }
 
     /// The part of the Now Playing card on screen at `now`, in window
-    /// coordinates: its resting place ([`CardPlace::rest`]) moved by the slide and cut to its clip (the cover, or its slot in the
-    /// middle), which scissors it. `None` where no card is drawn; a card out
+    /// coordinates: its resting place ([`CardPlace::rest`]) moved by the
+    /// slide and cut to its clip (the cover, or its slot in the middle),
+    /// which scissors it. `None` where no card is drawn; a card out
     /// of sight is a zero-height rect.
     pub(crate) fn cover_card_rect(&self, now: Instant) -> Option<Rectangle> {
         let place = self.cover_card_place()?;
@@ -559,8 +560,9 @@ impl Nokkvi {
         true
     }
 
-    /// The card's two menus close once no card is placed (the bar docked,
-    /// the style turned to Bar, the editor withholding it): nothing draws
+    /// The card's two menus close once no card is drawn, on a cover or in its
+    /// pane (the bar docked, the style turned to Bar, the editor withholding
+    /// it): nothing draws
     /// them then, so nothing could dismiss them, and `bar_menu_open` held
     /// the bar up. So does a song's menu once a station plays, the card's
     /// and, while the bar is lifted, the strip's: neither row has one for a

@@ -614,8 +614,9 @@ pub struct ArtworkState {
     pub cover_card_large_asked: Option<(String, Option<iced::advanced::image::Id>)>,
 }
 
-/// What a Frosted read was made from: the cover, the handle that held it and
-/// the text colour its ground was dimmed for.
+/// What a Frosted read was made from: the cover, the handle that held it,
+/// the cover's thumbnail then, the text colour its ground was dimmed for and
+/// the card's shape.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoverCardFrostSource {
     /// [`crate::app_view`]'s `PlayingCover::owner`.

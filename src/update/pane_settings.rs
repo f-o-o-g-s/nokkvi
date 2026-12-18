@@ -118,8 +118,8 @@ pub enum PaneSetting {
     /// Whether the card or bar Over the Cover slides away when idle. After
     /// the style wherever the style is listed, and on the card's own menu.
     BarOverCoverAutoHide,
-    /// What the Now Playing card is drawn on (Tinted / Theme). On the card's
-    /// own menu only.
+    /// What the Now Playing card is drawn on (Tinted / Frosted / Theme). On
+    /// the card's own menu and a Now Playing Card pane's.
     CardSurface,
     /// Where the Now Playing card sits on its cover (Top / Middle / Bottom).
     /// On the card's own menu only.

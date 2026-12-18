@@ -185,7 +185,7 @@ const TIGHT_PADDING: f32 = 12.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Tile {
     side: f32,
-    /// Above the rows, centred (a tall pane's), not at the card's right.
+    /// Above the rows, centred (a stacked pane's), not at the card's right.
     above: bool,
 }
 
@@ -239,8 +239,9 @@ pub(crate) enum CardRoom {
     /// A cover it floats over, inset from its edges and no wider than its
     /// cap.
     Cover(Size),
-    /// A pane of its own, which it fills. `stacked`: a tall one, where the
-    /// small cover goes above the rows ([`in_pane`] decides).
+    /// A pane of its own, which it fills. `stacked`: the small cover goes
+    /// above the rows (a pane at least as tall as wide, or too narrow for it
+    /// beside every control; [`in_pane`] decides).
     Pane { size: Size, stacked: bool },
 }
 
@@ -294,7 +295,7 @@ fn rows_for(room: CardRoom, full: Metrics) -> (Metrics, f32) {
     }
 }
 
-/// The card in a tall pane of its own, its small cover above the rows: as
+/// The card in a stacked pane of its own, its small cover above the rows: as
 /// wide as they are, or as tall as they leave it, and never smaller than it is
 /// drawn beside them. `None` where the pane is too short for that.
 fn stacked_body(room: CardRoom) -> Option<Body> {
@@ -332,7 +333,7 @@ fn stacked_body(room: CardRoom) -> Option<Body> {
 /// small cover while that leaves them room, and the small cover gives way
 /// before the controls do: first the volume slider goes to its icon (under a
 /// 598 px cover), then the small cover (under 498 px), which leaves Tinted's
-/// card. In a tall pane it goes above the rows instead ([`stacked_body`]).
+/// card. In a stacked pane it goes above the rows instead ([`stacked_body`]).
 fn card_body(room: CardRoom, surface: CoverCardSurface) -> Body {
     let cover_width = room.cover_width();
     let rows_alone = |cap: f32, volume: f32| {
@@ -1754,7 +1755,7 @@ mod tests {
     }
 
     /// A card pane leaves the slot list's row inset around the card on every
-    /// side (the owner, 2026-12-17: a card hugging the window's edges over
+    /// side (the owner: a card hugging the window's edges over
     /// the Queue "looks funny" beside its inset rows), in either corner mode,
     /// and the rows it reports for the toasts sit inside that margin.
     #[test]
@@ -1798,7 +1799,7 @@ mod tests {
         // The owner's window split in four: the tall pane was an empty strip
         // of frost with the rows in its middle.
         let tall = body(346.0, 668.0);
-        let inside = inside_margin(Size::new(346.0, 420.0)).width;
+        let inside = inside_margin(Size::new(346.0, 668.0)).width;
         assert_eq!(tall.tile, Some(Tile::above(inside - 2.0 * TIGHT_PADDING)));
         // Shorter: the cover takes what the rows leave.
         let squat = body(420.0, 420.0);
@@ -1806,7 +1807,7 @@ mod tests {
         let side = inside - 2.0 * PADDING - TILE_GAP - squat.m.rows_height();
         assert_eq!(squat.tile, Some(Tile::above(side)));
         assert!(squat.slider.is_some(), "no control goes for the cover");
-        // Too short for a cover as tall as the rows: today's card, cut.
+        // Too short for a cover as tall as the rows: the card beside them.
         assert_eq!(body(346.0, 200.0).tile, None);
         // A card with every control and the cover beside them fits: wide.
         for (width, height) in [

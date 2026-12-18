@@ -1617,8 +1617,8 @@ impl Nokkvi {
     }
 
     /// The pane body the Now Playing card fills right now as a panel of its
-    /// own; `None` while no pane draws it (none shows it, the panes are not
-    /// drawn, the bar is lifted over a cover).
+    /// own; `None` while no pane draws it (none shows it, or the panes are
+    /// not drawn).
     pub(crate) fn card_pane_body(&self) -> Option<Rectangle> {
         let ChromePlace::Panel(pane) = self.chrome_place(Chrome::PlayerBar) else {
             return None;

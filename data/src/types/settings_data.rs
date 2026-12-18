@@ -147,7 +147,7 @@ pub struct InterfaceSettingsData {
     pub player_bar_over_cover: bool,
     /// Over the Cover Style label (Card / Bar).
     pub player_bar_over_cover_style: Cow<'static, str>,
-    /// Card Surface label (Tinted / Theme).
+    /// Card Surface label (Tinted / Frosted / Theme).
     pub player_bar_card_surface: Cow<'static, str>,
     /// Card Position label (Top / Middle / Bottom).
     pub player_bar_card_position: Cow<'static, str>,

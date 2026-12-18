@@ -1893,8 +1893,8 @@ impl Nokkvi {
 }
 
 /// The Player Bar panel: the bar across the pane, centred in its height on
-/// the bar's own background, or the Now Playing card filling it. `None` (the bar is drawn elsewhere this frame)
-/// leaves the background.
+/// the bar's own background, or the Now Playing card filling it. `None` (the
+/// bar is drawn elsewhere this frame) leaves the background.
 ///
 /// While the bar is lifted over a cover (Over the Cover) the pane has no bar
 /// to draw: it steps aside outside the editor, and under it says where the

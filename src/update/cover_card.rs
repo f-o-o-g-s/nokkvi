@@ -1,4 +1,5 @@
-//! The Now Playing card's ground (Over the Cover, style Card): Tinted, the
+//! The Now Playing card's ground (on a cover in Over the Cover's Card style,
+//! or in a Now Playing Card pane): Tinted, the
 //! playing cover's main colour, darkened (lightened in light mode), or
 //! Frosted, the whole cover blurred with a small sharp copy of it.
 //!
@@ -247,8 +248,8 @@ impl Nokkvi {
         }
     }
 
-    /// Settle the Frosted pictures for the playing cover while the card is
-    /// lifted on that surface: nothing while the slot, or the job on its way,
+    /// Settle the Frosted pictures for the playing cover while a Frosted card
+    /// is in use (lifted, or in a pane): nothing while the slot, or the job on its way,
     /// has what the best cached source gives ([`frost_work`]).
     pub(crate) fn cover_card_frost_task(&mut self) -> Option<Task<Message>> {
         if !self.cover_card_frosted() {
@@ -459,8 +460,8 @@ impl Nokkvi {
         }
     }
 
-    /// Settle the card's tint for the playing cover when the card is lifted
-    /// on the Tinted surface: nothing while the slot (or the job on its
+    /// Settle the card's tint for the playing cover while a Tinted card is
+    /// in use (lifted, or in a pane): nothing while the slot (or the job on its
     /// way) holds this cover from either cached size, the accent's palette
     /// where it read this cover, else a read of the mini (which decodes
     /// fastest; either size carries the same colour).

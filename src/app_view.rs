@@ -1372,11 +1372,10 @@ impl Nokkvi {
     /// its own cover small, so nothing under it names the wrong album. A
     /// Tinted card over a cover that is not the playing one (Browsing Art
     /// following a view) is Theme: the playing cover's colour there would be
-    /// another album's. Floating
-    /// (`host` `None`) it keeps the setting: the colour is the playing
-    /// song's, which the card names, and no other picture sits under it to
-    /// contradict it. Tinted is Theme until the cover's colour is read, then
-    /// fades it in.
+    /// another album's. Floating (`host` `None`) it keeps the setting: the
+    /// colour is the playing song's, which the card names, and no other
+    /// picture sits under it to contradict it. Tinted is Theme until the
+    /// cover's colour is read, then fades it in.
     fn cover_card_ground(
         &self,
         host: Option<crate::update::bar_over_cover::BarHost>,

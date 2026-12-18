@@ -393,9 +393,10 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
     // while it is on: what it draws over the cover, then, for the Card style
     // only, what the card is drawn on and where it sits, then whether it
     // hides when idle (both styles). A Now Playing Card pane draws on the
-    // Card Surface with none of that on, so that row shows for one too. Taken unconditionally and pushed conditionally
-    // (`MacroRows::finish`). Reads `data` rather than `Nokkvi.settings`, so
-    // the gate is deterministic in tests.
+    // Card Surface with none of that on, so that row shows for one too.
+    // Taken unconditionally and pushed conditionally (`MacroRows::finish`).
+    // Reads `data` rather than `Nokkvi.settings`, so the gate is
+    // deterministic in tests.
     let over_cover_style_row = macro_rows.take("general.player_bar_over_cover_style");
     let card_surface_row = macro_rows.take("general.player_bar_card_surface");
     let card_position_row = macro_rows.take("general.player_bar_card_position");

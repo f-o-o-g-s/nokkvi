@@ -6,8 +6,7 @@
 //! then dimmed only as far as the card's small text needs. Squeezing puts
 //! every colour of the cover in the card, and multiplying keeps the
 //! contrast between them: a crop of a blurred cover pressed into a band of
-//! lightness (dropped in a69dd3b8) came out as one flat colour on most
-//! covers.
+//! lightness came out as one flat colour on most covers.
 
 use iced::{Color, widget::image::Handle};
 use image::{DynamicImage, Rgb, RgbImage, imageops::FilterType};
