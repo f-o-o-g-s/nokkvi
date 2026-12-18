@@ -1,0 +1,353 @@
+//! What the card is drawn on and in: its ground (Tinted, Frosted, Theme),
+//! its ink, rim and shadows, the ground's layers and the small cover.
+
+use super::*;
+
+/// What the card is drawn on. A cover's ground fades in over the Theme
+/// ground when it arrives (`shown`, 0..=1).
+#[derive(Debug, Clone)]
+pub(crate) enum CardGround {
+    /// One colour from the cover.
+    Tinted { color: Color, shown: f32 },
+    /// The cover itself, blurred; its sharp twin is drawn beside the rows.
+    Frosted(Box<FrostedCover>),
+    /// The theme's raised surface.
+    Theme,
+}
+
+/// The cover a Frosted card draws, as its ground and as its small cover.
+#[derive(Debug, Clone)]
+pub(crate) struct FrostedCover {
+    /// The cover before it, while `over` fades in on top.
+    pub under: Option<CardPictures>,
+    /// `None` while the cover is on its way, or where there is none: the
+    /// Theme ground and a glyph in the small cover's place.
+    pub over: Option<CardPictures>,
+    /// How far `over` has faded in, 0..=1.
+    pub shown: f32,
+    /// A station plays: its glyph stands in for a missing picture.
+    pub station: bool,
+}
+
+impl FrostedCover {
+    /// How much of `under` is drawn: all of it under a cover fading in (two
+    /// half-drawn pictures would let the Theme ground through), and fading
+    /// out where no cover follows it.
+    pub(super) fn under_shown(&self) -> f32 {
+        if self.over.is_some() {
+            1.0
+        } else {
+            1.0 - self.shown
+        }
+    }
+
+    /// The two pictures drawn and how much of each: the cover before, then
+    /// the one fading in over it. The ground and the small cover both draw
+    /// these, so the two fade as one.
+    fn layers(&self) -> [(Option<&CardPictures>, f32); 2] {
+        [
+            (self.under.as_ref(), self.under_shown()),
+            (self.over.as_ref(), self.shown),
+        ]
+    }
+
+    /// How much of the glyph standing in for a picture is drawn.
+    pub(super) fn glyph_shown(&self) -> f32 {
+        match (&self.under, &self.over) {
+            (Some(_), Some(_)) => 0.0,
+            (None, Some(_)) => 1.0 - self.shown,
+            (Some(_), None) => self.shown,
+            (None, None) => 1.0,
+        }
+    }
+}
+
+/// The share of the text's colour an unfilled track takes on the frost. Kept
+/// low for the filled part's sake: the ground may be as bright as the small
+/// text allows, where a 30 % track came within 1.02:1 of the accent (Tomorrow's
+/// Harvest under Svalbard) and the playhead was lost; at 20 % it is 1.25:1
+/// there and 1.5 to 3:1 on most covers, and the track still shows.
+const FROSTED_TRACK: f32 = 0.20;
+
+/// The colours the card's text, icons and tracks are drawn in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Ink {
+    /// The title, previous and next.
+    pub(super) main: Color,
+    /// The subtitle, the times and the small icons.
+    pub(super) small: Color,
+    /// Previous and next with nothing to skip through.
+    pub(super) dimmed: Color,
+    /// The seek bar's unplayed part.
+    pub(super) unplayed: Color,
+    /// The volume slider's unfilled track.
+    pub(super) rail: Color,
+    /// A station's inert seek line.
+    pub(super) line: Color,
+}
+
+impl Ink {
+    /// The theme's own tiers on Tinted and Theme. On Frosted they are too dim
+    /// for a picture (the ground would have to go near black under them), so
+    /// everything takes the theme's main text colour, at a share of it. The
+    /// tracks take that colour everywhere, so they pick up the ground's hue
+    /// (a fixed grey read dirty on a coloured card).
+    pub(super) fn on(surface: CoverCardSurface) -> Self {
+        let main = theme::fg0();
+        let at = |a: f32| Color { a, ..main };
+        match surface {
+            CoverCardSurface::Tinted | CoverCardSurface::Theme => {
+                let light = theme::is_light_mode();
+                let by_mode = |dark: f32, in_light: f32| at(if light { in_light } else { dark });
+                Self {
+                    main,
+                    small: theme::fg2(),
+                    dimmed: theme::fg4(),
+                    unplayed: by_mode(0.38, 0.32),
+                    rail: by_mode(0.18, 0.14),
+                    line: at(0.20),
+                }
+            }
+            CoverCardSurface::Frosted => Self {
+                main,
+                small: cover_frost::small_ink(main),
+                dimmed: at(0.40),
+                unplayed: at(FROSTED_TRACK),
+                rail: at(FROSTED_TRACK),
+                line: at(FROSTED_TRACK),
+            },
+        }
+    }
+}
+
+/// The card's corners: player chrome, so they round under Rounded Mode's
+/// player-only setting too, as its buttons do.
+fn radius() -> iced::border::Radius {
+    theme::ui_radius_lg_player()
+}
+
+/// The small cover's corners, a step under the card's.
+fn tile_radius() -> iced::border::Radius {
+    theme::ui_radius_md_player()
+}
+
+/// The 1 px rim around the card and its small cover, lighter at the top for
+/// nokkvi's bevel (iced has no per-side border colour, so the top highlight
+/// is a line of its own, inset by the corner radius).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Rim {
+    edge: Color,
+    top: Color,
+}
+
+impl Rim {
+    /// On Frosted it is glass over a picture, so it is stronger, and it
+    /// follows the text's lightness, as the ground does.
+    pub(super) fn on(surface: CoverCardSurface) -> Self {
+        let (dark_ground, edge, top) = match surface {
+            CoverCardSurface::Tinted | CoverCardSurface::Theme => {
+                (!theme::is_light_mode(), 0.10, 0.16)
+            }
+            CoverCardSurface::Frosted => (cover_frost::ink_is_light(theme::fg0()), 0.16, 0.34),
+        };
+        if dark_ground {
+            Self {
+                edge: faded(Color::WHITE, edge),
+                top: faded(Color::WHITE, top),
+            }
+        } else {
+            Self {
+                edge: faded(Color::BLACK, 0.10),
+                top: faded(Color::WHITE, 0.55),
+            }
+        }
+    }
+}
+
+pub(super) fn card_shadow() -> Shadow {
+    Shadow {
+        color: Color {
+            a: if theme::is_light_mode() { 0.22 } else { 0.45 },
+            ..Color::BLACK
+        },
+        offset: Vector::new(0.0, 6.0),
+        blur_radius: 24.0,
+    }
+}
+
+fn tile_shadow() -> Shadow {
+    Shadow {
+        color: faded(
+            Color::BLACK,
+            if theme::is_light_mode() { 0.25 } else { 0.50 },
+        ),
+        offset: Vector::new(0.0, 4.0),
+        blur_radius: 14.0,
+    }
+}
+
+/// A solid layer the card's size: the shadow (iced draws one only under a
+/// solid background), and the whole ground for Tinted and Theme.
+fn solid_layer<'a>(size: Size, fill: Color, shadow: bool) -> Element<'a, PlayerBarMessage> {
+    container(Space::new())
+        .width(Length::Fixed(size.width))
+        .height(Length::Fixed(size.height))
+        .style(move |_: &Theme| container::Style {
+            background: Some(fill.into()),
+            border: Border {
+                radius: radius(),
+                ..Default::default()
+            },
+            shadow: if shadow {
+                card_shadow()
+            } else {
+                Shadow::default()
+            },
+            ..Default::default()
+        })
+        .boxed()
+}
+
+/// The rim of something `size` big with `corners`, and the highlight along
+/// its top edge.
+fn rim_layer<'a>(
+    size: Size,
+    corners: iced::border::Radius,
+    rim: Rim,
+) -> Element<'a, PlayerBarMessage> {
+    let inset = corners.top_left.max(4.0);
+    let highlight = container(Space::new())
+        .width(Length::Fixed((size.width - 2.0 * inset).max(0.0)))
+        .height(Length::Fixed(1.0))
+        .style(move |_: &Theme| container::Style {
+            background: Some(rim.top.into()),
+            ..Default::default()
+        });
+    container(container(highlight).padding([0.0, inset]))
+        .width(Length::Fixed(size.width))
+        .height(Length::Fixed(size.height))
+        .style(move |_: &Theme| container::Style {
+            border: Border {
+                color: rim.edge,
+                width: 1.0,
+                radius: corners,
+            },
+            ..Default::default()
+        })
+        .boxed()
+}
+
+/// A picture stretched over `size` with `corners`, `shown` of the way in; a
+/// placeholder where there is none, so the layers over it keep their place.
+fn picture_layer<'a>(
+    picture: Option<image::Handle>,
+    size: Size,
+    corners: iced::border::Radius,
+    shown: f32,
+) -> Element<'a, PlayerBarMessage> {
+    match picture {
+        Some(handle) => image(handle)
+            .width(Length::Fixed(size.width))
+            .height(Length::Fixed(size.height))
+            .content_fit(iced::ContentFit::Fill)
+            .border_radius(corners)
+            .opacity(shown)
+            .boxed(),
+        None => Space::new().boxed(),
+    }
+}
+
+fn faded(color: Color, shown: f32) -> Color {
+    Color {
+        a: color.a * shown,
+        ..color
+    }
+}
+
+/// The card's layers under its content, always [`GROUND_LAYERS`] of them
+/// (a `Stack` matches its children's state by position, so the content on
+/// top keeps its marquee and a drag of its slider as the ground changes):
+/// the Theme ground with the shadow, then the cover's colour faded in by
+/// `shown`, or the frosted cover over the one before it (or placeholders),
+/// then the rim.
+pub(super) fn ground_layers<'a>(
+    ground: &CardGround,
+    size: Size,
+    rim: Rim,
+) -> [Element<'a, PlayerBarMessage>; GROUND_LAYERS] {
+    let (under, over) = match ground {
+        CardGround::Tinted { color, shown } => (
+            solid_layer(size, faded(*color, *shown), false),
+            Space::new().boxed(),
+        ),
+        CardGround::Frosted(cover) => {
+            let [under, over] = cover.layers().map(|(pictures, shown)| {
+                picture_layer(pictures.map(|p| p.ground.clone()), size, radius(), shown)
+            });
+            (under, over)
+        }
+        CardGround::Theme => (Space::new().boxed(), Space::new().boxed()),
+    };
+    [
+        solid_layer(size, theme::bg1(), true),
+        under,
+        over,
+        rim_layer(size, radius(), rim),
+    ]
+}
+
+/// How many layers [`ground_layers`] returns.
+const GROUND_LAYERS: usize = 4;
+
+/// The sharp cover beside the rows, `side` px square: its shadow and the
+/// glyph that stands in for a missing picture, the pictures as the ground
+/// fades them, and the rim. Each is a layer of its own: iced draws a layer's
+/// boxes before its pictures, so a rim on the picture's own layer would hide
+/// under it.
+pub(super) fn small_cover<'a>(
+    side: f32,
+    ground: &CardGround,
+    rim: Rim,
+) -> Element<'a, PlayerBarMessage> {
+    let size = Size::new(side, side);
+    let frosted = match ground {
+        CardGround::Frosted(cover) => Some(cover.as_ref()),
+        CardGround::Tinted { .. } | CardGround::Theme => None,
+    };
+    let glyph = if frosted.is_some_and(|cover| cover.station) {
+        "assets/icons/radio-tower.svg"
+    } else {
+        "assets/icons/disc-3.svg"
+    };
+    let glyph_color = faded(theme::fg4(), frosted.map_or(1.0, FrostedCover::glyph_shown));
+    let base = container(svg_icon(glyph, side * TILE_GLYPH, glyph_color))
+        .center_x(Length::Fixed(side))
+        .center_y(Length::Fixed(side))
+        .style(|_: &Theme| container::Style {
+            background: Some(theme::bg2().into()),
+            border: Border {
+                radius: tile_radius(),
+                ..Default::default()
+            },
+            shadow: tile_shadow(),
+            ..Default::default()
+        });
+    let [under, over] =
+        frosted
+            .map_or([(None, 0.0); 2], FrostedCover::layers)
+            .map(|(pictures, shown)| {
+                picture_layer(pictures.map(|p| p.tile.clone()), size, tile_radius(), shown)
+            });
+    Stack::with_children([
+        base.boxed(),
+        under,
+        over,
+        rim_layer(size, tile_radius(), rim),
+    ])
+    .width(Length::Fixed(side))
+    .height(Length::Fixed(side))
+    .boxed()
+}
+
+/// The missing picture's glyph, as a share of the small cover's side.
+const TILE_GLYPH: f32 = 0.30;

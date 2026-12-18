@@ -1,0 +1,560 @@
+//! The card's geometry: its rows' sizes, its body in a room (a cover or a
+//! pane), its width steps, and its place, slide and clip on a cover.
+
+use super::*;
+
+/// The card's rows and buttons over a cover of one width.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Metrics {
+    pub(super) song_row: f32,
+    pub(super) transport_row: f32,
+    pub(super) row_gap: f32,
+    /// The title's size: a step over the queue rows beside the cover, so
+    /// the card reads as the song, not one more row.
+    pub(super) title: f32,
+    pub(super) play: f32,
+    pub(super) skip: f32,
+}
+
+impl Metrics {
+    /// The full card, or in a compact room ([`CardRoom::compact`]) a shorter
+    /// one: it covers a third of a small cover instead of two fifths. A flat
+    /// play button is a step smaller than a round one, whose corners it
+    /// fills.
+    fn for_room(room: CardRoom) -> Self {
+        if room.compact() {
+            Self::compact()
+        } else {
+            Self {
+                play: if theme::is_rounded_for_player() {
+                    Self::FULL.play
+                } else {
+                    44.0
+                },
+                ..Self::FULL
+            }
+        }
+    }
+
+    /// The full card, its play button round ([`Self::for_room`] gives a
+    /// flat one).
+    pub(super) const FULL: Self = Self {
+        song_row: 42.0,
+        transport_row: 48.0,
+        row_gap: 8.0,
+        title: 17.0,
+        play: 48.0,
+        skip: 36.0,
+    };
+
+    pub(super) fn compact() -> Self {
+        Self {
+            song_row: 36.0,
+            transport_row: 40.0,
+            row_gap: 6.0,
+            title: 15.5,
+            play: 40.0,
+            skip: 32.0,
+        }
+    }
+
+    /// These rows on Frosted, [`FROSTED_ROW_GAP`] apart.
+    const fn frosted(self) -> Self {
+        Self {
+            row_gap: FROSTED_ROW_GAP,
+            ..self
+        }
+    }
+
+    /// The three rows' height, gaps included.
+    pub(super) const fn rows_height(self) -> f32 {
+        self.song_row + SEEK_ROW + self.transport_row + 2.0 * self.row_gap
+    }
+
+    /// The card's height with these rows inside `padding`.
+    pub(super) const fn height(self, padding: f32) -> f32 {
+        2.0 * padding + self.rows_height()
+    }
+
+    /// The width the transport row needs with `side` px on its wider side,
+    /// [`SIDE_CLEAR`] of the transport: its two sides are as wide as each
+    /// other, so the transport stays centred between them.
+    fn transport_needs(self, side: f32) -> f32 {
+        2.0 * self.skip + self.play + 2.0 * TRANSPORT_GAP + 2.0 * (side + SIDE_CLEAR)
+    }
+}
+
+/// The width of shuffle and repeat on their side of the transport row.
+pub(super) const MODES_SIDE: f32 = 2.0 * SMALL_BUTTON + MODES_GAP;
+
+/// The width of the volume's icon and a slider `length` long on theirs.
+pub(super) const fn volume_side(length: f32) -> f32 {
+    SMALL_BUTTON + VOLUME_GAP + length + BUTTON_INSET
+}
+
+/// The card's inset from the cover's sides, as a share of its width, held
+/// between [`SIDE_MARGIN_MIN`] and [`SIDE_MARGIN_MAX`].
+const SIDE_MARGIN: f32 = 0.04;
+const SIDE_MARGIN_MIN: f32 = 16.0;
+const SIDE_MARGIN_MAX: f32 = 32.0;
+
+pub(super) fn card_margin(cover_width: f32) -> f32 {
+    (SIDE_MARGIN * cover_width).clamp(SIDE_MARGIN_MIN, SIDE_MARGIN_MAX)
+}
+
+/// The card's usual inset from the cover edge it sits on: 5 % of the
+/// cover's width, held between 16 and 40 px, a step over the sides' so the
+/// card reads as placed on the cover, not docked to its edge.
+fn usual_gutter(cover_width: f32) -> f32 {
+    (0.05 * cover_width).clamp(16.0, 40.0)
+}
+
+/// The least the card leaves between itself and the cover's edges, top and
+/// bottom, on a cover too short for its usual gutters; a cover shorter than
+/// the compact card and these has no room for it ([`card_fits`]).
+pub(super) const CARD_MIN_GUTTER: f32 = 12.0;
+
+/// The card's padding, and the tighter one of a narrow or short cover's.
+pub(super) const PADDING: f32 = 16.0;
+pub(super) const TIGHT_PADDING: f32 = 12.0;
+
+/// The small cover's place on the card.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Tile {
+    pub(super) side: f32,
+    /// Above the rows, centred (a stacked pane's), not at the card's right.
+    pub(super) above: bool,
+}
+
+impl Tile {
+    pub(super) const fn beside(side: f32) -> Self {
+        Self { side, above: false }
+    }
+
+    pub(super) const fn above(side: f32) -> Self {
+        Self { side, above: true }
+    }
+}
+
+/// The card over one cover on one surface: what its size and its drawing
+/// both read, so the two can't disagree on a step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Body {
+    pub(super) m: Metrics,
+    pub(super) padding: f32,
+    pub(super) width: f32,
+    /// The small cover: as tall as the rows beside them, or above them as
+    /// wide as they are. `None` where it has none.
+    pub(super) tile: Option<Tile>,
+    /// The volume slider's length, or `None` for its icon alone.
+    pub(super) slider: Option<f32>,
+}
+
+impl Body {
+    /// The rows' inset from the card's sides: the padding less
+    /// [`BUTTON_INSET`], where the buttons' glyphs line up with the text.
+    pub(super) fn rows_inset(padding: f32) -> f32 {
+        padding - BUTTON_INSET
+    }
+
+    /// The width the rows get on a card `width` wide with `beside` px of a
+    /// small cover at their right, its gap included: from the glyphs' inset
+    /// on one side to the other's. The steps and the drawing both read it.
+    pub(super) fn rows_width(width: f32, padding: f32, beside: f32) -> f32 {
+        width - 2.0 * Self::rows_inset(padding) - beside
+    }
+
+    /// What a small cover beside the rows takes of the card's width, its gap
+    /// included; 0 for one above them, or none.
+    pub(super) fn beside(&self) -> f32 {
+        self.tile
+            .filter(|tile| !tile.above)
+            .map_or(0.0, |tile| TILE_GAP + tile.side)
+    }
+
+    /// The height of the rows and a small cover above them.
+    pub(super) fn group_height(&self) -> f32 {
+        self.m.rows_height() + self.above_the_rows()
+    }
+
+    /// The height a small cover above the rows takes, its gap included.
+    pub(super) fn above_the_rows(&self) -> f32 {
+        self.tile
+            .filter(|tile| tile.above)
+            .map_or(0.0, |tile| tile.side + TILE_GAP)
+    }
+}
+
+/// What the card is fitted to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum CardRoom {
+    /// A cover it floats over, inset from its edges and no wider than its
+    /// cap.
+    Cover(Size),
+    /// A pane of its own, which it fills. `stacked`: the small cover goes
+    /// above the rows (a pane at least as tall as wide, or too narrow for it
+    /// beside every control; [`in_pane`] decides).
+    Pane { size: Size, stacked: bool },
+}
+
+impl CardRoom {
+    /// The cover whose width steps the card takes ([`COMPACT_COVER_WIDTH`]
+    /// and the rest): the one under it, or in a pane the one a card this
+    /// wide would be inset in.
+    pub(super) fn cover_width(self) -> f32 {
+        match self {
+            Self::Cover(cover) => cover.width,
+            // [`card_margin`] undone: the share, held to its bounds.
+            Self::Pane { size, .. } => (size.width / (1.0 - 2.0 * SIDE_MARGIN))
+                .max(size.width + 2.0 * SIDE_MARGIN_MIN)
+                .min(size.width + 2.0 * SIDE_MARGIN_MAX),
+        }
+    }
+
+    /// Under [`COMPACT_COVER_WIDTH`]: the compact rows, no album in the
+    /// subtitle, and the volume as its icon alone. The width alone decides
+    /// it: a short cover takes the compact rows and keeps both ([`rows_for`]).
+    pub(super) fn compact(self) -> bool {
+        self.cover_width() < COMPACT_COVER_WIDTH
+    }
+
+    /// Under [`NARROW_COVER_WIDTH`]: shuffle and repeat leave the transport
+    /// row for the ellipsis menu.
+    pub(super) fn narrow(self) -> bool {
+        self.cover_width() < NARROW_COVER_WIDTH
+    }
+
+    /// The width the card may take, up to `cap` on a cover.
+    fn card_width(self, cap: f32) -> f32 {
+        match self {
+            Self::Cover(cover) => (cover.width - 2.0 * card_margin(cover.width)).clamp(0.0, cap),
+            Self::Pane { size, .. } => size.width,
+        }
+    }
+
+    /// Whether a card `height` tall fits, with its usual gutters on a cover.
+    fn fits(self, height: f32) -> bool {
+        match self {
+            Self::Cover(cover) => cover.height >= height + 2.0 * usual_gutter(cover.width),
+            Self::Pane { size, .. } => size.height >= height,
+        }
+    }
+
+    /// Where `body`'s rows (with a small cover above them) start, from the
+    /// card's top: at its padding on a cover; centred in a pane, which the
+    /// card fills. The drawing and [`rows_in_pane`] both read it.
+    pub(super) fn group_top(self, body: &Body) -> f32 {
+        match self {
+            Self::Cover(_) => body.padding,
+            Self::Pane { size, .. } => ((size.height - body.group_height()) / 2.0).max(0.0),
+        }
+    }
+
+    /// The card's padding in it, before a short one tightens it.
+    pub(super) fn padding(self) -> f32 {
+        if self.cover_width() < TIGHT_COVER_WIDTH {
+            TIGHT_PADDING
+        } else {
+            PADDING
+        }
+    }
+}
+
+/// `full` and its padding in `room`: the tight padding under
+/// [`TIGHT_COVER_WIDTH`]; a room too short for that card (a cover along the
+/// window's bottom) takes the compact rows and the tight padding whatever
+/// its width, so the card still sits on it.
+fn rows_for(room: CardRoom, full: Metrics) -> (Metrics, f32) {
+    let padding = room.padding();
+    if room.fits(full.height(padding)) {
+        (full, padding)
+    } else {
+        (Metrics::compact(), TIGHT_PADDING)
+    }
+}
+
+/// The card in a stacked pane of its own, its small cover above the rows: as
+/// wide as they are, or as tall as they leave it, and never smaller than it is
+/// drawn beside them. `None` where the pane is too short for that.
+fn stacked_body(room: CardRoom) -> Option<Body> {
+    let CardRoom::Pane { size, .. } = room else {
+        return None;
+    };
+    let usual = Metrics::for_room(room).frosted();
+    let slider = {
+        let rows = Body::rows_width(size.width, room.padding(), 0.0);
+        let fits = rows >= usual.transport_needs(volume_side(FROSTED_VOLUME_LENGTH));
+        (fits && !room.compact()).then_some(FROSTED_VOLUME_LENGTH)
+    };
+    [(usual, room.padding()), (Metrics::compact(), TIGHT_PADDING)]
+        .into_iter()
+        .find_map(|(m, padding)| {
+            let rows = m.rows_height();
+            let side =
+                (size.width - 2.0 * padding).min(size.height - 2.0 * padding - TILE_GAP - rows);
+            (side >= rows).then_some(Body {
+                m,
+                padding,
+                width: size.width,
+                tile: Some(Tile::above(side)),
+                slider,
+            })
+        })
+}
+
+/// The card in `room` on `surface`. The cover's width picks the full rows
+/// or the compact ones, and keeps the album and the volume slider
+/// ([`COMPACT_COVER_WIDTH`]). On Frosted the rows share the card with the
+/// small cover while that leaves them room, and the small cover gives way
+/// before the controls do: first the volume slider goes to its icon (under a
+/// 598 px cover), then the small cover (under 498 px), which leaves Tinted's
+/// card. In a stacked pane it goes above the rows instead ([`stacked_body`]).
+pub(super) fn card_body(room: CardRoom, surface: CoverCardSurface) -> Body {
+    let rows_alone = |cap: f32, volume: f32| {
+        let (m, padding) = rows_for(room, Metrics::for_room(room));
+        Body {
+            m,
+            padding,
+            width: room.card_width(cap),
+            tile: None,
+            slider: (!room.compact()).then_some(volume),
+        }
+    };
+    match surface {
+        CoverCardSurface::Tinted | CoverCardSurface::Theme => {
+            rows_alone(CARD_MAX_WIDTH, VOLUME_LENGTH)
+        }
+        CoverCardSurface::Frosted => {
+            if let CardRoom::Pane { stacked: true, .. } = room
+                && let Some(body) = stacked_body(room)
+            {
+                return body;
+            }
+            let full = Metrics::for_room(room).frosted();
+            let (m, padding) = rows_for(room, full);
+            let width = room.card_width(FROSTED_MAX_WIDTH);
+            let tile = m.rows_height();
+            let rows = Body::rows_width(width, padding, TILE_GAP + tile);
+            if room.compact() || rows < m.transport_needs(MODES_SIDE) {
+                return rows_alone(FROSTED_MAX_WIDTH, FROSTED_VOLUME_LENGTH);
+            }
+            let fits_slider = rows >= m.transport_needs(volume_side(FROSTED_VOLUME_LENGTH));
+            Body {
+                m,
+                padding,
+                width,
+                tile: Some(Tile::beside(tile)),
+                slider: fits_slider.then_some(FROSTED_VOLUME_LENGTH),
+            }
+        }
+    }
+}
+
+/// Whether the card in `room` on `surface` draws its small cover: what asks
+/// for the playing cover at full size for it.
+pub(crate) fn draws_small_cover(room: CardRoom, surface: CoverCardSurface) -> bool {
+    card_body(room, surface).tile.is_some()
+}
+
+/// The card's size over `cover` on `surface`.
+pub(super) fn card_size(cover: Size, surface: CoverCardSurface) -> Size {
+    let body = card_body(CardRoom::Cover(cover), surface);
+    Size::new(body.width, body.m.height(body.padding))
+}
+
+/// The space a card pane leaves between its edges and the card, on every
+/// side: the slot list's row cards' inset, so the card reads as one more card
+/// beside or under the rows, never as a slab against the window's edges.
+pub(super) const PANE_MARGIN: f32 = widgets::slot_list::SLOT_CARD_INSET;
+
+/// The least pane the card takes as a panel of its own: the compact rows in
+/// the tight padding, as wide as the card on the narrowest cover it sits on
+/// (`CARD_MIN_COVER_WIDTH`), and [`PANE_MARGIN`] around them.
+pub(crate) const PANE_MIN_CARD: Size =
+    Size::new(228.0 + 2.0 * PANE_MARGIN, 132.0 + 2.0 * PANE_MARGIN);
+
+/// The card drawn in its pane, at the scale [`in_pane`] gives: inside the
+/// [`PANE_MARGIN`] that `in_pane` fits it to.
+pub(crate) fn pane_frame<'a, M: 'a>(card: impl iced::Widget<M> + 'a) -> Element<'a, M> {
+    container(card).padding(PANE_MARGIN).boxed()
+}
+
+/// What a `pane` leaves the card inside its [`PANE_MARGIN`].
+pub(super) fn inside_margin(pane: Size) -> Size {
+    Size::new(
+        (pane.width - 2.0 * PANE_MARGIN).max(0.0),
+        (pane.height - 2.0 * PANE_MARGIN).max(0.0),
+    )
+}
+
+/// The card as a `pane`'s own panel: the room it is fitted to there, at its
+/// own size, and how many times that size it is drawn. It is drawn as large
+/// as the pane has room for with every control and, on Frosted, the small
+/// cover: every size on the card is a constant, so in a big pane it would be
+/// small print in the middle (as the player bar in its pane,
+/// `player_bar::pane_scale`). The card takes the pane inside its
+/// [`PANE_MARGIN`]; the caller draws it there ([`pane_frame`]).
+pub(crate) fn in_pane(pane: Size, surface: CoverCardSurface) -> (CardRoom, f32) {
+    let pane = inside_margin(pane);
+    let drawn = |whole: Size, stacked: bool| {
+        let scale = (pane.width / whole.width).min(pane.height / whole.height);
+        let scale = if scale.is_finite() {
+            scale.clamp(1.0, widgets::player_bar::PANE_SCALE_MAX)
+        } else {
+            1.0
+        };
+        let size = Size::new(pane.width / scale, pane.height / scale);
+        (CardRoom::Pane { size, stacked }, scale)
+    };
+    let wide = match surface {
+        CoverCardSurface::Tinted | CoverCardSurface::Theme => {
+            Size::new(PANE_FULL_WIDTH, Metrics::FULL.height(PADDING))
+        }
+        CoverCardSurface::Frosted => {
+            // The cover goes above the rows where it would cost them a
+            // control beside them, and in a pane at least as tall as it is
+            // wide, where the card would be a strip across its middle.
+            if pane.width < PANE_FROSTED_FULL_WIDTH || pane.height >= pane.width {
+                let stacked = drawn(PANE_STACKED_FULL, true);
+                if stacked_body(stacked.0).is_some() {
+                    return stacked;
+                }
+            }
+            Size::new(
+                PANE_FROSTED_FULL_WIDTH,
+                Metrics::FULL.frosted().height(PADDING),
+            )
+        }
+    };
+    drawn(wide, false)
+}
+
+/// Where the card's rows sit in a `pane` it fills on `surface`: their top
+/// from the pane's top, and their height, in the pane's own pixels (the card
+/// drawn at its scale, [`in_pane`]). What rides on the player bar (the
+/// toasts, the bottom band) rides on them: the card's ground fills the pane,
+/// whose top edge can be the window's.
+pub(crate) fn rows_in_pane(pane: Size, surface: CoverCardSurface) -> (f32, f32) {
+    let (room, scale) = in_pane(pane, surface);
+    let body = card_body(room, surface);
+    let group_top = room.group_top(&body);
+    (
+        PANE_MARGIN + (group_top + body.above_the_rows()) * scale,
+        body.m.rows_height() * scale,
+    )
+}
+
+/// The narrowest card that draws every control: just over the one on a
+/// [`COMPACT_COVER_WIDTH`] cover, and on Frosted the one whose rows leave the
+/// small cover and the volume slider their room.
+pub(super) const PANE_FULL_WIDTH: f32 = 406.0;
+pub(super) const PANE_FROSTED_FULL_WIDTH: f32 = 550.0;
+/// The least stacked card with every control whose cover is as wide as its
+/// rows: the full rows on Frosted and the padding under a cover
+/// [`PANE_FULL_WIDTH`] less the padding. The card is drawn larger than its own
+/// size only where the pane has room for that, so a bigger pane makes the
+/// cover bigger first.
+const PANE_STACKED_FULL: Size = Size::new(
+    PANE_FULL_WIDTH,
+    PANE_FULL_WIDTH + TILE_GAP + Metrics::FULL.frosted().rows_height(),
+);
+
+/// The card's inset from the cover edge it sits on: its usual gutter, or on
+/// a cover too short for that, what the card leaves of the cover's height
+/// split in two, down to [`CARD_MIN_GUTTER`].
+pub(super) fn card_gutter(cover: Size, surface: CoverCardSurface) -> f32 {
+    let spare = (cover.height - card_size(cover, surface).height) / 2.0;
+    usual_gutter(cover.width).min(spare.max(CARD_MIN_GUTTER))
+}
+
+/// Whether the card has room on `cover` with its gutters (its width floor
+/// is the host rule's, `CARD_MIN_COVER_WIDTH`): the same on every surface,
+/// since a short cover takes the compact rows on each ([`rows_for`]).
+pub(crate) fn card_fits(cover: Size) -> bool {
+    cover.height >= Metrics::compact().height(TIGHT_PADDING) + 2.0 * CARD_MIN_GUTTER
+}
+
+/// Where the card on `surface` sits on `cover` at `position` (the one in force:
+/// `Nokkvi::cover_card_place`), shown: centred side to side, and
+/// [`card_gutter`] below the cover's top edge (Top), centred on its height
+/// (Middle) or [`card_gutter`] above its bottom edge (Bottom).
+pub(crate) fn card_rect(
+    cover: Rectangle,
+    position: CoverCardPosition,
+    surface: CoverCardSurface,
+) -> Rectangle {
+    card_slid_rect(cover, position, surface, 0.0)
+}
+
+/// [`card_rect`] moved `offset` of the way out of sight (0 at rest, 1 gone),
+/// not cut to anything: Bottom down past the cover's bottom edge by its
+/// height and its gutter; Top up past its top edge by those and its
+/// shadow's reach, since the shadow falls down into the cover (stopped on
+/// the edge, a gone card left it drawn there); Middle down out of its slot
+/// ([`card_clip`]), by its height and its shadow's reach twice, so the
+/// shadow leaves the slot with it. The one place the slide moves the card:
+/// the drawing and the pointer's tests both read it.
+pub(crate) fn card_slid_rect(
+    cover: Rectangle,
+    position: CoverCardPosition,
+    surface: CoverCardSurface,
+    offset: f32,
+) -> Rectangle {
+    let size = card_size(cover.size(), surface);
+    let gutter = card_gutter(cover.size(), surface);
+    let y = match position {
+        CoverCardPosition::Top => cover.y + gutter - offset * (size.height + gutter + card_halo()),
+        CoverCardPosition::Middle => {
+            cover.y
+                + (cover.height - size.height) / 2.0
+                + offset * (size.height + 2.0 * card_halo())
+        }
+        CoverCardPosition::Bottom => {
+            cover.y + cover.height - gutter - size.height + offset * (size.height + gutter)
+        }
+    };
+    Rectangle {
+        x: cover.x + (cover.width - size.width) / 2.0,
+        y,
+        width: size.width,
+        height: size.height,
+    }
+}
+
+/// What the card on `surface` at `position` on `cover` is clipped to, in
+/// window coordinates: the cover on an edge (it slides out through that edge); in
+/// the middle its own slot, its resting rect grown by its shadow's reach
+/// ([`card_halo`]) and cut to the cover, so it rises into its place from
+/// under it and passes over nothing else on the cover. The layer's scissor,
+/// its pointer gate and the pointer's tests all read it.
+pub(crate) fn card_clip(
+    cover: Rectangle,
+    position: CoverCardPosition,
+    surface: CoverCardSurface,
+) -> Rectangle {
+    match position {
+        CoverCardPosition::Top | CoverCardPosition::Bottom => cover,
+        CoverCardPosition::Middle => {
+            let rest = card_rect(cover, position, surface);
+            let halo = card_halo();
+            let slot = Rectangle {
+                x: rest.x - halo,
+                y: rest.y - halo,
+                width: rest.width + 2.0 * halo,
+                height: rest.height + 2.0 * halo,
+            };
+            slot.intersection(&cover).unwrap_or(Rectangle {
+                height: 0.0,
+                ..rest
+            })
+        }
+    }
+}
+
+/// How far the card's shadow reaches past its edges on any side: its blur
+/// and its offset (iced grows a shadow's quad by both), read from
+/// [`card_shadow`] so the slot follows a change to it.
+pub(super) fn card_halo() -> f32 {
+    let shadow = card_shadow();
+    shadow.blur_radius + shadow.offset.x.abs().max(shadow.offset.y.abs())
+}

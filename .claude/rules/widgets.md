@@ -1,6 +1,7 @@
 ---
 paths:
   - "src/widgets/*.rs"
+  - "src/widgets/cover_card/*.rs"
 ---
 
 # Widgets

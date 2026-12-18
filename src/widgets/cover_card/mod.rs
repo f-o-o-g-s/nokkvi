@@ -1,0 +1,205 @@
+//! The Now Playing card: Over the Cover's Card style (ui-cover-card.md).
+//!
+//! A floating panel inset over the playing cover, holding the song, the seek
+//! bar with its times, the transport and the volume. It is built from the
+//! player bar's own view data and sends the bar's messages, so every press
+//! goes through the bar's handlers. Where it goes and when it shows is the
+//! lifted bar's (`update/bar_over_cover.rs`); this file only draws it.
+//!
+//! Three grounds ([`CardGround`]): a shade of the cover's main colour
+//! (Tinted: dark in dark mode, light in light mode), the whole cover blurred
+//! (Frosted, with a small sharp cover beside the rows) and the theme's raised
+//! surface (Theme). The ground is what keeps the text legible: it keeps the
+//! theme's colours on Tinted and Theme, and takes the theme's main text
+//! colour alone on a picture ([`Ink`]).
+//!
+//! Edges: the buttons sit [`BUTTON_INSET`] px inside the text's inset, so
+//! their glyphs (centred in a wider button) line up with the title, the
+//! times and the volume slider on one left and one right edge.
+
+use iced::{
+    Alignment, Border, Color, Element, Length, Point, Rectangle, Shadow, Size, Theme, Vector,
+    Widget as _,
+    font::Weight,
+    widget::{Space, Stack, button, column, container, image, mouse_area, row, text},
+};
+pub(crate) use nokkvi_data::types::player_settings::{CoverCardPosition, CoverCardSurface};
+
+use super::player_bar::{PlayerBarMessage, PlayerBarViewData, fixed_centered, svg_icon};
+use crate::{
+    app_message::{ContextMenuId, OpenMenu},
+    theme,
+    widgets::{
+        self,
+        context_menu::StripContextEntry,
+        cover_frost::{self, CardPictures},
+        hover_overlay::HoverOverlay,
+        text_measure::{TextFace, text_width},
+    },
+};
+
+mod geometry;
+mod ground;
+mod rows;
+#[cfg(test)]
+mod tests;
+
+/// The handler tests measure the card on a cover against it.
+#[cfg(test)]
+pub(crate) use self::geometry::card_rect;
+use self::{geometry::*, ground::*, rows::*};
+pub(crate) use self::{
+    geometry::{
+        CardRoom, PANE_MIN_CARD, card_clip, card_fits, card_slid_rect, draws_small_cover, in_pane,
+        pane_frame, rows_in_pane,
+    },
+    ground::{CardGround, FrostedCover},
+};
+
+/// The widest the card is drawn, whatever the cover's width.
+const CARD_MAX_WIDTH: f32 = 520.0;
+/// ... and the widest on Frosted, which has the small cover beside the rows.
+const FROSTED_MAX_WIDTH: f32 = 616.0;
+/// Under this cover width the card drops the album and keeps the volume's
+/// icon alone (the wheel anywhere on the card still sets the volume).
+const COMPACT_COVER_WIDTH: f32 = 440.0;
+/// Under this cover width the card's padding tightens.
+const TIGHT_COVER_WIDTH: f32 = 400.0;
+/// Under this cover width shuffle and repeat leave the transport row for the
+/// ellipsis menu: the row keeps the transport centred with the volume icon
+/// beside it, and the title its room.
+const NARROW_COVER_WIDTH: f32 = 360.0;
+
+const SEEK_ROW: f32 = 20.0;
+
+/// The seek row's elapsed and remaining times.
+const TIME_SIZE: f32 = 11.5;
+const SUBTITLE_SIZE: f32 = 13.0;
+/// Heart, kebab, shuffle and repeat.
+const SMALL_BUTTON: f32 = 28.0;
+const SMALL_ICON: f32 = 16.0;
+const SKIP_ICON: f32 = 20.0;
+const PLAY_ICON: f32 = 22.0;
+const VOLUME_LENGTH: f32 = 88.0;
+/// ... and on Frosted, whose rows share the card with the small cover.
+const FROSTED_VOLUME_LENGTH: f32 = 70.0;
+/// Between the volume's icon and its slider.
+const VOLUME_GAP: f32 = 2.0;
+/// Between the transport's buttons, and between shuffle and repeat.
+const TRANSPORT_GAP: f32 = 8.0;
+const MODES_GAP: f32 = 4.0;
+/// The least clear space on Frosted between the transport and the buttons at
+/// either side of it: with less, repeat read as one more transport button.
+const SIDE_CLEAR: f32 = 12.0;
+/// Between the rows on the full Frosted card: they spread over the height of
+/// the small cover beside them.
+const FROSTED_ROW_GAP: f32 = 15.0;
+/// Between the rows' text and the small cover.
+const TILE_GAP: f32 = 18.0;
+/// The kebab's button width (see `song_row`).
+const KEBAB_WIDTH: f32 = 18.0;
+/// How much closer to the card's edge a button sits than the text: a 16 px
+/// glyph centred in a 28 px button starts 6 px inside it.
+const BUTTON_INSET: f32 = (SMALL_BUTTON - SMALL_ICON) / 2.0;
+
+/// What the card draws from.
+pub(crate) struct CoverCardData<'a> {
+    pub bar: &'a PlayerBarViewData,
+    /// Whether the playing song is starred (the heart); `None` where no song
+    /// plays (a station, nothing queued), which has nothing to star.
+    pub starred: Option<bool>,
+    /// The song row's own menu (the strip's song actions, under
+    /// `ContextMenuId::CoverCardSong`): whether it is open, and where.
+    pub song_menu: (bool, Option<Point>),
+    /// A local music path is set (the song menu's Show in File Manager).
+    pub has_local_path: bool,
+    pub ground: CardGround,
+    /// The cover under it, or its pane: with the surface, it picks the
+    /// card's size, its rows and its steps ([`card_body`]).
+    pub room: CardRoom,
+    /// The Card Surface in force ([`CoverCardData::ground`] can still be
+    /// Theme on another surface, at that surface's size).
+    pub surface: CoverCardSurface,
+    /// It sits along the top of its cover, or its pane in the top half of
+    /// the window: its ⋯ opens below itself (`PlayerModesMenu::prefer_below`),
+    /// not up out of the cover or the window.
+    pub at_top: bool,
+}
+
+/// The card.
+pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarMessage> {
+    let compact = data.room.compact();
+    let narrow = data.room.narrow();
+    let body = card_body(data.room, data.surface);
+    let Body {
+        m,
+        padding,
+        tile,
+        slider,
+        ..
+    } = body;
+    // In a pane the card is the pane, its rows (with a small cover above
+    // them) centred in what is left over.
+    let size = match data.room {
+        CardRoom::Cover(cover) => card_size(cover, data.surface),
+        CardRoom::Pane { size, .. } => size,
+    };
+    let top = data.room.group_top(&body);
+    let ink = Ink::on(data.surface);
+    let rim = Rim::on(data.surface);
+    let rows = column![
+        song_row(&data, compact, narrow, m, ink),
+        container(seek_row(data.bar, ink)).padding([0.0, BUTTON_INSET]),
+        transport_row(data.bar, slider, narrow, m, ink),
+    ]
+    .spacing(m.row_gap)
+    .width(Length::Fill);
+    // The rows, then the small cover, each a layer of its own whatever the
+    // card holds and wherever the cover sits: the rows keep their place in
+    // the tree through every step, so none rebuilds them (a marquee, a drag
+    // of a slider).
+    let layer = |content: Element<'static, PlayerBarMessage>, padding: iced::Padding| {
+        container(content)
+            .padding(padding)
+            .width(Length::Fixed(size.width))
+            .height(Length::Fixed(size.height))
+    };
+    let side = Body::rows_inset(padding);
+    let beside = body.beside();
+    let rows = layer(
+        rows.boxed(),
+        iced::Padding::default()
+            .top(top + body.above_the_rows())
+            .left(side)
+            .right(side + beside),
+    );
+    let small = match tile {
+        Some(Tile { side, above }) => layer(
+            small_cover(side, &data.ground, rim),
+            iced::Padding::default()
+                .top(top)
+                .horizontal(if above { 0.0 } else { padding }),
+        )
+        .align_x(if above {
+            Alignment::Center
+        } else {
+            Alignment::End
+        })
+        .boxed(),
+        None => Space::new().boxed(),
+    };
+    let layers = ground_layers(&data.ground, size, rim)
+        .into_iter()
+        .chain([rows.boxed(), small]);
+    // The wheel anywhere on the card sets the volume, as anywhere on the
+    // docked bar (the same message; the slider takes its own wheel first).
+    // A hidden card gets no cursor from its layer's gate, so the wheel there
+    // reaches the cover.
+    mouse_area(
+        Stack::with_children(layers)
+            .width(Length::Fixed(size.width))
+            .height(Length::Fixed(size.height)),
+    )
+    .on_scroll(widgets::player_bar::wheel_volume)
+    .boxed()
+}

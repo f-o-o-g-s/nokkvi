@@ -1,6 +1,6 @@
 //! The pictures of the Now Playing card's Frosted surface, made off the UI
 //! thread from the playing cover (`update/cover_card.rs` asks for them,
-//! `cover_card.rs` draws them).
+//! `cover_card/` draws them).
 //!
 //! The ground is the WHOLE cover squeezed to the card's shape, blurred and
 //! then dimmed only as far as the card's small text needs. Squeezing puts
