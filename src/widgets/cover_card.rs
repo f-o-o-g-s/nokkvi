@@ -107,19 +107,26 @@ impl Metrics {
             Self::compact()
         } else {
             Self {
-                song_row: 42.0,
-                transport_row: 48.0,
-                row_gap: 8.0,
-                title: 17.0,
                 play: if theme::is_rounded_for_player() {
-                    48.0
+                    Self::FULL.play
                 } else {
                     44.0
                 },
-                skip: 36.0,
+                ..Self::FULL
             }
         }
     }
+
+    /// The full card, its play button round ([`Self::for_room`] gives a
+    /// flat one).
+    const FULL: Self = Self {
+        song_row: 42.0,
+        transport_row: 48.0,
+        row_gap: 8.0,
+        title: 17.0,
+        play: 48.0,
+        skip: 36.0,
+    };
 
     fn compact() -> Self {
         Self {
@@ -132,13 +139,21 @@ impl Metrics {
         }
     }
 
+    /// These rows on Frosted, [`FROSTED_ROW_GAP`] apart.
+    const fn frosted(self) -> Self {
+        Self {
+            row_gap: FROSTED_ROW_GAP,
+            ..self
+        }
+    }
+
     /// The three rows' height, gaps included.
-    fn rows_height(self) -> f32 {
+    const fn rows_height(self) -> f32 {
         self.song_row + SEEK_ROW + self.transport_row + 2.0 * self.row_gap
     }
 
     /// The card's height with these rows inside `padding`.
-    fn height(self, padding: f32) -> f32 {
+    const fn height(self, padding: f32) -> f32 {
         2.0 * padding + self.rows_height()
     }
 
@@ -346,10 +361,7 @@ fn stacked_body(room: CardRoom) -> Option<Body> {
     let CardRoom::Pane { size, .. } = room else {
         return None;
     };
-    let usual = Metrics {
-        row_gap: FROSTED_ROW_GAP,
-        ..Metrics::for_room(room)
-    };
+    let usual = Metrics::for_room(room).frosted();
     let slider = {
         let rows = Body::rows_width(size.width, room.padding(), 0.0);
         let fits = rows >= usual.transport_needs(volume_side(FROSTED_VOLUME_LENGTH));
@@ -399,10 +411,7 @@ fn card_body(room: CardRoom, surface: CoverCardSurface) -> Body {
             {
                 return body;
             }
-            let full = Metrics {
-                row_gap: FROSTED_ROW_GAP,
-                ..Metrics::for_room(room)
-            };
+            let full = Metrics::for_room(room).frosted();
             let (m, padding) = rows_for(room, full);
             let width = room.card_width(FROSTED_MAX_WIDTH);
             let tile = m.rows_height();
@@ -479,7 +488,9 @@ pub(crate) fn in_pane(pane: Size, surface: CoverCardSurface) -> (CardRoom, f32) 
         (CardRoom::Pane { size, stacked }, scale)
     };
     let wide = match surface {
-        CoverCardSurface::Tinted | CoverCardSurface::Theme => Size::new(PANE_FULL_WIDTH, 158.0),
+        CoverCardSurface::Tinted | CoverCardSurface::Theme => {
+            Size::new(PANE_FULL_WIDTH, Metrics::FULL.height(PADDING))
+        }
         CoverCardSurface::Frosted => {
             // The cover goes above the rows where it would cost them a
             // control beside them, and in a pane at least as tall as it is
@@ -490,7 +501,10 @@ pub(crate) fn in_pane(pane: Size, surface: CoverCardSurface) -> (CardRoom, f32) 
                     return stacked;
                 }
             }
-            Size::new(PANE_FROSTED_FULL_WIDTH, 172.0)
+            Size::new(
+                PANE_FROSTED_FULL_WIDTH,
+                Metrics::FULL.frosted().height(PADDING),
+            )
         }
     };
     drawn(wide, false)
@@ -517,13 +531,13 @@ pub(crate) fn rows_in_pane(pane: Size, surface: CoverCardSurface) -> (f32, f32) 
 const PANE_FULL_WIDTH: f32 = 406.0;
 const PANE_FROSTED_FULL_WIDTH: f32 = 550.0;
 /// The least stacked card with every control whose cover is as wide as its
-/// rows: the 42, 20 and 48 px rows, their gaps and the padding under a cover
+/// rows: the full rows on Frosted and the padding under a cover
 /// [`PANE_FULL_WIDTH`] less the padding. The card is drawn larger than its own
 /// size only where the pane has room for that, so a bigger pane makes the
 /// cover bigger first.
 const PANE_STACKED_FULL: Size = Size::new(
     PANE_FULL_WIDTH,
-    PANE_FULL_WIDTH + TILE_GAP + 110.0 + 2.0 * FROSTED_ROW_GAP,
+    PANE_FULL_WIDTH + TILE_GAP + Metrics::FULL.frosted().rows_height(),
 );
 
 /// The card's inset from the cover edge it sits on: its usual gutter, or on
@@ -1820,6 +1834,21 @@ mod tests {
             card_size(square(260.0), TINTED).width + 2.0 * PANE_MARGIN,
             "the card on the narrowest cover, and the margin"
         );
+    }
+
+    /// The narrowest card pane with every control on Tinted and Theme is just
+    /// over the card on a [`COMPACT_COVER_WIDTH`] cover, so it takes that
+    /// cover's steps, not the compact ones under it.
+    #[test]
+    fn the_full_pane_card_is_just_over_the_card_on_the_compact_step() {
+        let on_cover = card_size(Size::new(COMPACT_COVER_WIDTH, 712.0), TINTED).width;
+        assert!(
+            on_cover < PANE_FULL_WIDTH && PANE_FULL_WIDTH - on_cover < 2.0,
+            "{on_cover}"
+        );
+        let full = CardRoom::pane(Size::new(PANE_FULL_WIDTH, Metrics::FULL.height(PADDING)));
+        assert!(!full.compact());
+        assert!(card_body(full, TINTED).slider.is_some());
     }
 
     /// A card pane leaves the slot list's row inset around the card on every
