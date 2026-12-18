@@ -166,7 +166,7 @@ impl Nokkvi {
     /// card, so the card stays in it beside any cover; a Player Bar pane is
     /// the bar's dock and still gives the bar up to the cover.
     fn layout_lifts_bar(&self) -> bool {
-        self.layout.pane_of(PanelKind::NowPlayingCard).is_none()
+        !self.layout.holds_card()
             && COVER_HOSTS
                 .into_iter()
                 .any(|kind| self.layout.pane_of(kind).is_some())

@@ -1511,7 +1511,9 @@ impl Nokkvi {
             let body = self.pane_body_rect(pane);
             // The Now Playing card fills it, its rows centred: what rides on
             // the bar rides on them, as on the bar centred in its pane.
-            if chrome == Chrome::PlayerBar && self.layout.has(PanelKind::NowPlayingCard) {
+            if chrome == Chrome::PlayerBar
+                && let Some(body) = self.card_pane_body()
+            {
                 let (top, height) = crate::widgets::cover_card::rows_in_pane(
                     body.size(),
                     self.settings.player_bar_card_surface,
@@ -1648,13 +1650,15 @@ impl Nokkvi {
         let Some(region) = regions.get(&pane) else {
             return 1.0;
         };
-        let width = self.pane_body_width(pane, region);
-        let height = self.pane_body_height(pane, region);
-        if self.layout.has(PanelKind::NowPlayingCard) {
-            let (_, scale) = self.card_in_pane_of(Size::new(width, height));
+        if let Some(body) = self.card_pane_body() {
+            let (_, scale) = self.card_in_pane_of(body.size());
             return scale;
         }
-        Self::panel_scale(Chrome::PlayerBar, width, height)
+        Self::panel_scale(
+            Chrome::PlayerBar,
+            self.pane_body_width(pane, region),
+            self.pane_body_height(pane, region),
+        )
     }
 
     /// Width `chrome` lays out against when it is docked on a pane; `None`
@@ -4049,7 +4053,9 @@ impl Nokkvi {
     ///   and a page drawn twice shares one state and one search-input id;
     /// - no pane or bar stays "carried" once the grid that would see its
     ///   drop is no longer drawn (Settings, Theater Mode, a small window, a
-    ///   logout).
+    ///   logout);
+    /// - an open Settings follows the layout gaining or losing a Now Playing
+    ///   Card pane, which lists its Card Surface row.
     pub(crate) fn settle_pane_layout(&mut self) -> Option<Task<Message>> {
         // Whether the panes are drawn changes by routes all over the app
         // too (Settings, Theater Mode, the window's size), and the metadata
@@ -4078,7 +4084,7 @@ impl Nokkvi {
             self.layout.carrying = None;
         }
         // Settings lists Card Surface for a Now Playing Card pane.
-        let holds_card = self.layout.pane_of(PanelKind::NowPlayingCard).is_some();
+        let holds_card = self.layout.holds_card();
         if holds_card != self.layout.held_card {
             self.layout.held_card = holds_card;
             self.settings_page.config_dirty = true;

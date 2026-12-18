@@ -660,6 +660,13 @@ impl LayoutState {
             .find_map(|kind| self.pane_of(kind).map(|pane| (pane, kind)))
     }
 
+    /// Whether the layout holds a Now Playing Card pane (behind a tab too):
+    /// the card then stays in its pane beside any cover, and Settings lists
+    /// its Card Surface.
+    pub(crate) fn holds_card(&self) -> bool {
+        self.pane_of(PanelKind::NowPlayingCard).is_some()
+    }
+
     /// Whether some pane SHOWS `kind` (a tab that is not up does not count,
     /// nor does a pane a square lock keeps off screen).
     pub(crate) fn has(&self, kind: PanelKind) -> bool {
