@@ -653,6 +653,16 @@ impl FrostedCover {
         }
     }
 
+    /// The two pictures drawn and how much of each: the cover before, then
+    /// the one fading in over it. The ground and the small cover both draw
+    /// these, so the two fade as one.
+    fn layers(&self) -> [(Option<&CardPictures>, f32); 2] {
+        [
+            (self.under.as_ref(), self.under_shown()),
+            (self.over.as_ref(), self.shown),
+        ]
+    }
+
     /// How much of the glyph standing in for a picture is drawn.
     fn glyph_shown(&self) -> f32 {
         match (&self.under, &self.over) {
@@ -900,25 +910,21 @@ fn ground_layers<'a>(
     ground: &CardGround,
     size: Size,
     rim: Rim,
-) -> Vec<Element<'a, PlayerBarMessage>> {
+) -> [Element<'a, PlayerBarMessage>; GROUND_LAYERS] {
     let (under, over) = match ground {
         CardGround::Tinted { color, shown } => (
             solid_layer(size, faded(*color, *shown), false),
             Space::new().boxed(),
         ),
         CardGround::Frosted(cover) => {
-            let frost = |pictures: &Option<CardPictures>, shown| {
-                let frost = pictures.as_ref().map(|p| p.ground.clone());
-                picture_layer(frost, size, radius(), shown)
-            };
-            (
-                frost(&cover.under, cover.under_shown()),
-                frost(&cover.over, cover.shown),
-            )
+            let [under, over] = cover.layers().map(|(pictures, shown)| {
+                picture_layer(pictures.map(|p| p.ground.clone()), size, radius(), shown)
+            });
+            (under, over)
         }
         CardGround::Theme => (Space::new().boxed(), Space::new().boxed()),
     };
-    vec![
+    [
         solid_layer(size, theme::bg1(), true),
         under,
         over,
@@ -958,19 +964,16 @@ fn small_cover<'a>(side: f32, ground: &CardGround, rim: Rim) -> Element<'a, Play
             shadow: tile_shadow(),
             ..Default::default()
         });
-    let picture = |pictures: Option<&CardPictures>, shown| {
-        picture_layer(pictures.map(|p| p.tile.clone()), size, tile_radius(), shown)
-    };
+    let [under, over] =
+        frosted
+            .map_or([(None, 0.0); 2], FrostedCover::layers)
+            .map(|(pictures, shown)| {
+                picture_layer(pictures.map(|p| p.tile.clone()), size, tile_radius(), shown)
+            });
     Stack::with_children([
         base.boxed(),
-        picture(
-            frosted.and_then(|cover| cover.under.as_ref()),
-            frosted.map_or(0.0, FrostedCover::under_shown),
-        ),
-        picture(
-            frosted.and_then(|cover| cover.over.as_ref()),
-            frosted.map_or(0.0, |cover| cover.shown),
-        ),
+        under,
+        over,
         rim_layer(size, tile_radius(), rim),
     ])
     .width(Length::Fixed(side))
@@ -1554,9 +1557,9 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
         .boxed(),
         None => Space::new().boxed(),
     };
-    let mut layers = ground_layers(&data.ground, size, rim);
-    debug_assert_eq!(layers.len(), GROUND_LAYERS);
-    layers.extend([rows.boxed(), small]);
+    let layers = ground_layers(&data.ground, size, rim)
+        .into_iter()
+        .chain([rows.boxed(), small]);
     // The wheel anywhere on the card sets the volume, as anywhere on the
     // docked bar (the same message; the slider takes its own wheel first).
     // A hidden card gets no cursor from its layer's gate, so the wheel there
