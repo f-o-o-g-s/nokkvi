@@ -127,6 +127,67 @@ fn frost_work(held: Option<&CoverCardFrost>, best: &CoverCardFrostSource) -> Fro
     }
 }
 
+/// The slot once `read`, a finished Frosted job for the cover playing now in
+/// the text colour and shape in force, lands on what it `held`, at `now`. A
+/// new cover fades in over the one before it; another reading of the cover
+/// on screen changes its pictures in place, keeps the ground it has where only
+/// a sharper source came, and never puts a thumbnail back over the full-size
+/// cover. A small cover made alone lands only where the slot still holds the
+/// ground it was made to go with.
+fn merge_frost(
+    held: Option<CoverCardFrost>,
+    read: CoverCardFrostRead,
+    now: Instant,
+) -> Option<CoverCardFrost> {
+    let CoverCardFrostRead {
+        source,
+        ground,
+        tile,
+        work: made,
+    } = read;
+    match held {
+        Some(held)
+            if held
+                .source
+                .as_ref()
+                .is_some_and(|s| s.owner == source.owner) =>
+        {
+            Some(match frost_work(Some(&held), &source) {
+                FrostWork::Nothing => held,
+                // The slot needs a ground this job did not make (another
+                // shape or text colour, a changed cover): the next tick
+                // asks for both.
+                FrostWork::Both if made == FrostWork::Tile => held,
+                work @ (FrostWork::Tile | FrostWork::Both) => {
+                    let (had_ground, had_tile) = held
+                        .pictures
+                        .map_or((None, None), |p| (Some(p.ground), Some(p.tile)));
+                    let ground = if work == FrostWork::Tile {
+                        had_ground.or(ground)
+                    } else {
+                        ground.or(had_ground)
+                    };
+                    CoverCardFrost {
+                        source: Some(source),
+                        pictures: pictures(ground, tile.or(had_tile)),
+                        ..held
+                    }
+                }
+            })
+        }
+        // Another cover's slot: a small cover alone has no ground to come
+        // in with, and stored with no pictures it would read as a cover
+        // that did not decode.
+        before if made == FrostWork::Tile => before,
+        before => Some(CoverCardFrost {
+            source: Some(source),
+            pictures: pictures(ground, tile),
+            under: before.and_then(|frost| frost.pictures),
+            arrived: now,
+        }),
+    }
+}
+
 /// Make what `work` asks of `cover`, decoded from the job's start at
 /// `started` (the log line is the job's whole cost).
 fn make_frost(
@@ -364,12 +425,7 @@ impl Nokkvi {
 
     /// Store a finished Frosted read. It clears the guard when it is the job
     /// the guard waits on, and lands only for the cover playing now, the text
-    /// colour in force and the card's shape. A new cover fades in over the one before it;
-    /// another reading of the cover on screen changes its pictures in place,
-    /// keeps the ground it has where only a sharper source came, and never
-    /// puts a thumbnail back over the full-size cover. A small cover made
-    /// alone lands only where the slot still holds the ground it was made to
-    /// go with.
+    /// colour in force and the card's shape ([`merge_frost`]).
     pub(crate) fn handle_cover_card_frost_ready(&mut self, read: CoverCardFrostRead) {
         let job = (read.source.clone(), read.work);
         if self.artwork.cover_card_frost_pending.as_ref() == Some(&job) {
@@ -381,55 +437,8 @@ impl Nokkvi {
         {
             return;
         }
-        let CoverCardFrostRead {
-            source,
-            ground,
-            tile,
-            work: made,
-        } = read;
         let held = self.artwork.cover_card_frost.take();
-        let frost = match held {
-            Some(held)
-                if held
-                    .source
-                    .as_ref()
-                    .is_some_and(|s| s.owner == source.owner) =>
-            {
-                Some(match frost_work(Some(&held), &source) {
-                    FrostWork::Nothing => held,
-                    // The slot needs a ground this job did not make (another
-                    // shape or text colour, a changed cover): the next tick
-                    // asks for both.
-                    FrostWork::Both if made == FrostWork::Tile => held,
-                    work @ (FrostWork::Tile | FrostWork::Both) => {
-                        let (had_ground, had_tile) = held
-                            .pictures
-                            .map_or((None, None), |p| (Some(p.ground), Some(p.tile)));
-                        let ground = if work == FrostWork::Tile {
-                            had_ground.or(ground)
-                        } else {
-                            ground.or(had_ground)
-                        };
-                        CoverCardFrost {
-                            source: Some(source),
-                            pictures: pictures(ground, tile.or(had_tile)),
-                            ..held
-                        }
-                    }
-                })
-            }
-            // Another cover's slot: a small cover alone has no ground to come
-            // in with, and stored with no pictures it would read as a cover
-            // that did not decode.
-            before if made == FrostWork::Tile => before,
-            before => Some(CoverCardFrost {
-                source: Some(source),
-                pictures: pictures(ground, tile),
-                under: before.and_then(|frost| frost.pictures),
-                arrived: Instant::now(),
-            }),
-        };
-        self.artwork.cover_card_frost = frost;
+        self.artwork.cover_card_frost = merge_frost(held, read, Instant::now());
     }
 
     /// What the Frosted card draws at `now`: the slot's cover, fading in over
@@ -619,6 +628,143 @@ fn pictures(ground: Option<Handle>, tile: Option<Handle>) -> Option<CardPictures
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn picture() -> Handle {
+        Handle::from_rgba(1, 1, vec![0, 0, 0, 255])
+    }
+
+    /// A read of `owner`'s cover from `read` (its thumbnail `mini`, or the
+    /// full-size cover where `large`), cut for `shape`.
+    fn source(
+        owner: &str,
+        read: &Handle,
+        large: bool,
+        mini: &Handle,
+        shape: CardShape,
+    ) -> CoverCardFrostSource {
+        CoverCardFrostSource {
+            owner: owner.to_owned(),
+            id: read.id(),
+            large,
+            mini: Some(mini.id()),
+            ink: Color::WHITE,
+            shape,
+        }
+    }
+
+    fn slot(source: CoverCardFrostSource, arrived: Instant) -> CoverCardFrost {
+        CoverCardFrost {
+            source: Some(source),
+            pictures: pictures(Some(picture()), Some(picture())),
+            under: pictures(Some(picture()), Some(picture())),
+            arrived,
+        }
+    }
+
+    fn read(source: CoverCardFrostSource, work: FrostWork) -> CoverCardFrostRead {
+        CoverCardFrostRead {
+            source,
+            ground: (work != FrostWork::Tile).then(picture),
+            tile: Some(picture()),
+            work,
+        }
+    }
+
+    /// The pictures' ids: the handles say which job made them.
+    fn ids(pictures: Option<&CardPictures>) -> Option<(Id, Id)> {
+        pictures.map(|p| (p.ground.id(), p.tile.id()))
+    }
+
+    #[test]
+    fn a_new_cover_fades_in_over_the_one_before_it() {
+        let (then, now) = (Instant::now(), Instant::now() + Duration::from_secs(5));
+        let (a, b) = (picture(), picture());
+        let held = slot(source("a", &a, false, &a, CardShape::Wide), then);
+        let shown = ids(held.pictures.as_ref());
+        let next = read(source("b", &b, false, &b, CardShape::Wide), FrostWork::Both);
+        let made = (
+            next.ground.as_ref().map(Handle::id),
+            next.tile.as_ref().map(Handle::id),
+        );
+        let merged = merge_frost(Some(held), next, now).expect("the new cover");
+        assert_eq!(merged.source.map(|s| s.owner).as_deref(), Some("b"));
+        assert_eq!(ids(merged.under.as_ref()), shown);
+        assert_eq!(
+            ids(merged.pictures.as_ref()),
+            made.0.zip(made.1),
+            "the job's own pictures"
+        );
+        assert_eq!(merged.arrived, now);
+        // A cover that did not decode lands as no pictures, over the last.
+        let held = slot(source("a", &a, false, &a, CardShape::Wide), then);
+        let failed = CoverCardFrostRead {
+            ground: None,
+            tile: None,
+            ..read(source("b", &b, false, &b, CardShape::Wide), FrostWork::Both)
+        };
+        let merged = merge_frost(Some(held), failed, now).expect("the failed cover");
+        assert!(merged.pictures.is_none() && merged.under.is_some());
+    }
+
+    #[test]
+    fn a_small_cover_made_alone_needs_its_covers_ground() {
+        let (a, b) = (picture(), picture());
+        let then = Instant::now();
+        let held = slot(source("a", &a, false, &a, CardShape::Wide), then);
+        let shown = ids(held.pictures.as_ref());
+        let late = read(source("b", &b, true, &b, CardShape::Wide), FrostWork::Tile);
+        let merged = merge_frost(Some(held), late, then).expect("the slot as it was");
+        assert_eq!(merged.source.map(|s| s.owner).as_deref(), Some("a"));
+        assert_eq!(ids(merged.pictures.as_ref()), shown);
+        let late = read(source("b", &b, true, &b, CardShape::Wide), FrostWork::Tile);
+        assert!(merge_frost(None, late, then).is_none());
+    }
+
+    #[test]
+    fn a_sharper_small_cover_keeps_the_thumbnails_ground() {
+        let (mini, large) = (picture(), picture());
+        let then = Instant::now();
+        let held = slot(source("a", &mini, false, &mini, CardShape::Wide), then);
+        let ground = held.pictures.as_ref().map(|p| p.ground.id());
+        let under = ids(held.under.as_ref());
+        let sharp = read(
+            source("a", &large, true, &mini, CardShape::Wide),
+            FrostWork::Tile,
+        );
+        let tile = sharp.tile.as_ref().map(Handle::id);
+        let merged =
+            merge_frost(Some(held), sharp, then + Duration::from_secs(5)).expect("the same cover");
+        assert_eq!(ids(merged.pictures.as_ref()), ground.zip(tile));
+        assert_eq!(merged.source.map(|s| s.large), Some(true));
+        assert_eq!((merged.arrived, ids(merged.under.as_ref())), (then, under));
+    }
+
+    #[test]
+    fn the_slot_stays_where_a_job_made_less_than_it_owes() {
+        let (mini, large) = (picture(), picture());
+        let then = Instant::now();
+        // Another shape is owed both pictures: a small cover alone leaves
+        // the slot as it was, and the next tick asks for both.
+        let held = slot(source("a", &mini, false, &mini, CardShape::Wide), then);
+        let shown = ids(held.pictures.as_ref());
+        let square = read(
+            source("a", &large, true, &mini, CardShape::Square),
+            FrostWork::Tile,
+        );
+        let merged = merge_frost(Some(held), square, then).expect("the slot");
+        assert_eq!(ids(merged.pictures.as_ref()), shown);
+        assert_eq!(merged.source.map(|s| s.shape), Some(CardShape::Wide));
+        // Never a thumbnail's pictures over the full-size cover's.
+        let held = slot(source("a", &large, true, &mini, CardShape::Wide), then);
+        let shown = ids(held.pictures.as_ref());
+        let blurrier = read(
+            source("a", &mini, false, &mini, CardShape::Wide),
+            FrostWork::Both,
+        );
+        let merged = merge_frost(Some(held), blurrier, then).expect("the slot");
+        assert_eq!(ids(merged.pictures.as_ref()), shown);
+        assert_eq!(merged.source.map(|s| s.large), Some(true));
+    }
 
     #[test]
     fn warm_hues_ramp_in_and_out() {
