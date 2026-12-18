@@ -604,11 +604,11 @@ impl Nokkvi {
 
     /// The card's two menus close once no card is drawn, on a cover or in its
     /// pane (the bar docked, the style turned to Bar, the editor withholding
-    /// it): nothing draws
-    /// them then, so nothing could dismiss them, and `bar_menu_open` held
-    /// the bar up. So does a song's menu once a station plays, the card's
-    /// and, while the bar is lifted, the strip's: neither row has one for a
-    /// station. The bar's own menus stay while the bar draws them.
+    /// it): nothing draws them then, so nothing could dismiss them, and
+    /// `bar_menu_open` held the bar up. So does a song's menu once a station
+    /// plays, the card's and, while the bar is lifted, the strip's: neither
+    /// row has one for a station. The bar's own menus stay while the bar
+    /// draws them.
     fn close_the_cards_menus_once_it_goes(&mut self) {
         let card_menu = matches!(
             &self.open_menu,

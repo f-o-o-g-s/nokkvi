@@ -1,13 +1,13 @@
 //! The Now Playing card's ground (on a cover in Over the Cover's Card style,
-//! or in a Now Playing Card pane): Tinted, the
-//! playing cover's main colour, darkened (lightened in light mode), or
-//! Frosted, the whole cover blurred with a small sharp copy of it.
+//! or in a Now Playing Card pane): Tinted, the playing cover's main colour,
+//! darkened (lightened in light mode), or Frosted, the whole cover blurred
+//! with a small sharp copy of it.
 //!
-//! Both are level-set from the 100 ms playback tick like the dynamic accent, and read
-//! the way the accent reads it: the cover's palette off the UI thread through
-//! the shared `cover_job`, once per cover (a tint read from either cached
-//! size settles it), and not at all where the accent has read that cover
-//! already (its palette is the card's too).
+//! Both are level-set from the 100 ms playback tick like the dynamic accent,
+//! and read the way the accent reads it: the cover's palette off the UI
+//! thread through the shared `cover_job`, once per cover (a tint read from
+//! either cached size settles it), and not at all where the accent has read
+//! that cover already (its palette is the card's too).
 //!
 //! The frost is made the same way, with one more step: the thumbnail's
 //! pictures go up first, and once the full-size cover is cached the small
@@ -221,8 +221,7 @@ impl Nokkvi {
     /// Whether the card is what the player bar is right now: lifted in the
     /// Card style, on a cover or floating (withheld by the layout editor
     /// too, so its ground is ready when it comes back), or a pane's own
-    /// panel. The
-    /// card's ground is read and made only then.
+    /// panel. The card's ground is read and made only then.
     fn cover_card_in_use(&self) -> bool {
         (self.cover_card_style() && self.layout.bar_lifted)
             || matches!(self.card_site(), Some(CardSite::Pane(_)))
@@ -303,8 +302,8 @@ impl Nokkvi {
     }
 
     /// Settle the Frosted pictures for the playing cover while a Frosted card
-    /// is in use (lifted, or in a pane): nothing while the slot, or the job on its way,
-    /// has what the best cached source gives ([`frost_work`]).
+    /// is in use (lifted, or in a pane): nothing while the slot, or the job
+    /// on its way, has what the best cached source gives ([`frost_work`]).
     pub(crate) fn cover_card_frost_task(&mut self) -> Option<Task<Message>> {
         if !self.cover_card_frosted() {
             return None;
@@ -463,10 +462,10 @@ impl Nokkvi {
     }
 
     /// Settle the card's tint for the playing cover while a Tinted card is
-    /// in use (lifted, or in a pane): nothing while the slot (or the job on its
-    /// way) holds this cover from either cached size, the accent's palette
-    /// where it read this cover, else a read of the mini (which decodes
-    /// fastest; either size carries the same colour).
+    /// in use (lifted, or in a pane): nothing while the slot (or the job on
+    /// its way) holds this cover from either cached size, the accent's
+    /// palette where it read this cover, else a read of the mini (which
+    /// decodes fastest; either size carries the same colour).
     pub(crate) fn cover_card_tint_task(&mut self) -> Option<Task<Message>> {
         if !self.cover_card_in_use() {
             return None;
