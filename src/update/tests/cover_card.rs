@@ -694,6 +694,48 @@ pub(super) mod card {
         }
     }
 
+    /// The Square / Wide step is read on the card's own proportions, inside
+    /// its pane's margin: the ground is squeezed to the card, not to the pane.
+    /// Swept through the heights where the two sit on either side of 1.9:1.
+    #[test]
+    fn a_card_panes_ground_shape_follows_the_card_not_its_pane() {
+        use crate::{
+            update::bar_over_cover::CardSite,
+            widgets::{cover_card::CardRoom, cover_frost::CardShape},
+        };
+        let _guard = BarGuard::take();
+        let mut app = card_app(View::Albums, "row(55, main, now-playing-card)", false);
+        app.settings.player_bar_card_surface = CoverCardSurface::Frosted;
+        playing_station(&mut app, "s", true);
+        let mut apart = 0;
+        for height in 300..712_u16 {
+            (app.window.width, app.window.height) = (1587.0, f32::from(height));
+            let Some(site @ CardSite::Pane(body)) = app.card_site() else {
+                continue;
+            };
+            let CardRoom::Pane {
+                size,
+                stacked: false,
+            } = app.card_room(site)
+            else {
+                continue;
+            };
+            let card = CardShape::beside_in(size);
+            apart += usize::from(card != CardShape::beside_in(body.size()));
+            let _ = app.cover_card_frost_task();
+            let pending = app.artwork.cover_card_frost_pending.as_ref();
+            assert_eq!(
+                pending.map(|(source, _)| source.shape),
+                Some(card),
+                "{body:?}"
+            );
+        }
+        assert!(
+            apart > 0,
+            "the sweep crosses where the pane and its card part"
+        );
+    }
+
     /// The full-size cover is asked for once per cover wherever a Frosted
     /// card is drawn, and nothing runs for the other surfaces, the Bar
     /// style or a docked bar.
