@@ -70,6 +70,28 @@ pub(crate) fn set_rounded_mode(mode: RoundedMode) {
     debug!(" Rounded mode changed: rounded_mode={}", mode);
 }
 
+/// Sets the rounded mode for one test and puts the old one back on drop, so
+/// a failing assert leaves it as it was. Hold `THEME_MODE_LOCK` for as long
+/// as this lives.
+#[cfg(test)]
+pub(crate) struct RoundedModeGuard(RoundedMode);
+
+#[cfg(test)]
+impl RoundedModeGuard {
+    pub(crate) fn set(mode: RoundedMode) -> Self {
+        let saved = rounded_mode();
+        set_rounded_mode(mode);
+        Self(saved)
+    }
+}
+
+#[cfg(test)]
+impl Drop for RoundedModeGuard {
+    fn drop(&mut self) {
+        set_rounded_mode(self.0);
+    }
+}
+
 /// Gate a radius value: return `value` when `gate` is set, `0.0` (square) when
 /// not. The single shared body behind every `ui_radius_*` / `ui_border_radius*`
 /// helper — each public helper supplies only its gate predicate

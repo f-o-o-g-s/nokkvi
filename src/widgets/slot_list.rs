@@ -2726,6 +2726,7 @@ mod tests {
     use iced::widget::Space;
 
     use super::*;
+    use crate::theme::RoundedModeGuard;
 
     /// Stars and hearts follow the cover accent, and on a loud-fill row
     /// (now playing, expanded parent, drag ghost) they take the row's ink, so
@@ -3788,24 +3789,6 @@ mod tests {
     // ========================================================================
     // Row cards (rounded mode)
     // ========================================================================
-
-    /// Sets the rounded mode for one test and puts the old one back on drop.
-    /// Hold `THEME_MODE_LOCK` for as long as this lives.
-    struct RoundedModeGuard(nokkvi_data::types::player_settings::RoundedMode);
-
-    impl RoundedModeGuard {
-        fn set(mode: nokkvi_data::types::player_settings::RoundedMode) -> Self {
-            let saved = crate::theme::rounded_mode();
-            crate::theme::set_rounded_mode(mode);
-            Self(saved)
-        }
-    }
-
-    impl Drop for RoundedModeGuard {
-        fn drop(&mut self) {
-            crate::theme::set_rounded_mode(self.0);
-        }
-    }
 
     /// Render a five-row list through the real builder and hand back the
     /// context every row was drawn with.

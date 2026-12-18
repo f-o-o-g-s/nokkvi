@@ -1581,8 +1581,10 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
 #[cfg(test)]
 mod tests {
     use iced::Point;
+    use nokkvi_data::types::player_settings::RoundedMode;
 
     use super::*;
+    use crate::theme::RoundedModeGuard;
 
     const TINTED: CoverCardSurface = CoverCardSurface::Tinted;
 
@@ -1688,15 +1690,13 @@ mod tests {
     #[test]
     fn the_small_cover_gives_way_before_the_controls_do() {
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
-        let rounded = crate::theme::rounded_mode();
-        crate::theme::set_rounded_mode(nokkvi_data::types::player_settings::RoundedMode::On);
+        let _mode = RoundedModeGuard::set(RoundedMode::On);
         let at = |width: f32| {
             let body = card_body(CardRoom::Cover(square(width)), CoverCardSurface::Frosted);
             (body.tile.is_some(), body.slider.is_some())
         };
         let steps = [598.0, 597.0, 498.0, 497.0, 440.0, 439.0].map(at);
         let compact = card_size(square(439.0), CoverCardSurface::Frosted);
-        crate::theme::set_rounded_mode(rounded);
         assert_eq!(
             steps,
             [
@@ -1752,8 +1752,7 @@ mod tests {
     #[test]
     fn a_card_in_a_pane_fills_it_and_grows_with_it() {
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
-        let rounded = crate::theme::rounded_mode();
-        crate::theme::set_rounded_mode(nokkvi_data::types::player_settings::RoundedMode::On);
+        let _mode = RoundedModeGuard::set(RoundedMode::On);
         for surface in [CoverCardSurface::Tinted, CoverCardSurface::Frosted] {
             for width in (PANE_MIN_CARD.width as u32..1900).step_by(7) {
                 for height in [
@@ -1801,7 +1800,6 @@ mod tests {
             CardRoom::pane(Size::new(PANE_FROSTED_FULL_WIDTH - 1.0, 172.0)),
             CoverCardSurface::Frosted,
         );
-        crate::theme::set_rounded_mode(rounded);
         assert_eq!(
             (frosted.tile, frosted.slider),
             (Some(Tile::beside(140.0)), Some(FROSTED_VOLUME_LENGTH))
