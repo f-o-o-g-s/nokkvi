@@ -159,11 +159,13 @@ const fn volume_side(length: f32) -> f32 {
 }
 
 /// The card's inset from the cover's sides, as a share of its width, held
-/// between 16 and 32 px.
+/// between [`SIDE_MARGIN_MIN`] and [`SIDE_MARGIN_MAX`].
 const SIDE_MARGIN: f32 = 0.04;
+const SIDE_MARGIN_MIN: f32 = 16.0;
+const SIDE_MARGIN_MAX: f32 = 32.0;
 
 fn card_margin(cover_width: f32) -> f32 {
-    (SIDE_MARGIN * cover_width).clamp(16.0, 32.0)
+    (SIDE_MARGIN * cover_width).clamp(SIDE_MARGIN_MIN, SIDE_MARGIN_MAX)
 }
 
 /// The card's usual inset from the cover edge it sits on: 5 % of the
@@ -268,7 +270,10 @@ impl CardRoom {
     fn cover_width(self) -> f32 {
         match self {
             Self::Cover(cover) => cover.width,
-            Self::Pane { size, .. } => size.width / (1.0 - 2.0 * SIDE_MARGIN),
+            // [`card_margin`] undone: the share, held to its bounds.
+            Self::Pane { size, .. } => (size.width / (1.0 - 2.0 * SIDE_MARGIN))
+                .max(size.width + 2.0 * SIDE_MARGIN_MIN)
+                .min(size.width + 2.0 * SIDE_MARGIN_MAX),
         }
     }
 
@@ -1599,6 +1604,29 @@ mod tests {
 
     fn square(side: f32) -> Size {
         Size::new(side, side)
+    }
+
+    /// A card pane takes the steps of the cover a card that wide sits on,
+    /// whose margin is held between its bounds: a 330 px card sits on a 362
+    /// px cover (16 px each side), so shuffle and repeat stay on its row as
+    /// they do there.
+    #[test]
+    fn a_card_pane_takes_the_steps_of_the_cover_its_card_would_sit_on() {
+        for card in [
+            228.0, 300.0, 330.0, 367.0, 368.0, 404.8, 500.0, 736.0, 800.0,
+        ] {
+            let cover = CardRoom::pane(Size::new(card, 300.0)).cover_width();
+            let back = cover - 2.0 * card_margin(cover);
+            assert!(
+                (back - card).abs() < 0.01,
+                "{card} px card: {cover} px cover"
+            );
+        }
+        let steps = |room: CardRoom| (room.narrow(), room.compact(), room.padding());
+        assert_eq!(
+            steps(CardRoom::pane(Size::new(330.0, 300.0))),
+            steps(CardRoom::Cover(Size::new(362.0, 300.0)))
+        );
     }
 
     #[test]
