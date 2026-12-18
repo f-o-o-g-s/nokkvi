@@ -9,7 +9,8 @@ use super::*;
 pub(crate) enum CardGround {
     /// One colour from the cover.
     Tinted { color: Color, shown: f32 },
-    /// The cover itself, blurred; its sharp twin is drawn beside the rows.
+    /// The cover itself, blurred; its sharp twin is drawn beside the rows (or
+    /// above them in a stacked pane).
     Frosted(Box<FrostedCover>),
     /// The theme's raised surface.
     Theme,

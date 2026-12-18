@@ -238,8 +238,10 @@ pub(super) fn song_row(
     .padding(iced::Padding::default().left(BUTTON_INSET))
     .width(Length::Fill);
     // A right press on the song opens the song's menu, as on the bar's
-    // strip; elsewhere on the card it opens the card's own (`app_view`).
-    // A station has no song menu: the press goes to the card's.
+    // strip; elsewhere on the card it opens the card's own, or in a pane the
+    // pane's (`app_view`).
+    // A station has no song menu: the press goes to the card's (or the
+    // pane's).
     let lines = widgets::context_menu::wrap_strip_context_menu_as(
         ContextMenuId::CoverCardSong,
         lines.boxed(),

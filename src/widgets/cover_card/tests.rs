@@ -1,3 +1,7 @@
+//! The card widget's tests: its sizes, steps and place on a cover and in a
+//! pane, the fade and the ink, and the card laid out on the software renderer
+//! (`on_screen`: the wheel, the heart, a drag across a step).
+
 use iced::Point;
 use nokkvi_data::types::player_settings::RoundedMode;
 

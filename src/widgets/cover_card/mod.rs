@@ -1,17 +1,20 @@
-//! The Now Playing card: Over the Cover's Card style (ui-cover-card.md).
+//! The Now Playing card: Over the Cover's Card style, and the Now Playing
+//! Card panel (ui-cover-card.md).
 //!
-//! A floating panel inset over the playing cover, holding the song, the seek
-//! bar with its times, the transport and the volume. It is built from the
-//! player bar's own view data and sends the bar's messages, so every press
-//! goes through the bar's handlers. Where it goes and when it shows is the
-//! lifted bar's (`update/bar_over_cover.rs`); this file only draws it.
+//! A panel inset over the playing cover (or floating where no cover has
+//! room), or filling a Now Playing Card pane, holding the song, the seek bar
+//! with its times, the transport and the volume. It is built from the player
+//! bar's own view data and sends the bar's messages, so every press goes
+//! through the bar's handlers. Where it goes is `Nokkvi::card_site`'s and
+//! when it shows the lifted bar's (`update/bar_over_cover.rs`); this module
+//! only draws it.
 //!
 //! Three grounds ([`CardGround`]): a shade of the cover's main colour
 //! (Tinted: dark in dark mode, light in light mode), the whole cover blurred
-//! (Frosted, with a small sharp cover beside the rows) and the theme's raised
-//! surface (Theme). The ground is what keeps the text legible: it keeps the
-//! theme's colours on Tinted and Theme, and takes the theme's main text
-//! colour alone on a picture ([`Ink`]).
+//! (Frosted, with a small sharp cover beside or above the rows) and the
+//! theme's raised surface (Theme). The ground is what keeps the text legible:
+//! it keeps the theme's colours on Tinted and Theme, and takes the theme's
+//! main text colour alone on a picture ([`Ink`]).
 //!
 //! Edges: the buttons sit [`BUTTON_INSET`] px inside the text's inset, so
 //! their glyphs (centred in a wider button) line up with the title, the
