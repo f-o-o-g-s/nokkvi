@@ -1899,7 +1899,9 @@ impl Nokkvi {
 /// While the bar is lifted over a cover (Over the Cover) the pane has no bar
 /// to draw: it steps aside outside the editor, and under it says where the
 /// bar went (`lifted`), so it can be removed or kept for when the setting is
-/// off.
+/// off. A Now Playing Card pane is never lifted from: the layout lifts
+/// nothing while it holds one (`layout_lifts_bar`), so `lifted` is false
+/// there.
 fn player_bar_pane<'a>(bar: Option<Element<'a, Message>>, lifted: bool) -> Element<'a, Message> {
     let bar = bar.unwrap_or_else(|| {
         if lifted {
