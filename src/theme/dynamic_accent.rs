@@ -1,8 +1,9 @@
 //! Dynamic accent — an accent color taken from the playing cover and fitted
 //! to the active palette.
 //!
-//! The cover supplies a hue and a chroma ([`AccentSeed`], from
-//! [`seed_from_rgba`]); [`fit_accent`] chooses the lightness. Every widget
+//! The cover supplies a hue and a chroma ([`AccentSeed`]: the first color of
+//! the [`CoverPalette`] that [`palette_from_rgba`] picks); [`fit_accent`]
+//! chooses the lightness. Every widget
 //! reads the accent through `theme::accent()` / `accent_bright()` and pairs it
 //! with a background tier — as accent ink on chrome, or as an accent fill
 //! under `bg0_hard()` ink — so the fit holds the accent tokens to a contrast

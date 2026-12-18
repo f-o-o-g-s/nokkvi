@@ -282,6 +282,8 @@ pub(crate) fn hover_tint() -> Color {
 /// either mode — a cover-derived accent on a dark palette is light, where the
 /// mode-keyed `fg0()` pull would be light on light. Call sites opt in via
 /// [`HoverOverlay::on_accent_surface`] with their own active flag.
+///
+/// [`HoverOverlay::on_accent_surface`]: crate::widgets::hover_overlay::HoverOverlay::on_accent_surface
 #[inline]
 pub(crate) fn hover_tint_on_accent() -> Color {
     let fill = accent_fill();
