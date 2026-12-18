@@ -1385,21 +1385,23 @@ impl Nokkvi {
         use crate::widgets::cover_card::CardGround;
         match self.settings.player_bar_card_surface {
             CoverCardSurface::Tinted
-                if host.is_none_or(|host| self.host_shows_playing_cover(host)) => {}
-            CoverCardSurface::Tinted | CoverCardSurface::Theme => return CardGround::Theme,
+                if host.is_none_or(|host| self.host_shows_playing_cover(host)) =>
+            {
+                let light = crate::theme::is_light_mode();
+                self.cover_card_tint().and_then(|t| t.tint).map_or(
+                    CardGround::Theme,
+                    |(dark, light_tone)| CardGround::Tinted {
+                        color: if light { light_tone } else { dark },
+                        shown: self.cover_card_ground_shown(std::time::Instant::now()),
+                    },
+                )
+            }
+            CoverCardSurface::Tinted | CoverCardSurface::Theme => CardGround::Theme,
             CoverCardSurface::Frosted => {
                 let cover = self.cover_card_frosted_cover(std::time::Instant::now());
-                return CardGround::Frosted(Box::new(cover));
+                CardGround::Frosted(Box::new(cover))
             }
         }
-        let light = crate::theme::is_light_mode();
-        self.cover_card_tint().and_then(|t| t.tint).map_or(
-            CardGround::Theme,
-            |(dark, light_tone)| CardGround::Tinted {
-                color: if light { light_tone } else { dark },
-                shown: self.cover_card_ground_shown(std::time::Instant::now()),
-            },
-        )
     }
 
     /// Theater Mode's layout (see `update/theater.rs`). A fixed four-layer
