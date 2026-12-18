@@ -104,7 +104,7 @@ pub struct AppService {
     /// the hot path (every `load_*` reads on dispatch).
     active_library_ids: Arc<RwLock<HashSet<i32>>>,
     /// Last-seen full list of accessible libraries reported by the
-    /// server. Refreshed via [`refresh_libraries`]; the popover renders
+    /// server. Refreshed via [`AppService::refresh_libraries`]; the popover renders
     /// from this snapshot. Shared across clones for the same reason as
     /// `active_library_ids`.
     all_libraries: Arc<RwLock<Vec<Library>>>,
@@ -1934,6 +1934,8 @@ impl AppService {
     /// truncated inside `from_partial`. Callers should gate on a minimum query
     /// length before invoking — this method itself makes five network calls
     /// unconditionally.
+    ///
+    /// [`LibrarySearchResults::from_partial`]: crate::types::library_search::LibrarySearchResults::from_partial
     pub async fn search_library(
         &self,
         query: &str,
@@ -2729,7 +2731,7 @@ impl AppService {
     }
 
     /// Snapshot the last-seen full list of libraries reported by the
-    /// server. Empty until [`refresh_libraries`] succeeds at least
+    /// server. Empty until [`Self::refresh_libraries`] succeeds at least
     /// once.
     pub fn all_libraries(&self) -> Vec<Library> {
         self.all_libraries.read().clone()
@@ -2786,7 +2788,7 @@ impl AppService {
     /// Apply a refreshed library list to the in-memory caches, pruning
     /// `active_library_ids` of any IDs no longer present and persisting
     /// the pruned set when the delta is non-empty. Factored out of
-    /// [`refresh_libraries`] so the pruning logic can be exercised by
+    /// [`Self::refresh_libraries`] so the pruning logic can be exercised by
     /// unit tests that don't have a live server.
     pub fn apply_library_refresh(&self, libraries: Vec<Library>) {
         // Compute the pruning delta under the lock — keep this hot

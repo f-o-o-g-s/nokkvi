@@ -805,7 +805,7 @@ impl AlbumsService {
     }
 
     /// Convenience wrapper: build the URL from `art_id`/`size`/`updated_at` and
-    /// dispatch to [`fetch_artwork_by_url`]. Used when callers don't already have
+    /// dispatch to [`Self::fetch_artwork_by_url`]. Used when callers don't already have
     /// the URL constructed.
     pub async fn fetch_album_artwork(
         &self,
@@ -827,7 +827,7 @@ impl AlbumsService {
         self.fetch_artwork_by_url(&url).await
     }
 
-    /// Burst-tolerant variant of [`fetch_artwork_by_url`]: up to 3 attempts
+    /// Burst-tolerant variant of [`Self::fetch_artwork_by_url`]: up to 3 attempts
     /// with 100 ms / 200 ms backoff. Single retry implementation shared by
     /// every artwork-fetch caller — `fetch_album_artwork_with_retry`,
     /// `expansion_album_artwork_tasks`, and the collage path all funnel
@@ -873,7 +873,7 @@ impl AlbumsService {
 
     /// Convenience wrapper for callers that have an `art_id` rather than a
     /// pre-built URL — builds the URL once and delegates to
-    /// [`fetch_artwork_by_url_with_retry`] (no per-attempt URL rebuild).
+    /// [`Self::fetch_artwork_by_url_with_retry`] (no per-attempt URL rebuild).
     pub async fn fetch_album_artwork_with_retry(
         &self,
         art_id: &str,
@@ -897,7 +897,7 @@ impl AlbumsService {
     /// Associate an authentication gateway.
     ///
     /// Stores the `AuthGateway` reference. The inner `AlbumsApiService` is
-    /// lazily initialized on first API call via [`get_service()`].
+    /// lazily initialized on first API call via [`Self::get_service()`].
     pub fn with_auth(mut self, auth: AuthGateway) -> Self {
         self.inner = self.inner.with_auth(auth);
         self
@@ -953,7 +953,7 @@ impl AlbumsService {
     }
 
     /// Load all songs for an album
-    /// Returns Vec<Song> for adding to queue
+    /// Returns `Vec<Song>` for adding to queue
     pub async fn load_album_songs(&self, album_id: &str) -> Result<Vec<crate::types::song::Song>> {
         let songs_service = self
             .inner

@@ -548,7 +548,7 @@ impl PlaylistsApiService {
     /// the playlist-POSITION id ("1","2",…) — the real song id is ONLY in
     /// `mediaFileId`. Each row parses via [`NativePlaylistTrackRow::remap`]:
     /// capture both ids, remap the object's `id` to `mediaFileId`, THEN
-    /// deserialize to Song. A naive Vec<Song> parse silently corrupts every
+    /// deserialize to Song. A naive `Vec<Song>` parse silently corrupts every
     /// id-keyed consumer (artwork prefetch, Get Info, Enter-to-play).
     pub async fn load_playlist_tracks_page(
         &self,
