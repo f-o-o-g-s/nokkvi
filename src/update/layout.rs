@@ -440,10 +440,9 @@ impl Nokkvi {
         match kind {
             // Lifted over a cover, the bar's pane steps aside
             // (`bar_pane_steps_aside`); under the open editor it is a strip
-            // with a hint.
-            PanelKind::PlayerBar | PanelKind::NowPlayingCard if self.grid_bar_lifted() => {
-                (STRIP_HEIGHT, STRIP_HEIGHT)
-            }
+            // with a hint. A Now Playing Card pane never steps aside: the
+            // layout lifts nothing while it holds one.
+            PanelKind::PlayerBar if self.grid_bar_lifted() => (STRIP_HEIGHT, STRIP_HEIGHT),
             PanelKind::PlayerBar => {
                 let bar = self.grid_chrome_height(Chrome::PlayerBar);
                 (bar, bar)
@@ -512,7 +511,7 @@ impl Nokkvi {
         } else {
             0.0
         };
-        let width = if card && !self.grid_bar_lifted() {
+        let width = if card {
             crate::widgets::cover_card::PANE_MIN_CARD.width
         } else {
             PANE_MIN_SIZE

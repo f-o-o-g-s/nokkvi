@@ -663,9 +663,11 @@ impl Nokkvi {
         self.lifted_bar.last_box = drawn;
     }
 
-    /// Whether `pane` is a Player Bar (or Now Playing Card) pane that steps
-    /// aside while the bar is lifted: it shows the panel with no other tab and nothing docked on it
-    /// (a navigation docked there would go with it).
+    /// Whether `pane` is a Player Bar pane that steps aside while the bar is
+    /// lifted: it shows the panel with no other tab and nothing docked on it
+    /// (a navigation docked there would go with it). A Now Playing Card pane
+    /// never does: the layout lifts nothing while it holds one
+    /// ([`Self::layout_lifts_bar`]).
     /// It is given no size and listed in `LayoutState::collapsed`, like a
     /// square pane without room, so its neighbours take the space. Never
     /// under the open editor, where it is drawn short with a hint so it can
@@ -676,7 +678,7 @@ impl Nokkvi {
                 .layout
                 .grid
                 .get(pane)
-                .is_some_and(|kind| kind.is_player_bar())
+                .is_some_and(|kind| *kind == PanelKind::PlayerBar)
             && self.layout.tabs(pane).is_none()
             && !self.pane_carries_chrome(pane)
     }
