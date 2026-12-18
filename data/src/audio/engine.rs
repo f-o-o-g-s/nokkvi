@@ -3448,7 +3448,7 @@ impl CustomAudioEngine {
     /// This ensures the decoder lock is available for seeking. A stream
     /// sized from the song's start seeks within its bytes; a transcode
     /// nokkvi asked for, on a server that honours `timeOffset`, is opened
-    /// again at the target ([`Self::open_for_seek`]), its HTTP under the
+    /// again at the target ([`open_for_seek`]), its HTTP under the
     /// engine lock like a range seek's, but before anything stops: the old
     /// stream plays on until the new one is open ([`Self::land_reopen`]).
     /// Neither moves the source generation.

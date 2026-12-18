@@ -151,8 +151,10 @@ impl NativePipeWireSink {
     ///
     /// `node_name` is the graph `MEDIA_NAME` (what pavucontrol / the desktop
     /// mixer shows for this stream). The music sink passes "Nokkvi" (later
-    /// overridden per-track via [`set_title`]); the SFX sink passes a distinct
-    /// name so the two nodes are individually identifiable.
+    /// overridden per-track via [`MusicOutputBridge::set_title`]); the SFX sink
+    /// passes a distinct name so the two nodes are individually identifiable.
+    ///
+    /// [`MusicOutputBridge::set_title`]: crate::audio::music_bridge::MusicOutputBridge::set_title
     pub fn new(
         mixer: rodio::mixer::Mixer,
         mixer_source: Box<dyn Source<Item = f32> + Send>,
