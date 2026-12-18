@@ -114,8 +114,8 @@ pub(crate) struct CardPlace {
 }
 
 impl CardPlace {
-    /// The card at rest, in window coordinates
-    /// ([`card_rect`](crate::widgets::cover_card::card_rect)).
+    /// The card at rest, in window coordinates: its slide at 0
+    /// ([`card_slid_rect`](crate::widgets::cover_card::card_slid_rect)).
     pub(crate) fn rest(&self) -> Rectangle {
         self.slid(0.0)
     }
