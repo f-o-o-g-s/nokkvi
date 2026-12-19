@@ -25,6 +25,7 @@ mod autoplay;
 mod background_reload;
 mod bar_over_cover;
 mod boat;
+mod card_rating;
 mod collage_ids;
 mod command_needs;
 mod components;

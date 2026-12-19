@@ -1352,6 +1352,9 @@ pub enum PlayerBarMessage {
     /// Track info strip was clicked — dispatch depends on strip_click_action setting
     StripClicked,
     StripContextAction(super::context_menu::StripContextEntry),
+    /// The Now Playing card's stars: rate the song the card drew (its id)
+    /// with the star pressed, or one less where its rating ends there.
+    RateSong(String, u8),
     /// Hamburger / kebab menu open/close request — bubbled to root
     /// `Message::SetOpenMenu`.
     SetOpenMenu(Option<crate::app_message::OpenMenu>),

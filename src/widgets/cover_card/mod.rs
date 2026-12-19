@@ -103,16 +103,43 @@ const COVER_ROW_GAP: f32 = 15.0;
 const TILE_GAP: f32 = 18.0;
 /// The kebab's button width (see `song_row`).
 const KEBAB_WIDTH: f32 = 18.0;
+/// Between the song row's text, its stars and its buttons.
+const SONG_ROW_GAP: f32 = 4.0;
+/// Between two stars: the lists' rating row's.
+const STARS_GAP: f32 = 2.0;
+/// After the last star, taking no press: with the row's gap, 8 px between
+/// star 5 and the heart, so a slip never loves the song (which rates it 5).
+const STARS_CLEAR: f32 = 4.0;
+/// Before the first star, taking no press: with the row's gap, 8 px between
+/// a scrolling title's cut edge and star 1.
+const STARS_LEAD: f32 = 4.0;
+/// The least title the stars leave: about the shortest today's card draws
+/// (124 px, a 260 px cover's with the app menu), set where a card with no
+/// app menu keeps its stars across the small cover's step (a 494 px cover
+/// in flat mode, 498 round), so they never blink off and on as a cover
+/// widens (`the_stars_never_blink_as_a_cover_widens`).
+const STARS_TITLE_FLOOR: f32 = 116.0;
 /// How much closer to the card's edge a button sits than the text: a 16 px
 /// glyph centred in a 28 px button starts 6 px inside it.
 const BUTTON_INSET: f32 = (SMALL_BUTTON - SMALL_ICON) / 2.0;
 
+/// The song the card's heart and stars are for: the playing queue song. One
+/// value for both, so the two can't disagree on whether a song plays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CardSong {
+    pub id: String,
+    pub starred: bool,
+    /// Its stars, 0 for none; `None` while its queue row is not loaded (a
+    /// queue just replaced): the stars draw empty and take no press.
+    pub rating: Option<u8>,
+}
+
 /// What the card draws from.
 pub(crate) struct CoverCardData<'a> {
     pub bar: &'a PlayerBarViewData,
-    /// Whether the playing song is starred (the heart); `None` where no song
-    /// plays (a station, nothing queued), which has nothing to star.
-    pub starred: Option<bool>,
+    /// The playing song (the heart and the stars); `None` where no song
+    /// plays (a station, nothing queued), which has nothing to star or rate.
+    pub song: Option<CardSong>,
     /// The song row's own menu (the strip's song actions, under
     /// `ContextMenuId::CoverCardSong`): whether it is open, and where.
     pub song_menu: (bool, Option<Point>),
@@ -153,10 +180,11 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
         CardRoom::Pane { size, .. } => size,
     };
     let top = data.room.group_top(&body);
+    let stars = stars_fit(&body, data.bar.layout.app_menu);
     let ink = Ink::on(data.surface);
     let rim = Rim::on(data.surface);
     let rows = column![
-        song_row(&data, compact, narrow, m, ink),
+        song_row(&data, compact, narrow, m, stars, ink),
         container(seek_row(data.bar, ink)).padding([0.0, BUTTON_INSET]),
         transport_row(data.bar, slider, narrow, m, ink),
     ]

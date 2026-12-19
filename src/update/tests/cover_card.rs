@@ -1355,9 +1355,10 @@ pub(super) mod card {
     fn the_cards_heart_is_there_only_for_a_song() {
         let _guard = BarGuard::take();
         let mut app = card_app(View::Albums, NOW_PLAYING_BESIDE, true);
-        assert_eq!(app.cover_card_starred(), None, "nothing queued");
+        let starred = |app: &crate::Nokkvi| app.cover_card_song().map(|song| song.starred);
+        assert_eq!(starred(&app), None, "nothing queued");
         app.scrobble.tracked_song_id = Some("song-1".into());
-        assert_eq!(app.cover_card_starred(), Some(false), "a song");
+        assert_eq!(starred(&app), Some(false), "a song");
         app.active_playback =
             crate::state::ActivePlayback::Radio(crate::state::RadioPlaybackState {
                 station: nokkvi_data::types::radio_station::RadioStation {
@@ -1371,11 +1372,7 @@ pub(super) mod card {
                 icy_title: None,
                 icy_url: None,
             });
-        assert_eq!(
-            app.cover_card_starred(),
-            None,
-            "a station, a queue song behind it"
-        );
+        assert_eq!(starred(&app), None, "a station, a queue song behind it");
     }
 
     #[test]

@@ -532,3 +532,29 @@ pub(super) fn card_halo() -> f32 {
     let shadow = card_shadow();
     shadow.blur_radius + shadow.offset.x.abs().max(shadow.offset.y.abs())
 }
+
+/// The width the song row's two text lines get beside the heart, the ≡ where
+/// the card carries the app menu, and the ⋯ (the row's 4 px apart), from
+/// the text's own inset: what the title shows of itself with no stars.
+pub(super) fn song_text_width(body: &Body, app_menu: bool) -> f32 {
+    let rows = Body::rows_width(body.width, body.padding, body.beside());
+    let menu = if app_menu {
+        SMALL_BUTTON + SONG_ROW_GAP
+    } else {
+        0.0
+    };
+    rows - BUTTON_INSET - SMALL_BUTTON - KEBAB_WIDTH - 2.0 * SONG_ROW_GAP - menu
+}
+
+/// Whether the card in `body` has the width for the song's stars in its song
+/// row, left of the heart: the title keeps at least [`STARS_TITLE_FLOOR`].
+/// The card never grows for them, and the small cover, the transport and the
+/// volume never give way to them: they give way first. One answer for the
+/// drawing and its tests.
+pub(super) fn stars_fit(body: &Body, app_menu: bool) -> bool {
+    let stars = crate::widgets::rating_stars::RatingStars::<()>::span(SMALL_ICON, STARS_GAP)
+        + STARS_LEAD
+        + STARS_CLEAR
+        + SONG_ROW_GAP;
+    song_text_width(body, app_menu) - stars >= STARS_TITLE_FLOOR
+}

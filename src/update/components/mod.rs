@@ -196,6 +196,20 @@ impl PaginatedFetch {
 /// Pairs: `(playlist_id, playlist_name)` list + resolved song IDs.
 type PlaylistSongResolveResult = Result<(Vec<(String, String, bool)>, Vec<String>), anyhow::Error>;
 
+/// A press on one of the Now Playing card's stars, resolved
+/// ([`Nokkvi::card_rating_change`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CardRatingChange {
+    /// The song's rating before the press, 0 for none (or where no list
+    /// holds the song any more).
+    pub(crate) current: u32,
+    pub(crate) new: u32,
+    /// The song still plays: the stars fill under the pointer, no toast.
+    pub(crate) plays: bool,
+    /// Its title, for the toast where it no longer plays.
+    pub(crate) name: String,
+}
+
 impl Nokkvi {
     // ── Helper methods for deduplicating component handler patterns ──
 
@@ -1505,6 +1519,68 @@ impl Nokkvi {
             api_task,
             Task::done(toast_msg),
         ])
+    }
+
+    /// The Now Playing card's stars: rate `song_id` (the song the card drew,
+    /// carried in the message) with `star` pressed, by the lists' rule
+    /// ([`Self::card_rating_change`]), through `set_item_rating_task`
+    /// (optimistic, reverted with the error toast on a refusal). While the
+    /// song still plays nothing is toasted or notified: the stars fill under
+    /// the pointer, as in a list. A press that lands after the song changed
+    /// rates the song it was aimed at all the same, and names it in a toast,
+    /// so nothing lands silently.
+    pub(crate) fn handle_rate_from_card(&mut self, song_id: String, star: u8) -> Task<Message> {
+        let Some(change) = self.card_rating_change(&song_id, star) else {
+            debug!("⭐ Card: star {star} on {song_id} rates nothing");
+            return Task::none();
+        };
+        if !change.plays {
+            self.toast_success(format!("⭐ Rated {}: {}/5", change.name, change.new));
+        }
+        self.set_item_rating_task(song_id, ItemKind::Song, change.new as usize, change.current)
+    }
+
+    /// What a press on star `star` of the card that drew `song_id` does: the
+    /// rating read from the playing row where that song still plays (the
+    /// song can be queued twice), else from any queue row or library song
+    /// holding it, else 0 (no list holds it any more); star 0 does nothing.
+    pub(crate) fn card_rating_change(&self, song_id: &str, star: u8) -> Option<CardRatingChange> {
+        if star == 0 {
+            return None;
+        }
+        let playing = self.playing().song().filter(|song| song.song_id == song_id);
+        let queued = playing
+            .and_then(|song| self.queue_row(song))
+            .or_else(|| {
+                self.library
+                    .queue_songs
+                    .iter()
+                    .find(|row| row.id == song_id)
+            })
+            .map(|row| (row.rating, row.title.as_str()));
+        let held = queued.or_else(|| {
+            self.library
+                .songs
+                .iter()
+                .find(|song| song.id == song_id)
+                .map(|song| (song.rating, song.title.as_str()))
+        });
+        let (rating, name) = held.unwrap_or((None, "the song"));
+        let current = rating.unwrap_or(0).min(5);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a toggle of two star counts, each at most 5"
+        )]
+        let new = nokkvi_data::utils::formatters::compute_rating_toggle(
+            current as usize,
+            usize::from(star.min(5)),
+        ) as u32;
+        Some(CardRatingChange {
+            current,
+            new,
+            plays: playing.is_some(),
+            name: name.to_owned(),
+        })
     }
 
     /// Fetch a song's file path from the API and dispatch `ShowInFolder`.

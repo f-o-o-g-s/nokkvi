@@ -216,11 +216,35 @@ fn app_menu_button(bar: &PlayerBarViewData, ink: Ink) -> Element<'static, Player
     menu_button(menu_face(icon, size, color, open), trigger.boxed(), size)
 }
 
+/// The playing song's stars, the heart's size and on its line: as tall as
+/// the song row, so a press anywhere up or down it hits the star there.
+/// Filled in the rating colour with an outline in the small ink, empty the
+/// outline alone (a filled colour alone read quieter than an empty outline
+/// on a light ground).
+fn song_stars(song: &CardSong, m: Metrics, ink: Ink) -> Element<'static, PlayerBarMessage> {
+    widgets::rating_stars::RatingStars::new(
+        song.id.clone(),
+        song.rating,
+        PlayerBarMessage::RateSong,
+    )
+    .glyph(SMALL_ICON, STARS_GAP)
+    .height(m.song_row)
+    .lead(STARS_LEAD)
+    .clear(STARS_CLEAR)
+    .colors(theme::rating_color(), ink.small)
+    .boxed()
+}
+
+/// The song (title, artist · album), its stars and the heart where a song
+/// plays and the card has the width for them ([`stars_fit`]), the ≡ where
+/// the card carries the app menu, and the ⋯. The text stays the row's first
+/// child, so the stars coming or going never rebuild its marquees.
 pub(super) fn song_row(
     data: &CoverCardData<'_>,
     compact: bool,
     narrow: bool,
     m: Metrics,
+    stars: bool,
     ink: Ink,
 ) -> Element<'static, PlayerBarMessage> {
     let bar = data.bar;
@@ -247,16 +271,16 @@ pub(super) fn song_row(
         lines.boxed(),
         bar.radio_name.is_some(),
         data.has_local_path,
-        data.starred.unwrap_or(false),
+        data.song.as_ref().is_some_and(|song| song.starred),
         data.song_menu,
         PlayerBarMessage::StripContextAction,
         PlayerBarMessage::SetOpenMenu,
         Vec::new(),
     );
     // A heart only where a song plays: a station or nothing queued has
-    // nothing to star (`starred` is `None`).
-    let heart: Option<Element<'static, PlayerBarMessage>> = data.starred.map(|starred| {
-        let (icon, color) = if starred {
+    // nothing to star (`song` is `None`).
+    let heart: Option<Element<'static, PlayerBarMessage>> = data.song.as_ref().map(|song| {
+        let (icon, color) = if song.starred {
             ("assets/icons/heart-filled.svg", theme::love_color())
         } else {
             ("assets/icons/heart.svg", ink.small)
@@ -270,15 +294,23 @@ pub(super) fn song_row(
             PlayerBarMessage::StripContextAction(StripContextEntry::ToggleStar),
         )
     });
+    // The stars sit outside the song's menu, beside the heart: a right press
+    // on them opens what one on the heart does.
+    let stars = data
+        .song
+        .as_ref()
+        .filter(|_| stars)
+        .map(|song| song_stars(song, m, ink));
     // Where the bar would carry the app menu (no navigation draws it), the
     // card carries it in the bar's place, or it is out of reach.
     let app_menu = bar.layout.app_menu.then(|| app_menu_button(bar, ink));
     iced::widget::Row::<Element<'static, PlayerBarMessage>>::new()
         .push(lines)
+        .extend(stars)
         .extend(heart)
         .extend(app_menu)
         .push(modes_menu(bar, narrow, data.at_top, ink))
-        .spacing(4)
+        .spacing(SONG_ROW_GAP)
         .align_y(Alignment::Center)
         .height(Length::Fixed(m.song_row))
         .boxed()

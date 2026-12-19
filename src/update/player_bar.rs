@@ -83,6 +83,8 @@ impl Nokkvi {
             PlayerBarMessage::StripContextAction(entry) => {
                 Task::done(Message::StripContextAction(entry))
             }
+            // Handled in place, like `ToggleLyrics`.
+            PlayerBarMessage::RateSong(song_id, star) => self.handle_rate_from_card(song_id, star),
             PlayerBarMessage::ToggleLightMode => Task::done(Message::ToggleLightMode),
             PlayerBarMessage::SetOpenMenu(next) => Task::done(Message::SetOpenMenu(next)),
             // Opened in place, like `ToggleLyrics`: the re-dispatch hop adds

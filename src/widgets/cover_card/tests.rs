@@ -412,6 +412,40 @@ fn a_narrow_cover_keeps_a_margin_each_side() {
 
 /// The card on screen: laid out by the software renderer as the window
 /// lays it out (no GPU needed), and pressed or wheeled.
+/// The stars, once a cover is wide enough for them, stay on every wider
+/// cover: they give way only to width, so they never blink off at the small
+/// cover's step and back on past it (C7). With the app menu on the song row
+/// they give way to the small cover between its step and ~535 px: the small
+/// cover never gives way to them.
+#[test]
+fn the_stars_never_blink_as_a_cover_widens() {
+    let fit = |width: u16| stars_fit(&card_body(CardRoom::Cover(square(f32::from(width)))), false);
+    for mode in [RoundedMode::On, RoundedMode::Off] {
+        let _mode = RoundedModeGuard::set(mode);
+        let first = (260..=900)
+            .find(|&w| fit(w))
+            .expect("the stars fit some cover");
+        for w in first..=900 {
+            assert!(fit(w), "{mode:?}: stars at {first} px but not at {w}");
+        }
+        assert!(!fit(260), "{mode:?}: the narrowest cover has no room");
+    }
+}
+
+/// The owner's card pane (582 x 138) and their narrow window's (788 x 138)
+/// have the stars; the least pane does not.
+#[test]
+fn the_stars_fit_the_owners_panes() {
+    let _mode = RoundedModeGuard::set(RoundedMode::Off);
+    let fits = |pane: Size| {
+        let (room, _) = in_pane(pane);
+        stars_fit(&card_body(room), false)
+    };
+    assert!(fits(Size::new(582.0, 138.0)));
+    assert!(fits(Size::new(788.0, 138.0)));
+    assert!(!fits(PANE_MIN_CARD));
+}
+
 mod on_screen {
     use iced::{
         Event, Point, Rectangle, Size,
@@ -444,6 +478,15 @@ mod on_screen {
         bar.playback_duration = 200;
         bar.playback_position = 20;
         bar
+    }
+
+    /// The playing song, rated three stars, its heart `starred`.
+    fn card_song(starred: bool) -> CardSong {
+        CardSong {
+            id: "song-1".to_owned(),
+            starred,
+            rating: Some(3),
+        }
     }
 
     /// No picture of the playing cover yet: the glyph in its place.
@@ -488,7 +531,7 @@ mod on_screen {
         let mut card = PointerGate::new(
             cover_card(CoverCardData {
                 bar,
-                starred,
+                song: starred.map(card_song),
                 song_menu: (false, None),
                 has_local_path: false,
                 ground,
@@ -652,7 +695,7 @@ mod on_screen {
             let (room, _) = in_pane(pane);
             let card = cover_card(CoverCardData {
                 bar: &bar,
-                starred: Some(false),
+                song: Some(card_song(false)),
                 song_menu: (false, None),
                 has_local_path: false,
                 ground: CardGround::Theme,
@@ -764,6 +807,124 @@ mod on_screen {
         assert_eq!(stars(&sent), 1, "{sent:?}");
         let sent = card_events(&renderer, &sample_data(), None, cover, true, &click(), at);
         assert_eq!(stars(&sent), 0, "{sent:?}");
+    }
+
+    /// Star `n`'s centre on the full card over `cover`: left of the heart,
+    /// on its line.
+    fn star_spot(cover: Size, n: u8) -> Point {
+        let heart = heart_spot(cover);
+        let span = crate::widgets::rating_stars::RatingStars::<()>::span(SMALL_ICON, STARS_GAP);
+        let span_right = heart.x - SMALL_BUTTON / 2.0 - SONG_ROW_GAP - STARS_CLEAR;
+        let pitch = SMALL_ICON + STARS_GAP;
+        Point::new(
+            span_right - span + f32::from(n - 1) * pitch + SMALL_ICON / 2.0,
+            heart.y,
+        )
+    }
+
+    fn rated(sent: &[PlayerBarMessage]) -> Vec<(String, u8)> {
+        sent.iter()
+            .filter_map(|message| match message {
+                PlayerBarMessage::RateSong(id, star) => Some((id.clone(), *star)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A press on a star rates the song the card drew, that star; the
+    /// card's other presses still reach their buttons.
+    #[tokio::test]
+    async fn a_star_rates_the_song_the_card_drew() {
+        let renderer = software_renderer().await;
+        let cover = Size::new(712.0, 712.0);
+        for n in 1..=5 {
+            let sent = card_events(
+                &renderer,
+                &playing_bar(),
+                Some(false),
+                cover,
+                true,
+                &click(),
+                star_spot(cover, n),
+            );
+            assert_eq!(rated(&sent), vec![("song-1".to_owned(), n)], "star {n}");
+            assert_eq!(stars(&sent), 0, "no love from star {n}");
+        }
+    }
+
+    /// The 8 px past star 5 take no press: a slip off it never loves the
+    /// song (a love rates it five). The heart beyond still does.
+    #[tokio::test]
+    async fn the_stars_leave_the_heart_clear() {
+        let renderer = software_renderer().await;
+        let cover = Size::new(712.0, 712.0);
+        let five = star_spot(cover, 5);
+        let heart = heart_spot(cover);
+        let gap_left = five.x + SMALL_ICON / 2.0;
+        let gap_right = heart.x - SMALL_BUTTON / 2.0;
+        assert!(gap_right - gap_left >= 8.0, "{gap_left}..{gap_right}");
+        let slip = Point::new(gap_left + 3.0, five.y);
+        let sent = card_events(
+            &renderer,
+            &playing_bar(),
+            Some(false),
+            cover,
+            true,
+            &click(),
+            slip,
+        );
+        assert!(rated(&sent).is_empty() && stars(&sent) == 0, "{sent:?}");
+    }
+
+    /// The wheel on the stars sets the volume, as anywhere on the card; a
+    /// right press on them rates nothing (it opens the card's menu, as one
+    /// on the heart does).
+    #[tokio::test]
+    async fn the_wheel_and_the_right_button_pass_over_the_stars() {
+        let renderer = software_renderer().await;
+        let cover = Size::new(712.0, 712.0);
+        let at = star_spot(cover, 3);
+        let step =
+            crate::widgets::volume_slider::wheel_step(mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 });
+        assert_eq!(
+            volume_steps(&wheel_at(&renderer, cover, true, at)),
+            vec![step]
+        );
+        let right = [
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Right)),
+        ];
+        let sent = card_events(
+            &renderer,
+            &playing_bar(),
+            Some(false),
+            cover,
+            true,
+            &right,
+            at,
+        );
+        assert!(rated(&sent).is_empty(), "{sent:?}");
+    }
+
+    /// No stars without a song (a station, nothing queued), and none on a
+    /// hidden card.
+    #[tokio::test]
+    async fn the_stars_rate_only_a_shown_songs_card() {
+        let renderer = software_renderer().await;
+        let cover = Size::new(712.0, 712.0);
+        let at = star_spot(cover, 4);
+        let sent = card_events(&renderer, &sample_data(), None, cover, true, &click(), at);
+        assert!(rated(&sent).is_empty(), "no song: {sent:?}");
+        let sent = card_events(
+            &renderer,
+            &playing_bar(),
+            Some(false),
+            cover,
+            false,
+            &click(),
+            at,
+        );
+        assert!(rated(&sent).is_empty(), "hidden: {sent:?}");
     }
 
     /// A hidden card is inert (its layer's `PointerGate`): the wheel over

@@ -1298,12 +1298,19 @@ impl Nokkvi {
             .boxed()
     }
 
-    /// The card's heart: the playing song's star, `None` with no song
-    /// playing (a station, nothing queued), where the card draws none.
-    pub(crate) fn cover_card_starred(&self) -> Option<bool> {
-        self.playing()
-            .song()
-            .map(|_| self.is_current_track_starred())
+    /// The card's heart and stars: the playing song, its star and its
+    /// rating, read off its queue row; `None` with no song playing (a
+    /// station, nothing queued), where the card draws neither. A song whose
+    /// row is not loaded yet has no rating (`None`): its stars draw empty
+    /// and take no press.
+    pub(crate) fn cover_card_song(&self) -> Option<crate::widgets::cover_card::CardSong> {
+        let song = self.playing().song()?;
+        let row = self.queue_row(song);
+        Some(crate::widgets::cover_card::CardSong {
+            id: song.song_id.to_owned(),
+            starred: row.is_some_and(|row| row.starred),
+            rating: row.map(|row| u8::try_from(row.rating.unwrap_or(0).min(5)).unwrap_or(5)),
+        })
     }
 
     /// The Now Playing card at `site`, fitted to its room
@@ -1324,7 +1331,7 @@ impl Nokkvi {
         };
         cover_card::cover_card(CoverCardData {
             bar,
-            starred: self.cover_card_starred(),
+            song: self.cover_card_song(),
             song_menu: crate::widgets::context_menu::open_state_for(
                 self.open_menu.as_ref(),
                 &crate::app_message::ContextMenuId::CoverCardSong,
