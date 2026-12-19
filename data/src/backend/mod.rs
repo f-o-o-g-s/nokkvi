@@ -38,7 +38,8 @@ pub trait Ratable {
     fn display_label(&self) -> String;
 }
 
-/// Update starred status for the first matching entity in a slice.
+/// Update starred status for every matching entity in a slice: a queue can
+/// hold the same song more than once, and each copy shows its heart.
 /// Returns true if an entity was found and updated.
 pub fn update_starred_in_list<T: Starable>(
     items: &mut [T],
@@ -46,42 +47,41 @@ pub fn update_starred_in_list<T: Starable>(
     starred: bool,
     entity_type: &str,
 ) -> bool {
-    for item in items.iter_mut() {
-        if item.entity_id() == id {
-            item.set_starred(starred);
-            tracing::debug!(
-                "✅ Updated local {}: {} starred={}",
-                entity_type,
-                item.display_label(),
-                starred
-            );
-            return true;
-        }
+    let mut found = false;
+    for item in items.iter_mut().filter(|item| item.entity_id() == id) {
+        item.set_starred(starred);
+        tracing::debug!(
+            "✅ Updated local {}: {} starred={}",
+            entity_type,
+            item.display_label(),
+            starred
+        );
+        found = true;
     }
-    false
+    found
 }
 
-/// Update rating for the first matching entity in a slice.
-/// Returns true if an entity was found and updated.
+/// Update rating for every matching entity in a slice (a song queued twice
+/// shows its stars on both rows). Returns true if an entity was found and
+/// updated.
 pub fn update_rating_in_list<T: Ratable>(
     items: &mut [T],
     id: &str,
     rating: Option<u32>,
     entity_type: &str,
 ) -> bool {
-    for item in items.iter_mut() {
-        if item.entity_id() == id {
-            item.set_rating(rating);
-            tracing::debug!(
-                "✅ Updated {}: {} rating={:?}",
-                entity_type,
-                item.display_label(),
-                rating
-            );
-            return true;
-        }
+    let mut found = false;
+    for item in items.iter_mut().filter(|item| item.entity_id() == id) {
+        item.set_rating(rating);
+        tracing::debug!(
+            "✅ Updated {}: {} rating={:?}",
+            entity_type,
+            item.display_label(),
+            rating
+        );
+        found = true;
     }
-    false
+    found
 }
 
 /// Trait for entities whose play count can be incremented.
@@ -92,27 +92,27 @@ pub trait PlayCountable {
     fn display_label(&self) -> String;
 }
 
-/// Bump the play count of the first matching entity in a slice by 1.
-/// `None` becomes `Some(1)`. Returns true if an entity was found.
+/// Bump the play count of every matching entity in a slice by 1 (each copy
+/// of a song queued twice is the same song). `None` becomes `Some(1)`.
+/// Returns true if an entity was found.
 pub fn increment_play_count_in_list<T: PlayCountable>(
     items: &mut [T],
     id: &str,
     entity_type: &str,
 ) -> bool {
-    for item in items.iter_mut() {
-        if item.entity_id() == id {
-            let next = item.play_count().unwrap_or(0).saturating_add(1);
-            item.set_play_count(Some(next));
-            tracing::debug!(
-                "✅ Bumped {}: {} play_count={}",
-                entity_type,
-                item.display_label(),
-                next
-            );
-            return true;
-        }
+    let mut found = false;
+    for item in items.iter_mut().filter(|item| item.entity_id() == id) {
+        let next = item.play_count().unwrap_or(0).saturating_add(1);
+        item.set_play_count(Some(next));
+        tracing::debug!(
+            "✅ Bumped {}: {} play_count={}",
+            entity_type,
+            item.display_label(),
+            next
+        );
+        found = true;
     }
-    false
+    found
 }
 
 /// Flatten a participants map (role → artist list) into sorted display pairs.
@@ -166,5 +166,102 @@ fn titlecase_role(s: &str) -> String {
             format!("{upper}{}", chars.collect::<String>())
         }
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A row in a list: the same song can sit in a queue twice.
+    #[derive(Debug, Default)]
+    struct Row {
+        id: &'static str,
+        starred: bool,
+        rating: Option<u32>,
+        plays: Option<u32>,
+    }
+
+    impl Starable for Row {
+        fn entity_id(&self) -> &str {
+            self.id
+        }
+        fn set_starred(&mut self, starred: bool) {
+            self.starred = starred;
+        }
+        fn display_label(&self) -> String {
+            self.id.to_owned()
+        }
+    }
+
+    impl Ratable for Row {
+        fn entity_id(&self) -> &str {
+            self.id
+        }
+        fn set_rating(&mut self, rating: Option<u32>) {
+            self.rating = rating;
+        }
+        fn display_label(&self) -> String {
+            self.id.to_owned()
+        }
+    }
+
+    impl PlayCountable for Row {
+        fn entity_id(&self) -> &str {
+            self.id
+        }
+        fn play_count(&self) -> Option<u32> {
+            self.plays
+        }
+        fn set_play_count(&mut self, count: Option<u32>) {
+            self.plays = count;
+        }
+        fn display_label(&self) -> String {
+            self.id.to_owned()
+        }
+    }
+
+    /// The song `a` queued twice, `b` between the copies.
+    fn rows() -> Vec<Row> {
+        ["a", "b", "a"]
+            .into_iter()
+            .map(|id| Row {
+                id,
+                ..Row::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_rating_reaches_every_copy_of_the_song() {
+        let mut rows = rows();
+        assert!(update_rating_in_list(&mut rows, "a", Some(4), "test"));
+        let ratings: Vec<_> = rows.iter().map(|row| row.rating).collect();
+        assert_eq!(ratings, [Some(4), None, Some(4)]);
+    }
+
+    #[test]
+    fn a_star_reaches_every_copy_of_the_song() {
+        let mut rows = rows();
+        assert!(update_starred_in_list(&mut rows, "a", true, "test"));
+        let starred: Vec<_> = rows.iter().map(|row| row.starred).collect();
+        assert_eq!(starred, [true, false, true]);
+    }
+
+    #[test]
+    fn a_play_reaches_every_copy_of_the_song() {
+        let mut rows = rows();
+        assert!(increment_play_count_in_list(&mut rows, "a", "test"));
+        let plays: Vec<_> = rows.iter().map(|row| row.plays).collect();
+        assert_eq!(plays, [Some(1), None, Some(1)]);
+    }
+
+    #[test]
+    fn a_missing_song_changes_nothing() {
+        let mut rows = rows();
+        assert!(!update_rating_in_list(&mut rows, "c", Some(2), "test"));
+        assert!(!update_starred_in_list(&mut rows, "c", true, "test"));
+        assert!(!increment_play_count_in_list(&mut rows, "c", "test"));
+        assert!(rows.iter().all(|row| row.rating.is_none() && !row.starred));
     }
 }
