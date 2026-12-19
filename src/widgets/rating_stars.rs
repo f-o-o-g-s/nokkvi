@@ -1,7 +1,7 @@
 //! Five stars for one song, on the Now Playing card: a press on star N rates
 //! the song N, or one less where its rating already ends on N
 //! (`compute_rating_toggle`, what every list does); the pointer on star N
-//! lights stars 1..=N.
+//! previews what a press there sets.
 //!
 //! The hover lives in the widget's own tree state, so moving over the stars
 //! sends no message ([`State`]):
@@ -12,7 +12,7 @@
 //!   rating arrives (the optimistic update is a later message), so the old
 //!   rating never flashes in between, and then the rating; no preview comes
 //!   back until the pointer reaches another star or leaves (taking star 3
-//!   off, a pixel's move on it lit three pale stars, as if undone);
+//!   off, a pixel's move on it previewed taking it off again);
 //! - for [`SONG_CHANGE_GRACE`] after the song they show changes a press
 //!   rates nothing, so a click aimed at the last song never rates the next
 //!   one;
@@ -21,10 +21,13 @@
 //! - a left press or a touch acts, and is captured, at the press; the wheel
 //!   and the right button pass through (the card's volume and menu).
 //!
-//! A preview is drawn in a lighter fill than a rating ([`PREVIEW_ALPHA`]), so
-//! the pointer passing over the stars never reads as a saved rating; on the
-//! star the rating already ends on, the preview is that rating, drawn whole.
-//! A press's held result is drawn whole too: it is the rating on its way.
+//! A preview draws lighter ([`PREVIEW_ALPHA`]) only the stars a press there
+//! would change, the ones it adds or takes off; those it leaves alone stay
+//! whole. So rated 3 with the pointer on 5, three whole and two lighter; on
+//! 3 from 5, the same; on the star the rating ends on, that one star (a
+//! press takes it off). The pointer passing over never hides the rating in
+//! force or reads as a saved one. A press's held result is drawn whole: it
+//! is the rating on its way.
 //!
 //! The hit areas fill the gaps between the stars and the widget's height;
 //! [`RatingStars::lead`] px before the first star and
@@ -51,8 +54,8 @@ use nokkvi_data::utils::formatters::compute_rating_toggle;
 /// How long after the song changes a press on the stars rates nothing.
 pub(crate) const SONG_CHANGE_GRACE: Duration = Duration::from_millis(300);
 
-/// A previewed star's fill, as a share of a rated star's: lighter, so a
-/// preview never passes for a saved rating.
+/// The fill of a star a press would add or take off, as a share of a rated
+/// star's: lighter, so a preview never passes for a saved rating.
 pub(crate) const PREVIEW_ALPHA: f32 = 0.55;
 
 const FILLED_SVG: &str = "assets/icons/star-filled.svg";
@@ -233,11 +236,7 @@ impl State {
         if !settled {
             return None;
         }
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "a toggle of two star counts is one of them or one less"
-        )]
-        let shows = compute_rating_toggle(usize::from(current), usize::from(star)) as u8;
+        let shows = toggle(current, star);
         self.held = Some(Held {
             star,
             shows: Some(shows),
@@ -246,32 +245,62 @@ impl State {
         Some(shows)
     }
 
-    /// The stars lit: a held press's result until its rating lands, else the
-    /// preview's, else the rating; the first two only while the pointer is
-    /// over the stars.
-    #[cfg(test)]
-    fn lit(&self, rating: Option<u8>, over: bool) -> u8 {
-        self.shown(rating, over).0
-    }
-
-    /// [`Self::lit`], and whether that is a preview (drawn lighter): not on
-    /// the star the rating ends on, where the preview is the rating.
-    fn shown(&self, rating: Option<u8>, over: bool) -> (u8, bool) {
-        let rated = rating.unwrap_or(0);
-        match (over, self.held, self.hover) {
+    /// What the stars draw: a held press's result until its rating lands,
+    /// else the preview's, else the rating; the first two only while the
+    /// pointer is over the stars.
+    fn shown(&self, rating: Option<u8>, over: bool) -> Lit {
+        match (over, self.held, self.hover, rating) {
             (
                 true,
                 Some(Held {
                     shows: Some(shows), ..
                 }),
                 _,
-            ) => (shows, false),
-            (true, None, Some(star)) => (star, rating != Some(star)),
-            // Off the stars, with no preview, or on the pressed star once
-            // its rating landed: the rating in force.
-            (false, _, _) | (true, Some(Held { shows: None, .. }), _) | (true, None, None) => {
-                (rated, false)
+                _,
+            ) => Lit::whole(shows),
+            // Lighter only where a press would change a star: the stars
+            // it leaves alone stay whole.
+            (true, None, Some(star), Some(rated)) => {
+                let after = toggle(rated, star);
+                Lit {
+                    solid: rated.min(after),
+                    lit: rated.max(after),
+                }
             }
+            // Off the stars, with no preview, an unloaded row, or on the
+            // pressed star once its rating landed: the rating in force.
+            (false, _, _, _)
+            | (true, Some(Held { shows: None, .. }), _, _)
+            | (true, None, None, _)
+            | (true, None, Some(_), None) => Lit::whole(rating.unwrap_or(0)),
+        }
+    }
+}
+
+/// What a press on `star` sets a song rated `rated` to: the star, or one
+/// less where the rating ends on it (`compute_rating_toggle`).
+fn toggle(rated: u8, star: u8) -> u8 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a toggle of two star counts is one of them or one less"
+    )]
+    let stars = compute_rating_toggle(usize::from(rated), usize::from(star)) as u8;
+    stars
+}
+
+/// What the stars draw: stars `1..=solid` whole, then up to `lit` lighter
+/// ([`PREVIEW_ALPHA`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Lit {
+    solid: u8,
+    lit: u8,
+}
+
+impl Lit {
+    const fn whole(stars: u8) -> Self {
+        Self {
+            solid: stars,
+            lit: stars,
         }
     }
 }
@@ -391,7 +420,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for RatingStars<M> {
     ) {
         let bounds = layout.bounds();
         let state = tree.state.downcast_ref::<State>();
-        let (lit, preview) = state.shown(self.rating, cursor.is_over(bounds));
+        let Lit { solid, lit } = state.shown(self.rating, cursor.is_over(bounds));
         let top = bounds.y + (bounds.height - self.glyph) / 2.0;
         // The svg renderer tints with the colour's RGB alone: a lighter fill
         // goes through the opacity.
@@ -401,7 +430,6 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for RatingStars<M> {
             rotation: Radians(0.0),
             opacity,
         };
-        let fill_opacity = if preview { PREVIEW_ALPHA } else { 1.0 };
         for star in 1..=5u8 {
             let glyph = Rectangle {
                 x: bounds.x + self.lead + f32::from(star - 1) * (self.glyph + self.gap),
@@ -410,7 +438,8 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for RatingStars<M> {
                 height: self.glyph,
             };
             if star <= lit {
-                renderer.draw_svg(svg(&self.filled, self.fill, fill_opacity), glyph, bounds);
+                let opacity = if star <= solid { 1.0 } else { PREVIEW_ALPHA };
+                renderer.draw_svg(svg(&self.filled, self.fill, opacity), glyph, bounds);
             }
             renderer.draw_svg(svg(&self.outline, self.ink, 1.0), glyph, bounds);
         }
@@ -420,6 +449,20 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for RatingStars<M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl State {
+        /// The last star drawn at all, whole or lighter.
+        fn lit(&self, rating: Option<u8>, over: bool) -> u8 {
+            self.shown(rating, over).lit
+        }
+
+        /// `(solid, lit)`: stars `1..=solid` drawn whole, the rest up to
+        /// `lit` lighter.
+        fn drawn(&self, rating: Option<u8>, over: bool) -> (u8, u8) {
+            let Lit { solid, lit } = self.shown(rating, over);
+            (solid, lit)
+        }
+    }
 
     fn state_on(song: &str, rating: Option<u8>, at: Instant) -> State {
         let mut state = State::default();
@@ -434,12 +477,12 @@ mod tests {
     #[test]
     fn the_pointer_on_a_star_lights_it_and_those_before_it() {
         let start = Instant::now();
-        let mut state = state_on("a", Some(3), start);
-        assert_eq!(state.lit(Some(3), true), 3);
+        let mut state = state_on("a", Some(0), start);
+        assert_eq!(state.lit(Some(0), true), 0);
         assert!(state.moved(Some(5)));
-        assert_eq!(state.lit(Some(3), true), 5);
+        assert_eq!(state.lit(Some(0), true), 5);
         assert!(state.moved(Some(1)));
-        assert_eq!(state.lit(Some(3), true), 1);
+        assert_eq!(state.lit(Some(0), true), 1);
         assert!(!state.moved(Some(1)), "the same star changes nothing");
     }
 
@@ -452,13 +495,6 @@ mod tests {
             3,
             "a hidden card draws the rating"
         );
-    }
-
-    #[test]
-    fn the_star_the_rating_ends_on_shows_the_rating() {
-        let mut state = state_on("a", Some(4), Instant::now());
-        state.moved(Some(4));
-        assert_eq!(state.lit(Some(4), true), 4);
     }
 
     #[test]
@@ -508,16 +544,16 @@ mod tests {
             "a pixel's move on the pressed star previews nothing"
         );
         assert_eq!(
-            state.shown(Some(2), true),
-            (2, false),
+            state.drawn(Some(2), true),
+            (2, 2),
             "not three pale stars, as if the click were undone"
         );
         assert!(state.moved(Some(4)), "another star previews again");
-        assert_eq!(state.shown(Some(2), true), (4, true));
+        assert_eq!(state.drawn(Some(2), true), (2, 4));
         assert!(state.moved(Some(3)));
         assert_eq!(
-            state.shown(Some(2), true),
-            (3, true),
+            state.drawn(Some(2), true),
+            (2, 3),
             "back on the pressed star after another, it previews"
         );
     }
@@ -528,7 +564,8 @@ mod tests {
         let mut state = state_on("a", Some(3), start);
         state.pressed(5, Some(3), settled(start));
         assert!(state.moved(Some(2)));
-        assert_eq!(state.shown(Some(3), true), (2, true));
+        // Against the rating in force until the press's lands.
+        assert_eq!(state.drawn(Some(3), true), (2, 3));
     }
 
     #[test]
@@ -540,11 +577,7 @@ mod tests {
         state.follow("a", Some(2), settled(start));
         state.follow("a", Some(3), settled(start));
         assert!(!state.moved(Some(3)));
-        assert_eq!(
-            state.shown(Some(3), true),
-            (3, false),
-            "the rating in force"
-        );
+        assert_eq!(state.drawn(Some(3), true), (3, 3), "the rating in force");
     }
 
     #[test]
@@ -554,7 +587,7 @@ mod tests {
         state.pressed(3, Some(3), settled(start));
         state.follow("a", Some(2), settled(start));
         assert_eq!(state.pressed(3, Some(2), settled(start)), Some(3));
-        assert_eq!(state.shown(Some(2), true), (3, false));
+        assert_eq!(state.drawn(Some(2), true), (3, 3));
     }
 
     #[test]
@@ -610,21 +643,69 @@ mod tests {
     fn a_preview_is_drawn_lighter_than_a_rating() {
         let start = Instant::now();
         let mut state = state_on("a", Some(3), start);
-        assert_eq!(state.shown(Some(3), true), (3, false), "the rating");
+        assert_eq!(state.drawn(Some(3), true), (3, 3), "the rating");
         state.moved(Some(5));
-        assert_eq!(state.shown(Some(3), true), (5, true));
+        assert_eq!(state.drawn(Some(3), true), (3, 5));
         state.moved(Some(3));
         assert_eq!(
-            state.shown(Some(3), true),
-            (3, false),
-            "the star the rating ends on is the rating"
+            state.drawn(Some(3), true),
+            (2, 3),
+            "on the star the rating ends on, that star: a press takes it off"
         );
         state.pressed(3, Some(3), settled(start));
         assert_eq!(
-            state.shown(Some(3), true),
-            (2, false),
+            state.drawn(Some(3), true),
+            (2, 2),
             "a press's result is the rating on its way"
         );
+    }
+
+    /// S4: lighter means "a press here changes this star". The stars a press
+    /// would leave alone stay whole; the ones it would add or take off are
+    /// lighter.
+    #[test]
+    fn only_the_stars_a_press_would_change_are_lighter() {
+        let start = Instant::now();
+        // (rating, pointer on) -> (whole, last drawn)
+        let cases = [
+            ((0, 2), (0, 2)),
+            ((0, 3), (0, 3)),
+            ((0, 5), (0, 5)),
+            ((3, 2), (2, 3)),
+            ((3, 3), (2, 3)),
+            ((3, 5), (3, 5)),
+            ((5, 2), (2, 5)),
+            ((5, 3), (3, 5)),
+            ((5, 5), (4, 5)),
+        ];
+        for ((rating, on), want) in cases {
+            let mut state = state_on("a", Some(rating), start);
+            state.moved(Some(on));
+            assert_eq!(
+                state.drawn(Some(rating), true),
+                want,
+                "rated {rating}, the pointer on star {on}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_press_and_its_rest_are_whole() {
+        let start = Instant::now();
+        let mut state = state_on("a", Some(5), start);
+        state.moved(Some(3));
+        state.pressed(3, Some(5), settled(start));
+        assert_eq!(state.drawn(Some(5), true), (3, 3), "the result on its way");
+        state.follow("a", Some(3), settled(start));
+        assert!(!state.moved(Some(3)));
+        assert_eq!(state.drawn(Some(3), true), (3, 3), "at rest on it");
+    }
+
+    #[test]
+    fn an_unloaded_row_draws_no_preview() {
+        let mut state = state_on("a", Some(3), Instant::now());
+        state.moved(Some(5));
+        assert_eq!(state.drawn(None, true), (0, 0));
     }
 
     #[test]
