@@ -1,28 +1,30 @@
 //! What the card is drawn on and in: its ground (Tinted, Frosted, Theme),
-//! its ink, rim and shadows, the ground's layers and the small cover.
+//! its ink, rim and shadows, the ground's layers, and the small cover every
+//! surface draws.
 
 use super::*;
 
 /// What the card is drawn on. A cover's ground fades in over the Theme
-/// ground when it arrives (`shown`, 0..=1).
-#[derive(Debug, Clone)]
+/// ground when it arrives (Tinted's by `shown`, 0..=1).
+#[derive(Debug, Clone, Copy)]
 pub(crate) enum CardGround {
     /// One colour from the cover.
     Tinted { color: Color, shown: f32 },
-    /// The cover itself, blurred; its sharp twin is drawn beside the rows (or
-    /// above them in a stacked pane).
-    Frosted(Box<FrostedCover>),
+    /// The cover itself, blurred ([`CardCover`]'s grounds).
+    Frosted,
     /// The theme's raised surface.
     Theme,
 }
 
-/// The cover a Frosted card draws, as its ground and as its small cover.
+/// The playing cover as the card draws it: small and sharp beside the rows
+/// (above them in a stacked pane) on every surface, and blurred as Frosted's
+/// ground.
 #[derive(Debug, Clone)]
-pub(crate) struct FrostedCover {
+pub(crate) struct CardCover {
     /// The cover before it, while `over` fades in on top.
     pub under: Option<CardPictures>,
-    /// `None` while the cover is on its way, or where there is none: the
-    /// Theme ground and a glyph in the small cover's place.
+    /// `None` while the cover is on its way, or where there is none: a glyph
+    /// in the small cover's place, and the Theme ground on Frosted.
     pub over: Option<CardPictures>,
     /// How far `over` has faded in, 0..=1.
     pub shown: f32,
@@ -30,9 +32,9 @@ pub(crate) struct FrostedCover {
     pub station: bool,
 }
 
-impl FrostedCover {
+impl CardCover {
     /// How much of `under` is drawn: all of it under a cover fading in (two
-    /// half-drawn pictures would let the Theme ground through), and fading
+    /// half-drawn pictures would let what is behind them through), and fading
     /// out where no cover follows it.
     pub(super) fn under_shown(&self) -> f32 {
         if self.over.is_some() {
@@ -43,8 +45,8 @@ impl FrostedCover {
     }
 
     /// The two pictures drawn and how much of each: the cover before, then
-    /// the one fading in over it. The ground and the small cover both draw
-    /// these, so the two fade as one.
+    /// the one fading in over it. Frosted's ground and the small cover both
+    /// draw these, so the two fade as one.
     fn layers(&self) -> [(Option<&CardPictures>, f32); 2] {
         [
             (self.under.as_ref(), self.under_shown()),
@@ -142,15 +144,26 @@ pub(super) struct Rim {
 }
 
 impl Rim {
-    /// On Frosted it is glass over a picture, so it is stronger, and it
-    /// follows the text's lightness, as the ground does.
+    /// The card's own on `surface`; Frosted is a picture.
     pub(super) fn on(surface: CoverCardSurface) -> Self {
-        let (dark_ground, edge, top) = match surface {
+        match surface {
             CoverCardSurface::Tinted | CoverCardSurface::Theme => {
-                (!theme::is_light_mode(), 0.10, 0.16)
+                Self::new(!theme::is_light_mode(), 0.10, 0.16)
             }
-            CoverCardSurface::Frosted => (cover_frost::ink_is_light(theme::fg0()), 0.16, 0.34),
-        };
+            CoverCardSurface::Frosted => Self::on_picture(),
+        }
+    }
+
+    /// Around a picture, Frosted's ground or the small cover on any surface:
+    /// glass over it, so it is stronger, and it follows the text's lightness,
+    /// as Frosted's ground does.
+    pub(super) fn on_picture() -> Self {
+        Self::new(cover_frost::ink_is_light(theme::fg0()), 0.16, 0.34)
+    }
+
+    /// White at `edge` and `top` on a dark ground, else a dark edge under a
+    /// white highlight.
+    fn new(dark_ground: bool, edge: f32, top: f32) -> Self {
         if dark_ground {
             Self {
                 edge: faded(Color::WHITE, edge),
@@ -269,19 +282,20 @@ fn faded(color: Color, shown: f32) -> Color {
 /// (a `Stack` matches its children's state by position, so the content on
 /// top keeps its marquee and a drag of its slider as the ground changes):
 /// the Theme ground with the shadow, then the cover's colour faded in by
-/// `shown`, or the frosted cover over the one before it (or placeholders),
+/// `shown`, or `cover` frosted over the one before it (or placeholders),
 /// then the rim.
 pub(super) fn ground_layers<'a>(
-    ground: &CardGround,
+    ground: CardGround,
+    cover: &CardCover,
     size: Size,
     rim: Rim,
 ) -> [Element<'a, PlayerBarMessage>; GROUND_LAYERS] {
     let (under, over) = match ground {
         CardGround::Tinted { color, shown } => (
-            solid_layer(size, faded(*color, *shown), false),
+            solid_layer(size, faded(color, shown), false),
             Space::new().boxed(),
         ),
-        CardGround::Frosted(cover) => {
+        CardGround::Frosted => {
             let [under, over] = cover.layers().map(|(pictures, shown)| {
                 picture_layer(pictures.map(|p| p.ground.clone()), size, radius(), shown)
             });
@@ -304,23 +318,15 @@ const GROUND_LAYERS: usize = 4;
 /// glyph that stands in for a missing picture, the pictures as the ground
 /// fades them, and the rim. Each is a layer of its own: iced draws a layer's
 /// boxes before its pictures, so a rim on the picture's own layer would hide
-/// under it.
-pub(super) fn small_cover<'a>(
-    side: f32,
-    ground: &CardGround,
-    rim: Rim,
-) -> Element<'a, PlayerBarMessage> {
+/// under it. The same on every surface.
+pub(super) fn small_cover<'a>(side: f32, cover: &CardCover) -> Element<'a, PlayerBarMessage> {
     let size = Size::new(side, side);
-    let frosted = match ground {
-        CardGround::Frosted(cover) => Some(cover.as_ref()),
-        CardGround::Tinted { .. } | CardGround::Theme => None,
-    };
-    let glyph = if frosted.is_some_and(|cover| cover.station) {
+    let glyph = if cover.station {
         "assets/icons/radio-tower.svg"
     } else {
         "assets/icons/disc-3.svg"
     };
-    let glyph_color = faded(theme::fg4(), frosted.map_or(1.0, FrostedCover::glyph_shown));
+    let glyph_color = faded(theme::fg4(), cover.glyph_shown());
     let base = container(svg_icon(glyph, side * TILE_GLYPH, glyph_color))
         .center_x(Length::Fixed(side))
         .center_y(Length::Fixed(side))
@@ -333,17 +339,14 @@ pub(super) fn small_cover<'a>(
             shadow: tile_shadow(),
             ..Default::default()
         });
-    let [under, over] =
-        frosted
-            .map_or([(None, 0.0); 2], FrostedCover::layers)
-            .map(|(pictures, shown)| {
-                picture_layer(pictures.map(|p| p.tile.clone()), size, tile_radius(), shown)
-            });
+    let [under, over] = cover.layers().map(|(pictures, shown)| {
+        picture_layer(pictures.map(|p| p.tile.clone()), size, tile_radius(), shown)
+    });
     Stack::with_children([
         base.boxed(),
         under,
         over,
-        rim_layer(size, tile_radius(), rim),
+        rim_layer(size, tile_radius(), Rim::on_picture()),
     ])
     .width(Length::Fixed(side))
     .height(Length::Fixed(side))

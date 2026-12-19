@@ -129,7 +129,7 @@ impl Nokkvi {
     /// their own clock, so a paused or stopped visualizer freezes once the
     /// bars have fallen), Theater Mode's chrome slides or is due to flip, the
     /// lifted player bar or Now Playing card slides or is due to flip, the
-    /// card's ground fades in, the Harbour scene shows with the music playing or a present user (its sea
+    /// card's tint or cover fades in, the Harbour scene shows with the music playing or a present user (its sea
     /// breathes while paused, until the window loses focus or sits a minute
     /// without input), a lyrics glide or dissolve is in flight, or the lyrics
     /// column has a jump still to land (a paused seek). Everything else

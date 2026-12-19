@@ -1,6 +1,7 @@
-//! The pictures of the Now Playing card's Frosted surface, made off the UI
-//! thread from the playing cover (`update/cover_card.rs` asks for them,
-//! `cover_card/` draws them).
+//! The Now Playing card's two pictures of the playing cover, made off the UI
+//! thread (`update/cover_card.rs` asks for them, `cover_card/` draws them):
+//! the small sharp cover every Card Surface shows ([`tile`]), and Frosted's
+//! ground ([`ground`]).
 //!
 //! The ground is the WHOLE cover squeezed to the card's shape, blurred and
 //! then dimmed only as far as the card's small text needs. Squeezing puts
@@ -90,9 +91,9 @@ const LEAST_KEPT_RAISED: f32 = 0.25;
 /// The two pictures of one cover.
 #[derive(Debug, Clone)]
 pub struct CardPictures {
-    /// The frosted cover, the card's ground.
+    /// The frosted cover, the card's ground on Frosted.
     pub ground: Handle,
-    /// The sharp cover, small.
+    /// The sharp cover, small, on every surface.
     pub tile: Handle,
 }
 

@@ -58,9 +58,9 @@ fn the_side_margin_and_the_gutter_follow_the_cover() {
     assert_eq!(card_margin(300.0), 16.0);
     assert_eq!(card_margin(600.0), 24.0);
     assert_eq!(card_margin(1200.0), 32.0);
-    assert_eq!(card_gutter(square(300.0), TINTED), 16.0);
-    assert!((card_gutter(square(712.0), TINTED) - 35.6).abs() < 0.01);
-    assert_eq!(card_gutter(square(1200.0), TINTED), 40.0);
+    assert_eq!(card_gutter(square(300.0)), 16.0);
+    assert!((card_gutter(square(712.0)) - 35.6).abs() < 0.01);
+    assert_eq!(card_gutter(square(1200.0)), 40.0);
 }
 
 /// A strip of a cover along the window's bottom (1587 x 160 on the
@@ -71,9 +71,9 @@ fn the_side_margin_and_the_gutter_follow_the_cover() {
 fn a_short_wide_cover_takes_the_compact_card_with_tighter_gutters() {
     let strip = Rectangle::new(Point::new(0.0, 552.0), Size::new(1587.0, 160.0));
     assert!(card_fits(strip.size()));
-    assert_eq!(card_size(strip.size(), TINTED).height, 132.0);
-    assert_eq!(card_size(strip.size(), TINTED).width, CARD_MAX_WIDTH);
-    let card = card_rect(strip, CoverCardPosition::Bottom, TINTED);
+    assert_eq!(card_size(strip.size()).height, 132.0);
+    assert_eq!(card_size(strip.size()).width, CARD_MAX_WIDTH);
+    let card = card_rect(strip, CoverCardPosition::Bottom);
     assert!((card.y - (strip.y + 14.0)).abs() < 0.01, "{card:?}");
     assert!(card.y + card.height <= strip.y + strip.height);
     // Shorter than the compact card and the least gutters: no room.
@@ -82,43 +82,33 @@ fn a_short_wide_cover_takes_the_compact_card_with_tighter_gutters() {
         132.0 + 2.0 * CARD_MIN_GUTTER - 1.0
     )));
     // A tall cover keeps the full card and its usual gutter.
-    assert_eq!(card_size(Size::new(1587.0, 712.0), TINTED).height, 158.0);
-    assert_eq!(card_gutter(Size::new(1587.0, 712.0), TINTED), 40.0);
+    assert_eq!(card_size(Size::new(1587.0, 712.0)).height, 172.0);
+    assert_eq!(card_gutter(Size::new(1587.0, 712.0)), 40.0);
 }
 
-/// On the owner's 712 px cover the Frosted card is the mock-up's: 616 x
-/// 172 with a 140 px cover as tall as the rows, where Tinted's stays 520
-/// x 158 with no small cover.
+/// On the owner's 712 px cover the card is the mock-up's: 616 x 172 with a
+/// 140 px cover as tall as the rows.
 #[test]
-fn the_frosted_card_has_a_small_cover_as_tall_as_its_rows() {
+fn the_card_has_a_small_cover_as_tall_as_its_rows() {
     let cover = square(712.0);
-    let body = card_body(CardRoom::Cover(cover), CoverCardSurface::Frosted);
-    assert_eq!(
-        card_size(cover, CoverCardSurface::Frosted),
-        Size::new(616.0, 172.0)
-    );
+    let body = card_body(CardRoom::Cover(cover));
+    assert_eq!(card_size(cover), Size::new(616.0, 172.0));
     assert_eq!(body.tile, Some(Tile::beside(140.0)));
-    assert_eq!(body.slider, Some(FROSTED_VOLUME_LENGTH));
-    for surface in [CoverCardSurface::Tinted, CoverCardSurface::Theme] {
-        let body = card_body(CardRoom::Cover(cover), surface);
-        assert_eq!(card_size(cover, surface), Size::new(520.0, 158.0));
-        assert_eq!((body.tile, body.slider), (None, Some(VOLUME_LENGTH)));
-    }
+    assert_eq!(body.slider, Some(VOLUME_LENGTH));
 }
 
 /// The small cover gives way before the controls do: under 598 px the
 /// volume keeps its icon alone, under 498 px the small cover goes and the
-/// slider is back, and under 440 px the card is Tinted's compact one.
+/// slider is back, and under 440 px the card is the compact one.
 #[test]
 fn the_small_cover_gives_way_before_the_controls_do() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let _mode = RoundedModeGuard::set(RoundedMode::On);
     let at = |width: f32| {
-        let body = card_body(CardRoom::Cover(square(width)), CoverCardSurface::Frosted);
+        let body = card_body(CardRoom::Cover(square(width)));
         (body.tile.is_some(), body.slider.is_some())
     };
     let steps = [598.0, 597.0, 498.0, 497.0, 440.0, 439.0].map(at);
-    let compact = card_size(square(439.0), CoverCardSurface::Frosted);
     assert_eq!(
         steps,
         [
@@ -130,101 +120,78 @@ fn the_small_cover_gives_way_before_the_controls_do() {
             (false, false),
         ]
     );
-    assert_eq!(compact, card_size(square(439.0), TINTED));
+    assert_eq!(card_size(square(439.0)).height, 140.0);
 }
 
 /// At every width each side of the transport has room for what it holds,
-/// so nothing runs into the transport or the small cover; on Frosted each
-/// side also stays clear of the transport, which at the last width of a
-/// step read as one row of buttons with repeat in it.
+/// so nothing runs into the transport or the small cover, and stays clear
+/// of the transport, which at the last width of a step read as one row of
+/// buttons with repeat in it.
 #[test]
 fn the_transport_row_always_fits_the_rows() {
     for width in 260..1200 {
         for height in [160.0, 200.0, 712.0] {
-            for surface in [CoverCardSurface::Tinted, CoverCardSurface::Frosted] {
-                let cover = Size::new(width as f32, height);
-                let body = card_body(CardRoom::Cover(cover), surface);
-                let room = Body::rows_width(body.width, body.padding, body.beside());
-                let modes = if CardRoom::Cover(cover).narrow() {
-                    0.0
-                } else {
-                    MODES_SIDE
-                };
-                let side = body.slider.map_or(SMALL_BUTTON, volume_side).max(modes);
-                let m = body.m;
-                let transport = 2.0 * m.skip + m.play + 2.0 * TRANSPORT_GAP;
-                let clear = (room - transport) / 2.0 - side;
-                let least = if surface == CoverCardSurface::Frosted {
-                    12.0
-                } else {
-                    0.0
-                };
-                assert!(
-                    clear >= least,
-                    "{surface} on {cover:?}: {clear} clear of {body:?}"
-                );
-            }
+            let cover = Size::new(width as f32, height);
+            let body = card_body(CardRoom::Cover(cover));
+            let room = Body::rows_width(body.width, body.padding, body.beside());
+            let modes = if CardRoom::Cover(cover).narrow() {
+                0.0
+            } else {
+                MODES_SIDE
+            };
+            let side = body.slider.map_or(SMALL_BUTTON, volume_side).max(modes);
+            let m = body.m;
+            let transport = 2.0 * m.skip + m.play + 2.0 * TRANSPORT_GAP;
+            let clear = (room - transport) / 2.0 - side;
+            assert!(clear >= 12.0, "{cover:?}: {clear} clear of {body:?}");
         }
     }
 }
 
 /// In a pane of its own the card fills it, and grows with it while every
-/// control (and Frosted's small cover) keeps its room; a pane smaller
-/// than the full card takes the steps a cover's width takes.
+/// control and the small cover keep their room; a pane smaller than the
+/// full card takes the steps a cover's width takes.
 #[test]
 fn a_card_in_a_pane_fills_it_and_grows_with_it() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let _mode = RoundedModeGuard::set(RoundedMode::On);
-    for surface in [CoverCardSurface::Tinted, CoverCardSurface::Frosted] {
-        for width in (PANE_MIN_CARD.width as u32..1900).step_by(7) {
-            for height in [
-                PANE_MIN_CARD.height,
-                158.0,
-                172.0,
-                300.0,
-                420.0,
-                600.0,
-                900.0,
-                1400.0,
-            ] {
-                let pane = Size::new(width as f32, height);
-                let (room, scale) = in_pane(pane, surface);
-                assert!((1.0..=2.0).contains(&scale));
-                let own = room.size();
-                let inside = inside_margin(pane);
-                assert!((own.width * scale - inside.width).abs() < 0.01);
-                assert!((own.height * scale - inside.height).abs() < 0.01);
-                let body = card_body(room, surface);
-                assert_eq!(body.width, own.width, "{surface} in {pane:?}");
-                let group = body.group_height();
-                assert!(
-                    group + 2.0 * body.padding <= own.height + 0.01,
-                    "{surface} in {pane:?}: {body:?}"
-                );
-                if scale > 1.0 {
-                    assert!(body.slider.is_some(), "{surface} in {pane:?}");
-                    assert_eq!(
-                        body.tile.is_some(),
-                        surface == CoverCardSurface::Frosted,
-                        "{pane:?}"
-                    );
-                }
+    for width in (PANE_MIN_CARD.width as u32..1900).step_by(7) {
+        for height in [
+            PANE_MIN_CARD.height,
+            158.0,
+            172.0,
+            300.0,
+            420.0,
+            600.0,
+            900.0,
+            1400.0,
+        ] {
+            let pane = Size::new(width as f32, height);
+            let (room, scale) = in_pane(pane);
+            assert!((1.0..=2.0).contains(&scale));
+            let own = room.size();
+            let inside = inside_margin(pane);
+            assert!((own.width * scale - inside.width).abs() < 0.01);
+            assert!((own.height * scale - inside.height).abs() < 0.01);
+            let body = card_body(room);
+            assert_eq!(body.width, own.width, "{pane:?}");
+            let group = body.group_height();
+            assert!(
+                group + 2.0 * body.padding <= own.height + 0.01,
+                "{pane:?}: {body:?}"
+            );
+            if scale > 1.0 {
+                assert!(body.slider.is_some() && body.tile.is_some(), "{pane:?}");
             }
         }
     }
-    // The narrowest pane with every control, on each surface: a hair
-    // narrower and one goes (or, on Frosted, the cover moves above).
-    let frosted = card_body(
-        CardRoom::pane(Size::new(PANE_FROSTED_FULL_WIDTH, 172.0)),
-        CoverCardSurface::Frosted,
-    );
-    let narrower = card_body(
-        CardRoom::pane(Size::new(PANE_FROSTED_FULL_WIDTH - 1.0, 172.0)),
-        CoverCardSurface::Frosted,
-    );
+    // The narrowest pane with every control beside the small cover: a hair
+    // narrower and one goes (or the cover moves above).
+    let full = card_body(CardRoom::pane(Size::new(PANE_FULL_WIDTH, 172.0)));
+    let narrower = card_body(CardRoom::pane(Size::new(PANE_FULL_WIDTH - 1.0, 172.0)));
     assert_eq!(
-        (frosted.tile, frosted.slider),
-        (Some(Tile::beside(140.0)), Some(FROSTED_VOLUME_LENGTH))
+        (full.tile, full.slider),
+        (Some(Tile::beside(140.0)), Some(VOLUME_LENGTH))
     );
     assert_eq!(narrower.slider, None);
     assert_eq!(
@@ -233,24 +200,28 @@ fn a_card_in_a_pane_fills_it_and_grows_with_it() {
     );
     assert_eq!(
         PANE_MIN_CARD.width,
-        card_size(square(260.0), TINTED).width + 2.0 * PANE_MARGIN,
+        card_size(square(260.0)).width + 2.0 * PANE_MARGIN,
         "the card on the narrowest cover, and the margin"
     );
 }
 
-/// The narrowest card pane with every control on Tinted and Theme is just
-/// over the card on a [`COMPACT_COVER_WIDTH`] cover, so it takes that
-/// cover's steps, not the compact ones under it.
+/// The narrowest stacked card with every control is just over the card on a
+/// [`COMPACT_COVER_WIDTH`] cover, so it takes that cover's steps, not the
+/// compact ones under it.
 #[test]
-fn the_full_pane_card_is_just_over_the_card_on_the_compact_step() {
-    let on_cover = card_size(Size::new(COMPACT_COVER_WIDTH, 712.0), TINTED).width;
+fn the_full_stacked_card_is_just_over_the_card_on_the_compact_step() {
+    let on_cover = card_size(Size::new(COMPACT_COVER_WIDTH, 712.0)).width;
     assert!(
-        on_cover < PANE_FULL_WIDTH && PANE_FULL_WIDTH - on_cover < 2.0,
+        on_cover < PANE_STACKED_WIDTH && PANE_STACKED_WIDTH - on_cover < 2.0,
         "{on_cover}"
     );
-    let full = CardRoom::pane(Size::new(PANE_FULL_WIDTH, Metrics::FULL.height(PADDING)));
+    let full = CardRoom::Pane {
+        size: Size::new(PANE_STACKED_WIDTH, 712.0),
+        stacked: true,
+    };
     assert!(!full.compact());
-    assert!(card_body(full, TINTED).slider.is_some());
+    let body = card_body(full);
+    assert!(body.slider.is_some() && body.tile.is_some_and(|tile| tile.above));
 }
 
 /// A card pane leaves the slot list's row inset around the card on every
@@ -260,43 +231,41 @@ fn the_full_pane_card_is_just_over_the_card_on_the_compact_step() {
 #[test]
 fn a_card_pane_leaves_the_rows_inset_around_the_card() {
     assert_eq!(PANE_MARGIN, widgets::slot_list::SLOT_CARD_INSET);
-    for surface in [TINTED, CoverCardSurface::Frosted, CoverCardSurface::Theme] {
-        for pane in [
-            Size::new(587.0, 158.0),
-            Size::new(1587.0, 300.0),
-            Size::new(346.0, 668.0),
-        ] {
-            let (room, scale) = in_pane(pane, surface);
-            let drawn = room.size() * scale;
-            assert!(
-                (pane.width - drawn.width - 2.0 * PANE_MARGIN).abs() < 0.01,
-                "{surface} {pane:?}"
-            );
-            assert!(
-                (pane.height - drawn.height - 2.0 * PANE_MARGIN).abs() < 0.01,
-                "{surface} {pane:?}"
-            );
-            let (top, height) = rows_in_pane(pane, surface);
-            assert!(
-                top >= PANE_MARGIN && top + height <= pane.height - PANE_MARGIN,
-                "{surface} {pane:?}"
-            );
-        }
+    for pane in [
+        Size::new(587.0, 158.0),
+        Size::new(1587.0, 300.0),
+        Size::new(346.0, 668.0),
+    ] {
+        let (room, scale) = in_pane(pane);
+        let drawn = room.size() * scale;
+        assert!(
+            (pane.width - drawn.width - 2.0 * PANE_MARGIN).abs() < 0.01,
+            "{pane:?}"
+        );
+        assert!(
+            (pane.height - drawn.height - 2.0 * PANE_MARGIN).abs() < 0.01,
+            "{pane:?}"
+        );
+        let (top, height) = rows_in_pane(pane);
+        assert!(
+            top >= PANE_MARGIN && top + height <= pane.height - PANE_MARGIN,
+            "{pane:?}"
+        );
     }
 }
 
-/// A tall pane stacks the Frosted card: the cover above the rows, as wide
+/// A tall pane stacks the card: the cover above the rows, as wide
 /// as they are while the pane's height allows, the two centred together.
 /// A wide pane keeps it beside them, and a pane with room for neither has
 /// no small cover.
 #[test]
 fn a_tall_pane_puts_the_small_cover_above_the_rows() {
     let body = |width, height| {
-        let (room, _) = in_pane(Size::new(width, height), CoverCardSurface::Frosted);
-        card_body(room, CoverCardSurface::Frosted)
+        let (room, _) = in_pane(Size::new(width, height));
+        card_body(room)
     };
     // The owner's window split in four: the tall pane was an empty strip
-    // of frost with the rows in its middle.
+    // with the rows in its middle.
     let tall = body(346.0, 668.0);
     let inside = inside_margin(Size::new(346.0, 668.0)).width;
     assert_eq!(tall.tile, Some(Tile::above(inside - 2.0 * TIGHT_PADDING)));
@@ -312,7 +281,7 @@ fn a_tall_pane_puts_the_small_cover_above_the_rows() {
     for (width, height) in [
         (1200.0, 172.0 + 2.0 * PANE_MARGIN),
         (700.0, 668.0),
-        (PANE_FROSTED_FULL_WIDTH + 2.0 * PANE_MARGIN, 500.0),
+        (PANE_FULL_WIDTH + 2.0 * PANE_MARGIN, 500.0),
     ] {
         let tile = body(width, height).tile.expect("a small cover");
         assert!(!tile.above, "{width} x {height}");
@@ -324,9 +293,6 @@ fn a_tall_pane_puts_the_small_cover_above_the_rows() {
         let tile = body(width, height).tile.expect("a small cover");
         assert!(tile.above, "{width} x {height}");
     }
-    // The other surfaces have no small cover, in any pane.
-    let (room, _) = in_pane(Size::new(346.0, 668.0), TINTED);
-    assert_eq!(card_body(room, TINTED).tile, None);
 }
 
 /// Over a cover the card never stacks, however tall that is.
@@ -335,37 +301,28 @@ fn the_card_over_a_cover_never_stacks() {
     for width in (260..1200).step_by(9) {
         for height in [160.0, 400.0, 712.0, 1400.0] {
             let cover = Size::new(width as f32, height);
-            let body = card_body(CardRoom::Cover(cover), CoverCardSurface::Frosted);
+            let body = card_body(CardRoom::Cover(cover));
             assert!(body.tile.is_none_or(|tile| !tile.above), "{cover:?}");
         }
     }
 }
 
-/// Frosted sits everywhere Tinted sits: a cover has room for the card or
-/// not, whatever the surface.
+/// A cover has room for the card exactly where the card its size picks
+/// leaves the least gutters: the small cover never costs it a cover.
 #[test]
-fn every_surface_fits_the_same_covers() {
+fn the_card_fits_wherever_its_compact_rows_do() {
     for width in [260.0, 380.0, 420.0, 471.0, 572.0, 712.0, 1587.0] {
         for height in 100..400 {
             let cover = Size::new(width, height as f32);
-            for surface in [
-                CoverCardSurface::Tinted,
-                CoverCardSurface::Frosted,
-                CoverCardSurface::Theme,
-            ] {
-                assert_eq!(
-                    card_fits(cover),
-                    cover.height >= card_size(cover, surface).height + 2.0 * CARD_MIN_GUTTER,
-                    "{surface} on {cover:?}"
-                );
-            }
+            assert_eq!(
+                card_fits(cover),
+                cover.height >= card_size(cover).height + 2.0 * CARD_MIN_GUTTER,
+                "{cover:?}"
+            );
         }
     }
     // A strip of a cover: the compact rows, the small cover as tall.
-    let strip = card_body(
-        CardRoom::Cover(Size::new(1587.0, 160.0)),
-        CoverCardSurface::Frosted,
-    );
+    let strip = card_body(CardRoom::Cover(Size::new(1587.0, 160.0)));
     assert_eq!(strip.tile, Some(Tile::beside(108.0)));
     assert_eq!(strip.m, Metrics::compact());
 }
@@ -376,8 +333,8 @@ fn every_surface_fits_the_same_covers() {
 #[test]
 fn the_slide_takes_the_card_out_past_its_edge() {
     let cover = Rectangle::new(Point::new(0.0, 0.0), square(712.0));
-    let rest = card_rect(cover, CoverCardPosition::Bottom, TINTED);
-    let gone = card_slid_rect(cover, CoverCardPosition::Bottom, TINTED, 1.0);
+    let rest = card_rect(cover, CoverCardPosition::Bottom);
+    let gone = card_slid_rect(cover, CoverCardPosition::Bottom, 1.0);
     assert!((gone.y - (cover.y + cover.height)).abs() < 0.01);
     assert_eq!(gone.size(), rest.size());
     // Top goes until its shadow, which falls down into the cover, has
@@ -385,20 +342,20 @@ fn the_slide_takes_the_card_out_past_its_edge() {
     // the cover's top (iced draws a container whose bounds overlap its
     // clip by any amount, and f32 sums leave a few 1e-5 px on some
     // sizes, such as this 559 px square).
-    let gone = card_slid_rect(cover, CoverCardPosition::Top, TINTED, 1.0);
+    let gone = card_slid_rect(cover, CoverCardPosition::Top, 1.0);
     assert!((gone.y + gone.height + card_halo() - cover.y).abs() < 0.01);
     let odd = Rectangle::new(Point::new(0.0, 240.0), square(559.0));
-    let gone = card_slid_rect(odd, CoverCardPosition::Top, TINTED, 1.0);
+    let gone = card_slid_rect(odd, CoverCardPosition::Top, 1.0);
     assert!(gone.intersection(&odd).is_none(), "{gone:?} on {odd:?}");
 
-    let slot = card_clip(cover, CoverCardPosition::Middle, TINTED);
-    let gone = card_slid_rect(cover, CoverCardPosition::Middle, TINTED, 1.0);
+    let slot = card_clip(cover, CoverCardPosition::Middle);
+    let gone = card_slid_rect(cover, CoverCardPosition::Middle, 1.0);
     assert!(
         (gone.y - card_halo() - (slot.y + slot.height)).abs() < 0.01,
         "the card's shadow has left its slot: {gone:?} {slot:?}"
     );
-    let half = card_slid_rect(cover, CoverCardPosition::Middle, TINTED, 0.5);
-    let rest = card_rect(cover, CoverCardPosition::Middle, TINTED);
+    let half = card_slid_rect(cover, CoverCardPosition::Middle, 0.5);
+    let rest = card_rect(cover, CoverCardPosition::Middle);
     assert!(half.y > rest.y && half.y < slot.y + slot.height);
 }
 
@@ -407,13 +364,13 @@ fn the_slide_takes_the_card_out_past_its_edge() {
 #[test]
 fn the_three_positions_place_the_card_on_the_cover() {
     let cover = Rectangle::new(Point::new(100.0, 50.0), Size::new(900.0, 900.0));
-    let card = card_rect(cover, CoverCardPosition::Bottom, TINTED);
+    let card = card_rect(cover, CoverCardPosition::Bottom);
     assert_eq!(card.width, CARD_MAX_WIDTH);
     assert!((card.center_x() - cover.center_x()).abs() < 0.01);
     assert!((cover.y + cover.height - (card.y + card.height) - 40.0).abs() < 0.01);
-    let top = card_rect(cover, CoverCardPosition::Top, TINTED);
+    let top = card_rect(cover, CoverCardPosition::Top);
     assert!((top.y - (cover.y + 40.0)).abs() < 0.01);
-    let middle = card_rect(cover, CoverCardPosition::Middle, TINTED);
+    let middle = card_rect(cover, CoverCardPosition::Middle);
     assert!((middle.center_y() - cover.center_y()).abs() < 0.01);
     for card in [top, middle] {
         assert_eq!(card.size(), top.size());
@@ -428,10 +385,10 @@ fn the_three_positions_place_the_card_on_the_cover() {
 fn the_middle_card_is_clipped_to_its_slot_and_the_edges_to_the_cover() {
     let cover = Rectangle::new(Point::new(100.0, 50.0), Size::new(700.0, 700.0));
     for position in [CoverCardPosition::Top, CoverCardPosition::Bottom] {
-        assert_eq!(card_clip(cover, position, TINTED), cover);
+        assert_eq!(card_clip(cover, position), cover);
     }
-    let rest = card_rect(cover, CoverCardPosition::Middle, TINTED);
-    let slot = card_clip(cover, CoverCardPosition::Middle, TINTED);
+    let rest = card_rect(cover, CoverCardPosition::Middle);
+    let slot = card_clip(cover, CoverCardPosition::Middle);
     let halo = card_halo();
     assert!(halo > 0.0);
     assert!((slot.y - (rest.y - halo)).abs() < 0.01);
@@ -439,9 +396,9 @@ fn the_middle_card_is_clipped_to_its_slot_and_the_edges_to_the_cover() {
     assert!((slot.x - (rest.x - halo)).abs() < 0.01);
     // A short cover cuts the slot to itself.
     let strip = Rectangle::new(Point::new(0.0, 552.0), Size::new(1587.0, 160.0));
-    let slot = card_clip(strip, CoverCardPosition::Middle, TINTED);
+    let slot = card_clip(strip, CoverCardPosition::Middle);
     assert!(slot.y >= strip.y && slot.y + slot.height <= strip.y + strip.height + 0.01);
-    let rest = card_rect(strip, CoverCardPosition::Middle, TINTED);
+    let rest = card_rect(strip, CoverCardPosition::Middle);
     assert!((rest.center_y() - strip.center_y()).abs() < 0.01);
     assert!(rest.y >= strip.y && rest.y + rest.height <= strip.y + strip.height);
 }
@@ -449,7 +406,7 @@ fn the_middle_card_is_clipped_to_its_slot_and_the_edges_to_the_cover() {
 #[test]
 fn a_narrow_cover_keeps_a_margin_each_side() {
     let cover = Rectangle::new(Point::ORIGIN, Size::new(420.0, 420.0));
-    let card = card_rect(cover, CoverCardPosition::Bottom, TINTED);
+    let card = card_rect(cover, CoverCardPosition::Bottom);
     assert!((card.width - (420.0 - 2.0 * card_margin(420.0))).abs() < 0.01);
 }
 
@@ -489,6 +446,14 @@ mod on_screen {
         bar
     }
 
+    /// No picture of the playing cover yet: the glyph in its place.
+    const NO_PICTURE: CardCover = CardCover {
+        under: None,
+        over: None,
+        shown: 1.0,
+        station: false,
+    };
+
     /// What `events` at `at` (card coordinates) send to the card drawn
     /// for `cover` from `bar`, behind the layer's gate `live` or not.
     fn card_events(
@@ -500,13 +465,11 @@ mod on_screen {
         events: &[Event],
         at: Point,
     ) -> Vec<PlayerBarMessage> {
-        let ground = CardGround::Theme;
-        card_on(
-            renderer, bar, starred, ground, TINTED, cover, live, events, at,
-        )
+        let drawn = (TINTED, CardGround::Theme, NO_PICTURE);
+        card_on(renderer, bar, starred, drawn, cover, live, events, at)
     }
 
-    /// [`card_events`] on `ground`, at `surface`'s size.
+    /// [`card_events`] on a surface, its ground and the cover it draws.
     #[expect(
         clippy::too_many_arguments,
         reason = "what is drawn and what is done to it, for one test each"
@@ -515,14 +478,13 @@ mod on_screen {
         renderer: &iced::Renderer,
         bar: &PlayerBarViewData,
         starred: Option<bool>,
-        ground: CardGround,
-        surface: CoverCardSurface,
+        (surface, ground, picture): (CoverCardSurface, CardGround, CardCover),
         cover: Size,
         live: bool,
         events: &[Event],
         at: Point,
     ) -> Vec<PlayerBarMessage> {
-        let size = card_size(cover, surface);
+        let size = card_size(cover);
         let mut card = PointerGate::new(
             cover_card(CoverCardData {
                 bar,
@@ -530,6 +492,7 @@ mod on_screen {
                 song_menu: (false, None),
                 has_local_path: false,
                 ground,
+                cover: picture,
                 room: CardRoom::Cover(cover),
                 surface,
                 at_top: false,
@@ -595,8 +558,9 @@ mod on_screen {
     async fn the_wheel_anywhere_on_the_card_sets_the_volume() {
         let renderer = software_renderer().await;
         let cover = Size::new(712.0, 712.0);
-        let size = card_size(cover, TINTED);
-        let Body { m, padding, .. } = card_body(CardRoom::Cover(cover), TINTED);
+        let size = card_size(cover);
+        let body = card_body(CardRoom::Cover(cover));
+        let Body { m, padding, .. } = body;
         let step =
             crate::widgets::volume_slider::wheel_step(mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 });
         let seek_y = padding + m.song_row + m.row_gap + SEEK_ROW / 2.0;
@@ -607,7 +571,7 @@ mod on_screen {
             (
                 "the volume slider",
                 Point::new(
-                    size.width - padding - VOLUME_LENGTH / 2.0,
+                    size.width - padding - body.beside() - VOLUME_LENGTH / 2.0,
                     size.height - padding - m.transport_row / 2.0,
                 ),
             ),
@@ -622,8 +586,8 @@ mod on_screen {
         // The compact card's volume is its icon alone; the wheel there
         // still sets it.
         let compact = Size::new(400.0, 400.0);
-        let small = card_size(compact, TINTED);
-        let Body { m, padding, .. } = card_body(CardRoom::Cover(compact), TINTED);
+        let small = card_size(compact);
+        let Body { m, padding, .. } = card_body(CardRoom::Cover(compact));
         let icon = Point::new(
             small.width - padding - SMALL_BUTTON / 2.0,
             small.height - padding - m.transport_row / 2.0,
@@ -634,39 +598,46 @@ mod on_screen {
         );
     }
 
-    /// On Frosted the small cover is part of the card: the wheel on it
+    /// The small cover is part of the card on every surface: the wheel on it
     /// sets the volume, and so it does with no picture landed yet.
     #[tokio::test]
     async fn the_wheel_on_the_small_cover_sets_the_volume() {
         let renderer = software_renderer().await;
         let cover = Size::new(712.0, 712.0);
-        let size = card_size(cover, CoverCardSurface::Frosted);
+        let size = card_size(cover);
         let step =
             crate::widgets::volume_slider::wheel_step(mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 });
-        let picture = || CardPictures {
-            ground: image::Handle::from_rgba(1, 1, vec![90, 20, 20, 255]),
-            tile: image::Handle::from_rgba(1, 1, vec![200, 40, 40, 255]),
+        let picture = CardCover {
+            over: Some(CardPictures {
+                ground: image::Handle::from_rgba(1, 1, vec![90, 20, 20, 255]),
+                tile: image::Handle::from_rgba(1, 1, vec![200, 40, 40, 255]),
+            }),
+            ..NO_PICTURE
         };
-        for over in [None, Some(picture())] {
-            let sent = card_on(
-                &renderer,
-                &playing_bar(),
-                Some(false),
-                CardGround::Frosted(Box::new(FrostedCover {
-                    under: None,
-                    over,
-                    shown: 1.0,
-                    station: false,
-                })),
-                CoverCardSurface::Frosted,
-                cover,
-                true,
-                &[Event::Mouse(mouse::Event::WheelScrolled {
-                    delta: mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 },
-                })],
-                Point::new(size.width - PADDING - 70.0, size.height / 2.0),
-            );
-            assert_eq!(volume_steps(&sent), vec![step]);
+        let tint = CardGround::Tinted {
+            color: Color::BLACK,
+            shown: 1.0,
+        };
+        for (surface, ground) in [
+            (TINTED, tint),
+            (CoverCardSurface::Frosted, CardGround::Frosted),
+            (CoverCardSurface::Theme, CardGround::Theme),
+        ] {
+            for drawn in [NO_PICTURE, picture.clone()] {
+                let sent = card_on(
+                    &renderer,
+                    &playing_bar(),
+                    Some(false),
+                    (surface, ground, drawn),
+                    cover,
+                    true,
+                    &[Event::Mouse(mouse::Event::WheelScrolled {
+                        delta: mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 },
+                    })],
+                    Point::new(size.width - PADDING - 70.0, size.height / 2.0),
+                );
+                assert_eq!(volume_steps(&sent), vec![step], "{surface}");
+            }
         }
     }
 
@@ -678,13 +649,14 @@ mod on_screen {
         let renderer = software_renderer().await;
         let bar = playing_bar();
         let card = |pane: Size, surface| {
-            let (room, _) = in_pane(pane, surface);
+            let (room, _) = in_pane(pane);
             let card = cover_card(CoverCardData {
                 bar: &bar,
                 starred: Some(false),
                 song_menu: (false, None),
                 has_local_path: false,
                 ground: CardGround::Theme,
+                cover: NO_PICTURE,
                 room,
                 surface,
                 at_top: false,
@@ -700,9 +672,9 @@ mod on_screen {
             let size = room.size();
             let limits = layout::Limits::new(Size::ZERO, size);
             before.layout(&mut tree, &renderer, &limits);
-            let Body { m, padding, .. } = card_body(room, frosted);
+            let Body { m, padding, .. } = card_body(room);
             let on_slider = Point::new(
-                size.width - padding - m.rows_height() - TILE_GAP - FROSTED_VOLUME_LENGTH / 2.0,
+                size.width - padding - m.rows_height() - TILE_GAP - VOLUME_LENGTH / 2.0,
                 size.height - padding - m.transport_row / 2.0,
             );
             static HEADLESS: window::Headless = window::Headless;
@@ -744,9 +716,10 @@ mod on_screen {
     /// The heart's centre on the full card over `cover`: left of the ⋯,
     /// at the song row's middle.
     fn heart_spot(cover: Size) -> Point {
-        let size = card_size(cover, TINTED);
-        let Body { m, padding, .. } = card_body(CardRoom::Cover(cover), TINTED);
-        let right = size.width - Body::rows_inset(padding);
+        let size = card_size(cover);
+        let body = card_body(CardRoom::Cover(cover));
+        let Body { m, padding, .. } = body;
+        let right = size.width - Body::rows_inset(padding) - body.beside();
         Point::new(
             right - KEBAB_WIDTH - 4.0 - SMALL_BUTTON / 2.0,
             padding + m.song_row / 2.0,
@@ -799,7 +772,7 @@ mod on_screen {
     async fn the_wheel_over_a_hidden_card_sets_nothing() {
         let renderer = software_renderer().await;
         let cover = Size::new(712.0, 712.0);
-        let Body { padding, .. } = card_body(CardRoom::Cover(cover), TINTED);
+        let Body { padding, .. } = card_body(CardRoom::Cover(cover));
         assert!(
             volume_steps(&wheel_at(
                 &renderer,
@@ -823,7 +796,7 @@ fn a_new_cover_fades_in_over_the_last_one() {
         })
     };
     let drawn = |under, over| {
-        let cover = FrostedCover {
+        let cover = CardCover {
             under,
             over,
             shown: 0.25,
@@ -878,7 +851,9 @@ fn the_skip_buttons_are_lit_by_the_bars_rule() {
 #[test]
 fn a_small_cover_takes_the_shorter_card() {
     // 2 x 12 padding + 36 + 20 + 40 + 2 x 6 against 2 x 16 + 42 + 20 + 48
-    // + 2 x 8: a third of a 372 px cover, not two fifths.
-    assert_eq!(card_size(square(372.0), TINTED).height, 132.0);
-    assert_eq!(card_size(square(712.0), TINTED).height, 158.0);
+    // + 2 x 8, and 2 x 15 where the small cover spreads the rows: a third of
+    // a 372 px cover, not two fifths.
+    assert_eq!(card_size(square(372.0)).height, 132.0);
+    assert_eq!(card_size(square(480.0)).height, 158.0);
+    assert_eq!(card_size(square(712.0)).height, 172.0);
 }

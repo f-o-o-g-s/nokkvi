@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use iced::{Point, Rectangle, widget::pane_grid::Pane};
 use nokkvi_data::types::{
     pane_layout::{Chrome, ChromeEdge, PanelKind},
-    player_settings::{ArtworkColumnMode, CoverCardPosition, CoverCardSurface, OverCoverStyle},
+    player_settings::{ArtworkColumnMode, CoverCardPosition, OverCoverStyle},
 };
 use tracing::debug;
 
@@ -104,9 +104,6 @@ pub(crate) struct CardPlace {
     /// the Card Position setting, Bottom hung from the top edge on Browsing
     /// Art following a view, Bottom while floating.
     pub position: CoverCardPosition,
-    /// The Card Surface setting: with `area` it picks the card's size (the
-    /// small cover beside Frosted's rows makes it bigger).
-    pub surface: CoverCardSurface,
     /// What it is clipped to and takes the pointer inside
     /// ([`card_clip`](crate::widgets::cover_card::card_clip)): `area` on an
     /// edge, the card's own slot in the middle.
@@ -124,7 +121,7 @@ impl CardPlace {
     /// pointer's tests both read it
     /// ([`card_slid_rect`](crate::widgets::cover_card::card_slid_rect)).
     pub(crate) fn slid(&self, offset: f32) -> Rectangle {
-        crate::widgets::cover_card::card_slid_rect(self.area, self.position, self.surface, offset)
+        crate::widgets::cover_card::card_slid_rect(self.area, self.position, offset)
     }
 
     /// Whether the card sits along the top of its cover, by the position in
@@ -146,6 +143,17 @@ pub(crate) enum CardSite {
     /// A Now Playing Card pane's own panel: the pane's body, in window
     /// coordinates ([`Nokkvi::card_pane_body`]).
     Pane(Rectangle),
+}
+
+impl CardSite {
+    /// What the card there is fitted to: the cover it sits on, or its pane
+    /// ([`in_pane`](crate::widgets::cover_card::in_pane)).
+    pub(crate) fn room(self) -> CardRoom {
+        match self {
+            Self::Cover(place) => CardRoom::Cover(place.area.size()),
+            Self::Pane(body) => crate::widgets::cover_card::in_pane(body.size()).0,
+        }
+    }
 }
 
 /// The narrowest cover the Now Playing card sits on: under it the card
@@ -440,28 +448,17 @@ impl Nokkvi {
         }
     }
 
-    /// What the card at `site` is fitted to: the cover it sits on, or its
-    /// pane on the surface in force ([`Self::card_in_pane_of`]).
-    pub(crate) fn card_room(&self, site: CardSite) -> CardRoom {
-        match site {
-            CardSite::Cover(place) => CardRoom::Cover(place.area.size()),
-            CardSite::Pane(body) => self.card_in_pane_of(body.size()).0,
-        }
-    }
-
     /// The card on `area` over `host` (`None`: floating): the position in
-    /// force there, the Card Surface setting and the clip they give. What
+    /// force there and the clip it gives. What
     /// [`Self::cover_card_place`] answers once it knows where the card goes,
     /// and what the theater icon measures against on a cover.
     fn card_place_on(&self, host: Option<BarHost>, area: Rectangle) -> CardPlace {
         let position = self.card_position_on(host);
-        let surface = self.settings.player_bar_card_surface;
         CardPlace {
             host,
             area,
             position,
-            surface,
-            clip: crate::widgets::cover_card::card_clip(area, position, surface),
+            clip: crate::widgets::cover_card::card_clip(area, position),
         }
     }
 
@@ -682,29 +679,16 @@ impl Nokkvi {
     /// up over its cover, the window resized) with no pointer move: the
     /// pointer was on the bar where it was drawn, which says nothing of
     /// where it is now, and a stale hover would hold it up on the new box.
-    /// A card that only changed size in place (a new Card Surface, picked
-    /// from its own menu with the pointer on it) is tested where it is now:
-    /// the pointer still on it holds it, and one it shrank away from does
-    /// not.
     fn forget_hover_on_a_new_box(&mut self) {
-        let place = self.cover_card_place();
         let drawn = self.lifted_bar_box().map(|(area, edge)| LiftedBox {
             area,
             top: edge == LiftEdge::Top,
-            card: place.map(|place| (place.position, place.rest().size())),
+            card: self.cover_card_place().map(|place| place.position),
         });
-        let was = self.lifted_bar.last_box;
-        if drawn == was {
-            return;
+        if drawn != self.lifted_bar.last_box {
+            self.lifted_bar.bar_hovered = false;
+            self.lifted_bar.last_box = drawn;
         }
-        let resized = matches!((was, drawn), (Some(was), Some(now))
-            if was.without_the_cards_size() == now.without_the_cards_size());
-        self.lifted_bar.bar_hovered &= resized
-            && self
-                .lifted_bar
-                .pointer
-                .is_some_and(|pointer| place.is_some_and(|place| place.rest().contains(pointer)));
-        self.lifted_bar.last_box = drawn;
     }
 
     /// Whether `pane` is a Player Bar pane that steps aside while the bar is

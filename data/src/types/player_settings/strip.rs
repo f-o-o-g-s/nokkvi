@@ -97,7 +97,9 @@ define_labeled_enum! {
 
 define_labeled_enum! {
     /// What the Card style of Over the Cover is drawn on
-    /// (`player_bar_card_surface`).
+    /// (`player_bar_card_surface`). It picks the ground and the text's
+    /// colours; the card's size and the small sharp cover beside its controls
+    /// are the same on each.
     ///
     /// Serializes to snake_case strings in `config.toml` and the redb-backed
     /// `PersistedPlayerSettings`.
@@ -109,8 +111,7 @@ define_labeled_enum! {
         #[default]
         Tinted { label: "Tinted", wire: "tinted" },
         /// The whole cover squeezed to the card's shape, blurred and dimmed
-        /// as far as the card's text needs, with the sharp cover small beside
-        /// the controls.
+        /// as far as the card's text needs.
         Frosted { label: "Frosted", wire: "frosted" },
         /// The theme's own raised surface.
         Theme { label: "Theme", wire: "theme" },

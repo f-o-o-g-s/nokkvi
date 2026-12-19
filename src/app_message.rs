@@ -740,7 +740,8 @@ pub enum ArtworkMessage {
     ),
     /// Result of the Now Playing card's tint job (`update/cover_card.rs`).
     CoverCardTintReady(Box<crate::state::CoverCardTint>),
-    /// Result of the card's Frosted job (`update/cover_card.rs`).
+    /// Result of the job that makes the card's small cover and Frosted's
+    /// ground (`update/cover_card.rs`).
     CoverCardFrostReady(Box<crate::state::CoverCardFrostRead>),
     /// The renderer's answer to keeping one of the lyrics backdrop's covers on
     /// the GPU: `cover` is the frosted cover itself or its sharp source, and

@@ -85,22 +85,9 @@ pub struct LiftedBox {
     pub area: iced::Rectangle,
     /// Whether it hangs from that box's top edge.
     pub top: bool,
-    /// The card's position in force and its size; `None` for the Bar style.
-    pub card: Option<(
-        nokkvi_data::types::player_settings::CoverCardPosition,
-        iced::Size,
-    )>,
-}
-
-impl LiftedBox {
-    /// The same place, whatever the card's size: what tells a card that grew
-    /// or shrank where it sits from one that moved.
-    pub(crate) fn without_the_cards_size(self) -> Self {
-        Self {
-            card: self.card.map(|(position, _)| (position, iced::Size::ZERO)),
-            ..self
-        }
-    }
+    /// The card's position in force; `None` for the Bar style. Its size
+    /// follows from the box.
+    pub card: Option<nokkvi_data::types::player_settings::CoverCardPosition>,
 }
 
 /// The player bar lifted over a cover (`Nokkvi.lifted_bar`, Over the

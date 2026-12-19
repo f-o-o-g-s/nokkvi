@@ -1307,7 +1307,7 @@ impl Nokkvi {
     }
 
     /// The Now Playing card at `site`, fitted to its room
-    /// ([`Nokkvi::card_room`]), on the ground the Card Surface setting picks
+    /// ([`CardSite::room`]), on the ground the Card Surface setting picks
     /// over its cover (none floating or in a pane). In a pane of its own
     /// (`PanelKind::NowPlayingCard`) the caller draws it at its scale there
     /// (`player_bar_scale`), and its ⋯ opens below it in the window's top
@@ -1331,21 +1331,22 @@ impl Nokkvi {
             ),
             has_local_path: !self.settings.local_music_path.is_empty(),
             ground: self.cover_card_ground(host),
-            room: self.card_room(site),
+            cover: self.cover_card_cover(std::time::Instant::now()),
+            room: site.room(),
             surface: self.settings.player_bar_card_surface,
             at_top,
         })
     }
 
     /// The card's ground: the Card Surface setting, read against what the
-    /// cover's job has read. Frosted draws wherever the card sits: it shows
-    /// its own cover small, so nothing under it names the wrong album. A
-    /// Tinted card over a cover that is not the playing one (Browsing Art
-    /// following a view) is Theme: the playing cover's colour there would be
-    /// another album's. Floating or in a pane (`host` `None`) it keeps the
-    /// setting: the colour is the playing song's, which the card names, and
-    /// no other picture sits under it to contradict it. Tinted is Theme
-    /// until the cover's colour is read, then fades it in.
+    /// cover's job has read. Frosted draws wherever the card sits: its ground
+    /// is a picture, plainly of the playing cover. A Tinted card over a cover
+    /// that is not the playing one (Browsing Art following a view) is Theme:
+    /// a colour alone there reads as that cover's, and it would be another
+    /// album's. Floating or in a pane (`host` `None`) it keeps the setting:
+    /// the colour is the playing song's, which the card names, and no other
+    /// picture sits under it to contradict it. Tinted is Theme until the
+    /// cover's colour is read, then fades it in.
     fn cover_card_ground(
         &self,
         host: Option<crate::update::bar_over_cover::BarHost>,
@@ -1367,10 +1368,7 @@ impl Nokkvi {
                 )
             }
             CoverCardSurface::Tinted | CoverCardSurface::Theme => CardGround::Theme,
-            CoverCardSurface::Frosted => {
-                let cover = self.cover_card_frosted_cover(std::time::Instant::now());
-                CardGround::Frosted(Box::new(cover))
-            }
+            CoverCardSurface::Frosted => CardGround::Frosted,
         }
     }
 

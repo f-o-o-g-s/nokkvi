@@ -6,7 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- Card Surface has a third choice, Frosted: the playing cover blurred behind the Now Playing card, with a small sharp cover where there's room.
+- The Now Playing card shows a small sharp copy of the playing cover next to the song and its controls, where there's room.
+- Card Surface has a third choice, Frosted: the playing cover blurred behind the Now Playing card.
 - A new Now Playing Card panel puts the card in a pane of its own, in place of the player bar.
 
 ### Changed

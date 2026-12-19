@@ -84,7 +84,7 @@ pub(super) mod card {
         assert_eq!(app.cover_card_place(), None);
     }
 
-    /// Every surface draws Theme over a cover that is not the playing one
+    /// Tinted draws Theme over a cover that is not the playing one
     /// (`cover_card_ground` reads this): the playing cover's colour over
     /// the view's album would be another album's.
     #[test]
@@ -359,16 +359,95 @@ pub(super) mod card {
         );
     }
 
+    // ── The small cover, on every surface ───────────────────────────────
+
+    /// Every Card Surface.
+    const SURFACES: [CoverCardSurface; 3] = [
+        CoverCardSurface::Tinted,
+        CoverCardSurface::Frosted,
+        CoverCardSurface::Theme,
+    ];
+
+    /// The card is one size in one place whatever it is drawn on, over a wide
+    /// cover, a narrow one and a short one, floating, and in a pane of its
+    /// own: a new Card Surface changes its ground and nothing else.
+    #[test]
+    fn the_card_is_the_same_size_on_every_surface() {
+        let _guard = BarGuard::take();
+        for (spec, over) in [
+            (NOW_PLAYING_BESIDE, true),
+            ("row(75, main, now-playing)", true),
+            ("col(84, main, now-playing)", true),
+            ("row(87, main, now-playing)", true),
+            ("row(70, main, now-playing-card)", false),
+            ("col(78, main, now-playing-card)", false),
+        ] {
+            let mut app = card_app(View::Albums, spec, over);
+            let drawn = SURFACES.map(|surface| {
+                app.settings.player_bar_card_surface = surface;
+                let site = app.card_site().expect("a card");
+                (site.room(), app.cover_card_place().map(|p| p.rest()))
+            });
+            assert_eq!(drawn[0], drawn[1], "{spec}");
+            assert_eq!(drawn[2], drawn[1], "{spec}");
+        }
+    }
+
+    /// The small cover comes up, sharpens and fades the same way on every
+    /// surface: from the thumbnail first, then from the full-size cover
+    /// alone, and a new song's fades in over the one before it.
+    #[test]
+    fn every_surface_draws_the_playing_cover_small() {
+        let _guard = BarGuard::take();
+        for surface in SURFACES {
+            // Browsing Art follows Albums: no cover there is the playing one.
+            for (spec, over) in [
+                (NOW_PLAYING_BESIDE, true),
+                ("row(60, main, browsing-art)", true),
+                ("row(70, main, now-playing-card)", false),
+            ] {
+                let mut app = card_app(View::Albums, spec, over);
+                app.settings.player_bar_card_surface = surface;
+                playing_station(&mut app, "a", false);
+                assert!(app.playing_cover_drawn_full_size(), "{surface} {spec}");
+                land_frost(&mut app);
+                let now = Instant::now();
+                assert!(app.cover_card_fading(now), "{surface} {spec}");
+                assert!(
+                    !app.cover_card_fading(now + GROUND_FADE),
+                    "{surface} {spec}"
+                );
+                playing_station(&mut app, "a", true);
+                land_frost(&mut app);
+                assert_eq!(frost_marks(&app), (false, true), "{surface} {spec}");
+
+                let b = playing_station(&mut app, "b", true);
+                land_frost(&mut app);
+                assert_eq!(frost_owner(&app), Some(b), "{surface} {spec}");
+                let drawn = app.cover_card_cover(Instant::now());
+                assert!(
+                    drawn.under.is_some() && drawn.over.is_some(),
+                    "{surface} {spec}: the last cover stays under the new one"
+                );
+            }
+        }
+    }
+
     // ── The Frosted surface ─────────────────────────────────────────────
 
-    /// [`quiet`] on the Frosted surface.
-    fn frosted(spec: &str) -> crate::Nokkvi {
+    /// [`quiet`] on `surface`.
+    fn on(surface: CoverCardSurface, spec: &str) -> crate::Nokkvi {
         let mut app = quiet(View::Albums, spec);
-        app.settings.player_bar_card_surface = CoverCardSurface::Frosted;
+        app.settings.player_bar_card_surface = surface;
         app
     }
 
-    /// The Frosted job on its way, finished: pictures marked as made from the
+    /// [`quiet`] on the Frosted surface.
+    fn frosted(spec: &str) -> crate::Nokkvi {
+        on(CoverCardSurface::Frosted, spec)
+    }
+
+    /// The pictures' job on its way, finished: pictures marked as made from the
     /// thumbnail or from the full-size cover ([`frost_marks`]), no ground
     /// where it makes the small cover alone.
     fn finish_frost(app: &crate::Nokkvi) -> crate::state::CoverCardFrostRead {
@@ -562,9 +641,9 @@ pub(super) mod card {
         // It fades out to the glyph as it faded in, and is then gone.
         let now = Instant::now();
         assert!(app.cover_card_fading(now));
-        let leaving = app.cover_card_frosted_cover(now);
+        let leaving = app.cover_card_cover(now);
         assert!(leaving.under.is_some() && leaving.over.is_none());
-        let gone = app.cover_card_frosted_cover(now + GROUND_FADE);
+        let gone = app.cover_card_cover(now + GROUND_FADE);
         assert!(gone.under.is_none() && gone.over.is_none());
         assert!(!app.cover_card_fading(now + GROUND_FADE));
 
@@ -574,25 +653,27 @@ pub(super) mod card {
         assert!(app.cover_card_frost_task().is_some());
     }
 
-    /// A song that changed while the card drew no frost (another surface, the
-    /// bar docked) leaves none of the last song's behind: coming back to
-    /// Frosted never shows that cover beside the new title.
+    /// A song that changed while no card drew the cover (the bar docked, the
+    /// card's cover too narrow for the small one on Tinted or Theme) leaves
+    /// none of the last song's behind: drawn again, the card never shows that
+    /// cover beside the new title.
     #[test]
-    fn coming_back_to_frosted_never_shows_the_last_songs_cover() {
+    fn the_cover_coming_back_is_never_the_last_songs() {
         let _guard = BarGuard::take();
         type Leave = fn(&mut crate::Nokkvi, bool);
-        let ways: [Leave; 2] = [
-            |app, away| {
-                app.settings.player_bar_card_surface = if away {
-                    CoverCardSurface::Theme
-                } else {
-                    CoverCardSurface::Frosted
-                };
-            },
-            |app, away| app.settings.player_bar_over_cover = !away,
-        ];
-        for leave in ways {
-            let mut app = frosted(NOW_PLAYING_BESIDE);
+        let docked: Leave = |app, away| app.settings.player_bar_over_cover = !away;
+        let narrowed: Leave = |app, away| {
+            let width = if away { 1100.0 } else { 1920.0 };
+            let _ = app.handle_window_resized(width, 1080.0);
+            let _ = app.settle_pane_layout();
+        };
+        for (surface, leave) in [
+            (CoverCardSurface::Frosted, docked),
+            (CoverCardSurface::Tinted, docked),
+            (CoverCardSurface::Tinted, narrowed),
+            (CoverCardSurface::Theme, narrowed),
+        ] {
+            let mut app = on(surface, NOW_PLAYING_BESIDE);
             let a = playing_station(&mut app, "a", true);
             land_frost(&mut app);
             leave(&mut app, true);
@@ -600,9 +681,31 @@ pub(super) mod card {
             assert_eq!(frost_owner(&app), Some(a), "the same song: kept");
             playing_station(&mut app, "b", true);
             let _ = app.cover_card_ground_task();
+            assert_eq!(app.artwork.cover_card_frost_pending, None, "{surface}");
             leave(&mut app, false);
-            let drawn = app.cover_card_frosted_cover(Instant::now());
-            assert!(drawn.under.is_none() && drawn.over.is_none());
+            let drawn = app.cover_card_cover(Instant::now());
+            assert!(drawn.under.is_none() && drawn.over.is_none(), "{surface}");
+        }
+    }
+
+    /// A new Card Surface keeps the pictures it has: the small cover neither
+    /// goes nor fades in again, and Frosted has its ground at once.
+    #[test]
+    fn a_new_card_surface_keeps_the_pictures() {
+        let _guard = BarGuard::take();
+        let mut app = on(CoverCardSurface::Tinted, NOW_PLAYING_BESIDE);
+        playing_station(&mut app, "s", true);
+        land_frost(&mut app);
+        let settled = Instant::now() + GROUND_FADE;
+        for surface in [
+            CoverCardSurface::Frosted,
+            CoverCardSurface::Theme,
+            CoverCardSurface::Tinted,
+        ] {
+            app.settings.player_bar_card_surface = surface;
+            assert!(app.cover_card_frost_task().is_none(), "{surface}");
+            assert!(!app.cover_card_fading(settled), "{surface}");
+            assert!(app.cover_card_cover(settled).over.is_some(), "{surface}");
         }
     }
 
@@ -716,7 +819,7 @@ pub(super) mod card {
             let CardRoom::Pane {
                 size,
                 stacked: false,
-            } = app.card_room(site)
+            } = site.room()
             else {
                 continue;
             };
@@ -736,89 +839,111 @@ pub(super) mod card {
         );
     }
 
-    /// The full-size cover is asked for once per cover wherever a Frosted
-    /// card is drawn, and nothing runs for the other surfaces, the Bar
-    /// style or a docked bar.
+    /// The full-size cover is asked for once per cover wherever the card is
+    /// drawn, whatever its surface, and nothing runs for the Bar style or a
+    /// docked bar.
     #[test]
-    fn the_frosted_card_asks_for_the_full_size_cover_once() {
+    fn the_card_asks_for_the_full_size_cover_once() {
         let _guard = BarGuard::take();
-        // Browsing Art follows Albums: nothing else there loads the cover.
-        let mut app = frosted("row(60, main, browsing-art)");
-        let owner = playing_station(&mut app, "s", false);
-        assert!(app.playing_cover_drawn_full_size());
-        let _ = app.cover_card_ground_task();
-        let asked = app.artwork.cover_card_large_asked.clone();
-        assert_eq!(asked.as_ref().map(|(o, _)| o), Some(&owner));
-        // Asked once: the next tick asks nothing for the same cover.
-        assert!(app.cover_card_large_task().is_none(), "asked again");
-        assert_eq!(app.artwork.cover_card_large_asked, asked);
+        for surface in SURFACES {
+            // Browsing Art follows Albums: nothing else there loads the cover.
+            let mut app = on(surface, "row(60, main, browsing-art)");
+            let owner = playing_station(&mut app, "s", false);
+            assert!(app.playing_cover_drawn_full_size(), "{surface}");
+            let _ = app.cover_card_ground_task();
+            let asked = app.artwork.cover_card_large_asked.clone();
+            assert_eq!(asked.as_ref().map(|(o, _)| o), Some(&owner), "{surface}");
+            // Asked once: the next tick asks nothing for the same cover.
+            assert!(app.cover_card_large_task().is_none(), "asked again");
+            assert_eq!(app.artwork.cover_card_large_asked, asked);
 
-        for surface in [CoverCardSurface::Tinted, CoverCardSurface::Theme] {
-            let mut app = frosted("row(60, main, browsing-art)");
-            playing_station(&mut app, "s", true);
-            app.settings.player_bar_card_surface = surface;
+            type Leave = fn(&mut crate::Nokkvi);
+            let ways: [Leave; 2] = [
+                |app| app.settings.player_bar_over_cover_style = OverCoverStyle::Bar,
+                |app| app.settings.player_bar_over_cover = false,
+            ];
+            for leave in ways {
+                let mut app = on(surface, "row(60, main, browsing-art)");
+                playing_station(&mut app, "s", false);
+                leave(&mut app);
+                let _ = app.settle_pane_layout();
+                assert!(!app.playing_cover_drawn_full_size(), "{surface}");
+                let _ = app.cover_card_ground_task();
+                assert_eq!(app.artwork.cover_card_frost_pending, None, "{surface}");
+                assert_eq!(app.artwork.cover_card_large_asked, None, "{surface}");
+            }
+        }
+    }
+
+    /// A card too narrow for its small cover (under a 498 px cover) asks for no
+    /// full-size cover, which would be fetched and decoded once per song for
+    /// nothing: on Frosted its ground is the thumbnail's to a few levels, and
+    /// on Tinted and Theme it makes no pictures at all. Wider, the small cover
+    /// is drawn and asks for it.
+    #[test]
+    fn a_card_with_no_small_cover_asks_for_no_full_size_cover() {
+        let _guard = BarGuard::take();
+        for surface in SURFACES {
+            // Browsing Art follows Albums: nothing else there loads the cover.
+            let mut app = on(surface, "row(60, main, browsing-art)");
+            playing_station(&mut app, "s", false);
+            let _ = app.handle_window_resized(1100.0, 900.0);
+            let _ = app.settle_pane_layout();
+            let cover = place(&app).area.width;
+            assert!(cover < 498.0, "a {cover} px cover");
             assert!(!app.playing_cover_drawn_full_size(), "{surface}");
             let _ = app.cover_card_ground_task();
-            assert_eq!(app.artwork.cover_card_frost_pending, None, "{surface}");
             assert_eq!(app.artwork.cover_card_large_asked, None, "{surface}");
+            assert_eq!(
+                app.artwork.cover_card_frost_pending.is_some(),
+                surface == CoverCardSurface::Frosted,
+                "{surface}: only Frosted has a ground to make"
+            );
+
+            let _ = app.handle_window_resized(1920.0, 1080.0);
+            let _ = app.settle_pane_layout();
+            assert!(app.playing_cover_drawn_full_size(), "{surface}");
+            let _ = app.cover_card_ground_task();
+            assert!(app.artwork.cover_card_large_asked.is_some(), "{surface}");
+            assert!(app.artwork.cover_card_frost_pending.is_some(), "{surface}");
         }
-        let mut app = frosted(NOW_PLAYING_BESIDE);
-        playing_station(&mut app, "s", true);
-        app.settings.player_bar_over_cover_style = OverCoverStyle::Bar;
-        let _ = app.cover_card_ground_task();
-        assert_eq!(app.artwork.cover_card_frost_pending, None, "the Bar style");
     }
 
-    /// A Frosted card too narrow for its small cover (under a 498 px cover)
-    /// asks for no full-size cover: its ground is the thumbnail's to a few
-    /// levels, so it would fetch and decode one per song for nothing. Wider,
-    /// the small cover is drawn and asks for it.
+    /// The layout editor withholding the card gives it no size to ask: its
+    /// pictures are still made, on every surface, so they are there when the
+    /// pane is put down.
     #[test]
-    fn a_frosted_card_with_no_small_cover_asks_for_no_full_size_cover() {
+    fn a_withheld_card_still_makes_its_pictures() {
         let _guard = BarGuard::take();
-        // Browsing Art follows Albums: nothing else there loads the cover.
-        let mut app = frosted("row(60, main, browsing-art)");
-        playing_station(&mut app, "s", false);
-        let _ = app.handle_window_resized(1100.0, 900.0);
-        let _ = app.settle_pane_layout();
-        let cover = place(&app).area.width;
-        assert!(cover < 498.0, "a {cover} px cover");
-        assert!(!app.playing_cover_drawn_full_size());
-        let _ = app.cover_card_ground_task();
-        assert_eq!(app.artwork.cover_card_large_asked, None);
-        assert!(app.artwork.cover_card_frost_pending.is_some(), "its ground");
-
-        let _ = app.handle_window_resized(1920.0, 1080.0);
-        let _ = app.settle_pane_layout();
-        assert!(app.playing_cover_drawn_full_size());
-        let _ = app.cover_card_ground_task();
-        assert!(app.artwork.cover_card_large_asked.is_some());
+        for surface in SURFACES {
+            let mut app = on(surface, NOW_PLAYING_BESIDE);
+            playing_station(&mut app, "s", true);
+            let _ = app.update(Message::Layout(LayoutMessage::ToggleEdit));
+            let _ = app.settle_pane_layout();
+            app.layout.choosing_panel = app.layout.pane_of(PanelKind::NowPlaying);
+            assert_eq!(app.card_site(), None, "{surface}");
+            assert!(app.cover_card_frost_task().is_some(), "{surface}");
+        }
     }
 
-    /// The card's size follows its surface everywhere at once: the hover, the
-    /// theater icon and the toasts read the rect that is drawn. A surface
-    /// picked from the card's own menu, with the pointer on the card, leaves
-    /// it held; a pointer the smaller card shrank away from lets it go.
+    /// A surface picked from the card's own menu, with the pointer on the
+    /// card, leaves it held, wherever on the card the pointer is: the card
+    /// stays where it was.
     #[test]
-    fn a_new_card_surface_keeps_the_pointer_that_is_still_on_the_card() {
+    fn a_new_card_surface_keeps_the_pointer_on_the_card() {
         let _guard = BarGuard::take();
-        let mut app = frosted(NOW_PLAYING_BESIDE);
+        let mut app = on(CoverCardSurface::Tinted, NOW_PLAYING_BESIDE);
         shown(&mut app);
         let _ = app.settle_pane_layout();
-        let frosted_card = app.lifted_bar_rect(Instant::now()).expect("drawn");
-        assert_eq!(frosted_card, place(&app).rest());
-        let on_both = frosted_card.center();
-        let on_frosted = Point::new(frosted_card.x + 4.0, on_both.y);
-        for (pointer, stays) in [(on_both, true), (on_frosted, false)] {
-            app.settings.player_bar_card_surface = CoverCardSurface::Frosted;
+        let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
+        assert_eq!(card, place(&app).rest());
+        app.lifted_bar_pointer(Point::new(card.x + 2.0, card.y + 2.0));
+        assert!(app.lifted_bar.bar_hovered);
+        for surface in SURFACES {
+            app.settings.player_bar_card_surface = surface;
             let _ = app.settle_pane_layout();
-            app.lifted_bar_pointer(pointer);
-            assert!(app.lifted_bar.bar_hovered);
-            app.settings.player_bar_card_surface = CoverCardSurface::Tinted;
-            let _ = app.settle_pane_layout();
-            let tinted = app.lifted_bar_rect(Instant::now()).expect("drawn");
-            assert!(tinted.width < frosted_card.width);
-            assert_eq!(app.lifted_bar.bar_hovered, stays, "{pointer:?}");
+            assert_eq!(app.lifted_bar_rect(Instant::now()), Some(card), "{surface}");
+            assert!(app.lifted_bar.bar_hovered, "{surface}");
         }
     }
 
@@ -1013,7 +1138,7 @@ pub(super) mod card {
         let mut app = quiet(View::Queue, "row(60, main, tabs(*albums, now-playing))");
         assert_eq!(app.bar_place(), BarPlace::Floating);
         let area = app.floating_bar_rect();
-        let rest = card_rect(area, CoverCardPosition::Bottom, TINTED);
+        let rest = card_rect(area, CoverCardPosition::Bottom);
         assert!((rest.center_x() - area.center_x()).abs() < 0.5);
         assert!(rest.y + rest.height < area.y + area.height);
         // Down: nothing of it shows.
@@ -1045,10 +1170,7 @@ pub(super) mod card {
         let place = place(&app);
         shown(&mut app);
         let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
-        assert_eq!(
-            card,
-            card_rect(place.area, CoverCardPosition::Bottom, TINTED)
-        );
+        assert_eq!(card, card_rect(place.area, CoverCardPosition::Bottom));
         assert!(card.width < place.area.width);
         app.lifted_bar_pointer(card.center());
         assert!(app.lifted_bar.bar_hovered);
@@ -1065,7 +1187,7 @@ pub(super) mod card {
     fn a_card_rising_under_a_stopped_pointer_is_hovered() {
         let _guard = BarGuard::take();
         let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
-        let rest = card_rect(place(&app).area, CoverCardPosition::Bottom, TINTED);
+        let rest = card_rect(place(&app).area, CoverCardPosition::Bottom);
         app.lifted_bar_pointer(rest.center());
         assert!(!app.lifted_bar.bar_hovered, "down: not on it yet");
         let now = Instant::now();
@@ -1264,7 +1386,7 @@ pub(super) mod card {
         let _guard = BarGuard::take();
         crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
         let np = PanelKind::NowPlaying;
-        // A 768 px cover: the 520 px card leaves 124 px each side.
+        // A 768 px cover: the 616 px card leaves 76 px each side.
         let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
         assert!(place(&app).area.width > 700.0);
         assert_eq!(app.theater_corner_rise_on(np), Some(0.0), "down");
@@ -1369,7 +1491,7 @@ pub(super) mod card {
         let _ = app.settle_pane_layout();
         assert_eq!(app.bar_place(), BarPlace::OverCover(BarHost::QueueArtwork));
         shown(&mut app);
-        let rest = card_rect(place(&app).area, CoverCardPosition::Bottom, TINTED);
+        let rest = card_rect(place(&app).area, CoverCardPosition::Bottom);
         assert!(
             rest.y + rest.height > app.window.height - TOAST_BAND,
             "in the band: {rest:?}"
@@ -1471,7 +1593,7 @@ pub(super) mod card {
             let mut app = at(position, View::Albums, NOW_PLAYING_BESIDE);
             let place = place(&app);
             assert_eq!(place.position, position);
-            let rest = card_rect(place.area, position, TINTED);
+            let rest = card_rect(place.area, position);
             shown(&mut app);
             assert_eq!(
                 app.cover_card_rect(Instant::now()),
@@ -1543,7 +1665,7 @@ pub(super) mod card {
         crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
         let mut app = at(CoverCardPosition::Middle, View::Albums, NOW_PLAYING_BESIDE);
         let place = place(&app);
-        let rest = card_rect(place.area, CoverCardPosition::Middle, TINTED);
+        let rest = card_rect(place.area, CoverCardPosition::Middle);
         // Under the card's resting place, inside its slot.
         let below = Point::new(rest.center_x(), rest.y + rest.height + 8.0);
         assert!(place.clip.contains(below));
@@ -1619,7 +1741,7 @@ pub(super) mod card {
         for position in [CoverCardPosition::Top, CoverCardPosition::Middle] {
             let mut app = at(position, View::Albums, SHORT_CORNER);
             let cover = place(&app).area;
-            let rest = card_rect(cover, position, TINTED);
+            let rest = card_rect(cover, position);
             let corner = CORNER_INSET + CORNER_BUTTON_SIZE;
             assert!(
                 rest.y + rest.height > cover.y + cover.height - corner
@@ -1642,7 +1764,7 @@ pub(super) mod card {
         crate::theme::set_cover_pane_fit(CoverPaneFit::Stretch);
         let mut app = at(CoverCardPosition::Top, View::Albums, SHORT_CORNER);
         let cover = place(&app).area;
-        let rest = card_rect(cover, CoverCardPosition::Top, TINTED);
+        let rest = card_rect(cover, CoverCardPosition::Top);
         assert!(
             rest.y + rest.height > app.window.height - TOAST_BAND,
             "in the band: {rest:?}"

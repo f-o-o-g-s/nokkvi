@@ -599,10 +599,11 @@ pub struct ArtworkState {
     pub cover_card_tint: Option<CoverCardTint>,
     /// In-flight guard for the card's tint job: `(owner, source id)`.
     pub cover_card_tint_pending: Option<(String, iced::advanced::image::Id)>,
-    /// The Now Playing card's Frosted pictures: the cover it last drew, kept
-    /// until the playing one's are made. Single slot (`update/cover_card.rs`).
+    /// The Now Playing card's pictures, its small cover and Frosted's ground,
+    /// on every Card Surface: the cover it last drew, kept until the playing
+    /// one's are made. Single slot (`update/cover_card.rs`).
     pub cover_card_frost: Option<CoverCardFrost>,
-    /// In-flight guard for the Frosted job: its source, and the work it does
+    /// In-flight guard for the pictures' job: its source, and the work it does
     /// ([`FrostWork::Tile`] or [`FrostWork::Both`]; a job with nothing to do
     /// never starts).
     pub cover_card_frost_pending: Option<(CoverCardFrostSource, FrostWork)>,
@@ -615,7 +616,7 @@ pub struct ArtworkState {
     pub cover_card_large_asked: Option<(String, Option<iced::advanced::image::Id>)>,
 }
 
-/// What a Frosted read was made from: the cover, the handle that held it,
+/// What the card's pictures were made from: the cover, the handle that held it,
 /// the cover's thumbnail then, the text colour its ground was dimmed for and
 /// the card's shape.
 #[derive(Debug, Clone, PartialEq)]
@@ -635,7 +636,7 @@ pub struct CoverCardFrostSource {
     pub shape: crate::widgets::cover_frost::CardShape,
 }
 
-/// What the playing cover still needs of the Frosted job
+/// What the playing cover still needs of the pictures' job
 /// (`update/cover_card.rs` `frost_work`), and what a job made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrostWork {
@@ -648,7 +649,7 @@ pub enum FrostWork {
     Both,
 }
 
-/// A finished Frosted read. Both pictures `None`: the bytes did not decode.
+/// A finished read of the card's pictures. Both `None`: the bytes did not decode.
 #[derive(Debug, Clone)]
 pub struct CoverCardFrostRead {
     pub source: CoverCardFrostSource,
@@ -663,7 +664,8 @@ pub struct CoverCardFrostRead {
     pub work: FrostWork,
 }
 
-/// The cover the Frosted card draws. See [`ArtworkState::cover_card_frost`].
+/// The cover the card draws, small on every surface and as Frosted's ground.
+/// See [`ArtworkState::cover_card_frost`].
 #[derive(Debug, Clone)]
 pub struct CoverCardFrost {
     /// What the small cover was made from (a sharper source of the same

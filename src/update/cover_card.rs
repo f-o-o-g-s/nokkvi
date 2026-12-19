@@ -1,7 +1,8 @@
-//! The Now Playing card's ground (on a cover in Over the Cover's Card style,
-//! or in a Now Playing Card pane): Tinted, the playing cover's main colour,
-//! darkened (lightened in light mode), or Frosted, the whole cover blurred
-//! with a small sharp copy of it.
+//! What the Now Playing card (on a cover in Over the Cover's Card style, or in
+//! a Now Playing Card pane) takes from the playing cover: Tinted's ground, its
+//! main colour, darkened (lightened in light mode), and its two pictures, the
+//! small sharp copy every surface draws and the whole cover blurred, Frosted's
+//! ground.
 //!
 //! Both are level-set from the 100 ms playback tick like the dynamic accent,
 //! and read the way the accent reads it: the cover's palette off the UI
@@ -9,9 +10,11 @@
 //! either cached size settles it), and not at all where the accent has read
 //! that cover already (its palette is the card's too).
 //!
-//! The frost is made the same way, with one more step: the thumbnail's
-//! pictures go up first, and once the full-size cover is cached the small
-//! cover alone is made again from it ([`frost_work`]).
+//! The pictures are made the same way, with one more step: the thumbnail's go
+//! up first, and once the full-size cover is cached the small cover alone is
+//! made again from it ([`frost_work`]). Both are made on every surface: the
+//! frost is 2 ms of the job from a thumbnail and 5 from a 1000 px cover, once
+//! per cover, and a pick of Frosted then shows it at once.
 
 use std::time::{Duration, Instant};
 
@@ -31,7 +34,7 @@ use crate::{
         components::cover_job::{CoverJob, cover_job},
     },
     widgets::{
-        cover_card::{CardRoom, FrostedCover},
+        cover_card::{CardCover, CardRoom, draws_small_cover},
         cover_frost::{self, CardPictures, CardShape},
     },
 };
@@ -127,8 +130,8 @@ fn frost_work(held: Option<&CoverCardFrost>, best: &CoverCardFrostSource) -> Fro
     }
 }
 
-/// The slot once `read`, a finished Frosted job for the cover playing now in
-/// the text colour and shape in force, lands on what it `held`, at `now`. A
+/// The slot once `read`, a finished job for the cover playing now in the text
+/// colour and shape in force, lands on what it `held`, at `now`. A
 /// new cover fades in over the one before it; another reading of the cover
 /// on screen changes its pictures in place, keeps the ground it has where only
 /// a sharper source came, and never puts a thumbnail back over the full-size
@@ -227,10 +230,17 @@ impl Nokkvi {
             || matches!(self.card_site(), Some(CardSite::Pane(_)))
     }
 
-    /// Whether the card is in use on the Frosted surface.
-    fn cover_card_frosted(&self) -> bool {
-        self.settings.player_bar_card_surface == CoverCardSurface::Frosted
-            && self.cover_card_in_use()
+    /// Whether the card in use draws the playing cover, which is what its
+    /// pictures are made for: small, on any surface, where it has room for
+    /// that, and blurred, as Frosted's ground, at any size. A card the layout
+    /// editor withholds has no size to ask, and counts, so they are ready
+    /// when it comes back.
+    fn cover_card_draws_cover(&self) -> bool {
+        self.cover_card_in_use()
+            && (self.settings.player_bar_card_surface == CoverCardSurface::Frosted
+                || self
+                    .card_site()
+                    .is_none_or(|site| draws_small_cover(site.room())))
     }
 
     /// The shape of the card: tall where its pane stacks it
@@ -239,51 +249,44 @@ impl Nokkvi {
     /// the card) is about as tall as wide ([`CardShape::beside_in`]), else
     /// wide.
     fn cover_card_shape(&self) -> CardShape {
-        match self.card_site().map(|site| self.card_room(site)) {
+        match self.card_site().map(|site| site.room()) {
             Some(CardRoom::Pane { stacked: true, .. }) => CardShape::Tall,
             Some(CardRoom::Pane { size, .. }) => CardShape::beside_in(size),
             Some(CardRoom::Cover(_)) | None => CardShape::Wide,
         }
     }
 
-    /// Whether a Frosted card draws its small cover somewhere: that is then
-    /// the playing cover on screen, whatever sits under the card. A card too
-    /// narrow for it (under a 498 px cover) takes its ground from the
+    /// Whether the card draws its small cover somewhere: that is then the
+    /// playing cover on screen, whatever sits under the card. A Frosted card
+    /// too narrow for it (under a 498 px cover) takes its ground from the
     /// thumbnail, which gives the same to a few levels.
-    pub(crate) fn frosted_small_cover_on_screen(&self) -> bool {
-        self.cover_card_frosted()
-            && self.card_site().is_some_and(|site| {
-                crate::widgets::cover_card::draws_small_cover(
-                    self.card_room(site),
-                    CoverCardSurface::Frosted,
-                )
-            })
+    pub(crate) fn card_small_cover_on_screen(&self) -> bool {
+        self.cover_card_in_use()
+            && self
+                .card_site()
+                .is_some_and(|site| draws_small_cover(site.room()))
     }
 
-    /// The card's work for this tick: whatever its surface still needs of the
-    /// playing cover.
+    /// The card's work for this tick: whatever it still needs of the playing
+    /// cover, its colour on Tinted and its pictures on every surface.
     pub(crate) fn cover_card_ground_task(&mut self) -> Task<Message> {
-        if !self.cover_card_frosted() {
+        if !self.cover_card_draws_cover() {
             self.forget_another_songs_frost();
         }
-        match self.settings.player_bar_card_surface {
-            CoverCardSurface::Tinted => self.cover_card_tint_task().unwrap_or_else(Task::none),
-            CoverCardSurface::Frosted => {
-                let large = self.cover_card_large_task().unwrap_or_else(Task::none);
-                let frost = self.cover_card_frost_task().unwrap_or_else(Task::none);
-                Task::batch([large, frost])
-            }
-            CoverCardSurface::Theme => Task::none(),
-        }
+        let work = [
+            self.cover_card_tint_task(),
+            self.cover_card_large_task(),
+            self.cover_card_frost_task(),
+        ];
+        Task::batch(work.into_iter().flatten())
     }
 
-    /// Ask for the playing cover at full size while a Frosted card draws its
-    /// small cover and it is not cached: the card came up, moved to a pane
-    /// that loads none, grew wide enough for the small cover, or just turned
-    /// Frosted. Once per cover, and again only for a
-    /// new thumbnail of it (the server's cover changed).
+    /// Ask for the playing cover at full size while the card draws its small
+    /// cover and it is not cached: the card came up, moved to a pane that
+    /// loads none, or grew wide enough for the small cover. Once per cover,
+    /// and again only for a new thumbnail of it (the server's cover changed).
     pub(crate) fn cover_card_large_task(&mut self) -> Option<Task<Message>> {
-        if !self.frosted_small_cover_on_screen() {
+        if !self.card_small_cover_on_screen() {
             return None;
         }
         let cover = self.playing_cover()?;
@@ -301,11 +304,11 @@ impl Nokkvi {
         }
     }
 
-    /// Settle the Frosted pictures for the playing cover while a Frosted card
-    /// is in use (lifted, or in a pane): nothing while the slot, or the job
-    /// on its way, has what the best cached source gives ([`frost_work`]).
+    /// Settle the card's pictures for the playing cover while it draws one
+    /// (lifted, or in a pane): nothing while the slot, or the job on its way,
+    /// has what the best cached source gives ([`frost_work`]).
     pub(crate) fn cover_card_frost_task(&mut self) -> Option<Task<Message>> {
-        if !self.cover_card_frosted() {
+        if !self.cover_card_draws_cover() {
             return None;
         }
         self.drop_a_stale_frost();
@@ -411,10 +414,10 @@ impl Nokkvi {
         }
     }
 
-    /// Drop the slot at a song change while no Frosted card is drawn, which
-    /// makes no pictures for the new song: the card coming back to Frosted
-    /// (another surface picked, the bar lifted again) would show the old
-    /// song's cover beside the new title until its own was made.
+    /// Drop the slot at a song change while no card draws the cover, which
+    /// makes no pictures for the new song: the card drawing it again (the bar
+    /// lifted again, its cover wide enough for the small one) would show the
+    /// old song's beside the new title until its own was made.
     fn forget_another_songs_frost(&mut self) {
         if self.frost_is_another_covers() {
             self.artwork.cover_card_frost = None;
@@ -422,7 +425,7 @@ impl Nokkvi {
         }
     }
 
-    /// Store a finished Frosted read. It clears the guard when it is the job
+    /// Store a finished read of the pictures. It clears the guard when it is the job
     /// the guard waits on, and lands only for the cover playing now, the text
     /// colour in force and the card's shape ([`merge_frost`]).
     pub(crate) fn handle_cover_card_frost_ready(&mut self, read: CoverCardFrostRead) {
@@ -440,12 +443,12 @@ impl Nokkvi {
         self.artwork.cover_card_frost = merge_frost(held, read, Instant::now());
     }
 
-    /// What the Frosted card draws at `now`: the slot's cover, fading in over
-    /// the one before it.
-    pub(crate) fn cover_card_frosted_cover(&self, now: Instant) -> FrostedCover {
+    /// The playing cover as the card draws it at `now`, small and as
+    /// Frosted's ground: the slot's, fading in over the one before it.
+    pub(crate) fn cover_card_cover(&self, now: Instant) -> CardCover {
         let station = self.active_playback.is_radio();
         let Some(frost) = &self.artwork.cover_card_frost else {
-            return FrostedCover {
+            return CardCover {
                 under: None,
                 over: None,
                 shown: 1.0,
@@ -453,7 +456,7 @@ impl Nokkvi {
             };
         };
         let shown = fade_in(frost.arrived, now);
-        FrostedCover {
+        CardCover {
             under: frost.under.clone().filter(|_| shown < 1.0),
             over: frost.pictures.clone(),
             shown,
@@ -590,23 +593,21 @@ impl Nokkvi {
             .map_or(0.0, |t| fade_in(t.arrived, now))
     }
 
-    /// The card's ground is fading in (a frame demand while it does).
+    /// The card's tint or its cover is fading in (a frame demand while it
+    /// does).
     pub(crate) fn cover_card_fading(&self, now: Instant) -> bool {
-        if !self.cover_card_in_use() {
-            return false;
+        let cover = self
+            .artwork
+            .cover_card_frost
+            .as_ref()
+            .is_some_and(|frost| fade_in(frost.arrived, now) < 1.0);
+        if cover && self.cover_card_draws_cover() {
+            return true;
         }
-        match self.settings.player_bar_card_surface {
-            CoverCardSurface::Tinted => {
-                self.cover_card_tint().is_some_and(|t| t.tint.is_some())
-                    && self.cover_card_ground_shown(now) < 1.0
-            }
-            CoverCardSurface::Frosted => self
-                .artwork
-                .cover_card_frost
-                .as_ref()
-                .is_some_and(|frost| fade_in(frost.arrived, now) < 1.0),
-            CoverCardSurface::Theme => false,
-        }
+        self.settings.player_bar_card_surface == CoverCardSurface::Tinted
+            && self.cover_card_in_use()
+            && self.cover_card_tint().is_some_and(|t| t.tint.is_some())
+            && self.cover_card_ground_shown(now) < 1.0
     }
 }
 

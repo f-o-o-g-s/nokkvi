@@ -422,8 +422,9 @@ define_settings! {
                 category: "Player Bar",
                 subtitle: Some(
                     "Tinted: the cover's main colour, darkened under light text or lightened \
-                     under dark. Frosted: the whole cover, blurred, with a small sharp copy of \
-                     it beside the controls. Theme: the theme's own raised surface.",
+                     under dark. Frosted: the whole cover, blurred. Theme: the theme's own \
+                     raised surface. Where there is room, a small sharp copy of the cover \
+                     sits beside the controls on all three.",
                 ),
                 options: CoverCardSurface::LABELS,
                 read_field: |d| d.player_bar_card_surface.as_ref(),

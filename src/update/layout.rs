@@ -1514,10 +1514,7 @@ impl Nokkvi {
             if chrome == Chrome::PlayerBar
                 && let Some(body) = self.card_pane_body()
             {
-                let (top, height) = crate::widgets::cover_card::rows_in_pane(
-                    body.size(),
-                    self.settings.player_bar_card_surface,
-                );
+                let (top, height) = crate::widgets::cover_card::rows_in_pane(body.size());
                 return Rectangle {
                     y: body.y + top,
                     height,
@@ -1630,16 +1627,6 @@ impl Nokkvi {
             .then(|| self.pane_body_rect(pane))
     }
 
-    /// How the Now Playing card fills a pane whose body is `body`, on the
-    /// surface in force
-    /// ([`in_pane`](crate::widgets::cover_card::in_pane)).
-    pub(crate) fn card_in_pane_of(
-        &self,
-        body: Size,
-    ) -> (crate::widgets::cover_card::CardRoom, f32) {
-        crate::widgets::cover_card::in_pane(body, self.settings.player_bar_card_surface)
-    }
-
     /// How many times its own size the player bar is drawn: 1 on an edge,
     /// and what its pane has room for where it is a pane's own panel.
     pub(crate) fn player_bar_scale(&self) -> f32 {
@@ -1651,7 +1638,7 @@ impl Nokkvi {
             return 1.0;
         };
         if let Some(body) = self.card_pane_body() {
-            let (_, scale) = self.card_in_pane_of(body.size());
+            let (_, scale) = crate::widgets::cover_card::in_pane(body.size());
             return scale;
         }
         Self::panel_scale(
@@ -1949,14 +1936,14 @@ impl Nokkvi {
     /// Whether anything on screen draws the playing cover at full size:
     /// Theater Mode, a pane that shows it or frosts it
     /// ([`Self::playing_art_panel_on_screen`]), or the queue's own artwork
-    /// panel, which locks to the playing cover while it plays, or a Frosted
-    /// Now Playing card, whose small cover is made from it. The one test
+    /// panel, which locks to the playing cover while it plays, or the Now
+    /// Playing card, whose small cover is made from it. The one test
     /// for loading that cover when the song or its cover key changes.
     pub(crate) fn playing_cover_drawn_full_size(&self) -> bool {
         self.theater.active
             || self.playing_art_panel_on_screen()
             || self.queue_artwork_on_screen()
-            || self.frosted_small_cover_on_screen()
+            || self.card_small_cover_on_screen()
     }
 
     /// The panels showing the playing song that are drawn right now.

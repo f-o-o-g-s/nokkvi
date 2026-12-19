@@ -4,7 +4,9 @@
 //!
 //! A panel inset over the playing cover (or floating where no cover has
 //! room), or filling a Now Playing Card pane, holding the song, the seek bar
-//! with its times, the transport and the volume. It is built from the player
+//! with its times, the transport and the volume, and where it has room for
+//! one, the playing cover small and sharp beside or above those rows
+//! ([`CardCover`]). It is built from the player
 //! bar's own view data and sends the bar's messages, so every press goes
 //! through the bar's handlers. Where it goes is `Nokkvi::card_site`'s and
 //! when it shows the lifted bar's (`update/bar_over_cover.rs`); this module
@@ -12,10 +14,11 @@
 //!
 //! Three grounds ([`CardGround`]): a shade of the cover's main colour
 //! (Tinted: dark in dark mode, light in light mode), the whole cover blurred
-//! (Frosted, with a small sharp cover beside or above the rows) and the
-//! theme's raised surface (Theme). The ground is what keeps the text legible:
-//! it keeps the theme's colours on Tinted and Theme, and takes the theme's
-//! main text colour alone on a picture ([`Ink`]).
+//! (Frosted) and the theme's raised surface (Theme). The ground is what keeps
+//! the text legible: it keeps the theme's colours on Tinted and Theme, and
+//! takes the theme's main text colour alone on a picture ([`Ink`]). The
+//! surface picks the ground and these colours and nothing else: the card's
+//! size, its steps and its small cover are the same on all three.
 //!
 //! Edges: the buttons sit [`BUTTON_INSET`] px inside the text's inset, so
 //! their glyphs (centred in a wider button) line up with the title, the
@@ -57,13 +60,11 @@ pub(crate) use self::{
         CardRoom, PANE_MIN_CARD, card_clip, card_fits, card_slid_rect, draws_small_cover, in_pane,
         pane_frame, rows_in_pane,
     },
-    ground::{CardGround, FrostedCover},
+    ground::{CardCover, CardGround},
 };
 
 /// The widest the card is drawn, whatever the cover's width.
-const CARD_MAX_WIDTH: f32 = 520.0;
-/// ... and the widest on Frosted, which has the small cover beside the rows.
-const FROSTED_MAX_WIDTH: f32 = 616.0;
+const CARD_MAX_WIDTH: f32 = 616.0;
 /// Under this cover width the card drops the album and keeps the volume's
 /// icon alone (the wheel anywhere on the card still sets the volume).
 const COMPACT_COVER_WIDTH: f32 = 440.0;
@@ -84,20 +85,20 @@ const SMALL_BUTTON: f32 = 28.0;
 const SMALL_ICON: f32 = 16.0;
 const SKIP_ICON: f32 = 20.0;
 const PLAY_ICON: f32 = 22.0;
-const VOLUME_LENGTH: f32 = 88.0;
-/// ... and on Frosted, whose rows share the card with the small cover.
-const FROSTED_VOLUME_LENGTH: f32 = 70.0;
+/// The volume slider: short, since the rows share the card with the small
+/// cover.
+const VOLUME_LENGTH: f32 = 70.0;
 /// Between the volume's icon and its slider.
 const VOLUME_GAP: f32 = 2.0;
 /// Between the transport's buttons, and between shuffle and repeat.
 const TRANSPORT_GAP: f32 = 8.0;
 const MODES_GAP: f32 = 4.0;
-/// The least clear space on Frosted between the transport and the buttons at
-/// either side of it: with less, repeat read as one more transport button.
+/// The least clear space between the transport and the buttons at either side
+/// of it: with less, repeat read as one more transport button.
 const SIDE_CLEAR: f32 = 12.0;
-/// Between the rows on the full Frosted card: they spread over the height of
-/// the small cover beside them.
-const FROSTED_ROW_GAP: f32 = 15.0;
+/// Between the full card's rows where it has its small cover: they spread
+/// over the height of that cover beside them.
+const COVER_ROW_GAP: f32 = 15.0;
 /// Between the rows' text and the small cover.
 const TILE_GAP: f32 = 18.0;
 /// The kebab's button width (see `song_row`).
@@ -118,11 +119,14 @@ pub(crate) struct CoverCardData<'a> {
     /// A local music path is set (the song menu's Show in File Manager).
     pub has_local_path: bool,
     pub ground: CardGround,
-    /// The cover under it, or its pane: with the surface, it picks the
-    /// card's size, its rows and its steps ([`card_body`]).
+    /// The playing cover: the small one on every surface, and Frosted's
+    /// ground.
+    pub cover: CardCover,
+    /// The cover under it, or its pane: it picks the card's size, its rows
+    /// and its steps ([`card_body`]).
     pub room: CardRoom,
-    /// The Card Surface in force ([`CoverCardData::ground`] can still be
-    /// Theme on another surface, at that surface's size).
+    /// The Card Surface in force, for the card's colours
+    /// ([`CoverCardData::ground`] can still be Theme on Tinted).
     pub surface: CoverCardSurface,
     /// It sits along the top of its cover, or its pane in the top half of
     /// the window: its ⋯ opens below itself (`PlayerModesMenu::prefer_below`),
@@ -134,7 +138,7 @@ pub(crate) struct CoverCardData<'a> {
 pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarMessage> {
     let compact = data.room.compact();
     let narrow = data.room.narrow();
-    let body = card_body(data.room, data.surface);
+    let body = card_body(data.room);
     let Body {
         m,
         padding,
@@ -145,7 +149,7 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
     // In a pane the card is the pane, its rows (with a small cover above
     // them) centred in what is left over.
     let size = match data.room {
-        CardRoom::Cover(cover) => card_size(cover, data.surface),
+        CardRoom::Cover(cover) => card_size(cover),
         CardRoom::Pane { size, .. } => size,
     };
     let top = data.room.group_top(&body);
@@ -179,7 +183,7 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
     );
     let small = match tile {
         Some(Tile { side, above }) => layer(
-            small_cover(side, &data.ground, rim),
+            small_cover(side, &data.cover),
             iced::Padding::default()
                 .top(top)
                 .horizontal(if above { 0.0 } else { padding }),
@@ -192,7 +196,7 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
         .boxed(),
         None => Space::new().boxed(),
     };
-    let layers = ground_layers(&data.ground, size, rim)
+    let layers = ground_layers(data.ground, &data.cover, size, rim)
         .into_iter()
         .chain([rows.boxed(), small]);
     // The wheel anywhere on the card sets the volume, as anywhere on the
