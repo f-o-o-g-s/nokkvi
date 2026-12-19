@@ -6,27 +6,10 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- Card Surface has a third choice, Frosted, which draws the Now Playing card on the whole playing cover, blurred.
-- A Frosted card shows the playing cover, sharp and small, beside its controls.
-- A Frosted card mutes its blurred cover only as far as its text needs to stay readable.
-- When the song changes, a Frosted card's new cover fades in over the last one.
-- On a narrow cover, a Frosted card's volume slider turns into its icon before the small cover goes.
-- On a cover under about 500 pixels wide, a Frosted card leaves out the small cover.
-- Over a Browsing Art pane following a library view, a Frosted card still draws the playing cover.
+- Card Surface has a third choice, Frosted: the playing cover blurred behind the Now Playing card, with a small sharp cover where there's room.
 - A new Now Playing Card panel puts the card in a pane of its own, in place of the player bar.
-- The Now Playing Card panel grows with its pane, like the Player Bar panel.
-- The Now Playing Card panel keeps the same small gap from its pane's edges as the rows in a list.
-- In a tall or narrow pane with room for it, a Frosted card puts its cover above the controls.
-- A layout holds the Player Bar panel or the Now Playing Card panel, never both.
-- A layout with a Now Playing Card panel keeps the card there beside any cover, even with Over the Cover on.
-- Right-clicking the Now Playing Card panel offers Card Surface and the seek bar style.
-- Settings lists Card Surface while the layout holds a Now Playing Card panel, even with Over the Cover off.
-- Toasts sit just above a Now Playing Card panel's song title.
-- `nokkvi layout` takes `now-playing-card` for the new panel.
 
 ### Changed
-
-- Library Page Size's description in Settings names the lists it covers: Albums, Artists and Songs.
 
 ### Fixed
 

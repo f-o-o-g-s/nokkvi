@@ -38,7 +38,7 @@ awk -v cap=25 '
     END {
         flush()
         if (over) {
-            printf "ERROR: %d changelog bullet(s) over %d words. Split each into shorter bullets, one claim each.\n", over, cap
+            printf "ERROR: %d changelog bullet(s) over %d words. Cut each to what a user would notice.\n", over, cap
             exit 1
         }
     }
