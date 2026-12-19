@@ -522,12 +522,43 @@ mod on_screen {
         bar: &PlayerBarViewData,
         starred: Option<bool>,
         rating_stars: bool,
-        (surface, ground, picture): (CoverCardSurface, CardGround, CardCover),
+        drawn: (CoverCardSurface, CardGround, CardCover),
         cover: Size,
         live: bool,
         events: &[Event],
         at: Point,
     ) -> Vec<PlayerBarMessage> {
+        card_run(
+            renderer,
+            bar,
+            starred,
+            rating_stars,
+            drawn,
+            cover,
+            live,
+            events,
+            at,
+        )
+        .0
+    }
+
+    /// [`card_on`], and whether the card captured each event (a captured
+    /// event reaches nothing around the card: its menu, the cover).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what is drawn and what is done to it, for one test each"
+    )]
+    fn card_run(
+        renderer: &iced::Renderer,
+        bar: &PlayerBarViewData,
+        starred: Option<bool>,
+        rating_stars: bool,
+        (surface, ground, picture): (CoverCardSurface, CardGround, CardCover),
+        cover: Size,
+        live: bool,
+        events: &[Event],
+        at: Point,
+    ) -> (Vec<PlayerBarMessage>, Vec<bool>) {
         let size = card_size(cover);
         let mut card = PointerGate::new(
             cover_card(CoverCardData {
@@ -550,6 +581,7 @@ mod on_screen {
         static HEADLESS: window::Headless = window::Headless;
         let mut bus = Bus::new();
         let laid_out = Layout::new(tree.size);
+        let mut captured = Vec::new();
         for event in events {
             let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
             card.update(
@@ -561,8 +593,9 @@ mod on_screen {
                 &mut shell,
                 &Rectangle::with_size(size),
             );
+            captured.push(shell.is_event_captured());
         }
-        bus.drain().map(|(message, _)| message).collect()
+        (bus.drain().map(|(message, _)| message).collect(), captured)
     }
 
     /// What one wheel notch at `at` sends to the playing song's card.
@@ -894,20 +927,29 @@ mod on_screen {
             volume_steps(&wheel_at(&renderer, cover, true, at)),
             vec![step]
         );
-        let right = [
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Right)),
-        ];
-        let sent = card_events(
-            &renderer,
-            &playing_bar(),
-            Some(false),
-            cover,
-            true,
-            &right,
-            at,
-        );
+        let press = |button| {
+            card_run(
+                &renderer,
+                &playing_bar(),
+                Some(false),
+                true,
+                (TINTED, CardGround::Theme, NO_PICTURE),
+                cover,
+                true,
+                &[Event::Mouse(mouse::Event::ButtonPressed(button))],
+                at,
+            )
+        };
+        let (sent, captured) = press(mouse::Button::Right);
         assert!(rated(&sent).is_empty(), "{sent:?}");
+        assert_eq!(
+            captured,
+            [false],
+            "a right press reaches the menu around the card"
+        );
+        let (sent, captured) = press(mouse::Button::Left);
+        assert_eq!(rated(&sent), vec![("song-1".to_owned(), 3)]);
+        assert_eq!(captured, [true], "a left press on a star is the star's");
     }
 
     /// Rating Stars off: no stars, so a press where star 4 sits rates
