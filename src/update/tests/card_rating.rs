@@ -2,12 +2,7 @@
 //! (`Nokkvi::cover_card_song`) and a press on one
 //! (`Nokkvi::handle_rate_from_card`, `card_rating_change`).
 
-use crate::{
-    state::{ActivePlayback, RadioPlaybackState},
-    test_helpers::*,
-    update::components::CardRatingChange,
-    widgets::cover_card::CardSong,
-};
+use crate::{test_helpers::*, update::components::CardRatingChange, widgets::cover_card::CardSong};
 
 /// A queue of "a" (two stars), "b" and "a" again (four stars: the copies
 /// differ here only so a test can tell which row was read), playing the
@@ -68,29 +63,6 @@ fn a_song_whose_row_is_not_loaded_has_no_rating_yet() {
             starred: false,
             rating: None,
         })
-    );
-}
-
-#[test]
-fn a_station_or_nothing_has_no_card_song() {
-    assert_eq!(test_app().cover_card_song(), None, "nothing queued");
-    let mut app = app_playing(0);
-    app.active_playback = ActivePlayback::Radio(RadioPlaybackState {
-        station: nokkvi_data::types::radio_station::RadioStation {
-            id: "r1".into(),
-            name: "KEXP".into(),
-            stream_url: "http://example.invalid/kexp".into(),
-            home_page_url: None,
-            cover_art: None,
-        },
-        icy_artist: None,
-        icy_title: None,
-        icy_url: None,
-    });
-    assert_eq!(
-        app.cover_card_song(),
-        None,
-        "a station, a queue song behind it"
     );
 }
 

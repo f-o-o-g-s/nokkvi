@@ -1036,7 +1036,7 @@ mod tests {
         }
     }
 
-    /// 39 entries get ui_meta — 7 Layout + 1 Navigation (menu at the end) +
+    /// 40 entries get ui_meta — 7 Layout + 1 Navigation (menu at the end) +
     /// 6 Slot List (toolbar style + autohide toggle + collapsed-appearance +
     /// hidden-height + grip + scrollbar visibility) + 1 Views + 1 Appearance
     /// (icon set) + 10 Player Bar (the bar's style, Over the Cover, its style,
@@ -1530,7 +1530,7 @@ mod tests {
     /// Auto-Hide: a row's value persists through its setter, and
     /// config.toml's values load and write back.
     #[test]
-    fn the_over_the_cover_style_card_surface_position_and_auto_hide_persist_and_round_trip() {
+    fn the_card_settings_and_auto_hide_persist_and_round_trip() {
         let (mut mgr, _tmp) = make_test_manager();
         let live = mgr.get_player_settings();
         assert_eq!(live.player_bar_over_cover_style, OverCoverStyle::Card);

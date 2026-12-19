@@ -552,7 +552,7 @@ pub(super) fn song_text_width(body: &Body, app_menu: bool) -> f32 {
 /// volume never give way to them: they give way first. One answer for the
 /// drawing and its tests.
 pub(super) fn stars_fit(body: &Body, app_menu: bool) -> bool {
-    let stars = crate::widgets::rating_stars::RatingStars::<()>::span(SMALL_ICON, STARS_GAP)
+    let stars = crate::widgets::rating_stars::span(SMALL_ICON, STARS_GAP)
         + STARS_LEAD
         + STARS_CLEAR
         + SONG_ROW_GAP;

@@ -410,13 +410,11 @@ fn a_narrow_cover_keeps_a_margin_each_side() {
     assert!((card.width - (420.0 - 2.0 * card_margin(420.0))).abs() < 0.01);
 }
 
-/// The card on screen: laid out by the software renderer as the window
-/// lays it out (no GPU needed), and pressed or wheeled.
 /// The stars, once a cover is wide enough for them, stay on every wider
 /// cover: they give way only to width, so they never blink off at the small
-/// cover's step and back on past it (C7). With the app menu on the song row
-/// they give way to the small cover between its step and ~535 px: the small
-/// cover never gives way to them.
+/// cover's step and back on past it. With the app menu on the song row
+/// (not tested here) they give way to the small cover between its step and
+/// ~535 px: the small cover never gives way to them.
 #[test]
 fn the_stars_never_blink_as_a_cover_widens() {
     let fit = |width: u16| stars_fit(&card_body(CardRoom::Cover(square(f32::from(width)))), false);
@@ -446,6 +444,8 @@ fn the_stars_fit_the_owners_panes() {
     assert!(!fits(PANE_MIN_CARD));
 }
 
+/// The card on screen: laid out by the software renderer as the window
+/// lays it out (no GPU needed), and pressed or wheeled.
 mod on_screen {
     use iced::{
         Event, Point, Rectangle, Size,
@@ -455,7 +455,7 @@ mod on_screen {
             shell::{Bus, Waker},
             widget::Tree,
         },
-        mouse, window,
+        mouse, touch, window,
     };
 
     use super::{super::*, TINTED};
@@ -817,7 +817,7 @@ mod on_screen {
     /// on its line.
     fn star_spot(cover: Size, n: u8) -> Point {
         let heart = heart_spot(cover);
-        let span = crate::widgets::rating_stars::RatingStars::<()>::span(SMALL_ICON, STARS_GAP);
+        let span = crate::widgets::rating_stars::span(SMALL_ICON, STARS_GAP);
         let span_right = heart.x - SMALL_BUTTON / 2.0 - SONG_ROW_GAP - STARS_CLEAR;
         let pitch = SMALL_ICON + STARS_GAP;
         Point::new(
@@ -945,24 +945,37 @@ mod on_screen {
     }
 
     /// No stars without a song (a station, nothing queued), and none on a
-    /// hidden card.
+    /// hidden card, clicked or touched (its gate passes no cursor, but every
+    /// event, a touch's position with it).
     #[tokio::test]
     async fn the_stars_rate_only_a_shown_songs_card() {
         let renderer = software_renderer().await;
         let cover = Size::new(712.0, 712.0);
         let at = star_spot(cover, 4);
+        let touch = [Event::Touch(touch::Event::FingerPressed {
+            id: touch::Finger(0),
+            position: at,
+        })];
         let sent = card_events(&renderer, &sample_data(), None, cover, true, &click(), at);
         assert!(rated(&sent).is_empty(), "no song: {sent:?}");
-        let sent = card_events(
-            &renderer,
-            &playing_bar(),
-            Some(false),
-            cover,
-            false,
-            &click(),
-            at,
+        let on_card = |live, events: &[Event]| {
+            rated(&card_events(
+                &renderer,
+                &playing_bar(),
+                Some(false),
+                cover,
+                live,
+                events,
+                at,
+            ))
+        };
+        assert!(on_card(false, &click()).is_empty(), "hidden, clicked");
+        assert!(on_card(false, &touch).is_empty(), "hidden, touched");
+        assert_eq!(
+            on_card(true, &touch),
+            vec![("song-1".to_owned(), 4)],
+            "shown, a touch rates"
         );
-        assert!(rated(&sent).is_empty(), "hidden: {sent:?}");
     }
 
     /// A hidden card is inert (its layer's `PointerGate`): the wheel over

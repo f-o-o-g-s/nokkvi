@@ -106,7 +106,7 @@ const KEBAB_WIDTH: f32 = 18.0;
 /// Between the song row's text, its stars and its buttons.
 const SONG_ROW_GAP: f32 = 4.0;
 /// Between two stars: the lists' rating row's.
-const STARS_GAP: f32 = 2.0;
+const STARS_GAP: f32 = crate::widgets::slot_list::STAR_ROW_SPACING;
 /// After the last star, taking no press: with the row's gap, 8 px between
 /// star 5 and the heart, so a slip never loves the song (which rates it 5).
 const STARS_CLEAR: f32 = 4.0;
@@ -141,7 +141,8 @@ pub(crate) struct CoverCardData<'a> {
     /// plays (a station, nothing queued), which has nothing to star or rate.
     pub song: Option<CardSong>,
     /// The Rating Stars setting (`player_bar_card_rating`): off, the card
-    /// draws no stars anywhere and is the card it was before them.
+    /// draws no stars anywhere: the song row holds the text, the heart,
+    /// the ≡ and the ⋯ alone.
     pub rating_stars: bool,
     /// The song row's own menu (the strip's song actions, under
     /// `ContextMenuId::CoverCardSong`): whether it is open, and where.
@@ -183,8 +184,8 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
         CardRoom::Pane { size, .. } => size,
     };
     let top = data.room.group_top(&body);
-    // The one switch for the stars: off, the song row is built as it was
-    // before them.
+    // The one switch for the stars, the setting and the width: off, the song
+    // row has no stars child.
     let stars = data.rating_stars && stars_fit(&body, data.bar.layout.app_menu);
     let ink = Ink::on(data.surface);
     let rim = Rim::on(data.surface);

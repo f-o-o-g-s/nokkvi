@@ -61,6 +61,12 @@ pub(crate) const PREVIEW_ALPHA: f32 = 0.55;
 const FILLED_SVG: &str = "assets/icons/star-filled.svg";
 const OUTLINE_SVG: &str = "assets/icons/star.svg";
 
+/// The width of five stars and the gaps between them: the lists' rating
+/// row's sum.
+pub(crate) fn span(glyph: f32, gap: f32) -> f32 {
+    crate::widgets::slot_list::star_row_intrinsic_width(glyph, gap)
+}
+
 /// Five stars: `glyph` px each, `gap` px apart, as tall as `height` (the
 /// row they sit in), with `lead` px before the first and `clear` px after
 /// the last that take no press.
@@ -94,7 +100,7 @@ impl<M> RatingStars<M> {
             song: song.into(),
             rating: rating.map(|stars| stars.min(5)),
             glyph: 16.0,
-            gap: 2.0,
+            gap: crate::widgets::slot_list::STAR_ROW_SPACING,
             height: 16.0,
             lead: 0.0,
             clear: 0.0,
@@ -138,16 +144,11 @@ impl<M> RatingStars<M> {
         self
     }
 
-    /// The width of five stars and the gaps between them.
-    pub(crate) fn span(glyph: f32, gap: f32) -> f32 {
-        5.0 * glyph + 4.0 * gap
-    }
-
     /// The star whose hit area holds `at`: each takes half of the gap on
     /// either side, the first and last their outer edges.
     fn star_at(&self, bounds: Rectangle, at: Point) -> Option<u8> {
         let x = at.x - bounds.x - self.lead;
-        let span = Self::span(self.glyph, self.gap);
+        let span = span(self.glyph, self.gap);
         let inside =
             (0.0..span).contains(&x) && (bounds.y..=bounds.y + bounds.height).contains(&at.y);
         (inside && self.rating.is_some()).then(|| {
@@ -329,14 +330,14 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for RatingStars<M> {
 
     fn size(&self) -> Size<Length> {
         Size::new(
-            Length::Fixed(self.lead + Self::span(self.glyph, self.gap) + self.clear),
+            Length::Fixed(self.lead + span(self.glyph, self.gap) + self.clear),
             Length::Fixed(self.height),
         )
     }
 
     fn layout(&mut self, tree: &mut Tree, _renderer: &iced::Renderer, limits: &Limits) {
         tree.size = limits.resolve(
-            Length::Fixed(self.lead + Self::span(self.glyph, self.gap) + self.clear),
+            Length::Fixed(self.lead + span(self.glyph, self.gap) + self.clear),
             Length::Fixed(self.height),
             Size::ZERO,
         );
@@ -370,12 +371,11 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for RatingStars<M> {
                 }
                 None
             }
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                cursor.position_over(bounds)
-            }
-            Event::Touch(touch::Event::FingerPressed { position, .. }) => {
-                bounds.contains(*position).then_some(*position)
-            }
+            // A touch through the cursor too (the window moves it to the
+            // finger): a hidden card's gate passes none, and a scaled pane
+            // maps it into the card, neither of which touches the event.
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | Event::Touch(touch::Event::FingerPressed { .. }) => cursor.position_over(bounds),
             _ => None,
         };
         let Some(star) = press_at.and_then(|at| self.star_at(bounds, at)) else {
@@ -660,7 +660,7 @@ mod tests {
         );
     }
 
-    /// S4: lighter means "a press here changes this star". The stars a press
+    /// Lighter means "a press here changes this star": the stars a press
     /// would leave alone stay whole; the ones it would add or take off are
     /// lighter.
     #[test]

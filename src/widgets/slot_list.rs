@@ -2234,7 +2234,7 @@ pub(crate) fn slot_list_metadata_column<'a, Message: Clone + 'a + 'static>(
 /// between the row's `.spacing()` and [`star_row_intrinsic_width`] so the cap
 /// stays in lockstep with the actual layout — a drift here would mis-size the
 /// row and reintroduce uneven star scaling.
-const STAR_ROW_SPACING: f32 = 2.0;
+pub(crate) const STAR_ROW_SPACING: f32 = 2.0;
 
 /// Natural (full-size) width of the five-star rating row: five `icon_size`-wide
 /// stars plus the four inter-star gaps.
@@ -2246,7 +2246,7 @@ const STAR_ROW_SPACING: f32 = 2.0;
 /// keeps a 5/5 rating legible as five equal stars at any width (the previous
 /// `Fixed`-per-star layout let only the last star shrink, so 5/5 could read as
 /// 4/5).
-fn star_row_intrinsic_width(icon_size: f32, spacing: f32) -> f32 {
+pub(crate) fn star_row_intrinsic_width(icon_size: f32, spacing: f32) -> f32 {
     5.0 * icon_size + 4.0 * spacing
 }
 

@@ -235,8 +235,9 @@ fn song_stars(song: &CardSong, m: Metrics, ink: Ink) -> Element<'static, PlayerB
     .boxed()
 }
 
-/// The song (title, artist · album), its stars and the heart where a song
-/// plays and the card has the width for them ([`stars_fit`]), the ≡ where
+/// The song (title, artist · album), its stars (`with_stars`: the setting
+/// on and the width for them, [`stars_fit`]) and the heart where a song
+/// plays, the ≡ where
 /// the card carries the app menu, and the ⋯. The text stays the row's first
 /// child, so the stars coming or going never rebuild its marquees.
 pub(super) fn song_row(
@@ -244,7 +245,7 @@ pub(super) fn song_row(
     compact: bool,
     narrow: bool,
     m: Metrics,
-    stars: bool,
+    with_stars: bool,
     ink: Ink,
 ) -> Element<'static, PlayerBarMessage> {
     let bar = data.bar;
@@ -299,7 +300,7 @@ pub(super) fn song_row(
     let stars = data
         .song
         .as_ref()
-        .filter(|_| stars)
+        .filter(|_| with_stars)
         .map(|song| song_stars(song, m, ink));
     // Where the bar would carry the app menu (no navigation draws it), the
     // card carries it in the bar's place, or it is out of reach.
