@@ -1527,8 +1527,9 @@ impl Nokkvi {
     /// (optimistic, reverted with the error toast on a refusal). While the
     /// song still plays nothing is toasted or notified: the stars fill under
     /// the pointer, as in a list. A press that lands after the song changed
-    /// rates the song it was aimed at all the same, and names it in a toast,
-    /// so nothing lands silently.
+    /// (in the message's flight, or in the stars' grace after the change,
+    /// which sends the song before) rates the song it was aimed at all the
+    /// same, and names it in a toast, so nothing lands silently.
     pub(crate) fn handle_rate_from_card(&mut self, song_id: String, star: u8) -> Task<Message> {
         let Some(change) = self.card_rating_change(&song_id, star) else {
             debug!("⭐ Card: star {star} on {song_id} rates nothing");

@@ -13,9 +13,11 @@
 //!   rating never flashes in between, and then the rating; no preview comes
 //!   back until the pointer reaches another star or leaves (taking star 3
 //!   off, a pixel's move on it previewed taking it off again);
-//! - for [`SONG_CHANGE_GRACE`] after the song they show changes a press
-//!   rates nothing, so a click aimed at the last song never rates the next
-//!   one;
+//! - for [`SONG_CHANGE_GRACE`] after the song they show changes, a press
+//!   rates the song shown before (the one it was aimed at: nobody reads a
+//!   new song and aims a star at it that fast), which the root names in a
+//!   toast, and never the new one; a song shown for less than the grace is
+//!   skipped over;
 //! - a preview is drawn only while `draw`'s own cursor is over the stars (a
 //!   hidden card's gate passes none);
 //! - a left press or a touch acts, and is captured, at the press; the wheel
@@ -51,7 +53,8 @@ use iced::{
 };
 use nokkvi_data::utils::formatters::compute_rating_toggle;
 
-/// How long after the song changes a press on the stars rates nothing.
+/// How long after the song changes a press on the stars rates the song
+/// before it, the one it was aimed at.
 pub(crate) const SONG_CHANGE_GRACE: Duration = Duration::from_millis(300);
 
 /// The fill of a star a press would add or take off, as a share of a rated
@@ -177,11 +180,25 @@ struct Held {
     from: Option<u8>,
 }
 
+/// What a press on the stars rates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Press {
+    /// The song they show, set to these stars.
+    Shown(u8),
+    /// Inside the grace after a song change: the song shown before, the one
+    /// the press was aimed at (the root reads its rating and names it).
+    Before(String),
+}
+
 /// The stars' hover, held in the tree, so a move sends no message.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct State {
     song: Option<String>,
-    /// When the song last changed: presses wait out [`SONG_CHANGE_GRACE`].
+    /// The song shown before the last change, which a press inside the
+    /// grace rates: the last one shown for at least the grace.
+    before: Option<String>,
+    /// When the song last changed: inside [`SONG_CHANGE_GRACE`] a press
+    /// rates the song before.
     changed: Option<Instant>,
     /// The star the pointer previews.
     hover: Option<u8>,
@@ -190,12 +207,20 @@ pub(crate) struct State {
 
 impl State {
     /// Take in the song and rating the card now draws: a new song drops the
-    /// preview and the held press and starts the grace; the rating a held
-    /// press waits for shows in place of the press's result.
+    /// preview and the held press and starts the grace, keeping the song it
+    /// replaces as the one before where that was shown for the grace (a song
+    /// gone sooner was never aimed at); the rating a held press waits for
+    /// shows in place of the press's result.
     fn follow(&mut self, song: &str, rating: Option<u8>, now: Instant) {
         if self.song.as_deref() != Some(song) {
+            let before = if self.settled(now) {
+                self.song.take()
+            } else {
+                self.before.take()
+            };
             *self = Self {
                 song: Some(song.to_owned()),
+                before,
                 changed: Some(now),
                 hover: None,
                 held: None,
@@ -226,24 +251,31 @@ impl State {
         before != (self.hover, self.held)
     }
 
-    /// A press on `star` with the song at `rating`: the stars it sets, or
-    /// `None` inside the grace after a song change.
-    fn pressed(&mut self, star: u8, rating: Option<u8>, now: Instant) -> Option<u8> {
-        let current = rating?;
-        let settled = self
-            .changed
-            .is_none_or(|changed| now.saturating_duration_since(changed) >= SONG_CHANGE_GRACE);
+    /// What a press on `star` rates: inside the grace after a song change,
+    /// the song before (no held result: the stars keep the new song's
+    /// rating), or nothing where there is none; else the song shown, at
+    /// `rating`, held at the stars it sets (`None` while its row is not
+    /// loaded: no press).
+    fn pressed(&mut self, star: u8, rating: Option<u8>, now: Instant) -> Option<Press> {
         self.hover = None;
-        if !settled {
-            return None;
+        if !self.settled(now) {
+            return self.before.clone().map(Press::Before);
         }
+        let current = rating?;
         let shows = toggle(current, star);
         self.held = Some(Held {
             star,
             shows: Some(shows),
             from: rating,
         });
-        Some(shows)
+        Some(Press::Shown(shows))
+    }
+
+    /// Whether the song shown has been shown for [`SONG_CHANGE_GRACE`] (new
+    /// stars count as settled: nothing drew stars before them).
+    fn settled(&self, now: Instant) -> bool {
+        self.changed
+            .is_none_or(|changed| now.saturating_duration_since(changed) >= SONG_CHANGE_GRACE)
     }
 
     /// What the stars draw: a held press's result until its rating lands,
@@ -382,8 +414,10 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for RatingStars<M> {
             return;
         };
         shell.capture_event();
-        if state.pressed(star, self.rating, Instant::now()).is_some() {
-            shell.publish((self.on_rate)(self.song.clone(), star));
+        match state.pressed(star, self.rating, Instant::now()) {
+            Some(Press::Shown(_)) => shell.publish((self.on_rate)(self.song.clone(), star)),
+            Some(Press::Before(song)) => shell.publish((self.on_rate)(song, star)),
+            None => {}
         }
         shell.request_redraw();
     }
@@ -509,11 +543,20 @@ mod tests {
     fn a_press_rates_the_star_or_one_less_where_the_rating_ends() {
         let start = Instant::now();
         let mut state = state_on("a", Some(3), start);
-        assert_eq!(state.pressed(5, Some(3), settled(start)), Some(5));
+        assert_eq!(
+            state.pressed(5, Some(3), settled(start)),
+            Some(Press::Shown(5))
+        );
         let mut state = state_on("a", Some(3), start);
-        assert_eq!(state.pressed(3, Some(3), settled(start)), Some(2));
+        assert_eq!(
+            state.pressed(3, Some(3), settled(start)),
+            Some(Press::Shown(2))
+        );
         let mut state = state_on("a", Some(1), start);
-        assert_eq!(state.pressed(1, Some(1), settled(start)), Some(0));
+        assert_eq!(
+            state.pressed(1, Some(1), settled(start)),
+            Some(Press::Shown(0))
+        );
     }
 
     #[test]
@@ -537,7 +580,10 @@ mod tests {
         let mut state = state_on("a", Some(3), start);
         state.moved(Some(3));
         // Taking star 3 off: 3 -> 2, and the rating lands.
-        assert_eq!(state.pressed(3, Some(3), settled(start)), Some(2));
+        assert_eq!(
+            state.pressed(3, Some(3), settled(start)),
+            Some(Press::Shown(2))
+        );
         state.follow("a", Some(2), settled(start));
         assert!(
             !state.moved(Some(3)),
@@ -586,7 +632,10 @@ mod tests {
         let mut state = state_on("a", Some(3), start);
         state.pressed(3, Some(3), settled(start));
         state.follow("a", Some(2), settled(start));
-        assert_eq!(state.pressed(3, Some(2), settled(start)), Some(3));
+        assert_eq!(
+            state.pressed(3, Some(2), settled(start)),
+            Some(Press::Shown(3))
+        );
         assert_eq!(state.drawn(Some(2), true), (3, 3));
     }
 
@@ -599,19 +648,58 @@ mod tests {
         assert_eq!(state.lit(Some(3), true), 3);
     }
 
+    /// Inside the grace a press rates the song shown before the change, the
+    /// one it was aimed at (nobody reads a new song and aims a star at it in
+    /// 300 ms), never the new one; after it, the song shown.
     #[test]
-    fn a_press_just_after_the_song_changes_rates_nothing() {
+    fn a_press_just_after_the_song_changes_rates_the_song_before() {
         let start = Instant::now();
         let mut state = state_on("a", Some(3), start);
         let changed = settled(start);
         state.follow("b", Some(1), changed);
+        state.moved(Some(4));
         assert_eq!(
             state.pressed(4, Some(1), changed + Duration::from_millis(299)),
-            None
+            Some(Press::Before("a".into()))
+        );
+        assert_eq!(
+            state.drawn(Some(1), true),
+            (1, 1),
+            "no held result: the stars keep the new song's rating"
         );
         assert_eq!(
             state.pressed(4, Some(1), changed + SONG_CHANGE_GRACE),
-            Some(4)
+            Some(Press::Shown(4))
+        );
+    }
+
+    /// A song shown for less than the grace is never what a press was aimed
+    /// at: two quick changes leave the press on the song before both.
+    #[test]
+    fn a_song_shown_under_the_grace_is_skipped_over() {
+        let start = Instant::now();
+        let mut state = state_on("a", Some(3), start);
+        let first = settled(start);
+        state.follow("b", Some(1), first);
+        let second = first + Duration::from_millis(100);
+        state.follow("c", Some(2), second);
+        assert_eq!(
+            state.pressed(4, Some(2), second + Duration::from_millis(50)),
+            Some(Press::Before("a".into()))
+        );
+    }
+
+    /// A new song's row not loaded yet does not stop a press in the grace
+    /// reaching the song before.
+    #[test]
+    fn a_press_in_the_grace_needs_no_rating_of_the_new_song() {
+        let start = Instant::now();
+        let mut state = state_on("a", Some(3), start);
+        let changed = settled(start);
+        state.follow("b", None, changed);
+        assert_eq!(
+            state.pressed(2, None, changed + Duration::from_millis(10)),
+            Some(Press::Before("a".into()))
         );
     }
 
