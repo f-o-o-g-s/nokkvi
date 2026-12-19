@@ -390,6 +390,8 @@ pub struct PlaybackSettingsData {
     pub rewind_on_previous: bool,
     /// Whether Autoplay adds songs when the queue runs low (default false).
     pub autoplay_enabled: bool,
+    /// Skip Low-Rated Songs label ("1 star" / "2 stars and below" / "3 stars and below").
+    pub skip_low_rated: Cow<'static, str>,
     /// Stream format label ("Original" / "Opus" / "MP3").
     pub stream_format: Cow<'static, str>,
     /// Max bitrate label ("64 kbps" … "320 kbps").
@@ -482,6 +484,7 @@ impl PlaybackSettingsData {
             crossfade_bar_snap: live.crossfade_bar_snap,
             rewind_on_previous: live.rewind_on_previous,
             autoplay_enabled: live.autoplay_enabled,
+            skip_low_rated: live.skip_low_rated.as_label().into(),
             stream_format: live.stream_format.as_label().into(),
             stream_max_bitrate: live.stream_max_bitrate.as_label().into(),
             volume_normalization: live.volume_normalization.as_label().into(),
@@ -543,6 +546,7 @@ impl Default for PlaybackSettingsData {
             crossfade_bar_snap: false,
             rewind_on_previous: false,
             autoplay_enabled: false,
+            skip_low_rated: Cow::Borrowed("test-default"),
             stream_format: Cow::Borrowed("test-default"),
             stream_max_bitrate: Cow::Borrowed("test-default"),
             volume_normalization: Cow::Borrowed("test-default"),

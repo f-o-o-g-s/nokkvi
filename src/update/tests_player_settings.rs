@@ -142,6 +142,7 @@ fn build_settings_view_data_reads_from_substruct() {
     app.settings.queue_show_default_playlist = true;
     app.settings.stream_format = nokkvi_data::types::player_settings::StreamFormat::Opus;
     app.settings.stream_max_bitrate = nokkvi_data::types::player_settings::StreamMaxBitrate::Kbps96;
+    app.settings.skip_low_rated = nokkvi_data::types::player_settings::SkipLowRated::TwoStars;
 
     let data = app.build_settings_view_data();
 
@@ -164,6 +165,7 @@ fn build_settings_view_data_reads_from_substruct() {
     assert!(data.playback.queue_show_default_playlist);
     assert_eq!(data.playback.stream_format.as_ref(), "Opus");
     assert_eq!(data.playback.stream_max_bitrate.as_ref(), "96 kbps");
+    assert_eq!(data.playback.skip_low_rated.as_ref(), "2 stars and below");
 }
 
 #[test]

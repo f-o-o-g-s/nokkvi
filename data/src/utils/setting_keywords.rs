@@ -692,6 +692,23 @@ keyword_table! {
             "radio",
             "queue end",
         ],
+        "general.skip_low_rated" => &[
+            "rating",
+            "stars",
+            "1 star",
+            "2 stars",
+            "3 stars",
+            "one star",
+            "two stars",
+            "three stars",
+            "low rated",
+            "rating cutoff",
+            "disliked",
+            "filter",
+            "exclude",
+            "autoplay",
+            "instant mix",
+        ],
 
         // ── Playback · Streaming Quality ─────────────────────────────────────
         "general.stream_format" => &[

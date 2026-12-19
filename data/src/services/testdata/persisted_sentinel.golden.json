@@ -83,6 +83,7 @@
   "crossfade_bar_snap": true,
   "rewind_on_previous": true,
   "autoplay_enabled": true,
+  "skip_low_rated": "three_stars",
   "stream_format": "mp3",
   "stream_max_bitrate": 320,
   "default_playlist_id": "playlist-42",

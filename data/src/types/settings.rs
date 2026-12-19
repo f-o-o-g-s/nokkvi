@@ -10,12 +10,12 @@ use crate::{
             EnterBehavior, FadeOnSkip, IconSet, LibraryPageSize, LyricsAlignment,
             LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight, NavDisplayMode,
             NavLayout, NormalizationLevel, OverCoverStyle, PlayerBarStyle, RatingReminderTrigger,
-            RoundedMode, ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification,
-            StreamFormat, StreamMaxBitrate, StripClickAction, StripSeparator, TheaterControls,
-            ToolbarStyle, TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
-            VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
-            deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
-            deserialize_verbose_config_with_bool_compat,
+            RoundedMode, ScrollbarVisibility, SeekbarStyle, SkipLowRated, SlotRowHeight,
+            SongChangeNotification, StreamFormat, StreamMaxBitrate, StripClickAction,
+            StripSeparator, TheaterControls, ToolbarStyle, TrackArtwork, TrackInfoDisplay,
+            VerboseConfig, VisualizationMode, VolumeNormalizationMode,
+            deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
+            deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
         },
         queue::{QueueSortPreferences, SortPreferences},
         queue_sort_mode::QueueSortMode,
@@ -328,6 +328,11 @@ crate::player_settings_schema! {
     /// appending songs like the last ones played (default false — opt-in).
     #[serde(default)]
     same autoplay_enabled: bool = false,
+    /// The Skip Low-Rated Songs setting: the highest rating Autoplay and
+    /// Instant Mix leave out of the songs they pick themselves (default One
+    /// Star, the rule they always had). Unrated songs always stay in.
+    #[serde(default)]
+    same skip_low_rated: SkipLowRated = SkipLowRated::OneStar,
     /// What queue songs stream as: Original (the default) plays every file
     /// as it is; Opus / MP3 ask the server for a smaller copy of the songs
     /// `types::stream_quality::stream_params` picks.

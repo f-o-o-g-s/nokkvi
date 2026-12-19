@@ -736,6 +736,7 @@ mod tests {
                 "general.bit_perfect",
                 "general.rewind_on_previous",
                 "general.autoplay_enabled",
+                "general.skip_low_rated",
                 // Fading (the fade enables / skip mode default off, so their
                 // duration rows are gated out here — see the enabled-variant
                 // test).

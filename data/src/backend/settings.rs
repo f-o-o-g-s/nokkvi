@@ -163,6 +163,11 @@ impl SettingsService {
         autoplay_enabled,
         bool
     );
+    delegate_getter!(
+        /// The Skip Low-Rated Songs cutoff Autoplay and Instant Mix filter by
+        skip_low_rated,
+        crate::types::player_settings::SkipLowRated
+    );
 
     /// Persist volume setting
     pub async fn set_volume(&self, volume: f32) -> anyhow::Result<()> {

@@ -14,9 +14,9 @@ use crate::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
             CoverPaneFit, EnterBehavior, LyricsAlignment, LyricsBackdropBlur, LyricsMode,
             LyricsOtherLines, LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel,
-            RatingReminderTrigger, RoundedMode, SlotRowHeight, SongChangeNotification,
-            StreamFormat, StreamMaxBitrate, StripClickAction, TheaterControls, TrackArtwork,
-            TrackInfoDisplay, VolumeNormalizationMode,
+            RatingReminderTrigger, RoundedMode, SkipLowRated, SlotRowHeight,
+            SongChangeNotification, StreamFormat, StreamMaxBitrate, StripClickAction,
+            TheaterControls, TrackArtwork, TrackInfoDisplay, VolumeNormalizationMode,
         },
         queue::{QueueSortPreferences, SortPreferences},
         queue_sort_mode::QueueSortMode,
@@ -843,6 +843,17 @@ impl SettingsManager {
     /// Whether Autoplay is on, without projecting the whole live settings.
     pub fn autoplay_enabled(&self) -> bool {
         self.settings.player.autoplay_enabled
+    }
+
+    pub fn set_skip_low_rated(&mut self, skip: SkipLowRated) -> Result<()> {
+        self.settings.player.skip_low_rated = skip;
+        self.save()
+    }
+
+    /// The Skip Low-Rated Songs cutoff Autoplay and Instant Mix filter by,
+    /// without projecting the whole live settings.
+    pub fn skip_low_rated(&self) -> SkipLowRated {
+        self.settings.player.skip_low_rated
     }
 
     pub fn set_rewind_on_previous(&mut self, enabled: bool) -> Result<()> {
@@ -2030,6 +2041,7 @@ mod sentinel_roundtrip_tests {
             crossfade_bar_snap: true,                         // default false
             rewind_on_previous: true,                         // default false
             autoplay_enabled: true,                           // default false
+            skip_low_rated: SkipLowRated::ThreeStars,         // default OneStar
             stream_format: StreamFormat::Mp3,                 // default Original
             stream_max_bitrate: StreamMaxBitrate::Kbps320,    // default Kbps128
 
@@ -2319,6 +2331,7 @@ mod sentinel_roundtrip_tests {
         assert_eq!(ui_ps1.crossfade_bar_snap, ui_ps2.crossfade_bar_snap);
         assert!(ui_ps1.autoplay_enabled);
         assert_eq!(ui_ps1.autoplay_enabled, ui_ps2.autoplay_enabled);
+        assert_eq!(ui_ps1.skip_low_rated, ui_ps2.skip_low_rated);
 
         // Streaming quality: the sentinel's values reach the live settings
         // and survive config.toml.

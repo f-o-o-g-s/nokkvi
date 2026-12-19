@@ -70,6 +70,7 @@
   "crossfade_bar_snap": false,
   "rewind_on_previous": false,
   "autoplay_enabled": false,
+  "skip_low_rated": "one_star",
   "stream_format": "original",
   "stream_max_bitrate": 128,
   "default_playlist_id": null,

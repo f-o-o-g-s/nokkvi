@@ -249,6 +249,7 @@ fn synonyms_reach_rows_whose_text_lacks_the_word() {
         ("transcode", "Stream Format"),
         ("bandwidth", "Max Bitrate"),
         ("endless", "Autoplay"),
+        ("disliked", "Skip Low-Rated Songs"),
     ] {
         let hits = search(query);
         assert!(

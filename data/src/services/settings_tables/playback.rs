@@ -29,8 +29,9 @@ use crate::{
             LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight,
             NormalizationLevel, RATING_REMINDER_PERCENT_MAX, RATING_REMINDER_PERCENT_MIN,
             RatingReminderTrigger, RoundedMode, SCROBBLE_THRESHOLD_PCT_MAX,
-            SCROBBLE_THRESHOLD_PCT_MIN, SongChangeNotification, StreamFormat, StreamMaxBitrate,
-            TRANSPORT_FADE_MS_MAX, TRANSPORT_FADE_MS_MIN, VolumeNormalizationMode,
+            SCROBBLE_THRESHOLD_PCT_MIN, SkipLowRated, SongChangeNotification, StreamFormat,
+            StreamMaxBitrate, TRANSPORT_FADE_MS_MAX, TRANSPORT_FADE_MS_MIN,
+            VolumeNormalizationMode,
         },
         settings_data::PlaybackSettingsData,
     },
@@ -562,6 +563,25 @@ define_settings! {
                      ones played.\nOff = playback stops when the queue ends",
                 ),
                 read_field: |d| d.autoplay_enabled,
+            },
+        },
+        SkipLowRatedKey {
+            key: "general.skip_low_rated",
+            value_type: Enum,
+            setter: |mgr, v: String| mgr.set_skip_low_rated(SkipLowRated::from_label(&v)),
+            toml_apply: |ts, p| p.skip_low_rated = ts.skip_low_rated,
+            read: |src, out| out.skip_low_rated = src.skip_low_rated,
+            write: |ps, ts| ts.skip_low_rated = ps.skip_low_rated,
+            ui_meta: {
+                label: "Skip Low-Rated Songs",
+                category: "Playback",
+                subtitle: Some(
+                    "Autoplay and Instant Mix leave out songs rated this low. Unrated songs \
+                     always stay in, and what you queue or play yourself is never limited. \
+                     Applies from the next batch or mix.",
+                ),
+                options: SkipLowRated::LABELS,
+                read_field: |d| d.skip_low_rated.as_ref(),
             },
         },
         // -- Streaming Quality ------------------------------------------------
@@ -1161,6 +1181,7 @@ mod tests {
             crossfade_bar_snap: false,
             rewind_on_previous: false,
             autoplay_enabled: false,
+            skip_low_rated: "1 star".into(),
             stream_format: "Original".into(),
             stream_max_bitrate: "128 kbps".into(),
             volume_normalization: "Off".into(),
@@ -1192,10 +1213,10 @@ mod tests {
         }
     }
 
-    /// 39 entries get ui_meta: 9 unconditional Playback rows (crossfade
+    /// 45 entries get ui_meta, among them 10 unconditional Playback rows (crossfade
     /// enable, bit-perfect, crossfade duration, crossfade curve, minimum
     /// track length, keep-gapless-albums, rewind-on-previous, autoplay,
-    /// volume normalization), 7 Lyrics rows (mode, online fetch, cover blur, word
+    /// skip-low-rated, volume normalization), 7 Lyrics rows (mode, online fetch, cover blur, word
     /// highlight, alignment, text size, other lines), 2 Streaming Quality rows (format, max
     /// bitrate), 11 Fading rows (smooth starts, fade-on-pause + its
     /// duration, fade-on-stop + its duration, fade-on-skip + its duration —
@@ -1217,7 +1238,7 @@ mod tests {
     fn build_playback_tab_settings_items_emits_the_pinned_row_count() {
         let data = default_playback_data();
         let entries = build_playback_tab_settings_items(&data);
-        assert_eq!(entries.len(), 44);
+        assert_eq!(entries.len(), 45);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -2036,6 +2057,7 @@ mod tests {
         ts.crossfade_curve = crate::types::player_settings::CrossfadeCurve::Linear;
         ts.rewind_on_previous = true;
         ts.autoplay_enabled = true;
+        ts.skip_low_rated = SkipLowRated::TwoStars;
         ts.replay_gain_preamp_db = 4.0;
         ts.volume_normalization = VolumeNormalizationMode::ReplayGainAlbum;
         ts.normalization_level = NormalizationLevel::Loud;
@@ -2056,6 +2078,7 @@ mod tests {
         );
         assert!(p.rewind_on_previous);
         assert!(p.autoplay_enabled);
+        assert_eq!(p.skip_low_rated, SkipLowRated::TwoStars);
         assert_eq!(p.replay_gain_preamp_db, 4.0);
         assert_eq!(
             p.volume_normalization,
@@ -2089,6 +2112,7 @@ mod tests {
         src.crossfade_curve = crate::types::player_settings::CrossfadeCurve::ConstantGain;
         src.rewind_on_previous = true;
         src.autoplay_enabled = true;
+        src.skip_low_rated = SkipLowRated::ThreeStars;
         src.replay_gain_preamp_db = 4.0;
         src.volume_normalization = VolumeNormalizationMode::ReplayGainAlbum;
         src.normalization_level = NormalizationLevel::Loud;
@@ -2109,6 +2133,7 @@ mod tests {
         );
         assert!(ui.rewind_on_previous);
         assert!(ui.autoplay_enabled);
+        assert_eq!(ui.skip_low_rated, SkipLowRated::ThreeStars);
         assert_eq!(ui.replay_gain_preamp_db, 4.0);
         assert_eq!(
             ui.volume_normalization,
@@ -2143,6 +2168,7 @@ mod tests {
         ps.crossfade_curve = crate::types::player_settings::CrossfadeCurve::Linear;
         ps.rewind_on_previous = true;
         ps.autoplay_enabled = true;
+        ps.skip_low_rated = SkipLowRated::TwoStars;
         ps.replay_gain_preamp_db = 4.0;
         ps.replay_gain_fallback_db = 1.5;
         ps.replay_gain_fallback_to_agc = true;
@@ -2173,6 +2199,7 @@ mod tests {
         );
         assert!(ts.rewind_on_previous);
         assert!(ts.autoplay_enabled);
+        assert_eq!(ts.skip_low_rated, SkipLowRated::TwoStars);
         assert!((ts.replay_gain_preamp_db - 4.0).abs() < f32::EPSILON);
         assert!((ts.replay_gain_fallback_db - 1.5).abs() < f32::EPSILON);
         assert!(ts.replay_gain_fallback_to_agc);

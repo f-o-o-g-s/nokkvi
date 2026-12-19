@@ -15,10 +15,10 @@ use crate::{
             EnterBehavior, FadeOnSkip, IconSet, LibraryPageSize, LyricsAlignment,
             LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight, NavDisplayMode,
             NavLayout, NormalizationLevel, OverCoverStyle, PlayerBarStyle, RatingReminderTrigger,
-            RoundedMode, ScrollbarVisibility, SeekbarStyle, SlotRowHeight, SongChangeNotification,
-            StreamFormat, StreamMaxBitrate, StripClickAction, TheaterControls, ToolbarStyle,
-            TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
-            VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
+            RoundedMode, ScrollbarVisibility, SeekbarStyle, SkipLowRated, SlotRowHeight,
+            SongChangeNotification, StreamFormat, StreamMaxBitrate, StripClickAction,
+            TheaterControls, ToolbarStyle, TrackArtwork, TrackInfoDisplay, VerboseConfig,
+            VisualizationMode, VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
             deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
             deserialize_verbose_config_with_bool_compat,
         },
@@ -302,6 +302,10 @@ pub struct TomlSettings {
     /// Whether Autoplay appends songs like the last ones played when the
     /// queue runs low. Default false.
     pub autoplay_enabled: bool,
+    /// The highest rating Autoplay and Instant Mix leave out of the songs
+    /// they pick themselves: "one_star" (the default), "two_stars" or
+    /// "three_stars". Unrated songs always stay in.
+    pub skip_low_rated: SkipLowRated,
     /// What queue songs stream as: "original" (the default), "opus" or "mp3".
     pub stream_format: StreamFormat,
     /// The bitrate cap, in kbps, a transcoded stream is asked for (64, 96,
@@ -574,6 +578,7 @@ impl Default for TomlSettings {
             crossfade_bar_snap: false,
             rewind_on_previous: false,
             autoplay_enabled: false,
+            skip_low_rated: SkipLowRated::OneStar,
             stream_format: StreamFormat::Original,
             stream_max_bitrate: StreamMaxBitrate::Kbps128,
             volume_normalization: VolumeNormalizationMode::default(),

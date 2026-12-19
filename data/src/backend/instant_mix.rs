@@ -2,8 +2,9 @@
 //!
 //! Each seed walks a fallback ladder ([`seed_ladder`]) toward a per-seed
 //! target ([`per_seed_target`]); every rung appends only songs the seed's
-//! list doesn't hold yet, after the fixed filters
-//! ([`filter_instant_mix`]: no known duration under 60 s, no 1-star song):
+//! list doesn't hold yet, after the filters ([`filter_instant_mix`]: no
+//! known duration under 60 s, no song rated at or under the Skip Low-Rated
+//! Songs cutoff, [`MixPlan::skip_low_rated`]; unrated songs pass):
 //!
 //! 1. **Server mix** — `getSimilarSongs2(seed id)`. Since Navidrome 0.64 the
 //!    id may be a song, album, artist, playlist or genre (tag) id and the
@@ -28,8 +29,8 @@
 //!
 //! 5. **Any song** — only when every seed's ladder came back empty (after
 //!    the filters and the exclude set): random songs from the active
-//!    libraries, through the same gate, so the music never stops. Never a
-//!    top-up.
+//!    libraries, through the same gate (the rating cutoff included), so the
+//!    music never stops. Never a top-up.
 //!
 //! Harbour sends song seeds; a row menu's Instant Mix sends the rows the
 //! user picked, of any kind ([`resolve_picked_mix`]: at most
@@ -59,6 +60,7 @@ use crate::{
             INSTANT_MIX_SEEDS, INSTANT_MIX_TRACKS, dominant_genre, filter_instant_mix,
             per_seed_target, request_count, top_up,
         },
+        player_settings::SkipLowRated,
         song::Song,
         trawl::{TrawlBlend, batch_item_key, blend_trawl, sample_cap},
     },
@@ -180,6 +182,11 @@ pub(crate) struct MixPlan {
     /// without this the same album would always be followed by the same
     /// songs.
     pub(crate) sample: bool,
+    /// The Skip Low-Rated Songs cutoff every rung's songs are filtered by
+    /// ([`filter_instant_mix`]). The plans below carry the default (one
+    /// star); a production resolve sets the user's through
+    /// [`Self::skipping`], read when the resolve starts.
+    pub(crate) skip_low_rated: SkipLowRated,
 }
 
 impl MixPlan {
@@ -190,6 +197,7 @@ impl MixPlan {
         max_per_artist: None,
         random_fallback: false,
         sample: false,
+        skip_low_rated: SkipLowRated::OneStar,
     };
 
     /// An Autoplay batch: [`AUTOPLAY_BATCH`] songs sampled from what each
@@ -200,7 +208,16 @@ impl MixPlan {
         max_per_artist: Some(AUTOPLAY_MAX_PER_ARTIST),
         random_fallback: true,
         sample: true,
+        skip_low_rated: SkipLowRated::OneStar,
     };
+
+    /// This plan with `skip` as its rating cutoff.
+    pub(crate) const fn skipping(self, skip: SkipLowRated) -> Self {
+        Self {
+            skip_low_rated: skip,
+            ..self
+        }
+    }
 }
 
 /// What a rung's songs must get past before they count.
@@ -209,6 +226,8 @@ struct MixGate<'a> {
     seed_ids: HashSet<&'a str>,
     /// Ids the caller leaves out (the queue, for Add to Queue).
     exclude: &'a HashSet<String>,
+    /// The rating cutoff the filters drop songs at ([`MixPlan::skip_low_rated`]).
+    skip_low_rated: SkipLowRated,
 }
 
 /// One seed's ladder result, plus the tallies the empty-mix error reads.
@@ -237,11 +256,12 @@ impl SeedOutcome {
         }
     }
 
-    /// Put a rung's songs through the gate (no seeds, the fixed filters, no
-    /// excluded ids), then top the list up to `target` with what is left.
+    /// Put a rung's songs through the gate (no seeds, the length and rating
+    /// filters, no excluded ids), then top the list up to `target` with what
+    /// is left.
     fn offer(&mut self, gate: &MixGate<'_>, mut songs: Vec<Song>, target: usize) {
         songs.retain(|s| !gate.seed_ids.contains(s.id.as_str()));
-        let mut kept = filter_instant_mix(songs);
+        let mut kept = filter_instant_mix(songs, gate.skip_low_rated);
         self.passed += kept.len();
         if !gate.exclude.is_empty() {
             kept.retain(|s| !gate.exclude.contains(&s.id));
@@ -392,6 +412,7 @@ pub(crate) async fn resolve_mix<S: MixSource>(
             })
             .collect(),
         exclude,
+        skip_low_rated: plan.skip_low_rated,
     };
     let seed_rngs: Vec<StdRng> = seeds.iter().map(|_| rng.fork()).collect();
 
@@ -456,19 +477,21 @@ pub(crate) async fn resolve_mix<S: MixSource>(
 }
 
 /// Resolve an instant mix for `seeds` ([`resolve_mix`] under
-/// [`MixPlan::INSTANT_MIX`]), naming the cause when it comes back empty:
-/// no seeds, nothing found while requests failed, nothing similar found, or
-/// everything found already queued.
+/// [`MixPlan::INSTANT_MIX`] with the rating cutoff `skip`), naming the cause
+/// when it comes back empty: no seeds, nothing found while requests failed,
+/// nothing similar found, or everything found already queued.
 pub(crate) async fn resolve_instant_mix<S: MixSource>(
     src: &S,
     seeds: &[BatchItem],
     exclude: &HashSet<String>,
+    skip: SkipLowRated,
     rng: StdRng,
 ) -> Result<Vec<Song>> {
     if seeds.is_empty() {
         return Err(anyhow::anyhow!(NO_SEEDS_ERROR));
     }
-    let mix = resolve_mix(src, seeds, exclude, MixPlan::INSTANT_MIX, rng).await?;
+    let plan = MixPlan::INSTANT_MIX.skipping(skip);
+    let mix = resolve_mix(src, seeds, exclude, plan, rng).await?;
     if !mix.songs.is_empty() {
         Ok(mix.songs)
     } else if mix.passed > 0 {
@@ -492,12 +515,15 @@ fn nothing_found_error(mix: &ResolvedMix) -> anyhow::Error {
 /// multi-selection as one mix). A row listed twice counts once. More than
 /// [`INSTANT_MIX_SEEDS`] rows: that many are drawn at random and asked about,
 /// in the order they were picked, so a long selection costs no more requests
-/// than Harbour's mix. No picked song is in the mix, drawn or not. Empty
-/// mixes name their cause like [`resolve_instant_mix`]'s; nothing is ever
-/// "already queued" here, since the mix replaces the queue.
+/// than Harbour's mix. No picked song is in the mix, drawn or not. The
+/// picked rows are never filtered by rating (the user chose them); the songs
+/// found for them are, by `skip`. Empty mixes name their cause like
+/// [`resolve_instant_mix`]'s; nothing is ever "already queued" here, since
+/// the mix replaces the queue.
 pub(crate) async fn resolve_picked_mix<S: MixSource>(
     src: &S,
     picked: Vec<BatchItem>,
+    skip: SkipLowRated,
     mut rng: StdRng,
 ) -> Result<Vec<Song>> {
     let mut seen = HashSet::new();
@@ -528,7 +554,8 @@ pub(crate) async fn resolve_picked_mix<S: MixSource>(
         }
         picked = seeds;
     }
-    let mix = resolve_mix(src, &picked, &left_out, MixPlan::INSTANT_MIX, rng).await?;
+    let plan = MixPlan::INSTANT_MIX.skipping(skip);
+    let mix = resolve_mix(src, &picked, &left_out, plan, rng).await?;
     if mix.songs.is_empty() {
         // Songs that passed only to be left out were picked rows: no find.
         return Err(nothing_found_error(&mix));
@@ -689,7 +716,14 @@ mod tests {
     }
 
     async fn mix(fake: &Fake, seeds: &[BatchItem]) -> Result<Vec<Song>> {
-        resolve_instant_mix(fake, seeds, &HashSet::new(), StdRng::seed_from_u64(7)).await
+        resolve_instant_mix(
+            fake,
+            seeds,
+            &HashSet::new(),
+            SkipLowRated::OneStar,
+            StdRng::seed_from_u64(7),
+        )
+        .await
     }
 
     #[tokio::test(start_paused = true)]
@@ -851,7 +885,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn every_rung_runs_the_fixed_filters() {
+    async fn every_rung_filters_short_and_one_star_songs() {
         let short = |id: &str| {
             let mut s = song(id);
             s.duration = 59;
@@ -885,6 +919,102 @@ mod tests {
         let mut got = ids(&out);
         got.sort_unstable();
         assert_eq!(got, vec!["a-ok", "s-ok", "unknown"]);
+    }
+
+    /// A song rated `stars` (or unrated).
+    fn rated(id: &str, stars: Option<u32>) -> Song {
+        let mut s = song(id);
+        s.rating = stars;
+        s
+    }
+
+    /// One of each rating, ids `<prefix>-none` and `<prefix>-1` … `<prefix>-5`.
+    fn every_rating(prefix: &str) -> Vec<Song> {
+        let mut out = vec![rated(&format!("{prefix}-none"), None)];
+        out.extend((1..=5).map(|stars| rated(&format!("{prefix}-{stars}"), Some(stars))));
+        out
+    }
+
+    /// Skip Low-Rated Songs moves the cutoff on every rung: the similar
+    /// songs, the same-genre draw and the seed's own ground drop every rating
+    /// up to it and keep the ones above it and the unrated.
+    #[tokio::test(start_paused = true)]
+    async fn every_rung_drops_ratings_up_to_the_skip_low_rated_cutoff() {
+        let fake = Fake {
+            similar: HashMap::from([("seed".into(), Answer::Songs(every_rating("s")))]),
+            random: HashMap::from([("Rock".into(), Answer::Songs(every_rating("g")))]),
+            artist: HashMap::from([("ar1".into(), Answer::Songs(every_rating("a")))]),
+            ..Fake::default()
+        };
+        let seed = [seed_song("seed", Some("Rock"), Some("ar1"))];
+        for (skip, kept) in [
+            (
+                SkipLowRated::OneStar,
+                ["none", "2", "3", "4", "5"].as_slice(),
+            ),
+            (SkipLowRated::TwoStars, ["none", "3", "4", "5"].as_slice()),
+            (SkipLowRated::ThreeStars, ["none", "4", "5"].as_slice()),
+        ] {
+            let out = resolve_instant_mix(
+                &fake,
+                &seed,
+                &HashSet::new(),
+                skip,
+                StdRng::seed_from_u64(3),
+            )
+            .await
+            .expect("mix");
+            let mut want: Vec<String> = ["a", "g", "s"]
+                .iter()
+                .flat_map(|rung| kept.iter().map(move |k| format!("{rung}-{k}")))
+                .collect();
+            want.sort_unstable();
+            assert_eq!(sorted_ids(&out), want, "{skip:?}");
+        }
+    }
+
+    /// Autoplay's random songs, the rung that keeps the music going, follow
+    /// the cutoff too.
+    #[tokio::test(start_paused = true)]
+    async fn the_random_rung_drops_ratings_up_to_the_skip_low_rated_cutoff() {
+        let fake = Fake {
+            any: Some(Answer::Songs(every_rating("r"))),
+            ..Fake::default()
+        };
+        let out = resolve_mix(
+            &fake,
+            &[seed_song("seed", None, None)],
+            &HashSet::new(),
+            MixPlan::AUTOPLAY.skipping(SkipLowRated::ThreeStars),
+            StdRng::seed_from_u64(5),
+        )
+        .await
+        .expect("autoplay mix")
+        .songs;
+        assert_eq!(sorted_ids(&out), vec!["r-4", "r-5", "r-none"]);
+    }
+
+    /// The rows a user picks are never filtered: a mix starts from a
+    /// three-star song under "3 stars and below", and only the songs found
+    /// for it follow the cutoff.
+    #[tokio::test(start_paused = true)]
+    async fn a_picked_low_rated_seed_still_mixes() {
+        let fake = Fake {
+            similar: HashMap::from([("seed".into(), Answer::Songs(every_rating("s")))]),
+            ..Fake::default()
+        };
+        let mut seed = song("seed");
+        seed.rating = Some(3);
+        let out = resolve_picked_mix(
+            &fake,
+            vec![BatchItem::Song(Box::new(seed))],
+            SkipLowRated::ThreeStars,
+            StdRng::seed_from_u64(7),
+        )
+        .await
+        .expect("a mix from a three-star song");
+        assert_eq!(sorted_ids(&out), vec!["s-4", "s-5", "s-none"]);
+        assert_eq!(fake.calls()[0], "similar:seed:100");
     }
 
     #[tokio::test(start_paused = true)]
@@ -950,6 +1080,7 @@ mod tests {
             &fake,
             &[seed_song("seed", Some("Rock"), None)],
             &queued,
+            SkipLowRated::OneStar,
             StdRng::seed_from_u64(1),
         )
         .await
@@ -996,6 +1127,7 @@ mod tests {
             &fake,
             &[seed_song("seed", None, None)],
             &queued,
+            SkipLowRated::OneStar,
             StdRng::seed_from_u64(0),
         )
         .await
@@ -1059,7 +1191,7 @@ mod tests {
     // ---- Picked rows (a row menu's Instant Mix) -------------------------
 
     async fn picked(fake: &Fake, rows: Vec<BatchItem>) -> Result<Vec<Song>> {
-        resolve_picked_mix(fake, rows, StdRng::seed_from_u64(7)).await
+        resolve_picked_mix(fake, rows, SkipLowRated::OneStar, StdRng::seed_from_u64(7)).await
     }
 
     /// `n` song rows `seed0..`, each answered with every picked row and 30

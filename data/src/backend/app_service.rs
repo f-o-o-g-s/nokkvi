@@ -2182,7 +2182,8 @@ impl AppService {
     // =========================================================================
 
     /// Resolve an instant mix for `seeds` against the active libraries,
-    /// leaving out the ids in `exclude`.
+    /// leaving out the ids in `exclude` and, like every mix, the songs rated
+    /// at or under the Skip Low-Rated Songs setting as it is now.
     async fn resolve_seed_mix(
         &self,
         seeds: Vec<crate::types::song::Song>,
@@ -2190,13 +2191,14 @@ impl AppService {
     ) -> Result<Vec<crate::types::song::Song>> {
         use crate::backend::instant_mix::{ServerMixSource, mix_rng, resolve_instant_mix};
         let seeds = Self::song_seeds(seeds);
+        let skip = self.settings_service.skip_low_rated().await;
         let library_ids = self.active_library_ids_vec();
         let orch = self.library_orchestrator();
         let source = ServerMixSource {
             orch: &orch,
             library_ids: &library_ids,
         };
-        resolve_instant_mix(&source, &seeds, exclude, mix_rng()).await
+        resolve_instant_mix(&source, &seeds, exclude, skip, mix_rng()).await
     }
 
     /// Song seeds as the ladder's [`crate::types::batch::BatchItem`]s.
@@ -2210,7 +2212,10 @@ impl AppService {
     /// Resolve an instant mix like the rows the user picked (a row menu's
     /// Instant Mix: one row or a multi-selection, of any kind) against the
     /// active libraries, WITHOUT touching the queue or playback
-    /// ([`resolve_picked_mix`]). The UI plays the songs once they are here
+    /// ([`resolve_picked_mix`]). The picked rows are never filtered by
+    /// rating; the songs found for them leave out the ones rated at or under
+    /// the Skip Low-Rated Songs setting as it is now. The UI plays the songs
+    /// once they are here
     /// ([`Self::play_songs`], or [`Self::continue_with_mix`] when the seed is
     /// the song playing), so the seconds a slow similarity agent takes pass
     /// with the queue, the Playing From header and a playing station as they
@@ -2222,13 +2227,14 @@ impl AppService {
         picked: Vec<crate::types::batch::BatchItem>,
     ) -> Result<Vec<crate::types::song::Song>> {
         use crate::backend::instant_mix::{ServerMixSource, mix_rng, resolve_picked_mix};
+        let skip = self.settings_service.skip_low_rated().await;
         let library_ids = self.active_library_ids_vec();
         let orch = self.library_orchestrator();
         let source = ServerMixSource {
             orch: &orch,
             library_ids: &library_ids,
         };
-        resolve_picked_mix(&source, picked, mix_rng()).await
+        resolve_picked_mix(&source, picked, skip, mix_rng()).await
     }
 
     /// Keep the playing song playing and make `songs` (a resolved mix) the
@@ -2308,13 +2314,16 @@ impl AppService {
     ///    being the play history alone. The seeds are the last
     ///    [`AUTOPLAY_SEEDS`] distinct songs of the trail
     ///    ([`pick_autoplay_seeds`]); every song in the queue or the play
-    ///    history is left out of the batch. The setting is not read here:
+    ///    history is left out of the batch, and so is every song rated at
+    ///    or under the Skip Low-Rated Songs setting, read before each batch
+    ///    resolves, so a change counts from the next batch. The Autoplay
+    ///    setting is not read here:
     ///    the UI asks only while the mode is on, and the toggle's write may
     ///    not have landed yet.
     /// 2. The batch resolves with no lock held (seconds on a slow
     ///    similarity agent).
-    /// 3. Under the queue lock again, the batch is appended only if the
-    ///    setting is on and it is still wanted: the step-1 rule, except that
+    /// 3. Under the queue lock again, the batch is appended only if
+    ///    Autoplay is on and it is still wanted: the step-1 rule, except that
     ///    a fill started with a current row whose queue ran out meanwhile
     ///    (no row current now, Repeat still off, and
     ///    [`Self::queue_ran_out_epoch`] moved since step 1) still appends,
@@ -2367,15 +2376,17 @@ impl AppService {
             return Ok(AutoplayOutcome::NotNeeded);
         }
 
+        let skip = self.settings_service.skip_low_rated().await;
         let songs = {
             let seeds = Self::song_seeds(seeds);
+            let plan = MixPlan::AUTOPLAY.skipping(skip);
             let library_ids = self.active_library_ids_vec();
             let orch = self.library_orchestrator();
             let source = ServerMixSource {
                 orch: &orch,
                 library_ids: &library_ids,
             };
-            resolve_mix(&source, &seeds, &exclude, MixPlan::AUTOPLAY, mix_rng())
+            resolve_mix(&source, &seeds, &exclude, plan, mix_rng())
                 .await?
                 .songs
         };
@@ -2410,7 +2421,9 @@ impl AppService {
         };
         // The engine lock is never taken under the queue lock.
         effect.apply_to(&self.audio_engine()).await;
-        debug!("Autoplay added {count} songs (after_run_out={after_run_out})");
+        debug!(
+            "Autoplay added {count} songs (after_run_out={after_run_out}, skip_low_rated={skip})"
+        );
         Ok(match first_entry_id {
             Some(first_entry_id) => AutoplayOutcome::Added {
                 count,
@@ -4291,6 +4304,192 @@ mod tests {
             drop(app);
             let _ = std::fs::remove_file(&db_path);
         }
+    }
+
+    /// A logged-in app whose server answers every `getSimilarSongs2` with
+    /// `r0..r59`: `r{i}` carries `stars_of(i)` stars, 0 meaning unrated (no
+    /// rating sent). Every other request fails, the random rung included.
+    async fn rated_mix_app(
+        stars_of: fn(u32) -> u32,
+    ) -> (
+        crate::services::api::test_server::ScriptedServer,
+        AppService,
+        std::path::PathBuf,
+    ) {
+        use crate::services::api::test_server::{ScriptedServer, subsonic_ok};
+        let songs: Vec<String> = (0..60)
+            .map(|i| {
+                let rating = match stars_of(i) {
+                    0 => String::new(),
+                    stars => format!(r#","userRating":{stars}"#),
+                };
+                format!(r#"{{"id":"r{i}","title":"r{i}","duration":180,"starred":false{rating}}}"#)
+            })
+            .collect();
+        let answer = subsonic_ok(&format!(
+            r#""similarSongs2":{{"song":[{}]}}"#,
+            songs.join(",")
+        ));
+        let server = ScriptedServer::start(move |r| {
+            if r.is("POST", "/rest/getSimilarSongs2") {
+                return (200, answer.clone());
+            }
+            (404, r#"{"error":"not found"}"#.to_owned())
+        })
+        .await;
+        let (app, db_path) = test_app().await;
+        resume_as(&app, &server.base_url, "alice").await;
+        (server, app, db_path)
+    }
+
+    /// The Skip Low-Rated Songs row's write, as the Settings tab sends it.
+    async fn set_skip_low_rated(app: &AppService, label: &str) {
+        use crate::types::setting_value::SettingValue;
+        let manager = app.settings().settings_manager();
+        let mut mgr = manager.lock().await;
+        crate::services::settings_tables::dispatch_playback_tab_setting(
+            "general.skip_low_rated",
+            SettingValue::Enum {
+                val: label.to_owned(),
+                options: Vec::new(),
+            },
+            &mut mgr,
+        )
+        .expect("a playback row")
+        .expect("saved");
+    }
+
+    /// The stars `r{i}` carries when the server rates round the clock.
+    fn round_the_clock(i: u32) -> u32 {
+        i % 6
+    }
+
+    /// The ratings of the queue rows after the first `skip`, when
+    /// [`rated_mix_app`]'s server rates them [`round_the_clock`].
+    async fn queued_ratings_after(app: &AppService, skip: usize) -> Vec<Option<u32>> {
+        queue_song_ids(app).await[skip..]
+            .iter()
+            .map(|id| {
+                let i: u32 = id.trim_start_matches('r').parse().expect("an r-song");
+                Some(round_the_clock(i)).filter(|stars| *stars > 0)
+            })
+            .collect()
+    }
+
+    /// A queue of three-star songs (an album rated three stars) under "3
+    /// stars and below" still seeds a batch, which holds only four- and
+    /// five-star or unrated songs.
+    #[tokio::test]
+    async fn autoplay_batches_follow_the_skip_low_rated_setting() {
+        let (_server, app, db_path) = rated_mix_app(round_the_clock).await;
+        set_autoplay(&app, true).await;
+        // Play the last song of an album rated three stars.
+        let album: Vec<Song> = ["t1", "t2", "t3"]
+            .iter()
+            .map(|id| {
+                let mut song = Song::test_default(id, id);
+                song.rating = Some(3);
+                song
+            })
+            .collect();
+        let effect = app.queue().set_queue(album, Some(2)).await;
+        effect.apply_to(&app.audio_engine()).await;
+        app.playback().resync_navigator_with_queue().await;
+
+        set_skip_low_rated(&app, "3 stars and below").await;
+        let outcome = app.autoplay_top_up(false).await.expect("top up");
+        assert!(
+            matches!(
+                outcome,
+                AutoplayOutcome::Added {
+                    count: AUTOPLAY_BATCH,
+                    ..
+                }
+            ),
+            "three-star seeds still fill the queue: {outcome:?}"
+        );
+        let batch = queued_ratings_after(&app, 3).await;
+        assert_eq!(batch.len(), AUTOPLAY_BATCH);
+        assert!(
+            batch.iter().all(|r| matches!(r, None | Some(4 | 5))),
+            "nothing rated one to three stars: {batch:?}"
+        );
+        drop(app);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    /// A change while the app runs counts from the next batch. The server
+    /// knows only two-star songs, so the cutoff alone decides: nothing under
+    /// "2 stars and below", a full batch back under "1 star".
+    #[tokio::test]
+    async fn a_skip_low_rated_change_counts_from_the_next_batch() {
+        let (_server, app, db_path) = rated_mix_app(|_| 2).await;
+        set_autoplay(&app, true).await;
+        queue_of(&app, &["a", "seed"], Some(1)).await;
+
+        set_skip_low_rated(&app, "2 stars and below").await;
+        let outcome = app.autoplay_top_up(false).await.expect("top up");
+        assert_eq!(outcome, AutoplayOutcome::NothingFound);
+
+        set_skip_low_rated(&app, "1 star").await;
+        let outcome = app.autoplay_top_up(false).await.expect("top up");
+        assert!(
+            matches!(
+                outcome,
+                AutoplayOutcome::Added {
+                    count: AUTOPLAY_BATCH,
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+        drop(app);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    /// The mix Shift+A adds from Harbour follows the setting.
+    #[tokio::test]
+    async fn an_added_mix_follows_the_skip_low_rated_setting() {
+        let (_server, app, db_path) = rated_mix_app(round_the_clock).await;
+        set_skip_low_rated(&app, "2 stars and below").await;
+
+        let added = app
+            .add_instant_mix_to_queue(vec![Song::test_default("seed", "seed")])
+            .await
+            .expect("mix");
+
+        assert_eq!(added, 40, "r0..r59 less the 20 rated one or two stars");
+        let ratings = queued_ratings_after(&app, 0).await;
+        assert!(
+            ratings.iter().all(|r| !matches!(r, Some(1 | 2))),
+            "nothing rated one or two stars: {ratings:?}"
+        );
+        drop(app);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    /// A row menu's mix follows the setting too, and starts from a song at
+    /// the cutoff: the picked row is the user's choice.
+    #[tokio::test]
+    async fn a_picked_mix_follows_the_skip_low_rated_setting() {
+        use crate::types::batch::BatchItem;
+        let (_server, app, db_path) = rated_mix_app(round_the_clock).await;
+        set_skip_low_rated(&app, "2 stars and below").await;
+        let mut seed = Song::test_default("seed", "seed");
+        seed.rating = Some(2);
+
+        let mix = app
+            .resolve_instant_mix(vec![BatchItem::Song(Box::new(seed))])
+            .await
+            .expect("a mix from a two-star song");
+
+        assert_eq!(mix.len(), 40, "r0..r59 less the 20 rated one or two stars");
+        assert!(
+            mix.iter().all(|song| !matches!(song.rating, Some(1 | 2))),
+            "nothing rated one or two stars"
+        );
+        drop(app);
+        let _ = std::fs::remove_file(&db_path);
     }
 
     /// Nothing anywhere (every request fails, the random rung too): nothing

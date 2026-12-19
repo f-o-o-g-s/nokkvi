@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use rand::seq::SliceRandom;
 
-use crate::types::song::Song;
+use crate::types::{player_settings::SkipLowRated, song::Song};
 
 /// How many seed songs Harbour hands over for one mix.
 pub const INSTANT_MIX_SEEDS: usize = 5;
@@ -44,8 +44,12 @@ pub const INSTANT_MIX_CONCURRENT_SEEDS: usize = 4;
 /// as in Trawl: absence of evidence is not shortness.
 pub const INSTANT_MIX_MIN_DURATION_SECS: u32 = 60;
 
-/// Songs the user rated exactly this many stars stay out of the mix and are
-/// never picked as seeds: one star is the user saying "not this".
+/// Songs the user rated exactly this many stars are never picked as seeds
+/// (Harbour's instant mix, Autoplay): one star is the user saying "not
+/// this". Which songs a mix may ADD is the Skip Low-Rated Songs setting's
+/// ([`SkipLowRated`], one star by default); seeds keep this fixed rule
+/// whatever it says, since a seed is never added and a queue of songs at the
+/// cutoff must still seed the next Autoplay batch.
 pub const INSTANT_MIX_REJECTED_RATING: u32 = 1;
 
 /// The song count each of `seeds` seeds aims for in a mix of `tracks`
@@ -70,21 +74,24 @@ pub fn request_count(target: usize) -> usize {
         .min(INSTANT_MIX_MAX_REQUEST)
 }
 
-/// Whether a song is rated exactly [`INSTANT_MIX_REJECTED_RATING`] stars.
+/// Whether a song is rated exactly [`INSTANT_MIX_REJECTED_RATING`] stars
+/// (the seed rule).
 pub(crate) fn is_rejected(song: &Song) -> bool {
     song.rating == Some(INSTANT_MIX_REJECTED_RATING)
 }
 
-/// Whether `song` passes the mix's fixed filters: not under
-/// [`INSTANT_MIX_MIN_DURATION_SECS`] (unknown duration passes) and not rated
-/// exactly [`INSTANT_MIX_REJECTED_RATING`] star.
-pub fn instant_mix_keeps(song: &Song) -> bool {
-    (song.duration == 0 || song.duration >= INSTANT_MIX_MIN_DURATION_SECS) && !is_rejected(song)
+/// Whether a mix may add `song`: not under [`INSTANT_MIX_MIN_DURATION_SECS`]
+/// (unknown duration passes) and not rated at or under the Skip Low-Rated
+/// Songs cutoff `skip` (unrated passes, [`SkipLowRated::skips`]).
+pub fn instant_mix_keeps(song: &Song, skip: SkipLowRated) -> bool {
+    (song.duration == 0 || song.duration >= INSTANT_MIX_MIN_DURATION_SECS)
+        && !skip.skips(song.rating)
 }
 
-/// Drop the songs [`instant_mix_keeps`] turns away, keeping order.
-pub fn filter_instant_mix(mut songs: Vec<Song>) -> Vec<Song> {
-    songs.retain(instant_mix_keeps);
+/// Drop the songs [`instant_mix_keeps`] turns away under `skip`, keeping
+/// order.
+pub fn filter_instant_mix(mut songs: Vec<Song>, skip: SkipLowRated) -> Vec<Song> {
+    songs.retain(|song| instant_mix_keeps(song, skip));
     songs
 }
 
@@ -244,8 +251,73 @@ mod tests {
         two.rating = Some(2);
         let mut cleared = song("cleared");
         cleared.rating = Some(0);
-        let out = filter_instant_mix(vec![short, at, unknown, one, two, cleared]);
+        let out = filter_instant_mix(
+            vec![short, at, unknown, one, two, cleared],
+            SkipLowRated::OneStar,
+        );
         assert_eq!(ids(&out), vec!["at", "unknown", "two", "cleared"]);
+    }
+
+    /// Skip Low-Rated Songs moves the rating cutoff: every rating up to it
+    /// goes, the ones above it and unrated songs stay.
+    #[test]
+    fn filters_drop_every_rating_up_to_the_skip_low_rated_cutoff() {
+        let rated = |id: &str, rating: Option<u32>| {
+            let mut s = song(id);
+            s.rating = rating;
+            s
+        };
+        let pool = || {
+            vec![
+                rated("none", None),
+                rated("cleared", Some(0)),
+                rated("r1", Some(1)),
+                rated("r2", Some(2)),
+                rated("r3", Some(3)),
+                rated("r4", Some(4)),
+                rated("r5", Some(5)),
+            ]
+        };
+        for (skip, kept) in [
+            (
+                SkipLowRated::OneStar,
+                vec!["none", "cleared", "r2", "r3", "r4", "r5"],
+            ),
+            (
+                SkipLowRated::TwoStars,
+                vec!["none", "cleared", "r3", "r4", "r5"],
+            ),
+            (
+                SkipLowRated::ThreeStars,
+                vec!["none", "cleared", "r4", "r5"],
+            ),
+        ] {
+            assert_eq!(ids(&filter_instant_mix(pool(), skip)), kept, "{skip:?}");
+            for song in pool() {
+                assert_eq!(
+                    instant_mix_keeps(&song, skip),
+                    kept.contains(&song.id.as_str()),
+                    "{skip:?} on {}",
+                    song.id
+                );
+            }
+        }
+    }
+
+    /// Seeds keep the fixed one-star rule whatever the cutoff: a seed is
+    /// never added, and a queue of low-rated songs must still seed a batch.
+    #[test]
+    fn seeds_skip_only_one_star_songs() {
+        let mut pool = Vec::new();
+        for (id, rating) in [("r1", 1), ("r2", 2), ("r3", 3)] {
+            let mut s = by(id, id);
+            s.rating = Some(rating);
+            pool.push(s);
+        }
+        let seeds = pick_instant_mix_seeds(&pool, 5, &mut StdRng::seed_from_u64(4));
+        let mut out = ids(&seeds);
+        out.sort_unstable();
+        assert_eq!(out, vec!["r2", "r3"]);
     }
 
     #[test]

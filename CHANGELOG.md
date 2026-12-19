@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - A new Now Playing Card panel puts the card in a pane of its own, in place of the player bar.
 - Where there's room, the Now Playing card has rating stars beside its heart: click one to rate the playing song.
 - Rating Stars, in Settings and on the card's menu, turns the card's stars off.
+- Skip Low-Rated Songs, under Playback in Settings, lets Autoplay and Instant Mix leave out songs rated up to 2 or 3 stars, not just 1.
 
 ### Changed
 

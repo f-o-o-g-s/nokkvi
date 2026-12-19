@@ -546,6 +546,46 @@ define_labeled_enum! {
 }
 
 define_labeled_enum! {
+    /// The Skip Low-Rated Songs setting: the highest star rating Autoplay and
+    /// Instant Mix leave out of the songs they pick themselves
+    /// (`types::instant_mix::instant_mix_keeps`). One star (the default) is
+    /// the rule the two always had. Unrated songs always stay in, and what
+    /// the user queues or plays by hand is never filtered.
+    ///
+    /// Serializes to snake_case strings for redb storage and config.toml
+    /// (`skip_low_rated = "two_stars"`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum SkipLowRated {
+        /// Leave out songs rated one star (the default).
+        #[default]
+        OneStar { label: "1 star", wire: "one_star" },
+        /// Leave out songs rated one or two stars.
+        TwoStars { label: "2 stars and below", wire: "two_stars" },
+        /// Leave out songs rated one, two or three stars.
+        ThreeStars { label: "3 stars and below", wire: "three_stars" },
+    }
+}
+
+impl SkipLowRated {
+    /// The highest rating left out: 1, 2 or 3 stars.
+    pub const fn max_stars(self) -> u32 {
+        match self {
+            Self::OneStar => 1,
+            Self::TwoStars => 2,
+            Self::ThreeStars => 3,
+        }
+    }
+
+    /// Whether a song with `rating` is left out: rated at least one star and
+    /// at most [`Self::max_stars`]. Unrated (`None`) and a cleared rating
+    /// (`Some(0)`) stay in.
+    pub fn skips(self, rating: Option<u32>) -> bool {
+        rating.is_some_and(|stars| (1..=self.max_stars()).contains(&stars))
+    }
+}
+
+define_labeled_enum! {
     /// What nokkvi asks the server to stream a queue song as: the file as it
     /// is (Original), or a smaller Opus or MP3 copy the server makes on the
     /// fly, capped at [`StreamMaxBitrate`]. Which songs actually get the
@@ -1012,6 +1052,50 @@ mod tests {
         }
         assert_eq!(StreamFormat::LABELS, ["Original", "Opus", "MP3"]);
         assert_eq!(StreamFormat::default(), StreamFormat::Original);
+    }
+
+    #[test]
+    fn skip_low_rated_round_trips_its_wire_and_labels_and_defaults_to_one_star() {
+        for (skip, wire, label) in [
+            (SkipLowRated::OneStar, "one_star", "1 star"),
+            (SkipLowRated::TwoStars, "two_stars", "2 stars and below"),
+            (SkipLowRated::ThreeStars, "three_stars", "3 stars and below"),
+        ] {
+            assert_eq!(serde_json::to_string(&skip).unwrap(), format!("\"{wire}\""));
+            assert_eq!(skip.to_string(), wire, "Display is the wire string");
+            assert_eq!(SkipLowRated::from_label(label), skip);
+            let back: SkipLowRated = serde_json::from_str(&format!("\"{wire}\"")).unwrap();
+            assert_eq!(back, skip);
+        }
+        assert_eq!(
+            SkipLowRated::LABELS,
+            ["1 star", "2 stars and below", "3 stars and below"]
+        );
+        assert_eq!(SkipLowRated::default(), SkipLowRated::OneStar);
+    }
+
+    #[test]
+    fn skip_low_rated_leaves_out_ratings_up_to_its_cutoff_and_never_unrated() {
+        let cases = [
+            (
+                SkipLowRated::OneStar,
+                [false, false, true, false, false, false, false],
+            ),
+            (
+                SkipLowRated::TwoStars,
+                [false, false, true, true, false, false, false],
+            ),
+            (
+                SkipLowRated::ThreeStars,
+                [false, false, true, true, true, false, false],
+            ),
+        ];
+        let ratings = [None, Some(0), Some(1), Some(2), Some(3), Some(4), Some(5)];
+        for (skip, want) in cases {
+            for (rating, skipped) in ratings.into_iter().zip(want) {
+                assert_eq!(skip.skips(rating), skipped, "{skip:?} on {rating:?}");
+            }
+        }
     }
 
     #[derive(Serialize, Deserialize)]
