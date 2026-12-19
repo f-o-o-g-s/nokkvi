@@ -1898,7 +1898,6 @@ mod card_menu {
             "[x] Bottom",
             "---",
             "[x] Rating Stars",
-            "---",
             "[x] Auto-Hide",
             "---",
             "# Seekbar Style",

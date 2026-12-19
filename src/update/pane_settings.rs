@@ -560,10 +560,11 @@ impl Nokkvi {
     /// The groups of the Now Playing card's own menu: the settings that
     /// shape the card and nothing of the docked bar's (its style, its mode
     /// buttons: the card draws none of them). Over the Cover first (off
-    /// docks the bar: the way out), its style, the card's surface, its
-    /// position and its stars, Auto-Hide, then the seek style the card
-    /// draws. The one list the menu's rows and its Reset to Defaults read.
-    fn cover_card_setting_groups() -> [PaneSettingGroup; 7] {
+    /// docks the bar: the way out), its style, the card's surface and its
+    /// position, its stars and Auto-Hide (two checks, one group), then the
+    /// seek style the card draws. The one list the menu's rows and its Reset
+    /// to Defaults read.
+    fn cover_card_setting_groups() -> [PaneSettingGroup; 6] {
         use PaneSetting as S;
         use PaneSettingGroup::{Checks, Choices};
         [
@@ -571,8 +572,7 @@ impl Nokkvi {
             Choices(S::BarOverCoverStyle),
             Choices(S::CardSurface),
             Choices(S::CardPosition),
-            Checks(&[S::CardRating]),
-            Checks(&[S::BarOverCoverAutoHide]),
+            Checks(&[S::CardRating, S::BarOverCoverAutoHide]),
             *Self::seek_style_in_force(),
         ]
     }
