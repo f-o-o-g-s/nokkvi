@@ -653,38 +653,47 @@ pub(super) mod card {
         assert!(app.cover_card_frost_task().is_some());
     }
 
-    /// A song that changed while no card drew the cover (the bar docked, the
-    /// card's cover too narrow for the small one on Tinted or Theme) leaves
-    /// none of the last song's behind: drawn again, the card never shows that
-    /// cover beside the new title.
+    /// A song that changed while the bar was docked leaves none of the last
+    /// song's cover behind: lifted again, the card never shows it beside the
+    /// new title.
     #[test]
     fn the_cover_coming_back_is_never_the_last_songs() {
         let _guard = BarGuard::take();
-        type Leave = fn(&mut crate::Nokkvi, bool);
-        let docked: Leave = |app, away| app.settings.player_bar_over_cover = !away;
-        let narrowed: Leave = |app, away| {
-            let width = if away { 1100.0 } else { 1920.0 };
-            let _ = app.handle_window_resized(width, 1080.0);
-            let _ = app.settle_pane_layout();
-        };
-        for (surface, leave) in [
-            (CoverCardSurface::Frosted, docked),
-            (CoverCardSurface::Tinted, docked),
-            (CoverCardSurface::Tinted, narrowed),
-            (CoverCardSurface::Theme, narrowed),
-        ] {
+        for surface in SURFACES {
             let mut app = on(surface, NOW_PLAYING_BESIDE);
             let a = playing_station(&mut app, "a", true);
             land_frost(&mut app);
-            leave(&mut app, true);
+            app.settings.player_bar_over_cover = false;
             let _ = app.cover_card_ground_task();
             assert_eq!(frost_owner(&app), Some(a), "the same song: kept");
             playing_station(&mut app, "b", true);
             let _ = app.cover_card_ground_task();
             assert_eq!(app.artwork.cover_card_frost_pending, None, "{surface}");
-            leave(&mut app, false);
+            app.settings.player_bar_over_cover = true;
             let drawn = app.cover_card_cover(Instant::now());
             assert!(drawn.under.is_none() && drawn.over.is_none(), "{surface}");
+        }
+    }
+
+    /// A song that changed on a card too narrow for its small cover has its
+    /// own cover ready when the card gets wider, not the last song's.
+    #[test]
+    fn a_card_made_wider_shows_the_playing_songs_cover() {
+        let _guard = BarGuard::take();
+        for surface in SURFACES {
+            let mut app = on(surface, NOW_PLAYING_BESIDE);
+            playing_station(&mut app, "a", true);
+            land_frost(&mut app);
+            let _ = app.handle_window_resized(1100.0, 1080.0);
+            let _ = app.settle_pane_layout();
+            assert!(!app.card_small_cover_on_screen(), "{surface}: too narrow");
+            let b = playing_station(&mut app, "b", true);
+            land_frost(&mut app);
+            let _ = app.handle_window_resized(1920.0, 1080.0);
+            let _ = app.settle_pane_layout();
+            assert!(app.card_small_cover_on_screen(), "{surface}");
+            assert_eq!(frost_owner(&app), Some(b), "{surface}");
+            assert!(app.cover_card_cover(Instant::now()).over.is_some());
         }
     }
 
@@ -876,10 +885,10 @@ pub(super) mod card {
     }
 
     /// A card too narrow for its small cover (under a 498 px cover) asks for no
-    /// full-size cover, which would be fetched and decoded once per song for
-    /// nothing: on Frosted its ground is the thumbnail's to a few levels, and
-    /// on Tinted and Theme it makes no pictures at all. Wider, the small cover
-    /// is drawn and asks for it.
+    /// full-size cover, which would be fetched once per song for nothing. Its
+    /// pictures are made all the same, from what is cached: Frosted draws the
+    /// ground, and a card made wider has its small cover at once, with no
+    /// placeholder first. Wider, it asks for the full-size cover.
     #[test]
     fn a_card_with_no_small_cover_asks_for_no_full_size_cover() {
         let _guard = BarGuard::take();
@@ -894,18 +903,22 @@ pub(super) mod card {
             assert!(!app.playing_cover_drawn_full_size(), "{surface}");
             let _ = app.cover_card_ground_task();
             assert_eq!(app.artwork.cover_card_large_asked, None, "{surface}");
-            assert_eq!(
-                app.artwork.cover_card_frost_pending.is_some(),
-                surface == CoverCardSurface::Frosted,
-                "{surface}: only Frosted has a ground to make"
-            );
+            let pending = app.artwork.cover_card_frost_pending.as_ref();
+            let (source, _) = pending.expect("pictures for a card made wider");
+            assert!(!source.large, "{surface}: from the thumbnail");
+            let read = finish_frost(&app);
+            app.handle_cover_card_frost_ready(read);
 
             let _ = app.handle_window_resized(1920.0, 1080.0);
             let _ = app.settle_pane_layout();
+            let whole = Instant::now() + std::time::Duration::from_secs(1);
+            assert!(
+                app.cover_card_cover(whole).over.is_some(),
+                "{surface}: the small cover is there in the first wide frame"
+            );
             assert!(app.playing_cover_drawn_full_size(), "{surface}");
             let _ = app.cover_card_ground_task();
             assert!(app.artwork.cover_card_large_asked.is_some(), "{surface}");
-            assert!(app.artwork.cover_card_frost_pending.is_some(), "{surface}");
         }
     }
 
