@@ -8,9 +8,11 @@
 //! - a preview starts only on a `CursorMoved` over a star (a card sliding
 //!   under a still pointer previews nothing) and goes when the pointer leaves,
 //!   on a press, or when the song changes;
-//! - after a press the stars hold that press's result until the song's new
-//!   rating arrives (the optimistic update is a later message) or the pointer
-//!   leaves, so the old rating never flashes in between;
+//! - after a press the stars show that press's result until the song's new
+//!   rating arrives (the optimistic update is a later message), so the old
+//!   rating never flashes in between, and then the rating; no preview comes
+//!   back until the pointer reaches another star or leaves (taking star 3
+//!   off, a pixel's move on it lit three pale stars, as if undone);
 //! - for [`SONG_CHANGE_GRACE`] after the song they show changes a press
 //!   rates nothing, so a click aimed at the last song never rates the next
 //!   one;
@@ -158,11 +160,15 @@ impl<M> RatingStars<M> {
     }
 }
 
-/// A press's result, held until the rating it set arrives.
+/// A press, held until the pointer reaches another star or leaves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Held {
-    /// What the press set.
-    shows: u8,
+    /// The star pressed: moves on it preview nothing.
+    star: u8,
+    /// What the press set, shown until the rating moves off `from`; `None`
+    /// once it has, when the rating in force shows (the press's, or a
+    /// refusal's old one).
+    shows: Option<u8>,
     /// The rating the press saw: any other value is the answer.
     from: Option<u8>,
 }
@@ -181,7 +187,7 @@ pub(crate) struct State {
 impl State {
     /// Take in the song and rating the card now draws: a new song drops the
     /// preview and the held press and starts the grace; the rating a held
-    /// press waits for ends the hold.
+    /// press waits for shows in place of the press's result.
     fn follow(&mut self, song: &str, rating: Option<u8>, now: Instant) {
         if self.song.as_deref() != Some(song) {
             *self = Self {
@@ -190,8 +196,10 @@ impl State {
                 hover: None,
                 held: None,
             };
-        } else if self.held.is_some_and(|held| held.from != rating) {
-            self.held = None;
+        } else if let Some(held) = self.held.as_mut()
+            && held.from != rating
+        {
+            held.shows = None;
         }
     }
 
@@ -204,9 +212,12 @@ impl State {
                 self.hover = None;
                 self.held = None;
             }
-            Some(star) if self.held.is_none() => self.hover = Some(star),
-            // A held press keeps showing until its rating arrives.
-            Some(_) => {}
+            // On the pressed star the press (then its rating) keeps showing.
+            Some(star) if self.held.is_some_and(|held| held.star == star) => {}
+            Some(star) => {
+                self.held = None;
+                self.hover = Some(star);
+            }
         }
         before != (self.hover, self.held)
     }
@@ -228,14 +239,16 @@ impl State {
         )]
         let shows = compute_rating_toggle(usize::from(current), usize::from(star)) as u8;
         self.held = Some(Held {
-            shows,
+            star,
+            shows: Some(shows),
             from: rating,
         });
         Some(shows)
     }
 
-    /// The stars lit: a held press's, else the preview's, else the rating;
-    /// the first two only while the pointer is over the stars.
+    /// The stars lit: a held press's result until its rating lands, else the
+    /// preview's, else the rating; the first two only while the pointer is
+    /// over the stars.
     #[cfg(test)]
     fn lit(&self, rating: Option<u8>, over: bool) -> u8 {
         self.shown(rating, over).0
@@ -246,9 +259,19 @@ impl State {
     fn shown(&self, rating: Option<u8>, over: bool) -> (u8, bool) {
         let rated = rating.unwrap_or(0);
         match (over, self.held, self.hover) {
-            (true, Some(held), _) => (held.shows, false),
+            (
+                true,
+                Some(Held {
+                    shows: Some(shows), ..
+                }),
+                _,
+            ) => (shows, false),
             (true, None, Some(star)) => (star, rating != Some(star)),
-            (false, _, _) | (true, None, None) => (rated, false),
+            // Off the stars, with no preview, or on the pressed star once
+            // its rating landed: the rating in force.
+            (false, _, _) | (true, Some(Held { shows: None, .. }), _) | (true, None, None) => {
+                (rated, false)
+            }
         }
     }
 }
@@ -466,11 +489,72 @@ mod tests {
         // The optimistic update has not landed: the old rating is still in.
         state.follow("a", Some(3), settled(start));
         assert_eq!(state.lit(Some(3), true), 5, "no flash of the old rating");
-        assert!(!state.moved(Some(2)), "a move keeps the held press");
+        assert!(!state.moved(Some(5)), "a move on the pressed star");
         assert_eq!(state.lit(Some(3), true), 5);
         state.follow("a", Some(5), settled(start));
         assert_eq!(state.lit(Some(5), true), 5);
-        assert!(state.moved(Some(2)), "the preview is back once it lands");
+    }
+
+    #[test]
+    fn after_a_press_the_stars_rest_on_the_result_until_another_star() {
+        let start = Instant::now();
+        let mut state = state_on("a", Some(3), start);
+        state.moved(Some(3));
+        // Taking star 3 off: 3 -> 2, and the rating lands.
+        assert_eq!(state.pressed(3, Some(3), settled(start)), Some(2));
+        state.follow("a", Some(2), settled(start));
+        assert!(
+            !state.moved(Some(3)),
+            "a pixel's move on the pressed star previews nothing"
+        );
+        assert_eq!(
+            state.shown(Some(2), true),
+            (2, false),
+            "not three pale stars, as if the click were undone"
+        );
+        assert!(state.moved(Some(4)), "another star previews again");
+        assert_eq!(state.shown(Some(2), true), (4, true));
+        assert!(state.moved(Some(3)));
+        assert_eq!(
+            state.shown(Some(2), true),
+            (3, true),
+            "back on the pressed star after another, it previews"
+        );
+    }
+
+    #[test]
+    fn another_star_before_the_rating_lands_previews_it() {
+        let start = Instant::now();
+        let mut state = state_on("a", Some(3), start);
+        state.pressed(5, Some(3), settled(start));
+        assert!(state.moved(Some(2)));
+        assert_eq!(state.shown(Some(3), true), (2, true));
+    }
+
+    #[test]
+    fn a_refused_rating_shows_on_the_pressed_star() {
+        let start = Instant::now();
+        let mut state = state_on("a", Some(3), start);
+        state.pressed(3, Some(3), settled(start));
+        // The optimistic update, then the server's refusal puts 3 back.
+        state.follow("a", Some(2), settled(start));
+        state.follow("a", Some(3), settled(start));
+        assert!(!state.moved(Some(3)));
+        assert_eq!(
+            state.shown(Some(3), true),
+            (3, false),
+            "the rating in force"
+        );
+    }
+
+    #[test]
+    fn a_second_press_on_the_same_star_toggles_from_the_new_rating() {
+        let start = Instant::now();
+        let mut state = state_on("a", Some(3), start);
+        state.pressed(3, Some(3), settled(start));
+        state.follow("a", Some(2), settled(start));
+        assert_eq!(state.pressed(3, Some(2), settled(start)), Some(3));
+        assert_eq!(state.shown(Some(2), true), (3, false));
     }
 
     #[test]
