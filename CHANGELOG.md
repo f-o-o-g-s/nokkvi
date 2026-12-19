@@ -9,10 +9,14 @@ All notable changes to this project will be documented in this file.
 - The Now Playing card shows a small sharp copy of the playing cover next to the song and its controls, where there's room.
 - Card Surface has a third choice, Frosted: the playing cover blurred behind the Now Playing card.
 - A new Now Playing Card panel puts the card in a pane of its own, in place of the player bar.
+- Where there's room, the Now Playing card has rating stars beside its heart: click one to rate the playing song.
+- Rating Stars, in Settings and on the card's menu, turns the card's stars off.
 
 ### Changed
 
 ### Fixed
+
+- A song queued twice now shows a new rating, heart or play count on both copies.
 
 ### Removed
 
