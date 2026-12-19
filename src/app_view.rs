@@ -1332,6 +1332,7 @@ impl Nokkvi {
         cover_card::cover_card(CoverCardData {
             bar,
             song: self.cover_card_song(),
+            rating_stars: self.settings.player_bar_card_rating,
             song_menu: crate::widgets::context_menu::open_state_for(
                 self.open_menu.as_ref(),
                 &crate::app_message::ContextMenuId::CoverCardSong,

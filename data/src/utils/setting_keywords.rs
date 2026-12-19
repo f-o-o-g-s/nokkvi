@@ -360,6 +360,16 @@ keyword_table! {
             "sticky",
             "second monitor",
         ],
+        "general.player_bar_card_rating" => &[
+            "rating",
+            "rate",
+            "stars",
+            "star rating",
+            "rate song",
+            "rate playing song",
+            "card stars",
+            "score",
+        ],
         "general.player_bar_card_position" => &[
             "card position",
             "card placement",

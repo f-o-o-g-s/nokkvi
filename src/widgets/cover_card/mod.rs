@@ -140,6 +140,9 @@ pub(crate) struct CoverCardData<'a> {
     /// The playing song (the heart and the stars); `None` where no song
     /// plays (a station, nothing queued), which has nothing to star or rate.
     pub song: Option<CardSong>,
+    /// The Rating Stars setting (`player_bar_card_rating`): off, the card
+    /// draws no stars anywhere and is the card it was before them.
+    pub rating_stars: bool,
     /// The song row's own menu (the strip's song actions, under
     /// `ContextMenuId::CoverCardSong`): whether it is open, and where.
     pub song_menu: (bool, Option<Point>),
@@ -180,7 +183,9 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
         CardRoom::Pane { size, .. } => size,
     };
     let top = data.room.group_top(&body);
-    let stars = stars_fit(&body, data.bar.layout.app_menu);
+    // The one switch for the stars: off, the song row is built as it was
+    // before them.
+    let stars = data.rating_stars && stars_fit(&body, data.bar.layout.app_menu);
     let ink = Ink::on(data.surface);
     let rim = Rim::on(data.surface);
     let rows = column![

@@ -452,6 +452,24 @@ define_settings! {
                 read_field: |d| d.player_bar_card_position.as_ref(),
             },
         },
+        PlayerBarCardRating {
+            key: "general.player_bar_card_rating",
+            value_type: Bool,
+            setter: |mgr, v: bool| mgr.set_player_bar_card_rating(v),
+            toml_apply: |ts, p| p.player_bar_card_rating = ts.player_bar_card_rating,
+            read: |src, out| out.player_bar_card_rating = src.player_bar_card_rating,
+            write: |ps, ts| ts.player_bar_card_rating = ps.player_bar_card_rating,
+            ui_meta: {
+                label: "Rating Stars",
+                category: "Player Bar",
+                subtitle: Some(
+                    "On: five stars for the playing song beside the card's heart. Click one to \
+                     rate it, or the last filled one to take a star off. A card too narrow for \
+                     them leaves them out.",
+                ),
+                read_field: |d| d.player_bar_card_rating,
+            },
+        },
         PlayerBarOverCoverAutoHide {
             key: "general.player_bar_over_cover_auto_hide",
             value_type: Bool,
@@ -984,6 +1002,7 @@ mod tests {
             player_bar_over_cover_style: "Card".into(),
             player_bar_card_surface: "Tinted".into(),
             player_bar_card_position: "Bottom".into(),
+            player_bar_card_rating: true,
             player_bar_over_cover_auto_hide: true,
             layout_holds_card: false,
             lock_pane_sizes: false,
@@ -1020,9 +1039,9 @@ mod tests {
     /// 39 entries get ui_meta — 7 Layout + 1 Navigation (menu at the end) +
     /// 6 Slot List (toolbar style + autohide toggle + collapsed-appearance +
     /// hidden-height + grip + scrollbar visibility) + 1 Views + 1 Appearance
-    /// (icon set) + 9 Player Bar (the bar's style, Over the Cover, its style,
-    /// card surface, card position and Auto-Hide, the two seek bar styles,
-    /// Show Active Mode Buttons) + 4 Metadata Strip + 6 Artwork Column
+    /// (icon set) + 10 Player Bar (the bar's style, Over the Cover, its style,
+    /// card surface, card position, Rating Stars and Auto-Hide, the two seek
+    /// bar styles, Show Active Mode Buttons) + 4 Metadata Strip + 6 Artwork Column
     /// (mode dropdown + cover art dropdown + cover pane fit dropdown +
     /// Extend Cover Edges + auto-max-pct slider + vertical-height slider) + 3 Theater (cover fit + controls + fills the screen) +
     /// 1 Interface Scale slider (Font & Icons). The
@@ -1030,10 +1049,10 @@ mod tests {
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_thirty_nine_rows() {
+    fn build_interface_tab_settings_items_emits_forty_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 39);
+        assert_eq!(entries.len(), 40);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1340,9 +1359,10 @@ mod tests {
         assert!(keys.contains(&"general.player_bar_over_cover_style"));
         assert!(keys.contains(&"general.player_bar_card_surface"));
         assert!(keys.contains(&"general.player_bar_card_position"));
+        assert!(keys.contains(&"general.player_bar_card_rating"));
         assert!(keys.contains(&"general.player_bar_over_cover_auto_hide"));
         assert!(keys.contains(&"general.ui_scale"));
-        assert_eq!(keys.len(), 51);
+        assert_eq!(keys.len(), 52);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated
@@ -1506,9 +1526,9 @@ mod tests {
         assert_eq!(live.seekbar_style, SeekbarStyle::Classic);
     }
 
-    /// Over the Cover Style, Card Surface, Card Position and Auto-Hide: a
-    /// row's value persists through its setter, and config.toml's values
-    /// load and write back.
+    /// Over the Cover Style, Card Surface, Card Position, Rating Stars and
+    /// Auto-Hide: a row's value persists through its setter, and
+    /// config.toml's values load and write back.
     #[test]
     fn the_over_the_cover_style_card_surface_position_and_auto_hide_persist_and_round_trip() {
         let (mut mgr, _tmp) = make_test_manager();
@@ -1533,45 +1553,52 @@ mod tests {
             assert!(matches!(result, Some(Ok(_))), "{key}: dispatch claimed it");
         }
         assert!(live.player_bar_over_cover_auto_hide, "Auto-Hide ships on");
-        let result = dispatch_interface_tab_setting(
+        assert!(live.player_bar_card_rating, "Rating Stars ship on");
+        for key in [
             "general.player_bar_over_cover_auto_hide",
-            SettingValue::Bool(false),
-            &mut mgr,
-        );
-        assert!(
-            matches!(result, Some(Ok(_))),
-            "Auto-Hide: dispatch claimed it"
-        );
+            "general.player_bar_card_rating",
+        ] {
+            let result = dispatch_interface_tab_setting(key, SettingValue::Bool(false), &mut mgr);
+            assert!(matches!(result, Some(Ok(_))), "{key}: dispatch claimed it");
+        }
         let live = mgr.get_player_settings();
         assert_eq!(live.player_bar_over_cover_style, OverCoverStyle::Bar);
         assert_eq!(live.player_bar_card_surface, CoverCardSurface::Theme);
         assert_eq!(live.player_bar_card_position, CoverCardPosition::Top);
         assert!(!live.player_bar_over_cover_auto_hide);
+        assert!(!live.player_bar_card_rating);
 
         let ts: TomlSettings = toml::from_str(
             "player_bar_over_cover_style = \"bar\"\nplayer_bar_card_surface = \"theme\"\n\
-             player_bar_card_position = \"middle\"\nplayer_bar_over_cover_auto_hide = false\n",
+             player_bar_card_position = \"middle\"\nplayer_bar_over_cover_auto_hide = false\n\
+             player_bar_card_rating = false\n",
         )
         .expect("parse [settings]");
         let mut p = PersistedPlayerSettings::default();
         assert!(p.player_bar_over_cover_auto_hide, "absent, it is on");
+        assert!(p.player_bar_card_rating, "absent, the stars are on");
+        let absent: TomlSettings = toml::from_str("").expect("parse an empty [settings]");
+        assert!(absent.player_bar_card_rating, "absent from config.toml, on");
         apply_toml_interface_tab(&ts, &mut p);
         assert_eq!(p.player_bar_over_cover_style, OverCoverStyle::Bar);
         assert_eq!(p.player_bar_card_surface, CoverCardSurface::Theme);
         assert_eq!(p.player_bar_card_position, CoverCardPosition::Middle);
         assert!(!p.player_bar_over_cover_auto_hide);
+        assert!(!p.player_bar_card_rating);
 
         let mut live = crate::types::player_settings::LivePlayerSettings::default();
         live.player_bar_over_cover_style = p.player_bar_over_cover_style;
         live.player_bar_card_surface = p.player_bar_card_surface;
         live.player_bar_card_position = p.player_bar_card_position;
         live.player_bar_over_cover_auto_hide = p.player_bar_over_cover_auto_hide;
+        live.player_bar_card_rating = p.player_bar_card_rating;
         let mut back = TomlSettings::default();
         write_interface_tab_toml(&live, &mut back);
         assert_eq!(back.player_bar_over_cover_style, OverCoverStyle::Bar);
         assert_eq!(back.player_bar_card_surface, CoverCardSurface::Theme);
         assert_eq!(back.player_bar_card_position, CoverCardPosition::Middle);
         assert!(!back.player_bar_over_cover_auto_hide);
+        assert!(!back.player_bar_card_rating);
 
         // Every surface reads back from its own word.
         for (word, surface) in [

@@ -509,7 +509,7 @@ mod on_screen {
         at: Point,
     ) -> Vec<PlayerBarMessage> {
         let drawn = (TINTED, CardGround::Theme, NO_PICTURE);
-        card_on(renderer, bar, starred, drawn, cover, live, events, at)
+        card_on(renderer, bar, starred, true, drawn, cover, live, events, at)
     }
 
     /// [`card_events`] on a surface, its ground and the cover it draws.
@@ -521,6 +521,7 @@ mod on_screen {
         renderer: &iced::Renderer,
         bar: &PlayerBarViewData,
         starred: Option<bool>,
+        rating_stars: bool,
         (surface, ground, picture): (CoverCardSurface, CardGround, CardCover),
         cover: Size,
         live: bool,
@@ -532,6 +533,7 @@ mod on_screen {
             cover_card(CoverCardData {
                 bar,
                 song: starred.map(card_song),
+                rating_stars,
                 song_menu: (false, None),
                 has_local_path: false,
                 ground,
@@ -671,6 +673,7 @@ mod on_screen {
                     &renderer,
                     &playing_bar(),
                     Some(false),
+                    true,
                     (surface, ground, drawn),
                     cover,
                     true,
@@ -696,6 +699,7 @@ mod on_screen {
             let card = cover_card(CoverCardData {
                 bar: &bar,
                 song: Some(card_song(false)),
+                rating_stars: true,
                 song_menu: (false, None),
                 has_local_path: false,
                 ground: CardGround::Theme,
@@ -904,6 +908,40 @@ mod on_screen {
             at,
         );
         assert!(rated(&sent).is_empty(), "{sent:?}");
+    }
+
+    /// Rating Stars off: no stars, so a press where star 4 sits rates
+    /// nothing.
+    #[tokio::test]
+    async fn the_setting_off_draws_no_stars() {
+        let renderer = software_renderer().await;
+        let cover = Size::new(712.0, 712.0);
+        let at = star_spot(cover, 4);
+        let drawn = (TINTED, CardGround::Theme, NO_PICTURE);
+        let sent = card_on(
+            &renderer,
+            &playing_bar(),
+            Some(false),
+            false,
+            drawn.clone(),
+            cover,
+            true,
+            &click(),
+            at,
+        );
+        assert!(rated(&sent).is_empty(), "{sent:?}");
+        let sent = card_on(
+            &renderer,
+            &playing_bar(),
+            Some(false),
+            true,
+            drawn,
+            cover,
+            true,
+            &click(),
+            at,
+        );
+        assert_eq!(rated(&sent), vec![("song-1".to_owned(), 4)], "on, it rates");
     }
 
     /// No stars without a song (a station, nothing queued), and none on a

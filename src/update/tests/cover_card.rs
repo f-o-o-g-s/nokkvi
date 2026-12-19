@@ -1099,14 +1099,14 @@ pub(super) mod card {
 
     /// Its menu lists what shapes it there, and its reset puts back that.
     #[test]
-    fn a_card_panes_menu_lists_its_surface_and_seek_style() {
+    fn a_card_panes_menu_lists_its_surface_stars_and_seek_style() {
         use crate::update::pane_settings::PaneSetting as S;
         let _guard = BarGuard::take();
         let app = card_app(View::Albums, "col(70, main, now-playing-card)", false);
         let listed = app.pane_menu_settings(PanelKind::NowPlayingCard);
-        assert_eq!(listed.first(), Some(&S::CardSurface));
+        assert_eq!(listed[..2], [S::CardSurface, S::CardRating]);
         assert!(matches!(
-            listed[1..],
+            listed[2..],
             [S::SeekbarStyle | S::MiniSeekbarStyle]
         ));
         assert_eq!(app.pane_reset_settings(PanelKind::NowPlayingCard), listed);
@@ -1897,6 +1897,8 @@ mod card_menu {
             "[ ] Middle",
             "[x] Bottom",
             "---",
+            "[x] Rating Stars",
+            "---",
             "[x] Auto-Hide",
             "---",
             "# Seekbar Style",
@@ -1918,6 +1920,7 @@ mod card_menu {
                 S::BarOverCoverStyle,
                 S::CardSurface,
                 S::CardPosition,
+                S::CardRating,
                 S::BarOverCoverAutoHide,
                 seek,
             ]
@@ -1940,6 +1943,7 @@ mod card_menu {
         app.settings.player_bar_card_position =
             nokkvi_data::types::player_settings::CoverCardPosition::Middle;
         app.settings.player_bar_over_cover_auto_hide = false;
+        app.settings.player_bar_card_rating = false;
         // The bar's own, which the card menu does not list.
         app.settings.player_bar_show_active_modes = true;
         app.settings.player_bar_menu_modes = vec!["repeat".to_string()];
@@ -1953,6 +1957,7 @@ mod card_menu {
                 (PaneSetting::BarOverCover, Toggle(false)),
                 (PaneSetting::CardSurface, Choice("Tinted")),
                 (PaneSetting::CardPosition, Choice("Bottom")),
+                (PaneSetting::CardRating, Toggle(true)),
                 (PaneSetting::BarOverCoverAutoHide, Toggle(true)),
                 (PaneSetting::SeekbarStyle, Choice("Classic")),
             ]
