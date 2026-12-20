@@ -1607,12 +1607,9 @@ fn line_names() -> impl Iterator<Item = &'static str> {
     NavView::ALL.into_iter().map(|view| view.tab().0).chain([
         SETTINGS_TAB.0,
         EDITING_TAB.0,
-        HARBOUR_NAME,
+        NavItem::Harbour.label(),
     ])
 }
-
-/// Harbour's name in the name slot.
-const HARBOUR_NAME: &str = "Harbour";
 
 /// The name slot's width: the widest name it can show, in the current font,
 /// so it is one width whichever view is current.
@@ -1685,7 +1682,7 @@ impl NavBarViewData {
         } else if self.editor_active {
             EDITING_TAB.0
         } else if self.harbour_active {
-            HARBOUR_NAME
+            NavItem::Harbour.label()
         } else if self.no_view_shown {
             ""
         } else {

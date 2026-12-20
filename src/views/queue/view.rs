@@ -518,7 +518,8 @@ impl QueuePage {
             // Show "Unsorted" until the user applies a queue sort — the queue
             // takes its order from whatever populated it, so the remembered
             // `queue_sort_mode` would otherwise misrepresent the actual order.
-            sort_placeholder: (!self.queue_sorted).then_some("Unsorted"),
+            sort_placeholder: (!self.queue_sorted)
+                .then_some(crate::widgets::view_header::QUEUE_UNSORTED),
             more: Some(crate::widgets::view_header::MoreMenu::of(
                 crate::View::Queue,
                 QueueMessage::SetOpenMenu,

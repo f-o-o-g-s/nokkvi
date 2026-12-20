@@ -453,18 +453,18 @@ where
     )
 }
 
-/// Build the trigger element — a transparent icon cell matching the
-/// surrounding `view_header` icon buttons, with a `HoverOverlay` for the
-/// hover/press feedback. Square hover corners regardless of the global
-/// rounded-mode toggle: the view header itself stays flat in both modes,
-/// so its embedded trigger must too. No `on_press` here —
-/// `CheckboxDropdown`'s widget impl intercepts the left-click itself.
 /// Whether a menu button in `cell` shows its tooltip: not while its menu is
 /// `open` under a tooltip that hangs below the button, where the menu covers it.
 fn trigger_has_tip(cell: IconCell, open: bool) -> bool {
     !(cell.tip_below && open)
 }
 
+/// Build the trigger element — a transparent icon cell matching the
+/// surrounding `view_header` icon buttons, with a `HoverOverlay` for the
+/// hover/press feedback. Square hover corners regardless of the global
+/// rounded-mode toggle: the view header itself stays flat in both modes,
+/// so its embedded trigger must too. No `on_press` here —
+/// `CheckboxDropdown`'s widget impl intercepts the left-click itself.
 fn trigger_button<'a, Message: 'a>(
     icon_path: &'static str,
     tooltip_text: &'static str,

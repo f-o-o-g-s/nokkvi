@@ -1446,7 +1446,9 @@ const HINT_SPACING: f32 = 7.0;
 const STRIP_TEXT_SIZE: f32 = 11.0;
 
 /// The most buttons any view's toolbar has (the Queue's and the Playlists'
-/// six), counted into [`line_tools_reserve`]. A test holds it to the views.
+/// six), counted into [`line_tools_reserve`]. Each page builds its buttons in
+/// its own `toolbar()`, so no test holds it to them yet: a seventh button on a
+/// view raises it.
 pub(crate) const LINE_TOOL_CELLS: usize = 6;
 
 /// The room a line shared with the tabs keeps for the tools before the tabs
@@ -1494,7 +1496,7 @@ pub(crate) fn line_search_growth(room: ToolbarRoom) -> f32 {
 }
 
 /// The queue's sort placeholder while no sort is applied.
-const QUEUE_UNSORTED: &str = "Unsorted";
+pub(crate) const QUEUE_UNSORTED: &str = "Unsorted";
 
 /// Width of `s` drawn in the strips' text face.
 fn strip_text_width(s: &str) -> f32 {
