@@ -591,7 +591,7 @@ impl QueuePage {
                     // A line folded into "more" has lost the name before
                     // its tools (the name goes first), so the room the fold
                     // frees never brings it back.
-                    let at_rest = compact_name_fit(room, &widths, name, open)
+                    let at_rest = compact_name_fit(room - data.base.room.lent, &widths, name, open)
                         .filter(|_| !line_folds(&header_config, cell_chrome));
                     IdentityFit {
                         name_w: if data.base.search_in_use {

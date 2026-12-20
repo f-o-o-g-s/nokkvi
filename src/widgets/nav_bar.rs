@@ -1687,6 +1687,8 @@ pub(crate) struct NavLineParts {
     tail: Element<'static, NavBarMessage>,
     /// The width the two take together.
     width: f32,
+    /// The name slot's width while a search in use has it.
+    lent: f32,
 }
 
 impl NavLineParts {
@@ -1712,9 +1714,14 @@ impl NavLineParts {
             (None, harbour)
         };
 
-        let name = match form {
-            LineForm::Icons if !data.search_in_use => name_slot_width(),
-            LineForm::Icons | LineForm::Labels | LineForm::Bare => 0.0,
+        let slot = match form {
+            LineForm::Icons => name_slot_width(),
+            LineForm::Labels | LineForm::Bare => 0.0,
+        };
+        let (name, lent) = if data.search_in_use {
+            (0.0, slot)
+        } else {
+            (slot, 0.0)
         };
         let lead = with_tabs(
             row![
@@ -1774,12 +1781,19 @@ impl NavLineParts {
             lead,
             tail,
             width: nav_line_width(data, cells, cell, edge, false) + name,
+            lent,
         }
     }
 
     /// What is left of a line `width` wide for the tools.
     pub(crate) fn tools_width(&self, width: f32) -> f32 {
         (width - self.width).max(0.0)
+    }
+
+    /// The tools' room on a line `width` wide, the name slot a search in use
+    /// took counted as lent.
+    pub(crate) fn room(&self, width: f32) -> ToolbarRoom {
+        ToolbarRoom::line(self.tools_width(width), line_inner_height()).lending(self.lent)
     }
 }
 

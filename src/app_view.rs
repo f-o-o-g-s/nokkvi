@@ -3076,14 +3076,11 @@ impl Nokkvi {
     /// One Strip: the navigation and the toolbar of the list under it on one
     /// line `width` wide, in the bar's place (`Nokkvi::nav_line`).
     pub(crate) fn one_strip(&self, line: NavLine, width: f32) -> Element<'_, Message> {
-        use widgets::{
-            nav_bar::{NavLineParts, line_inner_height, nav_line},
-            view_header::ToolbarRoom,
-        };
+        use widgets::nav_bar::{NavLineParts, nav_line};
 
         let data = self.nav_bar_view_data(width);
         let parts = NavLineParts::new(&data, self.line_form_at(&data, width));
-        let room = ToolbarRoom::line(parts.tools_width(width), line_inner_height());
+        let room = parts.room(width);
         let tools = match line {
             NavLine::Shared(view) => self.page_toolbar(view, room).map(|tools| {
                 // Keyed by the view: another tab's toolbar is another toolbar,

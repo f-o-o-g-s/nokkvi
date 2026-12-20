@@ -740,6 +740,31 @@ fn laid_out_line(
     )
 }
 
+/// A search in use takes the icon form's name slot, and the line says how
+/// much of the tools' room it lent: the fold and the playlist's name at rest
+/// read the line without it.
+#[test]
+fn a_search_in_use_borrows_the_name_slot_and_says_so() {
+    use crate::widgets::nav_bar::{LineForm, NavLineParts};
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let app = line_app(View::Albums, "");
+    let at_rest = app.nav_bar_view_data(600.0);
+    let mut searching = at_rest.clone();
+    searching.search_in_use = true;
+    let rest = NavLineParts::new(&at_rest, LineForm::Icons).room(600.0);
+    let busy = NavLineParts::new(&searching, LineForm::Icons).room(600.0);
+    assert!(
+        busy.width > rest.width,
+        "the search has the name slot's room"
+    );
+    assert!((busy.at_rest_width() - rest.width).abs() < 0.01);
+    assert!(rest.lent.abs() < 0.01);
+    // The labelled form has no name slot to lend.
+    let labels = NavLineParts::new(&searching, LineForm::Labels).room(1400.0);
+    assert!(labels.lent.abs() < 0.01);
+}
+
 /// The tools are told the room they get: whatever the navigation shows, its
 /// width is counted from the numbers it is laid out with.
 #[tokio::test]

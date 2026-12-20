@@ -321,6 +321,10 @@ pub struct ToolbarRoom {
     pub collapsed: bool,
     /// Whether the toolbar draws the hairline under itself.
     pub ruled: bool,
+    /// The part of `width` a line lent a search in use: the icon form's name
+    /// slot. The fold and the playlist's name at rest leave it out, so a
+    /// focus never folds the tools or moves the name.
+    pub lent: f32,
 }
 
 impl ToolbarRoom {
@@ -340,6 +344,7 @@ impl ToolbarRoom {
             compact,
             collapsed: compact || hidden,
             ruled: true,
+            lent: 0.0,
         }
     }
 
@@ -354,7 +359,18 @@ impl ToolbarRoom {
             compact: true,
             collapsed: true,
             ruled: false,
+            lent: 0.0,
         }
+    }
+
+    /// The room with `lent` of its width lent to a search in use.
+    pub(crate) const fn lending(self, lent: f32) -> Self {
+        Self { lent, ..self }
+    }
+
+    /// The width the toolbar has at rest: without what a search borrowed.
+    pub(crate) fn at_rest_width(self) -> f32 {
+        (self.width - self.lent).max(0.0)
     }
 
     /// Whether the toolbar shares a line with the navigation's tabs: its parts
@@ -1574,8 +1590,8 @@ fn compact_cells_width<V: std::fmt::Display, Message>(
 /// the "more" button: they, the sort's name and a lead `lead_least` wide (the
 /// playlist's cover alone) would leave less than the least open stretch. The
 /// count does not enter it: it gave way before. A search in use does not
-/// either (it takes the controls' room while it lasts), so a focus never
-/// folds or unfolds them.
+/// either (it takes the controls' room while it lasts, and the name slot the
+/// line lent it is left out), so a focus never folds or unfolds them.
 pub(crate) fn line_folds<V: std::fmt::Display, Message>(
     config: &ViewHeaderConfig<'_, V, Message>,
     lead_least: f32,
@@ -1584,7 +1600,8 @@ pub(crate) fn line_folds<V: std::fmt::Display, Message>(
     room.on_line()
         && config.more.is_some()
         && !config.buttons.is_empty()
-        && room.width < lead_least + compact_cells_width(config, false) + room.open_stretch().1
+        && room.at_rest_width()
+            < lead_least + compact_cells_width(config, false) + room.open_stretch().1
 }
 
 /// The "more" button's cell: three dots are the lightest glyph on the line,
@@ -2040,6 +2057,7 @@ mod tests {
             compact: true,
             collapsed: true,
             ruled: true,
+            lent: 0.0,
         }
     }
 
@@ -2313,6 +2331,44 @@ mod tests {
             library_picker: None,
             more: None,
         }
+    }
+
+    /// The room a search in use borrows on a line (the icon form's name slot)
+    /// is left out of the fold: a focus never folds or unfolds the tools.
+    #[test]
+    fn a_search_in_use_folds_the_tools_as_at_rest() {
+        let folds = |width: f32, lent: f32| {
+            line_folds(
+                &ViewHeaderConfig {
+                    room: ToolbarRoom::line(width, 37.0).lending(lent),
+                    more: Some(MoreMenu {
+                        on_open_change: Box::new(|_| "more".to_string()),
+                        open_at: None,
+                    }),
+                    ..song_config(
+                        vec![
+                            HeaderButton::SortToggle("sort".to_string()),
+                            HeaderButton::Refresh("refresh".to_string()),
+                            HeaderButton::CenterOnPlaying("center".to_string()),
+                        ],
+                        true,
+                    )
+                },
+                0.0,
+            )
+        };
+        // The width where the tools stop folding at rest.
+        let unfolds = (0..2000)
+            .map(|w| w as f32)
+            .find(|&w| !folds(w, 0.0))
+            .expect("a line wide enough holds every tool");
+        let slot = 80.0;
+        assert!(folds(unfolds - 1.0, 0.0));
+        assert!(
+            folds(unfolds - 1.0 + slot, slot),
+            "the name slot lent to a search unfolds nothing"
+        );
+        assert!(!folds(unfolds + slot, slot));
     }
 
     #[test]
