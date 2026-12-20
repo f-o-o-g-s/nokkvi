@@ -141,6 +141,17 @@ fn queue_sync_menu_state(
     }
 }
 
+/// The bounds of the queue's playlist name while its menu is open.
+fn queue_playlist_menu_state(
+    open_menu: &Option<crate::app_message::OpenMenu>,
+) -> Option<iced::Rectangle> {
+    use crate::app_message::OpenMenu;
+    match open_menu {
+        Some(OpenMenu::QueuePlaylist { trigger_bounds }) => Some(*trigger_bounds),
+        _ => None,
+    }
+}
+
 /// Sibling of [`column_dropdown_state`] for the library selector popover.
 /// Called from `navigation_bar` to feed `(is_open, trigger_bounds)` into
 /// the nav-bar trigger; the paired popover overlay reads the same state.
@@ -3016,6 +3027,7 @@ impl Nokkvi {
             is_radio: self.active_playback.is_radio(),
             sync_menu_open,
             sync_menu_trigger_bounds,
+            playlist_menu: queue_playlist_menu_state(&self.open_menu),
             drop_indicator_slot: self.drop_indicator_slot(),
             // Over-cover visualizer + surfing boat (Scope always; Bars/Lines when
             // placed OverCover), shared with the Radios station-art panel via

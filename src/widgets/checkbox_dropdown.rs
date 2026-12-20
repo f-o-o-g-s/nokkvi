@@ -107,11 +107,19 @@ const MAX_NAME_WIDTH: f32 = 220.0;
 /// `MENU_MIN_WIDTH` — only the library selector overrides this.
 const LIBRARY_SELECTOR_WIDTH: f32 = 340.0;
 
-/// Width of the [`action_dropdown`] popover (px). Wider than the column
-/// dropdowns' `MENU_MIN_WIDTH` so a two-line action row's consequence subtitle
-/// ("Replaces the queue saved on the server") fits without ellipsizing; a wider
-/// active font wraps rather than truncates inside this fixed width.
+/// Narrowest an action menu gets (px): wider than the column dropdowns'
+/// `MENU_MIN_WIDTH`, for its two-line rows. A row that needs more in the font
+/// in use widens the menu ([`action_row_width`]).
 const ACTION_MENU_WIDTH: f32 = 300.0;
+/// Text size of an action row's subtitle.
+const ACTION_SUBTITLE_SIZE: f32 = MENU_TEXT_SIZE - 2.0;
+/// Gap between an action row's icon and its text.
+const ACTION_ICON_GAP: f32 = 10.0;
+/// An action row's side padding.
+const ACTION_PAD_LEFT: f32 = 10.0;
+const ACTION_PAD_RIGHT: f32 = 16.0;
+/// Padding between a menu's rows and its frame.
+const MENU_PADDING: f32 = 4.0;
 
 /// One row in the dropdown menu. Single-column rows carry a static label
 /// (used by view-header column dropdowns); two-column rows carry an owned
@@ -175,6 +183,7 @@ where
 
     CheckboxDropdown {
         trigger: trigger_button(trigger.icon, trigger.tooltip, trigger.size),
+        edge: MenuEdge::Right,
         items,
         on_item_toggle: Box::new(on_item_toggle),
         on_open_change: Box::new(on_open_change),
@@ -217,6 +226,38 @@ where
     Key: Copy + 'a,
     Message: Clone + 'a,
 {
+    action_menu(
+        trigger_button(trigger_icon, tooltip, TriggerSize::Toolbar),
+        MenuEdge::Right,
+        items,
+        on_select,
+        on_open_change,
+        is_open,
+        trigger_bounds,
+    )
+}
+
+/// [`action_dropdown`] under a trigger the caller draws (the queue's playlist
+/// name), hung from the `edge` of it the caller picks. The whole trigger is
+/// the button: a left press on it opens and closes the menu and reaches
+/// nothing inside it.
+pub(crate) fn action_menu<'a, Key, Message>(
+    trigger: Element<'a, Message>,
+    edge: MenuEdge,
+    items: Vec<(Key, &'static str, &'static str, &'static str)>,
+    on_select: impl Fn(Key) -> Message + 'a,
+    on_open_change: impl Fn(Option<Rectangle>) -> Message + 'a,
+    is_open: bool,
+    trigger_bounds: Option<Rectangle>,
+) -> CheckboxDropdown<'a, Key, Message>
+where
+    Key: Copy + 'a,
+    Message: Clone + 'a,
+{
+    let menu_width = items
+        .iter()
+        .map(|(_, _, label, subtitle)| action_row_width(label, subtitle))
+        .fold(ACTION_MENU_WIDTH, f32::max);
     let items = items
         .into_iter()
         .map(|(key, icon, label, subtitle)| DropdownItemData::Action {
@@ -228,14 +269,15 @@ where
         .collect();
 
     CheckboxDropdown {
-        trigger: trigger_button(trigger_icon, tooltip, TriggerSize::Toolbar),
+        trigger,
+        edge,
         items,
         on_item_toggle: Box::new(on_select),
         on_open_change: Box::new(on_open_change),
         is_open,
         trigger_bounds,
         header: None,
-        menu_width: ACTION_MENU_WIDTH,
+        menu_width,
         menu: None,
         close_on_click: true,
     }
@@ -290,6 +332,7 @@ where
 
     CheckboxDropdown {
         trigger: iced::widget::Space::new().boxed(),
+        edge: MenuEdge::Right,
         items,
         on_item_toggle: Box::new(on_item_toggle),
         on_open_change: Box::new(on_open_change),
@@ -554,6 +597,29 @@ fn dropdown_item_two_column<'a, Message: Clone + 'a>(
     .boxed()
 }
 
+/// Width of the action menu that shows this row on one line per text.
+fn action_row_width(label: &str, subtitle: &str) -> f32 {
+    use crate::widgets::text_measure::{TextFace, text_width};
+    let label = text_width(
+        label,
+        TextFace::new(
+            MENU_TEXT_SIZE,
+            theme::weighted_ui_font(iced::font::Weight::Medium),
+        ),
+    );
+    let subtitle = text_width(
+        subtitle,
+        TextFace::new(ACTION_SUBTITLE_SIZE, theme::ui_font()),
+    );
+    // Laid out on whole pixels.
+    label.max(subtitle).ceil()
+        + 2.0 * MENU_PADDING
+        + ACTION_PAD_LEFT
+        + MENU_ICON_SIZE
+        + ACTION_ICON_GAP
+        + ACTION_PAD_RIGHT
+}
+
 /// Render a one-shot ACTION row: leading action icon + label, with an optional
 /// dim consequence subtitle stacked under the label. No checkbox glyph (nothing
 /// is toggled). Same `HoverOverlay(container)` hover chassis as [`dropdown_item`]
@@ -582,7 +648,7 @@ fn dropdown_item_action<'a, Message: Clone + 'a>(
     if !subtitle.is_empty() {
         text_col = text_col.push(
             text(subtitle.to_string())
-                .size(MENU_TEXT_SIZE - 2.0)
+                .size(ACTION_SUBTITLE_SIZE)
                 .font(theme::ui_font())
                 .color(theme::fg2())
                 .boxed(),
@@ -593,7 +659,7 @@ fn dropdown_item_action<'a, Message: Clone + 'a>(
         container(icon_svg).align_y(iced::Alignment::Center),
         text_col,
     ]
-    .spacing(10)
+    .spacing(ACTION_ICON_GAP)
     .align_y(iced::Alignment::Center);
 
     mouse_area(
@@ -601,8 +667,8 @@ fn dropdown_item_action<'a, Message: Clone + 'a>(
             container(row_content)
                 .width(Length::Fill)
                 .padding(iced::Padding {
-                    left: 10.0,
-                    right: 16.0,
+                    left: ACTION_PAD_LEFT,
+                    right: ACTION_PAD_RIGHT,
                     top: 6.0,
                     bottom: 6.0,
                 })
@@ -678,7 +744,7 @@ where
     // Shared menu-panel chrome — see `widgets::menu_chrome`.
     container(column(rows).spacing(0))
         .width(Length::Fixed(menu_width))
-        .padding(4)
+        .padding(MENU_PADDING)
         .style(super::menu_chrome::container_style)
         .boxed()
 }
@@ -731,8 +797,20 @@ struct DropdownHeader {
     counter: String,
 }
 
+/// The edge of its trigger a menu lines up with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MenuEdge {
+    /// Under a trigger at the far end of a bar's controls: the menu reaches
+    /// back over the content.
+    Right,
+    /// Under a trigger that leads its bar.
+    Left,
+}
+
 pub(crate) struct CheckboxDropdown<'a, Key, Message> {
     trigger: Element<'a, Message>,
+    /// Which edge of the trigger the menu hangs from.
+    edge: MenuEdge,
     items: Vec<DropdownItemData<Key>>,
     on_item_toggle: Box<dyn Fn(Key) -> Message + 'a>,
     /// Emitted with `Some(trigger_bounds)` to request open at those bounds, or
@@ -918,6 +996,7 @@ where
                 &self.items,
                 self.header.as_ref(),
                 self.menu_width,
+                self.edge,
                 &*self.on_item_toggle,
                 &*self.on_open_change,
                 self.trigger_bounds,
@@ -954,6 +1033,7 @@ fn build_overlay<'a, 'b, Key, Message>(
     items: &[DropdownItemData<Key>],
     header: Option<&DropdownHeader>,
     menu_width: f32,
+    edge: MenuEdge,
     on_item_toggle: &dyn Fn(Key) -> Message,
     on_open_change: &'b dyn Fn(Option<Rectangle>) -> Message,
     trigger_bounds: Option<Rectangle>,
@@ -987,6 +1067,7 @@ where
             state,
             on_open_change,
             trigger_bounds + translation,
+            edge,
             close_on_click,
             renderer,
             window,
@@ -997,6 +1078,33 @@ where
 // ============================================================================
 // Menu Overlay
 // ============================================================================
+
+/// Space kept between a menu and the window's edges.
+const MENU_WINDOW_INSET: f32 = 5.0;
+/// Gap between a trigger and its menu.
+const MENU_GAP: f32 = 4.0;
+
+/// Where a menu of size `menu` goes for `trigger`: below it and level with its
+/// `edge`, so it never looks pulled away from what opened it, then moved
+/// inside the `window`. With no room below it goes above the trigger.
+fn menu_origin(trigger: Rectangle, edge: MenuEdge, menu: Size, window: Size) -> Point {
+    let x = match edge {
+        MenuEdge::Right => trigger.x + trigger.width - menu.width,
+        MenuEdge::Left => trigger.x,
+    };
+    let below = trigger.y + trigger.height + MENU_GAP;
+    let max_x = window.width - MENU_WINDOW_INSET - menu.width;
+    let max_y = window.height - MENU_WINDOW_INSET - menu.height;
+    let y = if below > max_y {
+        trigger.y - menu.height - MENU_GAP
+    } else {
+        below
+    };
+    Point::new(
+        x.min(max_x).max(MENU_WINDOW_INSET),
+        y.max(MENU_WINDOW_INSET),
+    )
+}
 
 struct MenuOverlay<'a, 'b, Message> {
     menu: &'b mut Element<'a, Message>,
@@ -1011,13 +1119,18 @@ struct MenuOverlay<'a, 'b, Message> {
 }
 
 impl<'a, 'b, Message> MenuOverlay<'a, 'b, Message> {
-    /// Lays the menu out under `trigger_bounds` (window coordinates),
-    /// right-aligned to it and clamped inside the `window`.
+    /// Lays the menu out by `trigger_bounds` (window coordinates); see
+    /// [`menu_origin`].
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "called once, from build_overlay(), which holds each part on its own"
+    )]
     fn new(
         menu: &'b mut Element<'a, Message>,
         state: &'b mut State,
         on_open_change: &'b dyn Fn(Option<Rectangle>) -> Message,
         trigger_bounds: Rectangle,
+        edge: MenuEdge,
         close_on_click: bool,
         renderer: &iced::Renderer,
         window: Size,
@@ -1028,28 +1141,8 @@ impl<'a, 'b, Message> MenuOverlay<'a, 'b, Message> {
 
         menu.layout(&mut state.menu_tree, renderer, &limits);
 
-        // Anchor below the trigger, right-aligned to its right edge so the
-        // menu doesn't visually pull away from the icon.
         let menu_size = state.menu_tree.size;
-        let mut x = trigger_bounds.x + trigger_bounds.width - menu_size.width;
-        let mut y = trigger_bounds.y + trigger_bounds.height + 4.0;
-
-        // Clamp inside the viewport (with a small inset).
-        let padding = 5.0;
-        let max_x = window.width - padding - menu_size.width;
-        let max_y = window.height - padding - menu_size.height;
-        if x < padding {
-            x = padding;
-        } else if x > max_x {
-            x = max_x.max(padding);
-        }
-        if y < padding {
-            y = padding;
-        } else if y > max_y {
-            // Fall back to anchoring above the trigger if there's no room
-            // below.
-            y = (trigger_bounds.y - menu_size.height - 4.0).max(padding);
-        }
+        let origin = menu_origin(trigger_bounds, edge, menu_size, window);
 
         Self {
             menu,
@@ -1057,7 +1150,7 @@ impl<'a, 'b, Message> MenuOverlay<'a, 'b, Message> {
             on_open_change,
             trigger_bounds,
             close_on_click,
-            layout: Layout::new(menu_size).move_to(Point::new(x, y)),
+            layout: Layout::new(menu_size).move_to(origin),
         }
     }
 }
@@ -1187,6 +1280,62 @@ mod tests {
     enum TestMessage {
         Toggle(i32),
         OpenChange(Option<iced::Rectangle>),
+    }
+
+    /// Where a 300 x 120 menu lands in a 566 x 700 window, for a trigger
+    /// 24 px tall at `(x, y)`.
+    fn origin(edge: MenuEdge, x: f32, y: f32, width: f32) -> (f32, f32) {
+        let trigger = Rectangle {
+            x,
+            y,
+            width,
+            height: 24.0,
+        };
+        let at = menu_origin(
+            trigger,
+            edge,
+            Size::new(300.0, 120.0),
+            Size::new(566.0, 700.0),
+        );
+        (at.x, at.y)
+    }
+
+    #[test]
+    fn a_menu_hangs_from_the_edge_its_trigger_asks_for() {
+        assert_eq!(origin(MenuEdge::Right, 400.0, 32.0, 24.0), (124.0, 60.0));
+        assert_eq!(origin(MenuEdge::Left, 120.0, 32.0, 200.0), (120.0, 60.0));
+    }
+
+    #[test]
+    fn an_action_menu_is_as_wide_as_its_widest_row_needs() {
+        let _font = crate::theme::THEME_MODE_LOCK.lock();
+        let menu = |subtitle: &'static str| -> CheckboxDropdown<'static, i32, TestMessage> {
+            action_menu(
+                iced::widget::Space::new().boxed(),
+                MenuEdge::Left,
+                vec![(0, "assets/icons/save.svg", "Save", subtitle)],
+                TestMessage::Toggle,
+                TestMessage::OpenChange,
+                false,
+                None,
+            )
+        };
+        assert_eq!(menu("").menu_width, ACTION_MENU_WIDTH);
+        let long = "A consequence so long that no font fits it into the usual width";
+        assert_eq!(menu(long).menu_width, action_row_width("Save", long));
+        assert!(menu(long).menu_width > ACTION_MENU_WIDTH);
+    }
+
+    #[test]
+    fn a_menu_stays_inside_the_window() {
+        // Leading the window: the inset, not the trigger's own edge.
+        assert_eq!(origin(MenuEdge::Left, 0.0, 32.0, 200.0).0, 5.0);
+        // A pane against the window's right side has no room to its right.
+        assert_eq!(origin(MenuEdge::Left, 400.0, 32.0, 160.0).0, 261.0);
+        // Too near the left for a right-aligned one.
+        assert_eq!(origin(MenuEdge::Right, 100.0, 32.0, 24.0).0, 5.0);
+        // No room below: above the trigger.
+        assert_eq!(origin(MenuEdge::Left, 120.0, 660.0, 200.0).1, 536.0);
     }
 
     #[test]

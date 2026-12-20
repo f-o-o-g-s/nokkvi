@@ -11,6 +11,8 @@
 //! Module layout:
 //! - `mod.rs`: types (Page, Message, Action, ViewData, QueueContextEntry,
 //!   re-export of QueueSortMode), trait impls, tests for column declarations
+//! - `playlist_menu.rs`: which toolbar place offers each playlist and server
+//!   command (the menu under the playlist's name on the Compact toolbar)
 //! - `update.rs`: `impl QueuePage { fn update }` + the toggle-column test
 //! - `view.rs`: `impl QueuePage { fn view }`, the per-mode column-visibility
 //!   helpers (`rating_column_visible` etc.), the `BREAKPOINT_HIDE_QUEUE_STARS`
@@ -25,6 +27,7 @@ use crate::{
     widgets::{SlotListPageMessage, SlotListPageState, drag_column::DragEvent},
 };
 
+mod playlist_menu;
 mod update;
 pub(crate) mod view;
 
@@ -214,6 +217,9 @@ pub struct QueueViewData<'a> {
     /// Trigger bounds captured when the sync menu was opened; the overlay
     /// anchors below this rectangle.
     pub sync_menu_trigger_bounds: Option<iced::Rectangle>,
+    /// The menu under the playlist's name (`OpenMenu::QueuePlaylist`): the
+    /// name cell's bounds while it is open.
+    pub playlist_menu: Option<iced::Rectangle>,
     /// Visual slot index where the cross-pane-drag drop indicator should
     /// draw — `Some` only when a drag is active and the cursor is over a
     /// queue slot. The queue view renders a 2 px accent line at the top

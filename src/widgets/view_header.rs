@@ -155,7 +155,7 @@ pub(crate) const ICON_CELL_WIDTH: f32 = 44.0;
 pub(crate) const SORT_CELL_MIN_WIDTH: f32 = 130.0;
 
 /// One action of a merged [`HeaderIdentity`]: a [`header_icon_cell`] beside
-/// the identity while the toolbar is revealed. The Count strip leaves it out.
+/// the identity while the Full toolbar is revealed.
 pub(crate) struct HeaderAction<Message> {
     pub icon: &'static str,
     pub tooltip: &'static str,
@@ -173,6 +173,9 @@ pub(crate) struct HeaderAction<Message> {
 /// no identity.
 pub(crate) struct HeaderIdentity<'a, Message> {
     pub cell: Element<'a, Message>,
+    /// The Full toolbar's cells for it. On the Compact toolbar the identity
+    /// is a menu button that holds them (`views::queue::playlist_menu`), and
+    /// the Count strip has none.
     pub actions: Vec<HeaderAction<Message>>,
     /// Drop the revealed toolbar's count cell to make room (narrow pane);
     /// the Count strip keeps its count.
@@ -880,17 +883,10 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
     // child index (and its `text_input` state) holds when one starts or stops.
     let (lead_slot, below): (Element<'a, Message>, _) = match identity {
         Some(identity) => {
-            let mut slot = iced::widget::Row::new()
+            let slot = iced::widget::Row::new()
                 .height(Length::Fill)
                 .align_y(Alignment::Center)
                 .push(wrap_header_cell(identity.cell, true));
-            for action in identity.actions {
-                slot = slot.push(header_icon_cell(
-                    action.icon,
-                    action.tooltip,
-                    action.on_press,
-                ));
-            }
             (slot.boxed(), identity.below)
         }
         None => (iced::widget::Space::new().boxed(), None),
@@ -981,43 +977,60 @@ fn strip_text_width(s: &str) -> f32 {
     text_width(s, TextFace::new(STRIP_TEXT_SIZE, theme::ui_font()))
 }
 
-/// Width the Count strip's own cells take for `config`: the sort label, the
-/// control hints and the count, each text cell with its 14 px side padding.
-/// A merged identity's name column fits beside them.
-pub(crate) fn count_strip_width<V: std::fmt::Display, Message>(
+/// The width a one-line strip's own cells take, in the parts a merged
+/// identity's name is fitted around.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct StripWidths {
+    /// Everything but the count.
+    pub cells: f32,
+    /// The whole count, and its form without the duration when it has one
+    /// and the strip can fall back to it.
+    pub count: f32,
+    pub count_alone: Option<f32>,
+}
+
+/// What the Count strip or the Compact toolbar needs for `config` besides a
+/// merged identity, each text cell with its 14 px side padding.
+pub(crate) fn strip_widths<V: std::fmt::Display, Message>(
     config: &ViewHeaderConfig<'_, V, Message>,
-) -> f32 {
+) -> StripWidths {
     let parts = CountStripParts::new(config);
     let text_w = |s: &str| strip_text_width(s) + 28.0;
-    if theme::is_toolbar_compact() {
-        return compact_toolbar_width(config, &parts.count);
+    let compact = theme::is_toolbar_compact();
+    let cells = if compact {
+        compact_cells_width(config)
+    } else {
+        let hints = parts.hints.len() as f32;
+        let hints_w = (hints * HINT_ICON_SIZE + (hints - 1.0) * HINT_SPACING).max(0.0);
+        text_w(&parts.label) + hints_w
+    };
+    StripWidths {
+        cells,
+        count: text_w(&parts.count),
+        // The read-only strip always draws the whole count.
+        count_alone: parts
+            .count_alone
+            .filter(|_| compact)
+            .map(|count| text_w(&count)),
     }
-    let hints = parts.hints.len() as f32;
-    let hints_w = (hints * HINT_ICON_SIZE + (hints - 1.0) * HINT_SPACING).max(0.0);
-    text_w(&parts.label) + hints_w + text_w(&parts.count)
 }
 
 /// Width the Compact toolbar's own cells take for `config`: the sort name in
-/// its dropdown, one cell per button, the search field at its narrowest, and
-/// `count`.
-fn compact_toolbar_width<V: std::fmt::Display, Message>(
+/// its dropdown, one cell per button, and the search field at rest (its
+/// magnifier: a search in use takes the controls' room).
+fn compact_cells_width<V: std::fmt::Display, Message>(
     config: &ViewHeaderConfig<'_, V, Message>,
-    count: &str,
 ) -> f32 {
     let sort = match config.sort_placeholder {
         Some(placeholder) => strip_text_width(placeholder),
         None => strip_text_width(&config.current_view.to_string()),
     };
     let search = if config.show_search {
-        COMPACT_SEARCH_MIN_W
+        COMPACT_SEARCH_IDLE_W
     } else {
         0.0
     };
-    sort + COMPACT_SORT_PAD
-        + config.buttons.len() as f32 * COMPACT_CELL_WIDTH
-        + search
-        + strip_text_width(count)
-        + 28.0
+    sort + COMPACT_SORT_PAD + config.buttons.len() as f32 * COMPACT_CELL_WIDTH + search
 }
 
 /// The Count strip's text and hints, read from the config before
@@ -1395,11 +1408,7 @@ mod tests {
         };
         let identity = identity.then(|| HeaderIdentity {
             cell: iced::widget::text("Best Phonk").boxed(),
-            actions: vec![HeaderAction {
-                icon: "assets/icons/save.svg",
-                tooltip: "Save",
-                on_press: "save".to_string(),
-            }],
+            actions: Vec::new(),
             hide_count: false,
             below: None,
         });
@@ -1482,30 +1491,25 @@ mod tests {
     #[test]
     fn the_compact_toolbar_counts_every_button_and_the_search_field() {
         let config = song_config;
-        let bare = compact_toolbar_width(&config(Vec::new(), false), "59 songs");
-        let two = compact_toolbar_width(
-            &config(
-                vec![
-                    HeaderButton::SortToggle("sort".to_string()),
-                    HeaderButton::Trailing(iced::widget::text("cog").boxed()),
-                ],
-                false,
-            ),
-            "59 songs",
-        );
+        let bare = compact_cells_width(&config(Vec::new(), false));
+        let two = compact_cells_width(&config(
+            vec![
+                HeaderButton::SortToggle("sort".to_string()),
+                HeaderButton::Trailing(iced::widget::text("cog").boxed()),
+            ],
+            false,
+        ));
         assert!((two - bare - 2.0 * COMPACT_CELL_WIDTH).abs() < 0.01);
-        let searching = compact_toolbar_width(&config(Vec::new(), true), "59 songs");
-        assert!((searching - bare - COMPACT_SEARCH_MIN_W).abs() < 0.01);
+        // At rest the field is its magnifier; in use it takes the controls'
+        // room, so nothing is fitted around a wider one.
+        let searching = compact_cells_width(&config(Vec::new(), true));
+        assert!((searching - bare - COMPACT_SEARCH_IDLE_W).abs() < 0.01);
     }
 
     #[test]
     fn the_strips_measure_their_text_in_the_strip_face() {
         // Same length, different glyphs: a char count can't tell them apart.
         let _font = crate::theme::THEME_MODE_LOCK.lock();
-        let config = song_config(Vec::new(), true);
-        assert!(
-            compact_toolbar_width(&config, "WWWWWWWW") > compact_toolbar_width(&config, "11111111")
-        );
         let wide = ViewHeaderConfig {
             current_view: "WWWWW",
             ..song_config(Vec::new(), true)
@@ -1514,12 +1518,17 @@ mod tests {
             current_view: "iiiii",
             ..song_config(Vec::new(), true)
         };
-        assert!(
-            compact_toolbar_width(&wide, "59 songs") > compact_toolbar_width(&narrow, "59 songs")
-        );
+        assert!(compact_cells_width(&wide) > compact_cells_width(&narrow));
         // The Count strip (Full style) reads the same face.
         assert!(!theme::is_toolbar_compact(), "Full is the default");
-        assert!(count_strip_width(&wide) > count_strip_width(&narrow));
+        assert!(strip_widths(&wide).cells > strip_widths(&narrow).cells);
+        // Its count is always whole: nothing on it makes room.
+        let timed = ViewHeaderConfig {
+            total_duration_secs: Some(47 * 60),
+            ..song_config(Vec::new(), true)
+        };
+        assert_eq!(strip_widths(&timed).count_alone, None);
+        assert!(strip_widths(&timed).count > strip_widths(&wide).count);
     }
 
     #[test]

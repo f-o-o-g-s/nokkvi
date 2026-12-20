@@ -14,25 +14,16 @@ use nokkvi_data::utils::noun::Noun;
 
 use super::{
     PlaylistStripZone, QueueContextEntry, QueueMessage, QueuePage, QueueSortMode, QueueViewData,
+    playlist_menu::{CommandState, PlaylistKind, QueueCommand, command_places},
 };
 use crate::{
     app_message::OpenMenu,
     views::song_list_pane::{SongListPaneParams, SongListRowEvent, SongRowLink, song_list_pane},
     widgets::{
         self,
-        view_header::{HeaderButton, ViewHeaderConfig},
+        view_header::{HeaderButton, StripWidths, ViewHeaderConfig},
     },
 };
-
-/// The two directions of the Queue view's server-sync action menu. `Copy` so it
-/// satisfies [`crate::widgets::checkbox_dropdown::action_dropdown`]'s
-/// `Key: Copy` bound; mapped to `QueueMessage::PushQueue` / `PullQueue` at the
-/// call site.
-#[derive(Debug, Clone, Copy)]
-enum QueueSyncAction {
-    Push,
-    Pull,
-}
 
 /// Edge of the merged toolbar's playlist cover (a 2×2 quad or single cover)
 /// in the 24 px Count strip.
@@ -41,6 +32,11 @@ const PLAYLIST_COVER_AT_REST: f32 = 16.0;
 const PLAYLIST_COVER_REVEALED: f32 = 32.0;
 /// Gap between the cover and the name in the Count strip.
 const PLAYLIST_NAME_GAP_AT_REST: f32 = 8.0;
+/// Text size of the name in the one-line strips.
+const PLAYLIST_NAME_SIZE_AT_REST: f32 = 11.0;
+/// Kept free when the name is fitted to the last pixel: the cells are measured
+/// one by one and laid out on whole pixels.
+const STRIP_FIT_SLACK: f32 = 2.0;
 /// Gap between the cover and the name in the revealed toolbar.
 const PLAYLIST_NAME_GAP_REVEALED: f32 = 10.0;
 /// Widest the playlist name gets before it ellipsizes; a shorter name hugs
@@ -56,6 +52,11 @@ const PLAYLIST_NAME_FLOOR_W: f32 = 96.0;
 const PLAYLIST_SEARCH_MIN_W: f32 = 180.0;
 /// Side padding of the identity cell: the toolbar's cell padding.
 const PLAYLIST_IDENTITY_PAD: f32 = 14.0;
+/// Edge of the chevron after the name on the Compact toolbar: the name opens
+/// a menu there.
+const PLAYLIST_CHEVRON_SIZE: f32 = 10.0;
+/// Gap between the name (or the cover alone) and the chevron.
+const PLAYLIST_CHEVRON_GAP: f32 = 6.0;
 /// Width of the smart-playlist mark and its gap after the name.
 const PLAYLIST_SMART_MARK_W: f32 = 18.0;
 /// Text size of the detail block's comment. Shared by its render and its
@@ -109,6 +110,31 @@ fn identity_fit(room: f32, count_w: f32) -> IdentityFit {
             show_count: false,
         }
     }
+}
+
+/// The name's widest allowance on the Compact toolbar, in the `room` px its
+/// other cells leave the name and the count; `None` shows the cover alone.
+/// The name shortens first, then the count gives up its duration, then the
+/// count goes, then the name. `name` is the whole name's own width: one that
+/// is shorter than [`PLAYLIST_NAME_FLOOR_W`] needs no more than that.
+fn compact_name_fit(room: f32, widths: &StripWidths, name: f32) -> Option<f32> {
+    let floor = name.min(PLAYLIST_NAME_FLOOR_W);
+    [Some(widths.count), widths.count_alone, Some(0.0)]
+        .into_iter()
+        .flatten()
+        .map(|count| room - count - STRIP_FIT_SLACK)
+        .find(|left| *left >= floor)
+        .map(|left| left.min(PLAYLIST_NAME_MAX_W))
+}
+
+/// Width of the whole playlist name as the one-line strips draw it.
+fn playlist_name_width(name: &str) -> f32 {
+    use crate::widgets::text_measure::{TextFace, text_width};
+    let face = TextFace::new(
+        PLAYLIST_NAME_SIZE_AT_REST,
+        crate::theme::weighted_ui_font(iced::font::Weight::Medium),
+    );
+    text_width(name, face)
 }
 
 /// Width of the revealed toolbar's count cell showing `label`: the label as
@@ -364,6 +390,20 @@ impl QueuePage {
         let autohide = crate::theme::is_autohide_toolbar();
         let toolbar_collapsed = data.chrome.toolbar_collapsed;
 
+        // Where the toolbar offers the playlist's and the server's commands.
+        let compact = crate::theme::is_toolbar_compact();
+        let places = command_places(CommandState {
+            compact,
+            playlist: data.playlist_context_info.as_ref().map(|_| {
+                if data.playlist_context_is_smart {
+                    PlaylistKind::Smart
+                } else {
+                    PlaylistKind::Tracks
+                }
+            }),
+            server_queue: data.queue_sync_available && !data.is_radio,
+        });
+
         let header_buttons = {
             let mut btns = vec![HeaderButton::SortToggle(QueueMessage::SlotList(
                 crate::widgets::SlotListPageMessage::ToggleSortOrder,
@@ -377,36 +417,17 @@ impl QueuePage {
             btns.push(HeaderButton::Trawl(QueueMessage::OpenTrawl));
             // Server queue sync (OpenSubsonic indexBasedQueue): one neutral
             // "sync" trigger opening a close-on-click action menu with the
-            // push / pull directions. Hidden unless the server advertises
-            // the extension, and during radio (the queue position would be a
-            // stream offset). Push / Pull are consequential full-replaces, so
-            // the menu's labeled rows + consequence subtitles make the
-            // direction explicit at the moment of choice — vs two near-mirror
-            // arrow buttons one misclick apart. Reuses the columns-cog's
-            // header-anchored dropdown chassis (mutual exclusion, dismissal,
-            // trigger-bounds anchoring) via `action_dropdown`.
-            if data.queue_sync_available && !data.is_radio {
+            // push / pull directions, wherever the playlist's name menu does
+            // not hold them (`command_places`). Push / Pull are consequential
+            // full-replaces, so the menu's labeled rows + consequence
+            // subtitles make the direction explicit at the moment of choice,
+            // vs two near-mirror arrow buttons one misclick apart.
+            if !places.sync_menu.is_empty() {
                 let sync_menu = widgets::checkbox_dropdown::action_dropdown(
                     "assets/icons/arrow-down-up.svg",
                     "Server queue (push / pull)",
-                    vec![
-                        (
-                            QueueSyncAction::Push,
-                            "assets/icons/arrow-up-to-line.svg",
-                            "Push to server",
-                            "Replaces the queue saved on the server",
-                        ),
-                        (
-                            QueueSyncAction::Pull,
-                            "assets/icons/arrow-down-to-line.svg",
-                            "Pull from server",
-                            "Replaces your local queue",
-                        ),
-                    ],
-                    |action| match action {
-                        QueueSyncAction::Push => QueueMessage::PushQueue,
-                        QueueSyncAction::Pull => QueueMessage::PullQueue,
-                    },
+                    places.sync_menu.iter().map(|c| c.menu_row()).collect(),
+                    QueueCommand::message,
                     |rect| match rect {
                         Some(b) => QueueMessage::SetOpenMenu(Some(OpenMenu::QueueSync {
                             trigger_bounds: b,
@@ -495,29 +516,24 @@ impl QueuePage {
                 use iced::widget::svg;
 
                 use crate::widgets::view_header::{
-                    COMPACT_CELL_WIDTH, HeaderAction, HeaderIdentity, ICON_CELL_WIDTH,
-                    SORT_CELL_MIN_WIDTH, count_label, count_strip_width,
+                    HeaderAction, HeaderIdentity, ICON_CELL_WIDTH, SORT_CELL_MIN_WIDTH,
+                    count_label, strip_widths,
                 };
 
                 let accent = crate::theme::accent();
                 let collapsed = data.chrome.toolbar_collapsed;
                 let smart = data.playlist_context_is_smart;
-                // Smart playlists derive their tracks from rules, so saving the
-                // queue over one is meaningless; the revealed name carries the
-                // smart mark instead of a save action.
-                let mut actions = Vec::with_capacity(2);
-                if !smart {
-                    actions.push(HeaderAction {
-                        icon: "assets/icons/save.svg",
-                        tooltip: "Save Queue as Playlist",
-                        on_press: QueueMessage::QuickSavePlaylist,
-                    });
-                }
-                actions.push(HeaderAction {
-                    icon: "assets/icons/pencil-line.svg",
-                    tooltip: "Edit Playlist",
-                    on_press: QueueMessage::EditPlaylist,
-                });
+                // The Full toolbar's cells for the playlist; on the Compact one
+                // they are rows of the menu under its name.
+                let actions: Vec<_> = places
+                    .cells
+                    .iter()
+                    .map(|command| HeaderAction {
+                        icon: command.icon(),
+                        tooltip: command.label(),
+                        on_press: command.message(),
+                    })
+                    .collect();
 
                 // Fit the name beside everything else in the bar; every cell
                 // width here includes its 1 px divider.
@@ -533,27 +549,32 @@ impl QueuePage {
                     0.0
                 };
                 // The identity cell around its name: the cover side, the far
-                // side's padding, and the cell's divider.
-                let cell_chrome = PLAYLIST_COVER_INSET
-                    + cover_size
-                    + name_gap
-                    + smart_w
-                    + PLAYLIST_IDENTITY_PAD
-                    + 1.0;
+                // side's padding (around the chevron on a name with a menu),
+                // and the cell's divider.
+                let far_side = if compact {
+                    PLAYLIST_CHEVRON_GAP + PLAYLIST_CHEVRON_SIZE + PLAYLIST_COVER_INSET
+                } else {
+                    PLAYLIST_IDENTITY_PAD
+                };
+                let cell_chrome =
+                    PLAYLIST_COVER_INSET + cover_size + name_gap + smart_w + far_side + 1.0;
                 let band = playlist_strip_band_width(&data.chrome);
-                let fit = if collapsed {
+                let fit = if compact {
+                    let widths = strip_widths(&header_config);
+                    IdentityFit {
+                        name_w: compact_name_fit(
+                            band - cell_chrome - widths.cells,
+                            &widths,
+                            playlist_name_width(&ctx.name),
+                        ),
+                        show_count: true,
+                    }
+                } else if collapsed {
                     // The Count strip keeps its count; the name takes what the
                     // strip's own cells leave.
-                    // The Compact toolbar also carries the playlist's actions.
-                    let actions_w = if crate::theme::is_toolbar_compact() {
-                        actions.len() as f32 * COMPACT_CELL_WIDTH
-                    } else {
-                        0.0
-                    };
+                    let widths = strip_widths(&header_config);
                     IdentityFit {
-                        name_w: name_allowance(
-                            band - cell_chrome - actions_w - count_strip_width(&header_config),
-                        ),
+                        name_w: name_allowance(band - cell_chrome - widths.cells - widths.count),
                         show_count: true,
                     }
                 } else {
@@ -598,29 +619,43 @@ impl QueuePage {
                     )
                     .padding(4)
                 };
-                // The cover's tooltip says where the queue came from, and names the
-                // playlist when a narrow toolbar shows the cover alone.
-                let cover_tip = match fit.name_w {
-                    Some(_) => "Playing from playlist".to_string(),
-                    None => format!("Playing from {}", ctx.name),
+                let cover = container(cover)
+                    .width(cover_edge)
+                    .height(cover_edge)
+                    .clip(true);
+                let cover: Element<'a, QueueMessage> = if compact {
+                    // Part of one button, which has the tooltip.
+                    cover.boxed()
+                } else {
+                    // The tooltip says where the queue came from, and names the
+                    // playlist when a narrow toolbar shows the cover alone.
+                    let cover_tip = match fit.name_w {
+                        Some(_) => "Playing from playlist".to_string(),
+                        None => format!("Playing from {}", ctx.name),
+                    };
+                    iced::widget::tooltip(
+                        cover,
+                        tooltip_text(cover_tip),
+                        iced::widget::tooltip::Position::Top,
+                    )
+                    .gap(4)
+                    .style(crate::theme::container_tooltip)
+                    .boxed()
                 };
-                let cover = iced::widget::tooltip(
-                    container(cover)
-                        .width(cover_edge)
-                        .height(cover_edge)
-                        .clip(true),
-                    tooltip_text(cover_tip),
-                    iced::widget::tooltip::Position::Top,
-                )
-                .gap(4)
-                .style(crate::theme::container_tooltip);
 
-                let mut identity_row = Row::new().align_y(Alignment::Center).push(cover.boxed());
+                // With its menu open the name is raised as a navigation's button
+                // with an open menu is: the fill, without the line.
+                use crate::widgets::nav_tab::{TabState, tab_look};
+                let open_look = tab_look(TabState::Open);
+
+                let mut identity_row = Row::new().align_y(Alignment::Center).push(cover);
                 if let Some(name_w) = fit.name_w {
                     // At rest the name sits on the Count strip's line; revealed,
                     // it matches the sort control's size and weight.
-                    let (size, color) = if collapsed {
-                        (11.0, crate::theme::fg1())
+                    let (size, color) = if compact && data.playlist_menu.is_some() {
+                        (PLAYLIST_NAME_SIZE_AT_REST, open_look.ink)
+                    } else if collapsed {
+                        (PLAYLIST_NAME_SIZE_AT_REST, crate::theme::fg1())
                     } else {
                         (12.0, crate::theme::fg0())
                     };
@@ -657,9 +692,72 @@ impl QueuePage {
                             .push(mark.boxed());
                     }
                 }
-                // Hovering the identity (not the controls beside it) opens the
-                // detail block after a dwell; see `PlaylistStripHoverSettled`.
-                let cell = mouse_area(
+                let cell: Element<'a, QueueMessage> = if compact {
+                    let is_open = data.playlist_menu.is_some();
+                    let chevron_ink = if is_open {
+                        open_look.ink
+                    } else {
+                        crate::theme::fg3()
+                    };
+                    let chevron = crate::embedded_svg::svg_widget("assets/icons/chevron-down.svg")
+                        .width(Length::Fixed(PLAYLIST_CHEVRON_SIZE))
+                        .height(Length::Fixed(PLAYLIST_CHEVRON_SIZE))
+                        .style(move |_theme, _status| svg::Style {
+                            color: Some(chevron_ink),
+                        });
+                    let face = container(
+                        identity_row
+                            .push(
+                                Space::new()
+                                    .width(Length::Fixed(PLAYLIST_CHEVRON_GAP))
+                                    .boxed(),
+                            )
+                            .push(chevron.boxed()),
+                    )
+                    .padding([0.0, PLAYLIST_COVER_INSET])
+                    .height(Length::Fill)
+                    .align_y(Alignment::Center)
+                    .style(move |_theme| container::Style {
+                        background: is_open.then(|| open_look.fill.into()),
+                        ..Default::default()
+                    });
+                    let button =
+                        widgets::hover_overlay::HoverOverlay::new(face).border_radius(0.0.into());
+                    // A name that shows whole says it already, and an open menu
+                    // is in the tooltip's place. Below, or it would cover the
+                    // tabs over the toolbar.
+                    let cut = fit
+                        .name_w
+                        .is_none_or(|width| width < playlist_name_width(&ctx.name));
+                    let trigger: Element<'a, QueueMessage> = if cut && !is_open {
+                        iced::widget::tooltip(
+                            button,
+                            tooltip_text(format!("Playing from {}", ctx.name)),
+                            iced::widget::tooltip::Position::Bottom,
+                        )
+                        .gap(4)
+                        .style(crate::theme::container_tooltip)
+                        .boxed()
+                    } else {
+                        button.boxed()
+                    };
+                    widgets::checkbox_dropdown::action_menu(
+                        trigger,
+                        widgets::checkbox_dropdown::MenuEdge::Left,
+                        places.name_menu.iter().map(|c| c.menu_row()).collect(),
+                        QueueCommand::message,
+                        |rect| {
+                            QueueMessage::SetOpenMenu(
+                                rect.map(|trigger_bounds| OpenMenu::QueuePlaylist {
+                                    trigger_bounds,
+                                }),
+                            )
+                        },
+                        is_open,
+                        data.playlist_menu,
+                    )
+                    .boxed()
+                } else {
                     container(identity_row)
                         .padding(iced::Padding {
                             left: PLAYLIST_COVER_INSET,
@@ -667,14 +765,18 @@ impl QueuePage {
                             ..iced::Padding::ZERO
                         })
                         .height(Length::Fill)
-                        .align_y(Alignment::Center),
-                )
-                .on_enter(QueueMessage::PlaylistStripHoverEnter(
-                    PlaylistStripZone::Identity,
-                ))
-                .on_exit(QueueMessage::PlaylistStripHoverExit(
-                    PlaylistStripZone::Identity,
-                ));
+                        .align_y(Alignment::Center)
+                        .boxed()
+                };
+                // Hovering the identity (not the controls beside it) opens the
+                // detail block after a dwell; see `PlaylistStripHoverSettled`.
+                let cell = mouse_area(cell)
+                    .on_enter(QueueMessage::PlaylistStripHoverEnter(
+                        PlaylistStripZone::Identity,
+                    ))
+                    .on_exit(QueueMessage::PlaylistStripHoverExit(
+                        PlaylistStripZone::Identity,
+                    ));
 
                 // Detail block (comment + meta row, or the meta row alone when
                 // there is no description — see `playlist_strip_detail`).
@@ -1207,8 +1309,9 @@ impl QueuePage {
 mod tests {
     use super::{
         IdentityFit, PLAYLIST_NAME_FLOOR_W, PLAYLIST_NAME_MAX_W, PLAYLIST_NAME_MIN_W,
-        QueueChromeInputs, count_cell_width, cover_shows_now_playing, identity_fit, name_allowance,
-        playlist_strip_band_width, playlist_strip_detail,
+        QueueChromeInputs, STRIP_FIT_SLACK, StripWidths, compact_name_fit, count_cell_width,
+        cover_shows_now_playing, identity_fit, name_allowance, playlist_strip_band_width,
+        playlist_strip_detail,
     };
 
     #[test]
@@ -1435,6 +1538,46 @@ mod tests {
                 show_count: false
             }
         );
+    }
+
+    #[test]
+    fn the_compact_name_gives_way_before_the_count_and_outlasts_it() {
+        let widths = StripWidths {
+            cells: 0.0,
+            count: 140.0,
+            count_alone: Some(87.0),
+        };
+        // A name wider than it may ever get, so the room decides.
+        let fit = |room: f32| compact_name_fit(room + STRIP_FIT_SLACK, &widths, 400.0);
+
+        assert_eq!(fit(1000.0), Some(PLAYLIST_NAME_MAX_W));
+        // It shortens beside the whole count...
+        assert_eq!(fit(140.0 + 120.0), Some(120.0));
+        assert_eq!(
+            fit(140.0 + PLAYLIST_NAME_FLOOR_W),
+            Some(PLAYLIST_NAME_FLOOR_W)
+        );
+        // ...then takes the duration's room...
+        let dropped = 140.0 + PLAYLIST_NAME_FLOOR_W - 1.0;
+        assert_eq!(fit(dropped), Some(dropped - 87.0));
+        // ...then the count's...
+        let alone = 87.0 + PLAYLIST_NAME_FLOOR_W - 1.0;
+        assert_eq!(fit(alone), Some(alone));
+        // ...and last goes itself.
+        assert_eq!(fit(PLAYLIST_NAME_FLOOR_W - 1.0), None);
+    }
+
+    #[test]
+    fn a_short_playlist_name_shows_whole_in_the_room_it_needs() {
+        let widths = StripWidths {
+            cells: 0.0,
+            count: 100.0,
+            count_alone: None,
+        };
+        let fit = |room: f32| compact_name_fit(room + STRIP_FIT_SLACK, &widths, 46.0);
+        assert_eq!(fit(146.0), Some(46.0));
+        assert_eq!(fit(46.0), Some(46.0));
+        assert_eq!(fit(45.0), None);
     }
 
     #[test]

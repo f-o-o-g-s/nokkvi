@@ -21,4 +21,19 @@ impl Nokkvi {
         self.open_menu = next;
         Task::none()
     }
+
+    /// Close a menu whose button has left the toolbar it hung from. Runs after
+    /// every message, because a button goes by routes all over the app: the
+    /// playing playlist by any play that replaces the queue (the CLI's and an
+    /// MPRIS client's included). Left open in state, the menu would come back
+    /// up by itself with the next button.
+    pub(crate) fn settle_open_menu(&mut self) {
+        let left = match &self.open_menu {
+            Some(OpenMenu::QueuePlaylist { .. }) => self.active_playlist_info.is_none(),
+            _ => false,
+        };
+        if left {
+            self.open_menu = None;
+        }
+    }
 }

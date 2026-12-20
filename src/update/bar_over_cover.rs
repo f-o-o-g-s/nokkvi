@@ -896,7 +896,8 @@ impl Nokkvi {
             | OpenMenu::CheckboxDropdownSimilar { .. }
             | OpenMenu::CheckboxDropdownPreview { .. }
             | OpenMenu::PlaylistsCreate { .. }
-            | OpenMenu::QueueSync { .. } => false,
+            | OpenMenu::QueueSync { .. }
+            | OpenMenu::QueuePlaylist { .. } => false,
         }
     }
 

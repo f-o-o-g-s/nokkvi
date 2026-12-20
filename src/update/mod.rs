@@ -167,6 +167,7 @@ impl Nokkvi {
         // them after `handle_queue`'s own resync has run, so one resync here
         // covers every writer. It reads no rows, so the pointer-motion
         // messages stay O(1) in the queue length.
+        self.settle_open_menu();
         self.resync_slot_counts();
         // The pane layout's own invariants, for the same reason: what is on
         // screen changes by routes all over the app.

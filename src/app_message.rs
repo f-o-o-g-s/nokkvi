@@ -1981,6 +1981,10 @@ pub enum OpenMenu {
     /// than a synthetic `View`. Only appears when the server advertises the
     /// `indexBasedQueue` extension and radio is inactive.
     QueueSync { trigger_bounds: iced::Rectangle },
+    /// The menu under the playing playlist's name on the queue's Compact
+    /// toolbar: save, edit, and the server's push / pull
+    /// (`views::queue::playlist_menu`).
+    QueuePlaylist { trigger_bounds: iced::Rectangle },
     /// Right-click context menu, anchored to the screen-space cursor position
     /// captured at click time. `id` disambiguates between widget instances
     /// (slot rows, browsing-panel rows, the now-playing strip), which matters
@@ -2006,7 +2010,9 @@ impl OpenMenu {
             Self::CheckboxDropdownSimilar { .. } => MenuAnchor::Header(MenuHeader::Similar),
             Self::CheckboxDropdownPreview { .. } => MenuAnchor::Header(MenuHeader::RulesPreview),
             Self::PlaylistsCreate { .. } => MenuAnchor::Header(MenuHeader::View(View::Playlists)),
-            Self::QueueSync { .. } => MenuAnchor::Header(MenuHeader::View(View::Queue)),
+            Self::QueueSync { .. } | Self::QueuePlaylist { .. } => {
+                MenuAnchor::Header(MenuHeader::View(View::Queue))
+            }
             Self::Hamburger | Self::PlayerModes | Self::LibrarySelector { .. } => {
                 MenuAnchor::Chrome
             }
@@ -2571,6 +2577,12 @@ mod tests {
             ),
             (
                 OpenMenu::QueueSync {
+                    trigger_bounds: bounds,
+                },
+                MenuAnchor::Header(MenuHeader::View(View::Queue)),
+            ),
+            (
+                OpenMenu::QueuePlaylist {
                     trigger_bounds: bounds,
                 },
                 MenuAnchor::Header(MenuHeader::View(View::Queue)),

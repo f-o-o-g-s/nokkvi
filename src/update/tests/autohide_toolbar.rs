@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::{View, test_helpers::*, widgets::SlotListPageMessage};
+use crate::{Nokkvi, View, test_helpers::*, widgets::SlotListPageMessage};
 
 // ----------------------------------------------------------------------------
 // Reveal predicate (SlotListPageState::toolbar_revealed)
@@ -452,6 +452,63 @@ fn window_unfocus_closes_header_dropdowns_only() {
         matches!(app.open_menu, Some(crate::app_message::OpenMenu::Hamburger)),
         "non-toolbar menus stay open across a focus change"
     );
+}
+
+/// The app on the Queue, filled by a playlist whose name menu is open.
+fn queue_with_its_name_menu_open() -> Nokkvi {
+    let mut app = test_app();
+    app.current_view = View::Queue;
+    app.active_playlist_info = Some(crate::state::ActivePlaylistContext::minimal(
+        "pl-1".into(),
+        "Best Phonk".into(),
+        String::new(),
+    ));
+    app.open_menu = Some(crate::app_message::OpenMenu::QueuePlaylist {
+        trigger_bounds: iced::Rectangle::default(),
+    });
+    app
+}
+
+#[test]
+fn the_playlist_name_menu_closes_as_the_other_header_menus_do() {
+    use crate::app_message::{HotkeyMessage, Message, NavigationMessage};
+
+    let mut app = queue_with_its_name_menu_open();
+    let _ = app.update(Message::NoOp);
+    assert!(app.open_menu.is_some(), "it stays while its playlist does");
+
+    let _ = app.update(Message::WindowUnfocused);
+    assert!(app.open_menu.is_none(), "closes on unfocus");
+
+    for (what, message) in [
+        (
+            "the search takes the controls' room",
+            Message::Hotkey(HotkeyMessage::FocusSearch),
+        ),
+        (
+            "a resize moves the name",
+            Message::WindowResized(600.0, 900.0),
+        ),
+        (
+            "another view has no name",
+            Message::Navigation(NavigationMessage::SwitchView(View::Albums)),
+        ),
+    ] {
+        let mut app = queue_with_its_name_menu_open();
+        let _ = app.update(message);
+        assert!(app.open_menu.is_none(), "{what}");
+    }
+}
+
+#[test]
+fn the_playlist_name_menu_goes_with_its_playlist() {
+    // Another play (a hotkey, the CLI, an MPRIS client) can replace the queue
+    // while the menu is open. Its button goes with the playlist, so the menu
+    // has to go too, or the next playlist's name would come up with it open.
+    let mut app = queue_with_its_name_menu_open();
+    app.active_playlist_info = None;
+    let _ = app.update(crate::app_message::Message::NoOp);
+    assert!(app.open_menu.is_none());
 }
 
 #[test]
