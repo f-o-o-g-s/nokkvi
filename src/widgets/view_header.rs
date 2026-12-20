@@ -1278,6 +1278,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
             search_input_id,
             on_search_change,
             room.glyph(),
+            !room.on_line(),
         );
         (
             container(if room.on_line() {

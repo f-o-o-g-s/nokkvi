@@ -150,11 +150,17 @@ pub(crate) const COMPACT_SEARCH_INSET: f32 = 24.0;
 /// focused, and stays while it holds a query, which marks the list as
 /// filtered. It is mounted the whole time, so `/` and a click focus it with
 /// nothing to reveal first.
+///
+/// `outlined_on_hover` is false on the line the toolbar shares with the tabs:
+/// there the resting field is a magnifier in a button's cell, narrower than
+/// the least box the field draws (its two insets), and the box a pointer drew
+/// ran over the divider into the count.
 pub(crate) fn compact_search_bar<'a, Message: Clone + 'a>(
     query: &'a str,
     input_id: &'static str,
     on_change: impl Fn(String) -> Message + 'a,
     icon: f32,
+    outlined_on_hover: bool,
 ) -> Element<'a, Message> {
     let clear_msg = on_change(String::new());
     let filtering = !query.is_empty();
@@ -171,7 +177,9 @@ pub(crate) fn compact_search_bar<'a, Message: Clone + 'a>(
                 left: COMPACT_SEARCH_INSET,
             })
             .size(11.0)
-            .style(move |_theme, status| compact_search_input_style(status, filtering))
+            .style(move |_theme, status| {
+                compact_search_input_style(status, filtering, outlined_on_hover)
+            })
     });
 
     let glyph = |path: &'static str| {
@@ -211,10 +219,15 @@ pub(crate) fn compact_search_bar<'a, Message: Clone + 'a>(
 }
 
 /// [`compact_search_bar`]'s input: boxed while focused or `filtering`, a faint
-/// outline under the pointer, and nothing but the caller's magnifier at rest.
-fn compact_search_input_style(status: text_input::Status, filtering: bool) -> text_input::Style {
+/// outline under the pointer (`outlined_on_hover`), and nothing but the
+/// caller's magnifier at rest.
+fn compact_search_input_style(
+    status: text_input::Status,
+    filtering: bool,
+    outlined_on_hover: bool,
+) -> text_input::Style {
     let focused = matches!(status, text_input::Status::Focused { .. });
-    let hovered = matches!(status, text_input::Status::Hovered);
+    let hovered = outlined_on_hover && matches!(status, text_input::Status::Hovered);
     let boxed = focused || filtering;
     let fill = if theme::is_rounded_mode() {
         theme::bg0()
@@ -250,5 +263,31 @@ fn compact_search_input_style(status: text_input::Status, filtering: bool) -> te
         },
         value: theme::fg0(),
         selection: theme::selection_color(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::widget::text_input::Status;
+
+    use super::compact_search_input_style;
+
+    /// On the line the resting field is a magnifier in a button's cell,
+    /// narrower than the least box it draws: a pointer over it drew that box
+    /// across the divider into the count. There it outlines only in use.
+    #[test]
+    fn the_lines_resting_search_draws_no_box_under_the_pointer() {
+        let outline = |outlined_on_hover, status, filtering| {
+            compact_search_input_style(status, filtering, outlined_on_hover)
+                .border
+                .color
+                .a
+        };
+        assert!(outline(true, Status::Hovered, false) > 0.0);
+        assert!(outline(false, Status::Hovered, false).abs() < f32::EPSILON);
+        // In use it is boxed either way.
+        let focused = Status::Focused { is_hovered: true };
+        assert!(outline(false, focused, false) > 0.0);
+        assert!(outline(false, Status::Hovered, true) > 0.0);
     }
 }
