@@ -89,7 +89,6 @@ impl GenresPage {
             } else {
                 Some(GenresMessage::Roulette)
             },
-            collapsed: data.collapsed,
             on_hover_enter: autohide.then_some({
                 GenresMessage::SlotList(crate::widgets::SlotListPageMessage::ToolbarHoverEnter)
             }),

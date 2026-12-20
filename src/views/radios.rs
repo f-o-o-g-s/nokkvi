@@ -294,7 +294,6 @@ impl RadiosPage {
                 HeaderButton::Add("Add Station", RadiosMessage::AddRadioStation),
             ],
             on_roulette: Some(RadiosMessage::Roulette),
-            collapsed: data.collapsed,
             on_hover_enter: autohide.then_some(RadiosMessage::SlotList(
                 SlotListPageMessage::ToolbarHoverEnter,
             )),

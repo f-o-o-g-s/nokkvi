@@ -92,7 +92,6 @@ impl AlbumsPage {
             } else {
                 Some(AlbumsMessage::Roulette)
             },
-            collapsed: data.collapsed,
             on_hover_enter: autohide.then_some({
                 AlbumsMessage::SlotList(crate::widgets::SlotListPageMessage::ToolbarHoverEnter)
             }),

@@ -1972,7 +1972,7 @@ pub enum OpenMenu {
     /// gets its own discriminator.
     CheckboxDropdownPreview { trigger_bounds: iced::Rectangle },
     /// The Playlists header's create dropdown (New Playlist / New Smart
-    /// Playlist / Import .nsp…) — the QueueSync `action_dropdown` chassis.
+    /// Playlist / Import .nsp…), an action menu like `QueueSync`'s.
     PlaylistsCreate { trigger_bounds: iced::Rectangle },
     /// Queue view's server-sync action menu (push / pull the server-saved
     /// queue). A close-on-click action dropdown anchored below its header

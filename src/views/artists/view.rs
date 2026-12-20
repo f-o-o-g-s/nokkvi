@@ -100,7 +100,6 @@ impl ArtistsPage {
             } else {
                 Some(ArtistsMessage::Roulette)
             },
-            collapsed: data.collapsed,
             on_hover_enter: autohide.then_some({
                 ArtistsMessage::SlotList(crate::widgets::SlotListPageMessage::ToolbarHoverEnter)
             }),

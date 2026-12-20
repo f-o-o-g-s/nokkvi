@@ -338,7 +338,6 @@ impl PlaylistsPage {
                 btns
             },
             on_roulette: Some(PlaylistsMessage::Roulette),
-            collapsed: data.base.collapsed,
             on_hover_enter: autohide.then_some({
                 PlaylistsMessage::SlotList(crate::widgets::SlotListPageMessage::ToolbarHoverEnter)
             }),

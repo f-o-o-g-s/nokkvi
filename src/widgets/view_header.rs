@@ -146,10 +146,6 @@ pub(crate) struct ViewHeaderConfig<'a, V, Message> {
     /// that emits this message on selection. The dropdown's persisted sort
     /// is left untouched.
     pub on_roulette: Option<Message>,
-    /// Auto-hide toolbar: when `true`, render only the collapsed strip
-    /// (`CollapsedAppearance`) instead of the full toolbar. The
-    /// caller flips this from the page's `toolbar_revealed()` state.
-    pub collapsed: bool,
     /// Auto-hide toolbar: hover-reveal callbacks. When both are `Some` the
     /// header (hairline or full) is wrapped in a `mouse_area` so entering it
     /// reveals the toolbar and leaving it collapses again. `None` (the
@@ -244,19 +240,25 @@ pub(crate) const SORT_CELL_MIN_WIDTH: f32 = 130.0;
 pub struct ToolbarRoom {
     /// The toolbar's width, which the queue's playlist name is fitted to.
     pub width: f32,
-    /// The height of the toolbar and of every press target on it.
+    /// The height of the toolbar and of the buttons on it. The Compact
+    /// search field is centered in it at its own height.
     pub height: f32,
     /// The width of one button's cell.
     pub cell_width: f32,
     /// The Compact toolbar's layout, parts and inks, or the Full one's.
     pub compact: bool,
+    /// The slim strip: the Compact toolbar always, and in the Full one's place
+    /// while auto-hide has it out of the way (`CollapsedAppearance`). The
+    /// page's chrome says so once a frame, because the list is sized for it.
+    pub collapsed: bool,
     /// Whether the toolbar draws the hairline under itself.
     pub ruled: bool,
 }
 
 impl ToolbarRoom {
     /// A page's own header, `width` wide, in the toolbar style in use.
-    pub(crate) fn header(width: f32) -> Self {
+    /// `hidden` is the chrome's `toolbar_collapsed`.
+    pub(crate) fn header(width: f32, hidden: bool) -> Self {
         let compact = theme::is_toolbar_compact();
         let (height, cell_width) = if compact {
             (COUNT_STRIP_HEIGHT, COMPACT_CELL_WIDTH)
@@ -268,6 +270,7 @@ impl ToolbarRoom {
             height,
             cell_width,
             compact,
+            collapsed: compact || hidden,
             ruled: true,
         }
     }
@@ -285,6 +288,7 @@ impl ToolbarRoom {
             height,
             cell_width: LINE_CELL_WIDTH,
             compact: true,
+            collapsed: true,
             ruled: false,
         }
     }
@@ -408,7 +412,6 @@ pub(crate) fn view_header_with_identity<
         on_search_change,
         buttons,
         on_roulette,
-        collapsed,
         on_hover_enter,
         on_hover_exit,
         on_dropdown_open,
@@ -419,8 +422,8 @@ pub(crate) fn view_header_with_identity<
     } = config;
 
     // Compact style: the one-line strip is the toolbar itself, at one height
-    // whatever the pointer does, so neither `collapsed` nor the hover and
-    // dropdown reveal hooks apply.
+    // whatever the pointer does, so the hover and dropdown reveal hooks don't
+    // apply.
     if room.compact {
         return compact_toolbar(
             CompactParts {
@@ -450,7 +453,7 @@ pub(crate) fn view_header_with_identity<
     // reserves only this configured height, so the slot list reclaims the
     // freed space while hidden. An optional centered accent grip bar hints
     // that the strip is interactive.
-    if collapsed {
+    if room.collapsed {
         use nokkvi_data::types::player_settings::CollapsedAppearance;
         let collapsed_el: Element<'a, Message> = match theme::autohide_collapsed_appearance() {
             // Hairline: a thin `bg0_hard` sliver (configurable height) with an
@@ -1518,7 +1521,7 @@ mod tests {
         library_picker: Option<LibraryCell<String>>,
     ) -> Element<'static, String> {
         let config = ViewHeaderConfig {
-            room: ToolbarRoom::header(900.0),
+            room: ToolbarRoom::header(900.0, false),
             current_view: "Album",
             view_options: &["Album", "Artist"],
             sort_ascending: true,
@@ -1532,7 +1535,6 @@ mod tests {
             on_search_change: Box::new(|q| q),
             buttons: vec![HeaderButton::SortToggle("sort".to_string())],
             on_roulette: None,
-            collapsed: false,
             on_hover_enter: None,
             on_hover_exit: None,
             on_dropdown_open: None,
@@ -1597,6 +1599,7 @@ mod tests {
             height: COUNT_STRIP_HEIGHT,
             cell_width: COMPACT_CELL_WIDTH,
             compact: true,
+            collapsed: true,
             ruled: true,
         }
     }
@@ -1740,12 +1743,14 @@ mod tests {
         }
     }
 
-    /// The toolbar fills the height it is given: each press target is as tall as
-    /// the toolbar, so a menu hangs from the toolbar's lower edge at any height,
+    /// The toolbar fills the height it is given: each button is as tall as the
+    /// toolbar, so a menu hangs from the toolbar's lower edge at any height,
     /// and the cells stand where the fits count them.
     #[tokio::test]
     async fn a_toolbar_follows_the_room_it_is_drawn_in() {
         let renderer = crate::test_helpers::software_renderer().await;
+        // The sort control's width is measured in the font in use.
+        let _font = crate::theme::THEME_MODE_LOCK.lock();
         let line = ToolbarRoom::line(900.0, 38.0);
         for (room, drawn) in [(compact_room(), 25.0), (line, 38.0)] {
             let config = || ViewHeaderConfig {
@@ -1819,7 +1824,6 @@ mod tests {
             on_search_change: Box::new(|q| q),
             buttons,
             on_roulette: None,
-            collapsed: false,
             on_hover_enter: None,
             on_hover_exit: None,
             on_dropdown_open: None,
@@ -1895,12 +1899,12 @@ mod tests {
         // Same length, different glyphs: a char count can't tell them apart.
         let _font = crate::theme::THEME_MODE_LOCK.lock();
         let wide = ViewHeaderConfig {
-            room: ToolbarRoom::header(900.0),
+            room: ToolbarRoom::header(900.0, false),
             current_view: "WWWWW",
             ..song_config(Vec::new(), true)
         };
         let narrow = ViewHeaderConfig {
-            room: ToolbarRoom::header(900.0),
+            room: ToolbarRoom::header(900.0, false),
             current_view: "iiiii",
             ..song_config(Vec::new(), true)
         };
@@ -1910,7 +1914,7 @@ mod tests {
         assert!(strip_widths(&wide).cells > strip_widths(&narrow).cells);
         // Its count is always whole: nothing on it makes room.
         let timed = ViewHeaderConfig {
-            room: ToolbarRoom::header(900.0),
+            room: ToolbarRoom::header(900.0, false),
             total_duration_secs: Some(47 * 60),
             ..song_config(Vec::new(), true)
         };

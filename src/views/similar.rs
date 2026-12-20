@@ -302,7 +302,7 @@ impl SimilarPage {
         );
 
         let header = widgets::view_header::view_header(ViewHeaderConfig {
-            room: ToolbarRoom::header(data.chrome.list_width()),
+            room: ToolbarRoom::header(data.chrome.list_width(), data.chrome.toolbar_collapsed),
             current_view: header_prefix,
             view_options: empty_options,
             sort_ascending: true, // ascending dummy
@@ -319,7 +319,6 @@ impl SimilarPage {
             on_roulette: None, // Similar lives only in the browsing panel — no roulette
             // Similar's header is a static "Similar to: …" context label with no
             // sort/search controls and no hotkey to bring it back — never collapse it.
-            collapsed: false,
             on_hover_enter: None,
             on_hover_exit: None,
             on_dropdown_open: None,

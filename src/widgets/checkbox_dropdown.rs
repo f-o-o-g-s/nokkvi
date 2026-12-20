@@ -1104,7 +1104,7 @@ struct MenuOverlay<'a, 'b, Message> {
     on_open_change: &'b dyn Fn(Option<Rectangle>) -> Message,
     trigger_bounds: Rectangle,
     /// Action dropdowns (`close_on_click = true`) dismiss on row selection;
-    /// checkbox dropdowns stay open. See [`action_dropdown`].
+    /// checkbox dropdowns stay open. See [`MenuRows`].
     close_on_click: bool,
     /// The menu content's layout: the visible menu, in window coordinates.
     layout: Layout,

@@ -2301,10 +2301,9 @@ impl Nokkvi {
     //
     // Each library view (Albums, Artists, Songs, Genres) renders twice — once
     // as the main pane and once inside the browsing panel — and the only
-    // differences between the two construction sites are the
-    // `(window_width, window_height, in_browsing_panel, stable_viewport)`
-    // tuple. Folding `column_dropdown_state(...)` into the helper keeps both
-    // branches limited to a one-line call.
+    // differences between the two construction sites are the chrome, which
+    // `library_page_chrome` works out, and `stable_viewport`. What the toolbar
+    // shows is `toolbar_view.rs`'s.
     //
     // Queue is built the same way (`build_queue_view_data`); it derives its
     // pane width itself (`queue_chrome_inputs`), so only `elevated` differs

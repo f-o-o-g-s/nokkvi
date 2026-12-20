@@ -76,7 +76,6 @@ impl SongsPage {
             } else {
                 Some(SongsMessage::Roulette)
             },
-            collapsed: data.collapsed,
             on_hover_enter: autohide.then_some({
                 SongsMessage::SlotList(crate::widgets::SlotListPageMessage::ToolbarHoverEnter)
             }),

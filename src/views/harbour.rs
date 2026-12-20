@@ -1674,7 +1674,6 @@ impl HarbourPage {
                 SlotListPageMessage::RefreshViewData,
             ))],
             on_roulette: None,
-            collapsed: data.base.collapsed,
             on_hover_enter: None,
             on_hover_exit: None,
             on_dropdown_open: None,

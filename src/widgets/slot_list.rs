@@ -1838,7 +1838,9 @@ impl SlotListChrome {
 
     /// The room of the page's own header; `None` while the page leaves it out.
     pub(crate) fn header_room(&self) -> Option<super::view_header::ToolbarRoom> {
-        (!self.header_on_line).then(|| super::view_header::ToolbarRoom::header(self.list_width()))
+        (!self.header_on_line).then(|| {
+            super::view_header::ToolbarRoom::header(self.list_width(), self.toolbar_collapsed)
+        })
     }
 
     /// The slot count the page renders for these inputs.

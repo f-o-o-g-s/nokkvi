@@ -258,17 +258,15 @@ pub struct QueueChromeInputs<'a> {
 }
 
 impl QueueChromeInputs<'_> {
-    /// Whether the identity's detail block shows. It opens under the page's own
-    /// header: a line outside the page has no room under it.
-    pub(crate) fn detail_open(&self) -> bool {
-        self.strip_expanded && !self.header_on_line
-    }
-
     /// The room of the queue's own header; `None` while the queue leaves it
     /// out.
     pub(crate) fn header_room(&self) -> Option<widgets::view_header::ToolbarRoom> {
-        (!self.header_on_line)
-            .then(|| widgets::view_header::ToolbarRoom::header(playlist_strip_band_width(self)))
+        (!self.header_on_line).then(|| {
+            widgets::view_header::ToolbarRoom::header(
+                playlist_strip_band_width(self),
+                self.toolbar_collapsed,
+            )
+        })
     }
 }
 
@@ -292,7 +290,7 @@ pub(crate) fn queue_chrome_height(inputs: &QueueChromeInputs<'_>) -> f32 {
         inputs.select_visible,
     );
     if let Some(comment) = inputs.playlist_comment
-        && inputs.detail_open()
+        && inputs.strip_expanded
     {
         let width = playlist_strip_comment_width(inputs);
         chrome += HEADER_BOTTOM_SEPARATOR + playlist_strip_detail(comment, width).1;
@@ -382,7 +380,7 @@ impl QueuePage {
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
         let autohide = crate::theme::is_autohide_toolbar();
-        let collapsed = data.base.collapsed;
+        let collapsed = data.base.room.collapsed;
 
         // Where the toolbar offers the playlist's and the server's commands.
         let compact = data.base.room.compact;
@@ -468,7 +466,6 @@ impl QueuePage {
             // currently-playing track in the queue.
             buttons: header_buttons,
             on_roulette: Some(QueueMessage::Roulette),
-            collapsed,
             on_hover_enter: autohide.then_some({
                 QueueMessage::SlotList(crate::widgets::SlotListPageMessage::ToolbarHoverEnter)
             }),

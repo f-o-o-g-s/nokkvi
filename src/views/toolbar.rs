@@ -26,8 +26,6 @@ pub struct ToolbarData {
     pub total: usize,
     /// The shown rows' total duration, on a view whose rows have one.
     pub duration_secs: Option<u64>,
-    /// Auto-hide: draw the collapsed strip in the Full toolbar's place.
-    pub collapsed: bool,
     /// The page is in the split view's browsing panel: no Center on Playing
     /// (the narrow pane needs the room, and the queue's toolbar beside it has
     /// the button) and no Roulette (a play there is an add to the queue, so

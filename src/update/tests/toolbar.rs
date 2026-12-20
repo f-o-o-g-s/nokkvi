@@ -3,6 +3,7 @@
 use crate::{
     Nokkvi, View,
     app_message::{Message, OpenMenu},
+    app_view::LibraryPage,
     test_helpers::*,
     widgets::view_header::ToolbarRoom,
 };
@@ -111,10 +112,14 @@ fn a_library_toolbar_collapses_unless_its_menu_is_open() {
     app.songs_page.common.set_window_focused(true);
     let collapsed = |app: &Nokkvi| {
         [
-            app.albums_toolbar_data(LINE).collapsed,
-            app.songs_toolbar_data(LINE).collapsed,
-            app.harbour_toolbar_data(LINE).base.collapsed,
+            LibraryPage::Albums,
+            LibraryPage::Songs,
+            LibraryPage::Harbour,
         ]
+        .map(|page| {
+            let room = app.library_page_chrome(page).header_room();
+            room.expect("the page draws its header").collapsed
+        })
     };
     let closed = collapsed(&app);
     app.open_menu = Some(OpenMenu::CheckboxDropdown {
@@ -132,6 +137,7 @@ fn a_library_toolbar_collapses_unless_its_menu_is_open() {
 #[tokio::test]
 async fn every_list_page_has_a_toolbar_for_a_line() {
     let renderer = software_renderer().await;
+    let _theme = crate::theme::THEME_MODE_LOCK.lock();
     let app = test_app();
     for view in View::ALL.iter().copied() {
         let toolbar = app.page_toolbar(view, LINE);
@@ -153,6 +159,7 @@ async fn every_list_page_has_a_toolbar_for_a_line() {
 #[tokio::test]
 async fn the_playing_playlists_name_fits_the_room_it_is_given() {
     let renderer = software_renderer().await;
+    let _theme = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = test_app();
     app.active_playlist_info = Some(crate::state::ActivePlaylistContext::minimal(
         "pl-1".into(),
@@ -213,19 +220,33 @@ fn nodes(tree: &iced::advanced::widget::Tree) -> usize {
     1 + tree.children.iter().map(nodes).sum::<usize>()
 }
 
+/// The page's column in both trees: the node that keeps its size while its first
+/// row, the header with the select-all bar under it, shrinks.
+fn page_columns<'t>(
+    with: &'t iced::advanced::widget::Tree,
+    without: &'t iced::advanced::widget::Tree,
+) -> Option<[&'t iced::advanced::widget::Tree; 2]> {
+    let first_row = |column: &iced::advanced::widget::Tree| Some(column.children.first()?.size);
+    if with.size == without.size && first_row(with)? != first_row(without)? {
+        return Some([with, without]);
+    }
+    let mut pairs = with.children.iter().zip(&without.children);
+    pairs.find_map(|(with, without)| page_columns(with, without))
+}
+
 fn holds(tree: &iced::advanced::widget::Tree, tag: iced::advanced::widget::tree::Tag) -> bool {
     tree.tag == tag || tree.children.iter().any(|child| holds(child, tag))
 }
 
 /// A page whose toolbar is drawn elsewhere leaves its header out and nothing
 /// else moves: the toolbar is all the page's widget tree loses (the select-all
-/// bar and the list keep their state), the list gets the header's height, and
-/// the query is in the field wherever the toolbar is drawn.
+/// bar and the list keep their state), the list gets the header's height, and a
+/// search goes on narrowing it.
 #[tokio::test]
 async fn a_page_leaves_its_header_out_and_keeps_the_rest() {
     use iced::{Widget as _, advanced::widget::Tree};
 
-    use crate::{app_view::LibraryPage, widgets::slot_list::SlotListConfig};
+    use crate::widgets::slot_list::{SELECT_HEADER_HEIGHT, view_header_chrome};
 
     let renderer = software_renderer().await;
     let _theme = crate::theme::THEME_MODE_LOCK.lock();
@@ -233,6 +254,8 @@ async fn a_page_leaves_its_header_out_and_keeps_the_rest() {
         Tree::new::<String, iced::Theme, iced::Renderer>(&iced::widget::text_input("", "")).tag;
     let mut app = test_app();
     app.library.queue_songs = vec![make_queue_song("s1", "Alone", "A", "Album")];
+    let albums = vec![make_album("a1", "Alone", "A"), make_album("a2", "Al", "B")];
+    app.library.albums.set_from_vec(albums);
     app.queue_page.common.search_query = "alone".to_string();
     app.albums_page.common.search_query = "alone".to_string();
     for select in [false, true] {
@@ -268,7 +291,7 @@ async fn a_page_leaves_its_header_out_and_keeps_the_rest() {
         let tree_of = |mut page: iced::Element<'_, Message>| {
             mount(&renderer, &mut page, iced::Size::new(1000.0, 700.0))
         };
-        let header = ToolbarRoom::header(1000.0);
+        let header = ToolbarRoom::header(1000.0, false);
         let mut albums_toolbar = app.albums_page.toolbar(&app.albums_toolbar_data(header));
         let mut queue_toolbar = app.queue_page.toolbar(&app.queue_toolbar_data(
             header,
@@ -276,6 +299,7 @@ async fn a_page_leaves_its_header_out_and_keeps_the_rest() {
             &app.queue_chrome_inputs(),
         ));
         let max = iced::Size::new(1000.0, 200.0);
+        let height = view_header_chrome();
         for (what, toolbar, with, without) in [
             (
                 "Albums",
@@ -301,43 +325,63 @@ async fn a_page_leaves_its_header_out_and_keeps_the_rest() {
                 "{what}, select {select}: the toolbar goes, the rest stays"
             );
             assert!(!holds(&without, input), "{what}: no field is left behind");
-            assert_eq!(with.size, without.size, "{what}");
+            let [with, without] = page_columns(&with, &without)
+                .unwrap_or_else(|| panic!("{what}: the page shrinks its first row"));
+            let bar = if select { SELECT_HEADER_HEIGHT } else { 0.0 };
+            let first = |column: &Tree| column.children[0].size.height;
+            assert_eq!([first(with), first(without)], [height + bar, bar], "{what}");
+            let rest = |column: &Tree| -> f32 {
+                let below = column.children[1..].iter();
+                below.map(|row| row.size.height).sum()
+            };
+            assert_eq!(
+                rest(without) - rest(with),
+                height,
+                "{what}, select {select}: the list gets the header's height"
+            );
         }
 
         // The slot count the page renders and the one `resync_slot_counts`
-        // stores come from these chromes, so both give the header's height to
-        // the list.
-        let header = crate::widgets::slot_list::view_header_chrome();
+        // stores come from these chromes.
         let mut library = app.library_page_chrome(LibraryPage::Albums);
         let mut queue = app.queue_chrome_inputs();
-        let heights =
-            |library: &crate::widgets::slot_list::SlotListChrome,
-             queue: &crate::views::queue::view::QueueChromeInputs<'_>| {
-                [
-                    library.height(),
-                    crate::views::queue::view::queue_chrome_height(queue),
-                ]
-            };
-        let before = heights(&library, &queue);
-        let slots = library.slot_count();
+        let chrome_height = crate::views::queue::view::queue_chrome_height;
+        let before = [library.height(), chrome_height(&queue)];
         library.header_on_line = true;
         queue.header_on_line = true;
-        // Nor is room kept for the detail block that opens under the header.
-        queue.strip_expanded = true;
-        queue.playlist_comment = Some("A comment");
-        let after = heights(&library, &queue);
-        for (before, after) in before.into_iter().zip(after) {
-            assert!((before - after - header).abs() < 0.01, "select {select}");
+        for (before, after) in before
+            .into_iter()
+            .zip([library.height(), chrome_height(&queue)])
+        {
+            assert!((before - after - height).abs() < 0.01, "select {select}");
         }
-        assert_eq!(
-            library.slot_count(),
-            SlotListConfig::with_dynamic_slots(library.pane_height, library.effective()).slot_count
-        );
-        assert!(library.slot_count() >= slots);
     }
     assert_eq!(
         queue_toolbar(&app).base.shown,
         1,
         "the query still narrows it"
     );
+}
+
+/// A page's header is as tall as its chrome counts, folded away or not: the
+/// chrome answers once a frame, and a second answer could differ (the
+/// hotkeys' reveal runs out by the clock).
+#[tokio::test]
+async fn a_header_is_folded_away_exactly_when_its_chrome_says_so() {
+    let renderer = software_renderer().await;
+    let _theme = crate::theme::THEME_MODE_LOCK.lock();
+    let app = test_app();
+    let max = iced::Size::new(1000.0, 200.0);
+    for hidden in [false, true] {
+        let mut chrome = app.library_page_chrome(LibraryPage::Albums);
+        chrome.toolbar_collapsed = hidden;
+        let room = chrome.header_room().expect("the page draws its header");
+        let toolbar = app.albums_page.toolbar(&app.albums_toolbar_data(room));
+        let counted = chrome.height();
+        chrome.header_on_line = true;
+        assert!(
+            (laid_out(&renderer, toolbar, max).height - (counted - chrome.height())).abs() < 0.01,
+            "hidden: {hidden}"
+        );
+    }
 }
