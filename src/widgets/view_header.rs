@@ -797,7 +797,12 @@ pub(crate) fn view_header_with_identity<
         None
     };
 
-    let count_text = count_label(filtered_count, total_count, item_type);
+    let count_text = count_label(
+        filtered_count,
+        total_count,
+        item_type,
+        !search_query.is_empty(),
+    );
 
     let count_cell: Element<'a, Message> = container(
         text(count_text)
@@ -1644,18 +1649,26 @@ impl CountStripParts {
         // On the line it shares with the tabs a count with a duration goes
         // without its noun ("12 · 47m"): the lit tab on the same line names
         // what is counted, and the two read as a count and a time. A count
-        // that stands alone keeps it.
+        // that stands alone keeps it, the one the duration gave way for too:
+        // a bare "7" beside the library picker said nothing.
+        let searching = !config.search_query.is_empty();
+        let alone = count_label(
+            config.filtered_count,
+            config.total_count,
+            config.item_type,
+            searching,
+        );
         let count = if config.room.on_line() && duration.is_some() {
-            bare_count(config.filtered_count, config.total_count)
+            bare_count(config.filtered_count, config.total_count, searching)
         } else {
-            count_label(config.filtered_count, config.total_count, config.item_type)
+            alone.clone()
         };
         // Append a total-duration stat ("12 songs · 47m") when the view
         // supplies one (song / album / playlist lists).
         let (count, count_alone) = match duration {
             Some(secs) => (
                 format!("{count} · {}", format_total_duration(secs)),
-                Some(count),
+                Some(alone),
             ),
             None => (count, None),
         };
@@ -1717,17 +1730,31 @@ fn collapsed_separator<'a, Message: 'a>() -> Element<'a, Message> {
 /// Item-count label shared by the full header and the CountStrip collapsed
 /// appearance: `"{filtered} of {total} {noun}"` while a search narrows
 /// the list, plain `"{total} {noun}"` otherwise. The noun agrees with the total.
-pub(crate) fn count_label(filtered: usize, total: usize, item_type: Noun) -> String {
-    if filtered > 0 && filtered < total {
+/// A `searching` list that matches nothing counts `0 of {total}`: it read as
+/// the whole list beside "No radio stations found".
+pub(crate) fn count_label(
+    filtered: usize,
+    total: usize,
+    item_type: Noun,
+    searching: bool,
+) -> String {
+    if narrowed(filtered, total, searching) {
         format!("{filtered} of {}", item_type.count(total))
     } else {
         item_type.count(total)
     }
 }
 
+/// Whether a count reads `"{filtered} of {total}"`: fewer shown than there
+/// are, and some shown or a search that found none. (Nothing shown and no
+/// search is a list still loading.)
+fn narrowed(filtered: usize, total: usize, searching: bool) -> bool {
+    (filtered > 0 || searching) && filtered < total
+}
+
 /// [`count_label`] without its noun: `"{filtered} of {total}"`, or the total.
-fn bare_count(filtered: usize, total: usize) -> String {
-    if filtered > 0 && filtered < total {
+fn bare_count(filtered: usize, total: usize, searching: bool) -> String {
+    if narrowed(filtered, total, searching) {
         format!("{filtered} of {total}")
     } else {
         total.to_string()
@@ -1873,14 +1900,19 @@ mod tests {
     #[test]
     fn count_label_formats() {
         // No search active: plain total.
-        assert_eq!(count_label(0, 100, Noun::ALBUM), "100 albums");
+        assert_eq!(count_label(0, 100, Noun::ALBUM, false), "100 albums");
         // Search matches everything: still the plain total.
-        assert_eq!(count_label(100, 100, Noun::ALBUM), "100 albums");
+        assert_eq!(count_label(100, 100, Noun::ALBUM, true), "100 albums");
         // Search narrows the list: "M of N".
-        assert_eq!(count_label(12, 100, Noun::ALBUM), "12 of 100 albums");
+        assert_eq!(count_label(12, 100, Noun::ALBUM, true), "12 of 100 albums");
         // One item reads singular, alone or under a search.
-        assert_eq!(count_label(0, 1, Noun::ALBUM), "1 album");
-        assert_eq!(count_label(1, 3, Noun::SONG), "1 of 3 songs");
+        assert_eq!(count_label(0, 1, Noun::ALBUM, false), "1 album");
+        assert_eq!(count_label(1, 3, Noun::SONG, true), "1 of 3 songs");
+        // A search that finds nothing counts nothing, beside the list's
+        // "nothing found" ("21 stations" over an empty list before).
+        assert_eq!(count_label(0, 21, Noun::STATION, true), "0 of 21 stations");
+        assert_eq!(bare_count(0, 199, true), "0 of 199");
+        assert_eq!(bare_count(0, 199, false), "199");
     }
 
     #[test]
@@ -2273,7 +2305,8 @@ mod tests {
         assert_eq!(untimed.count_alone, None);
 
         // Beside the lit tab the noun goes while the two numbers stand
-        // together; a count on its own keeps it.
+        // together; a count on its own keeps it, the one the duration gave
+        // way for too (never a bare number).
         let on_line = |total_duration_secs, filtered_count| {
             let parts = CountStripParts::new(&ViewHeaderConfig {
                 room: ToolbarRoom::line(900.0, 37.0),
@@ -2286,11 +2319,14 @@ mod tests {
         let timed = Some(47 * 60);
         assert_eq!(
             on_line(timed, 59),
-            ("59 · 47m".to_string(), Some("59".to_string()))
+            ("59 · 47m".to_string(), Some("59 songs".to_string()))
         );
         assert_eq!(
             on_line(timed, 12),
-            ("12 of 59 · 47m".to_string(), Some("12 of 59".to_string()))
+            (
+                "12 of 59 · 47m".to_string(),
+                Some("12 of 59 songs".to_string())
+            )
         );
         assert_eq!(on_line(None, 59), ("59 songs".to_string(), None));
     }

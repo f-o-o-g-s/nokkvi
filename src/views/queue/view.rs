@@ -616,7 +616,12 @@ impl QueuePage {
                         show_count: true,
                     }
                 } else {
-                    let count = count_label(data.base.shown, data.base.total, Noun::SONG);
+                    let count = count_label(
+                        data.base.shown,
+                        data.base.total,
+                        Noun::SONG,
+                        !self.common.search_query.is_empty(),
+                    );
                     let controls = (SORT_CELL_MIN_WIDTH + 1.0)
                         + (header_cells + actions.len()) as f32 * (ICON_CELL_WIDTH + 1.0)
                         + header_config.library_picker_width()
