@@ -382,23 +382,33 @@ mod nav_focus {
         });
     }
 
+    /// The inverted chip wins over the current tab's quiet look, and the line
+    /// stays on it, so it still differs from a chip on another tab.
     #[test]
     fn the_highlight_outranks_the_current_tab() {
-        use crate::widgets::nav_bar::nav_tab_colors;
+        use crate::{
+            theme,
+            widgets::nav_tab::{TabState, tab_look},
+        };
 
-        let _guard = crate::theme::THEME_MODE_LOCK.lock();
-        let idle = (Some(iced::Color::BLACK), iced::Color::WHITE);
-        let chip = (Some(crate::theme::fg0()), crate::theme::bg0_hard());
-        assert_eq!(nav_tab_colors(true, true, idle.0, idle.1), chip);
-        assert_eq!(nav_tab_colors(false, true, idle.0, idle.1), chip);
+        let _guard = theme::THEME_MODE_LOCK.lock();
+        let other = tab_look(TabState::new(false, true));
+        let current = tab_look(TabState::new(true, true));
+        for chip in [other, current] {
+            assert_eq!(chip.fill, theme::fg0());
+            assert_eq!(chip.ink, theme::bg0_hard());
+        }
+        assert_eq!(other.line, None);
+        let line = current.line.expect("the current tab keeps its line");
+        assert!(theme::contrast_ratio(line, theme::fg0()) >= 3.0);
         assert_eq!(
-            nav_tab_colors(true, false, idle.0, idle.1),
-            (
-                Some(crate::theme::accent_fill()),
-                crate::theme::on_accent_fill()
-            )
+            tab_look(TabState::new(true, false)),
+            tab_look(TabState::Current)
         );
-        assert_eq!(nav_tab_colors(false, false, idle.0, idle.1), idle);
+        assert_eq!(
+            tab_look(TabState::new(false, false)),
+            tab_look(TabState::Idle)
+        );
     }
 
     #[test]

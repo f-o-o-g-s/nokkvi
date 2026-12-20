@@ -297,13 +297,14 @@ pub(crate) fn get_visualizer_colors_dark() -> VisualizerColors {
     DUAL_THEME.load().base_visualizer.dark.clone()
 }
 
-/// Read a single color field from the active mode's theme without cloning the
-/// 22-field `ResolvedTheme`. The closure receives a borrow of the active
-/// palette (dark or light) and returns the desired `Color`. `ArcSwap::load`
+/// Read a color field (or a few, or something resolved from them) from the
+/// active mode's theme without cloning the 22-field `ResolvedTheme`. The
+/// closure receives a borrow of the active palette (dark or light) and returns
+/// what it took from it. `ArcSwap::load`
 /// is lock-free (one atomic Arc clone), so this is safe to call from the
 /// render path at any frequency.
 #[inline]
-pub(super) fn read_color<F: FnOnce(&ResolvedTheme) -> Color>(f: F) -> Color {
+pub(super) fn read_color<T>(f: impl FnOnce(&ResolvedTheme) -> T) -> T {
     let active = DUAL_THEME.load();
     let theme = if UI_MODE.light_mode.load(Ordering::Relaxed) {
         &active.shown.light

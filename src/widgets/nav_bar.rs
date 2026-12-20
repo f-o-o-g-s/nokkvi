@@ -6,7 +6,7 @@
 //! - Right: Audio format info
 
 use iced::{
-    Alignment, Background, Border, Element, Length, Widget as _,
+    Alignment, Element, Length, Widget as _,
     font::Weight,
     widget::{Space, column, container, mouse_area, row, text, text::Wrapping},
 };
@@ -14,7 +14,10 @@ use nokkvi_data::types::{hotkey_config::HotkeyAction, player_settings::NavDispla
 
 use crate::{
     theme,
-    widgets::hamburger_menu::{HamburgerMenu, MenuAction},
+    widgets::{
+        hamburger_menu::{HamburgerMenu, MenuAction},
+        nav_tab::{TabPlace, TabState, tab_face, tab_look},
+    },
 };
 
 // ============================================================================
@@ -514,28 +517,6 @@ impl NavFocus {
     }
 }
 
-/// A nav tab's fill and ink: the keyboard highlight, the current view, or
-/// idle (`idle_fill` / `idle_ink` differ by bar and mode). The highlight
-/// inverts the theme's text pair (`fg0` fill, `bg0_hard` ink), the chip a TV
-/// app focuses: it has to read from across a room, and on the current tab,
-/// already filled, a ring alone was missed (2026-10-20, Plasma Bigscreen).
-/// `fg0` on `bg0_hard` is every theme's body-text pair, so the label stays
-/// legible.
-pub(crate) fn nav_tab_colors(
-    is_active: bool,
-    is_focused: bool,
-    idle_fill: Option<iced::Color>,
-    idle_ink: iced::Color,
-) -> (Option<iced::Color>, iced::Color) {
-    if is_focused {
-        (Some(theme::fg0()), theme::bg0_hard())
-    } else if is_active {
-        (Some(theme::accent_fill()), theme::on_accent_fill())
-    } else {
-        (idle_fill, idle_ink)
-    }
-}
-
 /// Pure view data passed from root for nav bar rendering
 #[derive(Debug, Clone)]
 pub(crate) struct NavBarViewData {
@@ -561,8 +542,11 @@ pub(crate) struct NavBarViewData {
     /// The tab whose right-click menu (Hide Tab) is open, and where.
     pub tab_menu: Option<(NavView, iced::Point)>,
     /// The keyboard-highlighted item (Focus Navigation), drawn as an inverted
-    /// chip (`nav_tab_colors`).
+    /// chip (`nav_tab::tab_look`).
     pub nav_focus: Option<NavFocus>,
+    /// Whether the bar is docked along a bottom edge, so its content is above
+    /// it (`Nokkvi::chrome_place`).
+    pub at_bottom: bool,
     /// A playlist-edit session is active — render the contextual "Editing"
     /// pill so the editor view is reachable without disturbing the Queue tab.
     pub editor_session_active: bool,
@@ -755,52 +739,6 @@ pub(crate) const NAV_TABS: &[(&str, &str, NavView)] = &[
     ),
 ];
 
-/// Flat-mode tab button style (filled accent background when active, bg0_hard idle).
-///
-/// Hover feedback is handled by `HoverOverlay` at the call site — this style
-/// only distinguishes active (accent) vs idle (bg0_hard). Flat tabs are
-/// 1-px-`border()`-separated cells, so no border radius is applied (would
-/// punch holes into the inter-tab rules); see also the top-level
-/// `tab_separator` for the separating rule.
-///
-/// Shared between the horizontal nav bar and the vertical side nav bar.
-pub(crate) fn flat_tab_container_style(
-    is_active: bool,
-    is_focused: bool,
-) -> impl Fn(&iced::Theme) -> container::Style {
-    move |_theme: &iced::Theme| {
-        let (fill, ink) =
-            nav_tab_colors(is_active, is_focused, Some(theme::bg0_hard()), theme::fg0());
-        container::Style {
-            background: fill.map(Background::Color),
-            text_color: Some(ink),
-            border: Border::default(),
-            ..Default::default()
-        }
-    }
-}
-
-/// Rounded-mode pill-tab button style. Active = filled `accent_fill()`
-/// with `on_accent_fill()` text; idle = transparent over the tray background.
-/// The pill radius makes hover regions self-shaping inside the tray.
-fn rounded_pill_tab_style(
-    is_active: bool,
-    is_focused: bool,
-) -> impl Fn(&iced::Theme) -> container::Style {
-    move |_theme: &iced::Theme| {
-        let (fill, ink) = nav_tab_colors(is_active, is_focused, None, theme::fg2());
-        container::Style {
-            background: fill.map(Background::Color),
-            text_color: Some(ink),
-            border: Border {
-                radius: theme::ui_radius_pill(),
-                ..Default::default()
-            },
-            ..Default::default()
-        }
-    }
-}
-
 /// Build a colored SVG icon widget at the given size.
 ///
 /// Shared helper to eliminate repeated boilerplate across nav bars.
@@ -915,16 +853,20 @@ fn tab_padding_x(display_mode: NavDisplayMode) -> u16 {
 /// padding, its icon and its label measured as the tab draws it (bold
 /// capitals at `text_size`). A cell that splits the lane can be wider.
 fn tab_min_width(view: NavView, display_mode: NavDisplayMode, text_size: f32) -> f32 {
+    2.0 * f32::from(tab_padding_x(display_mode))
+        + tab_content_width(view.tab().0, display_mode, text_size)
+}
+
+/// The width of what a tab shows: its icon, its label, or both.
+fn tab_content_width(label: &str, display_mode: NavDisplayMode, text_size: f32) -> f32 {
     use crate::widgets::text_measure::{TextFace, text_width};
-    let padding = 2.0 * f32::from(tab_padding_x(display_mode));
     let face = TextFace::new(text_size, theme::weighted_ui_font(Weight::Bold));
-    let label = text_width(&view.tab().0.to_uppercase(), face);
-    padding
-        + match display_mode {
-            NavDisplayMode::IconsOnly => TAB_ICON_SIZE,
-            NavDisplayMode::TextOnly => label,
-            NavDisplayMode::TextAndIcons => TAB_ICON_SIZE + TAB_ICON_GAP + label,
-        }
+    let label = || text_width(&label.to_uppercase(), face);
+    match display_mode {
+        NavDisplayMode::IconsOnly => TAB_ICON_SIZE,
+        NavDisplayMode::TextOnly => label(),
+        NavDisplayMode::TextAndIcons => TAB_ICON_SIZE + TAB_ICON_GAP + label(),
+    }
 }
 
 /// The width the metadata breakpoints are read at. They were tuned with all
@@ -1042,46 +984,32 @@ pub(crate) fn harbour_icon_handle() -> iced::widget::svg::Handle {
 }
 
 /// The pinned Harbour button (the themed longship) shared by both nav layouts.
-/// `cell` is the square size; the icon is inset within it. Highlights with an
-/// accent fill when Harbour is the current destination, mirroring the active
-/// nav-tab treatment.
+/// `cell` is the square size; the icon is inset within it. It looks as a tab
+/// in the same `state` does; `place` is the bar it is on.
 pub(crate) fn harbour_nav_button(
-    active: bool,
-    focused: bool,
+    state: TabState,
+    place: TabPlace,
     cell: f32,
 ) -> Element<'static, NavBarMessage> {
     let icon_px = cell * 0.62;
+    let silhouette = matches!(state, TabState::Highlighted { .. }).then(|| tab_look(state).ink);
     // Highlighted, the boat is drawn as one silhouette in the chip's ink, as
     // the tabs' labels are: on the `fg0` chip its own `fg0` body would vanish
     // (the dark outline is a fraction of a pixel at this size).
     let icon = iced::widget::svg(harbour_icon_handle())
         .width(Length::Fixed(icon_px))
         .height(Length::Fixed(icon_px))
-        .style(move |_, _| iced::widget::svg::Style {
-            color: focused.then(theme::bg0_hard),
-        });
-    let radius = theme::ui_radius_pill();
+        .style(move |_, _| iced::widget::svg::Style { color: silhouette });
     let inner = container(icon)
         .width(Length::Fixed(cell))
         .height(Length::Fixed(cell))
         .align_x(Alignment::Center)
-        .align_y(Alignment::Center)
-        // The highlight is the tabs' chip: a ring alone on this small cell was
-        // missed from the couch (Harbour is the start view).
-        .style(move |_: &iced::Theme| container::Style {
-            background: nav_tab_colors(active, focused, None, theme::fg0())
-                .0
-                .map(Background::Color),
-            border: Border {
-                radius,
-                ..Default::default()
-            },
-            ..Default::default()
-        });
+        .align_y(Alignment::Center);
+    // The highlight is the tabs' chip: a ring alone on this small cell was
+    // missed from the couch (Harbour is the start view).
     mouse_area(
-        super::hover_overlay::HoverOverlay::new(inner)
-            .border_radius(radius)
-            .on_accent_surface(active),
+        super::hover_overlay::HoverOverlay::new(tab_face(inner, state, place, icon_px))
+            .border_radius(place.radius()),
     )
     .on_press(NavBarMessage::SwitchToHarbour)
     .interaction(iced::mouse::Interaction::Pointer)
@@ -1297,6 +1225,9 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
     // emits `SwitchToEditor`). The regular tabs pass `None`: their `DragStrip`
     // owns the click.
     let nav_focus = data.nav_focus;
+    let place = TabPlace::TopBar {
+        at_bottom: data.at_bottom,
+    };
     let nav_tab = |label: &'static str,
                    icon_path: &'static str,
                    is_active: bool,
@@ -1312,70 +1243,36 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
             Length::Shrink
         };
 
-        if is_rounded {
-            // Rounded mode: 32 px pill that lives inside the tray's
-            // padding. Active = filled `accent_fill()` + `on_accent_fill()`
-            // text; idle = transparent over the chrome bg. Hover comes
-            // from `HoverOverlay`, scoped to the pill radius so the
-            // tint follows the chip outline.
-            let tab_style = rounded_pill_tab_style(is_active, is_focused);
-            let (_, text_color) = nav_tab_colors(is_active, is_focused, None, theme::fg2());
-
-            let tab = mouse_area(
-                super::hover_overlay::HoverOverlay::new(
-                    container(tab_content(
-                        label,
-                        icon_path,
-                        display_mode,
-                        text_color,
-                        text_size,
-                    ))
-                    .padding(tab_padding)
-                    .height(Length::Fixed(NAV_PILL_HEIGHT))
-                    .center_y(Length::Fixed(NAV_PILL_HEIGHT))
-                    .width(tab_width)
-                    .align_x(Alignment::Center)
-                    .style(tab_style),
-                )
-                .border_radius(theme::ui_radius_pill())
-                .on_accent_surface(is_active),
-            )
-            .interaction(iced::mouse::Interaction::Pointer);
-            match on_press {
-                Some(message) => tab.on_press(message).boxed(),
-                None => tab.boxed(),
-            }
+        // Rounded mode: a 32 px pill inside the tray's padding. Flat mode: a
+        // full-height cell; the 1 px rules between cells are `tab_separator()`'s
+        // at the assembly level. Hover comes from `HoverOverlay`, scoped to the
+        // cell's radius so the tint follows the pill.
+        let state = TabState::new(is_active, is_focused);
+        let mark = tab_content_width(label, display_mode, text_size);
+        let height = if is_rounded {
+            Length::Fixed(NAV_PILL_HEIGHT)
         } else {
-            // Flat mode: full-height accent block when active, `bg0_hard()`
-            // cell otherwise. Sided 1 px `theme::border()` rules between
-            // cells handled by `tab_separator()` at the assembly level.
-            let tab_style = flat_tab_container_style(is_active, is_focused);
-            let (_, text_color) =
-                nav_tab_colors(is_active, is_focused, Some(theme::bg0_hard()), theme::fg0());
-
-            let tab = mouse_area(
-                super::hover_overlay::HoverOverlay::new(
-                    container(tab_content(
-                        label,
-                        icon_path,
-                        display_mode,
-                        text_color,
-                        text_size,
-                    ))
-                    .padding(tab_padding)
-                    .height(Length::Fill)
-                    .width(tab_width)
-                    .align_x(Alignment::Center)
-                    .style(tab_style),
-                )
-                .border_radius(0.0.into())
-                .on_accent_surface(is_active),
-            )
-            .interaction(iced::mouse::Interaction::Pointer);
-            match on_press {
-                Some(message) => tab.on_press(message).boxed(),
-                None => tab.boxed(),
-            }
+            Length::Fill
+        };
+        let cell = container(tab_content(
+            label,
+            icon_path,
+            display_mode,
+            tab_look(state).ink,
+            text_size,
+        ))
+        .padding(tab_padding)
+        .height(height)
+        .width(tab_width)
+        .align_x(Alignment::Center);
+        let tab = mouse_area(
+            super::hover_overlay::HoverOverlay::new(tab_face(cell, state, place, mark))
+                .border_radius(place.radius()),
+        )
+        .interaction(iced::mouse::Interaction::Pointer);
+        match on_press {
+            Some(message) => tab.on_press(message).boxed(),
+            None => tab.boxed(),
         }
     };
 
@@ -1414,6 +1311,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         )
         .close_to_tray(data.show_close_to_tray)
         .private_mode(data.private_mode)
+        .on_nav()
         .chassis(NAV_PILL_HEIGHT, cluster_pill_h),
     )
     .border_radius(theme::ui_radius_pill())
@@ -1557,14 +1455,6 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         .height(Length::Fill)
         .width(strip_width)
         .align(Alignment::Center);
-    if is_rounded {
-        // An idle pill has no fill of its own.
-        strip = strip.backing(
-            theme::bg0_hard(),
-            theme::ui_radius_pill(),
-            [0.0, NAV_TRAY_GAP],
-        );
-    }
     for &view in data.tabs.views() {
         let (label, icon_path) = view.tab();
         // No regular tab is active while editing (current_view falls back
@@ -1591,8 +1481,8 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
     // hides it: a row drops a `None` child.
     let harbour_button = data.show_harbour.then(|| {
         harbour_nav_button(
-            data.harbour_active,
-            nav_focus == Some(NavFocus::Harbour),
+            TabState::new(data.harbour_active, nav_focus == Some(NavFocus::Harbour)),
+            place,
             cluster_pill_h,
         )
     });

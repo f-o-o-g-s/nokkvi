@@ -6,8 +6,8 @@
 //! ([`nav_pane_plan`]): a row of cells in a short, wide pane, a list of rows
 //! (icon and label) in a taller one, with text and icons that grow with the
 //! room up to a limit. It draws the items the bars draw (the shown tabs and
-//! the Harbour button, in the user's order), in the bars' own colours, and
-//! they ride in the bars' `DragStrip`: a click opens one, a drag moves it.
+//! the Harbour button, in the user's order), in the bars' own look
+//! (`nav_tab`), and they ride in the bars' `DragStrip`: a click opens one, a drag moves it.
 //! Harbour is one of them here, at any place among the tabs; the app menu's
 //! item stays at its end.
 
@@ -24,7 +24,9 @@ use crate::{
         context_menu::context_menu,
         drag_strip::{DragStrip, StripAxis},
         hover_overlay::HoverOverlay,
-        nav_bar::{NavButton, NavFocus, NavMenuEntry, nav_tab_colors},
+        nav_bar::{NavButton, NavFocus, NavMenuEntry},
+        nav_tab::{TabPlace, TabState, tab_face, tab_look},
+        text_measure::{TextFace, text_width},
     },
 };
 
@@ -386,7 +388,12 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
     let (item_width, item_height) = item_size(plan, width, count);
     let (first, last) = match menu {
         Some(menu) => {
-            let face = nav_pane_face("Menu", &NavPaneIcon::Path(menu.icon), menu.open, plan);
+            let face = nav_pane_face(
+                "Menu",
+                &NavPaneIcon::Path(menu.icon),
+                TabState::open(menu.open),
+                plan,
+            );
             let cell = iced::widget::stack![face, trigger(item_width, item_height)]
                 .width(Length::Fill)
                 .boxed();
@@ -423,9 +430,7 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
     )
     .spacing(GAP)
     .width(Length::Fill)
-    .align(Alignment::Center)
-    // An idle item has no fill of its own.
-    .backing(theme::bg0_hard(), theme::ui_radius_sm(), 0.0);
+    .align(Alignment::Center);
     let mut held = 0;
     for item in items {
         // Every item with a place in the order; the app menu's is drawn
@@ -519,24 +524,27 @@ fn nav_pane_cell<'a, Message: Clone + 'a>(
     plan: NavPanePlan,
 ) -> Element<'a, Message> {
     mouse_area(
-        HoverOverlay::new(nav_pane_face(item.label, &item.icon, item.active, plan))
-            .border_radius(theme::ui_radius_sm())
-            .on_accent_surface(item.active),
+        HoverOverlay::new(nav_pane_face(
+            item.label,
+            &item.icon,
+            TabState::current(item.active),
+            plan,
+        ))
+        .border_radius(theme::ui_radius_sm()),
     )
     .interaction(iced::mouse::Interaction::Pointer)
     .boxed()
 }
 
-/// What an item looks like: its icon and label as `plan` says, on the lit
-/// item's fill when `active`. No press of its own.
+/// What an item in `state` looks like: its icon and label as `plan` says, on
+/// the ground and with the line a bar's tab has. No press of its own.
 fn nav_pane_face<'a, Message: 'a>(
     label: &'static str,
     icon: &NavPaneIcon,
-    active: bool,
+    state: TabState,
     plan: NavPanePlan,
 ) -> Element<'a, Message> {
-    let (fill, ink) = nav_tab_colors(active, false, None, theme::fg2());
-    let fill = fill.unwrap_or(iced::Color::TRANSPARENT);
+    let ink = tab_look(state).ink;
     let mut content = Row::<Element<'a, Message>>::new()
         .spacing(list_icon_gap(plan.icon))
         .align_y(Alignment::Center);
@@ -556,7 +564,7 @@ fn nav_pane_face<'a, Message: 'a>(
         content = content.push(
             text(label)
                 .size(plan.font)
-                .font(theme::weighted_ui_font(if active {
+                .font(theme::weighted_ui_font(if state != TabState::Idle {
                     iced::font::Weight::Bold
                 } else {
                     iced::font::Weight::Medium
@@ -574,21 +582,30 @@ fn nav_pane_face<'a, Message: 'a>(
     } else {
         row![Space::new().width(list_indent(plan.item)), content].boxed()
     };
-    let radius = theme::ui_radius_sm();
-    container(content)
+    let cell = container(content)
         .width(Length::Fill)
         .height(Length::Fixed(plan.item))
         .align_y(Alignment::Center)
-        .clip(true)
-        .style(move |_theme| container::Style {
-            background: Some(fill.into()),
-            border: iced::Border {
-                radius,
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .boxed()
+        .clip(true);
+    // Along a list row's left edge the label is a line of text high.
+    let (place, mark) = if plan.vertical {
+        (TabPlace::PaneList, plan.font.max(plan.icon))
+    } else {
+        let face = TextFace::new(plan.font, theme::weighted_ui_font(iced::font::Weight::Bold));
+        let icon = if plan.icons { plan.icon } else { 0.0 };
+        let label = if plan.labels {
+            text_width(label, face)
+        } else {
+            0.0
+        };
+        let gap = if plan.icons && plan.labels {
+            list_icon_gap(plan.icon)
+        } else {
+            0.0
+        };
+        (TabPlace::PaneRow, icon + gap + label)
+    };
+    tab_face(cell, state, place, mark).boxed()
 }
 
 #[cfg(test)]

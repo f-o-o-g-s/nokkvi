@@ -28,6 +28,7 @@ use crate::{
             MENU_TEXT_SIZE, menu_layer_bounds,
         },
         menu_dismiss,
+        nav_tab::{TabState, tab_look},
     },
 };
 
@@ -106,9 +107,9 @@ pub(crate) struct HamburgerMenu<Message> {
     private_mode: bool,
     /// Whether the menu lists Close to Tray (the tray icon is on).
     close_to_tray: bool,
-    /// Icon button chassis width
     /// Whether the trigger draws nothing itself ([`Self::bare`]).
     bare: bool,
+    /// Icon button chassis width
     button_width: f32,
     /// Icon button chassis height
     button_height: f32,
@@ -116,6 +117,8 @@ pub(crate) struct HamburgerMenu<Message> {
     icon_size: f32,
     /// When true, use 3D player bar button styling
     player_bar_style: bool,
+    /// Whether the button is one of a navigation bar's ([`Self::on_nav`]).
+    on_nav: bool,
 }
 
 impl<Message: Clone> HamburgerMenu<Message> {
@@ -141,7 +144,17 @@ impl<Message: Clone> HamburgerMenu<Message> {
             button_height: 28.0,
             icon_size: 18.0,
             player_bar_style: false,
+            on_nav: false,
         }
+    }
+
+    /// The button sits on a navigation bar and looks like one of its tabs:
+    /// idle in their ink, open raised as the current one is
+    /// (`nav_tab::TabState::Open`). Elsewhere (the player bar) an open button
+    /// is filled with the accent, as the kebab beside it is.
+    pub(crate) fn on_nav(mut self) -> Self {
+        self.on_nav = true;
+        self
     }
 
     /// Override the chassis dimensions (default 28 × 28). Nav-bar use cases
@@ -254,21 +267,18 @@ impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for Hambur
         }
         let bounds = layout.bounds();
 
-        // Open = `accent_fill()` filled chrome with `on_accent_fill()` icon
-        // (matches the active-nav-tab visual); idle = `bg0_hard()` chrome
-        // with `fg0()` icon. Hover comes from `HoverOverlay` at the call
-        // site so this widget only renders open-vs-idle.
-        let bg_color = if self.is_open {
-            theme::accent_fill()
-        } else {
-            theme::bg0_hard()
-        };
-        let icon_color = if self.is_open {
-            theme::on_accent_fill()
-        } else if self.private_mode {
-            theme::accent_bright()
-        } else {
-            theme::fg0()
+        // On a nav the button has the tabs' own two looks. Elsewhere: idle =
+        // `bg0_hard()` chrome with a `fg0()` icon, open = the accent. Hover
+        // comes from `HoverOverlay` at the call site so this widget only
+        // renders open-vs-idle.
+        let cell = tab_look(TabState::open(self.is_open));
+        let (bg_color, icon_color) = match (self.is_open, self.on_nav, self.private_mode) {
+            (true, false, _) => (theme::accent_fill(), theme::on_accent_fill()),
+            // Private mode keeps its accent on the raised ground.
+            (true, true, true) => (cell.fill, theme::selection_ring_on(cell.fill)),
+            (_, true, false) => (cell.fill, cell.ink),
+            (false, _, true) => (theme::bg0_hard(), theme::accent_bright()),
+            (false, false, false) => (theme::bg0_hard(), theme::fg0()),
         };
 
         // Corner radius: pill in nav-bar use (matches `.nk-nav-btn`

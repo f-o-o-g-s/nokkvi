@@ -36,6 +36,7 @@ use crate::{
     widgets::{
         base_slot_list_layout::{ArtworkBleed, artwork_outer_bg, cover_backdrop},
         hover_overlay::HoverOverlay,
+        nav_tab::{TabPlace, TabState, tab_face, tab_look},
         press_first::PressFirst,
     },
 };
@@ -853,7 +854,6 @@ impl Nokkvi {
                     .chassis(width, height),
                 )
                 .border_radius(theme::ui_radius_sm())
-                .on_accent_surface(open)
                 .boxed()
             };
             nav_pane(
@@ -2249,12 +2249,10 @@ fn tab_strip<'a>(
     let mut strip = row![].spacing(TAB_GAP).align_y(Alignment::Center);
     for kind in tabs {
         let active = *kind == shown;
-        // The nav bar's own tab colours: the theme's accent fill for the
-        // tab that is up, so a pane's tabs read as the nav's small kin in
-        // every theme, light mode and flat mode included.
-        let (fill, ink) =
-            crate::widgets::nav_bar::nav_tab_colors(active, false, None, theme::fg3());
-        let fill = fill.unwrap_or(iced::Color::TRANSPARENT);
+        // The nav bar's own look, so one window never shows two kinds of
+        // "current" and a pane's tabs read as the nav's small kin.
+        let state = TabState::current(active);
+        let ink = tab_look(state).ink;
         let mut content = row![tinted_icon(panel_icon(*kind), TAB_ICON, ink).boxed()]
             .spacing(TAB_LABEL_GAP)
             .align_y(Alignment::Center);
@@ -2271,27 +2269,20 @@ fn tab_strip<'a>(
                     .boxed(),
             );
         }
-        let tab = mouse_area(
-            HoverOverlay::new(
-                container(content)
-                    .height(Length::Fixed(TAB_STRIP_HEIGHT - 6.0))
-                    .padding([0.0, TAB_PAD])
-                    .align_y(Alignment::Center)
-                    .style(move |_theme| container::Style {
-                        background: Some(fill.into()),
-                        border: iced::Border {
-                            radius: theme::ui_radius_sm(),
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    }),
-            )
-            .border_radius(theme::ui_radius_sm())
-            .on_accent_surface(active),
-        )
-        .on_press(Message::Layout(LayoutMessage::ShowTab(pane, *kind)))
-        .interaction(iced::mouse::Interaction::Pointer)
-        .boxed();
+        let mut mark = TAB_ICON;
+        if labels {
+            mark += TAB_LABEL_GAP + tab_name_width(*kind);
+        }
+        let place = TabPlace::PaneTabs;
+        let cell = container(content)
+            .height(Length::Fixed(TAB_STRIP_HEIGHT - 6.0))
+            .padding([0.0, TAB_PAD])
+            .align_y(Alignment::Center);
+        let face = tab_face(cell, state, place, mark);
+        let tab = mouse_area(HoverOverlay::new(face).border_radius(place.radius()))
+            .on_press(Message::Layout(LayoutMessage::ShowTab(pane, *kind)))
+            .interaction(iced::mouse::Interaction::Pointer)
+            .boxed();
         strip = strip.push(if labels { tab } else { hint(tab, kind.label()) });
         let removable = match fit.remove {
             TabRemove::Hidden => false,

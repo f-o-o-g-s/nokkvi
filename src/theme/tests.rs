@@ -243,6 +243,108 @@ fn selection_ring_clears_contrast_floor_on_every_theme() {
     }
 }
 
+/// The grounds a cell of the nav is on and what it must keep there: the label
+/// text on its ground, and the line on the raised fill and on the bar, at rest
+/// and under the pointer's wash.
+fn assert_quiet_tab_reads(name: &str, mode: &str, t: &ResolvedTheme) {
+    let tab = resolve_quiet_tab(t, mode == "light");
+    let pigment = if mode == "light" {
+        t.accent
+    } else {
+        t.accent_bright
+    };
+    let hovered = |color| blend_toward(color, pigment, HOVER_ALPHA);
+    let text = LEGIBLE_TEXT_CONTRAST;
+    let shape = SELECTION_RING_MIN_CONTRAST;
+    let bar = t.bg0_hard;
+    for (what, ink, ground, floor) in [
+        ("idle label", tab.idle_ink, bar, text),
+        ("hovered idle label", tab.idle_ink, hovered(bar), text),
+        ("current label", tab.ink, tab.fill, text),
+        ("hovered current label", tab.ink, hovered(tab.fill), text),
+        (
+            "fill on the bar",
+            tab.fill,
+            bar,
+            super::colors::RAISED_FILL_MIN_CONTRAST,
+        ),
+        ("line on the fill", tab.line, tab.fill, shape),
+        ("line beside the bar", tab.line, bar, shape),
+        (
+            "hovered line on the fill",
+            hovered(tab.line),
+            hovered(tab.fill),
+            shape,
+        ),
+        ("hovered line beside the bar", hovered(tab.line), bar, shape),
+    ] {
+        let cr = contrast_ratio(ink, ground);
+        assert!(cr >= floor, "{name}/{mode} {what}: {cr:.2}:1 < {floor}");
+    }
+    // The current label never looks the dimmer one, and it keeps the theme's
+    // own ink wherever that reads (a push toward black greys a navy label
+    // among navy ones).
+    let on_bar = |ink| contrast_ratio(ink, bar);
+    assert!(
+        on_bar(tab.ink) >= on_bar(tab.idle_ink),
+        "{name}/{mode}: the current label is the fainter ink ({:.2}:1 against {:.2}:1)",
+        on_bar(tab.ink),
+        on_bar(tab.idle_ink)
+    );
+    let own = if on_bar(t.fg0) >= on_bar(tab.idle_ink) {
+        t.fg0
+    } else {
+        tab.idle_ink
+    };
+    if [tab.fill, hovered(tab.fill)]
+        .into_iter()
+        .all(|ground| contrast_ratio(own, ground) >= text)
+    {
+        assert_eq!(
+            tab.ink, own,
+            "{name}/{mode}: the current label left the theme's ink"
+        );
+    }
+    assert_ne!(
+        tab.line, tab.fill,
+        "{name}/{mode}: the current cell has no line"
+    );
+}
+
+/// The nav's current tab has no accent fill to fall back on, so its labels and
+/// its line keep their floors on every shipped theme. As the palettes ship,
+/// Everforest light's `fg0` on `bg1` is 4.29:1, its `fg2` on `bg0_hard` 3.41:1,
+/// and nine light themes' accents are under 3:1 on their own bar.
+#[test]
+fn the_quiet_tab_reads_on_every_theme_at_rest_and_under_the_pointer() {
+    for (name, mode, t) in all_builtin_palettes() {
+        assert_quiet_tab_reads(&name, mode, &t);
+    }
+}
+
+/// And with the accent taken from a cover, whatever its hue: the accent is the
+/// line and the pointer's wash.
+#[test]
+fn the_quiet_tab_reads_under_a_covers_accent() {
+    for hue in 0..6 {
+        for (lightness, chroma) in [(0.25, 0.08), (0.6, 0.2), (0.9, 0.12), (0.5, 0.0)] {
+            let seed = AccentSeed {
+                lightness,
+                chroma,
+                hue: hue as f32,
+            };
+            for (name, mode, t) in all_builtin_palettes() {
+                let mut shown = ResolvedDualTheme {
+                    dark: t.clone(),
+                    light: t,
+                };
+                super::dynamic_accent::apply(seed, &mut shown);
+                assert_quiet_tab_reads(&name, mode, &shown.dark);
+            }
+        }
+    }
+}
+
 /// The lyric glyph halo (`widgets/lyrics_viewport.rs`) draws every lyric fill
 /// over a near-opaque `bg0_hard` rim, so the active line's legibility formally
 /// leans on the `(accent_bright, bg0_hard)` pair — and every line on
@@ -384,11 +486,11 @@ fn hover_tint_reads_over_neutral_chrome() {
     UI_MODE.light_mode.store(saved, Ordering::Relaxed);
 }
 
-/// Regression guard for the active-tab no-op. An accent-derived hover over
-/// a surface already filled with `accent_bright()` (active nav tab / mode
+/// Regression guard for the accent-on-accent no-op. An accent-derived hover
+/// over a surface already filled with `accent_bright()` (an active mode
 /// toggle) is a near-no-op — in dark mode `accent_bright()` over
 /// `accent_bright()` is exactly zero. `hover_tint_on_accent()` must instead
-/// contrast against the accent fill so hovering an active tab still reads.
+/// contrast against the accent fill so hovering an active toggle still reads.
 #[test]
 fn hover_tint_on_accent_contrasts_with_accent_fill() {
     let _guard = THEME_MODE_LOCK.lock();
@@ -879,7 +981,7 @@ fn dynamic_accent_survives_a_theme_reload() {
     set_dynamic_accent(None);
 }
 
-/// Hovering an accent-filled control (active nav tab, mode toggle) must read
+/// Hovering an accent-filled control (an active mode toggle) must read
 /// against a cover accent too. On a dark palette the fitted fill can be
 /// light, where the old mode-keyed `fg0()` pull was light on light.
 #[test]

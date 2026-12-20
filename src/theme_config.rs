@@ -126,8 +126,8 @@ macro_rules! resolved_palette {
 /// legible on `bg0_hard` (`theme::resolve_lyrics_accent`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct AccentRoles {
-    /// Loud accent for FILLED surfaces: active tabs, mode toggles, pills, the
-    /// progress fill, the now-playing row. Closer to the cover than
+    /// Loud accent for FILLED surfaces: mode toggles, pills, the progress
+    /// fill, the now-playing row. Closer to the cover than
     /// `accent_bright`, which must also read as text.
     pub accent_fill: Color,
     /// Calm counterpart of `accent_fill`.

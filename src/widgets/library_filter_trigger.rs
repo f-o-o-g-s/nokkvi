@@ -250,14 +250,10 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer>
         // Idle: no backdrop — the icon (and N/M label, when filtered)
         // floats directly on the nav-bar chrome, matching the idle
         // nav-tab treatment (transparent) instead of looking like a
-        // distinct pill button. Open state still fills with
-        // `accent_fill()` so the active-popover affordance reads the
-        // same as an active nav tab.
-        let fg_color = if self.is_open {
-            theme::on_accent_fill()
-        } else {
-            theme::fg0()
-        };
+        // distinct pill button. Open, it is raised as the nav's current
+        // tab is (`TabState::Open`).
+        let look = super::nav_tab::tab_look(super::nav_tab::TabState::open(self.is_open));
+        let fg_color = look.ink;
 
         if self.is_open {
             renderer.fill_quad(
@@ -269,7 +265,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer>
                     },
                     ..Default::default()
                 },
-                theme::accent_fill(),
+                look.fill,
             );
         }
 

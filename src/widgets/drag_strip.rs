@@ -26,7 +26,7 @@
 //! and a dragged child stays in the part of the strip that is on screen.
 
 use iced::{
-    Color, Element, Length, Padding, Pixels, Point, Rectangle, Size, Theme, Vector,
+    Element, Length, Padding, Pixels, Point, Rectangle, Size, Theme, Vector,
     advanced::{
         Shell,
         layout::{self, Layout},
@@ -258,20 +258,11 @@ pub(crate) struct DragStrip<'a, K, Message, Renderer = iced::Renderer> {
     width: Length,
     height: Length,
     align: Alignment,
-    backing: Option<Backing>,
     keys: Vec<K>,
     children: Vec<Element<'a, Message, Theme, Renderer>>,
     on_select: Box<dyn Fn(K) -> Message + 'a>,
     on_reorder: Box<dyn Fn(K, usize) -> Message + 'a>,
     on_cancel: Message,
-}
-
-/// The fill drawn under a lifted child ([`DragStrip::backing`]).
-#[derive(Debug, Clone, Copy)]
-struct Backing {
-    color: Color,
-    radius: iced::border::Radius,
-    inset: Padding,
 }
 
 impl<'a, K, Message, Renderer> DragStrip<'a, K, Message, Renderer>
@@ -296,7 +287,6 @@ where
             width: Length::Shrink,
             height: Length::Shrink,
             align: Alignment::Start,
-            backing: None,
             keys: Vec::new(),
             children: Vec::new(),
             on_select: Box::new(on_select),
@@ -323,22 +313,6 @@ where
     /// Cross-axis alignment of the children.
     pub(crate) fn align(mut self, align: Alignment) -> Self {
         self.align = align;
-        self
-    }
-
-    /// Fill drawn under a lifted child, `inset` from its bounds, for children
-    /// with no fill of their own: the labels they pass over would show through.
-    pub(crate) fn backing(
-        mut self,
-        color: Color,
-        radius: iced::border::Radius,
-        inset: impl Into<Padding>,
-    ) -> Self {
-        self.backing = Some(Backing {
-            color,
-            radius,
-            inset: inset.into(),
-        });
         self
     }
 
@@ -754,25 +728,14 @@ where
             });
         }
 
-        // The grabbed child draws over its neighbours, in its own layer. It
+        // The grabbed child draws over its neighbours, in its own layer, and
+        // covers the ones it passes with its own ground (give each child one, or
+        // their labels show through). It
         // gets the point it was grabbed at as its cursor, so it keeps its
         // hovered look.
         for (_, ((child, (layout, state)), offset)) in cells().filter(|(i, _)| *i == index) {
             renderer.with_layer(*viewport, |renderer| {
                 renderer.with_translation(axis.vector(*offset), |renderer| {
-                    if let Some(backing) = self.backing {
-                        renderer.fill_quad(
-                            renderer::Quad {
-                                bounds: layout.bounds().shrink(backing.inset),
-                                border: iced::Border {
-                                    radius: backing.radius,
-                                    ..Default::default()
-                                },
-                                ..Default::default()
-                            },
-                            backing.color,
-                        );
-                    }
                     child.draw(
                         state,
                         renderer,

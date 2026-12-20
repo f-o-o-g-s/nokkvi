@@ -753,7 +753,7 @@ mod tests {
         }
     }
 
-    /// `bg0_hard` ink on an accent fill (settings pills, active nav tabs, mode
+    /// `bg0_hard` ink on an accent fill (settings pills, mode
     /// toggles, key-caps) is the same pair as accent text on `bg0_hard`; pin
     /// it by name so the reason the fit exists stays on the page.
     #[test]

@@ -5,6 +5,7 @@ use iced::Color;
 use nokkvi_data::types::theme_file::VisualizerColors;
 
 use super::{is_light_mode, read_color};
+use crate::theme_config::ResolvedTheme;
 
 // ============================================================================
 // Background Colors
@@ -77,8 +78,9 @@ pub(crate) fn accent_border_light() -> Color {
     read_color(|t| t.accent_border_light)
 }
 
-/// Loud accent for a FILLED surface: active nav tab, active mode toggle,
-/// selected pill, progress fill, checked box, the now-playing row. Equal to
+/// Loud accent for a FILLED surface: active mode toggle, selected pill,
+/// progress fill, checked box, the now-playing row. (A nav's current tab is
+/// quieter: [`quiet_tab`].) Equal to
 /// `accent_bright()` on every theme; the dynamic accent moves it closer to the
 /// cover, because a fill only has to stand out from the chrome while
 /// `accent_bright()` must also read as text. Pair it with
@@ -255,6 +257,10 @@ pub(crate) fn accent_wash(base: Color, factor: f32) -> Color {
     blend_toward(base, accent(), factor)
 }
 
+/// Alpha `HoverOverlay` deposits its pigment at under the pointer: subtle on
+/// any ground. [`resolve_quiet_tab`] keeps its contrast floors under it.
+pub(crate) const HOVER_ALPHA: f32 = 0.10;
+
 /// Opaque pigment the hover/press overlay deposits over a NEUTRAL surface.
 ///
 /// `HoverOverlay` applies its own hover/press alpha on top, so the live
@@ -273,7 +279,8 @@ pub(crate) fn hover_tint() -> Color {
 }
 
 /// Hover/press pigment for a surface that is ALREADY filled with
-/// `accent_fill()` — active nav tabs and active player mode toggles.
+/// `accent_fill()`: an active player mode toggle, a lit chip. (A nav's current
+/// tab is no such surface: its [`QuietTab`] fill takes the plain wash.)
 ///
 /// Depositing the accent wash there is a near-no-op (accent over accent), so
 /// these surfaces get a CONTRASTING neutral pull instead: whichever of
@@ -355,15 +362,22 @@ pub(super) const LEGIBLE_TEXT_CONTRAST: f32 = 4.5;
 /// text in BOTH modes — it replaces the old light-only `darken_until_legible`,
 /// which could not lift a too-dark color on a dark theme.
 pub(super) fn legible_against(color: Color, reference: Color, floor: f32) -> Color {
-    if contrast_ratio(color, reference) >= floor {
+    push_until(color, legible_text_on(reference), |candidate| {
+        contrast_ratio(candidate, reference) >= floor
+    })
+}
+
+/// `color`, or its first blend toward `target` (in steps of 5%) that `clears`;
+/// a near-full blend where none does.
+fn push_until(color: Color, target: Color, clears: impl Fn(Color) -> bool) -> Color {
+    if clears(color) {
         return color;
     }
-    let target = legible_text_on(reference);
     let mut adjusted = color;
     let mut amount: f32 = 0.05;
     while amount < 0.99 {
         adjusted = blend_toward(color, target, amount);
-        if contrast_ratio(adjusted, reference) >= floor {
+        if clears(adjusted) {
             return adjusted;
         }
         amount += 0.05;
@@ -450,6 +464,88 @@ pub(super) fn selection_ring(accent_bright: Color, bg: Color) -> Color {
 #[inline]
 pub(crate) fn selection_ring_on(bg: Color) -> Color {
     selection_ring(accent_bright(), bg)
+}
+
+/// The colours of a navigation's cells (the top bar, the sidebar, a
+/// Navigation pane, a pane's own tabs): the current view's is a raised fill
+/// with a line of the accent along one edge, quieter than the playing row,
+/// which wears the accent as its whole fill.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct QuietTab {
+    /// The raised ground of the current cell, and of an open menu's button.
+    pub fill: Color,
+    /// The label or icon on `fill`.
+    pub ink: Color,
+    /// The accent line that marks the current cell.
+    pub line: Color,
+    /// The label or icon of any other cell, on the bar itself.
+    pub idle_ink: Color,
+}
+
+/// How far the current cell's fill stands off the bar, at least. In 17 of the 46
+/// shipped palettes `bg1` is closer than this (1.03:1 at the least), and in 11
+/// of those the labels are no help: `fg0` is no stronger than `fg2`. 1.15 is
+/// about Svalbard dark's own step, where the cell is found at a glance.
+pub(super) const RAISED_FILL_MIN_CONTRAST: f32 = 1.15;
+
+/// Resolve [`QuietTab`] for one palette (`light` picks the hover pigment, as
+/// [`hover_tint`] does). Every pair keeps its floor at rest and under the
+/// pointer, whose wash tints the ground and the line but not the glyphs over
+/// them:
+/// - the fill is `bg1`, off the bar by [`RAISED_FILL_MIN_CONTRAST`];
+/// - the inks read at [`LEGIBLE_TEXT_CONTRAST`]. The current one is `fg0`, or the
+///   idle ink where `fg0` is the fainter of the two (Kanagawa light), so the
+///   current label never looks the dimmer one;
+/// - the line shows at [`SELECTION_RING_MIN_CONTRAST`] on the fill and on the
+///   bar beside it. It starts from the fill shade, as every filled surface
+///   does: under a cover's accent that is the playing row's own colour, where
+///   the text shade beside it read as another one.
+pub(super) fn resolve_quiet_tab(t: &ResolvedTheme, light: bool) -> QuietTab {
+    let bar = t.bg0_hard;
+    let fill = push_until(t.bg1, legible_text_on(bar), |fill| {
+        contrast_ratio(fill, bar) >= RAISED_FILL_MIN_CONTRAST
+    });
+    let pigment = if light { t.accent } else { t.accent_bright };
+    let hovered = |color| blend_toward(color, pigment, HOVER_ALPHA);
+    let reads = |ink, ground, floor| {
+        contrast_ratio(ink, ground) >= floor && contrast_ratio(ink, hovered(ground)) >= floor
+    };
+
+    let idle_ink = push_until(t.fg2, legible_text_on(bar), |ink| {
+        reads(ink, bar, LEGIBLE_TEXT_CONTRAST)
+    });
+    let stronger = if contrast_ratio(t.fg0, bar) >= contrast_ratio(idle_ink, bar) {
+        t.fg0
+    } else {
+        idle_ink
+    };
+    let ink = push_until(stronger, legible_text_on(fill), |ink| {
+        reads(ink, fill, LEGIBLE_TEXT_CONTRAST)
+    });
+    let accent = t.roles.map_or(t.accent_bright, |roles| roles.accent_fill);
+    let line = push_until(accent, legible_text_on(fill), |line| {
+        [
+            (line, fill),
+            (line, bar),
+            (hovered(line), hovered(fill)),
+            (hovered(line), bar),
+        ]
+        .into_iter()
+        .all(|(line, ground)| contrast_ratio(line, ground) >= SELECTION_RING_MIN_CONTRAST)
+    });
+    QuietTab {
+        fill,
+        ink,
+        line,
+        idle_ink,
+    }
+}
+
+/// The live theme's [`QuietTab`].
+#[inline]
+pub(crate) fn quiet_tab() -> QuietTab {
+    let light = is_light_mode();
+    read_color(|t| resolve_quiet_tab(t, light))
 }
 
 /// Resolve the lyric active-line ink for the glyph-halo surface. The lyric

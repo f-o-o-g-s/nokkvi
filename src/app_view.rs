@@ -3192,6 +3192,7 @@ impl Nokkvi {
             tab_menu: nav_tab_menu_state(&self.open_menu),
             button_menu: nav_button_menu_state(&self.open_menu),
             nav_focus: self.nav_focus,
+            at_bottom: self.chrome_place(Chrome::NavBar).edge() == ChromeEdge::Bottom,
             editor_session_active: self.playlist_editor.is_some(),
             editor_active: matches!(self.current_view, View::PlaylistEditor),
             harbour_active: matches!(self.current_view, View::Harbour) && self.keyboard_has_list(),

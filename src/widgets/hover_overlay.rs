@@ -17,8 +17,7 @@ use iced::{
     time, window,
 };
 
-/// Alpha for the hover tint overlay (subtle on top of any background).
-const HOVER_ALPHA: f32 = 0.10;
+use crate::theme::HOVER_ALPHA;
 
 /// Alpha for the press tint overlay (stronger, tactile).
 const PRESS_ALPHA: f32 = 0.20;
@@ -51,7 +50,7 @@ pub(crate) struct HoverOverlay<W> {
     /// When within `FLASH_DURATION`, the widget shows the press animation.
     flash_at: Option<time::Instant>,
     /// `true` when the wrapped surface is already filled with `accent_fill()`
-    /// (active nav tab, active player mode toggle). Such surfaces use a
+    /// (an active player mode toggle, a lit chip). Such surfaces use a
     /// contrasting neutral hover pigment instead of the accent wash, which
     /// over an accent fill would be a near-no-op.
     on_accent_surface: bool,

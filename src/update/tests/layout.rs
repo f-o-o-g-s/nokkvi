@@ -2098,6 +2098,26 @@ fn pane_edge_point(app: &crate::Nokkvi, kind: PanelKind, edge: ChromeEdge) -> ic
     iced::Point::new(origin.x + region.center_x(), origin.y + y)
 }
 
+/// The current tab's line is on the edge that faces the content, so the bar
+/// asks where it is drawn: along a bottom edge its content is above it.
+#[test]
+fn the_top_bar_knows_when_its_content_is_above_it() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    for (spec, at_bottom) in [
+        ("row(50, main, queue)", false),
+        ("row(50, over(main, nav), queue)", false),
+        ("row(50, under(main, nav), queue)", true),
+        ("under(row(50, main, queue), nav)", true),
+    ] {
+        let app = app_with_layout(View::Albums, spec);
+        assert_eq!(app.nav_bar_view_data(800.0).at_bottom, at_bottom, "{spec}");
+    }
+    // Settings opens over the panes and the bar goes home with them.
+    let mut app = app_with_layout(View::Albums, "row(50, under(main, nav), queue)");
+    app.current_view = View::Settings;
+    assert!(!app.nav_bar_view_data(800.0).at_bottom);
+}
+
 #[test]
 fn the_bars_start_where_they_always_were() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
