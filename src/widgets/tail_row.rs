@@ -84,6 +84,9 @@ struct State {
     /// Whether something in the middle holds the keyboard focus, as of the
     /// last event. A change relays the row out.
     middle_focused: bool,
+    /// On a row that keeps its parts at its end, the widest the whole tail
+    /// has been since its middle came into use; 0 while the middle rests.
+    tail_held: f32,
     /// The parts the last layout left out.
     lead_hidden: bool,
     tail: TailForm,
@@ -205,6 +208,15 @@ fn at_end(split: Split, taken: f32, keep: f32) -> (f32, f32, f32) {
     (spare, split.middle_x + spare, width)
 }
 
+/// The width the whole tail takes in a row whose parts keep to its end
+/// ([`TailRow::at_end`]) as `natural` wide: while the middle is in use
+/// (`holding`) the widest it has been since the use began (`held`), so a count
+/// that narrows as a search is typed moves neither the tools nor the field
+/// being typed in. At rest its own width.
+fn held_tail(natural: f32, held: f32, holding: bool) -> f32 {
+    if holding { natural.max(held) } else { natural }
+}
+
 /// The width a resting middle is laid out at in the `room` the row leaves it.
 /// Under `min_middle` it cannot show itself whole (the search field's hover
 /// would cut its placeholder mid-word), so it keeps to its `idle` width, the
@@ -320,9 +332,15 @@ where
         };
 
         let lead = tree.children[LEAD].size.width;
-        let tail = tree.children[TAIL].size.width;
         let focused = tree.state.downcast_ref::<State>().middle_focused;
         let in_use = self.yielding.filter(|yielding| yielding.filled || focused);
+        let tail = {
+            let state = tree.state.downcast_mut::<State>();
+            let holding = self.ending.is_some() && in_use.is_some();
+            let tail = held_tail(tree.children[TAIL].size.width, state.tail_held, holding);
+            state.tail_held = if holding { tail } else { 0.0 };
+            tail
+        };
         // A resting middle that takes the lead's room once it is used needs
         // only its idle width for the tail to stay.
         let floor = match (self.yielding, in_use) {
@@ -380,11 +398,13 @@ where
         let centred = |child: &Tree| (height - child.size.height) / 2.0;
         // A part left out keeps its natural layout: it is neither drawn nor
         // reached. The tail's state is whole when it comes back; the lead
-        // starts over (below). Both of the tail's forms end at the row's end.
+        // starts over (below). Both of the tail's forms end at the row's end,
+        // a held one too: its spare room is before it.
         tree.children[LEAD].translation = Vector::new(lead_x, centred(&tree.children[LEAD]));
         tree.children[MIDDLE].translation = Vector::new(middle_x, centred(&tree.children[MIDDLE]));
         for form in tree.children.iter_mut().skip(TAIL) {
-            form.translation = Vector::new(tail_x, centred(form));
+            let x = tail_x.max(max.width - form.size.width);
+            form.translation = Vector::new(x, centred(form));
         }
         let state = tree.state.downcast_mut::<State>();
         let lead_left = !lead_shows && !state.lead_hidden;
@@ -544,7 +564,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{Split, TailForm, at_end, resting_width, split};
+    use super::{Split, TailForm, at_end, held_tail, resting_width, split};
 
     /// A row with the lead on show.
     fn led(middle_x: f32, middle: f32, tail: TailForm, tail_x: f32) -> Split {
@@ -600,6 +620,28 @@ mod tests {
         // A lead wider than the row starts at its edge.
         let over = split(180.0, 200.0, 150.0, None, 36.0, None);
         assert_eq!(at_end(over, 36.0, 0.0), (0.0, 200.0, 0.0));
+    }
+
+    #[test]
+    fn a_count_narrowing_under_a_search_in_use_moves_no_part() {
+        // "9 · 12h 20m" became "0 albums" with a letter typed: the field and
+        // the tools before it moved 20 px right under the caret.
+        let held = held_tail(96.0, 0.0, true);
+        assert_eq!(held, 96.0);
+        let held = held_tail(76.0, held, true);
+        assert_eq!(held, 96.0);
+        // A wider count still takes its room.
+        assert_eq!(held_tail(120.0, held, true), 120.0);
+        // At rest the count is its own width again.
+        assert_eq!(held_tail(76.0, held, false), 76.0);
+        // So the middle's end stays where it was: at the end of the row,
+        // less the held tail.
+        let typed = split(600.0, 200.0, held, None, 36.0, Some(160.0));
+        let before = split(600.0, 200.0, 96.0, None, 36.0, Some(160.0));
+        assert_eq!(
+            at_end(typed, 240.0, 40.0).1 + at_end(typed, 240.0, 40.0).2,
+            at_end(before, 240.0, 40.0).1 + at_end(before, 240.0, 40.0).2
+        );
     }
 
     #[test]
