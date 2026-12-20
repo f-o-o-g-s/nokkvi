@@ -172,7 +172,49 @@ pub(crate) struct ViewHeaderConfig<'a, V, Message> {
     /// the one toolbar that carries it (`Nokkvi::library_picker`). It is past
     /// the count and gives no room up: a filter that is on stays marked.
     pub library_picker: Option<LibraryCell<Message>>,
+    /// The "more" button a toolbar on a line it shares with the tabs folds its
+    /// buttons into where they have no room; `None` for a toolbar that is
+    /// never on one (Similar's).
+    pub more: Option<MoreMenu<'a, Message>>,
 }
+
+/// The "more" button of a toolbar on a shared line: what opens and closes it,
+/// and its bounds while its menu is open.
+pub(crate) struct MoreMenu<'a, Message> {
+    pub on_open_change: Box<dyn Fn(Option<iced::Rectangle>) -> Message + 'a>,
+    pub open_at: Option<iced::Rectangle>,
+}
+
+impl<'a, Message: 'a> MoreMenu<'a, Message> {
+    /// `view`'s, through its page's `SetOpenMenu`.
+    pub(crate) fn of(
+        view: crate::View,
+        on_set_open_menu: fn(Option<crate::app_message::OpenMenu>) -> Message,
+        open_at: Option<iced::Rectangle>,
+    ) -> Self {
+        Self {
+            on_open_change: Box::new(move |bounds| {
+                on_set_open_menu(bounds.map(|trigger_bounds| {
+                    crate::app_message::OpenMenu::ToolbarMore {
+                        view,
+                        trigger_bounds,
+                    }
+                }))
+            }),
+            open_at,
+        }
+    }
+}
+
+/// The "more" button's icon and name.
+const MORE_ICON: &str = "assets/icons/ellipsis-vertical.svg";
+const MORE_LABEL: &str = "More";
+/// How much larger than the other buttons' glyphs the "more" dots are (px).
+const MORE_ICON_GROWTH: f32 = 4.0;
+/// The glyph the sort control shows in place of its name on a folded line:
+/// the arrows of a sort, not the funnel of a filter (the design judge read
+/// that one as a filter beside the search).
+const SORT_GLYPH: &str = "assets/icons/arrow-down-up.svg";
 
 impl<V, Message> ViewHeaderConfig<'_, V, Message> {
     /// Width the library picker takes with its divider; zero where this
@@ -345,7 +387,7 @@ impl ToolbarRoom {
     }
 
     /// The width the search field keeps while it rests here.
-    const fn resting_search(self) -> f32 {
+    pub(crate) const fn resting_search(self) -> f32 {
         if self.on_line() {
             LINE_SEARCH_IDLE_W
         } else {
@@ -367,6 +409,9 @@ impl ToolbarRoom {
         IconCell {
             width: self.cell_width,
             height: self.height,
+            // On the line the tabs are above nothing but the window's edge:
+            // a tip over a button would cover them.
+            tip_below: self.on_line(),
             ..look
         }
     }
@@ -380,6 +425,19 @@ pub(crate) struct IconCell {
     pub width: f32,
     pub height: f32,
     pub ink: iced::Color,
+    /// Whether the button's tooltip hangs under it rather than over it.
+    pub tip_below: bool,
+}
+
+impl IconCell {
+    /// Where the button's tooltip goes.
+    pub(crate) fn tip(self) -> iced::widget::tooltip::Position {
+        if self.tip_below {
+            iced::widget::tooltip::Position::Bottom
+        } else {
+            iced::widget::tooltip::Position::Top
+        }
+    }
 }
 
 impl IconCell {
@@ -391,6 +449,7 @@ impl IconCell {
             width: ICON_CELL_WIDTH,
             height: HEADER_HEIGHT,
             ink: theme::fg0(),
+            tip_below: false,
         }
     }
 }
@@ -422,6 +481,9 @@ pub(crate) struct HeaderIdentity<'a, Message> {
     /// the Count strip keeps its count.
     pub hide_count: bool,
     pub below: Option<Element<'a, Message>>,
+    /// The cell's narrowest form (its cover alone), which a toolbar on a
+    /// shared line keeps before it folds its buttons away.
+    pub least_width: f32,
 }
 
 /// ViewHeader component - horizontal bar with view selector, sort, search, and count
@@ -457,6 +519,12 @@ pub(crate) fn view_header_with_identity<
     identity: Option<HeaderIdentity<'a, Message>>,
 ) -> Element<'a, Message> {
     let count_strip = CountStripParts::new(&config);
+    let folded = line_folds(
+        &config,
+        identity
+            .as_ref()
+            .map_or(0.0, |identity| identity.least_width),
+    );
     let ViewHeaderConfig {
         room,
         current_view,
@@ -479,6 +547,7 @@ pub(crate) fn view_header_with_identity<
         total_duration_secs: _,
         sort_placeholder,
         library_picker,
+        more,
     } = config;
 
     // Compact style: the one-line strip is the toolbar itself, at one height
@@ -502,6 +571,7 @@ pub(crate) fn view_header_with_identity<
                 library_picker,
                 count: count_strip.count,
                 count_alone: count_strip.count_alone,
+                folded: folded.then_some(more).flatten(),
             },
             identity,
         );
@@ -1003,6 +1073,9 @@ struct CompactParts<'a, V, Message> {
     count: String,
     /// The count without the duration, when `count` carries one.
     count_alone: Option<String>,
+    /// On a shared line with no room for the buttons: the "more" button they
+    /// fold into, and the sort shows its glyph for its name.
+    folded: Option<MoreMenu<'a, Message>>,
 }
 
 /// The Compact toolbar: the Count strip's look with every control live in
@@ -1030,6 +1103,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
         library_picker,
         count,
         count_alone,
+        folded,
     } = parts;
 
     let strip_text = |s: String| {
@@ -1046,11 +1120,17 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
         .height(Length::Fill)
     };
 
+    let glyph_only = folded.is_some();
     let sort: Element<'a, Message> = if view_options.is_empty() {
-        // Static label (Similar's "similar to: …", Harbour).
-        strip_text(current_view.to_string())
-            .width(Length::Fit.max(300.0))
-            .boxed()
+        // Static label (Similar's "similar to: …", Harbour), which a folded
+        // line has no room for.
+        if folded.is_some() {
+            iced::widget::Space::new().boxed()
+        } else {
+            strip_text(current_view.to_string())
+                .width(Length::Fit.max(300.0))
+                .boxed()
+        }
     } else {
         // The name the control shows, measured so the control can hug it.
         let shown = match sort_placeholder {
@@ -1092,9 +1172,17 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
                 status,
                 pick_list::Status::Hovered | pick_list::Status::Opened { .. }
             );
+            // Folded, the glyph drawn over the control is its face.
+            let ink = if glyph_only {
+                iced::Color::TRANSPARENT
+            } else if lit {
+                theme::fg0()
+            } else {
+                theme::fg2()
+            };
             pick_list::Style {
-                text_color: if lit { theme::fg0() } else { theme::fg2() },
-                placeholder_color: if lit { theme::fg0() } else { theme::fg2() },
+                text_color: ink,
+                placeholder_color: ink,
                 handle_color: theme::fg4(),
                 // No outline: the control is as wide as its widest mode, and
                 // `HugLabel` shows only the part under the name, so a box
@@ -1109,19 +1197,50 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
             }
         })
         .menu_style(sort_menu_style);
-        container(crate::widgets::hug_label::HugLabel::new(
-            measure.boxed(),
-            picker.boxed(),
-            COMPACT_SORT_INSET,
-            room.sort_trail(),
-        ))
-        .padding(iced::Padding {
-            left: room.sort_lead(),
-            ..iced::Padding::ZERO
-        })
-        .height(Length::Fill)
-        .align_y(Alignment::Center)
-        .boxed()
+        if glyph_only {
+            // One button's cell, its glyph over the control: the menu still
+            // opens under it, as wide as the widest mode.
+            let cell = room.icon_cell();
+            let glyph = container(
+                crate::embedded_svg::svg_widget(SORT_GLYPH)
+                    .width(Length::Fixed(cell.icon))
+                    .height(Length::Fixed(cell.icon))
+                    .style(move |_theme, _status| iced::widget::svg::Style {
+                        color: Some(cell.ink),
+                    }),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center);
+            let control = crate::widgets::hug_label::HugLabel::new(
+                iced::widget::Space::new()
+                    .width(Length::Fixed(cell.width))
+                    .height(Length::Fixed(0.0))
+                    .boxed(),
+                picker.boxed(),
+                0.0,
+                0.0,
+            );
+            container(iced::widget::stack![control, glyph])
+                .height(Length::Fill)
+                .align_y(Alignment::Center)
+                .boxed()
+        } else {
+            container(crate::widgets::hug_label::HugLabel::new(
+                measure.boxed(),
+                picker.boxed(),
+                COMPACT_SORT_INSET,
+                room.sort_trail(),
+            ))
+            .padding(iced::Padding {
+                left: room.sort_lead(),
+                ..iced::Padding::ZERO
+            })
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
+            .boxed()
+        }
     };
 
     // The controls, at their natural width.
@@ -1141,8 +1260,13 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
         None => (iced::widget::Space::new().boxed(), None),
     };
     controls = controls.push(lead_slot).push(sort);
-    for cell in header_button_cells(buttons, sort_ascending, room) {
-        controls = controls.push(cell);
+    match folded {
+        Some(more) => controls = controls.push(more_cell(more, buttons, sort_ascending, room)),
+        None => {
+            for cell in header_button_cells(buttons, sort_ascending, room) {
+                controls = controls.push(cell);
+            }
+        }
     }
     // The search field takes what the controls leave. On a strip too narrow
     // for it and the count, the count is what goes (`TailRow`), its duration
@@ -1181,8 +1305,20 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
             count.boxed()
         }
     };
-    let mut strip_row =
-        crate::widgets::tail_row::TailRow::new(controls.boxed(), search, tail(count), search_min);
+    // A line folded into "more" has lost its count already (it goes before
+    // the tools do), so the room the fold frees never brings it back: what
+    // leaves a narrowing line stays gone.
+    let (count, count_alone) = if glyph_only {
+        (None, None)
+    } else {
+        (Some(count), count_alone)
+    };
+    let mut strip_row = crate::widgets::tail_row::TailRow::new(
+        controls.boxed(),
+        search,
+        count.map_or_else(|| iced::widget::Space::new().boxed(), tail),
+        search_min,
+    );
     if let Some(count_alone) = count_alone {
         strip_row = strip_row.short_tail(tail(count_alone));
     }
@@ -1261,6 +1397,57 @@ const HINT_SPACING: f32 = 7.0;
 /// Text size of the Count strip and the Compact toolbar.
 const STRIP_TEXT_SIZE: f32 = 11.0;
 
+/// The most buttons any view's toolbar has (the Queue's and the Playlists'
+/// six), counted into [`line_tools_reserve`]. A test holds it to the views.
+pub(crate) const LINE_TOOL_CELLS: usize = 6;
+
+/// The room a line shared with the tabs keeps for the tools before the tabs
+/// give up their labels: the widest sort name in the current font, the most
+/// buttons any view has, a resting search, a five-digit count and the least
+/// open stretch. Fixed, so nothing about a view, its list or the server moves
+/// the tabs: the playlist's name and the count's duration give way first.
+pub(crate) fn line_tools_reserve(room: ToolbarRoom) -> f32 {
+    use nokkvi_data::types::queue_sort_mode::QueueSortMode;
+    let sort = SortMode::all()
+        .map(|mode| strip_text_width(&mode.to_string()))
+        .chain(
+            QueueSortMode::all()
+                .iter()
+                .map(|mode| strip_text_width(&mode.to_string())),
+        )
+        .chain([strip_text_width(QUEUE_UNSORTED)])
+        .fold(0.0, f32::max);
+    sort + sort_pad(room)
+        + LINE_TOOL_CELLS as f32 * room.cell_width
+        + room.resting_search()
+        + strip_text_width("88888")
+        + 2.0 * room.text_pad()
+        + 1.0
+        + room.open_stretch().1
+}
+
+/// The least room the tools keep on a line in the tabs' icon form, which the
+/// name slot gives way for: the sort and the "more" button as a cell each, a
+/// resting search and the least open stretch.
+pub(crate) fn line_tools_least(room: ToolbarRoom) -> f32 {
+    2.0 * room.cell_width + room.resting_search() + room.open_stretch().1
+}
+
+/// How much more than at rest a search in use needs on a line shared with the
+/// tabs before the tools give way to it: a name fitted beside the tools gives
+/// up that much while the search lasts, so the tools keep their places and
+/// the field grows into the open stretch. Zero off the line.
+pub(crate) fn line_search_growth(room: ToolbarRoom) -> f32 {
+    if room.on_line() {
+        COMPACT_SEARCH_ROOMY_W - room.resting_search()
+    } else {
+        0.0
+    }
+}
+
+/// The queue's sort placeholder while no sort is applied.
+const QUEUE_UNSORTED: &str = "Unsorted";
+
 /// Width of `s` drawn in the strips' text face.
 fn strip_text_width(s: &str) -> f32 {
     use crate::widgets::text_measure::{TextFace, text_width};
@@ -1284,11 +1471,21 @@ pub(crate) struct StripWidths {
 pub(crate) fn strip_widths<V: std::fmt::Display, Message>(
     config: &ViewHeaderConfig<'_, V, Message>,
 ) -> StripWidths {
+    strip_widths_beside(config, 0.0)
+}
+
+/// [`strip_widths`] beside a merged identity whose narrowest form is
+/// `lead_least` wide: on a shared line too narrow for the buttons they fold
+/// into "more" ([`line_folds`]), and the identity is fitted beside that.
+pub(crate) fn strip_widths_beside<V: std::fmt::Display, Message>(
+    config: &ViewHeaderConfig<'_, V, Message>,
+    lead_least: f32,
+) -> StripWidths {
     let parts = CountStripParts::new(config);
     let text_w = |s: &str| strip_text_width(s) + 2.0 * config.room.text_pad();
     let compact = config.room.compact;
     let cells = if compact {
-        compact_cells_width(config)
+        compact_cells_width(config, line_folds(config, lead_least))
     } else {
         let hints = parts.hints.len() as f32;
         let hints_w = (hints * HINT_ICON_SIZE + (hints - 1.0) * HINT_SPACING).max(0.0);
@@ -1313,23 +1510,111 @@ const fn sort_pad(room: ToolbarRoom) -> f32 {
 /// Width the Compact toolbar's own cells take for `config`: the sort name in
 /// its dropdown, one cell per button, the search field at rest (its
 /// magnifier: a search in use takes the controls' room), and the library
-/// picker.
+/// picker. `folded`: the sort's glyph and the "more" button in their place.
 fn compact_cells_width<V: std::fmt::Display, Message>(
     config: &ViewHeaderConfig<'_, V, Message>,
+    folded: bool,
 ) -> f32 {
-    let sort = match config.sort_placeholder {
-        Some(placeholder) => strip_text_width(placeholder),
-        None => strip_text_width(&config.current_view.to_string()),
+    let room = config.room;
+    let controls = if folded {
+        let sort = if config.view_options.is_empty() {
+            0.0
+        } else {
+            room.cell_width
+        };
+        sort + room.cell_width
+    } else {
+        let sort = match config.sort_placeholder {
+            Some(placeholder) => strip_text_width(placeholder),
+            None => strip_text_width(&config.current_view.to_string()),
+        };
+        sort + sort_pad(room) + config.buttons.len() as f32 * room.cell_width
     };
     let search = if config.show_search {
-        config.room.resting_search()
+        room.resting_search()
     } else {
         0.0
     };
-    sort + sort_pad(config.room)
-        + config.buttons.len() as f32 * config.room.cell_width
-        + search
-        + config.library_picker_width()
+    controls + search + config.library_picker_width()
+}
+
+/// Whether a toolbar on a line it shares with the tabs folds its buttons into
+/// the "more" button: they, the sort's name and a lead `lead_least` wide (the
+/// playlist's cover alone) would leave less than the least open stretch. The
+/// count does not enter it: it gave way before. A search in use does not
+/// either (it takes the controls' room while it lasts), so a focus never
+/// folds or unfolds them.
+pub(crate) fn line_folds<V: std::fmt::Display, Message>(
+    config: &ViewHeaderConfig<'_, V, Message>,
+    lead_least: f32,
+) -> bool {
+    let room = config.room;
+    room.on_line()
+        && config.more.is_some()
+        && !config.buttons.is_empty()
+        && room.width < lead_least + compact_cells_width(config, false) + room.open_stretch().1
+}
+
+/// The "more" button's cell: three dots are the lightest glyph on the line,
+/// and the button holds several tools, so they are drawn larger and in the
+/// text's ink rather than the other buttons' dimmer one.
+fn more_cell_look(cell: IconCell) -> IconCell {
+    IconCell {
+        icon: cell.icon + MORE_ICON_GROWTH,
+        ink: theme::fg1(),
+        ..cell
+    }
+}
+
+/// The "more" button with `buttons` as its rows, in their order. A button that
+/// opens a menu of its own is a row that opens that menu at the "more"
+/// button, and its menu is mounted here with no button of its own.
+fn more_cell<'a, Message: Clone + 'a>(
+    more: MoreMenu<'a, Message>,
+    buttons: Vec<HeaderButton<'a, Message>>,
+    sort_ascending: bool,
+    room: ToolbarRoom,
+) -> Element<'a, Message> {
+    let MoreMenu {
+        on_open_change,
+        open_at,
+    } = more;
+    // A row's message is built now; the bounds a menu row opens its menu at
+    // are this button's, known while this menu is open.
+    let at = open_at.unwrap_or_default();
+    let mut rows = Vec::with_capacity(buttons.len());
+    let mut menus = Vec::new();
+    for button in buttons {
+        let face = button.face(sort_ascending);
+        let message = match button {
+            HeaderButton::SortToggle(message)
+            | HeaderButton::Refresh(message)
+            | HeaderButton::CenterOnPlaying(message)
+            | HeaderButton::Add(_, message)
+            | HeaderButton::Trawl(message)
+            | HeaderButton::DefaultPlaylist(_, message) => message,
+            HeaderButton::Menu(menu) => {
+                let message = (menu.on_open_change)(Some(at));
+                menus.push(menu.unbuttoned().boxed());
+                message
+            }
+        };
+        rows.push((message, face.icon, face.label, ""));
+    }
+    let more = HeaderMenu {
+        icon: MORE_ICON,
+        label: MORE_LABEL,
+        rows: super::checkbox_dropdown::MenuRows::Actions(rows),
+        on_open_change,
+        open_at,
+    }
+    .button(more_cell_look(room.icon_cell()));
+    iced::widget::Row::<Element<'a, Message>>::new()
+        .push(more.boxed())
+        .extend(menus)
+        .height(Length::Fill)
+        .align_y(Alignment::Center)
+        .boxed()
 }
 
 /// The Count strip's text and hints, read from the config before
@@ -1571,7 +1856,7 @@ fn header_icon_cell<'a, Message: Clone + 'a>(
                 .font(theme::ui_font()),
         )
         .padding(4),
-        tooltip::Position::Top,
+        cell.tip(),
     )
     .gap(4)
     .style(theme::container_tooltip)
@@ -1661,6 +1946,7 @@ mod tests {
             total_duration_secs: None,
             sort_placeholder: None,
             library_picker,
+            more: None,
         };
         let identity = HeaderIdentity {
             cell: iced::widget::text("Best Phonk").boxed(),
@@ -1671,6 +1957,7 @@ mod tests {
             }],
             hide_count,
             below: None,
+            least_width: 0.0,
         };
         view_header_with_identity(config, Some(identity))
     }
@@ -1820,12 +2107,14 @@ mod tests {
             library_picker,
             count: "59 songs".to_string(),
             count_alone: None,
+            folded: None,
         };
         let identity = identity.then(|| HeaderIdentity {
             cell: iced::widget::text("Best Phonk").boxed(),
             actions: Vec::new(),
             hide_count: false,
             below: None,
+            least_width: 0.0,
         });
         compact_toolbar(parts, identity)
     }
@@ -1923,10 +2212,13 @@ mod tests {
         }
         let cells = |room| {
             let buttons = vec![HeaderButton::SortToggle("sort".to_string())];
-            compact_cells_width(&ViewHeaderConfig {
-                room,
-                ..song_config(buttons, true)
-            })
+            compact_cells_width(
+                &ViewHeaderConfig {
+                    room,
+                    ..song_config(buttons, true)
+                },
+                false,
+            )
         };
         let around = |room: ToolbarRoom| sort_pad(room) + room.cell_width + room.resting_search();
         let wider = around(line) - around(compact_room());
@@ -1960,6 +2252,7 @@ mod tests {
             total_duration_secs: None,
             sort_placeholder: None,
             library_picker: None,
+            more: None,
         }
     }
 
@@ -2004,18 +2297,21 @@ mod tests {
     #[test]
     fn the_compact_toolbar_counts_every_button_and_the_search_field() {
         let config = song_config;
-        let bare = compact_cells_width(&config(Vec::new(), false));
-        let two = compact_cells_width(&config(
-            vec![
-                HeaderButton::SortToggle("sort".to_string()),
-                HeaderButton::Menu(columns_menu()),
-            ],
+        let bare = compact_cells_width(&config(Vec::new(), false), false);
+        let two = compact_cells_width(
+            &config(
+                vec![
+                    HeaderButton::SortToggle("sort".to_string()),
+                    HeaderButton::Menu(columns_menu()),
+                ],
+                false,
+            ),
             false,
-        ));
+        );
         assert!((two - bare - 2.0 * COMPACT_CELL_WIDTH).abs() < 0.01);
         // At rest the field is its magnifier; in use it takes the controls'
         // room, so nothing is fitted around a wider one.
-        let searching = compact_cells_width(&config(Vec::new(), true));
+        let searching = compact_cells_width(&config(Vec::new(), true), false);
         assert!((searching - bare - COMPACT_SEARCH_IDLE_W).abs() < 0.01);
     }
 
@@ -2026,9 +2322,9 @@ mod tests {
             config.library_picker = Some(library_cell(active));
             config
         };
-        let bare = compact_cells_width(&song_config(Vec::new(), false));
-        let all = compact_cells_width(&with_picker(2));
-        let one = compact_cells_width(&with_picker(1));
+        let bare = compact_cells_width(&song_config(Vec::new(), false), false);
+        let all = compact_cells_width(&with_picker(2), false);
+        let one = compact_cells_width(&with_picker(1), false);
         assert!(all > bare + COMPACT_CELL_WIDTH, "its cell and its divider");
         assert!(one > all, "the count of a filter widens it");
 
@@ -2059,7 +2355,7 @@ mod tests {
             current_view: "iiiii",
             ..song_config(Vec::new(), true)
         };
-        assert!(compact_cells_width(&wide) > compact_cells_width(&narrow));
+        assert!(compact_cells_width(&wide, false) > compact_cells_width(&narrow, false));
         // The Count strip (Full style) reads the same face.
         assert!(!theme::is_toolbar_compact(), "Full is the default");
         assert!(strip_widths(&wide).cells > strip_widths(&narrow).cells);

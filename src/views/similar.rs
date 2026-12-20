@@ -326,6 +326,7 @@ impl SimilarPage {
             total_duration_secs: None,
             sort_placeholder: None,
             // Only ever beside the queue, whose toolbar has it.
+            more: None,
             library_picker: None,
         });
 

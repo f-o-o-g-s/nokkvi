@@ -1680,6 +1680,11 @@ impl HarbourPage {
             on_dropdown_close: None,
             total_duration_secs: None,
             sort_placeholder: None,
+            more: Some(crate::widgets::view_header::MoreMenu::of(
+                crate::View::Harbour,
+                HarbourMessage::SetOpenMenu,
+                data.base.more_at,
+            )),
             library_picker: data
                 .base
                 .library_picker

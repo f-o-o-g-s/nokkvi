@@ -1078,9 +1078,7 @@ impl Nokkvi {
         // breakpoints), so the artwork column beside them runs the window's
         // full height.
         let top_chrome: Option<Element<'_, Message>> = if crate::theme::is_top_nav() {
-            let nav_width = lowered_bar_width
-                .or_else(|| self.chrome_pane_width(Chrome::NavBar))
-                .unwrap_or(self.window.width);
+            let nav_width = self.nav_bar_width();
             let line = self.nav_line();
             Some(
                 iced::widget::Column::new()
@@ -3083,7 +3081,8 @@ impl Nokkvi {
             view_header::ToolbarRoom,
         };
 
-        let parts = NavLineParts::new(&self.nav_bar_view_data(width));
+        let data = self.nav_bar_view_data(width);
+        let parts = NavLineParts::new(&data, self.line_form_at(&data, width));
         let room = ToolbarRoom::line(parts.tools_width(width), line_inner_height());
         let tools = match line {
             NavLine::Shared(view) => self.page_toolbar(view, room).map(|tools| {
@@ -3176,6 +3175,7 @@ impl Nokkvi {
                 && (shared.is_some() || self.keyboard_has_list()),
             keys_elsewhere,
             no_view_shown: shared.is_none() && !self.keyboard_has_list(),
+            search_in_use: shared.is_some_and(|view| self.search_in_use(view)),
             track_title,
             track_artist,
             track_album,

@@ -351,6 +351,11 @@ impl PlaylistsPage {
                 crate::widgets::SlotListPageMessage::ToolbarDropdownToggled(false),
             )),
             sort_placeholder: None,
+            more: Some(crate::widgets::view_header::MoreMenu::of(
+                crate::View::Playlists,
+                PlaylistsMessage::SetOpenMenu,
+                data.base.more_at,
+            )),
             library_picker: data
                 .base
                 .library_picker

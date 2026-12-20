@@ -75,3 +75,40 @@ fn window_resized_closes_open_menu() {
         "resizing the window invalidates anchored overlays — close them"
     );
 }
+
+/// A row of a toolbar's "more" menu that opens a menu of its own (the
+/// columns, the server sync) opens it at the "more" button, and the "more"
+/// menu's own close, sent right after the row's message, does not close it.
+/// Any later close does, and an ordinary row closes the "more" menu.
+#[test]
+fn a_more_row_hands_its_menu_over() {
+    use crate::app_message::OpenMenu;
+
+    let mut app = test_app();
+    let at = iced::Rectangle::new(iced::Point::new(500.0, 0.0), iced::Size::new(28.0, 37.0));
+    let more = OpenMenu::ToolbarMore {
+        view: View::Albums,
+        trigger_bounds: at,
+    };
+    let columns = OpenMenu::CheckboxDropdown {
+        view: View::Albums,
+        trigger_bounds: at,
+    };
+    let _ = app.handle_set_open_menu(Some(more.clone()));
+    let _ = app.handle_set_open_menu(Some(columns.clone()));
+    let _ = app.handle_set_open_menu(None);
+    assert_eq!(app.open_menu, Some(columns), "the row's menu stays open");
+    let _ = app.handle_set_open_menu(None);
+    assert_eq!(app.open_menu, None, "and closes like any menu");
+
+    // A row that runs a command: its message, then the close.
+    let _ = app.handle_set_open_menu(Some(more.clone()));
+    let _ = app.handle_set_open_menu(None);
+    assert_eq!(app.open_menu, None);
+
+    // A menu opened elsewhere while "more" is up is no hand-over.
+    let _ = app.handle_set_open_menu(Some(more));
+    let _ = app.handle_set_open_menu(Some(OpenMenu::Hamburger));
+    let _ = app.handle_set_open_menu(None);
+    assert_eq!(app.open_menu, None);
+}

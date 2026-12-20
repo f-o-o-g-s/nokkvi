@@ -90,6 +90,11 @@ impl SongsPage {
             )),
             total_duration_secs: data.duration_secs,
             sort_placeholder: None,
+            more: Some(crate::widgets::view_header::MoreMenu::of(
+                crate::View::Songs,
+                SongsMessage::SetOpenMenu,
+                data.more_at,
+            )),
             library_picker: data
                 .library_picker
                 .map(|picker| picker.opening(SongsMessage::SetOpenMenu)),

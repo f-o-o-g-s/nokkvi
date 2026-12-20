@@ -36,4 +36,10 @@ pub struct ToolbarData {
     /// The library picker, on the one toolbar that carries it
     /// (`Nokkvi::library_picker`).
     pub library_picker: Option<LibraryPicker>,
+    /// The "more" button's bounds while its menu is open (a toolbar on a line
+    /// it shares with the tabs, folded).
+    pub more_at: Option<Rectangle>,
+    /// Whether the search holds a query or the keyboard: on a shared line the
+    /// playlist's name gives it room.
+    pub search_in_use: bool,
 }

@@ -566,6 +566,9 @@ pub(crate) struct NavBarViewData {
     /// pane shows the view the keyboard is on (a layout without a main
     /// pane), so no tab is lit.
     pub no_view_shown: bool,
+    /// Whether the search of the toolbar on the line is in use (it holds a
+    /// query or the keyboard): it takes the name slot's room (One Strip).
+    pub search_in_use: bool,
     pub track_title: String,
     pub track_artist: String,
     pub track_album: String,
@@ -1168,6 +1171,8 @@ pub(crate) fn tab_with_menu(
 #[derive(Debug, Clone, Copy)]
 struct TabCells {
     width: TabWidth,
+    /// What a cell shows: the setting, or on a narrow line the icons alone.
+    display: NavDisplayMode,
     text_size: f32,
     /// Padding beside what a cell shows (px, each side).
     padding_x: u16,
@@ -1199,7 +1204,7 @@ fn nav_tab(
     on_press: Option<NavBarMessage>,
 ) -> Element<'static, NavBarMessage> {
     let is_rounded = theme::is_rounded_mode();
-    let display_mode = theme::nav_display_mode();
+    let display_mode = cells.display;
     let mark = tab_content_width(label, display_mode, cells.text_size);
     let tab_width = match cells.width {
         TabWidth::Share => Length::FillPortion(1),
@@ -1467,11 +1472,186 @@ impl NavBarViewData {
 const LINE_TAB_TEXT: f32 = 11.0;
 /// A tab's padding on that line (px, each side).
 const LINE_TAB_PAD: u16 = 11;
+/// An icon tab's padding on that line (px, each side): seven 28 px cells,
+/// the least a target is wide (the research), so the owner's 566 px window
+/// keeps the name slot beside the playlist's menu, search and "more".
+const LINE_ICON_PAD: u16 = 7;
+
+/// What the tabs on a line shared with a list's toolbar are drawn as. One
+/// answer for every view: the line's width, the font, the scale, the display
+/// mode and the shown tabs decide it ([`plan_line_form`]), so a tab click
+/// never moves a tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum LineForm {
+    /// Each tab hugs its label (and its icon under Text + Icons). Never under
+    /// Icons Only, which has no labels.
+    #[default]
+    Labels,
+    /// Equal icon cells, then one slot naming the view the line belongs to,
+    /// as wide as the widest name: the tabs keep their places, whichever is
+    /// current.
+    Icons,
+    /// The icon cells alone: too narrow for the name slot.
+    Bare,
+}
+
+impl LineForm {
+    /// Wider forms rank higher.
+    const fn rank(self) -> u8 {
+        match self {
+            Self::Labels => 2,
+            Self::Icons => 1,
+            Self::Bare => 0,
+        }
+    }
+}
+
+/// The least width a line needs for each form ([`line_needs`]). Fixed for a
+/// font, a scale, a display mode and the shown tabs: nothing a view's tools
+/// do enters it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LineNeeds {
+    /// The labelled tabs and [`line_tools_reserve`]; `None` under Icons Only.
+    ///
+    /// [`line_tools_reserve`]: super::view_header::line_tools_reserve
+    pub labels: Option<f32>,
+    /// The icon cells, the name slot and the least the tools keep.
+    pub icons: f32,
+}
+
+/// How far (px) a line grows past a form's need before it takes that wider
+/// form back, so a window resized across the edge pixel by pixel does not
+/// flip the tabs back and forth.
+pub(crate) const LINE_FORM_HYSTERESIS: f32 = 8.0;
+
+/// The form of the tabs on a line `width` wide, `previous` the form it had.
+/// A wider form comes back only [`LINE_FORM_HYSTERESIS`] past its need.
+pub(crate) fn plan_line_form(width: f32, needs: LineNeeds, previous: LineForm) -> LineForm {
+    let fits = |form: LineForm, need: f32| {
+        let margin = if form.rank() > previous.rank() {
+            LINE_FORM_HYSTERESIS
+        } else {
+            0.0
+        };
+        width >= need + margin
+    };
+    if needs
+        .labels
+        .is_some_and(|need| fits(LineForm::Labels, need))
+    {
+        LineForm::Labels
+    } else if fits(LineForm::Icons, needs.icons) {
+        LineForm::Icons
+    } else {
+        LineForm::Bare
+    }
+}
+
+/// The square buttons' edge on the line, and its padding at either end.
+fn line_cell_and_edge() -> (f32, f32) {
+    if theme::is_rounded_mode() {
+        (NAV_PILL_HEIGHT, NAV_TRAY_PAD_H)
+    } else {
+        (line_inner_height(), 0.0)
+    }
+}
+
+/// How the tabs' cells are sized on the line in `form`.
+fn line_cells(form: LineForm, at_bottom: bool) -> TabCells {
+    let (display, padding_x) = match form {
+        LineForm::Labels => (theme::nav_display_mode(), LINE_TAB_PAD),
+        LineForm::Icons | LineForm::Bare => (NavDisplayMode::IconsOnly, LINE_ICON_PAD),
+    };
+    TabCells {
+        width: TabWidth::Measured,
+        display,
+        text_size: LINE_TAB_TEXT,
+        padding_x,
+        ruled: false,
+        place: TabPlace::TopBar { at_bottom },
+    }
+}
+
+/// The names the name slot can show: every tab's, and the Settings, Editing
+/// and Harbour cells'.
+fn line_names() -> impl Iterator<Item = &'static str> {
+    NavView::ALL.into_iter().map(|view| view.tab().0).chain([
+        SETTINGS_TAB.0,
+        EDITING_TAB.0,
+        HARBOUR_NAME,
+    ])
+}
+
+/// Harbour's name in the name slot.
+const HARBOUR_NAME: &str = "Harbour";
+
+/// The name slot's width: the widest name it can show, in the current font,
+/// so it is one width whichever view is current.
+fn name_slot_width() -> f32 {
+    line_names()
+        .map(|name| tab_content_width(name, NavDisplayMode::TextOnly, LINE_TAB_TEXT))
+        .fold(0.0, f32::max)
+        .ceil()
+        + 2.0 * f32::from(LINE_TAB_PAD)
+}
+
+/// The least widths a line needs for each form of its tabs, from `data`'s
+/// shown tabs and buttons. Settings' and the editor's cells and the library
+/// filter in force are left out (the picker counted at its widest), so opening
+/// Settings or filtering a library never changes the form.
+pub(crate) fn line_needs(data: &NavBarViewData) -> LineNeeds {
+    let (cell, edge) = line_cell_and_edge();
+    let room = ToolbarRoom::line(0.0, cell);
+    let width = |form| nav_line_width(data, line_cells(form, data.at_bottom), cell, edge, true);
+    LineNeeds {
+        labels: (theme::nav_display_mode() != NavDisplayMode::IconsOnly)
+            .then(|| width(LineForm::Labels) + super::view_header::line_tools_reserve(room)),
+        icons: width(LineForm::Icons)
+            + name_slot_width()
+            + super::view_header::line_tools_least(room),
+    }
+}
+
+impl NavBarViewData {
+    /// What the name slot says: the view the line's lit cell stands for.
+    fn line_name(&self) -> &'static str {
+        if self.settings_open {
+            SETTINGS_TAB.0
+        } else if self.editor_active {
+            EDITING_TAB.0
+        } else if self.harbour_active {
+            HARBOUR_NAME
+        } else if self.no_view_shown {
+            ""
+        } else {
+            self.current_view.tab().0
+        }
+    }
+}
+
+/// The name slot: the current view's name after the icon cells, in the lit
+/// tab's ink. `width` zero leaves it out and keeps its place in the tree.
+fn name_slot(data: &NavBarViewData, width: f32) -> Element<'static, NavBarMessage> {
+    container(
+        text(data.line_name().to_uppercase())
+            .size(LINE_TAB_TEXT)
+            .font(theme::weighted_ui_font(Weight::Bold))
+            .color(tab_look(TabState::Current).ink)
+            .wrapping(Wrapping::None),
+    )
+    .padding([0, LINE_TAB_PAD])
+    .width(Length::Fixed(width))
+    .height(Length::Fill)
+    .align_y(Alignment::Center)
+    .clip(true)
+    .boxed()
+}
 
 /// The navigation's share of the line it has in common with a list's toolbar
 /// (One Strip): what goes before the tools and what goes after them.
 pub(crate) struct NavLineParts {
-    /// The app menu and the tabs (Harbour before them while it leads).
+    /// The app menu and the tabs (Harbour before them while it leads), and
+    /// the name slot in the icon form.
     lead: Element<'static, NavBarMessage>,
     /// The library picker and Harbour (the app menu last while it is kept at
     /// the end).
@@ -1481,26 +1661,14 @@ pub(crate) struct NavLineParts {
 }
 
 impl NavLineParts {
-    pub(crate) fn new(data: &NavBarViewData) -> Self {
-        let is_rounded = theme::is_rounded_mode();
-        let cells = TabCells {
-            width: TabWidth::Measured,
-            text_size: LINE_TAB_TEXT,
-            padding_x: LINE_TAB_PAD,
-            ruled: false,
-            place: TabPlace::TopBar {
-                at_bottom: data.at_bottom,
-            },
-        };
+    /// The parts with the tabs in `form`. A search in use in the toolbar
+    /// (`data.search_in_use`) takes the name slot's room.
+    pub(crate) fn new(data: &NavBarViewData, form: LineForm) -> Self {
+        let cells = line_cells(form, data.at_bottom);
         // The buttons are as tall as the line inside its hairline, and square:
         // the first one's glyph is as far from the window's edge as from the
         // line's.
-        let cell = if is_rounded {
-            NAV_PILL_HEIGHT
-        } else {
-            line_inner_height()
-        };
-        let edge = if is_rounded { NAV_TRAY_PAD_H } else { 0.0 };
+        let (cell, edge) = line_cell_and_edge();
 
         let menu = app_menu_button(data, iced::Size::new(cell, cell));
         let harbour = harbour_button(data, cells.place, cell);
@@ -1515,6 +1683,10 @@ impl NavLineParts {
             (None, harbour)
         };
 
+        let name = match form {
+            LineForm::Icons if !data.search_in_use => name_slot_width(),
+            LineForm::Icons | LineForm::Labels | LineForm::Bare => 0.0,
+        };
         let lead = with_tabs(
             row![
                 iced::widget::Row::<Element<'static, NavBarMessage>>::new()
@@ -1527,6 +1699,7 @@ impl NavLineParts {
             data,
             cells,
         )
+        .push(name_slot(data, name))
         .padding(iced::Padding {
             left: edge,
             ..iced::Padding::ZERO
@@ -1571,7 +1744,7 @@ impl NavLineParts {
         Self {
             lead,
             tail,
-            width: nav_line_width(data, cells, cell, edge),
+            width: nav_line_width(data, cells, cell, edge, false) + name,
         }
     }
 
@@ -1586,17 +1759,24 @@ pub(crate) fn line_inner_height() -> f32 {
     theme::nav_line_height() - 1.0
 }
 
-/// The width of both [`NavLineParts`], from the same numbers they are built
-/// with (a test lays them out and compares).
-fn nav_line_width(data: &NavBarViewData, cells: TabCells, cell: f32, edge: f32) -> f32 {
-    let display_mode = theme::nav_display_mode();
+/// The width of both [`NavLineParts`] but the name slot, from the same numbers
+/// they are built with (a test lays them out and compares). `fixed` counts
+/// what the form is planned by: no Settings or Editing cell, and the library
+/// picker at its widest.
+fn nav_line_width(
+    data: &NavBarViewData,
+    cells: TabCells,
+    cell: f32,
+    edge: f32,
+    fixed: bool,
+) -> f32 {
     let gaps = if theme::is_rounded_mode() {
         2.0 * NAV_TRAY_GAP
     } else {
         0.0
     };
     let tab = |label: &str| {
-        tab_content_width(label, display_mode, cells.text_size)
+        tab_content_width(label, cells.display, cells.text_size)
             + 2.0 * f32::from(cells.padding_x)
             + gaps
     };
@@ -1608,17 +1788,23 @@ fn nav_line_width(data: &NavBarViewData, cells: TabCells, cell: f32, edge: f32) 
         0.0
     };
     let indicators = [
-        (data.settings_open, SETTINGS_TAB.0),
-        (data.editor_session_active, EDITING_TAB.0),
+        (data.settings_open && !fixed, SETTINGS_TAB.0),
+        (data.editor_session_active && !fixed, EDITING_TAB.0),
     ]
     .into_iter()
     .filter(|(shows, _)| *shows)
     .map(|(_, label)| tab(label))
     .sum::<f32>();
     let library = if data.library_shows() {
+        // Planned at its widest: the filtered look's `N/M`.
+        let active = if fixed {
+            1.min(data.library_count)
+        } else {
+            data.active_library_count
+        };
         super::library_filter_trigger::line_trigger_width(
             data.library_count,
-            data.active_library_count,
+            active,
             ToolbarRoom::line(0.0, cell),
         )
     } else {
@@ -1710,6 +1896,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         } else {
             TabWidth::Natural
         },
+        display: theme::nav_display_mode(),
         text_size,
         padding_x: tab_padding_x(theme::nav_display_mode()),
         ruled: true,

@@ -194,12 +194,13 @@ fn split(
 
 /// Where the lead and the middle go in a row that keeps its parts at its end
 /// ([`TailRow::at_end`]): the lead's x, the middle's, and the middle's width,
-/// with `taken` the most it wants.
-fn at_end(split: Split, taken: f32) -> (f32, f32, f32) {
+/// with `taken` the most it wants and `keep` the room it leaves before the
+/// lead.
+fn at_end(split: Split, taken: f32, keep: f32) -> (f32, f32, f32) {
     if !split.lead {
         return (0.0, split.middle_x, split.middle);
     }
-    let width = split.middle.min(taken);
+    let width = (split.middle - keep).max(0.0).min(taken);
     let spare = split.middle - width;
     (spare, split.middle_x + spare, width)
 }
@@ -229,6 +230,14 @@ impl<W> TailRow<W> {
             .filter(|(index, _)| shows(*index, state))
             .any(|(_, part)| part.translation.x + part.size.width > bounds.width + 0.5)
             .then_some(bounds)
+    }
+
+    /// Where the parts of a row with neighbours after it take the pointer:
+    /// its own bounds, whether or not they are cut. A middle squeezed to
+    /// nothing at the row's end still lays its field out at the field's own
+    /// least width, past the row, where the press is a neighbour's.
+    fn reach(&self, bounds: Rectangle) -> Option<Rectangle> {
+        self.ending.map(|_| bounds)
     }
 }
 
@@ -331,7 +340,11 @@ where
             tail,
             short,
             floor,
-            in_use.map(|yielding| yielding.roomy_middle),
+            // A middle in use at the end keeps the stretch before the parts
+            // too: the lead gives way before less than that is left.
+            in_use.map(|yielding| {
+                yielding.roomy_middle + self.ending.map_or(0.0, |ending| ending.open)
+            }),
         );
         let Split {
             lead: lead_shows,
@@ -344,8 +357,8 @@ where
             None => self.yielding.map(|yielding| yielding.idle_middle),
         };
         let (lead_x, middle_x, middle) = match (self.ending, resting) {
-            (Some(ending), _) if in_use.is_some() => at_end(parts, ending.used),
-            (Some(_), resting) => at_end(parts, resting.unwrap_or(0.0)),
+            (Some(ending), _) if in_use.is_some() => at_end(parts, ending.used, ending.open),
+            (Some(_), resting) => at_end(parts, resting.unwrap_or(0.0), 0.0),
             (None, Some(idle)) => (
                 0.0,
                 parts.middle_x,
@@ -423,7 +436,7 @@ where
         viewport: &Rectangle,
     ) {
         let state = *tree.state.downcast_ref::<State>();
-        let cursor = cursor_within(self.cut(tree, layout.bounds()), cursor);
+        let cursor = cursor_within(self.reach(layout.bounds()), cursor);
         for (index, (child, (layout, tree))) in self
             .children
             .iter_mut()
@@ -461,7 +474,7 @@ where
         renderer: &Renderer,
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<State>();
-        let cursor = cursor_within(self.cut(tree, layout.bounds()), cursor);
+        let cursor = cursor_within(self.reach(layout.bounds()), cursor);
         self.children
             .iter()
             .zip(layout.iter(&tree.children))
@@ -572,18 +585,21 @@ mod tests {
     fn parts_at_the_rows_end_leave_the_spare_room_before_them() {
         // 600 wide, a 200 lead and a 150 tail: 250 between them.
         let resting = split(600.0, 200.0, 150.0, None, 36.0, None);
-        assert_eq!(at_end(resting, 36.0), (214.0, 414.0, 36.0));
+        assert_eq!(at_end(resting, 36.0, 0.0), (214.0, 414.0, 36.0));
         // In use the middle grows towards the spare room; its end stays.
         let used = split(600.0, 200.0, 150.0, None, 96.0, Some(160.0));
-        assert_eq!(at_end(used, 240.0), (10.0, 210.0, 240.0));
+        assert_eq!(at_end(used, 240.0, 0.0), (10.0, 210.0, 240.0));
         // With less than it wants it takes what there is.
-        assert_eq!(at_end(used, 400.0), (0.0, 200.0, 250.0));
+        assert_eq!(at_end(used, 400.0, 0.0), (0.0, 200.0, 250.0));
+        // ... less the stretch it keeps before the lead.
+        assert_eq!(at_end(used, 400.0, 40.0), (40.0, 240.0, 210.0));
+        assert_eq!(at_end(used, 240.0, 40.0), (40.0, 240.0, 210.0));
         // With the lead out of its way it has the row.
         let alone = split(300.0, 200.0, 80.0, None, 96.0, Some(160.0));
-        assert_eq!(at_end(alone, 240.0), (0.0, 0.0, 220.0));
+        assert_eq!(at_end(alone, 240.0, 40.0), (0.0, 0.0, 220.0));
         // A lead wider than the row starts at its edge.
         let over = split(180.0, 200.0, 150.0, None, 36.0, None);
-        assert_eq!(at_end(over, 36.0), (0.0, 200.0, 0.0));
+        assert_eq!(at_end(over, 36.0, 0.0), (0.0, 200.0, 0.0));
     }
 
     #[test]

@@ -1985,6 +1985,13 @@ pub enum OpenMenu {
     /// toolbar: save, edit, and the server's push / pull
     /// (`views::queue::playlist_menu`).
     QueuePlaylist { trigger_bounds: iced::Rectangle },
+    /// The "more" menu of `view`'s toolbar on a line it shares with the tabs
+    /// (One Strip), holding the buttons the line has no room for. A row of a
+    /// button that opens a menu of its own opens that menu at these bounds.
+    ToolbarMore {
+        view: View,
+        trigger_bounds: iced::Rectangle,
+    },
     /// Right-click context menu, anchored to the screen-space cursor position
     /// captured at click time. `id` disambiguates between widget instances
     /// (slot rows, browsing-panel rows, the now-playing strip), which matters
@@ -2010,7 +2017,10 @@ impl OpenMenu {
     /// once, here, by the compiler-checked match.
     pub fn anchor(&self) -> MenuAnchor {
         match self {
-            Self::CheckboxDropdown { view, .. } => MenuAnchor::Header(MenuHeader::View(*view)),
+            // A view's own dropdown, and its "more" menu
+            Self::CheckboxDropdown { view, .. } | Self::ToolbarMore { view, .. } => {
+                MenuAnchor::Header(MenuHeader::View(*view))
+            }
             Self::CheckboxDropdownSimilar { .. } => MenuAnchor::Header(MenuHeader::Similar),
             Self::CheckboxDropdownPreview { .. } => MenuAnchor::Header(MenuHeader::RulesPreview),
             Self::PlaylistsCreate { .. } => MenuAnchor::Header(MenuHeader::View(View::Playlists)),
@@ -2043,6 +2053,25 @@ impl OpenMenu {
                 // In a pane of the content area, like the pane's app menu.
                 | ContextMenuId::NavPaneItem(_) => MenuAnchor::Content,
             },
+        }
+    }
+
+    /// Whether this menu hangs from a button at `bounds` (a toolbar's "more"
+    /// button opens the menus folded into it there).
+    pub fn hangs_from(&self, bounds: iced::Rectangle) -> bool {
+        match self {
+            Self::CheckboxDropdown { trigger_bounds, .. }
+            | Self::PlaylistsCreate { trigger_bounds }
+            | Self::QueueSync { trigger_bounds }
+            | Self::QueuePlaylist { trigger_bounds } => *trigger_bounds == bounds,
+            Self::Hamburger
+            | Self::NavPaneMenu
+            | Self::PlayerModes
+            | Self::CheckboxDropdownSimilar { .. }
+            | Self::CheckboxDropdownPreview { .. }
+            | Self::ToolbarMore { .. }
+            | Self::Context { .. }
+            | Self::LibrarySelector { .. } => false,
         }
     }
 

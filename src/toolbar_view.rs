@@ -35,6 +35,17 @@ impl Nokkvi {
         }
     }
 
+    /// The bounds of `view`'s "more" button while its menu is open.
+    fn more_menu_at(&self, view: View) -> Option<iced::Rectangle> {
+        match &self.open_menu {
+            Some(OpenMenu::ToolbarMore {
+                view: of,
+                trigger_bounds,
+            }) if *of == view => Some(*trigger_bounds),
+            _ => None,
+        }
+    }
+
     /// Whether a library page's auto-hide header is collapsed. An open header
     /// menu holds it expanded; Similar's and Harbour's always are.
     pub(crate) fn library_toolbar_collapsed(&self, page: LibraryPage) -> bool {
@@ -71,6 +82,8 @@ impl Nokkvi {
             in_browsing_panel: false,
             columns_at: self.columns_menu_at(view),
             library_picker: self.library_picker(view),
+            more_at: self.more_menu_at(view),
+            search_in_use: self.search_in_use(view),
         }
     }
 
@@ -172,6 +185,8 @@ impl Nokkvi {
                 in_browsing_panel: false,
                 columns_at: self.columns_menu_at(View::Queue),
                 library_picker: self.library_picker(View::Queue),
+                more_at: self.more_menu_at(View::Queue),
+                search_in_use: self.search_in_use(View::Queue),
             },
             playing_entry: self.queue_current.entry_id,
             playlist: self.active_playlist_info.as_ref().map(|context| {

@@ -4125,6 +4125,7 @@ impl Nokkvi {
         if hosts_changed || art_pane != self.artwork_pane_on_screen() {
             self.resync_slot_counts();
         }
+        self.settle_line_form();
         if (self.layout.dragging.is_some() || self.layout.carrying.is_some())
             && !self.chrome_handles_shown()
         {

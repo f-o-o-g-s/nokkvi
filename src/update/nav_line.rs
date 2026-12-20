@@ -26,7 +26,11 @@ use nokkvi_data::types::{
 };
 use tracing::debug;
 
-use crate::{Nokkvi, View, theme, update::layout::ChromePlace};
+use crate::{
+    Nokkvi, View, theme,
+    update::layout::ChromePlace,
+    widgets::nav_bar::{LineForm, NavBarViewData, line_needs, plan_line_form},
+};
 
 /// What the top navigation is drawn as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,6 +270,47 @@ impl Nokkvi {
         self.layout.nav_on_line = on_line;
         theme::set_nav_on_line(on_line);
         true
+    }
+
+    /// The width the top navigation lays out against: beside the lowered
+    /// artwork the list's, on a pane its pane's, else the window's.
+    pub(crate) fn nav_bar_width(&self) -> f32 {
+        self.artwork_bleed()
+            .bottom
+            .or_else(|| self.chrome_pane_width(Chrome::NavBar))
+            .unwrap_or(self.window.width)
+    }
+
+    /// Whether `view`'s search is in use: it holds a query or the keyboard.
+    pub(crate) fn search_in_use(&self, view: View) -> bool {
+        self.view_page(view).is_some_and(|page| {
+            let common = page.common();
+            common.search_input_focused || !common.search_query.is_empty()
+        })
+    }
+
+    /// The form of the tabs on a line `width` wide drawn from `data`, from the
+    /// form the line was last settled in ([`Self::settle_line_form`]): `view()`
+    /// is pure, and the hysteresis needs the form before.
+    pub(crate) fn line_form_at(&self, data: &NavBarViewData, width: f32) -> LineForm {
+        plan_line_form(width, line_needs(data), self.nav_line_form)
+    }
+
+    /// Keep the form of the line's tabs (`Nokkvi::nav_line_form`) up with the
+    /// line's width, as `player_bar_layout` is kept with the bar's. Runs after
+    /// every message, so the form a view draws is never more than the width's
+    /// own answer from it.
+    pub(crate) fn settle_line_form(&mut self) {
+        if !self.nav_line().is_line() {
+            return;
+        }
+        let width = self.nav_bar_width();
+        let data = self.nav_bar_view_data(width);
+        let form = self.line_form_at(&data, width);
+        if form != self.nav_line_form {
+            debug!(" [LAYOUT] the line's tabs are drawn as {form:?} at {width} px");
+            self.nav_line_form = form;
+        }
     }
 
     /// A toolbar that moved between its page and the line, or with the line to

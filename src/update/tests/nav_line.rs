@@ -13,6 +13,7 @@ use crate::{
     test_helpers::*,
     theme,
     update::{layout::ChromePlace, nav_line::NavLine},
+    widgets::nav_bar::{LineForm, line_needs},
 };
 
 /// The owner's wide layout, and the size of the pane its nav sits on.
@@ -31,6 +32,7 @@ struct LineLook {
     /// reads: the most of the window it gives a cover, and the column's and
     /// the stacked cover's shares.
     artwork_shares: [f32; 3],
+    display: nokkvi_data::types::player_settings::NavDisplayMode,
 }
 
 impl LineLook {
@@ -45,6 +47,7 @@ impl LineLook {
                 theme::artwork_column_width_pct(),
                 theme::artwork_vertical_height_pct(),
             ],
+            display: theme::nav_display_mode(),
         };
         theme::set_nav_layout(NavLayout::Top);
         theme::set_toolbar_style(ToolbarStyle::Compact);
@@ -54,6 +57,7 @@ impl LineLook {
         theme::set_artwork_column_width_pct(0.40);
         theme::set_artwork_vertical_height_pct(0.40);
         theme::set_nav_on_line(false);
+        theme::set_nav_display_mode(nokkvi_data::types::player_settings::NavDisplayMode::TextOnly);
         saved
     }
 }
@@ -72,6 +76,7 @@ impl Drop for LineLook {
         theme::set_strip_in_pane(false);
         theme::set_seek_in_pane(false);
         theme::set_nav_on_line(false);
+        theme::set_nav_display_mode(self.display);
     }
 }
 
@@ -711,12 +716,13 @@ fn a_search_in_use_follows_its_toolbar() {
 fn laid_out_line(
     renderer: &iced::Renderer,
     data: &crate::widgets::nav_bar::NavBarViewData,
+    form: crate::widgets::nav_bar::LineForm,
 ) -> (f32, f32, iced::Size) {
     use iced::Widget as _;
 
     use crate::widgets::nav_bar::{NavLineParts, nav_line};
     let width = 1400.0;
-    let parts = NavLineParts::new(data);
+    let parts = NavLineParts::new(data, form);
     let given = parts.tools_width(width);
     let tools = iced::widget::Space::new()
         .width(iced::Length::Fill)
@@ -761,6 +767,7 @@ async fn the_tools_are_told_the_width_the_navigation_leaves() {
     with(|data| data.show_harbour = false);
     with(|data| data.settings_open = true);
     with(|data| data.editor_session_active = true);
+    with(|data| data.search_in_use = true);
     for mode in [RoundedMode::Off, RoundedMode::On] {
         theme::set_rounded_mode(mode);
         for display in [
@@ -770,10 +777,12 @@ async fn the_tools_are_told_the_width_the_navigation_leaves() {
         ] {
             theme::set_nav_display_mode(display);
             for (case, data) in shown.iter().enumerate() {
-                let (nav, tools, size) = laid_out_line(&renderer, data);
-                let what = format!("{mode:?} {display:?} case {case}");
-                assert_eq!(nav + tools, 1400.0, "{what}");
-                assert_eq!(size.height, theme::nav_line_height(), "{what}");
+                for form in [LineForm::Labels, LineForm::Icons, LineForm::Bare] {
+                    let (nav, tools, size) = laid_out_line(&renderer, data, form);
+                    let what = format!("{mode:?} {display:?} {form:?} case {case}");
+                    assert_eq!(nav + tools, 1400.0, "{what}");
+                    assert_eq!(size.height, theme::nav_line_height(), "{what}");
+                }
             }
         }
     }
@@ -854,5 +863,242 @@ async fn a_line_of_any_width_lays_out() {
             let size = laid_out(&renderer, line, iced::Size::new(width, 100.0));
             assert_eq!(size.height, theme::nav_line_height(), "{view:?} {width}");
         }
+    }
+}
+
+// ============================================================================
+// The narrow forms
+// ============================================================================
+
+/// The display modes a line can be drawn in.
+const DISPLAYS: [nokkvi_data::types::player_settings::NavDisplayMode; 3] = [
+    nokkvi_data::types::player_settings::NavDisplayMode::TextOnly,
+    nokkvi_data::types::player_settings::NavDisplayMode::TextAndIcons,
+    nokkvi_data::types::player_settings::NavDisplayMode::IconsOnly,
+];
+
+/// Walking a width down and back up, every form comes in at one width on the
+/// way down and leaves at that width plus the hysteresis on the way up, and
+/// no two neighbouring widths take turns.
+#[test]
+fn the_form_follows_the_width_with_hysteresis() {
+    use crate::widgets::nav_bar::{LINE_FORM_HYSTERESIS, LineNeeds, plan_line_form};
+    for labels in [Some(900.0), None] {
+        let needs = LineNeeds {
+            labels,
+            icons: 500.0,
+        };
+        let wanted = |width: f32| {
+            if labels.is_some_and(|need| width >= need) {
+                LineForm::Labels
+            } else if width >= needs.icons {
+                LineForm::Icons
+            } else {
+                LineForm::Bare
+            }
+        };
+        let mut form = plan_line_form(1400.0, needs, LineForm::Bare);
+        assert_eq!(form, wanted(1400.0), "{labels:?}: from far away");
+        let mut width = 1400.0;
+        while width > 200.0 {
+            width -= 1.0;
+            form = plan_line_form(width, needs, form);
+            assert_eq!(form, wanted(width), "{labels:?} down at {width}");
+        }
+        while width < 1400.0 {
+            width += 1.0;
+            form = plan_line_form(width, needs, form);
+            assert_eq!(
+                form,
+                wanted(width - LINE_FORM_HYSTERESIS),
+                "{labels:?} up at {width}"
+            );
+        }
+        // Two neighbouring widths, back and forth: one change at most.
+        for start in 400..1000 {
+            let (a, b) = (start as f32, start as f32 + 1.0);
+            let mut form = plan_line_form(a, needs, LineForm::Labels);
+            let mut changes = 0;
+            for width in [b, a, b, a, b, a] {
+                let next = plan_line_form(width, needs, form);
+                changes += usize::from(next != form);
+                form = next;
+            }
+            assert!(
+                changes <= 1,
+                "{labels:?} between {a} and {b}: {changes} changes"
+            );
+        }
+    }
+}
+
+/// Icons Only has no labels to give up: its widest form is the icon cells
+/// with the name slot.
+#[test]
+fn icons_only_has_no_labelled_form() {
+    use nokkvi_data::types::player_settings::NavDisplayMode;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let app = line_app(View::Albums, "");
+    for display in DISPLAYS {
+        theme::set_nav_display_mode(display);
+        let needs = line_needs(&app.nav_bar_view_data(1920.0));
+        assert_eq!(
+            needs.labels.is_none(),
+            display == NavDisplayMode::IconsOnly,
+            "{display:?}"
+        );
+        if let Some(labels) = needs.labels {
+            assert!(labels > needs.icons, "{display:?}: labels need more room");
+        }
+        assert_eq!(
+            app.line_form_at(&app.nav_bar_view_data(4000.0), 4000.0),
+            if display == NavDisplayMode::IconsOnly {
+                LineForm::Icons
+            } else {
+                LineForm::Labels
+            },
+            "{display:?}"
+        );
+    }
+}
+
+/// What the tabs need is one number for every view, and nothing the tools
+/// show (a playlist, a long list, radio, a search, a library filter, Settings
+/// open) changes it, so a tab click never changes the tabs' form.
+#[test]
+fn nothing_a_view_does_changes_what_the_tabs_need() {
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    for display in DISPLAYS {
+        theme::set_nav_display_mode(display);
+        let base = line_app(View::Albums, "");
+        let needs = line_needs(&base.nav_bar_view_data(900.0));
+        for view in LISTS.into_iter().chain([View::Harbour, View::Settings]) {
+            let mut app = line_app(view, "");
+            app.queue_page.common.search_query = "a long query".into();
+            app.albums_page.common.search_input_focused = true;
+            let mut data = app.nav_bar_view_data(900.0);
+            assert_eq!(line_needs(&data), needs, "{display:?} {view:?}");
+            data.library_count = 3;
+            data.active_library_count = 3;
+            let unfiltered = line_needs(&data);
+            data.active_library_count = 1;
+            assert_eq!(
+                line_needs(&data),
+                unfiltered,
+                "{display:?} {view:?} filtered"
+            );
+            data.editor_session_active = true;
+            data.search_in_use = true;
+            data.harbour_active = true;
+            assert_eq!(
+                line_needs(&data),
+                unfiltered,
+                "{display:?} {view:?} editing"
+            );
+        }
+    }
+}
+
+/// The x of each tab on a line `width` wide drawn from `data` in `form`.
+fn tab_places(
+    renderer: &iced::Renderer,
+    data: &crate::widgets::nav_bar::NavBarViewData,
+    form: LineForm,
+    width: f32,
+) -> Vec<f32> {
+    use iced::Widget as _;
+
+    use crate::widgets::nav_bar::{NavLineParts, nav_line};
+    let parts = NavLineParts::new(data, form);
+    let tools = iced::widget::Space::new()
+        .width(iced::Length::Fill)
+        .height(iced::Length::Fill)
+        .boxed();
+    let mut line = nav_line(parts, tools, crate::app_view::map_nav_bar_message);
+    let tree = mount(renderer, &mut line, iced::Size::new(width, 100.0));
+    // container > column > ground > row > lead > [cluster, strip, ..]
+    let lead = &tree.children[0].children[0].children[0].children[0];
+    let strip = &lead.children[1];
+    strip
+        .children
+        .iter()
+        .map(|tab| lead.children[1].translation.x + tab.translation.x)
+        .collect()
+}
+
+/// Every tab stands where it stood whichever view is current, a search in use
+/// included, in each form; the icon cells are all one width.
+#[tokio::test]
+async fn a_tab_keeps_its_place_whatever_view_is_current() {
+    use crate::widgets::nav_bar::NavView;
+    let renderer = software_renderer().await;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let app = line_app(View::Albums, "");
+    for display in DISPLAYS {
+        theme::set_nav_display_mode(display);
+        for form in [LineForm::Labels, LineForm::Icons, LineForm::Bare] {
+            let base = app.nav_bar_view_data(800.0);
+            let places = tab_places(&renderer, &base, form, 800.0);
+            assert_eq!(places.len(), 7, "{display:?} {form:?}");
+            for current in NavView::ALL {
+                let mut data = base.clone();
+                data.current_view = current;
+                assert_eq!(
+                    tab_places(&renderer, &data, form, 800.0),
+                    places,
+                    "{display:?} {form:?} {current:?}"
+                );
+                data.search_in_use = true;
+                data.harbour_active = true;
+                assert_eq!(
+                    tab_places(&renderer, &data, form, 800.0),
+                    places,
+                    "{display:?} {form:?} {current:?} searching"
+                );
+            }
+            if form != LineForm::Labels {
+                let steps: Vec<f32> = places.windows(2).map(|pair| pair[1] - pair[0]).collect();
+                assert!(
+                    steps.iter().all(|step| (step - steps[0]).abs() < 0.01),
+                    "{display:?} {form:?}: equal cells, {steps:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The owner's windows: the narrow layouts take the icon form with the name
+/// slot, the wide one keeps its labels, and the form is settled on the app.
+/// (The classic layout's line is the room the queue's artwork column leaves,
+/// which the shared artwork atomics decide: the plan's own tests cover it.)
+#[test]
+fn the_owners_windows_take_their_forms() {
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let narrow = "col(48.2, queue, col(square, browsing-art, now-playing-card))";
+    for (spec, width, height, form) in [
+        (narrow, 568.0, 1406.0, LineForm::Icons),
+        (narrow, 788.0, 1406.0, LineForm::Icons),
+        (
+            "row(36.8, col(square, browsing-art, now-playing-card), over(main, nav))",
+            1920.0,
+            1007.0,
+            LineForm::Labels,
+        ),
+    ] {
+        let app = line_app_at(View::Queue, spec, width, height);
+        assert!(app.nav_line().is_line(), "{spec} at {width}");
+        let data = app.nav_bar_view_data(app.nav_bar_width());
+        assert_eq!(
+            app.nav_line_form,
+            form,
+            "{spec} at {width}: the line {} wide needs {:?}, font {}",
+            app.nav_bar_width(),
+            line_needs(&data),
+            theme::font_family(),
+        );
     }
 }

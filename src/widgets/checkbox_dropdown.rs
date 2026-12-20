@@ -243,14 +243,30 @@ impl<'a, Message: Clone + 'a> HeaderMenu<'a, Message> {
     /// The icon button that opens it, `cell` in size: the menu hangs from the
     /// cell's lower edge.
     pub(crate) fn button(self, cell: IconCell) -> CheckboxDropdown<'a, usize, Message> {
+        let trigger = trigger_button(self.icon, self.label, cell);
+        self.under(trigger)
+    }
+
+    /// The menu alone, with no button of its own: it hangs from the bounds it
+    /// was opened at. A toolbar that folds this button into its "more" menu
+    /// mounts it there, and the "more" row opens it at that menu's button.
+    pub(crate) fn unbuttoned(self) -> CheckboxDropdown<'a, usize, Message> {
+        self.under(
+            iced::widget::Space::new()
+                .width(Length::Fixed(0.0))
+                .height(Length::Fixed(0.0))
+                .boxed(),
+        )
+    }
+
+    fn under(self, trigger: Element<'a, Message>) -> CheckboxDropdown<'a, usize, Message> {
         let Self {
-            icon,
-            label,
+            icon: _,
+            label: _,
             rows,
             on_open_change,
             open_at,
         } = self;
-        let trigger = trigger_button(icon, label, cell);
         match rows {
             MenuRows::Checks(rows) => {
                 let (messages, items): (Vec<_>, Vec<_>) = rows
@@ -463,7 +479,7 @@ fn trigger_button<'a, Message: 'a>(
     tooltip(
         with_hover,
         container(text(tooltip_text).size(11.0).font(theme::ui_font())).padding(4),
-        tooltip::Position::Top,
+        cell.tip(),
     )
     .gap(4)
     .style(theme::container_tooltip)

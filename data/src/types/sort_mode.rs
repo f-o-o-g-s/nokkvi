@@ -184,6 +184,11 @@ impl std::fmt::Display for SortMode {
 }
 
 impl SortMode {
+    /// Every sort mode, in the table's order.
+    pub fn all() -> impl Iterator<Item = SortMode> {
+        TABLE.iter().map(|(mode, _)| *mode)
+    }
+
     fn meta(self) -> &'static SortModeMeta {
         TABLE
             .iter()

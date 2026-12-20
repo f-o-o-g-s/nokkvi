@@ -115,6 +115,11 @@ impl ArtistsPage {
             // Artists carry no aggregate duration — count only.
             total_duration_secs: None,
             sort_placeholder: None,
+            more: Some(crate::widgets::view_header::MoreMenu::of(
+                crate::View::Artists,
+                ArtistsMessage::SetOpenMenu,
+                data.more_at,
+            )),
             library_picker: data
                 .library_picker
                 .map(|picker| picker.opening(ArtistsMessage::SetOpenMenu)),

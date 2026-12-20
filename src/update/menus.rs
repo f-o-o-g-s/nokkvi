@@ -17,8 +17,23 @@ impl Nokkvi {
     ///
     /// Pass `Some(open_menu)` to open a menu — any previously open menu is
     /// closed automatically. Pass `None` to close whatever is open.
+    ///
+    /// A row of a toolbar's "more" menu that opens a menu of its own opens it
+    /// at the "more" button, and the "more" menu sends its own close right
+    /// after the row's message (an action menu closes on a pick). That one
+    /// close is the hand-over's and is dropped, so the row's menu stays up.
     pub fn handle_set_open_menu(&mut self, next: Option<OpenMenu>) -> Task<Message> {
-        self.open_menu = next;
+        let handed_over = std::mem::take(&mut self.menu_handed_over);
+        match (&self.open_menu, next) {
+            (Some(OpenMenu::ToolbarMore { trigger_bounds, .. }), Some(menu))
+                if menu.hangs_from(*trigger_bounds) =>
+            {
+                self.menu_handed_over = true;
+                self.open_menu = Some(menu);
+            }
+            (_, None) if handed_over => {}
+            (_, next) => self.open_menu = next,
+        }
         Task::none()
     }
 

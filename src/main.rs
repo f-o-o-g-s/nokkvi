@@ -312,6 +312,9 @@ pub struct Nokkvi {
     /// `widgets::player_bar::compute_layout`) so a slow drag near a threshold
     /// doesn't flicker the layout.
     pub player_bar_layout: crate::widgets::player_bar::PlayerBarLayout,
+    /// The form the tabs on One Strip's line were last drawn in, kept for its
+    /// hysteresis (`Nokkvi::settle_line_form`).
+    pub(crate) nav_line_form: crate::widgets::nav_bar::LineForm,
     /// Theater Mode: the now-playing layout toggled by F11 (see
     /// `update/theater.rs`). Transient, never persisted.
     pub theater: crate::state::TheaterState,
@@ -352,6 +355,9 @@ pub struct Nokkvi {
     /// `Message::SetOpenMenu` so opening a new menu implicitly closes any
     /// previously open one. See `app_message::OpenMenu` for the variants.
     pub open_menu: Option<crate::app_message::OpenMenu>,
+    /// A "more" row just opened its own menu in the "more" menu's place: the
+    /// close that menu sends next is dropped (`handle_set_open_menu`).
+    pub(crate) menu_handed_over: bool,
 
     // -------------------------------------------------------------------------
     // Misc State
@@ -635,6 +641,7 @@ impl Default for Nokkvi {
             artwork: crate::state::ArtworkState::default(),
             window: crate::state::WindowState::default(),
             player_bar_layout: crate::widgets::player_bar::PlayerBarLayout::default(),
+            nav_line_form: crate::widgets::nav_bar::LineForm::default(),
             theater: crate::state::TheaterState::default(),
             lifted_bar: crate::state::LiftedBarState::default(),
             milkdrop: crate::state::MilkdropState::default(),
@@ -677,6 +684,7 @@ impl Default for Nokkvi {
             similar_artists_modal: None,
             trawl: crate::state::TrawlState::default(),
             open_menu: None,
+            menu_handed_over: false,
             roulette: None,
             nav_focus: None,
             nav_press_held: false,

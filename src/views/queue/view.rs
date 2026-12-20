@@ -145,6 +145,26 @@ fn compact_name_fit(
         })
 }
 
+/// The name's allowance while the search beside it is in use: the one it has
+/// at rest (`at_rest`, from [`compact_name_fit`]), cut where the search would
+/// otherwise be left less than it needs. `room` is what the other cells and
+/// the search at that width leave the name and the count. The count is kept
+/// whole, as the toolbar keeps it beside a search in use; below the floor the
+/// cover stands alone.
+fn searching_name_fit(
+    at_rest: Option<f32>,
+    room: f32,
+    widths: &StripWidths,
+    name: f32,
+    (_, least): (f32, f32),
+) -> Option<f32> {
+    let floor = name.min(PLAYLIST_NAME_FLOOR_W);
+    let left = room - widths.count - STRIP_FIT_SLACK - least;
+    at_rest
+        .filter(|_| left >= floor)
+        .map(|allowance| allowance.min(left))
+}
+
 /// Width of the whole playlist name as the one-line strips draw it.
 fn playlist_name_width(name: &str) -> f32 {
     use crate::widgets::text_measure::{TextFace, text_width};
@@ -499,6 +519,11 @@ impl QueuePage {
             // takes its order from whatever populated it, so the remembered
             // `queue_sort_mode` would otherwise misrepresent the actual order.
             sort_placeholder: (!self.queue_sorted).then_some("Unsorted"),
+            more: Some(crate::widgets::view_header::MoreMenu::of(
+                crate::View::Queue,
+                QueueMessage::SetOpenMenu,
+                data.base.more_at,
+            )),
             library_picker: data
                 .base
                 .library_picker
@@ -515,7 +540,7 @@ impl QueuePage {
 
                 use crate::widgets::view_header::{
                     HeaderAction, HeaderIdentity, ICON_CELL_WIDTH, SORT_CELL_MIN_WIDTH,
-                    count_label, strip_widths,
+                    count_label, line_search_growth, strip_widths, strip_widths_beside,
                 };
 
                 let accent = crate::theme::accent();
@@ -559,14 +584,23 @@ impl QueuePage {
                     PLAYLIST_COVER_INSET + cover_size + name_gap + smart_w + far_side + 1.0;
                 let band = data.base.room.width;
                 let fit = if compact {
-                    let widths = strip_widths(&header_config);
+                    let widths = strip_widths_beside(&header_config, cell_chrome);
+                    let room = band - cell_chrome - widths.cells;
+                    let name = playlist_name_width(&ctx.name);
+                    let open = data.base.room.open_stretch();
+                    let at_rest = compact_name_fit(room, &widths, name, open);
                     IdentityFit {
-                        name_w: compact_name_fit(
-                            band - cell_chrome - widths.cells,
-                            &widths,
-                            playlist_name_width(&ctx.name),
-                            data.base.room.open_stretch(),
-                        ),
+                        name_w: if data.base.search_in_use {
+                            searching_name_fit(
+                                at_rest,
+                                room - line_search_growth(data.base.room),
+                                &widths,
+                                name,
+                                open,
+                            )
+                        } else {
+                            at_rest
+                        },
                         show_count: true,
                     }
                 } else if collapsed {
@@ -916,6 +950,7 @@ impl QueuePage {
                     actions,
                     hide_count: !fit.show_count,
                     below,
+                    least_width: cell_chrome,
                 })
             } else {
                 None
@@ -1335,7 +1370,7 @@ mod tests {
         IdentityFit, PLAYLIST_NAME_FLOOR_W, PLAYLIST_NAME_MAX_W, PLAYLIST_NAME_MIN_W,
         QueueChromeInputs, STRIP_FIT_SLACK, StripWidths, compact_name_fit, count_cell_width,
         cover_shows_now_playing, identity_fit, name_allowance, playlist_strip_band_width,
-        playlist_strip_detail,
+        playlist_strip_detail, searching_name_fit,
     };
 
     #[test]
@@ -1635,6 +1670,41 @@ mod tests {
         assert_eq!(fit(146.0), Some(46.0));
         assert_eq!(fit(46.0), Some(46.0));
         assert_eq!(fit(45.0), None);
+    }
+
+    /// A search in use beside the name keeps the name it had at rest while
+    /// there is room for both, cuts it where there is not, and leaves the
+    /// cover alone below the floor: the tools never give way to it while the
+    /// name could.
+    #[test]
+    fn a_search_in_use_takes_the_names_room_first() {
+        let widths = StripWidths {
+            cells: 200.0,
+            count: 100.0,
+            count_alone: Some(40.0),
+        };
+        let open = (72.0, 40.0);
+        let fit = |room: f32| {
+            let at_rest = compact_name_fit(room, &widths, 400.0, open);
+            (
+                at_rest,
+                searching_name_fit(at_rest, room - 124.0, &widths, 400.0, open),
+            )
+        };
+        // Room for both: the name is what it was.
+        let (rest, used) = fit(600.0);
+        assert_eq!(rest, Some(PLAYLIST_NAME_MAX_W));
+        assert_eq!(used, rest);
+        // Less: the name gives the search what it needs, the count stays.
+        let (rest, used) = fit(400.0);
+        let left = 400.0 - 124.0 - 100.0 - STRIP_FIT_SLACK - 40.0;
+        assert_eq!(used, Some(left));
+        assert!(rest.is_some_and(|rest| rest > left));
+        // Too little for its floor: the cover alone.
+        let (_, used) = fit(124.0 + 100.0 + STRIP_FIT_SLACK + 40.0 + PLAYLIST_NAME_FLOOR_W - 1.0);
+        assert_eq!(used, None);
+        // No name at rest, none in use.
+        assert_eq!(searching_name_fit(None, 900.0, &widths, 400.0, open), None);
     }
 
     #[test]

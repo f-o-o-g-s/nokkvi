@@ -105,6 +105,11 @@ impl AlbumsPage {
                 crate::widgets::SlotListPageMessage::ToolbarDropdownToggled(false),
             )),
             sort_placeholder: None,
+            more: Some(crate::widgets::view_header::MoreMenu::of(
+                crate::View::Albums,
+                AlbumsMessage::SetOpenMenu,
+                data.more_at,
+            )),
             library_picker: data
                 .library_picker
                 .map(|picker| picker.opening(AlbumsMessage::SetOpenMenu)),
