@@ -9,7 +9,10 @@ use iced::{
 pub(crate) use nokkvi_data::types::sort_mode::SortMode;
 use nokkvi_data::utils::noun::Noun;
 
-use super::hover_overlay::HoverOverlay;
+use super::{
+    hover_overlay::HoverOverlay,
+    library_filter_trigger::{LibraryCell, toolbar_library_trigger},
+};
 use crate::theme;
 
 /// Wrapper used internally by `view_header` to splice a "Roulette" entry
@@ -106,6 +109,20 @@ pub(crate) struct ViewHeaderConfig<'a, V, Message> {
     /// takes its order from whatever populated it, so a remembered mode would
     /// misrepresent the actual order). All other views pass `None`.
     pub sort_placeholder: Option<&'a str>,
+    /// The library picker at the toolbar's right end, behind a divider, on
+    /// the one toolbar that carries it (`Nokkvi::library_picker`). It is past
+    /// the count and gives no room up: a filter that is on stays marked.
+    pub library_picker: Option<LibraryCell<Message>>,
+}
+
+impl<V, Message> ViewHeaderConfig<'_, V, Message> {
+    /// Width the library picker takes with its divider; zero where this
+    /// toolbar has none.
+    pub(crate) fn library_picker_width(&self) -> f32 {
+        self.library_picker
+            .as_ref()
+            .map_or(0.0, |cell| cell.width() + 1.0)
+    }
 }
 
 /// View-header height — `bg0_hard()` strip with sided-border cells
@@ -226,6 +243,7 @@ pub(crate) fn view_header_with_identity<
         on_dropdown_close,
         total_duration_secs: _,
         sort_placeholder,
+        library_picker,
     } = config;
 
     // Compact style: the one-line strip is the toolbar itself, at one height
@@ -245,6 +263,7 @@ pub(crate) fn view_header_with_identity<
                 buttons,
                 on_roulette,
                 sort_placeholder,
+                library_picker,
                 count: count_strip.count,
                 count_alone: count_strip.count_alone,
             },
@@ -535,8 +554,10 @@ pub(crate) fn view_header_with_identity<
     // The cell before the count loses its divider when the count goes, which
     // a search can flip mid-type ("59 songs" → "12 of 59 songs" is wider), so
     // it keeps one tree shape either way and the search input keeps its focus.
+    let has_library_picker = library_picker.is_some();
+    let divide_search = !hide_count || has_library_picker;
     if let Some(search_element) = search_field {
-        header_row = header_row.push(divided_header_cell(search_element, !hide_count));
+        header_row = header_row.push(divided_header_cell(search_element, divide_search));
     } else {
         // No search bar — push a flex spacer so the count cell still ends
         // up flush-right. The spacer is wrapped to provide the divider
@@ -546,13 +567,15 @@ pub(crate) fn view_header_with_identity<
                 .width(Length::Fill)
                 .height(Length::Fixed(HEADER_HEIGHT))
                 .boxed(),
-            !hide_count,
+            divide_search,
         ));
     }
-    // Count cell is the row terminator — no trailing divider after it.
+    // The row ends with the count, or with the library picker after it: the
+    // last cell has no trailing divider.
     if !hide_count {
-        header_row = header_row.push(wrap_header_cell(count_cell, false));
+        header_row = header_row.push(wrap_header_cell(count_cell, has_library_picker));
     }
+    header_row = header_row.extend(library_picker.map(toolbar_library_trigger));
     // The identity's detail block sits under the toolbar on its surface,
     // split from it by a hairline.
     let below = below.map(|detail| {
@@ -757,6 +780,7 @@ struct CompactParts<'a, V, Message> {
     buttons: Vec<HeaderButton<'a, Message>>,
     on_roulette: Option<Message>,
     sort_placeholder: Option<&'a str>,
+    library_picker: Option<LibraryCell<Message>>,
     /// The item count, with the total duration when the view supplies one.
     count: String,
     /// The count without the duration, when `count` carries one.
@@ -784,6 +808,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
         buttons,
         on_roulette,
         sort_placeholder,
+        library_picker,
         count,
         count_alone,
     } = parts;
@@ -949,8 +974,26 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
                 }),
         ]
     });
+    // The library picker ends the strip, outside the row that makes room for
+    // the search. Its slot is always there, so the search input's place in
+    // the tree holds when a Navigation pane comes or goes.
+    let library_slot: Element<'a, Message> = match library_picker {
+        Some(cell) => row![
+            container(iced::widget::Space::new())
+                .width(Length::Fixed(1.0))
+                .height(Length::Fill)
+                .style(|_| container::Style {
+                    background: Some(theme::border().into()),
+                    ..Default::default()
+                }),
+            toolbar_library_trigger(cell),
+        ]
+        .height(Length::Fill)
+        .boxed(),
+        None => iced::widget::Space::new().boxed(),
+    };
     iced::widget::column![
-        container(strip_row)
+        container(row![strip_row, library_slot].height(Length::Fill))
             .width(Length::Fill)
             .height(Length::Fixed(COUNT_STRIP_HEIGHT))
             .clip(true)
@@ -1016,8 +1059,9 @@ pub(crate) fn strip_widths<V: std::fmt::Display, Message>(
 }
 
 /// Width the Compact toolbar's own cells take for `config`: the sort name in
-/// its dropdown, one cell per button, and the search field at rest (its
-/// magnifier: a search in use takes the controls' room).
+/// its dropdown, one cell per button, the search field at rest (its
+/// magnifier: a search in use takes the controls' room), and the library
+/// picker.
 fn compact_cells_width<V: std::fmt::Display, Message>(
     config: &ViewHeaderConfig<'_, V, Message>,
 ) -> f32 {
@@ -1030,7 +1074,10 @@ fn compact_cells_width<V: std::fmt::Display, Message>(
     } else {
         0.0
     };
-    sort + COMPACT_SORT_PAD + config.buttons.len() as f32 * COMPACT_CELL_WIDTH + search
+    sort + COMPACT_SORT_PAD
+        + config.buttons.len() as f32 * COMPACT_CELL_WIDTH
+        + search
+        + config.library_picker_width()
 }
 
 /// The Count strip's text and hints, read from the config before
@@ -1038,8 +1085,8 @@ fn compact_cells_width<V: std::fmt::Display, Message>(
 struct CountStripParts {
     /// The sort mode and direction, or the view's unsorted placeholder.
     label: String,
-    /// Icon paths of the dimmed control hints.
-    hints: Vec<&'static str>,
+    /// The control hints: each icon's path, and whether it is lit.
+    hints: Vec<(&'static str, bool)>,
     /// The item count, with the total duration when the view supplies one.
     count: String,
     /// The count without the duration, when `count` carries one.
@@ -1071,7 +1118,7 @@ impl CountStripParts {
         // is an opaque `Trailing` element, so both are omitted. Hovering the
         // strip reveals the real, interactive toolbar; these are purely a
         // "controls live here" affordance.
-        let mut hints: Vec<&'static str> = config
+        let mut hints: Vec<(&'static str, bool)> = config
             .buttons
             .iter()
             .filter_map(|btn| match btn {
@@ -1081,9 +1128,15 @@ impl CountStripParts {
                 HeaderButton::Trawl(_) => Some("assets/icons/anchor.svg"),
                 HeaderButton::SortToggle(_) | HeaderButton::Trailing(_) => None,
             })
+            .map(|icon| (icon, false))
             .collect();
         if config.show_search {
-            hints.push("assets/icons/search.svg");
+            hints.push(("assets/icons/search.svg", false));
+        }
+        // Lit while a library filter is on: with the toolbar hidden, nothing
+        // else on screen says the lists are not whole.
+        if let Some(cell) = &config.library_picker {
+            hints.push(("assets/icons/library.svg", cell.is_filtered()));
         }
         Self {
             label,
@@ -1151,12 +1204,17 @@ fn format_total_duration(secs: u64) -> String {
 /// A small, dimmed, non-interactive SVG used as a "this control lives here"
 /// hint in the Count-strip collapsed appearance. Sized (13 px) to sit inside
 /// the slim strip; tinted `fg4()` so it reads as an affordance, not a button.
-fn hint_icon<'a, Message: 'a>(path: &str) -> Element<'a, Message> {
+/// A lit one says its control is on, in the accent that marks the control.
+fn hint_icon<'a, Message: 'a>((path, lit): (&'static str, bool)) -> Element<'a, Message> {
     crate::embedded_svg::svg_widget(path)
         .width(Length::Fixed(HINT_ICON_SIZE))
         .height(Length::Fixed(HINT_ICON_SIZE))
-        .style(|_theme, _status| iced::widget::svg::Style {
-            color: Some(theme::fg4()),
+        .style(move |_theme, _status| iced::widget::svg::Style {
+            color: Some(if lit {
+                theme::accent_fill()
+            } else {
+                theme::fg4()
+            }),
         })
         .boxed()
 }
@@ -1315,6 +1373,13 @@ mod tests {
     /// A revealed header with a merged identity whose count cell is shown or
     /// hidden; everything else held equal.
     fn identity_header(hide_count: bool) -> Element<'static, String> {
+        identity_header_with(hide_count, None)
+    }
+
+    fn identity_header_with(
+        hide_count: bool,
+        library_picker: Option<LibraryCell<String>>,
+    ) -> Element<'static, String> {
         let config = ViewHeaderConfig {
             current_view: "Album",
             view_options: &["Album", "Artist"],
@@ -1336,6 +1401,7 @@ mod tests {
             on_dropdown_close: None,
             total_duration_secs: None,
             sort_placeholder: None,
+            library_picker,
         };
         let identity = HeaderIdentity {
             cell: iced::widget::text("Best Phonk").boxed(),
@@ -1385,9 +1451,29 @@ mod tests {
         )
     }
 
+    /// A server with two libraries, `active` of them shown.
+    fn library_cell(active: usize) -> LibraryCell<String> {
+        super::super::library_filter_trigger::LibraryPicker::new(
+            crate::View::Albums,
+            2,
+            active,
+            false,
+        )
+        .expect("two libraries have a picker")
+        .opening(|_| "library".to_string())
+    }
+
     /// The Compact toolbar with `query` in its search field, with or without
     /// a playlist identity leading it.
     fn compact_header(query: &'static str, identity: bool) -> Element<'static, String> {
+        compact_header_with(query, identity, None)
+    }
+
+    fn compact_header_with(
+        query: &'static str,
+        identity: bool,
+        library_picker: Option<LibraryCell<String>>,
+    ) -> Element<'static, String> {
         let parts = CompactParts {
             current_view: "Album",
             view_options: &["Album", "Artist"],
@@ -1403,6 +1489,7 @@ mod tests {
             ],
             on_roulette: None,
             sort_placeholder: None,
+            library_picker,
             count: "59 songs".to_string(),
             count_alone: None,
         };
@@ -1433,6 +1520,10 @@ mod tests {
         for (what, next) in [
             ("a first character", compact_header("a", false)),
             ("a playlist starting", compact_header("a", true)),
+            (
+                "a Navigation pane's library picker",
+                compact_header_with("a", true, Some(library_cell(1))),
+            ),
             ("the query cleared", compact_header("", true)),
             ("the playlist stopping", compact_header("", false)),
         ] {
@@ -1469,6 +1560,7 @@ mod tests {
             on_dropdown_close: None,
             total_duration_secs: None,
             sort_placeholder: None,
+            library_picker: None,
         }
     }
 
@@ -1504,6 +1596,32 @@ mod tests {
         // room, so nothing is fitted around a wider one.
         let searching = compact_cells_width(&config(Vec::new(), true));
         assert!((searching - bare - COMPACT_SEARCH_IDLE_W).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_library_picker_takes_room_and_marks_a_filter() {
+        let with_picker = |active: usize| {
+            let mut config = song_config(Vec::new(), false);
+            config.library_picker = Some(library_cell(active));
+            config
+        };
+        let bare = compact_cells_width(&song_config(Vec::new(), false));
+        let all = compact_cells_width(&with_picker(2));
+        let one = compact_cells_width(&with_picker(1));
+        assert!(all > bare + COMPACT_CELL_WIDTH, "its cell and its divider");
+        assert!(one > all, "the count of a filter widens it");
+
+        // Collapsed, the strip hints at the picker and lights it.
+        let hint = |config: &ViewHeaderConfig<'_, _, _>| {
+            CountStripParts::new(config)
+                .hints
+                .into_iter()
+                .find(|(icon, _)| icon.contains("library"))
+                .map(|(_, lit)| lit)
+        };
+        assert_eq!(hint(&song_config(Vec::new(), false)), None);
+        assert_eq!(hint(&with_picker(2)), Some(false));
+        assert_eq!(hint(&with_picker(1)), Some(true));
     }
 
     #[test]
@@ -1551,6 +1669,15 @@ mod tests {
         assert!(
             search_state_survives(&mut tree, identity_header(false), tag),
             "showing the count cell rebuilt the search input"
+        );
+        // The library picker comes and goes with a Navigation pane.
+        assert!(
+            search_state_survives(
+                &mut tree,
+                identity_header_with(false, Some(library_cell(1))),
+                tag
+            ),
+            "the library picker rebuilt the search input"
         );
     }
 }

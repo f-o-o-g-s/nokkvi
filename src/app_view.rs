@@ -152,16 +152,15 @@ fn queue_playlist_menu_state(
     }
 }
 
-/// Sibling of [`column_dropdown_state`] for the library selector popover.
-/// Called from `navigation_bar` to feed `(is_open, trigger_bounds)` into
-/// the nav-bar trigger; the paired popover overlay reads the same state.
-fn library_selector_state(
+/// Sibling of [`column_dropdown_state`] for the library picker: its
+/// trigger's bounds while the popover is open, whichever place draws it.
+fn library_selector_bounds(
     open_menu: &Option<crate::app_message::OpenMenu>,
-) -> (bool, Option<iced::Rectangle>) {
+) -> Option<iced::Rectangle> {
     use crate::app_message::OpenMenu;
     match open_menu {
-        Some(OpenMenu::LibrarySelector { trigger_bounds }) => (true, Some(*trigger_bounds)),
-        _ => (false, None),
+        Some(OpenMenu::LibrarySelector { trigger_bounds, .. }) => Some(*trigger_bounds),
+        _ => None,
     }
 }
 
@@ -210,18 +209,19 @@ fn nav_button_menu_state(
     }
 }
 
-/// Library-filter chrome state aggregated for the nav-bar trigger + popover.
-///
-/// Built by `Nokkvi::library_filter_view_data()`; consumed by both the
-/// top-nav `NavBarViewData` builder and the side-nav `SideNavBarData`
-/// builder so the two share the same library list / counter / popover
-/// state without re-deriving it from `AppService`.
+/// The library picker's state, from `Nokkvi::library_filter_view_data()`: the
+/// trigger reads it on the top bar, the sidebar and the one toolbar that
+/// carries it, and the popover at the root.
 pub(crate) struct LibraryFilterViewData {
     pub count: usize,
     pub active_count: usize,
+    /// `(id, name, song_count, checked)`, by name. `song_count` is `None`
+    /// where the admin-only `/api/library` did not answer (the Subsonic
+    /// `getMusicFolders` fallback): the popover leaves that column blank
+    /// rather than ask for every library's count.
     pub rows: Vec<(i32, String, Option<u32>, bool)>,
-    pub popover_open: bool,
-    pub trigger_bounds: Option<iced::Rectangle>,
+    /// The trigger's bounds while the popover is open.
+    pub open_at: Option<iced::Rectangle>,
 }
 
 /// Convert a `NavBarMessage` into the root `Message` type.
@@ -269,9 +269,6 @@ pub(crate) fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
             open,
             trigger_bounds,
         }),
-        widgets::NavBarMessage::LibraryToggle(id) => {
-            Message::Library(crate::app_message::LibraryMessage::Toggle(id))
-        }
         widgets::NavBarMessage::TogglePrivateMode => {
             Message::Playback(crate::app_message::PlaybackMessage::TogglePrivateMode)
         }
@@ -406,9 +403,6 @@ impl Nokkvi {
     /// renders as checked and the counter reads `{total} / {total}`. Rows
     /// are sorted by name so the popover order stays stable across reloads.
     ///
-    /// Shared between the top-nav `navigation_bar()` and the side-nav's
-    /// `SideNavBarData` builder so a future tweak (different sort order,
-    /// added per-library metadata column, etc.) lands at one site.
     pub(crate) fn library_filter_view_data(&self) -> LibraryFilterViewData {
         let (count, active_count, rows) = match &self.app_service {
             Some(svc) => {
@@ -432,14 +426,60 @@ impl Nokkvi {
             }
             None => (0, 0, Vec::new()),
         };
-        let (open, bounds) = library_selector_state(&self.open_menu);
         LibraryFilterViewData {
             count,
             active_count,
             rows,
-            popover_open: open,
-            trigger_bounds: bounds,
+            open_at: library_selector_bounds(&self.open_menu),
         }
+    }
+
+    /// The library picker as `view`'s toolbar draws it; `None` on every
+    /// toolbar but the one that carries it, and on a server with one library.
+    fn library_picker(
+        &self,
+        view: View,
+    ) -> Option<crate::widgets::library_filter_trigger::LibraryPicker> {
+        if self.library_toolbar_view() != Some(view) {
+            return None;
+        }
+        let lib = self.library_filter_view_data();
+        crate::widgets::library_filter_trigger::LibraryPicker::new(
+            view,
+            lib.count,
+            lib.active_count,
+            lib.open_at.is_some(),
+        )
+    }
+
+    /// The library picker's popover, for whichever place draws its trigger:
+    /// one layer of the home stack, there or not, that draws only the overlay
+    /// under the trigger's captured bounds.
+    fn library_popover<'a>(&self) -> Element<'a, Message> {
+        use crate::app_message::LibraryMessage;
+
+        let lib = self.library_filter_view_data();
+        let items = lib
+            .rows
+            .into_iter()
+            .map(|(id, name, song_count, checked)| {
+                let count = song_count
+                    .map(widgets::format_count_with_commas)
+                    .unwrap_or_default();
+                (id, name, count, checked)
+            })
+            .collect();
+        widgets::checkbox_dropdown::library_selector_popover(
+            items,
+            lib.active_count,
+            lib.count,
+            |id| Message::Library(LibraryMessage::Toggle(id)),
+            // It only ever asks to close.
+            |_| Message::SetOpenMenu(None),
+            lib.open_at.is_some(),
+            lib.open_at,
+        )
+        .boxed()
     }
 
     /// The currently-playing queue track's cover key
@@ -1216,6 +1256,7 @@ impl Nokkvi {
             Some(CardSite::Cover(place)) => self.cover_card_layer(lifted_bar, place),
             Some(CardSite::Pane(_)) | None => self.lifted_bar_layer(lifted_bar, lifted_box),
         });
+        let stack = stack.push(self.library_popover());
         // Where a bar carried in the layout editor would land.
         let stack = match self.chrome_drop_highlight() {
             Some(highlight) => stack.push(highlight),
@@ -2343,6 +2384,7 @@ impl Nokkvi {
                 column_dropdown_open,
                 column_dropdown_trigger_bounds,
                 open_menu: self.open_menu.as_ref(),
+                library_picker: self.library_picker(View::Albums),
             },
         }
     }
@@ -2380,6 +2422,7 @@ impl Nokkvi {
                 column_dropdown_open,
                 column_dropdown_trigger_bounds,
                 open_menu: self.open_menu.as_ref(),
+                library_picker: self.library_picker(View::Artists),
             },
         }
     }
@@ -2413,6 +2456,7 @@ impl Nokkvi {
                 column_dropdown_open,
                 column_dropdown_trigger_bounds,
                 open_menu: self.open_menu.as_ref(),
+                library_picker: self.library_picker(View::Songs),
             },
         }
     }
@@ -2447,6 +2491,7 @@ impl Nokkvi {
                 column_dropdown_open,
                 column_dropdown_trigger_bounds,
                 open_menu: self.open_menu.as_ref(),
+                library_picker: self.library_picker(View::Genres),
             },
         }
     }
@@ -2483,6 +2528,7 @@ impl Nokkvi {
                 column_dropdown_open,
                 column_dropdown_trigger_bounds,
                 open_menu: self.open_menu.as_ref(),
+                library_picker: self.library_picker(View::Playlists),
             },
         }
     }
@@ -2512,6 +2558,7 @@ impl Nokkvi {
             modifiers: self.window.keyboard_modifiers,
             bleed,
             stable_viewport: self.settings.stable_viewport,
+            library_picker: self.library_picker(View::Harbour),
             harbour_boat: &self.harbour_scene.boat,
             harbour_sea_bars: &self.harbour_scene.sea_bars,
             harbour_sea_phase: self.harbour_scene.sea_phase,
@@ -2541,6 +2588,7 @@ impl Nokkvi {
             bleed,
             modifiers: self.window.keyboard_modifiers,
             open_menu: self.open_menu.as_ref(),
+            library_picker: self.library_picker(View::Radios),
             // Prefer the LIBRARY copy of the playing station (fresh
             // coverArt token after an upload/reset reload) over the
             // active_playback snapshot taken at play time; fall back
@@ -2750,7 +2798,7 @@ impl Nokkvi {
     /// Whether the open menu hangs from `header`'s toolbar (see
     /// [`crate::app_message::OpenMenu::anchor`]), which holds an auto-hide
     /// header expanded under its overlay.
-    fn header_menu_open(&self, header: crate::app_message::MenuHeader) -> bool {
+    pub(crate) fn header_menu_open(&self, header: crate::app_message::MenuHeader) -> bool {
         self.open_menu
             .as_ref()
             .is_some_and(|menu| menu.is_on_header(header))
@@ -3020,6 +3068,7 @@ impl Nokkvi {
                 column_dropdown_open,
                 column_dropdown_trigger_bounds,
                 open_menu: self.open_menu.as_ref(),
+                library_picker: self.library_picker(View::Queue),
             },
             show_default_playlist_chip: self.settings.queue_show_default_playlist,
             default_playlist_name: &self.settings.default_playlist_name,
@@ -3108,9 +3157,6 @@ impl Nokkvi {
         // as Queue (`settings_open` flag below highlights it instead).
         let side_nav_view: widgets::NavView =
             Option::<widgets::NavView>::from(self.current_view).unwrap_or(widgets::NavView::Queue);
-        // Mirror the top-nav library state into the side-nav so
-        // the footer trigger + popover see the same source of
-        // truth (shared via `library_filter_view_data`).
         let lib = self.library_filter_view_data();
         let nav_hidden = self.nav_hidden();
         widgets::SideNavBarData {
@@ -3131,9 +3177,7 @@ impl Nokkvi {
             no_view_shown: !self.keyboard_has_list(),
             library_count: lib.count,
             active_library_count: lib.active_count,
-            library_selector_open: lib.popover_open,
-            library_selector_bounds: lib.trigger_bounds,
-            library_rows: lib.rows,
+            library_selector_open: lib.open_at.is_some(),
             hamburger_open: matches!(
                 self.open_menu,
                 Some(crate::app_message::OpenMenu::Hamburger)
@@ -3180,15 +3224,7 @@ impl Nokkvi {
             crate::state::ActivePlayback::Queue => (None, None, None, None),
         };
 
-        // Library-filter chrome state — shared with the side-nav builder
-        // via `library_filter_view_data`. See that method for the
-        // "all-checked" convention and sort order.
         let lib = self.library_filter_view_data();
-        let library_count = lib.count;
-        let active_library_count = lib.active_count;
-        let library_rows = lib.rows;
-        let library_selector_open = lib.popover_open;
-        let library_selector_bounds = lib.trigger_bounds;
 
         // One lookup feeds both the open flag and the menu position.
         let (strip_context_open, strip_context_position) = strip_context_state(&self.open_menu);
@@ -3235,11 +3271,9 @@ impl Nokkvi {
             ),
             strip_context_open,
             strip_context_position,
-            library_count,
-            active_library_count,
-            library_selector_open,
-            library_selector_bounds,
-            library_rows,
+            library_count: lib.count,
+            active_library_count: lib.active_count,
+            library_selector_open: lib.open_at.is_some(),
         }
     }
 
@@ -3500,6 +3534,8 @@ impl Nokkvi {
                                 column_dropdown_open,
                                 column_dropdown_trigger_bounds,
                                 open_menu: self.open_menu.as_ref(),
+                                // The split view is the queue's: its toolbar has it.
+                                library_picker: None,
                             },
                         };
                         self.similar_page

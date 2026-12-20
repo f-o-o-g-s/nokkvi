@@ -494,6 +494,10 @@ impl QueuePage {
             // takes its order from whatever populated it, so the remembered
             // `queue_sort_mode` would otherwise misrepresent the actual order.
             sort_placeholder: (!self.queue_sorted).then_some("Unsorted"),
+            library_picker: data
+                .overlay
+                .library_picker
+                .map(|picker| picker.opening(QueueMessage::SetOpenMenu)),
         };
 
         // A playing playlist's identity rides in the toolbar: cover + name
@@ -582,6 +586,7 @@ impl QueuePage {
                         count_label(data.queue_songs.len(), data.total_queue_count, Noun::SONG);
                     let controls = (SORT_CELL_MIN_WIDTH + 1.0)
                         + (header_cells + actions.len()) as f32 * (ICON_CELL_WIDTH + 1.0)
+                        + header_config.library_picker_width()
                         + PLAYLIST_SEARCH_MIN_W;
                     identity_fit(band - cell_chrome - controls, count_cell_width(&count))
                 };

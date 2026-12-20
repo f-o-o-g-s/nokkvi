@@ -19,7 +19,7 @@ use nokkvi_data::{
 };
 
 use crate::{
-    app_message::{LibraryMessage, OpenMenu},
+    app_message::{LibraryHost, LibraryMessage, OpenMenu},
     test_helpers::*,
 };
 
@@ -80,6 +80,7 @@ fn open_change_open_true_sets_library_selector_open_menu() {
     assert_eq!(
         app.open_menu,
         Some(OpenMenu::LibrarySelector {
+            host: LibraryHost::Bar,
             trigger_bounds: bounds
         }),
         "OpenChange(open=true) must open the LibrarySelector overlay"
@@ -91,6 +92,7 @@ fn open_change_open_true_sets_library_selector_open_menu() {
 fn open_change_open_false_clears_open_menu() {
     let mut app = test_app();
     app.open_menu = Some(OpenMenu::LibrarySelector {
+        host: LibraryHost::Bar,
         trigger_bounds: dummy_bounds(),
     });
 
@@ -139,6 +141,7 @@ fn library_selector_replaces_open_hamburger_menu() {
     assert_eq!(
         app.open_menu,
         Some(OpenMenu::LibrarySelector {
+            host: LibraryHost::Bar,
             trigger_bounds: bounds
         }),
         "opening LibrarySelector must atomically replace Hamburger"
@@ -156,6 +159,7 @@ fn library_selector_replaces_open_hamburger_menu() {
 fn opening_hamburger_clears_library_selector() {
     let mut app = test_app();
     app.open_menu = Some(OpenMenu::LibrarySelector {
+        host: LibraryHost::Bar,
         trigger_bounds: dummy_bounds(),
     });
 

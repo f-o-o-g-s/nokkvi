@@ -96,6 +96,10 @@ impl SongsPage {
             )),
             total_duration_secs: Some(data.songs.iter().map(|s| u64::from(s.duration)).sum()),
             sort_placeholder: None,
+            library_picker: data
+                .overlay
+                .library_picker
+                .map(|picker| picker.opening(SongsMessage::SetOpenMenu)),
         });
 
         // Compose with the tri-state "select all" header bar when the

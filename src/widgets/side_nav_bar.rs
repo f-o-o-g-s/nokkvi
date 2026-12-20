@@ -146,12 +146,6 @@ pub(crate) struct SideNavBarData {
     pub active_library_count: usize,
     /// Whether the library-filter popover is currently open.
     pub library_selector_open: bool,
-    /// Trigger bounds captured at click time so the popover overlay
-    /// anchors next to the footer trigger.
-    pub library_selector_bounds: Option<iced::Rectangle>,
-    /// Library-filter popover rows: `(id, name, song_count, checked)`.
-    /// Mirrors `NavBarViewData::library_rows`.
-    pub library_rows: Vec<(i32, String, Option<u32>, bool)>,
     pub hamburger_open: bool,
     pub is_light_mode: bool,
     /// Whether the hamburger lists Close to Tray (the tray icon is on).
@@ -351,7 +345,8 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
         .then(|| nav_face("Settings", "assets/icons/settings.svg", TabState::Current).boxed());
 
     // -------------------------------------------------------------------------
-    // Library-filter trigger + popover (rendered ABOVE the Queue tab)
+    // Library-filter trigger (rendered ABOVE the Queue tab; its popover is the
+    // root's: `library_popover`)
     // -------------------------------------------------------------------------
     //
     // The trigger renders compact: icon-only 28 × 28 in the neutral
@@ -360,13 +355,6 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     // the footer) keeps the button visible on short windows and
     // matches the top-nav layout that puts the trigger before the
     // Queue tab.
-    //
-    // The popover is a zero-size `library_selector_popover` sibling
-    // whose only render output is the iced overlay anchored to
-    // `library_selector_bounds`. From the top of the sidebar the
-    // overlay opens downward; the overlay positioning logic falls
-    // back to anchoring above when there's no room below (cheap
-    // safety for very short windows).
     //
     // Trigger self-suppresses to `Space::new()` when
     // `library_count <= 1`, so the slot collapses naturally on
@@ -380,8 +368,6 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     };
     let active_library_count = data.active_library_count;
     let library_selector_open = data.library_selector_open && data.show_library_picker;
-    let library_selector_bounds = data.library_selector_bounds;
-    let library_rows = data.library_rows.clone();
 
     // Chassis matches the icon-only side-nav tab cell (56 wide × 36
     // tall) so the hamburger, library trigger, and nav tabs share the
@@ -453,28 +439,6 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
         .width(Length::Fixed(nav_width))
         .center_x(Length::Fixed(nav_width))
         .boxed();
-
-    let popover_items: Vec<(i32, String, String, bool)> = library_rows
-        .into_iter()
-        .map(|(id, name, song_count, checked)| {
-            let right_label = song_count
-                .map(super::format_count_with_commas)
-                .unwrap_or_default();
-            (id, name, right_label, checked)
-        })
-        .collect();
-    let library_popover = super::checkbox_dropdown::library_selector_popover(
-        popover_items,
-        active_library_count,
-        library_count,
-        NavBarMessage::LibraryToggle,
-        |bounds| NavBarMessage::LibraryOpenChange {
-            open: bounds.is_some(),
-            trigger_bounds: bounds,
-        },
-        library_selector_open,
-        library_selector_bounds,
-    );
 
     // Wrap each tab card in a 4-px-gutter row in rounded mode so the
     // cards float inside the 64-px sidebar with even left/right
@@ -567,7 +531,6 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
         .extend(start_menu)
         .extend(start_harbour)
         .push(library_trigger)
-        .push(library_popover.boxed())
         .extend(cluster_has_items.then(separator))
         .spacing(stack_spacing)
         .width(Length::Fixed(nav_width));

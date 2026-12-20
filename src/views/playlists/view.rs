@@ -398,6 +398,10 @@ impl PlaylistsPage {
                 crate::widgets::SlotListPageMessage::ToolbarDropdownToggled(false),
             )),
             sort_placeholder: None,
+            library_picker: data
+                .overlay
+                .library_picker
+                .map(|picker| picker.opening(PlaylistsMessage::SetOpenMenu)),
             total_duration_secs: {
                 let secs: f64 = data.playlists.iter().map(|p| f64::from(p.duration)).sum();
                 (secs > 0.0).then_some(secs as u64)

@@ -2995,6 +2995,35 @@ impl Nokkvi {
         }
     }
 
+    /// The view whose toolbar carries the library picker: `Some` only while a
+    /// Navigation pane draws the navigation, whose bars would have it, and
+    /// while the user has not hidden it. It is the view the nav tabs change:
+    /// the main pane's, or in a layout without one the pane a tab would take
+    /// over ([`Self::main_pane_heir`]), so it keeps its place across views.
+    /// `None` in a layout where neither shows a list.
+    pub(crate) fn library_toolbar_view(&self) -> Option<View> {
+        let hidden = self
+            .nav_hidden()
+            .hides(crate::widgets::nav_bar::NavItem::Libraries);
+        if hidden || !self.nav_pane_drawn() {
+            return None;
+        }
+        if self.layout.has_main() {
+            return Some(self.layout.main_view);
+        }
+        self.main_pane_heir()
+            .map(|(_, pane_view)| view_of(pane_view))
+    }
+
+    /// Whether `host` draws the library picker's trigger in this layout.
+    pub(crate) fn draws_library_picker(&self, host: crate::app_message::LibraryHost) -> bool {
+        use crate::app_message::LibraryHost;
+        match host {
+            LibraryHost::Bar => !self.nav_pane_drawn(),
+            LibraryHost::Toolbar(view) => self.library_toolbar_view() == Some(view),
+        }
+    }
+
     /// The pane that takes the nav tabs over when the main pane closes: the
     /// largest pane showing a pinned view (one with no tabs behind it, as
     /// the main view keeps a pane to itself). `None` when no pane could:

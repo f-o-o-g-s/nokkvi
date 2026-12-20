@@ -715,6 +715,9 @@ pub struct OverlayMenuViewData<'a> {
     /// menus and the artwork-panel context menu can resolve their own
     /// open/closed status.
     pub open_menu: Option<&'a crate::app_message::OpenMenu>,
+    /// The library picker, on the one toolbar that carries it
+    /// (`Nokkvi::library_picker`).
+    pub library_picker: Option<crate::widgets::library_filter_trigger::LibraryPicker>,
 }
 
 // ----------------------------------------------------------------------------

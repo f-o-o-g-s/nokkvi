@@ -173,6 +173,7 @@ impl Nokkvi {
         // screen changes by routes all over the app.
         if let Some(settle) = self.settle_pane_layout() {
             task = Task::batch([task, settle]);
+            self.settle_open_menu();
             self.resync_slot_counts();
         }
         self.sync_harbour_feed();

@@ -48,6 +48,8 @@ pub struct RadiosViewData<'a> {
     /// Borrowed reference to the root open-menu state, so per-row context
     /// menus can resolve their own open/closed status.
     pub open_menu: Option<&'a crate::app_message::OpenMenu>,
+    /// The library picker, while this toolbar carries it.
+    pub library_picker: Option<crate::widgets::library_filter_trigger::LibraryPicker>,
     /// The station currently driving radio playback, if any — the SINGLE
     /// playing-station source for this view (the row glow derives its id
     /// from it, so the pair can't drift). Resolved at `app_view` from the
@@ -313,6 +315,9 @@ impl RadiosPage {
             // Radio stations have no duration — count only.
             total_duration_secs: None,
             sort_placeholder: None,
+            library_picker: data
+                .library_picker
+                .map(|picker| picker.opening(RadiosMessage::SetOpenMenu)),
         });
 
         use crate::widgets::slot_list::{

@@ -1538,6 +1538,8 @@ pub(crate) struct HarbourViewData<'a> {
     pub modifiers: iced::keyboard::Modifiers,
     pub bleed: crate::widgets::base_slot_list_layout::ArtworkBleed,
     pub stable_viewport: bool,
+    /// The library picker, while this toolbar carries it.
+    pub library_picker: Option<crate::widgets::library_filter_trigger::LibraryPicker>,
     /// The trawling-longship state the centered Trawl row's animated scene
     /// renders from (stepped per frame by `update::boat::step_harbour_scene`).
     pub harbour_boat: &'a crate::widgets::boat::BoatState,
@@ -1627,6 +1629,9 @@ impl HarbourPage {
             on_dropdown_close: None,
             total_duration_secs: None,
             sort_placeholder: None,
+            library_picker: data
+                .library_picker
+                .map(|picker| picker.opening(HarbourMessage::SetOpenMenu)),
         });
 
         use crate::widgets::{

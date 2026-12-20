@@ -1993,10 +1993,14 @@ pub enum OpenMenu {
         id: ContextMenuId,
         position: iced::Point,
     },
-    /// Library filter popover anchored below the nav-bar trigger. The bounds
-    /// are captured at click time so the overlay positioning matches the
-    /// other dropdown overlays (column dropdown, similar columns).
-    LibrarySelector { trigger_bounds: iced::Rectangle },
+    /// Library filter popover, anchored below the trigger of the `host` that
+    /// draws it. The bounds are captured at click time so the overlay
+    /// positioning matches the other dropdown overlays (column dropdown,
+    /// similar columns).
+    LibrarySelector {
+        host: LibraryHost,
+        trigger_bounds: iced::Rectangle,
+    },
 }
 
 impl OpenMenu {
@@ -2013,9 +2017,11 @@ impl OpenMenu {
             Self::QueueSync { .. } | Self::QueuePlaylist { .. } => {
                 MenuAnchor::Header(MenuHeader::View(View::Queue))
             }
-            Self::Hamburger | Self::PlayerModes | Self::LibrarySelector { .. } => {
-                MenuAnchor::Chrome
-            }
+            Self::LibrarySelector { host, .. } => match host {
+                LibraryHost::Bar => MenuAnchor::Chrome,
+                LibraryHost::Toolbar(view) => MenuAnchor::Header(MenuHeader::View(*view)),
+            },
+            Self::Hamburger | Self::PlayerModes => MenuAnchor::Chrome,
             // In a pane of the content area, like a panel's own menu.
             Self::NavPaneMenu => MenuAnchor::Content,
             Self::Context { id, .. } => match id {
@@ -2046,15 +2052,27 @@ impl OpenMenu {
     }
 }
 
+/// What draws the library picker's trigger. One place at a time: they share
+/// one popover and its open flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibraryHost {
+    /// The top bar or the sidebar.
+    Bar,
+    /// A view's toolbar, while a Navigation pane draws the navigation
+    /// (`Nokkvi::library_toolbar_view`).
+    Toolbar(View),
+}
+
 /// What an [`OpenMenu`] hangs from; see [`OpenMenu::anchor`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAnchor {
     /// A slot-list header's toolbar: the columns cog, the Playlists create
-    /// menu, the queue's server-sync menu. The overlay renders from trigger
+    /// menu, the queue's server-sync and playlist menus, the library picker
+    /// while a toolbar carries it. The overlay renders from trigger
     /// bounds stored at click time, so it outlives a collapsed header.
     Header(MenuHeader),
     /// The app chrome bars: the hamburger (top nav, side nav or player bar),
-    /// the player-bar modes menu, the library selector and the now-playing
+    /// the player-bar modes menu, a bar's library picker and the now-playing
     /// strip's context menu. Theater Mode shows only the player bar, so any
     /// Chrome menu open there rides its sliding bar.
     Chrome,
@@ -2592,9 +2610,17 @@ mod tests {
             (OpenMenu::PlayerModes, MenuAnchor::Chrome),
             (
                 OpenMenu::LibrarySelector {
+                    host: LibraryHost::Bar,
                     trigger_bounds: bounds,
                 },
                 MenuAnchor::Chrome,
+            ),
+            (
+                OpenMenu::LibrarySelector {
+                    host: LibraryHost::Toolbar(View::Radios),
+                    trigger_bounds: bounds,
+                },
+                MenuAnchor::Header(MenuHeader::View(View::Radios)),
             ),
             (at(ContextMenuId::Strip), MenuAnchor::Chrome),
             (

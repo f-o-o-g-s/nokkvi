@@ -490,6 +490,7 @@ mod nav_hidden_items {
 
         let bounds = iced::Rectangle::new(Point::ORIGIN, iced::Size::new(32.0, 32.0));
         app.open_menu = Some(OpenMenu::LibrarySelector {
+            host: crate::app_message::LibraryHost::Bar,
             trigger_bounds: bounds,
         });
         app.set_nav_item_hidden(NavItem::Harbour, true);

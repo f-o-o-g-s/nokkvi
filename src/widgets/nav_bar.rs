@@ -613,16 +613,6 @@ pub(crate) struct NavBarViewData {
     /// Whether the library-filter popover is currently open (controlled
     /// state — mirrors `Nokkvi.open_menu == Some(OpenMenu::LibrarySelector { .. })`).
     pub library_selector_open: bool,
-    /// Trigger bounds captured at open time — re-passed each render so
-    /// the popover overlay can anchor below the trigger.
-    pub library_selector_bounds: Option<iced::Rectangle>,
-    /// Library-filter popover rows: `(id, name, song_count, checked)`.
-    /// Sorted alphabetically by name. `song_count` is `Some(n)` when the
-    /// admin-only `/api/library` endpoint succeeded; `None` when the
-    /// Subsonic `getMusicFolders` fallback was used (non-admin session)
-    /// — in that case the popover renders the right column blank rather
-    /// than spamming N getSongs requests for per-library counts.
-    pub library_rows: Vec<(i32, String, Option<u32>, bool)>,
 }
 
 /// Messages emitted by nav bar interactions
@@ -665,9 +655,6 @@ pub(crate) enum NavBarMessage {
         open: bool,
         trigger_bounds: Option<iced::Rectangle>,
     },
-    /// A row in the library-filter popover was clicked — bubbled to root
-    /// as `Message::Library(LibraryMessage::Toggle(i32))`.
-    LibraryToggle(i32),
     /// The hamburger's "Switch Account…": open the account switcher.
     SwitchAccount,
     /// Turn private mode on or off.
@@ -1318,7 +1305,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
     .boxed();
 
     // -------------------------------------------------------------------------
-    // Library-filter trigger + popover (icon button + dropdown panel)
+    // Library-filter trigger (its popover is the root's: `library_popover`)
     // -------------------------------------------------------------------------
     //
     // Sits at the LEFT edge of the top nav, BEFORE the Queue tab —
@@ -1327,15 +1314,9 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
     // Queue tab. Side-nav mode renders `Space::new()` here because the
     // sidebar's own footer handles the trigger.
     //
-    // Slot is a Row of two widgets:
-    //  1. The visible trigger (`library_filter_trigger`) — icon + N/M
-    //     label + filtered-state pip. Emits `LibraryOpenChange` on
-    //     left-click with the captured screen-space bounds.
-    //  2. A zero-size `library_selector_popover` whose only render
-    //     output is an iced overlay when `library_selector_open == true`.
-    //     Anchors to `library_selector_bounds` (the trigger bounds
-    //     captured at click time, stashed in
-    //     `OpenMenu::LibrarySelector { trigger_bounds }`).
+    // `library_filter_trigger` is the icon, the N/M label and the
+    // filtered-state pip. It emits `LibraryOpenChange` on left-click with the
+    // captured screen-space bounds.
     //
     // Slot type stays `Element` in every branch so the surrounding row's
     // widget-tree shape never churns across renders (the iced re-render
@@ -1351,7 +1332,6 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         };
         let active_library_count = data.active_library_count;
         let library_selector_open = data.library_selector_open && data.show_library_picker;
-        let library_selector_bounds = data.library_selector_bounds;
         // Match the adjacent nav-tab pill height; widen the filtered
         // chassis so the `N/M` count fits beside the icon. Height tracks
         // `cluster_pill_h` so the open-state accent fill stays inside
@@ -1374,37 +1354,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         )
         .border_radius(theme::ui_radius_pill());
 
-        // Popover rows: format song_count into a comma-grouped string
-        // for the dim right column; `None` → empty string (Subsonic
-        // fallback case for non-admin sessions).
-        let popover_items: Vec<(i32, String, String, bool)> = data
-            .library_rows
-            .clone()
-            .into_iter()
-            .map(|(id, name, song_count, checked)| {
-                let right_label = song_count
-                    .map(super::format_count_with_commas)
-                    .unwrap_or_default();
-                (id, name, right_label, checked)
-            })
-            .collect();
-
-        let popover = super::checkbox_dropdown::library_selector_popover(
-            popover_items,
-            active_library_count,
-            library_count,
-            NavBarMessage::LibraryToggle,
-            |bounds| NavBarMessage::LibraryOpenChange {
-                open: bounds.is_some(),
-                trigger_bounds: bounds,
-            },
-            library_selector_open,
-            library_selector_bounds,
-        );
-
-        iced::widget::row![trigger, popover]
-            .align_y(Alignment::Center)
-            .boxed()
+        trigger.boxed()
     };
 
     // Layout: `[hamburger] [library] [divider] [cell] [cell] ... [cell]`.

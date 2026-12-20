@@ -7353,3 +7353,156 @@ fn theaters_cover_fit_is_its_own_settings_row() {
         Some(PaneSettingValue::Choice(CoverPaneFit::Native.as_label()))
     );
 }
+
+// ============================================================================
+// The library picker on a toolbar, while a Navigation pane has no bar for it
+// ============================================================================
+
+use crate::app_message::{LibraryHost, OpenMenu};
+
+/// The library picker's popover, open under `host`'s trigger.
+fn library_popover(host: LibraryHost) -> OpenMenu {
+    OpenMenu::LibrarySelector {
+        host,
+        trigger_bounds: iced::Rectangle::default(),
+    }
+}
+
+#[test]
+fn the_view_the_tabs_change_has_the_library_picker() {
+    let _theme = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
+    let cases = [
+        // The main pane's view, whichever it is, not the pinned one.
+        (View::Albums, NAV_COL, Some(View::Albums)),
+        (
+            View::Radios,
+            "col(10, navigation, row(30, main, queue))",
+            Some(View::Radios),
+        ),
+        // No main pane: the pane a tab would take over, the largest list.
+        (
+            View::Queue,
+            "col(10, navigation, row(60, queue, albums))",
+            Some(View::Queue),
+        ),
+        (
+            View::Queue,
+            "col(10, navigation, row(30, queue, albums))",
+            Some(View::Albums),
+        ),
+        // No list at all, so no toolbar either.
+        (
+            View::Queue,
+            "col(10, navigation, row(50, now-playing, lyrics))",
+            None,
+        ),
+        // No Navigation pane: the bars have it.
+        (View::Queue, "row(60, main, albums)", None),
+        (View::Queue, "main", None),
+    ];
+    for (view, spec, carrier) in cases {
+        let app = app_with_layout(view, spec);
+        assert_eq!(app.library_toolbar_view(), carrier, "{spec} on {view:?}");
+    }
+}
+
+#[test]
+fn the_library_picker_stays_on_the_main_toolbar_across_views() {
+    let _theme = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
+    let mut app = app_with_layout(View::Albums, NAV_COL);
+    for view in [View::Artists, View::Songs, View::Harbour, View::Playlists] {
+        let _ = app.update(Message::Navigation(
+            crate::app_message::NavigationMessage::SwitchView(view),
+        ));
+        assert_eq!(app.library_toolbar_view(), Some(view));
+    }
+    // The keyboard in the pinned queue moves nothing: the tabs still change
+    // the main pane.
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Queue),
+    ));
+    assert_eq!(app.library_toolbar_view(), Some(View::Playlists));
+    // Settings is drawn over the panes, with the bars and their trigger back.
+    let _ = app.update(Message::Navigation(
+        crate::app_message::NavigationMessage::SwitchView(View::Settings),
+    ));
+    assert_eq!(app.library_toolbar_view(), None);
+}
+
+#[test]
+fn a_hidden_library_picker_is_on_no_toolbar() {
+    let _theme = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
+    let mut app = app_with_layout(View::Albums, NAV_COL);
+    app.open_menu = Some(library_popover(LibraryHost::Toolbar(View::Albums)));
+    app.set_nav_item_hidden(crate::widgets::nav_bar::NavItem::Libraries, true);
+    assert_eq!(app.library_toolbar_view(), None);
+    assert_eq!(app.open_menu, None, "its popover goes with it");
+}
+
+#[test]
+fn a_toolbars_library_popover_closes_as_the_header_menus_do() {
+    let _theme = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
+    let open_on_albums = || {
+        let mut app = app_with_layout(View::Albums, NAV_COL);
+        let _ = app.update(Message::SetOpenMenu(Some(library_popover(
+            LibraryHost::Toolbar(View::Albums),
+        ))));
+        app
+    };
+    let mut app = open_on_albums();
+    let _ = app.update(Message::NoOp);
+    assert!(app.open_menu.is_some(), "it stays while its trigger does");
+    let albums = crate::app_message::MenuHeader::View(View::Albums);
+    assert!(
+        app.header_menu_open(albums),
+        "it holds an auto-hide header open"
+    );
+
+    for (what, message) in [
+        ("the window lost focus", Message::WindowUnfocused),
+        (
+            "the search takes the controls' room",
+            Message::Hotkey(crate::app_message::HotkeyMessage::FocusSearch),
+        ),
+        ("a resize moves it", Message::WindowResized(900.0, 700.0)),
+        (
+            "another view's toolbar has the trigger",
+            Message::Navigation(crate::app_message::NavigationMessage::SwitchView(
+                View::Songs,
+            )),
+        ),
+    ] {
+        let mut app = open_on_albums();
+        let _ = app.update(message);
+        assert_eq!(app.open_menu, None, "{what}");
+    }
+}
+
+#[test]
+fn the_library_popover_is_open_only_under_a_trigger_that_is_drawn() {
+    let _theme = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
+    let cases = [
+        (NAV_COL, LibraryHost::Toolbar(View::Albums), true),
+        // The main pane went on to another view.
+        (NAV_COL, LibraryHost::Toolbar(View::Artists), false),
+        // The bar is gone while a Navigation pane draws the navigation.
+        (NAV_COL, LibraryHost::Bar, false),
+        ("row(60, main, queue)", LibraryHost::Bar, true),
+        (
+            "row(60, main, queue)",
+            LibraryHost::Toolbar(View::Albums),
+            false,
+        ),
+    ];
+    for (spec, host, stays) in cases {
+        let mut app = app_with_layout(View::Albums, spec);
+        app.open_menu = Some(library_popover(host));
+        let _ = app.update(Message::NoOp);
+        assert_eq!(app.open_menu.is_some(), stays, "{host:?} in {spec}");
+    }
+}

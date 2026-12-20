@@ -61,17 +61,25 @@ pub(crate) fn draw_badge_pip(renderer: &mut iced::Renderer, trigger_bounds: Rect
 
     let badge_x = trigger_bounds.x + trigger_bounds.width - BADGE_INSET - BADGE_DIAMETER;
     let badge_y = trigger_bounds.y + BADGE_INSET;
-    let badge_bounds = Rectangle {
-        x: badge_x,
-        y: badge_y,
-        width: BADGE_DIAMETER,
-        height: BADGE_DIAMETER,
-    };
+    fill_pip(
+        renderer,
+        Rectangle {
+            x: badge_x,
+            y: badge_y,
+            width: BADGE_DIAMETER,
+            height: BADGE_DIAMETER,
+        },
+    );
+}
+
+/// Draw the pip itself in the square `pip`: for a trigger too small for the
+/// corner pip's size (the library picker on a toolbar).
+pub(crate) fn fill_pip(renderer: &mut iced::Renderer, pip: Rectangle) {
     renderer.fill_quad(
         renderer::Quad {
-            bounds: badge_bounds,
+            bounds: pip,
             border: iced::Border {
-                radius: (BADGE_DIAMETER / 2.0).into(),
+                radius: (pip.width / 2.0).into(),
                 width: 1.0,
                 color: theme::bg0_hard(),
             },

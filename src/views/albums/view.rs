@@ -108,6 +108,10 @@ impl AlbumsPage {
                 crate::widgets::SlotListPageMessage::ToolbarDropdownToggled(false),
             )),
             sort_placeholder: None,
+            library_picker: data
+                .overlay
+                .library_picker
+                .map(|picker| picker.opening(AlbumsMessage::SetOpenMenu)),
             total_duration_secs: {
                 let secs: f64 = data.albums.iter().filter_map(|a| a.duration).sum();
                 (secs > 0.0).then_some(secs as u64)

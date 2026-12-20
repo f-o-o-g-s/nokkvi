@@ -8,7 +8,8 @@
 //! Drives the nav-bar library selector. The four `LibraryMessage`
 //! variants split as:
 //!
-//! - `OpenChange { open: true }` opens the `LibrarySelector` overlay and
+//! - `OpenChange { open: true }` (a nav bar's trigger; a toolbar's opens
+//!   through its page's `SetOpenMenu`) opens the `LibrarySelector` overlay and
 //!   triggers a lazy fetch of the library list when the cache is cold.
 //!   Mutual exclusion with the other overlay menus (hamburger, kebab,
 //!   column dropdown, context menu) is enforced implicitly: assigning
@@ -30,7 +31,7 @@ use tracing::{trace, warn};
 
 use crate::{
     Nokkvi, View,
-    app_message::{LibraryMessage, Message, OpenMenu},
+    app_message::{LibraryHost, LibraryMessage, Message, OpenMenu},
 };
 
 impl Nokkvi {
@@ -69,6 +70,7 @@ impl Nokkvi {
         // overlay still opens — the popover code handles a degenerate
         // rect by anchoring at (0, 0) rather than panicking.
         self.open_menu = Some(OpenMenu::LibrarySelector {
+            host: LibraryHost::Bar,
             trigger_bounds: trigger_bounds.unwrap_or(Rectangle {
                 x: 0.0,
                 y: 0.0,

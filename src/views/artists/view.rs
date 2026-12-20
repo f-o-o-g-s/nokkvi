@@ -121,6 +121,10 @@ impl ArtistsPage {
             // Artists carry no aggregate duration — count only.
             total_duration_secs: None,
             sort_placeholder: None,
+            library_picker: data
+                .overlay
+                .library_picker
+                .map(|picker| picker.opening(ArtistsMessage::SetOpenMenu)),
         });
 
         // Compose with the tri-state "select all" header bar when the
