@@ -91,6 +91,7 @@ mod star_rating;
 mod state;
 mod tab_numbers;
 mod theater;
+mod toolbar;
 mod track_artwork;
 mod trawl_menu;
 mod trawl_modal;

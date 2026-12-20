@@ -41,6 +41,7 @@ mod state;
 mod test_helpers;
 mod theme;
 mod theme_config;
+mod toolbar_view;
 mod update;
 mod views;
 mod visualizer_config;

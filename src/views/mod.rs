@@ -21,6 +21,7 @@ pub(crate) mod similar;
 pub(crate) mod song_list_pane;
 pub(crate) mod songs;
 pub(crate) mod sort_api;
+pub(crate) mod toolbar;
 
 // Re-export commonly used items
 pub(crate) use albums::{AlbumsAction, AlbumsMessage, AlbumsPage, AlbumsViewData};
@@ -29,16 +30,21 @@ pub(crate) use artists::{
 };
 pub(crate) use browsing_panel::{BrowsingPanel, BrowsingPanelMessage, BrowsingView};
 pub(crate) use genres::{GenresAction, GenresMessage, GenresPage, GenresViewData};
-pub(crate) use harbour::{HarbourMessage, HarbourPage, HarbourViewData};
+pub(crate) use harbour::{HarbourMessage, HarbourPage, HarbourToolbarData, HarbourViewData};
 pub(crate) use login::{LoginAction, LoginMessage, LoginPage, LoginViewData};
 pub(crate) use playlist_editor::EditorViewData;
-pub(crate) use playlists::{PlaylistsAction, PlaylistsMessage, PlaylistsPage, PlaylistsViewData};
-pub(crate) use queue::{QueueAction, QueueMessage, QueuePage, QueueSortMode, QueueViewData};
+pub(crate) use playlists::{
+    PlaylistsAction, PlaylistsMessage, PlaylistsPage, PlaylistsToolbarData, PlaylistsViewData,
+};
+pub(crate) use queue::{
+    QueueAction, QueueMessage, QueuePage, QueueSortMode, QueueToolbarData, QueueViewData,
+};
 pub(crate) use radios::{RadiosAction, RadiosMessage, RadiosPage, RadiosViewData};
 pub(crate) use row_menu::RowAction;
 pub(crate) use settings::{SettingsAction, SettingsMessage, SettingsPage, SettingsViewData};
 pub(crate) use similar::{SimilarAction, SimilarMessage, SimilarPage, SimilarViewData};
 pub(crate) use songs::{SongsAction, SongsMessage, SongsPage, SongsViewData};
+pub(crate) use toolbar::ToolbarData;
 
 use crate::{
     app_message::Message,
@@ -684,58 +690,21 @@ macro_rules! define_view_columns {
 
 pub(crate) use define_view_columns;
 
-// ============================================================================
-// Shared ViewData fragments — small reusable bundles of fields that recur
-// across multiple `*ViewData<'a>` structs.
-// ============================================================================
-
-/// The three overlay-menu fields every library-view `*ViewData` carries:
-/// the column-visibility checkbox dropdown's open flag + trigger bounds, and
-/// the borrowed reference to the root `open_menu` state used by per-row and
-/// artwork-panel context menus to resolve their own open/closed status.
-///
-/// Embedding this as `pub overlay: OverlayMenuViewData<'a>` in each
-/// `*ViewData` keeps the per-view view-data structs honest about which fields
-/// are part of the shared overlay-menu plumbing vs. view-specific data, and
-/// lets construction sites in `app_view.rs` fold all three assignments into
-/// one nested-struct literal.
-///
-/// Visibility matches the surrounding `*ViewData` structs (`pub`) so the
-/// nested-field privacy lint doesn't fire even though the enclosing `views`
-/// module is `pub(crate)`.
-pub struct OverlayMenuViewData<'a> {
-    /// Whether the column-visibility checkbox dropdown is open. Driven by
-    /// `Nokkvi.open_menu` so a single root-level state enforces mutual
-    /// exclusion with other overlay menus.
-    pub column_dropdown_open: bool,
-    /// Trigger bounds captured when the dropdown was opened. The overlay
-    /// anchors below this rectangle.
-    pub column_dropdown_trigger_bounds: Option<iced::Rectangle>,
-    /// Borrowed reference to the root open-menu state, so per-row context
-    /// menus and the artwork-panel context menu can resolve their own
-    /// open/closed status.
-    pub open_menu: Option<&'a crate::app_message::OpenMenu>,
-    /// The library picker, on the one toolbar that carries it
-    /// (`Nokkvi::library_picker`).
-    pub library_picker: Option<crate::widgets::library_filter_trigger::LibraryPicker>,
-}
-
 // ----------------------------------------------------------------------------
 // Why there is no `ViewportLayoutViewData` sub-struct.
 //
 // The slot-list `*ViewData` structs also share a viewport/layout scalar group
 // (`window_width`, `window_height`, `modifiers`, `bleed`,
 // plus `stable_viewport` on most). A 2026-06 audit follow-up considered folding
-// these into a sub-struct mirroring `OverlayMenuViewData`; it is intentionally
+// these into a sub-struct; it is intentionally
 // left inlined because it does not earn its keep:
-//   - Unlike the overlay trio (produced together by `column_dropdown_state`),
-//     these fields come from independent sources, so there is no shared factory
-//     call a sub-struct would fold away.
+//   - These fields come from independent sources, so there is no shared
+//     factory call a sub-struct would fold away.
 //   - They are `Copy` scalars the compiler already keeps honest: a forgotten
 //     field is a named-field error at each literal, not silent drift, so a
 //     sub-struct prevents no AI-agent bug class.
 //   - The group is not uniform — `SimilarViewData` omits `stable_viewport` and
-//     `RadiosViewData` reorders the fields and skips the overlay embed — so a
+//     `RadiosViewData` reorders the fields — so a
 //     clean embed would force a phantom field or an exception carve-out.
 // ----------------------------------------------------------------------------
 

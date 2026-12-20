@@ -1521,10 +1521,12 @@ fn build_queue_view_data_matches_settings_and_counts() {
         vd.stable_viewport,
         "stable_viewport must wire from settings.stable_viewport"
     );
-    assert!(
-        !vd.show_default_playlist_chip,
-        "show_default_playlist_chip must wire from settings.queue_show_default_playlist"
+    let toolbar = app.queue_toolbar_data(&vd.queue_songs, &vd.chrome);
+    assert_eq!(
+        toolbar.default_playlist_name, None,
+        "the default playlist's pin must wire from settings.queue_show_default_playlist"
     );
+    assert_eq!(toolbar.base.total, 7, "the toolbar counts the same total");
     assert_eq!(
         vd.total_queue_count, 7,
         "total_queue_count must use the progressive loading total"

@@ -8,6 +8,7 @@ use nokkvi_data::{types::radio_station::RadioStation, utils::noun::Noun};
 
 use crate::{
     app_message::Message,
+    views::ToolbarData,
     widgets::{
         self, SlotListPageMessage, SlotListPageState,
         slot_list_page::SlotListPageAction,
@@ -38,7 +39,6 @@ pub struct RadiosViewData<'a> {
     /// rendered one. `window_width` / `window_height` above carry its pane size.
     pub chrome: crate::widgets::slot_list::SlotListChrome,
     pub loading: bool,
-    pub total_station_count: usize,
     pub stable_viewport: bool,
     /// Where the artwork column runs past the chrome this frame (the lowered
     /// layout, `Nokkvi::artwork_bleed`). Forwarded into
@@ -48,8 +48,6 @@ pub struct RadiosViewData<'a> {
     /// Borrowed reference to the root open-menu state, so per-row context
     /// menus can resolve their own open/closed status.
     pub open_menu: Option<&'a crate::app_message::OpenMenu>,
-    /// The library picker, while this toolbar carries it.
-    pub library_picker: Option<crate::widgets::library_filter_trigger::LibraryPicker>,
     /// The station currently driving radio playback, if any — the SINGLE
     /// playing-station source for this view (the row glow derives its id
     /// from it, so the pair can't drift). Resolved at `app_view` from the
@@ -258,25 +256,21 @@ impl RadiosPage {
     // View
     // ========================================================================
 
-    pub fn view<'a>(&'a self, data: RadiosViewData<'a>) -> Element<'a, RadiosMessage> {
+    /// The view's toolbar, drawn by [`Self::view`] in its header's place.
+    pub(crate) fn toolbar<'a>(&'a self, data: &ToolbarData) -> Element<'a, RadiosMessage> {
         // Only Name sort mode is meaningful for radio stations — no date, artist,
         // or album metadata to sort on.
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
         let autohide = crate::theme::is_autohide_toolbar();
-        // Radios has no columns picker, so the sort dropdown (folded into
-        // `toolbar_revealed`) is the only reveal-lock. The collapse state rides
-        // in the shared chrome inputs, so the render and `resync_slot_counts`
-        // read one derivation.
-        let toolbar_collapsed = data.chrome.toolbar_collapsed;
 
-        let header = widgets::view_header::view_header(ViewHeaderConfig {
+        widgets::view_header::view_header(ViewHeaderConfig {
             current_view: self.common.current_sort_mode,
             view_options: &[SortMode::Name],
             sort_ascending: self.common.sort_ascending,
             search_query: &self.common.search_query,
-            filtered_count: data.stations.len(),
-            total_count: data.total_station_count,
+            filtered_count: data.shown,
+            total_count: data.total,
             item_type: Noun::STATION,
             search_input_id: crate::views::RADIOS_SEARCH_ID,
             on_view_selected: Box::new(|m| {
@@ -299,7 +293,7 @@ impl RadiosPage {
                 HeaderButton::Add("Add Station", RadiosMessage::AddRadioStation),
             ],
             on_roulette: Some(RadiosMessage::Roulette),
-            collapsed: toolbar_collapsed,
+            collapsed: data.collapsed,
             on_hover_enter: autohide.then_some(RadiosMessage::SlotList(
                 SlotListPageMessage::ToolbarHoverEnter,
             )),
@@ -318,7 +312,15 @@ impl RadiosPage {
             library_picker: data
                 .library_picker
                 .map(|picker| picker.opening(RadiosMessage::SetOpenMenu)),
-        });
+        })
+    }
+
+    pub fn view<'a>(
+        &'a self,
+        data: RadiosViewData<'a>,
+        toolbar: ToolbarData,
+    ) -> Element<'a, RadiosMessage> {
+        let header = self.toolbar(&toolbar);
 
         use crate::widgets::slot_list::{
             SLOT_LIST_SLOT_PADDING, SlotListConfig, SlotTextColumn, slot_list_text_column,

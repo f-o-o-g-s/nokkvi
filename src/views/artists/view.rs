@@ -19,8 +19,8 @@ use nokkvi_data::{
 };
 
 use super::{
-    super::expansion::SlotListEntry, ArtistsMessage, ArtistsPage, ArtistsViewData, DiscographyRow,
-    SectionHeader, discography,
+    super::{ToolbarData, expansion::SlotListEntry},
+    ArtistsMessage, ArtistsPage, ArtistsViewData, DiscographyRow, SectionHeader, discography,
 };
 use crate::widgets::{
     self,
@@ -47,8 +47,8 @@ impl ArtistsPage {
         crate::widgets::context_menu::batch_entries()
     }
 
-    /// Build the view
-    pub fn view<'a>(&'a self, data: ArtistsViewData<'a>) -> Element<'a, ArtistsMessage> {
+    /// The view's toolbar, drawn by [`Self::view`] in its header's place.
+    pub(crate) fn toolbar<'a>(&'a self, data: &ToolbarData) -> Element<'a, ArtistsMessage> {
         // Build the columns-visibility dropdown for the artists view header.
         let column_dropdown: Element<'a, ArtistsMessage> =
             crate::widgets::checkbox_dropdown::view_columns_dropdown(
@@ -56,26 +56,22 @@ impl ArtistsPage {
                 self.column_visibility.dropdown_entries(),
                 ArtistsMessage::ToggleColumnVisible,
                 ArtistsMessage::SetOpenMenu,
-                data.overlay.column_dropdown_open,
-                data.overlay.column_dropdown_trigger_bounds,
+                data.columns_at.is_some(),
+                data.columns_at,
             )
             .boxed();
 
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
         let autohide = crate::theme::is_autohide_toolbar();
-        // The collapse state (an open columns menu holds the header expanded)
-        // rides in the shared chrome inputs, so the render and
-        // `resync_slot_counts` read one derivation.
-        let toolbar_collapsed = data.chrome.toolbar_collapsed;
 
-        let header = widgets::view_header::view_header(ViewHeaderConfig {
+        widgets::view_header::view_header(ViewHeaderConfig {
             current_view: self.common.current_sort_mode,
             view_options: crate::views::sort_api::sort_modes_for_view(crate::View::Artists),
             sort_ascending: self.common.sort_ascending,
             search_query: &self.common.search_query,
-            filtered_count: data.artists.len(),
-            total_count: data.total_artist_count,
+            filtered_count: data.shown,
+            total_count: data.total,
             item_type: Noun::ARTIST,
             search_input_id: crate::views::ARTISTS_SEARCH_ID,
             on_view_selected: Box::new(ArtistsMessage::SortModeSelected),
@@ -105,7 +101,7 @@ impl ArtistsPage {
             } else {
                 Some(ArtistsMessage::Roulette)
             },
-            collapsed: toolbar_collapsed,
+            collapsed: data.collapsed,
             on_hover_enter: autohide.then_some({
                 ArtistsMessage::SlotList(crate::widgets::SlotListPageMessage::ToolbarHoverEnter)
             }),
@@ -122,10 +118,18 @@ impl ArtistsPage {
             total_duration_secs: None,
             sort_placeholder: None,
             library_picker: data
-                .overlay
                 .library_picker
                 .map(|picker| picker.opening(ArtistsMessage::SetOpenMenu)),
-        });
+        })
+    }
+
+    /// Build the view
+    pub fn view<'a>(
+        &'a self,
+        data: ArtistsViewData<'a>,
+        toolbar: ToolbarData,
+    ) -> Element<'a, ArtistsMessage> {
+        let header = self.toolbar(&toolbar);
 
         // Compose with the tri-state "select all" header bar when the
         // multi-select column is on. Tri-state derives from the current
@@ -179,7 +183,7 @@ impl ArtistsPage {
         let artists = data.artists; // Borrow slice to extend lifetime
         let artist_art = data.artist_art;
         let placeholders = data.placeholders;
-        let open_menu_for_rows = data.overlay.open_menu;
+        let open_menu_for_rows = data.open_menu;
 
         // Build flattened list (artists + injected albums when expanded)
         let flattened = self.expansion.build_flattened_list(artists, |a| &a.id);

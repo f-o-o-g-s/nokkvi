@@ -65,9 +65,11 @@ pub struct SimilarViewData<'a> {
     /// layout, `Nokkvi::artwork_bleed`). Forwarded into
     /// `BaseSlotListLayoutConfig.bleed`. Always `NONE` in split-view.
     pub bleed: crate::widgets::base_slot_list_layout::ArtworkBleed,
-    /// Shared overlay-menu plumbing (column-dropdown open/bounds + borrowed
-    /// `open_menu` reference). See `super::OverlayMenuViewData`.
-    pub overlay: super::OverlayMenuViewData<'a>,
+    /// The columns button's bounds while its menu is open.
+    pub columns_at: Option<iced::Rectangle>,
+    /// Borrowed root open-menu state, so the rows' context menus resolve
+    /// their own open/closed status.
+    pub open_menu: Option<&'a crate::app_message::OpenMenu>,
 }
 
 /// Messages for local similar page interactions
@@ -293,8 +295,8 @@ impl SimilarPage {
                 self.column_visibility.dropdown_entries(),
                 SimilarMessage::ToggleColumnVisible,
                 SimilarMessage::SetOpenMenu,
-                data.overlay.column_dropdown_open,
-                data.overlay.column_dropdown_trigger_bounds,
+                data.columns_at.is_some(),
+                data.columns_at,
             )
             .boxed();
 
@@ -381,7 +383,7 @@ impl SimilarPage {
         let song_artwork = data.album_art;
         let placeholders = data.placeholders;
         let center_index = self.common.get_center_item_index(songs.len());
-        let open_menu_for_rows = data.overlay.open_menu;
+        let open_menu_for_rows = data.open_menu;
         let column_visibility = self.column_visibility;
 
         // Render slot list

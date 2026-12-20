@@ -3137,8 +3137,8 @@ fn hover_and_toolbar_reveal_skip_the_row_build_but_still_land() {
 // ============================================================================
 
 use crate::views::harbour::{
-    PlayTarget, SHELF_SONG_BATCH, ShelfStyle, harbour_item_count, has_shelf_pick,
-    shelf_play_target, shelf_title,
+    HOT_PICKS_PER_SECTION, PlayTarget, SHELF_SONG_BATCH, ShelfStyle, harbour_item_count,
+    has_shelf_pick, rows_item_count, shelf_play_target, shelf_title,
 };
 
 /// The six shelves in render order.
@@ -3413,12 +3413,77 @@ fn pressing_an_empty_shelf_plays_nothing_and_says_so() {
 #[test]
 fn the_header_count_reads_the_same_in_both_styles() {
     let mut app = one_press_app();
-    let one_press = harbour_item_count(&app.harbour_rows());
+    let one_press = rows_item_count(&app.harbour_rows());
+    assert_eq!(harbour_item_count(&app.harbour), one_press);
     app.settings.harbour_expandable_shelves = true;
-    let expandable = harbour_item_count(&app.harbour_rows());
+    let expandable = rows_item_count(&app.harbour_rows());
 
     assert_eq!(one_press, expandable);
     assert!(one_press > 0);
+}
+
+/// The toolbar counts Harbour's items without building the rows, so the two
+/// must come to the same number in every state the rows have.
+#[test]
+fn the_item_count_is_the_rows_total() {
+    use nokkvi_data::types::library_search::LibrarySearchResults;
+
+    let same = |what: &str, app: &crate::Nokkvi| {
+        let rows = rows_item_count(&app.harbour_rows());
+        assert_eq!(harbour_item_count(&app.harbour), rows, "{what}");
+        rows
+    };
+
+    assert_eq!(same("nothing loaded", &test_app()), 0);
+
+    let mut app = one_press_app();
+    let full = same("every shelf", &app);
+    app.harbour.recently_played = (0..HOT_PICKS_PER_SECTION + 3)
+        .map(|i| make_recent_song(&format!("s{i}"), "Song", "Artist", "al"))
+        .collect();
+    assert!(same("a shelf past its cap", &app) > full);
+    app.harbour_page.collapsed.clear();
+    app.settings.harbour_expandable_shelves = true;
+    same("expanded shelves", &app);
+
+    // Each Most Played gate on its own.
+    let mut no_genres = one_press_app();
+    no_genres.harbour.most_played_genres.clear();
+    same("untagged top tracks", &no_genres);
+    let mut unplayed = one_press_app();
+    unplayed.harbour.most_played_songs[0].play_count = None;
+    assert_eq!(
+        same(
+            "no track plays: the Tracks and Genres shelves go",
+            &unplayed
+        ),
+        full - 5
+    );
+    unplayed.harbour.most_played_albums[0].play_count = Some(0);
+    same("no album plays", &unplayed);
+    unplayed.harbour.most_played_artists[0].play_count = Some(0);
+    same("no plays at all", &unplayed);
+
+    // A search: too short, on its way, failed, empty, and with every group.
+    app.harbour.search_query = "a".into();
+    assert_eq!(same("a query under the minimum", &app), 0);
+    app.harbour.search_query = " ambient ".into();
+    app.harbour.search_loading = true;
+    assert_eq!(same("searching", &app), 0);
+    app.harbour.search_loading = false;
+    assert_eq!(same("a failed search", &app), 0);
+    app.harbour.search_results = Some(LibrarySearchResults::default());
+    assert_eq!(same("no matches", &app), 0);
+    app.harbour.search_results = Some(LibrarySearchResults {
+        artists: vec![search_artist("ar1", "Aphex Twin")],
+        songs: vec![
+            make_recent_song("s1", "Track", "Artist", "al"),
+            make_recent_song("s2", "Other", "Artist", "al"),
+        ],
+        playlists: vec![search_playlist("p1", "Mix", 10)],
+        ..Default::default()
+    });
+    assert_eq!(same("matches", &app), 4);
 }
 
 #[test]

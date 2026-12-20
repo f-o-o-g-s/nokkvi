@@ -13,7 +13,8 @@ use iced::{
 use nokkvi_data::utils::noun::Noun;
 
 use super::{
-    PlaylistStripZone, QueueContextEntry, QueueMessage, QueuePage, QueueSortMode, QueueViewData,
+    PlaylistStripZone, QueueContextEntry, QueueMessage, QueuePage, QueueSortMode, QueueToolbarData,
+    QueueViewData,
     playlist_menu::{CommandState, PlaylistKind, QueueCommand, command_places},
 };
 use crate::{
@@ -174,7 +175,7 @@ fn playlist_strip_artwork_layout(
 /// is shown. Vertical / hidden artwork leave the strip full-width. The comment
 /// wraps within this width, so sizing the detail block to it (rather than to
 /// the full pane) is what keeps the meta row from being clipped.
-fn playlist_strip_band_width(inputs: &QueueChromeInputs<'_>) -> f32 {
+pub(crate) fn playlist_strip_band_width(inputs: &QueueChromeInputs<'_>) -> f32 {
     use crate::widgets::base_slot_list_layout::ArtworkOrientation;
     match playlist_strip_artwork_layout(inputs) {
         Some(layout) if matches!(layout.orientation, ArtworkOrientation::Horizontal) => {
@@ -226,7 +227,7 @@ fn playlist_strip_detail(comment: &str, content_width: f32) -> (String, f32) {
 /// Width the detail block's comment wraps within: the band minus the block's
 /// indent and right padding. Shared by the
 /// detail block's render and its height in [`queue_chrome_height`].
-fn playlist_strip_comment_width(inputs: &QueueChromeInputs<'_>) -> f32 {
+pub(crate) fn playlist_strip_comment_width(inputs: &QueueChromeInputs<'_>) -> f32 {
     (playlist_strip_band_width(inputs) - PLAYLIST_DETAIL_INDENT - PLAYLIST_STRIP_PAD_X).max(120.0)
 }
 
@@ -355,10 +356,10 @@ fn format_strip_duration(secs: f32) -> String {
 }
 
 impl QueuePage {
-    /// Build the view
-    pub fn view<'a>(&'a self, data: QueueViewData<'a>) -> Element<'a, QueueMessage> {
-        use crate::widgets::slot_list::SlotListConfig;
-
+    /// The view's toolbar, drawn by [`Self::view`] in its header's place: the
+    /// sort, the buttons, the search and the count, led by the playing
+    /// playlist's identity.
+    pub(crate) fn toolbar<'a>(&'a self, data: &QueueToolbarData<'a>) -> Element<'a, QueueMessage> {
         // Build ViewHeader using generic component
         const QUEUE_VIEW_OPTIONS: &[QueueSortMode] = &[
             QueueSortMode::Album,
@@ -378,37 +379,35 @@ impl QueuePage {
                 self.column_visibility.dropdown_entries(),
                 QueueMessage::ToggleColumnVisible,
                 QueueMessage::SetOpenMenu,
-                data.overlay.column_dropdown_open,
-                data.overlay.column_dropdown_trigger_bounds,
+                data.base.columns_at.is_some(),
+                data.base.columns_at,
             )
             .boxed();
 
         // Auto-hide toolbar: collapse to a hairline when enabled and not
-        // currently revealed (hover / active search / hotkey window). The
-        // collapse state rides in the shared chrome inputs so the render and
-        // `resync_slot_counts` read one derivation.
+        // currently revealed (hover / active search / hotkey window).
         let autohide = crate::theme::is_autohide_toolbar();
-        let toolbar_collapsed = data.chrome.toolbar_collapsed;
+        let collapsed = data.base.collapsed;
 
         // Where the toolbar offers the playlist's and the server's commands.
         let compact = crate::theme::is_toolbar_compact();
         let places = command_places(CommandState {
             compact,
-            playlist: data.playlist_context_info.as_ref().map(|_| {
-                if data.playlist_context_is_smart {
+            playlist: data.playlist.as_ref().map(|playlist| {
+                if playlist.smart {
                     PlaylistKind::Smart
                 } else {
                     PlaylistKind::Tracks
                 }
             }),
-            server_queue: data.queue_sync_available && !data.is_radio,
+            server_queue: data.server_queue,
         });
 
         let header_buttons = {
             let mut btns = vec![HeaderButton::SortToggle(QueueMessage::SlotList(
                 crate::widgets::SlotListPageMessage::ToggleSortOrder,
             ))];
-            if let Some(entry_id) = data.current_playing_entry_id {
+            if let Some(entry_id) = data.playing_entry {
                 btns.push(HeaderButton::CenterOnPlaying(
                     QueueMessage::FocusCurrentPlaying(entry_id, true),
                 ));
@@ -434,16 +433,16 @@ impl QueuePage {
                         })),
                         None => QueueMessage::SetOpenMenu(None),
                     },
-                    data.sync_menu_open,
-                    data.sync_menu_trigger_bounds,
+                    data.sync_at.is_some(),
+                    data.sync_at,
                 );
                 btns.push(HeaderButton::Trailing(sync_menu.boxed()));
             }
             // Default-playlist chip is gated by a user setting; when on,
             // it sits left of the columns dropdown in the trailing region.
-            if data.show_default_playlist_chip {
+            if let Some(name) = data.default_playlist_name {
                 let chip = crate::widgets::default_playlist_chip::default_playlist_chip(
-                    data.default_playlist_name,
+                    name,
                     QueueMessage::OpenDefaultPlaylistPicker,
                 );
                 btns.push(HeaderButton::Trailing(chip));
@@ -458,8 +457,8 @@ impl QueuePage {
             view_options: QUEUE_VIEW_OPTIONS,
             sort_ascending: self.common.sort_ascending,
             search_query: &self.common.search_query,
-            filtered_count: data.queue_songs.len(),
-            total_count: data.total_queue_count,
+            filtered_count: data.base.shown,
+            total_count: data.base.total,
             item_type: Noun::SONG,
             search_input_id: crate::views::QUEUE_SEARCH_ID,
             on_view_selected: Box::new(QueueMessage::SortModeSelected),
@@ -471,7 +470,7 @@ impl QueuePage {
             // currently-playing track in the queue.
             buttons: header_buttons,
             on_roulette: Some(QueueMessage::Roulette),
-            collapsed: toolbar_collapsed,
+            collapsed,
             on_hover_enter: autohide.then_some({
                 QueueMessage::SlotList(crate::widgets::SlotListPageMessage::ToolbarHoverEnter)
             }),
@@ -484,39 +483,23 @@ impl QueuePage {
             on_dropdown_close: autohide.then_some(QueueMessage::SlotList(
                 crate::widgets::SlotListPageMessage::ToolbarDropdownToggled(false),
             )),
-            total_duration_secs: Some(
-                data.queue_songs
-                    .iter()
-                    .map(|s| u64::from(s.duration_seconds))
-                    .sum(),
-            ),
+            total_duration_secs: data.base.duration_secs,
             // Show "Unsorted" until the user applies a queue sort — the queue
             // takes its order from whatever populated it, so the remembered
             // `queue_sort_mode` would otherwise misrepresent the actual order.
             sort_placeholder: (!self.queue_sorted).then_some("Unsorted"),
             library_picker: data
-                .overlay
+                .base
                 .library_picker
                 .map(|picker| picker.opening(QueueMessage::SetOpenMenu)),
         };
 
         // A playing playlist's identity rides in the toolbar: cover + name
         // first, its actions after the count, and its detail block under the
-        // revealed toolbar. The detail's comment is clamped to the band it
-        // wraps in (the song-list column, excluding the horizontal artwork
-        // column), so a long description can't push the meta row out of the
-        // clipped block; `queue_chrome_height` sizes the block through the same
-        // helper and width, so the render and the slot-list chrome agree.
-        let (playlist_comment_display, playlist_detail_h) =
-            data.playlist_context_info.as_ref().map_or_else(
-                || (String::new(), 0.0),
-                |ctx| {
-                    playlist_strip_detail(&ctx.comment, playlist_strip_comment_width(&data.chrome))
-                },
-            );
-
+        // revealed toolbar.
         let identity: Option<widgets::view_header::HeaderIdentity<'a, QueueMessage>> =
-            if let Some(ref ctx) = data.playlist_context_info {
+            if let Some(playlist) = &data.playlist {
+                let ctx = playlist.context;
                 use iced::widget::svg;
 
                 use crate::widgets::view_header::{
@@ -525,8 +508,7 @@ impl QueuePage {
                 };
 
                 let accent = crate::theme::accent();
-                let collapsed = data.chrome.toolbar_collapsed;
-                let smart = data.playlist_context_is_smart;
+                let smart = playlist.smart;
                 // The Full toolbar's cells for the playlist; on the Compact one
                 // they are rows of the menu under its name.
                 let actions: Vec<_> = places
@@ -562,7 +544,7 @@ impl QueuePage {
                 };
                 let cell_chrome =
                     PLAYLIST_COVER_INSET + cover_size + name_gap + smart_w + far_side + 1.0;
-                let band = playlist_strip_band_width(&data.chrome);
+                let band = data.band_width;
                 let fit = if compact {
                     let widths = strip_widths(&header_config);
                     IdentityFit {
@@ -582,8 +564,7 @@ impl QueuePage {
                         show_count: true,
                     }
                 } else {
-                    let count =
-                        count_label(data.queue_songs.len(), data.total_queue_count, Noun::SONG);
+                    let count = count_label(data.base.shown, data.base.total, Noun::SONG);
                     let controls = (SORT_CELL_MIN_WIDTH + 1.0)
                         + (header_cells + actions.len()) as f32 * (ICON_CELL_WIDTH + 1.0)
                         + header_config.library_picker_width()
@@ -606,16 +587,15 @@ impl QueuePage {
                         .content_fit(iced::ContentFit::Cover)
                         .boxed()
                 };
-                let cover: Element<'a, QueueMessage> =
-                    if let Some(handle) = data.playlist_custom_cover {
-                        single(handle)
-                    } else if let Some(tiles) = &data.playlist_quad {
-                        quad_artwork_grid(tiles, cover_size, 1.0)
-                    } else if let Some(handle) = data.playlist_cover {
-                        single(handle)
-                    } else {
-                        quad_artwork_grid(&[], cover_size, 1.0)
-                    };
+                let cover: Element<'a, QueueMessage> = if let Some(handle) = playlist.custom_cover {
+                    single(handle)
+                } else if let Some(tiles) = &playlist.quad {
+                    quad_artwork_grid(tiles, cover_size, 1.0)
+                } else if let Some(handle) = playlist.cover {
+                    single(handle)
+                } else {
+                    quad_artwork_grid(&[], cover_size, 1.0)
+                };
                 let tooltip_text = |label: String| {
                     container(
                         iced::widget::text(label)
@@ -657,7 +637,7 @@ impl QueuePage {
                 if let Some(name_w) = fit.name_w {
                     // At rest the name sits on the Count strip's line; revealed,
                     // it matches the sort control's size and weight.
-                    let (size, color) = if compact && data.playlist_menu.is_some() {
+                    let (size, color) = if compact && playlist.menu_at.is_some() {
                         (PLAYLIST_NAME_SIZE_AT_REST, open_look.ink)
                     } else if collapsed {
                         (PLAYLIST_NAME_SIZE_AT_REST, crate::theme::fg1())
@@ -698,7 +678,7 @@ impl QueuePage {
                     }
                 }
                 let cell: Element<'a, QueueMessage> = if compact {
-                    let is_open = data.playlist_menu.is_some();
+                    let is_open = playlist.menu_at.is_some();
                     let chevron_ink = if is_open {
                         open_look.ink
                     } else {
@@ -759,7 +739,7 @@ impl QueuePage {
                             )
                         },
                         is_open,
-                        data.playlist_menu,
+                        playlist.menu_at,
                     )
                     .boxed()
                 } else {
@@ -785,128 +765,137 @@ impl QueuePage {
 
                 // Detail block (comment + meta row, or the meta row alone when
                 // there is no description — see `playlist_strip_detail`).
-                let below: Option<Element<'a, QueueMessage>> = if data.chrome.strip_expanded {
-                    let meta_item =
-                        |icon_path: &'static str, label: String| -> Element<'a, QueueMessage> {
-                            row![
-                                crate::embedded_svg::svg_widget(icon_path)
-                                    .width(Length::Fixed(12.0))
-                                    .height(Length::Fixed(12.0))
-                                    .style(|_theme, _status| svg::Style {
-                                        color: Some(crate::theme::fg3()),
-                                    }),
-                                iced::widget::text(label)
-                                    .font(crate::theme::ui_font())
-                                    .size(11)
-                                    .color(crate::theme::fg3()),
-                            ]
-                            .spacing(5)
-                            .align_y(Alignment::Center)
-                            .boxed()
-                        };
+                let below: Option<Element<'a, QueueMessage>> =
+                    if let Some(comment_width) = playlist.detail_width {
+                        // The comment is clamped to the band it wraps in (the
+                        // song-list column, excluding the horizontal artwork
+                        // column), so a long description can't push the meta row
+                        // out of the clipped block; `queue_chrome_height` sizes the
+                        // block through the same helper and width, so the render
+                        // and the slot-list chrome agree.
+                        let (playlist_comment_display, playlist_detail_h) =
+                            playlist_strip_detail(&ctx.comment, comment_width);
+                        let meta_item =
+                            |icon_path: &'static str, label: String| -> Element<'a, QueueMessage> {
+                                row![
+                                    crate::embedded_svg::svg_widget(icon_path)
+                                        .width(Length::Fixed(12.0))
+                                        .height(Length::Fixed(12.0))
+                                        .style(|_theme, _status| svg::Style {
+                                            color: Some(crate::theme::fg3()),
+                                        }),
+                                    iced::widget::text(label)
+                                        .font(crate::theme::ui_font())
+                                        .size(11)
+                                        .color(crate::theme::fg3()),
+                                ]
+                                .spacing(5)
+                                .align_y(Alignment::Center)
+                                .boxed()
+                            };
 
-                    let count = if ctx.song_count > 0 {
-                        ctx.song_count as usize
-                    } else {
-                        data.total_queue_count
-                    };
-                    let count_label = Noun::SONG.count(count);
-
-                    let mut meta_row = Row::new().spacing(14).align_y(Alignment::Center);
-                    meta_row = meta_row.push(meta_item("assets/icons/music.svg", count_label));
-                    if ctx.duration_secs > 0.0 {
-                        meta_row = meta_row.push(meta_item(
-                            "assets/icons/clock.svg",
-                            format_strip_duration(ctx.duration_secs),
-                        ));
-                    }
-                    if !ctx.updated.is_empty() {
-                        let date =
-                            nokkvi_data::utils::formatters::format_date_concise(&ctx.updated);
-                        meta_row = meta_row.push(meta_item(
-                            "assets/icons/calendar.svg",
-                            format!("Updated {date}"),
-                        ));
-                    }
-
-                    // Public/private chip — pill outline at 30% accent alpha.
-                    let (chip_icon, chip_text) = if ctx.public {
-                        ("assets/icons/lock-open.svg", "Public")
-                    } else {
-                        ("assets/icons/lock.svg", "Private")
-                    };
-                    let chip_border = iced::Color { a: 0.30, ..accent };
-                    let chip = container(
-                        row![
-                            crate::embedded_svg::svg_widget(chip_icon)
-                                .width(Length::Fixed(11.0))
-                                .height(Length::Fixed(11.0))
-                                .style(|_theme, _status| svg::Style {
-                                    color: Some(crate::theme::fg2()),
-                                }),
-                            iced::widget::text(chip_text)
-                                .font(crate::theme::ui_font())
-                                .size(10.5)
-                                .color(crate::theme::fg2()),
-                        ]
-                        .spacing(4)
-                        .align_y(Alignment::Center),
-                    )
-                    .padding([2, 8])
-                    .style(move |_theme| container::Style {
-                        border: iced::Border {
-                            color: chip_border,
-                            width: 1.0,
-                            radius: crate::theme::ui_radius_pill(),
-                        },
-                        ..Default::default()
-                    });
-                    meta_row = meta_row.push(chip.boxed());
-
-                    // A description-less playlist collapses the block to the meta row
-                    // alone (the helper returned the meta-only height + an empty
-                    // display), so the stats ride up flush under the name with no
-                    // reserved comment line. The display string is empty iff the
-                    // height is meta-only, so keying the branch off `is_empty()` keeps
-                    // the rendered structure and `playlist_detail_h` in lockstep.
-                    let detail_body: Element<'a, QueueMessage> =
-                        if playlist_comment_display.is_empty() {
-                            meta_row.boxed()
+                        let count = if ctx.song_count > 0 {
+                            ctx.song_count as usize
                         } else {
-                            let comment_text = iced::widget::text(playlist_comment_display)
-                                .font(crate::theme::ui_font())
-                                .size(PLAYLIST_COMMENT_SIZE)
-                                .wrapping(iced::widget::text::Wrapping::Word)
-                                .color(crate::theme::fg2());
-                            column![comment_text, meta_row].spacing(8).boxed()
+                            data.base.total
                         };
+                        let count_label = Noun::SONG.count(count);
 
-                    // Under the toolbar across the band, from the cover's left
-                    // edge. It keeps itself open while the cursor moves between
-                    // it and the identity.
-                    let detail = container(detail_body)
-                        .width(Length::Fill)
-                        .height(Length::Fixed(playlist_detail_h))
-                        .padding(iced::Padding {
-                            top: PLAYLIST_STRIP_DETAIL_TOP_PAD,
-                            right: PLAYLIST_STRIP_PAD_X,
-                            bottom: PLAYLIST_STRIP_DETAIL_BOTTOM_PAD,
-                            left: PLAYLIST_DETAIL_INDENT,
-                        })
-                        .clip(true);
-                    Some(
-                        mouse_area(detail)
-                            .on_enter(QueueMessage::PlaylistStripHoverEnter(
-                                PlaylistStripZone::Detail,
-                            ))
-                            .on_exit(QueueMessage::PlaylistStripHoverExit(
-                                PlaylistStripZone::Detail,
-                            ))
-                            .boxed(),
-                    )
-                } else {
-                    None
-                };
+                        let mut meta_row = Row::new().spacing(14).align_y(Alignment::Center);
+                        meta_row = meta_row.push(meta_item("assets/icons/music.svg", count_label));
+                        if ctx.duration_secs > 0.0 {
+                            meta_row = meta_row.push(meta_item(
+                                "assets/icons/clock.svg",
+                                format_strip_duration(ctx.duration_secs),
+                            ));
+                        }
+                        if !ctx.updated.is_empty() {
+                            let date =
+                                nokkvi_data::utils::formatters::format_date_concise(&ctx.updated);
+                            meta_row = meta_row.push(meta_item(
+                                "assets/icons/calendar.svg",
+                                format!("Updated {date}"),
+                            ));
+                        }
+
+                        // Public/private chip — pill outline at 30% accent alpha.
+                        let (chip_icon, chip_text) = if ctx.public {
+                            ("assets/icons/lock-open.svg", "Public")
+                        } else {
+                            ("assets/icons/lock.svg", "Private")
+                        };
+                        let chip_border = iced::Color { a: 0.30, ..accent };
+                        let chip = container(
+                            row![
+                                crate::embedded_svg::svg_widget(chip_icon)
+                                    .width(Length::Fixed(11.0))
+                                    .height(Length::Fixed(11.0))
+                                    .style(|_theme, _status| svg::Style {
+                                        color: Some(crate::theme::fg2()),
+                                    }),
+                                iced::widget::text(chip_text)
+                                    .font(crate::theme::ui_font())
+                                    .size(10.5)
+                                    .color(crate::theme::fg2()),
+                            ]
+                            .spacing(4)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding([2, 8])
+                        .style(move |_theme| container::Style {
+                            border: iced::Border {
+                                color: chip_border,
+                                width: 1.0,
+                                radius: crate::theme::ui_radius_pill(),
+                            },
+                            ..Default::default()
+                        });
+                        meta_row = meta_row.push(chip.boxed());
+
+                        // A description-less playlist collapses the block to the meta row
+                        // alone (the helper returned the meta-only height + an empty
+                        // display), so the stats ride up flush under the name with no
+                        // reserved comment line. The display string is empty iff the
+                        // height is meta-only, so keying the branch off `is_empty()` keeps
+                        // the rendered structure and `playlist_detail_h` in lockstep.
+                        let detail_body: Element<'a, QueueMessage> =
+                            if playlist_comment_display.is_empty() {
+                                meta_row.boxed()
+                            } else {
+                                let comment_text = iced::widget::text(playlist_comment_display)
+                                    .font(crate::theme::ui_font())
+                                    .size(PLAYLIST_COMMENT_SIZE)
+                                    .wrapping(iced::widget::text::Wrapping::Word)
+                                    .color(crate::theme::fg2());
+                                column![comment_text, meta_row].spacing(8).boxed()
+                            };
+
+                        // Under the toolbar across the band, from the cover's left
+                        // edge. It keeps itself open while the cursor moves between
+                        // it and the identity.
+                        let detail = container(detail_body)
+                            .width(Length::Fill)
+                            .height(Length::Fixed(playlist_detail_h))
+                            .padding(iced::Padding {
+                                top: PLAYLIST_STRIP_DETAIL_TOP_PAD,
+                                right: PLAYLIST_STRIP_PAD_X,
+                                bottom: PLAYLIST_STRIP_DETAIL_BOTTOM_PAD,
+                                left: PLAYLIST_DETAIL_INDENT,
+                            })
+                            .clip(true);
+                        Some(
+                            mouse_area(detail)
+                                .on_enter(QueueMessage::PlaylistStripHoverEnter(
+                                    PlaylistStripZone::Detail,
+                                ))
+                                .on_exit(QueueMessage::PlaylistStripHoverExit(
+                                    PlaylistStripZone::Detail,
+                                ))
+                                .boxed(),
+                        )
+                    } else {
+                        None
+                    };
 
                 Some(HeaderIdentity {
                     cell: cell.boxed(),
@@ -917,7 +906,18 @@ impl QueuePage {
             } else {
                 None
             };
-        let header = widgets::view_header::view_header_with_identity(header_config, identity);
+        widgets::view_header::view_header_with_identity(header_config, identity)
+    }
+
+    /// Build the view
+    pub fn view<'a>(
+        &'a self,
+        data: QueueViewData<'a>,
+        toolbar: QueueToolbarData<'a>,
+    ) -> Element<'a, QueueMessage> {
+        use crate::widgets::slot_list::SlotListConfig;
+
+        let header = self.toolbar(&toolbar);
 
         // Compose with the tri-state "select all" header bar when the
         // multi-select column is on. The bar's tri-state derives from the
@@ -982,7 +982,7 @@ impl QueuePage {
         // `QueueMessage` each interaction emitted before extraction, and
         // supplies the queue-specific row context menu via the
         // `build_context_menu` closure — so behavior is byte-identical.
-        let overlay_open_menu = data.overlay.open_menu;
+        let overlay_open_menu = data.open_menu;
         let slot_list_content = song_list_pane(
             SongListPaneParams {
                 slot_list: &self.common.slot_list,
@@ -1219,7 +1219,7 @@ impl QueuePage {
         let (artwork_menu_open, artwork_menu_position, on_artwork_menu_change) =
             crate::widgets::context_menu::artwork_panel_open_state(
                 crate::View::Queue,
-                data.overlay.open_menu,
+                data.open_menu,
                 QueueMessage::SetOpenMenu,
             );
         // Over-cover visualizer overlay: render whenever the active mode is set

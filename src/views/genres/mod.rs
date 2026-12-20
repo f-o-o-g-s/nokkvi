@@ -68,20 +68,15 @@ pub struct GenresViewData<'a> {
     /// rendered one. `window_width` / `window_height` above carry its pane size.
     pub chrome: crate::widgets::slot_list::SlotListChrome,
     pub modifiers: iced::keyboard::Modifiers,
-    pub total_genre_count: usize,
     pub loading: bool,
     pub stable_viewport: bool,
-    /// True when this view is rendered inside the library browsing panel
-    /// (split-view, right pane). Used to suppress chrome that doesn't fit
-    /// the narrower pane — e.g. the "Center on Playing" header button.
-    pub in_browsing_panel: bool,
     /// Where the artwork column runs past the chrome this frame (the lowered
     /// layout, `Nokkvi::artwork_bleed`). Forwarded into
     /// `BaseSlotListLayoutConfig.bleed`. Always `NONE` in split-view.
     pub bleed: crate::widgets::base_slot_list_layout::ArtworkBleed,
-    /// Shared overlay-menu plumbing (column-dropdown open/bounds + borrowed
-    /// `open_menu` reference). See `super::OverlayMenuViewData`.
-    pub overlay: super::OverlayMenuViewData<'a>,
+    /// Borrowed root open-menu state, so the rows' and the artwork panel's
+    /// context menus resolve their own open/closed status.
+    pub open_menu: Option<&'a crate::app_message::OpenMenu>,
 }
 
 /// Messages for local genre page interactions

@@ -1072,22 +1072,22 @@ impl Nokkvi {
         Some(match view {
             View::Albums => rooted(
                 self.albums_page
-                    .artwork_panel(&self.build_albums_view_data(false, stable, bleed), shape),
+                    .artwork_panel(&self.build_albums_view_data(stable, bleed), shape),
                 Message::Albums,
             ),
             View::Artists => rooted(
                 self.artists_page
-                    .artwork_panel(&self.build_artists_view_data(false, stable, bleed), shape),
+                    .artwork_panel(&self.build_artists_view_data(stable, bleed), shape),
                 Message::Artists,
             ),
             View::Songs => rooted(
                 self.songs_page
-                    .artwork_panel(&self.build_songs_view_data(false, stable, bleed), shape),
+                    .artwork_panel(&self.build_songs_view_data(stable, bleed), shape),
                 Message::Songs,
             ),
             View::Genres => rooted(
                 self.genres_page
-                    .artwork_panel(&self.build_genres_view_data(false, stable, bleed), shape),
+                    .artwork_panel(&self.build_genres_view_data(stable, bleed), shape),
                 Message::Genres,
             ),
             View::Playlists => rooted(

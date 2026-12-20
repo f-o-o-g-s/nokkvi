@@ -59,6 +59,24 @@ super::define_view_columns! {
     }
 }
 
+/// What the Playlists toolbar shows of the app's state.
+#[derive(Debug, Clone, Copy)]
+pub struct PlaylistsToolbarData<'a> {
+    pub base: super::ToolbarData,
+    /// The create button's bounds while its menu is open.
+    pub create_at: Option<iced::Rectangle>,
+    /// The default playlist's name for the pin's tooltip (empty when none is
+    /// set).
+    pub default_playlist_name: &'a str,
+    /// Smart-playlist capability (`CapsState::smart_available()`): gates
+    /// the create menu's smart entries.
+    pub smart_available: bool,
+    /// The caps fetch FAILED (unknown capability, not known-incapable):
+    /// the menu has a dimmed retry entry instead of silently omitting the
+    /// smart ones.
+    pub caps_fetch_failed: bool,
+}
+
 /// View data passed from root (read-only, borrows from app state to avoid allocations)
 pub struct PlaylistsViewData<'a> {
     pub playlists: &'a [PlaylistUIViewData],
@@ -83,31 +101,20 @@ pub struct PlaylistsViewData<'a> {
     /// rendered one. `window_width` / `window_height` above carry its pane size.
     pub chrome: crate::widgets::slot_list::SlotListChrome,
     pub modifiers: iced::keyboard::Modifiers,
-    pub total_playlist_count: usize,
     pub loading: bool,
     pub stable_viewport: bool,
     /// Where the artwork column runs past the chrome this frame (the lowered
     /// layout, `Nokkvi::artwork_bleed`). Forwarded into
     /// `BaseSlotListLayoutConfig.bleed`. Always `NONE` in split-view.
     pub bleed: crate::widgets::base_slot_list_layout::ArtworkBleed,
-    /// Current default playlist's display name (empty when no default set).
-    /// Surfaced in the view-header chip.
-    pub default_playlist_name: &'a str,
     /// The session user's Navidrome id (`Nokkvi.session_user_id`) — the
     /// ownership half of the Edit Rules gate (`owner_id == session id`,
     /// ids NEVER names). Empty when unknown ⇒ every row reads "not owned"
     /// (conservative).
     pub session_user_id: &'a str,
-    /// Smart-playlist capability (`CapsState::smart_available()`): gates
-    /// the header create dropdown's smart entry.
-    pub smart_available: bool,
-    /// The caps fetch FAILED (unknown capability, not known-incapable) —
-    /// renders the dimmed retry entry instead of silently omitting the
-    /// smart entry.
-    pub caps_fetch_failed: bool,
-    /// Shared overlay-menu plumbing (column-dropdown open/bounds + borrowed
-    /// `open_menu` reference). See `super::OverlayMenuViewData`.
-    pub overlay: super::OverlayMenuViewData<'a>,
+    /// Borrowed root open-menu state, so the rows' and the artwork panel's
+    /// context menus resolve their own open/closed status.
+    pub open_menu: Option<&'a crate::app_message::OpenMenu>,
 }
 
 /// Context menu entries for playlist parent items.

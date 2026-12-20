@@ -11,41 +11,37 @@ use iced::{
 };
 use nokkvi_data::utils::{formatters, noun::Noun};
 
-use super::{SongsMessage, SongsPage, SongsViewData};
+use super::{super::ToolbarData, SongsMessage, SongsPage, SongsViewData};
 use crate::widgets::{
     self,
     view_header::{HeaderButton, SortMode, ViewHeaderConfig},
 };
 
 impl SongsPage {
-    /// Build the view
-    pub fn view<'a>(&'a self, data: SongsViewData<'a>) -> Element<'a, SongsMessage> {
+    /// The view's toolbar, drawn by [`Self::view`] in its header's place.
+    pub(crate) fn toolbar<'a>(&'a self, data: &ToolbarData) -> Element<'a, SongsMessage> {
         let column_dropdown: Element<'a, SongsMessage> =
             crate::widgets::checkbox_dropdown::view_columns_dropdown(
                 crate::View::Songs,
                 self.column_visibility.dropdown_entries(),
                 SongsMessage::ToggleColumnVisible,
                 SongsMessage::SetOpenMenu,
-                data.overlay.column_dropdown_open,
-                data.overlay.column_dropdown_trigger_bounds,
+                data.columns_at.is_some(),
+                data.columns_at,
             )
             .boxed();
 
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
         let autohide = crate::theme::is_autohide_toolbar();
-        // The collapse state (an open columns menu holds the header expanded)
-        // rides in the shared chrome inputs, so the render and
-        // `resync_slot_counts` read one derivation.
-        let toolbar_collapsed = data.chrome.toolbar_collapsed;
 
-        let header = widgets::view_header::view_header(ViewHeaderConfig {
+        widgets::view_header::view_header(ViewHeaderConfig {
             current_view: self.common.current_sort_mode,
             view_options: crate::views::sort_api::sort_modes_for_view(crate::View::Songs),
             sort_ascending: self.common.sort_ascending,
             search_query: &self.common.search_query,
-            filtered_count: data.songs.len(),
-            total_count: data.total_song_count,
+            filtered_count: data.shown,
+            total_count: data.total,
             item_type: Noun::SONG,
             search_input_id: crate::views::SONGS_SEARCH_ID,
             on_view_selected: Box::new(|m| {
@@ -81,7 +77,7 @@ impl SongsPage {
             } else {
                 Some(SongsMessage::Roulette)
             },
-            collapsed: toolbar_collapsed,
+            collapsed: data.collapsed,
             on_hover_enter: autohide.then_some({
                 SongsMessage::SlotList(crate::widgets::SlotListPageMessage::ToolbarHoverEnter)
             }),
@@ -94,13 +90,21 @@ impl SongsPage {
             on_dropdown_close: autohide.then_some(SongsMessage::SlotList(
                 crate::widgets::SlotListPageMessage::ToolbarDropdownToggled(false),
             )),
-            total_duration_secs: Some(data.songs.iter().map(|s| u64::from(s.duration)).sum()),
+            total_duration_secs: data.duration_secs,
             sort_placeholder: None,
             library_picker: data
-                .overlay
                 .library_picker
                 .map(|picker| picker.opening(SongsMessage::SetOpenMenu)),
-        });
+        })
+    }
+
+    /// Build the view
+    pub fn view<'a>(
+        &'a self,
+        data: SongsViewData<'a>,
+        toolbar: ToolbarData,
+    ) -> Element<'a, SongsMessage> {
+        let header = self.toolbar(&toolbar);
 
         // Compose with the tri-state "select all" header bar when the
         // multi-select column is on. Tri-state derives from the current
@@ -154,7 +158,7 @@ impl SongsPage {
         let song_artwork = data.album_art;
         let placeholders = data.placeholders;
         let current_sort_mode = self.common.current_sort_mode;
-        let open_menu_for_rows = data.overlay.open_menu;
+        let open_menu_for_rows = data.open_menu;
 
         // Render slot list using generic component with item renderer closure
         let slot_list_content = slot_list_view_with_scroll(
@@ -482,7 +486,7 @@ impl SongsPage {
             let (menu_open, menu_position, on_menu_change) =
                 crate::widgets::context_menu::artwork_panel_open_state(
                     crate::View::Songs,
-                    data.overlay.open_menu,
+                    data.open_menu,
                     SongsMessage::SetOpenMenu,
                 );
             self.artwork_panel(

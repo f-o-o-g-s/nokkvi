@@ -14,7 +14,10 @@ use nokkvi_data::{
     utils::noun::Noun,
 };
 
-use super::{super::expansion::SlotListEntry, GenresMessage, GenresPage, GenresViewData};
+use super::{
+    super::{ToolbarData, expansion::SlotListEntry},
+    GenresMessage, GenresPage, GenresViewData,
+};
 use crate::widgets::{
     self,
     context_menu::LibraryContextEntry,
@@ -34,34 +37,30 @@ impl GenresPage {
         crate::widgets::context_menu::library_entries_with_folder()
     }
 
-    /// Build the view
-    pub fn view<'a>(&'a self, data: GenresViewData<'a>) -> Element<'a, GenresMessage> {
+    /// The view's toolbar, drawn by [`Self::view`] in its header's place.
+    pub(crate) fn toolbar<'a>(&'a self, data: &ToolbarData) -> Element<'a, GenresMessage> {
         let column_dropdown: Element<'a, GenresMessage> =
             crate::widgets::checkbox_dropdown::view_columns_dropdown(
                 crate::View::Genres,
                 self.column_visibility.dropdown_entries(),
                 GenresMessage::ToggleColumnVisible,
                 GenresMessage::SetOpenMenu,
-                data.overlay.column_dropdown_open,
-                data.overlay.column_dropdown_trigger_bounds,
+                data.columns_at.is_some(),
+                data.columns_at,
             )
             .boxed();
 
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
         let autohide = crate::theme::is_autohide_toolbar();
-        // The collapse state (an open columns menu holds the header expanded)
-        // rides in the shared chrome inputs, so the render and
-        // `resync_slot_counts` read one derivation.
-        let toolbar_collapsed = data.chrome.toolbar_collapsed;
 
-        let header = widgets::view_header::view_header(ViewHeaderConfig {
+        widgets::view_header::view_header(ViewHeaderConfig {
             current_view: self.common.current_sort_mode,
             view_options: crate::views::sort_api::sort_modes_for_view(crate::View::Genres),
             sort_ascending: self.common.sort_ascending,
             search_query: &self.common.search_query,
-            filtered_count: data.genres.len(),
-            total_count: data.total_genre_count,
+            filtered_count: data.shown,
+            total_count: data.total,
             item_type: Noun::GENRE,
             search_input_id: crate::views::GENRES_SEARCH_ID,
             on_view_selected: Box::new(GenresMessage::SortModeSelected),
@@ -91,7 +90,7 @@ impl GenresPage {
             } else {
                 Some(GenresMessage::Roulette)
             },
-            collapsed: toolbar_collapsed,
+            collapsed: data.collapsed,
             on_hover_enter: autohide.then_some({
                 GenresMessage::SlotList(crate::widgets::SlotListPageMessage::ToolbarHoverEnter)
             }),
@@ -108,10 +107,18 @@ impl GenresPage {
             total_duration_secs: None,
             sort_placeholder: None,
             library_picker: data
-                .overlay
                 .library_picker
                 .map(|picker| picker.opening(GenresMessage::SetOpenMenu)),
-        });
+        })
+    }
+
+    /// Build the view
+    pub fn view<'a>(
+        &'a self,
+        data: GenresViewData<'a>,
+        toolbar: ToolbarData,
+    ) -> Element<'a, GenresMessage> {
+        let header = self.toolbar(&toolbar);
 
         // Compose with the tri-state "select all" header bar when the
         // multi-select column is on. Tri-state derives from the current
@@ -166,7 +173,7 @@ impl GenresPage {
         // Capture values needed in closure
         let genres = data.genres; // Borrow slice to extend lifetime
         let genre_artwork = data.genre_artwork;
-        let open_menu_for_rows = data.overlay.open_menu;
+        let open_menu_for_rows = data.open_menu;
 
         // Build flattened list (genres + injected albums when expanded)
         let flattened = self.expansion.build_flattened_list(genres, |g| &g.id);

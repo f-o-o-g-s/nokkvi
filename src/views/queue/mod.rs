@@ -111,6 +111,57 @@ super::define_view_columns! {
     }
 }
 
+/// What the Queue toolbar shows of the app's state.
+pub struct QueueToolbarData<'a> {
+    pub base: super::ToolbarData,
+    /// Width of the strip it is drawn in: the playlist's name is fitted to
+    /// what the other cells leave of it.
+    pub band_width: f32,
+    /// Per-row `entry_id` of the playing row: Center on Playing is offered
+    /// while there is one.
+    pub playing_entry: Option<u64>,
+    /// The playlist that filled the queue (editing one happens in the
+    /// decoupled `PlaylistEditor` view, never in the queue).
+    pub playlist: Option<PlayingPlaylist<'a>>,
+    /// The default playlist's name (empty when none is set) while its pin
+    /// shows (`queue_show_default_playlist`).
+    pub default_playlist_name: Option<&'a str>,
+    /// The queue can be pushed to and pulled from the server: it advertises
+    /// the OpenSubsonic `indexBasedQueue` extension (fail-safe off until the
+    /// login-time probe confirms it), and no station plays (the queue
+    /// snapshot/position would be meaningless).
+    pub server_queue: bool,
+    /// The server-sync button's bounds while its menu is open
+    /// (`OpenMenu::QueueSync`).
+    pub sync_at: Option<iced::Rectangle>,
+}
+
+/// The playlist the queue's toolbar names.
+pub struct PlayingPlaylist<'a> {
+    pub context: &'a crate::state::ActivePlaylistContext,
+    /// A smart playlist's tracks are rules-derived, so it has no quick-save
+    /// (the server re-evaluates the rules). Resolved by
+    /// `Nokkvi::active_playlist_is_smart` (freshest library signal, falling
+    /// back to the play-time context flag).
+    pub smart: bool,
+    /// Its uploaded (custom) cover, when it has one and it is cached.
+    /// Preferred over `quad` and `cover`, as on every other playlist surface.
+    pub custom_cover: Option<&'a iced::widget::image::Handle>,
+    /// 2×2 quad tiles: the first ≤4 distinct album covers of the unfiltered
+    /// queue, present only when every tile is warm in the 80px `album_art`
+    /// cache and the queue spans ≥2 distinct albums. Preferred over `cover`.
+    pub quad: Option<Vec<&'a iced::widget::image::Handle>>,
+    /// Its collage's first tile, falling back to the mini cover. `None` while
+    /// its artwork isn't cached yet: a blank square shows.
+    pub cover: Option<&'a iced::widget::image::Handle>,
+    /// The menu under its name (`OpenMenu::QueuePlaylist`): the name cell's
+    /// bounds while it is open.
+    pub menu_at: Option<iced::Rectangle>,
+    /// The width the detail block's comment wraps in, while the block shows
+    /// under the revealed toolbar (`QueueChromeInputs::strip_expanded`).
+    pub detail_width: Option<f32>,
+}
+
 /// View data passed from root (read-only)
 pub struct QueueViewData<'a> {
     pub queue_songs: nokkvi_data::utils::search::ShownRows<'a, QueueSongUIViewData>,
@@ -169,57 +220,9 @@ pub struct QueueViewData<'a> {
     /// layout, `Nokkvi::artwork_bleed`). Forwarded into
     /// `BaseSlotListLayoutConfig.bleed`. Always `NONE` in split-view.
     pub bleed: crate::widgets::base_slot_list_layout::ArtworkBleed,
-    /// When a playlist is loaded for playback (editing happens in the
-    /// decoupled `PlaylistEditor` view, never in the queue).
-    pub playlist_context_info: Option<crate::state::ActivePlaylistContext>,
-    /// Whether the playlist loaded for playback is a smart playlist (its
-    /// tracks are rules-derived). Drives the strip's action cluster: a smart
-    /// playlist has no meaningful quick-save (saving the queue over it is a
-    /// no-op — the server re-evaluates the rules), so the save button's slot
-    /// shows a non-interactive smart-playlist indicator instead, beside the
-    /// rules-aware edit button. Resolved by `Nokkvi::active_playlist_is_smart`
-    /// (freshest library signal, falling back to the play-time context flag).
-    pub playlist_context_is_smart: bool,
-    /// The active playlist's uploaded (custom) cover, when it has one and it is
-    /// cached. Preferred over `playlist_quad` and `playlist_cover`, as on every
-    /// other playlist surface.
-    pub playlist_custom_cover: Option<&'a iced::widget::image::Handle>,
-    /// Resolved cover handle for the active playlist's strip thumbnail (collage
-    /// first tile, falling back to the mini cover). `None` when no playlist is
-    /// active or its artwork isn't cached yet — the strip shows a blank square.
-    pub playlist_cover: Option<&'a iced::widget::image::Handle>,
-    /// 2×2 quad tiles for the strip thumbnail: the first ≤4 distinct album
-    /// covers of the unfiltered queue, present only when every tile is warm
-    /// in the 80px `album_art` cache and the queue spans ≥2 distinct albums.
-    /// Preferred over `playlist_cover` when `Some`.
-    pub playlist_quad: Option<Vec<&'a iced::widget::image::Handle>>,
-    /// Shared overlay-menu plumbing (column-dropdown open/bounds + borrowed
-    /// `open_menu` reference). See `super::OverlayMenuViewData`.
-    pub overlay: super::OverlayMenuViewData<'a>,
-    /// Whether the queue's view-header chip should render. Gated by the
-    /// `queue_show_default_playlist` user setting.
-    pub show_default_playlist_chip: bool,
-    /// Current default-playlist display name (empty when no default set).
-    pub default_playlist_name: &'a str,
-    /// Whether the server advertises the OpenSubsonic `indexBasedQueue`
-    /// extension — gates the push/pull server-sync header buttons
-    /// (fail-safe hidden until the login-time probe confirms it).
-    pub queue_sync_available: bool,
-    /// Whether radio playback is active — the sync button hides during
-    /// radio (the queue snapshot/position would be meaningless).
-    pub is_radio: bool,
-    /// Whether the server-sync action menu (push / pull) is open. Driven by
-    /// `Nokkvi.open_menu == Some(OpenMenu::QueueSync { .. })` so the
-    /// single-active overlay-menu machinery enforces mutual exclusion; also fed
-    /// into `toolbar_collapsed` so an open menu holds the auto-hide toolbar
-    /// revealed (same reveal-lock as the columns cog).
-    pub sync_menu_open: bool,
-    /// Trigger bounds captured when the sync menu was opened; the overlay
-    /// anchors below this rectangle.
-    pub sync_menu_trigger_bounds: Option<iced::Rectangle>,
-    /// The menu under the playlist's name (`OpenMenu::QueuePlaylist`): the
-    /// name cell's bounds while it is open.
-    pub playlist_menu: Option<iced::Rectangle>,
+    /// Borrowed root open-menu state, so the rows' and the artwork panel's
+    /// context menus resolve their own open/closed status.
+    pub open_menu: Option<&'a crate::app_message::OpenMenu>,
     /// Visual slot index where the cross-pane-drag drop indicator should
     /// draw — `Some` only when a drag is active and the cursor is over a
     /// queue slot. The queue view renders a 2 px accent line at the top

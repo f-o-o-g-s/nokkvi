@@ -16,7 +16,7 @@ use nokkvi_data::{
 
 use super::{
     super::expansion::SlotListEntry, PlaylistContextEntry, PlaylistsMessage, PlaylistsPage,
-    PlaylistsViewData,
+    PlaylistsToolbarData, PlaylistsViewData,
 };
 use crate::widgets::{
     self,
@@ -98,19 +98,6 @@ enum PlaylistsCreateAction {
     NewSmartPlaylist,
     ImportNsp,
     CapsRetry,
-}
-
-/// Resolve the create dropdown's open/bounds state from the single-active
-/// overlay menu.
-fn playlists_create_dropdown_state(
-    open_menu: Option<&crate::app_message::OpenMenu>,
-) -> (bool, Option<iced::Rectangle>) {
-    match open_menu {
-        Some(crate::app_message::OpenMenu::PlaylistsCreate { trigger_bounds }) => {
-            (true, Some(*trigger_bounds))
-        }
-        _ => (false, None),
-    }
 }
 
 /// Build the full set of context menu entries for a playlist parent item,
@@ -237,8 +224,11 @@ struct PlaylistRowArtwork<'a> {
 }
 
 impl PlaylistsPage {
-    /// Build the view
-    pub fn view<'a>(&'a self, data: PlaylistsViewData<'a>) -> Element<'a, PlaylistsMessage> {
+    /// The view's toolbar, drawn by [`Self::view`] in its header's place.
+    pub(crate) fn toolbar<'a>(
+        &'a self,
+        data: &PlaylistsToolbarData<'a>,
+    ) -> Element<'a, PlaylistsMessage> {
         let chip: Element<'a, PlaylistsMessage> =
             crate::widgets::default_playlist_chip::default_playlist_chip(
                 data.default_playlist_name,
@@ -263,29 +253,27 @@ impl PlaylistsPage {
                     .collect(),
                 PlaylistsMessage::ToggleColumnVisible,
                 PlaylistsMessage::SetOpenMenu,
-                data.overlay.column_dropdown_open,
-                data.overlay.column_dropdown_trigger_bounds,
+                data.base.columns_at.is_some(),
+                data.base.columns_at,
             )
             .boxed();
 
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
         // The header create dropdown (`OpenMenu::PlaylistsCreate`) is anchored
-        // to the toolbar, so it must hold the toolbar open exactly like the
-        // columns menu — otherwise moving the cursor off the toolbar and onto
-        // its own popup options collapses it and the menu vanishes. Both menus
-        // are folded into the shared chrome inputs (`library_page_chrome`), so
-        // the render and `resync_slot_counts` read one derivation.
+        // to the toolbar, so it holds the toolbar open like the columns menu
+        // (`Nokkvi::library_toolbar_collapsed`): otherwise moving the cursor
+        // off the toolbar and onto its own popup options collapses it and the
+        // menu vanishes.
         let autohide = crate::theme::is_autohide_toolbar();
-        let toolbar_collapsed = data.chrome.toolbar_collapsed;
 
-        let header = widgets::view_header::view_header(ViewHeaderConfig {
+        widgets::view_header::view_header(ViewHeaderConfig {
             current_view: self.common.current_sort_mode,
             view_options: self.sort_modes(),
             sort_ascending: self.common.sort_ascending,
             search_query: &self.common.search_query,
-            filtered_count: data.playlists.len(),
-            total_count: data.total_playlist_count,
+            filtered_count: data.base.shown,
+            total_count: data.base.total,
             item_type: Noun::PLAYLIST,
             search_input_id: crate::views::PLAYLISTS_SEARCH_ID,
             on_view_selected: Box::new(PlaylistsMessage::SortModeSelected),
@@ -305,8 +293,6 @@ impl PlaylistsPage {
                 // entry (never a silent omission); a genuinely-incapable
                 // server keeps the plain one-click Add.
                 if data.smart_available || data.caps_fetch_failed {
-                    let (create_open, create_bounds) =
-                        playlists_create_dropdown_state(data.overlay.open_menu);
                     let items: Vec<(
                         PlaylistsCreateAction,
                         &'static str,
@@ -369,8 +355,8 @@ impl PlaylistsPage {
                             )),
                             None => PlaylistsMessage::SetOpenMenu(None),
                         },
-                        create_open,
-                        create_bounds,
+                        data.create_at.is_some(),
+                        data.create_at,
                     );
                     btns.push(HeaderButton::Trailing(create_menu.boxed()));
                 } else {
@@ -384,7 +370,7 @@ impl PlaylistsPage {
                 btns
             },
             on_roulette: Some(PlaylistsMessage::Roulette),
-            collapsed: toolbar_collapsed,
+            collapsed: data.base.collapsed,
             on_hover_enter: autohide.then_some({
                 PlaylistsMessage::SlotList(crate::widgets::SlotListPageMessage::ToolbarHoverEnter)
             }),
@@ -399,14 +385,20 @@ impl PlaylistsPage {
             )),
             sort_placeholder: None,
             library_picker: data
-                .overlay
+                .base
                 .library_picker
                 .map(|picker| picker.opening(PlaylistsMessage::SetOpenMenu)),
-            total_duration_secs: {
-                let secs: f64 = data.playlists.iter().map(|p| f64::from(p.duration)).sum();
-                (secs > 0.0).then_some(secs as u64)
-            },
-        });
+            total_duration_secs: data.base.duration_secs,
+        })
+    }
+
+    /// Build the view
+    pub fn view<'a>(
+        &'a self,
+        data: PlaylistsViewData<'a>,
+        toolbar: PlaylistsToolbarData<'a>,
+    ) -> Element<'a, PlaylistsMessage> {
+        let header = self.toolbar(&toolbar);
 
         // Compose with the tri-state "select all" header bar when the
         // multi-select column is on. Tri-state derives from the current
@@ -463,7 +455,7 @@ impl PlaylistsPage {
         let playlist_artwork = data.playlist_artwork;
         let album_art = data.album_art;
         let playlist_custom_art = data.playlist_custom_art;
-        let open_menu_for_rows = data.overlay.open_menu;
+        let open_menu_for_rows = data.open_menu;
 
         // Build flattened list (playlists + injected tracks when expanded)
         let flattened = self.expansion.build_flattened_list(playlists, |p| &p.id);
@@ -538,7 +530,7 @@ impl PlaylistsPage {
             let (menu_open, menu_position, on_menu_change) =
                 crate::widgets::context_menu::artwork_panel_open_state(
                     crate::View::Playlists,
-                    data.overlay.open_menu,
+                    data.open_menu,
                     PlaylistsMessage::SetOpenMenu,
                 );
             self.artwork_panel(

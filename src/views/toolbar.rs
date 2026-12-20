@@ -1,0 +1,39 @@
+//! What a page's toolbar shows of the app's state.
+//!
+//! Every list page has a `toolbar(..)` that builds its header from a small
+//! struct, and its `view(..)` draws the header with the same function, so the
+//! toolbar can also be drawn away from the page (a line it shares with the
+//! navigation). What the page holds itself (sort, query, column toggles) it
+//! reads off itself; the rest is here. [`ToolbarData`] serves most pages, and
+//! the Queue, Playlists and Harbour add their own.
+//!
+//! `Nokkvi::*_toolbar_data` (`toolbar_view.rs`) fills them in. A total over
+//! every row (a duration) is summed there, so whoever draws the toolbar asks
+//! for its data, and a frame sums it once.
+
+use iced::Rectangle;
+
+use crate::widgets::library_filter_trigger::LibraryPicker;
+
+/// The part every toolbar shares.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToolbarData {
+    /// Rows the list shows, after a search.
+    pub shown: usize,
+    /// Rows there are.
+    pub total: usize,
+    /// The shown rows' total duration, on a view whose rows have one.
+    pub duration_secs: Option<u64>,
+    /// Auto-hide: draw the collapsed strip in the Full toolbar's place.
+    pub collapsed: bool,
+    /// The page is in the split view's browsing panel: no Center on Playing
+    /// (the narrow pane needs the room, and the queue's toolbar beside it has
+    /// the button) and no Roulette (a play there is an add to the queue, so
+    /// the spin would append in silence).
+    pub in_browsing_panel: bool,
+    /// The columns button's bounds while its menu is open.
+    pub columns_at: Option<Rectangle>,
+    /// The library picker, on the one toolbar that carries it
+    /// (`Nokkvi::library_picker`).
+    pub library_picker: Option<LibraryPicker>,
+}
