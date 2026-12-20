@@ -707,6 +707,28 @@ fn a_search_in_use_follows_its_toolbar() {
     assert!(app.refocus_moved_search().is_none(), "nobody was typing");
 }
 
+/// A filled search left at rest comes back on the line, after a view switch,
+/// with its caret at the front: a fresh field laid out narrower than its text
+/// for a frame kept the text scrolled by a character (`iosphzzq`).
+#[test]
+fn a_filled_search_comes_back_on_the_line_from_its_start() {
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let mut app = line_app(View::Albums, "");
+    app.albums_page.common.search_query = "biosphzzq".to_string();
+    assert!(app.refocus_moved_search().is_none(), "nothing moved");
+    app.current_view = View::Artists;
+    app.sync_main_view();
+    assert!(app.refocus_moved_search().is_none(), "Artists has no query");
+    app.current_view = View::Albums;
+    app.sync_main_view();
+    assert!(
+        app.refocus_moved_search().is_some(),
+        "back to a filled search"
+    );
+    assert!(app.refocus_moved_search().is_none(), "once");
+}
+
 // ============================================================================
 // The line drawn
 // ============================================================================

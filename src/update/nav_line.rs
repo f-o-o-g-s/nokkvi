@@ -323,7 +323,10 @@ impl Nokkvi {
 
     /// A toolbar that moved between its page and the line, or with the line to
     /// another edge, was built anew there: a search being typed in it takes
-    /// the keyboard again. `None` where nothing moved.
+    /// the keyboard again. A view's toolbar coming onto the line with a filled
+    /// search at rest gets its caret at the front: the fresh field is laid out
+    /// narrower than its text for a frame, and the text stayed scrolled by a
+    /// character after it grew (`iosphzzq`). `None` where nothing moved.
     pub(crate) fn refocus_moved_search(&mut self) -> Option<iced::Task<crate::Message>> {
         let view = self.current_view;
         let spot = ToolbarSpot {
@@ -334,7 +337,13 @@ impl Nokkvi {
         };
         let was = self.layout.toolbar_spot.replace(spot)?;
         let page = self.view_page(view)?;
-        (was.view == view && was.line != spot.line && page.common().search_input_focused)
+        let common = page.common();
+        if was.view != view && spot.line.is_some() {
+            return (!common.search_input_focused && !common.search_query.is_empty()).then(|| {
+                iced::widget::operation::text_input::move_cursor_to_front(page.search_input_id())
+            });
+        }
+        (was.view == view && was.line != spot.line && common.search_input_focused)
             .then(|| crate::widgets::focus_text_input(page.search_input_id()))
     }
 }
