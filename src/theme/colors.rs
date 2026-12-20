@@ -541,11 +541,55 @@ pub(super) fn resolve_quiet_tab(t: &ResolvedTheme, light: bool) -> QuietTab {
     }
 }
 
-/// The live theme's [`QuietTab`].
-#[inline]
+/// What [`resolve_quiet_tab`] reads of a palette.
+#[derive(Clone, Copy, PartialEq)]
+struct QuietTabInputs {
+    bar: Color,
+    bg1: Color,
+    fg0: Color,
+    fg2: Color,
+    accent: Color,
+    accent_bright: Color,
+    accent_fill: Option<Color>,
+    light: bool,
+}
+
+impl QuietTabInputs {
+    fn of(t: &ResolvedTheme, light: bool) -> Self {
+        Self {
+            bar: t.bg0_hard,
+            bg1: t.bg1,
+            fg0: t.fg0,
+            fg2: t.fg2,
+            accent: t.accent,
+            accent_bright: t.accent_bright,
+            accent_fill: t.roles.map(|roles| roles.accent_fill),
+            light,
+        }
+    }
+}
+
+thread_local! {
+    /// The last palette's [`QuietTab`]. Every tab asks for it two or three
+    /// times a frame, and its contrast search changes only with the palette.
+    static QUIET_TAB: std::cell::Cell<Option<(QuietTabInputs, QuietTab)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The live theme's [`QuietTab`], solved once per palette.
 pub(crate) fn quiet_tab() -> QuietTab {
     let light = is_light_mode();
-    read_color(|t| resolve_quiet_tab(t, light))
+    read_color(|t| {
+        let inputs = QuietTabInputs::of(t, light);
+        QUIET_TAB.with(|memo| match memo.get() {
+            Some((seen, tab)) if seen == inputs => tab,
+            Some(_) | None => {
+                let tab = resolve_quiet_tab(t, light);
+                memo.set(Some((inputs, tab)));
+                tab
+            }
+        })
+    })
 }
 
 /// Resolve the lyric active-line ink for the glyph-halo surface. The lyric

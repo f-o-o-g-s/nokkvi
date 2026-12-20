@@ -31,7 +31,7 @@ const BREAKPOINT_SHOW_ARTIST: f32 = 750.0;
 const BREAKPOINT_SHOW_TITLE: f32 = 600.0;
 
 /// Navigation view options (mirrors app::View)
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NavView {
     Queue,
     Albums,
@@ -1629,6 +1629,42 @@ fn name_slot_width() -> f32 {
 /// filter in force are left out (the picker counted at its widest), so opening
 /// Settings or filtering a library never changes the form.
 pub(crate) fn line_needs(data: &NavBarViewData) -> LineNeeds {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    // Measured once for what they are measured from: the fonts (the text
+    // sizes are fixed), the display mode, the corners and the shown cells.
+    // The plan asks on every message and every frame.
+    let mut hasher = DefaultHasher::new();
+    theme::ui_font().hash(&mut hasher);
+    theme::weighted_ui_font(Weight::Bold).hash(&mut hasher);
+    std::mem::discriminant(&theme::nav_display_mode()).hash(&mut hasher);
+    theme::is_rounded_mode().hash(&mut hasher);
+    data.tabs.views().hash(&mut hasher);
+    (
+        data.at_bottom,
+        data.show_harbour,
+        data.harbour_at_start,
+        data.menu_at_end,
+        data.library_shows(),
+        data.library_count,
+    )
+        .hash(&mut hasher);
+    let key = hasher.finish();
+    thread_local! {
+        static NEEDS: std::cell::Cell<Option<(u64, LineNeeds)>> =
+            const { std::cell::Cell::new(None) };
+    }
+    NEEDS.with(|memo| match memo.get() {
+        Some((seen, needs)) if seen == key => needs,
+        Some(_) | None => {
+            let needs = measure_line_needs(data);
+            memo.set(Some((key, needs)));
+            needs
+        }
+    })
+}
+
+/// [`line_needs`] measured.
+fn measure_line_needs(data: &NavBarViewData) -> LineNeeds {
     let (cell, edge) = line_cell_and_edge();
     let room = ToolbarRoom::line(0.0, cell);
     let width = |form| nav_line_width(data, line_cells(form, data.at_bottom), cell, edge, true);

@@ -22,7 +22,7 @@ use iced::{
 };
 use nokkvi_data::types::{
     pane_layout::{Chrome, ChromeDock, ChromeEdge, PanelKind},
-    player_settings::{ArtworkColumnMode, NavLayout, TrackInfoDisplay},
+    player_settings::{NavLayout, TrackInfoDisplay},
 };
 use tracing::debug;
 
@@ -107,19 +107,11 @@ impl Nokkvi {
     /// the top bar with no song info in it, the toolbars are Compact, and no
     /// cover is kept above the lists.
     fn one_strip_set(&self) -> bool {
-        let cover_above = match theme::artwork_column_mode() {
-            ArtworkColumnMode::AlwaysVerticalNative
-            | ArtworkColumnMode::AlwaysVerticalStretched => true,
-            ArtworkColumnMode::Auto
-            | ArtworkColumnMode::Never
-            | ArtworkColumnMode::AlwaysNative
-            | ArtworkColumnMode::AlwaysStretched => false,
-        };
         self.settings.nav_one_strip
             && theme::nav_layout() == NavLayout::Top
             && theme::track_info_display() != TrackInfoDisplay::TopBar
             && theme::is_toolbar_compact()
-            && !cover_above
+            && !theme::artwork_column_mode().is_vertical()
     }
 
     /// The pane a nav tab changes, by the tree's shape: the main pane, or in a
@@ -316,7 +308,8 @@ impl Nokkvi {
     /// every message, so the form a view draws is never more than the width's
     /// own answer from it.
     pub(crate) fn settle_line_form(&mut self) {
-        if !self.nav_line().is_line() {
+        // Off, nothing of the line runs: the setting is read first.
+        if !self.settings.nav_one_strip || !self.nav_line().is_line() {
             return;
         }
         let width = self.nav_bar_width();

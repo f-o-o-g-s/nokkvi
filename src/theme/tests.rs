@@ -1008,3 +1008,18 @@ fn hover_tint_on_accent_contrasts_with_a_dynamic_accent_fill() {
     set_dynamic_accent(None);
     UI_MODE.light_mode.store(saved, Ordering::Relaxed);
 }
+
+/// The live quiet tab is solved once per palette: a palette change (light
+/// mode here) gets the new palette's answer, never the last one's.
+#[test]
+fn the_live_quiet_tab_follows_the_palette() {
+    let _guard = THEME_MODE_LOCK.lock();
+    let saved = UI_MODE.light_mode.load(Ordering::Relaxed);
+    for light in [false, true, false] {
+        set_light_mode(light);
+        let solved = read_color(|t| resolve_quiet_tab(t, light));
+        assert_eq!(quiet_tab(), solved, "light={light}");
+        assert_eq!(quiet_tab(), solved, "the second ask, light={light}");
+    }
+    UI_MODE.light_mode.store(saved, Ordering::Relaxed);
+}
