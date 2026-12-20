@@ -1021,6 +1021,11 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_nav_one_strip(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.nav_one_strip = enabled;
+        self.save()
+    }
+
     pub fn set_nav_menu_at_end(&mut self, at_end: bool) -> Result<()> {
         self.settings.player.nav_menu_at_end = at_end;
         self.save()
@@ -2011,6 +2016,7 @@ mod sentinel_roundtrip_tests {
             saved_layouts: vec!["Desk: row(62, main, queue)".to_string()], // default empty
             layout_rules: vec!["w<=900: Desk".to_string()], // default empty
             lock_pane_sizes: true,                  // default false
+            nav_one_strip: true,                    // default false
             nav_menu_at_end: true,                  // default false
 
             // Playback / crossfade

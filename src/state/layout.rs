@@ -351,6 +351,13 @@ pub(crate) struct LayoutState {
     /// what follows from it (`Nokkvi::sync_nav_host`): the edge that closes
     /// the player bar's own app menu and refolds its modes.
     pub nav_drawn: bool,
+    /// Whether the top bar was the line it shares with a list's toolbar when
+    /// this app last said so (One Strip: `theme::nav_on_line`,
+    /// `Nokkvi::sync_nav_line`). The same kind of record.
+    pub nav_on_line: bool,
+    /// Where the toolbar of the keyboard's view was drawn when the last
+    /// message ended (`Nokkvi::refocus_moved_search`).
+    pub toolbar_spot: Option<crate::update::nav_line::ToolbarSpot>,
     /// Whether the main view is up over the panes of a layout that has no
     /// main pane: a nav tab opened a view that has no pane of its own, and
     /// it fills the content area until the tab is pressed again, Escape, or
@@ -418,6 +425,8 @@ impl Default for LayoutState {
             seek_drawn: false,
             bar_lifted: false,
             nav_drawn: false,
+            nav_on_line: false,
+            toolbar_spot: None,
             main_zoomed: false,
             auto: AutoLayout::default(),
         }

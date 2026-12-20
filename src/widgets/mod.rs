@@ -59,6 +59,7 @@ pub(crate) mod slider_drag;
 pub(crate) mod slot_list;
 pub(crate) mod slot_list_page;
 pub(crate) mod tail_row;
+pub(crate) mod tall_target;
 pub(crate) mod text_field;
 pub(crate) mod text_measure;
 pub(crate) mod theater_corner;

@@ -30,6 +30,9 @@ pub(crate) enum TabState {
     Open,
     /// The view on screen.
     Current,
+    /// The view the keys act on, in another pane than the list whose line the
+    /// bar shares (One Strip), which is the current one there.
+    KeysElsewhere,
     /// The keyboard highlight (Focus Navigation) is on the cell; `current`
     /// when it is the view on screen as well.
     Highlighted {
@@ -93,6 +96,10 @@ pub(crate) fn tab_look(state: TabState) -> TabLook {
             fill: quiet.fill,
             ink: quiet.ink,
             line: Some(quiet.line),
+        },
+        TabState::KeysElsewhere => TabLook {
+            line: Some(theme::fg2()),
+            ..tab_look(TabState::Idle)
         },
         TabState::Highlighted { current } => {
             let chip = theme::fg0();

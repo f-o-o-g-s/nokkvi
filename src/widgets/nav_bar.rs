@@ -17,6 +17,7 @@ use crate::{
     widgets::{
         hamburger_menu::{HamburgerMenu, MenuAction},
         nav_tab::{TabPlace, TabState, tab_face, tab_look},
+        view_header::{ToolbarRoom, cell_divider},
     },
 };
 
@@ -557,6 +558,10 @@ pub(crate) struct NavBarViewData {
     /// Harbour is the current destination — highlight the pinned longship
     /// button at the right edge of the bar.
     pub harbour_active: bool,
+    /// The item of the view the keys act on, while the bar is a line that
+    /// belongs to another pane's list (One Strip), which is then
+    /// `current_view` ([`TabState::KeysElsewhere`]).
+    pub keys_elsewhere: Option<NavItem>,
     /// Whether no nav item is the current one: the pane layout is up and no
     /// pane shows the view the keyboard is on (a layout without a main
     /// pane), so no tab is lit.
@@ -1159,6 +1164,502 @@ pub(crate) fn tab_with_menu(
     .boxed()
 }
 
+/// How a bar sizes its tab cells.
+#[derive(Debug, Clone, Copy)]
+struct TabCells {
+    width: TabWidth,
+    text_size: f32,
+    /// Padding beside what a cell shows (px, each side).
+    padding_x: u16,
+    /// Whether the cells are a run closed off by rules: a flat one after each
+    /// cell, a rounded one after the last.
+    ruled: bool,
+    place: TabPlace,
+}
+
+/// How wide a tab's cell is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabWidth {
+    /// The cells split the lane they stand in evenly.
+    Share,
+    /// As wide as what it shows, laid out.
+    Natural,
+    /// As wide as what it shows, measured: whole pixels, so every cell's place
+    /// is known without laying the bar out.
+    Measured,
+}
+
+/// One cell: a tab, the Settings indicator or the editor's. The tabs pass no
+/// `on_press`: their `DragStrip` owns the click.
+fn nav_tab(
+    cells: TabCells,
+    label: &'static str,
+    icon_path: &'static str,
+    state: TabState,
+    on_press: Option<NavBarMessage>,
+) -> Element<'static, NavBarMessage> {
+    let is_rounded = theme::is_rounded_mode();
+    let display_mode = theme::nav_display_mode();
+    let mark = tab_content_width(label, display_mode, cells.text_size);
+    let tab_width = match cells.width {
+        TabWidth::Share => Length::FillPortion(1),
+        TabWidth::Natural => Length::Shrink,
+        TabWidth::Measured => Length::Fixed(mark + 2.0 * f32::from(cells.padding_x)),
+    };
+
+    // Rounded mode: a 32 px pill inside the tray's padding. Flat mode: a
+    // full-height cell; the 1 px rules between cells are `tab_separator()`'s
+    // at the assembly level. Hover comes from `HoverOverlay`, scoped to the
+    // cell's radius so the tint follows the pill.
+    let height = if is_rounded {
+        Length::Fixed(NAV_PILL_HEIGHT)
+    } else {
+        Length::Fill
+    };
+    let cell = container(tab_content(
+        label,
+        icon_path,
+        display_mode,
+        tab_look(state).ink,
+        cells.text_size,
+    ))
+    .padding([2, cells.padding_x])
+    .height(height)
+    .width(tab_width)
+    .align_x(Alignment::Center);
+    let tab = mouse_area(
+        super::hover_overlay::HoverOverlay::new(tab_face(cell, state, cells.place, mark))
+            .border_radius(cells.place.radius()),
+    )
+    .interaction(iced::mouse::Interaction::Pointer);
+    match on_press {
+        Some(message) => tab.on_press(message).boxed(),
+        None => tab.boxed(),
+    }
+}
+
+/// A tab in the cell that holds its own gaps, so the cells pack with no
+/// spacing between them.
+/// Flat mode → the cell is the tab and, on a ruled run, its trailing 1 px
+///   `border()` rule (the design's `border-right`), which travels with a
+///   dragged tab.
+/// Rounded mode → the cell is the pill with `NAV_TRAY_GAP` either side, and
+///   1 px more between cells; only the dividers at the cluster and the end
+///   of the strip are visible.
+fn tab_cell(
+    cells: TabCells,
+    tab: Element<'static, NavBarMessage>,
+) -> Element<'static, NavBarMessage> {
+    let width = match cells.width {
+        TabWidth::Share => Length::FillPortion(1),
+        TabWidth::Natural | TabWidth::Measured => Length::Shrink,
+    };
+    if theme::is_rounded_mode() {
+        container(tab)
+            .padding([0.0, NAV_TRAY_GAP])
+            .width(width)
+            .boxed()
+    } else {
+        row![tab]
+            .extend(cells.ruled.then(|| tab_separator(false)))
+            .width(width)
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
+            .boxed()
+    }
+}
+
+/// `lane` with the tabs after what it holds, then the Settings indicator and
+/// the editor's cell while they show.
+fn with_tabs(
+    mut lane: iced::widget::Row<Element<'static, NavBarMessage>>,
+    data: &NavBarViewData,
+    cells: TabCells,
+) -> iced::widget::Row<Element<'static, NavBarMessage>> {
+    let is_rounded = theme::is_rounded_mode();
+    // A strip with every tab hidden stays in the row (the tree keeps its
+    // shape) and takes no width.
+    let strip_width = match cells.width {
+        TabWidth::Share => strip_portion(&data.tabs).unwrap_or(Length::Shrink),
+        TabWidth::Natural | TabWidth::Measured => Length::Shrink,
+    };
+    // The tabs ride in a `DragStrip`: press and drag one along the bar to
+    // move it (`MoveTab`), a click (press and release) switches the view.
+    let mut strip = tab_strip(super::drag_strip::StripAxis::Horizontal)
+        .spacing(if is_rounded { 1.0 } else { 0.0 })
+        .height(Length::Fill)
+        .width(strip_width)
+        .align(Alignment::Center);
+    for &view in data.tabs.views() {
+        let (label, icon_path) = view.tab();
+        let tab = nav_tab(cells, label, icon_path, data.tab_state(view), None);
+        strip = strip.push(
+            view,
+            tab_cell(cells, tab_with_menu(view, tab, data.tab_menu)),
+        );
+    }
+    lane = lane.push(strip.boxed());
+
+    // The divider closing a run of pills before what follows it; a flat cell
+    // brings its own rule.
+    let closing_divider = || (is_rounded && cells.ruled).then(|| tab_separator(true));
+    // With every tab hidden the cluster's own divider already ends the run.
+    if !data.settings_open && data.tabs.len() > 0 {
+        lane = lane.extend(closing_divider());
+    }
+
+    // Settings indicator: always active; clicking it closes Settings.
+    if data.settings_open {
+        lane = lane
+            .push(tab_cell(
+                cells,
+                nav_tab(
+                    cells,
+                    SETTINGS_TAB.0,
+                    SETTINGS_TAB.1,
+                    TabState::Current,
+                    Some(NavBarMessage::CloseSettings),
+                ),
+            ))
+            .extend(closing_divider());
+    }
+
+    // Contextual editor pill: present only while an edit session is active.
+    // Clicking it returns to the editor view; it highlights when the editor is
+    // the current destination. The Queue tab is never replaced, so the user can
+    // always switch back to their live queue.
+    if data.editor_session_active {
+        lane = lane
+            .push(tab_cell(
+                cells,
+                nav_tab(
+                    cells,
+                    EDITING_TAB.0,
+                    EDITING_TAB.1,
+                    TabState::current(data.editor_active),
+                    Some(NavBarMessage::SwitchToEditor),
+                ),
+            ))
+            .extend(closing_divider());
+    }
+    lane
+}
+
+/// The Settings indicator's label and icon.
+const SETTINGS_TAB: (&str, &str) = ("Settings", "assets/icons/settings.svg");
+/// The playlist editor's.
+const EDITING_TAB: (&str, &str) = ("Editing", "assets/icons/pencil.svg");
+
+/// The application menu's button (the hamburger) under its right-click menu,
+/// `cell` in size.
+fn app_menu_button(data: &NavBarViewData, cell: iced::Size) -> Element<'static, NavBarMessage> {
+    let hamburger = super::hover_overlay::HoverOverlay::new(
+        HamburgerMenu::new(
+            NavBarMessage::from_menu_action,
+            |open| {
+                NavBarMessage::SetOpenMenu(open.then_some(crate::app_message::OpenMenu::Hamburger))
+            },
+            data.hamburger_open,
+            data.is_light_mode,
+        )
+        .close_to_tray(data.show_close_to_tray)
+        .private_mode(data.private_mode)
+        .on_nav()
+        .chassis(cell.width, cell.height),
+    )
+    .border_radius(theme::ui_radius_pill())
+    .boxed();
+    button_with_menu(NavButton::Menu, hamburger, data.button_menu)
+}
+
+/// The library-filter trigger, `height` tall (its popover is the root's:
+/// `library_popover`). It is the icon, the N/M label and the filtered-state
+/// pip, and emits `LibraryOpenChange` on left-click with the captured
+/// screen-space bounds.
+///
+/// Its slot is an `Element` in every case (it draws nothing on a server with
+/// one library, and while the user hides it), so the surrounding row's
+/// widget-tree shape never churns across renders (the iced re-render trap that
+/// destroys `text_input` focus, `.claude/rules/gotchas/view-tree.md`).
+fn library_trigger(data: &NavBarViewData, height: f32) -> Element<'static, NavBarMessage> {
+    super::hover_overlay::HoverOverlay::new(super::library_filter_trigger::library_filter_trigger(
+        // Hidden by the user (`nav_hidden_items`): the trigger suppresses
+        // itself as on a one-library server, and its popover stays shut.
+        if data.show_library_picker {
+            data.library_count
+        } else {
+            0
+        },
+        data.active_library_count,
+        data.library_selector_open && data.show_library_picker,
+        // Match the adjacent nav-tab pill height; widen the filtered
+        // chassis so the `N/M` count fits beside the icon. The caller's
+        // height keeps the open-state accent fill inside the bar.
+        iced::Size::new(NAV_PILL_HEIGHT, height),
+        iced::Size::new(
+            super::library_filter_trigger::FILTERED_CHASSIS_WIDTH,
+            height,
+        ),
+        |open, trigger_bounds| NavBarMessage::LibraryOpenChange {
+            open,
+            trigger_bounds,
+        },
+    ))
+    .border_radius(theme::ui_radius_pill())
+    .boxed()
+}
+
+/// The Harbour longship under its right-click menu, `cell` square; `None`
+/// while the user hides it (a row drops a `None` child).
+fn harbour_button(
+    data: &NavBarViewData,
+    place: TabPlace,
+    cell: f32,
+) -> Option<Element<'static, NavBarMessage>> {
+    data.show_harbour.then(|| {
+        button_with_menu(
+            NavButton::Harbour,
+            harbour_nav_button(data.harbour_state(), place, cell),
+            data.button_menu,
+        )
+    })
+}
+
+impl NavBarViewData {
+    /// How `view`'s tab is drawn. No tab is the current one under Settings,
+    /// the editor or Harbour (`current_view` falls back to `Queue` for a view
+    /// that has none): their own cells say so.
+    fn tab_state(&self, view: NavView) -> TabState {
+        let current = !self.settings_open
+            && !self.editor_active
+            && !self.harbour_active
+            && !self.no_view_shown
+            && self.current_view == view;
+        self.item_state(NavItem::Tab(view), NavFocus::Tab(view), current)
+    }
+
+    /// How the Harbour button is drawn.
+    fn harbour_state(&self) -> TabState {
+        self.item_state(NavItem::Harbour, NavFocus::Harbour, self.harbour_active)
+    }
+
+    fn item_state(&self, item: NavItem, focus: NavFocus, current: bool) -> TabState {
+        let highlighted = self.nav_focus == Some(focus);
+        if self.keys_elsewhere == Some(item) && !current && !highlighted {
+            TabState::KeysElsewhere
+        } else {
+            TabState::new(current, highlighted)
+        }
+    }
+
+    /// Whether the library trigger draws anything.
+    fn library_shows(&self) -> bool {
+        self.show_library_picker && self.library_count > 1
+    }
+}
+
+/// The text size of the tabs on the line they share with a list's toolbar. One
+/// size at every width: a narrow line changes form instead.
+///
+/// It is the toolbar's own 11 px: the tabs' bold capitals and the raised fill
+/// set them above the tools, the tools get the most room, and it is one of the
+/// two sizes a pixel font like Departure Mono is sharp at.
+const LINE_TAB_TEXT: f32 = 11.0;
+/// A tab's padding on that line (px, each side).
+const LINE_TAB_PAD: u16 = 11;
+
+/// The navigation's share of the line it has in common with a list's toolbar
+/// (One Strip): what goes before the tools and what goes after them.
+pub(crate) struct NavLineParts {
+    /// The app menu and the tabs (Harbour before them while it leads).
+    lead: Element<'static, NavBarMessage>,
+    /// The library picker and Harbour (the app menu last while it is kept at
+    /// the end).
+    tail: Element<'static, NavBarMessage>,
+    /// The width the two take together.
+    width: f32,
+}
+
+impl NavLineParts {
+    pub(crate) fn new(data: &NavBarViewData) -> Self {
+        let is_rounded = theme::is_rounded_mode();
+        let cells = TabCells {
+            width: TabWidth::Measured,
+            text_size: LINE_TAB_TEXT,
+            padding_x: LINE_TAB_PAD,
+            ruled: false,
+            place: TabPlace::TopBar {
+                at_bottom: data.at_bottom,
+            },
+        };
+        // The buttons are as tall as the line inside its hairline, and square:
+        // the first one's glyph is as far from the window's edge as from the
+        // line's.
+        let cell = if is_rounded {
+            NAV_PILL_HEIGHT
+        } else {
+            line_inner_height()
+        };
+        let edge = if is_rounded { NAV_TRAY_PAD_H } else { 0.0 };
+
+        let menu = app_menu_button(data, iced::Size::new(cell, cell));
+        let harbour = harbour_button(data, cells.place, cell);
+        let (start_menu, end_menu) = if data.menu_at_end {
+            (None, Some(menu))
+        } else {
+            (Some(menu), None)
+        };
+        let (start_harbour, end_harbour) = if data.harbour_at_start {
+            (harbour, None)
+        } else {
+            (None, harbour)
+        };
+
+        let lead = with_tabs(
+            row![
+                iced::widget::Row::<Element<'static, NavBarMessage>>::new()
+                    .extend(start_menu)
+                    .extend(start_harbour)
+                    .height(Length::Fill)
+                    .align_y(Alignment::Center)
+                    .boxed()
+            ],
+            data,
+            cells,
+        )
+        .padding(iced::Padding {
+            left: edge,
+            ..iced::Padding::ZERO
+        })
+        .height(Length::Fill)
+        .align_y(Alignment::Center)
+        .boxed();
+
+        let closes = data.library_shows() || end_harbour.is_some() || end_menu.is_some();
+        // The library picker is one of the tools here, in their sizes.
+        let room = ToolbarRoom::line(0.0, cell);
+        let library = data.library_shows().then(|| {
+            super::library_filter_trigger::line_library_trigger(
+                data.library_count,
+                data.active_library_count,
+                data.library_selector_open,
+                room,
+                |open, trigger_bounds| NavBarMessage::LibraryOpenChange {
+                    open,
+                    trigger_bounds,
+                },
+            )
+            .map(|trigger| {
+                super::hover_overlay::HoverOverlay::new(trigger)
+                    .border_radius(theme::ui_radius_pill())
+                    .boxed()
+            })
+        });
+        let tail = iced::widget::Row::<Element<'static, NavBarMessage>>::new()
+            .extend(closes.then(|| cell_divider(room)))
+            .extend(library.flatten())
+            .extend(end_harbour)
+            .extend(end_menu)
+            .padding(iced::Padding {
+                right: edge,
+                ..iced::Padding::ZERO
+            })
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
+            .boxed();
+
+        Self {
+            lead,
+            tail,
+            width: nav_line_width(data, cells, cell, edge),
+        }
+    }
+
+    /// What is left of a line `width` wide for the tools.
+    pub(crate) fn tools_width(&self, width: f32) -> f32 {
+        (width - self.width).max(0.0)
+    }
+}
+
+/// The height inside the line's hairline: the tools', and a flat button's.
+pub(crate) fn line_inner_height() -> f32 {
+    theme::nav_line_height() - 1.0
+}
+
+/// The width of both [`NavLineParts`], from the same numbers they are built
+/// with (a test lays them out and compares).
+fn nav_line_width(data: &NavBarViewData, cells: TabCells, cell: f32, edge: f32) -> f32 {
+    let display_mode = theme::nav_display_mode();
+    let gaps = if theme::is_rounded_mode() {
+        2.0 * NAV_TRAY_GAP
+    } else {
+        0.0
+    };
+    let tab = |label: &str| {
+        tab_content_width(label, display_mode, cells.text_size)
+            + 2.0 * f32::from(cells.padding_x)
+            + gaps
+    };
+    let tabs: f32 = data.tabs.views().iter().map(|view| tab(view.tab().0)).sum();
+    // The strip's own spacing in rounded mode.
+    let between = if theme::is_rounded_mode() {
+        data.tabs.len().saturating_sub(1) as f32
+    } else {
+        0.0
+    };
+    let indicators = [
+        (data.settings_open, SETTINGS_TAB.0),
+        (data.editor_session_active, EDITING_TAB.0),
+    ]
+    .into_iter()
+    .filter(|(shows, _)| *shows)
+    .map(|(_, label)| tab(label))
+    .sum::<f32>();
+    let library = if data.library_shows() {
+        super::library_filter_trigger::line_trigger_width(
+            data.library_count,
+            data.active_library_count,
+            ToolbarRoom::line(0.0, cell),
+        )
+    } else {
+        0.0
+    };
+    let harbour = if data.show_harbour { cell } else { 0.0 };
+    let tail_shows =
+        data.library_shows() || (data.show_harbour && !data.harbour_at_start) || data.menu_at_end;
+    2.0 * edge
+        + cell
+        + harbour
+        + tabs
+        + between
+        + indicators
+        + library
+        + f32::from(u8::from(tail_shows))
+}
+
+/// The line itself: the navigation's parts around `tools`, on the bar's ground
+/// over its hairline. `map` takes the parts to the caller's message.
+pub(crate) fn nav_line<'a, Message: 'static>(
+    parts: NavLineParts,
+    tools: Element<'a, Message>,
+    map: fn(NavBarMessage) -> Message,
+) -> Element<'a, Message> {
+    container(column![
+        container(
+            row![parts.lead.map(map), tools, parts.tail.map(map)]
+                .align_y(Alignment::Center)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(theme::container_bg0_hard),
+        theme::horizontal_separator::<Message>(1.0),
+    ])
+    .height(Length::Fixed(theme::nav_line_height()))
+    .boxed()
+}
+
 /// Build the Waybar-style navigation bar
 ///
 /// Three-section layout:
@@ -1169,12 +1670,6 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
     // -------------------------------------------------------------------------
     // Left Section: Hamburger + Library Filter + Navigation Tabs
     // -------------------------------------------------------------------------
-    let settings_open = data.settings_open;
-    let editor_active = data.editor_active;
-    // Harbour has no `NavView` (its `current_view` falls back to Queue), so
-    // without this the Queue tab would light up alongside the pinned longship
-    // whenever Harbour is active — mirror the `editor_active` suppression.
-    let harbour_active = data.harbour_active;
     let window_width = data.window_width;
 
     // Whenever the metadata strip lives elsewhere (Off / Player Bar / Mini
@@ -1206,64 +1701,20 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         tab_text_size(window_width)
     };
 
-    // Shared tab builder — used for regular nav tabs, the settings indicator,
-    // AND the contextual editor pill. `is_active` and `on_press` are supplied
-    // by the caller so the builder stays message-agnostic (the editor pill
-    // emits `SwitchToEditor`). The regular tabs pass `None`: their `DragStrip`
-    // owns the click.
-    let nav_focus = data.nav_focus;
     let place = TabPlace::TopBar {
         at_bottom: data.at_bottom,
     };
-    let nav_tab = |label: &'static str,
-                   icon_path: &'static str,
-                   is_active: bool,
-                   is_focused: bool,
-                   on_press: Option<NavBarMessage>| {
-        let is_rounded = theme::is_rounded_mode();
-        let display_mode = theme::nav_display_mode();
-
-        let tab_padding: [u16; 2] = [2, tab_padding_x(display_mode)];
-        let tab_width = if tabs_expand {
-            Length::FillPortion(1)
+    let cells = TabCells {
+        width: if tabs_expand {
+            TabWidth::Share
         } else {
-            Length::Shrink
-        };
-
-        // Rounded mode: a 32 px pill inside the tray's padding. Flat mode: a
-        // full-height cell; the 1 px rules between cells are `tab_separator()`'s
-        // at the assembly level. Hover comes from `HoverOverlay`, scoped to the
-        // cell's radius so the tint follows the pill.
-        let state = TabState::new(is_active, is_focused);
-        let mark = tab_content_width(label, display_mode, text_size);
-        let height = if is_rounded {
-            Length::Fixed(NAV_PILL_HEIGHT)
-        } else {
-            Length::Fill
-        };
-        let cell = container(tab_content(
-            label,
-            icon_path,
-            display_mode,
-            tab_look(state).ink,
-            text_size,
-        ))
-        .padding(tab_padding)
-        .height(height)
-        .width(tab_width)
-        .align_x(Alignment::Center);
-        let tab = mouse_area(
-            super::hover_overlay::HoverOverlay::new(tab_face(cell, state, place, mark))
-                .border_radius(place.radius()),
-        )
-        .interaction(iced::mouse::Interaction::Pointer);
-        match on_press {
-            Some(message) => tab.on_press(message).boxed(),
-            None => tab.boxed(),
-        }
+            TabWidth::Natural
+        },
+        text_size,
+        padding_x: tab_padding_x(theme::nav_display_mode()),
+        ruled: true,
+        place,
     };
-
-    let current = data.current_view;
 
     // -------------------------------------------------------------------------
     // Hamburger Menu (head of left_section, beside library filter)
@@ -1278,171 +1729,37 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
     } else {
         theme::nav_bar_height() - 1.0
     };
-    let hamburger: Element<'static, NavBarMessage> = super::hover_overlay::HoverOverlay::new(
-        HamburgerMenu::new(
-            |action| match action {
-                MenuAction::ToggleLightMode => NavBarMessage::ToggleLightMode,
-                MenuAction::SwitchAccount => NavBarMessage::SwitchAccount,
-                MenuAction::TogglePrivateMode => NavBarMessage::TogglePrivateMode,
-                MenuAction::OpenSettings => NavBarMessage::OpenSettings,
-                MenuAction::EditLayout => NavBarMessage::EditLayout,
-                MenuAction::About => NavBarMessage::About,
-                MenuAction::CloseToTray => NavBarMessage::CloseToTray,
-                MenuAction::Quit => NavBarMessage::Quit,
-            },
-            |open| {
-                NavBarMessage::SetOpenMenu(open.then_some(crate::app_message::OpenMenu::Hamburger))
-            },
-            data.hamburger_open,
-            data.is_light_mode,
-        )
-        .close_to_tray(data.show_close_to_tray)
-        .private_mode(data.private_mode)
-        .on_nav()
-        .chassis(NAV_PILL_HEIGHT, cluster_pill_h),
-    )
-    .border_radius(theme::ui_radius_pill())
-    .boxed();
+    let hamburger = app_menu_button(&data, iced::Size::new(NAV_PILL_HEIGHT, cluster_pill_h));
 
-    // -------------------------------------------------------------------------
-    // Library-filter trigger (its popover is the root's: `library_popover`)
-    // -------------------------------------------------------------------------
-    //
-    // Sits at the LEFT edge of the top nav, BEFORE the Queue tab —
-    // ensures it's always visible regardless of nav-bar contents on
-    // narrow windows and matches the side-nav placement above the
-    // Queue tab. Side-nav mode renders `Space::new()` here because the
-    // sidebar's own footer handles the trigger.
-    //
-    // `library_filter_trigger` is the icon, the N/M label and the
-    // filtered-state pip. It emits `LibraryOpenChange` on left-click with the
-    // captured screen-space bounds.
-    //
-    // Slot type stays `Element` in every branch so the surrounding row's
-    // widget-tree shape never churns across renders (the iced re-render
-    // trap that destroys `text_input` focus — see
-    // `.claude/rules/gotchas/view-tree.md`).
-    let library_trigger_slot: Element<'static, NavBarMessage> = {
-        // Hidden by the user (`nav_hidden_items`): the trigger suppresses
-        // itself as on a one-library server, and its popover stays shut.
-        let library_count = if data.show_library_picker {
-            data.library_count
-        } else {
-            0
-        };
-        let active_library_count = data.active_library_count;
-        let library_selector_open = data.library_selector_open && data.show_library_picker;
-        // Match the adjacent nav-tab pill height; widen the filtered
-        // chassis so the `N/M` count fits beside the icon. Height tracks
-        // `cluster_pill_h` so the open-state accent fill stays inside
-        // the bar in flat mode (see hamburger comment above).
-        let trigger = super::hover_overlay::HoverOverlay::new(
-            super::library_filter_trigger::library_filter_trigger(
-                library_count,
-                active_library_count,
-                library_selector_open,
-                iced::Size::new(NAV_PILL_HEIGHT, cluster_pill_h),
-                iced::Size::new(
-                    super::library_filter_trigger::FILTERED_CHASSIS_WIDTH,
-                    cluster_pill_h,
-                ),
-                |open, trigger_bounds| NavBarMessage::LibraryOpenChange {
-                    open,
-                    trigger_bounds,
-                },
-            ),
-        )
-        .border_radius(theme::ui_radius_pill());
-
-        trigger.boxed()
-    };
+    // Library-filter trigger: at the LEFT edge of the top nav, BEFORE the
+    // first tab, so it's always visible regardless of nav-bar contents on
+    // narrow windows and matches the side-nav placement above the tabs.
+    let library_trigger_slot = library_trigger(&data, cluster_pill_h);
 
     // Layout: `[hamburger] [library] [divider] [cell] [cell] ... [cell]`.
-    // Every tab sits in a cell holding its own gaps, so the cells pack with no
-    // spacing between them, and the strip's tabs and the Settings / Editing
-    // cells beside it split the lane evenly.
-    // Flat mode → the cell is the tab and its trailing 1 px `border()` rule
-    //   (the design's `border-right`), which travels with a dragged tab.
-    // Rounded mode → the cell is the pill with `NAV_TRAY_GAP` either side, and
-    //   1 px more between cells; only the dividers at the cluster and the end
-    //   of the strip are visible.
+    // Every tab sits in a cell holding its own gaps (`tab_cell`), and the
+    // strip's tabs and the Settings / Editing cells beside it split the lane
+    // evenly.
     let is_rounded = theme::is_rounded_mode();
     let tab_spacing: f32 = if is_rounded { NAV_TRAY_GAP } else { 0.0 };
     // When `tabs_expand`, the row claims the entire outer lane so its
     // `FillPortion(1)` cells have remaining-width to split. Otherwise the row
     // stays Shrink and the center_section absorbs the leftover lane (the
     // original behavior, preserved for every non-expanding combination).
-    // A strip with every tab hidden stays in the row (the tree keeps its
-    // shape) and takes no width.
-    let (left_row_width, cell_width, strip_width) = if tabs_expand {
-        (
-            Length::Fill,
-            Length::FillPortion(1),
-            strip_portion(&data.tabs).unwrap_or(Length::Shrink),
-        )
+    let left_row_width = if tabs_expand {
+        Length::Fill
     } else {
-        (Length::Shrink, Length::Shrink, Length::Shrink)
+        Length::Shrink
     };
-    let tab_cell = |tab: Element<'static, NavBarMessage>| -> Element<'static, NavBarMessage> {
-        if is_rounded {
-            container(tab)
-                .padding([0.0, NAV_TRAY_GAP])
-                .width(cell_width)
-                .boxed()
-        } else {
-            row![tab, tab_separator(false)]
-                .width(cell_width)
-                .height(Length::Fill)
-                .align_y(Alignment::Center)
-                .boxed()
-        }
-    };
-
-    // The tabs ride in a `DragStrip`: press and drag one along the bar to
-    // move it (`MoveTab`), a click (press and release) switches the view.
-    let mut strip = tab_strip(super::drag_strip::StripAxis::Horizontal)
-        .spacing(if is_rounded { 1.0 } else { 0.0 })
-        .height(Length::Fill)
-        .width(strip_width)
-        .align(Alignment::Center);
-    for &view in data.tabs.views() {
-        let (label, icon_path) = view.tab();
-        // No regular tab is active while editing (current_view falls back
-        // to Queue for the tab-less editor view) — the editor pill carries
-        // the active state instead.
-        let is_active = !settings_open
-            && !editor_active
-            && !harbour_active
-            && !data.no_view_shown
-            && current == view;
-        let tab = nav_tab(
-            label,
-            icon_path,
-            is_active,
-            nav_focus == Some(NavFocus::Tab(view)),
-            None,
-        );
-        strip = strip.push(view, tab_cell(tab_with_menu(view, tab, data.tab_menu)));
-    }
 
     // The Harbour longship: at the bar's right end, where the Fill in
     // `left_section` (or the center track-info) pushes it, or in the
-    // cluster at the left end (`harbour_at_start`). `None` while the user
-    // hides it: a row drops a `None` child.
-    let harbour_button = data.show_harbour.then(|| {
-        harbour_nav_button(
-            TabState::new(data.harbour_active, nav_focus == Some(NavFocus::Harbour)),
-            place,
-            cluster_pill_h,
-        )
-    });
+    // cluster at the left end (`harbour_at_start`).
+    let harbour_button = harbour_button(&data, place, cluster_pill_h);
 
     // Each of the two buttons sits at one end of the bar. At the left end
     // they lead the cluster (the app menu outermost); at the right end they
     // close the bar (the app menu outermost there too).
-    let hamburger = button_with_menu(NavButton::Menu, hamburger, data.button_menu);
-    let harbour_button =
-        harbour_button.map(|button| button_with_menu(NavButton::Harbour, button, data.button_menu));
     let (start_menu, end_menu) = if data.menu_at_end {
         (None, Some(hamburger))
     } else {
@@ -1455,8 +1772,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
     };
     // The cluster's divider closes it off from the tabs; with nothing in
     // the cluster there is nothing to close off.
-    let library_shows = data.show_library_picker && data.library_count > 1;
-    let cluster_has_items = start_menu.is_some() || start_harbour.is_some() || library_shows;
+    let cluster_has_items = start_menu.is_some() || start_harbour.is_some() || data.library_shows();
     let cluster = iced::widget::Row::<Element<'static, NavBarMessage>>::new()
         .extend(start_menu)
         .extend(start_harbour)
@@ -1465,48 +1781,14 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         .spacing(tab_spacing)
         .height(Length::Fill)
         .align_y(Alignment::Center);
-    let mut left_section: iced::widget::Row<Element<'static, NavBarMessage>> =
-        row![cluster.boxed(), strip.boxed()]
+    let left_section = with_tabs(
+        row![cluster.boxed()]
             .height(Length::Fill)
             .width(left_row_width)
-            .align_y(Alignment::Center);
-    // The divider closing a run of pills before what follows it; a flat cell
-    // brings its own rule.
-    let closing_divider = || is_rounded.then(|| tab_separator(true));
-    // With every tab hidden the cluster's own divider already ends the run.
-    if !settings_open && data.tabs.len() > 0 {
-        left_section = left_section.extend(closing_divider());
-    }
-
-    // Settings indicator: reuses the same nav_tab builder, always active;
-    // clicking it closes Settings.
-    if settings_open {
-        left_section = left_section
-            .push(tab_cell(nav_tab(
-                "Settings",
-                "assets/icons/settings.svg",
-                true,
-                false,
-                Some(NavBarMessage::CloseSettings),
-            )))
-            .extend(closing_divider());
-    }
-
-    // Contextual editor pill: present only while an edit session is active.
-    // Clicking it returns to the editor view; it highlights when the editor is
-    // the current destination. The Queue tab is never replaced, so the user can
-    // always switch back to their live queue.
-    if data.editor_session_active {
-        left_section = left_section
-            .push(tab_cell(nav_tab(
-                "Editing",
-                "assets/icons/pencil.svg",
-                editor_active,
-                false,
-                Some(NavBarMessage::SwitchToEditor),
-            )))
-            .extend(closing_divider());
-    }
+            .align_y(Alignment::Center),
+        &data,
+        cells,
+    );
 
     // `show_nav_metadata` is computed up front (alongside `tabs_expand`) so
     // both the closure and the layout assembly see the same flag.

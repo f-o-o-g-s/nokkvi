@@ -197,11 +197,30 @@ pub(crate) fn ui_radius_pill_player() -> iced::border::Radius {
 // Chrome sizing (mode-sensitive)
 // ----------------------------------------------------------------------------
 
-/// Top nav-bar content height — 32 px in flat mode, 44 px in rounded mode
-/// (rounded mode adds 6 px padding above and below the pill capsules).
+/// Height of the top bar as it is drawn right now: its own strip, or the one
+/// line it shares with a list's toolbar (One Strip).
 #[inline]
 pub(crate) fn nav_bar_height() -> f32 {
+    if super::nav_on_line() {
+        nav_line_height()
+    } else {
+        nav_strip_height()
+    }
+}
+
+/// Height of the top bar on a strip of its own: 32 px in flat mode, 44 px in
+/// rounded mode (rounded mode adds 6 px padding above and below the pills).
+#[inline]
+pub(crate) fn nav_strip_height() -> f32 {
     if is_rounded_mode() { 44.0 } else { 32.0 }
+}
+
+/// Height of the line the top bar shares with a list's toolbar, its hairline
+/// counted in: 38 px flat, where the two strips take 57, and what the pills
+/// need in rounded mode.
+#[inline]
+pub(crate) fn nav_line_height() -> f32 {
+    if is_rounded_mode() { 44.0 } else { 38.0 }
 }
 
 /// Fixed height of the 24 px status strip rendered below the player bar.

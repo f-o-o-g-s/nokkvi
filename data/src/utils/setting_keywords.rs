@@ -323,6 +323,18 @@ keyword_table! {
             "music folders",
             "multi-library",
         ],
+        "general.nav_one_strip" => &[
+            "single line",
+            "single strip",
+            "compact",
+            "tabs",
+            "toolbar",
+            "merge toolbar",
+            "combine toolbar",
+            "tabs and toolbar",
+            "top bar",
+            "save space",
+        ],
         "general.nav_menu_at_end" => &[
             "hamburger",
             "menu position",

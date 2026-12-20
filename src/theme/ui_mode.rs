@@ -43,6 +43,13 @@ pub(super) struct UiModeFlags {
     /// Whether a pane of the layout draws the navigation right now, so no
     /// docked bar does (see [`nav_in_pane`])
     pub(super) nav_in_pane: AtomicBool,
+    /// Whether the top bar is the one line it shares with a list's toolbar
+    /// right now (see [`nav_on_line`])
+    #[cfg_attr(
+        test,
+        expect(dead_code, reason = "the test build keeps the flag per thread")
+    )]
+    pub(super) nav_on_line: AtomicBool,
     /// Navigation display (`NavDisplayMode` discriminant)
     pub(super) nav_display_mode: AtomicU8,
     /// Target row height for slot lists (`SlotRowHeight` discriminant)
@@ -149,6 +156,7 @@ pub(super) static UI_MODE: UiModeFlags = UiModeFlags {
     bar_lifted: AtomicBool::new(false),
     nav_layout: AtomicU8::new(NavLayout::Top as u8),
     nav_in_pane: AtomicBool::new(false),
+    nav_on_line: AtomicBool::new(false),
     nav_display_mode: AtomicU8::new(NavDisplayMode::TextOnly as u8),
     slot_row_height: AtomicU8::new(SlotRowHeight::Default as u8),
     opacity_gradient: AtomicBool::new(true),
@@ -538,6 +546,44 @@ pub(crate) fn nav_in_pane() -> bool {
 #[inline]
 pub(crate) fn set_nav_in_pane(in_pane: bool) {
     UI_MODE.nav_in_pane.store(in_pane, Ordering::Relaxed);
+}
+
+/// Whether the top bar is drawn as one line with the toolbar of the list
+/// under it (One Strip), so it is as tall as that line and the list draws no
+/// header of its own. What is drawn right now: the pane grid is measured with
+/// `Nokkvi::grid_line_pane`.
+///
+/// Like [`bar_lifted`], a test build keeps the flag per thread: it changes
+/// the height every page is sized by, and the tests run side by side.
+#[cfg(not(test))]
+#[inline]
+pub(crate) fn nav_on_line() -> bool {
+    UI_MODE.nav_on_line.load(Ordering::Relaxed)
+}
+
+/// Say whether the top bar is that line. `Nokkvi::sync_nav_line` is the one
+/// caller.
+#[cfg(not(test))]
+#[inline]
+pub(crate) fn set_nav_on_line(on_line: bool) {
+    UI_MODE.nav_on_line.store(on_line, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+thread_local! {
+    static NAV_ON_LINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`nav_on_line`], per test thread.
+#[cfg(test)]
+pub(crate) fn nav_on_line() -> bool {
+    NAV_ON_LINE.with(std::cell::Cell::get)
+}
+
+/// [`set_nav_on_line`], per test thread.
+#[cfg(test)]
+pub(crate) fn set_nav_on_line(on_line: bool) {
+    NAV_ON_LINE.with(|flag| flag.set(on_line));
 }
 
 // ============================================================================

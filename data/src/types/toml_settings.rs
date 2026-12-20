@@ -187,6 +187,8 @@ pub struct TomlSettings {
     pub layout_rules: Vec<String>,
     /// Whether the gaps between panes resize them only in the layout editor.
     pub lock_pane_sizes: bool,
+    /// Whether the top bar and a list's Compact toolbar share one line.
+    pub nav_one_strip: bool,
     /// Whether the app menu button sits at the navigation's end.
     pub nav_menu_at_end: bool,
     pub horizontal_volume: bool,
@@ -529,6 +531,7 @@ impl Default for TomlSettings {
             saved_layouts: Vec::new(),
             layout_rules: Vec::new(),
             lock_pane_sizes: false,
+            nav_one_strip: false,
             nav_menu_at_end: false,
             horizontal_volume: false,
             autohide_toolbar: false,

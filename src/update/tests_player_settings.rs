@@ -294,6 +294,7 @@ fn every_interface_field_is_applied_on_settings_load() {
         player_bar_card_rating: !shipped.player_bar_card_rating,
         player_bar_over_cover_auto_hide: !shipped.player_bar_over_cover_auto_hide,
         lock_pane_sizes: !shipped.lock_pane_sizes,
+        nav_one_strip: !shipped.nav_one_strip,
         nav_menu_at_end: !shipped.nav_menu_at_end,
         scrollbar_visibility: ScrollbarVisibility::Hidden,
         icon_set: IconSet::Lucide,

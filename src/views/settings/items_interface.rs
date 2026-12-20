@@ -1,8 +1,8 @@
 //! Interface tab setting entries — navigation, lists, player bar, font, and
 //! metadata strip.
 //!
-//! 30 rows come from `define_settings!` via `build_interface_tab_settings_items`
-//! (4 Navigation + 7 Slot List + 3 Player Bar + 2 Font & Icons (`ui_scale`
+//! 31 rows come from `define_settings!` via `build_interface_tab_settings_items`
+//! (5 Navigation, One Strip among them + 7 Slot List + 3 Player Bar + 2 Font & Icons (`ui_scale`
 //! slider, `icon_set`) +
 //! 5 Metadata Strip + 6 Artwork Column: mode dropdown, `artwork_cover`
 //! dropdown, `cover_pane_fit` dropdown, `cover_extend_edges` toggle,
@@ -42,7 +42,8 @@ pub(crate) use nokkvi_data::types::settings_data::InterfaceSettingsData;
 use nokkvi_data::{
     services::settings_tables::interface::build_interface_tab_settings_items,
     types::player_settings::{
-        ArtworkColumnMode, ArtworkStretchFit, OverCoverStyle, PlayerBarStyle,
+        ArtworkColumnMode, ArtworkStretchFit, NavLayout, OverCoverStyle, PlayerBarStyle,
+        ToolbarStyle,
     },
 };
 
@@ -425,6 +426,22 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         items.splice(insert_at..insert_at, rows.into_iter().flatten());
     }
 
+    // One Strip puts the top bar and the Compact toolbar on one line, so its
+    // row shows only while both are in use, right after the navigation's. Taken
+    // unconditionally and pushed conditionally (`MacroRows::finish`).
+    let one_strip_row = macro_rows.take("general.nav_one_strip");
+    if NavLayout::from_label(data.nav_layout.as_ref()) == NavLayout::Top
+        && ToolbarStyle::from_label(data.toolbar_style.as_ref()) == ToolbarStyle::Compact
+    {
+        let insert_at = items
+            .iter()
+            .position(
+                |e| matches!(e, SettingsEntry::Item(it) if it.key.as_ref() == "general.nav_layout"),
+            )
+            .map_or(items.len(), |pos| pos + 1);
+        items.insert(insert_at, one_strip_row);
+    }
+
     // Stretched-only knob: image fit applies only when the column is
     // stretched (horizontal or vertical).
     if ArtworkColumnMode::from_label(data.artwork_column_mode.as_ref()).is_stretched() {
@@ -459,7 +476,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
     let height_row = macro_rows.take("general.autohide_toolbar_height");
     let grip_row = macro_rows.take("general.autohide_toolbar_grip");
     {
-        use nokkvi_data::types::player_settings::{CollapsedAppearance, ToolbarStyle};
+        use nokkvi_data::types::player_settings::CollapsedAppearance;
         let full = ToolbarStyle::from_label(data.toolbar_style.as_ref()) == ToolbarStyle::Full;
         let insert_at = items
             .iter()
@@ -900,6 +917,30 @@ mod tests {
             assert!(
                 key_pos(&items, "__toggle_mini_player_controls").is_none(),
                 "{mode:?}: no Visible Controls ToggleSet outside MiniPlayer",
+            );
+        }
+    }
+
+    /// One Strip needs the top bar and the Compact toolbar: its row follows
+    /// Navigation Layout with both, and shows with nothing else.
+    #[test]
+    fn one_strip_shows_with_the_top_bar_and_the_compact_toolbar() {
+        let rows = |nav: &'static str, toolbar: &'static str| {
+            build_interface_items(&InterfaceSettingsData {
+                nav_layout: nav.into(),
+                toolbar_style: toolbar.into(),
+                ..Default::default()
+            })
+        };
+        let both = rows("Top", "Compact");
+        let nav = key_pos(&both, "general.nav_layout").expect("the layout's row");
+        assert_eq!(key_pos(&both, "general.nav_one_strip"), Some(nav + 1));
+        for (nav, toolbar) in [("Top", "Full"), ("Side", "Compact"), ("None", "Compact")] {
+            let items = rows(nav, toolbar);
+            assert_eq!(
+                key_pos(&items, "general.nav_one_strip"),
+                None,
+                "{nav} {toolbar}"
             );
         }
     }

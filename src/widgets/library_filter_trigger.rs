@@ -131,6 +131,49 @@ where
     .boxed()
 }
 
+/// The navigation's trigger on the line it shares with a list's toolbar, in
+/// the toolbar's own sizes and inks; `None` on a server with one library. It
+/// is as wide as [`line_trigger_width`] says.
+pub(crate) fn line_library_trigger<'a, Message>(
+    library_count: usize,
+    active_count: usize,
+    is_open: bool,
+    room: ToolbarRoom,
+    on_open_change: impl Fn(bool, Option<iced::Rectangle>) -> Message + 'a,
+) -> Option<iced::Element<'a, Message>>
+where
+    Message: Clone + 'a,
+{
+    (library_count > 1).then(|| {
+        let look = ToolbarLook::of(room);
+        let width = line_trigger_width(library_count, active_count, room);
+        let size = Size::new(width, look.height);
+        LibraryFilterTrigger {
+            mode: RenderMode::of(active_count, library_count),
+            seat: Seat::Toolbar(look),
+            is_open,
+            neutral_size: size,
+            filtered_size: size,
+            icon_handle: library_icon(),
+            on_open_change: Box::new(on_open_change),
+        }
+        .boxed()
+    })
+}
+
+/// The width [`line_library_trigger`] draws at.
+pub(crate) fn line_trigger_width(
+    library_count: usize,
+    active_count: usize,
+    room: ToolbarRoom,
+) -> f32 {
+    if library_count > 1 {
+        ToolbarLook::of(room).width(RenderMode::of(active_count, library_count))
+    } else {
+        0.0
+    }
+}
+
 /// The library picker as the one toolbar that carries it draws it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LibraryPicker {
@@ -289,7 +332,7 @@ impl ToolbarLook {
                 height: room.height,
                 // A little more than an icon's: it ends the toolbar.
                 neutral_width: room.cell_width.max(28.0),
-                icon: 13.0,
+                icon: room.glyph(),
                 icon_ink: theme::fg3(),
                 label: 11.0,
                 label_font: theme::ui_font(),

@@ -20,6 +20,11 @@
 //! resting row keeps the tail down to that `idle_middle`: a count that showed
 //! only once the search was focused read as if the focus had changed it.
 //!
+//! [`TailRow::at_end`] keeps the lead and the middle against the tail, with
+//! the row's spare room before them: the tools on the line the toolbar shares
+//! with the navigation's tabs. The middle is then only as wide as it needs to
+//! be, resting or in use, and the lead moves over for it.
+//!
 //! [`TailRow::short_tail`] gives the tail a shorter form (the count without
 //! its duration) that takes its place on a row with no room for the whole.
 
@@ -47,6 +52,8 @@ pub(crate) struct TailRow<W> {
     min_middle: f32,
     /// Set by [`Self::lead_yields`].
     yielding: Option<Yielding>,
+    /// Set by [`Self::at_end`].
+    ending: Option<Ending>,
 }
 
 /// When the lead gives way to a middle in use.
@@ -60,6 +67,15 @@ struct Yielding {
     /// field holds a query). Focus inside the middle counts as well, read
     /// off the widget tree.
     filled: bool,
+}
+
+/// A row that keeps its parts at its end ([`TailRow::at_end`]).
+#[derive(Debug, Clone, Copy)]
+struct Ending {
+    /// The widest the middle gets in use.
+    used: f32,
+    /// The room before the parts of a resting row that the tail gives way for.
+    open: f32,
 }
 
 /// What the row remembers between layouts.
@@ -90,7 +106,18 @@ impl<W> TailRow<W> {
             children: vec![lead, middle, tail],
             min_middle,
             yielding: None,
+            ending: None,
         }
+    }
+
+    /// Keep the parts at the row's end, its spare room before them. A middle
+    /// that rests takes its idle width ([`Self::lead_yields`]; none without
+    /// one), and one in use up to `used`, which moves the lead over. A middle
+    /// the lead gave way to takes the whole row, as it does otherwise. At rest
+    /// the tail gives way before less than `open` is left before the parts.
+    pub(crate) fn at_end(mut self, used: f32, open: f32) -> Self {
+        self.ending = Some(Ending { used, open });
+        self
     }
 
     /// While the middle is in use (`filled`, or something in it holds the
@@ -165,6 +192,18 @@ fn split(
     }
 }
 
+/// Where the lead and the middle go in a row that keeps its parts at its end
+/// ([`TailRow::at_end`]): the lead's x, the middle's, and the middle's width,
+/// with `taken` the most it wants.
+fn at_end(split: Split, taken: f32) -> (f32, f32, f32) {
+    if !split.lead {
+        return (0.0, split.middle_x, split.middle);
+    }
+    let width = split.middle.min(taken);
+    let spare = split.middle - width;
+    (spare, split.middle_x + spare, width)
+}
+
 /// The width a resting middle is laid out at in the `room` the row leaves it.
 /// Under `min_middle` it cannot show itself whole (the search field's hover
 /// would cut its placeholder mid-word), so it keeps to its `idle` width, the
@@ -174,6 +213,30 @@ fn resting_width(room: f32, idle: f32, min_middle: f32) -> f32 {
         room.min(idle)
     } else {
         room
+    }
+}
+
+impl<W> TailRow<W> {
+    /// The cut a row with neighbours after it ([`Self::at_end`]) makes at its
+    /// own end while its parts are wider than it is; `None` while they fit.
+    /// What stands after it is drawn clear and takes its own presses.
+    fn cut(&self, tree: &Tree, bounds: Rectangle) -> Option<Rectangle> {
+        self.ending?;
+        let state = tree.state.downcast_ref::<State>();
+        tree.children
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| shows(*index, state))
+            .any(|(_, part)| part.translation.x + part.size.width > bounds.width + 0.5)
+            .then_some(bounds)
+    }
+}
+
+/// The cursor as the parts may see it in a row cut at `cut`.
+fn cursor_within(cut: Option<Rectangle>, cursor: mouse::Cursor) -> mouse::Cursor {
+    match cut {
+        Some(cut) if !cursor.is_over(cut) => mouse::Cursor::Unavailable,
+        Some(_) | None => cursor,
     }
 }
 
@@ -257,13 +320,12 @@ where
             (Some(yielding), None) => yielding.idle_middle,
             _ => self.min_middle,
         };
-        let Split {
-            lead: lead_shows,
-            middle_x,
-            middle,
-            tail: tail_form,
-            tail_x,
-        } = split(
+        // And one that keeps its parts at its end, the stretch before them.
+        let floor = match (self.ending, in_use) {
+            (Some(ending), None) => floor + ending.open,
+            _ => floor,
+        };
+        let parts = split(
             max.width,
             lead,
             tail,
@@ -271,9 +333,25 @@ where
             floor,
             in_use.map(|yielding| yielding.roomy_middle),
         );
-        let middle = match (self.yielding, in_use) {
-            (Some(yielding), None) => resting_width(middle, yielding.idle_middle, self.min_middle),
-            _ => middle,
+        let Split {
+            lead: lead_shows,
+            tail: tail_form,
+            tail_x,
+            ..
+        } = parts;
+        let resting = match in_use {
+            Some(_) => None,
+            None => self.yielding.map(|yielding| yielding.idle_middle),
+        };
+        let (lead_x, middle_x, middle) = match (self.ending, resting) {
+            (Some(ending), _) if in_use.is_some() => at_end(parts, ending.used),
+            (Some(_), resting) => at_end(parts, resting.unwrap_or(0.0)),
+            (None, Some(idle)) => (
+                0.0,
+                parts.middle_x,
+                resting_width(parts.middle, idle, self.min_middle),
+            ),
+            (None, None) => (0.0, parts.middle_x, parts.middle),
         };
         let exact = layout::Limits::new(Size::new(middle, 0.0), Size::new(middle, max.height));
         self.children[MIDDLE].layout(&mut tree.children[MIDDLE], renderer, &exact);
@@ -290,7 +368,7 @@ where
         // A part left out keeps its natural layout: it is neither drawn nor
         // reached. The tail's state is whole when it comes back; the lead
         // starts over (below). Both of the tail's forms end at the row's end.
-        tree.children[LEAD].translation = Vector::new(0.0, centred(&tree.children[LEAD]));
+        tree.children[LEAD].translation = Vector::new(lead_x, centred(&tree.children[LEAD]));
         tree.children[MIDDLE].translation = Vector::new(middle_x, centred(&tree.children[MIDDLE]));
         for form in tree.children.iter_mut().skip(TAIL) {
             form.translation = Vector::new(tail_x, centred(form));
@@ -345,6 +423,7 @@ where
         viewport: &Rectangle,
     ) {
         let state = *tree.state.downcast_ref::<State>();
+        let cursor = cursor_within(self.cut(tree, layout.bounds()), cursor);
         for (index, (child, (layout, tree))) in self
             .children
             .iter_mut()
@@ -382,6 +461,7 @@ where
         renderer: &Renderer,
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<State>();
+        let cursor = cursor_within(self.cut(tree, layout.bounds()), cursor);
         self.children
             .iter()
             .zip(layout.iter(&tree.children))
@@ -405,14 +485,24 @@ where
         viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_ref::<State>();
+        let cut = self.cut(tree, layout.bounds());
+        let cursor = cursor_within(cut, cursor);
         for (index, (child, (layout, tree))) in self
             .children
             .iter()
             .zip(layout.iter(&tree.children))
             .enumerate()
         {
-            if shows(index, state) {
-                child.draw(tree, renderer, theme, style, layout, cursor, viewport);
+            if !shows(index, state) {
+                continue;
+            }
+            match cut.and_then(|cut| cut.intersection(viewport)) {
+                // A real layer: a narrowed viewport is only a culling hint,
+                // and an icon's drawing ignores it.
+                Some(clip) => renderer.with_layer(clip, |renderer| {
+                    child.draw(tree, renderer, theme, style, layout, cursor, &clip);
+                }),
+                None => child.draw(tree, renderer, theme, style, layout, cursor, viewport),
             }
         }
     }
@@ -441,7 +531,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{Split, TailForm, resting_width, split};
+    use super::{Split, TailForm, at_end, resting_width, split};
 
     /// A row with the lead on show.
     fn led(middle_x: f32, middle: f32, tail: TailForm, tail_x: f32) -> Split {
@@ -476,6 +566,24 @@ mod tests {
             split(446.0, 200.0, 150.0, None, 96.0, None),
             led(200.0, 96.0, TailForm::Whole, 296.0)
         );
+    }
+
+    #[test]
+    fn parts_at_the_rows_end_leave_the_spare_room_before_them() {
+        // 600 wide, a 200 lead and a 150 tail: 250 between them.
+        let resting = split(600.0, 200.0, 150.0, None, 36.0, None);
+        assert_eq!(at_end(resting, 36.0), (214.0, 414.0, 36.0));
+        // In use the middle grows towards the spare room; its end stays.
+        let used = split(600.0, 200.0, 150.0, None, 96.0, Some(160.0));
+        assert_eq!(at_end(used, 240.0), (10.0, 210.0, 240.0));
+        // With less than it wants it takes what there is.
+        assert_eq!(at_end(used, 400.0), (0.0, 200.0, 250.0));
+        // With the lead out of its way it has the row.
+        let alone = split(300.0, 200.0, 80.0, None, 96.0, Some(160.0));
+        assert_eq!(at_end(alone, 240.0), (0.0, 0.0, 220.0));
+        // A lead wider than the row starts at its edge.
+        let over = split(180.0, 200.0, 150.0, None, 36.0, None);
+        assert_eq!(at_end(over, 36.0), (0.0, 200.0, 0.0));
     }
 
     #[test]

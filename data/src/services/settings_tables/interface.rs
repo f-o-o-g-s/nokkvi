@@ -67,6 +67,25 @@ define_settings! {
                 read_field: |d| d.nav_layout.as_ref(),
             },
         },
+        NavOneStrip {
+            key: "general.nav_one_strip",
+            value_type: Bool,
+            setter: |mgr, v: bool| mgr.set_nav_one_strip(v),
+            toml_apply: |ts, p| p.nav_one_strip = ts.nav_one_strip,
+            read: |src, out| out.nav_one_strip = src.nav_one_strip,
+            write: |ps, ts| ts.nav_one_strip = ps.nav_one_strip,
+            ui_meta: {
+                label: "One Strip",
+                category: "Navigation",
+                subtitle: Some(
+                    "On: the tabs and the toolbar of the list under them share one line, and \
+                     the list gets the room. Two strips stay where no list is right under the \
+                     tabs: lists side by side, song info in the top bar, artwork above the \
+                     list. Off: always two strips.",
+                ),
+                read_field: |d| d.nav_one_strip,
+            },
+        },
         NavDisplayModeSetting {
             key: "general.nav_display_mode",
             value_type: Enum,
@@ -1006,6 +1025,7 @@ mod tests {
             player_bar_over_cover_auto_hide: true,
             layout_holds_card: false,
             lock_pane_sizes: false,
+            nav_one_strip: false,
             nav_menu_at_end: false,
             scrollbar_visibility: "Always".into(),
             icon_set: "Phosphor".into(),
@@ -1049,10 +1069,10 @@ mod tests {
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_forty_rows() {
+    fn build_interface_tab_settings_items_emits_forty_one_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 40);
+        assert_eq!(entries.len(), 41);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1330,6 +1350,7 @@ mod tests {
     fn tab_interface_settings_lists_migrated_keys() {
         let keys: Vec<&str> = TAB_INTERFACE_SETTINGS.iter().map(|d| d.key).collect();
         assert!(keys.contains(&"general.nav_layout"));
+        assert!(keys.contains(&"general.nav_one_strip"));
         assert!(keys.contains(&"general.strip_separator"));
         assert!(keys.contains(&"general.playlists_artwork_overlay"));
         assert!(keys.contains(&"general.artwork_auto_max_pct"));
@@ -1362,7 +1383,7 @@ mod tests {
         assert!(keys.contains(&"general.player_bar_card_rating"));
         assert!(keys.contains(&"general.player_bar_over_cover_auto_hide"));
         assert!(keys.contains(&"general.ui_scale"));
-        assert_eq!(keys.len(), 52);
+        assert_eq!(keys.len(), 53);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated

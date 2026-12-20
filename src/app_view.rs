@@ -18,6 +18,7 @@ use crate::{
         bar_over_cover::CardSite,
         layout::{ChromePlace, PlayingSurface, SideNavPlace},
         modals::ActiveModal,
+        nav_line::NavLine,
     },
     views, widgets,
     widgets::base_slot_list_layout::ArtworkBleed,
@@ -68,6 +69,15 @@ impl From<View> for Option<widgets::NavView> {
             // not a `NAV_TABS` tab — so it has no `NavView`.
             | View::Harbour => None,
         }
+    }
+}
+
+/// The navigation's item for `view`: its tab, or Harbour's button.
+fn nav_item_of(view: View) -> Option<widgets::nav_bar::NavItem> {
+    use widgets::nav_bar::NavItem;
+    match view {
+        View::Harbour => Some(NavItem::Harbour),
+        _ => Option::<widgets::NavView>::from(view).map(NavItem::Tab),
     }
 }
 
@@ -1071,9 +1081,13 @@ impl Nokkvi {
             let nav_width = lowered_bar_width
                 .or_else(|| self.chrome_pane_width(Chrome::NavBar))
                 .unwrap_or(self.window.width);
+            let line = self.nav_line();
             Some(
                 iced::widget::Column::new()
-                    .push(self.navigation_bar(nav_width))
+                    .push(match line {
+                        NavLine::TwoStrips => self.navigation_bar(nav_width),
+                        NavLine::Held | NavLine::Shared(_) => self.one_strip(line, nav_width),
+                    })
                     .extend(build_top_strip(true))
                     .boxed(),
             )
@@ -2732,7 +2746,7 @@ impl Nokkvi {
             // The detail block renders only under the revealed toolbar.
             strip_expanded: self.queue_page.playlist_strip_expanded && !toolbar_collapsed,
             // As `library_page_chrome`'s.
-            header_on_line: false,
+            header_on_line: self.toolbar_on_line(View::Queue),
             select_visible: self.queue_page.column_visibility.select,
             // Only where the queue fills the content area: in a pane
             // beside other panes it is the list alone.
@@ -2863,8 +2877,9 @@ impl Nokkvi {
             // pane follows the keyboard, which the queue beside it has).
             show_artwork: in_browsing_pane || !self.artwork_pane_on_screen(),
             toolbar_collapsed: self.library_toolbar_collapsed(page),
-            // Nothing draws a page's toolbar outside it yet (One Strip will).
-            header_on_line: false,
+            // One Strip: its toolbar is on the navigation's line.
+            header_on_line: !in_browsing_pane
+                && page.view().is_some_and(|view| self.toolbar_on_line(view)),
             select_visible,
         }
     }
@@ -3060,14 +3075,69 @@ impl Nokkvi {
             .boxed()
     }
 
+    /// One Strip: the navigation and the toolbar of the list under it on one
+    /// line `width` wide, in the bar's place (`Nokkvi::nav_line`).
+    pub(crate) fn one_strip(&self, line: NavLine, width: f32) -> Element<'_, Message> {
+        use widgets::{
+            nav_bar::{NavLineParts, line_inner_height, nav_line},
+            view_header::ToolbarRoom,
+        };
+
+        let parts = NavLineParts::new(&self.nav_bar_view_data(width));
+        let room = ToolbarRoom::line(parts.tools_width(width), line_inner_height());
+        let tools = match line {
+            NavLine::Shared(view) => self.page_toolbar(view, room).map(|tools| {
+                // Keyed by the view: another tab's toolbar is another toolbar,
+                // whose search field and sort menu start at rest.
+                let tools = iced::widget::keyed_column([(view, tools)])
+                    .width(Length::Fill)
+                    .height(Length::Fill);
+                // A press on the tools is a press in the list's pane, which
+                // the row or button under it finds the keyboard in.
+                match self.grid_line_pane(self.layout.editing) {
+                    Some(pane) if self.layout_active() => widgets::press_first::PressFirst::new(
+                        tools,
+                        Message::Layout(crate::app_message::LayoutMessage::PaneClicked(pane)),
+                    )
+                    .boxed(),
+                    Some(_) | None => tools.boxed(),
+                }
+            }),
+            NavLine::Held | NavLine::TwoStrips => None,
+        };
+        nav_line(
+            parts,
+            tools.unwrap_or_else(|| {
+                iced::widget::Space::new()
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .boxed()
+            }),
+            map_nav_bar_message,
+        )
+    }
+
     /// The top nav bar's view data, for a bar `effective_width` wide.
     pub(crate) fn nav_bar_view_data(&self, effective_width: f32) -> widgets::NavBarViewData {
         // Convert app::View to widgets::NavView for the component. Settings
         // is not a nav-bar column — fall back to Queue (ignored when
         // `settings_open` is set, which highlights the settings icon instead).
         let settings_open = matches!(self.current_view, View::Settings);
+        //
+        // On a line shared with a list's toolbar the lit tab is that list's,
+        // so it names the tools beside it; the view the keys act on in
+        // another pane is marked apart.
+        let shared = match self.nav_line() {
+            NavLine::Shared(view) => Some(view),
+            NavLine::Held | NavLine::TwoStrips => None,
+        };
+        let shown = shared.unwrap_or(self.current_view);
         let current_nav_view: widgets::NavView =
-            Option::<widgets::NavView>::from(self.current_view).unwrap_or(widgets::NavView::Queue);
+            Option::<widgets::NavView>::from(shown).unwrap_or(widgets::NavView::Queue);
+        let keys_elsewhere =
+            (shared.is_some() && shown != self.current_view && self.keyboard_has_list())
+                .then(|| nav_item_of(self.current_view))
+                .flatten();
 
         // Create NavBarViewData with current playback state or radio overrides
         let (track_title, track_artist, track_album) =
@@ -3102,8 +3172,10 @@ impl Nokkvi {
             at_bottom: self.chrome_place(Chrome::NavBar).edge() == ChromeEdge::Bottom,
             editor_session_active: self.playlist_editor.is_some(),
             editor_active: matches!(self.current_view, View::PlaylistEditor),
-            harbour_active: matches!(self.current_view, View::Harbour) && self.keyboard_has_list(),
-            no_view_shown: !self.keyboard_has_list(),
+            harbour_active: matches!(shown, View::Harbour)
+                && (shared.is_some() || self.keyboard_has_list()),
+            keys_elsewhere,
+            no_view_shown: shared.is_none() && !self.keyboard_has_list(),
             track_title,
             track_artist,
             track_album,

@@ -206,6 +206,11 @@ crate::player_settings_schema! {
     /// the layout editor is open (default: false, a gap drags at any time).
     #[serde(default)]
     same lock_pane_sizes: bool = false,
+    /// Whether the top bar and the Compact toolbar of the list under it share
+    /// one line (One Strip). It acts with the top navigation and the Compact
+    /// toolbar only.
+    #[serde(default)]
+    same nav_one_strip: bool = false,
     /// Whether the app menu button sits at the END of the navigation (the
     /// top bar's right, the sidebar's bottom) instead of its start.
     #[serde(default)]

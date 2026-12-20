@@ -76,6 +76,7 @@ impl Nokkvi {
             player_bar_over_cover_auto_hide: self.settings.player_bar_over_cover_auto_hide,
             layout_holds_card: self.layout.holds_card(),
             lock_pane_sizes: self.settings.lock_pane_sizes,
+            nav_one_strip: self.settings.nav_one_strip,
             nav_menu_at_end: self.settings.nav_menu_at_end,
             scrollbar_visibility: crate::theme::scrollbar_visibility().as_label().into(),
             icon_set: crate::theme::icon_set().as_label().into(),

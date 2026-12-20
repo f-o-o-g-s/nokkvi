@@ -30,6 +30,8 @@ use crate::{
 /// Edge of the merged toolbar's playlist cover (a 2×2 quad or single cover)
 /// in the 24 px Count strip.
 const PLAYLIST_COVER_AT_REST: f32 = 16.0;
+/// The same on the line the toolbar shares with the navigation's tabs.
+const PLAYLIST_COVER_ON_LINE: f32 = 20.0;
 /// Edge of the cover in the revealed 50 px toolbar: the search field's height.
 const PLAYLIST_COVER_REVEALED: f32 = 32.0;
 /// Gap between the cover and the name in the Count strip.
@@ -119,14 +121,28 @@ fn identity_fit(room: f32, count_w: f32) -> IdentityFit {
 /// The name shortens first, then the count gives up its duration, then the
 /// count goes, then the name. `name` is the whole name's own width: one that
 /// is shorter than [`PLAYLIST_NAME_FLOOR_W`] needs no more than that.
-fn compact_name_fit(room: f32, widths: &StripWidths, name: f32) -> Option<f32> {
+/// `open` is the stretch to leave free before the name, as
+/// [`ToolbarRoom::open_stretch`] has it: the name gives way for the first, and
+/// everything in that order for the second.
+///
+/// [`ToolbarRoom::open_stretch`]: crate::widgets::view_header::ToolbarRoom::open_stretch
+fn compact_name_fit(
+    room: f32,
+    widths: &StripWidths,
+    name: f32,
+    (wanted, least): (f32, f32),
+) -> Option<f32> {
     let floor = name.min(PLAYLIST_NAME_FLOOR_W);
     [Some(widths.count), widths.count_alone, Some(0.0)]
         .into_iter()
         .flatten()
-        .map(|count| room - count - STRIP_FIT_SLACK)
+        .map(|count| room - count - STRIP_FIT_SLACK - least)
         .find(|left| *left >= floor)
-        .map(|left| left.min(PLAYLIST_NAME_MAX_W))
+        .map(|left| {
+            (left - (wanted - least))
+                .max(floor)
+                .min(PLAYLIST_NAME_MAX_W)
+        })
 }
 
 /// Width of the whole playlist name as the one-line strips draw it.
@@ -518,7 +534,9 @@ impl QueuePage {
 
                 // Fit the name beside everything else in the bar; every cell
                 // width here includes its 1 px divider.
-                let (cover_size, name_gap) = if collapsed {
+                let (cover_size, name_gap) = if data.base.room.on_line() {
+                    (PLAYLIST_COVER_ON_LINE, PLAYLIST_NAME_GAP_AT_REST)
+                } else if collapsed {
                     (PLAYLIST_COVER_AT_REST, PLAYLIST_NAME_GAP_AT_REST)
                 } else {
                     (PLAYLIST_COVER_REVEALED, PLAYLIST_NAME_GAP_REVEALED)
@@ -547,6 +565,7 @@ impl QueuePage {
                             band - cell_chrome - widths.cells,
                             &widths,
                             playlist_name_width(&ctx.name),
+                            data.base.room.open_stretch(),
                         ),
                         show_count: true,
                     }
@@ -1554,7 +1573,7 @@ mod tests {
             count_alone: Some(87.0),
         };
         // A name wider than it may ever get, so the room decides.
-        let fit = |room: f32| compact_name_fit(room + STRIP_FIT_SLACK, &widths, 400.0);
+        let fit = |room: f32| compact_name_fit(room + STRIP_FIT_SLACK, &widths, 400.0, (0.0, 0.0));
 
         assert_eq!(fit(1000.0), Some(PLAYLIST_NAME_MAX_W));
         // It shortens beside the whole count...
@@ -1574,13 +1593,45 @@ mod tests {
     }
 
     #[test]
+    fn a_name_on_the_shared_line_leaves_the_stretch_before_it_open() {
+        let widths = StripWidths {
+            cells: 0.0,
+            count: 140.0,
+            count_alone: Some(87.0),
+        };
+        let open = crate::widgets::view_header::ToolbarRoom::line(900.0, 37.0).open_stretch();
+        let (wanted, least) = open;
+        assert!(least >= 40.0 && wanted > least);
+        let fit = |room: f32| compact_name_fit(room + STRIP_FIT_SLACK, &widths, 400.0, open);
+        for room in (0..600).map(|room| room as f32) {
+            let Some(name) = fit(room) else {
+                assert!(
+                    room < PLAYLIST_NAME_FLOOR_W + least,
+                    "the name goes only when it would leave less than the least, not at {room}"
+                );
+                continue;
+            };
+            let count = [140.0, 87.0, 0.0]
+                .into_iter()
+                .find(|count| room - count - name >= least)
+                .unwrap_or_else(|| panic!("{name} of {room} leaves the stretch"));
+            let left = room - count - name;
+            assert!(
+                left >= wanted || (name - PLAYLIST_NAME_FLOOR_W).abs() < 0.01,
+                "{left} before a name of {name} in {room}: the name gives way first"
+            );
+        }
+        assert_eq!(fit(600.0), Some(PLAYLIST_NAME_MAX_W));
+    }
+
+    #[test]
     fn a_short_playlist_name_shows_whole_in_the_room_it_needs() {
         let widths = StripWidths {
             cells: 0.0,
             count: 100.0,
             count_alone: None,
         };
-        let fit = |room: f32| compact_name_fit(room + STRIP_FIT_SLACK, &widths, 46.0);
+        let fit = |room: f32| compact_name_fit(room + STRIP_FIT_SLACK, &widths, 46.0, (0.0, 0.0));
         assert_eq!(fit(146.0), Some(46.0));
         assert_eq!(fit(46.0), Some(46.0));
         assert_eq!(fit(45.0), None);

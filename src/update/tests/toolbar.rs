@@ -171,17 +171,20 @@ async fn the_playing_playlists_name_fits_the_room_it_is_given() {
     let on_line = app.page_toolbar(View::Queue, LINE).expect("a toolbar");
     let size = laid_out(&renderer, on_line, iced::Size::new(LINE.width, 200.0));
     assert_eq!(size.height, LINE.height, "the line has no room under it");
-    let name_at = |width: f32| {
+    // The tools stand at the line's end: the name is the first thing on it.
+    let pressed_at = |width: f32, x: f32| {
         let toolbar = app
             .page_toolbar(View::Queue, ToolbarRoom::line(width, 38.0))
             .expect("the queue has a toolbar");
-        let sent = press(
-            &renderer,
-            toolbar,
-            iced::Size::new(width, 200.0),
-            (12.0, 36.0),
-        )
-        .sent;
+        let size = iced::Size::new(width, 200.0);
+        press(&renderer, toolbar, size, (x, 36.0)).sent
+    };
+    let name_at = |width: f32| {
+        let sent = (0..width as u16)
+            .step_by(12)
+            .map(|x| pressed_at(width, f32::from(x)))
+            .find(|sent| !sent.is_empty())
+            .expect("a button on the line");
         match sent.as_slice() {
             [
                 Message::Queue(crate::views::QueueMessage::SetOpenMenu(Some(
@@ -197,6 +200,34 @@ async fn the_playing_playlists_name_fits_the_room_it_is_given() {
         narrow.width < wide.width - 40.0,
         "{narrow:?} on the narrow line, {wide:?} on the wide one"
     );
+}
+
+/// A line with too little room for its tools cuts them at their own end: a
+/// press on what stands after them (the navigation's library picker) never
+/// reaches the button hidden behind it.
+#[tokio::test]
+async fn tools_cut_by_a_narrow_line_take_no_press_past_their_end() {
+    let renderer = software_renderer().await;
+    let _theme = crate::theme::THEME_MODE_LOCK.lock();
+    let app = test_app();
+    for width in [40.0_f32, 90.0, 130.0] {
+        for past in (4..160).step_by(12).map(|x| width + x as f32) {
+            let tools = app
+                .page_toolbar(View::Albums, ToolbarRoom::line(width, 37.0))
+                .expect("a toolbar");
+            let line = iced::widget::row![
+                iced::widget::container(tools).width(width),
+                iced::widget::Space::new().width(400.0),
+            ];
+            let size = iced::Size::new(width + 400.0, 37.0);
+            let pressed = press(&renderer, iced::Widget::boxed(line), size, (past, 18.0));
+            assert!(
+                pressed.sent.is_empty() && !pressed.captured,
+                "a press {past} on tools {width} wide sent {:?}",
+                pressed.sent
+            );
+        }
+    }
 }
 
 /// What a diff from `old` to a page shaped like `new` drops: a node whose tag

@@ -154,8 +154,8 @@ pub(crate) fn compact_search_bar<'a, Message: Clone + 'a>(
     query: &'a str,
     input_id: &'static str,
     on_change: impl Fn(String) -> Message + 'a,
+    icon: f32,
 ) -> Element<'a, Message> {
-    const ICON: f32 = 13.0;
     let clear_msg = on_change(String::new());
     let filtering = !query.is_empty();
 
@@ -176,8 +176,8 @@ pub(crate) fn compact_search_bar<'a, Message: Clone + 'a>(
 
     let glyph = |path: &'static str| {
         crate::embedded_svg::svg_widget(path)
-            .width(Length::Fixed(ICON))
-            .height(Length::Fixed(ICON))
+            .width(Length::Fixed(icon))
+            .height(Length::Fixed(icon))
             .style(|_, _| iced::widget::svg::Style {
                 color: Some(theme::fg3()),
             })

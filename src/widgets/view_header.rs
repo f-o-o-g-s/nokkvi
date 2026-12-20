@@ -278,10 +278,6 @@ impl ToolbarRoom {
     /// `width` of a line `height` tall that the toolbar shares with the
     /// navigation's tabs: Compact whatever the style in use, its cells a
     /// little wider for the height, and the line rules itself.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the One Strip line (block 4) draws in it")
-    )]
     pub(crate) const fn line(width: f32, height: f32) -> Self {
         Self {
             width,
@@ -293,11 +289,75 @@ impl ToolbarRoom {
         }
     }
 
+    /// Whether the toolbar shares a line with the navigation's tabs: its parts
+    /// then stand at the line's far end.
+    pub(crate) const fn on_line(self) -> bool {
+        !self.ruled
+    }
+
+    /// The side padding of a text cell of the Compact toolbar. On a shared
+    /// line it is the tabs' own.
+    const fn text_pad(self) -> f32 {
+        if self.on_line() { 11.0 } else { 14.0 }
+    }
+
+    /// What the Compact sort control keeps before its own inset, for its name
+    /// to start [`Self::text_pad`] from the cell's edge.
+    const fn sort_lead(self) -> f32 {
+        self.text_pad() - COMPACT_SORT_INSET
+    }
+
+    /// What it keeps after the name. On a shared line the direction arrow's
+    /// wider cell has most of the gap in it already.
+    const fn sort_trail(self) -> f32 {
+        if self.on_line() {
+            3.0
+        } else {
+            COMPACT_SORT_INSET
+        }
+    }
+
+    /// Edge of a glyph on the Compact toolbar.
+    pub(crate) const fn glyph(self) -> f32 {
+        if self.on_line() { 14.0 } else { HINT_ICON_SIZE }
+    }
+
+    /// The open stretch before the tools, as `(wanted, least)`. The queue's
+    /// playlist name is fitted to leave the first and gives way, the count
+    /// after it, before there is less than the second.
+    pub(crate) const fn open_stretch(self) -> (f32, f32) {
+        if self.on_line() {
+            (LINE_OPEN_STRETCH, LINE_OPEN_STRETCH_LEAST)
+        } else {
+            (0.0, 0.0)
+        }
+    }
+
+    /// The rule between two groups of cells: the tone of the hairline under
+    /// the toolbar, or on a shared line one raised from its ground. That line
+    /// has too many groups to read without seeing where they part.
+    fn divider(self) -> iced::Color {
+        if self.on_line() {
+            theme::bg2()
+        } else {
+            theme::border()
+        }
+    }
+
+    /// The width the search field keeps while it rests here.
+    const fn resting_search(self) -> f32 {
+        if self.on_line() {
+            LINE_SEARCH_IDLE_W
+        } else {
+            COMPACT_SEARCH_IDLE_W
+        }
+    }
+
     /// One button's cell in this room.
     pub(crate) fn icon_cell(self) -> IconCell {
         let look = if self.compact {
             IconCell {
-                icon: HINT_ICON_SIZE,
+                icon: self.glyph(),
                 ink: theme::fg3(),
                 ..IconCell::full()
             }
@@ -908,14 +968,21 @@ const COMPACT_SEARCH_ROOMY_W: f32 = 160.0;
 /// controls' room.
 const COMPACT_SEARCH_IDLE_W: f32 =
     2.0 * crate::widgets::search_bar::COMPACT_SEARCH_INSET + 2.0 * COMPACT_SEARCH_PAD;
+/// The same on a line the toolbar shares with the navigation's tabs, where the
+/// tools stand together: the magnifier in a cell like a button's.
+const LINE_SEARCH_IDLE_W: f32 = LINE_CELL_WIDTH + 2.0 * COMPACT_SEARCH_PAD;
+/// The width a search in use takes on that line: the room before the tools is
+/// the navigation's and the tools' to share, not one field's.
+const LINE_SEARCH_USED_W: f32 = 240.0;
+/// The open stretch that line keeps between the tabs and the tools: without it
+/// a long playlist name runs up to the last tab and the line reads as one run.
+const LINE_OPEN_STRETCH: f32 = 72.0;
+/// The least of it, kept until only the tools themselves are left.
+const LINE_OPEN_STRETCH_LEAST: f32 = 40.0;
 /// Padding on each side of the Compact toolbar's search field.
 const COMPACT_SEARCH_PAD: f32 = 4.0;
-/// The Compact toolbar's sort control sits this far from the strip's edge.
-const COMPACT_SORT_LEAD: f32 = 6.0;
 /// The sort dropdown's own padding on each side of the name.
 const COMPACT_SORT_INSET: f32 = 8.0;
-/// Everything beside the name in the sort control's width.
-const COMPACT_SORT_PAD: f32 = COMPACT_SORT_LEAD + 2.0 * COMPACT_SORT_INSET;
 
 /// What [`compact_toolbar`] draws from, split off the header's config.
 struct CompactParts<'a, V, Message> {
@@ -974,7 +1041,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
                 .wrapping(iced::widget::text::Wrapping::None)
                 .ellipsis(iced::widget::text::Ellipsis::End),
         )
-        .padding([0, 14])
+        .padding([0.0, room.text_pad()])
         .align_y(Alignment::Center)
         .height(Length::Fill)
     };
@@ -1046,10 +1113,10 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
             measure.boxed(),
             picker.boxed(),
             COMPACT_SORT_INSET,
-            COMPACT_SORT_INSET,
+            room.sort_trail(),
         ))
         .padding(iced::Padding {
-            left: COMPACT_SORT_LEAD,
+            left: room.sort_lead(),
             ..iced::Padding::ZERO
         })
         .height(Length::Fill)
@@ -1068,7 +1135,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
             let slot = iced::widget::Row::new()
                 .height(Length::Fill)
                 .align_y(Alignment::Center)
-                .push(wrap_header_cell(identity.cell, true));
+                .push(divided_by(identity.cell, true, room.divider()));
             (slot.boxed(), identity.below)
         }
         None => (iced::widget::Space::new().boxed(), None),
@@ -1082,12 +1149,18 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
     // first: a field a few pixels wide is no use, and the count is only
     // information.
     let (search, search_min): (Element<'a, Message>, f32) = if show_search {
+        let field = crate::widgets::search_bar::compact_search_bar(
+            search_query,
+            search_input_id,
+            on_search_change,
+            room.glyph(),
+        );
         (
-            container(crate::widgets::search_bar::compact_search_bar(
-                search_query,
-                search_input_id,
-                on_search_change,
-            ))
+            container(if room.on_line() {
+                crate::widgets::tall_target::TallTarget::new(field).boxed()
+            } else {
+                field
+            })
             .width(Length::Fill)
             .height(Length::Fill)
             .align_y(Alignment::Center)
@@ -1098,14 +1171,23 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
     } else {
         (iced::widget::Space::new().width(Length::Fill).boxed(), 0.0)
     };
-    let mut strip_row = crate::widgets::tail_row::TailRow::new(
-        controls.boxed(),
-        search,
-        strip_text(count).boxed(),
-        search_min,
-    );
+    // On a shared line a hairline parts the count from the tools before it,
+    // and leaves with it.
+    let tail = |count: String| -> Element<'a, Message> {
+        let count = strip_text(count);
+        if room.on_line() {
+            row![cell_divider(room), count].height(Length::Fill).boxed()
+        } else {
+            count.boxed()
+        }
+    };
+    let mut strip_row =
+        crate::widgets::tail_row::TailRow::new(controls.boxed(), search, tail(count), search_min);
     if let Some(count_alone) = count_alone {
-        strip_row = strip_row.short_tail(strip_text(count_alone).boxed());
+        strip_row = strip_row.short_tail(tail(count_alone));
+    }
+    if room.on_line() {
+        strip_row = strip_row.at_end(LINE_SEARCH_USED_W, room.open_stretch().1);
     }
     if show_search {
         // A search in progress on a strip with little room takes the
@@ -1115,7 +1197,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
         // beside it too and no focus makes one appear.
         strip_row = strip_row.lead_yields(
             COMPACT_SEARCH_ROOMY_W,
-            COMPACT_SEARCH_IDLE_W,
+            room.resting_search(),
             !search_query.is_empty(),
         );
     }
@@ -1135,18 +1217,9 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
     // the search. Its slot is always there, so the search input's place in
     // the tree holds when a Navigation pane comes or goes.
     let library_slot: Element<'a, Message> = match library_picker {
-        Some(cell) => row![
-            container(iced::widget::Space::new())
-                .width(Length::Fixed(1.0))
-                .height(Length::Fill)
-                .style(|_| container::Style {
-                    background: Some(theme::border().into()),
-                    ..Default::default()
-                }),
-            toolbar_library_trigger(cell, room),
-        ]
-        .height(Length::Fill)
-        .boxed(),
+        Some(cell) => row![cell_divider(room), toolbar_library_trigger(cell, room)]
+            .height(Length::Fill)
+            .boxed(),
         None => iced::widget::Space::new().boxed(),
     };
     let toolbar = iced::widget::column![
@@ -1165,6 +1238,20 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
     } else {
         toolbar.boxed()
     }
+}
+
+/// The 1 px rule between two groups of the Compact toolbar's cells, as tall as
+/// the toolbar.
+pub(crate) fn cell_divider<'a, Message: 'a>(room: ToolbarRoom) -> Element<'a, Message> {
+    let tone = room.divider();
+    container(iced::widget::Space::new())
+        .width(Length::Fixed(1.0))
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(tone.into()),
+            ..Default::default()
+        })
+        .boxed()
 }
 
 /// Edge of a Count strip control hint.
@@ -1193,12 +1280,12 @@ pub(crate) struct StripWidths {
 }
 
 /// What the Count strip or the Compact toolbar needs for `config` besides a
-/// merged identity, each text cell with its 14 px side padding.
+/// merged identity, each text cell with its side padding.
 pub(crate) fn strip_widths<V: std::fmt::Display, Message>(
     config: &ViewHeaderConfig<'_, V, Message>,
 ) -> StripWidths {
     let parts = CountStripParts::new(config);
-    let text_w = |s: &str| strip_text_width(s) + 28.0;
+    let text_w = |s: &str| strip_text_width(s) + 2.0 * config.room.text_pad();
     let compact = config.room.compact;
     let cells = if compact {
         compact_cells_width(config)
@@ -1218,6 +1305,11 @@ pub(crate) fn strip_widths<V: std::fmt::Display, Message>(
     }
 }
 
+/// Everything beside the name in the Compact sort control's width.
+const fn sort_pad(room: ToolbarRoom) -> f32 {
+    room.sort_lead() + COMPACT_SORT_INSET + room.sort_trail()
+}
+
 /// Width the Compact toolbar's own cells take for `config`: the sort name in
 /// its dropdown, one cell per button, the search field at rest (its
 /// magnifier: a search in use takes the controls' room), and the library
@@ -1230,11 +1322,11 @@ fn compact_cells_width<V: std::fmt::Display, Message>(
         None => strip_text_width(&config.current_view.to_string()),
     };
     let search = if config.show_search {
-        COMPACT_SEARCH_IDLE_W
+        config.room.resting_search()
     } else {
         0.0
     };
-    sort + COMPACT_SORT_PAD
+    sort + sort_pad(config.room)
         + config.buttons.len() as f32 * config.room.cell_width
         + search
         + config.library_picker_width()
@@ -1262,15 +1354,24 @@ impl CountStripParts {
             Some(ph) => ph.to_string(),
             None => format!("{} {arrow}", config.current_view),
         };
-        let count = count_label(config.filtered_count, config.total_count, config.item_type);
+        let duration = config.total_duration_secs.filter(|secs| *secs > 0);
+        // On the line it shares with the tabs a count with a duration goes
+        // without its noun ("12 · 47m"): the lit tab on the same line names
+        // what is counted, and the two read as a count and a time. A count
+        // that stands alone keeps it.
+        let count = if config.room.on_line() && duration.is_some() {
+            bare_count(config.filtered_count, config.total_count)
+        } else {
+            count_label(config.filtered_count, config.total_count, config.item_type)
+        };
         // Append a total-duration stat ("12 songs · 47m") when the view
         // supplies one (song / album / playlist lists).
-        let (count, count_alone) = match config.total_duration_secs {
-            Some(secs) if secs > 0 => (
+        let (count, count_alone) = match duration {
+            Some(secs) => (
                 format!("{count} · {}", format_total_duration(secs)),
                 Some(count),
             ),
-            _ => (count, None),
+            None => (count, None),
         };
         // Dimmed, non-interactive icon hints echoing the toolbar's controls —
         // search + the view's action buttons — in the same left-to-right
@@ -1338,6 +1439,15 @@ pub(crate) fn count_label(filtered: usize, total: usize, item_type: Noun) -> Str
     }
 }
 
+/// [`count_label`] without its noun: `"{filtered} of {total}"`, or the total.
+fn bare_count(filtered: usize, total: usize) -> String {
+    if filtered > 0 && filtered < total {
+        format!("{filtered} of {total}")
+    } else {
+        total.to_string()
+    }
+}
+
 /// Compact total-duration label for the count strip: `47m`, `4h 53m`, or
 /// `3d 4h` for very large sets (whole-library song views).
 fn format_total_duration(secs: u64) -> String {
@@ -1395,6 +1505,15 @@ fn divided_header_cell<'a, Message: 'a>(
     inner: Element<'a, Message>,
     divider: bool,
 ) -> Element<'a, Message> {
+    divided_by(inner, divider, theme::border())
+}
+
+/// [`divided_header_cell`] with its divider in `tone`.
+fn divided_by<'a, Message: 'a>(
+    inner: Element<'a, Message>,
+    divider: bool,
+    tone: iced::Color,
+) -> Element<'a, Message> {
     // Use a right-side 1 px sibling stripe rather than the container's
     // `border` field — iced's Border draws all 4 sides with uniform width.
     // A sibling stripe gives us a clean right-only divider without
@@ -1404,8 +1523,8 @@ fn divided_header_cell<'a, Message: 'a>(
         container(iced::widget::Space::new())
             .width(Length::Fixed(if divider { 1.0 } else { 0.0 }))
             .height(Length::Fill)
-            .style(|_| container::Style {
-                background: Some(theme::border().into()),
+            .style(move |_| container::Style {
+                background: Some(tone.into()),
                 ..Default::default()
             }),
     ]
@@ -1775,7 +1894,16 @@ mod tests {
             );
 
             let low = room.height - 2.5;
-            let cells = strip_text_width("Album") + COMPACT_SORT_PAD;
+            // On a shared line the parts stand at its end, the count with its
+            // own hairline.
+            let start = if room.on_line() {
+                let widths = strip_widths(&config());
+                room.width - widths.cells - widths.count - 1.0
+            } else {
+                0.0
+            };
+            let press = |x: f32, y: f32| press(start + x, y);
+            let cells = strip_text_width("Album") + sort_pad(room);
             assert!(press(cells / 2.0, low).captured, "the sort control");
             assert_eq!(
                 press(cells + room.cell_width * 0.5, low).sent,
@@ -1787,7 +1915,7 @@ mod tests {
                 cog.len() == 1 && cog[0].contains("y: 0.0") && cog[0].contains(&hangs_from),
                 "the columns menu hangs from {cog:?}, not {hangs_from}"
             );
-            let picker = press(room.width - 10.0, low).sent;
+            let picker = press(room.width - start - 10.0, low).sent;
             assert!(
                 picker.len() == 1 && picker[0].contains(&format!("height: {:?}", room.height)),
                 "the library popover hangs from {picker:?}"
@@ -1800,7 +1928,8 @@ mod tests {
                 ..song_config(buttons, true)
             })
         };
-        let wider = LINE_CELL_WIDTH - COMPACT_CELL_WIDTH;
+        let around = |room: ToolbarRoom| sort_pad(room) + room.cell_width + room.resting_search();
+        let wider = around(line) - around(compact_room());
         assert!((cells(line) - cells(compact_room()) - wider).abs() < 0.01);
     }
 
@@ -1848,6 +1977,28 @@ mod tests {
         let untimed = CountStripParts::new(&song_config(Vec::new(), true));
         assert_eq!(untimed.count, "59 songs");
         assert_eq!(untimed.count_alone, None);
+
+        // Beside the lit tab the noun goes while the two numbers stand
+        // together; a count on its own keeps it.
+        let on_line = |total_duration_secs, filtered_count| {
+            let parts = CountStripParts::new(&ViewHeaderConfig {
+                room: ToolbarRoom::line(900.0, 37.0),
+                total_duration_secs,
+                filtered_count,
+                ..song_config(Vec::new(), true)
+            });
+            (parts.count, parts.count_alone)
+        };
+        let timed = Some(47 * 60);
+        assert_eq!(
+            on_line(timed, 59),
+            ("59 · 47m".to_string(), Some("59".to_string()))
+        );
+        assert_eq!(
+            on_line(timed, 12),
+            ("12 of 59 · 47m".to_string(), Some("12 of 59".to_string()))
+        );
+        assert_eq!(on_line(None, 59), ("59 songs".to_string(), None));
     }
 
     #[test]

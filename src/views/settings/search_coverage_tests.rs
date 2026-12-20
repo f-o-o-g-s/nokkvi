@@ -57,6 +57,12 @@ fn all_variants() -> Vec<SettingsViewData> {
         artwork_column_mode: "Always (Stretched)".into(),
         ..Default::default()
     };
+    // One Strip's row shows under the Compact toolbar, where the Auto-Hide
+    // rows do not.
+    let compact_interface = || InterfaceSettingsData {
+        toolbar_style: "Compact".into(),
+        ..Default::default()
+    };
     let fades_on = || PlaybackSettingsData {
         crossfade_enabled: true,
         fade_on_pause: true,
@@ -72,6 +78,7 @@ fn all_variants() -> Vec<SettingsViewData> {
             InterfaceSettingsData::default(),
             PlaybackSettingsData::default(),
         ),
+        view_data(compact_interface(), PlaybackSettingsData::default()),
         view_data(
             expanded_interface(),
             PlaybackSettingsData {
@@ -271,6 +278,28 @@ fn subtitle_only_vocabulary_still_matches() {
         assert!(
             hits.iter().any(|l| l == expected),
             "subtitle-only term {query:?} should still find {expected:?}, got {hits:?}"
+        );
+    }
+}
+
+#[test]
+fn one_strip_is_found_by_what_it_joins() {
+    let data = view_data(
+        InterfaceSettingsData {
+            toolbar_style: "Compact".into(),
+            ..Default::default()
+        },
+        PlaybackSettingsData::default(),
+    );
+    for query in ["one strip", "single", "compact", "tabs", "toolbar"] {
+        assert!(
+            SettingsPage::search_all_entries(&data, query)
+                .iter()
+                .any(|entry| matches!(
+                    entry,
+                    SettingsEntry::Item(item) if item.key.as_ref() == "general.nav_one_strip"
+                )),
+            "{query:?}"
         );
     }
 }

@@ -209,10 +209,6 @@ impl Nokkvi {
     /// out and no total is summed twice in a frame. The Queue and Radios match
     /// their rows against a search here and in their page, which costs nothing
     /// without one.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the One Strip line (block 4) draws it")
-    )]
     pub(crate) fn page_toolbar(
         &self,
         view: View,
