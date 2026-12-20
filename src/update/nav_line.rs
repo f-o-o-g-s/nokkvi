@@ -29,7 +29,7 @@ use tracing::debug;
 use crate::{
     Nokkvi, View, theme,
     update::layout::ChromePlace,
-    widgets::nav_bar::{LineForm, NavBarViewData, line_needs, plan_line_form},
+    widgets::nav_bar::{LineForm, LineShape, line_needs, plan_line_form},
 };
 
 /// What the top navigation is drawn as.
@@ -226,11 +226,17 @@ impl Nokkvi {
     /// comes up in. Never ask it for a page in the browsing panel, which keeps
     /// its header.
     pub(crate) fn toolbar_on_line(&self, view: View) -> bool {
+        self.one_strip_set() && self.toolbar_on_line_on(view, self.nav_line())
+    }
+
+    /// [`Self::toolbar_on_line`] with the navigation drawn as `line`, which a
+    /// caller asking for every page reads once.
+    pub(crate) fn toolbar_on_line_on(&self, view: View, line: NavLine) -> bool {
         if !self.one_strip_set() {
             return false;
         }
         if self.view_on_screen(view) {
-            return self.nav_line() == NavLine::Shared(view);
+            return line == NavLine::Shared(view);
         }
         if view == View::Queue && self.queue_in_split_pane() {
             return false;
@@ -296,11 +302,11 @@ impl Nokkvi {
         }
     }
 
-    /// The form of the tabs on a line `width` wide drawn from `data`, from the
-    /// form the line was last settled in ([`Self::settle_line_form`]): `view()`
-    /// is pure, and the hysteresis needs the form before.
-    pub(crate) fn line_form_at(&self, data: &NavBarViewData, width: f32) -> LineForm {
-        plan_line_form(width, line_needs(data), self.nav_line_form)
+    /// The form of the tabs on a line `width` wide of `shape`, from the form
+    /// the line was last settled in ([`Self::settle_line_form`]): `view()` is
+    /// pure, and the hysteresis needs the form before.
+    pub(crate) fn line_form_at(&self, shape: &LineShape, width: f32) -> LineForm {
+        plan_line_form(width, line_needs(shape), self.nav_line_form)
     }
 
     /// Keep the form of the line's tabs (`Nokkvi::nav_line_form`) up with the
@@ -313,8 +319,7 @@ impl Nokkvi {
             return;
         }
         let width = self.nav_bar_width();
-        let data = self.nav_bar_view_data(width);
-        let form = self.line_form_at(&data, width);
+        let form = self.line_form_at(&self.line_shape(), width);
         if form != self.nav_line_form {
             debug!(" [LAYOUT] the line's tabs are drawn as {form:?} at {width} px");
             self.nav_line_form = form;

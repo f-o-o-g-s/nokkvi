@@ -1488,8 +1488,62 @@ impl NavBarViewData {
 
     /// Whether the library trigger draws anything.
     fn library_shows(&self) -> bool {
+        self.line_shape().library_shows()
+    }
+
+    /// What of the bar a line's form is planned by.
+    pub(crate) fn line_shape(&self) -> LineShape {
+        LineShape {
+            tabs: self.tabs,
+            at_bottom: self.at_bottom,
+            show_harbour: self.show_harbour,
+            harbour_at_start: self.harbour_at_start,
+            menu_at_end: self.menu_at_end,
+            show_library_picker: self.show_library_picker,
+            library_count: self.library_count,
+        }
+    }
+
+    /// What a line draws now beyond its shape.
+    fn line_now(&self) -> LineNow {
+        LineNow {
+            settings_open: self.settings_open,
+            editor_session_active: self.editor_session_active,
+            active_library_count: self.active_library_count,
+        }
+    }
+}
+
+/// What of the navigation a line's form is planned by: the cells it shows,
+/// the same for every view ([`line_needs`]). The app reads it off its state
+/// (`Nokkvi::line_shape`) without the bar's whole view data, so the form is
+/// settled after every message for little.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LineShape {
+    pub tabs: ShownTabs,
+    pub at_bottom: bool,
+    pub show_harbour: bool,
+    pub harbour_at_start: bool,
+    pub menu_at_end: bool,
+    pub show_library_picker: bool,
+    pub library_count: usize,
+}
+
+impl LineShape {
+    /// Whether the library trigger draws anything: not while the user hides
+    /// it, nor on a server with one library.
+    fn library_shows(&self) -> bool {
         self.show_library_picker && self.library_count > 1
     }
+}
+
+/// What a line draws now beyond its [`LineShape`], which its form is not
+/// planned by: Settings' and the editor's cells, and the libraries in force.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LineNow {
+    settings_open: bool,
+    editor_session_active: bool,
+    active_library_count: usize,
 }
 
 /// The text size of the tabs on the line they share with a list's toolbar. One
@@ -1622,11 +1676,11 @@ fn name_slot_width() -> f32 {
         + 2.0 * f32::from(LINE_TAB_PAD)
 }
 
-/// The least widths a line needs for each form of its tabs, from `data`'s
-/// shown tabs and buttons. Settings' and the editor's cells and the library
-/// filter in force are left out (the picker counted at its widest), so opening
-/// Settings or filtering a library never changes the form.
-pub(crate) fn line_needs(data: &NavBarViewData) -> LineNeeds {
+/// The least widths a line needs for each form of its tabs, from its
+/// `shape`. Settings' and the editor's cells and the library filter in force
+/// are not in it (the picker counted at its widest), so opening Settings or
+/// filtering a library never changes the form.
+pub(crate) fn line_needs(shape: &LineShape) -> LineNeeds {
     use std::hash::{DefaultHasher, Hash, Hasher};
     // Measured once for what they are measured from: the fonts (the text
     // sizes are fixed), the display mode, the corners and the shown cells.
@@ -1636,14 +1690,14 @@ pub(crate) fn line_needs(data: &NavBarViewData) -> LineNeeds {
     theme::weighted_ui_font(Weight::Bold).hash(&mut hasher);
     std::mem::discriminant(&theme::nav_display_mode()).hash(&mut hasher);
     theme::is_rounded_mode().hash(&mut hasher);
-    data.tabs.views().hash(&mut hasher);
+    shape.tabs.views().hash(&mut hasher);
     (
-        data.at_bottom,
-        data.show_harbour,
-        data.harbour_at_start,
-        data.menu_at_end,
-        data.library_shows(),
-        data.library_count,
+        shape.at_bottom,
+        shape.show_harbour,
+        shape.harbour_at_start,
+        shape.menu_at_end,
+        shape.library_shows(),
+        shape.library_count,
     )
         .hash(&mut hasher);
     let key = hasher.finish();
@@ -1654,7 +1708,7 @@ pub(crate) fn line_needs(data: &NavBarViewData) -> LineNeeds {
     NEEDS.with(|memo| match memo.get() {
         Some((seen, needs)) if seen == key => needs,
         Some(_) | None => {
-            let needs = measure_line_needs(data);
+            let needs = measure_line_needs(shape);
             memo.set(Some((key, needs)));
             needs
         }
@@ -1662,17 +1716,17 @@ pub(crate) fn line_needs(data: &NavBarViewData) -> LineNeeds {
 }
 
 /// [`line_needs`] measured.
-fn measure_line_needs(data: &NavBarViewData) -> LineNeeds {
+fn measure_line_needs(shape: &LineShape) -> LineNeeds {
     let (cell, edge) = line_cell_and_edge();
     let room = ToolbarRoom::line(0.0, cell);
     let width = |form| {
         let LineWidths { lead, tail } = nav_line_widths(
-            data,
-            LineButtons::of(data),
-            line_cells(form, data.at_bottom),
+            shape,
+            None,
+            LineButtons::of(shape),
+            line_cells(form, shape.at_bottom),
             cell,
             edge,
-            true,
         );
         lead + tail
     };
@@ -1730,18 +1784,18 @@ struct LineButtons {
 }
 
 impl LineButtons {
-    /// Every button `data` shows.
-    fn of(data: &NavBarViewData) -> Self {
+    /// Every button `shape` shows.
+    fn of(shape: &LineShape) -> Self {
         Self {
-            library: data.library_shows(),
-            harbour: data.show_harbour,
+            library: shape.library_shows(),
+            harbour: shape.show_harbour,
         }
     }
 
     /// Whether anything follows the tools, closed off from them by a 1 px
     /// rule: the picker, Harbour at the end, the app menu kept at the end.
-    fn tail_shows(self, data: &NavBarViewData) -> bool {
-        self.library || (self.harbour && !data.harbour_at_start) || data.menu_at_end
+    fn tail_shows(self, shape: &LineShape) -> bool {
+        self.library || (self.harbour && !shape.harbour_at_start) || shape.menu_at_end
     }
 }
 
@@ -1804,8 +1858,10 @@ impl LinePlan {
             (slot, 0.0)
         };
         let least = super::view_header::line_tools_least(ToolbarRoom::line(0.0, cell));
-        let widths = |buttons| nav_line_widths(data, buttons, cells, cell, edge, false);
-        let mut buttons = LineButtons::of(data);
+        let shape = data.line_shape();
+        let now = Some(data.line_now());
+        let widths = |buttons| nav_line_widths(&shape, now, buttons, cells, cell, edge);
+        let mut buttons = LineButtons::of(&shape);
         let short = |buttons| {
             let LineWidths { lead, tail } = widths(buttons);
             line - lead - name - tail < least
@@ -1916,7 +1972,11 @@ impl NavLineParts {
             })
         });
         let tail_row = iced::widget::Row::<Element<'static, NavBarMessage>>::new()
-            .extend(buttons.tail_shows(data).then(|| cell_divider(room)))
+            .extend(
+                buttons
+                    .tail_shows(&data.line_shape())
+                    .then(|| cell_divider(room)),
+            )
             .extend(library.flatten())
             .extend(end_harbour)
             .extend(end_menu)
@@ -1951,15 +2011,15 @@ struct LineWidths {
 
 /// The widths of both [`NavLineParts`] but the name slot, with `buttons`
 /// drawn, from the same numbers they are built with (a test lays them out and
-/// compares). `fixed` counts what the form is planned by: no Settings or
-/// Editing cell, and the library picker at its widest.
+/// compares). With no `now` they are what the form is planned by: no
+/// Settings or Editing cell, and the library picker at its widest.
 fn nav_line_widths(
-    data: &NavBarViewData,
+    shape: &LineShape,
+    now: Option<LineNow>,
     buttons: LineButtons,
     cells: TabCells,
     cell: f32,
     edge: f32,
-    fixed: bool,
 ) -> LineWidths {
     let gaps = if theme::is_rounded_mode() {
         2.0 * NAV_TRAY_GAP
@@ -1971,16 +2031,24 @@ fn nav_line_widths(
             + 2.0 * f32::from(cells.padding_x)
             + gaps
     };
-    let tabs: f32 = data.tabs.views().iter().map(|view| tab(view.tab().0)).sum();
+    let tabs: f32 = shape
+        .tabs
+        .views()
+        .iter()
+        .map(|view| tab(view.tab().0))
+        .sum();
     // The strip's own spacing in rounded mode.
     let between = if theme::is_rounded_mode() {
-        data.tabs.len().saturating_sub(1) as f32
+        shape.tabs.len().saturating_sub(1) as f32
     } else {
         0.0
     };
     let indicators = [
-        (data.settings_open && !fixed, SETTINGS_TAB.0),
-        (data.editor_session_active && !fixed, EDITING_TAB.0),
+        (now.is_some_and(|now| now.settings_open), SETTINGS_TAB.0),
+        (
+            now.is_some_and(|now| now.editor_session_active),
+            EDITING_TAB.0,
+        ),
     ]
     .into_iter()
     .filter(|(shows, _)| *shows)
@@ -1988,13 +2056,12 @@ fn nav_line_widths(
     .sum::<f32>();
     let library = if buttons.library {
         // Planned at its widest: the filtered look's `N/M`.
-        let active = if fixed {
-            1.min(data.library_count)
-        } else {
-            data.active_library_count
-        };
+        let active = now.map_or_else(
+            || 1.min(shape.library_count),
+            |now| now.active_library_count,
+        );
         super::library_filter_trigger::line_trigger_width(
-            data.library_count,
+            shape.library_count,
             active,
             ToolbarRoom::line(0.0, cell),
         )
@@ -2002,19 +2069,19 @@ fn nav_line_widths(
         0.0
     };
     let harbour = if buttons.harbour { cell } else { 0.0 };
-    let (lead_harbour, tail_harbour) = if data.harbour_at_start {
+    let (lead_harbour, tail_harbour) = if shape.harbour_at_start {
         (harbour, 0.0)
     } else {
         (0.0, harbour)
     };
-    let (lead_menu, tail_menu) = if data.menu_at_end {
+    let (lead_menu, tail_menu) = if shape.menu_at_end {
         (0.0, cell)
     } else {
         (cell, 0.0)
     };
     LineWidths {
         lead: edge + lead_menu + lead_harbour + tabs + between + indicators,
-        tail: f32::from(u8::from(buttons.tail_shows(data)))
+        tail: f32::from(u8::from(buttons.tail_shows(shape)))
             + library
             + tail_harbour
             + tail_menu

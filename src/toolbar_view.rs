@@ -230,8 +230,8 @@ impl Nokkvi {
             return false;
         }
         let width = self.nav_bar_width();
-        let data = self.nav_bar_view_data(width);
-        let room = LinePlan::new(&data, self.line_form_at(&data, width), width).room();
+        let data = self.nav_bar_view_data_on(width, NavLine::Shared(view));
+        let room = LinePlan::new(&data, self.line_form_at(&data.line_shape(), width), width).room();
         match view {
             View::Queue => self.queue_page.toolbar_folds(&self.queue_toolbar_data(
                 room,

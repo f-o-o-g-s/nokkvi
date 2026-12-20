@@ -372,7 +372,8 @@ impl Nokkvi {
     /// are sorted by name so the popover order stays stable across reloads.
     ///
     pub(crate) fn library_filter_view_data(&self) -> LibraryFilterViewData {
-        let (count, active_count, rows) = match &self.app_service {
+        let (count, active_count) = self.library_filter_counts();
+        let rows = match &self.app_service {
             Some(svc) => {
                 let active = svc.active_library_ids();
                 let all_checked = active.is_empty();
@@ -385,20 +386,29 @@ impl Nokkvi {
                     })
                     .collect();
                 rows.sort_by(|a, b| a.1.cmp(&b.1));
-                let active_for_display = if all_checked {
-                    rows.len()
-                } else {
-                    active.len()
-                };
-                (svc.library_count(), active_for_display, rows)
+                rows
             }
-            None => (0, 0, Vec::new()),
+            None => Vec::new(),
         };
         LibraryFilterViewData {
             count,
             active_count,
             rows,
             open_at: library_selector_bounds(&self.open_menu),
+        }
+    }
+
+    /// How many libraries the server has, and how many of them are in force
+    /// (all of them while none is picked): what the picker's trigger shows,
+    /// read without its popover's rows.
+    pub(crate) fn library_filter_counts(&self) -> (usize, usize) {
+        match &self.app_service {
+            Some(svc) => {
+                let count = svc.library_count();
+                let active = svc.active_library_ids().len();
+                (count, if active == 0 { count } else { active })
+            }
+            None => (0, 0),
         }
     }
 
@@ -411,12 +421,12 @@ impl Nokkvi {
         if self.library_toolbar_view() != Some(view) {
             return None;
         }
-        let lib = self.library_filter_view_data();
+        let (count, active_count) = self.library_filter_counts();
         crate::widgets::library_filter_trigger::LibraryPicker::new(
             view,
-            lib.count,
-            lib.active_count,
-            lib.open_at.is_some(),
+            count,
+            active_count,
+            library_selector_bounds(&self.open_menu).is_some(),
         )
     }
 
@@ -1083,7 +1093,7 @@ impl Nokkvi {
             Some(
                 iced::widget::Column::new()
                     .push(match line {
-                        NavLine::TwoStrips => self.navigation_bar(nav_width),
+                        NavLine::TwoStrips => self.navigation_bar(nav_width, line),
                         NavLine::Held | NavLine::Shared(_) => self.one_strip(line, nav_width),
                     })
                     .extend(build_top_strip(true))
@@ -2725,6 +2735,14 @@ impl Nokkvi {
     /// equals the count the queue renders. See
     /// [`queue_effective_chrome`](crate::views::queue::view::queue_effective_chrome).
     pub(crate) fn queue_chrome_inputs(&self) -> crate::views::queue::view::QueueChromeInputs<'_> {
+        self.queue_chrome_inputs_on(self.nav_line())
+    }
+
+    /// [`Self::queue_chrome_inputs`] with the top navigation drawn as `line`.
+    pub(crate) fn queue_chrome_inputs_on(
+        &self,
+        line: NavLine,
+    ) -> crate::views::queue::view::QueueChromeInputs<'_> {
         // The Compact toolbar is always the slim strip, so the queue builds
         // its playlist identity at the strip's size and never opens the
         // detail block (which would change the header's height).
@@ -2744,7 +2762,7 @@ impl Nokkvi {
             // The detail block renders only under the revealed toolbar.
             strip_expanded: self.queue_page.playlist_strip_expanded && !toolbar_collapsed,
             // As `library_page_chrome`'s.
-            header_on_line: self.toolbar_on_line(View::Queue),
+            header_on_line: self.toolbar_on_line_on(View::Queue, line),
             select_visible: self.queue_page.column_visibility.select,
             // Only where the queue fills the content area: in a pane
             // beside other panes it is the list alone.
@@ -2838,6 +2856,16 @@ impl Nokkvi {
         &self,
         page: LibraryPage,
     ) -> crate::widgets::slot_list::SlotListChrome {
+        self.library_page_chrome_on(page, self.nav_line())
+    }
+
+    /// [`Self::library_page_chrome`] with the top navigation drawn as `line`,
+    /// which a caller asking for every page reads once.
+    pub(crate) fn library_page_chrome_on(
+        &self,
+        page: LibraryPage,
+        line: NavLine,
+    ) -> crate::widgets::slot_list::SlotListChrome {
         let select_visible = match page {
             LibraryPage::Albums => self.albums_page.column_visibility.select,
             LibraryPage::Artists => self.artists_page.column_visibility.select,
@@ -2877,7 +2905,9 @@ impl Nokkvi {
             toolbar_collapsed: self.library_toolbar_collapsed(page),
             // One Strip: its toolbar is on the navigation's line.
             header_on_line: !in_browsing_pane
-                && page.view().is_some_and(|view| self.toolbar_on_line(view)),
+                && page
+                    .view()
+                    .is_some_and(|view| self.toolbar_on_line_on(view, line)),
             select_visible,
         }
     }
@@ -3029,7 +3059,7 @@ impl Nokkvi {
         // as Queue (`settings_open` flag below highlights it instead).
         let side_nav_view: widgets::NavView =
             Option::<widgets::NavView>::from(self.current_view).unwrap_or(widgets::NavView::Queue);
-        let lib = self.library_filter_view_data();
+        let (library_count, active_library_count) = self.library_filter_counts();
         let nav_hidden = self.nav_hidden();
         widgets::SideNavBarData {
             content_on_left,
@@ -3047,9 +3077,9 @@ impl Nokkvi {
             editor_active: matches!(self.current_view, View::PlaylistEditor),
             harbour_active: matches!(self.current_view, View::Harbour) && self.keyboard_has_list(),
             no_view_shown: !self.keyboard_has_list(),
-            library_count: lib.count,
-            active_library_count: lib.active_count,
-            library_selector_open: lib.open_at.is_some(),
+            library_count,
+            active_library_count,
+            library_selector_open: library_selector_bounds(&self.open_menu).is_some(),
             hamburger_open: matches!(
                 self.open_menu,
                 Some(crate::app_message::OpenMenu::Hamburger)
@@ -3066,9 +3096,9 @@ impl Nokkvi {
     /// occupies: the window width, or beside the lowered artwork column the
     /// slot list's (`lowered_player_bar_width`). The nav bar uses this width
     /// to drive its responsive collapse breakpoints.
-    fn navigation_bar(&self, effective_width: f32) -> Element<'_, Message> {
+    fn navigation_bar(&self, effective_width: f32, line: NavLine) -> Element<'_, Message> {
         // Use the nav_bar component, mapping NavBarMessage to app Message
-        widgets::nav_bar(self.nav_bar_view_data(effective_width))
+        widgets::nav_bar(self.nav_bar_view_data_on(effective_width, line))
             .map(map_nav_bar_message)
             .boxed()
     }
@@ -3078,8 +3108,8 @@ impl Nokkvi {
     pub(crate) fn one_strip(&self, line: NavLine, width: f32) -> Element<'_, Message> {
         use widgets::nav_bar::{LinePlan, NavLineParts, nav_line};
 
-        let data = self.nav_bar_view_data(width);
-        let plan = LinePlan::new(&data, self.line_form_at(&data, width), width);
+        let data = self.nav_bar_view_data_on(width, line);
+        let plan = LinePlan::new(&data, self.line_form_at(&data.line_shape(), width), width);
         let room = plan.room();
         let parts = NavLineParts::new(&data, plan);
         let tools = match line {
@@ -3118,8 +3148,37 @@ impl Nokkvi {
         )
     }
 
-    /// The top nav bar's view data, for a bar `effective_width` wide.
+    /// What of the top navigation a line's form is planned by
+    /// (`nav_bar::line_needs`): its shown cells, read off the state for little.
+    pub(crate) fn line_shape(&self) -> widgets::nav_bar::LineShape {
+        let hidden = self.nav_hidden();
+        widgets::nav_bar::LineShape {
+            tabs: self.shown_tabs(),
+            at_bottom: self.chrome_place(Chrome::NavBar).edge() == ChromeEdge::Bottom,
+            show_harbour: !hidden.hides(widgets::nav_bar::NavItem::Harbour),
+            harbour_at_start: self.nav_tab_order().harbour_leads(&hidden),
+            menu_at_end: self.settings.nav_menu_at_end,
+            show_library_picker: !hidden.hides(widgets::nav_bar::NavItem::Libraries),
+            library_count: self.library_filter_counts().0,
+        }
+    }
+
+    /// The top nav bar's view data, for a bar `effective_width` wide drawn
+    /// as it is now. The app asks with the line it has in hand
+    /// ([`Self::nav_bar_view_data_on`]).
+    #[cfg(test)]
     pub(crate) fn nav_bar_view_data(&self, effective_width: f32) -> widgets::NavBarViewData {
+        self.nav_bar_view_data_on(effective_width, self.nav_line())
+    }
+
+    /// [`Self::nav_bar_view_data`] for the bar drawn as `line`. The line
+    /// draws no song (song info in the top bar keeps two strips), so its data
+    /// leaves the song's strings out.
+    pub(crate) fn nav_bar_view_data_on(
+        &self,
+        effective_width: f32,
+        line: NavLine,
+    ) -> widgets::NavBarViewData {
         // Convert app::View to widgets::NavView for the component. Settings
         // is not a nav-bar column — fall back to Queue (ignored when
         // `settings_open` is set, which highlights the settings icon instead).
@@ -3128,7 +3187,7 @@ impl Nokkvi {
         // On a line shared with a list's toolbar the lit tab is that list's,
         // so it names the tools beside it; the view the keys act on in
         // another pane is marked apart.
-        let shared = match self.nav_line() {
+        let shared = match line {
             NavLine::Shared(view) => Some(view),
             NavLine::Held | NavLine::TwoStrips => None,
         };
@@ -3141,36 +3200,42 @@ impl Nokkvi {
                 .flatten();
 
         // Create NavBarViewData with current playback state or radio overrides
-        let (track_title, track_artist, track_album) =
-            self.active_playback.nav_metadata(&self.playback);
+        let song = !line.is_line();
+        let (track_title, track_artist, track_album) = if song {
+            self.active_playback.nav_metadata(&self.playback)
+        } else {
+            Default::default()
+        };
 
         let (radio_name, radio_url, icy_artist, icy_title) = match &self.active_playback {
-            crate::state::ActivePlayback::Radio(state) => (
+            crate::state::ActivePlayback::Radio(state) if song => (
                 Some(state.station.name.clone()),
                 Some(state.station.stream_url.clone()),
                 state.icy_artist.clone(),
                 state.icy_title.clone(),
             ),
-            crate::state::ActivePlayback::Queue => (None, None, None, None),
+            crate::state::ActivePlayback::Radio(_) | crate::state::ActivePlayback::Queue => {
+                (None, None, None, None)
+            }
         };
 
-        let lib = self.library_filter_view_data();
+        let shape = self.line_shape();
+        let (_, active_library_count) = self.library_filter_counts();
 
         // One lookup feeds both the open flag and the menu position.
         let (strip_context_open, strip_context_position) = strip_context_state(&self.open_menu);
-        let nav_hidden = self.nav_hidden();
 
         widgets::NavBarViewData {
             current_view: current_nav_view,
-            tabs: self.shown_tabs(),
-            show_harbour: !nav_hidden.hides(widgets::nav_bar::NavItem::Harbour),
-            show_library_picker: !nav_hidden.hides(widgets::nav_bar::NavItem::Libraries),
-            menu_at_end: self.settings.nav_menu_at_end,
-            harbour_at_start: self.nav_tab_order().harbour_leads(&nav_hidden),
+            tabs: shape.tabs,
+            show_harbour: shape.show_harbour,
+            show_library_picker: shape.show_library_picker,
+            menu_at_end: shape.menu_at_end,
+            harbour_at_start: shape.harbour_at_start,
             tab_menu: nav_tab_menu_state(&self.open_menu),
             button_menu: nav_button_menu_state(&self.open_menu),
             nav_focus: self.nav_focus,
-            at_bottom: self.chrome_place(Chrome::NavBar).edge() == ChromeEdge::Bottom,
+            at_bottom: shape.at_bottom,
             editor_session_active: self.playlist_editor.is_some(),
             editor_active: matches!(self.current_view, View::PlaylistEditor),
             harbour_active: matches!(shown, View::Harbour)
@@ -3182,18 +3247,26 @@ impl Nokkvi {
             track_artist,
             track_album,
             is_playing: self.playback.has_track() || self.active_playback.is_radio(),
-            format_suffix: self.playback.format_suffix.clone(),
+            format_suffix: if song {
+                self.playback.format_suffix.clone()
+            } else {
+                String::new()
+            },
             sample_rate_khz: self.playback.sample_rate as f32 / 1000.0,
             bit_perfect_status: self.playback.bit_perfect_status,
-            bit_perfect_holder: self.playback.bit_perfect_holder.clone(),
+            bit_perfect_holder: self.playback.bit_perfect_holder.clone().filter(|_| song),
             bitrate_kbps: self.playback.bitrate,
             window_width: effective_width,
             is_light_mode: crate::theme::is_light_mode(),
             show_close_to_tray: self.settings.show_tray_icon,
             private_mode: self.private_mode.is_on(),
             settings_open,
-            local_music_path: self.settings.local_music_path.clone(),
-            is_current_starred: self.is_current_track_starred(),
+            local_music_path: if song {
+                self.settings.local_music_path.clone()
+            } else {
+                String::new()
+            },
+            is_current_starred: song && self.is_current_track_starred(),
             radio_name,
             radio_url,
             icy_artist,
@@ -3204,9 +3277,9 @@ impl Nokkvi {
             ),
             strip_context_open,
             strip_context_position,
-            library_count: lib.count,
-            active_library_count: lib.active_count,
-            library_selector_open: lib.open_at.is_some(),
+            library_count: shape.library_count,
+            active_library_count,
+            library_selector_open: library_selector_bounds(&self.open_menu).is_some(),
         }
     }
 

@@ -1197,7 +1197,7 @@ fn icons_only_has_no_labelled_form() {
     let app = line_app(View::Albums, "");
     for display in DISPLAYS {
         theme::set_nav_display_mode(display);
-        let needs = line_needs(&app.nav_bar_view_data(1920.0));
+        let needs = line_needs(&app.nav_bar_view_data(1920.0).line_shape());
         assert_eq!(
             needs.labels.is_none(),
             display == NavDisplayMode::IconsOnly,
@@ -1207,7 +1207,7 @@ fn icons_only_has_no_labelled_form() {
             assert!(labels > needs.icons, "{display:?}: labels need more room");
         }
         assert_eq!(
-            app.line_form_at(&app.nav_bar_view_data(4000.0), 4000.0),
+            app.line_form_at(&app.line_shape(), 4000.0),
             if display == NavDisplayMode::IconsOnly {
                 LineForm::Icons
             } else {
@@ -1228,19 +1228,25 @@ fn nothing_a_view_does_changes_what_the_tabs_need() {
     for display in DISPLAYS {
         theme::set_nav_display_mode(display);
         let base = line_app(View::Albums, "");
-        let needs = line_needs(&base.nav_bar_view_data(900.0));
+        let needs = line_needs(&base.nav_bar_view_data(900.0).line_shape());
         for view in LISTS.into_iter().chain([View::Harbour, View::Settings]) {
             let mut app = line_app(view, "");
             app.queue_page.common.search_query = "a long query".into();
             app.albums_page.common.search_input_focused = true;
             let mut data = app.nav_bar_view_data(900.0);
-            assert_eq!(line_needs(&data), needs, "{display:?} {view:?}");
+            // What the settle plans by is what the line is drawn from.
+            assert_eq!(app.line_shape(), data.line_shape(), "{display:?} {view:?}");
+            assert_eq!(
+                line_needs(&data.line_shape()),
+                needs,
+                "{display:?} {view:?}"
+            );
             data.library_count = 3;
             data.active_library_count = 3;
-            let unfiltered = line_needs(&data);
+            let unfiltered = line_needs(&data.line_shape());
             data.active_library_count = 1;
             assert_eq!(
-                line_needs(&data),
+                line_needs(&data.line_shape()),
                 unfiltered,
                 "{display:?} {view:?} filtered"
             );
@@ -1248,7 +1254,7 @@ fn nothing_a_view_does_changes_what_the_tabs_need() {
             data.search_in_use = true;
             data.harbour_active = true;
             assert_eq!(
-                line_needs(&data),
+                line_needs(&data.line_shape()),
                 unfiltered,
                 "{display:?} {view:?} editing"
             );
@@ -1352,7 +1358,7 @@ fn the_owners_windows_take_their_forms() {
             form,
             "{spec} at {width}: the line {} wide needs {:?}, font {}",
             app.nav_bar_width(),
-            line_needs(&data),
+            line_needs(&data.line_shape()),
             theme::font_family(),
         );
     }

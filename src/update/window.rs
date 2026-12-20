@@ -63,12 +63,14 @@ impl Nokkvi {
         use crate::widgets::slot_list::SlotListConfig;
 
         let window_height = self.window.height;
+        // What the top navigation is drawn as, asked once for every page.
+        let line = self.nav_line();
 
         // `LibraryPage::ALL` plus the queue name every page in
         // `all_slot_list_commons_mut` (pinned by
         // `library_pages_and_the_queue_cover_every_pooled_page`).
         for page in crate::app_view::LibraryPage::ALL {
-            let count = self.library_page_chrome(page).slot_count();
+            let count = self.library_page_chrome_on(page, line).slot_count();
             self.library_page_common_mut(page).slot_list.slot_count = count;
         }
 
@@ -81,7 +83,7 @@ impl Nokkvi {
         // rendered count: otherwise a pick grabs the row above the one under
         // the cursor (two above near the end of the list).
         let queue_chrome =
-            crate::views::queue::view::queue_effective_chrome(&self.queue_chrome_inputs());
+            crate::views::queue::view::queue_effective_chrome(&self.queue_chrome_inputs_on(line));
         self.queue_page.common.slot_list.slot_count =
             SlotListConfig::with_dynamic_slots(self.queue_pane_height(), queue_chrome).slot_count;
 
