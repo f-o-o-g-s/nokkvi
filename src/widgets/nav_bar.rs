@@ -1180,6 +1180,10 @@ struct TabCells {
     /// cell, a rounded one after the last.
     ruled: bool,
     place: TabPlace,
+    /// Whether a cell names itself in a tooltip under it: an icon cell on the
+    /// line the toolbar shares with the tabs, where only the current view is
+    /// named (and Queue's and Playlists' glyphs are alike).
+    named_below: bool,
 }
 
 /// How wide a tab's cell is.
@@ -1237,10 +1241,23 @@ fn nav_tab(
             .border_radius(cells.place.radius()),
     )
     .interaction(iced::mouse::Interaction::Pointer);
-    match on_press {
+    let tab = match on_press {
         Some(message) => tab.on_press(message).boxed(),
         None => tab.boxed(),
+    };
+    if !cells.named_below {
+        return tab;
     }
+    // Under the cell, as every tooltip on the line hangs: above it would
+    // leave the window.
+    iced::widget::tooltip(
+        tab,
+        container(text(label).size(11.0).font(theme::ui_font())).padding(4),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .gap(4)
+    .style(theme::container_tooltip)
+    .boxed()
 }
 
 /// A tab in the cell that holds its own gaps, so the cells pack with no
@@ -1569,6 +1586,7 @@ fn line_cells(form: LineForm, at_bottom: bool) -> TabCells {
         padding_x,
         ruled: false,
         place: TabPlace::TopBar { at_bottom },
+        named_below: matches!(form, LineForm::Icons | LineForm::Bare),
     }
 }
 
@@ -1901,6 +1919,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         padding_x: tab_padding_x(theme::nav_display_mode()),
         ruled: true,
         place,
+        named_below: false,
     };
 
     // -------------------------------------------------------------------------
@@ -3183,6 +3202,25 @@ mod layout_invariants {
                 "window={window_w} expected lane={expected}, got {}",
                 center.size.width,
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod line_tips {
+    use super::{LineForm, line_cells};
+
+    /// An icon cell on the line names its view under it: only the current
+    /// view's name is in the name slot, and a first look could not tell Queue
+    /// from Playlists by their glyphs. Labelled cells say it themselves.
+    #[test]
+    fn only_the_lines_icon_cells_name_themselves() {
+        for (form, named) in [
+            (LineForm::Labels, false),
+            (LineForm::Icons, true),
+            (LineForm::Bare, true),
+        ] {
+            assert_eq!(line_cells(form, false).named_below, named, "{form:?}");
         }
     }
 }
