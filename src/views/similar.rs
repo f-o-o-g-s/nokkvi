@@ -17,6 +17,7 @@ use nokkvi_data::{
 
 use crate::widgets::{
     self, SlotListPageMessage, SlotListPageState,
+    checkbox_dropdown::HeaderMenu,
     context_menu::LibraryContextEntry,
     view_header::{HeaderButton, SortMode, ViewHeaderConfig},
 };
@@ -290,15 +291,15 @@ impl SimilarPage {
         // Columns-cog dropdown for the view header. Emits its own
         // `OpenMenu::CheckboxDropdownSimilar` variant since `View` has no
         // `Similar` member to disambiguate against.
-        let column_dropdown: Element<'a, SimilarMessage> =
-            crate::widgets::checkbox_dropdown::similar_columns_dropdown(
-                self.column_visibility.dropdown_entries(),
-                SimilarMessage::ToggleColumnVisible,
-                SimilarMessage::SetOpenMenu,
-                data.columns_at.is_some(),
-                data.columns_at,
-            )
-            .boxed();
+        let columns = HeaderMenu::columns(
+            self.column_visibility.dropdown_entries(),
+            SimilarMessage::ToggleColumnVisible,
+            |trigger_bounds| crate::app_message::OpenMenu::CheckboxDropdownSimilar {
+                trigger_bounds,
+            },
+            SimilarMessage::SetOpenMenu,
+            data.columns_at,
+        );
 
         let header = widgets::view_header::view_header(ViewHeaderConfig {
             current_view: header_prefix,
@@ -313,7 +314,7 @@ impl SimilarPage {
             show_search: false, // Hide search
             on_search_change: Box::new(|_| SimilarMessage::NoOp),
             // No sort/refresh/center/add buttons; only the columns-cog dropdown.
-            buttons: vec![HeaderButton::Trailing(column_dropdown)],
+            buttons: vec![HeaderButton::Menu(columns)],
             on_roulette: None, // Similar lives only in the browsing panel — no roulette
             // Similar's header is a static "Similar to: …" context label with no
             // sort/search controls and no hotkey to bring it back — never collapse it.

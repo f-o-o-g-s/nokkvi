@@ -10,6 +10,7 @@ pub(crate) use nokkvi_data::types::sort_mode::SortMode;
 use nokkvi_data::utils::noun::Noun;
 
 use super::{
+    checkbox_dropdown::HeaderMenu,
     hover_overlay::HoverOverlay,
     library_filter_trigger::{LibraryCell, toolbar_library_trigger},
 };
@@ -41,22 +42,82 @@ impl<V: std::fmt::Display> std::fmt::Display for SortPickerEntry<V> {
 /// One optional toolbar button, rendered left-to-right in push order.
 ///
 /// Callers push only the buttons they want — unused variants are invisible.
-/// Adding a new button type requires extending this enum and the render
-/// loop in [`view_header`]; views that don't want the new button are
-/// completely untouched.
+/// A button is data, not a finished element: [`Self::face`] says what it shows
+/// to every place that draws or lists it. Adding a new button type requires
+/// extending this enum and [`header_button_cells`]; views that don't want the
+/// new button are completely untouched.
 pub(crate) enum HeaderButton<'a, Message> {
     SortToggle(Message),
     Refresh(Message),
     CenterOnPlaying(Message),
-    /// `(tooltip_label, on_press)` — the plus-icon "add" button.
+    /// `(label, on_press)` — the plus-icon "add" button.
     Add(&'static str, Message),
     /// Anchor-icon button opening the Trawl mix builder.
     Trawl(Message),
-    /// Arbitrary element rendered between the built-in buttons and the search
-    /// field (e.g. the columns-cog dropdown, or the queue's server-sync
-    /// action-menu button). Pre-styled by its owner; the render loop only
-    /// height-locks and divider-wraps it.
-    Trailing(Element<'a, Message>),
+    /// `(name, on_press)` — the pin opening the default-playlist picker, with
+    /// the default playlist's name (empty when none is set).
+    DefaultPlaylist(&'a str, Message),
+    /// A button that opens a menu of its own: the columns cog, the queue's
+    /// server sync, the Playlists view's create menu.
+    Menu(HeaderMenu<'a, Message>),
+}
+
+/// What a [`HeaderButton`] shows: its icon, its name, and what the name is
+/// about when that changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ButtonFace<'a> {
+    pub icon: &'static str,
+    pub label: &'static str,
+    pub detail: Option<&'a str>,
+}
+
+impl ButtonFace<'_> {
+    fn tooltip(&self) -> Cow<'static, str> {
+        match self.detail {
+            Some(detail) => format!("{}: {detail}", self.label).into(),
+            None => self.label.into(),
+        }
+    }
+}
+
+impl<'a, Message> HeaderButton<'a, Message> {
+    /// `sort_ascending` is the toolbar's: the sort button shows the direction.
+    pub(crate) fn face(&self, sort_ascending: bool) -> ButtonFace<'a> {
+        let (icon, label, detail) = match self {
+            Self::SortToggle(_) if sort_ascending => {
+                ("assets/icons/arrow-up.svg", "Sort: Ascending", None)
+            }
+            Self::SortToggle(_) => ("assets/icons/arrow-down.svg", "Sort: Descending", None),
+            Self::Refresh(_) => ("assets/icons/refresh-cw.svg", "Refresh Data", None),
+            Self::CenterOnPlaying(_) => ("assets/icons/locate.svg", "Center on Playing", None),
+            Self::Add(label, _) => ("assets/icons/plus.svg", *label, None),
+            Self::Trawl(_) => ("assets/icons/anchor.svg", "Trawl — build a mix", None),
+            Self::DefaultPlaylist(name, _) => {
+                let detail = if name.is_empty() {
+                    "(none) — click to set"
+                } else {
+                    *name
+                };
+                ("assets/icons/pin.svg", "Default Playlist", Some(detail))
+            }
+            Self::Menu(menu) => (menu.icon, menu.label, None),
+        };
+        ButtonFace {
+            icon,
+            label,
+            detail,
+        }
+    }
+
+    /// Whether the Count strip shows its icon as a hint. The sort is already
+    /// there as the `↓` text, and the pin and the menu buttons are left out to
+    /// keep the strip short.
+    fn hinted(&self) -> bool {
+        match self {
+            Self::Refresh(_) | Self::CenterOnPlaying(_) | Self::Add(..) | Self::Trawl(_) => true,
+            Self::SortToggle(_) | Self::DefaultPlaylist(..) | Self::Menu(_) => false,
+        }
+    }
 }
 
 /// Configuration for [`view_header`].
@@ -678,68 +739,34 @@ fn sort_menu_style(_theme: &iced::Theme) -> iced::widget::overlay::menu::Style {
 }
 
 /// Render each requested toolbar button into a cell `cell_height` tall, in the
-/// caller's push order (SortToggle, Refresh, CenterOnPlaying, Add, Trailing).
-/// The icon cells take the active toolbar style's size from
-/// [`header_icon_cell`]; a `Trailing` element comes pre-styled by its owner.
+/// caller's push order. The cells take the active toolbar style's size.
 fn header_button_cells<'a, Message: Clone + 'a>(
     buttons: Vec<HeaderButton<'a, Message>>,
     sort_ascending: bool,
     cell_height: f32,
 ) -> Vec<Element<'a, Message>> {
-    let mut button_cells: Vec<Element<'a, Message>> = Vec::with_capacity(buttons.len());
-    for btn in buttons {
-        match btn {
-            HeaderButton::SortToggle(sort_msg) => {
-                let sort_icon_path = if sort_ascending {
-                    "assets/icons/arrow-up.svg"
-                } else {
-                    "assets/icons/arrow-down.svg"
-                };
-                let tooltip_text = if sort_ascending {
-                    "Sort: Ascending"
-                } else {
-                    "Sort: Descending"
-                };
-                button_cells.push(header_icon_cell(sort_icon_path, tooltip_text, sort_msg));
+    buttons
+        .into_iter()
+        .map(|button| {
+            let face = button.face(sort_ascending);
+            match button {
+                HeaderButton::SortToggle(on_press)
+                | HeaderButton::Refresh(on_press)
+                | HeaderButton::CenterOnPlaying(on_press)
+                | HeaderButton::Add(_, on_press)
+                | HeaderButton::Trawl(on_press)
+                | HeaderButton::DefaultPlaylist(_, on_press) => {
+                    header_icon_cell(face.icon, &face.tooltip(), on_press)
+                }
+                // Height-locked so the menu's own trigger lines up with the
+                // row's cell rhythm.
+                HeaderButton::Menu(menu) => container(menu.button().boxed())
+                    .height(Length::Fixed(cell_height))
+                    .align_y(Alignment::Center)
+                    .boxed(),
             }
-            HeaderButton::Refresh(refresh_msg) => {
-                button_cells.push(header_icon_cell(
-                    "assets/icons/refresh-cw.svg",
-                    "Refresh Data",
-                    refresh_msg,
-                ));
-            }
-            HeaderButton::CenterOnPlaying(center_msg) => {
-                button_cells.push(header_icon_cell(
-                    "assets/icons/locate.svg",
-                    "Center on Playing",
-                    center_msg,
-                ));
-            }
-            HeaderButton::Add(tooltip, add_msg) => {
-                button_cells.push(header_icon_cell("assets/icons/plus.svg", tooltip, add_msg));
-            }
-            HeaderButton::Trawl(msg) => {
-                button_cells.push(header_icon_cell(
-                    "assets/icons/anchor.svg",
-                    "Trawl — build a mix",
-                    msg,
-                ));
-            }
-            HeaderButton::Trailing(element) => {
-                // External elements (columns dropdown, sync menu) come
-                // pre-styled by their owners — wrap in a height-locked
-                // container so they line up with the row's cell rhythm.
-                button_cells.push(
-                    container(element)
-                        .height(Length::Fixed(cell_height))
-                        .align_y(Alignment::Center)
-                        .boxed(),
-                );
-            }
-        }
-    }
-    button_cells
+        })
+        .collect()
 }
 
 /// Width of one icon cell of the Compact toolbar (a 13 px glyph in a 24 px
@@ -1114,21 +1141,13 @@ impl CountStripParts {
         };
         // Dimmed, non-interactive icon hints echoing the toolbar's controls —
         // search + the view's action buttons — in the same left-to-right
-        // order. The sort is already shown as the `↓` text and the columns cog
-        // is an opaque `Trailing` element, so both are omitted. Hovering the
-        // strip reveals the real, interactive toolbar; these are purely a
-        // "controls live here" affordance.
+        // order. Hovering the strip reveals the real, interactive toolbar;
+        // these are purely a "controls live here" affordance.
         let mut hints: Vec<(&'static str, bool)> = config
             .buttons
             .iter()
-            .filter_map(|btn| match btn {
-                HeaderButton::Refresh(_) => Some("assets/icons/refresh-cw.svg"),
-                HeaderButton::CenterOnPlaying(_) => Some("assets/icons/locate.svg"),
-                HeaderButton::Add(_, _) => Some("assets/icons/plus.svg"),
-                HeaderButton::Trawl(_) => Some("assets/icons/anchor.svg"),
-                HeaderButton::SortToggle(_) | HeaderButton::Trailing(_) => None,
-            })
-            .map(|icon| (icon, false))
+            .filter(|button| button.hinted())
+            .map(|button| (button.face(config.sort_ascending).icon, false))
             .collect();
         if config.show_search {
             hints.push(("assets/icons/search.svg", false));
@@ -1268,9 +1287,8 @@ fn divided_header_cell<'a, Message: 'a>(
 /// supplies the dividers.
 ///
 /// Exposed `pub(crate)` so peer surfaces that need to drop a header-style
-/// icon button alongside `view_header`'s own (e.g. `default_playlist_chip`)
-/// share the exact same chassis — sizing, hover radius, tooltip vocabulary
-/// — without re-deriving the constants.
+/// icon button alongside `view_header`'s own share the exact same chassis —
+/// sizing, hover radius, tooltip vocabulary — without re-deriving the constants.
 pub(crate) fn header_icon_cell<'a, Message: Clone + 'a>(
     icon_path: &str,
     tooltip_text: &str,
@@ -1452,6 +1470,61 @@ mod tests {
     }
 
     /// A server with two libraries, `active` of them shown.
+    fn columns_menu() -> HeaderMenu<'static, String> {
+        HeaderMenu::view_columns(
+            crate::View::Queue,
+            vec![("stars", "Stars", true), ("album", "Album", false)],
+            |column: &str| format!("toggle {column}"),
+            |menu| format!("{menu:?}"),
+            None,
+        )
+    }
+
+    /// Everything a list of the toolbar's buttons shows is in the button:
+    /// its icon, its own name, what the pin is set to, and a menu's rows.
+    #[test]
+    fn every_button_can_be_listed_without_drawing_it() {
+        let m = || "press".to_string();
+        let buttons = [
+            HeaderButton::SortToggle(m()),
+            HeaderButton::Refresh(m()),
+            HeaderButton::CenterOnPlaying(m()),
+            HeaderButton::Add("New Playlist", m()),
+            HeaderButton::Trawl(m()),
+            HeaderButton::DefaultPlaylist("Workout", m()),
+            HeaderButton::Menu(columns_menu()),
+        ];
+        let faces: Vec<_> = buttons.iter().map(|button| button.face(true)).collect();
+        for (index, face) in faces.iter().enumerate() {
+            assert!(
+                faces[..index].iter().all(|other| other.label != face.label),
+                "{face:?} shares its name"
+            );
+        }
+        assert_eq!(faces[5].tooltip(), "Default Playlist: Workout");
+        assert_eq!(
+            HeaderButton::DefaultPlaylist("", m()).face(true).tooltip(),
+            "Default Playlist: (none) — click to set"
+        );
+        assert_eq!(
+            HeaderButton::SortToggle(m()).face(false).tooltip(),
+            "Sort: Descending"
+        );
+
+        let HeaderButton::Menu(menu) = &buttons[6] else {
+            panic!("the columns cog is a menu");
+        };
+        let crate::widgets::checkbox_dropdown::MenuRows::Checks(rows) = &menu.rows else {
+            panic!("its rows are toggles");
+        };
+        assert_eq!(
+            rows[1],
+            ("toggle album".to_string(), "Album", false),
+            "a row carries the message it sends"
+        );
+        assert!((menu.on_open_change)(None).contains("None"));
+    }
+
     fn library_cell(active: usize) -> LibraryCell<String> {
         super::super::library_filter_trigger::LibraryPicker::new(
             crate::View::Albums,
@@ -1587,7 +1660,7 @@ mod tests {
         let two = compact_cells_width(&config(
             vec![
                 HeaderButton::SortToggle("sort".to_string()),
-                HeaderButton::Trailing(iced::widget::text("cog").boxed()),
+                HeaderButton::Menu(columns_menu()),
             ],
             false,
         ));

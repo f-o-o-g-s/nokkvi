@@ -21,6 +21,7 @@ use super::{
 };
 use crate::widgets::{
     self,
+    checkbox_dropdown::HeaderMenu,
     context_menu::LibraryContextEntry,
     view_header::{HeaderButton, SortMode, ViewHeaderConfig},
 };
@@ -40,16 +41,13 @@ impl AlbumsPage {
 
     /// The view's toolbar, drawn by [`Self::view`] in its header's place.
     pub(crate) fn toolbar<'a>(&'a self, data: &ToolbarData) -> Element<'a, AlbumsMessage> {
-        let column_dropdown: Element<'a, AlbumsMessage> =
-            crate::widgets::checkbox_dropdown::view_columns_dropdown(
-                crate::View::Albums,
-                self.column_visibility.dropdown_entries(),
-                AlbumsMessage::ToggleColumnVisible,
-                AlbumsMessage::SetOpenMenu,
-                data.columns_at.is_some(),
-                data.columns_at,
-            )
-            .boxed();
+        let columns = HeaderMenu::view_columns(
+            crate::View::Albums,
+            self.column_visibility.dropdown_entries(),
+            AlbumsMessage::ToggleColumnVisible,
+            AlbumsMessage::SetOpenMenu,
+            data.columns_at,
+        );
 
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
@@ -82,7 +80,7 @@ impl AlbumsPage {
                         crate::widgets::SlotListPageMessage::CenterOnPlaying,
                     )));
                 }
-                btns.push(HeaderButton::Trailing(column_dropdown));
+                btns.push(HeaderButton::Menu(columns));
                 btns
             },
             // Roulette lives on the main pane only — browsing-panel

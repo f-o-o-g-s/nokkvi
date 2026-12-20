@@ -14,22 +14,20 @@ use nokkvi_data::utils::{formatters, noun::Noun};
 use super::{super::ToolbarData, SongsMessage, SongsPage, SongsViewData};
 use crate::widgets::{
     self,
+    checkbox_dropdown::HeaderMenu,
     view_header::{HeaderButton, SortMode, ViewHeaderConfig},
 };
 
 impl SongsPage {
     /// The view's toolbar, drawn by [`Self::view`] in its header's place.
     pub(crate) fn toolbar<'a>(&'a self, data: &ToolbarData) -> Element<'a, SongsMessage> {
-        let column_dropdown: Element<'a, SongsMessage> =
-            crate::widgets::checkbox_dropdown::view_columns_dropdown(
-                crate::View::Songs,
-                self.column_visibility.dropdown_entries(),
-                SongsMessage::ToggleColumnVisible,
-                SongsMessage::SetOpenMenu,
-                data.columns_at.is_some(),
-                data.columns_at,
-            )
-            .boxed();
+        let columns = HeaderMenu::view_columns(
+            crate::View::Songs,
+            self.column_visibility.dropdown_entries(),
+            SongsMessage::ToggleColumnVisible,
+            SongsMessage::SetOpenMenu,
+            data.columns_at,
+        );
 
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
@@ -68,7 +66,7 @@ impl SongsPage {
                         crate::widgets::SlotListPageMessage::CenterOnPlaying,
                     )));
                 }
-                btns.push(HeaderButton::Trailing(column_dropdown));
+                btns.push(HeaderButton::Menu(columns));
                 btns
             },
             // Roulette is main-pane only — see Albums view for rationale.

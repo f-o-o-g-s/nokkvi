@@ -22,6 +22,7 @@ use crate::{
     views::song_list_pane::{SongListPaneParams, SongListRowEvent, SongRowLink, song_list_pane},
     widgets::{
         self,
+        checkbox_dropdown::HeaderMenu,
         view_header::{HeaderButton, StripWidths, ViewHeaderConfig},
     },
 };
@@ -372,18 +373,6 @@ impl QueuePage {
             QueueSortMode::Random,
         ];
 
-        // Build the columns-visibility dropdown for the queue's view header.
-        let column_dropdown: Element<'a, QueueMessage> =
-            crate::widgets::checkbox_dropdown::view_columns_dropdown(
-                crate::View::Queue,
-                self.column_visibility.dropdown_entries(),
-                QueueMessage::ToggleColumnVisible,
-                QueueMessage::SetOpenMenu,
-                data.base.columns_at.is_some(),
-                data.base.columns_at,
-            )
-            .boxed();
-
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
         let autohide = crate::theme::is_autohide_toolbar();
@@ -422,32 +411,34 @@ impl QueuePage {
             // subtitles make the direction explicit at the moment of choice,
             // vs two near-mirror arrow buttons one misclick apart.
             if !places.sync_menu.is_empty() {
-                let sync_menu = widgets::checkbox_dropdown::action_dropdown(
+                btns.push(HeaderButton::Menu(HeaderMenu::actions(
                     "assets/icons/arrow-down-up.svg",
                     "Server queue (push / pull)",
-                    places.sync_menu.iter().map(|c| c.menu_row()).collect(),
-                    QueueCommand::message,
-                    |rect| match rect {
-                        Some(b) => QueueMessage::SetOpenMenu(Some(OpenMenu::QueueSync {
-                            trigger_bounds: b,
-                        })),
-                        None => QueueMessage::SetOpenMenu(None),
-                    },
-                    data.sync_at.is_some(),
+                    places
+                        .sync_menu
+                        .iter()
+                        .map(|c| (c.message(), c.icon(), c.label(), c.consequence()))
+                        .collect(),
+                    |trigger_bounds| OpenMenu::QueueSync { trigger_bounds },
+                    QueueMessage::SetOpenMenu,
                     data.sync_at,
-                );
-                btns.push(HeaderButton::Trailing(sync_menu.boxed()));
+                )));
             }
-            // Default-playlist chip is gated by a user setting; when on,
-            // it sits left of the columns dropdown in the trailing region.
+            // The default playlist's pin is gated by a user setting; when on,
+            // it sits left of the columns menu.
             if let Some(name) = data.default_playlist_name {
-                let chip = crate::widgets::default_playlist_chip::default_playlist_chip(
+                btns.push(HeaderButton::DefaultPlaylist(
                     name,
                     QueueMessage::OpenDefaultPlaylistPicker,
-                );
-                btns.push(HeaderButton::Trailing(chip));
+                ));
             }
-            btns.push(HeaderButton::Trailing(column_dropdown));
+            btns.push(HeaderButton::Menu(HeaderMenu::view_columns(
+                crate::View::Queue,
+                self.column_visibility.dropdown_entries(),
+                QueueMessage::ToggleColumnVisible,
+                QueueMessage::SetOpenMenu,
+                data.base.columns_at,
+            )));
             btns
         };
         // Icon cells beside the sort dropdown: the identity's name fits around them.

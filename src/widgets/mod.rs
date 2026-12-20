@@ -71,7 +71,6 @@ pub(crate) mod account_picker;
 pub(crate) mod checkbox_dropdown;
 pub(crate) mod checkbox_glyph;
 pub(crate) mod context_menu;
-pub(crate) mod default_playlist_chip;
 pub(crate) mod default_playlist_picker;
 pub(crate) mod eq_modal;
 pub(crate) mod hamburger_menu;

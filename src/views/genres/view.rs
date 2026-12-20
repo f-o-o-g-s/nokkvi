@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use iced::{
-    Alignment, Element, Length, Widget as _,
+    Alignment, Element, Length,
     widget::{container, image},
 };
 use nokkvi_data::{
@@ -20,6 +20,7 @@ use super::{
 };
 use crate::widgets::{
     self,
+    checkbox_dropdown::HeaderMenu,
     context_menu::LibraryContextEntry,
     view_header::{HeaderButton, ViewHeaderConfig},
 };
@@ -39,16 +40,13 @@ impl GenresPage {
 
     /// The view's toolbar, drawn by [`Self::view`] in its header's place.
     pub(crate) fn toolbar<'a>(&'a self, data: &ToolbarData) -> Element<'a, GenresMessage> {
-        let column_dropdown: Element<'a, GenresMessage> =
-            crate::widgets::checkbox_dropdown::view_columns_dropdown(
-                crate::View::Genres,
-                self.column_visibility.dropdown_entries(),
-                GenresMessage::ToggleColumnVisible,
-                GenresMessage::SetOpenMenu,
-                data.columns_at.is_some(),
-                data.columns_at,
-            )
-            .boxed();
+        let columns = HeaderMenu::view_columns(
+            crate::View::Genres,
+            self.column_visibility.dropdown_entries(),
+            GenresMessage::ToggleColumnVisible,
+            GenresMessage::SetOpenMenu,
+            data.columns_at,
+        );
 
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
@@ -81,7 +79,7 @@ impl GenresPage {
                         crate::widgets::SlotListPageMessage::CenterOnPlaying,
                     )));
                 }
-                btns.push(HeaderButton::Trailing(column_dropdown));
+                btns.push(HeaderButton::Menu(columns));
                 btns
             },
             // Roulette is main-pane only — see Albums view for rationale.

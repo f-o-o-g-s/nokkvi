@@ -20,6 +20,7 @@ use super::{
 };
 use crate::widgets::{
     self,
+    checkbox_dropdown::HeaderMenu,
     view_header::{HeaderButton, ViewHeaderConfig},
 };
 
@@ -89,15 +90,6 @@ pub(crate) struct PlaylistRowFlags {
     /// are case-insensitive). Gates the Edit Rules entry — a session whose
     /// Save always 403s is never offered.
     pub is_owned: bool,
-}
-
-/// Keys of the header create dropdown (`action_dropdown` requires `Copy`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PlaylistsCreateAction {
-    NewPlaylist,
-    NewSmartPlaylist,
-    ImportNsp,
-    CapsRetry,
 }
 
 /// Build the full set of context menu entries for a playlist parent item,
@@ -229,34 +221,25 @@ impl PlaylistsPage {
         &'a self,
         data: &PlaylistsToolbarData<'a>,
     ) -> Element<'a, PlaylistsMessage> {
-        let chip: Element<'a, PlaylistsMessage> =
-            crate::widgets::default_playlist_chip::default_playlist_chip(
-                data.default_playlist_name,
-                PlaylistsMessage::OpenDefaultPlaylistPicker,
-            );
-
-        let column_dropdown: Element<'a, PlaylistsMessage> =
-            crate::widgets::checkbox_dropdown::view_columns_dropdown(
-                crate::View::Playlists,
-                // Stars and Love are offered where the server rates and
-                // stars playlists; elsewhere the toggles would do nothing.
-                self.column_visibility
-                    .dropdown_entries()
-                    .into_iter()
-                    .filter(|(column, ..)| {
-                        self.annotations
-                            || !matches!(
-                                column,
-                                super::PlaylistsColumn::Stars | super::PlaylistsColumn::Love
-                            )
-                    })
-                    .collect(),
-                PlaylistsMessage::ToggleColumnVisible,
-                PlaylistsMessage::SetOpenMenu,
-                data.base.columns_at.is_some(),
-                data.base.columns_at,
-            )
-            .boxed();
+        let columns = HeaderMenu::view_columns(
+            crate::View::Playlists,
+            // Stars and Love are offered where the server rates and
+            // stars playlists; elsewhere the toggles would do nothing.
+            self.column_visibility
+                .dropdown_entries()
+                .into_iter()
+                .filter(|(column, ..)| {
+                    self.annotations
+                        || !matches!(
+                            column,
+                            super::PlaylistsColumn::Stars | super::PlaylistsColumn::Love
+                        )
+                })
+                .collect(),
+            PlaylistsMessage::ToggleColumnVisible,
+            PlaylistsMessage::SetOpenMenu,
+            data.base.columns_at,
+        );
 
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
@@ -293,27 +276,22 @@ impl PlaylistsPage {
                 // entry (never a silent omission); a genuinely-incapable
                 // server keeps the plain one-click Add.
                 if data.smart_available || data.caps_fetch_failed {
-                    let items: Vec<(
-                        PlaylistsCreateAction,
-                        &'static str,
-                        &'static str,
-                        &'static str,
-                    )> = if data.smart_available {
+                    let commands = if data.smart_available {
                         vec![
                             (
-                                PlaylistsCreateAction::NewPlaylist,
+                                PlaylistsMessage::NewPlaylistInEditor,
                                 "assets/icons/list-music.svg",
                                 "New Playlist",
                                 "An ordinary playlist you fill yourself",
                             ),
                             (
-                                PlaylistsCreateAction::NewSmartPlaylist,
+                                PlaylistsMessage::NewSmartPlaylist,
                                 "assets/icons/sparkles.svg",
                                 "New Smart Playlist",
                                 "Rules the server keeps up to date",
                             ),
                             (
-                                PlaylistsCreateAction::ImportNsp,
+                                PlaylistsMessage::ImportNsp,
                                 "assets/icons/folder-open.svg",
                                 "Import .nsp File",
                                 "Create from a smart-playlist rules file",
@@ -322,51 +300,40 @@ impl PlaylistsPage {
                     } else {
                         vec![
                             (
-                                PlaylistsCreateAction::NewPlaylist,
+                                PlaylistsMessage::NewPlaylistInEditor,
                                 "assets/icons/list-music.svg",
                                 "New Playlist",
                                 "An ordinary playlist you fill yourself",
                             ),
                             (
-                                PlaylistsCreateAction::CapsRetry,
+                                PlaylistsMessage::RetryCapsFetch,
                                 "assets/icons/refresh-cw.svg",
                                 "Smart playlists unavailable",
                                 "Server version unknown — select to retry",
                             ),
                         ]
                     };
-                    let create_menu = crate::widgets::checkbox_dropdown::action_dropdown(
+                    btns.push(HeaderButton::Menu(HeaderMenu::actions(
                         "assets/icons/plus.svg",
                         "New playlist (regular or smart)",
-                        items,
-                        |action| match action {
-                            PlaylistsCreateAction::NewPlaylist => {
-                                PlaylistsMessage::NewPlaylistInEditor
-                            }
-                            PlaylistsCreateAction::NewSmartPlaylist => {
-                                PlaylistsMessage::NewSmartPlaylist
-                            }
-                            PlaylistsCreateAction::ImportNsp => PlaylistsMessage::ImportNsp,
-                            PlaylistsCreateAction::CapsRetry => PlaylistsMessage::RetryCapsFetch,
+                        commands,
+                        |trigger_bounds| crate::app_message::OpenMenu::PlaylistsCreate {
+                            trigger_bounds,
                         },
-                        |rect| match rect {
-                            Some(b) => PlaylistsMessage::SetOpenMenu(Some(
-                                crate::app_message::OpenMenu::PlaylistsCreate { trigger_bounds: b },
-                            )),
-                            None => PlaylistsMessage::SetOpenMenu(None),
-                        },
-                        data.create_at.is_some(),
+                        PlaylistsMessage::SetOpenMenu,
                         data.create_at,
-                    );
-                    btns.push(HeaderButton::Trailing(create_menu.boxed()));
+                    )));
                 } else {
                     btns.push(HeaderButton::Add(
                         "New Playlist",
                         PlaylistsMessage::NewPlaylistInEditor,
                     ));
                 }
-                btns.push(HeaderButton::Trailing(chip));
-                btns.push(HeaderButton::Trailing(column_dropdown));
+                btns.push(HeaderButton::DefaultPlaylist(
+                    data.default_playlist_name,
+                    PlaylistsMessage::OpenDefaultPlaylistPicker,
+                ));
+                btns.push(HeaderButton::Menu(columns));
                 btns
             },
             on_roulette: Some(PlaylistsMessage::Roulette),
