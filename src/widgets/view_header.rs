@@ -1646,29 +1646,20 @@ impl CountStripParts {
             None => format!("{} {arrow}", config.current_view),
         };
         let duration = config.total_duration_secs.filter(|secs| *secs > 0);
-        // On the line it shares with the tabs a count with a duration goes
-        // without its noun ("12 · 47m"): the lit tab on the same line names
-        // what is counted, and the two read as a count and a time. A count
-        // that stands alone keeps it, the one the duration gave way for too:
-        // a bare "7" beside the library picker said nothing.
-        let searching = !config.search_query.is_empty();
-        let alone = count_label(
+        // The count keeps its noun everywhere, on the line shared with the
+        // tabs too: "500 of 1703 · 19d 1h" read as two unclear numbers.
+        let count = count_label(
             config.filtered_count,
             config.total_count,
             config.item_type,
-            searching,
+            !config.search_query.is_empty(),
         );
-        let count = if config.room.on_line() && duration.is_some() {
-            bare_count(config.filtered_count, config.total_count, searching)
-        } else {
-            alone.clone()
-        };
         // Append a total-duration stat ("12 songs · 47m") when the view
         // supplies one (song / album / playlist lists).
         let (count, count_alone) = match duration {
             Some(secs) => (
                 format!("{count} · {}", format_total_duration(secs)),
-                Some(alone),
+                Some(count),
             ),
             None => (count, None),
         };
@@ -1738,26 +1729,11 @@ pub(crate) fn count_label(
     item_type: Noun,
     searching: bool,
 ) -> String {
-    if narrowed(filtered, total, searching) {
+    // Nothing shown and no search is a list still loading.
+    if (filtered > 0 || searching) && filtered < total {
         format!("{filtered} of {}", item_type.count(total))
     } else {
         item_type.count(total)
-    }
-}
-
-/// Whether a count reads `"{filtered} of {total}"`: fewer shown than there
-/// are, and some shown or a search that found none. (Nothing shown and no
-/// search is a list still loading.)
-fn narrowed(filtered: usize, total: usize, searching: bool) -> bool {
-    (filtered > 0 || searching) && filtered < total
-}
-
-/// [`count_label`] without its noun: `"{filtered} of {total}"`, or the total.
-fn bare_count(filtered: usize, total: usize, searching: bool) -> String {
-    if narrowed(filtered, total, searching) {
-        format!("{filtered} of {total}")
-    } else {
-        total.to_string()
     }
 }
 
@@ -1911,8 +1887,6 @@ mod tests {
         // A search that finds nothing counts nothing, beside the list's
         // "nothing found" ("21 stations" over an empty list before).
         assert_eq!(count_label(0, 21, Noun::STATION, true), "0 of 21 stations");
-        assert_eq!(bare_count(0, 199, true), "0 of 199");
-        assert_eq!(bare_count(0, 199, false), "199");
     }
 
     #[test]
@@ -2304,9 +2278,9 @@ mod tests {
         assert_eq!(untimed.count, "59 songs");
         assert_eq!(untimed.count_alone, None);
 
-        // Beside the lit tab the noun goes while the two numbers stand
-        // together; a count on its own keeps it, the one the duration gave
-        // way for too (never a bare number).
+        // On the line shared with the tabs the count keeps its noun beside
+        // the duration as well: "500 of 1703 · 19d 1h" read as two unclear
+        // numbers to both fresh readers. Its fallback keeps it too.
         let on_line = |total_duration_secs, filtered_count| {
             let parts = CountStripParts::new(&ViewHeaderConfig {
                 room: ToolbarRoom::line(900.0, 37.0),
@@ -2319,12 +2293,12 @@ mod tests {
         let timed = Some(47 * 60);
         assert_eq!(
             on_line(timed, 59),
-            ("59 · 47m".to_string(), Some("59 songs".to_string()))
+            ("59 songs · 47m".to_string(), Some("59 songs".to_string()))
         );
         assert_eq!(
             on_line(timed, 12),
             (
-                "12 of 59 · 47m".to_string(),
+                "12 of 59 songs · 47m".to_string(),
                 Some("12 of 59 songs".to_string())
             )
         );
