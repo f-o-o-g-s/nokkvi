@@ -221,6 +221,16 @@ impl PlaylistsPage {
         &'a self,
         data: &PlaylistsToolbarData<'a>,
     ) -> Element<'a, PlaylistsMessage> {
+        widgets::view_header::view_header(self.toolbar_config(data))
+    }
+
+    /// What the view's toolbar ([`Self::toolbar`]) is built from: its sort,
+    /// buttons, search and count, which the state side also reads (whether a
+    /// line folds them, `Nokkvi::line_tools_folded`).
+    pub(crate) fn toolbar_config<'a>(
+        &'a self,
+        data: &PlaylistsToolbarData<'a>,
+    ) -> ViewHeaderConfig<'a, crate::widgets::view_header::SortMode, PlaylistsMessage> {
         let columns = HeaderMenu::view_columns(
             crate::View::Playlists,
             // Stars and Love are offered where the server rates and
@@ -250,7 +260,7 @@ impl PlaylistsPage {
         // menu vanishes.
         let autohide = crate::theme::is_autohide_toolbar();
 
-        widgets::view_header::view_header(ViewHeaderConfig {
+        ViewHeaderConfig {
             room: data.base.room,
             current_view: self.common.current_sort_mode,
             view_options: self.sort_modes(),
@@ -361,7 +371,7 @@ impl PlaylistsPage {
                 .library_picker
                 .map(|picker| picker.opening(PlaylistsMessage::SetOpenMenu)),
             total_duration_secs: data.base.duration_secs,
-        })
+        }
     }
 
     /// Build the view

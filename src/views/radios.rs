@@ -258,13 +258,23 @@ impl RadiosPage {
 
     /// The view's toolbar, drawn by [`Self::view`] in its header's place.
     pub(crate) fn toolbar<'a>(&'a self, data: &ToolbarData) -> Element<'a, RadiosMessage> {
+        widgets::view_header::view_header(self.toolbar_config(data))
+    }
+
+    /// What the view's toolbar ([`Self::toolbar`]) is built from: its sort,
+    /// buttons, search and count, which the state side also reads (whether a
+    /// line folds them, `Nokkvi::line_tools_folded`).
+    pub(crate) fn toolbar_config<'a>(
+        &'a self,
+        data: &ToolbarData,
+    ) -> ViewHeaderConfig<'a, crate::widgets::view_header::SortMode, RadiosMessage> {
         // Only Name sort mode is meaningful for radio stations — no date, artist,
         // or album metadata to sort on.
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
         let autohide = crate::theme::is_autohide_toolbar();
 
-        widgets::view_header::view_header(ViewHeaderConfig {
+        ViewHeaderConfig {
             room: data.room,
             current_view: self.common.current_sort_mode,
             view_options: &[SortMode::Name],
@@ -317,7 +327,7 @@ impl RadiosPage {
             library_picker: data
                 .library_picker
                 .map(|picker| picker.opening(RadiosMessage::SetOpenMenu)),
-        })
+        }
     }
 
     pub fn view<'a>(

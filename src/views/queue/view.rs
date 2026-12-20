@@ -15,7 +15,7 @@ use nokkvi_data::utils::noun::Noun;
 use super::{
     PlaylistStripZone, QueueContextEntry, QueueMessage, QueuePage, QueueSortMode, QueueToolbarData,
     QueueViewData,
-    playlist_menu::{CommandState, PlaylistKind, QueueCommand, command_places},
+    playlist_menu::{CommandPlaces, CommandState, PlaylistKind, QueueCommand, command_places},
 };
 use crate::{
     app_message::OpenMenu,
@@ -23,7 +23,7 @@ use crate::{
     widgets::{
         self,
         checkbox_dropdown::HeaderMenu,
-        view_header::{HeaderButton, StripWidths, ViewHeaderConfig},
+        view_header::{HeaderButton, StripWidths, ToolbarRoom, ViewHeaderConfig},
     },
 };
 
@@ -396,11 +396,69 @@ fn format_strip_duration(secs: f32) -> String {
     }
 }
 
+/// The playing playlist's cover edge and the gap after it, in `room`.
+fn identity_cover(room: ToolbarRoom) -> (f32, f32) {
+    if room.on_line() {
+        (PLAYLIST_COVER_ON_LINE, PLAYLIST_NAME_GAP_AT_REST)
+    } else if room.collapsed {
+        (PLAYLIST_COVER_AT_REST, PLAYLIST_NAME_GAP_AT_REST)
+    } else {
+        (PLAYLIST_COVER_REVEALED, PLAYLIST_NAME_GAP_REVEALED)
+    }
+}
+
+/// The playing playlist's cell around its name in `room`: the cover side, the
+/// smart mark, the far side's padding (around the chevron on a name with a
+/// menu) and the cell's divider. Its narrowest form, which a line keeps before
+/// it folds the buttons into "more".
+fn identity_chrome(room: ToolbarRoom, smart: bool) -> f32 {
+    let (cover_size, name_gap) = identity_cover(room);
+    let smart_w = if smart && !room.collapsed {
+        PLAYLIST_SMART_MARK_W
+    } else {
+        0.0
+    };
+    let far_side = if room.compact {
+        PLAYLIST_CHEVRON_GAP + PLAYLIST_CHEVRON_SIZE + PLAYLIST_COVER_INSET
+    } else {
+        PLAYLIST_IDENTITY_PAD
+    };
+    PLAYLIST_COVER_INSET + cover_size + name_gap + smart_w + far_side + 1.0
+}
+
 impl QueuePage {
-    /// The view's toolbar, drawn by [`Self::view`] in its header's place: the
-    /// sort, the buttons, the search and the count, led by the playing
-    /// playlist's identity.
-    pub(crate) fn toolbar<'a>(&'a self, data: &QueueToolbarData<'a>) -> Element<'a, QueueMessage> {
+    /// Where the toolbar offers the playlist's and the server's commands.
+    fn places(data: &QueueToolbarData<'_>) -> CommandPlaces {
+        command_places(CommandState {
+            compact: data.base.room.compact,
+            playlist: data.playlist.as_ref().map(|playlist| {
+                if playlist.smart {
+                    PlaylistKind::Smart
+                } else {
+                    PlaylistKind::Tracks
+                }
+            }),
+            server_queue: data.server_queue,
+        })
+    }
+
+    /// Whether a line folds the toolbar's buttons into "more", as
+    /// [`Self::toolbar`] draws it.
+    pub(crate) fn toolbar_folds(&self, data: &QueueToolbarData<'_>) -> bool {
+        let identity = data.playlist.as_ref().map_or(0.0, |playlist| {
+            identity_chrome(data.base.room, playlist.smart)
+        });
+        crate::widgets::view_header::line_folds(&self.toolbar_config(data), identity)
+    }
+
+    /// What the view's toolbar ([`Self::toolbar`]) is built from but the
+    /// playing playlist's identity: its sort, buttons, search and count, which
+    /// the state side also reads (whether a line folds them,
+    /// `Nokkvi::line_tools_folded`).
+    pub(crate) fn toolbar_config<'a>(
+        &'a self,
+        data: &QueueToolbarData<'a>,
+    ) -> ViewHeaderConfig<'a, QueueSortMode, QueueMessage> {
         // Build ViewHeader using generic component
         const QUEUE_VIEW_OPTIONS: &[QueueSortMode] = &[
             QueueSortMode::Album,
@@ -416,21 +474,7 @@ impl QueuePage {
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
         let autohide = crate::theme::is_autohide_toolbar();
-        let collapsed = data.base.room.collapsed;
-
-        // Where the toolbar offers the playlist's and the server's commands.
-        let compact = data.base.room.compact;
-        let places = command_places(CommandState {
-            compact,
-            playlist: data.playlist.as_ref().map(|playlist| {
-                if playlist.smart {
-                    PlaylistKind::Smart
-                } else {
-                    PlaylistKind::Tracks
-                }
-            }),
-            server_queue: data.server_queue,
-        });
+        let places = Self::places(data);
 
         let header_buttons = {
             let mut btns = vec![HeaderButton::SortToggle(QueueMessage::SlotList(
@@ -481,9 +525,7 @@ impl QueuePage {
             )));
             btns
         };
-        // Icon cells beside the sort dropdown: the identity's name fits around them.
-        let header_cells = header_buttons.len();
-        let header_config = ViewHeaderConfig {
+        ViewHeaderConfig {
             room: data.base.room,
             current_view: self.queue_sort_mode,
             view_options: QUEUE_VIEW_OPTIONS,
@@ -529,7 +571,19 @@ impl QueuePage {
                 .base
                 .library_picker
                 .map(|picker| picker.opening(QueueMessage::SetOpenMenu)),
-        };
+        }
+    }
+
+    /// The view's toolbar, drawn by [`Self::view`] in its header's place: the
+    /// sort, the buttons, the search and the count, led by the playing
+    /// playlist's identity.
+    pub(crate) fn toolbar<'a>(&'a self, data: &QueueToolbarData<'a>) -> Element<'a, QueueMessage> {
+        let collapsed = data.base.room.collapsed;
+        let compact = data.base.room.compact;
+        let places = Self::places(data);
+        let header_config = self.toolbar_config(data);
+        // Icon cells beside the sort dropdown: the identity's name fits around them.
+        let header_cells = header_config.buttons.len();
 
         // A playing playlist's identity rides in the toolbar: cover + name
         // first, its actions after the count, and its detail block under the
@@ -560,29 +614,9 @@ impl QueuePage {
 
                 // Fit the name beside everything else in the bar; every cell
                 // width here includes its 1 px divider.
-                let (cover_size, name_gap) = if data.base.room.on_line() {
-                    (PLAYLIST_COVER_ON_LINE, PLAYLIST_NAME_GAP_AT_REST)
-                } else if collapsed {
-                    (PLAYLIST_COVER_AT_REST, PLAYLIST_NAME_GAP_AT_REST)
-                } else {
-                    (PLAYLIST_COVER_REVEALED, PLAYLIST_NAME_GAP_REVEALED)
-                };
+                let (cover_size, name_gap) = identity_cover(data.base.room);
                 let smart_mark = smart && !collapsed;
-                let smart_w = if smart_mark {
-                    PLAYLIST_SMART_MARK_W
-                } else {
-                    0.0
-                };
-                // The identity cell around its name: the cover side, the far
-                // side's padding (around the chevron on a name with a menu),
-                // and the cell's divider.
-                let far_side = if compact {
-                    PLAYLIST_CHEVRON_GAP + PLAYLIST_CHEVRON_SIZE + PLAYLIST_COVER_INSET
-                } else {
-                    PLAYLIST_IDENTITY_PAD
-                };
-                let cell_chrome =
-                    PLAYLIST_COVER_INSET + cover_size + name_gap + smart_w + far_side + 1.0;
+                let cell_chrome = identity_chrome(data.base.room, smart);
                 let band = data.base.room.width;
                 let fit = if compact {
                     let widths = strip_widths_beside(&header_config, cell_chrome);

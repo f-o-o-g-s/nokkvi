@@ -25,10 +25,15 @@ impl Nokkvi {
     pub fn handle_set_open_menu(&mut self, next: Option<OpenMenu>) -> Task<Message> {
         let handed_over = std::mem::take(&mut self.menu_handed_over);
         match (&self.open_menu, next) {
-            (Some(OpenMenu::ToolbarMore { trigger_bounds, .. }), Some(menu))
-                if menu.hangs_from(*trigger_bounds) =>
-            {
+            (
+                Some(OpenMenu::ToolbarMore {
+                    view,
+                    trigger_bounds,
+                }),
+                Some(menu),
+            ) if menu.hangs_from(*trigger_bounds) => {
                 self.menu_handed_over = true;
+                self.menu_from_more = Some((*view, *trigger_bounds));
                 self.open_menu = Some(menu);
             }
             (_, None) if handed_over => {}
@@ -41,13 +46,38 @@ impl Nokkvi {
     /// every message, because a button goes by routes all over the app: the
     /// playing playlist by any play that replaces the queue (the CLI's and an
     /// MPRIS client's included), the library picker by whatever changes the
-    /// panes or the main pane's view. Left open in state, the menu would come
-    /// back up by itself with the next button.
+    /// panes or the main pane's view, a line's "more" button (and a menu
+    /// handed over from it) by whatever unfolds the line (the playlist's name
+    /// leaving it, the library picker leaving it after a library change).
+    /// Left open in state, the menu would come back up by itself with the
+    /// next button.
     pub(crate) fn settle_open_menu(&mut self) {
+        let from_more = |menu: &OpenMenu| {
+            self.menu_from_more
+                .is_some_and(|(view, at)| menu.hangs_from(at) && !self.line_tools_folded(view))
+        };
         let left = match &self.open_menu {
-            Some(OpenMenu::QueuePlaylist { .. }) => self.active_playlist_info.is_none(),
+            Some(menu @ OpenMenu::QueuePlaylist { .. }) => {
+                self.active_playlist_info.is_none() || from_more(menu)
+            }
             Some(OpenMenu::LibrarySelector { host, .. }) => !self.draws_library_picker(*host),
-            _ => false,
+            Some(OpenMenu::ToolbarMore { view, .. }) => !self.line_tools_folded(*view),
+            // Rows of the "more" menu, opened at its button.
+            Some(
+                menu @ (OpenMenu::CheckboxDropdown { .. }
+                | OpenMenu::PlaylistsCreate { .. }
+                | OpenMenu::QueueSync { .. }),
+            ) => from_more(menu),
+            // Their buttons never leave while their menu is open.
+            Some(
+                OpenMenu::Hamburger
+                | OpenMenu::NavPaneMenu
+                | OpenMenu::PlayerModes
+                | OpenMenu::CheckboxDropdownSimilar { .. }
+                | OpenMenu::CheckboxDropdownPreview { .. }
+                | OpenMenu::Context { .. },
+            )
+            | None => false,
         };
         if left {
             self.open_menu = None;

@@ -1651,11 +1651,20 @@ impl HarbourPage {
     }
 
     /// The view's toolbar, drawn by [`Self::view`] in its header's place.
-    /// Nothing in it is the page's own: it has no sort and no column toggles.
     pub(crate) fn toolbar<'a>(data: &HarbourToolbarData<'a>) -> Element<'a, HarbourMessage> {
+        widgets::view_header::view_header(Self::toolbar_config(data))
+    }
+
+    /// What the view's toolbar ([`Self::toolbar`]) is built from: its sort,
+    /// buttons, search and count, which the state side also reads (whether a
+    /// line folds them, `Nokkvi::line_tools_folded`).
+    /// Nothing in it is the page's own: it has no sort and no column toggles.
+    pub(crate) fn toolbar_config<'a>(
+        data: &HarbourToolbarData<'a>,
+    ) -> ViewHeaderConfig<'a, String, HarbourMessage> {
         // No sort dropdown — pass an empty slice so the header hides it.
         let empty_options: &[String] = &[];
-        widgets::view_header::view_header(ViewHeaderConfig {
+        ViewHeaderConfig {
             room: data.base.room,
             current_view: "Harbour".to_string(),
             view_options: empty_options,
@@ -1689,7 +1698,7 @@ impl HarbourPage {
                 .base
                 .library_picker
                 .map(|picker| picker.opening(HarbourMessage::SetOpenMenu)),
-        })
+        }
     }
 
     /// Render the Harbour view — mirrors Similar's slot-list layout.

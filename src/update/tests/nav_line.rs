@@ -742,10 +742,11 @@ fn laid_out_line(
 ) -> (f32, f32, iced::Size) {
     use iced::Widget as _;
 
-    use crate::widgets::nav_bar::{NavLineParts, nav_line};
+    use crate::widgets::nav_bar::{LinePlan, NavLineParts, nav_line};
     let width = 1400.0;
-    let parts = NavLineParts::new(data, form, width);
-    let given = parts.tools_width();
+    let plan = LinePlan::new(data, form, width);
+    let given = plan.tools_width();
+    let parts = NavLineParts::new(data, plan);
     let tools = iced::widget::Space::new()
         .width(iced::Length::Fill)
         .height(iced::Length::Fill)
@@ -767,15 +768,15 @@ fn laid_out_line(
 /// read the line without it.
 #[test]
 fn a_search_in_use_borrows_the_name_slot_and_says_so() {
-    use crate::widgets::nav_bar::{LineForm, NavLineParts};
+    use crate::widgets::nav_bar::{LineForm, LinePlan};
     let _guard = theme::THEME_MODE_LOCK.lock();
     let _look = LineLook::set();
     let app = line_app(View::Albums, "");
     let at_rest = app.nav_bar_view_data(600.0);
     let mut searching = at_rest.clone();
     searching.search_in_use = true;
-    let rest = NavLineParts::new(&at_rest, LineForm::Icons, 600.0).room();
-    let busy = NavLineParts::new(&searching, LineForm::Icons, 600.0).room();
+    let rest = LinePlan::new(&at_rest, LineForm::Icons, 600.0).room();
+    let busy = LinePlan::new(&searching, LineForm::Icons, 600.0).room();
     assert!(
         busy.width > rest.width,
         "the search has the name slot's room"
@@ -783,7 +784,7 @@ fn a_search_in_use_borrows_the_name_slot_and_says_so() {
     assert!((busy.at_rest_width() - rest.width).abs() < 0.01);
     assert!(rest.lent.abs() < 0.01);
     // The labelled form has no name slot to lend.
-    let labels = NavLineParts::new(&searching, LineForm::Labels, 1400.0).room();
+    let labels = LinePlan::new(&searching, LineForm::Labels, 1400.0).room();
     assert!(labels.lent.abs() < 0.01);
 }
 
@@ -924,7 +925,7 @@ async fn a_bare_line_keeps_the_search_before_the_picker_and_harbour() {
     use nokkvi_data::types::player_settings::RoundedMode;
 
     use crate::widgets::{
-        nav_bar::{NavLineParts, line_inner_height, nav_line},
+        nav_bar::{LinePlan, NavLineParts, line_inner_height, nav_line},
         view_header::{ToolbarRoom, line_tools_least},
     };
     let renderer = software_renderer().await;
@@ -950,8 +951,9 @@ async fn a_bare_line_keeps_the_search_before_the_picker_and_harbour() {
         // What the tail holds, the tools' width and the navigation's, laid
         // out at `width`.
         let laid = |width: f32| {
-            let parts = NavLineParts::new(&data, LineForm::Bare, width);
-            let given = parts.tools_width();
+            let plan = LinePlan::new(&data, LineForm::Bare, width);
+            let given = plan.tools_width();
+            let parts = NavLineParts::new(&data, plan);
             let tools = iced::widget::Space::new()
                 .width(iced::Length::Fill)
                 .height(iced::Length::Fill)
@@ -999,6 +1001,65 @@ async fn a_bare_line_keeps_the_search_before_the_picker_and_harbour() {
         assert_eq!(seen, expected, "{what}");
     }
     theme::set_rounded_mode(rounded);
+}
+
+/// A line's "more" menu, and a menu one of its rows opened at its button,
+/// close when the line unfolds by an event from outside: the playing
+/// playlist's name leaving it after a play from MPRIS or the CLI. Left in
+/// state they were drawn by nothing and came back up at the next fold.
+#[test]
+fn a_more_menu_closes_when_an_outside_event_unfolds_the_line() {
+    use crate::app_message::OpenMenu;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let playlist = || {
+        Some(crate::state::ActivePlaylistContext::minimal(
+            "pl-1".into(),
+            "Best Phonk".into(),
+            String::new(),
+        ))
+    };
+    // A window where the queue's tools fold beside the playlist's name and
+    // not without it.
+    let width = (500..1400)
+        .step_by(4)
+        .map(|width| width as f32)
+        .find(|&width| {
+            let mut app = line_app_at(View::Queue, "", width, 1000.0);
+            app.active_playlist_info = playlist();
+            let with = app.line_tools_folded(View::Queue);
+            app.active_playlist_info = None;
+            with && !app.line_tools_folded(View::Queue)
+        })
+        .expect("a width where the playlist's name folds the tools");
+    let at = iced::Rectangle::new(iced::Point::new(400.0, 0.0), iced::Size::new(28.0, 37.0));
+    let more = OpenMenu::ToolbarMore {
+        view: View::Queue,
+        trigger_bounds: at,
+    };
+    let columns = OpenMenu::CheckboxDropdown {
+        view: View::Queue,
+        trigger_bounds: at,
+    };
+    for handed_over in [false, true] {
+        let mut app = line_app_at(View::Queue, "", width, 1000.0);
+        app.active_playlist_info = playlist();
+        let _ = app.update(Message::SetOpenMenu(Some(more.clone())));
+        if handed_over {
+            let _ = app.update(Message::SetOpenMenu(Some(columns.clone())));
+            let _ = app.update(Message::SetOpenMenu(None));
+        }
+        let open = if handed_over { &columns } else { &more };
+        let _ = app.update(Message::NoOp);
+        assert_eq!(
+            app.open_menu.as_ref(),
+            Some(open),
+            "{width}: folded, it stays"
+        );
+        app.active_playlist_info = None;
+        let _ = app.update(Message::NoOp);
+        assert_eq!(app.open_menu, None, "{width}, handed over {handed_over}");
+    }
 }
 
 // ============================================================================
@@ -1145,8 +1206,8 @@ fn tab_places(
 ) -> Vec<f32> {
     use iced::Widget as _;
 
-    use crate::widgets::nav_bar::{NavLineParts, nav_line};
-    let parts = NavLineParts::new(data, form, width);
+    use crate::widgets::nav_bar::{LinePlan, NavLineParts, nav_line};
+    let parts = NavLineParts::new(data, LinePlan::new(data, form, width));
     let tools = iced::widget::Space::new()
         .width(iced::Length::Fill)
         .height(iced::Length::Fill)

@@ -40,6 +40,16 @@ impl GenresPage {
 
     /// The view's toolbar, drawn by [`Self::view`] in its header's place.
     pub(crate) fn toolbar<'a>(&'a self, data: &ToolbarData) -> Element<'a, GenresMessage> {
+        widgets::view_header::view_header(self.toolbar_config(data))
+    }
+
+    /// What the view's toolbar ([`Self::toolbar`]) is built from: its sort,
+    /// buttons, search and count, which the state side also reads (whether a
+    /// line folds them, `Nokkvi::line_tools_folded`).
+    pub(crate) fn toolbar_config<'a>(
+        &'a self,
+        data: &ToolbarData,
+    ) -> ViewHeaderConfig<'a, crate::widgets::view_header::SortMode, GenresMessage> {
         let columns = HeaderMenu::view_columns(
             crate::View::Genres,
             self.column_visibility.dropdown_entries(),
@@ -52,7 +62,7 @@ impl GenresPage {
         // currently revealed (hover / active search / hotkey window).
         let autohide = crate::theme::is_autohide_toolbar();
 
-        widgets::view_header::view_header(ViewHeaderConfig {
+        ViewHeaderConfig {
             room: data.room,
             current_view: self.common.current_sort_mode,
             view_options: crate::views::sort_api::sort_modes_for_view(crate::View::Genres),
@@ -112,7 +122,7 @@ impl GenresPage {
             library_picker: data
                 .library_picker
                 .map(|picker| picker.opening(GenresMessage::SetOpenMenu)),
-        })
+        }
     }
 
     /// Build the view

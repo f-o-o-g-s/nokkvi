@@ -358,6 +358,10 @@ pub struct Nokkvi {
     /// A "more" row just opened its own menu in the "more" menu's place: the
     /// close that menu sends next is dropped (`handle_set_open_menu`).
     pub(crate) menu_handed_over: bool,
+    /// The view whose "more" button the menu open now was handed over from,
+    /// and the button's bounds (`handle_set_open_menu`): it closes when that
+    /// button goes (`settle_open_menu`).
+    pub(crate) menu_from_more: Option<(View, iced::Rectangle)>,
 
     // -------------------------------------------------------------------------
     // Misc State
@@ -685,6 +689,7 @@ impl Default for Nokkvi {
             trawl: crate::state::TrawlState::default(),
             open_menu: None,
             menu_handed_over: false,
+            menu_from_more: None,
             roulette: None,
             nav_focus: None,
             nav_press_held: false,

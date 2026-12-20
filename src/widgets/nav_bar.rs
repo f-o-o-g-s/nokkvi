@@ -1754,16 +1754,30 @@ pub(crate) struct NavLineParts {
     /// The library picker and Harbour (the app menu last while it is kept at
     /// the end).
     tail: Element<'static, NavBarMessage>,
-    /// The width the two take together.
-    width: f32,
-    /// The width of the line they are drawn on.
-    line: f32,
-    /// The name slot's width while a search in use has it.
-    lent: f32,
 }
 
-impl NavLineParts {
-    /// The parts with the tabs in `form` on a line `line` wide. A search in
+/// The numbers [`NavLineParts`] are laid out by, and the room they leave the
+/// tools: what the state side reads of the line without building it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LinePlan {
+    cells: TabCells,
+    /// The square buttons' edge, and the padding at either end.
+    cell: f32,
+    edge: f32,
+    buttons: LineButtons,
+    /// The name slot's width as drawn, and the part a search in use took.
+    name: f32,
+    lent: f32,
+    /// The lead's width while the tabs are clipped to it.
+    clipped_to: Option<f32>,
+    /// The width the navigation's parts take together.
+    width: f32,
+    /// The line's own.
+    line: f32,
+}
+
+impl LinePlan {
+    /// The plan with the tabs in `form` on a line `line` wide. A search in
     /// use in the toolbar (`data.search_in_use`) takes the name slot's room.
     ///
     /// The tools keep their least room ([`line_tools_least`]), so their
@@ -1789,9 +1803,7 @@ impl NavLineParts {
         } else {
             (slot, 0.0)
         };
-        // The library picker is one of the tools here, in their sizes.
-        let room = ToolbarRoom::line(0.0, cell);
-        let least = super::view_header::line_tools_least(room);
+        let least = super::view_header::line_tools_least(ToolbarRoom::line(0.0, cell));
         let widths = |buttons| nav_line_widths(data, buttons, cells, cell, edge, false);
         let mut buttons = LineButtons::of(data);
         let short = |buttons| {
@@ -1809,7 +1821,46 @@ impl NavLineParts {
         // never is.
         let menu_first = if data.menu_at_end { 0.0 } else { cell };
         let lead_room = (line - tail - least).max(edge + menu_first);
-        let clipped = lead + name > lead_room;
+        let clipped_to = (lead + name > lead_room).then_some(lead_room);
+        Self {
+            cells,
+            cell,
+            edge,
+            buttons,
+            name,
+            lent,
+            clipped_to,
+            width: clipped_to.unwrap_or(lead + name) + tail,
+            line,
+        }
+    }
+
+    /// What is left of the line for the tools.
+    pub(crate) fn tools_width(&self) -> f32 {
+        (self.line - self.width).max(0.0)
+    }
+
+    /// The tools' room on the line, the name slot a search in use took
+    /// counted as lent.
+    pub(crate) fn room(&self) -> ToolbarRoom {
+        ToolbarRoom::line(self.tools_width(), line_inner_height()).lending(self.lent)
+    }
+}
+
+impl NavLineParts {
+    /// The parts drawn by `plan` from `data`.
+    pub(crate) fn new(data: &NavBarViewData, plan: LinePlan) -> Self {
+        let LinePlan {
+            cells,
+            cell,
+            edge,
+            buttons,
+            name,
+            clipped_to,
+            ..
+        } = plan;
+        // The library picker is one of the tools here, in their sizes.
+        let room = ToolbarRoom::line(0.0, cell);
 
         let menu = app_menu_button(data, iced::Size::new(cell, cell));
         let harbour = harbour_button(data, buttons.harbour, cells.place, cell);
@@ -1841,12 +1892,8 @@ impl NavLineParts {
             left: edge,
             ..iced::Padding::ZERO
         })
-        .width(if clipped {
-            Length::Fixed(lead_room)
-        } else {
-            Length::Shrink
-        })
-        .clip(clipped)
+        .width(clipped_to.map_or(Length::Shrink, Length::Fixed))
+        .clip(clipped_to.is_some())
         .height(Length::Fill)
         .align_y(Alignment::Center)
         .boxed();
@@ -1884,21 +1931,7 @@ impl NavLineParts {
         Self {
             lead: lead_row,
             tail: tail_row,
-            width: (lead + name).min(lead_room) + tail,
-            line,
-            lent,
         }
-    }
-
-    /// What is left of the line for the tools.
-    pub(crate) fn tools_width(&self) -> f32 {
-        (self.line - self.width).max(0.0)
-    }
-
-    /// The tools' room on the line, the name slot a search in use took
-    /// counted as lent.
-    pub(crate) fn room(&self) -> ToolbarRoom {
-        ToolbarRoom::line(self.tools_width(), line_inner_height()).lending(self.lent)
     }
 }
 

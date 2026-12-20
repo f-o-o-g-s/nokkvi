@@ -1807,6 +1807,7 @@ impl Nokkvi {
             similar_artists_modal: _,
             open_menu: _,
             menu_handed_over: _,
+            menu_from_more: _,
             nav_focus: _,
             nav_press_held: _,
             tab_drag_took_escape: _,
