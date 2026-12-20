@@ -289,6 +289,21 @@ impl Nokkvi {
         })
     }
 
+    /// Each page's `search_input_focused` from `focused`, the widget that holds
+    /// the keyboard after a left press. iced's text input takes the focus on a
+    /// click and gives it up to a press anywhere else without a message of
+    /// ours, and the flag is what [`Self::search_in_use`] reads: a search left
+    /// by a click on a row kept the line's name slot away and the queue's
+    /// playlist name cut short until the next `/` and Escape.
+    pub(crate) fn settle_search_focus(&mut self, focused: Option<&iced::widget::Id>) {
+        for &view in View::ALL {
+            if let Some(page) = self.view_page_mut(view) {
+                let id = iced::widget::Id::new(page.search_input_id());
+                page.common_mut().search_input_focused = focused == Some(&id);
+            }
+        }
+    }
+
     /// The form of the tabs on a line `width` wide drawn from `data`, from the
     /// form the line was last settled in ([`Self::settle_line_form`]): `view()`
     /// is pure, and the hysteresis needs the form before.

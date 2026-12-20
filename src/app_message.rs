@@ -2409,6 +2409,12 @@ pub enum Message {
     /// The pointer left the window: the player bar lifted over a cover
     /// (Over the Cover) is no longer under it.
     CursorLeftWindow,
+    /// The widget that holds the keyboard after a left press (`None`: none
+    /// with an id). iced's text input takes the focus on a click and gives it
+    /// up to a press anywhere else without a message of ours, so each page's
+    /// `search_input_focused` is set from this
+    /// (`Nokkvi::settle_search_focus`).
+    SearchFocusSettled(Option<iced::widget::Id>),
     /// The pointer moved while a widget held the moves (a slider or a seek
     /// handle dragging), which the cursor stream skips for the cross-pane
     /// drag: the player bar lifted over a cover notes where the pointer

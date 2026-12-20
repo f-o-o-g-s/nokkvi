@@ -1102,3 +1102,32 @@ fn the_owners_windows_take_their_forms() {
         );
     }
 }
+
+/// A press moves the keyboard into or out of a toolbar's search without a
+/// message of the page's (iced's text input takes a click, and gives the focus
+/// up to a press anywhere else), so the focus found after it is what each
+/// page's `search_input_focused` holds. A search typed and then left by a
+/// click on a row kept the line's name slot away, and the queue's playlist
+/// name cut short, until the next `/` and Escape.
+#[test]
+fn a_press_settles_which_search_holds_the_keyboard() {
+    let mut app = test_app();
+    // `/` in Albums and in the Queue, then a click on a row.
+    app.albums_page.common.search_input_focused = true;
+    app.queue_page.common.search_input_focused = true;
+    let _ = app.update(Message::SearchFocusSettled(None));
+    assert!(!app.search_in_use(View::Albums));
+    assert!(!app.search_in_use(View::Queue));
+
+    // A click into Albums' field: it holds the keyboard, no other does.
+    let albums = iced::widget::Id::new(crate::views::ALBUMS_SEARCH_ID);
+    let _ = app.update(Message::SearchFocusSettled(Some(albums)));
+    assert!(app.search_in_use(View::Albums));
+    assert!(!app.search_in_use(View::Queue));
+
+    // A query keeps its search in use, wherever the keyboard is.
+    app.queue_page.common.search_query = "biosph".into();
+    let _ = app.update(Message::SearchFocusSettled(None));
+    assert!(!app.search_in_use(View::Albums));
+    assert!(app.search_in_use(View::Queue));
+}

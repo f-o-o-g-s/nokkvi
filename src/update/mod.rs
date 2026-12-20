@@ -593,6 +593,10 @@ impl Nokkvi {
                 self.lifted_bar_pointer_left();
                 Task::none()
             }
+            Message::SearchFocusSettled(focused) => {
+                self.settle_search_focus(focused.as_ref());
+                Task::none()
+            }
             Message::CursorMovedCaptured(position) => {
                 self.lifted_bar_pointer_captured(position);
                 Task::none()
