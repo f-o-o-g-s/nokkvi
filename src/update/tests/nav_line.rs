@@ -744,8 +744,8 @@ fn laid_out_line(
 
     use crate::widgets::nav_bar::{NavLineParts, nav_line};
     let width = 1400.0;
-    let parts = NavLineParts::new(data, form);
-    let given = parts.tools_width(width);
+    let parts = NavLineParts::new(data, form, width);
+    let given = parts.tools_width();
     let tools = iced::widget::Space::new()
         .width(iced::Length::Fill)
         .height(iced::Length::Fill)
@@ -774,8 +774,8 @@ fn a_search_in_use_borrows_the_name_slot_and_says_so() {
     let at_rest = app.nav_bar_view_data(600.0);
     let mut searching = at_rest.clone();
     searching.search_in_use = true;
-    let rest = NavLineParts::new(&at_rest, LineForm::Icons).room(600.0);
-    let busy = NavLineParts::new(&searching, LineForm::Icons).room(600.0);
+    let rest = NavLineParts::new(&at_rest, LineForm::Icons, 600.0).room();
+    let busy = NavLineParts::new(&searching, LineForm::Icons, 600.0).room();
     assert!(
         busy.width > rest.width,
         "the search has the name slot's room"
@@ -783,7 +783,7 @@ fn a_search_in_use_borrows_the_name_slot_and_says_so() {
     assert!((busy.at_rest_width() - rest.width).abs() < 0.01);
     assert!(rest.lent.abs() < 0.01);
     // The labelled form has no name slot to lend.
-    let labels = NavLineParts::new(&searching, LineForm::Labels).room(1400.0);
+    let labels = NavLineParts::new(&searching, LineForm::Labels, 1400.0).room();
     assert!(labels.lent.abs() < 0.01);
 }
 
@@ -911,6 +911,94 @@ async fn a_line_of_any_width_lays_out() {
             assert_eq!(size.height, theme::nav_line_height(), "{view:?} {width}");
         }
     }
+}
+
+/// Below the tools' least room the bare line keeps the search: the library
+/// picker leaves first, then Harbour, then the tabs are clipped. The app menu
+/// stays at every width, at either end. A pane under ~330 px with the
+/// navigation docked on it once lost the whole toolbar, search included,
+/// while the picker and Harbour stayed.
+#[tokio::test]
+async fn a_bare_line_keeps_the_search_before_the_picker_and_harbour() {
+    use iced::Widget as _;
+    use nokkvi_data::types::player_settings::RoundedMode;
+
+    use crate::widgets::{
+        nav_bar::{NavLineParts, line_inner_height, nav_line},
+        view_header::{ToolbarRoom, line_tools_least},
+    };
+    let renderer = software_renderer().await;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let rounded = theme::rounded_mode();
+    let app = line_app(View::Albums, "");
+    let least = line_tools_least(ToolbarRoom::line(0.0, line_inner_height()));
+    for (mode, menu_at_end) in [RoundedMode::Off, RoundedMode::On]
+        .into_iter()
+        .flat_map(|mode| [(mode, false), (mode, true)])
+    {
+        theme::set_rounded_mode(mode);
+        let mut data = app.nav_bar_view_data(800.0);
+        data.library_count = 3;
+        data.active_library_count = 3;
+        data.show_library_picker = true;
+        data.show_harbour = true;
+        data.harbour_at_start = false;
+        data.menu_at_end = menu_at_end;
+        let menu = usize::from(menu_at_end);
+        let what = format!("{mode:?}, menu at end {menu_at_end}");
+        // What the tail holds, the tools' width and the navigation's, laid
+        // out at `width`.
+        let laid = |width: f32| {
+            let parts = NavLineParts::new(&data, LineForm::Bare, width);
+            let given = parts.tools_width();
+            let tools = iced::widget::Space::new()
+                .width(iced::Length::Fill)
+                .height(iced::Length::Fill)
+                .boxed();
+            let mut line = nav_line(parts, tools, crate::app_view::map_nav_bar_message);
+            let tree = mount(&renderer, &mut line, iced::Size::new(width, 100.0));
+            // container > column > ground > row > [lead, tools, tail]
+            let row = &tree.children[0].children[0].children[0];
+            let (lead, tools, tail) = (&row.children[0], &row.children[1], &row.children[2]);
+            let nav = lead.size.width + tail.size.width;
+            assert_eq!(
+                nav + tools.size.width,
+                width,
+                "{what} at {width}: the parts fill it"
+            );
+            assert_eq!(
+                tools.size.width, given,
+                "{what} at {width}: the tools are told"
+            );
+            (tail.children.len(), tools.size.width, nav)
+        };
+        // Wide: the rule, the picker, Harbour (and the menu).
+        assert_eq!(laid(800.0).0, 3 + menu, "{what}");
+        // Narrower than any pane: the app menu alone, which never goes.
+        let menu_alone = laid(60.0).2;
+        let mut seen = Vec::new();
+        for width in (160..=800).rev() {
+            let width = width as f32;
+            let (tail, tools, _) = laid(width);
+            let keeps = least.min(width - menu_alone);
+            assert!(
+                tools >= keeps - 0.01,
+                "{what} at {width}: the tools keep {keeps}, got {tools}"
+            );
+            if seen.last() != Some(&tail) {
+                seen.push(tail);
+            }
+        }
+        // The picker goes, then Harbour; the menu at the end never does.
+        let expected = if menu_at_end {
+            vec![4, 3, 2]
+        } else {
+            vec![3, 2, 0]
+        };
+        assert_eq!(seen, expected, "{what}");
+    }
+    theme::set_rounded_mode(rounded);
 }
 
 // ============================================================================
@@ -1058,7 +1146,7 @@ fn tab_places(
     use iced::Widget as _;
 
     use crate::widgets::nav_bar::{NavLineParts, nav_line};
-    let parts = NavLineParts::new(data, form);
+    let parts = NavLineParts::new(data, form, width);
     let tools = iced::widget::Space::new()
         .width(iced::Length::Fill)
         .height(iced::Length::Fill)

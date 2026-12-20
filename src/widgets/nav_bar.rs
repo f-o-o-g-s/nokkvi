@@ -1443,13 +1443,14 @@ fn library_trigger(data: &NavBarViewData, height: f32) -> Element<'static, NavBa
 }
 
 /// The Harbour longship under its right-click menu, `cell` square; `None`
-/// while the user hides it (a row drops a `None` child).
+/// while it is not drawn (`shows`; a row drops a `None` child).
 fn harbour_button(
     data: &NavBarViewData,
+    shows: bool,
     place: TabPlace,
     cell: f32,
 ) -> Option<Element<'static, NavBarMessage>> {
-    data.show_harbour.then(|| {
+    shows.then(|| {
         button_with_menu(
             NavButton::Harbour,
             harbour_nav_button(data.harbour_state(), place, cell),
@@ -1664,7 +1665,17 @@ pub(crate) fn line_needs(data: &NavBarViewData) -> LineNeeds {
 fn measure_line_needs(data: &NavBarViewData) -> LineNeeds {
     let (cell, edge) = line_cell_and_edge();
     let room = ToolbarRoom::line(0.0, cell);
-    let width = |form| nav_line_width(data, line_cells(form, data.at_bottom), cell, edge, true);
+    let width = |form| {
+        let LineWidths { lead, tail } = nav_line_widths(
+            data,
+            LineButtons::of(data),
+            line_cells(form, data.at_bottom),
+            cell,
+            edge,
+            true,
+        );
+        lead + tail
+    };
     LineNeeds {
         labels: (theme::nav_display_mode() != NavDisplayMode::IconsOnly)
             .then(|| width(LineForm::Labels) + super::view_header::line_tools_reserve(room)),
@@ -1709,6 +1720,31 @@ fn name_slot(data: &NavBarViewData, width: f32) -> Element<'static, NavBarMessag
     .boxed()
 }
 
+/// Which of the navigation's own buttons beside the tabs a line draws: the
+/// library picker and Harbour. A line too narrow for the tools' least room
+/// leaves out the picker, then Harbour (`NavLineParts::new`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LineButtons {
+    library: bool,
+    harbour: bool,
+}
+
+impl LineButtons {
+    /// Every button `data` shows.
+    fn of(data: &NavBarViewData) -> Self {
+        Self {
+            library: data.library_shows(),
+            harbour: data.show_harbour,
+        }
+    }
+
+    /// Whether anything follows the tools, closed off from them by a 1 px
+    /// rule: the picker, Harbour at the end, the app menu kept at the end.
+    fn tail_shows(self, data: &NavBarViewData) -> bool {
+        self.library || (self.harbour && !data.harbour_at_start) || data.menu_at_end
+    }
+}
+
 /// The navigation's share of the line it has in common with a list's toolbar
 /// (One Strip): what goes before the tools and what goes after them.
 pub(crate) struct NavLineParts {
@@ -1720,22 +1756,63 @@ pub(crate) struct NavLineParts {
     tail: Element<'static, NavBarMessage>,
     /// The width the two take together.
     width: f32,
+    /// The width of the line they are drawn on.
+    line: f32,
     /// The name slot's width while a search in use has it.
     lent: f32,
 }
 
 impl NavLineParts {
-    /// The parts with the tabs in `form`. A search in use in the toolbar
-    /// (`data.search_in_use`) takes the name slot's room.
-    pub(crate) fn new(data: &NavBarViewData, form: LineForm) -> Self {
+    /// The parts with the tabs in `form` on a line `line` wide. A search in
+    /// use in the toolbar (`data.search_in_use`) takes the name slot's room.
+    ///
+    /// The tools keep their least room ([`line_tools_least`]), so their
+    /// search never goes: on a line too narrow for it (a pane under ~330 px
+    /// with the navigation docked on it, in the bare form) the library picker
+    /// leaves, then Harbour, and then the tabs are clipped. The app menu stays
+    /// at every width.
+    ///
+    /// [`line_tools_least`]: super::view_header::line_tools_least
+    pub(crate) fn new(data: &NavBarViewData, form: LineForm, line: f32) -> Self {
         let cells = line_cells(form, data.at_bottom);
         // The buttons are as tall as the line inside its hairline, and square:
         // the first one's glyph is as far from the window's edge as from the
         // line's.
         let (cell, edge) = line_cell_and_edge();
 
+        let slot = match form {
+            LineForm::Icons => name_slot_width(),
+            LineForm::Labels | LineForm::Bare => 0.0,
+        };
+        let (name, lent) = if data.search_in_use {
+            (0.0, slot)
+        } else {
+            (slot, 0.0)
+        };
+        // The library picker is one of the tools here, in their sizes.
+        let room = ToolbarRoom::line(0.0, cell);
+        let least = super::view_header::line_tools_least(room);
+        let widths = |buttons| nav_line_widths(data, buttons, cells, cell, edge, false);
+        let mut buttons = LineButtons::of(data);
+        let short = |buttons| {
+            let LineWidths { lead, tail } = widths(buttons);
+            line - lead - name - tail < least
+        };
+        if short(buttons) {
+            buttons.library = false;
+            if short(buttons) {
+                buttons.harbour = false;
+            }
+        }
+        let LineWidths { lead, tail } = widths(buttons);
+        // The tabs are clipped last, at the tools' least room; the app menu
+        // never is.
+        let menu_first = if data.menu_at_end { 0.0 } else { cell };
+        let lead_room = (line - tail - least).max(edge + menu_first);
+        let clipped = lead + name > lead_room;
+
         let menu = app_menu_button(data, iced::Size::new(cell, cell));
-        let harbour = harbour_button(data, cells.place, cell);
+        let harbour = harbour_button(data, buttons.harbour, cells.place, cell);
         let (start_menu, end_menu) = if data.menu_at_end {
             (None, Some(menu))
         } else {
@@ -1747,16 +1824,7 @@ impl NavLineParts {
             (None, harbour)
         };
 
-        let slot = match form {
-            LineForm::Icons => name_slot_width(),
-            LineForm::Labels | LineForm::Bare => 0.0,
-        };
-        let (name, lent) = if data.search_in_use {
-            (0.0, slot)
-        } else {
-            (slot, 0.0)
-        };
-        let lead = with_tabs(
+        let lead_row = with_tabs(
             row![
                 iced::widget::Row::<Element<'static, NavBarMessage>>::new()
                     .extend(start_menu)
@@ -1773,14 +1841,17 @@ impl NavLineParts {
             left: edge,
             ..iced::Padding::ZERO
         })
+        .width(if clipped {
+            Length::Fixed(lead_room)
+        } else {
+            Length::Shrink
+        })
+        .clip(clipped)
         .height(Length::Fill)
         .align_y(Alignment::Center)
         .boxed();
 
-        let closes = data.library_shows() || end_harbour.is_some() || end_menu.is_some();
-        // The library picker is one of the tools here, in their sizes.
-        let room = ToolbarRoom::line(0.0, cell);
-        let library = data.library_shows().then(|| {
+        let library = buttons.library.then(|| {
             super::library_filter_trigger::line_library_trigger(
                 data.library_count,
                 data.active_library_count,
@@ -1797,8 +1868,8 @@ impl NavLineParts {
                     .boxed()
             })
         });
-        let tail = iced::widget::Row::<Element<'static, NavBarMessage>>::new()
-            .extend(closes.then(|| cell_divider(room)))
+        let tail_row = iced::widget::Row::<Element<'static, NavBarMessage>>::new()
+            .extend(buttons.tail_shows(data).then(|| cell_divider(room)))
             .extend(library.flatten())
             .extend(end_harbour)
             .extend(end_menu)
@@ -1811,22 +1882,23 @@ impl NavLineParts {
             .boxed();
 
         Self {
-            lead,
-            tail,
-            width: nav_line_width(data, cells, cell, edge, false) + name,
+            lead: lead_row,
+            tail: tail_row,
+            width: (lead + name).min(lead_room) + tail,
+            line,
             lent,
         }
     }
 
-    /// What is left of a line `width` wide for the tools.
-    pub(crate) fn tools_width(&self, width: f32) -> f32 {
-        (width - self.width).max(0.0)
+    /// What is left of the line for the tools.
+    pub(crate) fn tools_width(&self) -> f32 {
+        (self.line - self.width).max(0.0)
     }
 
-    /// The tools' room on a line `width` wide, the name slot a search in use
-    /// took counted as lent.
-    pub(crate) fn room(&self, width: f32) -> ToolbarRoom {
-        ToolbarRoom::line(self.tools_width(width), line_inner_height()).lending(self.lent)
+    /// The tools' room on the line, the name slot a search in use took
+    /// counted as lent.
+    pub(crate) fn room(&self) -> ToolbarRoom {
+        ToolbarRoom::line(self.tools_width(), line_inner_height()).lending(self.lent)
     }
 }
 
@@ -1835,17 +1907,27 @@ pub(crate) fn line_inner_height() -> f32 {
     theme::nav_line_height() - 1.0
 }
 
-/// The width of both [`NavLineParts`] but the name slot, from the same numbers
-/// they are built with (a test lays them out and compares). `fixed` counts
-/// what the form is planned by: no Settings or Editing cell, and the library
-/// picker at its widest.
-fn nav_line_width(
+/// The widths of the two [`NavLineParts`] but the name slot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LineWidths {
+    /// The app menu, Harbour and the tabs before the tools.
+    lead: f32,
+    /// The rule, the picker, Harbour and the app menu after them.
+    tail: f32,
+}
+
+/// The widths of both [`NavLineParts`] but the name slot, with `buttons`
+/// drawn, from the same numbers they are built with (a test lays them out and
+/// compares). `fixed` counts what the form is planned by: no Settings or
+/// Editing cell, and the library picker at its widest.
+fn nav_line_widths(
     data: &NavBarViewData,
+    buttons: LineButtons,
     cells: TabCells,
     cell: f32,
     edge: f32,
     fixed: bool,
-) -> f32 {
+) -> LineWidths {
     let gaps = if theme::is_rounded_mode() {
         2.0 * NAV_TRAY_GAP
     } else {
@@ -1871,7 +1953,7 @@ fn nav_line_width(
     .filter(|(shows, _)| *shows)
     .map(|(_, label)| tab(label))
     .sum::<f32>();
-    let library = if data.library_shows() {
+    let library = if buttons.library {
         // Planned at its widest: the filtered look's `N/M`.
         let active = if fixed {
             1.min(data.library_count)
@@ -1886,17 +1968,25 @@ fn nav_line_width(
     } else {
         0.0
     };
-    let harbour = if data.show_harbour { cell } else { 0.0 };
-    let tail_shows =
-        data.library_shows() || (data.show_harbour && !data.harbour_at_start) || data.menu_at_end;
-    2.0 * edge
-        + cell
-        + harbour
-        + tabs
-        + between
-        + indicators
-        + library
-        + f32::from(u8::from(tail_shows))
+    let harbour = if buttons.harbour { cell } else { 0.0 };
+    let (lead_harbour, tail_harbour) = if data.harbour_at_start {
+        (harbour, 0.0)
+    } else {
+        (0.0, harbour)
+    };
+    let (lead_menu, tail_menu) = if data.menu_at_end {
+        (0.0, cell)
+    } else {
+        (cell, 0.0)
+    };
+    LineWidths {
+        lead: edge + lead_menu + lead_harbour + tabs + between + indicators,
+        tail: f32::from(u8::from(buttons.tail_shows(data)))
+            + library
+            + tail_harbour
+            + tail_menu
+            + edge,
+    }
 }
 
 /// The line itself: the navigation's parts around `tools`, on the bar's ground
@@ -2019,7 +2109,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
     // The Harbour longship: at the bar's right end, where the Fill in
     // `left_section` (or the center track-info) pushes it, or in the
     // cluster at the left end (`harbour_at_start`).
-    let harbour_button = harbour_button(&data, place, cluster_pill_h);
+    let harbour_button = harbour_button(&data, data.show_harbour, place, cluster_pill_h);
 
     // Each of the two buttons sits at one end of the bar. At the left end
     // they lead the cluster (the app menu outermost); at the right end they

@@ -3079,8 +3079,8 @@ impl Nokkvi {
         use widgets::nav_bar::{NavLineParts, nav_line};
 
         let data = self.nav_bar_view_data(width);
-        let parts = NavLineParts::new(&data, self.line_form_at(&data, width));
-        let room = parts.room(width);
+        let parts = NavLineParts::new(&data, self.line_form_at(&data, width), width);
+        let room = parts.room();
         let tools = match line {
             NavLine::Shared(view) => self.page_toolbar(view, room).map(|tools| {
                 // Keyed by the view: another tab's toolbar is another toolbar,
