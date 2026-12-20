@@ -540,7 +540,7 @@ impl QueuePage {
 
                 use crate::widgets::view_header::{
                     HeaderAction, HeaderIdentity, ICON_CELL_WIDTH, SORT_CELL_MIN_WIDTH,
-                    count_label, line_search_growth, strip_widths, strip_widths_beside,
+                    count_label, line_folds, line_search_growth, strip_widths, strip_widths_beside,
                 };
 
                 let accent = crate::theme::accent();
@@ -588,7 +588,11 @@ impl QueuePage {
                     let room = band - cell_chrome - widths.cells;
                     let name = playlist_name_width(&ctx.name);
                     let open = data.base.room.open_stretch();
-                    let at_rest = compact_name_fit(room, &widths, name, open);
+                    // A line folded into "more" has lost the name before
+                    // its tools (the name goes first), so the room the fold
+                    // frees never brings it back.
+                    let at_rest = compact_name_fit(room, &widths, name, open)
+                        .filter(|_| !line_folds(&header_config, cell_chrome));
                     IdentityFit {
                         name_w: if data.base.search_in_use {
                             searching_name_fit(
