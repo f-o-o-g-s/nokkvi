@@ -241,9 +241,12 @@ impl<'a, Message: Clone + 'a> HeaderMenu<'a, Message> {
     }
 
     /// The icon button that opens it, `cell` in size: the menu hangs from the
-    /// cell's lower edge.
+    /// cell's lower edge. A tooltip that hangs below the cell (on the line the
+    /// toolbar shares with the tabs) is left out while the menu is open: the
+    /// menu covered all of it but its end.
     pub(crate) fn button(self, cell: IconCell) -> CheckboxDropdown<'a, usize, Message> {
-        let trigger = trigger_button(self.icon, self.label, cell);
+        let tip = trigger_has_tip(cell, self.open_at.is_some());
+        let trigger = trigger_button(self.icon, self.label, cell, tip);
         self.under(trigger)
     }
 
@@ -436,7 +439,7 @@ where
     Message: Clone + 'a,
 {
     checkbox_dropdown(
-        trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full()),
+        trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full(), true),
         items,
         on_toggle,
         move |rect| match rect {
@@ -456,10 +459,17 @@ where
 /// rounded-mode toggle: the view header itself stays flat in both modes,
 /// so its embedded trigger must too. No `on_press` here —
 /// `CheckboxDropdown`'s widget impl intercepts the left-click itself.
+/// Whether a menu button in `cell` shows its tooltip: not while its menu is
+/// `open` under a tooltip that hangs below the button, where the menu covers it.
+fn trigger_has_tip(cell: IconCell, open: bool) -> bool {
+    !(cell.tip_below && open)
+}
+
 fn trigger_button<'a, Message: 'a>(
     icon_path: &'static str,
     tooltip_text: &'static str,
     cell: IconCell,
+    tip: bool,
 ) -> Element<'a, Message> {
     let icon = crate::embedded_svg::svg_widget(icon_path)
         .width(Length::Fixed(cell.icon))
@@ -475,6 +485,9 @@ fn trigger_button<'a, Message: 'a>(
         .align_y(iced::Alignment::Center);
 
     let with_hover = super::hover_overlay::HoverOverlay::new(chassis).border_radius(0.0.into());
+    if !tip {
+        return with_hover.boxed();
+    }
 
     tooltip(
         with_hover,
@@ -1275,6 +1288,20 @@ impl<Message> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOverlay<'
 mod tests {
     use super::*;
 
+    /// On the line the toolbar shares with the tabs a menu button's tooltip
+    /// hangs below it, where its open menu covered all of it but its end. A
+    /// page's own toolbar keeps it (above the button, clear of the menu).
+    #[test]
+    fn an_open_menu_drops_the_tooltip_it_would_cover() {
+        use crate::widgets::view_header::ToolbarRoom;
+        let line = ToolbarRoom::line(600.0, 38.0).icon_cell();
+        let page = ToolbarRoom::header(600.0, false).icon_cell();
+        assert!(trigger_has_tip(line, false));
+        assert!(!trigger_has_tip(line, true));
+        assert!(trigger_has_tip(page, false));
+        assert!(trigger_has_tip(page, true));
+    }
+
     /// Placeholder message used by the smoke tests below. Mirrors the shape a
     /// real call site (e.g. the library-filter popover) would use: one Toggle
     /// arm for item presses and one OpenChange arm for trigger / outside-click
@@ -1356,7 +1383,7 @@ mod tests {
             (2, "Duration", true),
         ];
         let _el: Element<'_, String> = checkbox_dropdown(
-            trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full()),
+            trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full(), true),
             items,
             |key: usize| format!("toggle-{key}"),
             |bounds| match bounds {
@@ -1374,7 +1401,7 @@ mod tests {
         // Edge case: empty items vector is a valid input (overlay just won't
         // render anything when opened).
         let _el: Element<'_, String> = checkbox_dropdown(
-            trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full()),
+            trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full(), true),
             Vec::<(usize, &'static str, bool)>::new(),
             |key: usize| format!("toggle-{key}"),
             |_| "noop".to_string(),
