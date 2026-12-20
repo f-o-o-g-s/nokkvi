@@ -109,6 +109,32 @@ impl<'a, Message> HeaderButton<'a, Message> {
         }
     }
 
+    /// The button's row in the "more" menu: its face, but the sort row says
+    /// what a click does, with the arrow it gives the list.
+    fn row_face(&self, sort_ascending: bool) -> ButtonFace<'a> {
+        match self {
+            Self::SortToggle(_) => ButtonFace {
+                icon: if sort_ascending {
+                    "assets/icons/arrow-down.svg"
+                } else {
+                    "assets/icons/arrow-up.svg"
+                },
+                label: if sort_ascending {
+                    "Sort Descending"
+                } else {
+                    "Sort Ascending"
+                },
+                detail: None,
+            },
+            Self::Refresh(_)
+            | Self::CenterOnPlaying(_)
+            | Self::Add(..)
+            | Self::Trawl(_)
+            | Self::DefaultPlaylist(..)
+            | Self::Menu(_) => self.face(sort_ascending),
+        }
+    }
+
     /// Whether the Count strip shows its icon as a hint. The sort is already
     /// there as the `↓` text, and the pin and the menu buttons are left out to
     /// keep the strip short.
@@ -1591,7 +1617,7 @@ fn more_cell<'a, Message: Clone + 'a>(
     let mut rows = Vec::with_capacity(buttons.len());
     let mut menus = Vec::new();
     for button in buttons {
-        let face = button.face(sort_ascending);
+        let face = button.row_face(sort_ascending);
         let message = match button {
             HeaderButton::SortToggle(message)
             | HeaderButton::Refresh(message)
@@ -2025,6 +2051,32 @@ mod tests {
             |menu| format!("{menu:?}"),
             None,
         )
+    }
+
+    /// The button shows the sort's direction now; its row in the "more"
+    /// menu says what a click does, with the arrow the list will get
+    /// ("Sort: Descending" in a menu read as a state).
+    #[test]
+    fn the_more_menus_sort_row_names_what_a_click_does() {
+        let m = || "press".to_string();
+        let row = |ascending| {
+            let face = HeaderButton::SortToggle(m()).row_face(ascending);
+            (face.icon, face.label)
+        };
+        assert_eq!(row(false), ("assets/icons/arrow-up.svg", "Sort Ascending"));
+        assert_eq!(
+            row(true),
+            ("assets/icons/arrow-down.svg", "Sort Descending")
+        );
+        // Every other row is the button's own face.
+        for button in [
+            HeaderButton::Refresh(m()),
+            HeaderButton::CenterOnPlaying(m()),
+            HeaderButton::Trawl(m()),
+            HeaderButton::DefaultPlaylist("Workout", m()),
+        ] {
+            assert_eq!(button.row_face(true), button.face(true));
+        }
     }
 
     /// Everything a list of the toolbar's buttons shows is in the button:
