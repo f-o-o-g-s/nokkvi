@@ -10,25 +10,41 @@
 //! "observable state mutations" rule.
 //!
 //! Note on parallelism: `artwork_vertical_height_pct` is a process-wide
-//! static atomic. The two tests below write distinct values to it and
-//! immediately read them back; a `Mutex` serializes them so an
-//! interleaved write from a sibling test cannot pollute the assertion.
-
-use std::sync::Mutex;
+//! static atomic, read by every test that lays out a stacked cover. The two
+//! tests below hold the crate-wide `THEME_MODE_LOCK` while they write it and
+//! put it back after, so no other family sees their values.
 
 use crate::{
     app_message::Message, test_helpers::test_app, views::AlbumsMessage,
     widgets::artwork_split_handle::DragEvent,
 };
 
-/// Serializes tests that read+write the `artwork_vertical_height_pct`
-/// static atomic so they don't observe each other's stores under
-/// `cargo test`'s default parallel runner.
-static ATOMIC_GUARD: Mutex<()> = Mutex::new(());
+/// The lock every test family that writes the theme atomics holds, with the
+/// stacked cover's share put back when it is let go.
+struct ShareGuard {
+    _lock: parking_lot::MutexGuard<'static, ()>,
+    saved: f32,
+}
+
+impl ShareGuard {
+    fn take() -> Self {
+        let lock = crate::theme::THEME_MODE_LOCK.lock();
+        Self {
+            _lock: lock,
+            saved: crate::theme::artwork_vertical_height_pct(),
+        }
+    }
+}
+
+impl Drop for ShareGuard {
+    fn drop(&mut self) {
+        crate::theme::set_artwork_vertical_height_pct(self.saved);
+    }
+}
 
 #[test]
 fn vertical_drag_change_updates_atomic() {
-    let _guard = ATOMIC_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = ShareGuard::take();
     let mut app = test_app();
 
     let _task = app.update(Message::Albums(AlbumsMessage::ArtworkColumnVerticalDrag(
@@ -44,7 +60,7 @@ fn vertical_drag_change_updates_atomic() {
 
 #[test]
 fn vertical_drag_commit_updates_atomic() {
-    let _guard = ATOMIC_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = ShareGuard::take();
     let mut app = test_app();
 
     let _task = app.update(Message::Albums(AlbumsMessage::ArtworkColumnVerticalDrag(
