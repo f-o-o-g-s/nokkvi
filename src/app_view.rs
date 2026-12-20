@@ -3090,15 +3090,19 @@ impl Nokkvi {
                     .width(Length::Fill)
                     .height(Length::Fill);
                 // A press on the tools is a press in the list's pane, which
-                // the row or button under it finds the keyboard in.
-                match self.grid_line_pane(self.layout.editing) {
-                    Some(pane) if self.layout_active() => widgets::press_first::PressFirst::new(
-                        tools,
-                        Message::Layout(crate::app_message::LayoutMessage::PaneClicked(pane)),
-                    )
-                    .boxed(),
-                    Some(_) | None => tools.boxed(),
-                }
+                // the row or button under it finds the keyboard in. The
+                // wrapper stays while the panes give way to the one view, or
+                // the search in the tools would be built anew.
+                let pane = self
+                    .grid_line_pane(self.layout.editing)
+                    .filter(|_| self.layout_active());
+                widgets::press_first::PressFirst::maybe(
+                    tools,
+                    pane.map(|pane| {
+                        Message::Layout(crate::app_message::LayoutMessage::PaneClicked(pane))
+                    }),
+                )
+                .boxed()
             }),
             NavLine::Held | NavLine::TwoStrips => None,
         };

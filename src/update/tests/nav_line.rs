@@ -1062,6 +1062,65 @@ fn a_more_menu_closes_when_an_outside_event_unfolds_the_line() {
     }
 }
 
+/// The text input's node under `tree`, by its widget tag.
+fn text_input_node(
+    tree: &mut iced::advanced::widget::Tree,
+    tag: iced::advanced::widget::tree::Tag,
+) -> Option<&mut iced::advanced::widget::Tree> {
+    if tree.tag == tag {
+        return Some(tree);
+    }
+    tree.children
+        .iter_mut()
+        .find_map(|child| text_input_node(child, tag))
+}
+
+/// A search typed on the line keeps the keyboard when the panes give way to
+/// the one view (a window too small for them) and come back: the line keeps
+/// its place on the window's edge, so nothing moves the search, and its
+/// widget tree keeps its shape. The press that focuses the list's pane is
+/// wrapped round the tools only while the panes are drawn, and the wrapper
+/// coming and going rebuilt the field (seen live at 568 px: the letters
+/// typed after the flip went nowhere).
+#[test]
+fn a_search_on_the_line_survives_the_panes_giving_way() {
+    use iced::advanced::widget::{Tree, tree::State};
+    struct Kept;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let tag = Tree::new::<Message, iced::Theme, iced::Renderer>(&iced::widget::text_input::<
+        Message,
+        iced::Theme,
+    >("", ""))
+    .tag;
+    let mut app = line_app_at(View::Queue, OWNER_NARROW, 568.0, 1406.0);
+    assert!(app.layout_active(), "the panes are drawn");
+    expect_line(&app, NavLine::Shared(View::Queue), "the panes");
+    let width = app.nav_bar_width();
+    let mut line = app.one_strip(app.nav_line(), width);
+    let mut tree = Tree::new(&line);
+    tree.diff(&mut line);
+    drop(line);
+    text_input_node(&mut tree, tag)
+        .expect("the line's search")
+        .state = State::new(Kept);
+    for (height, panes) in [(260.0, false), (1406.0, true)] {
+        let _ = app.handle_window_resized(568.0, height);
+        let _ = app.settle_pane_layout();
+        assert_eq!(app.layout_active(), panes, "{height}");
+        expect_line(&app, NavLine::Shared(View::Queue), &format!("{height}"));
+        let mut next = app.one_strip(app.nav_line(), app.nav_bar_width());
+        tree.diff(&mut next);
+        assert!(
+            matches!(
+                &text_input_node(&mut tree, tag).expect("the line's search").state,
+                State::Some(state) if state.is::<Kept>()
+            ),
+            "at {height} px the line's search was built anew"
+        );
+    }
+}
+
 // ============================================================================
 // The narrow forms
 // ============================================================================

@@ -20,11 +20,18 @@ use iced::{
 /// See the module docs.
 pub(crate) struct PressFirst<W, Message> {
     content: W,
-    on_press: Message,
+    on_press: Option<Message>,
 }
 
 impl<W, Message> PressFirst<W, Message> {
     pub(crate) fn new(content: W, on_press: Message) -> Self {
+        Self::maybe(content, Some(on_press))
+    }
+
+    /// One that publishes only while `on_press` is `Some`: a wrapper that is
+    /// always there keeps its child's widget tree (a focused text field in
+    /// it) when the press comes and goes.
+    pub(crate) fn maybe(content: W, on_press: Option<Message>) -> Self {
         Self { content, on_press }
     }
 }
@@ -74,10 +81,11 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_)))
+        if let Some(on_press) = &self.on_press
+            && matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_)))
             && cursor.is_over(layout.bounds())
         {
-            shell.publish(self.on_press.clone());
+            shell.publish(on_press.clone());
         }
         self.content.update(
             &mut tree.children[0],
