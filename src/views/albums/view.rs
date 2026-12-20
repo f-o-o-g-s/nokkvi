@@ -114,12 +114,17 @@ impl AlbumsPage {
     }
 
     /// Build the view
+    ///
+    /// `toolbar` is `None` while something outside the page draws it
+    /// (`header_on_line` in its chrome): the header's slot is then empty.
     pub fn view<'a>(
         &'a self,
         data: AlbumsViewData<'a>,
-        toolbar: ToolbarData,
+        toolbar: Option<ToolbarData>,
     ) -> Element<'a, AlbumsMessage> {
-        let header = self.toolbar(&toolbar);
+        let header = toolbar.map_or_else(widgets::view_header::header_left_out, |data| {
+            self.toolbar(&data)
+        });
 
         // Compose with the tri-state "select all" header bar when the
         // multi-select column is on. Tri-state derives from the current

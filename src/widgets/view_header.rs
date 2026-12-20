@@ -372,6 +372,17 @@ pub(crate) fn view_header<
     view_header_with_identity(config, None)
 }
 
+/// What a page draws in its header's place while its toolbar is on a line
+/// outside the page: nothing, in the header's own slot, so the select-all bar
+/// and the list under it keep their places in the widget tree (and their
+/// state) when the toolbar moves.
+pub(crate) fn header_left_out<'a, Message: 'a>() -> Element<'a, Message> {
+    iced::widget::Space::new()
+        .width(Length::Fill)
+        .height(Length::Fixed(0.0))
+        .boxed()
+}
+
 /// [`view_header`] with an optional [`HeaderIdentity`] merged into the bar.
 pub(crate) fn view_header_with_identity<
     'a,

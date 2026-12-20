@@ -319,9 +319,11 @@ impl RadiosPage {
     pub fn view<'a>(
         &'a self,
         data: RadiosViewData<'a>,
-        toolbar: ToolbarData,
+        toolbar: Option<ToolbarData>,
     ) -> Element<'a, RadiosMessage> {
-        let header = self.toolbar(&toolbar);
+        let header = toolbar.map_or_else(widgets::view_header::header_left_out, |data| {
+            self.toolbar(&data)
+        });
 
         use crate::widgets::slot_list::{
             SLOT_LIST_SLOT_PADDING, SlotListConfig, SlotTextColumn, slot_list_text_column,

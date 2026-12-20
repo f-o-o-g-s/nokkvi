@@ -558,7 +558,8 @@ pub(crate) fn press<M>(
     }
 }
 
-fn mount<M>(
+/// `element`'s widget tree, laid out in at most `max`.
+pub(crate) fn mount<M>(
     renderer: &iced::Renderer,
     element: &mut iced::Element<'_, M>,
     max: iced::Size,

@@ -1463,6 +1463,13 @@ async fn queue_perf_probe() {
         eprintln!(
             "[queue_perf_probe] {label:<14} {per_build:>12.2?} per build ({shown} rows shown)"
         );
+        // The whole page: its rows, its toolbar and the total it shows.
+        let start = std::time::Instant::now();
+        for _ in 0..EVENTS {
+            std::hint::black_box(app.page_content(crate::View::Queue, ArtworkBleed::NONE));
+        }
+        let per_page = start.elapsed() / EVENTS;
+        eprintln!("[queue_perf_probe] {label:<14} {per_page:>12.2?} per page");
     }
 
     let _ = std::fs::remove_file(db_path);
@@ -1521,7 +1528,11 @@ fn build_queue_view_data_matches_settings_and_counts() {
         vd.stable_viewport,
         "stable_viewport must wire from settings.stable_viewport"
     );
-    let toolbar = app.queue_toolbar_data(vd.chrome.header_room(), &vd.queue_songs, &vd.chrome);
+    let toolbar = app.queue_toolbar_data(
+        vd.chrome.header_room().expect("the queue draws its header"),
+        &vd.queue_songs,
+        &vd.chrome,
+    );
     assert_eq!(
         toolbar.default_playlist_name, None,
         "the default playlist's pin must wire from settings.queue_show_default_playlist"

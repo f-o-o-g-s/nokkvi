@@ -1726,14 +1726,21 @@ pub(crate) fn compose_header_with_select<'a, Message: Clone + 'a>(
         .boxed()
 }
 
-/// Chrome height with optional select-header bar. Each view consults this
-/// instead of [`chrome_height_with_header`] when its select column may be
-/// active, so slot-count math accounts for the extra 24 px above the slots.
+/// Chrome height of a list page: its view header, unless its toolbar is drawn
+/// on a line outside the page (`header_on_line`), and the optional select-all
+/// bar. Each page consults this instead of [`chrome_height_with_header`], so
+/// slot-count math accounts for what is above the slots.
 pub(crate) fn chrome_height_with_select_header(
     collapsed_header: bool,
+    header_on_line: bool,
     select_header_visible: bool,
 ) -> f32 {
-    chrome_height_with_header(collapsed_header)
+    let header = if header_on_line {
+        chrome_height_without_view_header()
+    } else {
+        chrome_height_with_header(collapsed_header)
+    };
+    header
         + if select_header_visible {
             SELECT_HEADER_HEIGHT
         } else {
@@ -1758,6 +1765,9 @@ pub struct SlotListChrome {
     /// Auto-hide collapse state, with an open header menu holding the header
     /// expanded. Always `false` for pages whose header never collapses.
     pub toolbar_collapsed: bool,
+    /// Whether the page leaves its header out because its toolbar is drawn on
+    /// a line outside it. Never for a page in the browsing panel.
+    pub header_on_line: bool,
     /// Whether the multi-select column's select-all bar is showing.
     pub select_visible: bool,
     /// Whether that pane is one of a custom layout's (`PaneBox::in_pane`):
@@ -1780,7 +1790,11 @@ impl SlotListChrome {
     /// `BaseSlotListLayoutConfig.slot_list_chrome`. A new bar stacked above a
     /// library page's list is counted here.
     pub(crate) fn height(&self) -> f32 {
-        chrome_height_with_select_header(self.toolbar_collapsed, self.select_visible)
+        chrome_height_with_select_header(
+            self.toolbar_collapsed,
+            self.header_on_line,
+            self.select_visible,
+        )
     }
 
     /// The chrome plus the artwork stacked above the list at this pane size:
@@ -1822,9 +1836,9 @@ impl SlotListChrome {
         })
     }
 
-    /// The room of the page's own header.
-    pub(crate) fn header_room(&self) -> super::view_header::ToolbarRoom {
-        super::view_header::ToolbarRoom::header(self.list_width())
+    /// The room of the page's own header; `None` while the page leaves it out.
+    pub(crate) fn header_room(&self) -> Option<super::view_header::ToolbarRoom> {
+        (!self.header_on_line).then(|| super::view_header::ToolbarRoom::header(self.list_width()))
     }
 
     /// The slot count the page renders for these inputs.

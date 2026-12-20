@@ -2732,6 +2732,8 @@ impl Nokkvi {
                 .map(|ctx| ctx.comment.as_str()),
             // The detail block renders only under the revealed toolbar.
             strip_expanded: self.queue_page.playlist_strip_expanded && !toolbar_collapsed,
+            // As `library_page_chrome`'s.
+            header_on_line: false,
             select_visible: self.queue_page.column_visibility.select,
             // Only where the queue fills the content area: in a pane
             // beside other panes it is the list alone.
@@ -2862,6 +2864,8 @@ impl Nokkvi {
             // pane follows the keyboard, which the queue beside it has).
             show_artwork: in_browsing_pane || !self.artwork_pane_on_screen(),
             toolbar_collapsed: self.library_toolbar_collapsed(page),
+            // Nothing draws a page's toolbar outside it yet (One Strip will).
+            header_on_line: false,
             select_visible,
         }
     }
@@ -3273,11 +3277,13 @@ impl Nokkvi {
                 }
                 _ => {
                     let queue_view_data = self.build_queue_view_data(ArtworkBleed::NONE);
-                    let toolbar = self.queue_toolbar_data(
-                        queue_view_data.chrome.header_room(),
-                        &queue_view_data.queue_songs,
-                        &queue_view_data.chrome,
-                    );
+                    let toolbar = queue_view_data.chrome.header_room().map(|room| {
+                        self.queue_toolbar_data(
+                            room,
+                            &queue_view_data.queue_songs,
+                            &queue_view_data.chrome,
+                        )
+                    });
                     self.queue_page
                         .view(queue_view_data, toolbar)
                         .map(Message::Queue)
@@ -3347,10 +3353,14 @@ impl Nokkvi {
                         // (click to highlight, not play); `in_browsing_panel =
                         // true` suppresses the "Center on Playing" header button.
                         let view_data = self.build_albums_view_data(true, ArtworkBleed::NONE);
-                        let toolbar = views::ToolbarData {
-                            in_browsing_panel: true,
-                            ..self.albums_toolbar_data(view_data.chrome.header_room())
-                        };
+                        let toolbar =
+                            view_data
+                                .chrome
+                                .header_room()
+                                .map(|room| views::ToolbarData {
+                                    in_browsing_panel: true,
+                                    ..self.albums_toolbar_data(room)
+                                });
                         self.albums_page
                             .view(view_data, toolbar)
                             .map(Message::Albums)
@@ -3358,10 +3368,14 @@ impl Nokkvi {
                     }
                     views::BrowsingView::Songs => {
                         let view_data = self.build_songs_view_data(true, ArtworkBleed::NONE);
-                        let toolbar = views::ToolbarData {
-                            in_browsing_panel: true,
-                            ..self.songs_toolbar_data(view_data.chrome.header_room())
-                        };
+                        let toolbar =
+                            view_data
+                                .chrome
+                                .header_room()
+                                .map(|room| views::ToolbarData {
+                                    in_browsing_panel: true,
+                                    ..self.songs_toolbar_data(room)
+                                });
                         self.songs_page
                             .view(view_data, toolbar)
                             .map(Message::Songs)
@@ -3369,10 +3383,14 @@ impl Nokkvi {
                     }
                     views::BrowsingView::Artists => {
                         let view_data = self.build_artists_view_data(true, ArtworkBleed::NONE);
-                        let toolbar = views::ToolbarData {
-                            in_browsing_panel: true,
-                            ..self.artists_toolbar_data(view_data.chrome.header_room())
-                        };
+                        let toolbar =
+                            view_data
+                                .chrome
+                                .header_room()
+                                .map(|room| views::ToolbarData {
+                                    in_browsing_panel: true,
+                                    ..self.artists_toolbar_data(room)
+                                });
                         self.artists_page
                             .view(view_data, toolbar)
                             .map(Message::Artists)
@@ -3380,10 +3398,14 @@ impl Nokkvi {
                     }
                     views::BrowsingView::Genres => {
                         let view_data = self.build_genres_view_data(true, ArtworkBleed::NONE);
-                        let toolbar = views::ToolbarData {
-                            in_browsing_panel: true,
-                            ..self.genres_toolbar_data(view_data.chrome.header_room())
-                        };
+                        let toolbar =
+                            view_data
+                                .chrome
+                                .header_room()
+                                .map(|room| views::ToolbarData {
+                                    in_browsing_panel: true,
+                                    ..self.genres_toolbar_data(room)
+                                });
                         self.genres_page
                             .view(view_data, toolbar)
                             .map(Message::Genres)
@@ -3451,7 +3473,10 @@ impl Nokkvi {
             .boxed(),
             View::Albums => {
                 let view_data = self.build_albums_view_data(self.settings.stable_viewport, bleed);
-                let toolbar = self.albums_toolbar_data(view_data.chrome.header_room());
+                let toolbar = view_data
+                    .chrome
+                    .header_room()
+                    .map(|room| self.albums_toolbar_data(room));
                 self.albums_page
                     .view(view_data, toolbar)
                     .map(Message::Albums)
@@ -3459,11 +3484,9 @@ impl Nokkvi {
             }
             View::Queue => {
                 let view_data = self.build_queue_view_data(bleed);
-                let toolbar = self.queue_toolbar_data(
-                    view_data.chrome.header_room(),
-                    &view_data.queue_songs,
-                    &view_data.chrome,
-                );
+                let toolbar = view_data.chrome.header_room().map(|room| {
+                    self.queue_toolbar_data(room, &view_data.queue_songs, &view_data.chrome)
+                });
                 self.queue_page
                     .view(view_data, toolbar)
                     .map(Message::Queue)
@@ -3471,7 +3494,10 @@ impl Nokkvi {
             }
             View::Artists => {
                 let view_data = self.build_artists_view_data(self.settings.stable_viewport, bleed);
-                let toolbar = self.artists_toolbar_data(view_data.chrome.header_room());
+                let toolbar = view_data
+                    .chrome
+                    .header_room()
+                    .map(|room| self.artists_toolbar_data(room));
                 self.artists_page
                     .view(view_data, toolbar)
                     .map(Message::Artists)
@@ -3479,7 +3505,10 @@ impl Nokkvi {
             }
             View::Songs => {
                 let view_data = self.build_songs_view_data(self.settings.stable_viewport, bleed);
-                let toolbar = self.songs_toolbar_data(view_data.chrome.header_room());
+                let toolbar = view_data
+                    .chrome
+                    .header_room()
+                    .map(|room| self.songs_toolbar_data(room));
                 self.songs_page
                     .view(view_data, toolbar)
                     .map(Message::Songs)
@@ -3487,7 +3516,10 @@ impl Nokkvi {
             }
             View::Genres => {
                 let view_data = self.build_genres_view_data(self.settings.stable_viewport, bleed);
-                let toolbar = self.genres_toolbar_data(view_data.chrome.header_room());
+                let toolbar = view_data
+                    .chrome
+                    .header_room()
+                    .map(|room| self.genres_toolbar_data(room));
                 self.genres_page
                     .view(view_data, toolbar)
                     .map(Message::Genres)
@@ -3495,7 +3527,10 @@ impl Nokkvi {
             }
             View::Playlists => {
                 let view_data = self.build_playlists_view_data(bleed);
-                let toolbar = self.playlists_toolbar_data(view_data.chrome.header_room());
+                let toolbar = view_data
+                    .chrome
+                    .header_room()
+                    .map(|room| self.playlists_toolbar_data(room));
                 self.playlists_page
                     .view(view_data, toolbar)
                     .map(Message::Playlists)
@@ -3508,7 +3543,10 @@ impl Nokkvi {
                 .boxed(),
             View::Harbour => {
                 let view_data = self.build_harbour_view_data(bleed);
-                let toolbar = self.harbour_toolbar_data(view_data.chrome.header_room());
+                let toolbar = view_data
+                    .chrome
+                    .header_room()
+                    .map(|room| self.harbour_toolbar_data(room));
                 self.harbour_page
                     .view(view_data, toolbar)
                     .map(Message::Harbour)
@@ -3516,8 +3554,10 @@ impl Nokkvi {
             }
             View::Radios => {
                 let view_data = self.build_radios_view_data(bleed);
-                let toolbar = self
-                    .radios_toolbar_data(view_data.chrome.header_room(), view_data.stations.len());
+                let toolbar = view_data
+                    .chrome
+                    .header_room()
+                    .map(|room| self.radios_toolbar_data(room, view_data.stations.len()));
                 self.radios_page
                     .view(view_data, toolbar)
                     .map(Message::Radios)

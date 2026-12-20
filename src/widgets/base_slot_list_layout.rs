@@ -105,7 +105,7 @@ pub(crate) struct BaseSlotListLayoutConfig {
     pub window_height: f32,
     pub show_artwork_column: bool,
     /// Slot-list chrome the view passes to `SlotListConfig::with_dynamic_slots`
-    /// (i.e. `chrome_height_with_select_header(select_visible)`). The vertical
+    /// (`SlotListChrome::height`, `queue_chrome_height`). The vertical
     /// orientation uses this to pin the slot-list rect to a Fixed height that
     /// exactly matches the slot-count math — without it, iced's flex layout
     /// can give the slot list a few pixels more than `with_dynamic_slots`

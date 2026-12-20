@@ -240,6 +240,9 @@ pub struct QueueChromeInputs<'a> {
     /// the toolbar revealed, since the block renders only under the revealed
     /// toolbar.
     pub strip_expanded: bool,
+    /// Whether the queue leaves its header out because its toolbar is drawn on
+    /// a line outside the page.
+    pub header_on_line: bool,
     /// Whether the multi-select column's select-all bar is showing.
     pub select_visible: bool,
     /// Whether the queue draws its artwork panel at all
@@ -255,15 +258,24 @@ pub struct QueueChromeInputs<'a> {
 }
 
 impl QueueChromeInputs<'_> {
-    /// The room of the queue's own header.
-    pub(crate) fn header_room(&self) -> widgets::view_header::ToolbarRoom {
-        widgets::view_header::ToolbarRoom::header(playlist_strip_band_width(self))
+    /// Whether the identity's detail block shows. It opens under the page's own
+    /// header: a line outside the page has no room under it.
+    pub(crate) fn detail_open(&self) -> bool {
+        self.strip_expanded && !self.header_on_line
+    }
+
+    /// The room of the queue's own header; `None` while the queue leaves it
+    /// out.
+    pub(crate) fn header_room(&self) -> Option<widgets::view_header::ToolbarRoom> {
+        (!self.header_on_line)
+            .then(|| widgets::view_header::ToolbarRoom::header(playlist_strip_band_width(self)))
     }
 }
 
 /// Total slot-list chrome for the queue view, before the vertical artwork:
 /// the view header (collapsed or expanded; a playing playlist's identity rides
-/// inside it at no extra height), the identity's detail block and its 1 px
+/// inside it at no extra height) unless its toolbar is on a line outside the
+/// page, the identity's detail block and its 1 px
 /// hairline while the block shows, then the select-all bar when the
 /// multi-select column is on. A new bar stacked above the queue's slot list is
 /// counted here.
@@ -271,19 +283,19 @@ impl QueueChromeInputs<'_> {
 /// `QueuePage::view` feeds this to `BaseSlotListLayoutConfig.slot_list_chrome`.
 pub(crate) fn queue_chrome_height(inputs: &QueueChromeInputs<'_>) -> f32 {
     use crate::widgets::{
-        slot_list::{SELECT_HEADER_HEIGHT, chrome_height_with_header},
-        view_header::HEADER_BOTTOM_SEPARATOR,
+        slot_list::chrome_height_with_select_header, view_header::HEADER_BOTTOM_SEPARATOR,
     };
 
-    let mut chrome = chrome_height_with_header(inputs.toolbar_collapsed);
+    let mut chrome = chrome_height_with_select_header(
+        inputs.toolbar_collapsed,
+        inputs.header_on_line,
+        inputs.select_visible,
+    );
     if let Some(comment) = inputs.playlist_comment
-        && inputs.strip_expanded
+        && inputs.detail_open()
     {
         let width = playlist_strip_comment_width(inputs);
         chrome += HEADER_BOTTOM_SEPARATOR + playlist_strip_detail(comment, width).1;
-    }
-    if inputs.select_visible {
-        chrome += SELECT_HEADER_HEIGHT;
     }
     chrome
 }
@@ -896,14 +908,19 @@ impl QueuePage {
     }
 
     /// Build the view
+    ///
+    /// `toolbar` is `None` while something outside the page draws it
+    /// (`header_on_line` in its chrome): the header's slot is then empty.
     pub fn view<'a>(
         &'a self,
         data: QueueViewData<'a>,
-        toolbar: QueueToolbarData<'a>,
+        toolbar: Option<QueueToolbarData<'a>>,
     ) -> Element<'a, QueueMessage> {
         use crate::widgets::slot_list::SlotListConfig;
 
-        let header = self.toolbar(&toolbar);
+        let header = toolbar.map_or_else(widgets::view_header::header_left_out, |data| {
+            self.toolbar(&data)
+        });
 
         // Compose with the tri-state "select all" header bar when the
         // multi-select column is on. The bar's tri-state derives from the
@@ -1476,6 +1493,7 @@ mod tests {
             toolbar_collapsed: false,
             playlist_comment: None,
             strip_expanded: false,
+            header_on_line: false,
             select_visible: false,
             show_artwork: true,
             in_pane: false,

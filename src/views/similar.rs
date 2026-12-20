@@ -19,7 +19,7 @@ use crate::widgets::{
     self, SlotListPageMessage, SlotListPageState,
     checkbox_dropdown::HeaderMenu,
     context_menu::LibraryContextEntry,
-    view_header::{HeaderButton, SortMode, ViewHeaderConfig},
+    view_header::{HeaderButton, SortMode, ToolbarRoom, ViewHeaderConfig},
 };
 
 /// Similar page local state — just a slot list, no sort/search/pagination.
@@ -302,7 +302,7 @@ impl SimilarPage {
         );
 
         let header = widgets::view_header::view_header(ViewHeaderConfig {
-            room: data.chrome.header_room(),
+            room: ToolbarRoom::header(data.chrome.list_width()),
             current_view: header_prefix,
             view_options: empty_options,
             sort_ascending: true, // ascending dummy

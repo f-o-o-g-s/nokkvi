@@ -211,7 +211,7 @@ impl Nokkvi {
                         _ => None,
                     },
                     detail_width: chrome
-                        .strip_expanded
+                        .detail_open()
                         .then(|| playlist_strip_comment_width(chrome)),
                 }
             }),
@@ -247,7 +247,10 @@ impl Nokkvi {
                 .toolbar(&self.queue_toolbar_data(
                     room,
                     &self.filter_queue_songs(),
-                    &self.queue_chrome_inputs(),
+                    &crate::views::queue::view::QueueChromeInputs {
+                        header_on_line: true,
+                        ..self.queue_chrome_inputs()
+                    },
                 ))
                 .map(Message::Queue)
                 .boxed(),

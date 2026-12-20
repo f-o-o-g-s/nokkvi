@@ -16,7 +16,7 @@ fn bounds(x: f32) -> iced::Rectangle {
 
 fn queue_toolbar(app: &Nokkvi) -> crate::views::QueueToolbarData<'_> {
     let chrome = app.queue_chrome_inputs();
-    app.queue_toolbar_data(chrome.header_room(), &app.filter_queue_songs(), &chrome)
+    app.queue_toolbar_data(LINE, &app.filter_queue_songs(), &chrome)
 }
 
 /// A search narrows the count and its duration; the total stays.
@@ -157,8 +157,13 @@ async fn the_playing_playlists_name_fits_the_room_it_is_given() {
     app.active_playlist_info = Some(crate::state::ActivePlaylistContext::minimal(
         "pl-1".into(),
         "A playlist with a name far too long for any toolbar it will be on".into(),
-        String::new(),
+        "A comment".into(),
     ));
+    // Hovered long enough to open its detail block on the page's own header.
+    app.queue_page.playlist_strip_expanded = true;
+    let on_line = app.page_toolbar(View::Queue, LINE).expect("a toolbar");
+    let size = laid_out(&renderer, on_line, iced::Size::new(LINE.width, 200.0));
+    assert_eq!(size.height, LINE.height, "the line has no room under it");
     let name_at = |width: f32| {
         let toolbar = app
             .page_toolbar(View::Queue, ToolbarRoom::line(width, 38.0))
@@ -184,5 +189,155 @@ async fn the_playing_playlists_name_fits_the_room_it_is_given() {
     assert!(
         narrow.width < wide.width - 40.0,
         "{narrow:?} on the narrow line, {wide:?} on the wide one"
+    );
+}
+
+/// What a diff from `old` to a page shaped like `new` drops: a node whose tag
+/// changes, and the children past the new count.
+fn dropped<'t>(
+    old: &'t iced::advanced::widget::Tree,
+    new: &iced::advanced::widget::Tree,
+) -> Vec<&'t iced::advanced::widget::Tree> {
+    if old.tag != new.tag {
+        return vec![old];
+    }
+    let kept = old.children.len().min(new.children.len());
+    let mut gone: Vec<_> = old.children[kept..].iter().collect();
+    for (old, new) in old.children.iter().zip(&new.children) {
+        gone.extend(dropped(old, new));
+    }
+    gone
+}
+
+fn nodes(tree: &iced::advanced::widget::Tree) -> usize {
+    1 + tree.children.iter().map(nodes).sum::<usize>()
+}
+
+fn holds(tree: &iced::advanced::widget::Tree, tag: iced::advanced::widget::tree::Tag) -> bool {
+    tree.tag == tag || tree.children.iter().any(|child| holds(child, tag))
+}
+
+/// A page whose toolbar is drawn elsewhere leaves its header out and nothing
+/// else moves: the toolbar is all the page's widget tree loses (the select-all
+/// bar and the list keep their state), the list gets the header's height, and
+/// the query is in the field wherever the toolbar is drawn.
+#[tokio::test]
+async fn a_page_leaves_its_header_out_and_keeps_the_rest() {
+    use iced::{Widget as _, advanced::widget::Tree};
+
+    use crate::{app_view::LibraryPage, widgets::slot_list::SlotListConfig};
+
+    let renderer = software_renderer().await;
+    let _theme = crate::theme::THEME_MODE_LOCK.lock();
+    let input =
+        Tree::new::<String, iced::Theme, iced::Renderer>(&iced::widget::text_input("", "")).tag;
+    let mut app = test_app();
+    app.library.queue_songs = vec![make_queue_song("s1", "Alone", "A", "Album")];
+    app.queue_page.common.search_query = "alone".to_string();
+    app.albums_page.common.search_query = "alone".to_string();
+    for select in [false, true] {
+        app.queue_page.column_visibility.select = select;
+        app.albums_page.column_visibility.select = select;
+
+        let bleed = crate::widgets::base_slot_list_layout::ArtworkBleed::NONE;
+        let albums = |on_line: bool| {
+            let mut data = app.build_albums_view_data(true, bleed);
+            data.chrome.header_on_line = on_line;
+            let toolbar = data
+                .chrome
+                .header_room()
+                .map(|room| app.albums_toolbar_data(room));
+            assert_eq!(toolbar.is_none(), on_line);
+            app.albums_page
+                .view(data, toolbar)
+                .map(Message::Albums)
+                .boxed()
+        };
+        let queue = |on_line: bool| {
+            let mut data = app.build_queue_view_data(bleed);
+            data.chrome.header_on_line = on_line;
+            let toolbar = data
+                .chrome
+                .header_room()
+                .map(|room| app.queue_toolbar_data(room, &data.queue_songs, &data.chrome));
+            app.queue_page
+                .view(data, toolbar)
+                .map(Message::Queue)
+                .boxed()
+        };
+        let tree_of = |mut page: iced::Element<'_, Message>| {
+            mount(&renderer, &mut page, iced::Size::new(1000.0, 700.0))
+        };
+        let header = ToolbarRoom::header(1000.0);
+        let mut albums_toolbar = app.albums_page.toolbar(&app.albums_toolbar_data(header));
+        let mut queue_toolbar = app.queue_page.toolbar(&app.queue_toolbar_data(
+            header,
+            &app.filter_queue_songs(),
+            &app.queue_chrome_inputs(),
+        ));
+        let max = iced::Size::new(1000.0, 200.0);
+        for (what, toolbar, with, without) in [
+            (
+                "Albums",
+                mount(&renderer, &mut albums_toolbar, max),
+                tree_of(albums(false)),
+                tree_of(albums(true)),
+            ),
+            (
+                "the queue",
+                mount(&renderer, &mut queue_toolbar, max),
+                tree_of(queue(false)),
+                tree_of(queue(true)),
+            ),
+        ] {
+            let gone = dropped(&with, &without);
+            assert!(
+                gone.iter().any(|node| holds(node, input)),
+                "{what}: the search field went with the toolbar"
+            );
+            assert_eq!(
+                gone.into_iter().map(nodes).sum::<usize>(),
+                nodes(&toolbar),
+                "{what}, select {select}: the toolbar goes, the rest stays"
+            );
+            assert!(!holds(&without, input), "{what}: no field is left behind");
+            assert_eq!(with.size, without.size, "{what}");
+        }
+
+        // The slot count the page renders and the one `resync_slot_counts`
+        // stores come from these chromes, so both give the header's height to
+        // the list.
+        let header = crate::widgets::slot_list::view_header_chrome();
+        let mut library = app.library_page_chrome(LibraryPage::Albums);
+        let mut queue = app.queue_chrome_inputs();
+        let heights =
+            |library: &crate::widgets::slot_list::SlotListChrome,
+             queue: &crate::views::queue::view::QueueChromeInputs<'_>| {
+                [
+                    library.height(),
+                    crate::views::queue::view::queue_chrome_height(queue),
+                ]
+            };
+        let before = heights(&library, &queue);
+        let slots = library.slot_count();
+        library.header_on_line = true;
+        queue.header_on_line = true;
+        // Nor is room kept for the detail block that opens under the header.
+        queue.strip_expanded = true;
+        queue.playlist_comment = Some("A comment");
+        let after = heights(&library, &queue);
+        for (before, after) in before.into_iter().zip(after) {
+            assert!((before - after - header).abs() < 0.01, "select {select}");
+        }
+        assert_eq!(
+            library.slot_count(),
+            SlotListConfig::with_dynamic_slots(library.pane_height, library.effective()).slot_count
+        );
+        assert!(library.slot_count() >= slots);
+    }
+    assert_eq!(
+        queue_toolbar(&app).base.shown,
+        1,
+        "the query still narrows it"
     );
 }

@@ -1689,12 +1689,17 @@ impl HarbourPage {
     }
 
     /// Render the Harbour view — mirrors Similar's slot-list layout.
+    ///
+    /// `toolbar` is `None` while something outside the page draws it
+    /// (`header_on_line` in its chrome): the header's slot is then empty.
     pub(crate) fn view<'a>(
         &'a self,
         data: HarbourViewData<'a>,
-        toolbar: HarbourToolbarData<'a>,
+        toolbar: Option<HarbourToolbarData<'a>>,
     ) -> Element<'a, HarbourMessage> {
-        let header = Self::toolbar(&toolbar);
+        let header = toolbar.map_or_else(widgets::view_header::header_left_out, |data| {
+            Self::toolbar(&data)
+        });
         let rows = build_harbour_rows(
             data.harbour,
             &self.collapsed,
