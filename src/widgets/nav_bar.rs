@@ -1260,6 +1260,13 @@ fn nav_tab(
     .boxed()
 }
 
+/// Whether `view`'s cell names itself in a tooltip under it ([`TabCells`]):
+/// not while its right-click menu is open, which hangs where the tooltip
+/// would, over it.
+fn names_itself(cells: TabCells, view: NavView, tab_menu: Option<(NavView, iced::Point)>) -> bool {
+    cells.named_below && !tab_menu.is_some_and(|(open, _)| open == view)
+}
+
 /// A tab in the cell that holds its own gaps, so the cells pack with no
 /// spacing between them.
 /// Flat mode → the cell is the tab and, on a ruled run, its trailing 1 px
@@ -1314,7 +1321,11 @@ fn with_tabs(
         .align(Alignment::Center);
     for &view in data.tabs.views() {
         let (label, icon_path) = view.tab();
-        let tab = nav_tab(cells, label, icon_path, data.tab_state(view), None);
+        let tab_cells = TabCells {
+            named_below: names_itself(cells, view, data.tab_menu),
+            ..cells
+        };
+        let tab = nav_tab(tab_cells, label, icon_path, data.tab_state(view), None);
         strip = strip.push(
             view,
             tab_cell(cells, tab_with_menu(view, tab, data.tab_menu)),
@@ -3208,7 +3219,7 @@ mod layout_invariants {
 
 #[cfg(test)]
 mod line_tips {
-    use super::{LineForm, line_cells};
+    use super::{LineForm, NavView, line_cells, names_itself};
 
     /// An icon cell on the line names its view under it: only the current
     /// view's name is in the name slot, and a first look could not tell Queue
@@ -3222,5 +3233,16 @@ mod line_tips {
         ] {
             assert_eq!(line_cells(form, false).named_below, named, "{form:?}");
         }
+    }
+
+    /// A tab's right-click menu hangs where its tooltip would: the tooltip
+    /// showed under the menu. The other tabs keep theirs.
+    #[test]
+    fn a_tab_with_its_menu_open_names_nothing_under_it() {
+        let cells = line_cells(LineForm::Icons, false);
+        let open = Some((NavView::Playlists, iced::Point::new(135.0, 18.0)));
+        assert!(names_itself(cells, NavView::Playlists, None));
+        assert!(!names_itself(cells, NavView::Playlists, open));
+        assert!(names_itself(cells, NavView::Songs, open));
     }
 }
