@@ -302,6 +302,7 @@ impl SimilarPage {
         );
 
         let header = widgets::view_header::view_header(ViewHeaderConfig {
+            room: data.chrome.header_room(),
             current_view: header_prefix,
             view_options: empty_options,
             sort_ascending: true, // ascending dummy

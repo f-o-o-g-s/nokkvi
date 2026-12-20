@@ -4,7 +4,7 @@
 //! struct, and its `view(..)` draws the header with the same function, so the
 //! toolbar can also be drawn away from the page (a line it shares with the
 //! navigation). What the page holds itself (sort, query, column toggles) it
-//! reads off itself; the rest is here. [`ToolbarData`] serves most pages, and
+//! reads off itself; the rest is here, with the room it is drawn in. [`ToolbarData`] serves most pages, and
 //! the Queue, Playlists and Harbour add their own.
 //!
 //! `Nokkvi::*_toolbar_data` (`toolbar_view.rs`) fills them in. A total over
@@ -13,11 +13,13 @@
 
 use iced::Rectangle;
 
-use crate::widgets::library_filter_trigger::LibraryPicker;
+use crate::widgets::{library_filter_trigger::LibraryPicker, view_header::ToolbarRoom};
 
 /// The part every toolbar shares.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ToolbarData {
+    /// Where it is drawn: the page's own header, or its part of a line.
+    pub room: ToolbarRoom,
     /// Rows the list shows, after a search.
     pub shown: usize,
     /// Rows there are.

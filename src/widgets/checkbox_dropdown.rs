@@ -44,43 +44,13 @@ use crate::{
     widgets::{
         menu_constants::{MENU_ICON_SIZE, MENU_MIN_WIDTH, MENU_TEXT_SIZE, menu_layer_bounds},
         menu_dismiss,
+        view_header::IconCell,
     },
 };
 
-/// Trigger-button glyph size (px). Matches the 18 px icon used by
-/// `view_header::header_icon_cell` so the column-dropdown trigger reads at
-/// the same visual weight as the sibling sort/refresh/center icons.
-const TRIGGER_ICON_SIZE: f32 = 18.0;
-
-/// A dropdown's trigger button: its icon, its tooltip and where it sits.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct DropdownTrigger {
-    pub icon: &'static str,
-    pub tooltip: &'static str,
-    pub size: TriggerSize,
-}
-
-impl DropdownTrigger {
-    /// The columns cog every column-visibility menu opens from.
-    pub(crate) const fn columns(size: TriggerSize) -> Self {
-        Self {
-            icon: "assets/icons/columns-3-cog.svg",
-            tooltip: "Show/hide columns",
-            size,
-        }
-    }
-}
-
-/// Where a dropdown's trigger button sits, which decides its size.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TriggerSize {
-    /// A 44×50 icon cell, whatever the toolbar style (the rules editor's
-    /// preview pane, which is no view header).
-    Full,
-    /// A view-header button: the Full toolbar's 44×50 cell, or the Compact
-    /// toolbar's small one.
-    Toolbar,
-}
+/// The columns cog every column-visibility menu opens from.
+const COLUMNS_ICON: &str = "assets/icons/columns-3-cog.svg";
+const COLUMNS_LABEL: &str = "Show/hide columns";
 
 /// Max width of the name column in two-column rows (px). Sized for the
 /// wider `LIBRARY_SELECTOR_WIDTH` so longer library names ("Longmont
@@ -145,8 +115,8 @@ enum DropdownItemData<Key> {
 /// callback receives the trigger's screen-space bounds so the parent can
 /// stash them in `OpenMenu::CheckboxDropdown`. The bounds come back via
 /// `trigger_bounds` so the overlay can anchor below the trigger.
-pub(crate) fn checkbox_dropdown<'a, Key, Message>(
-    trigger: DropdownTrigger,
+fn checkbox_dropdown<'a, Key, Message>(
+    trigger: Element<'a, Message>,
     items: Vec<(Key, &'static str, bool)>,
     on_item_toggle: impl Fn(Key) -> Message + 'a,
     on_open_change: impl Fn(Option<Rectangle>) -> Message + 'a,
@@ -167,7 +137,7 @@ where
         .collect();
 
     CheckboxDropdown {
-        trigger: trigger_button(trigger.icon, trigger.tooltip, trigger.size),
+        trigger,
         edge: MenuEdge::Right,
         items,
         on_item_toggle: Box::new(on_item_toggle),
@@ -236,10 +206,9 @@ impl<'a, Message: Clone + 'a> HeaderMenu<'a, Message> {
         on_set_open_menu: fn(Option<OpenMenu>) -> Message,
         open_at: Option<Rectangle>,
     ) -> Self {
-        let cog = DropdownTrigger::columns(TriggerSize::Toolbar);
         Self {
-            icon: cog.icon,
-            label: cog.tooltip,
+            icon: COLUMNS_ICON,
+            label: COLUMNS_LABEL,
             rows: MenuRows::Checks(
                 columns
                     .into_iter()
@@ -271,8 +240,9 @@ impl<'a, Message: Clone + 'a> HeaderMenu<'a, Message> {
         )
     }
 
-    /// The icon cell that opens it.
-    pub(crate) fn button(self) -> CheckboxDropdown<'a, usize, Message> {
+    /// The icon button that opens it, `cell` in size: the menu hangs from the
+    /// cell's lower edge.
+    pub(crate) fn button(self, cell: IconCell) -> CheckboxDropdown<'a, usize, Message> {
         let Self {
             icon,
             label,
@@ -280,6 +250,7 @@ impl<'a, Message: Clone + 'a> HeaderMenu<'a, Message> {
             on_open_change,
             open_at,
         } = self;
+        let trigger = trigger_button(icon, label, cell);
         match rows {
             MenuRows::Checks(rows) => {
                 let (messages, items): (Vec<_>, Vec<_>) = rows
@@ -288,11 +259,7 @@ impl<'a, Message: Clone + 'a> HeaderMenu<'a, Message> {
                     .map(|(row, (message, label, checked))| (message, (row, label, checked)))
                     .unzip();
                 checkbox_dropdown(
-                    DropdownTrigger {
-                        icon,
-                        tooltip: label,
-                        size: TriggerSize::Toolbar,
-                    },
+                    trigger,
                     items,
                     move |row: usize| messages[row].clone(),
                     on_open_change,
@@ -309,7 +276,7 @@ impl<'a, Message: Clone + 'a> HeaderMenu<'a, Message> {
                     })
                     .unzip();
                 action_menu(
-                    trigger_button(icon, label, TriggerSize::Toolbar),
+                    trigger,
                     MenuEdge::Right,
                     items,
                     move |row: usize| messages[row].clone(),
@@ -453,7 +420,7 @@ where
     Message: Clone + 'a,
 {
     checkbox_dropdown(
-        DropdownTrigger::columns(TriggerSize::Full),
+        trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full()),
         items,
         on_toggle,
         move |rect| match rect {
@@ -467,7 +434,7 @@ where
     )
 }
 
-/// Build the trigger element — a transparent 44×50 icon cell matching the
+/// Build the trigger element — a transparent icon cell matching the
 /// surrounding `view_header` icon buttons, with a `HoverOverlay` for the
 /// hover/press feedback. Square hover corners regardless of the global
 /// rounded-mode toggle: the view header itself stays flat in both modes,
@@ -476,23 +443,18 @@ where
 fn trigger_button<'a, Message: 'a>(
     icon_path: &'static str,
     tooltip_text: &'static str,
-    size: TriggerSize,
+    cell: IconCell,
 ) -> Element<'a, Message> {
-    use crate::widgets::view_header::{COMPACT_CELL_WIDTH, COUNT_STRIP_HEIGHT};
-    let compact = size == TriggerSize::Toolbar && theme::is_toolbar_compact();
-    let (icon_size, width, height, color) = if compact {
-        (13.0, COMPACT_CELL_WIDTH, COUNT_STRIP_HEIGHT, theme::fg3())
-    } else {
-        (TRIGGER_ICON_SIZE, 44.0, 50.0, theme::fg0())
-    };
     let icon = crate::embedded_svg::svg_widget(icon_path)
-        .width(Length::Fixed(icon_size))
-        .height(Length::Fixed(icon_size))
-        .style(move |_theme, _status| svg::Style { color: Some(color) });
+        .width(Length::Fixed(cell.icon))
+        .height(Length::Fixed(cell.icon))
+        .style(move |_theme, _status| svg::Style {
+            color: Some(cell.ink),
+        });
 
     let chassis = container(icon)
-        .width(Length::Fixed(width))
-        .height(Length::Fixed(height))
+        .width(Length::Fixed(cell.width))
+        .height(Length::Fixed(cell.height))
         .align_x(iced::Alignment::Center)
         .align_y(iced::Alignment::Center);
 
@@ -1378,7 +1340,7 @@ mod tests {
             (2, "Duration", true),
         ];
         let _el: Element<'_, String> = checkbox_dropdown(
-            DropdownTrigger::columns(TriggerSize::Toolbar),
+            trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full()),
             items,
             |key: usize| format!("toggle-{key}"),
             |bounds| match bounds {
@@ -1396,7 +1358,7 @@ mod tests {
         // Edge case: empty items vector is a valid input (overlay just won't
         // render anything when opened).
         let _el: Element<'_, String> = checkbox_dropdown(
-            DropdownTrigger::columns(TriggerSize::Toolbar),
+            trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full()),
             Vec::<(usize, &'static str, bool)>::new(),
             |key: usize| format!("toggle-{key}"),
             |_| "noop".to_string(),
@@ -1440,7 +1402,7 @@ mod tests {
                 height: 50.0,
             }),
         )
-        .button()
+        .button(IconCell::full())
         .boxed();
     }
 

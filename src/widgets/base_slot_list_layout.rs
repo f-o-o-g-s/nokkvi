@@ -218,6 +218,18 @@ pub(crate) struct ArtworkLayout {
     pub orientation: ArtworkOrientation,
 }
 
+/// Width of the list's own column, and of the header over it: the pane less an
+/// artwork column beside the list. A cover stacked above the list, or none,
+/// leaves it the whole width.
+pub(crate) fn list_column_width(config: &BaseSlotListLayoutConfig) -> f32 {
+    match resolve_artwork_layout(config) {
+        Some(layout) if matches!(layout.orientation, ArtworkOrientation::Horizontal) => {
+            (config.window_width - layout.extent).max(120.0)
+        }
+        _ => config.window_width,
+    }
+}
+
 /// Resolve the artwork-panel layout from window size, view config, and the
 /// user's display-mode atomic. Returns `None` when the panel should not be
 /// shown (Never mode, Auto with neither horizontal nor vertical fit, Auto

@@ -1807,6 +1807,26 @@ impl SlotListChrome {
             })
     }
 
+    /// Width of the page's list column, which its header spans.
+    pub(crate) fn list_width(&self) -> f32 {
+        use crate::widgets::base_slot_list_layout::{
+            ArtworkBleed, BaseSlotListLayoutConfig, list_column_width,
+        };
+        list_column_width(&BaseSlotListLayoutConfig {
+            window_width: self.pane_width,
+            window_height: self.pane_height,
+            show_artwork_column: self.show_artwork,
+            slot_list_chrome: 0.0,
+            bleed: ArtworkBleed::NONE,
+            in_pane: self.in_pane,
+        })
+    }
+
+    /// The room of the page's own header.
+    pub(crate) fn header_room(&self) -> super::view_header::ToolbarRoom {
+        super::view_header::ToolbarRoom::header(self.list_width())
+    }
+
     /// The slot count the page renders for these inputs.
     pub(crate) fn slot_count(&self) -> usize {
         SlotListConfig::with_dynamic_slots(self.pane_height, self.effective()).slot_count

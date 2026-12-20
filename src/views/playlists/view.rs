@@ -251,6 +251,7 @@ impl PlaylistsPage {
         let autohide = crate::theme::is_autohide_toolbar();
 
         widgets::view_header::view_header(ViewHeaderConfig {
+            room: data.base.room,
             current_view: self.common.current_sort_mode,
             view_options: self.sort_modes(),
             sort_ascending: self.common.sort_ascending,

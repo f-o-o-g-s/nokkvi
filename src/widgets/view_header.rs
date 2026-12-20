@@ -126,6 +126,8 @@ impl<'a, Message> HeaderButton<'a, Message> {
 /// sort picker dropdown and is intercepted before reaching the standard
 /// `on_view_selected` path. It must stay a separate field.
 pub(crate) struct ViewHeaderConfig<'a, V, Message> {
+    /// Where it is drawn, which sizes it.
+    pub room: ToolbarRoom,
     pub current_view: V,
     pub view_options: &'a [V],
     pub sort_ascending: bool,
@@ -182,7 +184,7 @@ impl<V, Message> ViewHeaderConfig<'_, V, Message> {
     pub(crate) fn library_picker_width(&self) -> f32 {
         self.library_picker
             .as_ref()
-            .map_or(0.0, |cell| cell.width() + 1.0)
+            .map_or(0.0, |cell| cell.width(self.room) + 1.0)
     }
 }
 
@@ -231,6 +233,103 @@ pub(crate) const ICON_CELL_WIDTH: f32 = 44.0;
 /// Min-width of the sort-dropdown cell. Matches
 /// `.nk-ctrl-sort { min-width: 130px }`.
 pub(crate) const SORT_CELL_MIN_WIDTH: f32 = 130.0;
+
+/// The space a toolbar is drawn in. Its cells, its fits and the place every
+/// menu hangs from follow it, so one toolbar can be a page's own header or
+/// share a taller line.
+///
+/// The Full toolbar is only ever a page's header: the room sizes its button
+/// cells, and the rest of it is [`HEADER_HEIGHT`] by design.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToolbarRoom {
+    /// The toolbar's width, which the queue's playlist name is fitted to.
+    pub width: f32,
+    /// The height of the toolbar and of every press target on it.
+    pub height: f32,
+    /// The width of one button's cell.
+    pub cell_width: f32,
+    /// The Compact toolbar's layout, parts and inks, or the Full one's.
+    pub compact: bool,
+    /// Whether the toolbar draws the hairline under itself.
+    pub ruled: bool,
+}
+
+impl ToolbarRoom {
+    /// A page's own header, `width` wide, in the toolbar style in use.
+    pub(crate) fn header(width: f32) -> Self {
+        let compact = theme::is_toolbar_compact();
+        let (height, cell_width) = if compact {
+            (COUNT_STRIP_HEIGHT, COMPACT_CELL_WIDTH)
+        } else {
+            (HEADER_HEIGHT, ICON_CELL_WIDTH)
+        };
+        Self {
+            width,
+            height,
+            cell_width,
+            compact,
+            ruled: true,
+        }
+    }
+
+    /// `width` of a line `height` tall that the toolbar shares with the
+    /// navigation's tabs: Compact whatever the style in use, its cells a
+    /// little wider for the height, and the line rules itself.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the One Strip line (block 4) draws in it")
+    )]
+    pub(crate) const fn line(width: f32, height: f32) -> Self {
+        Self {
+            width,
+            height,
+            cell_width: LINE_CELL_WIDTH,
+            compact: true,
+            ruled: false,
+        }
+    }
+
+    /// One button's cell in this room.
+    pub(crate) fn icon_cell(self) -> IconCell {
+        let look = if self.compact {
+            IconCell {
+                icon: HINT_ICON_SIZE,
+                ink: theme::fg3(),
+                ..IconCell::full()
+            }
+        } else {
+            IconCell::full()
+        };
+        IconCell {
+            width: self.cell_width,
+            height: self.height,
+            ..look
+        }
+    }
+}
+
+/// The size and ink of one icon button.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct IconCell {
+    /// Edge of the glyph.
+    pub icon: f32,
+    pub width: f32,
+    pub height: f32,
+    pub ink: iced::Color,
+}
+
+impl IconCell {
+    /// The Full toolbar's cell, whatever the style in use: for a bar that is
+    /// no view header (the rules editor's preview pane).
+    pub(crate) fn full() -> Self {
+        Self {
+            icon: 18.0,
+            width: ICON_CELL_WIDTH,
+            height: HEADER_HEIGHT,
+            ink: theme::fg0(),
+        }
+    }
+}
 
 /// One action of a merged [`HeaderIdentity`]: a [`header_icon_cell`] beside
 /// the identity while the Full toolbar is revealed.
@@ -284,6 +383,7 @@ pub(crate) fn view_header_with_identity<
 ) -> Element<'a, Message> {
     let count_strip = CountStripParts::new(&config);
     let ViewHeaderConfig {
+        room,
         current_view,
         view_options,
         sort_ascending,
@@ -310,9 +410,10 @@ pub(crate) fn view_header_with_identity<
     // Compact style: the one-line strip is the toolbar itself, at one height
     // whatever the pointer does, so neither `collapsed` nor the hover and
     // dropdown reveal hooks apply.
-    if theme::is_toolbar_compact() {
+    if room.compact {
         return compact_toolbar(
             CompactParts {
+                room,
                 current_view,
                 view_options,
                 sort_ascending,
@@ -525,7 +626,7 @@ pub(crate) fn view_header_with_identity<
             .boxed()
     };
 
-    let button_cells = header_button_cells(buttons, sort_ascending, HEADER_HEIGHT);
+    let button_cells = header_button_cells(buttons, sort_ascending, room);
 
     let search_field: Option<Element<'a, Message>> = if show_search {
         let bar = crate::widgets::search_bar::search_bar(
@@ -599,7 +700,12 @@ pub(crate) fn view_header_with_identity<
                 .push(wrap_header_cell(identity.cell, true));
             for action in identity.actions {
                 slot = slot.push(wrap_header_cell(
-                    header_icon_cell(action.icon, action.tooltip, action.on_press),
+                    header_icon_cell(
+                        room.icon_cell(),
+                        action.icon,
+                        action.tooltip,
+                        action.on_press,
+                    ),
                     true,
                 ));
             }
@@ -636,7 +742,7 @@ pub(crate) fn view_header_with_identity<
     if !hide_count {
         header_row = header_row.push(wrap_header_cell(count_cell, has_library_picker));
     }
-    header_row = header_row.extend(library_picker.map(toolbar_library_trigger));
+    header_row = header_row.extend(library_picker.map(|cell| toolbar_library_trigger(cell, room)));
     // The identity's detail block sits under the toolbar on its surface,
     // split from it by a hairline.
     let below = below.map(|detail| {
@@ -738,13 +844,14 @@ fn sort_menu_style(_theme: &iced::Theme) -> iced::widget::overlay::menu::Style {
     }
 }
 
-/// Render each requested toolbar button into a cell `cell_height` tall, in the
-/// caller's push order. The cells take the active toolbar style's size.
+/// Render each requested toolbar button into a cell of `room`'s, in the
+/// caller's push order.
 fn header_button_cells<'a, Message: Clone + 'a>(
     buttons: Vec<HeaderButton<'a, Message>>,
     sort_ascending: bool,
-    cell_height: f32,
+    room: ToolbarRoom,
 ) -> Vec<Element<'a, Message>> {
+    let cell = room.icon_cell();
     buttons
         .into_iter()
         .map(|button| {
@@ -756,12 +863,12 @@ fn header_button_cells<'a, Message: Clone + 'a>(
                 | HeaderButton::Add(_, on_press)
                 | HeaderButton::Trawl(on_press)
                 | HeaderButton::DefaultPlaylist(_, on_press) => {
-                    header_icon_cell(face.icon, &face.tooltip(), on_press)
+                    header_icon_cell(cell, face.icon, &face.tooltip(), on_press)
                 }
                 // Height-locked so the menu's own trigger lines up with the
                 // row's cell rhythm.
-                HeaderButton::Menu(menu) => container(menu.button().boxed())
-                    .height(Length::Fixed(cell_height))
+                HeaderButton::Menu(menu) => container(menu.button(cell).boxed())
+                    .height(Length::Fixed(cell.height))
                     .align_y(Alignment::Center)
                     .boxed(),
             }
@@ -770,8 +877,10 @@ fn header_button_cells<'a, Message: Clone + 'a>(
 }
 
 /// Width of one icon cell of the Compact toolbar (a 13 px glyph in a 24 px
-/// tall press target). Exposed for the queue's playlist-name fit.
-pub(crate) const COMPACT_CELL_WIDTH: f32 = 24.0;
+/// tall press target).
+const COMPACT_CELL_WIDTH: f32 = 24.0;
+/// The same cell on a line the toolbar shares with the navigation's tabs.
+const LINE_CELL_WIDTH: f32 = 28.0;
 /// Narrowest the Compact toolbar's search field is counted at when a caller
 /// fits other content beside it.
 const COMPACT_SEARCH_MIN_W: f32 = 96.0;
@@ -796,6 +905,7 @@ const COMPACT_SORT_PAD: f32 = COMPACT_SORT_LEAD + 2.0 * COMPACT_SORT_INSET;
 
 /// What [`compact_toolbar`] draws from, split off the header's config.
 struct CompactParts<'a, V, Message> {
+    room: ToolbarRoom,
     current_view: V,
     view_options: &'a [V],
     sort_ascending: bool,
@@ -824,6 +934,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
     identity: Option<HeaderIdentity<'a, Message>>,
 ) -> Element<'a, Message> {
     let CompactParts {
+        room,
         current_view,
         view_options,
         sort_ascending,
@@ -886,7 +997,12 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
         .width(Length::Shrink)
         .text_size(STRIP_TEXT_SIZE)
         .font(theme::ui_font())
-        .padding([3.0, COMPACT_SORT_INSET])
+        // As tall as its place in the 24 px strip at every height: its menu
+        // opens at its lower edge, which follows the toolbar's.
+        .padding([
+            3.0 + (room.height - COUNT_STRIP_HEIGHT) / 2.0,
+            COMPACT_SORT_INSET,
+        ])
         // The direction arrow beside it is the sort-order button; a second
         // glyph for "this opens" would crowd the strip.
         .handle(pick_list::Handle::None)
@@ -944,7 +1060,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
         None => (iced::widget::Space::new().boxed(), None),
     };
     controls = controls.push(lead_slot).push(sort);
-    for cell in header_button_cells(buttons, sort_ascending, COUNT_STRIP_HEIGHT) {
+    for cell in header_button_cells(buttons, sort_ascending, room) {
         controls = controls.push(cell);
     }
     // The search field takes what the controls leave. On a strip too narrow
@@ -1013,25 +1129,28 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
                     background: Some(theme::border().into()),
                     ..Default::default()
                 }),
-            toolbar_library_trigger(cell),
+            toolbar_library_trigger(cell, room),
         ]
         .height(Length::Fill)
         .boxed(),
         None => iced::widget::Space::new().boxed(),
     };
-    iced::widget::column![
+    let toolbar = iced::widget::column![
         container(row![strip_row, library_slot].height(Length::Fill))
             .width(Length::Fill)
-            .height(Length::Fixed(COUNT_STRIP_HEIGHT))
+            .height(Length::Fixed(room.height))
             .clip(true)
             .style(|_| container::Style {
                 background: Some(theme::bg0_hard().into()),
                 ..Default::default()
             }),
     ]
-    .push(below.boxed())
-    .push(collapsed_separator())
-    .boxed()
+    .push(below.boxed());
+    if room.ruled {
+        toolbar.push(collapsed_separator()).boxed()
+    } else {
+        toolbar.boxed()
+    }
 }
 
 /// Edge of a Count strip control hint.
@@ -1066,7 +1185,7 @@ pub(crate) fn strip_widths<V: std::fmt::Display, Message>(
 ) -> StripWidths {
     let parts = CountStripParts::new(config);
     let text_w = |s: &str| strip_text_width(s) + 28.0;
-    let compact = theme::is_toolbar_compact();
+    let compact = config.room.compact;
     let cells = if compact {
         compact_cells_width(config)
     } else {
@@ -1102,7 +1221,7 @@ fn compact_cells_width<V: std::fmt::Display, Message>(
         0.0
     };
     sort + COMPACT_SORT_PAD
-        + config.buttons.len() as f32 * COMPACT_CELL_WIDTH
+        + config.buttons.len() as f32 * config.room.cell_width
         + search
         + config.library_picker_width()
 }
@@ -1281,43 +1400,31 @@ fn divided_header_cell<'a, Message: 'a>(
     .boxed()
 }
 
-/// Reusable header icon button — `ICON_CELL_WIDTH × HEADER_HEIGHT` cell,
-/// transparent background, square hover. Hover overlay handles the press
-/// feedback; surrounding chrome (`wrap_header_cell` or a sibling stripe)
-/// supplies the dividers.
-///
-/// Exposed `pub(crate)` so peer surfaces that need to drop a header-style
-/// icon button alongside `view_header`'s own share the exact same chassis —
-/// sizing, hover radius, tooltip vocabulary — without re-deriving the constants.
-pub(crate) fn header_icon_cell<'a, Message: Clone + 'a>(
+/// Reusable header icon button, `cell` in size and ink: transparent
+/// background, square hover. Hover overlay handles the press feedback;
+/// surrounding chrome (`wrap_header_cell` or a sibling stripe) supplies the
+/// dividers.
+fn header_icon_cell<'a, Message: Clone + 'a>(
+    cell: IconCell,
     icon_path: &str,
     tooltip_text: &str,
     on_press: Message,
 ) -> Element<'a, Message> {
     use iced::widget::{svg, tooltip};
 
-    // The Compact toolbar draws the same button at the strip's size.
-    let (icon_size, cell_width, cell_height, color) = if theme::is_toolbar_compact() {
-        (
-            HINT_ICON_SIZE,
-            COMPACT_CELL_WIDTH,
-            COUNT_STRIP_HEIGHT,
-            theme::fg3(),
-        )
-    } else {
-        (18.0, ICON_CELL_WIDTH, HEADER_HEIGHT, theme::fg0())
-    };
     let icon_svg = crate::embedded_svg::svg_widget(icon_path)
-        .width(Length::Fixed(icon_size))
-        .height(Length::Fixed(icon_size))
-        .style(move |_theme, _status| svg::Style { color: Some(color) });
+        .width(Length::Fixed(cell.icon))
+        .height(Length::Fixed(cell.icon))
+        .style(move |_theme, _status| svg::Style {
+            color: Some(cell.ink),
+        });
 
     tooltip(
         mouse_area(
             HoverOverlay::new(
                 container(icon_svg)
-                    .width(Length::Fixed(cell_width))
-                    .height(Length::Fixed(cell_height))
+                    .width(Length::Fixed(cell.width))
+                    .height(Length::Fixed(cell.height))
                     .align_x(Alignment::Center)
                     .align_y(Alignment::Center),
             )
@@ -1369,6 +1476,7 @@ mod tests {
     fn header_icon_cell_produces_element() {
         // Characterization test: the extracted helper compiles and produces a valid Element.
         let _el: Element<'_, String> = header_icon_cell(
+            IconCell::full(),
             "assets/icons/locate.svg",
             "Center on Playing",
             "test_press".to_string(),
@@ -1399,6 +1507,7 @@ mod tests {
         library_picker: Option<LibraryCell<String>>,
     ) -> Element<'static, String> {
         let config = ViewHeaderConfig {
+            room: ToolbarRoom::header(900.0),
             current_view: "Album",
             view_options: &["Album", "Artist"],
             sort_ascending: true,
@@ -1469,7 +1578,18 @@ mod tests {
         )
     }
 
-    /// A server with two libraries, `active` of them shown.
+    /// A page header 900 px wide under the Compact toolbar, whatever the style
+    /// another test has set.
+    fn compact_room() -> ToolbarRoom {
+        ToolbarRoom {
+            width: 900.0,
+            height: COUNT_STRIP_HEIGHT,
+            cell_width: COMPACT_CELL_WIDTH,
+            compact: true,
+            ruled: true,
+        }
+    }
+
     fn columns_menu() -> HeaderMenu<'static, String> {
         HeaderMenu::view_columns(
             crate::View::Queue,
@@ -1525,6 +1645,7 @@ mod tests {
         assert!((menu.on_open_change)(None).contains("None"));
     }
 
+    /// A server with two libraries, `active` of them shown.
     fn library_cell(active: usize) -> LibraryCell<String> {
         super::super::library_filter_trigger::LibraryPicker::new(
             crate::View::Albums,
@@ -1533,7 +1654,7 @@ mod tests {
             false,
         )
         .expect("two libraries have a picker")
-        .opening(|_| "library".to_string())
+        .opening(|menu| format!("{menu:?}"))
     }
 
     /// The Compact toolbar with `query` in its search field, with or without
@@ -1548,6 +1669,7 @@ mod tests {
         library_picker: Option<LibraryCell<String>>,
     ) -> Element<'static, String> {
         let parts = CompactParts {
+            room: compact_room(),
             current_view: "Album",
             view_options: &["Album", "Artist"],
             sort_ascending: true,
@@ -1607,12 +1729,72 @@ mod tests {
         }
     }
 
+    /// The toolbar fills the height it is given: each press target is as tall as
+    /// the toolbar, so a menu hangs from the toolbar's lower edge at any height,
+    /// and the cells stand where the fits count them.
+    #[tokio::test]
+    async fn a_toolbar_follows_the_room_it_is_drawn_in() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let line = ToolbarRoom::line(900.0, 38.0);
+        for (room, drawn) in [(compact_room(), 25.0), (line, 38.0)] {
+            let config = || ViewHeaderConfig {
+                room,
+                library_picker: Some(library_cell(1)),
+                ..song_config(
+                    vec![
+                        HeaderButton::SortToggle("sort".to_string()),
+                        HeaderButton::Menu(columns_menu()),
+                    ],
+                    true,
+                )
+            };
+            let max = iced::Size::new(room.width, 200.0);
+            let press = |x: f32, y: f32| {
+                crate::test_helpers::press(&renderer, view_header(config()), max, (x, y))
+            };
+            assert_eq!(
+                crate::test_helpers::laid_out(&renderer, view_header(config()), max),
+                iced::Size::new(900.0, drawn),
+                "its height, and its own rule only where it has one"
+            );
+
+            let low = room.height - 2.5;
+            let cells = strip_text_width("Album") + COMPACT_SORT_PAD;
+            assert!(press(cells / 2.0, low).captured, "the sort control");
+            assert_eq!(
+                press(cells + room.cell_width * 0.5, low).sent,
+                ["sort".to_string()]
+            );
+            let cog = press(cells + room.cell_width * 1.5, low).sent;
+            let hangs_from = format!("width: {:?}, height: {:?}", room.cell_width, room.height);
+            assert!(
+                cog.len() == 1 && cog[0].contains("y: 0.0") && cog[0].contains(&hangs_from),
+                "the columns menu hangs from {cog:?}, not {hangs_from}"
+            );
+            let picker = press(room.width - 10.0, low).sent;
+            assert!(
+                picker.len() == 1 && picker[0].contains(&format!("height: {:?}", room.height)),
+                "the library popover hangs from {picker:?}"
+            );
+        }
+        let cells = |room| {
+            let buttons = vec![HeaderButton::SortToggle("sort".to_string())];
+            compact_cells_width(&ViewHeaderConfig {
+                room,
+                ..song_config(buttons, true)
+            })
+        };
+        let wider = LINE_CELL_WIDTH - COMPACT_CELL_WIDTH;
+        assert!((cells(line) - cells(compact_room()) - wider).abs() < 0.01);
+    }
+
     /// A header over 59 songs with `buttons`, with or without a search field.
     fn song_config(
         buttons: Vec<HeaderButton<'static, String>>,
         show_search: bool,
     ) -> ViewHeaderConfig<'static, &'static str, String> {
         ViewHeaderConfig {
+            room: compact_room(),
             current_view: "Album",
             view_options: &["Album", "Artist"],
             sort_ascending: true,
@@ -1702,10 +1884,12 @@ mod tests {
         // Same length, different glyphs: a char count can't tell them apart.
         let _font = crate::theme::THEME_MODE_LOCK.lock();
         let wide = ViewHeaderConfig {
+            room: ToolbarRoom::header(900.0),
             current_view: "WWWWW",
             ..song_config(Vec::new(), true)
         };
         let narrow = ViewHeaderConfig {
+            room: ToolbarRoom::header(900.0),
             current_view: "iiiii",
             ..song_config(Vec::new(), true)
         };
@@ -1715,6 +1899,7 @@ mod tests {
         assert!(strip_widths(&wide).cells > strip_widths(&narrow).cells);
         // Its count is always whole: nothing on it makes room.
         let timed = ViewHeaderConfig {
+            room: ToolbarRoom::header(900.0),
             total_duration_secs: Some(47 * 60),
             ..song_config(Vec::new(), true)
         };

@@ -54,6 +54,7 @@ impl AlbumsPage {
         let autohide = crate::theme::is_autohide_toolbar();
 
         widgets::view_header::view_header(ViewHeaderConfig {
+            room: data.room,
             current_view: self.common.current_sort_mode,
             view_options: crate::views::sort_api::sort_modes_for_view(crate::View::Albums),
             sort_ascending: self.common.sort_ascending,

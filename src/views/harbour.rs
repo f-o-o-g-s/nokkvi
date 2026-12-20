@@ -1656,6 +1656,7 @@ impl HarbourPage {
         // No sort dropdown — pass an empty slice so the header hides it.
         let empty_options: &[String] = &[];
         widgets::view_header::view_header(ViewHeaderConfig {
+            room: data.base.room,
             current_view: "Harbour".to_string(),
             view_options: empty_options,
             sort_ascending: true,

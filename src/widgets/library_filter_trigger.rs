@@ -54,6 +54,7 @@ use iced::{
 use crate::{
     app_message::{LibraryHost, OpenMenu},
     theme,
+    widgets::view_header::ToolbarRoom,
 };
 
 // ============================================================================
@@ -184,9 +185,8 @@ impl<Message> LibraryCell<Message> {
 
     /// The width [`toolbar_library_trigger`] draws at, for the fits that
     /// share the toolbar with it.
-    pub(crate) fn width(&self) -> f32 {
-        let look = ToolbarLook::current();
-        look.width(RenderMode::of(self.picker.active, self.picker.total))
+    pub(crate) fn width(&self, room: ToolbarRoom) -> f32 {
+        ToolbarLook::of(room).width(RenderMode::of(self.picker.active, self.picker.total))
     }
 }
 
@@ -197,13 +197,14 @@ const TOOLBAR_TOOLTIP: &str = "Libraries shown in Albums, Artists, Songs, Genres
 /// The trigger at a toolbar's right end.
 pub(crate) fn toolbar_library_trigger<'a, Message>(
     cell: LibraryCell<Message>,
+    room: ToolbarRoom,
 ) -> iced::Element<'a, Message>
 where
     Message: Clone + 'a,
 {
     use iced::widget::{container, text, tooltip};
 
-    let look = ToolbarLook::current();
+    let look = ToolbarLook::of(room);
     let LibraryCell {
         picker,
         on_set_open_menu,
@@ -281,13 +282,13 @@ struct ToolbarLook {
 const TOOLBAR_PIP_GAP: f32 = 1.0;
 
 impl ToolbarLook {
-    /// For the toolbar style in use.
-    fn current() -> Self {
-        use super::view_header::{COUNT_STRIP_HEIGHT, HEADER_HEIGHT, ICON_CELL_WIDTH};
-        if theme::is_toolbar_compact() {
+    /// For a toolbar drawn in `room`.
+    fn of(room: ToolbarRoom) -> Self {
+        if room.compact {
             Self {
-                height: COUNT_STRIP_HEIGHT,
-                neutral_width: 28.0,
+                height: room.height,
+                // A little more than an icon's: it ends the toolbar.
+                neutral_width: room.cell_width.max(28.0),
                 icon: 13.0,
                 icon_ink: theme::fg3(),
                 label: 11.0,
@@ -299,8 +300,8 @@ impl ToolbarLook {
             }
         } else {
             Self {
-                height: HEADER_HEIGHT,
-                neutral_width: ICON_CELL_WIDTH,
+                height: room.height,
+                neutral_width: room.cell_width,
                 icon: ICON_SIZE,
                 icon_ink: theme::fg0(),
                 label: 12.0,

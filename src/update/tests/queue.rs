@@ -1521,7 +1521,7 @@ fn build_queue_view_data_matches_settings_and_counts() {
         vd.stable_viewport,
         "stable_viewport must wire from settings.stable_viewport"
     );
-    let toolbar = app.queue_toolbar_data(&vd.queue_songs, &vd.chrome);
+    let toolbar = app.queue_toolbar_data(vd.chrome.header_room(), &vd.queue_songs, &vd.chrome);
     assert_eq!(
         toolbar.default_playlist_name, None,
         "the default playlist's pin must wire from settings.queue_show_default_playlist"

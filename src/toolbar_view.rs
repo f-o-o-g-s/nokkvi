@@ -6,13 +6,15 @@
 //! asks for a toolbar's data once. Harbour's count is read off its shelves
 //! without building their rows.
 
+use iced::{Element, Widget as _};
 use nokkvi_data::utils::search::ShownRows;
 
 use crate::{
     Nokkvi, View,
-    app_message::{MenuHeader, OpenMenu},
+    app_message::{MenuHeader, Message, OpenMenu},
     app_view::LibraryPage,
     views::{self, ToolbarData, queue::view::QueueChromeInputs},
+    widgets::view_header::ToolbarRoom,
 };
 
 /// A total of fractional seconds as the toolbar counts it; `None` for a list
@@ -56,12 +58,14 @@ impl Nokkvi {
     /// What every library page's toolbar shows, for `shown` of `total` rows.
     fn library_toolbar_data(
         &self,
+        room: ToolbarRoom,
         page: LibraryPage,
         view: View,
         shown: usize,
         total: usize,
     ) -> ToolbarData {
         ToolbarData {
+            room,
             shown,
             total,
             duration_secs: None,
@@ -72,11 +76,12 @@ impl Nokkvi {
         }
     }
 
-    pub(crate) fn albums_toolbar_data(&self) -> ToolbarData {
+    pub(crate) fn albums_toolbar_data(&self, room: ToolbarRoom) -> ToolbarData {
         let albums = &self.library.albums;
         ToolbarData {
             duration_secs: whole_secs(albums.iter().filter_map(|a| a.duration).sum()),
             ..self.library_toolbar_data(
+                room,
                 LibraryPage::Albums,
                 View::Albums,
                 albums.len(),
@@ -85,8 +90,9 @@ impl Nokkvi {
         }
     }
 
-    pub(crate) fn artists_toolbar_data(&self) -> ToolbarData {
+    pub(crate) fn artists_toolbar_data(&self, room: ToolbarRoom) -> ToolbarData {
         self.library_toolbar_data(
+            room,
             LibraryPage::Artists,
             View::Artists,
             self.library.artists.len(),
@@ -94,11 +100,12 @@ impl Nokkvi {
         )
     }
 
-    pub(crate) fn songs_toolbar_data(&self) -> ToolbarData {
+    pub(crate) fn songs_toolbar_data(&self, room: ToolbarRoom) -> ToolbarData {
         let songs = &self.library.songs;
         ToolbarData {
             duration_secs: Some(songs.iter().map(|s| u64::from(s.duration)).sum()),
             ..self.library_toolbar_data(
+                room,
                 LibraryPage::Songs,
                 View::Songs,
                 songs.len(),
@@ -107,8 +114,9 @@ impl Nokkvi {
         }
     }
 
-    pub(crate) fn genres_toolbar_data(&self) -> ToolbarData {
+    pub(crate) fn genres_toolbar_data(&self, room: ToolbarRoom) -> ToolbarData {
         self.library_toolbar_data(
+            room,
             LibraryPage::Genres,
             View::Genres,
             self.library.genres.len(),
@@ -116,12 +124,16 @@ impl Nokkvi {
         )
     }
 
-    pub(crate) fn playlists_toolbar_data(&self) -> views::PlaylistsToolbarData<'_> {
+    pub(crate) fn playlists_toolbar_data(
+        &self,
+        room: ToolbarRoom,
+    ) -> views::PlaylistsToolbarData<'_> {
         let playlists = &self.library.playlists;
         views::PlaylistsToolbarData {
             base: ToolbarData {
                 duration_secs: whole_secs(playlists.iter().map(|p| f64::from(p.duration)).sum()),
                 ..self.library_toolbar_data(
+                    room,
                     LibraryPage::Playlists,
                     View::Playlists,
                     playlists.len(),
@@ -140,8 +152,9 @@ impl Nokkvi {
 
     /// `shown` is the count of the rows the page draws
     /// (`filter_radio_stations`).
-    pub(crate) fn radios_toolbar_data(&self, shown: usize) -> ToolbarData {
+    pub(crate) fn radios_toolbar_data(&self, room: ToolbarRoom, shown: usize) -> ToolbarData {
         self.library_toolbar_data(
+            room,
             LibraryPage::Radios,
             View::Radios,
             shown,
@@ -149,10 +162,16 @@ impl Nokkvi {
         )
     }
 
-    pub(crate) fn harbour_toolbar_data(&self) -> views::HarbourToolbarData<'_> {
+    pub(crate) fn harbour_toolbar_data(&self, room: ToolbarRoom) -> views::HarbourToolbarData<'_> {
         let items = views::harbour::harbour_item_count(&self.harbour);
         views::HarbourToolbarData {
-            base: self.library_toolbar_data(LibraryPage::Harbour, View::Harbour, items, items),
+            base: self.library_toolbar_data(
+                room,
+                LibraryPage::Harbour,
+                View::Harbour,
+                items,
+                items,
+            ),
             search_query: &self.harbour.search_query,
         }
     }
@@ -162,13 +181,15 @@ impl Nokkvi {
     /// the page's already.
     pub(crate) fn queue_toolbar_data(
         &self,
+        room: ToolbarRoom,
         shown: &ShownRows<'_, nokkvi_data::backend::queue::QueueSongUIViewData>,
         chrome: &QueueChromeInputs<'_>,
     ) -> views::QueueToolbarData<'_> {
-        use crate::views::queue::view::{playlist_strip_band_width, playlist_strip_comment_width};
+        use crate::views::queue::view::playlist_strip_comment_width;
 
         views::QueueToolbarData {
             base: ToolbarData {
+                room,
                 shown: shown.len(),
                 total: self.queue_total(),
                 duration_secs: Some(shown.iter().map(|s| u64::from(s.duration_seconds)).sum()),
@@ -177,7 +198,6 @@ impl Nokkvi {
                 columns_at: self.columns_menu_at(View::Queue),
                 library_picker: self.library_picker(View::Queue),
             },
-            band_width: playlist_strip_band_width(chrome),
             playing_entry: self.queue_current.entry_id,
             playlist: self.active_playlist_info.as_ref().map(|context| {
                 views::queue::PlayingPlaylist {
@@ -205,5 +225,66 @@ impl Nokkvi {
                 _ => None,
             },
         }
+    }
+
+    /// `view`'s toolbar drawn in `room`, for a line the page shares it with;
+    /// `None` for a view that has none.
+    ///
+    /// It asks for the data again, so the page under it leaves its own header
+    /// out and no total is summed twice in a frame.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the One Strip line (block 4) draws it")
+    )]
+    pub(crate) fn page_toolbar(
+        &self,
+        view: View,
+        room: ToolbarRoom,
+    ) -> Option<Element<'_, Message>> {
+        Some(match view {
+            View::Queue => self
+                .queue_page
+                .toolbar(&self.queue_toolbar_data(
+                    room,
+                    &self.filter_queue_songs(),
+                    &self.queue_chrome_inputs(),
+                ))
+                .map(Message::Queue)
+                .boxed(),
+            View::Albums => self
+                .albums_page
+                .toolbar(&self.albums_toolbar_data(room))
+                .map(Message::Albums)
+                .boxed(),
+            View::Artists => self
+                .artists_page
+                .toolbar(&self.artists_toolbar_data(room))
+                .map(Message::Artists)
+                .boxed(),
+            View::Songs => self
+                .songs_page
+                .toolbar(&self.songs_toolbar_data(room))
+                .map(Message::Songs)
+                .boxed(),
+            View::Genres => self
+                .genres_page
+                .toolbar(&self.genres_toolbar_data(room))
+                .map(Message::Genres)
+                .boxed(),
+            View::Playlists => self
+                .playlists_page
+                .toolbar(&self.playlists_toolbar_data(room))
+                .map(Message::Playlists)
+                .boxed(),
+            View::Radios => self
+                .radios_page
+                .toolbar(&self.radios_toolbar_data(room, self.filter_radio_stations().len()))
+                .map(Message::Radios)
+                .boxed(),
+            View::Harbour => views::HarbourPage::toolbar(&self.harbour_toolbar_data(room))
+                .map(Message::Harbour)
+                .boxed(),
+            View::Settings | View::PlaylistEditor => return None,
+        })
     }
 }

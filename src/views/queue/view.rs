@@ -151,39 +151,26 @@ fn count_cell_width(label: &str) -> f32 {
     text_width(label, face) + 28.0 + 1.0
 }
 
-/// Resolve the artwork layout the queue's slot list will render for the given
-/// window — used by the playlist identity's width math.
-/// `resolve_artwork_layout` reads only the window dimensions, the
-/// show-artwork flag, the pane flag and the display-mode atomics, so
-/// `slot_list_chrome` / `bleed` are irrelevant here and neutral values are
-/// fine.
-fn playlist_strip_artwork_layout(
-    inputs: &QueueChromeInputs<'_>,
-) -> Option<crate::widgets::base_slot_list_layout::ArtworkLayout> {
-    use crate::widgets::base_slot_list_layout::{BaseSlotListLayoutConfig, resolve_artwork_layout};
-    resolve_artwork_layout(&BaseSlotListLayoutConfig {
+/// Width available to the queue's toolbar and the expanded playlist strip's
+/// content — the song-list column. The comment wraps within this width, so
+/// sizing the detail block to it (rather than to the full pane) is what keeps
+/// the meta row from being clipped.
+///
+/// The layout reads only the window dimensions, the show-artwork flag, the
+/// pane flag and the display-mode atomics, so `slot_list_chrome` / `bleed` are
+/// irrelevant here and neutral values are fine.
+pub(crate) fn playlist_strip_band_width(inputs: &QueueChromeInputs<'_>) -> f32 {
+    use crate::widgets::base_slot_list_layout::{
+        ArtworkBleed, BaseSlotListLayoutConfig, list_column_width,
+    };
+    list_column_width(&BaseSlotListLayoutConfig {
         window_width: inputs.pane_width,
         window_height: inputs.window_height,
         show_artwork_column: inputs.show_artwork,
         slot_list_chrome: 0.0,
-        bleed: crate::widgets::base_slot_list_layout::ArtworkBleed::NONE,
+        bleed: ArtworkBleed::NONE,
         in_pane: inputs.in_pane,
     })
-}
-
-/// Width available to the expanded playlist strip's content — the song-list
-/// column, i.e. the content pane minus the horizontal artwork column when one
-/// is shown. Vertical / hidden artwork leave the strip full-width. The comment
-/// wraps within this width, so sizing the detail block to it (rather than to
-/// the full pane) is what keeps the meta row from being clipped.
-pub(crate) fn playlist_strip_band_width(inputs: &QueueChromeInputs<'_>) -> f32 {
-    use crate::widgets::base_slot_list_layout::ArtworkOrientation;
-    match playlist_strip_artwork_layout(inputs) {
-        Some(layout) if matches!(layout.orientation, ArtworkOrientation::Horizontal) => {
-            (inputs.pane_width - layout.extent).max(120.0)
-        }
-        _ => inputs.pane_width,
-    }
 }
 
 /// Lay out the hover-expanded detail block: clamp the comment to at most
@@ -267,6 +254,13 @@ pub struct QueueChromeInputs<'a> {
     pub in_pane: bool,
 }
 
+impl QueueChromeInputs<'_> {
+    /// The room of the queue's own header.
+    pub(crate) fn header_room(&self) -> widgets::view_header::ToolbarRoom {
+        widgets::view_header::ToolbarRoom::header(playlist_strip_band_width(self))
+    }
+}
+
 /// Total slot-list chrome for the queue view, before the vertical artwork:
 /// the view header (collapsed or expanded; a playing playlist's identity rides
 /// inside it at no extra height), the identity's detail block and its 1 px
@@ -308,7 +302,7 @@ pub(crate) fn queue_effective_chrome(inputs: &QueueChromeInputs<'_>) -> f32 {
 
     let chrome = queue_chrome_height(inputs);
     // `bleed` and `slot_list_chrome` don't reach the vertical term (see
-    // `playlist_strip_artwork_layout`), so the render's bleed is moot here.
+    // `playlist_strip_band_width`), so the render's bleed is moot here.
     let layout = BaseSlotListLayoutConfig {
         window_width: inputs.pane_width,
         window_height: inputs.window_height,
@@ -379,7 +373,7 @@ impl QueuePage {
         let collapsed = data.base.collapsed;
 
         // Where the toolbar offers the playlist's and the server's commands.
-        let compact = crate::theme::is_toolbar_compact();
+        let compact = data.base.room.compact;
         let places = command_places(CommandState {
             compact,
             playlist: data.playlist.as_ref().map(|playlist| {
@@ -444,6 +438,7 @@ impl QueuePage {
         // Icon cells beside the sort dropdown: the identity's name fits around them.
         let header_cells = header_buttons.len();
         let header_config = ViewHeaderConfig {
+            room: data.base.room,
             current_view: self.queue_sort_mode,
             view_options: QUEUE_VIEW_OPTIONS,
             sort_ascending: self.common.sort_ascending,
@@ -535,7 +530,7 @@ impl QueuePage {
                 };
                 let cell_chrome =
                     PLAYLIST_COVER_INSET + cover_size + name_gap + smart_w + far_side + 1.0;
-                let band = data.band_width;
+                let band = data.base.room.width;
                 let fit = if compact {
                     let widths = strip_widths(&header_config);
                     IdentityFit {

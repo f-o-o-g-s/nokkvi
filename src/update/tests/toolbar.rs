@@ -4,14 +4,19 @@ use crate::{
     Nokkvi, View,
     app_message::{Message, OpenMenu},
     test_helpers::*,
+    widgets::view_header::ToolbarRoom,
 };
+
+/// The line the tabs and a toolbar share, as tall as a flat top bar.
+const LINE: ToolbarRoom = ToolbarRoom::line(700.0, 38.0);
 
 fn bounds(x: f32) -> iced::Rectangle {
     iced::Rectangle::new(iced::Point::new(x, 4.0), iced::Size::new(24.0, 24.0))
 }
 
 fn queue_toolbar(app: &Nokkvi) -> crate::views::QueueToolbarData<'_> {
-    app.queue_toolbar_data(&app.filter_queue_songs(), &app.queue_chrome_inputs())
+    let chrome = app.queue_chrome_inputs();
+    app.queue_toolbar_data(chrome.header_room(), &app.filter_queue_songs(), &chrome)
 }
 
 /// A search narrows the count and its duration; the total stays.
@@ -45,11 +50,11 @@ fn a_toolbar_knows_where_its_own_menus_opened() {
     let at = |app: &Nokkvi| {
         let queue = queue_toolbar(app);
         [
-            app.albums_toolbar_data().columns_at,
+            app.albums_toolbar_data(LINE).columns_at,
             queue.base.columns_at,
             queue.sync_at,
             queue.playlist.and_then(|playlist| playlist.menu_at),
-            app.playlists_toolbar_data().create_at,
+            app.playlists_toolbar_data(LINE).create_at,
         ]
     };
     assert_eq!(at(&app), [None; 5]);
@@ -106,9 +111,9 @@ fn a_library_toolbar_collapses_unless_its_menu_is_open() {
     app.songs_page.common.set_window_focused(true);
     let collapsed = |app: &Nokkvi| {
         [
-            app.albums_toolbar_data().collapsed,
-            app.songs_toolbar_data().collapsed,
-            app.harbour_toolbar_data().base.collapsed,
+            app.albums_toolbar_data(LINE).collapsed,
+            app.songs_toolbar_data(LINE).collapsed,
+            app.harbour_toolbar_data(LINE).base.collapsed,
         ]
     };
     let closed = collapsed(&app);
@@ -120,4 +125,64 @@ fn a_library_toolbar_collapses_unless_its_menu_is_open() {
     crate::theme::set_autohide_toolbar(false);
     assert_eq!(closed, [true, true, false]);
     assert_eq!(open, [false, true, false]);
+}
+
+/// Each page's toolbar can be drawn away from the page, as tall as the line it
+/// is put on and with nothing under it.
+#[tokio::test]
+async fn every_list_page_has_a_toolbar_for_a_line() {
+    let renderer = software_renderer().await;
+    let app = test_app();
+    for view in View::ALL.iter().copied() {
+        let toolbar = app.page_toolbar(view, LINE);
+        if matches!(view, View::Settings | View::PlaylistEditor) {
+            assert!(toolbar.is_none(), "{view:?} has no list toolbar");
+            continue;
+        }
+        let size = laid_out(
+            &renderer,
+            toolbar.unwrap_or_else(|| panic!("{view:?} has a toolbar")),
+            iced::Size::new(LINE.width, 200.0),
+        );
+        assert_eq!(size, iced::Size::new(700.0, 38.0), "{view:?}");
+    }
+}
+
+/// The playlist's name is fitted to the line it is on, not to the list: its
+/// button, which the menu hangs from, narrows with the room.
+#[tokio::test]
+async fn the_playing_playlists_name_fits_the_room_it_is_given() {
+    let renderer = software_renderer().await;
+    let mut app = test_app();
+    app.active_playlist_info = Some(crate::state::ActivePlaylistContext::minimal(
+        "pl-1".into(),
+        "A playlist with a name far too long for any toolbar it will be on".into(),
+        String::new(),
+    ));
+    let name_at = |width: f32| {
+        let toolbar = app
+            .page_toolbar(View::Queue, ToolbarRoom::line(width, 38.0))
+            .expect("the queue has a toolbar");
+        let sent = press(
+            &renderer,
+            toolbar,
+            iced::Size::new(width, 200.0),
+            (12.0, 36.0),
+        )
+        .sent;
+        match sent.as_slice() {
+            [
+                Message::Queue(crate::views::QueueMessage::SetOpenMenu(Some(
+                    OpenMenu::QueuePlaylist { trigger_bounds },
+                ))),
+            ] => *trigger_bounds,
+            other => panic!("the name's button opens its menu, not {other:?}"),
+        }
+    };
+    let (wide, narrow) = (name_at(900.0), name_at(420.0));
+    assert_eq!((wide.height, narrow.height), (38.0, 38.0));
+    assert!(
+        narrow.width < wide.width - 40.0,
+        "{narrow:?} on the narrow line, {wide:?} on the wide one"
+    );
 }

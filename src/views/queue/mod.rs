@@ -114,9 +114,6 @@ super::define_view_columns! {
 /// What the Queue toolbar shows of the app's state.
 pub struct QueueToolbarData<'a> {
     pub base: super::ToolbarData,
-    /// Width of the strip it is drawn in: the playlist's name is fitted to
-    /// what the other cells leave of it.
-    pub band_width: f32,
     /// Per-row `entry_id` of the playing row: Center on Playing is offered
     /// while there is one.
     pub playing_entry: Option<u64>,
