@@ -12,12 +12,19 @@ All notable changes to this project will be documented in this file.
 - Where there's room, the Now Playing card has rating stars beside its heart: click one to rate the playing song.
 - Rating Stars, in Settings and on the card's menu, turns the card's stars off.
 - Skip Low-Rated Songs, under Playback in Settings, lets Autoplay and Instant Mix leave out songs rated up to 2 or 3 stars, not just 1.
+- One Strip, a new Interface setting, puts the top tabs and the Compact toolbar of the list under them on one line.
+- In a narrow window One Strip shows the tabs as icons, and toolbar buttons that don't fit go into a ⋮ menu.
+- With a Navigation pane on screen, the library picker sits at the end of the main list's toolbar.
 
 ### Changed
+
+- The current tab is now a slightly raised tab with a thin accent line, in place of the solid accent block.
+- On the Queue's Compact toolbar, the playing playlist's name opens a menu with save, edit and server sync, in place of their buttons.
 
 ### Fixed
 
 - A song queued twice now shows a new rating, heart or play count on both copies.
+- A Queue or Radio search that matches nothing now says 0 of the total, not the whole count.
 
 ### Removed
 
