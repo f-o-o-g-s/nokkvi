@@ -77,7 +77,16 @@ fn nav_item_of(view: View) -> Option<widgets::nav_bar::NavItem> {
     use widgets::nav_bar::NavItem;
     match view {
         View::Harbour => Some(NavItem::Harbour),
-        _ => Option::<widgets::NavView>::from(view).map(NavItem::Tab),
+        // A tab's view is its tab; Settings and the editor have none.
+        View::Albums
+        | View::Queue
+        | View::Songs
+        | View::Artists
+        | View::Genres
+        | View::Playlists
+        | View::Radios
+        | View::Settings
+        | View::PlaylistEditor => Option::<widgets::NavView>::from(view).map(NavItem::Tab),
     }
 }
 
