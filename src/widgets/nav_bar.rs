@@ -1533,7 +1533,7 @@ impl LineShape {
     /// Whether the library trigger draws anything: not while the user hides
     /// it, nor on a server with one library.
     fn library_shows(&self) -> bool {
-        self.show_library_picker && self.library_count > 1
+        self.show_library_picker && super::library_filter_trigger::has_picker(self.library_count)
     }
 }
 

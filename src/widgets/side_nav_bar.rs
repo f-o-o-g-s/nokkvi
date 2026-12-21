@@ -525,7 +525,8 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     };
     // The cluster's rule closes it off from the tabs; with nothing in the
     // cluster there is nothing to close off.
-    let library_shows = data.show_library_picker && data.library_count > 1;
+    let library_shows =
+        data.show_library_picker && super::library_filter_trigger::has_picker(data.library_count);
     let cluster_has_items = start_menu.is_some() || start_harbour.is_some() || library_shows;
     let cluster = iced::widget::Column::<Element<'static, NavBarMessage>>::new()
         .extend(start_menu)

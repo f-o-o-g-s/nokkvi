@@ -85,6 +85,14 @@ pub(crate) const FILTERED_CHASSIS_WIDTH: f32 = 56.0;
 // Public API
 // ============================================================================
 
+/// Whether a server with `library_count` libraries has one to pick: a server
+/// with one draws no picker anywhere, and neither does a count of 0 (the
+/// count is 0 until the first `refresh_libraries` lands, and a trigger
+/// flickering in before it would be wrong).
+pub(crate) const fn has_picker(library_count: usize) -> bool {
+    library_count > 1
+}
+
 /// Build the library-filter nav-bar trigger.
 ///
 /// Returns `Space::new()` when `library_count <= 1` (suppressed state);
@@ -111,11 +119,7 @@ pub(crate) fn library_filter_trigger<'a, Message>(
 where
     Message: Clone + 'a,
 {
-    // Suppression gate — `library_count == 0` is treated identically to
-    // `library_count == 1` because AppService starts at 0 until the
-    // first `refresh_libraries` lands; we don't want a brief flicker of
-    // the trigger before the count arrives.
-    if library_count <= 1 {
+    if !has_picker(library_count) {
         return iced::widget::Space::new().boxed();
     }
 
@@ -144,21 +148,46 @@ pub(crate) fn line_library_trigger<'a, Message>(
 where
     Message: Clone + 'a,
 {
-    (library_count > 1).then(|| {
-        let look = ToolbarLook::of(room);
-        let width = line_trigger_width(library_count, active_count, room);
-        let size = Size::new(width, look.height);
-        LibraryFilterTrigger {
-            mode: RenderMode::of(active_count, library_count),
-            seat: Seat::Toolbar(look),
+    has_picker(library_count).then(|| {
+        toolbar_seat(
+            library_count,
+            active_count,
             is_open,
-            neutral_size: size,
-            filtered_size: size,
-            icon_handle: library_icon(),
-            on_open_change: Box::new(on_open_change),
-        }
+            room,
+            Box::new(on_open_change),
+        )
         .boxed()
     })
+}
+
+/// The trigger in a toolbar's sizes and inks, as wide as
+/// [`toolbar_seat_width`]: the line's and a toolbar's.
+fn toolbar_seat<'a, Message>(
+    library_count: usize,
+    active_count: usize,
+    is_open: bool,
+    room: ToolbarRoom,
+    on_open_change: Box<dyn Fn(bool, Option<iced::Rectangle>) -> Message + 'a>,
+) -> LibraryFilterTrigger<'a, Message> {
+    let look = ToolbarLook::of(room);
+    let size = Size::new(
+        toolbar_seat_width(library_count, active_count, room),
+        look.height,
+    );
+    LibraryFilterTrigger {
+        mode: RenderMode::of(active_count, library_count),
+        seat: Seat::Toolbar(look),
+        is_open,
+        neutral_size: size,
+        filtered_size: size,
+        icon_handle: library_icon(),
+        on_open_change,
+    }
+}
+
+/// The width [`toolbar_seat`] draws at.
+fn toolbar_seat_width(library_count: usize, active_count: usize, room: ToolbarRoom) -> f32 {
+    ToolbarLook::of(room).width(RenderMode::of(active_count, library_count))
 }
 
 /// The width [`line_library_trigger`] draws at.
@@ -167,8 +196,8 @@ pub(crate) fn line_trigger_width(
     active_count: usize,
     room: ToolbarRoom,
 ) -> f32 {
-    if library_count > 1 {
-        ToolbarLook::of(room).width(RenderMode::of(active_count, library_count))
+    if has_picker(library_count) {
+        toolbar_seat_width(library_count, active_count, room)
     } else {
         0.0
     }
@@ -190,7 +219,7 @@ pub struct LibraryPicker {
 impl LibraryPicker {
     /// `None` on a server with one library, which has nothing to pick.
     pub(crate) fn new(view: crate::View, total: usize, active: usize, open: bool) -> Option<Self> {
-        (total > 1).then_some(Self {
+        has_picker(total).then_some(Self {
             view,
             total,
             active,
@@ -229,7 +258,7 @@ impl<Message> LibraryCell<Message> {
     /// The width [`toolbar_library_trigger`] draws at, for the fits that
     /// share the toolbar with it.
     pub(crate) fn width(&self, room: ToolbarRoom) -> f32 {
-        ToolbarLook::of(room).width(RenderMode::of(self.picker.active, self.picker.total))
+        toolbar_seat_width(self.picker.total, self.picker.active, room)
     }
 }
 
@@ -247,27 +276,22 @@ where
 {
     use iced::widget::{container, text, tooltip};
 
-    let look = ToolbarLook::of(room);
     let LibraryCell {
         picker,
         on_set_open_menu,
     } = cell;
-    let mode = RenderMode::of(picker.active, picker.total);
-    let size = Size::new(look.width(mode), look.height);
-    let trigger = super::hover_overlay::HoverOverlay::new(LibraryFilterTrigger {
-        mode,
-        seat: Seat::Toolbar(look),
-        is_open: picker.open,
-        neutral_size: size,
-        filtered_size: size,
-        icon_handle: library_icon(),
-        on_open_change: Box::new(move |_open, bounds| {
+    let trigger = super::hover_overlay::HoverOverlay::new(toolbar_seat(
+        picker.total,
+        picker.active,
+        picker.open,
+        room,
+        Box::new(move |_open, bounds| {
             on_set_open_menu(bounds.map(|trigger_bounds| OpenMenu::LibrarySelector {
                 host: LibraryHost::Toolbar(picker.view),
                 trigger_bounds,
             }))
         }),
-    })
+    ))
     .border_radius(0.0.into());
     if picker.open {
         // The popover is in the tooltip's place.
