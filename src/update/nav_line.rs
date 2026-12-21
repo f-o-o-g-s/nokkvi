@@ -124,14 +124,7 @@ impl Nokkvi {
         if let Some(main) = self.layout.pane_of(PanelKind::Main) {
             return Some(main);
         }
-        let mut lists = self
-            .layout
-            .grid
-            .iter()
-            .filter(|(pane, kind)| {
-                matches!(kind, PanelKind::View(_)) && self.layout.tabs(**pane).is_none()
-            })
-            .map(|(pane, _)| *pane);
+        let mut lists = self.layout.lone_view_panes().map(|(pane, _)| pane);
         let only = lists.next()?;
         lists.next().is_none().then_some(only)
     }

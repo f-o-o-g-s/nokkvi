@@ -701,6 +701,31 @@ impl LayoutState {
         self.stacks.get(&pane).map(Vec::as_slice)
     }
 
+    /// The panes that show a pinned view with no tabs behind them, with that
+    /// view: the panes that could take the main pane's role
+    /// (`main_pane_heir`) and that the nav tabs could reach without one
+    /// (`nav_tabs_pane`).
+    pub(crate) fn lone_view_panes(&self) -> impl Iterator<Item = (Pane, PaneView)> + '_ {
+        self.grid
+            .iter()
+            .filter(|(pane, _)| self.tabs(**pane).is_none())
+            .filter_map(|(pane, kind)| match kind {
+                PanelKind::View(pane_view) => Some((*pane, *pane_view)),
+                PanelKind::Main
+                | PanelKind::NowPlaying
+                | PanelKind::Visualizer
+                | PanelKind::Lyrics
+                | PanelKind::Artwork
+                | PanelKind::TrackInfo
+                | PanelKind::MetadataStrip
+                | PanelKind::SeekBar
+                | PanelKind::PlayerBar
+                | PanelKind::NowPlayingCard
+                | PanelKind::Navigation
+                | PanelKind::Empty => None,
+            })
+    }
+
     /// Bring the tab `kind` of `pane` up. Returns whether that changed what
     /// the pane shows.
     pub(crate) fn show_tab(&mut self, pane: Pane, kind: PanelKind) -> bool {

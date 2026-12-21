@@ -3058,26 +3058,10 @@ impl Nokkvi {
     fn main_pane_heir(&self) -> Option<(Pane, PaneView)> {
         let regions = self.layout.regions(self.layout_grid_size());
         self.layout
-            .grid
-            .iter()
-            .filter(|(pane, _)| self.layout.tabs(**pane).is_none())
-            .filter_map(|(pane, kind)| match kind {
-                PanelKind::View(pane_view) => {
-                    let region = regions.get(pane)?;
-                    Some((*pane, *pane_view, region.width * region.height, *region))
-                }
-                PanelKind::Main
-                | PanelKind::NowPlaying
-                | PanelKind::Visualizer
-                | PanelKind::Lyrics
-                | PanelKind::Artwork
-                | PanelKind::TrackInfo
-                | PanelKind::MetadataStrip
-                | PanelKind::SeekBar
-                | PanelKind::PlayerBar
-                | PanelKind::NowPlayingCard
-                | PanelKind::Navigation
-                | PanelKind::Empty => None,
+            .lone_view_panes()
+            .filter_map(|(pane, pane_view)| {
+                let region = regions.get(&pane)?;
+                Some((pane, pane_view, region.width * region.height, *region))
             })
             // The largest; of equals, the first in reading order.
             .max_by(|(_, _, a, at), (_, _, b, bt)| {
