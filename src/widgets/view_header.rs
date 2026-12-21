@@ -382,7 +382,11 @@ impl ToolbarRoom {
     /// The side padding of a text cell of the Compact toolbar. On a shared
     /// line it is the tabs' own.
     const fn text_pad(self) -> f32 {
-        if self.on_line() { 11.0 } else { 14.0 }
+        if self.on_line() {
+            LINE_TEXT_PAD as f32
+        } else {
+            14.0
+        }
     }
 
     /// What the Compact sort control keeps before its own inset, for its name
@@ -1070,8 +1074,9 @@ fn header_button_cells<'a, Message: Clone + 'a>(
 /// Width of one icon cell of the Compact toolbar (a 13 px glyph in a 24 px
 /// tall press target).
 const COMPACT_CELL_WIDTH: f32 = 24.0;
-/// The same cell on a line the toolbar shares with the navigation's tabs.
-const LINE_CELL_WIDTH: f32 = 28.0;
+/// The same cell on a line the toolbar shares with the navigation's tabs,
+/// and the icon tabs' cell there (`nav_bar`'s `LINE_ICON_PAD` is read off it).
+pub(crate) const LINE_CELL_WIDTH: f32 = 28.0;
 /// Narrowest the Compact toolbar's search field is counted at when a caller
 /// fits other content beside it.
 const COMPACT_SEARCH_MIN_W: f32 = 96.0;
@@ -1442,8 +1447,12 @@ pub(crate) fn cell_divider<'a, Message: 'a>(room: ToolbarRoom) -> Element<'a, Me
 const HINT_ICON_SIZE: f32 = 13.0;
 /// Gap between Count strip control hints.
 const HINT_SPACING: f32 = 7.0;
-/// Text size of the Count strip and the Compact toolbar.
-const STRIP_TEXT_SIZE: f32 = 11.0;
+/// Text size of the Count strip and the Compact toolbar, and of the tabs on
+/// the line the toolbar shares with them.
+pub(crate) const STRIP_TEXT_SIZE: f32 = 11.0;
+/// The side padding of a text cell on that line: the toolbar's text cells'
+/// and the tabs' (px, each side).
+pub(crate) const LINE_TEXT_PAD: u16 = 11;
 
 /// The most buttons any view's toolbar has (the Queue's and the Playlists'
 /// six), counted into [`line_tools_reserve`]. Each page builds its buttons in

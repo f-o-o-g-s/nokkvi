@@ -330,8 +330,9 @@ impl ToolbarLook {
         if room.compact {
             Self {
                 height: room.height,
-                // A little more than an icon's: it ends the toolbar.
-                neutral_width: room.cell_width.max(28.0),
+                // The line's cell, a little more than the strip's icon cell:
+                // it ends the toolbar.
+                neutral_width: room.cell_width.max(super::view_header::LINE_CELL_WIDTH),
                 icon: room.glyph(),
                 icon_ink: theme::fg3(),
                 label: 11.0,

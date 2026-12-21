@@ -1552,13 +1552,18 @@ struct LineNow {
 /// It is the toolbar's own 11 px: the tabs' bold capitals and the raised fill
 /// set them above the tools, the tools get the most room, and it is one of the
 /// two sizes a pixel font like Departure Mono is sharp at.
-const LINE_TAB_TEXT: f32 = 11.0;
-/// A tab's padding on that line (px, each side).
-const LINE_TAB_PAD: u16 = 11;
-/// An icon tab's padding on that line (px, each side): seven 28 px cells,
-/// the least a target is wide (the research), so the owner's 566 px window
-/// keeps the name slot beside the playlist's menu, search and "more".
-const LINE_ICON_PAD: u16 = 7;
+const LINE_TAB_TEXT: f32 = super::view_header::STRIP_TEXT_SIZE;
+/// A tab's padding on that line (px, each side): the toolbar's text cells'.
+const LINE_TAB_PAD: u16 = super::view_header::LINE_TEXT_PAD;
+/// An icon tab's padding on that line (px, each side): the icon in the
+/// toolbar's own 28 px cell, the least a target is wide (the research), so
+/// the owner's 566 px window keeps the name slot beside the playlist's menu,
+/// search and "more".
+const LINE_ICON_PAD: u16 = ((super::view_header::LINE_CELL_WIDTH - TAB_ICON_SIZE) / 2.0) as u16;
+const _: () = assert!(
+    LINE_ICON_PAD == 7,
+    "an icon tab on the line is a 28 px cell"
+);
 
 /// What the tabs on a line shared with a list's toolbar are drawn as. One
 /// answer for every view: the line's width, the font, the scale, the display
