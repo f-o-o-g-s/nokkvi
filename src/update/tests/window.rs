@@ -69,8 +69,9 @@ fn resync_slot_counts_uses_collapsed_header_under_active_autohide() {
 
     // Serialize against every other test that reads/writes the process-global
     // UI_MODE atomics or asserts slot-count/chrome math — this test flips
-    // `set_autohide_toolbar`, so it must hold the same lock they do.
-    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    // `set_autohide_toolbar`, so it must hold the same lock they do. Auto-hide
+    // acts on the Full toolbar only.
+    let _guard = crate::test_helpers::FullToolbar::locked();
 
     let mut app = test_app();
     app.window.width = 1400.0; // landscape → no vertical artwork chrome
@@ -149,8 +150,11 @@ mod queue_resync_parity {
         whatever kept coming back on repeat, then trimmed until nothing felt out of \
         place.";
 
-    pub(super) fn lock_and_reset() -> parking_lot::MutexGuard<'static, ()> {
-        let guard = crate::theme::THEME_MODE_LOCK.lock();
+    /// The theme lock and these tests' start: the Full toolbar (auto-hide and
+    /// the queue's detail block act on it only). The shipped Compact comes
+    /// back when the guard drops.
+    pub(super) fn lock_and_reset() -> crate::test_helpers::FullToolbar {
+        let guard = crate::test_helpers::FullToolbar::locked();
         reset_atomics();
         guard
     }

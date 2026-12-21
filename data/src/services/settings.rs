@@ -2060,7 +2060,7 @@ mod sentinel_roundtrip_tests {
             autohide_toolbar_grip: false,      // default true
             autohide_collapsed_appearance:
                 crate::types::player_settings::CollapsedAppearance::Hidden, // default Count strip
-            toolbar_style: crate::types::player_settings::ToolbarStyle::Compact, // default Full
+            toolbar_style: crate::types::player_settings::ToolbarStyle::Full, // default Compact
             mini_player_show_volume: false,    // default true
             mini_player_show_modes: false,     // default true
             mini_player_show_artwork: false,   // default true

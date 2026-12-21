@@ -571,6 +571,35 @@ pub(crate) fn mount<M>(
     tree
 }
 
+/// The Full toolbar for a test that measures it; the shipped Compact (what
+/// the test binary starts on, and what every settings load of the shipped
+/// settings writes) comes back when it drops. The style is process-global:
+/// [`FullToolbar::locked`] takes `THEME_MODE_LOCK` for the guard's life,
+/// [`FullToolbar::under_held_lock`] is for a test that already holds it.
+pub(crate) struct FullToolbar {
+    _lock: Option<parking_lot::MutexGuard<'static, ()>>,
+}
+
+impl FullToolbar {
+    pub(crate) fn locked() -> Self {
+        let lock = crate::theme::THEME_MODE_LOCK.lock();
+        crate::theme::set_toolbar_style(nokkvi_data::types::player_settings::ToolbarStyle::Full);
+        Self { _lock: Some(lock) }
+    }
+
+    pub(crate) fn under_held_lock() -> Self {
+        crate::theme::set_toolbar_style(nokkvi_data::types::player_settings::ToolbarStyle::Full);
+        Self { _lock: None }
+    }
+}
+
+impl Drop for FullToolbar {
+    fn drop(&mut self) {
+        // Runs before the lock field is released.
+        crate::theme::set_toolbar_style(nokkvi_data::types::player_settings::ToolbarStyle::Compact);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

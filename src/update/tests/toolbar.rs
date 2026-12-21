@@ -106,6 +106,7 @@ fn the_queue_toolbar_offers_the_server_pair_only_while_it_means_something() {
 #[test]
 fn a_library_toolbar_collapses_unless_its_menu_is_open() {
     let _theme = crate::theme::THEME_MODE_LOCK.lock();
+    let _full = crate::test_helpers::FullToolbar::under_held_lock();
     crate::theme::set_autohide_toolbar(true);
     let mut app = test_app();
     app.albums_page.common.set_window_focused(true);
@@ -281,6 +282,7 @@ async fn a_page_leaves_its_header_out_and_keeps_the_rest() {
 
     let renderer = software_renderer().await;
     let _theme = crate::theme::THEME_MODE_LOCK.lock();
+    let _full = crate::test_helpers::FullToolbar::under_held_lock();
     let input =
         Tree::new::<String, iced::Theme, iced::Renderer>(&iced::widget::text_input("", "")).tag;
     let mut app = test_app();
@@ -401,6 +403,7 @@ async fn a_page_leaves_its_header_out_and_keeps_the_rest() {
 async fn a_header_is_folded_away_exactly_when_its_chrome_says_so() {
     let renderer = software_renderer().await;
     let _theme = crate::theme::THEME_MODE_LOCK.lock();
+    let _full = crate::test_helpers::FullToolbar::under_held_lock();
     let app = test_app();
     let max = iced::Size::new(1000.0, 200.0);
     for hidden in [false, true] {

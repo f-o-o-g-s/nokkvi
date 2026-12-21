@@ -987,7 +987,9 @@ mod tests {
         assert!(key_pos(&off, "general.autohide_toolbar_grip").is_none());
 
         // Hairline: appearance, then height, then grip directly after the toggle.
+        // Auto-hide's rows show under the Full toolbar only.
         let hairline = build_interface_items(&InterfaceSettingsData {
+            toolbar_style: "Full".into(),
             autohide_toolbar: true,
             autohide_collapsed_appearance: "Hairline".into(),
             ..Default::default()
@@ -1010,6 +1012,7 @@ mod tests {
         // Hidden / Count strip: appearance picker shows, but no height/grip.
         for mode in ["Hidden", "Count strip"] {
             let items = build_interface_items(&InterfaceSettingsData {
+                toolbar_style: "Full".into(),
                 autohide_toolbar: true,
                 autohide_collapsed_appearance: mode.into(),
                 ..Default::default()

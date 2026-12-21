@@ -168,7 +168,7 @@ pub(super) static UI_MODE: UiModeFlags = UiModeFlags {
     autohide_toolbar_height: AtomicU8::new(6),
     autohide_toolbar_grip: AtomicBool::new(true),
     autohide_collapsed_appearance: AtomicU8::new(CollapsedAppearance::Hairline as u8),
-    toolbar_style: AtomicU8::new(ToolbarStyle::Full as u8),
+    toolbar_style: AtomicU8::new(ToolbarStyle::Compact as u8),
     mini_player_show_volume: AtomicBool::new(true),
     mini_player_show_modes: AtomicBool::new(true),
     mini_player_show_artwork: AtomicBool::new(true),
@@ -778,7 +778,7 @@ atomic_u8_enum! {
     ToolbarStyle {
         Full,
         Compact,
-    } default Full
+    } default Compact
 }
 
 /// Whether every view header is the one-line Compact toolbar: a strip of

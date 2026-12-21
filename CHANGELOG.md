@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Compact is now the default Toolbar Style; Full is still in Settings.
 - The current tab is now a slightly raised tab with a thin accent line, in place of the solid accent block.
 - On the Queue's Compact toolbar, the playing playlist's name opens a menu with save, edit and server sync, in place of their buttons.
 

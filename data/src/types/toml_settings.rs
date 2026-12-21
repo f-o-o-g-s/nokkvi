@@ -203,7 +203,7 @@ pub struct TomlSettings {
     pub autohide_toolbar_grip: bool,
     /// What the collapsed auto-hide toolbar shows (default Count strip).
     pub autohide_collapsed_appearance: CollapsedAppearance,
-    /// The view-header toolbar's size (default Full).
+    /// The view-header toolbar's size (default Compact).
     pub toolbar_style: ToolbarStyle,
     pub mini_player_show_volume: bool,
     pub mini_player_show_modes: bool,
@@ -538,7 +538,7 @@ impl Default for TomlSettings {
             autohide_toolbar_height: 4,
             autohide_toolbar_grip: true,
             autohide_collapsed_appearance: CollapsedAppearance::CountStrip,
-            toolbar_style: ToolbarStyle::Full,
+            toolbar_style: ToolbarStyle::Compact,
             mini_player_show_volume: true,
             mini_player_show_modes: true,
             mini_player_show_artwork: true,

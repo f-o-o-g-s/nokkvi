@@ -597,10 +597,11 @@ mod tests {
         // Defaults fall through every conditional gate: `artwork_column_mode
         // = "test-default"` resolves to `ArtworkColumnMode::Auto` (not
         // stretched), `track_info_display` to a non-MiniPlayer mode, and
-        // `autohide_toolbar` is off — so the stretch-fit knob, the Visible
-        // Controls ToggleSet, and the auto-hide sub-controls are all absent
-        // from this baseline. Their gates are pinned by the dedicated tests
-        // below and in items_interface.rs.
+        // `toolbar_style` to the shipped Compact, under which One Strip's row
+        // shows and Auto-hide's do not; so the stretch-fit knob, the Visible
+        // Controls ToggleSet, and the auto-hide rows are all absent from this
+        // baseline. Their gates are pinned by the dedicated tests below and in
+        // items_interface.rs.
         let data = InterfaceSettingsData::default();
         let entries = build_interface_items(&data);
 
@@ -623,6 +624,7 @@ mod tests {
             extract_keys(&entries),
             vec![
                 "general.nav_layout",
+                "general.nav_one_strip",
                 "general.nav_display_mode",
                 "__toggle_nav_tabs",
                 "__toggle_nav_buttons",
@@ -635,7 +637,6 @@ mod tests {
                 "general.slot_text_links",
                 "general.scrollbar_visibility",
                 "general.toolbar_style",
-                "general.autohide_toolbar",
                 "general.player_bar_style",
                 "general.player_bar_over_cover",
                 "general.horizontal_volume",

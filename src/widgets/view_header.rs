@@ -2490,6 +2490,7 @@ mod tests {
     fn the_strips_measure_their_text_in_the_strip_face() {
         // Same length, different glyphs: a char count can't tell them apart.
         let _font = crate::theme::THEME_MODE_LOCK.lock();
+        let _full = crate::test_helpers::FullToolbar::under_held_lock();
         let wide = ViewHeaderConfig {
             room: ToolbarRoom::header(900.0, false),
             current_view: "WWWWW",
@@ -2502,7 +2503,7 @@ mod tests {
         };
         assert!(compact_cells_width(&wide, false) > compact_cells_width(&narrow, false));
         // The Count strip (Full style) reads the same face.
-        assert!(!theme::is_toolbar_compact(), "Full is the default");
+        assert!(!theme::is_toolbar_compact(), "the Full style is up");
         assert!(strip_widths(&wide).cells > strip_widths(&narrow).cells);
         // Its count is always whole: nothing on it makes room.
         let timed = ViewHeaderConfig {

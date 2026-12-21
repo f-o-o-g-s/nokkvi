@@ -3038,6 +3038,7 @@ mod tests {
         // sibling separator). If `view_header` adds/removes a row, this
         // assertion fires before the slot-count math silently under-counts.
         use crate::widgets::view_header::{HEADER_BOTTOM_SEPARATOR, HEADER_HEIGHT};
+        let _full = crate::test_helpers::FullToolbar::locked();
         let expected = HEADER_HEIGHT + HEADER_BOTTOM_SEPARATOR;
         assert!(
             (view_header_chrome() - expected).abs() < f32::EPSILON,

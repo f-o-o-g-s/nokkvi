@@ -375,9 +375,9 @@ crate::player_settings_schema! {
     /// What the collapsed auto-hide toolbar shows (default: Count strip)
     #[serde(default)]
     same autohide_collapsed_appearance: CollapsedAppearance = CollapsedAppearance::CountStrip,
-    /// The view-header toolbar's size (default: Full)
+    /// The view-header toolbar's size (default: Compact)
     #[serde(default)]
-    same toolbar_style: ToolbarStyle = ToolbarStyle::Full,
+    same toolbar_style: ToolbarStyle = ToolbarStyle::Compact,
     /// Whether the mini-player bar shows the volume slider (default: true).
     /// Only affects `TrackInfoDisplay::MiniPlayer`.
     #[serde(default = "default_true")]

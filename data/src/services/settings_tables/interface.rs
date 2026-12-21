@@ -1004,7 +1004,7 @@ mod tests {
             autohide_toolbar_height: 6,
             autohide_toolbar_grip: true,
             autohide_collapsed_appearance: "Hairline".into(),
-            toolbar_style: "Full".into(),
+            toolbar_style: "Compact".into(),
             mini_player_show_volume: true,
             mini_player_show_modes: true,
             mini_player_show_artwork: true,
@@ -1692,5 +1692,66 @@ mod tests {
         let mut back = TomlSettings::default();
         write_interface_tab_toml(&live, &mut back);
         assert!(!back.nav_one_strip, "off writes back off");
+    }
+
+    /// The Compact toolbar ships as the default: the one-line strip that never
+    /// changes height. A config.toml without the key reads Compact; one that
+    /// says `full` keeps the Full bar, and Full survives the round trip.
+    #[test]
+    fn compact_toolbar_ships_on() {
+        let (mut mgr, _tmp) = make_test_manager();
+        assert_eq!(
+            mgr.get_player_settings().toolbar_style,
+            ToolbarStyle::Compact,
+            "a fresh install has it"
+        );
+        assert_eq!(
+            PersistedPlayerSettings::default().toolbar_style,
+            ToolbarStyle::Compact,
+            "absent from redb, Compact"
+        );
+        let absent: TomlSettings = toml::from_str("").expect("parse an empty [settings]");
+        assert_eq!(
+            absent.toolbar_style,
+            ToolbarStyle::Compact,
+            "absent from config.toml, Compact"
+        );
+        assert_eq!(
+            InterfaceSettingsData::from_live(
+                &crate::services::settings_tables::shipped_live_settings()
+            )
+            .toolbar_style,
+            "Compact",
+            "the Settings row's Reset to Default"
+        );
+
+        let result = dispatch_interface_tab_setting(
+            "general.toolbar_style",
+            SettingValue::Enum {
+                val: "Full".to_string(),
+                options: vec![],
+            },
+            &mut mgr,
+        );
+        assert!(matches!(result, Some(Ok(_))), "dispatch claimed it");
+        let live = mgr.get_player_settings();
+        assert_eq!(live.toolbar_style, ToolbarStyle::Full);
+
+        let ts: TomlSettings =
+            toml::from_str("toolbar_style = \"full\"\n").expect("parse [settings]");
+        let mut p = PersistedPlayerSettings::default();
+        apply_toml_interface_tab(&ts, &mut p);
+        assert_eq!(
+            p.toolbar_style,
+            ToolbarStyle::Full,
+            "a config that says full keeps Full"
+        );
+        let mut back = TomlSettings::default();
+        write_interface_tab_toml(&live, &mut back);
+        assert_eq!(
+            back.toolbar_style,
+            ToolbarStyle::Full,
+            "Full writes back Full"
+        );
     }
 }

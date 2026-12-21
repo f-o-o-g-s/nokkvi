@@ -275,7 +275,7 @@ fn every_interface_field_is_applied_on_settings_load() {
         autohide_toolbar_height: 12,
         autohide_toolbar_grip: !shipped.autohide_toolbar_grip,
         autohide_collapsed_appearance: CollapsedAppearance::Hairline,
-        toolbar_style: ToolbarStyle::Compact,
+        toolbar_style: ToolbarStyle::Full,
         mini_player_show_volume: !shipped.mini_player_show_volume,
         mini_player_show_modes: !shipped.mini_player_show_modes,
         mini_player_show_artwork: !shipped.mini_player_show_artwork,
@@ -415,4 +415,5 @@ fn a_launch_draws_the_look_config_toml_names_before_any_login() {
         crate::theme::track_info_display(),
         TrackInfoDisplay::PlayerBarAbove
     );
+    assert!(crate::theme::is_toolbar_compact(), "Compact ships on");
 }

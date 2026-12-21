@@ -46,7 +46,9 @@ fn view_data(interface: InterfaceSettingsData, playback: PlaybackSettingsData) -
 /// Data variants whose union renders every conditional row. AGC and ReplayGain
 /// are mutually exclusive, so no single variant can show them all.
 fn all_variants() -> Vec<SettingsViewData> {
+    // Auto-Hide's rows show under the Full toolbar only.
     let expanded_interface = || InterfaceSettingsData {
+        toolbar_style: "Full".into(),
         autohide_toolbar: true,
         autohide_collapsed_appearance: "Hairline".into(),
         player_bar_style: "Mini Player".into(),
@@ -57,8 +59,8 @@ fn all_variants() -> Vec<SettingsViewData> {
         artwork_column_mode: "Always (Stretched)".into(),
         ..Default::default()
     };
-    // One Strip's row shows under the Compact toolbar, where the Auto-Hide
-    // rows do not.
+    // One Strip's row shows under the Compact toolbar (the shipped default,
+    // named here so the variant holds if the default moves).
     let compact_interface = || InterfaceSettingsData {
         toolbar_style: "Compact".into(),
         ..Default::default()

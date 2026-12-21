@@ -643,6 +643,7 @@ fn collapsed_chrome_reclaims_space() {
     use crate::widgets::slot_list::{
         chrome_height_with_header, collapsed_view_header_chrome, view_header_chrome,
     };
+    let _full = crate::test_helpers::FullToolbar::locked();
     // The collapsed footprint is strictly smaller than the full toolbar's.
     assert!(collapsed_view_header_chrome() < view_header_chrome());
     // Collapsing reduces total chrome by exactly the header-chrome delta, so

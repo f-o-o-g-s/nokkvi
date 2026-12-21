@@ -64,11 +64,11 @@ define_labeled_enum! {
     #[serde(rename_all = "snake_case")]
     pub enum ToolbarStyle {
         /// The 50 px bar with full-size controls. Auto-hide can collapse it.
-        #[default]
         Full { label: "Full", wire: "full" },
         /// A one-line strip that carries the same controls at a smaller size
         /// and never changes height, so the rows under it never move.
-        /// Auto-hide does not apply.
+        /// Auto-hide does not apply. The shipped default.
+        #[default]
         Compact { label: "Compact", wire: "compact" },
     }
 }
