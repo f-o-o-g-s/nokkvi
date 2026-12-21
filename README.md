@@ -10,7 +10,7 @@
 
 A native Rust/Iced client for [Navidrome](https://www.navidrome.org/) music server. Named after Old Norse *nökkvi*, a small, humble boat.
 
-<img src="assets/nokkvi_demo.webp?v=6" width="100%" alt="Nokkvi demo: the queue with the Now Playing card over the cover, Albums, Harbour, a pane layout with lyrics, light and dark themes, MilkDrop and Theater Mode" />
+<img src="assets/nokkvi_demo.webp?v=7" width="100%" alt="Nokkvi demo: the queue with the Now Playing card over the cover, Albums, Harbour, a pane layout with lyrics, light and dark themes, MilkDrop and Theater Mode" />
 
 *The queue and its Now Playing card, Albums, Harbour, a pane layout with lyrics, a few theme swaps, then MilkDrop and Theater Mode.*
 
@@ -49,7 +49,7 @@ Full guides, config reference, keyboard shortcuts, theming, and visualizer detai
 
 <img src="assets/nokkvi_clip_layout.webp?v=1" width="100%" alt="A pane layout with the queue, the cover and the lyrics switches to a narrow saved layout as the window narrows, and back" />
 
-*A pane layout with the queue, the cover and the lyrics. Saved layouts can follow the window's size: make it narrow and the Narrow layout takes over.*
+*A pane layout with the queue, the cover and the lyrics. Saved layouts can follow the window's size: make it narrow and a layout saved for narrow windows takes over.*
 
 ### Non-Goals
 
