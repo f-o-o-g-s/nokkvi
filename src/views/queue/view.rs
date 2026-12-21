@@ -442,13 +442,17 @@ impl QueuePage {
         })
     }
 
-    /// Whether a line folds the toolbar's buttons into "more", as
-    /// [`Self::toolbar`] draws it.
-    pub(crate) fn toolbar_folds(&self, data: &QueueToolbarData<'_>) -> bool {
+    /// What the toolbar's tools come to on a line, as [`Self::toolbar`] draws
+    /// it: whether its buttons fold into "more" beside the playlist's
+    /// identity, and how many there are.
+    pub(crate) fn toolbar_tools(
+        &self,
+        data: &QueueToolbarData<'_>,
+    ) -> crate::widgets::view_header::LineTools {
         let identity = data.playlist.as_ref().map_or(0.0, |playlist| {
             identity_chrome(data.base.room, playlist.smart)
         });
-        crate::widgets::view_header::line_folds(&self.toolbar_config(data), identity)
+        crate::widgets::view_header::LineTools::of(&self.toolbar_config(data), identity)
     }
 
     /// What the view's toolbar ([`Self::toolbar`]) is built from but the

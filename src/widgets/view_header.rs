@@ -1454,10 +1454,10 @@ pub(crate) const STRIP_TEXT_SIZE: f32 = 11.0;
 /// and the tabs' (px, each side).
 pub(crate) const LINE_TEXT_PAD: u16 = 11;
 
-/// The most buttons any view's toolbar has (the Queue's and the Playlists'
-/// six), counted into [`line_tools_reserve`]. Each page builds its buttons in
-/// its own `toolbar()`, so no test holds it to them yet: a seventh button on a
-/// view raises it.
+/// The most buttons any view's toolbar has (the Queue's six), counted into
+/// [`line_tools_reserve`]. `line_tool_cells_is_the_most_buttons_any_toolbar_has`
+/// counts every page's own `toolbar_config`: a seventh button on a view fails
+/// it until this holds it.
 pub(crate) const LINE_TOOL_CELLS: usize = 6;
 
 /// The room a line shared with the tabs keeps for the tools before the tabs
@@ -1613,6 +1613,28 @@ pub(crate) fn line_folds<V: std::fmt::Display, Message>(
         && !config.buttons.is_empty()
         && room.at_rest_width()
             < lead_least + compact_cells_width(config, false) + room.open_stretch().1
+}
+
+/// What a toolbar's tools come to on a line ([`LineTools::of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LineTools {
+    /// Whether its buttons fold into "more" ([`line_folds`]).
+    pub folds: bool,
+    /// How many buttons it has, folded or not.
+    pub buttons: usize,
+}
+
+impl LineTools {
+    /// `config`'s tools beside a lead `lead_least` wide.
+    pub(crate) fn of<V: std::fmt::Display, Message>(
+        config: &ViewHeaderConfig<'_, V, Message>,
+        lead_least: f32,
+    ) -> Self {
+        Self {
+            folds: line_folds(config, lead_least),
+            buttons: config.buttons.len(),
+        }
+    }
 }
 
 /// The "more" button's cell: three dots are the lightest glyph on the line,

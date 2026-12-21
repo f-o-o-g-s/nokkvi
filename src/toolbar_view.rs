@@ -14,7 +14,7 @@ use crate::{
     app_message::{MenuHeader, Message, OpenMenu},
     app_view::LibraryPage,
     views::{self, ToolbarData, queue::view::QueueChromeInputs},
-    widgets::view_header::ToolbarRoom,
+    widgets::view_header::{LineTools, ToolbarRoom},
 };
 
 /// A total of fractional seconds as the toolbar counts it; `None` for a list
@@ -211,64 +211,69 @@ impl Nokkvi {
     /// button (`settle_open_menu`): it plans the line and builds the toolbar's
     /// data.
     pub(crate) fn line_tools_folded(&self, view: View) -> bool {
-        use crate::{
-            update::nav_line::NavLine,
-            widgets::{nav_bar::LinePlan, view_header::line_folds},
-        };
+        use crate::{update::nav_line::NavLine, widgets::nav_bar::LinePlan};
         if self.nav_line() != NavLine::Shared(view) {
             return false;
         }
         let width = self.nav_bar_width();
         let data = self.nav_bar_view_data_on(width, NavLine::Shared(view));
         let room = LinePlan::new(&data, self.line_form_at(&data.line_shape(), width), width).room();
-        match view {
-            View::Queue => self.queue_page.toolbar_folds(&self.queue_toolbar_data(
+        self.toolbar_tools(view, room)
+            .is_some_and(|tools| tools.folds)
+    }
+
+    /// What `view`'s toolbar in `room` comes to on a line: whether its
+    /// buttons fold into "more" and how many it has, read off the page's own
+    /// `toolbar_config`. `None` for a view with no toolbar.
+    pub(crate) fn toolbar_tools(&self, view: View, room: ToolbarRoom) -> Option<LineTools> {
+        Some(match view {
+            View::Queue => self.queue_page.toolbar_tools(&self.queue_toolbar_data(
                 room,
                 &self.filter_queue_songs(),
                 &self.queue_chrome_inputs(),
             )),
-            View::Albums => line_folds(
+            View::Albums => LineTools::of(
                 &self
                     .albums_page
                     .toolbar_config(&self.albums_toolbar_data(room)),
                 0.0,
             ),
-            View::Artists => line_folds(
+            View::Artists => LineTools::of(
                 &self
                     .artists_page
                     .toolbar_config(&self.artists_toolbar_data(room)),
                 0.0,
             ),
-            View::Songs => line_folds(
+            View::Songs => LineTools::of(
                 &self
                     .songs_page
                     .toolbar_config(&self.songs_toolbar_data(room)),
                 0.0,
             ),
-            View::Genres => line_folds(
+            View::Genres => LineTools::of(
                 &self
                     .genres_page
                     .toolbar_config(&self.genres_toolbar_data(room)),
                 0.0,
             ),
-            View::Playlists => line_folds(
+            View::Playlists => LineTools::of(
                 &self
                     .playlists_page
                     .toolbar_config(&self.playlists_toolbar_data(room)),
                 0.0,
             ),
-            View::Radios => line_folds(
+            View::Radios => LineTools::of(
                 &self.radios_page.toolbar_config(
                     &self.radios_toolbar_data(room, self.filter_radio_stations().len()),
                 ),
                 0.0,
             ),
-            View::Harbour => line_folds(
+            View::Harbour => LineTools::of(
                 &views::HarbourPage::toolbar_config(&self.harbour_toolbar_data(room)),
                 0.0,
             ),
-            View::Settings | View::PlaylistEditor => false,
-        }
+            View::Settings | View::PlaylistEditor => return None,
+        })
     }
 
     /// `view`'s toolbar drawn in `room`, for a line the page shares it with;

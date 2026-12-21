@@ -1392,3 +1392,36 @@ fn a_press_settles_which_search_holds_the_keyboard() {
     assert!(!app.search_in_use(View::Albums));
     assert!(app.search_in_use(View::Queue));
 }
+
+/// `LINE_TOOL_CELLS` is the most buttons any view's toolbar has: the tools'
+/// reserve counts that many cells, and it decides where the tabs give up
+/// their labels. Every view's own `toolbar_config` is counted, in the state
+/// that shows the most (a song playing, the server queue synced, the default
+/// playlist's pin, no playlist name holding the queue's commands), so a
+/// seventh button on any view fails here until the reserve holds it.
+#[test]
+fn line_tool_cells_is_the_most_buttons_any_toolbar_has() {
+    use crate::widgets::view_header::{LINE_TOOL_CELLS, ToolbarRoom};
+    let mut app = test_app();
+    app.queue_current.entry_id = Some(1);
+    app.open_subsonic_extensions = Some(["indexBasedQueue".to_string()].into());
+    app.settings.queue_show_default_playlist = true;
+    app.settings.default_playlist_name = "Workout".into();
+    let room = ToolbarRoom::line(1200.0, 38.0);
+    let counts: Vec<(View, usize)> = View::ALL
+        .iter()
+        .filter_map(|&view| Some((view, app.toolbar_tools(view, room)?.buttons)))
+        .collect();
+    assert!(counts.len() >= 8, "every view with a toolbar: {counts:?}");
+    for &(view, buttons) in &counts {
+        assert!(
+            buttons <= LINE_TOOL_CELLS,
+            "{view:?} has {buttons}: {counts:?}"
+        );
+    }
+    assert_eq!(
+        counts.iter().map(|&(_, buttons)| buttons).max(),
+        Some(LINE_TOOL_CELLS),
+        "no view has as many as the reserve counts: {counts:?}"
+    );
+}
