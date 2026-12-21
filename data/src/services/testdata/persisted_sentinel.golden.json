@@ -55,7 +55,7 @@
     "w<=900: Desk"
   ],
   "lock_pane_sizes": true,
-  "nav_one_strip": true,
+  "nav_one_strip": false,
   "nav_menu_at_end": true,
   "crossfade_enabled": true,
   "lyrics_enabled": true,

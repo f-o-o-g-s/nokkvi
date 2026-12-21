@@ -310,7 +310,7 @@ impl Default for InterfaceSettingsData {
             player_bar_over_cover_auto_hide: true,
             layout_holds_card: false,
             lock_pane_sizes: false,
-            nav_one_strip: false,
+            nav_one_strip: true,
             nav_menu_at_end: false,
             scrollbar_visibility: Cow::Borrowed("test-default"),
             icon_set: Cow::Borrowed("test-default"),

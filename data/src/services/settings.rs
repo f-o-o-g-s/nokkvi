@@ -2016,7 +2016,7 @@ mod sentinel_roundtrip_tests {
             saved_layouts: vec!["Desk: row(62, main, queue)".to_string()], // default empty
             layout_rules: vec!["w<=900: Desk".to_string()], // default empty
             lock_pane_sizes: true,                  // default false
-            nav_one_strip: true,                    // default false
+            nav_one_strip: false,                   // default true
             nav_menu_at_end: true,                  // default false
 
             // Playback / crossfade

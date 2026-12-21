@@ -9,7 +9,7 @@ paths:
 
 # One Strip: the navigation and a toolbar on one line
 
-`general.nav_one_strip` ("One Strip", off by default, a bool: an older build resets its whole settings over an enum value it does not know). Its Settings row shows only under Nav Layout Top with the Compact toolbar. The state side is `update/nav_line.rs`; the tabs' forms and `LinePlan` are widgets-nav.md "The tabs on One Strip's line"; the grid twin and the height flag are ui-layout-geometry.md "One Strip's line"; the toolbar's data and rooms are ui-views-header.md "Toolbar data and rooms".
+`general.nav_one_strip` ("One Strip", on by default, a bool: an older build resets its whole settings over an enum value it does not know). Its Settings row shows only under Nav Layout Top with the Compact toolbar. The state side is `update/nav_line.rs`; the tabs' forms and `LinePlan` are widgets-nav.md "The tabs on One Strip's line"; the grid twin and the height flag are ui-layout-geometry.md "One Strip's line"; the toolbar's data and rooms are ui-views-header.md "Toolbar data and rooms".
 
 ## What shares the line
 

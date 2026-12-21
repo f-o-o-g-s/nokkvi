@@ -1025,7 +1025,7 @@ mod tests {
             player_bar_over_cover_auto_hide: true,
             layout_holds_card: false,
             lock_pane_sizes: false,
-            nav_one_strip: false,
+            nav_one_strip: true,
             nav_menu_at_end: false,
             scrollbar_visibility: "Always".into(),
             icon_set: "Phosphor".into(),
@@ -1652,5 +1652,45 @@ mod tests {
             TomlSettings::default().track_info_display,
             TrackInfoDisplay::PlayerBarAbove
         );
+    }
+
+    /// One Strip ships on: with the Top navigation and the Compact toolbar the
+    /// tabs and the list's toolbar share one line unless the user turns it off.
+    /// A config.toml without the key reads it on; one that says `false` keeps
+    /// it off, and the off survives the round trip.
+    #[test]
+    fn one_strip_ships_on() {
+        let (mut mgr, _tmp) = make_test_manager();
+        assert!(
+            mgr.get_player_settings().nav_one_strip,
+            "a fresh install has it on"
+        );
+        assert!(
+            PersistedPlayerSettings::default().nav_one_strip,
+            "absent, it is on"
+        );
+        let absent: TomlSettings = toml::from_str("").expect("parse an empty [settings]");
+        assert!(absent.nav_one_strip, "absent from config.toml, on");
+        assert!(
+            InterfaceSettingsData::default().nav_one_strip,
+            "the Settings row's default"
+        );
+
+        let result = dispatch_interface_tab_setting(
+            "general.nav_one_strip",
+            SettingValue::Bool(false),
+            &mut mgr,
+        );
+        assert!(matches!(result, Some(Ok(_))), "dispatch claimed it");
+        let live = mgr.get_player_settings();
+        assert!(!live.nav_one_strip);
+
+        let ts: TomlSettings = toml::from_str("nav_one_strip = false\n").expect("parse [settings]");
+        let mut p = PersistedPlayerSettings::default();
+        apply_toml_interface_tab(&ts, &mut p);
+        assert!(!p.nav_one_strip, "a config that says false keeps it off");
+        let mut back = TomlSettings::default();
+        write_interface_tab_toml(&live, &mut back);
+        assert!(!back.nav_one_strip, "off writes back off");
     }
 }
