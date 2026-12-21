@@ -10,9 +10,9 @@
 
 A native Rust/Iced client for [Navidrome](https://www.navidrome.org/) music server. Named after Old Norse *nökkvi*, a small, humble boat.
 
-<img src="assets/nokkvi_demo.webp?v=5" width="100%" alt="Nokkvi theme and visualizer demo" />
+<img src="assets/nokkvi_demo.webp?v=6" width="100%" alt="Nokkvi demo: the queue with the Now Playing card over the cover, Albums, Harbour, a pane layout with lyrics, light and dark themes, MilkDrop and Theater Mode" />
 
-*MilkDrop presets, Theater Mode, and theme swaps, tiled and floating.*
+*The queue and its Now Playing card, Albums, Harbour, a pane layout with lyrics, a few theme swaps, then MilkDrop and Theater Mode.*
 
 > **⚠️ AI-Generated Project**
 >
@@ -36,8 +36,20 @@ Full guides, config reference, keyboard shortcuts, theming, and visualizer detai
 - Scriptable from the shell: `nokkvi <verb>` controls the running player (playback, volume, ratings, queue).
 - **23 built-in themes** (default **Svalbard**), custom `.toml` themes that hot-reload, and optional accent and visualizer colors taken from the playing album cover.
 - **Editable layout**: split the window into panes and pin any view, the lyrics, the cover, or the visualizer to them; saved layouts can switch with the window's size.
-- Built for tiling WMs: a width-adaptive player bar and a **slot-paginated list** that fits a whole number of rows to the window.
-- Plus the essentials: browse albums (with notes from the server), artists (discographies grouped by release type), songs, genres, playlists, and radio; a **Harbour** home screen; Instant Mix from the right-click menus or Harbour; Autoplay, which tops up a low queue with similar songs; persistent queue with drag-and-drop; saved accounts to switch between; star ratings; lyrics synced by line or by word; similar songs, plus similar artists from ListenBrainz and Deezer; five seek bar styles (one draws the waveform); server queue sync; scrobbling, with a Private Mode that pauses it; song change notifications; MPRIS; an optional Discord status; an optional tray icon; an Interface Scale that zooms the whole window; a Now Playing card that can float the controls over the cover; and full keyboard control, plus media keys and TV remotes.
+- Built for tiling WMs: **One Strip** puts the tabs and the list's toolbar on one line (in a narrow window the tabs turn to icons and the buttons fold into a menu), plus a width-adaptive player bar and a **slot-paginated list** that fits a whole number of rows to the window.
+- Plus the essentials: browse albums (with notes from the server), artists (discographies grouped by release type), songs, genres, playlists, and radio; a **Harbour** home screen; Instant Mix from the right-click menus or Harbour; Autoplay, which tops up a low queue with similar songs; persistent queue with drag-and-drop; saved accounts to switch between; star ratings; lyrics synced by line or by word; similar songs, plus similar artists from ListenBrainz and Deezer; five seek bar styles (one draws the waveform); server queue sync; scrobbling, with a Private Mode that pauses it; song change notifications; MPRIS; an optional Discord status; an optional tray icon; an Interface Scale that zooms the whole window; a Now Playing card with rating stars that can float the controls over the cover; and full keyboard control, plus media keys and TV remotes.
+
+<img src="assets/nokkvi_clip_one_strip.webp?v=1" width="100%" alt="One Strip: the window narrows, the tabs turn to icons, the toolbar folds into a menu, then the window widens again" />
+
+*One Strip: the tabs and the toolbar share a line. Make the window narrower and the tabs turn to icons, then the buttons fold into the ⋮ menu.*
+
+<img src="assets/nokkvi_clip_card.webp?v=1" width="100%" alt="The Now Playing card rises over the album cover, a star rating is set, and its surface changes from Tinted to Frosted to Theme" />
+
+*The Now Playing card over the cover: rate the song from its stars, and pick its surface (Tinted, Frosted, Theme) from its right-click menu.*
+
+<img src="assets/nokkvi_clip_layout.webp?v=1" width="100%" alt="A pane layout with the queue, the cover and the lyrics switches to a narrow saved layout as the window narrows, and back" />
+
+*A pane layout with the queue, the cover and the lyrics. Saved layouts can follow the window's size: make it narrow and the Narrow layout takes over.*
 
 ### Non-Goals
 
