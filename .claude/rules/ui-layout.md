@@ -13,7 +13,7 @@ paths:
 
 # Pane Layout (the editable window)
 
-The content area (between the bars, right of the side nav) is one view, or an iced `pane_grid` of panels. Files: `data/src/types/pane_layout.rs` (the persisted tree, its spec, the presets, the invariants), `src/state/layout.rs` (`LayoutState`), `src/update/layout.rs` (geometry, visibility, focus, the editor's handlers), `src/layout_view.rs` (the grid, the banner, title bars, pickers). Area files load with the code they guard: `ui-layout-geometry.md` (sizes, tabs), `ui-layout-bars.md` (docks, the panels that replace a bar), `ui-layout-panels.md` (browsing panel, Track Info), `ui-layout-panels-covers.md` (the queue's artwork panel, playing panels and their layers, Browsing Art), `ui-layout-panels-menus.md` (pane menus), `ui-layout-editor.md` (editor, saved layouts, rules).
+The content area (between the bars, right of the side nav) is one view, or an iced `pane_grid` of panels. Files: `data/src/types/pane_layout.rs` (the persisted tree, its spec, the presets, the invariants), `src/state/layout.rs` (`LayoutState`), `src/update/layout.rs` (geometry, visibility, focus, the editor's handlers), `src/layout_view.rs` (the grid, the banner, title bars, pickers). Area files load with the code they guard: `ui-layout-geometry.md` (sizes, tabs), `ui-layout-bars.md` (docks, the panels that replace a bar), `ui-layout-line.md` (One Strip: the top nav sharing a line with a toolbar), `ui-layout-panels.md` (browsing panel, Track Info), `ui-layout-panels-covers.md` (the queue's artwork panel, playing panels and their layers, Browsing Art), `ui-layout-panels-menus.md` (pane menus), `ui-layout-editor.md` (editor, saved layouts, rules).
 
 ## Model
 

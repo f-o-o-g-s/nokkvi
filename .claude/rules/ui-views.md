@@ -31,7 +31,7 @@ Shared by every slot-list view: search query, scroll position, focus, multi-sele
 
 **Multi-selection** (Ctrl/Shift+click, the checkbox column, select-all): `selected_indices` is a `BTreeSet`, so a batch plays and queues in display order; `anchor_index` anchors a range. A plain click leaves the clicked row in the set as a one-row selection that is the focus marker (`selected_offset`), and `activation_batch()` treats exactly that as no selection. `clear_multi_selection()` keeps the marker; `clear_selection_for_refresh()` drops all three. Selection gotchas: gotchas/slot-lists.md.
 
-**Toolbar reveal locks**: the auto-hide flags on `SlotListPageState` are cleared by `on_exit` / `on_close`, which never fire once the header unmounts, so every unmount edge runs `reset_reveal_locks()` (`clear_all_toolbar_reveal_locks()`): a view switch, a layout change, the browsing panel closing, Theater entry, session reset, window unfocus. A new unmount edge does too. A view-header control is sized by `header_icon_cell` (a dropdown trigger by `checkbox_dropdown::TriggerSize::Toolbar`), which follow the Toolbar Style: one built otherwise stays 50 px tall in the 24 px Compact strip.
+**Toolbar reveal locks**: the auto-hide flags on `SlotListPageState` are cleared by `on_exit` / `on_close`, which never fire once the header unmounts, so every unmount edge runs `reset_reveal_locks()` (`clear_all_toolbar_reveal_locks()`): a view switch, a layout change, the browsing panel closing, Theater entry, session reset, window unfocus. A new unmount edge does too. A view-header control is sized by its `ToolbarRoom` (ui-views-header.md "Toolbar data and rooms").
 
 ## Navigation & Interaction
 

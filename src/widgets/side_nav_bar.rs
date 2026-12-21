@@ -4,9 +4,10 @@
 //! app. Each button uses a canvas widget with rotated text (-90°, reading
 //! bottom-to-top). Styling mirrors the horizontal nav bar's flat redesign:
 //!
-//!   - Flat mode: 32 px wide chrome, edge-to-edge tab cells with full-cell
-//!     `accent_fill()` fill when active and 1 px `theme::border()`
-//!     horizontal rules between cells.
+//!   - Flat mode: 32 px wide chrome, edge-to-edge tab cells drawn by
+//!     `nav_tab::tab_face` (the current cell raised, with a 3 px accent line
+//!     on the edge facing the content) and 1 px `theme::border()` horizontal
+//!     rules between cells.
 //!   - Rounded mode: 40 px wide chrome with 4 px outer gutters around 32 px
 //!     `ui_radius_md()` tab cards; rules inset 14 px on each side so they
 //!     float between the rounded cards.
