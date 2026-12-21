@@ -15,9 +15,50 @@
 //! future per-theme tweak to menu panels touches one body and lands
 //! everywhere.
 
-use iced::{Color, Theme, widget::container};
+use iced::{
+    Color, Element, Theme,
+    widget::{Widget as _, container, text, tooltip},
+};
 
 use crate::{theme, widgets::menu_constants::MENU_SHADOW};
+
+/// `button` with its tooltip, in the one look every toolbar cell, nav tab and
+/// menu button shares: the UI font at 11 px, 4 px inside, 4 px off the button.
+pub(crate) fn tooltip_on<'a, Message: 'a>(
+    button: Element<'a, Message>,
+    label: impl text::IntoFragment<'a>,
+    position: tooltip::Position,
+) -> Element<'a, Message> {
+    let tip = container(text(label).size(11.0).font(theme::ui_font())).padding(4);
+    tooltip(button, tip, position)
+        .gap(4)
+        .style(theme::container_tooltip)
+        .boxed()
+}
+
+/// A menu button with its tooltip ([`tooltip_on`]), left out while the
+/// button's menu is open and the tooltip [`tip_shows`] would not.
+pub(crate) fn menu_tooltip<'a, Message: 'a>(
+    button: Element<'a, Message>,
+    label: impl text::IntoFragment<'a>,
+    position: tooltip::Position,
+    menu_open: bool,
+) -> Element<'a, Message> {
+    if tip_shows(position, menu_open) {
+        tooltip_on(button, label, position)
+    } else {
+        button
+    }
+}
+
+/// Whether a menu button's tooltip shows: not while its menu is open under a
+/// tooltip that hangs below the button. Every menu hangs from its button's
+/// lower edge, so it would cover the tooltip (on the line the toolbar shares
+/// with the tabs, all of it but its end) or sit under it. A tooltip above the
+/// button stays clear of the menu.
+pub(crate) fn tip_shows(position: tooltip::Position, menu_open: bool) -> bool {
+    !(menu_open && position == tooltip::Position::Bottom)
+}
 
 /// Menu panel fill — the same `bg1()` swatch every overlay menu uses.
 #[inline]

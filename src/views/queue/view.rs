@@ -688,14 +688,6 @@ impl QueuePage {
                 } else {
                     quad_artwork_grid(&[], cover_size, 1.0)
                 };
-                let tooltip_text = |label: String| {
-                    container(
-                        iced::widget::text(label)
-                            .size(11.0)
-                            .font(crate::theme::ui_font()),
-                    )
-                    .padding(4)
-                };
                 let cover = container(cover)
                     .width(cover_edge)
                     .height(cover_edge)
@@ -710,14 +702,11 @@ impl QueuePage {
                         Some(_) => "Playing from playlist".to_string(),
                         None => format!("Playing from {}", ctx.name),
                     };
-                    iced::widget::tooltip(
-                        cover,
-                        tooltip_text(cover_tip),
+                    widgets::menu_chrome::tooltip_on(
+                        cover.boxed(),
+                        cover_tip,
                         iced::widget::tooltip::Position::Top,
                     )
-                    .gap(4)
-                    .style(crate::theme::container_tooltip)
-                    .boxed()
                 };
 
                 // With its menu open the name is raised as a navigation's button
@@ -748,25 +737,24 @@ impl QueuePage {
                     if smart_mark {
                         // The Playlists view's smart mark, kept quiet so the
                         // playing row stays the list's only accent.
-                        let mark = iced::widget::tooltip(
+                        let mark = widgets::menu_chrome::tooltip_on(
                             crate::embedded_svg::svg_widget("assets/icons/sparkles.svg")
                                 .width(Length::Fixed(12.0))
                                 .height(Length::Fixed(12.0))
                                 .style(|_theme, _status| svg::Style {
                                     color: Some(crate::theme::fg3()),
-                                }),
-                            tooltip_text("Smart playlist — updates itself from rules".to_string()),
+                                })
+                                .boxed(),
+                            "Smart playlist — updates itself from rules",
                             iced::widget::tooltip::Position::Top,
-                        )
-                        .gap(4)
-                        .style(crate::theme::container_tooltip);
+                        );
                         identity_row = identity_row
                             .push(
                                 Space::new()
                                     .width(Length::Fixed(PLAYLIST_SMART_MARK_W - 12.0))
                                     .boxed(),
                             )
-                            .push(mark.boxed());
+                            .push(mark);
                     }
                 }
                 let cell: Element<'a, QueueMessage> = if compact {
@@ -806,15 +794,13 @@ impl QueuePage {
                     let cut = fit
                         .name_w
                         .is_none_or(|width| width < playlist_name_width(&ctx.name));
-                    let trigger: Element<'a, QueueMessage> = if cut && !is_open {
-                        iced::widget::tooltip(
-                            button,
-                            tooltip_text(format!("Playing from {}", ctx.name)),
+                    let trigger: Element<'a, QueueMessage> = if cut {
+                        widgets::menu_chrome::menu_tooltip(
+                            button.boxed(),
+                            format!("Playing from {}", ctx.name),
                             iced::widget::tooltip::Position::Bottom,
+                            is_open,
                         )
-                        .gap(4)
-                        .style(crate::theme::container_tooltip)
-                        .boxed()
                     } else {
                         button.boxed()
                     };

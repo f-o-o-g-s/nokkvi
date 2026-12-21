@@ -1886,7 +1886,7 @@ fn header_icon_cell<'a, Message: Clone + 'a>(
     tooltip_text: &str,
     on_press: Message,
 ) -> Element<'a, Message> {
-    use iced::widget::{svg, tooltip};
+    use iced::widget::svg;
 
     let icon_svg = crate::embedded_svg::svg_widget(icon_path)
         .width(Length::Fixed(cell.icon))
@@ -1895,7 +1895,7 @@ fn header_icon_cell<'a, Message: Clone + 'a>(
             color: Some(cell.ink),
         });
 
-    tooltip(
+    super::menu_chrome::tooltip_on(
         mouse_area(
             HoverOverlay::new(
                 container(icon_svg)
@@ -1907,18 +1907,11 @@ fn header_icon_cell<'a, Message: Clone + 'a>(
             .border_radius(0.0.into()),
         )
         .on_press(on_press)
-        .interaction(iced::mouse::Interaction::Pointer),
-        container(
-            text(tooltip_text.to_string())
-                .size(11.0)
-                .font(theme::ui_font()),
-        )
-        .padding(4),
+        .interaction(iced::mouse::Interaction::Pointer)
+        .boxed(),
+        tooltip_text.to_string(),
         cell.tip(),
     )
-    .gap(4)
-    .style(theme::container_tooltip)
-    .boxed()
 }
 
 #[cfg(test)]

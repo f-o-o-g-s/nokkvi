@@ -1184,6 +1184,9 @@ struct TabCells {
     /// line the toolbar shares with the tabs, where only the current view is
     /// named (and Queue's and Playlists' glyphs are alike).
     named_below: bool,
+    /// Whether this cell's right-click menu is open: it hangs where the
+    /// tooltip would, so the tooltip goes while it shows.
+    menu_open: bool,
 }
 
 /// How wide a tab's cell is.
@@ -1250,21 +1253,17 @@ fn nav_tab(
     }
     // Under the cell, as every tooltip on the line hangs: above it would
     // leave the window.
-    iced::widget::tooltip(
+    super::menu_chrome::menu_tooltip(
         tab,
-        container(text(label).size(11.0).font(theme::ui_font())).padding(4),
+        label,
         iced::widget::tooltip::Position::Bottom,
+        cells.menu_open,
     )
-    .gap(4)
-    .style(theme::container_tooltip)
-    .boxed()
 }
 
-/// Whether `view`'s cell names itself in a tooltip under it ([`TabCells`]):
-/// not while its right-click menu is open, which hangs where the tooltip
-/// would, over it.
-fn names_itself(cells: TabCells, view: NavView, tab_menu: Option<(NavView, iced::Point)>) -> bool {
-    cells.named_below && !tab_menu.is_some_and(|(open, _)| open == view)
+/// Whether `view`'s right-click menu is the open one.
+fn tab_menu_open(view: NavView, tab_menu: Option<(NavView, iced::Point)>) -> bool {
+    tab_menu.is_some_and(|(open, _)| open == view)
 }
 
 /// A tab in the cell that holds its own gaps, so the cells pack with no
@@ -1322,7 +1321,7 @@ fn with_tabs(
     for &view in data.tabs.views() {
         let (label, icon_path) = view.tab();
         let tab_cells = TabCells {
-            named_below: names_itself(cells, view, data.tab_menu),
+            menu_open: tab_menu_open(view, data.tab_menu),
             ..cells
         };
         let tab = nav_tab(tab_cells, label, icon_path, data.tab_state(view), None);
@@ -1658,6 +1657,7 @@ fn line_cells(form: LineForm, at_bottom: bool) -> TabCells {
         ruled: false,
         place: TabPlace::TopBar { at_bottom },
         named_below: matches!(form, LineForm::Icons | LineForm::Bare),
+        menu_open: false,
     }
 }
 
@@ -2173,6 +2173,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         ruled: true,
         place,
         named_below: false,
+        menu_open: false,
     };
 
     // -------------------------------------------------------------------------
@@ -3461,7 +3462,8 @@ mod layout_invariants {
 
 #[cfg(test)]
 mod line_tips {
-    use super::{LineForm, NavView, line_cells, names_itself};
+    use super::{LineForm, NavView, line_cells, tab_menu_open};
+    use crate::widgets::menu_chrome::tip_shows;
 
     /// An icon cell on the line names its view under it: only the current
     /// view's name is in the name slot, and a first look could not tell Queue
@@ -3481,10 +3483,11 @@ mod line_tips {
     /// showed under the menu. The other tabs keep theirs.
     #[test]
     fn a_tab_with_its_menu_open_names_nothing_under_it() {
-        let cells = line_cells(LineForm::Icons, false);
+        let below = iced::widget::tooltip::Position::Bottom;
         let open = Some((NavView::Playlists, iced::Point::new(135.0, 18.0)));
-        assert!(names_itself(cells, NavView::Playlists, None));
-        assert!(!names_itself(cells, NavView::Playlists, open));
-        assert!(names_itself(cells, NavView::Songs, open));
+        assert!(line_cells(LineForm::Icons, false).named_below);
+        assert!(tip_shows(below, tab_menu_open(NavView::Playlists, None)));
+        assert!(!tip_shows(below, tab_menu_open(NavView::Playlists, open)));
+        assert!(tip_shows(below, tab_menu_open(NavView::Songs, open)));
     }
 }

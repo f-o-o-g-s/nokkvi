@@ -274,8 +274,6 @@ pub(crate) fn toolbar_library_trigger<'a, Message>(
 where
     Message: Clone + 'a,
 {
-    use iced::widget::{container, text, tooltip};
-
     let LibraryCell {
         picker,
         on_set_open_menu,
@@ -293,20 +291,14 @@ where
         }),
     ))
     .border_radius(0.0.into());
-    if picker.open {
-        // The popover is in the tooltip's place.
-        return trigger.boxed();
-    }
     // Below: the toolbar can be the window's top line, where one above it
     // would cover the toolbar itself.
-    tooltip(
-        trigger,
-        container(text(TOOLBAR_TOOLTIP).size(11.0).font(theme::ui_font())).padding(4),
-        tooltip::Position::Bottom,
+    super::menu_chrome::menu_tooltip(
+        trigger.boxed(),
+        TOOLBAR_TOOLTIP,
+        iced::widget::tooltip::Position::Bottom,
+        picker.open,
     )
-    .gap(4)
-    .style(theme::container_tooltip)
-    .boxed()
 }
 
 fn library_icon() -> Handle {

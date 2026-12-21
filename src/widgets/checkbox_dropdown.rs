@@ -35,7 +35,7 @@ use iced::{
         widget::{self, tree},
     },
     mouse,
-    widget::{column, container, mouse_area, row, svg, text, tooltip},
+    widget::{column, container, mouse_area, row, svg, text},
 };
 
 use crate::{
@@ -245,8 +245,7 @@ impl<'a, Message: Clone + 'a> HeaderMenu<'a, Message> {
     /// toolbar shares with the tabs) is left out while the menu is open: the
     /// menu covered all of it but its end.
     pub(crate) fn button(self, cell: IconCell) -> CheckboxDropdown<'a, usize, Message> {
-        let tip = trigger_has_tip(cell, self.open_at.is_some());
-        let trigger = trigger_button(self.icon, self.label, cell, tip);
+        let trigger = trigger_button(self.icon, self.label, cell, self.open_at.is_some());
         self.under(trigger)
     }
 
@@ -439,7 +438,7 @@ where
     Message: Clone + 'a,
 {
     checkbox_dropdown(
-        trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full(), true),
+        trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full(), is_open),
         items,
         on_toggle,
         move |rect| match rect {
@@ -453,12 +452,6 @@ where
     )
 }
 
-/// Whether a menu button in `cell` shows its tooltip: not while its menu is
-/// `open` under a tooltip that hangs below the button, where the menu covers it.
-fn trigger_has_tip(cell: IconCell, open: bool) -> bool {
-    !(cell.tip_below && open)
-}
-
 /// Build the trigger element — a transparent icon cell matching the
 /// surrounding `view_header` icon buttons, with a `HoverOverlay` for the
 /// hover/press feedback. Square hover corners regardless of the global
@@ -469,7 +462,7 @@ fn trigger_button<'a, Message: 'a>(
     icon_path: &'static str,
     tooltip_text: &'static str,
     cell: IconCell,
-    tip: bool,
+    open: bool,
 ) -> Element<'a, Message> {
     let icon = crate::embedded_svg::svg_widget(icon_path)
         .width(Length::Fixed(cell.icon))
@@ -485,18 +478,7 @@ fn trigger_button<'a, Message: 'a>(
         .align_y(iced::Alignment::Center);
 
     let with_hover = super::hover_overlay::HoverOverlay::new(chassis).border_radius(0.0.into());
-    if !tip {
-        return with_hover.boxed();
-    }
-
-    tooltip(
-        with_hover,
-        container(text(tooltip_text).size(11.0).font(theme::ui_font())).padding(4),
-        cell.tip(),
-    )
-    .gap(4)
-    .style(theme::container_tooltip)
-    .boxed()
+    super::menu_chrome::menu_tooltip(with_hover.boxed(), tooltip_text, cell.tip(), open)
 }
 
 /// Render a single dropdown item: styled checkbox glyph + label. The glyph is
@@ -1296,10 +1278,11 @@ mod tests {
         use crate::widgets::view_header::ToolbarRoom;
         let line = ToolbarRoom::line(600.0, 38.0).icon_cell();
         let page = ToolbarRoom::header(600.0, false).icon_cell();
-        assert!(trigger_has_tip(line, false));
-        assert!(!trigger_has_tip(line, true));
-        assert!(trigger_has_tip(page, false));
-        assert!(trigger_has_tip(page, true));
+        use crate::widgets::menu_chrome::tip_shows;
+        assert!(tip_shows(line.tip(), false));
+        assert!(!tip_shows(line.tip(), true));
+        assert!(tip_shows(page.tip(), false));
+        assert!(tip_shows(page.tip(), true));
     }
 
     /// Placeholder message used by the smoke tests below. Mirrors the shape a
@@ -1383,7 +1366,7 @@ mod tests {
             (2, "Duration", true),
         ];
         let _el: Element<'_, String> = checkbox_dropdown(
-            trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full(), true),
+            trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full(), false),
             items,
             |key: usize| format!("toggle-{key}"),
             |bounds| match bounds {
@@ -1401,7 +1384,7 @@ mod tests {
         // Edge case: empty items vector is a valid input (overlay just won't
         // render anything when opened).
         let _el: Element<'_, String> = checkbox_dropdown(
-            trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full(), true),
+            trigger_button(COLUMNS_ICON, COLUMNS_LABEL, IconCell::full(), false),
             Vec::<(usize, &'static str, bool)>::new(),
             |key: usize| format!("toggle-{key}"),
             |_| "noop".to_string(),
