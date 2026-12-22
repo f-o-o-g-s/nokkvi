@@ -619,6 +619,41 @@ async fn a_second_click_on_a_song_plays_it() {
     }
 }
 
+/// A song let go over the held header lands above the first row clear of it,
+/// not in the gap a half-covered row hides behind the header.
+#[tokio::test]
+async fn a_drop_on_the_held_header_lands_clear_of_it() {
+    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
+    let top = ui.top();
+    let (header, song) = {
+        let metrics = list(&ui.app).viewport().layout().metrics();
+        (metrics.header, metrics.grouped_song)
+    };
+    // The second song's row is a quarter behind the header.
+    let scrolled = SlotListPageMessage::ScrollListBy(song * 1.25);
+    page(&mut ui.app, scrolled);
+    let clear = {
+        let view = list(&ui.app).viewport();
+        let first = view.visible_rows().start;
+        let clear = view
+            .visible_rows()
+            .find(|&row| view.row_y(row) >= header + 1.0)
+            .expect("a row clear of the header");
+        assert!(view.row_y(clear - 1) < header);
+        clear - first
+    };
+    let from = top + header + song * 4.0;
+    ui.press(from);
+    ui.move_to(from - 30.0);
+    ui.move_to(top + header / 2.0);
+    let sent = ui.release(top + header / 2.0);
+    let target = format!("target_index: {clear} ");
+    assert!(
+        sent.iter().any(|m| m.contains(&target)),
+        "{clear}: {sent:?}"
+    );
+}
+
 /// An emptied queue starts over at its top: the old cursor would come back on
 /// a later song of what is queued next, out of sight, and Enter would play it.
 #[test]
@@ -831,5 +866,375 @@ fn only_a_drag_held_at_an_edge_scrolls_the_list() {
         let before = scroll(&app);
         let _ = app.tick_within_list_autoscroll();
         assert_eq!(scroll(&app), before, "{layout:?}: drag over");
+    }
+}
+
+/// Every song change reloads the queue. The ticks stay on their songs, a song
+/// that left takes its tick along, and Ctrl+D takes the ticked songs, never
+/// the playing one under the highlight.
+#[test]
+fn ticks_stay_on_their_songs_through_a_song_change() {
+    for layout in [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums] {
+        let mut app = app_with(layout);
+        for row in [0, 20, 30] {
+            page(&mut app, SlotListPageMessage::SelectionToggle(row));
+        }
+        // Consume drops the played first song; the next one plays and is
+        // followed.
+        load(&mut app, rows().split_off(1));
+        let _ = app.update(Message::Queue(QueueMessage::FocusCurrentPlaying(
+            1001, true,
+        )));
+        assert_eq!(ticked(&app), [1020, 1030], "{layout:?}");
+
+        let _ = app.handle_remove_from_queue();
+        let left = order(&app);
+        assert_eq!(left.len(), TOTAL - 3, "{layout:?}");
+        assert!(left.contains(&1001), "{layout:?}");
+        assert!(!left.contains(&1020) && !left.contains(&1030));
+    }
+}
+
+/// The last tick left is still a tick after the jump to the next song, also
+/// when it was the row clicked last.
+#[test]
+fn the_last_tick_is_not_taken_for_a_click() {
+    for layout in [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums] {
+        let mut app = app_with(layout);
+        for (row, keys) in [(0, Modifiers::empty()), (3, Modifiers::CTRL)] {
+            page(&mut app, SlotListPageMessage::SetOffset(row, keys));
+        }
+        load(&mut app, rows().split_off(1));
+        let _ = app.update(Message::Queue(QueueMessage::FocusCurrentPlaying(
+            1001, true,
+        )));
+        assert_eq!(ticked(&app), [1003], "{layout:?}");
+    }
+}
+
+/// A row dragged outside the selection becomes the selection: the row clicked
+/// or ticked before it is let go, so Ctrl+D takes the song just dragged.
+#[test]
+fn ctrl_d_after_a_drag_takes_the_dragged_song() {
+    for (layout, before) in [
+        (QueueLayout::Slots, SlotListPageMessage::SelectionToggle(0)),
+        (
+            QueueLayout::Slots,
+            SlotListPageMessage::SetOffset(0, Modifiers::empty()),
+        ),
+        (QueueLayout::List, SlotListPageMessage::SelectionToggle(0)),
+    ] {
+        let mut app = app_with(layout);
+        page(&mut app, before);
+        for event in [
+            DragEvent::Picked { index: 2 },
+            DragEvent::Dropped {
+                index: 2,
+                target_index: 1,
+            },
+        ] {
+            let _ = app.update(Message::Queue(QueueMessage::DragReorder(event)));
+        }
+        assert_eq!(order(&app)[1], 1002, "{layout:?}");
+        let _ = app.handle_remove_from_queue();
+        let left = order(&app);
+        assert!(!left.contains(&1002), "{layout:?}");
+        assert_eq!(left.len(), TOTAL - 1, "{layout:?}");
+    }
+}
+
+/// A song wholly behind the header held at the top is out of sight too, and so
+/// is one below the bottom edge whose own header still shows.
+#[test]
+fn a_song_behind_a_header_is_out_of_sight() {
+    let mut app = app_with(QueueLayout::Albums);
+    for (song, on_top) in [(50, true), (50, false)] {
+        page(
+            &mut app,
+            SlotListPageMessage::SetOffset(song, Modifiers::empty()),
+        );
+        let y = {
+            let view = list(&app).viewport();
+            let rows = view.layout().rows();
+            let row = rows.iter().position(|row| *row == ListRow::Song(song));
+            let row = row.expect("the song's row");
+            f64::from(view.row_y(row)) + view.scroll()
+        };
+        // Its top at the window's top, under the held header, or at the
+        // window's bottom, under its own.
+        let below = f64::from(list(&app).viewport().height());
+        let to = if on_top { y } else { y - below } - scroll(&app);
+        page(&mut app, SlotListPageMessage::ScrollListBy(to as f32));
+        assert!(!app.queue_page.common.slot_list.shows_item(song, TOTAL));
+        let key = || Message::Hotkey(crate::app_message::HotkeyMessage::RemoveFromQueue);
+        let before = order(&app).len();
+        let _ = app.update(key());
+        assert_eq!(order(&app).len(), before, "shown first");
+        assert!(app.queue_page.common.slot_list.shows_item(song, TOTAL));
+        let _ = app.update(key());
+        assert_eq!(order(&app).len(), before - 1, "then removed");
+    }
+}
+
+/// Songs taken out above the cursor leave it on its song.
+#[test]
+fn removing_a_song_above_keeps_the_cursor_on_its_song() {
+    for layout in [QueueLayout::List, QueueLayout::Albums] {
+        let mut app = app_with(layout);
+        page(
+            &mut app,
+            SlotListPageMessage::SetOffset(9, Modifiers::empty()),
+        );
+        let remove = QueueMessage::ContextMenuAction(2, QueueContextEntry::RemoveFromQueue);
+        let _ = app.update(Message::Queue(remove));
+        assert_eq!(focused(&app).map(|row| order(&app)[row]), Some(1009));
+        let gone = std::iter::once(1000).collect();
+        let _ = app.handle_queue_duplicates_removed(gone);
+        assert_eq!(focused(&app).map(|row| order(&app)[row]), Some(1009));
+    }
+}
+
+/// A roulette spin moves the list every frame and paces its own cover
+/// fetches; the rows it stops on are fetched when it is over.
+#[test]
+fn a_roulette_spin_fetches_covers_at_its_own_pace() {
+    use crate::app_message::RouletteMessage;
+
+    let mut app = app_with(QueueLayout::List);
+    let _ = app.handle_roulette_message(RouletteMessage::Start(View::Queue));
+    app.queue_page.common.slot_list.centre_offset(60, TOTAL);
+    app.resync_slot_counts();
+    assert!(app.cover_new_queue_rows().is_none());
+    app.roulette = None;
+    assert!(app.cover_new_queue_rows().is_some());
+}
+
+fn load(app: &mut Nokkvi, songs: Vec<QueueSongUIViewData>) {
+    let loaded = crate::app_message::QueueLoaderMessage::Loaded(Ok(songs));
+    let _ = app.update(Message::QueueLoader(loaded));
+}
+
+/// The songs ticked beyond a plain click's marker, in the order shown.
+fn ticked(app: &Nokkvi) -> Vec<u64> {
+    let shown = app.filter_queue_songs();
+    let rows = app.queue_page.common.activation_batch();
+    rows.unwrap_or_default()
+        .into_iter()
+        .map(|row| shown.get(row).expect("a ticked row that shows").entry_id)
+        .collect()
+}
+
+/// A small repeatable random source, so a failure names a seed to run again.
+struct Dice(u64);
+
+impl Dice {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// A number below `n` (0 for an empty range).
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+
+    fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+        from[self.below(from.len())]
+    }
+}
+
+/// What must hold after any message, whatever came before it.
+fn check(app: &Nokkvi, trail: &str) {
+    let shown = app.filter_queue_songs().len();
+    let slots = &app.queue_page.common.slot_list;
+    assert!(
+        slots.viewport_offset < shown.max(1),
+        "cursor {} of {shown} rows: {trail}",
+        slots.viewport_offset
+    );
+    let marked = slots.selected_offset.iter().chain(&slots.anchor_index);
+    for row in marked.chain(&slots.selected_indices) {
+        assert!(*row < shown, "row {row} marked of {shown}: {trail}");
+    }
+
+    let mut entries = order(app);
+    let all = entries.len();
+    entries.sort_unstable();
+    entries.dedup();
+    assert_eq!(entries.len(), all, "a row twice: {trail}");
+
+    let Some(list) = slots.list() else {
+        assert_eq!(app.settings.queue_layout, QueueLayout::Slots, "{trail}");
+        return;
+    };
+    let view = list.viewport();
+    assert_eq!(view.layout().item_count(), shown, "stale rows: {trail}");
+    assert!(
+        view.scroll() >= 0.0 && view.scroll() <= view.max_scroll() + 0.01,
+        "scrolled to {} of {}: {trail}",
+        view.scroll(),
+        view.max_scroll()
+    );
+    assert!(view.visible_items().end <= shown, "{trail}");
+    if shown > 0 && view.height() > 0.0 {
+        assert!(!view.visible_rows().is_empty(), "a blank list: {trail}");
+    }
+}
+
+/// Thousands of random moves in any order (scroll, step, click, tick, search,
+/// sort, remove, drag, resize, change layout, change song, reload), checked
+/// after each. A failure prints its seed and the moves that led there.
+#[test]
+fn random_moves_never_leave_the_list_broken() {
+    use nokkvi_data::types::queue_sort_mode::QueueSortMode;
+
+    const LAYOUTS: [QueueLayout; 3] = [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums];
+    const KEYS: [Modifiers; 3] = [Modifiers::empty(), Modifiers::CTRL, Modifiers::SHIFT];
+    const SEARCHES: [&str; 5] = ["", "", "Song 1", "Album 3", "nothing has this"];
+
+    // Row heights and bars are process-wide, and other tests change them.
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+
+    for seed in 0..60 {
+        let mut dice = Dice(seed);
+        let mut app = app_with(dice.pick(&LAYOUTS));
+        app.settings.auto_follow_playing = dice.below(2) == 0;
+        let mut fresh = 5000;
+        let mut trail = format!("seed {seed}");
+        for _ in 0..150 {
+            let shown = app.filter_queue_songs().len();
+            let row = dice.below(shown);
+            let keys = dice.pick(&KEYS);
+            let step = dice.below(20);
+            trail.push_str(&format!(" | {step}:{row}"));
+            match step {
+                0 => page(&mut app, SlotListPageMessage::NavigateUp),
+                1 => page(&mut app, SlotListPageMessage::NavigateDown),
+                2 => {
+                    let pixels = dice.below(6000) as f32 - 3000.0;
+                    page(&mut app, SlotListPageMessage::ScrollListBy(pixels));
+                }
+                3 => {
+                    let share = dice.below(101) as f32 / 100.0;
+                    page(&mut app, SlotListPageMessage::ScrollListTo(share));
+                }
+                4 | 5 => page(&mut app, SlotListPageMessage::SetOffset(row, keys)),
+                6 | 7 => page(&mut app, SlotListPageMessage::SelectionToggle(row)),
+                8 => page(&mut app, SlotListPageMessage::SelectAllToggle),
+                9 => {
+                    let end = (row + 1 + dice.below(12)).min(shown);
+                    page(&mut app, SlotListPageMessage::SelectRange(row..end, keys));
+                }
+                10 => {
+                    let query = dice.pick(&SEARCHES).to_string();
+                    page(&mut app, SlotListPageMessage::SearchQueryChanged(query));
+                }
+                11 => {
+                    let mode = dice.pick(&[
+                        QueueSortMode::Album,
+                        QueueSortMode::Title,
+                        QueueSortMode::Artist,
+                    ]);
+                    let _ = app.update(Message::Queue(QueueMessage::SortModeSelected(mode)));
+                }
+                12 => {
+                    let takes = ticked(&app);
+                    let before = order(&app);
+                    // Only a list can be scrolled away from its cursor.
+                    let cursor = app.queue_page.common.get_center_item_index(shown);
+                    let slots = &app.queue_page.common.slot_list;
+                    let in_sight = slots.list().is_none()
+                        || cursor.is_some_and(|row| slots.shows_item(row, shown));
+                    let key = crate::app_message::HotkeyMessage::RemoveFromQueue;
+                    let _ = app.update(Message::Hotkey(key));
+                    let left = order(&app);
+                    if takes.len() > 1 {
+                        assert_eq!(left.len(), before.len() - takes.len(), "{trail}");
+                        assert!(takes.iter().all(|e| !left.contains(e)), "{trail}");
+                    } else if takes.is_empty() && !in_sight {
+                        assert_eq!(left, before, "removed unseen: {trail}");
+                    }
+                }
+                13 => {
+                    let up = dice.below(2) == 0;
+                    let _ = app.handle_move_track(up);
+                    app.resync_slot_counts();
+                }
+                14 => {
+                    let drawn = app
+                        .queue_page
+                        .common
+                        .slot_list
+                        .list()
+                        .map_or(9, |list| list.viewport().layout().rows().len());
+                    let index = dice.below(drawn);
+                    let target_index = dice.below(drawn + 1);
+                    for event in [
+                        DragEvent::Picked { index },
+                        DragEvent::Dropped {
+                            index,
+                            target_index,
+                        },
+                    ] {
+                        let _ = app.update(Message::Queue(QueueMessage::DragReorder(event)));
+                    }
+                }
+                15 => {
+                    let width = 700.0 + dice.below(1500) as f32;
+                    let height = 120.0 + dice.below(1400) as f32;
+                    let _ = app.handle_window_resized(width, height);
+                }
+                16 => {
+                    app.settings.queue_layout = dice.pick(&LAYOUTS);
+                    app.resync_slot_counts();
+                }
+                // The next song, with the played one consumed half the time.
+                17 | 18 if !app.library.queue_songs.is_empty() => {
+                    let next = dice.pick(&order(&app));
+                    let mut songs = app.library.queue_songs.to_vec();
+                    if let Some(played) = app.queue_current.entry_id
+                        && played != next
+                        && dice.below(2) == 0
+                    {
+                        songs.retain(|song| song.entry_id != played);
+                    }
+                    app.queue_current.entry_id = Some(next);
+                    let kept: Vec<u64> = ticked(&app)
+                        .into_iter()
+                        .filter(|e| songs.iter().any(|s| s.entry_id == *e))
+                        .collect();
+                    load(&mut app, songs);
+                    assert_eq!(ticked(&app), kept, "ticks after a reload: {trail}");
+                    if app.settings.auto_follow_playing {
+                        let follow = QueueMessage::FocusCurrentPlaying(next, true);
+                        let _ = app.update(Message::Queue(follow));
+                        assert_eq!(ticked(&app), kept, "ticks after a jump: {trail}");
+                        // A window too short for any list shows no row.
+                        let list = app.queue_page.common.slot_list.list();
+                        let room = list.is_none_or(|list| list.viewport().height() > 0.0);
+                        assert!(
+                            !room || !app.queue_list_hides(next),
+                            "not followed: {trail}"
+                        );
+                    }
+                }
+                // Another queue, sometimes a short or an empty one.
+                _ => {
+                    let count = dice.pick(&[0, 1, 7, TOTAL]);
+                    let mut songs = rows();
+                    songs.truncate(count);
+                    for song in &mut songs {
+                        song.entry_id = fresh;
+                        fresh += 1;
+                    }
+                    load(&mut app, songs);
+                    assert!(ticked(&app).is_empty(), "{trail}");
+                }
+            }
+            check(&app, &trail);
+        }
     }
 }

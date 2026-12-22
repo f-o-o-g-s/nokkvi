@@ -193,7 +193,9 @@ impl Nokkvi {
                         editor.drag_source = (!ids.is_empty()).then_some(ids);
                     } else {
                         // Single drag: highlight only this row and capture its
-                        // identity.
+                        // identity. Ticks elsewhere go, or the drop would
+                        // leave them on other songs.
+                        editor.common.clear_multi_selection();
                         editor.common.slot_list.set_selected(item_index, total);
                         editor.drag_source = editor.songs.get(item_index).map(|s| vec![s.entry_id]);
                     }

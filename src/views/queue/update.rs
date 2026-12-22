@@ -296,7 +296,9 @@ impl QueuePage {
                                 self.drag_source = (!ids.is_empty()).then_some(ids);
                             } else {
                                 // Single drag: highlight only this row and
-                                // capture its identity.
+                                // capture its identity. Ticks elsewhere go,
+                                // or the drop would leave them on other songs.
+                                self.common.clear_multi_selection();
                                 self.common.slot_list.set_selected(item_index, total_items);
                                 self.drag_source =
                                     queue_songs.row(item_index).map(|s| vec![s.entry_id]);

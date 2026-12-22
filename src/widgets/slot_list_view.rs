@@ -271,10 +271,7 @@ impl SlotListView {
     pub fn cursor_on_show(&self) -> Option<usize> {
         let cursor = self.selected_offset.unwrap_or(self.viewport_offset);
         let list = self.list.as_ref()?;
-        list.viewport
-            .visible_items()
-            .contains(&cursor)
-            .then_some(cursor)
+        list.viewport.shows_song(cursor).then_some(cursor)
     }
 
     /// Scroll a list just enough to show `item`, the cursor staying where it
@@ -286,7 +283,7 @@ impl SlotListView {
     /// Whether `item` is on screen (in slots: in one of them).
     pub fn shows_item(&self, item: usize, total_items: usize) -> bool {
         match &self.list {
-            Some(list) => list.viewport.visible_items().contains(&item),
+            Some(list) => list.viewport.shows_song(item),
             None => (0..self.slot_count)
                 .any(|slot| self.slot_to_item_index(slot, total_items) == Some(item)),
         }

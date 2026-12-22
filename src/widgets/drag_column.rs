@@ -252,13 +252,7 @@ where
         dragged_index: usize,
     ) -> usize {
         let bounds = layout.bounds();
-        // Over the held child, the first row clear of it.
-        let cursor_y = match self.held_bounds(layout, children) {
-            Some(held) if cursor_position.y > bounds.y => {
-                cursor_position.y.max(held.y + held.height)
-            }
-            Some(_) | None => cursor_position.y,
-        };
+        let cursor_y = cursor_position.y;
         let rows = self.children.len() - self.lead();
 
         if cursor_y <= bounds.y {
@@ -266,6 +260,20 @@ where
         }
         if cursor_y >= bounds.y + bounds.height {
             return rows;
+        }
+
+        // Over the held child, the first row clear of it: the gap above a row
+        // it half covers is behind it.
+        let held_bottom = self
+            .held_bounds(layout, children)
+            .map(|held| held.y + held.height)
+            .filter(|bottom| cursor_y < *bottom);
+        if let Some(held_bottom) = held_bottom {
+            return layout
+                .iter(children)
+                .skip(self.lead())
+                .position(|(row, _)| row.bounds().y >= held_bottom)
+                .unwrap_or(rows);
         }
 
         for (i, (child_layout, _)) in layout.iter(children).skip(self.lead()).enumerate() {

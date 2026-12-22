@@ -591,6 +591,33 @@ fn editor_drag_reorder_moves_row() {
     );
 }
 
+/// A row dragged outside the selection becomes the selection: a tick left
+/// behind would name another song after the drop.
+#[test]
+fn editor_drag_outside_the_ticks_lets_them_go() {
+    let mut app = test_app();
+    seeded_editor(&mut app);
+    let toggle = crate::widgets::SlotListPageMessage::SelectionToggle(0);
+    let _ = app.update(Message::Editor(EditorMessage::SlotList(toggle)));
+    let ticks = |app: &crate::Nokkvi| {
+        let editor = app.playlist_editor.as_ref().expect("an editor");
+        editor.common.activation_batch()
+    };
+    assert_eq!(ticks(&app), Some(vec![0]));
+
+    for event in [
+        DragEvent::Picked { index: 2 },
+        DragEvent::Dropped {
+            index: 2,
+            target_index: 0,
+        },
+    ] {
+        let _ = app.update(Message::Editor(EditorMessage::DragReorder(event)));
+    }
+    assert_eq!(editor_ids(&app), vec!["c", "a", "b"]);
+    assert_eq!(ticks(&app), None);
+}
+
 #[test]
 fn editor_drop_moves_pick_time_row_after_midwait_viewport_shift() {
     // Regression: the editor drop must move the row grabbed at PICK time, not

@@ -335,11 +335,16 @@ impl ListViewport {
         if bottom <= self.scroll || next > self.scroll + f64::from(self.height) {
             return self.center_on(item);
         }
-        let held = match self.layout.group_of(item) {
+        let clear = top - self.held_over(item);
+        clear < self.scroll && self.set_scroll(clear)
+    }
+
+    /// The room a held header takes above `item`.
+    fn held_over(&self, item: usize) -> f64 {
+        match self.layout.group_of(item) {
             Some(_) if self.holds_headers() => f64::from(self.layout.metrics.header),
             Some(_) | None => 0.0,
-        };
-        top - held < self.scroll && self.set_scroll(top - held)
+        }
     }
 
     /// A window with no room for a song under a held header holds none.
@@ -347,13 +352,15 @@ impl ListViewport {
         self.height >= self.layout.metrics.header + self.layout.metrics.grouped_song
     }
 
-    /// Put `item` in the middle.
+    /// Put `item` in the middle, or right under the header held over it where
+    /// the middle of a short window is behind that.
     pub fn center_on(&mut self, item: usize) -> bool {
         let Some(&row) = self.layout.item_rows.get(item) else {
             return false;
         };
-        let middle = (self.layout.tops[row] + self.layout.tops[row + 1]) / 2.0;
-        self.set_scroll(middle - f64::from(self.height) / 2.0)
+        let top = self.layout.tops[row];
+        let middle = (top + self.layout.tops[row + 1]) / 2.0;
+        self.set_scroll((middle - f64::from(self.height) / 2.0).min(top - self.held_over(item)))
     }
 
     /// Scrolled share, `0.0` at the top to `1.0` at the end.
@@ -400,6 +407,19 @@ impl ListViewport {
         self.layout.item_at_row(rows.start)..last + 1
     }
 
+    /// Whether any of `item`'s own row can be seen: clear of the header held
+    /// at the top, and not only announced by its header at the bottom edge.
+    pub fn shows_song(&self, item: usize) -> bool {
+        let Some(&row) = self.layout.item_rows.get(item) else {
+            return false;
+        };
+        let held = self
+            .sticky_header()
+            .map_or(0.0, |held| held.y + self.layout.metrics.header);
+        let top = self.row_y(row);
+        top < self.height && top + self.layout.row_height(row) > held
+    }
+
     /// Where a row's top sits in the window.
     pub fn row_y(&self, row: usize) -> f32 {
         (self.layout.tops[row] - self.scroll) as f32
@@ -429,7 +449,9 @@ impl ListViewport {
     ///
     /// After a change of the songs, the rows on screen that survived mostly
     /// moved together (songs added or removed above them), so the scroll
-    /// follows the shift most of them share. With no such majority (a shuffle,
+    /// follows the shift most of them share, unless one kept its place: the
+    /// change is then inside the window, and a block dropped there would push
+    /// the view past itself. With no such majority (a shuffle,
     /// another queue) it stays where it was, as it does at the very top, where
     /// a song added first should be seen. After a change of heights or
     /// grouping, the first song on screen keeps its place.
@@ -463,6 +485,9 @@ impl ListViewport {
             .collect();
         if reshaped {
             return shifts.first().copied();
+        }
+        if shifts.iter().any(|shift| shift.abs() < 0.5) {
+            return None;
         }
         let common = shifts
             .iter()
@@ -780,8 +805,32 @@ mod tests {
         // Song 11 (on screen) goes to the end.
         let order = (0..11).chain(12..40).chain([11]);
         view.set_layout(singles(order));
-        // Two of the four on screen moved up together, one stayed.
-        assert_eq!(view.scroll(), 450.0);
+        // Song 10 above it stayed, so the view does too.
+        assert_eq!(view.scroll(), 500.0);
+    }
+
+    /// Twelve songs dropped two rows down show where they were dropped,
+    /// though most of the rows on screen moved.
+    #[test]
+    fn a_block_dropped_in_the_window_stays_in_it() {
+        let mut view = ListViewport::new(singles(0..40), 500.0);
+        view.scroll_by(500.0);
+        view.set_layout(singles((0..12).chain(100..112).chain(12..40)));
+        assert_eq!(view.scroll(), 500.0);
+        assert!(view.shows_song(12));
+    }
+
+    /// In a window too short to centre a song clear of its held header, the
+    /// song goes right under the header.
+    #[test]
+    fn centring_keeps_clear_of_the_held_header() {
+        let spec: Vec<_> = (0..20).map(|key| (key, "a", None)).collect();
+        let album = ListLayout::new(&items(&spec), METRICS, true);
+        let mut view = ListViewport::new(Arc::new(album), 110.0);
+        view.center_on(10);
+        assert!(view.sticky_header().is_some());
+        let row = view.layout().item_rows[10];
+        assert_eq!(view.row_y(row), METRICS.header);
     }
 
     #[test]

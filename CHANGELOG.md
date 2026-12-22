@@ -18,6 +18,8 @@ All notable changes to this project will be documented in this file.
 - With Consume on, Auto-Follow no longer misses the next song now and then.
 - After removing every song from the queue by hand, Play starts what you queue next instead of the removed song.
 - After Clear Queue, the highlight starts at the top of what you queue next.
+- Songs ticked in the queue stay ticked when the next song starts, so Ctrl+D no longer removes the playing song instead.
+- After dragging a song you hadn't selected, Ctrl+D takes that song, not one from an earlier selection; the playlist editor too.
 
 ### Removed
 

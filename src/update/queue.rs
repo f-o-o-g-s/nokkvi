@@ -51,6 +51,14 @@ impl Nokkvi {
         self.filter_queue_songs().get(row).map(|song| song.entry_id)
     }
 
+    /// [`Self::focused_queue_entry`] where the queue shows as a list, whose
+    /// cursor stays on its song through an edit too; the slots keep their
+    /// place in the queue instead.
+    fn focused_list_entry(&self) -> Option<u64> {
+        self.queue_page.common.slot_list.list()?;
+        self.focused_queue_entry()
+    }
+
     /// Put the highlight back on its song after a reload: a row dropped above
     /// it (a consume advance, another client's edit) would otherwise slide a
     /// different song under it. Dropped when the song is gone or no longer on
@@ -82,6 +90,55 @@ impl Nokkvi {
         }
     }
 
+    /// The ticked rows' `entry_id`s and the anchor's, read against the rows
+    /// the Queue shows before a reload replaces them. A plain click's one-row
+    /// marker is no tick: `focused_queue_entry` carries that.
+    fn ticked_queue_entries(&self) -> Option<(HashSet<u64>, Option<u64>)> {
+        let (ticked, anchor) = self.queue_page.common.ticked_rows()?;
+        let rows = self.filter_queue_songs();
+        let entry = |row: usize| rows.get(row).map(|song| song.entry_id);
+        Some((
+            ticked.into_iter().filter_map(entry).collect(),
+            anchor.and_then(entry),
+        ))
+    }
+
+    /// Put the ticks back on their songs after a reload: every song change
+    /// reloads the queue, and Ctrl+D with the ticks gone took the highlighted
+    /// row, the playing one under Auto-Follow. A song that left the queue
+    /// takes its tick along; a replaced queue holds none of them.
+    fn retick_queue_entries(&mut self, ticked: Option<(HashSet<u64>, Option<u64>)>) {
+        let Some((ticked, anchor)) = ticked else {
+            return;
+        };
+        let mut anchor_row = None;
+        let mut ticked_rows = std::collections::BTreeSet::new();
+        for (row, song) in self.filter_queue_songs().iter().enumerate() {
+            if ticked.contains(&song.entry_id) {
+                ticked_rows.insert(row);
+            }
+            if anchor == Some(song.entry_id) {
+                anchor_row = Some(row);
+            }
+        }
+        if ticked_rows.is_empty() {
+            return;
+        }
+        let list = &mut self.queue_page.common.slot_list;
+        // One tick left under the highlight would read as a plain click, which
+        // the next jump drops: a list's cursor stays there without its marker.
+        if ticked_rows.len() == 1
+            && let Some(row) = list
+                .selected_offset
+                .take_if(|row| ticked_rows.contains(row))
+            && list.list().is_some()
+        {
+            list.viewport_offset = row;
+        }
+        list.selected_indices = ticked_rows;
+        list.anchor_index = anchor_row;
+    }
+
     pub(crate) fn handle_queue_loaded(
         &mut self,
         result: Result<Vec<QueueSongUIViewData>, String>,
@@ -89,6 +146,7 @@ impl Nokkvi {
         match result {
             Ok(songs) => {
                 let focused = self.focused_queue_entry();
+                let ticked = self.ticked_queue_entries();
                 // A row this queue did not hold is new to the list, so
                 // Auto-Follow has yet to show it.
                 if self
@@ -99,9 +157,9 @@ impl Nokkvi {
                     self.queue_page.followed_entry = None;
                 }
                 self.library.queue_songs = songs.into();
-                // Drop any stale multi-selection — the new contents may not
-                // line up with the rows the user had selected before the
-                // reload (consume-mode advance, SSE refresh, navigation).
+                // The selection holds positions, which name other songs once
+                // the rows change (consume-mode advance, SSE refresh); the
+                // ticks go back on their own songs below.
                 self.queue_page.common.slot_list.clear_multi_selection();
                 // The viewport comes back onto the rows the Queue shows
                 // first (a replaced queue can be shorter than the old offset,
@@ -113,9 +171,11 @@ impl Nokkvi {
                     list.viewport_offset = shown - 1;
                 }
                 self.refocus_queue_entry(focused);
-                // An emptied queue starts over at its top: the old cursor
-                // would land on a later song of what is queued next.
-                if self.library.queue_songs.is_empty() {
+                self.retick_queue_entries(ticked);
+                // With no row left to show, the list starts over at its top:
+                // the old cursor would land on a later song of what is queued
+                // next.
+                if shown == 0 {
                     self.queue_page.common.slot_list.viewport_offset = 0;
                 }
 
@@ -619,12 +679,7 @@ impl Nokkvi {
 
                 // Optimistic local reorder: one pass that moves each row once.
                 // A list's cursor goes with its song, as a dragged album's does.
-                let focused = self
-                    .queue_page
-                    .common
-                    .slot_list
-                    .list()
-                    .and_then(|_| self.focused_queue_entry());
+                let focused = self.focused_list_entry();
                 move_block_before(&mut self.library.queue_songs, &indices, raw_target);
                 self.refocus_queue_entry(focused);
 
@@ -958,6 +1013,7 @@ impl Nokkvi {
     /// the end, where every slot renders empty. Returns the refreshed search
     /// positions for the `handle_queue` tail (`None` without a search).
     fn drop_queue_rows(&mut self, entry_ids: &HashSet<u64>) -> Option<Vec<usize>> {
+        let focused = self.focused_list_entry();
         self.library
             .queue_songs
             .retain(|s| !entry_ids.contains(&s.entry_id));
@@ -966,6 +1022,7 @@ impl Nokkvi {
             .as_ref()
             .map_or(self.library.queue_songs.len(), Vec::len);
         self.queue_page.common.settle_after_shrink(shown);
+        self.refocus_queue_entry(focused);
         shown_at
     }
 
@@ -1045,7 +1102,16 @@ impl Nokkvi {
     /// Fetch the covers of the rows a list layout now shows, if the update just
     /// run changed them. The handlers plan their own fetches before the layout
     /// and the scroll they caused are in place ([`Self::sync_queue_list`]).
+    /// A roulette spin moves the rows every frame and paces its own fetches;
+    /// the rows it stops on are fetched here once it is over.
     pub(crate) fn cover_new_queue_rows(&mut self) -> Option<Task<Message>> {
+        if self
+            .roulette
+            .as_ref()
+            .is_some_and(|spin| spin.view == View::Queue)
+        {
+            return None;
+        }
         (self.view_on_screen(View::Queue) && self.queue_page.common.slot_list.list_rows_changed())
             .then(|| self.load_queue_viewport_artwork())
     }
@@ -1162,7 +1228,8 @@ impl Nokkvi {
             QueueLoaderMessage::Shuffled(songs) => {
                 let task = self.handle_queue_loaded(Ok(songs));
                 self.centre_queue_on_playing();
-                task
+                // The reload planned its covers around the old place.
+                Task::batch([task, self.load_queue_viewport_artwork()])
             }
             QueueLoaderMessage::DuplicatesRemoved(dropped) => {
                 self.handle_queue_duplicates_removed(dropped)
