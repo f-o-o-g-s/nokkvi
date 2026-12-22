@@ -1,0 +1,22 @@
+---
+paths:
+  - "src/widgets/{list_layout,list_view}.rs"
+  - "src/widgets/{slot_list_view,drag_column,scroll_indicator}.rs"
+  - "src/views/song_list_pane.rs"
+  - "src/update/tests/queue_list.rs"
+---
+
+# Queue Layouts (Slots, List, Albums)
+
+`general.queue_layout` (`QueueLayout`; the toolbar button cycles it): Slots is the slot list (widgets-slot-list.md); List and Albums are one pixel-scrolled list, Albums with a header over each run of an album's songs. Only the Queue has them: the playlist editor and every library view draw slots.
+
+- **`SlotListView.list: Option<ListMode>` is the switch** (`None` = slots). Item indices mean the same in all three, so the keys, the selection, drags, menus and prefetch share one code path. Cursor and scroll are apart in a list: `get_effective_center_index` is the cursor, the wheel (`ScrollListBy`) and the scrollbar (`ScrollListTo`) never move it, and a key step reveals it with the least scrolling. "The viewport's centre" means nothing in a list.
+- **A slot index is a visible child**, headers and "Disc N" lines included. Map one through `slot_to_item_index` (a header is its first song), `items_at_slot` (a drag: a header is its whole album) or `slot_to_item_index_for_drop`, never by adding the scroll.
+- **Geometry is pure and lives in `list_layout.rs`** (`ListLayout` rows, groups and tops; `ListViewport` scroll, reveal, sticky header, anchoring). `sync_queue_list` (`update/window.rs`, run by `resync_slot_counts` after every message) rebuilds it only when `ListSource` changed: the rows' revision, the search, the row sizes, the grouping. `QueueRows` (`state/library.rs`) stamps a new revision on every `&mut` borrow, so borrow it mutably only to change it.
+- **A reveal is owed, then paid at the sync** (`ListReveal`, `pay_reveal`): a handler that reorders rows and moves the cursor still holds the old layout. `Step` scrolls the least; `Jump` (`set_offset`) stays put when the row shows and centres it otherwise.
+- **An edit holds the picture still**: a new layout follows the shift most visible rows share. The top stays the top, the end stays the end.
+- **Auto-Follow shows a row once in a list** (`QueuePage::follow_due`): dropping songs above the playing one changes its index, and following that pulled a scrolled list away. Slots recentre as always.
+- **Scroll is kept in whole pixels, with the rest carried** (`leftover`): text at a fraction of a pixel turns soft, and a slow touchpad sends steps that would each round to none.
+- **Only visible rows are built** (`list_view.rs`), in a `DragColumn::scrolled(first_y)` that clips and hit-tests inside its bounds. The sticky header is a copy over the rows; the real one behind it is drawn empty, so one context-menu id never mounts twice.
+- **In Albums a row's leading cells share one cell of fixed width**, so stars, time and heart line up between a song under a header and a lone song, which keeps its own cover and artist.
+- An X11 test window doubles each wheel notch; measure the wheel step on Wayland.

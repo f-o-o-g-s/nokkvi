@@ -10,6 +10,8 @@ paths:
 
 # Queue & Playlist Editor
 
+The List and Albums layouts: ui-queue-list.md.
+
 ## Queue Sort
 
 Physical sort via `QueueManager::sort_queue()`, persists to redb; `apply_queue_sort` also sorts the UI's rows at once (`sort_queue_songs`), and the view takes the backend's rows at its next reload. Both sorts and `queue_is_sorted` key through `QueueSortMode::sort_key`, built once per row (`sort_by_cached_key`); gotchas/queue.md "A queue sort runs twice". Random re-rolls on re-select / order toggle and is dispatched separately. An unchanged `(mode, ascending, len)` signature skips the UI sort.

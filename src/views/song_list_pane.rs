@@ -52,6 +52,10 @@ pub(crate) const AUTOPLAY_ROW_MARK: crate::widgets::slot_list::SubtitleMark =
 /// "Playing From" banner reads it too, to line its name up with the titles.
 pub(crate) const SONG_ROW_COLUMN_SPACING: f32 = 6.0;
 
+/// Share of the row beside a title in the Albums layout: a song's own artist
+/// under a header, the album of a song without one.
+const BESIDE_PORTION: u16 = 25;
+
 /// Pure decision: should the queue's stars rating column be rendered?
 ///
 /// Two independent gates: the user toggle (always wins when off) and the
@@ -231,6 +235,9 @@ where
     let show_love_column = love_column_visible(column_visibility.love);
     let show_plays_column = plays_column_visible(current_sort_mode, column_visibility.plays);
 
+    let albums_layout = slot_list
+        .list()
+        .is_some_and(|list| list.viewport().layout().grouped());
     // The headings of the albums on screen, which their rows read too: a song
     // names its artist only where it is not the header's.
     let headings: std::collections::HashMap<usize, AlbumHeading> = slot_list
@@ -357,9 +364,11 @@ where
                     ctx.opacity,
                 ));
             }
+            // What leads the row: its cover, its title and what stands beside it.
+            let mut lead: Vec<Element<'_, M>> = Vec::with_capacity(3);
             if column_visibility.thumbnail && !grouped {
                 use crate::widgets::slot_list::slot_list_artwork_column;
-                content_row = content_row.push(slot_list_artwork_column(
+                lead.push(slot_list_artwork_column(
                     cover_key.as_deref().and_then(|key| {
                         crate::views::mini_or_placeholder(album_art, placeholders, key)
                     }),
@@ -373,19 +382,12 @@ where
             // On the one line, a song's own artist (or Autoplay's mark) has a
             // column beside the title; alone, the title takes the room.
             let beside = grouped && (artist_beside || autoplay_mark.is_some());
-            let (title_portion, artist_portion) = if beside {
-                (title_portion, 25)
-            } else if grouped {
-                (title_portion + 25, 0)
-            } else {
-                (title_portion, 0)
-            };
             let under = if grouped {
                 String::new()
             } else {
                 artist.clone()
             };
-            content_row = content_row.push({
+            lead.push({
                 use crate::widgets::slot_list::{SlotTextColumn, slot_list_text_column_marked};
                 let title_click = Some(on_event(SongListRowEvent::TitleClick(ctx.item_index)));
                 slot_list_text_column_marked(
@@ -404,67 +406,87 @@ where
                 )
             });
             if beside {
-                content_row = content_row.push(crate::widgets::slot_list::slot_list_line_marked(
+                lead.push(crate::widgets::slot_list::slot_list_line_marked(
                     artist,
                     artist_click,
                     subtitle_size,
                     autoplay_mark,
                     style,
-                    artist_portion,
+                    BESIDE_PORTION,
                 ));
             }
 
             // 3. Album / genre column — slot renders when either is visible.
             //    Both → column![album, small_genre]. Album only → album.
             //    Genre only → genre at album-size font, vertically centered.
+            let mut trailing: Option<Element<'_, M>> = None;
             if show_album_column || show_genre_column {
-                content_row = content_row.push(
-                    (container({
-                        let on_link = on_link.filter(|_| crate::theme::is_slot_text_links());
-                        let click_album = on_link.map(|open| open(SongRowLink::Album(album_id)));
-                        let click_genre =
-                            on_link.map(|open| open(SongRowLink::Genre(genre.clone())));
-                        let genre_label = if genre.is_empty() {
-                            "Unknown".to_string()
-                        } else {
-                            genre
+                let info = (container({
+                    let on_link = on_link.filter(|_| crate::theme::is_slot_text_links());
+                    let click_album = on_link.map(|open| open(SongRowLink::Album(album_id)));
+                    let click_genre = on_link.map(|open| open(SongRowLink::Genre(genre.clone())));
+                    let genre_label = if genre.is_empty() {
+                        "Unknown".to_string()
+                    } else {
+                        genre
+                    };
+                    let make_link =
+                        |label: String, font_size: f32, click: Option<M>| -> Element<'_, M> {
+                            crate::widgets::link_text::LinkText::new(label)
+                                .size(font_size)
+                                .color(style.subtext_color)
+                                .hover_color(style.hover_text_color)
+                                .font(crate::theme::ui_font())
+                                .on_press(click)
+                                .boxed()
                         };
-                        let make_link =
-                            |label: String, font_size: f32, click: Option<M>| -> Element<'_, M> {
-                                crate::widgets::link_text::LinkText::new(label)
-                                    .size(font_size)
-                                    .color(style.subtext_color)
-                                    .hover_color(style.hover_text_color)
-                                    .font(crate::theme::ui_font())
-                                    .on_press(click)
-                                    .boxed()
-                            };
-                        // Metadata size, matching the same column in the Songs
-                        // view and every other info column — the queue briefly
-                        // ran it a point larger (subtitle-size) and read as a
-                        // bigger font than its sibling views.
-                        let content: Element<'_, M> = match (show_album_column, show_genre_column) {
-                            (true, true) => {
-                                let album_widget = make_link(album, m.metadata_size, click_album);
-                                let genre_widget =
-                                    make_link(genre_label, m.genre_stack_size, click_genre);
-                                column![album_widget, genre_widget]
-                                    .spacing(crate::widgets::slot_list::SLOT_LIST_STACK_SPACING)
-                                    .boxed()
-                            }
-                            (true, false) => make_link(album, m.metadata_size, click_album),
-                            (false, true) => make_link(genre_label, m.metadata_size, click_genre),
-                            (false, false) => unreachable!(),
-                        };
-                        content
-                    })
-                    .width(Length::FillPortion(30))
-                    .height(Length::Fill)
-                    .clip(true)
-                    .align_y(Alignment::Center))
-                    .boxed(),
-                );
+                    // Metadata size, matching the same column in the Songs
+                    // view and every other info column — the queue briefly
+                    // ran it a point larger (subtitle-size) and read as a
+                    // bigger font than its sibling views.
+                    let content: Element<'_, M> = match (show_album_column, show_genre_column) {
+                        (true, true) => {
+                            let album_widget = make_link(album, m.metadata_size, click_album);
+                            let genre_widget =
+                                make_link(genre_label, m.genre_stack_size, click_genre);
+                            column![album_widget, genre_widget]
+                                .spacing(crate::widgets::slot_list::SLOT_LIST_STACK_SPACING)
+                                .boxed()
+                        }
+                        (true, false) => make_link(album, m.metadata_size, click_album),
+                        (false, true) => make_link(genre_label, m.metadata_size, click_genre),
+                        (false, false) => unreachable!(),
+                    };
+                    content
+                })
+                .width(Length::FillPortion(30))
+                .height(Length::Fill)
+                .clip(true)
+                .align_y(Alignment::Center))
+                .boxed();
+                // The album is a lone song's to name, so it stays in the lead;
+                // the genre is a column every row has.
+                if albums_layout && !show_genre_column {
+                    lead.push(info);
+                } else {
+                    trailing = Some(info);
+                }
             }
+            if albums_layout {
+                // One cell of a fixed share, so the columns after it line up
+                // between a lone song and the songs under a header.
+                content_row = content_row.push(
+                    Row::with_children(lead)
+                        .spacing(SONG_ROW_COLUMN_SPACING)
+                        .align_y(Alignment::Center)
+                        .width(Length::FillPortion(title_portion + BESIDE_PORTION))
+                        .height(Length::Fill)
+                        .boxed(),
+                );
+            } else {
+                content_row = content_row.extend(lead);
+            }
+            content_row = content_row.extend(trailing);
 
             // 4. Rating column — only shown for Rating sort mode (dedicated column, not inline with title)
             if show_rating_column {

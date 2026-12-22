@@ -7,6 +7,8 @@ paths:
 
 # Widgets: Slot Lists
 
+The Queue can draw a scrolled list instead of slots: ui-queue-list.md.
+
 ## Layout Constants (`slot_list.rs`)
 
 Single source of truth: `chrome_height_with_header(collapsed_header: bool)` (= `top_chrome_height()`, the nav bar + strip row docked above the page, plus the player bar's reserve, `player_bar_reserve()`, 0 while Over the Cover lifts it, and the view header, which a page whose toolbar is on One Strip's line leaves out: `chrome_height_with_select_header`'s `header_on_line`, ui-layout-line.md), `theme::nav_bar_height()` (the nav as drawn, its own strip or One Strip's line: ui-layout-geometry.md "The nav's drawn height is a flag"), `view_header_chrome()` (derives from `view_header::HEADER_HEIGHT` + 1 px separator), `TAB_BAR_HEIGHT = 32`, `SLOT_SPACING = 0` (cells always touch). Under the Compact toolbar style both `view_header_chrome()` and `collapsed_view_header_chrome()` are the strip (`COUNT_STRIP_HEIGHT` + separator), so a header is one height there (ui-views-header.md "Compact toolbar"). Under Full, when the auto-hide toolbar is collapsed, `collapsed_view_header_chrome()` substitutes for `view_header_chrome()` and dispatches on `CollapsedAppearance`: Hairline = `theme::autohide_toolbar_height_px()` + separator, Hidden = `view_header::HIDDEN_CATCH_HEIGHT` (3 px invisible hover catch-zone, no separator), CountStrip = `view_header::COUNT_STRIP_HEIGHT` (24 px) + separator — so a collapsed view reclaims the header height as extra slot rows. Slot count is computed dynamically: always odd, capped at `MAX_SLOT_COUNT = 29`. Cross-pane drag uses structural cursor → slot resolution via per-slot `mouse_area` (see `slot_list.rs::SlotHoverCallback`) rather than chrome math.
