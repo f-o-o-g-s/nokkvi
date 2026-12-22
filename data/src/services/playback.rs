@@ -422,6 +422,16 @@ pub fn decide_removal_aftermath(
     removed_ids: &[String],
     transport: RemovalTransport,
 ) -> RemovalAftermath {
+    // The last rows went. After the queue played to its end the navigator
+    // names no song, yet the engine still holds the last one, and Play would
+    // bring it back over what is queued next.
+    if qm.current_index().is_none()
+        && qm.rows().is_empty()
+        && !removed_ids.is_empty()
+        && !matches!(transport, RemovalTransport::StreamingRadio)
+    {
+        return RemovalAftermath::StopEmpty;
+    }
     let was_playing = match was_playing_id {
         Some(id) => id,
         None => return RemovalAftermath::NoCurrentChange,

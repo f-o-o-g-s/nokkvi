@@ -3720,6 +3720,31 @@ mod tests {
         let _ = std::fs::remove_file(&db_path);
     }
 
+    /// The same after the queue played to its end, where the navigator names
+    /// no song any more but the engine still holds the last one.
+    #[tokio::test]
+    async fn removing_every_row_of_a_finished_queue_unloads_its_last_song() {
+        let (app, db_path) = app_playing_for_clear("http://127.0.0.1:9/rest/stream?id=c").await;
+        app.playback
+            .apply_removal_aftermath(
+                crate::services::playback::RemovalAftermath::RetargetNavigator {
+                    new_song_id: None,
+                },
+            )
+            .await
+            .expect("name no song");
+        app.audio_engine().lock().await.stop().await;
+        let entries = app.queue_service.queue_manager().lock().await.entry_ids();
+
+        app.remove_queue_entries(&entries, None)
+            .await
+            .expect("remove every row");
+        assert_eq!(app.playback.engine_source_snapshot().await.0, "");
+
+        drop(app);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
     /// Clear Queue under a playing station clears only the queue, exactly as
     /// removing every row does: the station stays the engine's source and
     /// keeps playing, and the navigator names no song.
