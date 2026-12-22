@@ -746,12 +746,18 @@ impl SlotListPageState {
         self.slot_list.selected_offset_pinned = false;
     }
 
-    /// Tick a block of rows a key just moved, with the cursor on the end that
-    /// leads the way, in view.
-    pub fn select_moved_block(&mut self, block: std::ops::Range<usize>, up: bool, total: usize) {
+    /// Tick the rows a key just moved from `rows` to a block at `start`. The
+    /// cursor stays on its song (an album's first, after a click on its
+    /// header, so Enter plays from there), and a list shows the end of the
+    /// block that leads the way.
+    pub fn select_moved_block(&mut self, rows: &[usize], start: usize, up: bool, total: usize) {
+        let cursor = self.get_center_item_index(total);
+        let at = cursor.and_then(|cursor| rows.binary_search(&cursor).ok());
+        let block = start..start + rows.len();
         let lead = if up { block.start } else { block.end - 1 };
-        self.slot_list.step_offset(lead, total);
-        self.slot_list.anchor_index = Some(block.start);
+        self.slot_list
+            .step_offset_showing(start + at.unwrap_or(0), lead, total);
+        self.slot_list.anchor_index = Some(start);
         self.slot_list.selected_indices = block.collect();
     }
 

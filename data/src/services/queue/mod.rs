@@ -902,6 +902,40 @@ impl QueueManager {
             return self.shuffle_queue();
         }
 
+        debug!(
+            " [QUEUE] Queue sorted by {:?} ({})",
+            mode,
+            if ascending { "ASC" } else { "DESC" }
+        );
+        // The key is the one the UI sorts its rows by at once
+        // (`QueueSortMode::sort_key`), so the Queue view's order is the
+        // order that plays and the view's next reload moves nothing. A row
+        // whose song is missing from the pool (the projection never shows
+        // it) keys as `None` and goes first.
+        self.reorder_rows(|rows, pool| {
+            rows.sort_by_cached_key(|row| {
+                pool.get(&row.song_id)
+                    .map(|song| mode.sort_key(ascending, song))
+            });
+        })
+    }
+
+    /// Undo a sort: the rows go back to `order` (their `entry_id`s before it),
+    /// rows queued since after them.
+    pub fn restore_order(&mut self, order: &[u64]) -> NextTrackResetEffect {
+        if self.queue.rows.is_empty() {
+            return NextTrackResetEffect::new();
+        }
+        self.reorder_rows(|rows, _| {
+            crate::utils::reorder::put_back(rows, order, |row| row.entry_id);
+        })
+    }
+
+    /// Reorder the whole queue around the playing row, which stays current.
+    fn reorder_rows(
+        &mut self,
+        reorder: impl FnOnce(&mut [QueueRow], &SongPool),
+    ) -> NextTrackResetEffect {
         let mut tx = self.write();
         // The sort_by closure needs a disjoint borrow of `pool` and
         // `queue.rows`. Field-disjoint borrows work through a real
@@ -918,18 +952,8 @@ impl QueueManager {
         // through the sort by construction. Take the backing storage out
         // via `mem::take` so the closure can borrow `pool` immutably
         // without overlapping these mutable accesses.
-        //
-        // The key is the one the UI sorts its rows by at once
-        // (`QueueSortMode::sort_key`), so the Queue view's order is the
-        // order that plays and the view's next reload moves nothing. A row
-        // whose song is missing from the pool (the projection never shows
-        // it) keys as `None` and goes first.
         let mut rows_buf = std::mem::take(&mut qm.queue.rows);
-        let pool = &qm.pool;
-        rows_buf.sort_by_cached_key(|row| {
-            pool.get(&row.song_id)
-                .map(|song| mode.sort_key(ascending, song))
-        });
+        reorder(&mut rows_buf, &qm.pool);
         qm.queue.rows = rows_buf;
 
         // Re-anchor the cursor on the playing row's new physical position (by
@@ -940,11 +964,6 @@ impl QueueManager {
         if qm.queue.shuffle {
             qm.shuffle_order();
         }
-        debug!(
-            " [QUEUE] Queue sorted by {:?} ({})",
-            mode,
-            if ascending { "ASC" } else { "DESC" }
-        );
         tx.commit_save_order()
     }
 
@@ -3353,6 +3372,21 @@ pub(crate) mod tests {
     /// to its bottom. Every field ties across two interleaved groups: titles
     /// differ in case only, and a missing genre, rating or play count must
     /// read like an empty or zero one on both sides.
+    /// Undoing a sort puts the rows back, keeps the playing row current and
+    /// leaves a song queued after the sort last.
+    #[test]
+    fn restore_order_undoes_a_sort() {
+        let songs = ["c", "a", "b"].map(|id| Song::test_default(id, id));
+        let (mut qm, _temp) = make_test_manager(songs.to_vec(), Some(0));
+        let before: Vec<u64> = qm.rows().iter().map(|row| row.entry_id).collect();
+        let _ = qm.sort_queue(QueueSortMode::Title, true);
+        let _ = qm.add_songs(vec![Song::test_default("new", "new")]);
+        let _ = qm.restore_order(&before);
+        let ids: Vec<_> = qm.rows().iter().map(|row| row.song_id.clone()).collect();
+        assert_eq!(ids, ["c", "a", "b", "new"]);
+        assert_eq!(qm.current_index(), Some(0), "c still plays");
+    }
+
     #[test]
     fn sort_queue_orders_rows_like_the_ui() {
         use crate::{

@@ -13,7 +13,10 @@ use iced::{
     keyboard::Modifiers,
     mouse, window,
 };
-use nokkvi_data::{backend::queue::QueueSongUIViewData, types::player_settings::QueueLayout};
+use nokkvi_data::{
+    backend::queue::QueueSongUIViewData,
+    types::{player_settings::QueueLayout, queue_sort_mode::QueueSortMode},
+};
 
 use crate::{
     Nokkvi, View,
@@ -1029,12 +1032,63 @@ fn shift_down_moves_a_selected_album_past_the_next() {
         assert_eq!(ticked(&app), album);
         assert_eq!(list(&app).viewport().layout().groups().len(), ALBUMS);
         assert!(app.queue_page.common.slot_list.shows_item(start + 9, TOTAL));
+        assert_eq!(focused(&app), Some(start), "Enter plays its first song");
     }
     for _ in 0..5 {
         let _ = app.handle_move_track(true);
         app.resync_slot_counts();
     }
     assert_eq!(order(&app)[..10], album, "up to the top and no further");
+}
+
+/// Restore Order undoes every sort since the queue came in, a move by hand
+/// included, and is offered only while there is something to undo.
+#[test]
+fn restore_order_puts_the_queue_back() {
+    for layout in [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums] {
+        let mut app = app_with(layout);
+        let send = |app: &mut Nokkvi, message| {
+            let _ = app.update(Message::Queue(message));
+        };
+        let before = order(&app);
+        assert!(app.queue_page.order_before_sort.is_none());
+        app.queue_page.common.sort_ascending = false;
+        send(
+            &mut app,
+            QueueMessage::SortModeSelected(QueueSortMode::Title),
+        );
+        let _ = app.handle_move_track(false);
+        send(
+            &mut app,
+            QueueMessage::SortModeSelected(QueueSortMode::Album),
+        );
+        assert_ne!(order(&app), before, "{layout:?}");
+
+        let mut reloaded = Vec::clone(&app.library.queue_songs);
+        reloaded.retain(|song| song.entry_id != before[4]);
+        let _ = app.handle_queue_loaded(Ok(reloaded));
+        send(&mut app, QueueMessage::RestoreOrder);
+        let mut left = before.clone();
+        left.remove(4);
+        assert_eq!(order(&app), left, "{layout:?}");
+        assert!(app.queue_page.order_before_sort.is_none());
+        assert!(!app.queue_page.queue_sorted);
+    }
+}
+
+/// Another queue has nothing to go back to.
+#[test]
+fn a_replaced_queue_forgets_the_order_before_the_sort() {
+    let mut app = app_with(QueueLayout::Albums);
+    app.queue_page.common.sort_ascending = false;
+    app.apply_queue_sort(QueueSortMode::Title, false);
+    assert!(app.queue_page.order_before_sort.is_some());
+    let mut other = rows();
+    for song in &mut other {
+        song.entry_id += 5000;
+    }
+    let _ = app.handle_queue_loaded(Ok(other));
+    assert!(app.queue_page.order_before_sort.is_none());
 }
 
 /// Ticked songs move one row at a time, in every layout.
@@ -1133,8 +1187,6 @@ fn check(app: &Nokkvi, trail: &str) {
 /// after each. A failure prints its seed and the moves that led there.
 #[test]
 fn random_moves_never_leave_the_list_broken() {
-    use nokkvi_data::types::queue_sort_mode::QueueSortMode;
-
     const LAYOUTS: [QueueLayout; 3] = [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums];
     const KEYS: [Modifiers; 3] = [Modifiers::empty(), Modifiers::CTRL, Modifiers::SHIFT];
     const SEARCHES: [&str; 5] = ["", "", "Song 1", "Album 3", "nothing has this"];
@@ -1182,7 +1234,12 @@ fn random_moves_never_leave_the_list_broken() {
                         QueueSortMode::Title,
                         QueueSortMode::Artist,
                     ]);
-                    let _ = app.update(Message::Queue(QueueMessage::SortModeSelected(mode)));
+                    let message = if dice.below(3) == 0 {
+                        QueueMessage::RestoreOrder
+                    } else {
+                        QueueMessage::SortModeSelected(mode)
+                    };
+                    let _ = app.update(Message::Queue(message));
                 }
                 12 => {
                     let takes = ticked(&app);

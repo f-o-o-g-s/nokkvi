@@ -407,7 +407,7 @@ impl Nokkvi {
         let start = block_start(rows, target);
         self.queue_page
             .common
-            .select_moved_block(start..start + rows.len(), up, len);
+            .select_moved_block(rows, start, up, len);
         self.sfx_engine.play(nokkvi_data::audio::SfxType::Tab);
         self.shell_spawn("queue_move_batch", move |shell| async move {
             shell

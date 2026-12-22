@@ -2669,6 +2669,17 @@ impl AppService {
         effect.apply_to(&self.audio_engine()).await;
     }
 
+    /// Undo a queue sort: put the rows back in `order`, their `entry_id`s
+    /// before it. The saved sort preference stays.
+    pub async fn restore_queue_order(&self, order: &[u64]) {
+        let effect = {
+            let qm_arc = self.queue_service.queue_manager();
+            let mut qm = qm_arc.lock().await;
+            qm.restore_order(order)
+        };
+        effect.apply_to(&self.audio_engine()).await;
+    }
+
     /// Clear the queue: empty the queue model, stop the engine and drop its source unless a station owns it, and
     /// point the navigator at no song. Discharges the `NextTrackResetEffect`
     /// produced by `set_queue` so a previously prepared gapless decoder

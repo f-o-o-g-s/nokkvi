@@ -18,6 +18,8 @@ Physical sort via `QueueManager::sort_queue()`, persists to redb; `apply_queue_s
 
 **"Unsorted" placeholder**: the queue takes its order from whatever populated it, so `QueuePage.queue_sort_mode` is only the *remembered* mode. The sort dropdown shows a grayed "Unsorted" placeholder (`sort_placeholder` on the view header) until `QueuePage.queue_sorted` is true. Only `apply_queue_sort` promotes it; `revalidate_queue_sorted` (`src/main.rs`) demotes — never promotes — by re-verifying the live order against the applied mode (`queue_is_sorted`) and clearing the sort-signature cache. It runs from `handle_queue_loaded` and after every in-place reorder (drag, batch drag, Shift+arrow move).
 
+**Restore Order**: the first sort that moves a row keeps the order before it (`QueuePage::order_before_sort`, `entry_id`s), and the sort menu ends in a "Restore Order" entry while it is there. Later sorts and moves by hand leave it alone; a queue holding none of those rows drops it (`forget_replaced_order`), as does a session's end (row ids start over). The UI and `QueueManager::restore_order` both go through `utils::reorder::put_back`.
+
 ## Queue Drag Reorder
 
 Drags are blocked (and half-captured pick state dropped) while a search filter is active; a past-end / empty-area drop appends (`slot_to_item_index_for_drop(...).unwrap_or(total_items)`).

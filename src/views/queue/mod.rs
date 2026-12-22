@@ -58,6 +58,10 @@ pub struct QueuePage {
     /// unchanged since last sort" cases. Same-length-different-content
     /// requires the caller to manually re-trigger or invalidate.
     pub last_sort_signature: Option<(QueueSortMode, bool, usize)>,
+    /// The rows' order (`entry_id`s) before the first sort of this queue, for
+    /// the sort menu's Restore Order. `None` until a sort moves something, and
+    /// again once the order is back or the queue is another one.
+    pub order_before_sort: Option<Vec<u64>>,
     /// The playing row Auto-Follow last brought into view, by `entry_id`. The
     /// list layouts follow a row once ([`Self::follow_due`]).
     pub followed_entry: Option<u64>,
@@ -366,6 +370,9 @@ pub enum QueueMessage {
 
     // View header interactions
     SortModeSelected(QueueSortMode),
+    /// The sort menu's "Restore Order": put the rows back as they were
+    /// before they were sorted.
+    RestoreOrder,
     ToggleColumnVisible(QueueColumn),
     /// Sort dropdown's "Roulette" entry was selected — intercepted at the
     /// root handler before the page's `update` runs.
@@ -439,6 +446,7 @@ pub enum QueueAction {
     FocusOnSong(u64, bool),         // per-row entry_id to scroll to (bubbles up to handler), flash
     SortModeChanged(QueueSortMode), // trigger reload/resort
     SortOrderChanged(bool),         // trigger resort
+    RestoreOrder,                   // undo the sorts
     SearchChanged(String),          // trigger filter
     SetRating(String, usize),       // (song_id, rating) - set absolute rating
     ToggleStar(String, bool),       // (song_id, new_starred) - toggle starred state
@@ -508,6 +516,7 @@ impl Default for QueuePage {
             queue_sorted: false,
             column_visibility: QueueColumnVisibility::default(),
             last_sort_signature: None,
+            order_before_sort: None,
             followed_entry: None,
             playlist_strip_expanded: false,
             playlist_identity_hovered: false,

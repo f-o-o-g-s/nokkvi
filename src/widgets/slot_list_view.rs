@@ -607,9 +607,15 @@ impl SlotListView {
     /// [`Self::set_offset`] for a row the user moves step by step: a list
     /// scrolls no more than it takes to show it.
     pub fn step_offset(&mut self, offset: usize, total_items: usize) {
+        self.step_offset_showing(offset, offset, total_items);
+    }
+
+    /// [`Self::step_offset`] with another row than the cursor's to show: the
+    /// far end of a block that moved with it.
+    pub fn step_offset_showing(&mut self, offset: usize, shown: usize, total_items: usize) {
         self.set_offset(offset, total_items);
-        if offset < total_items {
-            self.reveal(ListReveal::Step(offset));
+        if offset < total_items && shown < total_items {
+            self.reveal(ListReveal::Step(shown));
         }
     }
 

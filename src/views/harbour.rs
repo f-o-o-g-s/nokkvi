@@ -1682,6 +1682,7 @@ impl HarbourPage {
             buttons: vec![HeaderButton::Refresh(HarbourMessage::SlotList(
                 SlotListPageMessage::RefreshViewData,
             ))],
+            on_restore_order: None,
             on_roulette: None,
             on_hover_enter: None,
             on_hover_exit: None,

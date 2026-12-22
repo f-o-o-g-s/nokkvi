@@ -68,6 +68,14 @@ pub fn step_block_target(
     }
 }
 
+/// Put `rows` back in `order` (row ids, first to last). A row the order does
+/// not name goes after the rest, in the place it has among such rows.
+pub fn put_back<T>(rows: &mut [T], order: &[u64], id: impl Fn(&T) -> u64) {
+    let places: std::collections::HashMap<u64, usize> =
+        order.iter().enumerate().map(|(at, &id)| (id, at)).collect();
+    rows.sort_by_cached_key(|row| places.get(&id(row)).copied().unwrap_or(usize::MAX));
+}
+
 /// Where the block [`move_block_before`] moves to `target` starts.
 pub fn block_start(selected: &[usize], target: usize) -> usize {
     target - selected.iter().filter(|&&row| row < target).count()
@@ -198,6 +206,13 @@ mod tests {
             reference_remove_insert(&mut clean, &distinct, target);
             prop_assert_eq!(with_noise, clean);
         }
+    }
+
+    #[test]
+    fn put_back_leaves_new_rows_last_and_skips_gone_ones() {
+        let mut rows = vec![9, 1, 8, 3, 2];
+        put_back(&mut rows, &[3, 7, 2, 1], |&row| row);
+        assert_eq!(rows, [3, 2, 1, 9, 8]);
     }
 
     #[test]

@@ -2057,6 +2057,8 @@ impl Nokkvi {
 
         // Server data keyed on the old server's ids
         self.library.reset_for_session();
+        // The next queue numbers its rows from 0 again.
+        self.queue_page.order_before_sort = None;
         // Artwork caches are session-bound: server-A's cover bytes must not be
         // served for server-B's album IDs if the IDs happen to overlap after
         // re-login. Default rebuilds the LRUs at their declared capacities.

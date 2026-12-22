@@ -618,6 +618,10 @@ impl QueuePage {
             // Queue has no refresh button; CenterOnPlaying only when there's a
             // currently-playing track in the queue.
             buttons: header_buttons,
+            on_restore_order: self
+                .order_before_sort
+                .as_ref()
+                .map(|_| QueueMessage::RestoreOrder),
             on_roulette: Some(QueueMessage::Roulette),
             on_hover_enter: autohide.then_some({
                 QueueMessage::SlotList(crate::widgets::SlotListPageMessage::ToolbarHoverEnter)

@@ -467,9 +467,7 @@ impl Nokkvi {
             if let Some(target) = step_block_target(total, &rows, up, |row| row..row + 1) {
                 move_block_before(&mut editor.songs, &rows, target);
                 let start = block_start(&rows, target);
-                editor
-                    .common
-                    .select_moved_block(start..start + rows.len(), up, total);
+                editor.common.select_moved_block(&rows, start, up, total);
                 self.sfx_engine.play(nokkvi_data::audio::SfxType::Tab);
             }
             return Task::none();

@@ -157,6 +157,7 @@ impl Nokkvi {
                     self.queue_page.followed_entry = None;
                 }
                 self.library.queue_songs = songs.into();
+                self.forget_replaced_order();
                 // The selection holds positions, which name other songs once
                 // the rows change (consume-mode advance, SSE refresh); the
                 // ticks go back on their own songs below.
@@ -421,6 +422,7 @@ impl Nokkvi {
             | QueueMessage::AlbumMenuAction(..)
             | QueueMessage::SetLayout(_)
             | QueueMessage::SortModeSelected(_)
+            | QueueMessage::RestoreOrder
             | QueueMessage::ToggleColumnVisible(_)
             | QueueMessage::Roulette
             | QueueMessage::EditPlaylist
@@ -520,6 +522,10 @@ impl Nokkvi {
                     return self.dispatch_random_queue_shuffle();
                 }
                 self.apply_queue_sort(sort_mode, ascending);
+                shown_at = self.queue_search_positions();
+            }
+            QueueAction::RestoreOrder => {
+                self.restore_queue_order();
                 shown_at = self.queue_search_positions();
             }
             QueueAction::SearchChanged(_query) => {
@@ -1145,7 +1151,11 @@ impl Nokkvi {
         // This is the sole promoter of the "sorted" state — the dropdown now
         // shows the applied mode instead of the "Unsorted" placeholder.
         self.queue_page.queue_sorted = true;
+        let before = self.queue_entry_ids();
         self.sort_queue_songs();
+        if self.queue_entry_ids() != before {
+            self.queue_page.order_before_sort.get_or_insert(before);
+        }
         self.centre_queue_on_playing();
         // Physically reorder backend queue so next/prev follows sorted order.
         // `AppService::sort_queue` bundles the mutation, the reactive refresh,
@@ -1153,6 +1163,44 @@ impl Nokkvi {
         self.shell_spawn("sort_backend_queue", move |shell| async move {
             shell.sort_queue(sort_mode, ascending).await
         });
+    }
+
+    fn queue_entry_ids(&self) -> Vec<u64> {
+        let rows = &self.library.queue_songs;
+        rows.iter().map(|song| song.entry_id).collect()
+    }
+
+    /// The sort menu's Restore Order: the rows go back to where they were
+    /// before the first sort, whatever was sorted or moved since; songs queued
+    /// since go last.
+    pub(crate) fn restore_queue_order(&mut self) {
+        let Some(order) = self.queue_page.order_before_sort.take() else {
+            return;
+        };
+        self.queue_page.common.slot_list.clear_multi_selection();
+        nokkvi_data::utils::reorder::put_back(&mut self.library.queue_songs, &order, |song| {
+            song.entry_id
+        });
+        self.queue_page.last_sort_signature = None;
+        self.queue_page.queue_sorted = false;
+        self.centre_queue_on_playing();
+        self.shell_spawn("restore_queue_order", move |shell| async move {
+            shell.restore_queue_order(&order).await;
+            Ok(())
+        });
+    }
+
+    /// A queue that holds none of the rows a sort moved is another queue, with
+    /// no order of its own to go back to.
+    fn forget_replaced_order(&mut self) {
+        let Some(order) = &self.queue_page.order_before_sort else {
+            return;
+        };
+        let known: std::collections::HashSet<u64> = order.iter().copied().collect();
+        let rows = &self.library.queue_songs;
+        if !rows.iter().any(|song| known.contains(&song.entry_id)) {
+            self.queue_page.order_before_sort = None;
+        }
     }
 
     /// Whether the queue shows as a list scrolled away from this row.
@@ -1205,6 +1253,8 @@ impl Nokkvi {
         // A randomized order has no verifiable sort — show "Unsorted" rather
         // than a stale deterministic mode (Random is never persisted either).
         self.queue_page.queue_sorted = false;
+        let before = self.queue_entry_ids();
+        self.queue_page.order_before_sort.get_or_insert(before);
 
         self.shell_task(
             |shell| async move {

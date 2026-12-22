@@ -126,6 +126,7 @@ impl QueuePage {
                 self.queue_sort_mode = sort_mode;
                 (Task::none(), QueueAction::SortModeChanged(sort_mode))
             }
+            QueueMessage::RestoreOrder => (Task::none(), QueueAction::RestoreOrder),
             QueueMessage::ToggleColumnVisible(col) => {
                 let new_value = self.column_visibility.toggle(col);
                 (
