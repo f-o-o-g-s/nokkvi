@@ -247,6 +247,13 @@ fn order_is_identity_permutation(order: &[usize], len: usize) -> bool {
     PlayOrder::is_full_permutation(order, len)
 }
 
+/// What a reorder of the whole queue does to a shuffled play order.
+#[derive(Clone, Copy)]
+enum PlayOrderAfter {
+    Kept,
+    Reshuffled,
+}
+
 impl QueueManager {
     pub fn new(storage: StateStorage) -> Result<Self> {
         let (queue, pool, dirty) = Self::load_persisted(&storage);
@@ -912,7 +919,7 @@ impl QueueManager {
         // order that plays and the view's next reload moves nothing. A row
         // whose song is missing from the pool (the projection never shows
         // it) keys as `None` and goes first.
-        self.reorder_rows(|rows, pool| {
+        self.reorder_rows(PlayOrderAfter::Reshuffled, |rows, pool| {
             rows.sort_by_cached_key(|row| {
                 pool.get(&row.song_id)
                     .map(|song| mode.sort_key(ascending, song))
@@ -920,13 +927,13 @@ impl QueueManager {
         })
     }
 
-    /// Undo a sort: the rows go back to `order` (their `entry_id`s before it),
-    /// rows queued since after them.
-    pub fn restore_order(&mut self, order: &[u64]) -> NextTrackResetEffect {
+    /// Put the rows in `order` (their `entry_id`s), any it does not name after
+    /// them. Under shuffle the songs still play in the order they had.
+    pub fn arrange_rows(&mut self, order: &[u64]) -> NextTrackResetEffect {
         if self.queue.rows.is_empty() {
             return NextTrackResetEffect::new();
         }
-        self.reorder_rows(|rows, _| {
+        self.reorder_rows(PlayOrderAfter::Kept, |rows, _| {
             crate::utils::reorder::put_back(rows, order, |row| row.entry_id);
         })
     }
@@ -934,6 +941,7 @@ impl QueueManager {
     /// Reorder the whole queue around the playing row, which stays current.
     fn reorder_rows(
         &mut self,
+        play_order: PlayOrderAfter,
         reorder: impl FnOnce(&mut [QueueRow], &SongPool),
     ) -> NextTrackResetEffect {
         let mut tx = self.write();
@@ -948,6 +956,8 @@ impl QueueManager {
             .and_then(|idx| qm.queue.rows.get(idx))
             .map(|r| r.entry_id);
 
+        let shuffled = qm.queue.shuffle.then(|| qm.capture_play_order_entry_ids());
+
         // Sort whole rows — per-row identity (entry_id) follows the row
         // through the sort by construction. Take the backing storage out
         // via `mem::take` so the closure can borrow `pool` immutably
@@ -960,9 +970,15 @@ impl QueueManager {
         // its entry id: the song can be queued twice) and rebuild the order
         // for the new physical layout.
         let new_row = playing_row.and_then(|entry_id| qm.index_of_entry(entry_id));
-        qm.rebuild_order_and_set_cursor(new_row);
-        if qm.queue.shuffle {
-            qm.shuffle_order();
+        match (shuffled, play_order) {
+            (Some(played), PlayOrderAfter::Kept) => {
+                qm.rebuild_order_from_play_sequence(&played, new_row);
+            }
+            (Some(_), PlayOrderAfter::Reshuffled) => {
+                qm.rebuild_order_and_set_cursor(new_row);
+                qm.shuffle_order();
+            }
+            (None, _) => qm.rebuild_order_and_set_cursor(new_row),
         }
         tx.commit_save_order()
     }
@@ -3362,6 +3378,36 @@ pub(crate) mod tests {
         }
     }
 
+    /// Moving rows about under shuffle leaves what plays next alone.
+    #[test]
+    fn arranging_the_rows_keeps_a_shuffled_play_order() {
+        let (mut qm, _temp) = make_test_manager(songs_n(30), Some(4));
+        let _ = qm.toggle_shuffle();
+        let playing = qm.capture_play_order_entry_ids();
+        let mut order = qm.entry_ids();
+        order.reverse();
+        let _ = qm.arrange_rows(&order);
+        assert_eq!(qm.entry_ids(), order);
+        assert_eq!(qm.capture_play_order_entry_ids(), playing);
+        let current = qm.current_index().and_then(|row| qm.entry_id_at(row));
+        assert_eq!(current, Some(order[25]), "the same song plays");
+    }
+
+    /// Undoing a sort puts the rows back, keeps the playing row current and
+    /// leaves a song queued after the sort last.
+    #[test]
+    fn restore_order_undoes_a_sort() {
+        let songs = ["c", "a", "b"].map(|id| Song::test_default(id, id));
+        let (mut qm, _temp) = make_test_manager(songs.to_vec(), Some(0));
+        let before: Vec<u64> = qm.rows().iter().map(|row| row.entry_id).collect();
+        let _ = qm.sort_queue(QueueSortMode::Title, true);
+        let _ = qm.add_songs(vec![Song::test_default("new", "new")]);
+        let _ = qm.arrange_rows(&before);
+        let ids: Vec<_> = qm.rows().iter().map(|row| row.song_id.clone()).collect();
+        assert_eq!(ids, ["c", "a", "b", "new"]);
+        assert_eq!(qm.current_index(), Some(0), "c still plays");
+    }
+
     /// The backend's physical sort and the UI's sort of the projected rows
     /// put every row in the same place, ties included, for every
     /// deterministic mode in both directions. The Queue view shows its own
@@ -3372,21 +3418,6 @@ pub(crate) mod tests {
     /// to its bottom. Every field ties across two interleaved groups: titles
     /// differ in case only, and a missing genre, rating or play count must
     /// read like an empty or zero one on both sides.
-    /// Undoing a sort puts the rows back, keeps the playing row current and
-    /// leaves a song queued after the sort last.
-    #[test]
-    fn restore_order_undoes_a_sort() {
-        let songs = ["c", "a", "b"].map(|id| Song::test_default(id, id));
-        let (mut qm, _temp) = make_test_manager(songs.to_vec(), Some(0));
-        let before: Vec<u64> = qm.rows().iter().map(|row| row.entry_id).collect();
-        let _ = qm.sort_queue(QueueSortMode::Title, true);
-        let _ = qm.add_songs(vec![Song::test_default("new", "new")]);
-        let _ = qm.restore_order(&before);
-        let ids: Vec<_> = qm.rows().iter().map(|row| row.song_id.clone()).collect();
-        assert_eq!(ids, ["c", "a", "b", "new"]);
-        assert_eq!(qm.current_index(), Some(0), "c still plays");
-    }
-
     #[test]
     fn sort_queue_orders_rows_like_the_ui() {
         use crate::{

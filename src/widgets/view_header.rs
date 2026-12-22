@@ -17,7 +17,7 @@ use super::{
 use crate::theme;
 
 /// Wrapper used internally by `view_header` to splice action entries
-/// ("Roulette", the Queue's "Restore Order") into the sort dropdown without
+/// ("Roulette", the view's own) into the sort dropdown without
 /// polluting any per-view sort enum. The `current_view` is always `Mode(_)`;
 /// an action only appears in the option list and is intercepted by the `pick_list` select handler so it
 /// never becomes the persisted sort.
@@ -25,7 +25,8 @@ use crate::theme;
 enum SortPickerEntry<V> {
     Mode(V),
     Roulette,
-    RestoreOrder,
+    /// One of the view's own ([`ViewHeaderConfig::sort_actions`]).
+    Action(&'static str),
 }
 
 impl<V: std::fmt::Display> std::fmt::Display for SortPickerEntry<V> {
@@ -36,7 +37,7 @@ impl<V: std::fmt::Display> std::fmt::Display for SortPickerEntry<V> {
             // which has no inline SVG support; a dice icon would need a
             // separate header button rather than dropdown decoration.
             Self::Roulette => f.write_str("Roulette"),
-            Self::RestoreOrder => f.write_str("Restore Order"),
+            Self::Action(label) => f.write_str(label),
         }
     }
 }
@@ -188,8 +189,8 @@ pub(crate) struct ViewHeaderConfig<'a, V, Message> {
     /// that emits this message on selection. The dropdown's persisted sort
     /// is left untouched.
     pub on_roulette: Option<Message>,
-    /// When `Some`, a last "Restore Order" entry that undoes the sort.
-    pub on_restore_order: Option<Message>,
+    /// The view's own actions at the end of the sort dropdown: label, message.
+    pub sort_actions: Vec<(&'static str, Message)>,
     /// Auto-hide toolbar: hover-reveal callbacks. When both are `Some` the
     /// header (hairline or full) is wrapped in a `mouse_area` so entering it
     /// reveals the toolbar and leaving it collapses again. `None` (the
@@ -604,7 +605,7 @@ pub(crate) fn view_header_with_identity<
         on_search_change,
         buttons,
         on_roulette,
-        on_restore_order,
+        sort_actions,
         on_hover_enter,
         on_hover_exit,
         on_dropdown_open,
@@ -632,7 +633,7 @@ pub(crate) fn view_header_with_identity<
                 on_search_change,
                 buttons,
                 on_roulette,
-                on_restore_order,
+                sort_actions,
                 sort_placeholder,
                 library_picker,
                 count: count_strip.count,
@@ -776,12 +777,8 @@ pub(crate) fn view_header_with_identity<
     } else {
         // Wrap V into SortPickerEntry so we can splice a trailing
         // "Roulette" action without polluting the per-view sort enum.
-        let entries = sort_entries(
-            view_options,
-            on_roulette.is_some(),
-            on_restore_order.is_some(),
-        );
-        let select_handler = sort_select_handler(on_view_selected, on_roulette, on_restore_order);
+        let entries = sort_entries(view_options, on_roulette.is_some(), &sort_actions);
+        let select_handler = sort_select_handler(on_view_selected, on_roulette, sort_actions);
 
         // The pick_list itself is transparent — the surrounding cell
         // wrapper supplies the divider hairline (flat) or capsule
@@ -1021,10 +1018,10 @@ pub(crate) fn view_header_with_identity<
 
 /// The sort dropdown's entries: the view's modes, then the actions the view
 /// offers.
-fn sort_entries<V: Clone>(
+fn sort_entries<V: Clone, Message>(
     view_options: &[V],
     roulette: bool,
-    restore_order: bool,
+    actions: &[(&'static str, Message)],
 ) -> Vec<SortPickerEntry<V>> {
     let mut entries: Vec<SortPickerEntry<V>> = view_options
         .iter()
@@ -1034,9 +1031,11 @@ fn sort_entries<V: Clone>(
     if roulette {
         entries.push(SortPickerEntry::Roulette);
     }
-    if restore_order {
-        entries.push(SortPickerEntry::RestoreOrder);
-    }
+    entries.extend(
+        actions
+            .iter()
+            .map(|(label, _)| SortPickerEntry::Action(label)),
+    );
     entries
 }
 
@@ -1045,16 +1044,18 @@ fn sort_entries<V: Clone>(
 fn sort_select_handler<'a, V: 'a, Message: Clone + 'a>(
     on_view_selected: Box<dyn Fn(V) -> Message + 'a>,
     on_roulette: Option<Message>,
-    on_restore_order: Option<Message>,
+    sort_actions: Vec<(&'static str, Message)>,
 ) -> impl Fn(SortPickerEntry<V>) -> Message + 'a {
     move |entry| match entry {
         SortPickerEntry::Mode(v) => on_view_selected(v),
         SortPickerEntry::Roulette => on_roulette
             .clone()
             .expect("Roulette entry only present when on_roulette is Some"),
-        SortPickerEntry::RestoreOrder => on_restore_order
-            .clone()
-            .expect("Restore Order entry only present when on_restore_order is Some"),
+        SortPickerEntry::Action(picked) => sort_actions
+            .iter()
+            .find(|(label, _)| *label == picked)
+            .map(|(_, message)| message.clone())
+            .expect("an action entry comes from sort_actions"),
     }
 }
 
@@ -1155,7 +1156,7 @@ struct CompactParts<'a, V, Message> {
     on_search_change: Box<dyn Fn(String) -> Message + 'a>,
     buttons: Vec<HeaderButton<'a, Message>>,
     on_roulette: Option<Message>,
-    on_restore_order: Option<Message>,
+    sort_actions: Vec<(&'static str, Message)>,
     sort_placeholder: Option<&'a str>,
     library_picker: Option<LibraryCell<Message>>,
     /// The item count, with the total duration when the view supplies one.
@@ -1188,7 +1189,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
         on_search_change,
         buttons,
         on_roulette,
-        on_restore_order,
+        sort_actions,
         sort_placeholder,
         library_picker,
         count,
@@ -1240,7 +1241,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
             Cow::<'a, [SortPickerEntry<V>]>::Owned(sort_entries(
                 view_options,
                 on_roulette.is_some(),
-                on_restore_order.is_some(),
+                &sort_actions,
             )),
             |entry: &SortPickerEntry<V>| entry.to_string(),
         )
@@ -1248,7 +1249,7 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
         .on_select(sort_select_handler(
             on_view_selected,
             on_roulette,
-            on_restore_order,
+            sort_actions,
         ))
         .width(Length::Shrink)
         .text_size(STRIP_TEXT_SIZE)
@@ -2059,7 +2060,7 @@ mod tests {
             on_search_change: Box::new(|q| q),
             buttons: vec![HeaderButton::SortToggle("sort".to_string())],
             on_roulette: None,
-            on_restore_order: None,
+            sort_actions: Vec::new(),
             on_hover_enter: None,
             on_hover_exit: None,
             on_dropdown_open: None,
@@ -2251,7 +2252,7 @@ mod tests {
                 HeaderButton::Refresh("refresh".to_string()),
             ],
             on_roulette: None,
-            on_restore_order: None,
+            sort_actions: Vec::new(),
             sort_placeholder: None,
             library_picker,
             count: "59 songs".to_string(),
@@ -2394,7 +2395,7 @@ mod tests {
             on_search_change: Box::new(|q| q),
             buttons,
             on_roulette: None,
-            on_restore_order: None,
+            sort_actions: Vec::new(),
             on_hover_enter: None,
             on_hover_exit: None,
             on_dropdown_open: None,

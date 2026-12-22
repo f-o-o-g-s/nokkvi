@@ -2669,13 +2669,13 @@ impl AppService {
         effect.apply_to(&self.audio_engine()).await;
     }
 
-    /// Undo a queue sort: put the rows back in `order`, their `entry_id`s
-    /// before it. The saved sort preference stays.
-    pub async fn restore_queue_order(&self, order: &[u64]) {
+    /// Put the queue's rows in `order` (their `entry_id`s). The saved sort
+    /// preference and a shuffled play order stay.
+    pub async fn arrange_queue(&self, order: &[u64]) {
         let effect = {
             let qm_arc = self.queue_service.queue_manager();
             let mut qm = qm_arc.lock().await;
-            qm.restore_order(order)
+            qm.arrange_rows(order)
         };
         effect.apply_to(&self.audio_engine()).await;
     }

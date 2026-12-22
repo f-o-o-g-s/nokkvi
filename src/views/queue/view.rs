@@ -618,10 +618,16 @@ impl QueuePage {
             // Queue has no refresh button; CenterOnPlaying only when there's a
             // currently-playing track in the queue.
             buttons: header_buttons,
-            on_restore_order: self
-                .order_before_sort
-                .as_ref()
-                .map(|_| QueueMessage::RestoreOrder),
+            sort_actions: {
+                let list = self.common.slot_list.list();
+                let grouped = list.is_some_and(|list| list.viewport().layout().grouped());
+                let group = grouped.then_some(("Group Albums", QueueMessage::GroupAlbums));
+                let restore = self
+                    .order_before_sort
+                    .is_some()
+                    .then_some(("Restore Order", QueueMessage::RestoreOrder));
+                group.into_iter().chain(restore).collect()
+            },
             on_roulette: Some(QueueMessage::Roulette),
             on_hover_enter: autohide.then_some({
                 QueueMessage::SlotList(crate::widgets::SlotListPageMessage::ToolbarHoverEnter)

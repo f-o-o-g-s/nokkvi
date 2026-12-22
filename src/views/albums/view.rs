@@ -97,7 +97,7 @@ impl AlbumsPage {
             // Roulette lives on the main pane only — browsing-panel
             // dispatch routes plays through add-to-queue, which would
             // turn the slot-machine "play this" into a silent append.
-            on_restore_order: None,
+            sort_actions: Vec::new(),
             on_roulette: if data.in_browsing_panel {
                 None
             } else {

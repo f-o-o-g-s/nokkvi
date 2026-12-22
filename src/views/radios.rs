@@ -303,7 +303,7 @@ impl RadiosPage {
                 )),
                 HeaderButton::Add("Add Station", RadiosMessage::AddRadioStation),
             ],
-            on_restore_order: None,
+            sort_actions: Vec::new(),
             on_roulette: Some(RadiosMessage::Roulette),
             on_hover_enter: autohide.then_some(RadiosMessage::SlotList(
                 SlotListPageMessage::ToolbarHoverEnter,

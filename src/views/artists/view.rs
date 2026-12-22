@@ -105,7 +105,7 @@ impl ArtistsPage {
                 btns
             },
             // Roulette is main-pane only — see Albums view for rationale.
-            on_restore_order: None,
+            sort_actions: Vec::new(),
             on_roulette: if data.in_browsing_panel {
                 None
             } else {

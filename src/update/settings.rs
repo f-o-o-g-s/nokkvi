@@ -893,7 +893,9 @@ impl Nokkvi {
         effect: nokkvi_data::services::settings_tables::SettingsSideEffect,
         settings: crate::app_message::LivePlayerSettings,
     ) -> Task<Message> {
+        let layout = self.settings.queue_layout;
         let state_task = self.handle_player_settings_loaded(settings);
+        self.queue_layout_changed(layout);
         let side_task = self.dispatch_settings_side_effect(effect);
         let autoplay_task = if autoplay_off {
             self.autoplay_went_off(false)

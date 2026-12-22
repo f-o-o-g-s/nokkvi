@@ -76,6 +76,33 @@ pub fn put_back<T>(rows: &mut [T], order: &[u64], id: impl Fn(&T) -> u64) {
     rows.sort_by_cached_key(|row| places.get(&id(row)).copied().unwrap_or(usize::MAX));
 }
 
+/// The rows' positions with each group (an album) brought together where its
+/// first row is, in the order its rows have. A row with an empty group stays
+/// by itself.
+pub fn gathered<'a>(groups: impl Iterator<Item = &'a str>) -> Vec<usize> {
+    let mut first = std::collections::HashMap::new();
+    let places: Vec<usize> = groups
+        .enumerate()
+        .map(|(at, group)| match group {
+            "" => at,
+            group => *first.entry(group).or_insert(at),
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..places.len()).collect();
+    order.sort_by_key(|&at| places[at]);
+    order
+}
+
+/// Whether `now` is still the arrangement `then`: rows may have left it, and
+/// new ones may have come after its last.
+pub fn only_grew_at_the_end(then: &[u64], now: &[u64]) -> bool {
+    let known: std::collections::HashSet<u64> = then.iter().copied().collect();
+    let kept = now.iter().take_while(|id| known.contains(id)).count();
+    let mut then = then.iter();
+    now[..kept].iter().all(|id| then.any(|was| was == id))
+        && now[kept..].iter().all(|id| !known.contains(id))
+}
+
 /// Where the block [`move_block_before`] moves to `target` starts.
 pub fn block_start(selected: &[usize], target: usize) -> usize {
     target - selected.iter().filter(|&&row| row < target).count()
@@ -206,6 +233,19 @@ mod tests {
             reference_remove_insert(&mut clean, &distinct, target);
             prop_assert_eq!(with_noise, clean);
         }
+    }
+
+    #[test]
+    fn gather_brings_an_album_to_its_first_song() {
+        let albums = ["a", "b", "", "a", "", "c", "b"];
+        assert_eq!(gathered(albums.into_iter()), [0, 3, 1, 6, 2, 4, 5]);
+    }
+
+    #[test]
+    fn an_arrangement_may_lose_rows_and_grow_at_the_end() {
+        assert!(only_grew_at_the_end(&[1, 2, 3], &[1, 3, 9]));
+        assert!(!only_grew_at_the_end(&[1, 2, 3], &[2, 1, 3]));
+        assert!(!only_grew_at_the_end(&[1, 2, 3], &[1, 9, 2, 3]));
     }
 
     #[test]

@@ -1076,6 +1076,100 @@ fn restore_order_puts_the_queue_back() {
     }
 }
 
+/// Six songs of three albums, none beside another of its own.
+fn scattered(layout: QueueLayout) -> Nokkvi {
+    let mut app = app_with(layout);
+    let mut songs = rows();
+    songs.truncate(6);
+    for (song, album) in songs.iter_mut().zip(["a", "b", "a", "c", "b", "a"]) {
+        song.album_id = album.into();
+    }
+    app.library.queue_songs = songs.into();
+    app.resync_slot_counts();
+    app
+}
+
+fn pick_layout(app: &mut Nokkvi, layout: QueueLayout) {
+    let mut settings = app.settings.clone();
+    settings.queue_layout = layout;
+    let effect = nokkvi_data::services::settings_tables::SettingsSideEffect::None;
+    let _ = app.finish_general_setting(false, effect, settings);
+}
+
+fn play(app: &mut Nokkvi, row: usize) {
+    let song = &app.library.queue_songs[row];
+    app.scrobble.tracked_song_id = Some(song.id.clone());
+    app.queue_current.entry_id = Some(song.entry_id);
+}
+
+/// Turning Albums on brings scattered albums together, each where its first
+/// song is; leaving it puts the order back.
+#[test]
+fn the_albums_layout_gathers_albums_and_puts_them_back() {
+    let mut app = scattered(QueueLayout::Slots);
+    let before = order(&app);
+    pick_layout(&mut app, QueueLayout::List);
+    assert_eq!(order(&app), before);
+    pick_layout(&mut app, QueueLayout::Albums);
+    assert_eq!(order(&app), [1000, 1002, 1005, 1001, 1004, 1003]);
+    // Any other setting leaves the rows alone.
+    pick_layout(&mut app, QueueLayout::Albums);
+    assert_eq!(order(&app), [1000, 1002, 1005, 1001, 1004, 1003]);
+    pick_layout(&mut app, QueueLayout::Slots);
+    assert_eq!(order(&app), before);
+    assert!(app.queue_page.order_before_sort.is_none());
+}
+
+/// Whatever the user arranged since stays when Albums goes off, and Restore
+/// Order still leads back.
+#[test]
+fn leaving_albums_keeps_an_order_made_by_hand() {
+    let mut app = scattered(QueueLayout::Slots);
+    let before = order(&app);
+    pick_layout(&mut app, QueueLayout::Albums);
+    app.library.queue_songs.swap(0, 5);
+    let by_hand = order(&app);
+    pick_layout(&mut app, QueueLayout::Slots);
+    assert_eq!(order(&app), by_hand);
+    let _ = app.update(Message::Queue(QueueMessage::RestoreOrder));
+    assert_eq!(order(&app), before);
+}
+
+/// The songs still to come stay after the playing one both ways, so grouping
+/// never skips a song. Under shuffle the rows' order says nothing of that.
+#[test]
+fn grouping_albums_never_puts_a_coming_song_behind_the_playing_one() {
+    let mut app = scattered(QueueLayout::Slots);
+    play(&mut app, 1);
+    pick_layout(&mut app, QueueLayout::Albums);
+    assert_eq!(order(&app), [1000, 1001, 1004, 1002, 1005, 1003]);
+    // Song 1004 plays now: 1002 and 1003 are still to come.
+    play(&mut app, 2);
+    pick_layout(&mut app, QueueLayout::Slots);
+    assert_eq!(order(&app), [1000, 1001, 1004, 1002, 1003, 1005]);
+
+    let mut app = scattered(QueueLayout::Slots);
+    app.modes.random = true;
+    play(&mut app, 1);
+    pick_layout(&mut app, QueueLayout::Albums);
+    assert_eq!(order(&app), [1000, 1002, 1005, 1001, 1004, 1003]);
+}
+
+/// A queue that comes in while Albums is on keeps its order until the sort
+/// menu's Group Albums is picked.
+#[test]
+fn group_albums_gathers_a_queue_that_came_in_later() {
+    let mut app = scattered(QueueLayout::Albums);
+    let before = order(&app);
+    let songs = Vec::clone(&app.library.queue_songs);
+    let _ = app.handle_queue_loaded(Ok(songs));
+    assert_eq!(order(&app), before);
+    let _ = app.update(Message::Queue(QueueMessage::GroupAlbums));
+    assert_eq!(order(&app), [1000, 1002, 1005, 1001, 1004, 1003]);
+    let _ = app.update(Message::Queue(QueueMessage::RestoreOrder));
+    assert_eq!(order(&app), before);
+}
+
 /// Another queue has nothing to go back to.
 #[test]
 fn a_replaced_queue_forgets_the_order_before_the_sort() {
@@ -1234,10 +1328,10 @@ fn random_moves_never_leave_the_list_broken() {
                         QueueSortMode::Title,
                         QueueSortMode::Artist,
                     ]);
-                    let message = if dice.below(3) == 0 {
-                        QueueMessage::RestoreOrder
-                    } else {
-                        QueueMessage::SortModeSelected(mode)
+                    let message = match dice.below(4) {
+                        0 => QueueMessage::RestoreOrder,
+                        1 => QueueMessage::GroupAlbums,
+                        _ => QueueMessage::SortModeSelected(mode),
                     };
                     let _ = app.update(Message::Queue(message));
                 }

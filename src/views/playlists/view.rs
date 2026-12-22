@@ -347,7 +347,7 @@ impl PlaylistsPage {
                 btns.push(HeaderButton::Menu(columns));
                 btns
             },
-            on_restore_order: None,
+            sort_actions: Vec::new(),
             on_roulette: Some(PlaylistsMessage::Roulette),
             on_hover_enter: autohide.then_some({
                 PlaylistsMessage::SlotList(crate::widgets::SlotListPageMessage::ToolbarHoverEnter)

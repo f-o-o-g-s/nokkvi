@@ -316,7 +316,7 @@ impl SimilarPage {
             on_search_change: Box::new(|_| SimilarMessage::NoOp),
             // No sort/refresh/center/add buttons; only the columns-cog dropdown.
             buttons: vec![HeaderButton::Menu(columns)],
-            on_restore_order: None,
+            sort_actions: Vec::new(),
             on_roulette: None, // Similar lives only in the browsing panel — no roulette
             // Similar's header is a static "Similar to: …" context label with no
             // sort/search controls and no hotkey to bring it back — never collapse it.
