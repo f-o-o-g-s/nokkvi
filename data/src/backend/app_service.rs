@@ -4700,6 +4700,62 @@ mod tests {
         (server, arrived_rx, release_tx, app, db_path)
     }
 
+    /// Skips can outrun a fill: a Next past the last row under Consume empties
+    /// the queue and stops, which counts as running out, so the resume follows.
+    #[tokio::test]
+    async fn a_skip_past_the_last_song_under_consume_counts_as_running_out() {
+        let (_server, app, db_path) = instant_mix_app("seed").await;
+        set_autoplay(&app, true).await;
+        queue_of(&app, &["seed"], Some(0)).await;
+        let _ = app.playback().toggle_consume().await;
+
+        assert!(!app.playback().next().await.expect("next"), "nothing left");
+
+        assert_eq!(app.queue_ran_out_epoch(), 1);
+        assert!(queue_song_ids(&app).await.is_empty());
+        let outcome = app.autoplay_top_up(true).await.expect("top up");
+        assert!(matches!(outcome, AutoplayOutcome::Added { .. }));
+        drop(app);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    /// Play after the queue ended starts the last song as a queue row, so the
+    /// app names it. A held song that left the queue gives way to the first
+    /// row there is.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn play_after_the_queue_ended_names_the_song_it_starts() {
+        for (after, toggle) in [("b", false), ("b", true), ("c", false)] {
+            let (_server, app, db_path) = instant_mix_app("seed").await;
+            queue_of(&app, &["a", "b"], Some(1)).await;
+            {
+                let engine = app.audio_engine();
+                let mut engine = engine.lock().await;
+                engine
+                    .load_track_with_rg("http://127.0.0.1:9/rest/stream?id=b&_=1", None, None, None)
+                    .await;
+            }
+            app.playback().complete_track_for_test().await;
+            app.audio_engine().lock().await.stop().await;
+            assert_eq!(app.playback().current_song_id().await, None, "ended");
+            if after == "c" {
+                queue_of(&app, &["c", "d"], None).await;
+            }
+
+            // The fixture serves no audio: what is started is under test.
+            let _ = if toggle {
+                app.playback().play_pause().await
+            } else {
+                app.playback().play().await
+            };
+
+            let qm = app.queue().queue_manager();
+            let current = qm.lock().await.get_current_song().map(|song| song.id);
+            assert_eq!(current.as_deref(), Some(after), "toggle: {toggle}");
+            drop(app);
+            let _ = std::fs::remove_file(&db_path);
+        }
+    }
+
     /// The ran-out count moves only at a natural queue end: a user Stop
     /// leaves it, a completion on the last row bumps it.
     #[tokio::test]

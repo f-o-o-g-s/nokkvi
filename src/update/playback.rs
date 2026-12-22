@@ -365,12 +365,19 @@ pub(crate) fn play_failed_message(error: &anyhow::Error) -> Message {
 /// so (button and MPRIS alike), and a song that failed to load says why
 /// (the server's transcode limit, live): the queue moved onto it, so a Play
 /// tries it again.
-pub(crate) fn next_track_result_message(result: anyhow::Result<bool>, consume: bool) -> Message {
+/// `refills`: Consume let the Next empty the queue and Autoplay is about to
+/// play on, so the queue reloads and nothing says there is no next track.
+pub(crate) fn next_track_result_message(
+    result: anyhow::Result<bool>,
+    consume: bool,
+    refills: bool,
+) -> Message {
     match result {
         Err(e) => {
             warn!(" Next failed to play its song: {e:#}");
             play_failed_message(&e)
         }
+        Ok(false) if refills => Message::LoadQueue,
         Ok(false) => Message::Toast(ToastMessage::Push(nokkvi_data::types::toast::Toast::new(
             "No next track",
             nokkvi_data::types::toast::ToastLevel::Info,
@@ -1989,9 +1996,10 @@ impl Nokkvi {
         // causes a 2-4 second delay while it recalibrates to the new track's volume.
         // Only reset visualizer on stop/queue clear, not on track changes.
         let is_consume = self.modes.consume;
+        let refills = is_consume && self.settings.autoplay_enabled;
         self.shell_task(
-            move |shell| async move { (shell.next().await, is_consume) },
-            |(result, consume)| next_track_result_message(result, consume),
+            move |shell| async move { shell.next().await },
+            move |result| next_track_result_message(result, is_consume, refills),
         )
     }
 

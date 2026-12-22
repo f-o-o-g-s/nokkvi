@@ -60,7 +60,7 @@ pub struct PlaybackController {
     /// engine). Competing NON-skip actions are covered separately by the
     /// source-generation snapshot inside `crossfade_to_next`.
     skip_fade_seq: Arc<std::sync::atomic::AtomicU64>,
-    /// The navigator's natural-queue-end counter
+    /// The navigator's queue-end counter
     /// ([`Self::queue_ran_out_epoch`]), held here so the UI tick reads it
     /// without the navigator lock.
     queue_ran_out: Arc<std::sync::atomic::AtomicU64>,
@@ -237,8 +237,9 @@ impl PlaybackController {
     }
 
     /// How many times playback ended because the queue had no next song
-    /// (a track completion at the end of the queue, Repeat off). A user
-    /// Stop, a removal, a skip or a failed load never counts. Autoplay
+    /// (a track completion at the end of the queue with Repeat off, or a Next
+    /// past the last song under Consume, which stops too). A user Stop, a
+    /// removal, any other skip or a failed load never counts. Autoplay
     /// compares it across a fill to tell the queue running out from the user
     /// emptying it.
     pub fn queue_ran_out_epoch(&self) -> u64 {
@@ -448,6 +449,10 @@ impl PlaybackController {
     /// Play/pause playback
     pub async fn play_pause(&self) -> Result<()> {
         let mut audio = self.audio_engine.lock().await;
+        if let Some(entry_id) = self.row_after_the_end(&audio).await {
+            drop(audio);
+            return self.play_entry_from_queue(entry_id).await;
+        }
         if audio.playing() {
             audio.pause();
         } else if audio.source().is_empty() {
@@ -463,6 +468,28 @@ impl PlaybackController {
         Ok(())
     }
 
+    /// The row a Play starts once the queue has ended: the engine still holds
+    /// the last song, but the queue names no row, so starting the engine alone
+    /// played it as "Not Playing" and stopped after it. The held song's last
+    /// row, or the first row when that song has left the queue. `None` while a
+    /// row is current, the engine is not stopped, or it holds no queue song.
+    async fn row_after_the_end(&self, audio: &CustomAudioEngine) -> Option<u64> {
+        if audio.playing() || audio.state() != crate::audio::engine::PlaybackState::Stopped {
+            return None;
+        }
+        let held = crate::services::playback::StreamSession::song_id_of(audio.source())?;
+        let queue_manager = self.queue_service.queue_manager();
+        let queue_manager = queue_manager.lock().await;
+        if queue_manager.current_index().is_some() {
+            return None;
+        }
+        let rows = queue_manager.rows();
+        rows.iter()
+            .rfind(|row| row.song_id == held)
+            .or_else(|| rows.first())
+            .map(|row| row.entry_id)
+    }
+
     /// `play()` on an engine that holds a source. From stopped (after Stop,
     /// on a song left cued at its top) that starts the song from its top,
     /// which the UI's scrobbler is told for a queue song: it tracks the
@@ -470,8 +497,7 @@ impl PlaybackController {
     /// song cued at an offset (a pulled queue's saved position: the play it
     /// was pulled from carries on) say nothing. The word is sent for the
     /// song the engine holds, whatever the queue names: the scrobbler
-    /// ignores one for a song it does not track (after the queue ran out it
-    /// tracks none, and that replay stays uncounted; local/TODO.md).
+    /// ignores one for a song it does not track.
     async fn play_loaded(&self, audio: &mut CustomAudioEngine) -> Result<()> {
         let from_the_top = audio.state() == crate::audio::engine::PlaybackState::Stopped
             && audio.pending_start_ms().is_none_or(|ms| ms == 0);
@@ -488,6 +514,11 @@ impl PlaybackController {
     /// Start playback
     pub async fn play(&self) -> Result<()> {
         let mut audio = self.audio_engine.lock().await;
+
+        if let Some(entry_id) = self.row_after_the_end(&audio).await {
+            drop(audio);
+            return self.play_entry_from_queue(entry_id).await;
+        }
 
         // If we have a source set, try to play/resume
         if !audio.source().is_empty() {

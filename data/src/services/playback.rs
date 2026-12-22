@@ -488,8 +488,8 @@ pub struct QueueNavigator {
     queue_manager: Arc<Mutex<QueueManager>>,
     // Playback state
     current_song_id: Arc<Mutex<Option<String>>>,
-    /// Bumped each time a track completion ends playback because the queue
-    /// has no next song (the natural queue end). Shared with the
+    /// Bumped each time playback ends because the queue has no next song: a
+    /// track completion, or a Next that drains it under Consume. Shared with the
     /// controller, which reads it without the navigator lock; Autoplay
     /// resumes playback when it moves.
     queue_ran_out: Arc<AtomicU64>,
@@ -995,6 +995,9 @@ impl QueueNavigator {
             if let Some(eid) = consume_entry {
                 let consume_effect = queue_manager.remove_entry_by_id(eid);
                 let reposition_effect = queue_manager.reposition_to_index(None);
+                // Skips can outrun Autoplay's fill: this end counts like a
+                // natural one, or nothing would play the batch on its way.
+                self.queue_ran_out.fetch_add(1, Ordering::SeqCst);
                 drop(queue_manager);
                 *self.current_song_id.lock().await = None;
                 consume_effect.apply_locked(engine).await;

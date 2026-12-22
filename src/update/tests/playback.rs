@@ -2812,6 +2812,7 @@ fn a_next_that_failed_to_load_says_why_not_no_next_track() {
     let toast = pushed_toast(crate::update::playback::next_track_result_message(
         Err(busy),
         false,
+        false,
     ))
     .expect("a toast");
 
@@ -2830,17 +2831,18 @@ fn the_end_of_the_queue_still_says_no_next_track() {
     let toast = pushed_toast(crate::update::playback::next_track_result_message(
         Ok(false),
         false,
+        false,
     ))
     .expect("a toast");
     assert_eq!(toast.level, ToastLevel::Info);
     assert_eq!(toast.message, "No next track");
 
     assert!(matches!(
-        crate::update::playback::next_track_result_message(Ok(true), true),
+        crate::update::playback::next_track_result_message(Ok(true), true, true),
         crate::app_message::Message::LoadQueue
     ));
     assert!(matches!(
-        crate::update::playback::next_track_result_message(Ok(true), false),
+        crate::update::playback::next_track_result_message(Ok(true), false, false),
         crate::app_message::Message::Playback(crate::app_message::PlaybackMessage::Tick)
     ));
 }
