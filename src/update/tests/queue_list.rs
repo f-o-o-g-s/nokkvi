@@ -642,3 +642,79 @@ fn auto_follow_sees_a_new_song_on_the_same_index() {
         assert_eq!(app.queue_page.followed_entry, Some(1004), "{layout:?}");
     }
 }
+
+/// The slot list's guards against per-motion work, held for the list layouts:
+/// the covers of the rows on show are asked for once, then a pointer moving
+/// over them or dragging a row asks for nothing.
+#[tokio::test]
+async fn pointer_motion_fetches_no_covers() {
+    for layout in [QueueLayout::List, QueueLayout::Albums] {
+        let (mut app, db_path) = super::library::test_app_with_shell().await;
+        app.screen = crate::Screen::Home;
+        app.current_view = View::Queue;
+        app.window.width = 1000.0;
+        app.window.height = 800.0;
+        app.settings.queue_layout = layout;
+        let mut songs = rows();
+        for song in &mut songs {
+            song.artwork_url = "http://localhost/cover".to_string();
+        }
+        app.library.queue_songs = songs.into();
+        app.resync_slot_counts();
+
+        let hover = |slot_index| {
+            Message::Queue(QueueMessage::SlotList(SlotListPageMessage::HoverEnterSlot(
+                HoveredSlot::Item {
+                    slot_index,
+                    item_index: slot_index,
+                    items_len: TOTAL,
+                },
+            )))
+        };
+        let first = app.update(hover(1));
+        assert!(first.units() >= 1, "{layout:?}: the rows on show, once");
+        for slot in 2..6 {
+            assert_eq!(app.update(hover(slot)).units(), 0, "{layout:?} hover");
+        }
+
+        app.queue_page.drag_source = Some(vec![1003]);
+        for y in [300.0, 310.0, 320.0] {
+            let task = app.update(Message::Queue(QueueMessage::DragReorder(
+                DragEvent::Dragged {
+                    cursor: Point::new(120.0, y),
+                    edge: EdgeZone::None,
+                    target_slot: 4,
+                },
+            )));
+            assert_eq!(task.units(), 0, "{layout:?} drag");
+        }
+        let _ = std::fs::remove_file(db_path);
+    }
+}
+
+/// Holding a dragged row at an edge scrolls the list; away from the edges,
+/// and once the drag is over, it stays put.
+#[test]
+fn only_a_drag_held_at_an_edge_scrolls_the_list() {
+    for layout in [QueueLayout::List, QueueLayout::Albums] {
+        let mut app = app_with(layout);
+        app.queue_page.drag_source = Some(vec![1003]);
+        let _ = app.tick_within_list_autoscroll();
+        assert_eq!(scroll(&app), 0.0, "{layout:?}: no edge");
+
+        app.queue_page.drag_edge = EdgeZone::Bottom;
+        let _ = app.tick_within_list_autoscroll();
+        let down = scroll(&app);
+        assert!(down > 0.0, "{layout:?}: bottom edge");
+
+        app.queue_page.drag_edge = EdgeZone::Top;
+        let _ = app.tick_within_list_autoscroll();
+        assert!(scroll(&app) < down, "{layout:?}: top edge");
+
+        app.queue_page.drag_edge = EdgeZone::Bottom;
+        app.queue_page.drag_source = None;
+        let before = scroll(&app);
+        let _ = app.tick_within_list_autoscroll();
+        assert_eq!(scroll(&app), before, "{layout:?}: drag over");
+    }
+}
