@@ -181,6 +181,65 @@ pub(crate) struct SlotListRowContext {
     pub modifiers: iced::keyboard::Modifiers,
     /// Pre-computed font and sizing metrics
     pub metrics: SlotListRowMetrics,
+    /// The album header the row sits under, in the list layout that has them
+    /// (`ListLayout::groups`). `None` everywhere else.
+    pub group: Option<usize>,
+}
+
+/// A row's cell and the card drawn in it: what every row of a height shares.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RowChrome {
+    pub height: f32,
+    pub card_padding: iced::Padding,
+    pub card_radius: iced::border::Radius,
+    /// Sized from the card, the cell minus its padding.
+    pub metrics: SlotListRowMetrics,
+}
+
+impl RowChrome {
+    pub(crate) fn new(config: &SlotListConfig, height: f32) -> Self {
+        // Rounded mode's row cards: each row draws inset inside its cell, and
+        // is sized from what is left. The cell itself keeps `height`.
+        let (card_padding, card_radius) = if config.cards {
+            (slot_card_padding(), slot_list_border_radius())
+        } else {
+            (iced::Padding::ZERO, iced::border::Radius::default())
+        };
+        Self {
+            height,
+            card_padding,
+            card_radius,
+            metrics: SlotListRowMetrics::from_row((height - card_padding.y()).max(1.0)),
+        }
+    }
+
+    /// The context `item_index` renders with, at full opacity. `at_cursor`
+    /// says whether it is the focused row when no row is highlighted.
+    pub(crate) fn context(
+        &self,
+        sl: &SlotListView,
+        config: &SlotListConfig,
+        item_index: usize,
+        at_cursor: impl FnOnce(&SlotListView) -> bool,
+    ) -> SlotListRowContext {
+        let disable_fallback_center =
+            config.modifiers.shift() || config.modifiers.control() || sl.selected_indices.len() > 1;
+        SlotListRowContext {
+            item_index,
+            is_center: match sl.selected_offset {
+                Some(selected) => item_index == selected,
+                None => !disable_fallback_center && at_cursor(sl),
+            },
+            is_selected: sl.selected_indices.contains(&item_index),
+            has_multi_selection: !sl.selected_indices.is_empty(),
+            opacity: 1.0,
+            row_height: (self.height - self.card_padding.y()).max(1.0),
+            card_padding: self.card_padding,
+            modifiers: config.modifiers,
+            metrics: self.metrics,
+            group: None,
+        }
+    }
 }
 
 impl SlotListRowContext {
@@ -1105,7 +1164,7 @@ pub(crate) fn slot_list_view_with_drag<'a, T, Message: Clone + 'a>(
     drop_indicator_slot: Option<usize>,
     mut render_item: impl FnMut(&T, SlotListRowContext) -> Element<'a, Message>,
 ) -> Element<'a, Message> {
-    use iced::widget::{Space, Stack, stack};
+    use iced::widget::{Stack, stack};
 
     use crate::widgets::drag_column::DragColumn;
 
@@ -1137,24 +1196,7 @@ pub(crate) fn slot_list_view_with_drag<'a, T, Message: Clone + 'a>(
     if let Some(slot_idx) = drop_indicator_slot {
         let slot_step = row_height + SLOT_SPACING;
         let indicator_y = ((slot_idx as f32 * slot_step) - SLOT_SPACING / 2.0).max(0.0);
-        let line = container(Space::new())
-            .width(Length::Fill)
-            .height(Length::Fixed(2.0))
-            .style(|_theme: &iced::Theme| container::Style {
-                background: Some(theme::accent_bright().into()),
-                border: iced::Border {
-                    radius: 2.0.into(),
-                    ..Default::default()
-                },
-                ..Default::default()
-            });
-        let indicator = container(line).width(Length::Fill).padding(iced::Padding {
-            top: indicator_y,
-            left: 0.0,
-            right: 0.0,
-            bottom: 0.0,
-        });
-        content_stack = content_stack.push(indicator.boxed());
+        content_stack = content_stack.push(drop_indicator_line(indicator_y));
     }
     let content: Element<'a, Message> = content_stack.boxed();
 
@@ -1223,15 +1265,8 @@ fn build_slot_list_slots<'a, T, Message: Clone + 'a>(
         sl.effective_center(total_items, config.slot_count, config.center_slot)
     };
 
-    // Rounded mode's row cards: each row draws inset inside its cell, and is
-    // sized from what is left. The cell itself keeps `row_height`.
-    let (card_padding, card_radius) = if config.cards {
-        (slot_card_padding(), slot_list_border_radius())
-    } else {
-        (iced::Padding::ZERO, iced::border::Radius::default())
-    };
-    let card_height = (row_height - card_padding.y()).max(1.0);
-    let metrics = SlotListRowMetrics::from_row(card_height);
+    let chrome = RowChrome::new(config, row_height);
+    let card_padding = chrome.card_padding;
 
     let mut slots = Vec::with_capacity(config.slot_count);
     for slot_index in 0..config.slot_count {
@@ -1258,32 +1293,10 @@ fn build_slot_list_slots<'a, T, Message: Clone + 'a>(
 
         let slot_content: Element<'a, Message> = if let Some(item_index) = item_index_opt {
             if let Some(item) = items.row(item_index) {
-                let disable_fallback_center = config.modifiers.shift()
-                    || config.modifiers.control()
-                    || sl.selected_indices.len() > 1;
-                let is_center = match sl.selected_offset {
-                    Some(sel) => item_index == sel,
-                    None => {
-                        if disable_fallback_center {
-                            false
-                        } else {
-                            slot_index == effective_center
-                        }
-                    }
-                };
-                is_center_slot = is_center;
-                let is_selected = sl.selected_indices.contains(&item_index);
-                let ctx = SlotListRowContext {
-                    item_index,
-                    is_center,
-                    is_selected,
-                    has_multi_selection: !sl.selected_indices.is_empty(),
-                    opacity,
-                    row_height: card_height,
-                    card_padding,
-                    modifiers: config.modifiers,
-                    metrics,
-                };
+                let mut ctx =
+                    chrome.context(sl, config, item_index, |_| slot_index == effective_center);
+                ctx.opacity = opacity;
+                is_center_slot = ctx.is_center;
                 render_item(item, ctx)
             } else if config.cull_empty {
                 continue;
@@ -1296,60 +1309,88 @@ fn build_slot_list_slots<'a, T, Message: Clone + 'a>(
             empty_slot(opacity, card_padding)
         };
 
-        let slot_element = container(slot_content)
-            .width(Length::Fill)
-            .height(Length::Fixed(row_height));
-
-        let flash = if is_center_slot {
-            sl.flash_center_at
-        } else {
-            None
+        let flash = is_center_slot.then_some(sl.flash_center_at).flatten();
+        let hovered = match item_index_opt {
+            Some(item_index) => HoveredSlot::Item {
+                slot_index,
+                item_index,
+                items_len: total_items,
+            },
+            None => HoveredSlot::Empty {
+                slot_index,
+                items_len: total_items,
+            },
         };
-
-        let hover_target: Element<'a, Message> =
-            crate::widgets::hover_overlay::HoverOverlay::new(slot_element)
-                .border_radius(card_radius)
-                .wash_inset(card_padding)
-                .flash_at(flash)
-                .wash_enabled(config.hover_wash)
-                .boxed();
-
-        let wrapped = if let Some(cb) = on_hover.as_ref() {
-            let hovered = match item_index_opt {
-                Some(item_index) => HoveredSlot::Item {
-                    slot_index,
-                    item_index,
-                    items_len: total_items,
-                },
-                None => HoveredSlot::Empty {
-                    slot_index,
-                    items_len: total_items,
-                },
-            };
-            let enter_msg = (cb.on_enter)(hovered);
-            let exit_msg = (cb.on_exit)(hovered);
-            // `on_move` republishes the enter payload on every CursorMoved
-            // while the cursor is inside the slot. The iced mouse_area diff
-            // only fires `on_enter`/`on_exit` on a bounds- OR position-change
-            // crossing, so a cursor-stationary scroll (viewport_offset shift)
-            // would otherwise leave `hovered_slot` referencing the
-            // pre-scroll `item_index`. With `on_move`, any cursor twitch
-            // after the scroll re-bakes the message with the current
-            // render's `item_index` and refreshes state.
-            let move_msg = enter_msg.clone();
-            mouse_area(hover_target)
-                .on_enter(enter_msg)
-                .on_exit(exit_msg)
-                .on_move(move |_pt| move_msg.clone())
-                .boxed()
-        } else {
-            hover_target
-        };
-
-        slots.push(wrapped);
+        slots.push(interactive_slot(
+            slot_content,
+            chrome,
+            flash,
+            config.hover_wash,
+            on_hover.as_ref().map(|callback| (callback, hovered)),
+        ));
     }
 
     slots
+}
+
+/// A row in its cell, with the chrome every row has: the hover wash and press,
+/// and the messages that say the cursor is over it.
+pub(crate) fn interactive_slot<'a, Message: Clone + 'a>(
+    content: Element<'a, Message>,
+    chrome: RowChrome,
+    flash: Option<Instant>,
+    wash: bool,
+    hover: Option<(&SlotHoverCallback<'a, Message>, HoveredSlot)>,
+) -> Element<'a, Message> {
+    let cell = container(content)
+        .width(Length::Fill)
+        .height(Length::Fixed(chrome.height));
+    let hover_target = crate::widgets::hover_overlay::HoverOverlay::new(cell)
+        .border_radius(chrome.card_radius)
+        .wash_inset(chrome.card_padding)
+        .flash_at(flash)
+        .wash_enabled(wash)
+        .boxed();
+    let Some((callback, hovered)) = hover else {
+        return hover_target;
+    };
+    let enter_msg = (callback.on_enter)(hovered);
+    let exit_msg = (callback.on_exit)(hovered);
+    // `on_move` republishes the enter payload on every CursorMoved while the
+    // cursor is inside the slot. The iced mouse_area diff only fires
+    // `on_enter`/`on_exit` on a bounds- OR position-change crossing, so a
+    // cursor-stationary scroll (viewport_offset shift) would otherwise leave
+    // `hovered_slot` referencing the pre-scroll `item_index`. With `on_move`,
+    // any cursor twitch after the scroll re-bakes the message with the current
+    // render's `item_index` and refreshes state.
+    let move_msg = enter_msg.clone();
+    mouse_area(hover_target)
+        .on_enter(enter_msg)
+        .on_exit(exit_msg)
+        .on_move(move |_pt| move_msg.clone())
+        .boxed()
+}
+
+/// The line that shows where a drag would drop, `y` down from the list's top.
+pub(crate) fn drop_indicator_line<'a, Message: 'a>(y: f32) -> Element<'a, Message> {
+    let line = container(iced::widget::Space::new())
+        .width(Length::Fill)
+        .height(Length::Fixed(2.0))
+        .style(|_theme: &iced::Theme| container::Style {
+            background: Some(theme::accent_bright().into()),
+            border: iced::Border {
+                radius: 2.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    container(line)
+        .width(Length::Fill)
+        .padding(iced::Padding {
+            top: y,
+            ..iced::Padding::ZERO
+        })
+        .boxed()
 }
 
 /// Wrap a slot list view element with scroll event handling.
@@ -2179,19 +2220,39 @@ fn text_column<'a, Message: Clone + 'a + 'static>(
             .boxed();
     }
 
-    let subtitle_widget: Element<'a, Message> = if let Some(msg) = subtitle_on_press {
-        crate::widgets::link_text::LinkText::new(subtitle)
-            .size(subtitle_size)
+    let subtitle_widget = subtitle_line(subtitle, subtitle_on_press, subtitle_size, mark, style);
+
+    container(column![title_widget, subtitle_widget].spacing(SLOT_LIST_COL_SPACING))
+        .width(Length::FillPortion(portion))
+        .height(Length::Fill)
+        .clip(true)
+        .align_y(Alignment::Center)
+        .boxed()
+}
+
+/// The dim second line of a row's text, led by its `mark` when it has one.
+fn subtitle_line<'a, Message: Clone + 'a + 'static>(
+    text: String,
+    on_press: Option<Message>,
+    size: f32,
+    mark: Option<SubtitleMark>,
+    style: SlotListSlotStyle,
+) -> Element<'a, Message> {
+    use iced::Alignment;
+
+    let subtitle_widget: Element<'a, Message> = if let Some(msg) = on_press {
+        crate::widgets::link_text::LinkText::new(text)
+            .size(size)
             .color(style.subtext_color)
             .hover_color(style.hover_text_color)
             .font(theme::ui_font())
             .on_press(Some(msg))
             .boxed()
     } else {
-        slot_list_text(subtitle, subtitle_size, style.subtext_color).boxed()
+        slot_list_text(text, size, style.subtext_color).boxed()
     };
 
-    let subtitle_widget = match mark {
+    match mark {
         None => subtitle_widget,
         Some(mark) => {
             // Glyph at the subtitle's size, in its ink: the subtitle's own
@@ -2199,8 +2260,8 @@ fn text_column<'a, Message: Clone + 'a + 'static>(
             // ink on the now-playing fill).
             let ink = style.subtext_color;
             let glyph = crate::embedded_svg::svg_widget(mark.icon)
-                .width(Length::Fixed(subtitle_size))
-                .height(Length::Fixed(subtitle_size))
+                .width(Length::Fixed(size))
+                .height(Length::Fixed(size))
                 .style(move |_theme, _status| iced::widget::svg::Style { color: Some(ink) });
             let glyph = iced::widget::tooltip(
                 glyph,
@@ -2215,17 +2276,28 @@ fn text_column<'a, Message: Clone + 'a + 'static>(
             .gap(4)
             .style(theme::container_tooltip);
             iced::widget::row![glyph, subtitle_widget]
-                .spacing((subtitle_size * 0.3).round())
+                .spacing((size * 0.3).round())
                 .align_y(Alignment::Center)
                 .boxed()
         }
-    };
+    }
+}
 
-    container(column![title_widget, subtitle_widget].spacing(SLOT_LIST_COL_SPACING))
+/// That line as a column of its own, for a row that is a single line high.
+pub(crate) fn slot_list_line_marked<'a, Message: Clone + 'a + 'static>(
+    text: String,
+    on_press: Option<Message>,
+    size: f32,
+    mark: Option<SubtitleMark>,
+    style: SlotListSlotStyle,
+    portion: u16,
+) -> Element<'a, Message> {
+    let on_press = on_press.filter(|_| crate::theme::is_slot_text_links());
+    container(subtitle_line(text, on_press, size, mark, style))
         .width(Length::FillPortion(portion))
         .height(Length::Fill)
         .clip(true)
-        .align_y(Alignment::Center)
+        .align_y(iced::Alignment::Center)
         .boxed()
 }
 
@@ -2729,7 +2801,7 @@ pub(crate) fn child_slot_button<'a, M: Clone + 'a>(
 // still clicks its row. Splitting the visual chrome out of the dispatch
 // helpers keeps one source of truth so a future style tweak lands in both
 // ladders.
-fn make_slot_button<'a, M: Clone + 'a>(
+pub(crate) fn make_slot_button<'a, M: Clone + 'a>(
     content: impl iced::Widget<M> + 'a,
     on_press: M,
     card_padding: iced::Padding,
@@ -3625,6 +3697,7 @@ mod tests {
             card_padding: iced::Padding::ZERO,
             modifiers,
             metrics: SlotListRowMetrics::from_row(70.0),
+            group: None,
         }
     }
 
@@ -3754,6 +3827,7 @@ mod tests {
             card_padding: iced::Padding::ZERO,
             modifiers: Modifiers::default(),
             metrics: SlotListRowMetrics::from_row(70.0),
+            group: None,
         }
     }
 

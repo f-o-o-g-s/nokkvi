@@ -3657,7 +3657,7 @@ fn instant_mix_subtitle_of(app: &crate::Nokkvi) -> String {
 fn play_queue_song(app: &mut crate::Nokkvi, title: &str, artist: &str) -> String {
     let row = make_queue_song("q1", title, artist, "Album");
     app.queue_current.entry_id = Some(row.entry_id);
-    app.library.queue_songs = vec![row];
+    app.library.queue_songs = vec![row].into();
     app.playback.playing = true;
     app.playback.paused = false;
     app.active_playback = crate::state::ActivePlayback::Queue;

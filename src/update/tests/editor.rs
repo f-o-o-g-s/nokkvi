@@ -36,7 +36,8 @@ fn entering_edit_mode_does_not_touch_queue() {
     app.library.queue_songs = vec![
         make_queue_song("q1", "Queue One", "Artist A", "Album A"),
         make_queue_song("q2", "Queue Two", "Artist B", "Album B"),
-    ];
+    ]
+    .into();
     let before = app.queue_song_ids();
 
     enter_edit(&mut app, "pl_1");
@@ -253,7 +254,8 @@ fn create_new_playlist_edit_does_not_clear_queue() {
         make_queue_song("q1", "Queue One", "Artist A", "Album A"),
         make_queue_song("q2", "Queue Two", "Artist B", "Album B"),
         make_queue_song("q3", "Queue Three", "Artist C", "Album C"),
-    ];
+    ]
+    .into();
     let before = app.queue_song_ids();
 
     enter_edit(&mut app, "pl_new_empty");
@@ -1171,7 +1173,8 @@ fn drop_into_editor_does_not_modify_queue() {
     app.library.queue_songs = vec![
         make_queue_song("q1", "Queue One", "Artist A", "Album A"),
         make_queue_song("q2", "Queue Two", "Artist B", "Album B"),
-    ];
+    ]
+    .into();
     let before = app.queue_song_ids();
     seeded_editor(&mut app);
 
@@ -1224,7 +1227,8 @@ fn drop_staleness_gate_uses_editor_len() {
         make_queue_song("q3", "Q3", "ar", "Al"),
         make_queue_song("q4", "Q4", "ar", "Al"),
         make_queue_song("q5", "Q5", "ar", "Al"),
-    ];
+    ]
+    .into();
     seeded_editor(&mut app); // editor buffer len == 3
 
     // Hover payload baked against the editor's length (3) at item 1 → valid.
@@ -1369,7 +1373,8 @@ fn exit_leaves_queue_untouched() {
     app.library.queue_songs = vec![
         make_queue_song("q1", "Queue One", "Artist A", "Album A"),
         make_queue_song("q2", "Queue Two", "Artist B", "Album B"),
-    ];
+    ]
+    .into();
     let before = app.queue_song_ids();
 
     seeded_editor(&mut app); // editor buffer is [a,b,c] — a different set
@@ -1478,7 +1483,8 @@ fn consume_style_queue_mutation_does_not_alter_editor_buffer() {
         make_queue_song("q1", "Queue One", "Artist A", "Album A"),
         make_queue_song("q2", "Queue Two", "Artist B", "Album B"),
         make_queue_song("q3", "Queue Three", "Artist C", "Album C"),
-    ];
+    ]
+    .into();
     seeded_editor(&mut app); // editor buffer is [a,b,c] — a DIFFERENT set
     let editor_before = editor_buffer_snapshot(&app);
 
@@ -1517,7 +1523,8 @@ fn queue_navigation_during_edit_leaves_editor_buffer_untouched() {
         make_queue_song("q1", "Queue One", "Artist A", "Album A"),
         make_queue_song("q2", "Queue Two", "Artist B", "Album B"),
         make_queue_song("q3", "Queue Three", "Artist C", "Album C"),
-    ];
+    ]
+    .into();
     seeded_editor(&mut app); // editor buffer is [a,b,c]
     let editor_before = editor_buffer_snapshot(&app);
 
@@ -1557,7 +1564,8 @@ fn scrobble_and_mpris_handlers_are_independent_of_editor_by_construction() {
     app.library.queue_songs = vec![
         make_queue_song("q1", "Queue One", "Artist A", "Album A"),
         make_queue_song("q2", "Queue Two", "Artist B", "Album B"),
-    ];
+    ]
+    .into();
     seeded_editor(&mut app);
     let editor_before = editor_buffer_snapshot(&app);
 

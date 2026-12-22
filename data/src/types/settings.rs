@@ -9,11 +9,11 @@ use crate::{
             CollapsedAppearance, CoverCardPosition, CoverCardSurface, CoverPaneFit, CrossfadeCurve,
             EnterBehavior, FadeOnSkip, IconSet, LibraryPageSize, LyricsAlignment,
             LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight, NavDisplayMode,
-            NavLayout, NormalizationLevel, OverCoverStyle, PlayerBarStyle, RatingReminderTrigger,
-            RoundedMode, ScrollbarVisibility, SeekbarStyle, SkipLowRated, SlotRowHeight,
-            SongChangeNotification, StreamFormat, StreamMaxBitrate, StripClickAction,
-            StripSeparator, TheaterControls, ToolbarStyle, TrackArtwork, TrackInfoDisplay,
-            VerboseConfig, VisualizationMode, VolumeNormalizationMode,
+            NavLayout, NormalizationLevel, OverCoverStyle, PlayerBarStyle, QueueLayout,
+            RatingReminderTrigger, RoundedMode, ScrollbarVisibility, SeekbarStyle, SkipLowRated,
+            SlotRowHeight, SongChangeNotification, StreamFormat, StreamMaxBitrate,
+            StripClickAction, StripSeparator, TheaterControls, ToolbarStyle, TrackArtwork,
+            TrackInfoDisplay, VerboseConfig, VisualizationMode, VolumeNormalizationMode,
             deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
             deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
         },
@@ -126,6 +126,9 @@ crate::player_settings_schema! {
     /// the bar entirely.
     #[serde(default)]
     same scrollbar_visibility: ScrollbarVisibility = ScrollbarVisibility::default(),
+    /// How the Queue lays its rows out (default `Slots`).
+    #[serde(default)]
+    same queue_layout: QueueLayout = QueueLayout::default(),
     /// Which icon family the UI renders (default `Phosphor`). Missing keys fill
     /// from `IconSet::default()` (Phosphor), so configs without the key adopt
     /// Phosphor on upgrade; pick `Lucide` to keep the original outline set.

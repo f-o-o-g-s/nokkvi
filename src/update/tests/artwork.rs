@@ -473,7 +473,7 @@ async fn harbour_shelf_covers_in_flight_are_not_requested_again() {
 #[test]
 fn now_playing_warm_skipped_while_the_album_is_in_flight() {
     let mut app = test_app();
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Alb")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Alb")].into();
     app.scrobble.tracked_song_id = Some("s1".to_string());
     app.artwork.album_art_pending.insert("album_s1".to_string());
 
@@ -723,7 +723,7 @@ fn the_panel_cache_lets_go_of_the_oldest_covers_over_its_byte_budget() {
 #[test]
 fn the_playing_songs_cover_outlasts_the_covers_browsed_past_it() {
     let mut app = test_app();
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Alb")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Alb")].into();
     app.scrobble.tracked_song_id = Some("s1".to_string());
     cover_lands(&mut app, "album_s1", big_cover(20));
 

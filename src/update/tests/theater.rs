@@ -440,7 +440,7 @@ fn blur_gate_admits_theater() {
 
     let mut app = home_app();
     app.current_view = View::Albums;
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")].into();
     app.scrobble.tracked_song_id = Some("s1".to_string());
     app.settings.lyrics_mode = LyricsMode::On;
     app.settings.lyrics_backdrop_blur = LyricsBackdropBlur::Medium;
@@ -492,7 +492,7 @@ fn a_lyrics_pane_is_frosted_only_while_no_pane_shows_the_cover() {
 
     let mut app = home_app();
     app.current_view = crate::View::Albums;
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")].into();
     app.scrobble.tracked_song_id = Some("s1".to_string());
     app.settings.lyrics_mode = LyricsMode::On;
     app.settings.lyrics_backdrop_blur = LyricsBackdropBlur::Medium;
@@ -537,7 +537,7 @@ fn stopped_queue_shows_sharp_cursor_cover_without_blur() {
     use nokkvi_data::types::player_settings::LyricsBackdropBlur;
 
     let mut app = home_app();
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")].into();
     app.scrobble.tracked_song_id = Some("s1".to_string());
     app.settings.lyrics_mode = LyricsMode::On;
     app.settings.lyrics_backdrop_blur = LyricsBackdropBlur::Medium;
@@ -1032,7 +1032,7 @@ mod cover_art {
     /// Seed a playing queue track whose large art is cached.
     fn seeded() -> crate::Nokkvi {
         let mut app = home_app();
-        app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")];
+        app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")].into();
         app.scrobble.tracked_song_id = Some("s1".to_string());
         app.artwork
             .large_artwork

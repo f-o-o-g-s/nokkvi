@@ -115,6 +115,37 @@ define_labeled_enum! {
     }
 }
 
+define_labeled_enum! {
+    /// How the Queue lays its rows out.
+    ///
+    /// Serializes to snake_case strings for redb storage.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum QueueLayout {
+        /// The slot list every view uses: equal rows that fill the height,
+        /// scrolled a row at a time with the focused one in the middle.
+        #[default]
+        Slots { label: "Slots", wire: "slots" },
+        /// A plain list: rows of the chosen Row Height, scrolled freely.
+        List { label: "List", wire: "list" },
+        /// The list, with neighbouring songs of one album under a header.
+        Albums { label: "Albums", wire: "albums" },
+    }
+}
+
+impl QueueLayout {
+    pub const ALL: [Self; 3] = [Self::Slots, Self::List, Self::Albums];
+
+    /// The one after it, around to the first: the toolbar button's step.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Slots => Self::List,
+            Self::List => Self::Albums,
+            Self::Albums => Self::Slots,
+        }
+    }
+}
+
 impl SlotRowHeight {
     /// Target pixel height for this density level.
     pub fn to_pixels(self) -> u8 {
@@ -210,5 +241,13 @@ mod tests {
         // Settings row's reset both read this label.
         assert_eq!(ScrollbarVisibility::default(), ScrollbarVisibility::Always);
         assert_eq!(ScrollbarVisibility::Always.as_label(), "Always");
+    }
+
+    #[test]
+    fn queue_layout_label_roundtrip_and_default() {
+        for layout in QueueLayout::ALL {
+            assert_eq!(QueueLayout::from_label(layout.as_label()), layout);
+        }
+        assert_eq!(QueueLayout::default(), QueueLayout::Slots);
     }
 }

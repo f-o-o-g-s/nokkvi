@@ -506,6 +506,12 @@ macro_rules! impl_expansion_update {
                     $self.common.set_toolbar_dropdown_open(open);
                     (Task::none(), $action_none)
                 }
+
+                // ── Scrolling list (the queue's List and Albums layouts;
+                // the expansion views always draw slots) ────────────────
+                Slot::ScrollListBy(_) | Slot::ScrollListTo(_) | Slot::SelectRange(..) => {
+                    (Task::none(), $action_none)
+                }
             }),
 
             other => Err(other),

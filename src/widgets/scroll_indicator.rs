@@ -444,7 +444,11 @@ pub(crate) fn wrap_with_scroll_indicator<'a, Message: Clone + 'a>(
     let always = matches!(mode, ScrollbarVisibility::Always);
     // `total_items > 0` is guaranteed by the early-return above, so a bare
     // `>` against the unsigned `slot_count` is sufficient.
-    let has_overflow = total_items > sl.slot_count;
+    let list = sl.list().map(|list| list.viewport());
+    let has_overflow = match list {
+        Some(list) => list.max_scroll() > 0.0,
+        None => total_items > sl.slot_count,
+    };
 
     // Transient mode draws nothing when the list fits the viewport. Always mode
     // keeps the reserved gutter + track even when it fits, so the column doesn't
@@ -453,7 +457,9 @@ pub(crate) fn wrap_with_scroll_indicator<'a, Message: Clone + 'a>(
         return inner;
     }
 
-    let current_fraction = if has_overflow && total_items > 1 {
+    let current_fraction = if let Some(list) = list {
+        list.fraction()
+    } else if has_overflow && total_items > 1 {
         sl.viewport_offset as f32 / (total_items - 1) as f32
     } else {
         0.0
@@ -461,7 +467,9 @@ pub(crate) fn wrap_with_scroll_indicator<'a, Message: Clone + 'a>(
 
     // Visible/total ratio drives the handle height; 1.0 when the list fits so
     // the handle math stays well-defined (the handle isn't drawn in that case).
-    let viewport_ratio = if has_overflow {
+    let viewport_ratio = if let Some(list) = list {
+        list.visible_ratio()
+    } else if has_overflow {
         sl.slot_count as f32 / total_items as f32
     } else {
         1.0

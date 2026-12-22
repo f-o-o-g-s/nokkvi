@@ -30,7 +30,8 @@ use super::queue::{QueueColumnVisibility, QueueSortMode};
 use crate::widgets::{
     SlotListPageMessage, SlotListView,
     drag_column::DragEvent,
-    slot_list::{SlotListConfig, SlotListRowContext},
+    list_layout::ListGroup,
+    slot_list::{RowChrome, SlotListConfig, SlotListRowContext, SlotListRowMetrics},
 };
 
 /// Hide the queue stars column when the queue panel is narrower than this.
@@ -111,6 +112,34 @@ pub(crate) enum SongListRowEvent {
     ToggleLove(usize),
 }
 
+/// What an album header says over its songs.
+struct AlbumHeading {
+    album: String,
+    /// The album's artist: the server's, else the one its songs share, else
+    /// "Various Artists".
+    artist: String,
+}
+
+impl AlbumHeading {
+    fn of(songs: &[&QueueSongUIViewData]) -> Self {
+        let first = songs.first();
+        let named = first
+            .and_then(|song| song.album_artist.as_deref())
+            .filter(|artist| !artist.is_empty());
+        let shared = first
+            .map(|song| song.artist.as_str())
+            .filter(|artist| songs.iter().all(|song| song.artist == *artist));
+        Self {
+            album: first.map(|song| song.album.clone()).unwrap_or_default(),
+            artist: named.or(shared).unwrap_or("Various Artists").to_string(),
+        }
+    }
+}
+
+/// Wraps an album header in the caller's menu, over its rows.
+pub(crate) type AlbumMenu<'a, M> =
+    Box<dyn Fn(Element<'a, M>, std::ops::Range<usize>) -> Element<'a, M> + 'a>;
+
 /// A row's clickable texts: each opens what it names (navigate to + expand).
 pub(crate) enum SongRowLink {
     /// The artist's id.
@@ -160,11 +189,13 @@ pub(crate) struct SongListPaneParams<'a, 'b> {
 /// a click on one is a click on the row.
 /// `build_context_menu` wraps a row's slot-button element in the caller's own
 /// context-menu chrome (`(slot_button, item_index) -> Element`).
+/// `album_menu` does the same for an album header, in the list layout with them.
 pub(crate) fn song_list_pane<'a, 'b, M, F, G>(
     params: SongListPaneParams<'a, 'b>,
     on_event: F,
     on_link: Option<fn(SongRowLink) -> M>,
     build_context_menu: G,
+    album_menu: Option<AlbumMenu<'a, M>>,
 ) -> Element<'a, M>
 where
     // `'static`: the slot-list row widgets (`slot_list_text_column`,
@@ -200,6 +231,31 @@ where
     let show_love_column = love_column_visible(column_visibility.love);
     let show_plays_column = plays_column_visible(current_sort_mode, column_visibility.plays);
 
+    // The headings of the albums on screen, which their rows read too: a song
+    // names its artist only where it is not the header's.
+    let headings: std::collections::HashMap<usize, AlbumHeading> = slot_list
+        .list()
+        .map(|list| {
+            let view = list.viewport();
+            let shown = view.visible_items();
+            let layout = view.layout();
+            let first = shown.clone().find_map(|item| layout.group_of(item));
+            let last = shown.rev().find_map(|item| layout.group_of(item));
+            let groups = first.zip(last).map(|(first, last)| first..last + 1);
+            groups
+                .unwrap_or(0..0)
+                .map(|group| {
+                    let songs: Vec<_> = layout.groups()[group]
+                        .items
+                        .clone()
+                        .filter_map(|item| songs.get(item))
+                        .collect();
+                    (group, AlbumHeading::of(&songs))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
     // Build the render_item closure (shared between drag and non-drag paths)
     let render_item = |song: &QueueSongUIViewData, ctx: SlotListRowContext| -> Element<'a, M> {
         // Clone all data from song at the start to avoid lifetime issues
@@ -219,6 +275,14 @@ where
         let artist_id = song.artist_id.clone();
         // Rows Autoplay added lead their artist line with its glyph.
         let autoplay_mark = song.autoplay.then_some(AUTOPLAY_ROW_MARK);
+        // Under a header the row is one line: the cover and the album are the
+        // header's to show, and so is the artist unless a song has its own.
+        let grouped = ctx.group.is_some();
+        let artist_beside = ctx
+            .group
+            .and_then(|group| headings.get(&group))
+            .is_some_and(|heading| heading.artist != song.artist);
+        let show_album_column = show_album_column && !grouped;
 
         // Match on per-row entry_id — drift-immune and duplicate-aware
         // by construction. The song_id check is kept as a defense-in-
@@ -293,7 +357,7 @@ where
                     ctx.opacity,
                 ));
             }
-            if column_visibility.thumbnail {
+            if column_visibility.thumbnail && !grouped {
                 use crate::widgets::slot_list::slot_list_artwork_column;
                 content_row = content_row.push(slot_list_artwork_column(
                     cover_key.as_deref().and_then(|key| {
@@ -305,6 +369,22 @@ where
                     ctx.opacity,
                 ));
             }
+            let artist_click = on_link.map(|open| open(SongRowLink::Artist(artist_id)));
+            // On the one line, a song's own artist (or Autoplay's mark) has a
+            // column beside the title; alone, the title takes the room.
+            let beside = grouped && (artist_beside || autoplay_mark.is_some());
+            let (title_portion, artist_portion) = if beside {
+                (title_portion, 25)
+            } else if grouped {
+                (title_portion + 25, 0)
+            } else {
+                (title_portion, 0)
+            };
+            let under = if grouped {
+                String::new()
+            } else {
+                artist.clone()
+            };
             content_row = content_row.push({
                 use crate::widgets::slot_list::{SlotTextColumn, slot_list_text_column_marked};
                 let title_click = Some(on_event(SongListRowEvent::TitleClick(ctx.item_index)));
@@ -313,8 +393,8 @@ where
                         title,
                         title_on_press: title_click,
                         title_size,
-                        subtitle: artist,
-                        subtitle_on_press: on_link.map(|open| open(SongRowLink::Artist(artist_id))),
+                        subtitle: under,
+                        subtitle_on_press: artist_click.clone(),
                         subtitle_size,
                         is_bold: ctx.is_center || is_current,
                     },
@@ -323,6 +403,16 @@ where
                     title_portion,
                 )
             });
+            if beside {
+                content_row = content_row.push(crate::widgets::slot_list::slot_list_line_marked(
+                    artist,
+                    artist_click,
+                    subtitle_size,
+                    autoplay_mark,
+                    style,
+                    artist_portion,
+                ));
+            }
 
             // 3. Album / genre column — slot renders when either is visible.
             //    Both → column![album, small_genre]. Album only → album.
@@ -502,36 +592,86 @@ where
         )
     };
 
+    let hover = {
+        let enter = on_event.clone();
+        let exit = on_event.clone();
+        crate::widgets::slot_list::SlotHoverCallback::new(
+            move |h| {
+                enter(SongListRowEvent::Slot(SlotListPageMessage::HoverEnterSlot(
+                    h,
+                )))
+            },
+            move |h| {
+                exit(SongListRowEvent::Slot(SlotListPageMessage::HoverExitSlot(
+                    h,
+                )))
+            },
+        )
+    };
+    let on_drag = on_event.clone();
+    let on_drag = move |d| on_drag(SongListRowEvent::Drag(d));
+    let on_slot = on_event.clone();
+    let on_slot = move |m| on_slot(SongListRowEvent::Slot(m));
+
     // Build slot list content: always use DragColumn so we detect drag attempts
     // (toast shown if drag is disabled for current sort/search state)
-    let slot_list_content = {
-        use crate::widgets::slot_list::{SlotHoverCallback, slot_list_view_with_drag};
-        let on_up = on_event.clone();
-        let on_down = on_event.clone();
-        let on_seek = on_event.clone();
-        let on_drag = on_event.clone();
-        let on_hover_enter = on_event.clone();
-        let on_hover_exit = on_event.clone();
-        slot_list_view_with_drag(
+    let slot_list_content = if let Some(list) = slot_list.list() {
+        let header = |group: usize, album: &ListGroup, chrome: RowChrome| -> Element<'a, M> {
+            let Some(heading) = headings.get(&group) else {
+                return iced::widget::Space::new().boxed();
+            };
+            let cover = column_visibility.thumbnail.then(|| {
+                songs
+                    .get(album.items.start)
+                    .and_then(crate::views::song_cover_key)
+                    .and_then(|key| crate::views::mini_or_placeholder(album_art, placeholders, key))
+            });
+            let selected = album
+                .items
+                .clone()
+                .all(|item| slot_list.selected_indices.contains(&item));
+            let select = on_slot(SlotListPageMessage::SelectRange(
+                album.items.clone(),
+                list_config.modifiers,
+            ));
+            let links = on_link
+                .filter(|_| crate::theme::is_slot_text_links())
+                .zip(songs.get(album.items.start))
+                .map(|(open, song)| {
+                    // The artist's page only where the header names the songs'
+                    // own artist: `artist_id` is the track's.
+                    let artist = (heading.artist == song.artist)
+                        .then(|| open(SongRowLink::Artist(song.artist_id.clone())));
+                    (open(SongRowLink::Album(song.album_id.clone())), artist)
+                });
+            let content = album_header(heading, album, cover, selected, links, select, chrome);
+            match &album_menu {
+                Some(menu) => menu(content, album.items.clone()),
+                None => content,
+            }
+        };
+        crate::widgets::list_view::list_view_with_drag(
+            slot_list,
+            list.viewport(),
+            songs,
+            list_config,
+            on_slot.clone(),
+            on_drag,
+            hover,
+            drop_indicator_slot,
+            &header,
+            render_item,
+        )
+    } else {
+        crate::widgets::slot_list::slot_list_view_with_drag(
             slot_list,
             songs,
             list_config,
-            on_up(SongListRowEvent::Slot(SlotListPageMessage::NavigateUp)),
-            on_down(SongListRowEvent::Slot(SlotListPageMessage::NavigateDown)),
-            crate::views::scroll_seek_msg(songs.len(), move |m| on_seek(SongListRowEvent::Slot(m))),
-            move |d| on_drag(SongListRowEvent::Drag(d)),
-            Some(SlotHoverCallback::new(
-                move |h| {
-                    on_hover_enter(SongListRowEvent::Slot(SlotListPageMessage::HoverEnterSlot(
-                        h,
-                    )))
-                },
-                move |h| {
-                    on_hover_exit(SongListRowEvent::Slot(SlotListPageMessage::HoverExitSlot(
-                        h,
-                    )))
-                },
-            )),
+            on_slot(SlotListPageMessage::NavigateUp),
+            on_slot(SlotListPageMessage::NavigateDown),
+            crate::views::scroll_seek_msg(songs.len(), on_slot),
+            on_drag,
+            Some(hover),
             drop_indicator_slot,
             render_item,
         )
@@ -540,6 +680,83 @@ where
     // Wrap slot list content with standard background (prevents color bleed-through)
     use crate::widgets::slot_list::slot_list_background_container;
     slot_list_background_container(slot_list_content)
+}
+
+/// An album's header: its cover, name and artist, with the songs' count and
+/// running time at the far end. The whole header is one button that selects
+/// the album; `links` are the album's and the artist's pages.
+fn album_header<'a, M: Clone + 'static>(
+    heading: &AlbumHeading,
+    album: &ListGroup,
+    cover: Option<Option<&'a iced::widget::image::Handle>>,
+    selected: bool,
+    links: Option<(M, Option<M>)>,
+    select: M,
+    chrome: RowChrome,
+) -> Element<'a, M> {
+    use crate::widgets::slot_list::{
+        SLOT_LIST_SLOT_PADDING, SlotListSlotStyle, SlotTextColumn, slot_list_artwork_column,
+        slot_list_text, slot_list_text_column,
+    };
+
+    // A raised row: the step an expanded album's children take in the library
+    // views, with the ring a selected row wears.
+    let style = SlotListSlotStyle::for_slot(false, false, false, selected, true, 1.0, 1);
+    let card = chrome.height - chrome.card_padding.y();
+    let type_size = SlotListRowMetrics::from_row(crate::theme::slot_row_height());
+    let (album_link, artist_link) = links.map_or((None, None), |(a, b)| (Some(a), b));
+
+    let mut content = Row::new()
+        .spacing(SLOT_LIST_SLOT_PADDING)
+        .align_y(Alignment::Center);
+    if let Some(cover) = cover {
+        content = content.push(slot_list_artwork_column(
+            cover,
+            (card - 12.0).max(32.0),
+            true,
+            false,
+            1.0,
+        ));
+    }
+    let title = if heading.album.is_empty() {
+        "Unknown Album".to_string()
+    } else {
+        heading.album.clone()
+    };
+    content = content.push(slot_list_text_column(
+        SlotTextColumn {
+            title,
+            title_on_press: album_link,
+            title_size: type_size.title_size_lg,
+            subtitle: heading.artist.clone(),
+            subtitle_on_press: artist_link,
+            subtitle_size: type_size.subtitle_size,
+            is_bold: true,
+        },
+        style,
+        1,
+    ));
+    let count = Noun::SONG.count(album.items.len());
+    let time = nokkvi_data::utils::formatters::format_duration_short(album.seconds as f64);
+    content = content.push(
+        slot_list_text(
+            format!("{count} · {time}"),
+            type_size.metadata_size,
+            style.subtext_color,
+        )
+        .boxed(),
+    );
+    let body = container(content.height(Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(iced::Padding {
+            left: SLOT_LIST_SLOT_PADDING,
+            right: 12.0,
+            top: 4.0,
+            bottom: 4.0,
+        })
+        .style(move |_| style.to_container_style());
+    crate::widgets::slot_list::make_slot_button(body, select, chrome.card_padding)
 }
 
 #[cfg(test)]

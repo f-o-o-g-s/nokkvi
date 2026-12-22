@@ -26,6 +26,7 @@
   "dynamic_visualizer": true,
   "slot_text_links": true,
   "scrollbar_visibility": "hidden",
+  "queue_layout": "albums",
   "icon_set": "lucide",
   "nav_tab_order": [
     "radio",

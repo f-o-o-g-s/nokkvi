@@ -20,7 +20,7 @@ fn app_playing(playing: usize) -> crate::Nokkvi {
     app.queue_current.entry_id = Some(rows[playing].entry_id);
     app.scrobble.tracked_song_id = Some(rows[playing].id.clone());
     app.playback.title = rows[playing].title.clone();
-    app.library.queue_songs = rows;
+    app.library.queue_songs = rows.into();
     app
 }
 

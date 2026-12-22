@@ -268,9 +268,19 @@ impl QueuePage {
                         // renders with, so it maps to the row under the cursor.
                         // The entry_id snapshot then survives any later viewport
                         // shift.
-                        if let Some(item_index) =
-                            self.common.slot_list.slot_to_item_index(index, total_items)
+                        if let Some(items) =
+                            self.common.slot_list.items_at_slot(index, total_items)
                         {
+                            let item_index = items.start;
+                            // A header drags its whole album.
+                            let selected = &self.common.slot_list.selected_indices;
+                            if items.len() > 1 && !items.clone().all(|i| selected.contains(&i)) {
+                                self.common.handle_range_click(
+                                    items,
+                                    total_items,
+                                    iced::keyboard::Modifiers::empty(),
+                                );
+                            }
                             // A multi-selection drag moves the whole batch only
                             // when the picked row is one of the selected rows.
                             let is_batch = self.common.slot_list.selected_indices.len() > 1
@@ -351,6 +361,26 @@ impl QueuePage {
                     self.library_menu_action(clicked_idx, entry, queue_songs),
                 ),
             },
+            QueueMessage::AlbumMenuAction(items, entry) => {
+                // The row menu acts on the selection when the clicked row is in
+                // it, so the album is selected and the entry runs on its first
+                // row. Play starts that row and leaves the selection alone.
+                let selected = &self.common.slot_list.selected_indices;
+                if !matches!(entry, QueueContextEntry::Play)
+                    && !items.clone().all(|i| selected.contains(&i))
+                {
+                    self.common.handle_range_click(
+                        items.clone(),
+                        total_items,
+                        iced::keyboard::Modifiers::empty(),
+                    );
+                }
+                self.update(
+                    QueueMessage::ContextMenuAction(items.start, entry),
+                    queue_songs,
+                )
+            }
+            QueueMessage::SetLayout(layout) => (Task::none(), QueueAction::SetLayout(layout)),
             QueueMessage::EditPlaylist => (Task::none(), QueueAction::EditPlaylist),
             QueueMessage::QuickSavePlaylist => (Task::none(), QueueAction::SaveAsPlaylist),
             QueueMessage::EnterTheater => (Task::none(), QueueAction::EnterTheater),
@@ -458,6 +488,8 @@ mod tests {
             artist_id: "ai".into(),
             album: "al".into(),
             album_id: "alid".into(),
+            album_artist: None,
+            disc: None,
             own_cover: None,
             artwork_url: String::new(),
             updated_at: None,

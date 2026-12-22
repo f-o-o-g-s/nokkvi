@@ -1067,7 +1067,7 @@ fn tiny_png() -> Vec<u8> {
 /// md_app playing song s1 of album_s1 whose large cover is cached.
 fn app_with_cover() -> (Nokkvi, iced::advanced::image::Id) {
     let mut app = md_app();
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")].into();
     app.scrobble.tracked_song_id = Some("s1".to_string());
     let handle = iced::widget::image::Handle::from_bytes(tiny_png());
     let id = handle.id();

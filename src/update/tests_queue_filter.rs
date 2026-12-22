@@ -15,7 +15,7 @@ fn empty_filter_returns_all() {
         make_queue_song("s2", "Song B", "Artist", "Album"),
         make_queue_song("s3", "Song C", "Artist", "Album"),
     ];
-    app.library.queue_songs = songs;
+    app.library.queue_songs = songs.into();
     app.queue_page.common.search_query = String::new();
 
     let filtered = app.filter_queue_songs();
@@ -32,7 +32,8 @@ fn filter_returns_subset_matching_query() {
         make_queue_song_full("s2", "Jazz Standard", "Band B", "Album", 2, 180, "Jazz"),
         make_queue_song_full("s3", "Rock Ballad", "Band C", "Album", 3, 200, "Rock"),
         make_queue_song_full("s4", "Pop Hit", "Band D", "Album", 4, 210, "Pop"),
-    ];
+    ]
+    .into();
     app.queue_page.common.search_query = "Rock".to_string();
 
     let filtered = app.filter_queue_songs();
@@ -56,7 +57,8 @@ fn filtered_index_maps_to_correct_unfiltered_song() {
         make_queue_song_full("s3", "Jazz Song", "C", "Album", 3, 180, "Jazz"),
         make_queue_song_full("s4", "Rock Song 2", "D", "Album", 4, 180, "Rock"),
         make_queue_song_full("s5", "Blues Song", "E", "Album", 5, 180, "Blues"),
-    ];
+    ]
+    .into();
     app.queue_page.common.search_query = "Rock".to_string();
 
     let filtered = app.filter_queue_songs();
@@ -73,7 +75,8 @@ fn star_filtered_song_targets_correct_unfiltered_entry() {
         make_queue_song("s1", "Alpha Song", "A", "Album"),
         make_queue_song("s2", "Beta Ballad", "B", "Album"),
         make_queue_song("s3", "Beta Bop", "C", "Album"),
-    ];
+    ]
+    .into();
 
     // Star "s2" (which would be filtered.get(0).unwrap() if query="Beta")
     let _ = app.handle_song_starred_status_updated("s2".to_string(), true);
@@ -94,7 +97,8 @@ fn search_query_change_resets_offset() {
     app.library.queue_songs = vec![
         make_queue_song("s1", "Song A", "A", "Album"),
         make_queue_song("s2", "Song B", "B", "Album"),
-    ];
+    ]
+    .into();
     app.queue_page.common.slot_list.set_offset(5, 10); // simulate scrolled state
 
     let _ = app
@@ -114,7 +118,8 @@ fn case_insensitive_filter() {
     app.library.queue_songs = vec![
         make_queue_song_full("s1", "ROCK anthem", "A", "AlbumX", 1, 180, "Metal"),
         make_queue_song_full("s2", "Jazz Standard", "B", "AlbumY", 2, 180, "Jazz"),
-    ];
+    ]
+    .into();
     app.queue_page.common.search_query = "rock".to_string();
 
     let filtered = app.filter_queue_songs();
@@ -140,7 +145,8 @@ fn a_search_removal_takes_the_row_the_view_draws_at_that_slot() {
         make_queue_song_full("s2", "Rock Song 1", "B", "Album", 2, 180, "Rock"),
         make_queue_song_full("s3", "Jazz Song", "C", "Album", 3, 180, "Jazz"),
         make_queue_song_full("s4", "Rock Song 2", "D", "Album", 4, 180, "Rock"),
-    ];
+    ]
+    .into();
     app.queue_page.common.search_query = "rock".to_string();
     let drawn = app
         .build_queue_view_data(ArtworkBleed::NONE)

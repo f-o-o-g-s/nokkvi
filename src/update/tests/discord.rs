@@ -18,7 +18,7 @@ fn a_tick_built_for_the_item_before_a_switch_is_skipped() {
 fn the_cover_is_asked_for_only_once_the_song_has_played_a_moment() {
     let mut app = test_app();
     app.settings.discord_presence = true;
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")].into();
     // The first tick starts the worker; covers are asked from the next one.
     let _ = app.sync_discord_presence(Some("s1"), "Al", 180, Some(0), true, true, false);
     let early = app.sync_discord_presence(Some("s1"), "Al", 180, Some(1), true, true, false);
@@ -39,7 +39,8 @@ fn a_private_cover_link_ends_the_asking() {
     app.library.queue_songs = vec![
         make_queue_song("s1", "T", "A", "Al"),
         make_queue_song("s2", "T2", "A", "Al2"),
-    ];
+    ]
+    .into();
     // The first tick starts the worker; covers are asked from the next one.
     let _ = app.sync_discord_presence(Some("s1"), "Al", 180, Some(4), true, true, false);
     assert!(
@@ -93,7 +94,7 @@ fn a_cover_with_no_usable_link_is_still_marked_asked() {
 fn a_failed_cover_lookup_is_not_remembered_as_no_cover() {
     let mut app = test_app();
     app.settings.discord_presence = true;
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")].into();
     let _ = app.sync_discord_presence(Some("s1"), "Al", 180, Some(4), true, true, false);
     assert!(
         app.sync_discord_presence(Some("s1"), "Al", 180, Some(5), true, true, false)

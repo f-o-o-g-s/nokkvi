@@ -82,6 +82,10 @@ pub enum SlotListPageMessage {
     NavigateDown,
     SetOffset(usize, iced::keyboard::Modifiers),
     ScrollSeek(usize),
+    /// Scroll a list layout by pixels (the wheel), leaving the cursor alone.
+    ScrollListBy(f32),
+    /// Scroll a list layout to a share of its length (the scrollbar).
+    ScrollListTo(f32),
     // Activation
     /// Play the centered item / selection. `true` forces a one-shot Shuffle Play
     /// (Ctrl+Enter); `false` lets the view honor the `enter_shuffle` setting.
@@ -90,6 +94,8 @@ pub enum SlotListPageMessage {
     // Selection
     SelectionToggle(usize),
     SelectAllToggle,
+    /// Select a run of rows (an album header's songs).
+    SelectRange(std::ops::Range<usize>, iced::keyboard::Modifiers),
     // Queue/refresh/center
     AddCenterToQueue,
     RefreshViewData,
@@ -144,6 +150,9 @@ impl SlotListPageMessage {
             | Self::NavigateDown
             | Self::SetOffset(..)
             | Self::ScrollSeek(_)
+            | Self::ScrollListBy(_)
+            | Self::ScrollListTo(_)
+            | Self::SelectRange(..)
             | Self::ActivateCenter(_)
             | Self::ClickPlay(_)
             | Self::SelectionToggle(_)
@@ -285,6 +294,50 @@ impl SlotListPageState {
             self.slot_list.anchor_index = Some(offset);
             self.slot_list.selected_offset = Some(offset);
         }
+    }
+
+    /// A click on a header: its rows select together. Ctrl adds them, or takes
+    /// them out when all are in already; Shift stretches the selection from
+    /// the anchor over them.
+    pub fn handle_range_click(
+        &mut self,
+        items: std::ops::Range<usize>,
+        total_items: usize,
+        modifiers: iced::keyboard::Modifiers,
+    ) {
+        if items.is_empty() || items.end > total_items {
+            return;
+        }
+        let list = &mut self.slot_list;
+        if modifiers.control() {
+            if items.clone().all(|i| list.selected_indices.contains(&i)) {
+                list.selected_indices.retain(|i| !items.contains(i));
+                if list.anchor_index.is_some_and(|i| items.contains(&i)) {
+                    list.anchor_index = None;
+                }
+                if list.selected_offset.is_some_and(|i| items.contains(&i)) {
+                    list.selected_offset = list
+                        .selected_indices
+                        .iter()
+                        .copied()
+                        .min_by_key(|&row| row.abs_diff(items.start));
+                }
+                return;
+            }
+        } else {
+            list.selected_indices.clear();
+        }
+        let (range, anchor) = match list.anchor_index {
+            Some(anchor) if modifiers.shift() => (
+                anchor.min(items.start)..items.end.max(anchor + 1).min(total_items),
+                anchor,
+            ),
+            _ => (items.clone(), items.start),
+        };
+        list.selected_indices.extend(range);
+        list.anchor_index = Some(anchor);
+        list.selected_offset = Some(items.start);
+        list.selected_offset_pinned = false;
     }
 
     /// Clear current multi-selection and return true if anything was cleared.
@@ -561,6 +614,20 @@ impl SlotListPageState {
             }
             SlotListPageMessage::ScrollSeek(offset) => {
                 self.handle_set_offset(offset, total);
+                SlotListPageAction::None
+            }
+            SlotListPageMessage::ScrollListBy(pixels) => {
+                self.slot_list.scroll_list_by(pixels);
+                self.slot_list.record_scroll();
+                SlotListPageAction::None
+            }
+            SlotListPageMessage::ScrollListTo(fraction) => {
+                self.slot_list.seek_list(fraction);
+                self.slot_list.record_scroll();
+                SlotListPageAction::None
+            }
+            SlotListPageMessage::SelectRange(items, mods) => {
+                self.handle_range_click(items, total, mods);
                 SlotListPageAction::None
             }
             SlotListPageMessage::SelectionToggle(offset) => {

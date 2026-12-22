@@ -287,6 +287,8 @@ impl PlaylistEditorState {
                 )
                 .boxed()
             },
+            // The editor shows slots, which have no headers.
+            None,
         );
         let slot_list_content = slot_list_background_container(slot_list_content);
 

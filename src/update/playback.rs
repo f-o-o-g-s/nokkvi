@@ -471,6 +471,24 @@ impl Nokkvi {
             };
         }
 
+        if self.queue_page.drag_source.is_some()
+            && self.queue_page.common.search_query.is_empty()
+            && self.queue_page.common.slot_list.list().is_some()
+        {
+            let step = AUTOSCROLL_ROWS_PER_TICK as f32
+                * crate::widgets::list_view::list_metrics().grouped_song;
+            let pixels = match self.queue_page.drag_edge {
+                EdgeZone::Top => -step,
+                EdgeZone::Bottom => step,
+                EdgeZone::None => return Task::none(),
+            };
+            return if self.queue_page.common.slot_list.scroll_list_by(pixels) {
+                self.load_queue_viewport_artwork()
+            } else {
+                Task::none()
+            };
+        }
+
         if self.queue_page.drag_source.is_some() && self.queue_page.common.search_query.is_empty() {
             let total = self.library.queue_songs.len();
             let before = self.queue_page.common.slot_list.viewport_offset;
@@ -1638,7 +1656,8 @@ impl Nokkvi {
             if self.suppress_next_auto_center {
                 debug!("🎯 [FOCUS] Suppressing auto-center (click-initiated play)");
                 self.suppress_next_auto_center = false;
-            } else {
+                self.queue_page.followed_entry = Some(entry_id);
+            } else if self.queue_page.follow_due(entry_id) {
                 tasks.push(Task::done(Message::Queue(
                     views::QueueMessage::FocusCurrentPlaying(entry_id, true),
                 )));

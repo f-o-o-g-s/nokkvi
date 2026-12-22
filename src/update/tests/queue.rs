@@ -423,7 +423,7 @@ fn make_sorting_queue() -> Vec<nokkvi_data::backend::queue::QueueSongUIViewData>
 #[test]
 fn sort_queue_by_title_ascending() {
     let mut app = test_app();
-    app.library.queue_songs = make_sorting_queue();
+    app.library.queue_songs = make_sorting_queue().into();
     app.queue_page.queue_sort_mode = nokkvi_data::types::queue_sort_mode::QueueSortMode::Title;
     app.queue_page.common.sort_ascending = true;
 
@@ -449,7 +449,8 @@ fn a_sort_centres_the_playing_copy_of_a_song_queued_twice() {
         make_queue_song_full("b", "Other", "Artist", "Album", 2, 200, "Pop"),
         make_queue_song_full("a", "Same", "Artist", "Album", 1, 100, "Pop"),
         make_queue_song_full("c", "Third", "Artist", "Album", 3, 300, "Pop"),
-    ];
+    ]
+    .into();
     let playing = app.library.queue_songs[2].entry_id;
     app.scrobble.tracked_song_id = Some("a".to_string());
     app.queue_current.entry_id = Some(playing);
@@ -468,7 +469,7 @@ fn a_sort_centres_the_playing_copy_of_a_song_queued_twice() {
 #[test]
 fn sort_queue_by_title_descending() {
     let mut app = test_app();
-    app.library.queue_songs = make_sorting_queue();
+    app.library.queue_songs = make_sorting_queue().into();
     app.queue_page.queue_sort_mode = nokkvi_data::types::queue_sort_mode::QueueSortMode::Title;
     app.queue_page.common.sort_ascending = false;
 
@@ -486,7 +487,7 @@ fn sort_queue_by_title_descending() {
 #[test]
 fn sort_queue_by_artist() {
     let mut app = test_app();
-    app.library.queue_songs = make_sorting_queue();
+    app.library.queue_songs = make_sorting_queue().into();
     app.queue_page.queue_sort_mode = nokkvi_data::types::queue_sort_mode::QueueSortMode::Artist;
     app.queue_page.common.sort_ascending = true;
 
@@ -504,7 +505,7 @@ fn sort_queue_by_artist() {
 #[test]
 fn sort_queue_by_album() {
     let mut app = test_app();
-    app.library.queue_songs = make_sorting_queue();
+    app.library.queue_songs = make_sorting_queue().into();
     app.queue_page.queue_sort_mode = nokkvi_data::types::queue_sort_mode::QueueSortMode::Album;
     app.queue_page.common.sort_ascending = true;
 
@@ -522,7 +523,7 @@ fn sort_queue_by_album() {
 #[test]
 fn sort_queue_by_duration() {
     let mut app = test_app();
-    app.library.queue_songs = make_sorting_queue();
+    app.library.queue_songs = make_sorting_queue().into();
     app.queue_page.queue_sort_mode = nokkvi_data::types::queue_sort_mode::QueueSortMode::Duration;
     app.queue_page.common.sort_ascending = true;
 
@@ -540,7 +541,7 @@ fn sort_queue_by_duration() {
 #[test]
 fn sort_queue_by_genre() {
     let mut app = test_app();
-    app.library.queue_songs = make_sorting_queue(); // genres: Pop, Rock, Jazz
+    app.library.queue_songs = make_sorting_queue().into(); // genres: Pop, Rock, Jazz
     app.queue_page.queue_sort_mode = nokkvi_data::types::queue_sort_mode::QueueSortMode::Genre;
     app.queue_page.common.sort_ascending = true;
 
@@ -563,7 +564,7 @@ fn sort_queue_by_rating() {
     songs[0].rating = Some(3);
     songs[1].rating = None;
     songs[2].rating = Some(5);
-    app.library.queue_songs = songs;
+    app.library.queue_songs = songs.into();
     app.queue_page.queue_sort_mode = nokkvi_data::types::queue_sort_mode::QueueSortMode::Rating;
     app.queue_page.common.sort_ascending = true; // ascending = highest first for rating
 
@@ -585,7 +586,8 @@ fn sort_queue_stable_for_equal_values() {
         make_queue_song_full("s1", "First", "SameArtist", "Album A", 1, 120, "Rock"),
         make_queue_song_full("s2", "Second", "SameArtist", "Album B", 2, 180, "Pop"),
         make_queue_song_full("s3", "Third", "SameArtist", "Album C", 3, 240, "Jazz"),
-    ];
+    ]
+    .into();
     app.queue_page.queue_sort_mode = nokkvi_data::types::queue_sort_mode::QueueSortMode::Artist;
     app.queue_page.common.sort_ascending = true;
 
@@ -658,7 +660,7 @@ fn sort_queue_keeps_tied_rows_in_queue_order_in_both_directions() {
     for mode in deterministic {
         for ascending in [true, false] {
             let mut app = test_app();
-            app.library.queue_songs = queue();
+            app.library.queue_songs = queue().into();
             app.queue_page.queue_sort_mode = mode;
             app.queue_page.common.sort_ascending = ascending;
 
@@ -701,7 +703,7 @@ fn sort_queue_keeps_tied_rows_in_queue_order_in_both_directions() {
 #[test]
 fn sort_queue_short_circuits_when_signature_unchanged() {
     let mut app = test_app();
-    app.library.queue_songs = make_sorting_queue();
+    app.library.queue_songs = make_sorting_queue().into();
     app.queue_page.queue_sort_mode = nokkvi_data::types::queue_sort_mode::QueueSortMode::Title;
     app.queue_page.common.sort_ascending = true;
 
@@ -734,7 +736,7 @@ fn sort_queue_short_circuits_when_signature_unchanged() {
 #[test]
 fn sort_queue_ascending_then_descending_inverts() {
     let mut app = test_app();
-    app.library.queue_songs = make_sorting_queue();
+    app.library.queue_songs = make_sorting_queue().into();
 
     // Sort ascending by title
     app.queue_page.queue_sort_mode = nokkvi_data::types::queue_sort_mode::QueueSortMode::Title;
@@ -811,7 +813,8 @@ fn apply_queue_sort_clears_selected_indices() {
         make_queue_song("a", "Charlie", "Artist", "Album"),
         make_queue_song("b", "Alpha", "Artist", "Album"),
         make_queue_song("c", "Bravo", "Artist", "Album"),
-    ];
+    ]
+    .into();
     app.queue_page.common.slot_list.selected_indices.insert(0);
     app.queue_page.common.slot_list.selected_indices.insert(1);
 
@@ -834,7 +837,7 @@ fn remove_from_queue_uses_id_lookup_immune_to_stale_track_number() {
     song_a.track_number = 1;
     let mut song_c = make_queue_song("c", "C", "Artist", "Album");
     song_c.track_number = 3; // stale — should be 2 after compaction
-    app.library.queue_songs = vec![song_a, song_c];
+    app.library.queue_songs = vec![song_a, song_c].into();
 
     // Right-click row 1 (C) → Remove from queue. The pre-fix handler computed
     // raw_idx = stale_track_number - 1 = 2, then `library.queue_songs.remove(2)`
@@ -880,7 +883,7 @@ fn focus_on_song_finds_row_by_entry_id_through_stale_track_number() {
     let mut song_c = make_queue_song("c", "C", "Artist", "Album");
     song_c.track_number = 2;
     song_c.entry_id = 102;
-    app.library.queue_songs = vec![song_a, song_b, song_c];
+    app.library.queue_songs = vec![song_a, song_b, song_c].into();
 
     // Backend reports "play the row identified by entry_id 101" — that's B,
     // physically at filtered index 1. (The pre-fix handler would have done
@@ -910,7 +913,7 @@ fn remove_from_queue_with_duplicate_song_id_removes_only_clicked_row() {
     let first_entry_id = row_first.entry_id;
     let second_entry_id = row_second.entry_id;
     assert_ne!(first_entry_id, second_entry_id);
-    app.library.queue_songs = vec![row_first, row_second];
+    app.library.queue_songs = vec![row_first, row_second].into();
 
     // Right-click filtered row 0 → Remove. Only that row must disappear.
     let _ = app.handle_queue(QueueMessage::ContextMenuAction(
@@ -939,7 +942,8 @@ fn remove_from_queue_via_filtered_view_removes_correct_song() {
         make_queue_song("s2", "Beta Ballad", "Artist B", "Album"),
         make_queue_song("s3", "Gamma", "Artist C", "Album"),
         make_queue_song("s4", "Beta Bop", "Artist D", "Album"),
-    ];
+    ]
+    .into();
     // Filter to "Beta" → filtered display = [s2, s4].
     app.queue_page.common.search_query = "Beta".to_string();
 
@@ -1208,7 +1212,7 @@ async fn queue_slot_hover_does_not_dispatch_artwork_prefetch() {
     // Seed a non-empty queue + viewport so the (pre-fix) prefetch tail has
     // uncached slots to dispatch fetches for (rows need an artwork URL, or the
     // prefetch skips them and the tail is invisible to `units()`).
-    app.library.queue_songs = make_queue_songs_with_art(2);
+    app.library.queue_songs = make_queue_songs_with_art(2).into();
     app.queue_page.common.slot_list.slot_count = 8;
     app.queue_page.common.slot_list.viewport_offset = 0;
 
@@ -1257,7 +1261,7 @@ async fn queue_drag_motion_does_not_dispatch_artwork_prefetch() {
     };
 
     let (mut app, db_path) = test_app_with_shell().await;
-    app.library.queue_songs = make_queue_songs_with_art(20);
+    app.library.queue_songs = make_queue_songs_with_art(20).into();
     app.queue_page.common.slot_list.set_offset(5, 20);
     // An accepted pick, armed directly: `handle_queue` resyncs `slot_count`
     // from the window, so a `Picked` through the root path would map against
@@ -1569,7 +1573,8 @@ fn apply_queue_sort_marks_sorted() {
     app.library.queue_songs = vec![
         make_queue_song("a", "Charlie", "Artist", "Album"),
         make_queue_song("b", "Alpha", "Artist", "Album"),
-    ];
+    ]
+    .into();
     assert!(!app.queue_page.queue_sorted, "precondition: unsorted");
 
     app.apply_queue_sort(QueueSortMode::Title, true);
@@ -1667,7 +1672,7 @@ fn queue_is_sorted_trivial_for_short_queues() {
         app.queue_is_sorted(QueueSortMode::Title, true),
         "an empty queue is trivially sorted"
     );
-    app.library.queue_songs = vec![make_queue_song("a", "Solo", "Artist", "Album")];
+    app.library.queue_songs = vec![make_queue_song("a", "Solo", "Artist", "Album")].into();
     assert!(
         app.queue_is_sorted(QueueSortMode::Title, true),
         "a single-item queue is trivially sorted"
@@ -1682,7 +1687,8 @@ fn queue_is_sorted_false_for_random() {
     app.library.queue_songs = vec![
         make_queue_song("a", "A", "Artist", "Album"),
         make_queue_song("b", "B", "Artist", "Album"),
-    ];
+    ]
+    .into();
     assert!(
         !app.queue_is_sorted(QueueSortMode::Random, true),
         "a shuffled order has no verifiable sort"
@@ -1697,7 +1703,8 @@ fn queue_is_sorted_detects_misordered_queue() {
     app.library.queue_songs = vec![
         make_queue_song("a", "Zebra", "Artist", "Album"),
         make_queue_song("b", "Apple", "Artist", "Album"),
-    ];
+    ]
+    .into();
     assert!(
         !app.queue_is_sorted(QueueSortMode::Title, true),
         "Zebra before Apple is not Title-ascending"
@@ -1720,7 +1727,8 @@ fn revalidate_queue_sorted_demotes_on_broken_order_keeps_on_intact() {
         make_queue_song("a", "Apple", "Artist", "Album"),
         make_queue_song("b", "Mango", "Artist", "Album"),
         make_queue_song("c", "Zebra", "Artist", "Album"),
-    ];
+    ]
+    .into();
 
     // Order still matches Title-ascending → stays sorted (e.g. after a removal,
     // which preserves relative order).
@@ -1755,7 +1763,8 @@ fn move_track_hotkey_reverts_sorted_queue_to_unsorted() {
         make_queue_song("a", "Apple", "Artist", "Album"),
         make_queue_song("b", "Bravo", "Artist", "Album"),
         make_queue_song("c", "Charlie", "Artist", "Album"),
-    ];
+    ]
+    .into();
 
     // Fresh viewport (offset 0) centers on row 0; moving it down breaks Title order.
     let _ = app.handle_move_track(false);
@@ -1785,7 +1794,8 @@ fn reapplying_sort_after_same_length_reload_actually_resorts() {
         make_queue_song("c", "Charlie", "Artist", "Album"),
         make_queue_song("a", "Apple", "Artist", "Album"),
         make_queue_song("b", "Bravo", "Artist", "Album"),
-    ];
+    ]
+    .into();
     app.apply_queue_sort(QueueSortMode::Title, true);
     assert_eq!(
         app.library
@@ -1843,7 +1853,8 @@ fn revalidate_queue_sorted_never_promotes() {
     app.library.queue_songs = vec![
         make_queue_song("a", "Apple", "Artist", "Album"),
         make_queue_song("b", "Zebra", "Artist", "Album"),
-    ];
+    ]
+    .into();
 
     app.revalidate_queue_sorted();
     assert!(
@@ -1895,7 +1906,7 @@ fn queue_is_sorted_matches_sort_queue_songs() {
     for mode in deterministic {
         for ascending in [true, false] {
             let mut app = test_app();
-            app.library.queue_songs = varied();
+            app.library.queue_songs = varied().into();
             app.queue_page.queue_sort_mode = mode;
             app.queue_page.common.sort_ascending = ascending;
             app.queue_page.last_sort_signature = None; // force the sort to run
@@ -2372,7 +2383,7 @@ async fn tick_edge_autoscroll_prefetches_queue_artwork_for_scrolled_rows() {
 
     const N: usize = 200;
     let (mut app, db_path) = test_app_with_shell().await;
-    app.library.queue_songs = make_queue_songs_with_art(N);
+    app.library.queue_songs = make_queue_songs_with_art(N).into();
     app.queue_page.common.slot_list.slot_count = 9;
     app.queue_page.common.slot_list.set_offset(5, N);
     let songs = app.library.queue_songs.clone();
@@ -2718,7 +2729,8 @@ fn app_with_beta_queue() -> crate::Nokkvi {
         make_queue_song("s1", "Beta One", "Artist", "Album"),
         make_queue_song("s2", "Gamma", "Artist", "Album"),
         make_queue_song("s3", "Beta Two", "Artist", "Album"),
-    ];
+    ]
+    .into();
     app
 }
 
@@ -2806,7 +2818,8 @@ fn app_with_sortable_queue() -> crate::Nokkvi {
         make_queue_song("s2", "Mike Beta", "Artist", "Album"),
         make_queue_song("s3", "Bravo Beta", "Artist", "Album"),
         make_queue_song("s4", "Echo", "Artist", "Album"),
-    ];
+    ]
+    .into();
     app.queue_page.common.sort_ascending = true;
     app.queue_page.queue_sort_mode = QueueSortMode::Album;
     app.queue_page.common.slot_list.selected_indices.insert(0);
@@ -2941,7 +2954,7 @@ async fn queue_artwork_tail_reads_filtered_rows_under_search() {
     use crate::{app_message::Message, views::QueueMessage, widgets::SlotListPageMessage};
 
     let (mut app, db_path) = test_app_with_shell().await;
-    app.library.queue_songs = make_queue_songs_with_art(20);
+    app.library.queue_songs = make_queue_songs_with_art(20).into();
     let nav_down = || Message::Queue(QueueMessage::SlotList(SlotListPageMessage::NavigateDown));
 
     let task = app.update(nav_down());
@@ -2998,13 +3011,13 @@ async fn remove_from_queue_tail_prefetches_only_remaining_rows() {
         ))
     };
 
-    app.library.queue_songs = make_queue_songs_with_art(3);
+    app.library.queue_songs = make_queue_songs_with_art(3).into();
     let task = app.update(remove_row_0());
     assert_eq!(app.library.queue_songs.len(), 2);
     assert_eq!(task.units(), 2, "no search: fetches for the two rows left");
 
     // "T1" keeps T1, T10, T11; filtered row 0 is T1.
-    app.library.queue_songs = make_queue_songs_with_art(12);
+    app.library.queue_songs = make_queue_songs_with_art(12).into();
     app.queue_page.common.search_query = "T1".to_string();
     let task = app.update(remove_row_0());
     assert_eq!(app.library.queue_songs.len(), 11);

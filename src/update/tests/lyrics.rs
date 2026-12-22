@@ -1345,7 +1345,7 @@ fn blurred_cover_resolver_gates_on_track_level_and_toggle() {
     use nokkvi_data::types::player_settings::LyricsBackdropBlur;
     let mut app = test_app();
     // Playing track s1 resolves to album_s1 (make_queue_song derives it).
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")].into();
     app.scrobble.tracked_song_id = Some("s1".to_string());
     app.settings.lyrics_mode = LyricsMode::On;
     app.settings.lyrics_backdrop_blur = LyricsBackdropBlur::Medium;
@@ -1417,7 +1417,7 @@ fn blurred_cover_resolver_gates_on_track_level_and_toggle() {
 fn frost_app() -> (crate::Nokkvi, iced::widget::image::Handle) {
     use nokkvi_data::types::player_settings::LyricsBackdropBlur;
     let mut app = test_app();
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")].into();
     app.scrobble.tracked_song_id = Some("s1".to_string());
     app.settings.lyrics_mode = LyricsMode::On;
     app.settings.lyrics_backdrop_blur = LyricsBackdropBlur::Medium;

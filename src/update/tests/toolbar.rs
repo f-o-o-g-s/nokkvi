@@ -28,7 +28,8 @@ fn the_queue_toolbar_counts_the_shown_rows() {
         make_queue_song_full("s1", "Pop Song", "A", "Album", 1, 100, "Pop"),
         make_queue_song_full("s2", "Rock Song", "B", "Album", 2, 200, "Rock"),
         make_queue_song_full("s3", "Rock Again", "C", "Album", 3, 30, "Rock"),
-    ];
+    ]
+    .into();
     let all = queue_toolbar(&app).base;
     assert_eq!((all.shown, all.total), (3, 3));
     assert_eq!(all.duration_secs, Some(330));
@@ -286,7 +287,7 @@ async fn a_page_leaves_its_header_out_and_keeps_the_rest() {
     let input =
         Tree::new::<String, iced::Theme, iced::Renderer>(&iced::widget::text_input("", "")).tag;
     let mut app = test_app();
-    app.library.queue_songs = vec![make_queue_song("s1", "Alone", "A", "Album")];
+    app.library.queue_songs = vec![make_queue_song("s1", "Alone", "A", "Album")].into();
     let albums = vec![make_album("a1", "Alone", "A"), make_album("a2", "Al", "B")];
     app.library.albums.set_from_vec(albums);
     app.queue_page.common.search_query = "alone".to_string();

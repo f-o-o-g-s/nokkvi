@@ -274,7 +274,7 @@ fn blank_artwork_handle() -> iced::widget::image::Handle {
 fn now_playing_warm_needed_when_album_cold_in_both_lrus() {
     // The gray-box repro: playing track's album is in NEITHER LRU.
     let mut app = test_app();
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Alb")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Alb")].into();
     app.scrobble.tracked_song_id = Some("s1".to_string());
 
     assert_eq!(
@@ -287,7 +287,7 @@ fn now_playing_warm_needed_when_album_cold_in_both_lrus() {
 #[test]
 fn now_playing_warm_skipped_when_large_artwork_cached() {
     let mut app = test_app();
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Alb")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Alb")].into();
     app.scrobble.tracked_song_id = Some("s1".to_string());
     app.artwork
         .large_artwork
@@ -305,7 +305,7 @@ fn now_playing_warm_skipped_when_only_mini_cached() {
     // fallback, so an album with only the mini cached is NOT a gray box. A
     // naive large-only gate would wrongly re-fetch here.
     let mut app = test_app();
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Alb")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Alb")].into();
     app.scrobble.tracked_song_id = Some("s1".to_string());
     app.artwork
         .album_art
@@ -322,7 +322,7 @@ fn now_playing_warm_none_for_radio_playback() {
     use crate::state::{ActivePlayback, RadioPlaybackState};
 
     let mut app = test_app();
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Alb")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Alb")].into();
     app.scrobble.tracked_song_id = Some("s1".to_string());
     app.active_playback = ActivePlayback::Radio(RadioPlaybackState {
         station: nokkvi_data::types::radio_station::RadioStation {
@@ -358,7 +358,7 @@ fn now_playing_warm_none_when_song_absent_from_queue() {
     // Guards against warming (or panicking) when tracked_song_id is not yet
     // projected into queue_songs.
     let mut app = test_app();
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Alb")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Alb")].into();
     app.scrobble.tracked_song_id = Some("missing".to_string());
 
     assert!(app.now_playing_artwork_to_warm().is_none());
@@ -374,7 +374,7 @@ fn song_change_resolves_new_cold_album_for_warm() {
     // app_service, absent in test_app(), so the LRU stays cold; the per-predicate
     // resolution rules are pinned by the now_playing_warm_* unit tests above.)
     let mut app = test_app();
-    app.library.queue_songs = vec![make_queue_song("song_1", "T", "A", "Alb")];
+    app.library.queue_songs = vec![make_queue_song("song_1", "T", "A", "Alb")].into();
     app.scrobble.tracked_song_id = Some("old_song".to_string());
 
     let _ = app.handle_playback_state_updated(make_playback_update()); // song_id = "song_1"
@@ -1693,7 +1693,7 @@ fn toggle_play_does_not_show_playing_when_cold_start_cannot_start() {
     // Cold start: nothing loaded, but a queue exists so we pass the empty guard.
     app.playback.playing = false;
     app.playback.paused = false;
-    app.library.queue_songs = vec![make_queue_song("q1", "T", "A", "Al")];
+    app.library.queue_songs = vec![make_queue_song("q1", "T", "A", "Al")].into();
 
     let _ = app.handle_toggle_play();
 

@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- Queue Layout, a new Queue toolbar button and Interface setting, can show the queue as a freely scrolling list instead of slots.
+- Its Albums layout groups the queue under album headers; click, right-click or drag a header to act on the whole album.
+
 ### Changed
 
 ### Fixed

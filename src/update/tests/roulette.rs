@@ -241,7 +241,8 @@ fn roulette_start_on_queue_preserves_active_playlist_info() {
         make_queue_song("s2", "Two", "Artist", "Album"),
         make_queue_song("s3", "Three", "Artist", "Album"),
         make_queue_song("s4", "Four", "Artist", "Album"),
-    ];
+    ]
+    .into();
     app.active_playlist_info = Some(ActivePlaylistContext::minimal(
         "pl_42".to_string(),
         "Sunday Set".to_string(),

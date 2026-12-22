@@ -426,6 +426,73 @@ fn identity_chrome(room: ToolbarRoom, smart: bool) -> f32 {
     PLAYLIST_COVER_INSET + cover_size + name_gap + smart_w + far_side + 1.0
 }
 
+/// Wrap a row, or an album's header, in the queue's menu of `entries`, which
+/// sends `act`'s message for the one picked.
+fn queue_menu<'a>(
+    base: Element<'a, QueueMessage>,
+    entries: Vec<QueueContextEntry>,
+    cm_id: crate::app_message::ContextMenuId,
+    open_menu: Option<&OpenMenu>,
+    act: impl Fn(QueueContextEntry) -> QueueMessage + Clone + 'a,
+) -> Element<'a, QueueMessage> {
+    use crate::widgets::context_menu::{context_menu, menu_button, menu_separator};
+
+    let (cm_open, cm_position) = crate::widgets::context_menu::open_state_for(open_menu, &cm_id);
+    context_menu(
+        base,
+        entries,
+        move |entry, length| match entry {
+            QueueContextEntry::Play => menu_button(
+                Some("assets/icons/circle-play.svg"),
+                "Play",
+                act(QueueContextEntry::Play),
+            ),
+            QueueContextEntry::PlayNext => menu_button(
+                Some("assets/icons/list-end.svg"),
+                "Play Next",
+                act(QueueContextEntry::PlayNext),
+            ),
+            QueueContextEntry::RemoveFromQueue => menu_button(
+                Some("assets/icons/trash-2.svg"),
+                "Remove from Queue",
+                act(QueueContextEntry::RemoveFromQueue),
+            ),
+            QueueContextEntry::RemoveDuplicates => menu_button(
+                Some("assets/icons/squares-unite.svg"),
+                "Remove Duplicates",
+                act(QueueContextEntry::RemoveDuplicates),
+            ),
+            QueueContextEntry::Separator => menu_separator(),
+            QueueContextEntry::SaveAsPlaylist => menu_button(
+                Some("assets/icons/list-music.svg"),
+                "Save Queue as Playlist",
+                act(QueueContextEntry::SaveAsPlaylist),
+            ),
+            QueueContextEntry::OpenBrowsingPanel => menu_button(
+                Some("assets/icons/panel-right-open.svg"),
+                "Library Browser",
+                act(QueueContextEntry::OpenBrowsingPanel),
+            ),
+            QueueContextEntry::Library(entry) => {
+                let act = act.clone();
+                crate::widgets::context_menu::library_entry_view(entry, length, move |entry| {
+                    act(QueueContextEntry::Library(entry))
+                })
+            }
+        },
+        cm_open,
+        cm_position,
+        move |position| match position {
+            Some(p) => QueueMessage::SetOpenMenu(Some(crate::app_message::OpenMenu::Context {
+                id: cm_id.clone(),
+                position: p,
+            })),
+            None => QueueMessage::SetOpenMenu(None),
+        },
+    )
+    .boxed()
+}
+
 impl QueuePage {
     /// Where the toolbar offers the playlist's and the server's commands.
     fn places(data: &QueueToolbarData<'_>) -> CommandPlaces {
@@ -489,6 +556,10 @@ impl QueuePage {
                     QueueMessage::FocusCurrentPlaying(entry_id, true),
                 ));
             }
+            btns.push(HeaderButton::QueueLayout(
+                data.layout,
+                QueueMessage::SetLayout(data.layout.next()),
+            ));
             // Trawl door for mouse users — the anchor is the feature's mark.
             btns.push(HeaderButton::Trawl(QueueMessage::OpenTrawl));
             // Server queue sync (OpenSubsonic indexBasedQueue): one neutral
@@ -1103,87 +1174,23 @@ impl QueuePage {
                 SongRowLink::Genre(name) => QueueMessage::NavigateAndExpandGenre(name),
             }),
             move |slot_button, item_idx| {
-                // Wrap in the queue's row context menu (`queue_row_entries`).
-                use crate::widgets::context_menu::{context_menu, menu_button, menu_separator};
-                let entries = super::queue_row_entries();
-
-                let cm_id = crate::app_message::ContextMenuId::QueueRow(item_idx);
-                let (cm_open, cm_position) =
-                    crate::widgets::context_menu::open_state_for(overlay_open_menu, &cm_id);
-                context_menu(
+                queue_menu(
                     slot_button,
-                    entries,
-                    move |entry, length| match entry {
-                        QueueContextEntry::Play => menu_button(
-                            Some("assets/icons/circle-play.svg"),
-                            "Play",
-                            QueueMessage::ContextMenuAction(item_idx, QueueContextEntry::Play),
-                        ),
-                        QueueContextEntry::PlayNext => menu_button(
-                            Some("assets/icons/list-end.svg"),
-                            "Play Next",
-                            QueueMessage::ContextMenuAction(item_idx, QueueContextEntry::PlayNext),
-                        ),
-                        QueueContextEntry::RemoveFromQueue => menu_button(
-                            Some("assets/icons/trash-2.svg"),
-                            "Remove from Queue",
-                            QueueMessage::ContextMenuAction(
-                                item_idx,
-                                QueueContextEntry::RemoveFromQueue,
-                            ),
-                        ),
-                        QueueContextEntry::RemoveDuplicates => menu_button(
-                            Some("assets/icons/squares-unite.svg"),
-                            "Remove Duplicates",
-                            QueueMessage::ContextMenuAction(
-                                item_idx,
-                                QueueContextEntry::RemoveDuplicates,
-                            ),
-                        ),
-                        QueueContextEntry::Separator => menu_separator(),
-                        QueueContextEntry::SaveAsPlaylist => menu_button(
-                            Some("assets/icons/list-music.svg"),
-                            "Save Queue as Playlist",
-                            QueueMessage::ContextMenuAction(
-                                item_idx,
-                                QueueContextEntry::SaveAsPlaylist,
-                            ),
-                        ),
-                        QueueContextEntry::OpenBrowsingPanel => menu_button(
-                            Some("assets/icons/panel-right-open.svg"),
-                            "Library Browser",
-                            QueueMessage::ContextMenuAction(
-                                item_idx,
-                                QueueContextEntry::OpenBrowsingPanel,
-                            ),
-                        ),
-                        QueueContextEntry::Library(entry) => {
-                            crate::widgets::context_menu::library_entry_view(
-                                entry,
-                                length,
-                                move |entry| {
-                                    QueueMessage::ContextMenuAction(
-                                        item_idx,
-                                        QueueContextEntry::Library(entry),
-                                    )
-                                },
-                            )
-                        }
-                    },
-                    cm_open,
-                    cm_position,
-                    move |position| match position {
-                        Some(p) => {
-                            QueueMessage::SetOpenMenu(Some(crate::app_message::OpenMenu::Context {
-                                id: cm_id.clone(),
-                                position: p,
-                            }))
-                        }
-                        None => QueueMessage::SetOpenMenu(None),
-                    },
+                    super::queue_row_entries(),
+                    crate::app_message::ContextMenuId::QueueRow(item_idx),
+                    overlay_open_menu,
+                    move |entry| QueueMessage::ContextMenuAction(item_idx, entry),
                 )
-                .boxed()
             },
+            Some(Box::new(move |header, rows: std::ops::Range<usize>| {
+                queue_menu(
+                    header,
+                    super::queue_album_entries(),
+                    crate::app_message::ContextMenuId::QueueAlbum(rows.start),
+                    overlay_open_menu,
+                    move |entry| QueueMessage::AlbumMenuAction(rows.clone(), entry),
+                )
+            })),
         );
 
         // Get large artwork: prioritize currently playing song, fall back

@@ -14,13 +14,13 @@ use crate::{
             CollapsedAppearance, CoverCardPosition, CoverCardSurface, CoverPaneFit, CrossfadeCurve,
             EnterBehavior, FadeOnSkip, IconSet, LibraryPageSize, LyricsAlignment,
             LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight, NavDisplayMode,
-            NavLayout, NormalizationLevel, OverCoverStyle, PlayerBarStyle, RatingReminderTrigger,
-            RoundedMode, ScrollbarVisibility, SeekbarStyle, SkipLowRated, SlotRowHeight,
-            SongChangeNotification, StreamFormat, StreamMaxBitrate, StripClickAction,
-            TheaterControls, ToolbarStyle, TrackArtwork, TrackInfoDisplay, VerboseConfig,
-            VisualizationMode, VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
-            deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
-            deserialize_verbose_config_with_bool_compat,
+            NavLayout, NormalizationLevel, OverCoverStyle, PlayerBarStyle, QueueLayout,
+            RatingReminderTrigger, RoundedMode, ScrollbarVisibility, SeekbarStyle, SkipLowRated,
+            SlotRowHeight, SongChangeNotification, StreamFormat, StreamMaxBitrate,
+            StripClickAction, TheaterControls, ToolbarStyle, TrackArtwork, TrackInfoDisplay,
+            VerboseConfig, VisualizationMode, VolumeNormalizationMode,
+            deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
+            deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
         },
         view_columns::ViewColumns,
     },
@@ -146,6 +146,8 @@ pub struct TomlSettings {
     /// -> `TomlSettings::default()`, the anchor the sparse-strip round-trip is
     /// pinned against.
     pub scrollbar_visibility: ScrollbarVisibility,
+    /// How the Queue lays its rows out (default `Slots`).
+    pub queue_layout: QueueLayout,
     /// Which icon family the UI renders (default `Phosphor`). Missing keys fill
     /// from the container `#[serde(default)]` -> `TomlSettings::default()`.
     pub icon_set: IconSet,
@@ -515,6 +517,7 @@ impl Default for TomlSettings {
             dynamic_accent: false,
             dynamic_visualizer: false,
             scrollbar_visibility: ScrollbarVisibility::default(),
+            queue_layout: QueueLayout::default(),
             icon_set: IconSet::default(),
             nav_tab_order: Vec::new(),
             nav_hidden_items: Vec::new(),

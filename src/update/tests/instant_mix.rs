@@ -41,7 +41,7 @@ fn mix_songs(n: usize) -> Vec<nokkvi_data::types::song::Song> {
 fn play_queue_song(app: &mut Nokkvi, id: &str, title: &str) {
     let row = make_queue_song(id, title, "Artist", "Album");
     app.queue_current.entry_id = Some(row.entry_id);
-    app.library.queue_songs = vec![row];
+    app.library.queue_songs = vec![row].into();
     app.playback.playing = true;
     app.playback.paused = false;
     app.active_playback = ActivePlayback::Queue;

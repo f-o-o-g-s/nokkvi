@@ -203,6 +203,7 @@ impl Nokkvi {
                 Some(OpenMenu::QueueSync { trigger_bounds }) => Some(*trigger_bounds),
                 _ => None,
             },
+            layout: self.settings.queue_layout,
         }
     }
 

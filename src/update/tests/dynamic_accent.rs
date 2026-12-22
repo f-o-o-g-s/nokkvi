@@ -59,7 +59,8 @@ fn accent_app() -> (Nokkvi, iced::advanced::image::Id) {
     app.library.queue_songs = vec![
         make_queue_song("s1", "T", "A", "Al"),
         make_queue_song("s2", "T2", "A", "Al2"),
-    ];
+    ]
+    .into();
     app.scrobble.tracked_song_id = Some("s1".to_string());
     let handle = Handle::from_bytes(png_of([200, 30, 30]));
     let id = handle.id();

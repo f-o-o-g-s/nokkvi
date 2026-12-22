@@ -76,6 +76,8 @@ pub(crate) mod default_playlist_picker;
 pub(crate) mod eq_modal;
 pub(crate) mod hamburger_menu;
 pub(crate) mod info_modal;
+pub(crate) mod list_layout;
+pub(crate) mod list_view;
 pub(crate) mod progress_bar;
 pub(crate) mod slot_list_view;
 pub(crate) mod text_input_dialog;

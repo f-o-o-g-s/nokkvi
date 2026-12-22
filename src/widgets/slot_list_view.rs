@@ -1,4 +1,6 @@
-use std::time::Instant;
+use std::{ops::Range, sync::Arc, time::Instant};
+
+use super::list_layout::{ListLayout, ListMetrics, ListRow, ListViewport};
 
 /// Identifies the slot under the cursor in a slot list.
 ///
@@ -36,6 +38,56 @@ impl HoveredSlot {
             HoveredSlot::Item { slot_index, .. } | HoveredSlot::Empty { slot_index, .. } => {
                 slot_index
             }
+        }
+    }
+}
+
+/// What a list layout was built from: it is current while these are.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListSource {
+    /// The rows' revision (`QueueRows::revision`).
+    pub revision: u64,
+    /// The search that picked the rows shown.
+    pub search: String,
+    pub metrics: ListMetrics,
+    pub grouped: bool,
+}
+
+/// A scroll owed to a row. Handlers name the row while the layout may still
+/// be the one from before their change, so it is paid once the layout is
+/// current ([`SlotListView::show_list`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListReveal {
+    /// The cursor stepped here: scroll just enough to show it.
+    Step(usize),
+    /// Jumped here (the playing song, a found row): stay put when it already
+    /// shows, else bring it to the middle.
+    Jump(usize),
+}
+
+/// A slot list shown as a list instead: rows of their own heights, scrolled
+/// by the pixel (the Queue's List and Albums layouts).
+#[derive(Debug, Clone)]
+pub struct ListMode {
+    viewport: ListViewport,
+    source: ListSource,
+    reveal: Option<ListReveal>,
+}
+
+impl ListMode {
+    pub fn viewport(&self) -> &ListViewport {
+        &self.viewport
+    }
+
+    fn pay_reveal(&mut self) {
+        match self.reveal.take() {
+            Some(ListReveal::Step(item)) => {
+                self.viewport.reveal(item);
+            }
+            Some(ListReveal::Jump(item)) if !self.viewport.shows(item) => {
+                self.viewport.center_on(item);
+            }
+            Some(ListReveal::Jump(_)) | None => {}
         }
     }
 }
@@ -88,6 +140,12 @@ pub struct SlotListView {
     /// slot's bounds (chrome, gap, different pane). Read by the cross-pane
     /// drag handlers in lieu of cursor-Y → slot chrome math.
     pub hovered_slot: Option<HoveredSlot>,
+    /// `Some` while the rows show as a list instead of slots. The cursor stays
+    /// `selected_offset`, else `viewport_offset`, as in the slots, but it no
+    /// longer says where the view is scrolled: the wheel moves one and the
+    /// keys the other. A "slot index" is then the position among the rows on
+    /// screen, headers included.
+    list: Option<ListMode>,
 }
 
 /// The transient scrollbar's opacity at `now`, from the last scroll
@@ -123,7 +181,118 @@ impl SlotListView {
             selected_indices: std::collections::BTreeSet::new(),
             anchor_index: None,
             hovered_slot: None,
+            list: None,
         }
+    }
+
+    /// The list the rows show as, `None` while they show as slots.
+    pub fn list(&self) -> Option<&ListMode> {
+        self.list.as_ref()
+    }
+
+    /// Whether the list on record was built from `source`.
+    pub fn list_is_current(&self, source: &ListSource) -> bool {
+        self.list
+            .as_ref()
+            .is_some_and(|list| list.source == *source)
+    }
+
+    /// Show the rows as a list in a window `height` tall, with `layout` when
+    /// the one on record is not current. Coming from the slots, the focused
+    /// row is what shows. Any scroll owed to a row is paid here.
+    pub fn show_list(&mut self, height: f32, layout: Option<(ListSource, ListLayout)>) {
+        if let Some((source, layout)) = layout {
+            let layout = Arc::new(layout);
+            if let Some(list) = &mut self.list {
+                list.viewport.set_layout(layout);
+                list.source = source;
+            } else {
+                self.list = Some(ListMode {
+                    viewport: ListViewport::new(layout, height),
+                    source,
+                    reveal: Some(ListReveal::Jump(
+                        self.selected_offset.unwrap_or(self.viewport_offset),
+                    )),
+                });
+            }
+        }
+        if let Some(list) = &mut self.list {
+            list.viewport.set_height(height);
+            list.pay_reveal();
+        }
+    }
+
+    /// Show the rows as slots again, around the focused row.
+    pub fn show_slots(&mut self) {
+        if self.list.take().is_some()
+            && let Some(cursor) = self.selected_offset
+        {
+            self.viewport_offset = cursor;
+        }
+    }
+
+    /// Scroll the list by `pixels` (down is positive), leaving the cursor
+    /// where it is. Whether it moved; never in the slots.
+    pub fn scroll_list_by(&mut self, pixels: f32) -> bool {
+        self.list
+            .as_mut()
+            .is_some_and(|list| list.viewport.scroll_by(pixels))
+    }
+
+    /// Scroll the list to a share of its length (the scrollbar).
+    pub fn seek_list(&mut self, fraction: f32) -> bool {
+        self.list
+            .as_mut()
+            .is_some_and(|list| list.viewport.seek(fraction))
+    }
+
+    fn reveal(&mut self, reveal: ListReveal) {
+        if let Some(list) = &mut self.list {
+            list.reveal = Some(reveal);
+        }
+    }
+
+    /// Whether `item` is on screen (in slots: in one of them).
+    pub fn shows_item(&self, item: usize, total_items: usize) -> bool {
+        match &self.list {
+            Some(list) => list.viewport.visible_items().contains(&item),
+            None => (0..self.slot_count)
+                .any(|slot| self.slot_to_item_index(slot, total_items) == Some(item)),
+        }
+    }
+
+    /// The items a drag that starts on `slot_index` picks up: a row's own, or
+    /// its whole album's on a header.
+    pub fn items_at_slot(&self, slot_index: usize, total_items: usize) -> Option<Range<usize>> {
+        let Some(list) = &self.list else {
+            let item = self.slot_to_item_index(slot_index, total_items)?;
+            return Some(item..item + 1);
+        };
+        let layout = list.viewport.layout();
+        let items = match layout.rows().get(Self::list_row(list, slot_index))? {
+            ListRow::Header(group) => layout.groups()[*group].items.clone(),
+            ListRow::Disc { item, .. } | ListRow::Song(item) => *item..item + 1,
+        };
+        (items.end <= total_items).then_some(items)
+    }
+
+    fn list_row(list: &ListMode, slot_index: usize) -> usize {
+        list.viewport.visible_rows().start + slot_index
+    }
+
+    /// Step the list's cursor by one row, from wherever it is, and bring it
+    /// into view.
+    fn step_list_cursor(&mut self, down: bool, total_items: usize) {
+        let from = self
+            .get_effective_center_index(total_items)
+            .unwrap_or(total_items - 1);
+        let to = if down {
+            (from + 1).min(total_items - 1)
+        } else {
+            from.saturating_sub(1)
+        };
+        self.set_offset(to, total_items);
+        self.reveal(ListReveal::Step(to));
     }
 
     /// Trigger a timed press animation on the center slot.
@@ -237,6 +406,11 @@ impl SlotListView {
     /// `allow_end = false` so the drag handler uses exactly the same slot→item
     /// mapping as rendering (rejecting `target >= total_items`).
     pub fn slot_to_item_index(&self, slot_index: usize, total_items: usize) -> Option<usize> {
+        if self.list.is_some() {
+            return self
+                .items_at_slot(slot_index, total_items)
+                .map(|items| items.start);
+        }
         self.slot_to_item(
             slot_index,
             total_items,
@@ -258,6 +432,10 @@ impl SlotListView {
         slot_index: usize,
         total_items: usize,
     ) -> Option<usize> {
+        if let Some(list) = &self.list {
+            let row = Self::list_row(list, slot_index);
+            return Some(list.viewport.layout().item_at_row(row).min(total_items));
+        }
         self.slot_to_item(
             slot_index,
             total_items,
@@ -283,6 +461,10 @@ impl SlotListView {
     /// adjacent rows instead of staying frozen on the pinned target.
     pub fn move_up(&mut self, total_items: usize) {
         if total_items == 0 {
+            return;
+        }
+        if self.list.is_some() {
+            self.step_list_cursor(false, total_items);
             return;
         }
         if self.selected_offset_pinned {
@@ -318,6 +500,10 @@ impl SlotListView {
         if total_items == 0 {
             return;
         }
+        if self.list.is_some() {
+            self.step_list_cursor(true, total_items);
+            return;
+        }
         if self.selected_offset_pinned {
             let max_idx = total_items - 1;
             self.viewport_offset = (self.viewport_offset + 1).min(max_idx);
@@ -351,6 +537,7 @@ impl SlotListView {
                 self.anchor_index = None;
             }
             self.selected_offset_pinned = false;
+            self.reveal(ListReveal::Jump(offset));
         }
     }
 
@@ -477,7 +664,15 @@ impl SlotListView {
     ///
     /// This is the canonical definition of "what's near the viewport" —
     /// callers should not duplicate this logic.
-    pub fn prefetch_indices(&self, total_items: usize) -> impl Iterator<Item = usize> {
+    ///
+    /// A list keeps its own scroll position: the window is what shows there,
+    /// and as much again on either side.
+    pub fn prefetch_indices(&self, total_items: usize) -> Range<usize> {
+        if let Some(list) = &self.list {
+            let shown = list.viewport.visible_items();
+            let buffer = shown.len();
+            return shown.start.saturating_sub(buffer)..(shown.end + buffer).min(total_items);
+        }
         let radius = (self.slot_count as i32) + Self::MIN_PREFETCH_BUFFER;
         self.indices_to_prefetch(total_items, radius)
     }
@@ -490,22 +685,10 @@ impl SlotListView {
     /// # Arguments
     /// * `total_items` - Total number of items in the list
     /// * `radius` - Number of items on each side of center to include
-    pub fn indices_to_prefetch(
-        &self,
-        total_items: usize,
-        radius: i32,
-    ) -> impl Iterator<Item = usize> {
-        let center = self.viewport_offset as i32;
-        let max = total_items as i32;
-
-        (-radius..=radius).filter_map(move |offset| {
-            let idx = center + offset;
-            if max == 0 || idx < 0 || idx >= max {
-                None
-            } else {
-                Some(idx as usize)
-            }
-        })
+    pub fn indices_to_prefetch(&self, total_items: usize, radius: i32) -> Range<usize> {
+        let radius = radius.max(0) as usize;
+        let center = self.viewport_offset;
+        center.saturating_sub(radius)..(center + radius + 1).min(total_items)
     }
 }
 

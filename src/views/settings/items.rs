@@ -635,6 +635,7 @@ mod tests {
                 "general.lock_pane_sizes",
                 "general.slot_row_height",
                 "general.slot_text_links",
+                "general.queue_layout",
                 "general.scrollbar_visibility",
                 "general.toolbar_style",
                 "general.player_bar_style",

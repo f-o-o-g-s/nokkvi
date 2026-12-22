@@ -1,8 +1,8 @@
 //! Interface tab setting entries — navigation, lists, player bar, font, and
 //! metadata strip.
 //!
-//! 31 rows come from `define_settings!` via `build_interface_tab_settings_items`
-//! (5 Navigation, One Strip among them + 7 Slot List + 3 Player Bar + 2 Font & Icons (`ui_scale`
+//! 32 rows come from `define_settings!` via `build_interface_tab_settings_items`
+//! (5 Navigation, One Strip among them + 8 Slot List + 3 Player Bar + 2 Font & Icons (`ui_scale`
 //! slider, `icon_set`) +
 //! 5 Metadata Strip + 6 Artwork Column: mode dropdown, `artwork_cover`
 //! dropdown, `cover_pane_fit` dropdown, `cover_extend_edges` toggle,
@@ -182,6 +182,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         },
         macro_rows.take("general.slot_row_height"),
         macro_rows.take("general.slot_text_links"),
+        macro_rows.take("general.queue_layout"),
         macro_rows.take("general.scrollbar_visibility"),
         macro_rows.take("general.toolbar_style"),
         // --- Player Bar ---

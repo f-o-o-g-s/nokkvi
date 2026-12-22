@@ -18,9 +18,10 @@ use crate::{
             ARTWORK_VERTICAL_HEIGHT_PCT_MIN, AUTOHIDE_TOOLBAR_HEIGHT_MAX,
             AUTOHIDE_TOOLBAR_HEIGHT_MIN, ArtworkColumnMode, ArtworkCover, ArtworkStretchFit,
             CollapsedAppearance, CoverCardPosition, CoverCardSurface, CoverPaneFit, IconSet,
-            NavDisplayMode, NavLayout, OverCoverStyle, PlayerBarStyle, ScrollbarVisibility,
-            SeekbarStyle, SlotRowHeight, StripClickAction, StripSeparator, TheaterControls,
-            ToolbarStyle, TrackInfoDisplay, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_SLIDER_STEP,
+            NavDisplayMode, NavLayout, OverCoverStyle, PlayerBarStyle, QueueLayout,
+            ScrollbarVisibility, SeekbarStyle, SlotRowHeight, StripClickAction, StripSeparator,
+            TheaterControls, ToolbarStyle, TrackInfoDisplay, UI_SCALE_MAX, UI_SCALE_MIN,
+            UI_SCALE_SLIDER_STEP,
         },
         setting_def::Tab,
         settings_data::InterfaceSettingsData,
@@ -319,6 +320,25 @@ define_settings! {
                 ),
                 options: ScrollbarVisibility::LABELS,
                 read_field: |d| d.scrollbar_visibility.as_ref(),
+            },
+        },
+        QueueLayoutSetting {
+            key: "general.queue_layout",
+            value_type: Enum,
+            setter: |mgr, v: String| mgr.set_queue_layout(QueueLayout::from_label(&v)),
+            toml_apply: |ts, p| p.queue_layout = ts.queue_layout,
+            read: |src, out| out.queue_layout = src.queue_layout,
+            write: |ps, ts| ts.queue_layout = ps.queue_layout,
+            ui_meta: {
+                label: "Queue Layout",
+                category: "Slot List",
+                subtitle: Some(
+                    "Slots: rows that fill the height, one step at a time · \
+                     List: rows at your Row Height that scroll freely · \
+                     Albums: the list, with each album's songs under a header",
+                ),
+                options: QueueLayout::LABELS,
+                read_field: |d| d.queue_layout.as_ref(),
             },
         },
         IconSetSetting {
@@ -1028,6 +1048,7 @@ mod tests {
             nav_one_strip: true,
             nav_menu_at_end: false,
             scrollbar_visibility: "Always".into(),
+            queue_layout: "Slots".into(),
             icon_set: "Phosphor".into(),
             font_family: "".into(),
             strip_show_title: true,
@@ -1069,10 +1090,10 @@ mod tests {
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_forty_one_rows() {
+    fn build_interface_tab_settings_items_emits_forty_two_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 41);
+        assert_eq!(entries.len(), 42);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1364,6 +1385,7 @@ mod tests {
         assert!(keys.contains(&"general.autohide_toolbar_grip"));
         assert!(keys.contains(&"general.autohide_collapsed_appearance"));
         assert!(keys.contains(&"general.scrollbar_visibility"));
+        assert!(keys.contains(&"general.queue_layout"));
         assert!(keys.contains(&"general.icon_set"));
         assert!(keys.contains(&"general.seekbar_style"));
         assert!(keys.contains(&"general.mini_player_seekbar_style"));
@@ -1383,7 +1405,7 @@ mod tests {
         assert!(keys.contains(&"general.player_bar_card_rating"));
         assert!(keys.contains(&"general.player_bar_over_cover_auto_hide"));
         assert!(keys.contains(&"general.ui_scale"));
-        assert_eq!(keys.len(), 53);
+        assert_eq!(keys.len(), 54);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated

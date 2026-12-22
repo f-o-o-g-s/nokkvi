@@ -1397,8 +1397,8 @@ fn a_press_settles_which_search_holds_the_keyboard() {
 /// reserve counts that many cells, and it decides where the tabs give up
 /// their labels. Every view's own `toolbar_config` is counted, in the state
 /// that shows the most (a song playing, the server queue synced, the default
-/// playlist's pin, no playlist name holding the queue's commands), so a
-/// seventh button on any view fails here until the reserve holds it.
+/// playlist's pin, no playlist name holding the queue's commands), so an
+/// eighth button on any view fails here until the reserve holds it.
 #[test]
 fn line_tool_cells_is_the_most_buttons_any_toolbar_has() {
     use crate::widgets::view_header::{LINE_TOOL_CELLS, ToolbarRoom};

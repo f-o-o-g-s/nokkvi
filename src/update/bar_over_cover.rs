@@ -882,6 +882,7 @@ impl Nokkvi {
                 | ContextMenuId::NavPaneItem(_)
                 | ContextMenuId::LibraryRow { .. }
                 | ContextMenuId::QueueRow(_)
+                | ContextMenuId::QueueAlbum(_)
                 | ContextMenuId::EditorRow(_)
                 | ContextMenuId::RadioRow(_)
                 | ContextMenuId::SimilarRow(_)

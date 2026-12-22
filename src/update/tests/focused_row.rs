@@ -139,7 +139,7 @@ fn get_info_opens_the_highlighted_song() {
 fn app_on_queue() -> Nokkvi {
     let mut app = test_app();
     app.current_view = View::Queue;
-    app.library.queue_songs = queue_songs();
+    app.library.queue_songs = queue_songs().into();
     app
 }
 
@@ -274,7 +274,7 @@ fn play_cold_start_takes_the_highlighted_row_of_the_searched_queue() {
 fn a_queue_reload_keeps_the_highlight_on_its_song() {
     let mut app = app_on_queue();
     let (clicked, _) = click_queue_off_centre(&mut app);
-    let mut reloaded = app.library.queue_songs.clone();
+    let mut reloaded = Vec::clone(&app.library.queue_songs);
     reloaded.remove(0);
     let _ = app.handle_queue_loaded(Ok(reloaded));
 
@@ -292,7 +292,7 @@ fn a_queue_reload_keeps_the_highlight_on_its_song() {
 fn a_queue_reload_without_the_highlighted_song_drops_the_highlight() {
     let mut app = app_on_queue();
     let (clicked, _) = click_queue_off_centre(&mut app);
-    let mut reloaded = app.library.queue_songs.clone();
+    let mut reloaded = Vec::clone(&app.library.queue_songs);
     reloaded.remove(clicked);
     let _ = app.handle_queue_loaded(Ok(reloaded));
 

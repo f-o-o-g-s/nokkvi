@@ -112,6 +112,8 @@ pub(crate) struct DragColumn<'a, Message, Theme = iced::Theme, Renderer = iced::
     height: Length,
     children: Vec<Element<'a, Message, Theme, Renderer>>,
     on_drag: Option<Box<dyn Fn(DragEvent) -> Message + 'a>>,
+    /// `Some(y)`: a scrolled window. See [`Self::scrolled`].
+    first_y: Option<f32>,
 }
 
 impl<'a, Message, Theme, Renderer> DragColumn<'a, Message, Theme, Renderer>
@@ -140,6 +142,7 @@ where
             height: Length::Shrink,
             children,
             on_drag: None,
+            first_y: None,
         }
     }
 
@@ -168,6 +171,25 @@ where
         children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
     ) -> Self {
         children.into_iter().fold(self, Self::push)
+    }
+
+    /// Lay the children out from `first_y` down, each at its own height, in a
+    /// window that clips them: a list scrolled partway into its first row. A
+    /// plain column would instead squeeze the last row into what room is left.
+    /// Every child must have a fixed height.
+    pub(crate) fn scrolled(mut self, first_y: f32) -> Self {
+        self.first_y = Some(first_y);
+        self
+    }
+
+    /// The cursor as the children see it: a scrolled child can reach past the
+    /// window, where it must not answer.
+    fn child_cursor(&self, cursor: mouse::Cursor, bounds: Rectangle) -> mouse::Cursor {
+        if self.first_y.is_some() && !cursor.is_over(bounds) {
+            mouse::Cursor::Unavailable
+        } else {
+            cursor
+        }
     }
 
     /// Set the callback for drag events. When `None`, the widget acts as a normal column.
@@ -275,6 +297,19 @@ where
     }
 
     fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) {
+        if let Some(first_y) = self.first_y {
+            let size = limits.resolve(self.width, self.height, Size::ZERO);
+            let mut y = first_y;
+            for (child, tree) in self.children.iter_mut().zip(&mut tree.children) {
+                let room = layout::Limits::new(Size::ZERO, Size::new(size.width, f32::MAX));
+                child.layout(tree, renderer, &room);
+                tree.translation = Vector::new(0.0, y);
+                y += tree.size.height;
+            }
+            tree.size = size;
+            return;
+        }
+
         let state = tree.state.downcast_mut::<State>();
 
         tree.size = layout::flex::resolve(
@@ -444,6 +479,7 @@ where
         }
 
         // Forward events to children (normal column behavior)
+        let cursor = self.child_cursor(cursor, layout.bounds());
         self.children
             .iter_mut()
             .zip(layout.iter_mut(&mut tree.children))
@@ -469,6 +505,7 @@ where
             }
         }
 
+        let cursor = self.child_cursor(cursor, layout.bounds());
         self.children
             .iter()
             .zip(layout.iter(&tree.children))
@@ -500,8 +537,17 @@ where
         // by the drop-indicator line (`slot_list_view_with_drag`'s
         // `drop_indicator_slot`, fed by the live `DragEvent::Dragged.target_slot`).
         // So the widget never translates a child, and nothing cycles.
-        for (child, (layout, state)) in self.children.iter().zip(layout.iter(&tree.children)) {
-            child.draw(state, renderer, theme, defaults, layout, cursor, viewport);
+        let bounds = layout.bounds();
+        let cursor = self.child_cursor(cursor, bounds);
+        let draw = |renderer: &mut Renderer, viewport: &Rectangle| {
+            for (child, (layout, state)) in self.children.iter().zip(layout.iter(&tree.children)) {
+                child.draw(state, renderer, theme, defaults, layout, cursor, viewport);
+            }
+        };
+        if self.first_y.is_none() {
+            draw(renderer, viewport);
+        } else if let Some(window) = bounds.intersection(viewport) {
+            renderer.with_layer(window, |renderer| draw(renderer, &window));
         }
     }
 

@@ -162,7 +162,7 @@ fn a_playlist_rating_and_its_revert_set_the_row() {
 #[test]
 fn a_playlist_star_leaves_songs_alone() {
     let mut app = playlists_app(1, true);
-    app.library.queue_songs = vec![make_queue_song("p0", "Song", "Artist", "Album")];
+    app.library.queue_songs = vec![make_queue_song("p0", "Song", "Artist", "Album")].into();
     let _ = app.update(crate::Nokkvi::starred_flag_message(
         "p0".into(),
         ItemKind::Playlist,

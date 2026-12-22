@@ -29,7 +29,7 @@ fn app_with_a_queue_song() -> crate::Nokkvi {
     let mut app = test_app();
     let row = make_queue_song("q1", "Queued", "Queue Artist", "Album");
     app.queue_current.entry_id = Some(row.entry_id);
-    app.library.queue_songs = vec![row];
+    app.library.queue_songs = vec![row].into();
     app.scrobble.tracked_song_id = Some("q1".into());
     app.playback.title = "Queued".into();
     app.playback.artist = "Queue Artist".into();
@@ -317,7 +317,7 @@ fn centring_a_library_view_over_a_station_moves_nothing() {
     seed_albums(&mut app, albums_indexed(20));
     let mut row = make_queue_song("q1", "Queued", "Queue Artist", "Album");
     row.album_id = app.library.albums[9].id.clone();
-    app.library.queue_songs = vec![row];
+    app.library.queue_songs = vec![row].into();
     app.scrobble.tracked_song_id = Some("q1".into());
     app.active_playback = station(None, None);
 
@@ -334,7 +334,7 @@ fn artists_and_a_song_by_ar9() -> crate::Nokkvi {
     seed_artists(&mut app, artists_indexed(20));
     let mut row = make_queue_song("q1", "Queued", "Artist 9 & Guest", "Album");
     row.artist_id = "ar9".into();
-    app.library.queue_songs = vec![row];
+    app.library.queue_songs = vec![row].into();
     app.scrobble.tracked_song_id = Some("q1".into());
     app
 }

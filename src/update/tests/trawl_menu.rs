@@ -183,7 +183,8 @@ fn queue_menu_add_to_mix_seeds_the_crate() {
         "Nightcrawler",
         "Soudiere",
         "Trilogy",
-    )];
+    )]
+    .into();
 
     let _ = app.handle_queue(crate::views::QueueMessage::ContextMenuAction(
         0,

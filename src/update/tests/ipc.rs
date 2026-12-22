@@ -1611,7 +1611,8 @@ fn queue_push_with_capability_and_songs_dispatches() {
     app.library.queue_songs = vec![
         crate::test_helpers::make_queue_song("s1", "Song One", "Artist", "Album"),
         crate::test_helpers::make_queue_song("s2", "Song Two", "Artist", "Album"),
-    ];
+    ]
+    .into();
     let (incoming, rx) = make_incoming("queue-push");
 
     let dispatched = app.update(Message::Ipc(Box::new(incoming)));

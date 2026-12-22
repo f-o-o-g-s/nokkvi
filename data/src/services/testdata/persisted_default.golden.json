@@ -26,6 +26,7 @@
   "dynamic_visualizer": false,
   "slot_text_links": false,
   "scrollbar_visibility": "always",
+  "queue_layout": "slots",
   "icon_set": "phosphor",
   "nav_tab_order": [],
   "nav_hidden_items": [],

@@ -296,7 +296,7 @@ fn a_failure_for_the_play_before_leaves_the_new_plays_guard_up() {
 fn an_accepted_play_already_left_still_counts_locally() {
     let mut app = test_app();
     app.settings.rating_reminder_enabled = true;
-    app.library.queue_songs = vec![make_queue_song("a", "Title", "Artist", "Album")];
+    app.library.queue_songs = vec![make_queue_song("a", "Title", "Artist", "Album")].into();
     app.scrobble
         .reset_for_new_song(Some("a".to_string()), 0.0, 200);
     let play_before = app.scrobble.play.current();
@@ -778,7 +778,7 @@ fn scrobbled_song_reads_ids_from_the_loaded_row() {
     use crate::app_message::ScrobbledSong;
 
     let mut app = test_app();
-    app.library.queue_songs = vec![make_queue_song("q1", "One", "Artist", "Album")];
+    app.library.queue_songs = vec![make_queue_song("q1", "One", "Artist", "Album")].into();
     let mut song = make_song("s1", "Two", "Artist");
     song.album_id = Some("al-s1".into());
     song.artist_id = Some("ar-s1".into());
@@ -821,7 +821,7 @@ fn confirmed_scrobble_refreshes_the_lists_it_changed() {
     seed_artists(&mut app, vec![make_artist("ar0", "Artist 0")]);
     seed_songs(&mut app, vec![make_song("s0", "Song 0", "Artist")]);
     seed_genres(&mut app, vec![make_genre("g0", "Genre 0")]);
-    app.library.queue_songs = vec![make_queue_song("q1", "One", "Artist", "Album")];
+    app.library.queue_songs = vec![make_queue_song("q1", "One", "Artist", "Album")].into();
     app.scrobble.submission_in_flight = true;
 
     let scrobbled = app.scrobbled_song("q1".into());

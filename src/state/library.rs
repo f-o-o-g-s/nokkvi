@@ -59,7 +59,7 @@ pub struct LibraryData {
     pub playlists: nokkvi_data::types::paged_buffer::PagedBuffer<
         nokkvi_data::backend::playlists::PlaylistUIViewData,
     >,
-    pub queue_songs: Vec<nokkvi_data::backend::queue::QueueSongUIViewData>,
+    pub queue_songs: QueueRows,
     pub radio_stations: Vec<nokkvi_data::types::radio_station::RadioStation>,
     /// Target count during progressive queue loading (e.g., 12036 while
     /// loading). Read it through [`Self::queue_loading_total`].
@@ -117,6 +117,83 @@ pub struct LibraryCounts {
     pub songs: usize,
 }
 
+/// The queue's rows, with a number that changes whenever they may have: the
+/// list layouts cost a walk over every row to place, so they are rebuilt when
+/// [`Self::revision`] moves and not once per message. Any mutable access
+/// counts as a change, and each number is used once in the program's life, so
+/// a replaced queue never passes for the old one.
+#[derive(Debug, Clone, Default)]
+pub struct QueueRows {
+    rows: Vec<nokkvi_data::backend::queue::QueueSongUIViewData>,
+    revision: u64,
+}
+
+impl QueueRows {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn next_revision() -> u64 {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
+}
+
+impl From<Vec<nokkvi_data::backend::queue::QueueSongUIViewData>> for QueueRows {
+    fn from(rows: Vec<nokkvi_data::backend::queue::QueueSongUIViewData>) -> Self {
+        Self {
+            rows,
+            revision: Self::next_revision(),
+        }
+    }
+}
+
+impl FromIterator<nokkvi_data::backend::queue::QueueSongUIViewData> for QueueRows {
+    fn from_iter<I>(rows: I) -> Self
+    where
+        I: IntoIterator<Item = nokkvi_data::backend::queue::QueueSongUIViewData>,
+    {
+        rows.into_iter().collect::<Vec<_>>().into()
+    }
+}
+
+impl crate::widgets::slot_list::SlotRows<nokkvi_data::backend::queue::QueueSongUIViewData>
+    for QueueRows
+{
+    fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn row(&self, index: usize) -> Option<&nokkvi_data::backend::queue::QueueSongUIViewData> {
+        self.rows.get(index)
+    }
+}
+
+impl std::ops::Deref for QueueRows {
+    type Target = Vec<nokkvi_data::backend::queue::QueueSongUIViewData>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.rows
+    }
+}
+
+impl<'a> IntoIterator for &'a QueueRows {
+    type Item = &'a nokkvi_data::backend::queue::QueueSongUIViewData;
+    type IntoIter = std::slice::Iter<'a, nokkvi_data::backend::queue::QueueSongUIViewData>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.rows.iter()
+    }
+}
+
+impl std::ops::DerefMut for QueueRows {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.revision = Self::next_revision();
+        &mut self.rows
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,5 +219,18 @@ mod tests {
             "the chain's own clone sees the bump, so its next page is dropped"
         );
         assert_eq!(library.progressive_queue_generation.current(), chain + 1);
+    }
+
+    #[test]
+    fn queue_rows_change_their_revision_on_a_write_and_not_on_a_read() {
+        let song = || crate::test_helpers::make_queue_song("s1", "T", "A", "Al");
+        let mut rows = QueueRows::from(vec![song()]);
+        let loaded = rows.revision();
+        assert_eq!(rows.iter().count(), 1);
+        assert_eq!(rows.revision(), loaded);
+        rows.push(song());
+        let pushed = rows.revision();
+        assert_ne!(pushed, loaded);
+        assert_ne!(QueueRows::from(rows.to_vec()).revision(), pushed);
     }
 }

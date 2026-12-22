@@ -469,6 +469,13 @@ keyword_table! {
         "general.autohide_toolbar_height" => &["reveal zone", "strip height", "toolbar size"],
         "general.autohide_toolbar_grip" => &["handle", "grab bar", "pull tab", "toolbar grip"],
         "general.scrollbar_visibility" => &["scroll bar", "gutter", "handle", "thumb", "track"],
+        "general.queue_layout" => &[
+            "group by album",
+            "album headers",
+            "grouping",
+            "smooth scrolling",
+            "partial rows",
+        ],
         "general.icon_set" => &["phosphor", "lucide", "glyphs", "symbols", "iconography"],
         "general.ui_scale" => &[
             "zoom",

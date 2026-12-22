@@ -932,6 +932,14 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_queue_layout(
+        &mut self,
+        layout: crate::types::player_settings::QueueLayout,
+    ) -> Result<()> {
+        self.settings.player.queue_layout = layout;
+        self.save()
+    }
+
     pub fn set_icon_set(&mut self, set: crate::types::player_settings::IconSet) -> Result<()> {
         self.settings.player.icon_set = set;
         self.save()
@@ -2000,12 +2008,13 @@ mod sentinel_roundtrip_tests {
             dynamic_visualizer: true,              // default false
             slot_text_links: true,                 // default false
             scrollbar_visibility: crate::types::player_settings::ScrollbarVisibility::Hidden, // default Always
-            icon_set: crate::types::player_settings::IconSet::Lucide, // default Phosphor
-            nav_tab_order: vec!["radio".to_string(), "queue".to_string()], // default empty
+            queue_layout: crate::types::player_settings::QueueLayout::Albums, // default Slots
+            icon_set: crate::types::player_settings::IconSet::Lucide,         // default Phosphor
+            nav_tab_order: vec!["radio".to_string(), "queue".to_string()],    // default empty
             nav_hidden_items: vec!["genres".to_string(), "harbour".to_string()], // default empty
             player_bar_menu_modes: vec!["lyrics".to_string(), "sfx".to_string()], // default empty
-            player_bar_show_active_modes: true,                       // default false
-            player_bar_over_cover: true,                              // default false
+            player_bar_show_active_modes: true,                               // default false
+            player_bar_over_cover: true,                                      // default false
             player_bar_over_cover_style: crate::types::player_settings::OverCoverStyle::Bar, // default Card
             player_bar_card_surface: crate::types::player_settings::CoverCardSurface::Theme, // default Tinted
             player_bar_card_position: crate::types::player_settings::CoverCardPosition::Top, // default Bottom
@@ -2303,6 +2312,7 @@ mod sentinel_roundtrip_tests {
             ui_ps2.number_keys_follow_tab_order
         );
         assert_eq!(ui_ps1.scrollbar_visibility, ui_ps2.scrollbar_visibility);
+        assert_eq!(ui_ps1.queue_layout, ui_ps2.queue_layout);
         assert_eq!(ui_ps1.icon_set, ui_ps2.icon_set);
 
         // Playback / crossfade

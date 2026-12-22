@@ -698,7 +698,7 @@ fn in_queue_play_keeps_the_songs_load_running() {
     use crate::{views::QueueMessage, widgets::SlotListPageMessage};
 
     let (mut app, chain) = app_with_running_songs_load();
-    app.library.queue_songs = vec![make_queue_song("s1", "One", "Artist", "Album")];
+    app.library.queue_songs = vec![make_queue_song("s1", "One", "Artist", "Album")].into();
 
     let _ = app.update(crate::app_message::Message::Queue(QueueMessage::SlotList(
         SlotListPageMessage::ActivateCenter(false),

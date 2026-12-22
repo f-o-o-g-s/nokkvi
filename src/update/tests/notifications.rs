@@ -8,7 +8,7 @@ use crate::test_helpers::*;
 fn reminder_app(song_id: &str) -> crate::Nokkvi {
     let mut app = test_app();
     app.settings.rating_reminder_enabled = true;
-    app.library.queue_songs = vec![make_queue_song(song_id, "Title", "Artist", "Album")];
+    app.library.queue_songs = vec![make_queue_song(song_id, "Title", "Artist", "Album")].into();
     app
 }
 

@@ -17,7 +17,8 @@ fn star_propagates_to_queue_songs() {
     app.library.queue_songs = vec![
         make_queue_song("s1", "Song A", "Artist", "Album"),
         make_queue_song("s2", "Song B", "Artist", "Album"),
-    ];
+    ]
+    .into();
 
     let _ = app.handle_song_starred_status_updated("s1".to_string(), true);
     assert!(app.library.queue_songs[0].starred);
@@ -83,7 +84,7 @@ fn star_propagates_to_playlist_expansion_children() {
 #[test]
 fn star_song_not_in_any_list_is_noop() {
     let mut app = test_app();
-    app.library.queue_songs = vec![make_queue_song("s1", "Song A", "Artist", "Album")];
+    app.library.queue_songs = vec![make_queue_song("s1", "Song A", "Artist", "Album")].into();
     app.library
         .songs
         .set_from_vec(vec![make_song("s1", "Song A", "Artist")]);
@@ -101,7 +102,7 @@ fn star_song_not_in_any_list_is_noop() {
 #[test]
 fn rating_propagates_to_all_song_views() {
     let mut app = test_app();
-    app.library.queue_songs = vec![make_queue_song("s1", "Song A", "Artist", "Album")];
+    app.library.queue_songs = vec![make_queue_song("s1", "Song A", "Artist", "Album")].into();
     app.library
         .songs
         .set_from_vec(vec![make_song("s1", "Song A", "Artist")]);

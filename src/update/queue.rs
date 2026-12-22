@@ -44,7 +44,10 @@ impl Nokkvi {
     /// Queue shows (filtered under a search) before a reload replaces them.
     fn focused_queue_entry(&self) -> Option<u64> {
         let list = &self.queue_page.common.slot_list;
-        let row = list.selected_offset?;
+        // A list keeps its cursor on the song however it got there: nothing
+        // re-centres it, so a row dropped above would leave it on another.
+        let cursor = list.list().map(|_| list.viewport_offset);
+        let row = list.selected_offset.or(cursor)?;
         self.filter_queue_songs().get(row).map(|song| song.entry_id)
     }
 
@@ -61,9 +64,17 @@ impl Nokkvi {
         let row = rows.iter().position(|song| song.entry_id == entry);
         drop(rows);
         let list = &mut self.queue_page.common.slot_list;
-        let on_screen = row.filter(|&row| {
-            (0..list.slot_count).any(|slot| list.slot_to_item_index(slot, total) == Some(row))
-        });
+        if list.list().is_some() {
+            // The list may be scrolled away from its cursor, so off screen is
+            // no reason to drop it. The wheel's view stays where it is.
+            match row {
+                Some(row) if list.selected_offset.is_some() => list.set_selected(row, total),
+                Some(row) => list.viewport_offset = row,
+                None => list.clear_focus_cursor(),
+            }
+            return;
+        }
+        let on_screen = row.filter(|&row| list.shows_item(row, total));
         match on_screen {
             Some(row) if list.selected_offset_pinned => list.pin_selected(row, total),
             Some(row) => list.set_selected(row, total),
@@ -78,7 +89,16 @@ impl Nokkvi {
         match result {
             Ok(songs) => {
                 let focused = self.focused_queue_entry();
-                self.library.queue_songs = songs;
+                // A row this queue did not hold is new to the list, so
+                // Auto-Follow has yet to show it.
+                if self
+                    .queue_page
+                    .followed_entry
+                    .is_some_and(|entry| self.queue_position_by_entry_id(entry).is_none())
+                {
+                    self.queue_page.followed_entry = None;
+                }
+                self.library.queue_songs = songs.into();
                 // Drop any stale multi-selection — the new contents may not
                 // line up with the rows the user had selected before the
                 // reload (consume-mode advance, SSE refresh, navigation).
@@ -168,6 +188,7 @@ impl Nokkvi {
                 if self.settings.auto_follow_playing
                     && self.view_on_screen(View::Queue)
                     && let Some(entry_id) = self.queue_current.entry_id
+                    && self.queue_page.follow_due(entry_id)
                 {
                     tasks.push(Task::done(Message::Queue(
                         views::QueueMessage::FocusCurrentPlaying(entry_id, false),
@@ -218,6 +239,30 @@ impl Nokkvi {
                 self.scrollbar_fade_timer(View::Queue),
                 self.seek_settled_timer(View::Queue),
             ]);
+        }
+
+        // ── The list layouts' scroll ──
+        // Moves no cursor and changes no row, and a touchpad sends a burst of
+        // these, so it returns here too. The wheel fetches covers only when
+        // other rows came on screen; the scrollbar once it settles.
+        if let QueueMessage::SlotList(
+            message @ (SlotListPageMessage::ScrollListBy(_) | SlotListPageMessage::ScrollListTo(_)),
+        ) = &msg
+        {
+            let shown = |app: &Self| {
+                let list = app.queue_page.common.slot_list.list();
+                list.map(|list| list.viewport().visible_items())
+            };
+            let before = shown(self);
+            let total = self.library.queue_songs.len();
+            self.queue_page.common.handle(message.clone(), total);
+            let mut tasks = vec![self.scrollbar_fade_timer(View::Queue)];
+            if matches!(message, SlotListPageMessage::ScrollListTo(_)) {
+                tasks.push(self.seek_settled_timer(View::Queue));
+            } else if shown(self) != before {
+                tasks.push(self.load_queue_viewport_artwork());
+            }
+            return Task::batch(tasks);
         }
 
         // Keep slot_count in sync with the rendered slot list so drag index
@@ -290,6 +335,9 @@ impl Nokkvi {
                 | SlotListPageMessage::NavigateDown
                 | SlotListPageMessage::SetOffset(..)
                 | SlotListPageMessage::ScrollSeek(_)
+                | SlotListPageMessage::ScrollListBy(_)
+                | SlotListPageMessage::ScrollListTo(_)
+                | SlotListPageMessage::SelectRange(..)
                 | SlotListPageMessage::ActivateCenter(_)
                 | SlotListPageMessage::ClickPlay(_)
                 | SlotListPageMessage::SelectionToggle(_)
@@ -310,6 +358,8 @@ impl Nokkvi {
             | QueueMessage::ClickSetRating(..)
             | QueueMessage::ClickToggleStar(_)
             | QueueMessage::ContextMenuAction(..)
+            | QueueMessage::AlbumMenuAction(..)
+            | QueueMessage::SetLayout(_)
             | QueueMessage::SortModeSelected(_)
             | QueueMessage::ToggleColumnVisible(_)
             | QueueMessage::Roulette
@@ -433,6 +483,7 @@ impl Nokkvi {
                         entry_id, idx
                     );
                     self.queue_page.common.slot_list.set_offset(idx, rows.len());
+                    self.queue_page.followed_entry = Some(entry_id);
                     // Only flash for active user actions (track change, MPRIS).
                     // Suppress for passive callers (view switch, queue reload)
                     // and during progressive queue loading.
@@ -836,6 +887,19 @@ impl Nokkvi {
             }
             QueueAction::ColumnVisibilityChanged(col, value) => {
                 return self.persist_column_visibility(col, value);
+            }
+            QueueAction::SetLayout(layout) => {
+                self.open_menu = None;
+                // The Settings row shows the same value: rebuild it on the
+                // next visit.
+                self.settings_page.config_dirty = true;
+                return self.handle_settings_general(
+                    "general.queue_layout".to_string(),
+                    nokkvi_data::types::setting_value::SettingValue::Enum {
+                        val: layout.as_label().to_string(),
+                        options: nokkvi_data::types::player_settings::QueueLayout::LABELS.to_vec(),
+                    },
+                );
             }
             QueueAction::OpenTrawl => {
                 return self

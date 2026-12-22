@@ -649,7 +649,7 @@ fn the_discord_status_returns_with_the_next_song() {
 fn on_discord_asks_the_server_for_no_cover() {
     let mut app = nearly_scrobbled();
     app.settings.discord_presence = true;
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")].into();
     toggle(&mut app);
     let first = app.sync_discord_presence(Some("s1"), "Al", 180, Some(5), true, true, false);
     let second = app.sync_discord_presence(Some("s1"), "Al", 180, Some(6), true, true, false);
@@ -662,7 +662,7 @@ fn on_discord_asks_the_server_for_no_cover() {
 fn no_rating_reminder_for_a_private_play() {
     let mut app = nearly_scrobbled();
     app.settings.rating_reminder_enabled = true;
-    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")];
+    app.library.queue_songs = vec![make_queue_song("s1", "T", "A", "Al")].into();
     assert!(app.should_send_rating_reminder("s1"));
     toggle(&mut app);
     assert!(!app.should_send_rating_reminder("s1"));

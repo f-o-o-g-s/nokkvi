@@ -460,7 +460,8 @@ fn enter_reads_a_server_searched_list_as_the_server_returned_it() {
     app.library.albums.set_from_vec(Vec::new());
     assert!(app.focused_list_is_empty(Some(View::Albums)));
 
-    app.library.queue_songs = vec![make_queue_song("s1", "Formation", "Beyoncé", "Lemonade")];
+    app.library.queue_songs =
+        vec![make_queue_song("s1", "Formation", "Beyoncé", "Lemonade")].into();
     app.queue_page.common.search_query = "zzz".into();
     assert!(app.focused_list_is_empty(Some(View::Queue)));
 }

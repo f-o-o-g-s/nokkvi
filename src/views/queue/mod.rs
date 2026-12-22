@@ -58,6 +58,9 @@ pub struct QueuePage {
     /// unchanged since last sort" cases. Same-length-different-content
     /// requires the caller to manually re-trigger or invalidate.
     pub last_sort_signature: Option<(QueueSortMode, bool, usize)>,
+    /// The playing row Auto-Follow last brought into view, by `entry_id`. The
+    /// list layouts follow a row once ([`Self::follow_due`]).
+    pub followed_entry: Option<u64>,
     /// Transient: whether the toolbar's playlist identity has opened its
     /// detail block. Follows [`QueuePage::playlist_strip_hovered`] once a hover
     /// timer settles (`PlaylistStripHoverSettled`). Cleared through
@@ -131,6 +134,8 @@ pub struct QueueToolbarData<'a> {
     /// The server-sync button's bounds while its menu is open
     /// (`OpenMenu::QueueSync`).
     pub sync_at: Option<iced::Rectangle>,
+    /// The Queue Layout setting, which the layout button shows and steps.
+    pub layout: nokkvi_data::types::player_settings::QueueLayout,
 }
 
 /// The playlist the queue's toolbar names.
@@ -312,6 +317,22 @@ pub(crate) fn queue_row_entries() -> Vec<QueueContextEntry> {
     )
 }
 
+/// An album header's menu: the row menu's entries that act on every song they
+/// are given.
+pub(crate) fn queue_album_entries() -> Vec<QueueContextEntry> {
+    use QueueContextEntry::Library;
+
+    use crate::widgets::context_menu::LibraryContextEntry as Entry;
+    crate::widgets::context_menu::join_groups(
+        &[
+            &[QueueContextEntry::Play, QueueContextEntry::PlayNext],
+            &[QueueContextEntry::RemoveFromQueue],
+            &[Library(Entry::AddToPlaylist), Library(Entry::AddToMix)],
+        ],
+        &QueueContextEntry::Separator,
+    )
+}
+
 /// The two hover zones of the queue toolbar's playlist identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaylistStripZone {
@@ -335,6 +356,10 @@ pub enum QueueMessage {
 
     // Context menu
     ContextMenuAction(usize, QueueContextEntry), // (item_index, entry)
+    /// An album header's menu: the entry, over all its rows.
+    AlbumMenuAction(std::ops::Range<usize>, QueueContextEntry),
+    /// The toolbar's layout button, with the layout to change to.
+    SetLayout(nokkvi_data::types::player_settings::QueueLayout),
 
     // Drag-and-drop reordering
     DragReorder(DragEvent),
@@ -435,6 +460,8 @@ pub enum QueueAction {
     /// Duplicate-aware: targets specific rows rather than every row that
     /// shares a song_id.
     RemoveFromQueue(Vec<u64>),
+    /// Change and save the Queue Layout setting.
+    SetLayout(nokkvi_data::types::player_settings::QueueLayout),
     /// Remove every later copy of a song from the WHOLE queue (the page only
     /// sees the filtered rows under a search). The backend picks the rows
     /// from the live play cursor, keeping its row as the song's copy, and
@@ -481,6 +508,7 @@ impl Default for QueuePage {
             queue_sorted: false,
             column_visibility: QueueColumnVisibility::default(),
             last_sort_signature: None,
+            followed_entry: None,
             playlist_strip_expanded: false,
             playlist_identity_hovered: false,
             playlist_detail_hovered: false,
@@ -496,6 +524,14 @@ impl Default for QueuePage {
 impl QueuePage {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Whether Auto-Follow still has to bring the playing row into view. The
+    /// slots always centre on a row, so every move and reload puts them back
+    /// on it. A list is scrolled freely: it follows a row when it starts to
+    /// play, and an edit of the queue around it leaves the scroll alone.
+    pub fn follow_due(&self, entry_id: u64) -> bool {
+        self.common.slot_list.list().is_none() || self.followed_entry != Some(entry_id)
     }
 
     /// Close the playlist identity's detail block and forget the hover, dropping

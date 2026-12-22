@@ -7,7 +7,7 @@ use iced::{
 };
 // Re-export SortMode from data crate (canonical definition)
 pub(crate) use nokkvi_data::types::sort_mode::SortMode;
-use nokkvi_data::utils::noun::Noun;
+use nokkvi_data::{types::player_settings::QueueLayout, utils::noun::Noun};
 
 use super::{
     checkbox_dropdown::HeaderMenu,
@@ -57,6 +57,8 @@ pub(crate) enum HeaderButton<'a, Message> {
     /// `(name, on_press)` — the pin opening the default-playlist picker, with
     /// the default playlist's name (empty when none is set).
     DefaultPlaylist(&'a str, Message),
+    /// The Queue's layout, stepping to the next one per press.
+    QueueLayout(QueueLayout, Message),
     /// A button that opens a menu of its own: the columns cog, the queue's
     /// server sync, the Playlists view's create menu.
     Menu(HeaderMenu<'a, Message>),
@@ -92,6 +94,14 @@ impl<'a, Message> HeaderButton<'a, Message> {
             Self::CenterOnPlaying(_) => ("assets/icons/locate.svg", "Center on Playing", None),
             Self::Add(label, _) => ("assets/icons/plus.svg", *label, None),
             Self::Trawl(_) => ("assets/icons/anchor.svg", "Trawl — build a mix", None),
+            Self::QueueLayout(layout, _) => {
+                let icon = match layout {
+                    QueueLayout::Slots => "assets/icons/list-video.svg",
+                    QueueLayout::List => "assets/icons/list.svg",
+                    QueueLayout::Albums => "assets/icons/disc-3.svg",
+                };
+                (icon, "Queue Layout", Some(layout.as_label()))
+            }
             Self::DefaultPlaylist(name, _) => {
                 let detail = if name.is_empty() {
                     "(none) — click to set"
@@ -131,6 +141,7 @@ impl<'a, Message> HeaderButton<'a, Message> {
             | Self::Add(..)
             | Self::Trawl(_)
             | Self::DefaultPlaylist(..)
+            | Self::QueueLayout(..)
             | Self::Menu(_) => self.face(sort_ascending),
         }
     }
@@ -141,7 +152,10 @@ impl<'a, Message> HeaderButton<'a, Message> {
     fn hinted(&self) -> bool {
         match self {
             Self::Refresh(_) | Self::CenterOnPlaying(_) | Self::Add(..) | Self::Trawl(_) => true,
-            Self::SortToggle(_) | Self::DefaultPlaylist(..) | Self::Menu(_) => false,
+            Self::SortToggle(_)
+            | Self::DefaultPlaylist(..)
+            | Self::QueueLayout(..)
+            | Self::Menu(_) => false,
         }
     }
 }
@@ -1057,6 +1071,7 @@ fn header_button_cells<'a, Message: Clone + 'a>(
                 | HeaderButton::CenterOnPlaying(on_press)
                 | HeaderButton::Add(_, on_press)
                 | HeaderButton::Trawl(on_press)
+                | HeaderButton::QueueLayout(_, on_press)
                 | HeaderButton::DefaultPlaylist(_, on_press) => {
                     header_icon_cell(cell, face.icon, &face.tooltip(), on_press)
                 }
@@ -1454,11 +1469,11 @@ pub(crate) const STRIP_TEXT_SIZE: f32 = 11.0;
 /// and the tabs' (px, each side).
 pub(crate) const LINE_TEXT_PAD: u16 = 11;
 
-/// The most buttons any view's toolbar has (the Queue's six), counted into
+/// The most buttons any view's toolbar has (the Queue's seven), counted into
 /// [`line_tools_reserve`]. `line_tool_cells_is_the_most_buttons_any_toolbar_has`
-/// counts every page's own `toolbar_config`: a seventh button on a view fails
+/// counts every page's own `toolbar_config`: an eighth button on a view fails
 /// it until this holds it.
-pub(crate) const LINE_TOOL_CELLS: usize = 6;
+pub(crate) const LINE_TOOL_CELLS: usize = 7;
 
 /// The room a line shared with the tabs keeps for the tools before the tabs
 /// give up their labels: the widest sort name in the current font, the most
@@ -1674,6 +1689,7 @@ fn more_cell<'a, Message: Clone + 'a>(
             | HeaderButton::CenterOnPlaying(message)
             | HeaderButton::Add(_, message)
             | HeaderButton::Trawl(message)
+            | HeaderButton::QueueLayout(_, message)
             | HeaderButton::DefaultPlaylist(_, message) => message,
             HeaderButton::Menu(menu) => {
                 let message = (menu.on_open_change)(Some(at));

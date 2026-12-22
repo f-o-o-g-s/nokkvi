@@ -20,7 +20,7 @@ use crate::{
 fn app_with_queue() -> Nokkvi {
     let mut app = test_app();
     app.current_view = crate::View::Queue;
-    app.library.queue_songs = vec![make_queue_song("s1", "Song", "DJ Smokey", "Album")];
+    app.library.queue_songs = vec![make_queue_song("s1", "Song", "DJ Smokey", "Album")].into();
     app
 }
 
@@ -508,7 +508,8 @@ fn a_rows_display_artist_never_names_the_deezer_ask() {
         "Get Lucky",
         "Daft Punk feat. Pharrell Williams",
         "Random Access Memories",
-    )];
+    )]
+    .into();
     app.settings.similar_artists_online = false;
     app.settings.similar_artists_deezer = true;
     open_from_row(&mut app);

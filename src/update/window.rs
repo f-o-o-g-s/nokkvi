@@ -46,6 +46,46 @@ impl Nokkvi {
         Task::batch([self.prefetch_on_screen_artwork(), ruled])
     }
 
+    /// Bring the queue's list layout in line with its rows, its search, the
+    /// row heights and the Queue Layout setting, in a window `height` tall.
+    /// The rows are walked only when one of those changed, so this stays O(1)
+    /// on the messages a moving pointer sends.
+    fn sync_queue_list(&mut self, height: f32) {
+        use crate::widgets::{
+            list_layout::{ListItem, ListLayout},
+            list_view::{groups_albums, list_metrics},
+            slot_list_view::ListSource,
+        };
+
+        let Some(grouped) = groups_albums(self.settings.queue_layout) else {
+            self.queue_page.common.slot_list.show_slots();
+            return;
+        };
+        let source = ListSource {
+            revision: self.library.queue_songs.revision(),
+            search: self.queue_page.common.search_query.clone(),
+            metrics: list_metrics(),
+            grouped,
+        };
+        let layout = if self.queue_page.common.slot_list.list_is_current(&source) {
+            None
+        } else {
+            let rows = self.filter_queue_songs();
+            let items: Vec<ListItem<'_>> = rows
+                .iter()
+                .map(|song| ListItem {
+                    key: song.entry_id,
+                    album_id: &song.album_id,
+                    disc: song.disc,
+                    seconds: song.duration_seconds,
+                })
+                .collect();
+            let layout = ListLayout::new(&items, source.metrics, grouped);
+            Some((source, layout))
+        };
+        self.queue_page.common.slot_list.show_list(height, layout);
+    }
+
     /// Recompute every page's stored `slot_count` so it equals the count the
     /// page's view renders. Each page's count comes from the SAME chrome
     /// helper and inputs its view reads: `library_page_chrome` for the pooled
@@ -59,6 +99,9 @@ impl Nokkvi {
     /// mappers (queue, editor), find-and-expand landing (`idx + slot_count /
     /// 2`), the scrollbar thumb, `get_center_item_index`, and the prefetch
     /// radius; a drift lands drags and found rows off by one or two.
+    ///
+    /// The queue's list layouts are kept current here too
+    /// ([`Self::sync_queue_list`]).
     pub(crate) fn resync_slot_counts(&mut self) {
         use crate::widgets::slot_list::SlotListConfig;
 
@@ -84,8 +127,10 @@ impl Nokkvi {
         // the cursor (two above near the end of the list).
         let queue_chrome =
             crate::views::queue::view::queue_effective_chrome(&self.queue_chrome_inputs_on(line));
+        let queue_height = self.queue_pane_height();
         self.queue_page.common.slot_list.slot_count =
-            SlotListConfig::with_dynamic_slots(self.queue_pane_height(), queue_chrome).slot_count;
+            SlotListConfig::with_dynamic_slots(queue_height, queue_chrome).slot_count;
+        self.sync_queue_list(queue_height - queue_chrome);
 
         // The playlist editor is NOT one of the pooled pages: it renders in
         // place of the view header (its edit bar instead) at the narrower

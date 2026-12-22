@@ -79,6 +79,8 @@ pub(crate) fn make_queue_song(
         artist_id: format!("artist_{id}"),
         album: album.to_string(),
         album_id: format!("album_{id}"),
+        album_artist: None,
+        disc: None,
         own_cover: None,
         artwork_url: String::new(),
         updated_at: None,
@@ -129,6 +131,8 @@ pub(crate) fn make_queue_song_full(
         artist_id: format!("artist_{id}"),
         album: album.to_string(),
         album_id: format!("album_{id}"),
+        album_artist: None,
+        disc: None,
         own_cover: None,
         artwork_url: String::new(),
         updated_at: None,
@@ -311,7 +315,8 @@ pub(crate) fn make_playlist(
 pub(crate) fn similar_focused_over_a_queue() -> Nokkvi {
     let mut app = home_app();
     app.current_view = crate::View::Queue;
-    app.library.queue_songs = vec![make_queue_song("q1", "Queue Song", "Queue Artist", "Al")];
+    app.library.queue_songs =
+        vec![make_queue_song("q1", "Queue Song", "Queue Artist", "Al")].into();
     app.browsing_panel = Some(crate::views::BrowsingPanel {
         active_view: crate::views::BrowsingView::Similar,
     });

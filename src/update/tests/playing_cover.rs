@@ -32,7 +32,7 @@ fn first_row_playing(
         first.album_id.clone(),
         iced::widget::image::Handle::from_bytes(vec![0u8; 64]),
     );
-    app.library.queue_songs = rows;
+    app.library.queue_songs = rows.into();
 }
 
 /// Two queued songs on two albums: "a" (Rain 1), then "b" (For Ex-Lovers
