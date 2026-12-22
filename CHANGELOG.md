@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - Sorting the queue by Album now puts each album's songs in disc and track order.
+- Shift+Up/Down moves every selected song together, in the queue and the playlist editor.
 
 ### Fixed
 
@@ -20,6 +21,8 @@ All notable changes to this project will be documented in this file.
 - After Clear Queue, the highlight starts at the top of what you queue next.
 - Songs ticked in the queue stay ticked when the next song starts, so Ctrl+D no longer removes the playing song instead.
 - After dragging a song you hadn't selected, Ctrl+D takes that song, not one from an earlier selection; the playlist editor too.
+- Pressing Play after the queue has ended shows the song it replays instead of "Not Playing".
+- With Consume on, skipping faster than Autoplay can add songs no longer stops the music for good.
 
 ### Removed
 

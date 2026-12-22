@@ -460,6 +460,20 @@ impl Nokkvi {
             return Task::none();
         };
         let total = editor.songs.len();
+        // Ticked rows move together, as the queue's do.
+        if let Some(rows) = editor.common.activation_batch() {
+            use nokkvi_data::utils::reorder::{block_start, step_block_target};
+
+            if let Some(target) = step_block_target(total, &rows, up, |row| row..row + 1) {
+                move_block_before(&mut editor.songs, &rows, target);
+                let start = block_start(&rows, target);
+                editor
+                    .common
+                    .select_moved_block(start..start + rows.len(), up, total);
+                self.sfx_engine.play(nokkvi_data::audio::SfxType::Tab);
+            }
+            return Task::none();
+        }
         let Some(center_idx) = editor.common.get_center_item_index(total) else {
             return Task::none();
         };

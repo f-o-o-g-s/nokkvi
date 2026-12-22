@@ -43,6 +43,36 @@ pub fn move_block_before<T>(rows: &mut Vec<T>, selected: &[usize], target: usize
     *rows = above;
 }
 
+/// The target (for [`move_block_before`]) that moves `selected` (ascending
+/// positions into `len` rows) one step up or down, or `None` at the end of the
+/// rows. `stop(i)` is the stretch one step passes when it meets row `i`: that
+/// row alone, or the album it belongs to. Scattered rows gather into a block
+/// at the leading one's side.
+pub fn step_block_target(
+    len: usize,
+    selected: &[usize],
+    up: bool,
+    stop: impl Fn(usize) -> std::ops::Range<usize>,
+) -> Option<usize> {
+    let (&first, &last) = selected.first().zip(selected.last())?;
+    let gathered = last - first + 1 == selected.len();
+    if up {
+        match first.checked_sub(1) {
+            Some(above) => Some(stop(above).start),
+            None => (!gathered).then_some(0),
+        }
+    } else if last + 1 < len {
+        Some(stop(last + 1).end)
+    } else {
+        (!gathered).then_some(len)
+    }
+}
+
+/// Where the block [`move_block_before`] moves to `target` starts.
+pub fn block_start(selected: &[usize], target: usize) -> usize {
+    target - selected.iter().filter(|&&row| row < target).count()
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -168,5 +198,51 @@ mod tests {
             reference_remove_insert(&mut clean, &distinct, target);
             prop_assert_eq!(with_noise, clean);
         }
+    }
+
+    #[test]
+    fn a_block_steps_past_a_row_or_an_album() {
+        let row = |i: usize| i..i + 1;
+        // Rows 3 to 5 are one album.
+        let album = |i: usize| if (3..6).contains(&i) { 3..6 } else { i..i + 1 };
+        let step = |selected: &[usize], up, by_album| {
+            let mut rows: Vec<usize> = (0..8).collect();
+            let target = if by_album {
+                step_block_target(8, selected, up, album)
+            } else {
+                step_block_target(8, selected, up, row)
+            }?;
+            move_block_before(&mut rows, selected, target);
+            assert_eq!(rows[block_start(selected, target)], selected[0]);
+            Some(rows)
+        };
+        assert_eq!(
+            step(&[1, 2], false, false).unwrap(),
+            [0, 3, 1, 2, 4, 5, 6, 7]
+        );
+        assert_eq!(
+            step(&[1, 2], false, true).unwrap(),
+            [0, 3, 4, 5, 1, 2, 6, 7]
+        );
+        assert_eq!(
+            step(&[6, 7], true, false).unwrap(),
+            [0, 1, 2, 3, 4, 6, 7, 5]
+        );
+        assert_eq!(step(&[6, 7], true, true).unwrap(), [0, 1, 2, 6, 7, 3, 4, 5]);
+        assert_eq!(step(&[0, 1], true, false), None);
+        assert_eq!(step(&[6, 7], false, false), None);
+        // Scattered rows gather, at the ends too.
+        assert_eq!(
+            step(&[0, 2], true, false).unwrap(),
+            [0, 2, 1, 3, 4, 5, 6, 7]
+        );
+        assert_eq!(
+            step(&[2, 4], false, false).unwrap(),
+            [0, 1, 3, 5, 2, 4, 6, 7]
+        );
+        assert_eq!(
+            step(&[5, 7], false, false).unwrap(),
+            [0, 1, 2, 3, 4, 6, 5, 7]
+        );
     }
 }

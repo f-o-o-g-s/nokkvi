@@ -122,6 +122,8 @@ struct AlbumHeading {
     /// The album's artist: the server's, else the one its songs share, else
     /// "Various Artists".
     artist: String,
+    /// Any of its songs has a track number, so its rows keep a place for one.
+    numbered: bool,
 }
 
 impl AlbumHeading {
@@ -136,6 +138,7 @@ impl AlbumHeading {
         Self {
             album: first.map(|song| song.album.clone()).unwrap_or_default(),
             artist: named.or(shared).unwrap_or("Various Artists").to_string(),
+            numbered: songs.iter().any(|song| song.track.is_some()),
         }
     }
 }
@@ -285,10 +288,15 @@ where
         // Under a header the row is one line: the cover and the album are the
         // header's to show, and so is the artist unless a song has its own.
         let grouped = ctx.group.is_some();
-        let artist_beside = ctx
-            .group
-            .and_then(|group| headings.get(&group))
-            .is_some_and(|heading| heading.artist != song.artist);
+        let heading = ctx.group.and_then(|group| headings.get(&group));
+        let artist_beside = heading.is_some_and(|heading| heading.artist != song.artist);
+        // The song's place on its album, beside the title. (The Index column
+        // counts the queue.)
+        let track = heading.filter(|heading| heading.numbered).map(|_| {
+            song.track
+                .map(|track| track.to_string())
+                .unwrap_or_default()
+        });
         let show_album_column = show_album_column && !grouped;
 
         // Match on per-row entry_id — drift-immune and duplicate-aware
@@ -365,7 +373,7 @@ where
                 ));
             }
             // What leads the row: its cover, its title and what stands beside it.
-            let mut lead: Vec<Element<'_, M>> = Vec::with_capacity(3);
+            let mut lead: Vec<Element<'_, M>> = Vec::with_capacity(4);
             if column_visibility.thumbnail && !grouped {
                 use crate::widgets::slot_list::slot_list_artwork_column;
                 lead.push(slot_list_artwork_column(
@@ -375,6 +383,14 @@ where
                     artwork_size,
                     ctx.is_center,
                     is_current,
+                    ctx.opacity,
+                ));
+            }
+            if let Some(track) = &track {
+                lead.push(crate::widgets::slot_list::slot_list_track_number(
+                    track.clone(),
+                    index_size,
+                    style,
                     ctx.opacity,
                 ));
             }

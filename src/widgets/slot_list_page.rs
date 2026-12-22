@@ -746,6 +746,15 @@ impl SlotListPageState {
         self.slot_list.selected_offset_pinned = false;
     }
 
+    /// Tick a block of rows a key just moved, with the cursor on the end that
+    /// leads the way, in view.
+    pub fn select_moved_block(&mut self, block: std::ops::Range<usize>, up: bool, total: usize) {
+        let lead = if up { block.start } else { block.end - 1 };
+        self.slot_list.step_offset(lead, total);
+        self.slot_list.anchor_index = Some(block.start);
+        self.slot_list.selected_indices = block.collect();
+    }
+
     /// Resolve target indices for context menu batch operations.
     ///
     /// Evaluates the context menu click (preserving selection if the clicked item

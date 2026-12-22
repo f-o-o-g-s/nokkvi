@@ -1499,6 +1499,25 @@ pub(crate) fn slot_list_labeled_index_column<'a, Message: 'a>(
     .boxed()
 }
 
+/// A song's track number right before its title, right-aligned so the titles
+/// under one album header start on one line. Empty for a song without one.
+pub(crate) fn slot_list_track_number<'a, Message: 'a>(
+    number: String,
+    font_size: f32,
+    style: SlotListSlotStyle,
+    opacity: f32,
+) -> Element<'a, Message> {
+    container(slot_list_text(
+        number,
+        font_size,
+        slot_list_static_icon_color(style, theme::fg4(), opacity),
+    ))
+    .width(Length::Fixed(font_size * 1.8))
+    .align_x(iced::Alignment::End)
+    .align_y(iced::Alignment::Center)
+    .boxed()
+}
+
 /// Alpha applied to `theme::fg2()` for the UNCHECKED select-checkbox outline.
 ///
 /// Opaque `fg2()` equals the body-text color in many themes, so a 1 px box ring

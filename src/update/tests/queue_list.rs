@@ -319,15 +319,20 @@ struct Ui {
     tree: Option<Tree>,
     renderer: iced::Renderer,
     id: window::Id,
+    /// Bars and rows are measured across several events, and other tests change
+    /// their process-wide sizes.
+    _sizes: parking_lot::MutexGuard<'static, ()>,
 }
 
 impl Ui {
     async fn new(app: Nokkvi) -> Self {
+        let renderer = software_renderer().await;
         Self {
             app,
             tree: None,
-            renderer: software_renderer().await,
+            renderer,
             id: window::Id::unique(),
+            _sizes: crate::theme::THEME_MODE_LOCK.lock(),
         }
     }
 
@@ -1009,6 +1014,45 @@ fn a_roulette_spin_fetches_covers_at_its_own_pace() {
     assert!(app.cover_new_queue_rows().is_some());
 }
 
+/// Shift+Down on an album selected by its header moves the album past the next
+/// one whole, and it stays selected for the next press.
+#[test]
+fn shift_down_moves_a_selected_album_past_the_next() {
+    let mut app = app_with(QueueLayout::Albums);
+    let album = SlotListPageMessage::SelectRange(10..20, Modifiers::empty());
+    page(&mut app, album);
+    let album: Vec<u64> = (1010..1020).collect();
+    for start in [20, 30] {
+        let _ = app.handle_move_track(false);
+        app.resync_slot_counts();
+        assert_eq!(order(&app)[start..start + 10], album);
+        assert_eq!(ticked(&app), album);
+        assert_eq!(list(&app).viewport().layout().groups().len(), ALBUMS);
+        assert!(app.queue_page.common.slot_list.shows_item(start + 9, TOTAL));
+    }
+    for _ in 0..5 {
+        let _ = app.handle_move_track(true);
+        app.resync_slot_counts();
+    }
+    assert_eq!(order(&app)[..10], album, "up to the top and no further");
+}
+
+/// Ticked songs move one row at a time, in every layout.
+#[test]
+fn shift_up_moves_the_ticked_songs_together() {
+    for layout in [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums] {
+        let mut app = app_with(layout);
+        for row in [22, 23] {
+            page(&mut app, SlotListPageMessage::SelectionToggle(row));
+        }
+        let _ = app.handle_move_track(true);
+        app.resync_slot_counts();
+        assert_eq!(order(&app)[20..25], [1020, 1022, 1023, 1021, 1024]);
+        assert_eq!(ticked(&app), [1022, 1023], "{layout:?}");
+        assert_eq!(focused(&app), Some(21), "{layout:?}");
+    }
+}
+
 fn load(app: &mut Nokkvi, songs: Vec<QueueSongUIViewData>) {
     let loaded = crate::app_message::QueueLoaderMessage::Loaded(Ok(songs));
     let _ = app.update(Message::QueueLoader(loaded));
@@ -1160,8 +1204,10 @@ fn random_moves_never_leave_the_list_broken() {
                 }
                 13 => {
                     let up = dice.below(2) == 0;
+                    let before = ticked(&app);
                     let _ = app.handle_move_track(up);
                     app.resync_slot_counts();
+                    assert_eq!(ticked(&app), before, "ticks after a move: {trail}");
                 }
                 14 => {
                     let drawn = app

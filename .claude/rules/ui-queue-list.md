@@ -23,5 +23,7 @@ paths:
 - **Scroll and row heights are whole screen pixels** (`ListMetrics::pixel`, from the interface scale times the compositor's), with the rest of a scroll carried (`leftover`): text and row lines at a fraction of a pixel turn soft, and a slow touchpad sends steps that would each round to none.
 - **Only visible rows are built** (`list_view.rs`), in a `DragColumn::scrolled(first_y)` that clips and hit-tests inside its bounds. The sticky header is that column's `held` child: drawn last, hit first, dragged as `HELD_SLOT` (its own row can be off screen). The real one behind it is drawn empty, so one context-menu id never mounts twice. As a layer above the column it hid the pointer from it, and an upward drag stalled there.
 - **A drag republishes its target on a redraw** when the rows moved under a pointer at rest, so the drop line stays on the gap a release uses.
+- **Shift+Up/Down on whole albums steps past a whole album** (`move_ticked_queue_rows`, `step_block_target`), or it would split the one it passes; other ticked rows step one row.
+- **A row under a header leads with its track number** (`slot_list_track_number`; no cell when none of the album's songs has one). The Index column counts the queue.
 - **In Albums a row's leading cells share one cell of fixed width**, so stars, time and heart line up between a song under a header and a lone song, which keeps its own cover and artist.
 - An X11 test window doubles each wheel notch; measure the wheel step on Wayland.

@@ -295,6 +295,12 @@ impl Nokkvi {
             return Task::none();
         }
 
+        // Ticked rows (an album selected by its header) move together, as
+        // Ctrl+D and a drag take them.
+        if let Some(rows) = self.queue_page.common.activation_batch() {
+            return self.move_ticked_queue_rows(&rows, up);
+        }
+
         let queue_len = self.library.queue_songs.len();
         let center_idx = match self.queue_page.common.get_center_item_index(queue_len) {
             Some(idx) => idx,
@@ -349,6 +355,67 @@ impl Nokkvi {
         // re-check whether it still matches the applied sort.
         self.revalidate_queue_sorted();
 
+        Task::none()
+    }
+
+    /// Shift+Up/Down on ticked rows: the block moves one row, or past the whole
+    /// next album when it is made of whole albums itself, which would
+    /// otherwise split that one in two. The ticks go along.
+    fn move_ticked_queue_rows(&mut self, rows: &[usize], up: bool) -> Task<Message> {
+        use nokkvi_data::{
+            types::queue::MoveBatchTarget,
+            utils::reorder::{block_start, move_block_before, step_block_target},
+        };
+
+        let len = self.library.queue_songs.len();
+        let layout = self
+            .queue_page
+            .common
+            .slot_list
+            .list()
+            .map(|list| list.viewport().layout().clone());
+        let album = |row: usize| {
+            let layout = layout.as_ref()?;
+            Some(layout.groups()[layout.group_of(row)?].items.clone())
+        };
+        // Whole when every album that has a ticked row has as many ticked rows
+        // as songs.
+        let mut in_albums = 0;
+        let mut album_songs = 0;
+        let mut last_album = None;
+        for songs in rows.iter().filter_map(|&row| album(row)) {
+            in_albums += 1;
+            if last_album != Some(songs.start) {
+                last_album = Some(songs.start);
+                album_songs += songs.len();
+            }
+        }
+        let whole_albums = in_albums > 0 && in_albums == album_songs;
+        let target = step_block_target(len, rows, up, |row| {
+            album(row).filter(|_| whole_albums).unwrap_or(row..row + 1)
+        });
+        let Some(target) = target else {
+            return Task::none();
+        };
+
+        let entry = |row: usize| self.library.queue_songs.get(row).map(|song| song.entry_id);
+        let entry_ids: Vec<u64> = rows.iter().filter_map(|&row| entry(row)).collect();
+        let backend_target =
+            entry(target).map_or(MoveBatchTarget::End, MoveBatchTarget::AboveEntry);
+        move_block_before(&mut self.library.queue_songs, rows, target);
+
+        let start = block_start(rows, target);
+        self.queue_page
+            .common
+            .select_moved_block(start..start + rows.len(), up, len);
+        self.sfx_engine.play(nokkvi_data::audio::SfxType::Tab);
+        self.shell_spawn("queue_move_batch", move |shell| async move {
+            shell
+                .move_queue_batch_by_entry_ids(entry_ids, backend_target)
+                .await;
+            Ok(())
+        });
+        self.revalidate_queue_sorted();
         Task::none()
     }
 }

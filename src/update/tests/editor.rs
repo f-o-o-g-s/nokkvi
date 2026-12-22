@@ -591,6 +591,22 @@ fn editor_drag_reorder_moves_row() {
     );
 }
 
+/// Shift+Up/Down moves the ticked rows together, and they stay ticked.
+#[test]
+fn editor_move_takes_the_ticked_rows_together() {
+    let mut app = test_app();
+    seeded_editor(&mut app);
+    app.current_view = crate::View::PlaylistEditor;
+    for row in [1, 2] {
+        let toggle = crate::widgets::SlotListPageMessage::SelectionToggle(row);
+        let _ = app.update(Message::Editor(EditorMessage::SlotList(toggle)));
+    }
+    let _ = app.handle_move_track(true);
+    assert_eq!(editor_ids(&app), vec!["b", "c", "a"]);
+    let editor = app.playlist_editor.as_ref().expect("an editor");
+    assert_eq!(editor.common.activation_batch(), Some(vec![0, 1]));
+}
+
 /// A row dragged outside the selection becomes the selection: a tick left
 /// behind would name another song after the drop.
 #[test]
