@@ -37,7 +37,14 @@ impl Nokkvi {
         // Recompute dynamic slot count for the new window size and sync it
         // to every view's SlotListView. Without this, prefetch_indices() uses
         // a stale slot_count (default 9) and under-fetches artwork for tall windows.
+        // A queue shown as a list keeps the cursor's row in view, as the slots
+        // do; one scrolled away from it stays where it is.
+        let cursor = self.queue_page.common.slot_list.cursor_on_show();
         self.resync_slot_counts();
+        if let Some(cursor) = cursor {
+            self.queue_page.common.slot_list.show_item(cursor);
+            self.resync_slot_counts();
+        }
 
         // Re-prefetch mini artwork for the views on screen since more slots
         // may now be visible.

@@ -309,7 +309,7 @@ impl Nokkvi {
             }
             HotkeyMessage::AddToQueue => self.handle_add_to_queue(),
             HotkeyMessage::SaveQueueAsPlaylist => self.handle_save_queue_as_playlist(),
-            HotkeyMessage::RemoveFromQueue => self.handle_remove_from_queue(),
+            HotkeyMessage::RemoveFromQueue => self.handle_remove_from_queue_key(),
             HotkeyMessage::ClearQueue => self.handle_clear_queue(),
             HotkeyMessage::FocusSearch => self.handle_focus_search(),
             HotkeyMessage::IncreaseRating => self.handle_increase_rating(),

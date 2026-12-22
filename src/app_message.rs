@@ -1868,6 +1868,9 @@ pub enum PlaylistsLoaderMessage {
 #[derive(Debug, Clone)]
 pub enum QueueLoaderMessage {
     Loaded(Result<Vec<nokkvi_data::backend::queue::QueueSongUIViewData>, String>),
+    /// The Random sort finished: the queue in its new order, to be shown
+    /// around the playing song as the other sorts are.
+    Shuffled(Vec<nokkvi_data::backend::queue::QueueSongUIViewData>),
     /// Remove Duplicates finished: the `entry_id`s the backend dropped
     /// (decided from the live play cursor), for the UI to mirror. Empty
     /// when the queue held no duplicates.

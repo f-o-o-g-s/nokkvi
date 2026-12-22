@@ -113,6 +113,11 @@ impl Nokkvi {
                     list.viewport_offset = shown - 1;
                 }
                 self.refocus_queue_entry(focused);
+                // An emptied queue starts over at its top: the old cursor
+                // would land on a later song of what is queued next.
+                if self.library.queue_songs.is_empty() {
+                    self.queue_page.common.slot_list.viewport_offset = 0;
+                }
 
                 // Honest sort label: an applied queue sort survives a reload
                 // only while the reloaded order still matches the applied mode.
@@ -1075,8 +1080,30 @@ impl Nokkvi {
         // shows the applied mode instead of the "Unsorted" placeholder.
         self.queue_page.queue_sorted = true;
         self.sort_queue_songs();
-        // Re-center on the currently playing song in the new sort order, in
-        // the rows the view shows (borrowed when no search is active).
+        self.centre_queue_on_playing();
+        // Physically reorder backend queue so next/prev follows sorted order.
+        // `AppService::sort_queue` bundles the mutation, the reactive refresh,
+        // the engine gapless-prep reset, and the settings persist.
+        self.shell_spawn("sort_backend_queue", move |shell| async move {
+            shell.sort_queue(sort_mode, ascending).await
+        });
+    }
+
+    /// Whether the queue shows as a list scrolled away from this row.
+    pub(crate) fn queue_list_hides(&self, entry_id: u64) -> bool {
+        let list = &self.queue_page.common.slot_list;
+        if list.list().is_none() {
+            return false;
+        }
+        let rows = self.filter_queue_songs();
+        rows.iter()
+            .position(|song| song.entry_id == entry_id)
+            .is_some_and(|row| !list.shows_item(row, rows.len()))
+    }
+
+    /// Centre the queue on the playing song after a sort, in the rows the view
+    /// shows (borrowed when no search is active).
+    fn centre_queue_on_playing(&mut self) {
         let (playing_idx, len) = {
             let rows = self.filter_queue_songs();
             // The queue's playing row (`PlayingSong::position_in`: the song
@@ -1090,12 +1117,6 @@ impl Nokkvi {
             // Playing song not in filtered results — clamp to start
             self.queue_page.common.slot_list.set_offset(0, len);
         }
-        // Physically reorder backend queue so next/prev follows sorted order.
-        // `AppService::sort_queue` bundles the mutation, the reactive refresh,
-        // the engine gapless-prep reset, and the settings persist.
-        self.shell_spawn("sort_backend_queue", move |shell| async move {
-            shell.sort_queue(sort_mode, ascending).await
-        });
     }
 
     /// Re-shuffle the queue via the backend and reload the UI from the
@@ -1124,7 +1145,7 @@ impl Nokkvi {
                 shell.shuffle_queue_randomly().await;
                 shell.queue().rows().await
             },
-            |songs| Message::QueueLoader(crate::app_message::QueueLoaderMessage::Loaded(Ok(songs))),
+            |songs| Message::QueueLoader(crate::app_message::QueueLoaderMessage::Shuffled(songs)),
         )
     }
 
@@ -1138,6 +1159,11 @@ impl Nokkvi {
         use crate::app_message::QueueLoaderMessage;
         match msg {
             QueueLoaderMessage::Loaded(result) => self.handle_queue_loaded(result),
+            QueueLoaderMessage::Shuffled(songs) => {
+                let task = self.handle_queue_loaded(Ok(songs));
+                self.centre_queue_on_playing();
+                task
+            }
             QueueLoaderMessage::DuplicatesRemoved(dropped) => {
                 self.handle_queue_duplicates_removed(dropped)
             }

@@ -1650,9 +1650,11 @@ impl Nokkvi {
             tasks.push(Task::done(Message::LoadQueue));
             // Suppress auto-scroll if this track change was triggered by a click-play
             // (the flag was set by the click handler). Otherwise, auto-follow the track.
-            if self.suppress_next_auto_center {
+            // Enter plays the cursor's row, which a list can have scrolled out
+            // of sight: that one is followed like any other.
+            let clicked = std::mem::take(&mut self.suppress_next_auto_center);
+            if clicked && !self.queue_list_hides(entry_id) {
                 debug!("🎯 [FOCUS] Suppressing auto-center (click-initiated play)");
-                self.suppress_next_auto_center = false;
                 self.queue_page.followed_entry = Some(entry_id);
             } else if self.queue_page.follow_due(entry_id) {
                 tasks.push(Task::done(Message::Queue(

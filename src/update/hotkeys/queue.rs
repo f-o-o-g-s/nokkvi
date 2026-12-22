@@ -77,6 +77,25 @@ impl Nokkvi {
             .map(|song| song.title.clone())
     }
 
+    /// Ctrl+D. The wheel leaves a list's cursor behind, so the row it would
+    /// take can be out of sight: that press shows the row, and the next one
+    /// removes it. A ticked set and the CLI verb, which name their rows, act
+    /// at once.
+    pub(crate) fn handle_remove_from_queue_key(&mut self) -> Task<Message> {
+        let list = &self.queue_page.common.slot_list;
+        if self.current_view == View::Queue
+            && list.list().is_some()
+            && list.selected_indices.len() <= 1
+            && let Some(row) = self.queue_removal_row()
+            && !list.shows_item(row, self.filter_queue_songs().len())
+        {
+            self.queue_page.common.slot_list.show_item(row);
+            self.toast_info("The selected song was out of sight. Press again to remove it.");
+            return Task::none();
+        }
+        self.handle_remove_from_queue()
+    }
+
     pub(crate) fn handle_remove_from_queue(&mut self) -> Task<Message> {
         debug!("  RemoveFromQueue (Ctrl+D) hotkey pressed");
 

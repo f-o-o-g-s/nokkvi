@@ -16,6 +16,8 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - With Consume on, Auto-Follow no longer misses the next song now and then.
+- After removing every song from the queue by hand, Play starts what you queue next instead of the removed song.
+- After Clear Queue, the highlight starts at the top of what you queue next.
 
 ### Removed
 

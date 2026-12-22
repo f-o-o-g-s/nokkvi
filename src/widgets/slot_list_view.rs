@@ -267,6 +267,22 @@ impl SlotListView {
         }
     }
 
+    /// The cursor's row, where a list is scrolled so that it shows.
+    pub fn cursor_on_show(&self) -> Option<usize> {
+        let cursor = self.selected_offset.unwrap_or(self.viewport_offset);
+        let list = self.list.as_ref()?;
+        list.viewport
+            .visible_items()
+            .contains(&cursor)
+            .then_some(cursor)
+    }
+
+    /// Scroll a list just enough to show `item`, the cursor staying where it
+    /// is. The slots always show theirs.
+    pub fn show_item(&mut self, item: usize) {
+        self.reveal(ListReveal::Step(item));
+    }
+
     /// Whether `item` is on screen (in slots: in one of them).
     pub fn shows_item(&self, item: usize, total_items: usize) -> bool {
         match &self.list {

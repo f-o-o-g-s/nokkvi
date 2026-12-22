@@ -619,6 +619,121 @@ async fn a_second_click_on_a_song_plays_it() {
     }
 }
 
+/// An emptied queue starts over at its top: the old cursor would come back on
+/// a later song of what is queued next, out of sight, and Enter would play it.
+#[test]
+fn an_emptied_queue_forgets_the_cursor() {
+    for layout in [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums] {
+        let mut app = app_with(layout);
+        page(
+            &mut app,
+            SlotListPageMessage::SetOffset(57, Modifiers::empty()),
+        );
+        let _ = app.handle_queue_loaded(Ok(Vec::new()));
+        app.resync_slot_counts();
+        let _ = app.handle_queue_loaded(Ok(rows()));
+        app.resync_slot_counts();
+        assert_eq!(focused(&app), Some(0), "{layout:?}");
+    }
+}
+
+/// A window made smaller keeps the cursor's row in view, as the slots do. A
+/// list scrolled away from its cursor stays where the user put it.
+#[test]
+fn a_smaller_window_keeps_the_cursor_in_view() {
+    for layout in [QueueLayout::List, QueueLayout::Albums] {
+        let mut app = app_with(layout);
+        for row in [57, 98] {
+            app.queue_page.common.slot_list.centre_offset(row, TOTAL);
+            app.resync_slot_counts();
+            // A dragged edge sends many sizes on the way, up and back too.
+            for height in [1100.0, 800.0, 650.0, 500.0, 420.0] {
+                let _ = app.handle_window_resized(1000.0, height);
+                app.resync_slot_counts();
+                let view = list(&app).viewport();
+                let rows = view.layout().rows();
+                let at = rows.iter().position(|r| *r == ListRow::Song(row));
+                let at = at.expect("the cursor's row");
+                let bottom = view.row_y(at) + view.layout().row_height(at);
+                assert!(
+                    view.row_y(at) >= 0.0 && bottom <= view.height() + 1.0,
+                    "{layout:?}, song {row}, {height} tall"
+                );
+            }
+            let _ = app.handle_window_resized(1000.0, 800.0);
+            app.resync_slot_counts();
+        }
+
+        page(&mut app, SlotListPageMessage::ScrollListTo(0.3));
+        let before = scroll(&app);
+        let _ = app.handle_window_resized(1000.0, 500.0);
+        app.resync_slot_counts();
+        assert_eq!(scroll(&app), before, "{layout:?}");
+    }
+}
+
+/// Enter plays the cursor's song, which the wheel can have left out of sight:
+/// the list goes to it. One on screen stays where it was clicked.
+#[test]
+fn a_song_played_out_of_sight_is_shown() {
+    for (scrolled, followed) in [(0.0, false), (2000.0, true)] {
+        let mut app = app_with(QueueLayout::Albums);
+        app.settings.auto_follow_playing = true;
+        page(&mut app, SlotListPageMessage::ScrollListBy(scrolled));
+        app.suppress_next_auto_center = true;
+        let mut tick = super::playback::make_playback_update();
+        tick.song_id = Some("s4".to_string());
+        tick.current_index = Some(4);
+        tick.current_entry_id = Some(1004);
+        let _ = app.handle_playback_state_updated(tick);
+        assert!(!app.suppress_next_auto_center);
+        assert_eq!(app.queue_page.follow_due(1004), followed);
+    }
+}
+
+/// The Random sort arrives as a reload in a new order. Like the other sorts it
+/// is shown around the playing song, not where that song was before.
+#[test]
+fn a_random_sort_centres_the_playing_song() {
+    for layout in [QueueLayout::List, QueueLayout::Albums] {
+        let mut app = app_with(layout);
+        app.scrobble.tracked_song_id = Some("s10".to_string());
+        app.queue_current.entry_id = Some(1010);
+        app.queue_page.followed_entry = Some(1010);
+        page(&mut app, SlotListPageMessage::ScrollListBy(300.0));
+
+        let mut shuffled = rows();
+        shuffled.reverse();
+        let shuffled = crate::app_message::QueueLoaderMessage::Shuffled(shuffled);
+        let _ = app.update(Message::QueueLoader(shuffled));
+        assert_eq!(focused(&app), Some(89), "{layout:?}");
+        assert!(
+            app.queue_page.common.slot_list.shows_item(89, TOTAL),
+            "{layout:?}"
+        );
+    }
+}
+
+/// Ctrl+D on a row the wheel left out of sight shows it first.
+#[test]
+fn ctrl_d_shows_a_row_out_of_sight_before_removing_it() {
+    let key = || Message::Hotkey(crate::app_message::HotkeyMessage::RemoveFromQueue);
+    for layout in [QueueLayout::List, QueueLayout::Albums] {
+        let mut app = app_with(layout);
+        page(
+            &mut app,
+            SlotListPageMessage::SetOffset(3, Modifiers::empty()),
+        );
+        page(&mut app, SlotListPageMessage::ScrollListBy(2000.0));
+        let _ = app.update(key());
+        assert_eq!(order(&app).len(), TOTAL, "{layout:?}");
+        assert!(app.queue_page.common.slot_list.shows_item(3, TOTAL));
+        let _ = app.update(key());
+        assert!(!order(&app).contains(&1003), "{layout:?}");
+        assert_eq!(order(&app).len(), TOTAL - 1, "{layout:?}");
+    }
+}
+
 /// With Consume on, the played song leaves and the next one takes its index:
 /// a tick that sees only the end of that still follows the new song.
 #[test]
