@@ -1155,7 +1155,7 @@ impl Nokkvi {
             // and a mirror gated on the index left `entry_id` stale, failing
             // the entry-id half of the queue view's `is_current` test (the
             // playing row's glow and sheen never armed).
-            let prev_index = self.queue_current.index;
+            let prev = self.queue_current;
             self.queue_current.index = current_index;
             self.queue_current.entry_id = current_entry_id;
 
@@ -1339,7 +1339,7 @@ impl Nokkvi {
             }
 
             // Queue focus tracking + gapless preparation
-            self.handle_queue_focus_change(prev_index, current_index, current_entry_id, &mut tasks);
+            self.handle_queue_focus_change(prev, &mut tasks);
             // The engine threw its prepared next track away since the last
             // tick (a queue edit, a mode toggle, a transition-shaping
             // setting, a skip plan): reopen the latch so the 80% trigger
@@ -1610,9 +1610,11 @@ impl Nokkvi {
         }
     }
 
-    /// Handle queue focus changes when the current track index changes
-    /// (`prev_index`, the index before this tick; the tick has already put
-    /// its row in `queue_current`).
+    /// Handle queue focus changes when the current queue row changes (`prev`,
+    /// the row before this tick; the tick has already put its own in
+    /// `queue_current`). The row is its index and its entry: Consume takes the
+    /// played song out, so the next one can land on the index the last had,
+    /// and a tick that missed the moment between saw no change by index alone.
     ///
     /// Resets the gapless preparation flag and focuses the queue view on
     /// the currently playing song (by queue index for correct duplicate handling).
@@ -1622,26 +1624,22 @@ impl Nokkvi {
     /// index adjustment can cause the index to round-trip and appear unchanged.
     fn handle_queue_focus_change(
         &mut self,
-        prev_index: Option<usize>,
-        current_index: Option<usize>,
-        current_entry_id: Option<u64>,
+        prev: crate::state::QueueCurrent,
         tasks: &mut Vec<Task<Message>>,
     ) {
-        if prev_index == current_index {
+        let current = self.queue_current;
+        if prev == current {
             return;
         }
 
-        trace!(
-            "🎯 [FOCUS] Index changed: {:?} -> {:?}",
-            prev_index, current_index
-        );
+        trace!("🎯 [FOCUS] Row changed: {:?} -> {:?}", prev, current);
 
         // Reset gapless preparation flag for the new track
         self.engine.gapless_preparing = false;
 
         // Focus by per-row entry_id (drift-immune across the
         // optimistic-mutation window — see QueueAction::FocusOnSong).
-        if let Some(entry_id) = current_entry_id
+        if let Some(entry_id) = current.entry_id
             && self.view_on_screen(View::Queue)
             && self.settings.auto_follow_playing
         {

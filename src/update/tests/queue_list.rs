@@ -618,3 +618,27 @@ async fn a_second_click_on_a_song_plays_it() {
         );
     }
 }
+
+/// With Consume on, the played song leaves and the next one takes its index:
+/// a tick that sees only the end of that still follows the new song.
+#[test]
+fn auto_follow_sees_a_new_song_on_the_same_index() {
+    for layout in [QueueLayout::Slots, QueueLayout::Albums] {
+        let mut app = app_with(layout);
+        app.settings.auto_follow_playing = true;
+        let mut tick = super::playback::make_playback_update();
+        tick.current_index = Some(3);
+        tick.current_entry_id = Some(1003);
+        let _ = app.handle_playback_state_updated(tick);
+
+        // A click-play waits for the change to its song, then lets it be.
+        app.suppress_next_auto_center = true;
+        let mut tick = super::playback::make_playback_update();
+        tick.song_id = Some("s4".to_string());
+        tick.current_index = Some(3);
+        tick.current_entry_id = Some(1004);
+        let _ = app.handle_playback_state_updated(tick);
+        assert!(!app.suppress_next_auto_center, "{layout:?}");
+        assert_eq!(app.queue_page.followed_entry, Some(1004), "{layout:?}");
+    }
+}

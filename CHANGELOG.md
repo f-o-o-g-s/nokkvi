@@ -15,6 +15,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- With Consume on, Auto-Follow no longer misses the next song now and then.
+
 ### Removed
 
 ## v0.37.0 — 2026-12-21
