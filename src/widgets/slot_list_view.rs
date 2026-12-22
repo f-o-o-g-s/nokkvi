@@ -1,6 +1,9 @@
 use std::{ops::Range, sync::Arc, time::Instant};
 
-use super::list_layout::{ListLayout, ListMetrics, ListRow, ListViewport};
+use super::{
+    drag_column::HELD_SLOT,
+    list_layout::{ListLayout, ListMetrics, ListRow, ListViewport},
+};
 
 /// Identifies the slot under the cursor in a slot list.
 ///
@@ -60,8 +63,8 @@ pub struct ListSource {
 enum ListReveal {
     /// The cursor stepped here: scroll just enough to show it.
     Step(usize),
-    /// Jumped here (the playing song, a found row): stay put when it already
-    /// shows, else bring it to the middle.
+    /// Jumped here (the playing song, a found row): bring it to the middle,
+    /// or, when some of it shows already, scroll just enough to show the rest.
     Jump(usize),
 }
 
@@ -72,6 +75,8 @@ pub struct ListMode {
     viewport: ListViewport,
     source: ListSource,
     reveal: Option<ListReveal>,
+    /// The rows, search and items [`SlotListView::list_rows_changed`] last saw.
+    covered: Option<(u64, String, Range<usize>)>,
 }
 
 impl ListMode {
@@ -84,10 +89,14 @@ impl ListMode {
             Some(ListReveal::Step(item)) => {
                 self.viewport.reveal(item);
             }
-            Some(ListReveal::Jump(item)) if !self.viewport.shows(item) => {
+            // A row cut off at an edge only needs the rest of it.
+            Some(ListReveal::Jump(item)) if self.viewport.visible_items().contains(&item) => {
+                self.viewport.uncover(item);
+            }
+            Some(ListReveal::Jump(item)) => {
                 self.viewport.center_on(item);
             }
-            Some(ListReveal::Jump(_)) | None => {}
+            None => {}
         }
     }
 }
@@ -213,12 +222,18 @@ impl SlotListView {
                     reveal: Some(ListReveal::Jump(
                         self.selected_offset.unwrap_or(self.viewport_offset),
                     )),
+                    covered: None,
                 });
             }
         }
         if let Some(list) = &mut self.list {
             list.viewport.set_height(height);
             list.pay_reveal();
+            // In a list the marker and the cursor are one row, so the cursor
+            // is still there once a removal or a cleared tick drops the marker.
+            if let Some(cursor) = self.selected_offset {
+                self.viewport_offset = cursor;
+            }
         }
     }
 
@@ -262,18 +277,44 @@ impl SlotListView {
     }
 
     /// The items a drag that starts on `slot_index` picks up: a row's own, or
-    /// its whole album's on a header.
+    /// its whole album's on a header, the one held at the top included.
     pub fn items_at_slot(&self, slot_index: usize, total_items: usize) -> Option<Range<usize>> {
         let Some(list) = &self.list else {
             let item = self.slot_to_item_index(slot_index, total_items)?;
             return Some(item..item + 1);
         };
         let layout = list.viewport.layout();
+        if slot_index == HELD_SLOT {
+            let held = list.viewport.sticky_header()?;
+            let items = layout.groups()[held.group].items.clone();
+            return (items.end <= total_items).then_some(items);
+        }
         let items = match layout.rows().get(Self::list_row(list, slot_index))? {
             ListRow::Header(group) => layout.groups()[*group].items.clone(),
             ListRow::Disc { item, .. } | ListRow::Song(item) => *item..item + 1,
         };
         (items.end <= total_items).then_some(items)
+    }
+
+    /// Whether the list shows other rows than when it was last asked: their
+    /// covers are to be fetched.
+    pub fn list_rows_changed(&mut self) -> bool {
+        let Some(list) = &mut self.list else {
+            return false;
+        };
+        let shown = list.viewport.visible_items();
+        let source = &list.source;
+        if list
+            .covered
+            .as_ref()
+            .is_some_and(|(revision, search, rows)| {
+                *revision == source.revision && *search == source.search && *rows == shown
+            })
+        {
+            return false;
+        }
+        list.covered = Some((source.revision, source.search.clone(), shown));
+        true
     }
 
     fn list_row(list: &ListMode, slot_index: usize) -> usize {
@@ -675,6 +716,21 @@ impl SlotListView {
         }
         let radius = (self.slot_count as i32) + Self::MIN_PREFETCH_BUFFER;
         self.indices_to_prefetch(total_items, radius)
+    }
+
+    /// [`Self::prefetch_indices`], and the song whose cover the header held at
+    /// a list's top shows: the first of an album that can start far above.
+    pub fn cover_indices(&self, total_items: usize) -> impl Iterator<Item = usize> + use<> {
+        let window = self.prefetch_indices(total_items);
+        let held = self
+            .list
+            .as_ref()
+            .and_then(|list| {
+                let held = list.viewport.sticky_header()?;
+                Some(list.viewport.layout().groups()[held.group].items.start)
+            })
+            .filter(|item| *item < total_items && !window.contains(item));
+        held.into_iter().chain(window)
     }
 
     /// Get indices to prefetch around the current viewport with custom radius.

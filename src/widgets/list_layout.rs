@@ -20,6 +20,9 @@ pub struct ListMetrics {
     pub header: f32,
     /// The "Disc 2" line inside an album.
     pub disc: f32,
+    /// One screen pixel in these units: smaller than 1 on a scaled-up window.
+    /// The scroll moves by whole ones.
+    pub pixel: f32,
 }
 
 /// What the layout needs to know of one item.
@@ -257,10 +260,12 @@ impl ListViewport {
         (self.layout.total_height() - f64::from(self.height)).max(0.0)
     }
 
-    /// Whole pixels only: text drawn at a fraction of one turns soft.
+    /// Whole screen pixels only: text drawn at a fraction of one turns soft.
     fn set_scroll(&mut self, scroll: f64) -> bool {
         let before = self.scroll;
-        self.scroll = scroll.round().clamp(0.0, self.max_scroll().ceil());
+        let pixel = f64::from(self.layout.metrics.pixel);
+        let end = (self.max_scroll() / pixel).ceil();
+        self.scroll = (scroll / pixel).round().clamp(0.0, end) * pixel;
         self.scroll != before
     }
 
@@ -273,7 +278,12 @@ impl ListViewport {
         let moved = self.set_scroll(wanted);
         let leftover = wanted - self.scroll;
         // More than half a pixel is the end of the list, not rounding.
-        self.leftover = if leftover.abs() <= 0.5 { leftover } else { 0.0 };
+        let rounding = f64::from(self.layout.metrics.pixel) / 2.0;
+        self.leftover = if leftover.abs() <= rounding {
+            leftover
+        } else {
+            0.0
+        };
         moved
     }
 
@@ -310,6 +320,26 @@ impl ListViewport {
         }
     }
 
+    /// Scroll as little as possible so `item`'s own row shows, clear of a header
+    /// held at the top.
+    pub fn uncover(&mut self, item: usize) -> bool {
+        let Some(&row) = self.layout.item_rows.get(item) else {
+            return false;
+        };
+        let (top, bottom) = (self.layout.tops[row], self.layout.tops[row + 1]);
+        let held = match self.layout.group_of(item) {
+            Some(_) => f64::from(self.layout.metrics.header),
+            None => 0.0,
+        };
+        if top - held < self.scroll {
+            self.set_scroll(top - held)
+        } else if bottom > self.scroll + f64::from(self.height) {
+            self.set_scroll((bottom - f64::from(self.height)).min(top - held))
+        } else {
+            false
+        }
+    }
+
     /// Put `item` in the middle.
     pub fn center_on(&mut self, item: usize) -> bool {
         let Some(&row) = self.layout.item_rows.get(item) else {
@@ -317,13 +347,6 @@ impl ListViewport {
         };
         let middle = (self.layout.tops[row] + self.layout.tops[row + 1]) / 2.0;
         self.set_scroll(middle - f64::from(self.height) / 2.0)
-    }
-
-    /// Whether `item`'s row shows whole, clear of a sticky header.
-    pub fn shows(&self, item: usize) -> bool {
-        self.layout.span_of(item).is_some_and(|(top, bottom)| {
-            top >= self.scroll && bottom <= self.scroll + f64::from(self.height)
-        })
     }
 
     /// Scrolled share, `0.0` at the top to `1.0` at the end.
@@ -451,6 +474,7 @@ mod tests {
         grouped_song: 40.0,
         header: 60.0,
         disc: 20.0,
+        pixel: 1.0,
     };
 
     fn items<'a>(spec: &[(u64, &'a str, Option<u32>)]) -> Vec<ListItem<'a>> {
@@ -499,6 +523,43 @@ mod tests {
         let mut short = ListViewport::new(singles(0..2), 200.0);
         short.set_height(60.0);
         assert_eq!(short.scroll(), 0.0);
+    }
+
+    /// At a window scale of 87.5% the scroll still lands on screen pixels.
+    #[test]
+    fn a_scaled_window_scrolls_by_its_own_pixels() {
+        let spec: Vec<_> = (0..50).map(|key| (key, "", None)).collect();
+        let metrics = ListMetrics {
+            pixel: 8.0 / 7.0,
+            ..METRICS
+        };
+        let layout = Arc::new(ListLayout::new(&items(&spec), metrics, true));
+        let mut view = ListViewport::new(layout, 200.0);
+        for step in [90.0, 13.0, 0.4, 0.4] {
+            view.scroll_by(step);
+            let pixels = view.scroll() / f64::from(metrics.pixel);
+            assert!((pixels - pixels.round()).abs() < 1e-6, "{pixels}");
+        }
+        assert!((view.scroll() - 103.8).abs() <= f64::from(metrics.pixel) / 2.0);
+    }
+
+    /// The playing song half under the held header moves the list by what is
+    /// hidden, and a row that shows whole leaves it alone.
+    #[test]
+    fn uncover_moves_only_by_what_is_hidden() {
+        let mut view = ListViewport::new(albums(), 200.0);
+        // One pixel past the first header: its first song is one pixel short.
+        view.scroll_by(1.0);
+        assert!(view.uncover(0));
+        assert_eq!(view.scroll(), 0.0);
+        view.scroll_by(80.0);
+        // Clear of the held header (60) at 60 + 40 * 2 = 140.
+        assert!(!view.uncover(2));
+        // The fourth ends at 60 + 40 * 5 = 260, inside 80 + 200.
+        assert!(!view.uncover(4));
+        view.scroll_by(-30.0);
+        assert!(view.uncover(4));
+        assert_eq!(view.scroll(), 60.0);
     }
 
     /// Two albums of five around one lone song.
@@ -650,7 +711,6 @@ mod tests {
         let sticky = view.sticky_header().expect("the album is mid-scroll");
         assert_eq!(sticky, StickyHeader { group: 1, y: 0.0 });
         assert_eq!(view.row_y(view.layout().item_rows[8]), METRICS.header);
-        assert!(view.shows(8));
     }
 
     #[test]

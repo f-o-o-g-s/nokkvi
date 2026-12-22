@@ -473,20 +473,19 @@ impl Nokkvi {
 
         if self.queue_page.drag_source.is_some()
             && self.queue_page.common.search_query.is_empty()
-            && self.queue_page.common.slot_list.list().is_some()
+            && let Some(list) = self.queue_page.common.slot_list.list()
         {
-            let step = AUTOSCROLL_ROWS_PER_TICK as f32
-                * crate::widgets::list_view::list_metrics().grouped_song;
+            let step =
+                AUTOSCROLL_ROWS_PER_TICK as f32 * list.viewport().layout().metrics().grouped_song;
             let pixels = match self.queue_page.drag_edge {
                 EdgeZone::Top => -step,
                 EdgeZone::Bottom => step,
                 EdgeZone::None => return Task::none(),
             };
-            return if self.queue_page.common.slot_list.scroll_list_by(pixels) {
-                self.load_queue_viewport_artwork()
-            } else {
-                Task::none()
-            };
+            // The end of the update fetches the covers of the rows this brings
+            // on screen (`cover_new_queue_rows`).
+            self.queue_page.common.slot_list.scroll_list_by(pixels);
+            return Task::none();
         }
 
         if self.queue_page.drag_source.is_some() && self.queue_page.common.search_query.is_empty() {

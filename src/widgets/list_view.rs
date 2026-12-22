@@ -26,14 +26,19 @@ use crate::theme;
 /// row a notch, and a list of small rows wants a few.
 const WHEEL_LINE_PIXELS: f32 = 90.0;
 
-/// Row heights at the user's Row Height setting.
-pub(crate) fn list_metrics() -> ListMetrics {
+/// Row heights at the user's Row Height setting, in a window drawn at `scale`
+/// screen pixels to one of its own. Each is a whole number of screen pixels, so
+/// rows of a kind are all drawn the same height.
+pub(crate) fn list_metrics(scale: f32) -> ListMetrics {
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let whole = |height: f32| (height * scale).round() / scale;
     let song = theme::slot_row_height();
     ListMetrics {
-        song,
-        grouped_song: (song * 0.6).round().clamp(34.0, 56.0),
-        header: (song * 0.9).round().clamp(56.0, 84.0),
-        disc: 26.0,
+        song: whole(song),
+        grouped_song: whole((song * 0.6).clamp(34.0, 56.0)),
+        header: whole((song * 0.9).clamp(56.0, 84.0)),
+        disc: whole(26.0),
+        pixel: 1.0 / scale,
     }
 }
 
@@ -146,33 +151,67 @@ pub(crate) fn list_view_with_drag<'a, T, Message: Clone + 'a>(
         ));
     }
 
+    // Always held, if only as nothing: the rows keep their places after it.
+    let (held, held_y): (Element<'a, Message>, f32) = match sticky {
+        Some(sticky) => {
+            let chrome = RowChrome::new(config, metrics.header);
+            let head = header(sticky.group, &layout.groups()[sticky.group], chrome);
+            // Opaque behind a rounded card's corners and inset, and a pixel
+            // past it: the half of a row's dividing line the row below brings,
+            // which here is scrolled under. Cards have a gap there, and no line.
+            let chrome = RowChrome {
+                height: metrics.header + metrics.pixel * (1.0 / metrics.pixel).round().max(1.0),
+                ..chrome
+            };
+            let ground = if chrome.card_padding == iced::Padding::ZERO {
+                theme::border()
+            } else {
+                theme::bg0_hard()
+            };
+            let head = container(container(head).height(Length::Fixed(metrics.header)))
+                .width(Length::Fill)
+                .height(Length::Fixed(chrome.height))
+                .style(move |_| container::Style {
+                    background: Some(ground.into()),
+                    ..Default::default()
+                })
+                .boxed();
+            // A song dropped here from another pane lands ahead of the first
+            // row clear of it, as a drag within the list does.
+            let bottom = sticky.y + metrics.header;
+            let below = visible
+                .clone()
+                .find(|&row| view.row_y(row) >= bottom)
+                .unwrap_or(visible.end);
+            let slot_index = below - visible.start;
+            let item_index = layout.item_at_row(below);
+            let hovered = if item_index < total_items {
+                HoveredSlot::Item {
+                    slot_index,
+                    item_index,
+                    items_len: total_items,
+                }
+            } else {
+                HoveredSlot::Empty {
+                    slot_index,
+                    items_len: total_items,
+                }
+            };
+            let head = interactive_slot(head, chrome, None, false, Some((&on_hover, hovered)));
+            (head, sticky.y)
+        }
+        None => (Space::new().boxed(), 0.0),
+    };
     let rows = DragColumn::from_vec(children)
         .width(Length::Fill)
         .height(Length::Fill)
         .on_drag(on_drag_event)
-        .scrolled(view.row_y(visible.start));
+        .scrolled(view.row_y(visible.start))
+        .held(held, held_y);
 
-    // Always this stack of three: a layer that came and went would move the
-    // column in the widget tree and drop its drag (`slot_list_view_with_drag`).
-    let sticky: Element<'a, Message> = match sticky {
-        Some(sticky) => {
-            let chrome = RowChrome::new(config, metrics.header);
-            let head = header(sticky.group, &layout.groups()[sticky.group], chrome);
-            // Opaque behind a rounded card's corners and inset.
-            let head = container(head)
-                .width(Length::Fill)
-                .height(Length::Fixed(metrics.header))
-                .style(theme::container_bg0_hard)
-                .boxed();
-            DragColumn::from_vec(vec![head])
-                .width(Length::Fill)
-                .height(Length::Fixed((metrics.header + sticky.y).max(0.0)))
-                .scrolled(sticky.y)
-                .boxed()
-        }
-        None => Space::new().boxed(),
-    };
-    let mut content: Stack<Element<'a, Message>> = stack![rows.boxed(), sticky];
+    // Always a stack: a root that changed would drop the column's drag
+    // (`slot_list_view_with_drag`).
+    let mut content: Stack<Element<'a, Message>> = stack![rows.boxed()];
     if let Some(slot) = drop_indicator_slot {
         let row = (visible.start + slot).min(layout.rows().len());
         let y = view.row_y(row).clamp(0.0, (view.height() - 2.0).max(0.0));

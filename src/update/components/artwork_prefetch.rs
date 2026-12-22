@@ -202,7 +202,7 @@ where
     let mut already_queued = HashSet::new();
 
     slot_list
-        .prefetch_indices(total)
+        .cover_indices(total)
         .filter_map(|idx| items.row(idx))
         .filter_map(|item| {
             let (id, updated_at, url) = extract_id_url(item);
@@ -355,7 +355,7 @@ where
     let mut already_queued = HashSet::new();
 
     slot_list
-        .prefetch_indices(total)
+        .cover_indices(total)
         .filter_map(|idx| songs.row(idx))
         .filter_map(|song| {
             cover_key(song).and_then(|(id, updated_at)| {

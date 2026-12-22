@@ -65,6 +65,8 @@ impl EdgeZone {
 #[derive(Debug, Default)]
 struct State {
     drag: DragState,
+    /// The drop target the app was last told of.
+    target: Option<usize>,
     flex: layout::flex::Cache,
 }
 
@@ -114,7 +116,13 @@ pub(crate) struct DragColumn<'a, Message, Theme = iced::Theme, Renderer = iced::
     on_drag: Option<Box<dyn Fn(DragEvent) -> Message + 'a>>,
     /// `Some(y)`: a scrolled window. See [`Self::scrolled`].
     first_y: Option<f32>,
+    /// `Some(y)`: the first child is held there. See [`Self::held`].
+    held_y: Option<f32>,
 }
+
+/// The slot index [`DragEvent::Picked`] gives for the child held over the rows
+/// ([`DragColumn::held`]), which is none of the rows.
+pub(crate) const HELD_SLOT: usize = usize::MAX;
 
 impl<'a, Message, Theme, Renderer> DragColumn<'a, Message, Theme, Renderer>
 where
@@ -143,6 +151,7 @@ where
             children,
             on_drag: None,
             first_y: None,
+            held_y: None,
         }
     }
 
@@ -182,13 +191,50 @@ where
         self
     }
 
-    /// The cursor as the children see it: a scrolled child can reach past the
-    /// window, where it must not answer.
-    fn child_cursor(&self, cursor: mouse::Cursor, bounds: Rectangle) -> mouse::Cursor {
-        if self.first_y.is_some() && !cursor.is_over(bounds) {
-            mouse::Cursor::Unavailable
+    /// Hold `child` over the scrolled rows with its top at `y`, clipped with
+    /// them: an album's header while its songs scroll beneath. It takes the
+    /// pointer ahead of the rows under it, and a drag that starts on it picks
+    /// [`HELD_SLOT`]. Pushed before the rows, so it keeps its place in the
+    /// widget tree however many of them show.
+    pub(crate) fn held(mut self, child: Element<'a, Message, Theme, Renderer>, y: f32) -> Self {
+        self.children.insert(0, child);
+        self.held_y = Some(y);
+        self
+    }
+
+    /// How many children lead the rows: the held one, if there is one.
+    fn lead(&self) -> usize {
+        usize::from(self.held_y.is_some())
+    }
+
+    /// The part of the window the held child covers.
+    fn held_bounds(&self, layout: Layout, children: &[Tree]) -> Option<Rectangle> {
+        self.held_y?;
+        let (held, _) = layout.iter(children).next()?;
+        held.bounds().intersection(&layout.bounds())
+    }
+
+    /// The cursor as the held child and as the rows see it: a scrolled child
+    /// can reach past the window, where it must not answer, and nor may a row
+    /// behind the held child.
+    fn child_cursors(
+        &self,
+        cursor: mouse::Cursor,
+        layout: Layout,
+        children: &[Tree],
+    ) -> (mouse::Cursor, mouse::Cursor) {
+        let hidden = mouse::Cursor::Unavailable;
+        if self.first_y.is_none() {
+            (cursor, cursor)
+        } else if !cursor.is_over(layout.bounds()) {
+            (hidden, hidden)
+        } else if self
+            .held_bounds(layout, children)
+            .is_some_and(|held| cursor.is_over(held))
+        {
+            (cursor, hidden)
         } else {
-            cursor
+            (hidden, cursor)
         }
     }
 
@@ -205,17 +251,24 @@ where
         children: &[Tree],
         dragged_index: usize,
     ) -> usize {
-        let cursor_y = cursor_position.y;
         let bounds = layout.bounds();
+        // Over the held child, the first row clear of it.
+        let cursor_y = match self.held_bounds(layout, children) {
+            Some(held) if cursor_position.y > bounds.y => {
+                cursor_position.y.max(held.y + held.height)
+            }
+            Some(_) | None => cursor_position.y,
+        };
+        let rows = self.children.len() - self.lead();
 
         if cursor_y <= bounds.y {
             return 0;
         }
         if cursor_y >= bounds.y + bounds.height {
-            return self.children.len();
+            return rows;
         }
 
-        for (i, (child_layout, _)) in layout.iter(children).enumerate() {
+        for (i, (child_layout, _)) in layout.iter(children).skip(self.lead()).enumerate() {
             let child_bounds = child_layout.bounds();
             let y = child_bounds.y;
             let height = child_bounds.height;
@@ -234,7 +287,23 @@ where
             }
         }
 
-        self.children.len()
+        rows
+    }
+
+    /// The live end of a drag, as the app draws and scrolls by it.
+    fn dragged_event(
+        &self,
+        cursor: Point,
+        layout: Layout,
+        children: &[Tree],
+        dragged_index: usize,
+    ) -> DragEvent {
+        let bounds = layout.bounds();
+        DragEvent::Dragged {
+            cursor,
+            edge: EdgeZone::from_cursor(cursor.y, bounds.y, bounds.height, DRAG_EDGE_ZONE_PX),
+            target_slot: self.compute_target_index(cursor, layout, children, dragged_index),
+        }
     }
 }
 
@@ -299,9 +368,16 @@ where
     fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) {
         if let Some(first_y) = self.first_y {
             let size = limits.resolve(self.width, self.height, Size::ZERO);
+            let room = layout::Limits::new(Size::ZERO, Size::new(size.width, f32::MAX));
+            let mut children = self.children.iter_mut().zip(&mut tree.children);
+            if let Some(held_y) = self.held_y
+                && let Some((child, tree)) = children.next()
+            {
+                child.layout(tree, renderer, &room);
+                tree.translation = Vector::new(0.0, held_y);
+            }
             let mut y = first_y;
-            for (child, tree) in self.children.iter_mut().zip(&mut tree.children) {
-                let room = layout::Limits::new(Size::ZERO, Size::new(size.width, f32::MAX));
+            for (child, tree) in children {
                 child.layout(tree, renderer, &room);
                 tree.translation = Vector::new(0.0, y);
                 y += tree.size.height;
@@ -350,21 +426,22 @@ where
     ) {
         // Only handle drag logic when on_drag is set
         if self.on_drag.is_some() {
-            let action = &mut tree.state.downcast_mut::<State>().drag;
+            let state = tree.state.downcast_mut::<State>();
+            let action = &mut state.drag;
 
             match event {
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                     let bounds = layout.bounds();
                     if let Some(cursor_position) = cursor.position_over(bounds) {
-                        // Find which child was clicked
-                        for (index, (child_layout, _)) in layout.iter(&tree.children).enumerate() {
-                            if child_layout.bounds().contains(cursor_position) {
-                                *action = DragState::Picking {
-                                    index,
-                                    origin: cursor_position,
-                                };
-                                break;
-                            }
+                        // Find which child was clicked: the held one leads.
+                        let pressed = layout
+                            .iter(&tree.children)
+                            .position(|(child, _)| child.bounds().contains(cursor_position));
+                        if let Some(child) = pressed {
+                            *action = DragState::Picking {
+                                index: child.checked_sub(self.lead()).unwrap_or(HELD_SLOT),
+                                origin: cursor_position,
+                            };
                         }
                     }
                 }
@@ -380,6 +457,7 @@ where
                                         origin,
                                         last_cursor: cursor_position,
                                     };
+                                    state.target = None;
                                     if let Some(on_drag) = &self.on_drag {
                                         shell.publish(on_drag(DragEvent::Picked { index }));
                                     }
@@ -388,16 +466,8 @@ where
                         }
                         DragState::Dragging { origin, index, .. } => {
                             if let Some(cursor_position) = cursor.position() {
-                                let bounds = layout.bounds();
-                                let clamped_y =
-                                    cursor_position.y.clamp(bounds.y, bounds.y + bounds.height);
-                                let clamped_cursor = Point {
-                                    x: cursor_position.x,
-                                    y: clamped_y,
-                                };
-
                                 *action = DragState::Dragging {
-                                    last_cursor: clamped_cursor,
+                                    last_cursor: cursor_position,
                                     origin,
                                     index,
                                 };
@@ -410,29 +480,41 @@ where
                                 // event, so wheel-scroll-during-drag still reaches
                                 // the outer scroll `mouse_area`.
                                 if let Some(on_drag) = &self.on_drag {
-                                    let edge = EdgeZone::from_cursor(
-                                        cursor_position.y,
-                                        bounds.y,
-                                        bounds.height,
-                                        DRAG_EDGE_ZONE_PX,
-                                    );
-                                    let target_slot = self.compute_target_index(
-                                        clamped_cursor,
+                                    let event = self.dragged_event(
+                                        cursor_position,
                                         layout,
                                         &tree.children,
                                         index,
                                     );
-                                    shell.publish(on_drag(DragEvent::Dragged {
-                                        cursor: cursor_position,
-                                        edge,
-                                        target_slot,
-                                    }));
+                                    if let DragEvent::Dragged { target_slot, .. } = event {
+                                        state.target = Some(target_slot);
+                                    }
+                                    shell.publish(on_drag(event));
                                 }
 
                                 shell.request_redraw();
                             }
                         }
                         DragState::Idle => {}
+                    }
+                }
+                // Rows of different heights scrolled under a cursor at rest
+                // (the edge auto-scroll, the wheel) move the gap it points at.
+                Event::Window(iced::window::Event::RedrawRequested(_))
+                    if self.first_y.is_some() =>
+                {
+                    if let DragState::Dragging {
+                        index, last_cursor, ..
+                    } = *action
+                        && let Some(on_drag) = &self.on_drag
+                    {
+                        let event = self.dragged_event(last_cursor, layout, &tree.children, index);
+                        if let DragEvent::Dragged { target_slot, .. } = event
+                            && state.target.is_some_and(|target| target != target_slot)
+                        {
+                            state.target = Some(target_slot);
+                            shell.publish(on_drag(event));
+                        }
                     }
                 }
                 Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
@@ -479,11 +561,14 @@ where
         }
 
         // Forward events to children (normal column behavior)
-        let cursor = self.child_cursor(cursor, layout.bounds());
+        let (held, rows) = self.child_cursors(cursor, layout, &tree.children);
+        let lead = self.lead();
         self.children
             .iter_mut()
             .zip(layout.iter_mut(&mut tree.children))
-            .for_each(|(child, (layout, tree))| {
+            .enumerate()
+            .for_each(|(i, (child, (layout, tree)))| {
+                let cursor = if i < lead { held } else { rows };
                 child.update(tree, event, layout, cursor, renderer, shell, viewport);
             });
     }
@@ -505,11 +590,14 @@ where
             }
         }
 
-        let cursor = self.child_cursor(cursor, layout.bounds());
+        let (held, rows) = self.child_cursors(cursor, layout, &tree.children);
+        let lead = self.lead();
         self.children
             .iter()
             .zip(layout.iter(&tree.children))
-            .map(|(child, (layout, state))| {
+            .enumerate()
+            .map(|(i, (child, (layout, state)))| {
+                let cursor = if i < lead { held } else { rows };
                 child.mouse_interaction(state, layout, cursor, viewport, renderer)
             })
             .max()
@@ -538,16 +626,33 @@ where
         // `drop_indicator_slot`, fed by the live `DragEvent::Dragged.target_slot`).
         // So the widget never translates a child, and nothing cycles.
         let bounds = layout.bounds();
-        let cursor = self.child_cursor(cursor, bounds);
-        let draw = |renderer: &mut Renderer, viewport: &Rectangle| {
-            for (child, (layout, state)) in self.children.iter().zip(layout.iter(&tree.children)) {
+        let (held, rows) = self.child_cursors(cursor, layout, &tree.children);
+        let lead = self.lead();
+        let draw = |renderer: &mut Renderer,
+                    viewport: &Rectangle,
+                    cursor: mouse::Cursor,
+                    children: std::ops::Range<usize>| {
+            for (child, (layout, state)) in self
+                .children
+                .iter()
+                .zip(layout.iter(&tree.children))
+                .skip(children.start)
+                .take(children.len())
+            {
                 child.draw(state, renderer, theme, defaults, layout, cursor, viewport);
             }
         };
+        let count = self.children.len();
         if self.first_y.is_none() {
-            draw(renderer, viewport);
+            draw(renderer, viewport, rows, 0..count);
         } else if let Some(window) = bounds.intersection(viewport) {
-            renderer.with_layer(window, |renderer| draw(renderer, &window));
+            renderer.with_layer(window, |renderer| {
+                draw(renderer, &window, rows, lead..count);
+            });
+            // A layer of its own: within one, every text is over every quad.
+            if lead > 0 {
+                renderer.with_layer(window, |renderer| draw(renderer, &window, held, 0..lead));
+            }
         }
     }
 

@@ -2,7 +2,17 @@
 //! scrolled list whose cursor and scroll position are apart, with an album's
 //! songs under one header.
 
-use iced::keyboard::Modifiers;
+use iced::{
+    Event, Point, Rectangle, Size,
+    advanced::{
+        Layout, Shell, Widget as _,
+        layout::Limits,
+        shell::{Bus, Waker},
+        widget::Tree,
+    },
+    keyboard::Modifiers,
+    mouse, window,
+};
 use nokkvi_data::{backend::queue::QueueSongUIViewData, types::player_settings::QueueLayout};
 
 use crate::{
@@ -11,7 +21,10 @@ use crate::{
     test_helpers::*,
     views::{QueueMessage, queue::QueueContextEntry},
     widgets::{
-        SlotListPageMessage, drag_column::DragEvent, list_layout::ListRow, slot_list_view::ListMode,
+        HoveredSlot, SlotListPageMessage,
+        drag_column::{DragEvent, EdgeZone},
+        list_layout::ListRow,
+        slot_list_view::ListMode,
     },
 };
 
@@ -297,4 +310,262 @@ fn removing_an_album_from_its_header_menu_takes_only_its_rows() {
     )));
     let expected: Vec<u64> = (1000..1010).chain(1020..1100).collect();
     assert_eq!(order(&app), expected);
+}
+
+/// The whole window with a pointer in it, so a test meets the list through the
+/// widgets that draw it.
+struct Ui {
+    app: Nokkvi,
+    tree: Option<Tree>,
+    renderer: iced::Renderer,
+    id: window::Id,
+}
+
+impl Ui {
+    async fn new(app: Nokkvi) -> Self {
+        Self {
+            app,
+            tree: None,
+            renderer: software_renderer().await,
+            id: window::Id::unique(),
+        }
+    }
+
+    fn send(&mut self, event: Event, at: Point) {
+        static HEADLESS: window::Headless = window::Headless;
+        let size = Size::new(self.app.window.width, self.app.window.height);
+        let messages: Vec<Message> = {
+            let mut root = self.app.view(self.id);
+            let mut tree = self.tree.take().unwrap_or_else(|| Tree::new(&root));
+            tree.diff(&mut root);
+            root.layout(&mut tree, &self.renderer, &Limits::new(Size::ZERO, size));
+            let mut bus = Bus::new();
+            let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
+            let layout = Layout::new(tree.size);
+            root.update(
+                &mut tree,
+                &event,
+                layout,
+                mouse::Cursor::Available(at),
+                &self.renderer,
+                &mut shell,
+                &Rectangle::with_size(size),
+            );
+            drop(root);
+            self.tree = Some(tree);
+            bus.drain().map(|(message, _)| message).collect()
+        };
+        for message in messages {
+            let _ = self.app.update(message);
+        }
+    }
+
+    fn move_to(&mut self, y: f32) {
+        let position = Point::new(150.0, y);
+        self.send(
+            Event::Mouse(mouse::Event::CursorMoved { position }),
+            position,
+        );
+    }
+
+    fn press(&mut self, y: f32) {
+        self.move_to(y);
+        let press = mouse::Event::ButtonPressed(mouse::Button::Left);
+        self.send(Event::Mouse(press), Point::new(150.0, y));
+    }
+
+    fn release(&mut self, y: f32) {
+        let release = mouse::Event::ButtonReleased(mouse::Button::Left);
+        self.send(Event::Mouse(release), Point::new(150.0, y));
+    }
+
+    fn redraw(&mut self, y: f32) {
+        let now = std::time::Instant::now();
+        self.send(
+            Event::Window(window::Event::RedrawRequested(now)),
+            Point::new(150.0, y),
+        );
+    }
+
+    fn hovered(&self) -> Option<HoveredSlot> {
+        self.app.queue_page.common.slot_list.hovered_slot
+    }
+
+    /// The list's top edge in the window: the first height with a row under it.
+    fn top(&mut self) -> f32 {
+        (0..700)
+            .map(|y| y as f32)
+            .find(|y| {
+                self.move_to(y + 0.5);
+                self.hovered().is_some()
+            })
+            .expect("a list on screen")
+    }
+}
+
+/// The marker goes with the removed row; the cursor stays where it was, so a
+/// second Ctrl+D takes the next song and not one far off screen.
+#[test]
+fn a_second_removal_takes_the_next_song() {
+    for layout in [QueueLayout::List, QueueLayout::Albums] {
+        let mut app = app_with(layout);
+        page(&mut app, SlotListPageMessage::ScrollListBy(2600.0));
+        page(
+            &mut app,
+            SlotListPageMessage::SetOffset(57, Modifiers::empty()),
+        );
+        for _ in 0..2 {
+            let _ = app.handle_remove_from_queue();
+            app.resync_slot_counts();
+        }
+        let left = order(&app);
+        assert!(left.contains(&1000), "{layout:?}");
+        assert!(!left.contains(&1057) && !left.contains(&1058), "{layout:?}");
+    }
+}
+
+/// A header dragged with its album takes the cursor along.
+#[test]
+fn the_cursor_goes_with_a_dragged_album() {
+    let mut app = app_with(QueueLayout::Albums);
+    let header = list(&app)
+        .viewport()
+        .layout()
+        .rows()
+        .iter()
+        .position(|row| *row == ListRow::Header(1))
+        .expect("a second album");
+    for event in [
+        DragEvent::Picked { index: header },
+        DragEvent::Dropped {
+            index: header,
+            target_index: 0,
+        },
+    ] {
+        let _ = app.update(Message::Queue(QueueMessage::DragReorder(event)));
+    }
+    let cursor = focused(&app).expect("a cursor");
+    assert!((1010..1020).contains(&order(&app)[cursor]));
+}
+
+/// Playing a song that shows whole under a half-hidden header moves nothing
+/// far: at most the pixels the held header covers.
+#[test]
+fn playing_a_song_on_screen_does_not_jump() {
+    let mut app = app_with(QueueLayout::Albums);
+    let y = {
+        let view = list(&app).viewport();
+        let rows = view.layout().rows();
+        let row = rows.iter().position(|row| *row == ListRow::Header(3));
+        view.row_y(row.expect("a fourth album"))
+    };
+    page(&mut app, SlotListPageMessage::ScrollListBy(y + 1.0));
+    let before = scroll(&app);
+    let play = QueueMessage::ContextMenuAction(30, QueueContextEntry::Play);
+    let _ = app.update(Message::Queue(play));
+    assert!((scroll(&app) - before).abs() <= 1.5);
+}
+
+/// The rows' covers are asked for by what shows after the update, once.
+#[test]
+fn new_rows_are_noticed_once() {
+    let mut app = app_with(QueueLayout::List);
+    let _ = app.cover_new_queue_rows();
+    assert!(app.cover_new_queue_rows().is_none());
+    app.queue_page.common.slot_list.scroll_list_by(900.0);
+    assert!(app.cover_new_queue_rows().is_some());
+    assert!(app.cover_new_queue_rows().is_none());
+}
+
+/// The header held at the top is a header like any other: it drags its album,
+/// though its own row is off screen.
+#[tokio::test]
+async fn the_held_header_drags_its_album() {
+    let top = Ui::new(app_with(QueueLayout::Albums)).await.top();
+    let mut app = app_with(QueueLayout::Albums);
+    page(&mut app, SlotListPageMessage::ScrollListBy(900.0));
+    let held = list(&app).viewport().sticky_header().expect("held").group as u64;
+    let mut ui = Ui::new(app).await;
+    ui.press(top + 10.0);
+    ui.move_to(top + 60.0);
+    ui.move_to(top + 200.0);
+    let album: Vec<u64> = (0..10).map(|song| 1000 + held * 10 + song).collect();
+    assert_eq!(ui.app.queue_page.drag_source.as_ref(), Some(&album));
+}
+
+/// A song from another pane dropped on the held header lands at the first row
+/// clear of it.
+#[tokio::test]
+async fn the_held_header_is_a_drop_target() {
+    let top = Ui::new(app_with(QueueLayout::Albums)).await.top();
+    let mut app = app_with(QueueLayout::Albums);
+    page(&mut app, SlotListPageMessage::ScrollListBy(900.0));
+    let mut ui = Ui::new(app).await;
+    ui.move_to(top + 10.0);
+    let Some(HoveredSlot::Item { slot_index, .. }) = ui.hovered() else {
+        panic!("nothing under the pointer: {:?}", ui.hovered());
+    };
+    let view = list(&ui.app).viewport();
+    let row = view.visible_rows().start + slot_index;
+    let held = view.layout().metrics().header;
+    assert!(view.row_y(row) >= held && view.row_y(row - 1) < held + 1.0);
+}
+
+/// Dragging up onto the held header keeps the drag live, so the list scrolls.
+#[tokio::test]
+async fn a_drag_onto_the_held_header_scrolls_up() {
+    let top = Ui::new(app_with(QueueLayout::Albums)).await.top();
+    let mut app = app_with(QueueLayout::Albums);
+    page(&mut app, SlotListPageMessage::ScrollListBy(2000.0));
+    let mut ui = Ui::new(app).await;
+    ui.press(top + 300.0);
+    ui.move_to(top + 280.0);
+    ui.move_to(top + 20.0);
+    assert_eq!(ui.app.queue_page.drag_edge, EdgeZone::Top);
+    let before = scroll(&ui.app);
+    let _ = ui.app.tick_within_list_autoscroll();
+    assert!(scroll(&ui.app) < before);
+}
+
+/// Rows of two heights scroll under a pointer at rest: the line still marks
+/// the gap a release drops into.
+#[tokio::test]
+async fn the_drop_line_follows_the_auto_scroll() {
+    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
+    let top = ui.top();
+    let y = top + list(&ui.app).viewport().height() - 20.0;
+    ui.press(top + 200.0);
+    ui.move_to(top + 220.0);
+    ui.move_to(y);
+    assert_eq!(ui.app.queue_page.drag_edge, EdgeZone::Bottom);
+    for _ in 0..20 {
+        let _ = ui.app.tick_within_list_autoscroll();
+        ui.app.resync_slot_counts();
+        ui.redraw(y);
+        let shown = ui.app.queue_page.drag_target_slot;
+        ui.move_to(y);
+        assert_eq!(shown, ui.app.queue_page.drag_target_slot);
+    }
+}
+
+/// A click on a header selects its album; one on its first song after that
+/// takes the song, and does not play it.
+#[tokio::test]
+async fn a_click_after_the_header_selects_the_song() {
+    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
+    let top = ui.top();
+    page(
+        &mut ui.app,
+        SlotListPageMessage::SelectRange(0..10, Modifiers::empty()),
+    );
+    let y = {
+        let view = list(&ui.app).viewport();
+        let rows = view.layout().rows();
+        let row = rows.iter().position(|row| *row == ListRow::Song(0));
+        top + view.row_y(row.expect("a first song")) + 10.0
+    };
+    ui.press(y);
+    ui.release(y);
+    let selected = &ui.app.queue_page.common.slot_list.selected_indices;
+    assert_eq!(selected.iter().copied().collect::<Vec<_>>(), [0]);
 }

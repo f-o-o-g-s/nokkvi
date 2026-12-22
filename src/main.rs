@@ -822,9 +822,12 @@ impl Nokkvi {
             Event::Window(iced::window::Event::Resized(size)) => {
                 Some(Message::WindowResized(size.width, size.height))
             }
-            Event::Window(iced::window::Event::Rescaled(scale_factor)) => {
-                Some(Message::ScaleFactorChanged(scale_factor))
-            }
+            // A window that opens scaled says so only here: `Rescaled` is for a
+            // change after that.
+            Event::Window(
+                iced::window::Event::Opened { scale_factor, .. }
+                | iced::window::Event::Rescaled(scale_factor),
+            ) => Some(Message::ScaleFactorChanged(scale_factor)),
             // Window focus changes: gate the auto-hide toolbar's transient
             // reveals so a mid-reveal toolbar can't strand expanded behind
             // another app's window (its `on_exit` can't fire on an unfocused

@@ -64,7 +64,7 @@ impl Nokkvi {
         let source = ListSource {
             revision: self.library.queue_songs.revision(),
             search: self.queue_page.common.search_query.clone(),
-            metrics: list_metrics(),
+            metrics: list_metrics(self.ui_scale() * self.window.scale_factor),
             grouped,
         };
         let layout = if self.queue_page.common.slot_list.list_is_current(&source) {

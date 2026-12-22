@@ -243,24 +243,19 @@ impl Nokkvi {
 
         // ── The list layouts' scroll ──
         // Moves no cursor and changes no row, and a touchpad sends a burst of
-        // these, so it returns here too. The wheel fetches covers only when
-        // other rows came on screen; the scrollbar once it settles.
+        // these, so it returns here too. The end of the update fetches the
+        // covers of the rows it brought on screen (`cover_new_queue_rows`).
         if let QueueMessage::SlotList(
             message @ (SlotListPageMessage::ScrollListBy(_) | SlotListPageMessage::ScrollListTo(_)),
         ) = &msg
         {
-            let shown = |app: &Self| {
-                let list = app.queue_page.common.slot_list.list();
-                list.map(|list| list.viewport().visible_items())
-            };
-            let before = shown(self);
             let total = self.library.queue_songs.len();
             self.queue_page.common.handle(message.clone(), total);
             let mut tasks = vec![self.scrollbar_fade_timer(View::Queue)];
             if matches!(message, SlotListPageMessage::ScrollListTo(_)) {
+                // The covers wait for the scrollbar to come to rest.
+                self.queue_page.common.slot_list.list_rows_changed();
                 tasks.push(self.seek_settled_timer(View::Queue));
-            } else if shown(self) != before {
-                tasks.push(self.load_queue_viewport_artwork());
             }
             return Task::batch(tasks);
         }
@@ -618,7 +613,15 @@ impl Nokkvi {
                 );
 
                 // Optimistic local reorder: one pass that moves each row once.
+                // A list's cursor goes with its song, as a dragged album's does.
+                let focused = self
+                    .queue_page
+                    .common
+                    .slot_list
+                    .list()
+                    .and_then(|_| self.focused_queue_entry());
                 move_block_before(&mut self.library.queue_songs, &indices, raw_target);
+                self.refocus_queue_entry(focused);
 
                 self.shell_spawn("queue_move_batch", move |shell| async move {
                     shell
@@ -1032,6 +1035,14 @@ impl Nokkvi {
         }
 
         (queued_ids, tasks)
+    }
+
+    /// Fetch the covers of the rows a list layout now shows, if the update just
+    /// run changed them. The handlers plan their own fetches before the layout
+    /// and the scroll they caused are in place ([`Self::sync_queue_list`]).
+    pub(crate) fn cover_new_queue_rows(&mut self) -> Option<Task<Message>> {
+        (self.view_on_screen(View::Queue) && self.queue_page.common.slot_list.list_rows_changed())
+            .then(|| self.load_queue_viewport_artwork())
     }
 
     /// Load artwork for the current queue viewport. Called by `SeekSettled`

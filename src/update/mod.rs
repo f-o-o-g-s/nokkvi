@@ -177,6 +177,9 @@ impl Nokkvi {
             self.settle_open_menu();
             self.resync_slot_counts();
         }
+        if let Some(covers) = self.cover_new_queue_rows() {
+            task = Task::batch([task, covers]);
+        }
         self.sync_harbour_feed();
         task
     }

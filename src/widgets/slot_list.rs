@@ -2747,12 +2747,11 @@ pub(crate) fn primary_slot_button<'a, M: Clone + 'a>(
     stable_viewport: bool,
     wrap: impl Fn(SlotListPageMessage) -> M,
 ) -> Element<'a, M> {
-    let msg = primary_slot_click_message(
-        ctx.item_index,
-        ctx.is_center,
-        ctx.modifiers,
-        stable_viewport,
-    );
+    // A header's click ticks its songs and puts the cursor on the first, which
+    // nothing marks out from the rest: a click there takes that song, as on
+    // any other of them, rather than play it.
+    let is_center = ctx.is_center && !(ctx.group.is_some() && ctx.has_multi_selection);
+    let msg = primary_slot_click_message(ctx.item_index, is_center, ctx.modifiers, stable_viewport);
     make_slot_button(content, wrap(msg), ctx.card_padding)
 }
 
