@@ -2693,6 +2693,7 @@ fn song_to_preview_row(
         album_id: song.album_id.clone().unwrap_or_default(),
         album_artist: song.album_artist.clone(),
         disc: song.disc,
+        track: song.track,
         own_cover: nokkvi_data::types::song::SongCover::own_cover(song).map(str::to_string),
         artwork_url: String::new(),
         updated_at: song.updated_at.clone(),

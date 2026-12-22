@@ -139,6 +139,28 @@ pub trait QueueSortFields {
     fn sort_rating(&self) -> u32;
     /// 0 when the song was never played.
     fn sort_play_count(&self) -> u32;
+    /// Where the song sits in its album, for the Album sort.
+    fn sort_album_place(&self) -> AlbumPlace;
+}
+
+/// A song's place in its album: disc, then track. The album's id comes first,
+/// which keeps two albums of one name apart.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AlbumPlace {
+    album_id: String,
+    disc: u32,
+    track: Option<u32>,
+}
+
+impl AlbumPlace {
+    /// A song that names no disc is on the first.
+    pub fn new(album_id: &str, disc: Option<u32>, track: Option<u32>) -> Self {
+        Self {
+            album_id: album_id.to_owned(),
+            disc: disc.unwrap_or(1),
+            track,
+        }
+    }
 }
 
 /// What one song sorts by under a mode, in that mode's ascending order.
@@ -155,7 +177,7 @@ pub enum QueueSortValue {
     Unordered,
 }
 
-/// A song's place in one queue sort: the mode's value with the direction
+/// The mode's value with the direction
 /// folded in. Descending wraps the value in [`Reverse`] rather than reversing
 /// an ascending sort's result, so a stable sort by this key keeps songs that
 /// tie in their queue order in both directions. Reversing the result flips
@@ -163,9 +185,17 @@ pub enum QueueSortValue {
 /// a reload then moved the song just played from the top of an unrated block
 /// to its bottom.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum QueueSortKey {
+enum DirectedValue {
     Ascending(QueueSortValue),
     Descending(Reverse<QueueSortValue>),
+}
+
+/// A song's place in one queue sort. Album also puts an album's songs in disc
+/// and track order, the same way in both directions: only the albums turn round.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct QueueSortKey {
+    value: DirectedValue,
+    within: Option<AlbumPlace>,
 }
 
 impl QueueSortMode {
@@ -187,10 +217,13 @@ impl QueueSortMode {
     /// can't order the same rows differently.
     pub fn sort_key<S: QueueSortFields + ?Sized>(self, ascending: bool, song: &S) -> QueueSortKey {
         let value = self.sort_value(song);
-        if ascending {
-            QueueSortKey::Ascending(value)
-        } else {
-            QueueSortKey::Descending(Reverse(value))
+        QueueSortKey {
+            value: if ascending {
+                DirectedValue::Ascending(value)
+            } else {
+                DirectedValue::Descending(Reverse(value))
+            },
+            within: (self == Self::Album).then(|| song.sort_album_place()),
         }
     }
 
@@ -326,6 +359,9 @@ mod tests {
         fn sort_play_count(&self) -> u32 {
             0
         }
+        fn sort_album_place(&self) -> AlbumPlace {
+            AlbumPlace::default()
+        }
     }
 
     /// Rating's ascending is highest first and its descending lowest first;
@@ -345,6 +381,71 @@ mod tests {
         QueueSortMode::Rating.sort_songs(true, &mut rows);
         assert_eq!(names(&rows), ["b", "a", "c", "d"]);
         assert!(QueueSortMode::Rating.songs_are_sorted(true, &rows));
+    }
+
+    /// A song of an album: its name, its id, disc and track.
+    struct Placed(&'static str, &'static str, Option<u32>, u32);
+
+    impl QueueSortFields for Placed {
+        fn sort_title(&self) -> &str {
+            ""
+        }
+        fn sort_artist(&self) -> &str {
+            ""
+        }
+        fn sort_album(&self) -> &str {
+            self.0
+        }
+        fn sort_genre(&self) -> &str {
+            ""
+        }
+        fn sort_duration_seconds(&self) -> u32 {
+            0
+        }
+        fn sort_rating(&self) -> u32 {
+            0
+        }
+        fn sort_play_count(&self) -> u32 {
+            0
+        }
+        fn sort_album_place(&self) -> AlbumPlace {
+            AlbumPlace::new(self.1, self.2, Some(self.3))
+        }
+    }
+
+    /// Album puts each album together in disc and track order, whatever order
+    /// its songs were in; descending turns the albums round, not the songs.
+    /// Two albums of one name stay apart.
+    #[test]
+    fn album_sort_plays_each_album_in_track_order() {
+        let mut rows = vec![
+            Placed("Hits", "h2", None, 1),
+            Placed("Hits", "h1", Some(2), 1),
+            Placed("Alpha", "a", None, 2),
+            Placed("Hits", "h1", Some(1), 2),
+            Placed("Hits", "h2", None, 2),
+            Placed("Alpha", "a", Some(1), 1),
+            Placed("Hits", "h1", None, 1),
+        ];
+        let order = |rows: &[Placed]| {
+            rows.iter()
+                .map(|r| (r.1, r.2.unwrap_or(1), r.3))
+                .collect::<Vec<_>>()
+        };
+        let alpha = [("a", 1, 1), ("a", 1, 2)];
+        let hits = [
+            ("h1", 1, 1),
+            ("h1", 1, 2),
+            ("h1", 2, 1),
+            ("h2", 1, 1),
+            ("h2", 1, 2),
+        ];
+
+        QueueSortMode::Album.sort_songs(true, &mut rows);
+        assert_eq!(order(&rows), [&alpha[..], &hits[..]].concat());
+        QueueSortMode::Album.sort_songs(false, &mut rows);
+        assert_eq!(order(&rows), [&hits[..], &alpha[..]].concat());
+        assert!(QueueSortMode::Album.songs_are_sorted(false, &rows));
     }
 
     #[test]

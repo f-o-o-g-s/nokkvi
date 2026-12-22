@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Sorting the queue by Album now puts each album's songs in disc and track order.
+
 ### Fixed
 
 ### Removed

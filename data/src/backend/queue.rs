@@ -13,7 +13,7 @@ use crate::{
     services::queue::QueueManager,
     types::{
         NextTrackResetEffect,
-        queue_sort_mode::QueueSortFields,
+        queue_sort_mode::{AlbumPlace, QueueSortFields},
         song::{Song, SongCover},
         stream_quality::{SharedStreamQuality, StreamQuality},
     },
@@ -42,6 +42,8 @@ pub struct QueueSongUIViewData {
     pub album_artist: Option<String>,
     /// The song's disc in its album.
     pub disc: Option<u32>,
+    /// The song's number on that disc (`track_number` is its queue position).
+    pub track: Option<u32>,
     /// The `mf-<id>` key of the art in the song's own file
     /// ([`SongCover::own_cover`]); `None` when it has none. Not persisted.
     pub own_cover: Option<String>,
@@ -155,6 +157,7 @@ pub fn build_queue_song_ui_view_data(
         album_id: song.album_id.clone().unwrap_or_default(),
         album_artist: song.album_artist.clone(),
         disc: song.disc,
+        track: song.track,
         own_cover: song.own_cover().map(str::to_string),
         artwork_url: artwork_url::build_song_artwork_url(song, server_url, subsonic_credential),
         updated_at: song.updated_at.clone(),
@@ -196,6 +199,10 @@ impl QueueSortFields for Song {
     fn sort_play_count(&self) -> u32 {
         self.play_count.unwrap_or(0)
     }
+    fn sort_album_place(&self) -> AlbumPlace {
+        let album_id = self.album_id.as_deref().unwrap_or_default();
+        AlbumPlace::new(album_id, self.disc, self.track)
+    }
 }
 
 impl QueueSortFields for QueueSongUIViewData {
@@ -219,6 +226,9 @@ impl QueueSortFields for QueueSongUIViewData {
     }
     fn sort_play_count(&self) -> u32 {
         self.play_count.unwrap_or(0)
+    }
+    fn sort_album_place(&self) -> AlbumPlace {
+        AlbumPlace::new(&self.album_id, self.disc, self.track)
     }
 }
 

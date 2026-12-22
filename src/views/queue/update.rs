@@ -490,6 +490,7 @@ mod tests {
             album_id: "alid".into(),
             album_artist: None,
             disc: None,
+            track: None,
             own_cover: None,
             artwork_url: String::new(),
             updated_at: None,
