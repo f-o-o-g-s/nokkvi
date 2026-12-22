@@ -1085,7 +1085,7 @@ impl Nokkvi {
             (playing_idx, rows.len())
         };
         if let Some(idx) = playing_idx {
-            self.queue_page.common.slot_list.set_offset(idx, len);
+            self.queue_page.common.slot_list.centre_offset(idx, len);
         } else if len > 0 {
             // Playing song not in filtered results — clamp to start
             self.queue_page.common.slot_list.set_offset(0, len);

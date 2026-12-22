@@ -224,6 +224,9 @@ pub struct StickyHeader {
     pub y: f32,
 }
 
+/// How many rows a followed song keeps in view below it.
+const ROWS_BELOW: usize = 2;
+
 /// A pixel-scrolled window over a [`ListLayout`].
 #[derive(Debug, Clone)]
 pub struct ListViewport {
@@ -320,24 +323,28 @@ impl ListViewport {
         }
     }
 
-    /// Scroll as little as possible so `item`'s own row shows, clear of a header
-    /// held at the top.
-    pub fn uncover(&mut self, item: usize) -> bool {
+    /// Bring in a song jumped to (the playing one). One that shows with the
+    /// next couple of rows below it stays put, or gives up the pixels a held
+    /// header hides; any other goes to the middle, so what comes next shows.
+    pub fn follow(&mut self, item: usize) -> bool {
         let Some(&row) = self.layout.item_rows.get(item) else {
             return false;
         };
         let (top, bottom) = (self.layout.tops[row], self.layout.tops[row + 1]);
-        let held = match self.layout.group_of(item) {
-            Some(_) => f64::from(self.layout.metrics.header),
-            None => 0.0,
-        };
-        if top - held < self.scroll {
-            self.set_scroll(top - held)
-        } else if bottom > self.scroll + f64::from(self.height) {
-            self.set_scroll((bottom - f64::from(self.height)).min(top - held))
-        } else {
-            false
+        let next = self.layout.tops[(row + 1 + ROWS_BELOW).min(self.layout.rows.len())];
+        if bottom <= self.scroll || next > self.scroll + f64::from(self.height) {
+            return self.center_on(item);
         }
+        let held = match self.layout.group_of(item) {
+            Some(_) if self.holds_headers() => f64::from(self.layout.metrics.header),
+            Some(_) | None => 0.0,
+        };
+        top - held < self.scroll && self.set_scroll(top - held)
+    }
+
+    /// A window with no room for a song under a held header holds none.
+    fn holds_headers(&self) -> bool {
+        self.height >= self.layout.metrics.header + self.layout.metrics.grouped_song
     }
 
     /// Put `item` in the middle.
@@ -399,6 +406,9 @@ impl ListViewport {
     }
 
     pub fn sticky_header(&self) -> Option<StickyHeader> {
+        if !self.holds_headers() {
+            return None;
+        }
         let row = self.visible_rows().start;
         let group = match self.layout.rows.get(row)? {
             ListRow::Header(group) => *group,
@@ -544,22 +554,33 @@ mod tests {
     }
 
     /// The playing song half under the held header moves the list by what is
-    /// hidden, and a row that shows whole leaves it alone.
+    /// hidden; one that shows with the next two rows leaves it alone; one at
+    /// the bottom goes to the middle, with what comes next in view.
     #[test]
-    fn uncover_moves_only_by_what_is_hidden() {
+    fn follow_keeps_what_comes_next_in_view() {
         let mut view = ListViewport::new(albums(), 200.0);
         // One pixel past the first header: its first song is one pixel short.
         view.scroll_by(1.0);
-        assert!(view.uncover(0));
+        assert!(view.follow(0));
         assert_eq!(view.scroll(), 0.0);
-        view.scroll_by(80.0);
-        // Clear of the held header (60) at 60 + 40 * 2 = 140.
-        assert!(!view.uncover(2));
-        // The fourth ends at 60 + 40 * 5 = 260, inside 80 + 200.
-        assert!(!view.uncover(4));
-        view.scroll_by(-30.0);
-        assert!(view.uncover(4));
-        assert_eq!(view.scroll(), 60.0);
+        // The second ends at 140, the two after it at 220: past 200.
+        assert!(view.follow(1));
+        assert!(view.row_y(view.layout().item_rows[3]) + METRICS.grouped_song <= 200.0);
+        let settled = view.scroll();
+        assert!(!view.follow(1));
+        assert_eq!(view.scroll(), settled);
+        // The list's last song has nothing after it to show.
+        view.seek(1.0);
+        assert!(!view.follow(view.layout().item_rows.len() - 1));
+    }
+
+    #[test]
+    fn a_window_with_no_room_under_a_header_holds_none() {
+        let mut view = ListViewport::new(albums(), 200.0);
+        view.scroll_by(70.0);
+        assert!(view.sticky_header().is_some());
+        view.set_height(METRICS.header + METRICS.grouped_song - 1.0);
+        assert!(view.sticky_header().is_none());
     }
 
     /// Two albums of five around one lone song.

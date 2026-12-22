@@ -63,9 +63,10 @@ pub struct ListSource {
 enum ListReveal {
     /// The cursor stepped here: scroll just enough to show it.
     Step(usize),
-    /// Jumped here (the playing song, a found row): bring it to the middle,
-    /// or, when some of it shows already, scroll just enough to show the rest.
+    /// Jumped here (the playing song, a found row): see `ListViewport::follow`.
     Jump(usize),
+    /// Asked to be centred, wherever it shows.
+    Centre(usize),
 }
 
 /// A slot list shown as a list instead: rows of their own heights, scrolled
@@ -89,11 +90,10 @@ impl ListMode {
             Some(ListReveal::Step(item)) => {
                 self.viewport.reveal(item);
             }
-            // A row cut off at an edge only needs the rest of it.
-            Some(ListReveal::Jump(item)) if self.viewport.visible_items().contains(&item) => {
-                self.viewport.uncover(item);
-            }
             Some(ListReveal::Jump(item)) => {
+                self.viewport.follow(item);
+            }
+            Some(ListReveal::Centre(item)) => {
                 self.viewport.center_on(item);
             }
             None => {}
@@ -579,6 +579,24 @@ impl SlotListView {
             }
             self.selected_offset_pinned = false;
             self.reveal(ListReveal::Jump(offset));
+        }
+    }
+
+    /// [`Self::set_offset`] that centres the row in a list too, even one that
+    /// shows already: Center on Playing, a sort, the roulette's spin.
+    pub fn centre_offset(&mut self, offset: usize, total_items: usize) {
+        self.set_offset(offset, total_items);
+        if offset < total_items {
+            self.reveal(ListReveal::Centre(offset));
+        }
+    }
+
+    /// [`Self::set_offset`] for a row the user moves step by step: a list
+    /// scrolls no more than it takes to show it.
+    pub fn step_offset(&mut self, offset: usize, total_items: usize) {
+        self.set_offset(offset, total_items);
+        if offset < total_items {
+            self.reveal(ListReveal::Step(offset));
         }
     }
 

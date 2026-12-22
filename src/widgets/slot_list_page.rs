@@ -228,6 +228,13 @@ impl SlotListPageState {
         self.slot_list.record_scroll();
     }
 
+    /// [`Self::handle_set_offset`] that centres the row in a list layout too
+    /// ([`SlotListView::centre_offset`]).
+    pub fn handle_centre_offset(&mut self, offset: usize, total_items: usize) {
+        self.slot_list.centre_offset(offset, total_items);
+        self.slot_list.record_scroll();
+    }
+
     /// Handle click-to-focus: highlight the item without moving the viewport.
     /// Sets `selected_offset` so the item gets center styling in-place.
     /// Handles Shift and Ctrl modifiers to manage the multi-selection set.

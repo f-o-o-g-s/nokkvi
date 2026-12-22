@@ -331,7 +331,7 @@ impl Ui {
         }
     }
 
-    fn send(&mut self, event: Event, at: Point) {
+    fn send(&mut self, event: Event, at: Point) -> Vec<String> {
         static HEADLESS: window::Headless = window::Headless;
         let size = Size::new(self.app.window.width, self.app.window.height);
         let messages: Vec<Message> = {
@@ -355,9 +355,11 @@ impl Ui {
             self.tree = Some(tree);
             bus.drain().map(|(message, _)| message).collect()
         };
+        let sent = messages.iter().map(|m| format!("{m:?}")).collect();
         for message in messages {
             let _ = self.app.update(message);
         }
+        sent
     }
 
     fn move_to(&mut self, y: f32) {
@@ -374,9 +376,9 @@ impl Ui {
         self.send(Event::Mouse(press), Point::new(150.0, y));
     }
 
-    fn release(&mut self, y: f32) {
+    fn release(&mut self, y: f32) -> Vec<String> {
         let release = mouse::Event::ButtonReleased(mouse::Button::Left);
-        self.send(Event::Mouse(release), Point::new(150.0, y));
+        self.send(Event::Mouse(release), Point::new(150.0, y))
     }
 
     fn redraw(&mut self, y: f32) {
@@ -464,6 +466,28 @@ fn playing_a_song_on_screen_does_not_jump() {
     let play = QueueMessage::ContextMenuAction(30, QueueContextEntry::Play);
     let _ = app.update(Message::Queue(play));
     assert!((scroll(&app) - before).abs() <= 1.5);
+}
+
+/// Shift+C centres the playing song even when it already shows.
+#[test]
+fn center_on_playing_centres_a_song_on_screen() {
+    let mut app = app_with(QueueLayout::List);
+    app.scrobble.tracked_song_id = Some("s2".to_string());
+    app.queue_current.entry_id = Some(1002);
+    page(&mut app, SlotListPageMessage::ScrollListBy(100.0));
+    let _ = app.center_on_playing_in(Some(View::Queue));
+    app.resync_slot_counts();
+    assert_eq!(scroll(&app), 0.0);
+
+    app.scrobble.tracked_song_id = Some("s20".to_string());
+    app.queue_current.entry_id = Some(1020);
+    let _ = app.center_on_playing_in(Some(View::Queue));
+    app.resync_slot_counts();
+    let centred = scroll(&app);
+    page(&mut app, SlotListPageMessage::ScrollListBy(120.0));
+    let _ = app.center_on_playing_in(Some(View::Queue));
+    app.resync_slot_counts();
+    assert_eq!(scroll(&app), centred);
 }
 
 /// The rows' covers are asked for by what shows after the update, once.
@@ -568,4 +592,29 @@ async fn a_click_after_the_header_selects_the_song() {
     ui.release(y);
     let selected = &ui.app.queue_page.common.slot_list.selected_indices;
     assert_eq!(selected.iter().copied().collect::<Vec<_>>(), [0]);
+}
+
+/// A second click on the song a click highlighted plays it, under an album
+/// header as in the slots.
+#[tokio::test]
+async fn a_second_click_on_a_song_plays_it() {
+    for layout in [QueueLayout::List, QueueLayout::Albums] {
+        let mut ui = Ui::new(app_with(layout)).await;
+        let top = ui.top();
+        let y = {
+            let view = list(&ui.app).viewport();
+            let rows = view.layout().rows();
+            let row = rows.iter().position(|row| *row == ListRow::Song(3));
+            top + view.row_y(row.expect("a fourth song")) + 10.0
+        };
+        ui.press(y);
+        assert!(ui.release(y).iter().any(|m| m.contains("SetOffset(3")));
+        assert_eq!(focused(&ui.app), Some(3));
+        ui.press(y);
+        let second = ui.release(y);
+        assert!(
+            second.iter().any(|m| m.contains("ActivateCenter")),
+            "{layout:?}: {second:?}"
+        );
+    }
 }

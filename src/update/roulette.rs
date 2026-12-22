@@ -367,7 +367,7 @@ impl Nokkvi {
     /// transient scrollbar fades correctly while the wheel spins.
     pub(crate) fn roulette_apply_offset(&mut self, view: View, offset: usize, total_items: usize) {
         if let Some(page) = self.view_page_mut(view) {
-            page.common_mut().handle_set_offset(offset, total_items);
+            page.common_mut().handle_centre_offset(offset, total_items);
         }
     }
 

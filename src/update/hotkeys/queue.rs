@@ -314,7 +314,7 @@ impl Nokkvi {
         // reorder, so it goes, as on the queue's other reorders.
         let list = &mut self.queue_page.common.slot_list;
         list.clear_multi_selection();
-        list.set_offset(insert_at, queue_len);
+        list.step_offset(insert_at, queue_len);
 
         // Play tab SFX for feedback
         self.sfx_engine.play(nokkvi_data::audio::SfxType::Tab);

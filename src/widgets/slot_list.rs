@@ -168,6 +168,8 @@ pub(crate) struct SlotListRowContext {
     pub is_center: bool,
     pub is_selected: bool,
     pub has_multi_selection: bool,
+    /// Two rows or more are selected (a click alone selects its one).
+    pub several_selected: bool,
     pub opacity: f32,
     /// Height the row's content is drawn in: the slot's cell minus
     /// `card_padding` top and bottom. Size artwork and text from this.
@@ -232,6 +234,7 @@ impl RowChrome {
             },
             is_selected: sl.selected_indices.contains(&item_index),
             has_multi_selection: !sl.selected_indices.is_empty(),
+            several_selected: sl.selected_indices.len() > 1,
             opacity: 1.0,
             row_height: (self.height - self.card_padding.y()).max(1.0),
             card_padding: self.card_padding,
@@ -2750,7 +2753,7 @@ pub(crate) fn primary_slot_button<'a, M: Clone + 'a>(
     // A header's click ticks its songs and puts the cursor on the first, which
     // nothing marks out from the rest: a click there takes that song, as on
     // any other of them, rather than play it.
-    let is_center = ctx.is_center && !(ctx.group.is_some() && ctx.has_multi_selection);
+    let is_center = ctx.is_center && !(ctx.group.is_some() && ctx.several_selected);
     let msg = primary_slot_click_message(ctx.item_index, is_center, ctx.modifiers, stable_viewport);
     make_slot_button(content, wrap(msg), ctx.card_padding)
 }
@@ -3691,6 +3694,7 @@ mod tests {
             is_center,
             is_selected: false,
             has_multi_selection: false,
+            several_selected: false,
             opacity: 1.0,
             row_height: 70.0,
             card_padding: iced::Padding::ZERO,
@@ -3821,6 +3825,7 @@ mod tests {
             is_center,
             is_selected,
             has_multi_selection,
+            several_selected: false,
             opacity,
             row_height: 70.0,
             card_padding: iced::Padding::ZERO,

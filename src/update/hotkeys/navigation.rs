@@ -632,7 +632,7 @@ impl Nokkvi {
             match view {
                 View::Queue => {
                     let total = self.filter_queue_songs().len();
-                    self.queue_page.common.handle_set_offset(i, total);
+                    self.queue_page.common.handle_centre_offset(i, total);
                 }
                 View::Albums => {
                     self.albums_page.expansion.handle_set_offset(
