@@ -3700,6 +3700,26 @@ mod tests {
         (app, db_path)
     }
 
+    /// Removing every row leaves the engine with nothing loaded, as Clear Queue
+    /// does: Play resumes whatever the engine still holds, so it would bring
+    /// back the removed song instead of starting what is queued next.
+    #[tokio::test]
+    async fn removing_every_row_unloads_the_removed_song() {
+        let (app, db_path) = app_playing_for_clear("http://127.0.0.1:9/rest/stream?id=a").await;
+        let entries = app.queue_service.queue_manager().lock().await.entry_ids();
+
+        app.remove_queue_entries(&entries, None)
+            .await
+            .expect("remove every row");
+
+        assert!(dispatch_queue_ids(&app).await.is_empty());
+        let (source, playing) = app.playback.engine_source_snapshot().await;
+        assert_eq!((source.as_str(), playing), ("", false));
+
+        drop(app);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
     /// Clear Queue under a playing station clears only the queue, exactly as
     /// removing every row does: the station stays the engine's source and
     /// keeps playing, and the navigator names no song.
