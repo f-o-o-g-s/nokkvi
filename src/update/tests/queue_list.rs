@@ -1482,14 +1482,20 @@ fn restore_order_keeps_songs_queued_since_in_the_order_they_came() {
         let shuffled = QueueLoaderMessage::Shuffled(songs);
         let _ = app.update(Message::QueueLoader(shuffled));
     };
+    // The later songs come with their albums scattered, or grouping would leave
+    // them in the order they came.
+    let mut all = rows();
+    let late = all.split_off(40);
+    all.extend(late.iter().step_by(2).cloned());
+    all.extend(late.iter().skip(1).step_by(2).cloned());
     for second in [sort as fn(&mut Nokkvi), group, random] {
         let mut app = app_with(QueueLayout::List);
         app.queue_page.common.sort_ascending = false;
-        let queued = order(&app);
-        load(&mut app, rows()[..40].to_vec());
+        let queued: Vec<u64> = all.iter().map(|song| song.entry_id).collect();
+        load(&mut app, all[..40].to_vec());
         sort(&mut app);
         let mut more = Vec::clone(&app.library.queue_songs);
-        more.extend_from_slice(&rows()[40..]);
+        more.extend_from_slice(&all[40..]);
         load(&mut app, more);
         let before = order(&app);
         second(&mut app);
