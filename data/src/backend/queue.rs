@@ -447,12 +447,6 @@ impl QueueService {
         self.queue_manager.clone()
     }
 
-    /// Move a queue item from one position to another (drag-and-drop reorder).
-    /// Returns a [`NextTrackResetEffect`] obligation — see [`Self::add_songs`].
-    pub async fn move_item(&self, from: usize, to: usize) -> NextTrackResetEffect {
-        self.queue_manager.lock().await.move_item(from, to)
-    }
-
     /// Multi-row reorder addressed by per-row `entry_id`s. Drift-immune
     /// across the UI's optimistic-mutation window — see
     /// [`crate::services::queue::QueueManager::move_batch_by_entry_ids`]
@@ -768,9 +762,9 @@ mod tests {
     }
 
     /// When the playing song itself is moved, `current_index` follows it to
-    /// the new position, per `QueueManager::move_item`'s contract.
+    /// the new position.
     #[tokio::test(flavor = "current_thread")]
-    async fn move_item_keeps_the_rows_and_follows_the_playhead() {
+    async fn a_move_keeps_the_rows_and_follows_the_playhead() {
         let (service, _temp) = make_service();
         let _ = service
             .set_queue(make_songs(&["a", "b", "c", "d"]), Some(0))
@@ -778,10 +772,10 @@ mod tests {
         assert_eq!(service.rows().await.len(), 4);
         assert_eq!(service.current_index().await, Some(0));
 
-        // Move the playing song (at index 0) to the back. `move_item`
-        // computes `insert_at = to - 1` when moving forward, so the playing
-        // song lands at index 2 (in a 4-song queue, `to = 3` → `insert_at = 2`).
-        let _ = service.move_item(0, 3).await;
+        // Move the playing song (at index 0) above the last one.
+        let ids = service.queue_manager().lock().await.entry_ids();
+        let above_last = crate::types::queue::MoveBatchTarget::AboveEntry(ids[3]);
+        let _ = service.move_batch_by_entry_ids(&ids[..1], above_last).await;
 
         assert_eq!(service.rows().await.len(), 4, "a move keeps every row");
         assert_eq!(

@@ -1180,6 +1180,42 @@ fn backend_songs(numbers: std::ops::Range<usize>) -> Vec<nokkvi_data::types::son
         .collect()
 }
 
+/// Wait until the backend holds the songs shown, in the order shown; rows it
+/// has that the Queue has not loaded yet are left out.
+async fn backend_follows(app: &Nokkvi, shell: &nokkvi_data::backend::app_service::AppService) {
+    let shown = order(app);
+    let mut held = Vec::new();
+    for _ in 0..400 {
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        let rows = shell.queue().rows().await;
+        held = rows.iter().map(|song| song.entry_id).collect();
+        held.retain(|entry| shown.contains(entry));
+        if held == shown {
+            return;
+        }
+    }
+    assert_eq!(shown, held, "shown against the backend");
+}
+
+/// Shift+Down on one song moves that song in the backend too, while rows the
+/// Queue has not loaded yet sit among the ones it shows.
+#[tokio::test]
+async fn shift_down_moves_the_same_song_in_the_backend() {
+    let (mut app, shell, db_path) = app_on_backend(QueueLayout::Slots, 4).await;
+    // A page of a large play lands; the Queue shows it at its next reload.
+    let _ = shell.queue().add_songs(backend_songs(4..12)).await;
+    let sort = QueueMessage::SortModeSelected(QueueSortMode::Title);
+    let _ = app.update(Message::Queue(sort));
+    backend_follows(&app, &shell).await;
+    page(
+        &mut app,
+        SlotListPageMessage::SetOffset(1, Modifiers::empty()),
+    );
+    let _ = app.handle_move_track(false);
+    backend_follows(&app, &shell).await;
+    let _ = std::fs::remove_file(db_path);
+}
+
 /// Play Next on the album that is playing moves its other songs and leaves the
 /// playing one current: taken along, the row after it showed as playing.
 #[tokio::test]

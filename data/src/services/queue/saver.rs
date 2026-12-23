@@ -348,7 +348,13 @@ mod tests {
     async fn an_order_change_after_new_songs_still_saves_the_songs() {
         let fx = fixture();
         drop(fx.service.add_songs(songs(0..4)).await);
-        drop(fx.service.move_item(0, 4).await);
+        let first = fx.service.queue_manager().lock().await.entry_id_at(0);
+        let first = [first.expect("a row")];
+        drop(
+            fx.service
+                .move_batch_by_entry_ids(&first, crate::types::queue::MoveBatchTarget::End)
+                .await,
+        );
         fx.service.flush().await;
 
         assert_eq!(

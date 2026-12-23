@@ -2584,19 +2584,8 @@ impl AppService {
         dropped
     }
 
-    /// Move a queue item from one position to another (drag-and-drop reorder
-    /// or Shift+↑ / Shift+↓ hotkey). Mutates the queue, refreshes the
-    /// reactive projection, and invalidates the audio engine's prepared
-    /// next-track decoder — without that final step, a shuffle+crossfade
-    /// reorder leaves the engine streaming the originally-prepared song
-    /// while the UI highlights whichever row the queue's re-shuffled
-    /// `order[]` now picks as next.
-    pub async fn move_queue_item(&self, from: usize, to: usize) {
-        let effect = self.queue_service.move_item(from, to).await;
-        effect.apply_to(&self.audio_engine()).await;
-    }
-
-    /// Multi-selection drag reorder, addressed by per-row `entry_id`.
+    /// Move queue rows, addressed by per-row `entry_id` (a drag, Shift+↑ /
+    /// Shift+↓, one row or a selection).
     /// Resolves entry_ids → current queue positions under the queue lock,
     /// then reorders atomically. See
     /// [`crate::services::queue::QueueManager::move_batch_by_entry_ids`]

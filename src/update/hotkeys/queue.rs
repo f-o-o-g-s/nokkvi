@@ -1,6 +1,7 @@
 //! Queue management hotkey handlers
 
 use iced::Task;
+use nokkvi_data::types::queue::MoveBatchTarget;
 use tracing::{debug, info};
 
 use crate::{Nokkvi, View, app_message::Message};
@@ -329,6 +330,14 @@ impl Nokkvi {
             direction, from, to, queue_len
         );
 
+        // The backend is told which song and above which one: its rows can be
+        // ahead of the ones shown (a page of a large play, a consumed song).
+        let entry = |row: usize| self.library.queue_songs.get(row).map(|song| song.entry_id);
+        let Some(moved) = entry(from) else {
+            return Task::none();
+        };
+        let target = entry(to).map_or(MoveBatchTarget::End, MoveBatchTarget::AboveEntry);
+
         // Optimistic local reorder (same logic as QueueAction::MoveItem in update/queue.rs)
         let item = self.library.queue_songs.remove(from);
         let insert_at = if from < to { to - 1 } else { to };
@@ -344,10 +353,10 @@ impl Nokkvi {
         // Play tab SFX for feedback
         self.sfx_engine.play(nokkvi_data::audio::SfxType::Tab);
 
-        // Persist to backend. `AppService::move_queue_item` bundles the
-        // mutation + reactive refresh + engine gapless-prep reset.
         self.shell_spawn("queue_move_item", move |shell| async move {
-            shell.move_queue_item(from, to).await;
+            shell
+                .move_queue_batch_by_entry_ids(vec![moved], target)
+                .await;
             Ok(())
         });
 
@@ -362,10 +371,7 @@ impl Nokkvi {
     /// next album when it is made of whole albums itself, which would
     /// otherwise split that one in two. The ticks go along.
     fn move_ticked_queue_rows(&mut self, rows: &[usize], up: bool) -> Task<Message> {
-        use nokkvi_data::{
-            types::queue::MoveBatchTarget,
-            utils::reorder::{block_start, move_block_before, step_block_target},
-        };
+        use nokkvi_data::utils::reorder::{block_start, move_block_before, step_block_target};
 
         let len = self.library.queue_songs.len();
         let layout = self

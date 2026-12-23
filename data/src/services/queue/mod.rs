@@ -1141,62 +1141,20 @@ impl QueueManager {
     //  Queue Item Operations
     // ══════════════════════════════════════════════════════════════════════
 
-    /// Move a song from one position to another in the queue.
-    /// Used for drag-and-drop reordering.
-    /// Re-anchors the play cursor so the currently-playing song isn't lost.
+    /// [`Self::move_batch_by_entry_ids`] for one row by its place, above the
+    /// row at `to`. For tests: a caller outside the lock names rows by
+    /// `entry_id`, since its places can be stale.
+    #[cfg(test)]
     pub fn move_item(&mut self, from: usize, to: usize) -> NextTrackResetEffect {
         let len = self.queue.rows.len();
-        if from >= len || to > len || from == to {
+        if to > len || from == to {
             return NextTrackResetEffect::new();
         }
-
-        let mut tx = self.write();
-        // Under shuffle, snapshot the play-order as stable entry_ids BEFORE
-        // the physical move so the upcoming random order can be reproduced
-        // afterward — a move must not re-randomize next-up.
-        let play_order_eids = if tx.queue.shuffle {
-            Some(tx.capture_play_order_entry_ids())
-        } else {
-            None
-        };
-
-        // Track the playing song's physical position through the move so
-        // the cursor can re-anchor onto it after the order rebuild.
-        let cur_before = tx.queue.current_index();
-
-        let row = tx.queue.rows.remove(from);
-        let insert_at = if from < to { to - 1 } else { to };
-        // Per-row identity (entry_id) moves with the row by construction.
-        tx.queue.rows.insert(insert_at, row);
-
-        let cur_after = cur_before.map(|cur| {
-            if cur == from {
-                // The playing song itself was moved
-                insert_at
-            } else if from < cur && cur <= insert_at {
-                // Item moved forward past the playing song — playing song shifts back
-                cur - 1
-            } else if insert_at <= cur && cur < from {
-                // Item moved backward past the playing song — playing song shifts forward
-                cur + 1
-            } else {
-                cur
-            }
-        });
-
-        // Rebuild order after move (indices changed). Under shuffle, splice
-        // the moved row inside the existing order instead of reshuffling the
-        // whole tail so the user's manual move sticks and next-up stays
-        // deterministic.
-        match play_order_eids {
-            Some(eids) => tx.rebuild_order_from_play_sequence(&eids, cur_after),
-            None => tx.rebuild_order_and_set_cursor(cur_after),
-        }
-        debug!(
-            "📦 [QUEUE] Moved item from {} to {} (inserted at {})",
-            from, to, insert_at
-        );
-        tx.commit_save_order()
+        let target = self
+            .entry_id_at(to)
+            .map_or(MoveBatchTarget::End, MoveBatchTarget::AboveEntry);
+        let moved: Vec<u64> = self.entry_id_at(from).into_iter().collect();
+        self.move_batch_by_entry_ids(&moved, target)
     }
 
     /// Multi-row reorder addressed by per-row `entry_id`s. Drift-immune
@@ -1204,8 +1162,7 @@ impl QueueManager {
     /// queue position resolution happens under the write guard, not at the
     /// dispatch site, so a stale UI snapshot cannot send a wrong raw index.
     ///
-    /// The moved rows keep their `entry_id`s (mirroring [`Self::move_item`]'s
-    /// single-row preservation), so a follow-up action that addresses any
+    /// The moved rows keep their `entry_id`s, so a follow-up action that addresses any
     /// of them by `entry_id` still resolves correctly before the projection
     /// catches up.
     ///
@@ -1247,8 +1204,7 @@ impl QueueManager {
 
         // Capture the playing row's `entry_id` so current_index can be
         // restored by identity (not by position arithmetic) after the
-        // reorder. Handles the duplicate-row case `move_item`'s
-        // position-arithmetic cannot.
+        // reorder.
         let current_entry_id = self
             .queue
             .current_index()
@@ -1258,7 +1214,7 @@ impl QueueManager {
 
         // Under shuffle, snapshot the play-order as stable entry_ids BEFORE
         // the physical reorder so the upcoming random order can be reproduced
-        // afterward (mirrors `move_item`).
+        // afterward: a move must not re-randomize next-up.
         let play_order_eids = if tx.queue.shuffle {
             Some(tx.capture_play_order_entry_ids())
         } else {
