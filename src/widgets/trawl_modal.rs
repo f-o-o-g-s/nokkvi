@@ -292,11 +292,17 @@ use iced::{
     font::Weight,
     widget::{Space, button, column, container, image, mouse_area, pick_list, row, svg, text},
 };
-use nokkvi_data::types::trawl::{TRAWL_WEIGHT_MAX, TRAWL_WEIGHT_MIN, TrawlBlend, TrawlMinLength};
+use nokkvi_data::types::trawl::{
+    TRAWL_WEIGHT_MAX, TRAWL_WEIGHT_MIN, TrawlBlend, TrawlMaxLength, TrawlMaxTracks, TrawlMinLength,
+    TrawlRatingFilter,
+};
 
 use crate::{
     embedded_svg, theme,
-    widgets::{pill_segmented_button, slot_list},
+    widgets::{
+        pill_segmented_button, slot_list,
+        text_measure::{TextFace, text_width},
+    },
 };
 
 /// Modal chrome heights (local, like the picker's — not sizes.rs constants).
@@ -305,9 +311,165 @@ const SEARCH_BAR_HEIGHT: f32 = 40.0;
 /// The crate tray is a FIXED-height band so `with_dynamic_slots` sees a
 /// stable chrome height — the visible slot count must not jump when the
 /// first seed lands (empty-crate hint swaps CONTENT, never height).
+///
+/// This is its height with one line of controls and one of actions. A panel
+/// too narrow for those gets a taller band ([`TrayLines`]), which follows the
+/// panel's width and never the crate.
 const TRAY_HEIGHT: f32 = 142.0;
+/// What each further line of pickers or buttons adds to the tray.
+const TRAY_EXTRA_LINE: f32 = 36.0;
+/// What the blend hint adds on a line of its own.
+const TRAY_HINT_LINE: f32 = 21.0;
+/// Between two lines of the tray.
+const TRAY_LINE_GAP: f32 = 6.0;
+/// Between two controls, and between two buttons, on a line.
+const TRAY_GAP: f32 = 8.0;
+/// The tray's inset from the panel, each side.
+const TRAY_INSET: f32 = 12.0;
+/// The constant ring lane around the blend pills ([`render_tray`]).
+const PILL_RING_LANE: f32 = 3.0;
+const TRAY_PICKER_TEXT: f32 = 12.0;
+const TRAY_PICKER_PAD_X: f32 = 8.0;
+/// Least room between the panel and the window's edge, each side.
+const PANEL_MARGIN: f32 = 12.0;
 /// Chip band inside the tray (chips scroll horizontally within it).
 const CHIP_BAND_HEIGHT: f32 = 46.0;
+
+/// The tray's items, measured in the fonts they are drawn in.
+struct TrayWidths {
+    /// The blend pills, then the four pickers, in the order of
+    /// [`TrawlTrayControl::ALL`]. The pills' ring lane counts on the right
+    /// only: on the left it hangs into the inset.
+    controls: [f32; 5],
+    /// The widest blend hint, so that picking another blend moves nothing.
+    hint: f32,
+    /// Clear, Save as Playlist, Add to Queue, Play Mix.
+    buttons: [f32; 4],
+}
+
+impl TrayWidths {
+    fn measure() -> Self {
+        let ui = |size| TextFace::new(size, theme::ui_font());
+        let picker = |labels: &mut dyn Iterator<Item = &'static str>| {
+            // A `pick_list` is its widest option, its arrow (one text size)
+            // and its padding, once more on the left.
+            labels
+                .map(|label| text_width(label, ui(TRAY_PICKER_TEXT)))
+                .fold(0.0, f32::max)
+                + TRAY_PICKER_TEXT
+                + 3.0 * TRAY_PICKER_PAD_X
+        };
+        let (chip_pad, chip_gap) = if theme::is_rounded_mode() {
+            (28.0, 4.0)
+        } else {
+            (24.0, 0.0)
+        };
+        let chip_face = TextFace::new(12.0, theme::weighted_ui_font(Weight::Medium));
+        let pills = TrawlBlend::ALL
+            .iter()
+            .map(|blend| text_width(&blend.label().to_uppercase(), chip_face) + chip_pad)
+            .sum::<f32>()
+            + chip_gap * (TrawlBlend::ALL.len() - 1) as f32
+            + PILL_RING_LANE;
+        Self {
+            controls: [
+                pills,
+                picker(&mut TrawlMinLength::ALL.iter().map(|m| m.label())),
+                picker(&mut TrawlMaxLength::ALL.iter().map(|m| m.label())),
+                picker(&mut TrawlRatingFilter::ALL.iter().map(|m| m.label())),
+                picker(&mut TrawlMaxTracks::ALL.iter().map(|m| m.label())),
+            ],
+            hint: TrawlBlend::ALL
+                .iter()
+                .map(|blend| text_width(blend.hint(), ui(11.0)))
+                .fold(0.0, f32::max),
+            buttons: [
+                text_width("Clear", ui(12.0)) + 16.0,
+                text_width("Save as Playlist", ui(13.0)) + 28.0,
+                text_width("Add to Queue", ui(13.0)) + 28.0,
+                text_width(
+                    "Play Mix",
+                    TextFace::new(13.0, theme::weighted_ui_font(Weight::Bold)),
+                ) + 32.0,
+            ],
+        }
+    }
+
+    /// The tray's width with everything on one line of controls and one of
+    /// actions.
+    fn one_line_each(&self) -> f32 {
+        let line = |widths: &[f32]| {
+            widths.iter().sum::<f32>() + TRAY_GAP * widths.len().saturating_sub(1) as f32
+        };
+        let controls = line(&self.controls);
+        let actions = self.hint + TRAY_GAP + line(&self.buttons);
+        controls.max(actions) + 2.0 * TRAY_INSET
+    }
+
+    /// The panel's width: its share of the window, or more of it where the
+    /// tray's lines need that.
+    fn panel_width(&self, window_width: f32) -> f32 {
+        let needs = self.one_line_each() + 2.0 * theme::MODAL_PANEL_PADDING;
+        (window_width * 5.0 / 7.0)
+            .max(needs.min(window_width - 2.0 * PANEL_MARGIN))
+            .max(0.0)
+    }
+
+    /// The tray's lines in a panel `panel_width` wide.
+    fn lines(&self, panel_width: f32) -> TrayLines {
+        let room = panel_width - 2.0 * (theme::MODAL_PANEL_PADDING + TRAY_INSET);
+        let buttons = lines_of(&self.buttons, room);
+        TrayLines {
+            controls: lines_of(&self.controls, room),
+            hint_alone: buttons.len() > 1
+                || self.hint
+                    + self
+                        .buttons
+                        .iter()
+                        .map(|width| TRAY_GAP + width)
+                        .sum::<f32>()
+                    > room,
+            buttons,
+        }
+    }
+}
+
+/// How the tray's controls and actions break into lines: a number of items for
+/// each line, in order.
+#[derive(Debug, PartialEq, Eq)]
+struct TrayLines {
+    controls: Vec<usize>,
+    /// The blend hint has a line of its own above the buttons.
+    hint_alone: bool,
+    buttons: Vec<usize>,
+}
+
+impl TrayLines {
+    /// What these lines add to [`TRAY_HEIGHT`].
+    fn extra_height(&self) -> f32 {
+        let further = (self.controls.len() - 1) + (self.buttons.len() - 1);
+        let hint = if self.hint_alone { TRAY_HINT_LINE } else { 0.0 };
+        TRAY_EXTRA_LINE * further as f32 + hint
+    }
+}
+
+/// `widths` laid in order into lines `room` wide, each holding all it can and
+/// at least one.
+fn lines_of(widths: &[f32], room: f32) -> Vec<usize> {
+    let mut lines = vec![0];
+    let mut used = 0.0;
+    for &width in widths {
+        let last = lines.len() - 1;
+        if lines[last] > 0 && used + TRAY_GAP + width > room {
+            lines.push(1);
+            used = width;
+        } else {
+            used += width + if lines[last] > 0 { TRAY_GAP } else { 0.0 };
+            lines[last] += 1;
+        }
+    }
+    lines
+}
 
 /// Entity glyph stems — the nav bar's own vocabulary, reused per seed type.
 fn seed_type_icon(item: &nokkvi_data::types::batch::BatchItem) -> &'static str {
@@ -340,14 +502,21 @@ fn seed_type_tint(item: &nokkvi_data::types::batch::BatchItem) -> iced::Color {
 pub(crate) fn trawl_modal_overlay<'a>(
     state: &'a TrawlModalState,
     mix: &'a TrawlCrate,
-    window_height: f32,
+    window: iced::Size,
     album_art: &'a HashMap<String, image::Handle>,
 ) -> iced::Element<'a, TrawlModalMessage> {
-    let modal_height = (window_height * 0.70).max(320.0);
+    let widths = TrayWidths::measure();
+    let panel_width = widths.panel_width(window.width);
+    let lines = widths.lines(panel_width);
+    // The tray's further lines come on top, so the results keep their room.
+    let tray_extra = lines.extra_height();
+    let tray_height = TRAY_HEIGHT + tray_extra;
+    let modal_height = ((window.height * 0.70).max(320.0) + tray_extra)
+        .min((window.height - 2.0 * PANEL_MARGIN).max(320.0));
     // Chrome = fixed bands + the panel's own padding top and bottom, so the
     // slot budget matches the Fill area main_area really gets.
     let modal_chrome =
-        TITLE_BAR_HEIGHT + SEARCH_BAR_HEIGHT + TRAY_HEIGHT + 2.0 * theme::MODAL_PANEL_PADDING;
+        TITLE_BAR_HEIGHT + SEARCH_BAR_HEIGHT + tray_height + 2.0 * theme::MODAL_PANEL_PADDING;
 
     // ── Title bar ──
     let dim_color = theme::fg4();
@@ -456,14 +625,14 @@ pub(crate) fn trawl_modal_overlay<'a>(
     };
 
     // ── Crate tray ──
-    let tray = render_tray(mix, state.tray_cursor);
+    let tray = render_tray(mix, state.tray_cursor, &lines);
 
     let modal_panel = container(
         column![title_bar, search_bar, main_area, tray]
             .width(Length::Fill)
             .height(Length::Fill),
     )
-    .width(Length::FillPortion(5))
+    .width(Length::Fixed(panel_width))
     .height(Length::Fixed(modal_height))
     .clip(true)
     .padding(Padding::new(theme::MODAL_PANEL_PADDING))
@@ -735,24 +904,26 @@ fn tray_picker<'a, T: PartialEq + Clone + 'a>(
     on_select: fn(T) -> TrawlModalMessage,
     focused: bool,
 ) -> iced::Element<'a, TrawlModalMessage> {
-    pick_list(Some(selected), options, label)
+    let picker = pick_list(Some(selected), options, label)
         .on_select(on_select)
         .font(theme::ui_font())
-        .text_size(12.0)
-        .padding([4, 8])
+        .text_size(TRAY_PICKER_TEXT)
+        .padding([4.0, TRAY_PICKER_PAD_X])
         .style(move |_theme, status| tray_pick_list_style(status, focused))
-        .menu_style(|_theme| tray_pick_list_menu_style())
-        .boxed()
+        .menu_style(|_theme| tray_pick_list_menu_style());
+    crate::widgets::dropdown::Dropdown::new(picker).boxed()
 }
 
 /// The fixed-height crate tray: chip band, controls row, hint line.
 ///
 /// `tray_cursor` is the keyboard focus ring over the controls row; every
 /// cursor state renders the SAME widget tree with style-closure-only variance
-/// (TRAY_HEIGHT feeds the slot-count math — nothing here may change size).
+/// (the tray's height feeds the slot-count math — nothing here may change
+/// size but with `lines`, which follow the panel's width).
 fn render_tray<'a>(
     mix: &'a TrawlCrate,
     tray_cursor: Option<TrawlTrayControl>,
+    lines: &TrayLines,
 ) -> iced::Element<'a, TrawlModalMessage> {
     let empty = mix.is_empty();
 
@@ -841,18 +1012,17 @@ fn render_tray<'a>(
     // the opaque chips would cover the ring entirely (the pick_lists don't
     // have this problem — their ring is the widget's own border).
     let blend_focused = tray_cursor == Some(TrawlTrayControl::Blend);
-    let blend_pills =
-        container(blend_pills)
-            .padding(Padding::new(3.0))
-            .style(move |_theme: &iced::Theme| container::Style {
-                background: None,
-                border: if blend_focused {
-                    tray_focus_ring(theme::ui_radius_pill())
-                } else {
-                    Border::default()
-                },
-                ..Default::default()
-            });
+    let blend_pills = container(blend_pills)
+        .padding(Padding::new(PILL_RING_LANE))
+        .style(move |_theme: &iced::Theme| container::Style {
+            background: None,
+            border: if blend_focused {
+                tray_focus_ring(theme::ui_radius_pill())
+            } else {
+                Border::default()
+            },
+            ..Default::default()
+        });
 
     let min_length_picker = tray_picker(
         mix.min_length,
@@ -864,7 +1034,7 @@ fn render_tray<'a>(
 
     let max_length_picker = tray_picker(
         mix.max_length,
-        &nokkvi_data::types::trawl::TrawlMaxLength::ALL,
+        &TrawlMaxLength::ALL,
         |m| m.label().to_string(),
         TrawlModalMessage::SetMaxLength,
         tray_cursor == Some(TrawlTrayControl::MaxLength),
@@ -872,7 +1042,7 @@ fn render_tray<'a>(
 
     let rating_picker = tray_picker(
         mix.rating,
-        &nokkvi_data::types::trawl::TrawlRatingFilter::ALL,
+        &TrawlRatingFilter::ALL,
         |m| m.label().to_string(),
         TrawlModalMessage::SetRating,
         tray_cursor == Some(TrawlTrayControl::Rating),
@@ -880,7 +1050,7 @@ fn render_tray<'a>(
 
     let max_tracks_picker = tray_picker(
         mix.max_tracks,
-        &nokkvi_data::types::trawl::TrawlMaxTracks::ALL,
+        &TrawlMaxTracks::ALL,
         |m| m.label().to_string(),
         TrawlModalMessage::SetMaxTracks,
         tray_cursor == Some(TrawlTrayControl::MaxTracks),
@@ -995,40 +1165,48 @@ fn render_tray<'a>(
         btn
     };
 
-    // ── Controls row: blend + the four filters (buttons live below). The
-    // pill-to-picker spacer is 7px because the pill wrapper's constant 3px
-    // ring lane already contributes 3 — the visual gap stays 10. ──
-    let controls = row![
-        blend_pills,
-        Space::new().width(Length::Fixed(7.0)),
-        min_length_picker,
-        Space::new().width(Length::Fixed(8.0)),
-        max_length_picker,
-        Space::new().width(Length::Fixed(8.0)),
-        rating_picker,
-        Space::new().width(Length::Fixed(8.0)),
-        max_tracks_picker,
-        Space::new().width(Length::Fill),
-    ]
-    .align_y(Alignment::Center);
+    // ── Controls: blend + the four filters, on as many lines as the panel
+    // needs (buttons live below) ──
+    let controls = tray_lines(
+        [
+            blend_pills.boxed(),
+            min_length_picker,
+            max_length_picker,
+            rating_picker,
+            max_tracks_picker,
+        ],
+        &lines.controls,
+        Alignment::Start,
+        PILL_RING_LANE,
+    );
 
-    // ── Actions row: blend hint left, CTAs right (always rendered —
-    // height stability; the keyboard facts live in the empty-crate hint) ──
-    let hint_line = row![
-        text(mix.blend.hint())
-            .size(11.0)
-            .font(theme::ui_font())
-            .color(theme::fg4()),
-        Space::new().width(Length::Fill),
-        clear_btn,
-        Space::new().width(Length::Fixed(8.0)),
-        save_btn,
-        Space::new().width(Length::Fixed(8.0)),
-        queue_btn,
-        Space::new().width(Length::Fixed(8.0)),
-        play_btn,
-    ]
-    .align_y(Alignment::Center);
+    // ── Actions: blend hint left, CTAs right (always rendered — height
+    // stability; the keyboard facts live in the empty-crate hint) ──
+    let hint = text(mix.blend.hint())
+        .size(11.0)
+        .font(theme::ui_font())
+        .wrapping(text::Wrapping::None)
+        .color(theme::fg4());
+    let buttons = tray_lines(
+        [
+            clear_btn.boxed(),
+            save_btn.boxed(),
+            queue_btn.boxed(),
+            play_btn.boxed(),
+        ],
+        &lines.buttons,
+        Alignment::End,
+        0.0,
+    );
+    let hint_line: iced::Element<'a, TrawlModalMessage> = if lines.hint_alone {
+        column![hint, container(buttons).align_right(Length::Fill)]
+            .spacing(TRAY_LINE_GAP)
+            .boxed()
+    } else {
+        row![hint, Space::new().width(Length::Fill), buttons]
+            .align_y(Alignment::Center)
+            .boxed()
+    };
 
     let rule = container(Space::new().width(Length::Fill).height(Length::Fixed(1.0)))
         .width(Length::Fill)
@@ -1045,9 +1223,11 @@ fn render_tray<'a>(
     let chip_band = container(chip_band)
         .width(Length::Fill)
         .padding(Padding::new(0.0).left(12.0).right(12.0));
-    let controls = container(controls)
-        .width(Length::Fill)
-        .padding(Padding::new(0.0).left(9.0).right(12.0));
+    let controls = container(controls).width(Length::Fill).padding(
+        Padding::new(0.0)
+            .left(TRAY_INSET - PILL_RING_LANE)
+            .right(TRAY_INSET),
+    );
     let hint_line = container(hint_line)
         .width(Length::Fill)
         .padding(Padding::new(0.0).left(12.0).right(12.0));
@@ -1065,8 +1245,34 @@ fn render_tray<'a>(
         .width(Length::Fill),
     )
     .width(Length::Fill)
-    .height(Length::Fixed(TRAY_HEIGHT))
+    .height(Length::Fixed(TRAY_HEIGHT + lines.extra_height()))
     .boxed()
+}
+
+/// `items` in rows of `counts`, in order ([`lines_of`]). Each row after the
+/// first starts `indent` further right.
+fn tray_lines<'a, const N: usize>(
+    items: [iced::Element<'a, TrawlModalMessage>; N],
+    counts: &[usize],
+    align: Alignment,
+    indent: f32,
+) -> iced::widget::Column<iced::Element<'a, TrawlModalMessage>> {
+    let mut items = items.into_iter();
+    let mut lines = iced::widget::Column::new()
+        .spacing(TRAY_LINE_GAP)
+        .align_x(align);
+    for (index, &count) in counts.iter().enumerate() {
+        let lead = if index == 0 { 0.0 } else { indent };
+        let mut line = iced::widget::Row::new()
+            .padding(Padding::ZERO.left(lead))
+            .spacing(TRAY_GAP)
+            .align_y(Alignment::Center);
+        for item in items.by_ref().take(count) {
+            line = line.push(item);
+        }
+        lines = lines.push(line.boxed());
+    }
+    lines
 }
 
 /// One crate chip: type glyph, 2-line label (sublabel disambiguates duplicate
@@ -1445,5 +1651,89 @@ mod tests {
         );
         assert_eq!(arts[1].as_deref(), Some("al_s1"), "song thumb via album id");
         assert_eq!(arts[2], None, "genre gets the type glyph");
+    }
+
+    // ── The tray in a narrow window ──
+
+    #[test]
+    fn items_break_into_lines_that_fit() {
+        assert_eq!(lines_of(&[100.0, 100.0, 100.0], 316.0), [3]);
+        assert_eq!(lines_of(&[100.0, 100.0, 100.0], 315.0), [2, 1]);
+        assert_eq!(lines_of(&[100.0, 100.0, 100.0], 207.0), [1, 1, 1]);
+        // One too wide for any line still gets its own.
+        assert_eq!(lines_of(&[300.0, 50.0], 120.0), [1, 1]);
+    }
+
+    #[test]
+    fn the_tray_keeps_every_control_inside_the_panel_at_any_width() {
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let widths = TrayWidths::measure();
+        for window in (420..=2400).step_by(20) {
+            let window = window as f32;
+            let panel = widths.panel_width(window);
+            assert!(panel <= window, "{window}");
+            let room = panel - 2.0 * (theme::MODAL_PANEL_PADDING + TRAY_INSET);
+            let lines = widths.lines(panel);
+            let fits = |items: &[f32], counts: &[usize], room: f32| {
+                let mut items = items.iter();
+                counts.iter().all(|&count| {
+                    let line = items.by_ref().take(count).sum::<f32>();
+                    line + TRAY_GAP * (count - 1) as f32 <= room
+                })
+            };
+            assert!(
+                fits(&widths.controls, &lines.controls, room),
+                "{window}: {lines:?}"
+            );
+            assert!(
+                fits(&widths.buttons, &lines.buttons, room),
+                "{window}: {lines:?}"
+            );
+            assert!(widths.hint <= room, "{window}");
+        }
+    }
+
+    #[test]
+    fn a_wide_window_keeps_one_line_each_and_the_old_panel() {
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let widths = TrayWidths::measure();
+        assert_eq!(widths.panel_width(1400.0), 1000.0);
+        assert_eq!(
+            widths.lines(1000.0),
+            TrayLines {
+                controls: vec![5],
+                hint_alone: false,
+                buttons: vec![4],
+            }
+        );
+        assert_eq!(widths.lines(1000.0).extra_height(), 0.0);
+    }
+
+    /// The measured widths are the drawn ones, and the band's height holds
+    /// its lines: both are sums made here, away from the widgets.
+    #[tokio::test]
+    async fn the_tray_is_as_wide_and_as_tall_as_it_is_planned() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let widths = TrayWidths::measure();
+        let endless = iced::Size::new(4000.0, 4000.0);
+        let size = |mut element: iced::Element<'_, TrawlModalMessage>| {
+            crate::test_helpers::mount(&renderer, &mut element, endless).size
+        };
+        let picker = size(tray_picker(
+            TrawlRatingFilter::default(),
+            &TrawlRatingFilter::ALL,
+            |m| m.label().to_string(),
+            TrawlModalMessage::SetRating,
+            false,
+        ));
+        assert!(
+            (picker.width - widths.controls[3]).abs() <= 1.0,
+            "{} drawn, {} planned",
+            picker.width,
+            widths.controls[3]
+        );
+        let line = picker.height.max(13.0 * 1.4 + 10.0) + TRAY_LINE_GAP;
+        assert!(line <= TRAY_EXTRA_LINE, "a line takes {line}");
     }
 }

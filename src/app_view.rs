@@ -2220,7 +2220,7 @@ impl Nokkvi {
                 crate::widgets::trawl_modal::trawl_modal_overlay(
                     trawl_state,
                     &self.trawl.mix,
-                    self.window.height,
+                    iced::Size::new(self.window.width, self.window.height),
                     &self.artwork.album_art.snapshot,
                 )
                 .map(Message::TrawlModal)
