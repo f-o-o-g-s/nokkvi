@@ -428,6 +428,7 @@ pub(crate) fn eq_modal_overlay<'a>(
     .padding([4, 8])
     .style(header_pick_style)
     .menu_style(header_menu_style);
+    let preset_picker = crate::widgets::dropdown::Dropdown::new(preset_picker);
 
     // Delete button — only visible when a custom preset is currently active
     let delete_button: Option<Element<'_, EqModalMessage>> = current_choice
@@ -469,7 +470,7 @@ pub(crate) fn eq_modal_overlay<'a>(
     } else {
         "Custom"
     };
-    let profile_picker = container(
+    let profile_picker = container(crate::widgets::dropdown::Dropdown::new(
         pick_list(
             current_profile,
             (0..profile_names.len()).collect::<Vec<usize>>(),
@@ -482,7 +483,7 @@ pub(crate) fn eq_modal_overlay<'a>(
         .padding([4.0, PROFILE_PICKER_PAD_X])
         .style(header_pick_style)
         .menu_style(header_menu_style),
-    )
+    ))
     // A profile is often named after a long file name ("Sennheiser HD 650
     // ParametricEQ"): the labels are cut to fit (`profile_label`) and the
     // picker capped, so the header's buttons keep their place in the 640 px

@@ -603,6 +603,7 @@ fn band_row<'a>(
     .width(Length::Fixed(KIND_WIDTH))
     .style(kind_pick_style)
     .menu_style(kind_menu_style);
+    let kind = crate::widgets::dropdown::Dropdown::new(kind);
 
     let value_field = |field: BandField, width: f32| {
         let enabled = field_enabled(band, field);

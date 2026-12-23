@@ -34,13 +34,7 @@ pub(crate) fn handle_dismiss<Message>(
     outside_press: impl FnOnce() -> bool,
     close: impl FnOnce() -> Message,
 ) -> bool {
-    if matches!(
-        event,
-        Event::Keyboard(keyboard::Event::KeyPressed {
-            key: keyboard::Key::Named(keyboard::key::Named::Escape),
-            ..
-        })
-    ) {
+    if escape_pressed(event) {
         shell.publish(close());
         shell.capture_event();
         shell.request_redraw();
@@ -52,6 +46,17 @@ pub(crate) fn handle_dismiss<Message>(
     } else {
         false
     }
+}
+
+/// `true` when the event is a press of Escape.
+pub(crate) fn escape_pressed(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Escape),
+            ..
+        })
+    )
 }
 
 /// `true` when the event begins a press — any mouse button or a touch

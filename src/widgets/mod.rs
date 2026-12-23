@@ -14,6 +14,7 @@ pub(crate) mod cover_edge_fill;
 pub(crate) mod cover_frost;
 pub(crate) mod drag_column;
 pub(crate) mod drag_strip;
+pub(crate) mod dropdown;
 pub(crate) mod eq_autoeq;
 pub(crate) mod eq_curve;
 pub(crate) mod eq_parametric;

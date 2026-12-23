@@ -826,6 +826,12 @@ impl Nokkvi {
             key,
             iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape)
         );
+        // A picker's open menu closed on this press: one press, one meaning.
+        // The event status can't say so here, as a focused text field
+        // captures Escape too and that press still closes its modal.
+        if is_escape && crate::widgets::dropdown::take_escape() {
+            return Task::none();
+        }
         let is_tab = matches!(
             key,
             iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab)

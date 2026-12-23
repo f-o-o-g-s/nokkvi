@@ -830,7 +830,7 @@ pub(crate) fn view_header_with_identity<
         if let Some(msg) = on_dropdown_close {
             sort_picker = sort_picker.on_close(msg);
         }
-        container(sort_picker)
+        container(crate::widgets::dropdown::Dropdown::new(sort_picker).press_through())
             .height(Length::Fixed(HEADER_HEIGHT))
             .align_y(Alignment::Center)
             .padding([0, 6])
@@ -1318,24 +1318,26 @@ fn compact_toolbar<'a, Message: 'a + Clone, V: 'a + std::fmt::Display + Clone + 
                 0.0,
                 0.0,
             );
+            let control = crate::widgets::dropdown::Dropdown::new(control).press_through();
             container(iced::widget::stack![control, glyph])
                 .height(Length::Fill)
                 .align_y(Alignment::Center)
                 .boxed()
         } else {
-            container(crate::widgets::hug_label::HugLabel::new(
+            let control = crate::widgets::hug_label::HugLabel::new(
                 measure.boxed(),
                 picker.boxed(),
                 COMPACT_SORT_INSET,
                 room.sort_trail(),
-            ))
-            .padding(iced::Padding {
-                left: room.sort_lead(),
-                ..iced::Padding::ZERO
-            })
-            .height(Length::Fill)
-            .align_y(Alignment::Center)
-            .boxed()
+            );
+            container(crate::widgets::dropdown::Dropdown::new(control).press_through())
+                .padding(iced::Padding {
+                    left: room.sort_lead(),
+                    ..iced::Padding::ZERO
+                })
+                .height(Length::Fill)
+                .align_y(Alignment::Center)
+                .boxed()
         }
     };
 
