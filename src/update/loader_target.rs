@@ -165,8 +165,8 @@ fn anchored_viewport_on_load<T: LoaderTarget + ?Sized>(
         // absolute indices would point at DIFFERENT items after a
         // reorder / membership change, and a later positional batch op
         // would silently target the wrong songs. Matches the foreground
-        // branch and the queue precedent (gotchas/queue.md "Stale
-        // multi-selection across refreshes"). The anchor-id VIEWPORT
+        // branch and the queue precedent (gotchas/queue.md "The
+        // selection holds positions"). The anchor-id VIEWPORT
         // relocation above is preserved. The highlighted row is then put
         // back by id (`refocus`, from `handle_loaded_with`), so a reload
         // the server's artist refresh triggers no longer drops the row a

@@ -1,20 +1,13 @@
 //! Interface tab setting entries — navigation, lists, player bar, font, and
 //! metadata strip.
 //!
-//! 33 rows come from `define_settings!` via `build_interface_tab_settings_items`
-//! (6 Navigation, One Strip and Single View Button among them + 8 Slot List + 3 Player Bar + 2 Font & Icons (`ui_scale`
-//! slider, `icon_set`) +
-//! 5 Metadata Strip + 6 Artwork Column: mode dropdown, `artwork_cover`
-//! dropdown, `cover_pane_fit` dropdown, `cover_extend_edges` toggle,
-//! `artwork_auto_max_pct` slider,
-//! `artwork_vertical_height_pct` slider + 3 Theater: `theater_cover_fit` dropdown,
-//! `theater_controls` dropdown,
-//! `theater_window_fullscreen` toggle). The Slot List count includes the
-//! `scrollbar_visibility` dropdown plus the three auto-hide sub-controls
-//! (`autohide_collapsed_appearance` / `autohide_toolbar_height` /
-//! `autohide_toolbar_grip`), which are inserted beneath the Auto-hide Toolbar
-//! toggle only while it's enabled (height + grip only for the Hairline
-//! appearance).
+//! Most rows come from `define_settings!` via `build_interface_tab_settings_items`,
+//! in the schema's order. One Strip's row shows only under Top navigation with
+//! the Compact toolbar, Single View Button's under it only while One Strip is
+//! on. The three auto-hide sub-controls (`autohide_collapsed_appearance` /
+//! `autohide_toolbar_height` / `autohide_toolbar_grip`) are inserted beneath the
+//! Auto-hide Toolbar toggle only while it's enabled (height + grip only for the
+//! Hairline appearance).
 //! The Player Bar section shows ONE of its two Seekbar Style rows
 //! (`general.mini_player_seekbar_style` in MiniPlayer mode,
 //! `general.seekbar_style` otherwise). A MiniPlayer-only "Visible Controls"
