@@ -38,8 +38,8 @@ impl QueueSortPreferences {
 ///
 /// `entry_id` is RUNTIME-ONLY — never serialized (see the custom
 /// `Encode`/`Decode` on [`Queue`]). Two rows sharing a `song_id` (duplicate
-/// adds, "Play Next" of an already-queued song) get distinct `entry_id`s so
-/// per-row removal/drag targets exactly one row. Ids reseed `0..len` on
+/// adds) get distinct `entry_id`s so per-row removal/drag targets exactly one
+/// row, and a row that moves keeps its own. Ids reseed `0..len` on
 /// every load and are handed out monotonically by
 /// `QueueManager::next_entry_id` afterwards.
 #[derive(Debug, Clone, PartialEq)]

@@ -2615,29 +2615,14 @@ impl AppService {
         effect.apply_to(&self.audio_engine()).await;
     }
 
-    /// "Play Next" batch from the queue context menu: remove the targeted
-    /// rows by `entry_id`, then re-insert their songs right after the
-    /// currently-playing position. Discharges the resulting effect against
-    /// the engine.
+    /// "Play Next" from the queue's row menu: move the rows right after the
+    /// current one ([`crate::services::queue::QueueManager::play_next`]) and
+    /// discharge the resulting effect against the engine.
     pub async fn play_next_in_queue(&self, entry_ids: Vec<u64>) {
         let effect = {
             let qm_arc = self.queue_service.queue_manager();
             let mut qm = qm_arc.lock().await;
-            // Resolve each entry_id → its current song_id → pool clone
-            // *before* the removal so pool entries that would otherwise
-            // be dropped along with the last queue row are still
-            // reachable.
-            let extracted: Vec<_> = entry_ids
-                .iter()
-                .filter_map(|&eid| {
-                    let idx = qm.index_of_entry(eid)?;
-                    let song_id = qm.song_id_at(idx)?.to_owned();
-                    qm.get_song(&song_id).cloned()
-                })
-                .collect();
-            // One reset covers the removal and the re-insert.
-            let removed = qm.remove_entries_by_ids(&entry_ids);
-            removed.and(qm.insert_after_current(extracted))
+            qm.play_next(&entry_ids)
         };
         effect.apply_to(&self.audio_engine()).await;
     }

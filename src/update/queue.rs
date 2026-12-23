@@ -799,12 +799,8 @@ impl Nokkvi {
                     self.toast_warn("Shuffle is on — next tracks will be random, not these");
                 }
 
-                // Skip optimistic UI for PlayNext — the target slot AND the
-                // moved rows' entry_ids both live in the backend (the
-                // remove+reinsert allocates FRESH ids). Chain a LoadQueue on
-                // completion so the view picks them up; without it the stale
-                // rows keep dead entry_ids and clicking one fails with
-                // "entry_id N not in queue" until an unrelated reload.
+                // No optimistic move: the slot after the playing song is the
+                // backend's to know, so the view loads the rows once they moved.
                 return self.shell_task(
                     move |shell| async move { shell.play_next_in_queue(entry_ids).await },
                     |()| Message::LoadQueue,
