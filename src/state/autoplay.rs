@@ -99,7 +99,7 @@ pub struct AutoplayState {
     /// The queue ran out while Autoplay was on: the first song of the next
     /// batch plays when it lands.
     pub resume_pending: bool,
-    /// The last `queue_ran_out_epoch` a tick carried. `None` until the first
+    /// The highest `queue_ran_out_epoch` a tick or a batch carried. `None` until the first
     /// tick of a session, which only adopts its value: the backend's count
     /// starts at 0 with every login, so a change can only be judged against
     /// a value seen in the same session.
@@ -163,13 +163,21 @@ impl AutoplayState {
         self.nothing_toasted = false;
     }
 
-    /// Note the tick's ran-out count. True when the queue ran out since the
-    /// last tick (a change from a value seen before); the first value of a
-    /// session is only adopted.
+    /// Note a ran-out count, a tick's or a batch's. True when the queue ran
+    /// out since the last one (a rise from a value seen before: a tick can
+    /// have been read before the batch); the first value of a session is only
+    /// adopted.
     pub(crate) fn observe_ran_out_epoch(&mut self, epoch: u64) -> bool {
-        let moved = self.seen_ran_out_epoch.is_some_and(|seen| seen != epoch);
-        self.seen_ran_out_epoch = Some(epoch);
+        let moved = self.seen_ran_out_epoch.is_some_and(|seen| epoch > seen);
+        self.seen_ran_out_epoch = self.seen_ran_out_epoch.max(Some(epoch));
         moved
+    }
+
+    /// Whether a batch that landed plays: a resume waits for it, or it went
+    /// into a queue that ran out (`ran_out`) before a tick said so.
+    pub(crate) fn takes_resume(&mut self, ran_out: Option<u64>) -> bool {
+        let untold = ran_out.is_some_and(|epoch| self.observe_ran_out_epoch(epoch));
+        std::mem::take(&mut self.resume_pending) || untold
     }
 
     /// Autoplay went off: everything starts over except the fill still in

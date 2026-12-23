@@ -71,8 +71,15 @@ pub enum AutoplayOutcome {
     NothingFound,
     /// `count` songs were appended as Autoplay rows, the first being the row
     /// `first_entry_id`. The verb never plays: after a run-out the UI plays
-    /// that row itself.
-    Added { count: usize, first_entry_id: u64 },
+    /// that row itself. `ran_out` is the ran-out count
+    /// (`AppService::queue_ran_out_epoch`) when the batch went into a queue
+    /// that had run out: a fill asked before that can answer ahead of the tick
+    /// that tells the UI.
+    Added {
+        count: usize,
+        first_entry_id: u64,
+        ran_out: Option<u64>,
+    },
 }
 
 /// One song of the listening trail Autoplay picks its seeds from.

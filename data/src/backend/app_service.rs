@@ -2394,9 +2394,10 @@ impl AppService {
         if !self.settings_service.autoplay_enabled().await {
             return Ok(AutoplayOutcome::NotNeeded);
         }
-        let (first_entry_id, count, effect) = {
+        let (first_entry_id, count, ran_out, effect) = {
             let mut qm = queue_manager.lock().await;
-            let ran_out_since = self.playback.queue_ran_out_epoch() != epoch;
+            let now_epoch = self.playback.queue_ran_out_epoch();
+            let ran_out_since = now_epoch != epoch;
             if !wanted(
                 qm.get_queue().repeat_in_effect(),
                 qm.runway(),
@@ -2412,10 +2413,12 @@ impl AppService {
             if fresh.is_empty() {
                 return Ok(AutoplayOutcome::NothingFound);
             }
+            let ran_out = qm.runway().is_none().then_some(now_epoch);
             let appended = qm.append_autoplay_songs(fresh);
             (
                 appended.entry_ids.first().copied(),
                 appended.entry_ids.len(),
+                ran_out,
                 appended.effect,
             )
         };
@@ -2428,6 +2431,7 @@ impl AppService {
             Some(first_entry_id) => AutoplayOutcome::Added {
                 count,
                 first_entry_id,
+                ran_out,
             },
             // A non-empty append always hands out an id.
             None => AutoplayOutcome::NothingFound,
@@ -4341,7 +4345,8 @@ mod tests {
             outcome,
             AutoplayOutcome::Added {
                 count: AUTOPLAY_BATCH,
-                first_entry_id: first
+                first_entry_id: first,
+                ran_out: None,
             }
         );
         let ids = qm.song_ids_snapshot();
@@ -4686,10 +4691,12 @@ mod tests {
         let AutoplayOutcome::Added {
             count,
             first_entry_id,
+            ran_out,
         } = outcome
         else {
             panic!("expected a batch, got {outcome:?}");
         };
+        assert_eq!(ran_out, Some(1), "it goes into a queue that ran out");
         assert_eq!(count, AUTOPLAY_BATCH);
         let qm = app.queue().queue_manager();
         let qm = qm.lock().await;
@@ -4740,7 +4747,8 @@ mod tests {
                     Some(outcome),
                     first.map(|first_entry_id| AutoplayOutcome::Added {
                         count: AUTOPLAY_BATCH,
-                        first_entry_id
+                        first_entry_id,
+                        ran_out: Some(1),
                     })
                 );
                 let ids = queue_song_ids(&app).await;

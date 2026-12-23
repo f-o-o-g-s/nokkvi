@@ -2377,6 +2377,7 @@ impl Nokkvi {
             AutoplayFill::Outcome(AutoplayOutcome::Added {
                 count,
                 first_entry_id,
+                ran_out,
             }) => {
                 debug!(
                     "Autoplay: added {count} songs (after_run_out={after_run_out}, first entry {first_entry_id})"
@@ -2389,7 +2390,7 @@ impl Nokkvi {
                     return self.autoplay_went_off(false);
                 }
                 let mut tasks = vec![Task::done(Message::LoadQueue)];
-                if std::mem::take(&mut self.autoplay.resume_pending) {
+                if self.autoplay.takes_resume(ran_out) {
                     if self.active_playback.is_queue() {
                         tasks.push(self.autoplay_resume_task(first_entry_id));
                     } else {

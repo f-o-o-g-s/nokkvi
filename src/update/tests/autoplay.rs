@@ -472,6 +472,7 @@ fn added_clears_the_flag_and_the_retry_state() {
         AutoplayFill::Outcome(AutoplayOutcome::Added {
             count: 10,
             first_entry_id: 7,
+            ran_out: None,
         }),
         now,
     );
@@ -650,6 +651,39 @@ fn the_pending_resume_clears_when_the_mode_goes_off_or_the_session_resets() {
     assert_eq!(app.autoplay, AutoplayState::default(), "session reset");
 }
 
+/// A Next empties the queue while a fill is on its way, and the fill answers
+/// before a tick tells: that batch plays, and no tick asks for a second one,
+/// not even one taken before the queue ran out.
+#[test]
+fn a_batch_that_beats_the_ran_out_tick_is_the_only_one() {
+    let mut app = autoplay_app();
+    let _ = app.handle_playback_state_updated(make_playback_update());
+    assert!(
+        app.autoplay.clone().takes_resume(Some(1)),
+        "the batch plays"
+    );
+    assert!(
+        !app.autoplay.clone().takes_resume(None),
+        "songs are still to come"
+    );
+    app.autoplay.in_flight = true;
+    let _ = app.handle_autoplay_filled(
+        false,
+        AutoplayFill::Outcome(AutoplayOutcome::Added {
+            count: 10,
+            first_entry_id: 40,
+            ran_out: Some(1),
+        }),
+        Instant::now(),
+    );
+    for epoch in [0, 1] {
+        let _ = app.handle_playback_state_updated(ran_out_tick(epoch));
+        assert!(!app.autoplay.in_flight, "tick {epoch}");
+        assert!(!app.autoplay.resume_pending, "tick {epoch}");
+    }
+    assert!(!app.autoplay.takes_resume(Some(1)), "told once");
+}
+
 #[test]
 fn an_added_batch_consumes_the_pending_resume() {
     let mut app = ran_out_app();
@@ -658,6 +692,7 @@ fn an_added_batch_consumes_the_pending_resume() {
         AutoplayFill::Outcome(AutoplayOutcome::Added {
             count: 10,
             first_entry_id: 40,
+            ran_out: Some(1),
         }),
         Instant::now(),
     );
