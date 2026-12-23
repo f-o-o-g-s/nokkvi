@@ -2964,3 +2964,90 @@ fn a_refused_seek_on_a_smaller_copy_says_this_server_cant() {
         "Can't seek in a smaller copy on this server"
     );
 }
+
+// ============================================================================
+// The bar while a station and a song change places
+// ============================================================================
+
+/// The queue rests on "Resting" (240 s) while station `r1` plays.
+fn station_over_a_resting_song() -> crate::Nokkvi {
+    let mut app = test_app();
+    let mut row = crate::test_helpers::make_queue_song("s1", "Resting", "Band", "Record");
+    row.duration_seconds = 240;
+    app.queue_current.entry_id = Some(row.entry_id);
+    app.library.queue_songs = vec![row].into();
+    app.scrobble.tracked_song_id = Some("s1".into());
+    app.active_playback = radio_playing("r1");
+    let _ = app.handle_playback_state_updated(station_tick(true));
+    app
+}
+
+/// A tick of station `r1`; `engine_on_item` false while it still connects.
+fn station_tick(engine_on_item: bool) -> PlaybackStateUpdate {
+    PlaybackStateUpdate {
+        position: 33,
+        duration: 0,
+        title: "r1".into(),
+        artist: String::new(),
+        album: String::new(),
+        format_suffix: "mp3".into(),
+        song_id: Some("r1".into()),
+        station_id: Some("r1".into()),
+        engine_on_item,
+        ..make_playback_update()
+    }
+}
+
+fn assert_the_bar_shows_the_resting_song(app: &crate::Nokkvi) {
+    assert_eq!(app.playback.title, "Resting");
+    assert_eq!(app.playback.artist, "Band");
+    assert_eq!(app.playback.album, "Record");
+    assert_eq!((app.playback.position, app.playback.duration), (0, 240));
+    assert_eq!(app.playback.format_suffix, "");
+}
+
+#[test]
+fn leaving_a_station_names_the_song_whose_cover_and_stars_the_bar_shows() {
+    let mut app = station_over_a_resting_song();
+
+    app.guard_play_action();
+    assert_the_bar_shows_the_resting_song(&app);
+
+    // The station sounds on until the play reaches the engine.
+    let _ = app.handle_playback_state_updated(station_tick(true));
+    assert_the_bar_shows_the_resting_song(&app);
+}
+
+#[test]
+fn leaving_a_station_for_an_empty_queue_drops_the_stations_name() {
+    let mut app = station_over_a_resting_song();
+    app.library.queue_songs = Vec::new().into();
+    app.scrobble.tracked_song_id = None;
+
+    app.guard_play_action();
+
+    assert_eq!(app.playback.title, "Not Playing");
+    assert_eq!((app.playback.position, app.playback.duration), (0, 0));
+}
+
+#[test]
+fn a_station_that_still_connects_shows_no_time_of_the_song_before() {
+    let mut app = test_app();
+    let _ = app.handle_playback_state_updated(make_playback_update());
+    assert_eq!((app.playback.position, app.playback.duration), (42, 200));
+
+    let station = radio_playing("r1").radio_station().unwrap().clone();
+    let _ = app.start_station(station, "play the station");
+    assert_eq!((app.playback.position, app.playback.duration), (0, 0));
+
+    // A tick of the old song, then one read before the engine moved over.
+    for tick in [make_playback_update(), station_tick(false)] {
+        let _ = app.handle_playback_state_updated(tick);
+        assert_eq!((app.playback.position, app.playback.duration), (0, 0));
+        assert_eq!(app.playback.format_suffix, "");
+    }
+
+    let _ = app.handle_playback_state_updated(station_tick(true));
+    assert_eq!(app.playback.position, 33);
+    assert_eq!(app.playback.format_suffix, "mp3");
+}

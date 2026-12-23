@@ -930,17 +930,25 @@ impl Nokkvi {
         // Whether the transport was live (playing or paused) before this
         // tick: only then was the lyrics layer drawn for the song before.
         let transport_was_live = prev_playing || self.playback.paused;
-        if position_is_current {
-            self.playback.position = pos;
-        }
-        self.playback.duration = dur;
         self.playback.playing = playing;
         self.playback.paused = paused;
-        self.playback.title = title;
-        self.playback.artist = artist;
-        self.playback.album = album.clone();
-        self.playback.format_suffix = format_suffix;
-        self.playback.sample_rate = sample_rate;
+        // While a station and a song change places, a tick can still carry
+        // the one before (its name, its time, its format). The bar has moved
+        // on to the other's cover and stars, so it keeps that one's text.
+        if tick_current && (station_id.is_none() || engine_on_item) {
+            if position_is_current {
+                self.playback.position = pos;
+            }
+            self.playback.duration = dur;
+            self.playback.title = title;
+            self.playback.artist = artist;
+            self.playback.album = album.clone();
+            self.playback.format_suffix = format_suffix;
+            self.playback.sample_rate = sample_rate;
+            self.playback.bitrate = bitrate;
+        } else {
+            self.show_item_before_its_tick();
+        }
         self.playback.seekable = seekable;
         self.playback.live_transcode = live_transcode;
         // A `Pending` tick (the engine does not describe the song yet) keeps
@@ -1079,7 +1087,6 @@ impl Nokkvi {
             self.playback.bit_perfect_probe_ticks =
                 self.playback.bit_perfect_probe_ticks.saturating_sub(1);
         }
-        self.playback.bitrate = bitrate;
         self.playback.bpm = bpm;
         // Reconcile mode flags from the backend snapshot — but ONLY when no
         // toggle commit is outstanding. A tick can carry a snapshot taken
@@ -1913,6 +1920,41 @@ impl Nokkvi {
         }
     }
 
+    /// The bar's text for an item no tick describes yet: a station that still
+    /// connects, or the queue's song after a play left a station. A slow
+    /// server leaves seconds between the switch and that tick, and the bar
+    /// draws the new item's cover and stars at once, so the name, the time and
+    /// the format of the item before must not stay beside them.
+    pub(crate) fn show_item_before_its_tick(&mut self) {
+        if self.active_playback.is_queue() {
+            let (title, artist, album, duration) = self
+                .queue_song()
+                .and_then(|song| self.queue_row(song))
+                .map_or_else(
+                    || ("Not Playing".to_owned(), String::new(), String::new(), 0),
+                    |row| {
+                        (
+                            row.title.clone(),
+                            row.artist.clone(),
+                            row.album.clone(),
+                            row.duration_seconds,
+                        )
+                    },
+                );
+            self.playback.title = title;
+            self.playback.artist = artist;
+            self.playback.album = album;
+            self.playback.duration = duration;
+        } else {
+            // A station's name comes from `active_playback`, not from here.
+            self.playback.duration = 0;
+        }
+        self.playback.position = 0;
+        self.playback.format_suffix.clear();
+        self.playback.sample_rate = 0;
+        self.playback.bitrate = 0;
+    }
+
     /// Start `station` from the top: radio mode on with no stream track yet,
     /// its logo warmed for the mini player (a logo-less station takes its art
     /// from the stream instead), and the engine on its stream after a
@@ -1933,6 +1975,7 @@ impl Nokkvi {
                 icy_title: None,
                 icy_url: None,
             });
+        self.show_item_before_its_tick();
         let logo_task = self.ensure_playing_radio_logo_task();
         Task::batch([
             logo_task,

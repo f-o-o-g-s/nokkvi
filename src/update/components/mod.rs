@@ -263,6 +263,7 @@ impl Nokkvi {
                 attempt: self.playback.play_attempt.current(),
                 radio,
             });
+            self.show_item_before_its_tick();
         }
     }
 
