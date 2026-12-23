@@ -57,8 +57,8 @@ pub(crate) use self::geometry::card_rect;
 use self::{geometry::*, ground::*, rows::*};
 pub(crate) use self::{
     geometry::{
-        CardRoom, PANE_MIN_CARD, card_clip, card_fits, card_slid_rect, draws_small_cover, in_pane,
-        pane_frame, rows_in_pane,
+        CardRoom, PANE_MARGIN, PANE_MIN_CARD, card_clip, card_fits, card_slid_rect,
+        draws_small_cover, in_pane, pane_frame, rows_in_pane,
     },
     ground::{CardCover, CardGround},
 };

@@ -822,9 +822,10 @@ pub(super) mod card {
         let mut apart = 0;
         for height in 300..712_u16 {
             (app.window.width, app.window.height) = (1587.0, f32::from(height));
-            let Some(site @ CardSite::Pane(body)) = app.card_site() else {
+            let Some(site @ CardSite::Pane(_)) = app.card_site() else {
                 continue;
             };
+            let body = app.card_pane_body().expect("the card's pane");
             let CardRoom::Pane {
                 size,
                 stacked: false,
@@ -961,6 +962,67 @@ pub(super) mod card {
     }
 
     // ── The card in a pane of its own ───────────────────────────────────
+
+    /// The card keeps its margin where its pane ends at the window, a docked
+    /// bar or its own tabs or title bar, and none where another pane is
+    /// beyond the edge: the gap between the two is the space there. With both
+    /// the owner's card had 7 px over it and 3 px on its other sides.
+    #[test]
+    fn a_card_pane_keeps_no_margin_beside_another_pane() {
+        use crate::widgets::cover_card::PANE_MARGIN as M;
+        let _guard = BarGuard::take();
+        // Top, right, bottom, left.
+        for (spec, wanted) in [
+            // The owner's narrow and wide layouts.
+            (
+                "col(48.2, queue, col(-24px, browsing-art, now-playing-card, line), line)",
+                [0.0, M, M, M],
+            ),
+            (
+                "row(37, col(60, browsing-art, now-playing-card), main)",
+                [0.0, 0.0, M, M],
+            ),
+            ("row(50, main, now-playing-card)", [M, M, M, 0.0]),
+            // The gap under it is the outer split's.
+            (
+                "col(50, row(50, now-playing-card, main), browsing-art)",
+                [M, 0.0, 0.0, M],
+            ),
+            // Its tabs are over it, not the gap.
+            (
+                "col(50, main, tabs(*now-playing-card, lyrics))",
+                [M, M, M, M],
+            ),
+        ] {
+            let mut app = card_app(View::Albums, spec, false);
+            app.window.height = 1000.0;
+            let margins = |app: &crate::Nokkvi| {
+                let body = app.pane_body_rect(card_pane(app));
+                let card = app.card_pane_rect().expect("the card in its pane");
+                [
+                    card.y - body.y,
+                    body.x + body.width - card.x - card.width,
+                    body.y + body.height - card.y - card.height,
+                    card.x - body.x,
+                ]
+            };
+            assert_eq!(margins(&app), wanted, "{spec}");
+            app.layout.editing = true;
+            let [_, right, bottom, left] = wanted;
+            assert_eq!(
+                margins(&app),
+                [M, right, bottom, left],
+                "{spec}: the editor's title bar is over it"
+            );
+        }
+        // The least pane is the least card and the margin it has there.
+        let mut app = card_app(View::Albums, "col(-24px, main, now-playing-card)", false);
+        let _ = app.update(Message::WindowResized(1200.0, 900.0));
+        assert_eq!(
+            app.pane_body_rect(card_pane(&app)).height,
+            crate::widgets::cover_card::PANE_MIN_CARD.height + M
+        );
+    }
 
     /// The card as a pane's panel is the player bar: no bar is docked, the
     /// card fills its pane, and its ground is read there with Over the Cover

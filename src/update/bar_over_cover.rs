@@ -140,8 +140,8 @@ pub(crate) enum CardSite {
     /// Lifted in Over the Cover's Card style: on a cover, or floating
     /// ([`Nokkvi::cover_card_place`]).
     Cover(CardPlace),
-    /// A Now Playing Card pane's own panel: the pane's body, in window
-    /// coordinates ([`Nokkvi::card_pane_body`]).
+    /// A Now Playing Card pane's own panel: the card inside the pane's
+    /// margin, in window coordinates ([`Nokkvi::card_pane_rect`]).
     Pane(Rectangle),
 }
 
@@ -151,7 +151,7 @@ impl CardSite {
     pub(crate) fn room(self) -> CardRoom {
         match self {
             Self::Cover(place) => CardRoom::Cover(place.area.size()),
-            Self::Pane(body) => crate::widgets::cover_card::in_pane(body.size()).0,
+            Self::Pane(card) => crate::widgets::cover_card::in_pane(card.size()).0,
         }
     }
 }
@@ -444,7 +444,7 @@ impl Nokkvi {
     pub(crate) fn card_site(&self) -> Option<CardSite> {
         match self.cover_card_place() {
             Some(place) => Some(CardSite::Cover(place)),
-            None => self.card_pane_body().map(CardSite::Pane),
+            None => self.card_pane_rect().map(CardSite::Pane),
         }
     }
 

@@ -357,40 +357,35 @@ pub(super) fn card_size(cover: Size) -> Size {
     Size::new(body.width, body.m.height(body.padding))
 }
 
-/// The space a card pane leaves between its edges and the card, on every
-/// side: the slot list's row cards' inset, so the card reads as one more card
-/// beside or under the rows, never as a slab against the window's edges.
-pub(super) const PANE_MARGIN: f32 = widgets::slot_list::SLOT_CARD_INSET;
+/// The space a card pane leaves between its edges and the card on the sides
+/// with no other pane beyond them (`Nokkvi::card_pane_margin`; the gap
+/// between two panes is the space on the others): the slot list's row cards'
+/// inset, so the card reads as one more card beside or under the rows, never
+/// as a slab against the window's edges.
+pub(crate) const PANE_MARGIN: f32 = widgets::slot_list::SLOT_CARD_INSET;
 
-/// The least pane the card takes as a panel of its own: the compact rows in
-/// the tight padding, as wide as the card on the narrowest cover it sits on
-/// (`CARD_MIN_COVER_WIDTH`), and [`PANE_MARGIN`] around them.
-pub(crate) const PANE_MIN_CARD: Size =
-    Size::new(228.0 + 2.0 * PANE_MARGIN, 132.0 + 2.0 * PANE_MARGIN);
+/// The least card in a pane of its own, its pane's margin not counted: the
+/// compact rows in the tight padding, as wide as the card on the narrowest
+/// cover it sits on (`CARD_MIN_COVER_WIDTH`).
+pub(crate) const PANE_MIN_CARD: Size = Size::new(228.0, 132.0);
 
 /// The card drawn in its pane, at the scale [`in_pane`] gives: inside the
-/// [`PANE_MARGIN`] that `in_pane` fits it to.
-pub(crate) fn pane_frame<'a, M: 'a>(card: impl iced::Widget<M> + 'a) -> Element<'a, M> {
-    container(card).padding(PANE_MARGIN).boxed()
+/// pane's `margin` (`Nokkvi::card_pane_margin`).
+pub(crate) fn pane_frame<'a, M: 'a>(
+    card: impl iced::Widget<M> + 'a,
+    margin: iced::Padding,
+) -> Element<'a, M> {
+    container(card).padding(margin).boxed()
 }
 
-/// What a `pane` leaves the card inside its [`PANE_MARGIN`].
-pub(super) fn inside_margin(pane: Size) -> Size {
-    Size::new(
-        (pane.width - 2.0 * PANE_MARGIN).max(0.0),
-        (pane.height - 2.0 * PANE_MARGIN).max(0.0),
-    )
-}
-
-/// The card as a `pane`'s own panel: the room it is fitted to there, at its
+/// The card as a pane's own panel, `card` what the pane leaves it inside its
+/// margin (`Nokkvi::card_pane_rect`): the room it is fitted to there, at its
 /// own size, and how many times that size it is drawn. It is drawn as large
 /// as the pane has room for with every control and the small cover: every
 /// size on the card is a constant, so in a big pane it would be small print
 /// in the middle (as the player bar in its pane, `player_bar::pane_scale`).
-/// The card takes the pane inside its [`PANE_MARGIN`]; the caller draws it
-/// there ([`pane_frame`]).
+/// The caller draws it inside the margin ([`pane_frame`]).
 pub(crate) fn in_pane(pane: Size) -> (CardRoom, f32) {
-    let pane = inside_margin(pane);
     let drawn = |whole: Size, stacked: bool| {
         let scale = (pane.width / whole.width).min(pane.height / whole.height);
         let scale = if scale.is_finite() {
@@ -414,8 +409,8 @@ pub(crate) fn in_pane(pane: Size) -> (CardRoom, f32) {
     drawn(beside, false)
 }
 
-/// Where the card's rows sit in a `pane` it fills: their top from the pane's
-/// top, and their height, in the pane's own pixels (the card drawn at its
+/// Where the rows of a card `pane` big in a pane sit: their top from the
+/// card's top, and their height, in the pane's own pixels (the card drawn at its
 /// scale, [`in_pane`]). What rides on the player bar (the toasts, the bottom
 /// band) rides on them: the card's ground fills the pane, whose top edge can
 /// be the window's.
@@ -424,7 +419,7 @@ pub(crate) fn rows_in_pane(pane: Size) -> (f32, f32) {
     let body = card_body(room);
     let group_top = room.group_top(&body);
     (
-        PANE_MARGIN + (group_top + body.above_the_rows()) * scale,
+        (group_top + body.above_the_rows()) * scale,
         body.m.rows_height() * scale,
     )
 }

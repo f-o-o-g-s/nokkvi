@@ -26,6 +26,19 @@ impl CardRoom {
     }
 }
 
+/// What a pane with no other pane beside it leaves its card.
+fn inside_margin(pane: Size) -> Size {
+    Size::new(
+        pane.width - 2.0 * PANE_MARGIN,
+        pane.height - 2.0 * PANE_MARGIN,
+    )
+}
+
+/// The card in a pane with no other pane beside it.
+fn in_pane(pane: Size) -> (CardRoom, f32) {
+    super::in_pane(inside_margin(pane))
+}
+
 fn square(side: f32) -> Size {
     Size::new(side, side)
 }
@@ -171,9 +184,9 @@ fn the_transport_row_always_fits_the_rows() {
 fn a_card_in_a_pane_fills_it_and_grows_with_it() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let _mode = RoundedModeGuard::set(RoundedMode::On);
-    for width in (PANE_MIN_CARD.width as u32..1900).step_by(7) {
+    for width in ((PANE_MIN_CARD.width + 2.0 * PANE_MARGIN) as u32..1900).step_by(7) {
         for height in [
-            PANE_MIN_CARD.height,
+            PANE_MIN_CARD.height + 2.0 * PANE_MARGIN,
             158.0,
             172.0,
             300.0,
@@ -212,12 +225,12 @@ fn a_card_in_a_pane_fills_it_and_grows_with_it() {
     assert_eq!(narrower.slider, None);
     assert_eq!(
         PANE_MIN_CARD.height,
-        Metrics::compact().height(TIGHT_PADDING) + 2.0 * PANE_MARGIN
+        Metrics::compact().height(TIGHT_PADDING)
     );
     assert_eq!(
         PANE_MIN_CARD.width,
-        card_size(square(260.0)).width + 2.0 * PANE_MARGIN,
-        "the card on the narrowest cover, and the margin"
+        card_size(square(260.0)).width,
+        "the card on the narrowest cover"
     );
 }
 
@@ -240,10 +253,10 @@ fn the_full_stacked_card_is_just_over_the_card_on_the_compact_step() {
     assert!(body.slider.is_some() && body.tile.is_some_and(|tile| tile.above));
 }
 
-/// A card pane leaves the slot list's row inset around the card on every
-/// side (the owner: a card hugging the window's edges over
+/// A card pane with no pane beside it leaves the slot list's row inset around
+/// the card on every side (the owner: a card hugging the window's edges over
 /// the Queue "looks funny" beside its inset rows), in either corner mode,
-/// and the rows it reports for the toasts sit inside that margin.
+/// and the rows it reports for the toasts sit on the card.
 #[test]
 fn a_card_pane_leaves_the_rows_inset_around_the_card() {
     assert_eq!(PANE_MARGIN, widgets::slot_list::SLOT_CARD_INSET);
@@ -262,9 +275,9 @@ fn a_card_pane_leaves_the_rows_inset_around_the_card() {
             (pane.height - drawn.height - 2.0 * PANE_MARGIN).abs() < 0.01,
             "{pane:?}"
         );
-        let (top, height) = rows_in_pane(pane);
+        let (top, height) = rows_in_pane(inside_margin(pane));
         assert!(
-            top >= PANE_MARGIN && top + height <= pane.height - PANE_MARGIN,
+            top >= 0.0 && top + height <= drawn.height + 0.01,
             "{pane:?}"
         );
     }
@@ -457,7 +470,10 @@ fn the_stars_fit_the_owners_panes() {
     };
     assert!(fits(Size::new(582.0, 138.0)));
     assert!(fits(Size::new(788.0, 138.0)));
-    assert!(!fits(PANE_MIN_CARD));
+    assert!(!stars_fit(
+        &card_body(super::in_pane(PANE_MIN_CARD).0),
+        false
+    ));
 }
 
 /// The card on screen: laid out by the software renderer as the window

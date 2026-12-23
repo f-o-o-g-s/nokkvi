@@ -485,9 +485,17 @@ impl Nokkvi {
         // tab too, as the heights are, or bringing its tab up could push the
         // panes past the window.
         let card = held.contains(&PanelKind::NowPlayingCard);
+        let margin = self.card_pane_margin(pane, editor);
         let (region, body) = held
             .into_iter()
-            .map(|kind| self.panel_min_heights(kind))
+            .map(|kind| {
+                let (region, body) = self.panel_min_heights(kind);
+                if kind == PanelKind::NowPlayingCard {
+                    (region + margin.y(), body + margin.y())
+                } else {
+                    (region, body)
+                }
+            })
             .fold((0.0_f32, 0.0_f32), |most, each| {
                 (most.0.max(each.0), most.1.max(each.1))
             });
@@ -512,7 +520,7 @@ impl Nokkvi {
             0.0
         };
         let width = if card {
-            crate::widgets::cover_card::PANE_MIN_CARD.width
+            crate::widgets::cover_card::PANE_MIN_CARD.width + margin.x()
         } else {
             PANE_MIN_SIZE
         };
@@ -1538,11 +1546,11 @@ impl Nokkvi {
             // The Now Playing card fills it, its rows centred: what rides on
             // the bar rides on them, as on the bar centred in its pane.
             if chrome == Chrome::PlayerBar
-                && let Some(body) = self.card_pane_body()
+                && let Some(card) = self.card_pane_rect()
             {
-                let (top, height) = crate::widgets::cover_card::rows_in_pane(body.size());
+                let (top, height) = crate::widgets::cover_card::rows_in_pane(card.size());
                 return Rectangle {
-                    y: body.y + top,
+                    y: card.y + top,
                     height,
                     ..body
                 };
@@ -1641,9 +1649,78 @@ impl Nokkvi {
         }
     }
 
-    /// The pane body the Now Playing card fills right now as a panel of its
-    /// own; `None` while no pane draws it (none shows it, or the panes are
-    /// not drawn).
+    /// The space `pane` leaves around the Now Playing card as its panel:
+    /// `PANE_MARGIN` on each side but one with another pane beyond it, where
+    /// the gap between the two is the space (the two together read as a
+    /// lopsided card). A side with the pane's own tabs, a docked bar, the
+    /// sidebar or the editor's title bar (`editor`) keeps it. Read off the
+    /// splits alone, not the fitted sizes, since the pane's minimum counts it.
+    fn card_pane_margin(&self, pane: Pane, editor: bool) -> iced::Padding {
+        /// Whether `pane` is under `node`, clearing `margin` on each of its
+        /// sides that is on a gap: a split's gap is on its first side's
+        /// right or bottom, whatever is split inside that side.
+        fn clear_gaps(node: &pane_grid::Node, pane: Pane, margin: &mut iced::Padding) -> bool {
+            match node {
+                pane_grid::Node::Pane(this) => *this == pane,
+                pane_grid::Node::Split { axis, a, b, .. } => {
+                    let first = clear_gaps(a, pane, margin);
+                    if !first && !clear_gaps(b, pane, margin) {
+                        return false;
+                    }
+                    let side = match (axis, first) {
+                        (Axis::Vertical, true) => &mut margin.right,
+                        (Axis::Vertical, false) => &mut margin.left,
+                        (Axis::Horizontal, true) => &mut margin.bottom,
+                        (Axis::Horizontal, false) => &mut margin.top,
+                    };
+                    *side = 0.0;
+                    true
+                }
+            }
+        }
+        let full = crate::widgets::cover_card::PANE_MARGIN;
+        let mut margin = iced::Padding::new(full);
+        clear_gaps(self.layout.grid.layout(), pane, &mut margin);
+        let docked = |edge: ChromeEdge| {
+            Chrome::ALL
+                .into_iter()
+                .any(|chrome| self.grid_chrome_place(chrome) == ChromePlace::Pane(pane, edge))
+        };
+        if editor || self.layout.tabs(pane).is_some() || docked(ChromeEdge::Top) {
+            margin.top = full;
+        }
+        if docked(ChromeEdge::Bottom) {
+            margin.bottom = full;
+        }
+        match self.pane_side_nav(pane) {
+            Some(SideEdge::Left) => margin.left = full,
+            Some(SideEdge::Right) => margin.right = full,
+            None => {}
+        }
+        margin
+    }
+
+    /// Where the Now Playing card is drawn right now as a panel of its own,
+    /// in window coordinates: its pane's body inside [`Self::card_pane_margin`].
+    pub(crate) fn card_pane_rect(&self) -> Option<Rectangle> {
+        let body = self.card_pane_body()?;
+        let margin = self.card_margin_now()?;
+        Some(Rectangle {
+            x: body.x + margin.left,
+            y: body.y + margin.top,
+            width: (body.width - margin.x()).max(0.0),
+            height: (body.height - margin.y()).max(0.0),
+        })
+    }
+
+    /// The margin the Now Playing card's pane draws around it right now.
+    pub(crate) fn card_margin_now(&self) -> Option<iced::Padding> {
+        let pane = self.layout.pane_of(PanelKind::NowPlayingCard)?;
+        Some(self.card_pane_margin(pane, self.layout.editing))
+    }
+
+    /// The pane body the Now Playing card's panel has right now; `None` while
+    /// no pane draws it (none shows it, or the panes are not drawn).
     pub(crate) fn card_pane_body(&self) -> Option<Rectangle> {
         let ChromePlace::Panel(pane) = self.chrome_place(Chrome::PlayerBar) else {
             return None;
@@ -1663,8 +1740,8 @@ impl Nokkvi {
         let Some(region) = regions.get(&pane) else {
             return 1.0;
         };
-        if let Some(body) = self.card_pane_body() {
-            let (_, scale) = crate::widgets::cover_card::in_pane(body.size());
+        if let Some(card) = self.card_pane_rect() {
+            let (_, scale) = crate::widgets::cover_card::in_pane(card.size());
             return scale;
         }
         Self::panel_scale(

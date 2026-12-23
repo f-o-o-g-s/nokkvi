@@ -1168,10 +1168,13 @@ impl Nokkvi {
                 // room for.
                 ChromePlace::Panel(_) => {
                     let scaled = crate::widgets::scaled::Scaled::new(bar, player_bar_scale);
-                    // The card keeps the slot rows' inset from its pane's
-                    // edges (`in_pane` fits it inside that margin).
+                    // The card keeps its pane's margin around it
+                    // (`card_pane_rect` is what it is fitted to).
                     panel_bar = Some(if matches!(card_site, Some(CardSite::Pane(_))) {
-                        crate::widgets::cover_card::pane_frame(scaled)
+                        crate::widgets::cover_card::pane_frame(
+                            scaled,
+                            self.card_margin_now().unwrap_or_default(),
+                        )
                     } else {
                         scaled.boxed()
                     });
@@ -1368,7 +1371,7 @@ impl Nokkvi {
         use crate::widgets::cover_card::{self, CoverCardData};
         let (host, at_top) = match site {
             CardSite::Cover(place) => (place.host, place.at_top()),
-            CardSite::Pane(body) => (None, body.center_y() < self.window.height / 2.0),
+            CardSite::Pane(card) => (None, card.center_y() < self.window.height / 2.0),
         };
         cover_card::cover_card(CoverCardData {
             bar,
