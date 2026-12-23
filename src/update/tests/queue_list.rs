@@ -590,7 +590,7 @@ async fn the_held_header_is_a_drop_target() {
     page(&mut app, SlotListPageMessage::ScrollListBy(900.0));
     let mut ui = Ui::new(app).await;
     ui.move_to(top + 10.0);
-    let Some(HoveredSlot::Item { slot_index, .. }) = ui.hovered() else {
+    let Some(HoveredSlot::Held { slot_index, .. }) = ui.hovered() else {
         panic!("nothing under the pointer: {:?}", ui.hovered());
     };
     let view = list(&ui.app).viewport();
@@ -1251,6 +1251,29 @@ async fn a_drop_on_the_held_header_agrees_with_one_from_another_pane() {
         sent.iter().any(|m| m.contains(&target)),
         "{clear}: {sent:?}"
     );
+}
+
+/// Moving from the first row clear of the held header onto the header keeps a
+/// drop target: both name the same row, and the row's exit comes last.
+#[tokio::test]
+async fn moving_onto_the_held_header_keeps_a_drop_target() {
+    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
+    let top = ui.top();
+    page(&mut ui.app, SlotListPageMessage::ScrollListBy(900.0));
+    let (clear, header) = {
+        let view = list(&ui.app).viewport();
+        let header = view.layout().metrics().header;
+        let clear = view
+            .visible_rows()
+            .find(|&r| view.row_y(r) >= header)
+            .expect("clear");
+        (view.row_y(clear), header)
+    };
+    ui.move_to(top + clear + 5.0);
+    let row = ui.hovered().expect("a row").slot_index();
+    ui.move_to(top + header - 10.0);
+    let over = ui.hovered().expect("over the held header");
+    assert_eq!(over.slot_index(), row);
 }
 
 /// The rows a scrollbar drag stops on get their covers, also when a wheel

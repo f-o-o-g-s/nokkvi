@@ -202,7 +202,10 @@ impl Nokkvi {
         self.cross_pane_drag.source = None;
         let (source, pressed_index) = match self.hovered_drag_source() {
             Some((source, HoveredSlot::Item { item_index, .. })) => (source, item_index),
-            Some((_, HoveredSlot::Empty { .. })) | None => return Task::none(),
+            // Only the Queue holds a header, and it is no source.
+            Some((_, HoveredSlot::Empty { .. } | HoveredSlot::Held { .. })) | None => {
+                return Task::none();
+            }
         };
 
         self.cross_pane_drag.source = Some(source);
@@ -854,7 +857,9 @@ impl Nokkvi {
     pub(crate) fn compute_queue_drop_slot(&self) -> Option<usize> {
         let hovered = self.queue_page.common.slot_list.hovered_slot?;
         match hovered {
-            HoveredSlot::Item { item_index, .. } => self.filtered_queue_index_to_full(item_index),
+            HoveredSlot::Item { item_index, .. } | HoveredSlot::Held { item_index, .. } => {
+                self.filtered_queue_index_to_full(item_index)
+            }
             HoveredSlot::Empty { .. } => Some(self.library.queue_songs.len()),
         }
     }
@@ -873,13 +878,17 @@ impl Nokkvi {
         let hovered = editor.common.slot_list.hovered_slot?;
         let current_len = editor.songs.len();
         let baked_len = match hovered {
-            HoveredSlot::Item { items_len, .. } | HoveredSlot::Empty { items_len, .. } => items_len,
+            HoveredSlot::Item { items_len, .. }
+            | HoveredSlot::Empty { items_len, .. }
+            | HoveredSlot::Held { items_len, .. } => items_len,
         };
         if baked_len != current_len {
             return None;
         }
         match hovered {
-            HoveredSlot::Item { item_index, .. } => Some(item_index),
+            HoveredSlot::Item { item_index, .. } | HoveredSlot::Held { item_index, .. } => {
+                Some(item_index)
+            }
             HoveredSlot::Empty { .. } => Some(current_len),
         }
     }

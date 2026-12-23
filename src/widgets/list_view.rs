@@ -187,7 +187,7 @@ pub(crate) fn list_view_with_drag<'a, T, Message: Clone + 'a>(
             let slot_index = below - visible.start;
             let item_index = layout.item_at_row(below);
             let hovered = if item_index < total_items {
-                HoveredSlot::Item {
+                HoveredSlot::Held {
                     slot_index,
                     item_index,
                     items_len: total_items,

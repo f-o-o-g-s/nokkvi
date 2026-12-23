@@ -32,15 +32,23 @@ pub enum HoveredSlot {
     /// or zero items). Drop targets treat this as "insert at end".
     /// `items_len` carries the same staleness-detection role as on `Item`.
     Empty { slot_index: usize, items_len: usize },
+    /// Cursor is over the album header held at a list's top, which drops at
+    /// the first row clear of it. A value of its own: the header's enter comes
+    /// before that row's exit, and an exit clears the value it names.
+    Held {
+        slot_index: usize,
+        item_index: usize,
+        items_len: usize,
+    },
 }
 
 impl HoveredSlot {
     /// The visual slot index inside the slot list (0..slot_count).
     pub fn slot_index(self) -> usize {
         match self {
-            HoveredSlot::Item { slot_index, .. } | HoveredSlot::Empty { slot_index, .. } => {
-                slot_index
-            }
+            HoveredSlot::Item { slot_index, .. }
+            | HoveredSlot::Empty { slot_index, .. }
+            | HoveredSlot::Held { slot_index, .. } => slot_index,
         }
     }
 }
