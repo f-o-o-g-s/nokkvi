@@ -1517,8 +1517,17 @@ pub(super) mod card {
 
         let mut app = quiet(View::Albums, "row(75, main, now-playing)");
         mid(&mut app);
-        let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
-        assert!((app.lifted_bar_on_window_bottom() - (app.window.height - card.y)).abs() < 0.5);
+        // The card slides on between two looks at the clock.
+        let covered = |app: &crate::Nokkvi| {
+            let card = app.lifted_bar_rect(Instant::now()).expect("drawn");
+            app.window.height - card.y
+        };
+        let before = covered(&app);
+        let carried = app.lifted_bar_on_window_bottom();
+        let after = covered(&app);
+        let low = before.min(after) - 0.5;
+        let high = before.max(after) + 0.5;
+        assert!(low < carried && carried < high, "{low} {carried} {high}");
     }
 
     /// A toast rides on the card only where the card reaches the band the
