@@ -72,20 +72,22 @@ pub(crate) fn number_that_opens(
     (opened_by(config, &key, Some(tabs)) == Some(view.hotkey_action())).then_some(key)
 }
 
-/// A key that really opens `view`: the one it is bound to, unless another
-/// action wins that key or the tab order gives it to another tab, else the
-/// number of its tab's place. `None` when no key does.
+/// A key that really opens `view`. While the number keys follow the tab order
+/// that is its place's number, as Settings' Hotkeys notes say, so a list of
+/// the tabs counts up; where another action holds the number, or without the
+/// order, the key it is bound to, unless something else wins that. `None` when
+/// no key does.
 pub(crate) fn key_that_opens(
     config: &HotkeyConfig,
     view: NavView,
     tabs: Option<&ShownTabs>,
 ) -> Option<KeyCombo> {
-    let action = view.hotkey_action();
-    let bound = config.get_binding(&action);
-    if opened_by(config, &bound, tabs) == Some(action) {
-        return Some(bound);
-    }
     tabs.and_then(|tabs| number_that_opens(config, view, tabs))
+        .or_else(|| {
+            let action = view.hotkey_action();
+            let bound = config.get_binding(&action);
+            (opened_by(config, &bound, tabs) == Some(action)).then_some(bound)
+        })
 }
 
 #[cfg(test)]
@@ -237,7 +239,8 @@ mod tests {
         let order = dragged();
         assert_eq!(key(&config, NavView::Radios, Some(&order)), Some(bare('1')));
         assert_eq!(key(&config, NavView::Queue, Some(&order)), Some(bare('3')));
-        // Bound to a key that works under the order too, it keeps that key.
+        // A key of its own that works under the order too gives way to its
+        // place's number, and is what is left where another action holds that.
         let shift_a = KeyCombo {
             shift: true,
             alt: true,
@@ -245,10 +248,14 @@ mod tests {
             ..bare('a')
         };
         config.set_binding(HotkeyAction::SwitchToAlbums, shift_a.clone());
+        assert_eq!(key(&config, NavView::Albums, Some(&shown)), Some(bare('2')));
+        let mut taken = config.clone();
+        taken.set_binding(HotkeyAction::ToggleRandom, bare('2'));
         assert_eq!(
-            key(&config, NavView::Albums, Some(&order)),
+            key(&taken, NavView::Albums, Some(&shown)),
             Some(shift_a.clone())
         );
+        assert_eq!(key(&config, NavView::Albums, None), Some(shift_a.clone()));
         // Another action on the same key wins it: no key is promised.
         config.set_binding(HotkeyAction::SwitchToGenres, shift_a.clone());
         let opened = config.lookup_combo(&shift_a);
@@ -262,6 +269,22 @@ mod tests {
         for view in [NavView::Albums, NavView::Genres] {
             assert!(key(&config, view, Some(&shown)).is_some(), "{view:?}");
         }
+    }
+
+    /// A hidden tab leaves its number free, so the last tab's own number opens
+    /// it as well: the list still counts the places on screen.
+    #[test]
+    fn with_a_tab_hidden_the_listed_numbers_run_on() {
+        let config = HotkeyConfig::default();
+        let hidden = NavHidden::default().with(NavItem::Tab(NavView::Songs), true);
+        let tabs = NavTabOrder::default().shown(&hidden);
+        let listed: Vec<_> = tabs
+            .views()
+            .iter()
+            .map(|view| key_that_opens(&config, *view, Some(&tabs)))
+            .collect();
+        let places: Vec<_> = "123456".chars().map(|c| Some(bare(c))).collect();
+        assert_eq!(listed, places);
     }
 
     #[test]
