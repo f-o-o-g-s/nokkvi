@@ -233,16 +233,13 @@ impl QueuePage {
 
                         match source {
                             // Multi-selection batch drag.
-                            Some(ids) if ids.len() > 1 => {
-                                self.common.clear_multi_selection();
-                                (
-                                    Task::none(),
-                                    QueueAction::MoveBatch {
-                                        entry_ids: ids,
-                                        target: to,
-                                    },
-                                )
-                            }
+                            Some(ids) if ids.len() > 1 => (
+                                Task::none(),
+                                QueueAction::MoveBatch {
+                                    entry_ids: ids,
+                                    target: to,
+                                },
+                            ),
                             // Single-row drag.
                             Some(ids) => match ids.first() {
                                 Some(&source_entry_id) => (

@@ -20,7 +20,7 @@ use nokkvi_data::{
 
 use crate::{
     Nokkvi, View,
-    app_message::{Message, QueueLoaderMessage},
+    app_message::{HotkeyMessage, Message, QueueLoaderMessage},
     test_helpers::*,
     views::{QueueMessage, queue::QueueContextEntry},
     widgets::{
@@ -1011,6 +1011,55 @@ fn ctrl_d_after_a_drag_takes_the_dragged_song() {
         let left = order(&app);
         assert!(!left.contains(&1002), "{layout:?}");
         assert_eq!(left.len(), TOTAL - 1, "{layout:?}");
+    }
+}
+
+/// Songs dragged together stay ticked where they land, with the cursor on the
+/// first, through a reload too: Ctrl+D then takes them and nothing else.
+#[test]
+fn songs_dragged_together_stay_ticked() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for layout in [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums] {
+        for down in [false, true] {
+            let case = format!("{layout:?}, down {down}");
+            let mut app = app_with(layout);
+            let rows = |app: &Nokkvi| match app.queue_page.common.slot_list.list() {
+                Some(list) => list.viewport().visible_rows().len(),
+                None => app.queue_page.common.slot_list.slot_count,
+            };
+            let slot = |app: &Nokkvi, item: usize| {
+                let list = &app.queue_page.common.slot_list;
+                (0..rows(app))
+                    .find(|&slot| list.items_at_slot(slot, TOTAL) == Some(item..item + 1))
+                    .expect("the song's row")
+            };
+            for item in [1, 3] {
+                page(&mut app, SlotListPageMessage::SelectionToggle(item));
+            }
+            let index = slot(&app, 3);
+            let target_index = if down { slot(&app, 5) } else { slot(&app, 0) };
+            for event in [
+                DragEvent::Picked { index },
+                DragEvent::Dropped {
+                    index,
+                    target_index,
+                },
+            ] {
+                let _ = app.update(Message::Queue(QueueMessage::DragReorder(event)));
+            }
+            let start = if down { 3 } else { 0 };
+            assert_eq!(order(&app)[start..start + 2], [1001, 1003], "{case}");
+            assert_eq!(ticked(&app), [1001, 1003], "{case}");
+            assert_eq!(focused(&app), Some(start), "{case}");
+
+            let songs = app.library.queue_songs.iter().cloned().collect();
+            load(&mut app, songs);
+            assert_eq!(ticked(&app), [1001, 1003], "{case}: after a reload");
+            let _ = app.update(Message::Hotkey(HotkeyMessage::RemoveFromQueue));
+            let left = order(&app);
+            assert_eq!(left.len(), TOTAL - 2, "{case}");
+            assert!(!left.contains(&1001) && !left.contains(&1003), "{case}");
+        }
     }
 }
 

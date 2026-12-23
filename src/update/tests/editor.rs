@@ -848,7 +848,7 @@ fn editor_batch_drag_moves_whole_selection() {
     // Every update recounts the slots from the live nav layout and row height.
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     // Batch drag: two rows selected, pick one of them, drop before a later row.
-    // The whole selection moves as a contiguous block and the selection clears.
+    // The whole selection moves as a contiguous block and stays ticked there.
     // Covers the new batch capture (Picked) + reorder (Dropped) path.
     use crate::widgets::SlotListPageMessage;
 
@@ -897,16 +897,9 @@ fn editor_batch_drag_moves_whole_selection() {
         vec!["s2", "s3", "s0", "s1", "s4", "s5"],
         "batch drag must move the whole selection as a contiguous block before the target"
     );
-    assert!(
-        app.playlist_editor
-            .as_ref()
-            .unwrap()
-            .common
-            .slot_list
-            .selected_indices
-            .is_empty(),
-        "selection must be cleared after a batch drag"
-    );
+    let common = &app.playlist_editor.as_ref().unwrap().common;
+    assert_eq!(common.activation_batch(), Some(vec![2, 3]));
+    assert_eq!(common.get_center_item_index(6), Some(2), "on the first");
 }
 
 #[test]

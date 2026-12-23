@@ -259,8 +259,11 @@ impl Nokkvi {
                             .filter(|(_, s)| picked.contains(&s.entry_id))
                             .map(|(i, _)| i)
                             .collect();
-                        editor.common.clear_multi_selection();
                         move_block_before(&mut editor.songs, &indices, to);
+                        // They stay ticked where they land, as the queue's do.
+                        let start = nokkvi_data::utils::reorder::block_start(&indices, to);
+                        let block = start..start + indices.len();
+                        editor.common.select_dropped_rows(block.collect(), total);
                     }
                     // Single-row drag: resolve the source by identity.
                     Some(ids) => {
