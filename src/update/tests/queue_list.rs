@@ -1176,6 +1176,8 @@ fn hints(app: &Nokkvi) -> usize {
 /// when Albums finds them scattered.
 #[test]
 fn picking_a_layout_never_moves_a_song() {
+    // The load writes every theme atomic other tests read.
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = scattered(QueueLayout::Slots);
     let before = order(&app);
     for (layout, said) in [
