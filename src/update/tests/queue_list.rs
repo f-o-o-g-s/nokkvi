@@ -1442,7 +1442,10 @@ async fn play_next_on_the_playing_album_leaves_the_playing_song() {
     let play_next = |rows| QueueMessage::AlbumMenuAction(rows, QueueContextEntry::PlayNext);
 
     let _ = app.update(Message::Queue(play_next(0..1)));
-    assert_eq!(said(&app).as_deref(), Some("That song is already playing"));
+    assert_eq!(
+        said(&app).as_deref(),
+        Some("That song is already the current one")
+    );
     let _ = app.update(Message::Queue(play_next(0..3)));
     assert_eq!(said(&app).as_deref(), Some("2 songs will play next"));
 

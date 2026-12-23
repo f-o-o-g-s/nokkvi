@@ -802,7 +802,7 @@ impl Nokkvi {
                     .collect();
                 if entry_ids.is_empty() {
                     if playing.is_some() {
-                        self.toast_info("That song is already playing");
+                        self.toast_info("That song is already the current one");
                     }
                     return Task::none();
                 }
