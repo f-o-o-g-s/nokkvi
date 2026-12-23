@@ -378,6 +378,32 @@ impl SlotListPageState {
             self.slot_list.viewport_offset.min(total.saturating_sub(1));
     }
 
+    /// [`Self::settle_after_shrink`] for rows the user removed: `gone` of the
+    /// `before` rows shown. The cursor stays on its song, or goes to the one
+    /// that moved up into its place, so a second press takes the neighbour.
+    /// Several rows leave it at the first place they had; a list, whose
+    /// cursor always shows as one, keeps it on a song that is still there.
+    pub fn settle_after_removal(&mut self, gone: &BTreeSet<usize>, before: usize) {
+        let cursor = self.get_center_item_index(before);
+        let list = self.slot_list.list().is_some();
+        let total = before - gone.len();
+        self.settle_after_shrink(total);
+        let Some(&first) = gone.first() else {
+            return;
+        };
+        let row = cursor
+            .filter(|row| !gone.contains(row) && (list || gone.len() == 1))
+            .map_or(first, |row| row - gone.range(..row).count())
+            .min(total.saturating_sub(1));
+        if list {
+            self.slot_list.viewport_offset = row;
+        } else if self.slot_list.shows_item(row, total) {
+            self.slot_list.set_selected(row, total);
+        } else {
+            self.slot_list.set_offset(row, total);
+        }
+    }
+
     /// Drop only the click-to-focus marker, keeping indices + anchor.
     /// Delegates to [`SlotListView::clear_focus_cursor`].
     pub fn clear_focus_cursor(&mut self) {

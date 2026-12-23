@@ -2288,3 +2288,117 @@ async fn random_queue_edits_keep_the_backend_in_step() {
         let _ = std::fs::remove_file(db_path);
     }
 }
+
+/// Ctrl+D leaves the cursor on the song that moved up, so a second press
+/// takes its neighbour: in the middle, at the end, under a search, and for
+/// ticked songs, whose first place it goes to.
+#[test]
+fn a_second_remove_press_takes_the_next_song() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let key = || Message::Hotkey(HotkeyMessage::RemoveFromQueue);
+    for layout in [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums] {
+        for reload in [false, true] {
+            let case = format!("{layout:?}, reloaded {reload}");
+            let twice = |app: &mut Nokkvi| {
+                for _ in 0..2 {
+                    let _ = app.update(key());
+                    if reload {
+                        let left = app.library.queue_songs.to_vec();
+                        load(app, left);
+                    }
+                }
+            };
+            let gone = |app: &Nokkvi| -> Vec<u64> {
+                let left = order(app);
+                (1000..1000 + TOTAL as u64)
+                    .filter(|entry| !left.contains(entry))
+                    .collect()
+            };
+            let click = |app: &mut Nokkvi, row, keys| {
+                page(app, SlotListPageMessage::SetOffset(row, keys));
+            };
+
+            let mut app = app_with(layout);
+            click(&mut app, 3, Modifiers::empty());
+            twice(&mut app);
+            assert_eq!(gone(&app), [1003, 1004], "{case}");
+
+            // The last row goes, then the one that is last now.
+            let mut app = app_with(layout);
+            page(&mut app, SlotListPageMessage::ScrollListTo(1.0));
+            click(&mut app, TOTAL - 1, Modifiers::empty());
+            twice(&mut app);
+            assert_eq!(gone(&app), [1098, 1099], "{case}, at the end");
+
+            // Shows 5, 50..59, 15, 25.. in queue order: 1005, 1015, 1025...
+            let mut app = app_with(layout);
+            let search = SlotListPageMessage::SearchQueryChanged("5".into());
+            page(&mut app, search);
+            click(&mut app, 1, Modifiers::empty());
+            twice(&mut app);
+            assert_eq!(gone(&app), [1015, 1025], "{case}, under a search");
+
+            let mut app = app_with(layout);
+            click(&mut app, 2, Modifiers::empty());
+            click(&mut app, 4, Modifiers::CTRL);
+            click(&mut app, 6, Modifiers::CTRL);
+            twice(&mut app);
+            assert_eq!(gone(&app), [1002, 1003, 1004, 1006], "{case}, ticked");
+
+            // Ticked by their boxes, which leave no cursor.
+            let mut app = app_with(layout);
+            page(&mut app, SlotListPageMessage::SelectionToggle(5));
+            page(&mut app, SlotListPageMessage::SelectionToggle(3));
+            let _ = app.update(key());
+            assert_eq!(gone(&app), [1003, 1005], "{case}, boxes");
+            if layout == QueueLayout::Slots {
+                let _ = app.update(key());
+                assert_eq!(gone(&app), [1003, 1004, 1005], "{case}, boxes");
+            }
+        }
+    }
+}
+
+/// Auto-Follow centres the slots on the playing song whenever its place
+/// changes. A removal by the user changes it too, and must not take the
+/// cursor along: not for a row above the playing one, nor for that row itself.
+#[test]
+fn a_removal_keeps_the_cursor_from_auto_follow() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let tick = |app: &mut Nokkvi, entry: u64| {
+        let index = order(app).iter().position(|e| *e == entry);
+        let mut tick = super::playback::make_playback_update();
+        tick.song_id = Some(format!("s{}", entry - 1000));
+        tick.current_index = index;
+        tick.current_entry_id = Some(entry);
+        let _ = app.handle_playback_state_updated(tick);
+        // What the tick asks for: a reload, and the row when it is due.
+        let rows = app.library.queue_songs.to_vec();
+        load(app, rows);
+        if app.queue_page.follow_due(entry) {
+            let focus = QueueMessage::FocusCurrentPlaying(entry, true);
+            let _ = app.update(Message::Queue(focus));
+        }
+    };
+    let key = || Message::Hotkey(HotkeyMessage::RemoveFromQueue);
+    for layout in [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums] {
+        // The row, what plays, what plays once the row is gone.
+        for (row, playing, next) in [(3, 1008, 1008), (3, 1003, 1040)] {
+            let case = format!("{layout:?}, {playing} plays");
+            let mut app = app_with(layout);
+            app.settings.auto_follow_playing = true;
+            tick(&mut app, playing);
+            let click = SlotListPageMessage::SetOffset(row, Modifiers::empty());
+            page(&mut app, click);
+            let _ = app.update(key());
+            tick(&mut app, next);
+            let _ = app.update(key());
+            let left = order(&app);
+            assert_eq!(left.len(), TOTAL - 2, "{case}");
+            assert!(!left.contains(&1003) && !left.contains(&1004), "{case}");
+            // The next song to start is followed again.
+            tick(&mut app, next + 1);
+            assert_eq!(app.queue_page.followed_entry, Some(next + 1), "{case}");
+        }
+    }
+}

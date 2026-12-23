@@ -65,6 +65,8 @@ pub struct QueuePage {
     /// The playing row Auto-Follow last brought into view, by `entry_id`. The
     /// list layouts follow a row once ([`Self::follow_due`]).
     pub followed_entry: Option<u64>,
+    /// Set by a removal the user made ([`FollowHold`]).
+    pub follow_hold: Option<FollowHold>,
     /// Transient: whether the toolbar's playlist identity has opened its
     /// detail block. Follows [`QueuePage::playlist_strip_hovered`] once a hover
     /// timer settles (`PlaylistStripHoverSettled`). Cleared through
@@ -515,6 +517,16 @@ pub enum QueueAction {
     None,
 }
 
+/// Which playing row Auto-Follow leaves alone after the user removed rows, so
+/// the cursor stays where they are working.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FollowHold {
+    /// This row, for as long as it plays.
+    While(u64),
+    /// Whichever plays once this removed one is gone.
+    After(u64),
+}
+
 impl Default for QueuePage {
     fn default() -> Self {
         Self {
@@ -525,6 +537,7 @@ impl Default for QueuePage {
             last_sort_signature: None,
             order_before_sort: None,
             followed_entry: None,
+            follow_hold: None,
             playlist_strip_expanded: false,
             playlist_identity_hovered: false,
             playlist_detail_hovered: false,
@@ -547,8 +560,27 @@ impl QueuePage {
     /// slots always centre on a row, so every move and reload puts them back
     /// on it. A list is scrolled freely: it follows a row when it starts to
     /// play, and an edit of the queue around it leaves the scroll alone.
+    ///
+    /// Neither while a removal of the user's holds it off: that changes the
+    /// playing row's place, or which row plays, and following it would put the
+    /// cursor, and the next press, on a song nobody picked.
     pub fn follow_due(&self, entry_id: u64) -> bool {
+        if self.follow_hold == Some(FollowHold::While(entry_id)) {
+            return false;
+        }
         self.common.slot_list.list().is_none() || self.followed_entry != Some(entry_id)
+    }
+
+    /// Another row plays: a hold for the one after a removed song is for it,
+    /// and one for a song that ended is over.
+    pub fn hold_follow_on(&mut self, playing: Option<u64>) {
+        self.follow_hold = match self.follow_hold {
+            Some(FollowHold::After(removed)) if playing != Some(removed) => {
+                playing.map(FollowHold::While)
+            }
+            Some(FollowHold::While(held)) if playing != Some(held) => None,
+            hold => hold,
+        };
     }
 
     /// Close the playlist identity's detail block and forget the hover, dropping

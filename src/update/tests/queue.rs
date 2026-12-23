@@ -3483,7 +3483,7 @@ fn remove_from_queue_settles_the_slot_list_after_a_large_removal() {
 
     assert_eq!(app.library.queue_songs.len(), 5);
     let slot_list = &app.queue_page.common.slot_list;
-    assert_eq!(slot_list.selected_offset, None, "focus marker cleared");
+    assert_eq!(slot_list.selected_offset, Some(4), "the last row left");
     assert!(
         slot_list.viewport_offset < 5,
         "the viewport must not sit past the end, where every slot renders empty"

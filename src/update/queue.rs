@@ -17,7 +17,7 @@ use super::components::{ArtworkGate, duplicates_removed_text, queue_row_artwork_
 use crate::{
     Nokkvi, View,
     app_message::{ArtworkMessage, Message, NavigationMessage, PlaybackMessage, SplitViewMessage},
-    views::{self, QueueAction, QueueMessage},
+    views::{self, QueueAction, QueueMessage, queue::FollowHold},
     widgets::{SlotListPageMessage, drag_column::DragEvent},
 };
 
@@ -607,6 +607,7 @@ impl Nokkvi {
                     );
                     self.queue_page.common.slot_list.set_offset(idx, rows.len());
                     self.queue_page.followed_entry = Some(entry_id);
+                    self.queue_page.follow_hold = None;
                     // Only flash for active user actions (track change, MPRIS).
                     // Suppress for passive callers (view switch, queue reload)
                     // and during progressive queue loading.
@@ -779,7 +780,7 @@ impl Nokkvi {
                     Noun::SONG.count(entry_ids.len())
                 };
                 // Optimistic: the backend removes exactly these rows.
-                shown_at = self.drop_queue_rows(&id_set);
+                shown_at = self.remove_queue_rows(&id_set);
                 self.toast_info(format!("Removed {title_text} from queue"));
 
                 // Goes through `AppService::remove_queue_entries` so the
@@ -1081,13 +1082,48 @@ impl Nokkvi {
 
     /// Drop the rows `entry_ids` names from the queue the UI shows, by
     /// per-row entry_id (duplicate rows of a song lose only the named ones),
-    /// then settle the slot list. Nothing reloads the queue after a
-    /// user-driven removal, and a large one could otherwise leave the
-    /// viewport, or the click-to-focus marker the next scroll snaps to, past
-    /// the end, where every slot renders empty. Returns the refreshed search
-    /// positions for the `handle_queue` tail (`None` without a search).
+    /// then settle the slot list: nothing reloads the queue after a removal,
+    /// and a large one could otherwise leave the viewport past the end, where
+    /// every slot renders empty. Returns the refreshed search positions for
+    /// the `handle_queue` tail (`None` without a search).
     fn drop_queue_rows(&mut self, entry_ids: &HashSet<u64>) -> Option<Vec<usize>> {
         let focused = self.focused_list_entry();
+        let (shown_at, shown) = self.take_queue_rows(entry_ids);
+        self.queue_page.common.settle_after_shrink(shown);
+        self.refocus_queue_entry(focused);
+        shown_at
+    }
+
+    /// [`Self::drop_queue_rows`] for rows the user picked: the cursor stays in
+    /// place (`settle_after_removal`), and Auto-Follow leaves it there while
+    /// the song that plays because of it does.
+    fn remove_queue_rows(&mut self, entry_ids: &HashSet<u64>) -> Option<Vec<usize>> {
+        let rows = self.filter_queue_songs();
+        let before = rows.len();
+        let gone = (0..before)
+            .filter(|&row| {
+                rows.get(row)
+                    .is_some_and(|song| entry_ids.contains(&song.entry_id))
+            })
+            .collect();
+        drop(rows);
+        let (shown_at, _) = self.take_queue_rows(entry_ids);
+        self.queue_page.common.settle_after_removal(&gone, before);
+        // A second removal can come before the first one's next song: the
+        // hold is still for the song after that one.
+        if !matches!(self.queue_page.follow_hold, Some(FollowHold::After(_))) {
+            self.queue_page.follow_hold = self.queue_current.entry_id.map(|playing| {
+                if entry_ids.contains(&playing) {
+                    FollowHold::After(playing)
+                } else {
+                    FollowHold::While(playing)
+                }
+            });
+        }
+        shown_at
+    }
+
+    fn take_queue_rows(&mut self, entry_ids: &HashSet<u64>) -> (Option<Vec<usize>>, usize) {
         self.library
             .queue_songs
             .retain(|s| !entry_ids.contains(&s.entry_id));
@@ -1095,9 +1131,7 @@ impl Nokkvi {
         let shown = shown_at
             .as_ref()
             .map_or(self.library.queue_songs.len(), Vec::len);
-        self.queue_page.common.settle_after_shrink(shown);
-        self.refocus_queue_entry(focused);
-        shown_at
+        (shown_at, shown)
     }
 
     /// Mirror a finished Remove Duplicates: drop the rows the backend

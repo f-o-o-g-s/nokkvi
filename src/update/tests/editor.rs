@@ -353,6 +353,44 @@ fn the_remove_key_takes_songs_from_the_edited_playlist() {
     assert_eq!(said, Some("This playlist's songs come from its rules"));
 }
 
+/// A second Ctrl+D takes the neighbour that moved up, never the first row in
+/// view: in the middle, at the end, under a search and for ticked songs.
+#[test]
+fn a_second_remove_press_takes_the_next_editor_song() {
+    use iced::keyboard::Modifiers;
+
+    use crate::widgets::SlotListPageMessage as L;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let ids: Vec<String> = (10..40).map(|n| n.to_string()).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let run = |before: Vec<L>| {
+        let mut app = test_app();
+        app.current_view = crate::View::PlaylistEditor;
+        seeded_editor_with(&mut app, &ids);
+        for message in before {
+            let _ = app.update(Message::Editor(EditorMessage::SlotList(message)));
+        }
+        for _ in 0..2 {
+            let key = crate::app_message::HotkeyMessage::RemoveFromQueue;
+            let _ = app.update(Message::Hotkey(key));
+        }
+        let left = editor_ids(&app);
+        let gone = ids.iter().filter(|id| !left.iter().any(|l| l == *id));
+        gone.copied().collect::<Vec<_>>()
+    };
+    let click = |row| L::SetOffset(row, Modifiers::empty());
+    let tick = |row| L::SetOffset(row, Modifiers::CTRL);
+    assert_eq!(run(vec![click(3)]), ["13", "14"]);
+    assert_eq!(run(vec![click(29)]), ["38", "39"], "at the end");
+    // Shows 15, 25 and 35.
+    let search = L::SearchQueryChanged("5".into());
+    assert_eq!(run(vec![search, click(1)]), ["25", "35"], "search");
+    let ticked = vec![click(2), tick(4), tick(6)];
+    assert_eq!(run(ticked), ["12", "13", "14", "16"], "ticked");
+    let boxes = vec![L::SelectionToggle(5), L::SelectionToggle(3)];
+    assert_eq!(run(boxes), ["13", "14", "15"], "boxes");
+}
+
 #[test]
 fn editor_name_changed_marks_name_dirty() {
     let mut app = test_app();

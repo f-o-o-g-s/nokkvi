@@ -1644,6 +1644,7 @@ impl Nokkvi {
 
         // Reset gapless preparation flag for the new track
         self.engine.gapless_preparing = false;
+        self.queue_page.hold_follow_on(current.entry_id);
 
         // Focus by per-row entry_id (drift-immune across the
         // optimistic-mutation window — see QueueAction::FocusOnSong).

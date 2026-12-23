@@ -7,7 +7,7 @@
 //! metadata edits update the edit state; Save persists the buffer and exit
 //! tears the session down — none of which touch the live queue.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use iced::Task;
 use nokkvi_data::{
@@ -334,7 +334,7 @@ impl Nokkvi {
         // BEFORE the mutable borrow — under an active search the index is
         // relative to the filtered view, so map through it (invariant #1).
         // `entry_id` lookup makes removal duplicate-aware and drift-immune.
-        let target_entry_ids: Vec<u64> = {
+        let (gone, shown, target_entry_ids): (BTreeSet<usize>, usize, Vec<u64>) = {
             let filtered = self.filter_editor_songs();
             let Some(editor) = self.playlist_editor.as_ref() else {
                 return Task::none();
@@ -355,10 +355,12 @@ impl Nokkvi {
                 } else {
                     vec![idx]
                 };
-            target_indices
-                .iter()
-                .filter_map(|&i| filtered.get(i).map(|s| s.entry_id))
-                .collect()
+            let gone: BTreeSet<usize> = target_indices
+                .into_iter()
+                .filter(|&row| row < filtered.len())
+                .collect();
+            let entries = gone.iter().map(|&row| filtered[row].entry_id).collect();
+            (gone, filtered.len(), entries)
         };
 
         let Some(editor) = self.playlist_editor.as_mut() else {
@@ -371,9 +373,8 @@ impl Nokkvi {
 
         let id_set: HashSet<u64> = target_entry_ids.into_iter().collect();
         editor.songs.retain(|s| !id_set.contains(&s.entry_id));
-        // Nothing may dangle past the shrunk buffer (mirrors
-        // `handle_queue_loaded`'s selected-offset/viewport cleanup).
-        editor.settle_slot_list_after_shrink();
+        // Nothing may dangle past the rows still shown.
+        editor.common.settle_after_removal(&gone, shown);
         // Rows below slide into view and a new row may sit at the centre.
         self.editor_artwork_prefetch_tasks()
     }
