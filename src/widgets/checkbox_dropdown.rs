@@ -164,7 +164,6 @@ where
         menu_width: MENU_MIN_WIDTH,
         menu: None,
         close_on_click: false,
-        prefer_above: false,
     }
 }
 
@@ -372,7 +371,6 @@ where
         menu_width,
         menu: None,
         close_on_click: true,
-        prefer_above: false,
     }
 }
 
@@ -391,15 +389,12 @@ pub(crate) struct ViewRow<Message> {
 
 /// The menu of the views under the navigation's one view button, hung from the
 /// button's left edge: a pick sends its row's message and closes the menu. It
-/// is as wide as its widest row. `above` opens it over the button while there
-/// is room (a line docked at the bottom). With no rows the trigger is a plain
-/// label.
+/// is as wide as its widest row. With no rows the trigger is a plain label.
 pub(crate) fn view_menu<'a, Message: Clone + 'a>(
     trigger: Element<'a, Message>,
     rows: Vec<ViewRow<Message>>,
     on_open_change: impl Fn(Option<Rectangle>) -> Message + 'a,
     open_at: Option<Rectangle>,
-    above: bool,
 ) -> CheckboxDropdown<'a, usize, Message> {
     // Measured only for a menu that is drawn.
     let menu_width = if open_at.is_some() {
@@ -437,7 +432,6 @@ pub(crate) fn view_menu<'a, Message: Clone + 'a>(
         menu_width,
         menu: None,
         close_on_click: true,
-        prefer_above: above,
     }
 }
 
@@ -503,7 +497,6 @@ where
         menu_width: LIBRARY_SELECTOR_WIDTH,
         menu: None,
         close_on_click: false,
-        prefer_above: false,
     }
 }
 
@@ -1005,8 +998,6 @@ pub(crate) struct CheckboxDropdown<'a, Key, Message> {
     /// `on_open_change(None)` in the same frame the row fires its action, so the
     /// menu closes on click. Checkbox dropdowns pass `false` and stay open.
     close_on_click: bool,
-    /// Open over the trigger while there is room, in place of under it.
-    prefer_above: bool,
 }
 
 /// A left press or a finger's: what opens a menu and picks its rows.
@@ -1183,7 +1174,6 @@ where
                 self.trigger_bounds,
                 translation,
                 self.close_on_click,
-                self.prefer_above,
                 renderer,
                 window,
             )
@@ -1221,7 +1211,6 @@ fn build_overlay<'a, 'b, Key, Message>(
     trigger_bounds: Option<Rectangle>,
     translation: Vector,
     close_on_click: bool,
-    prefer_above: bool,
     renderer: &iced::Renderer,
     window: Size,
 ) -> Option<overlay::Element<'b, Message, Theme, iced::Renderer>>
@@ -1252,7 +1241,6 @@ where
             trigger_bounds + translation,
             edge,
             close_on_click,
-            prefer_above,
             renderer,
             window,
         )))
@@ -1270,15 +1258,8 @@ const MENU_GAP: f32 = 4.0;
 
 /// Where a menu of size `menu` goes for `trigger`: below it and level with its
 /// `edge`, so it never looks pulled away from what opened it, then moved
-/// inside the `window`. With no room below it goes above the trigger, and so
-/// it does under `prefer_above` where the room above holds it.
-fn menu_origin(
-    trigger: Rectangle,
-    edge: MenuEdge,
-    prefer_above: bool,
-    menu: Size,
-    window: Size,
-) -> Point {
+/// inside the `window`. With no room below it goes above the trigger.
+fn menu_origin(trigger: Rectangle, edge: MenuEdge, menu: Size, window: Size) -> Point {
     let x = match edge {
         MenuEdge::Right => trigger.x + trigger.width - menu.width,
         MenuEdge::Left => trigger.x,
@@ -1286,9 +1267,8 @@ fn menu_origin(
     let below = trigger.y + trigger.height + MENU_GAP;
     let max_x = window.width - MENU_WINDOW_INSET - menu.width;
     let max_y = window.height - MENU_WINDOW_INSET - menu.height;
-    let above = trigger.y - menu.height - MENU_GAP;
-    let y = if below > max_y || (prefer_above && above >= MENU_WINDOW_INSET) {
-        above
+    let y = if below > max_y {
+        trigger.y - menu.height - MENU_GAP
     } else {
         below
     };
@@ -1324,7 +1304,6 @@ impl<'a, 'b, Message> MenuOverlay<'a, 'b, Message> {
         trigger_bounds: Rectangle,
         edge: MenuEdge,
         close_on_click: bool,
-        prefer_above: bool,
         renderer: &iced::Renderer,
         window: Size,
     ) -> Self {
@@ -1335,7 +1314,7 @@ impl<'a, 'b, Message> MenuOverlay<'a, 'b, Message> {
         menu.layout(&mut state.menu_tree, renderer, &limits);
 
         let menu_size = state.menu_tree.size;
-        let origin = menu_origin(trigger_bounds, edge, prefer_above, menu_size, window);
+        let origin = menu_origin(trigger_bounds, edge, menu_size, window);
 
         Self {
             menu,
@@ -1497,7 +1476,6 @@ mod tests {
         let at = menu_origin(
             trigger,
             edge,
-            false,
             Size::new(300.0, 120.0),
             Size::new(566.0, 700.0),
         );
@@ -1508,20 +1486,6 @@ mod tests {
     fn a_menu_hangs_from_the_edge_its_trigger_asks_for() {
         assert_eq!(origin(MenuEdge::Right, 400.0, 32.0, 24.0), (124.0, 60.0));
         assert_eq!(origin(MenuEdge::Left, 120.0, 32.0, 200.0), (120.0, 60.0));
-    }
-
-    /// Under a line docked at the bottom of a pane there can be room both
-    /// ways: the menu goes up, as the button's arrow says, unless it would
-    /// leave the window there.
-    #[test]
-    fn a_menu_that_prefers_above_goes_there_while_it_fits() {
-        let at = |y: f32| {
-            let trigger = Rectangle::new(Point::new(120.0, y), Size::new(100.0, 24.0));
-            let (menu, window) = (Size::new(200.0, 120.0), Size::new(566.0, 700.0));
-            menu_origin(trigger, MenuEdge::Left, true, menu, window).y
-        };
-        assert_eq!(at(400.0), 276.0);
-        assert_eq!(at(60.0), 88.0, "no room above: below");
     }
 
     /// A view menu is as wide as its rows need, from the menus' least width,
@@ -1541,7 +1505,6 @@ mod tests {
                 }],
                 TestMessage::OpenChange,
                 Some(Rectangle::default()),
-                false,
             )
             .menu_width
         };
@@ -1574,7 +1537,6 @@ mod tests {
                 ],
                 TestMessage::OpenChange,
                 None,
-                false,
             )
             .boxed()
         };

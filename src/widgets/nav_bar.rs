@@ -1876,15 +1876,9 @@ fn view_button(
             .width(Length::Fixed(widest_line_name()))
             .boxed()
     });
-    // Up where the menu opens upwards.
-    let above = data.at_bottom;
+    // Always down: One Strip's line is on a top edge (`Nokkvi::nav_line`).
     let arrow = if opens {
-        let path = if above {
-            "assets/icons/chevron-up.svg"
-        } else {
-            "assets/icons/chevron-down.svg"
-        };
-        colored_icon(path, VIEW_ARROW_SIZE, ink).boxed()
+        colored_icon("assets/icons/chevron-down.svg", VIEW_ARROW_SIZE, ink).boxed()
     } else {
         gap(VIEW_ARROW_SIZE)
     };
@@ -1931,7 +1925,6 @@ fn view_button(
             )
         },
         data.views_menu_at,
-        above,
     )
     .boxed()
 }
