@@ -118,12 +118,11 @@ pub(crate) struct DragColumn<'a, Message, Theme = iced::Theme, Renderer = iced::
     first_y: Option<f32>,
     /// `Some(y)`: the first child is held there. See [`Self::held`].
     held_y: Option<f32>,
-    /// Where a drag let go over the held child lands.
-    held_drop_slot: usize,
 }
 
-/// The slot index [`DragEvent::Picked`] gives for the child held over the rows
-/// ([`DragColumn::held`]), which is none of the rows.
+/// The slot index drag events give for the child held over the rows
+/// ([`DragColumn::held`]), which is none of the rows: a drag that starts on it,
+/// or one let go over it.
 pub(crate) const HELD_SLOT: usize = usize::MAX;
 
 impl<'a, Message, Theme, Renderer> DragColumn<'a, Message, Theme, Renderer>
@@ -154,7 +153,6 @@ where
             on_drag: None,
             first_y: None,
             held_y: None,
-            held_drop_slot: 0,
         }
     }
 
@@ -198,18 +196,11 @@ where
     /// them: an album's header while its songs scroll beneath. It takes the
     /// pointer ahead of the rows under it, and a drag that starts on it picks
     /// [`HELD_SLOT`]. Pushed before the rows, so it keeps its place in the
-    /// widget tree however many of them show. `drop_slot` is where a drag let
-    /// go over it lands: the first row clear of it, since the gap above a row
-    /// it half covers is behind it.
-    pub(crate) fn held(
-        mut self,
-        child: Element<'a, Message, Theme, Renderer>,
-        y: f32,
-        drop_slot: usize,
-    ) -> Self {
+    /// widget tree however many of them show. A drag let go over it, or past
+    /// the top edge, lands on [`HELD_SLOT`] too.
+    pub(crate) fn held(mut self, child: Element<'a, Message, Theme, Renderer>, y: f32) -> Self {
         self.children.insert(0, child);
         self.held_y = Some(y);
-        self.held_drop_slot = drop_slot;
         self
     }
 
@@ -271,7 +262,7 @@ where
             .held_bounds(layout, children)
             .is_some_and(|held| cursor_y < held.y + held.height)
         {
-            return self.held_drop_slot;
+            return HELD_SLOT;
         }
         if cursor_y <= bounds.y {
             return 0;

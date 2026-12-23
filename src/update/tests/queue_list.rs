@@ -25,7 +25,7 @@ use crate::{
     views::{QueueMessage, queue::QueueContextEntry},
     widgets::{
         HoveredSlot, SlotListPageMessage,
-        drag_column::{DragEvent, EdgeZone},
+        drag_column::{DragEvent, EdgeZone, HELD_SLOT},
         list_layout::ListRow,
         slot_list_view::ListMode,
     },
@@ -581,23 +581,21 @@ async fn the_held_header_drags_its_album() {
     assert_eq!(ui.app.queue_page.drag_source.as_ref(), Some(&album));
 }
 
-/// A song from another pane dropped on the held header lands at the first row
-/// clear of it.
+/// A song from another pane dropped on the held header lands above its album,
+/// where one on the header in its own place does.
 #[tokio::test]
 async fn the_held_header_is_a_drop_target() {
     let top = Ui::new(app_with(QueueLayout::Albums)).await.top();
     let mut app = app_with(QueueLayout::Albums);
     page(&mut app, SlotListPageMessage::ScrollListBy(900.0));
+    let first = held_album(&app).start;
     let mut ui = Ui::new(app).await;
-    ui.move_to(top + 10.0);
-    let Some(HoveredSlot::Held { slot_index, .. }) = ui.hovered() else {
-        panic!("nothing under the pointer: {:?}", ui.hovered());
-    };
-    let view = list(&ui.app).viewport();
-    let row = view.visible_rows().start + slot_index;
-    let held = view.layout().metrics().header;
-    // Clear to the pixel: the scroll is whole pixels, the rows' heights not.
-    assert!(view.row_y(row) >= held - 0.5 && view.row_y(row - 1) < held - 0.5);
+    let header = list(&ui.app).viewport().layout().metrics().header;
+    for y in [10.0, header - 10.0] {
+        ui.move_to(top + y);
+        assert_eq!(ui.app.compute_queue_drop_slot(), Some(first), "{y}");
+        assert_eq!(ui.hovered().expect("it").slot_index(), HELD_SLOT, "{y}");
+    }
 }
 
 /// Dragging up onto the held header keeps the drag live, so the list scrolls.
@@ -684,39 +682,77 @@ async fn a_second_click_on_a_song_plays_it() {
     }
 }
 
-/// A song let go over the held header lands above the first row clear of it,
-/// not in the gap a half-covered row hides behind the header.
+/// A song let go over the held header lands above its album and shows there:
+/// on either half of the header, past the list's top edge, and on a header
+/// the next album is pushing out.
 #[tokio::test]
-async fn a_drop_on_the_held_header_lands_clear_of_it() {
+async fn a_drop_on_the_held_header_lands_above_its_album() {
     let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
     let top = ui.top();
     let (header, song) = {
         let metrics = list(&ui.app).viewport().layout().metrics();
         (metrics.header, metrics.grouped_song)
     };
-    // The second song's row is a quarter behind the header.
-    let scrolled = SlotListPageMessage::ScrollListBy(song * 1.25);
-    page(&mut ui.app, scrolled);
-    let clear = {
-        let view = list(&ui.app).viewport();
-        let first = view.visible_rows().start;
-        let clear = view
-            .visible_rows()
-            .find(|&row| view.row_y(row) >= header)
-            .expect("a row clear of the header");
-        assert!(view.row_y(clear - 1) < header);
-        clear - first
-    };
-    let from = top + header + song * 4.0;
-    ui.press(from);
-    ui.move_to(from - 30.0);
-    ui.move_to(top + header / 2.0);
-    let sent = ui.release(top + header / 2.0);
-    let target = format!("target_index: {clear} ");
-    assert!(
-        sent.iter().any(|m| m.contains(&target)),
-        "{clear}: {sent:?}"
-    );
+    let album = header + song * PER_ALBUM as f32;
+    // Two rows into the third album, and its last row half gone.
+    for scrolled in [album * 2.0 + song * 2.25, album * 3.0 - header * 0.6] {
+        for y in [2.0, header * 0.5, 0.0] {
+            let case = format!("{y} px at {scrolled}");
+            ui.app.library.queue_songs = rows().into();
+            page(&mut ui.app, SlotListPageMessage::ScrollListTo(0.0));
+            page(&mut ui.app, SlotListPageMessage::ScrollListBy(scrolled));
+            let held = held_album(&ui.app);
+            assert_eq!(held, 20..30, "{case}");
+            let from = top + header + song * 5.0;
+            ui.press(from);
+            ui.move_to(from - 30.0);
+            ui.move_to(top + y);
+            let target = ui.app.queue_page.drag_target_slot;
+            assert_eq!(target, Some(HELD_SLOT), "{case}");
+            let moved = ui.app.queue_page.drag_source.clone().expect("a drag");
+            let _ = ui.release(top + y);
+            let at = order(&ui.app).iter().position(|e| *e == moved[0]);
+            assert_eq!(at, Some(20), "{case}");
+            assert!(list(&ui.app).viewport().shows_song(20), "{case}");
+        }
+    }
+}
+
+/// The album whose header is held at the top.
+fn held_album(app: &Nokkvi) -> std::ops::Range<usize> {
+    let view = list(app).viewport();
+    let group = view.sticky_header().expect("a held header").group;
+    view.layout().groups()[group].items.clone()
+}
+
+/// A song dropped from another pane comes with a later reload, which shows it:
+/// above the held header, or on the gap at the edge, it lands out of sight.
+#[test]
+fn a_song_dropped_from_another_pane_shows_once_it_is_loaded() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for layout in [QueueLayout::List, QueueLayout::Albums] {
+        let mut app = app_with(layout);
+        page(&mut app, SlotListPageMessage::ScrollListBy(1500.0));
+        app.cross_pane_drag.pending_queue_insert_position = Some(20);
+        let nothing = nokkvi_data::types::batch::BatchPayload::new();
+        let _ = app.add_or_insert_batch_to_queue_task(nothing);
+        // A reload of another cause comes first.
+        load(&mut app, rows());
+        assert!(!list(&app).viewport().shows_song(20), "{layout:?}");
+        let mut songs = rows();
+        let mut new = songs[0].clone();
+        (new.entry_id, new.album_id) = (5000, "new".into());
+        songs.insert(20, new);
+        load(&mut app, songs.clone());
+        assert!(list(&app).viewport().shows_song(20), "{layout:?}");
+        // Once: later songs added there leave the view alone.
+        page(&mut app, SlotListPageMessage::ScrollListBy(1500.0));
+        let mut new = songs[0].clone();
+        (new.entry_id, new.album_id) = (5001, "new".into());
+        songs.insert(20, new);
+        load(&mut app, songs);
+        assert!(!list(&app).viewport().shows_song(20), "{layout:?}");
+    }
 }
 
 /// An emptied queue starts over at its top: the old cursor would come back on
@@ -1337,91 +1373,19 @@ async fn shift_down_moves_the_same_song_in_the_backend() {
     let _ = std::fs::remove_file(db_path);
 }
 
-/// Rows exactly under the held header, where a key step puts them: a drag let
-/// go over the header and one from another pane name the same row.
-#[tokio::test]
-async fn a_drop_on_the_held_header_agrees_with_one_from_another_pane() {
-    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
-    let top = ui.top();
-    for row in [70, 53] {
-        let slots = &mut ui.app.queue_page.common.slot_list;
-        slots.step_offset(row, TOTAL);
-        ui.app.resync_slot_counts();
-    }
-    let (clear, header, song) = {
-        let view = list(&ui.app).viewport();
-        let m = view.layout().metrics();
-        let first = view.visible_rows().start;
-        let clear = view
-            .visible_rows()
-            .find(|&r| view.row_y(r) >= m.header)
-            .expect("clear");
-        assert_eq!(view.row_y(clear), m.header);
-        (clear - first, m.header, m.grouped_song)
-    };
-    ui.move_to(top + 10.0);
-    assert_eq!(ui.hovered().expect("hover").slot_index(), clear);
-    let from = top + header + song * 4.5;
-    ui.press(from);
-    ui.move_to(from - 30.0);
-    ui.move_to(top + header / 2.0);
-    let sent = ui.release(top + header / 2.0);
-    let target = format!("target_index: {clear} ");
-    assert!(
-        sent.iter().any(|m| m.contains(&target)),
-        "{clear}: {sent:?}"
-    );
-}
-
-/// Moving from the first row clear of the held header onto the header keeps a
-/// drop target: both name the same row, and the row's exit comes last.
+/// Moving from a row onto the held header keeps a drop target: the header's
+/// enter comes first and the row's exit last.
 #[tokio::test]
 async fn moving_onto_the_held_header_keeps_a_drop_target() {
     let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
     let top = ui.top();
     page(&mut ui.app, SlotListPageMessage::ScrollListBy(900.0));
-    let (clear, header) = {
-        let view = list(&ui.app).viewport();
-        let header = view.layout().metrics().header;
-        let clear = view
-            .visible_rows()
-            .find(|&r| view.row_y(r) >= header)
-            .expect("clear");
-        (view.row_y(clear), header)
-    };
-    ui.move_to(top + clear + 5.0);
-    let row = ui.hovered().expect("a row").slot_index();
+    let header = list(&ui.app).viewport().layout().metrics().header;
+    ui.move_to(top + header + 5.0);
+    assert!(ui.hovered().is_some_and(|row| row.slot_index() < HELD_SLOT));
     ui.move_to(top + header - 10.0);
     let over = ui.hovered().expect("over the held header");
-    assert_eq!(over.slot_index(), row);
-}
-
-/// A drag carried out over the list's top edge and let go there lands where
-/// one on the held header does, not on a row behind it.
-#[tokio::test]
-async fn a_drop_past_the_top_edge_lands_clear_of_the_held_header() {
-    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
-    let top = ui.top();
-    let (header, song) = {
-        let m = list(&ui.app).viewport().layout().metrics();
-        (m.header, m.grouped_song)
-    };
-    page(&mut ui.app, SlotListPageMessage::ScrollListBy(song * 3.25));
-    let clear = {
-        let view = list(&ui.app).viewport();
-        let first = view.visible_rows().start;
-        view.visible_rows()
-            .find(|&r| view.row_y(r) > header)
-            .expect("clear")
-            - first
-    };
-    let from = top + header + song * 4.0;
-    ui.press(from);
-    ui.move_to(from - 30.0);
-    for y in [10.0, 0.0] {
-        ui.move_to(top + y);
-        assert_eq!(ui.app.queue_page.drag_target_slot, Some(clear), "{y} px in");
-    }
+    assert_eq!(over.slot_index(), HELD_SLOT);
 }
 
 /// The toolbar's button writes the setting the Settings row shows, so the
@@ -1999,7 +1963,7 @@ fn random_moves_never_leave_the_list_broken() {
                 // The held header dragged at an edge, sometimes through a
                 // reload.
                 22 if app.queue_page.common.slot_list.list().is_some() => {
-                    let index = crate::widgets::drag_column::HELD_SLOT;
+                    let index = HELD_SLOT;
                     let target_index = dice.below(30);
                     let before = order(&app).len();
                     let drag = |app: &mut Nokkvi, event| {

@@ -215,6 +215,7 @@ impl Nokkvi {
                     move |result| Self::editor_batch_resolved_message(result, pos),
                 );
             }
+            self.queue_page.dropped_at = Some(pos);
             return self.shell_labeled_queue_task(
                 move |shell| async move {
                     let source = songs.into_source(&shell).await?;

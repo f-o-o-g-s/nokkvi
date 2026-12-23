@@ -171,12 +171,17 @@ impl Nokkvi {
                 {
                     self.queue_page.followed_entry = None;
                 }
+                let old: HashSet<u64> = self.queue_entry_ids().into_iter().collect();
                 // Another queue came in, over the one that was here.
-                let replaced = {
-                    let old: std::collections::HashSet<u64> =
-                        self.queue_entry_ids().into_iter().collect();
-                    !old.is_empty() && !songs.iter().any(|song| old.contains(&song.entry_id))
-                };
+                let replaced =
+                    !old.is_empty() && !songs.iter().any(|song| old.contains(&song.entry_id));
+                // The first of the songs dropped from another pane, once here.
+                let dropped = self
+                    .queue_page
+                    .dropped_at
+                    .and_then(|at| songs.get(at))
+                    .map(|song| song.entry_id)
+                    .filter(|entry| !old.contains(entry));
                 self.library.queue_songs = songs.into();
                 self.forget_replaced_order();
                 if replaced {
@@ -197,6 +202,16 @@ impl Nokkvi {
                 }
                 self.refocus_queue_entry(focused);
                 self.retick_queue_entries(ticked);
+                if let Some(dropped) = dropped {
+                    self.queue_page.dropped_at = None;
+                    let row = self
+                        .filter_queue_songs()
+                        .iter()
+                        .position(|song| song.entry_id == dropped);
+                    if let Some(row) = row {
+                        self.queue_page.common.slot_list.show_item(row);
+                    }
+                }
                 // With no row left to show, the list starts over at its top:
                 // the old cursor would land on a later song of what is queued
                 // next.

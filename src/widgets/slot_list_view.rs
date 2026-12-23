@@ -32,9 +32,8 @@ pub enum HoveredSlot {
     /// or zero items). Drop targets treat this as "insert at end".
     /// `items_len` carries the same staleness-detection role as on `Item`.
     Empty { slot_index: usize, items_len: usize },
-    /// Cursor is over the album header held at a list's top, which drops at
-    /// the first row clear of it. A value of its own: the header's enter comes
-    /// before that row's exit, and an exit clears the value it names.
+    /// Cursor is over the album header held at a list's top ([`HELD_SLOT`]),
+    /// which drops above its album, as that header does in its own place.
     Held {
         slot_index: usize,
         item_index: usize,
@@ -380,7 +379,14 @@ impl SlotListView {
     }
 
     fn list_row(list: &ListMode, slot_index: usize) -> usize {
-        list.viewport.visible_rows().start + slot_index
+        let (view, first) = (&list.viewport, list.viewport.visible_rows().start);
+        if slot_index == HELD_SLOT {
+            // The held header's own row, scrolled off above.
+            return view
+                .sticky_header()
+                .map_or(first, |held| view.layout().groups()[held.group].header_row);
+        }
+        first + slot_index
     }
 
     /// Step the list's cursor by one row, from wherever it is, and bring it
@@ -477,6 +483,10 @@ impl SlotListView {
         center_slot: usize,
         allow_end: bool,
     ) -> Option<usize> {
+        // A list's held header, from a drag that outlived the list.
+        if slot_index == HELD_SLOT {
+            return None;
+        }
         // Top-packing: slot N maps directly to item N (viewport_offset ignored).
         if total_items < slot_count {
             let in_range = if allow_end {

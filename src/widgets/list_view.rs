@@ -13,7 +13,7 @@ use nokkvi_data::types::player_settings::QueueLayout;
 
 use super::{
     HoveredSlot, SlotListPageMessage, SlotListView,
-    drag_column::{DragColumn, DragEvent},
+    drag_column::{DragColumn, DragEvent, HELD_SLOT},
     list_layout::{ListGroup, ListMetrics, ListRow, ListViewport},
     slot_list::{
         RowChrome, SlotHoverCallback, SlotListConfig, SlotListRowContext, SlotRows,
@@ -152,7 +152,7 @@ pub(crate) fn list_view_with_drag<'a, T, Message: Clone + 'a>(
     }
 
     // Always held, if only as nothing: the rows keep their places after it.
-    let (held, held_y, drop_slot): (Element<'a, Message>, f32, usize) = match sticky {
+    let (held, held_y): (Element<'a, Message>, f32) = match sticky {
         Some(sticky) => {
             let chrome = RowChrome::new(config, metrics.header);
             let head = header(sticky.group, &layout.groups()[sticky.group], chrome);
@@ -177,45 +177,34 @@ pub(crate) fn list_view_with_drag<'a, T, Message: Clone + 'a>(
                 })
                 .boxed();
             // A song dropped here, from the list or from another pane, lands
-            // ahead of the first row clear of it. A row a key step put right
-            // under it can miss its edge by a rounding remainder.
-            let bottom = sticky.y + metrics.header - metrics.pixel / 2.0;
-            let below = visible
-                .clone()
-                .find(|&row| view.row_y(row) >= bottom)
-                .unwrap_or(visible.end);
-            let slot_index = below - visible.start;
-            let item_index = layout.item_at_row(below);
-            let hovered = if item_index < total_items {
-                HoveredSlot::Held {
-                    slot_index,
-                    item_index,
-                    items_len: total_items,
-                }
-            } else {
-                HoveredSlot::Empty {
-                    slot_index,
-                    items_len: total_items,
-                }
+            // above the album, as on its header in its own place.
+            let hovered = HoveredSlot::Held {
+                slot_index: HELD_SLOT,
+                item_index: layout.groups()[sticky.group].items.start,
+                items_len: total_items,
             };
             let head = interactive_slot(head, chrome, None, false, Some((&on_hover, hovered)));
-            (head, sticky.y, slot_index)
+            (head, sticky.y)
         }
-        None => (Space::new().boxed(), 0.0, 0),
+        None => (Space::new().boxed(), 0.0),
     };
     let rows = DragColumn::from_vec(children)
         .width(Length::Fill)
         .height(Length::Fill)
         .on_drag(on_drag_event)
         .scrolled(view.row_y(visible.start))
-        .held(held, held_y, drop_slot);
+        .held(held, held_y);
 
     // Always a stack: a root that changed would drop the column's drag
     // (`slot_list_view_with_drag`).
     let mut content: Stack<Element<'a, Message>> = stack![rows.boxed()];
     if let Some(slot) = drop_indicator_slot {
-        let row = (visible.start + slot).min(layout.rows().len());
-        let y = view.row_y(row).clamp(0.0, (view.height() - 2.0).max(0.0));
+        let y = if slot == HELD_SLOT {
+            held_y
+        } else {
+            view.row_y((visible.start + slot).min(layout.rows().len()))
+        };
+        let y = y.clamp(0.0, (view.height() - 2.0).max(0.0));
         content = content.push(drop_indicator_line(y));
     }
     let inner = container(content.boxed())

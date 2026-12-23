@@ -99,6 +99,9 @@ pub struct QueuePage {
     pub drag_edge: crate::widgets::drag_column::EdgeZone,
     /// Live drop-target slot for the drag, feeding the drop-indicator line.
     pub drag_target_slot: Option<usize>,
+    /// Where in the queue songs dropped from another pane go, until the reload
+    /// that brings them: a list then scrolls to the first.
+    pub dropped_at: Option<usize>,
 }
 
 // Toggleable queue columns, in columns-dropdown order (declaration order ==
@@ -530,6 +533,7 @@ impl Default for QueuePage {
             drag_cursor: None,
             drag_edge: crate::widgets::drag_column::EdgeZone::None,
             drag_target_slot: None,
+            dropped_at: None,
         }
     }
 }

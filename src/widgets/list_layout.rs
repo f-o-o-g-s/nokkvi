@@ -52,7 +52,7 @@ pub struct ListGroup {
     pub items: Range<usize>,
     /// Running time of its songs together.
     pub seconds: u64,
-    header_row: usize,
+    pub header_row: usize,
     end_row: usize,
 }
 
