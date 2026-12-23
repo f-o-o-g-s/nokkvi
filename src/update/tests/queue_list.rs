@@ -1465,25 +1465,38 @@ async fn play_next_on_the_playing_album_leaves_the_playing_song() {
 }
 
 /// Songs queued after the first sort keep the order they were queued in when a
-/// second sort is undone.
+/// second sort, a Group Albums or a Random after them is undone.
 #[test]
 fn restore_order_keeps_songs_queued_since_in_the_order_they_came() {
-    let mut app = app_with(QueueLayout::List);
-    app.queue_page.common.sort_ascending = false;
     let sort = |app: &mut Nokkvi| {
         let title = QueueMessage::SortModeSelected(QueueSortMode::Title);
         let _ = app.update(Message::Queue(title));
     };
-    let queued = order(&app);
-    load(&mut app, rows()[..40].to_vec());
-    sort(&mut app);
-    let mut more = Vec::clone(&app.library.queue_songs);
-    more.extend_from_slice(&rows()[40..]);
-    load(&mut app, more);
-    sort(&mut app);
-    assert_ne!(order(&app)[40..], queued[40..]);
-    let _ = app.update(Message::Queue(QueueMessage::RestoreOrder));
-    assert_eq!(order(&app), queued);
+    let group = |app: &mut Nokkvi| {
+        let _ = app.update(Message::Queue(QueueMessage::GroupAlbums));
+    };
+    let random = |app: &mut Nokkvi| {
+        let _ = app.dispatch_random_queue_shuffle();
+        let mut songs = Vec::clone(&app.library.queue_songs);
+        songs.reverse();
+        let shuffled = QueueLoaderMessage::Shuffled(songs);
+        let _ = app.update(Message::QueueLoader(shuffled));
+    };
+    for second in [sort as fn(&mut Nokkvi), group, random] {
+        let mut app = app_with(QueueLayout::List);
+        app.queue_page.common.sort_ascending = false;
+        let queued = order(&app);
+        load(&mut app, rows()[..40].to_vec());
+        sort(&mut app);
+        let mut more = Vec::clone(&app.library.queue_songs);
+        more.extend_from_slice(&rows()[40..]);
+        load(&mut app, more);
+        let before = order(&app);
+        second(&mut app);
+        assert_ne!(order(&app), before);
+        let _ = app.update(Message::Queue(QueueMessage::RestoreOrder));
+        assert_eq!(order(&app), queued);
+    }
 }
 
 /// Continue with an instant mix keeps the playing row and brings a new queue,
