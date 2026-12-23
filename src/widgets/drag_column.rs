@@ -266,18 +266,18 @@ where
         let cursor_y = cursor_position.y;
         let rows = self.children.len() - self.lead();
 
-        if cursor_y <= bounds.y {
-            return 0;
-        }
-        if cursor_y >= bounds.y + bounds.height {
-            return rows;
-        }
-
+        // Past the top edge too: the first row there is behind the held child.
         if self
             .held_bounds(layout, children)
             .is_some_and(|held| cursor_y < held.y + held.height)
         {
             return self.held_drop_slot;
+        }
+        if cursor_y <= bounds.y {
+            return 0;
+        }
+        if cursor_y >= bounds.y + bounds.height {
+            return rows;
         }
 
         for (i, (child_layout, _)) in layout.iter(children).skip(self.lead()).enumerate() {

@@ -1276,6 +1276,34 @@ async fn moving_onto_the_held_header_keeps_a_drop_target() {
     assert_eq!(over.slot_index(), row);
 }
 
+/// A drag carried out over the list's top edge and let go there lands where
+/// one on the held header does, not on a row behind it.
+#[tokio::test]
+async fn a_drop_past_the_top_edge_lands_clear_of_the_held_header() {
+    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
+    let top = ui.top();
+    let (header, song) = {
+        let m = list(&ui.app).viewport().layout().metrics();
+        (m.header, m.grouped_song)
+    };
+    page(&mut ui.app, SlotListPageMessage::ScrollListBy(song * 3.25));
+    let clear = {
+        let view = list(&ui.app).viewport();
+        let first = view.visible_rows().start;
+        view.visible_rows()
+            .find(|&r| view.row_y(r) > header)
+            .expect("clear")
+            - first
+    };
+    let from = top + header + song * 4.0;
+    ui.press(from);
+    ui.move_to(from - 30.0);
+    for y in [10.0, 0.0] {
+        ui.move_to(top + y);
+        assert_eq!(ui.app.queue_page.drag_target_slot, Some(clear), "{y} px in");
+    }
+}
+
 /// The rows a scrollbar drag stops on get their covers, also when a wheel
 /// notch that shows no other row follows within the settle time.
 #[tokio::test]
