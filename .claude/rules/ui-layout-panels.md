@@ -15,6 +15,7 @@ The model, focus and visibility rules, and the index of the other panel files, a
 ## The browsing panel
 
 - The Ctrl+E browsing panel splits whatever pane the queue is in, where that pane is at least `SPLIT_IN_PANE_MIN_WIDTH` wide (`queue_pane_fits_split`). In a narrower one the split view takes the whole content area while the queue has the keyboard (`split_zoomed`, a term of `layout_active`), and closes when the keyboard leaves the queue (`close_zoomed_split`). `split_view_active` and `queue_pane_width` read the same test. Its library tabs leave out a view on screen in a pane (`browsing_tab_allowed`; `reconcile_browsing_tab` moves it off one that just got a pane), and a jump lands in it only from the queue and onto a tab it may show (`jump_lands_in_browsing_pane`).
+- A press in either half gives it the keyboard (`PressFirst` in `split_view_content`, `SplitViewMessage::PanePressed`), before the pressed row acts. `current_view` stays the queue (or the editor) while the library half has the keys, so a key that edits the list beside it asks `focused_browsing_tab()` first (Ctrl+D, Move Track).
 - Only the panel's own tab turns a play into an add: `library_play_adds_to_queue(view)` takes the view the action came from (ui-views.md "Enter on a row").
 - **Rows drag from a library pane into the queue**: with the queue on screen in a pane, a press on a row of a Songs / Albums / Artists / Genres pane arms the cross-pane drag as the browsing panel's tab does (`hovered_drag_source`), and the drop runs that view's `AddCenterToQueue` at the hovered queue slot.
 

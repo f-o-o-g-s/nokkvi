@@ -465,3 +465,65 @@ fn find_similar_from_settings_shows_the_results() {
     assert_eq!(app.current_view, View::Queue);
     assert_eq!(app.focused_browsing_tab(), Some(BrowsingView::Similar));
 }
+
+// ============================================================================
+// A press moves the keyboard to the half it lands in
+// ============================================================================
+
+fn press_half(app: &mut crate::Nokkvi, pane: PaneFocus) {
+    let _ = app.update(crate::app_message::Message::SplitView(
+        crate::app_message::SplitViewMessage::PanePressed(pane),
+    ));
+}
+
+#[test]
+fn a_press_in_a_half_of_the_split_view_brings_the_keyboard_there() {
+    let mut app = test_app();
+    app.current_view = View::Queue;
+    app.browsing_panel = Some(BrowsingPanel {
+        active_view: BrowsingView::Albums,
+    });
+
+    press_half(&mut app, PaneFocus::Browser);
+    assert_eq!(app.current_target_view(), Some(View::Albums));
+
+    press_half(&mut app, PaneFocus::Queue);
+    assert_eq!(app.current_target_view(), Some(View::Queue));
+}
+
+#[test]
+fn a_press_that_lands_after_the_library_half_closed_leaves_the_queue_the_keyboard() {
+    let mut app = test_app();
+    app.current_view = View::Queue;
+
+    press_half(&mut app, PaneFocus::Browser);
+
+    assert_eq!(app.pane_focus, PaneFocus::Queue);
+}
+
+#[test]
+fn the_queues_edit_keys_leave_it_alone_while_the_library_half_has_the_keyboard() {
+    use crate::app_message::{HotkeyMessage, Message};
+    let mut app = test_app();
+    app.current_view = View::Queue;
+    app.library.queue_songs = ["a", "b", "c"]
+        .map(|id| make_queue_song(id, id, "Artist", "Album"))
+        .to_vec()
+        .into();
+    open_browser_pane(&mut app, BrowsingView::Songs);
+    let ids = |app: &crate::Nokkvi| {
+        let rows = app.library.queue_songs.iter();
+        rows.map(|row| row.id.clone()).collect::<Vec<_>>()
+    };
+
+    let _ = app.update(Message::Hotkey(HotkeyMessage::RemoveFromQueue));
+    assert_eq!(ids(&app), ["a", "b", "c"]);
+    assert_eq!(app.toast.toasts.len(), 1, "it says where the key works");
+
+    let _ = app.handle_move_track(false);
+    assert_eq!(ids(&app), ["a", "b", "c"]);
+
+    press_half(&mut app, PaneFocus::Queue);
+    let _ = app.update(Message::Hotkey(HotkeyMessage::RemoveFromQueue));
+    assert_eq!(ids(&app).len(), 2);
+}

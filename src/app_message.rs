@@ -1299,6 +1299,8 @@ pub enum SplitViewMessage {
     ToggleBrowsingPanel,
     /// Toggle keyboard focus between queue and browser panes.
     SwitchPaneFocus,
+    /// A press landed in this half: the keyboard follows it.
+    PanePressed(crate::state::PaneFocus),
     /// Save current queue as the edited playlist's tracks.
     SavePlaylistEdits,
     /// Playlist edits saved successfully. Carries the server's new `updatedAt`

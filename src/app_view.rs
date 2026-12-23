@@ -3516,6 +3516,13 @@ impl Nokkvi {
                 } else {
                     pane_border_style(queue_focused)
                 });
+            // A press gives its half the keyboard, as in a pane of the layout.
+            let pressed =
+                |pane| Message::SplitView(crate::app_message::SplitViewMessage::PanePressed(pane));
+            let queue_container = widgets::press_first::PressFirst::new(
+                queue_container,
+                pressed(crate::state::PaneFocus::Queue),
+            );
 
             // --- RIGHT PANE: Browsing panel ---
             let browser_focused = self.pane_focus == crate::state::PaneFocus::Browser;
@@ -3637,6 +3644,10 @@ impl Nokkvi {
                 .width(Length::FillPortion(BROWSER_PANE_PORTION))
                 .height(Length::Fill)
                 .style(pane_border_style(browser_focused));
+            let browser_container = widgets::press_first::PressFirst::new(
+                browser_container,
+                pressed(crate::state::PaneFocus::Browser),
+            );
 
             r![queue_container, browser_container]
                 .height(Length::Fill)

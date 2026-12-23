@@ -9,6 +9,10 @@ use crate::{Nokkvi, View, app_message::Message};
 /// modal: a mix has no title of its own.
 pub(crate) const TRAWL_MIX_NAME: &str = "Trawl mix";
 
+/// Ctrl+D where the keyboard is on neither list it removes from.
+const REMOVE_KEY_ELSEWHERE: &str =
+    "Go to the queue or the playlist you are editing to remove songs";
+
 impl Nokkvi {
     /// Shift+P — Trawl-only: save the mix as an ordinary playlist. The
     /// binding exists for the mix builder; with the modal closed (or covered
@@ -86,6 +90,12 @@ impl Nokkvi {
         if self.current_view == View::PlaylistEditor && self.focused_browsing_tab().is_none() {
             return self.handle_editor_remove_focused();
         }
+        // The library half of the split view has the keyboard: the key is
+        // about a row there, never about the queue's.
+        if self.focused_browsing_tab().is_some() {
+            self.toast_warn(REMOVE_KEY_ELSEWHERE);
+            return Task::none();
+        }
         let list = &self.queue_page.common.slot_list;
         if self.current_view == View::Queue
             && list.list().is_some()
@@ -105,7 +115,7 @@ impl Nokkvi {
 
         // Only the queue's rows from here on.
         if self.current_view != View::Queue {
-            self.toast_warn("Go to the queue or the playlist you are editing to remove songs");
+            self.toast_warn(REMOVE_KEY_ELSEWHERE);
             return Task::none();
         }
 
@@ -281,6 +291,12 @@ impl Nokkvi {
     pub(crate) fn handle_move_track(&mut self, up: bool) -> Task<Message> {
         let direction = if up { "up" } else { "down" };
         debug!("📦 MoveTrack {} hotkey pressed", direction);
+
+        // The library half of the split view has the keyboard: the list beside
+        // it stays as it is, as for Ctrl+D.
+        if self.focused_browsing_tab().is_some() {
+            return Task::none();
+        }
 
         // Editor lane: reorder the STAGED buffer (persistence stays the
         // audited Save flow) — same gesture family, different store.
