@@ -89,9 +89,16 @@ impl QueueManager {
         play_order_eids: &[u64],
         cursor_row: Option<usize>,
     ) {
+        let row_of: std::collections::HashMap<u64, usize> = self
+            .queue
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(at, row)| (row.entry_id, at))
+            .collect();
         let new_order: Vec<usize> = play_order_eids
             .iter()
-            .filter_map(|&eid| self.queue.rows.iter().position(|r| r.entry_id == eid))
+            .filter_map(|eid| row_of.get(eid).copied())
             .collect();
         let len = self.queue.rows.len();
         if !self.queue.order.splice_from_play_sequence(new_order, len) {

@@ -31,16 +31,6 @@ mod playlist_menu;
 mod update;
 pub(crate) mod view;
 
-/// What Group Albums did to the queue, as `entry_id`s in row order.
-#[derive(Debug)]
-pub struct GatheredAlbums {
-    pub before: Vec<u64>,
-    pub after: Vec<u64>,
-    /// It was the first thing to reorder this queue, so undoing it leaves
-    /// Restore Order nothing to do.
-    pub first: bool,
-}
-
 /// Queue page local state
 #[derive(Debug)]
 pub struct QueuePage {
@@ -72,8 +62,6 @@ pub struct QueuePage {
     /// the sort menu's Restore Order. `None` until a sort moves something, and
     /// again once the order is back or the queue is another one.
     pub order_before_sort: Option<Vec<u64>>,
-    /// The last Group Albums, for leaving the Albums layout to undo.
-    pub gathered: Option<GatheredAlbums>,
     /// The playing row Auto-Follow last brought into view, by `entry_id`. The
     /// list layouts follow a row once ([`Self::follow_due`]).
     pub followed_entry: Option<u64>,
@@ -533,7 +521,6 @@ impl Default for QueuePage {
             column_visibility: QueueColumnVisibility::default(),
             last_sort_signature: None,
             order_before_sort: None,
-            gathered: None,
             followed_entry: None,
             playlist_strip_expanded: false,
             playlist_identity_hovered: false,

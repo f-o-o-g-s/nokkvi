@@ -1102,72 +1102,96 @@ fn play(app: &mut Nokkvi, row: usize) {
     app.queue_current.entry_id = Some(song.entry_id);
 }
 
-/// Turning Albums on brings scattered albums together, each where its first
-/// song is; leaving it puts the order back.
+fn hints(app: &Nokkvi) -> usize {
+    let toasts = app.toast.toasts.iter();
+    toasts.filter(|t| t.message.contains("scattered")).count()
+}
+
+/// Picking a layout never moves a song: it only says where to group albums
+/// when Albums finds them scattered.
 #[test]
-fn the_albums_layout_gathers_albums_and_puts_them_back() {
+fn picking_a_layout_never_moves_a_song() {
     let mut app = scattered(QueueLayout::Slots);
     let before = order(&app);
-    pick_layout(&mut app, QueueLayout::List);
-    assert_eq!(order(&app), before);
-    pick_layout(&mut app, QueueLayout::Albums);
-    assert_eq!(order(&app), [1000, 1002, 1005, 1001, 1004, 1003]);
-    // Any other setting leaves the rows alone.
-    pick_layout(&mut app, QueueLayout::Albums);
-    assert_eq!(order(&app), [1000, 1002, 1005, 1001, 1004, 1003]);
-    pick_layout(&mut app, QueueLayout::Slots);
-    assert_eq!(order(&app), before);
+    for (layout, said) in [
+        (QueueLayout::List, 0),
+        (QueueLayout::Albums, 1),
+        // Any other setting, with Albums on.
+        (QueueLayout::Albums, 1),
+        (QueueLayout::Slots, 1),
+    ] {
+        pick_layout(&mut app, layout);
+        assert_eq!(order(&app), before, "{layout:?}");
+        assert_eq!(hints(&app), said, "{layout:?}");
+    }
     assert!(app.queue_page.order_before_sort.is_none());
+
+    // Whole albums need no hint.
+    let mut app = app_with(QueueLayout::Slots);
+    pick_layout(&mut app, QueueLayout::Albums);
+    assert_eq!(hints(&app), 0);
 }
 
-/// Whatever the user arranged since stays when Albums goes off, and Restore
-/// Order still leads back.
+/// Another queue says so once; a reload, a song added to it and the queue a
+/// launch brings back do not.
 #[test]
-fn leaving_albums_keeps_an_order_made_by_hand() {
-    let mut app = scattered(QueueLayout::Slots);
-    let before = order(&app);
-    pick_layout(&mut app, QueueLayout::Albums);
-    app.library.queue_songs.swap(0, 5);
-    let by_hand = order(&app);
-    pick_layout(&mut app, QueueLayout::Slots);
-    assert_eq!(order(&app), by_hand);
-    let _ = app.update(Message::Queue(QueueMessage::RestoreOrder));
+fn a_new_queue_in_albums_hints_at_scattered_albums() {
+    let mut app = scattered(QueueLayout::Albums);
+    let songs = Vec::clone(&app.library.queue_songs);
+    let mut more = songs.clone();
+    more.push(rows().remove(40));
+    let _ = app.handle_queue_loaded(Ok(more));
+    assert_eq!(hints(&app), 0);
+    let mut other = songs.clone();
+    for song in &mut other {
+        song.entry_id += 5000;
+    }
+    let before: Vec<u64> = other.iter().map(|song| song.entry_id).collect();
+    let _ = app.handle_queue_loaded(Ok(other));
+    assert_eq!(hints(&app), 1);
     assert_eq!(order(&app), before);
+
+    let mut app = app_with(QueueLayout::Albums);
+    app.library.queue_songs = Vec::new().into();
+    let _ = app.handle_queue_loaded(Ok(songs));
+    assert_eq!(hints(&app), 0);
 }
 
-/// The songs still to come stay after the playing one both ways, so grouping
-/// never skips a song. Under shuffle the rows' order says nothing of that.
+/// Group Albums brings each album together where its first song is, and
+/// Restore Order leads back to the exact order, whatever played since.
 #[test]
-fn grouping_albums_never_puts_a_coming_song_behind_the_playing_one() {
-    let mut app = scattered(QueueLayout::Slots);
-    play(&mut app, 1);
-    pick_layout(&mut app, QueueLayout::Albums);
-    assert_eq!(order(&app), [1000, 1001, 1004, 1002, 1005, 1003]);
-    // Song 1004 plays now: 1002 and 1003 are still to come.
-    play(&mut app, 2);
-    pick_layout(&mut app, QueueLayout::Slots);
-    assert_eq!(order(&app), [1000, 1001, 1004, 1002, 1003, 1005]);
-
-    let mut app = scattered(QueueLayout::Slots);
-    app.modes.random = true;
-    play(&mut app, 1);
-    pick_layout(&mut app, QueueLayout::Albums);
-    assert_eq!(order(&app), [1000, 1002, 1005, 1001, 1004, 1003]);
-}
-
-/// A queue that comes in while Albums is on keeps its order until the sort
-/// menu's Group Albums is picked.
-#[test]
-fn group_albums_gathers_a_queue_that_came_in_later() {
+fn group_albums_and_restore_order() {
+    let send = |app: &mut Nokkvi, message| {
+        let _ = app.update(Message::Queue(message));
+    };
     let mut app = scattered(QueueLayout::Albums);
     let before = order(&app);
-    let songs = Vec::clone(&app.library.queue_songs);
-    let _ = app.handle_queue_loaded(Ok(songs));
-    assert_eq!(order(&app), before);
-    let _ = app.update(Message::Queue(QueueMessage::GroupAlbums));
+    send(&mut app, QueueMessage::GroupAlbums);
     assert_eq!(order(&app), [1000, 1002, 1005, 1001, 1004, 1003]);
-    let _ = app.update(Message::Queue(QueueMessage::RestoreOrder));
+    send(&mut app, QueueMessage::RestoreOrder);
     assert_eq!(order(&app), before);
+
+    // Song 1001 plays: what is to come stays below it.
+    play(&mut app, 1);
+    send(&mut app, QueueMessage::GroupAlbums);
+    assert_eq!(order(&app), [1000, 1001, 1004, 1002, 1005, 1003]);
+    play(&mut app, 2);
+    // Grouping again keeps the first order.
+    send(&mut app, QueueMessage::GroupAlbums);
+    send(&mut app, QueueMessage::RestoreOrder);
+    assert_eq!(order(&app), before);
+}
+
+/// Under shuffle each album comes together whole, still without putting a
+/// song from below the playing one above it: turning shuffle off plays on
+/// down the rows.
+#[test]
+fn grouping_under_shuffle_skips_nothing_once_shuffle_is_off() {
+    let mut app = scattered(QueueLayout::Albums);
+    app.modes.random = true;
+    play(&mut app, 1);
+    let _ = app.update(Message::Queue(QueueMessage::GroupAlbums));
+    assert_eq!(order(&app), [1001, 1004, 1000, 1002, 1005, 1003]);
 }
 
 /// Another queue has nothing to go back to.

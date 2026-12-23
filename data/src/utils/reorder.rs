@@ -76,31 +76,30 @@ pub fn put_back<T>(rows: &mut [T], order: &[u64], id: impl Fn(&T) -> u64) {
     rows.sort_by_cached_key(|row| places.get(&id(row)).copied().unwrap_or(usize::MAX));
 }
 
-/// The rows' positions with each group (an album) brought together where its
-/// first row is, in the order its rows have. A row with an empty group stays
-/// by itself.
-pub fn gathered<'a>(groups: impl Iterator<Item = &'a str>) -> Vec<usize> {
-    let mut first = std::collections::HashMap::new();
-    let places: Vec<usize> = groups
-        .enumerate()
-        .map(|(at, group)| match group {
-            "" => at,
-            group => *first.entry(group).or_insert(at),
-        })
-        .collect();
-    let mut order: Vec<usize> = (0..places.len()).collect();
-    order.sort_by_key(|&at| places[at]);
+/// The rows' positions with each group (an album) brought together, in the
+/// order its rows have. A row with an empty group stays by itself. No row from
+/// `playing` on ends up above it: a group with rows on both sides stays in
+/// two, or `join` brings the ones above down to the others.
+pub fn gathered(groups: &[&str], playing: usize, join: bool) -> Vec<usize> {
+    let mut above = std::collections::HashMap::new();
+    let mut below = std::collections::HashMap::new();
+    for (at, &group) in groups.iter().enumerate() {
+        let side = if at < playing { &mut above } else { &mut below };
+        side.entry(group).or_insert(at);
+    }
+    let place = |at: usize| {
+        let group = groups[at];
+        let first = if at < playing && !(join && below.contains_key(group)) {
+            above.get(group)
+        } else {
+            below.get(group)
+        };
+        first.copied().filter(|_| !group.is_empty()).unwrap_or(at)
+    };
+    let mut order: Vec<usize> = (0..groups.len()).collect();
+    // Stable, so a group's rows keep their order.
+    order.sort_by_key(|&at| place(at));
     order
-}
-
-/// Whether `now` is still the arrangement `then`: rows may have left it, and
-/// new ones may have come after its last.
-pub fn only_grew_at_the_end(then: &[u64], now: &[u64]) -> bool {
-    let known: std::collections::HashSet<u64> = then.iter().copied().collect();
-    let kept = now.iter().take_while(|id| known.contains(id)).count();
-    let mut then = then.iter();
-    now[..kept].iter().all(|id| then.any(|was| was == id))
-        && now[kept..].iter().all(|id| !known.contains(id))
 }
 
 /// Where the block [`move_block_before`] moves to `target` starts.
@@ -236,16 +235,37 @@ mod tests {
     }
 
     #[test]
-    fn gather_brings_an_album_to_its_first_song() {
+    fn gathered_brings_an_album_to_its_first_song() {
         let albums = ["a", "b", "", "a", "", "c", "b"];
-        assert_eq!(gathered(albums.into_iter()), [0, 3, 1, 6, 2, 4, 5]);
+        assert_eq!(gathered(&albums, 0, false), [0, 3, 1, 6, 2, 4, 5]);
     }
 
-    #[test]
-    fn an_arrangement_may_lose_rows_and_grow_at_the_end() {
-        assert!(only_grew_at_the_end(&[1, 2, 3], &[1, 3, 9]));
-        assert!(!only_grew_at_the_end(&[1, 2, 3], &[2, 1, 3]));
-        assert!(!only_grew_at_the_end(&[1, 2, 3], &[1, 9, 2, 3]));
+    proptest! {
+        /// Whatever plays, no row still to come lands above it, and joined
+        /// groups end up in one piece.
+        #[test]
+        fn gathered_never_puts_a_coming_row_above_the_playing_one(
+            albums in prop::collection::vec(0..5_usize, 1..30),
+            playing in 0..30_usize,
+            join: bool,
+        ) {
+            let playing = playing % albums.len();
+            let names: Vec<&str> = albums.iter().map(|&a| ["", "a", "b", "c", "d"][a]).collect();
+            let order = gathered(&names, playing, join);
+            let row = order.iter().position(|&at| at == playing).unwrap();
+            prop_assert!(order[..row].iter().all(|&at| at < playing));
+            let mut all = order.clone();
+            all.sort_unstable();
+            prop_assert_eq!(all, (0..names.len()).collect::<Vec<_>>());
+            let side = |at: usize| !join && at < playing;
+            let mut runs: Vec<_> = order.iter().map(|&at| (names[at], side(at))).collect();
+            runs.dedup();
+            runs.retain(|(name, _)| !name.is_empty());
+            let count = runs.len();
+            runs.sort_unstable();
+            runs.dedup();
+            prop_assert_eq!(runs.len(), count, "one run per group");
+        }
     }
 
     #[test]

@@ -159,8 +159,17 @@ impl Nokkvi {
                 {
                     self.queue_page.followed_entry = None;
                 }
+                // Another queue came in, over the one that was here.
+                let replaced = {
+                    let old: std::collections::HashSet<u64> =
+                        self.queue_entry_ids().into_iter().collect();
+                    !old.is_empty() && !songs.iter().any(|song| old.contains(&song.entry_id))
+                };
                 self.library.queue_songs = songs.into();
                 self.forget_replaced_order();
+                if replaced {
+                    self.hint_at_scattered_albums();
+                }
                 // The selection holds positions, which name other songs once
                 // the rows change (consume-mode advance, SSE refresh); the
                 // ticks go back on their own songs below.
@@ -529,7 +538,7 @@ impl Nokkvi {
                 shown_at = self.queue_search_positions();
             }
             QueueAction::GroupAlbums => {
-                if self.gather_queue_albums() {
+                if self.group_queue_albums() {
                     self.toast_info("Songs grouped by album");
                 } else {
                     self.toast_info("Albums are already grouped");
@@ -1186,7 +1195,6 @@ impl Nokkvi {
     /// before the first sort, whatever was sorted or moved since; songs queued
     /// since go last.
     pub(crate) fn restore_queue_order(&mut self) {
-        self.queue_page.gathered = None;
         if let Some(order) = self.queue_page.order_before_sort.take() {
             self.arrange_queue(order);
             self.queue_page.queue_sorted = false;
@@ -1208,89 +1216,47 @@ impl Nokkvi {
         });
     }
 
-    /// The row the queue plays from: what is above it is over, what is below
-    /// is still to come. `None` when rows say nothing of that (shuffle on, or
-    /// no current row).
-    fn queue_plays_from(&self) -> Option<usize> {
+    /// The rows with each album's scattered songs brought together, or `None`
+    /// when no album is scattered. No song below the playing one ends up above
+    /// it, where it would be skipped.
+    fn grouped_queue_order(&self) -> Option<Vec<u64>> {
         let rows = &self.library.queue_songs;
-        self.queue_song()
-            .filter(|_| !self.modes.random)
-            .and_then(|song| song.position_in(rows.iter().as_slice()))
+        let playing = self
+            .queue_song()
+            .and_then(|song| song.position_in(rows.iter().as_slice()));
+        let albums: Vec<&str> = rows.iter().map(|song| song.album_id.as_str()).collect();
+        // Under shuffle a row above the playing one may not have played yet,
+        // so the album's rows from above can join the ones below.
+        let order =
+            nokkvi_data::utils::reorder::gathered(&albums, playing.unwrap_or(0), self.modes.random);
+        (!order.is_sorted()).then(|| order.into_iter().map(|at| rows[at].entry_id).collect())
     }
 
-    /// Bring each album's scattered songs together, where its first one is.
-    /// The songs still to come stay after the playing one. `false` when there
-    /// was nothing to bring together.
-    pub(crate) fn gather_queue_albums(&mut self) -> bool {
-        let before = self.queue_entry_ids();
-        let from = self.queue_plays_from().unwrap_or(0);
-        let mut after = Vec::with_capacity(before.len());
-        let (over, to_come) = self.library.queue_songs.split_at(from);
-        for part in [over, to_come] {
-            let albums = part.iter().map(|song| song.album_id.as_str());
-            let order = nokkvi_data::utils::reorder::gathered(albums);
-            after.extend(order.into_iter().map(|at| part[at].entry_id));
-        }
-        if after == before {
-            return false;
-        }
-        let first = self.queue_page.order_before_sort.is_none();
-        self.queue_page
-            .order_before_sort
-            .get_or_insert_with(|| before.clone());
-        self.arrange_queue(after.clone());
-        self.queue_page.gathered = Some(crate::views::queue::GatheredAlbums {
-            before,
-            after,
-            first,
-        });
-        true
-    }
-
-    /// Undo [`Self::gather_queue_albums`], unless the rows were arranged some
-    /// other way since. The songs still to come stay after the playing one, so
-    /// none is skipped. `false` when nothing was undone.
-    fn scatter_queue_albums(&mut self) -> bool {
-        let Some(gathered) = self.queue_page.gathered.take() else {
+    /// The sort menu's Group Albums. `false` when no album is scattered.
+    pub(crate) fn group_queue_albums(&mut self) -> bool {
+        let Some(order) = self.grouped_queue_order() else {
             return false;
         };
-        let now = self.queue_entry_ids();
-        if !nokkvi_data::utils::reorder::only_grew_at_the_end(&gathered.after, &now) {
-            return false;
-        }
-        let mut order = now.clone();
-        nokkvi_data::utils::reorder::put_back(&mut order, &gathered.before, |&id| id);
-        if let Some(from) = self.queue_plays_from() {
-            let over: std::collections::HashSet<u64> = now[..from].iter().copied().collect();
-            // Stable: what is over, the playing song, what is to come.
-            order.sort_by_key(|id| {
-                if over.contains(id) {
-                    0
-                } else {
-                    1 + u8::from(*id != now[from])
-                }
-            });
-        }
+        let before = self.queue_entry_ids();
+        self.queue_page.order_before_sort.get_or_insert(before);
         self.arrange_queue(order);
-        if gathered.first {
-            self.queue_page.order_before_sort = None;
-        }
         true
     }
 
-    /// The user picked another Queue Layout. Albums has little to show while
-    /// albums lie scattered, so turning it on brings them together, and
-    /// leaving it puts the order back.
+    /// Albums has few headers to show while albums lie scattered: say where
+    /// to group them. The layout itself never moves a song.
+    fn hint_at_scattered_albums(&mut self) {
+        if matches!(self.settings.queue_layout, QueueLayout::Albums)
+            && self.grouped_queue_order().is_some()
+        {
+            self.toast_info("Some albums are scattered. Group Albums is in the sort menu.");
+        }
+    }
+
+    /// A setting was applied; `was` is the Queue Layout before it.
     pub(crate) fn queue_layout_changed(&mut self, was: QueueLayout) {
-        let albums = |layout| matches!(layout, QueueLayout::Albums);
-        match (albums(was), albums(self.settings.queue_layout)) {
-            (false, true) if self.gather_queue_albums() => {
-                self.toast_info("Songs grouped by album");
-            }
-            (true, false) if self.scatter_queue_albums() => {
-                self.toast_info("Queue order restored");
-            }
-            _ => {}
+        if was != self.settings.queue_layout {
+            self.hint_at_scattered_albums();
         }
     }
 
@@ -1304,7 +1270,6 @@ impl Nokkvi {
         let rows = &self.library.queue_songs;
         if !rows.iter().any(|song| known.contains(&song.entry_id)) {
             self.queue_page.order_before_sort = None;
-            self.queue_page.gathered = None;
         }
     }
 

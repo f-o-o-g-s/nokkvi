@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 
 - Queue Layout, a new Queue toolbar button and Interface setting, can show the queue as a freely scrolling list instead of slots.
 - Its Albums layout groups the queue under album headers; click, right-click or drag a header to act on the whole album.
-- Turning on the Albums layout groups scattered albums, and leaving it restores the order; Group Albums in the sort menu groups later queues.
+- Group Albums, in the sort menu of the Queue's Albums layout, brings each album's scattered songs together without skipping any still to come.
 - Restore Order, at the end of the Queue's sort menu after a sort, puts the songs back in the order they had before.
 
 ### Changed
