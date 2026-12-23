@@ -20,7 +20,7 @@ use nokkvi_data::{
 
 use crate::{
     Nokkvi, View,
-    app_message::Message,
+    app_message::{Message, QueueLoaderMessage},
     test_helpers::*,
     views::{QueueMessage, queue::QueueContextEntry},
     widgets::{
@@ -1146,11 +1146,7 @@ fn restore_order_puts_the_queue_back() {
 async fn app_on_backend(
     layout: QueueLayout,
     count: usize,
-) -> (
-    Nokkvi,
-    nokkvi_data::backend::app_service::AppService,
-    std::path::PathBuf,
-) {
+) -> (Nokkvi, Backend, std::path::PathBuf) {
     let (shelled, db_path) = super::library::test_app_with_shell().await;
     let shell = shelled.app_service.clone().expect("shell");
     let _ = shell
@@ -1181,21 +1177,37 @@ fn backend_songs(numbers: std::ops::Range<usize>) -> Vec<nokkvi_data::types::son
         .collect()
 }
 
-/// Wait until the backend holds the songs shown, in the order shown; rows it
-/// has that the Queue has not loaded yet are left out.
-async fn backend_follows(app: &Nokkvi, shell: &nokkvi_data::backend::app_service::AppService) {
-    let shown = order(app);
-    let mut held = Vec::new();
-    for _ in 0..400 {
-        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-        let rows = shell.queue().rows().await;
-        held = rows.iter().map(|song| song.entry_id).collect();
+type Backend = nokkvi_data::backend::app_service::AppService;
+
+/// The backend's rows, the row it plays, and the order it plays them in.
+async fn backend_rows(shell: &Backend) -> (Vec<u64>, Option<u64>, Vec<u64>) {
+    let qm = shell.queue().queue_manager();
+    let qm = qm.lock().await;
+    let rows: Vec<u64> = qm.rows().iter().map(|row| row.entry_id).collect();
+    let current = qm.current_index().map(|at| rows[at]);
+    let plays = qm.get_queue().order.iter().map(|&at| rows[at]).collect();
+    (rows, current, plays)
+}
+
+/// Wait until the backend holds the songs shown in the order shown, and return
+/// whether it came to. Rows only one of them has yet (a page of a play, a
+/// consumed song) are left out.
+async fn backend_follows(app: &Nokkvi, shell: &Backend) -> bool {
+    for wait in 0..200 {
+        // What an update spawned runs on this thread.
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        let (mut held, ..) = backend_rows(shell).await;
+        let mut shown = order(app);
+        shown.retain(|entry| held.contains(entry));
         held.retain(|entry| shown.contains(entry));
         if held == shown {
-            return;
+            return true;
         }
+        tokio::time::sleep(std::time::Duration::from_millis(wait.min(5))).await;
     }
-    assert_eq!(shown, held, "shown against the backend");
+    false
 }
 
 /// Shift+Down on one song moves that song in the backend too, while rows the
@@ -1207,13 +1219,13 @@ async fn shift_down_moves_the_same_song_in_the_backend() {
     let _ = shell.queue().add_songs(backend_songs(4..12)).await;
     let sort = QueueMessage::SortModeSelected(QueueSortMode::Title);
     let _ = app.update(Message::Queue(sort));
-    backend_follows(&app, &shell).await;
+    assert!(backend_follows(&app, &shell).await);
     page(
         &mut app,
         SlotListPageMessage::SetOffset(1, Modifiers::empty()),
     );
     let _ = app.handle_move_track(false);
-    backend_follows(&app, &shell).await;
+    assert!(backend_follows(&app, &shell).await);
     let _ = std::fs::remove_file(db_path);
 }
 
@@ -1634,7 +1646,7 @@ fn shift_up_moves_the_ticked_songs_together() {
 }
 
 fn load(app: &mut Nokkvi, songs: Vec<QueueSongUIViewData>) {
-    let loaded = crate::app_message::QueueLoaderMessage::Loaded(Ok(songs));
+    let loaded = QueueLoaderMessage::Loaded(Ok(songs));
     let _ = app.update(Message::QueueLoader(loaded));
 }
 
@@ -1696,8 +1708,10 @@ fn check(app: &Nokkvi, trail: &str) {
     };
     let view = list.viewport();
     assert_eq!(view.layout().item_count(), shown, "stale rows: {trail}");
+    // The end is the exact one rounded to a whole screen pixel.
+    let pixel = f64::from(view.layout().metrics().pixel);
     assert!(
-        view.scroll() >= 0.0 && view.scroll() <= view.max_scroll() + 0.01,
+        view.scroll() >= 0.0 && view.scroll() < view.max_scroll() + pixel,
         "scrolled to {} of {}: {trail}",
         view.scroll(),
         view.max_scroll()
@@ -1730,7 +1744,7 @@ fn random_moves_never_leave_the_list_broken() {
             let shown = app.filter_queue_songs().len();
             let row = dice.below(shown);
             let keys = dice.pick(&KEYS);
-            let step = dice.below(20);
+            let step = dice.below(26);
             trail.push_str(&format!(" | {step}:{row}"));
             match step {
                 0 => page(&mut app, SlotListPageMessage::NavigateUp),
@@ -1820,6 +1834,93 @@ fn random_moves_never_leave_the_list_broken() {
                     app.settings.queue_layout = dice.pick(&LAYOUTS);
                     app.resync_slot_counts();
                 }
+                20 => {
+                    let was = app.ui_scale();
+                    app.settings.ui_scale = dice.pick(&[0.9, 1.0, 1.1, 1.25, 1.5]);
+                    let _ = app.ui_scale_changed(was);
+                    app.window.scale_factor = dice.pick(&[1.0, 1.0, 1.25, 1.6]);
+                    app.resync_slot_counts();
+                }
+                // A slow touchpad: steps of about a pixel.
+                21 => {
+                    let pixels = dice.below(100) as f32 / 40.0 - 1.25;
+                    for _ in 0..5 {
+                        page(&mut app, SlotListPageMessage::ScrollListBy(pixels));
+                    }
+                }
+                // The held header dragged at an edge, sometimes through a
+                // reload.
+                22 if app.queue_page.common.slot_list.list().is_some() => {
+                    let index = crate::widgets::drag_column::HELD_SLOT;
+                    let target_index = dice.below(30);
+                    let before = order(&app).len();
+                    let drag = |app: &mut Nokkvi, event| {
+                        let _ = app.update(Message::Queue(QueueMessage::DragReorder(event)));
+                    };
+                    drag(&mut app, DragEvent::Picked { index });
+                    let dragged = DragEvent::Dragged {
+                        cursor: Point::new(100.0, 300.0),
+                        edge: dice.pick(&[EdgeZone::Top, EdgeZone::Bottom]),
+                        target_slot: target_index,
+                    };
+                    drag(&mut app, dragged);
+                    for _ in 0..dice.below(6) {
+                        let _ = app.tick_within_list_autoscroll();
+                        app.resync_slot_counts();
+                    }
+                    if dice.below(3) == 0 {
+                        let songs = app.library.queue_songs.to_vec();
+                        load(&mut app, songs);
+                    }
+                    let dropped = DragEvent::Dropped {
+                        index,
+                        target_index,
+                    };
+                    drag(&mut app, dropped);
+                    assert_eq!(order(&app).len(), before, "{trail}");
+                }
+                // An album's own menu.
+                23 => {
+                    let list = app.queue_page.common.slot_list.list();
+                    let groups = list.map_or(0, |list| list.viewport().layout().groups().len());
+                    if groups > 0 {
+                        let group = dice.below(groups);
+                        let layout = app.queue_page.common.slot_list.list().expect("a list");
+                        let items = layout.viewport().layout().groups()[group].items.clone();
+                        let shown = app.filter_queue_songs();
+                        let mut rows: Vec<usize> = items.clone().collect();
+                        // A whole album among the ticked songs takes them all.
+                        let ticks = &app.queue_page.common.slot_list.selected_indices;
+                        if rows.iter().all(|row| ticks.contains(row)) {
+                            rows = ticks.iter().copied().collect();
+                        }
+                        let takes: Vec<u64> = rows
+                            .iter()
+                            .filter_map(|&row| shown.get(row))
+                            .map(|song| song.entry_id)
+                            .collect();
+                        let mut wanted = order(&app);
+                        wanted.retain(|entry| !takes.contains(entry));
+                        let entry = QueueContextEntry::RemoveFromQueue;
+                        let menu = QueueMessage::AlbumMenuAction(items, entry);
+                        let _ = app.update(Message::Queue(menu));
+                        assert_eq!(order(&app), wanted, "{trail}");
+                    }
+                }
+                24 => {
+                    let mut songs = app.library.queue_songs.to_vec();
+                    for at in (1..songs.len()).rev() {
+                        songs.swap(at, dice.below(at + 1));
+                    }
+                    let shuffled = QueueLoaderMessage::Shuffled(songs);
+                    let _ = app.update(Message::QueueLoader(shuffled));
+                }
+                25 => {
+                    let mut gone = order(&app);
+                    gone.retain(|_| dice.below(9) == 0);
+                    let removed = QueueLoaderMessage::DuplicatesRemoved(gone);
+                    let _ = app.update(Message::QueueLoader(removed));
+                }
                 // The next song, with the played one consumed half the time.
                 17 | 18 if !app.library.queue_songs.is_empty() => {
                     let next = dice.pick(&order(&app));
@@ -1865,5 +1966,179 @@ fn random_moves_never_leave_the_list_broken() {
             }
             check(&app, &trail);
         }
+    }
+}
+
+/// The Queue takes the backend's rows and playing row, as a song change does.
+async fn reload_from(app: &mut Nokkvi, shell: &Backend) {
+    let songs = shell.queue().rows().await;
+    let (rows, current, _) = backend_rows(shell).await;
+    app.queue_current.entry_id = current;
+    app.queue_current.index = rows.iter().position(|row| Some(*row) == current);
+    let playing = songs.iter().find(|song| Some(song.entry_id) == current);
+    app.scrobble.tracked_song_id = playing.map(|song| song.id.clone());
+    load(app, songs);
+}
+
+/// Whatever is ticked, sorted, grouped, dragged or removed, in any layout,
+/// with songs the Queue has not seen come and go: the backend plays the order
+/// shown, the playing song stays the playing one, and a move changes nothing
+/// about what a shuffled queue plays next. A failure prints its seed and the
+/// moves that led there.
+#[tokio::test]
+async fn random_queue_edits_keep_the_backend_in_step() {
+    const LAYOUTS: [QueueLayout; 3] = [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums];
+    const SORTS: [QueueSortMode; 4] = [
+        QueueSortMode::Album,
+        QueueSortMode::Title,
+        QueueSortMode::Artist,
+        QueueSortMode::Duration,
+    ];
+    // A few ids over few albums: songs repeat, albums are scattered.
+    let song = |id: usize| -> nokkvi_data::types::song::Song {
+        serde_json::from_value(serde_json::json!({
+            "id": format!("s{id}"),
+            "title": format!("Song {:03}", (id * 37) % 101),
+            "artist": format!("Artist {}", id % 5),
+            "album": format!("Album {}", id % 6),
+            "albumId": format!("a{}", id % 6),
+            "duration": 100 + id % 7,
+            "track": id / 6 % 4,
+        }))
+        .expect("song")
+    };
+
+    for seed in 0..60 {
+        let mut dice = Dice(seed * 7919);
+        let (shelled, db_path) = super::library::test_app_with_shell().await;
+        let shell = shelled.app_service.clone().expect("shell");
+        let manager = shell.queue().queue_manager();
+        let songs = (0..40).map(|_| song(dice.below(30))).collect();
+        let _ = shell.queue().set_queue(songs, Some(dice.below(40))).await;
+        let shuffled = dice.below(2) == 0;
+        if shuffled {
+            let _ = manager.lock().await.toggle_shuffle();
+        }
+        let mut app = app_with(dice.pick(&LAYOUTS));
+        app.modes.random = shuffled;
+        app.app_service = Some(shell.clone());
+        reload_from(&mut app, &shell).await;
+
+        let mut trail = format!("seed {seed} shuffle {shuffled}");
+        for _ in 0..60 {
+            let shown = app.filter_queue_songs().len();
+            let row = dice.below(shown);
+            let step = dice.below(13);
+            trail.push_str(&format!(" | {step}:{row}"));
+            let (rows, playing, plays) = backend_rows(&shell).await;
+            // The Queue has not heard of the last song change yet.
+            let behind = app.queue_current.entry_id != playing;
+            let mut consumed = false;
+            match step {
+                // The next song plays and Consume takes the last one.
+                0 => {
+                    let mut manager = manager.lock().await;
+                    if let Some(played) = playing
+                        && manager.get_next_song().is_some()
+                    {
+                        let _ = manager.remove_entry_by_id(played);
+                        consumed = true;
+                    }
+                }
+                1 => page(&mut app, SlotListPageMessage::SelectionToggle(row)),
+                2 => page(
+                    &mut app,
+                    SlotListPageMessage::SetOffset(row, Modifiers::empty()),
+                ),
+                3 => {
+                    let end = (row + 1 + dice.below(6)).min(shown);
+                    let select = SlotListPageMessage::SelectRange(row..end, Modifiers::empty());
+                    page(&mut app, select);
+                }
+                4 => {
+                    let query = dice.pick(&["", "", "Album 3", "Artist 1"]).to_string();
+                    page(&mut app, SlotListPageMessage::SearchQueryChanged(query));
+                }
+                5 => {
+                    app.queue_page.common.sort_ascending = dice.below(2) == 0;
+                    let sort = QueueMessage::SortModeSelected(dice.pick(&SORTS));
+                    let _ = app.update(Message::Queue(sort));
+                }
+                6 => {
+                    let _ = app.update(Message::Queue(QueueMessage::GroupAlbums));
+                }
+                7 => {
+                    let _ = app.update(Message::Queue(QueueMessage::RestoreOrder));
+                }
+                8 => {
+                    let before = ticked(&app);
+                    let _ = app.handle_move_track(dice.below(2) == 0);
+                    app.resync_slot_counts();
+                    assert_eq!(ticked(&app), before, "ticks after a move: {trail}");
+                }
+                9 => {
+                    let list = app.queue_page.common.slot_list.list();
+                    let drawn = list.map_or(9, |list| list.viewport().layout().rows().len());
+                    let index = dice.below(drawn);
+                    let target_index = dice.below(drawn + 1);
+                    let dropped = DragEvent::Dropped {
+                        index,
+                        target_index,
+                    };
+                    for event in [DragEvent::Picked { index }, dropped] {
+                        let _ = app.update(Message::Queue(QueueMessage::DragReorder(event)));
+                    }
+                }
+                10 if shown > 12 => {
+                    let key = crate::app_message::HotkeyMessage::RemoveFromQueue;
+                    let _ = app.update(Message::Hotkey(key));
+                }
+                // A page of a large play lands.
+                11 => {
+                    let more = (0..dice.below(6)).map(|_| song(dice.below(40))).collect();
+                    let _ = shell.queue().add_songs(more).await;
+                }
+                _ => {
+                    let mut kept = ticked(&app);
+                    kept.retain(|entry| rows.contains(entry));
+                    reload_from(&mut app, &shell).await;
+                    if app.queue_page.common.search_query.is_empty() {
+                        let mut now = ticked(&app);
+                        now.sort_unstable();
+                        kept.sort_unstable();
+                        assert_eq!(now, kept, "ticks after a reload: {trail}");
+                    }
+                }
+            }
+
+            let follows = backend_follows(&app, &shell).await;
+            let (held, now_playing, now_plays) = backend_rows(&shell).await;
+            // A move above a song that is gone is refused: the songs stay
+            // where they were until the reload that is on its way.
+            let refused = behind && matches!(step, 8 | 9) && held == rows;
+            assert!(follows || refused, "shown against the backend: {trail}");
+            if consumed {
+                continue;
+            }
+            if step == 10 || refused {
+                reload_from(&mut app, &shell).await;
+                continue;
+            }
+            assert_eq!(now_playing, playing, "the playing row moved off: {trail}");
+            if shuffled && matches!(step, 6..=9) {
+                assert_eq!(now_plays, plays, "what plays next changed: {trail}");
+            }
+            // Grouping skips nothing that is still to come.
+            if step == 6
+                && !shuffled
+                && !behind
+                && let Some(playing) = playing
+            {
+                let played = plays.split(|row| *row == playing).next().unwrap_or(&[]);
+                let above = held.split(|row| *row == playing).next().unwrap_or(&[]);
+                assert!(above.iter().all(|row| played.contains(row)), "{trail}");
+            }
+        }
+        let _ = std::fs::remove_file(db_path);
     }
 }
