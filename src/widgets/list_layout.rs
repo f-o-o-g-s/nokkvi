@@ -263,6 +263,13 @@ impl ListViewport {
         (self.layout.total_height() - f64::from(self.height)).max(0.0)
     }
 
+    /// Whether the list is scrolled to its end. The scrollbar's end is the
+    /// exact one rounded to a whole pixel, which can be the one before it.
+    fn at_end(&self) -> bool {
+        let pixel = f64::from(self.layout.metrics.pixel);
+        self.scroll > 0.0 && self.scroll > self.max_scroll() - pixel
+    }
+
     /// Whole screen pixels only: text drawn at a fraction of one turns soft.
     fn set_scroll(&mut self, scroll: f64) -> bool {
         let before = self.scroll;
@@ -296,10 +303,7 @@ impl ListViewport {
         if height == self.height {
             return;
         }
-        // The scrollbar's end is the exact one rounded to a whole pixel, which
-        // can be the one before it.
-        let pixel = f64::from(self.layout.metrics.pixel);
-        let at_end = self.scroll > 0.0 && self.scroll > self.max_scroll() - pixel;
+        let at_end = self.at_end();
         self.height = height;
         self.set_scroll(if at_end {
             self.max_scroll()
@@ -482,10 +486,17 @@ impl ListViewport {
     /// the view past itself. With no such majority (a shuffle,
     /// another queue) it stays where it was, as it does at the very top, where
     /// a song added first should be seen. After a change of heights or
-    /// grouping, the first song on screen keeps its place.
+    /// grouping, the first song on screen keeps its place. The same songs in
+    /// another order leave a list scrolled to its end there, where a block
+    /// dropped at the end is.
     pub fn set_layout(&mut self, layout: Arc<ListLayout>) {
         let reshaped =
             layout.metrics != self.layout.metrics || layout.grouped != self.layout.grouped;
+        if !reshaped && self.at_end() && layout.item_count() == self.layout.item_count() {
+            self.layout = layout;
+            self.set_scroll(self.max_scroll());
+            return;
+        }
         let shift = if self.scroll <= 0.0 {
             None
         } else {
@@ -568,6 +579,29 @@ mod tests {
             view.scroll(),
             view.max_scroll()
         );
+    }
+
+    /// Songs dragged from above the window to the end of a list scrolled there
+    /// are in sight where they were dropped.
+    #[test]
+    fn a_block_moved_to_the_end_shows_there() {
+        let list = |keys: &[u64]| {
+            let spec: Vec<_> = keys.iter().map(|&key| (key, "a", None)).collect();
+            Arc::new(ListLayout::new(&items(&spec), METRICS, false))
+        };
+        let keys: Vec<u64> = (0..30).collect();
+        let mut view = ListViewport::new(list(&keys), 300.0);
+        view.scroll_by(5000.0);
+        let end = view.scroll();
+        let moved: Vec<u64> = (0..2).chain(7..30).chain(2..7).collect();
+        view.set_layout(list(&moved));
+        assert_eq!(view.scroll(), end);
+        assert!((25..30).all(|song| view.shows_song(song)));
+
+        // Songs added there or taken from above leave the picture still.
+        let more: Vec<u64> = moved.iter().copied().chain(30..40).collect();
+        view.set_layout(list(&more));
+        assert_eq!(view.scroll(), end);
     }
 
     /// A slow touchpad sends a fraction of a pixel at a time.
