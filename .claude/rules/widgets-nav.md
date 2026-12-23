@@ -38,7 +38,7 @@ What shares the line and when: ui-layout-line.md. The tabs' side, in `nav_bar.rs
 - **Two forms**: `Labels` is the whole button, `Bare` its icon and arrow; `line_needs` answers an infinite `icons`, so `plan_line_form` never gives `Icons`. The whole button needs only the tools' least room and a search's growth, so the name stays while the tools fold.
 - **One width whatever it names** (`view_button_width`, the widest of `line_names`), read by the count and the cell alike, so nothing moves with the view or the highlight.
 - **`view_button_face` is what it says**: the highlighted tab (or Harbour, where a narrow line dropped its button), else Settings, Editing, Harbour, the line's view, each `Current`; `Idle` naming the keyboard's view under `no_view_shown`. The longship beside it is never `Current`: one accent line. Focus Navigation starts on the line's view (`nav_focus_start`).
-- **`view_rows` is its menu**: Close Settings while Settings is open, the shown tabs with a key that really opens each (`hotkeys::key_that_opens`), Editing during an edit. With no rows it is a plain label. `view_menu_has_rows` must agree with it: `settle_open_menu` closes the menu by it.
+- **`view_rows` is its menu**: Close Settings while Settings is open, the shown tabs with a key that really opens each (`hotkeys::key_that_opens`), Editing during an edit. With no rows it is a plain label (no arrow, hover or press). `settle_open_menu` closes the menu by the same list (`view_menu_stands`).
 
 ## Drag Strip (`drag_strip.rs`)
 

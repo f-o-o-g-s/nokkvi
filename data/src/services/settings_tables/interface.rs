@@ -1118,17 +1118,8 @@ mod tests {
         }
     }
 
-    /// 44 entries get ui_meta — 7 Layout + 3 Navigation (One Strip, Single View
-    /// Button, menu at the end) +
-    /// 6 Slot List (toolbar style + autohide toggle + collapsed-appearance +
-    /// hidden-height + grip + scrollbar visibility) + 1 Views + 1 Appearance
-    /// (icon set) + 10 Player Bar (the bar's style, Over the Cover, its style,
-    /// card surface, card position, Rating Stars and Auto-Hide, the two seek
-    /// bar styles, Show Active Mode Buttons) + 4 Metadata Strip + 6 Artwork Column
-    /// (mode dropdown + cover art dropdown + cover pane fit dropdown +
-    /// Extend Cover Edges + auto-max-pct slider + vertical-height slider) + 3 Theater (cover fit + controls + fills the screen) +
-    /// 1 Interface Scale slider (Font & Icons). The
-    /// mini-player show-volume/show-modes toggles and the 8 ToggleSet sub-keys
+    /// Every entry with a `ui_meta` emits a row. The mini-player
+    /// show-volume/show-modes toggles and the 8 ToggleSet sub-keys
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]

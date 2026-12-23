@@ -71,9 +71,7 @@ impl Nokkvi {
             ) => from_more(menu),
             // The view button goes with the line, the setting or its last
             // row (a tab hidden by a config reload).
-            Some(OpenMenu::NavViews { .. }) => {
-                !self.draws_view_button() || !self.view_menu_has_rows()
-            }
+            Some(OpenMenu::NavViews { .. }) => !self.view_menu_stands(),
             // The view button took the tabs' place.
             Some(OpenMenu::Context {
                 id: ContextMenuId::NavTab(_),

@@ -269,12 +269,12 @@ impl Nokkvi {
         self.settings.nav_view_button && self.nav_line().is_line()
     }
 
-    /// Whether the view button's menu has a row to open for
-    /// (`NavBarViewData::view_rows`): a shown tab, Close Settings or Editing.
-    pub(crate) fn view_menu_has_rows(&self) -> bool {
-        self.shown_tabs().len() > 0
-            || self.current_view == View::Settings
-            || self.playlist_editor.is_some()
+    /// Whether the view button's open menu still has its button and a row.
+    /// Asked only while it is open: the bar's own data answers, so what the
+    /// menu lists and when it closes are one rule.
+    pub(crate) fn view_menu_stands(&self) -> bool {
+        self.nav_bar_view_data_on(self.nav_bar_width(), self.nav_line())
+            .opens_views()
     }
 
     /// The view the keyboard highlight starts on (Focus Navigation): the one

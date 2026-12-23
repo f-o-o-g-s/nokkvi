@@ -5,8 +5,8 @@
 //! the latter) all dismiss the same way: Escape closes with the event
 //! captured, and a press outside the menu closes WITHOUT capturing. This
 //! module centralizes those two actions; each overlay supplies its own
-//! outside-press predicate because the historical predicates differ (event
-//! set, cursor-unavailable semantics, trigger-rect exemption).
+//! outside-press predicate because they differ in what counts as outside
+//! (cursor-unavailable semantics, trigger-rect exemption).
 //!
 //! The no-capture rule on outside presses is load-bearing: a different
 //! menu's trigger may be under the cursor, and iced dispatches overlays

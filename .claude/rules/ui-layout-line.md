@@ -19,7 +19,7 @@ paths:
 ## On the line
 
 - **`Nokkvi::one_strip(line, width)` builds the line in the bar's slot**: the nav's parts around `Nokkvi::page_toolbar(view, plan.room())`, the page's own `toolbar()`, in a `keyed_column` keyed by the view, so a search field never hands its caret to the next view's. The page under it draws no header and sums nothing.
-- **The lit tab is the line's list** (`Shared(V)` lights V), so it names the tools beside it; the view the keys act on in another pane is `TabState::KeysElsewhere`. The Navigation pane, the sidebar and two strips light the keyboard's view.
+- **The lit tab is the line's list** (`Shared(V)` lights V), so it names the tools beside it; the view the keys act on in another pane is `TabState::KeysElsewhere`. The Navigation pane, the sidebar and two strips light the keyboard's view. Under Single View Button one button names that list in place of the tabs (widgets-nav.md "The one view button").
 - **A press on the tools focuses the list's pane**, a press on a tab doesn't: `PressFirst::maybe` always wraps the tools and publishes `PaneClicked` only while the panes are drawn. A wrapper that came and went with `layout_active()` rebuilt the tools and dropped a focused search when the panes gave way.
 
 ## The more menu

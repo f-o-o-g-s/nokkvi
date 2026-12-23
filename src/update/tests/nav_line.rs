@@ -1634,43 +1634,21 @@ async fn a_press_on_the_view_button_opens_and_closes_its_menu() {
 /// row closes Settings.
 #[tokio::test]
 async fn a_pick_in_the_view_menu_opens_the_view_and_closes_the_menu() {
-    use iced::{
-        advanced::{
-            Layout, Shell, Widget as _,
-            shell::{Bus, Waker},
-        },
-        mouse, touch,
-    };
+    use iced::{mouse, touch};
     let renderer = software_renderer().await;
     let _guard = theme::THEME_MODE_LOCK.lock();
     let _look = LineLook::set();
     let window = iced::Size::new(1200.0, 700.0);
     // The messages of a press at `y` px under the menu's top.
     let pick = |app: &Nokkvi, y: f32, event: iced::Event| -> Vec<Message> {
-        static HEADLESS: iced::window::Headless = iced::window::Headless;
-        let mut line = app.one_strip(app.nav_line(), window.width);
-        let mut tree = mount(&renderer, &mut line, window);
-        let layout = Layout::new(tree.size);
-        let mut overlays = line.overlay(
-            &mut tree,
-            layout,
-            &renderer,
-            &iced::Rectangle::with_size(window),
-            iced::Vector::ZERO,
-            window,
-        );
-        let menu = overlays.last_mut().expect("the menu").as_overlay_mut();
-        let mut bus = Bus::new();
-        let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
-        let cursor = mouse::Cursor::Available(iced::Point::new(80.0, 37.0 + 4.0 + y));
-        menu.update(&event, cursor, &renderer, &mut shell);
-        bus.drain().map(|(message, _)| message).collect()
+        let line = app.one_strip(app.nav_line(), window.width);
+        send_to_overlay(&renderer, line, window, &event, (80.0, 37.0 + 4.0 + y)).sent
     };
     let click = iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
-    let tap = iced::Event::Touch(touch::Event::FingerPressed {
-        id: touch::Finger(0),
-        position: iced::Point::new(80.0, 51.0),
-    });
+    let tap = finger(
+        |id, position| touch::Event::FingerPressed { id, position },
+        (80.0, 51.0),
+    );
     for event in [click.clone(), tap] {
         let mut app = button_app(View::Albums, "");
         app.open_menu = Some(views_menu());

@@ -1802,6 +1802,12 @@ impl NavBarViewData {
         }
     }
 
+    /// Whether the view button is drawn with a menu to open: what an open one
+    /// stands by (`Nokkvi::settle_open_menu`).
+    pub(crate) fn opens_views(&self) -> bool {
+        self.view_button && !self.view_rows().is_empty()
+    }
+
     /// The rows of the view button's menu: the way out of Settings while it
     /// is open, the shown tabs in their order, and the playlist editor during
     /// an edit. Each sends what its cell on the line of tabs sends.
@@ -1901,10 +1907,14 @@ fn view_button(
         .height(height)
         .align_y(Alignment::Center);
     let mark = view_button_content_width(cells.display);
-    let trigger = super::hover_overlay::HoverOverlay::new(tab_face(cell, state, cells.place, mark))
-        .border_radius(cells.place.radius())
-        .wash_enabled(opens)
-        .boxed();
+    let face = tab_face(cell, state, cells.place, mark);
+    let trigger = if opens {
+        super::hover_overlay::HoverOverlay::new(face)
+            .border_radius(cells.place.radius())
+            .boxed()
+    } else {
+        face.boxed()
+    };
     // Inside the dropdown: it comes and goes with the open menu.
     let trigger = if cells.named_below {
         super::menu_chrome::menu_tooltip(
@@ -3740,8 +3750,8 @@ mod layout_invariants {
 mod view_button {
     //! What One Strip's one view button says, and the rows of its menu.
     use super::{
-        NavBarMessage, NavBarViewData, NavFocus, NavItem, NavView, TabState, ViewButtonFace,
-        line_names,
+        LineButtons, LineForm, NavBarMessage, NavBarViewData, NavFocus, NavItem, NavView, TabState,
+        ViewButtonFace, line_cells, line_names,
     };
     use crate::{View, test_helpers::home_app, update::nav_line::NavLine};
 
@@ -3810,7 +3820,7 @@ mod view_button {
         );
         assert_eq!(data.harbour_state(), chip(false));
         assert_eq!(says(data.view_button_face(false)), ("Harbour", chip(false)));
-        // On the line of tabs a hidden tab's highlight never comes up.
+        // Escape: the line's own view is back.
         data.nav_focus = None;
         assert_eq!(
             says(data.view_button_face(true)),
@@ -3926,7 +3936,13 @@ mod view_button {
                 data.view_rows().iter().map(|row| row.label).collect()
             };
             assert_eq!(labels(&data), expected, "{view:?}");
-            assert_eq!(app.view_menu_has_rows(), !expected.is_empty(), "{view:?}");
+            // An open menu stands or goes with its rows.
+            app.open_menu = Some(crate::app_message::OpenMenu::NavViews {
+                trigger_bounds: iced::Rectangle::default(),
+            });
+            app.settle_open_menu();
+            assert_eq!(app.open_menu.is_some(), !expected.is_empty(), "{view:?}");
+            app.open_menu = None;
             data.editor_session_active = true;
             assert_eq!(labels(&data).last(), Some(&"Editing"), "{view:?}");
         }
@@ -3936,6 +3952,31 @@ mod view_button {
             data.view_rows()[0].message,
             NavBarMessage::CloseSettings
         ));
+    }
+
+    /// With nothing to open the button is a label: it gives no sign of being
+    /// one, under the pointer or pressed.
+    #[test]
+    fn with_no_rows_it_neither_lights_nor_presses_in() {
+        use iced::advanced::widget::Tree;
+        fn holds(tree: &Tree, tag: iced::advanced::widget::tree::Tag) -> bool {
+            tree.tag == tag || tree.children.iter().any(|child| holds(child, tag))
+        }
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let hover = crate::widgets::hover_overlay::HoverOverlay::new(iced::widget::Space::new());
+        let hover = Tree::new::<NavBarMessage, iced::Theme, iced::Renderer>(&hover).tag;
+        let mut data = on(View::Albums);
+        for shown in [true, false] {
+            if !shown {
+                data.tabs.len = 0;
+            }
+            let cells = line_cells(LineForm::Labels, false);
+            let buttons = LineButtons::of(&data.line_shape());
+            let mut button = super::view_button(&data, cells, buttons);
+            let mut tree = Tree::new(&button);
+            tree.diff(&mut button);
+            assert_eq!(holds(&tree, hover), shown);
+        }
     }
 
     /// The keys are worked out for an open menu only.

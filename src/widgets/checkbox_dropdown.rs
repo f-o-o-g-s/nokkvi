@@ -3,7 +3,7 @@
 //! The shared header-anchored dropdown chassis: a left-click trigger button that
 //! opens an overlay panel anchored below it (single-active `OpenMenu` mutual
 //! exclusion, Escape / outside-press dismissal, click-time trigger-bounds
-//! anchoring, shadow-halo). It hosts two row families off one widget so the
+//! anchoring, shadow-halo). It hosts three row families off one widget so the
 //! subtle overlay/dismiss/anchor machinery lives at one site:
 //!
 //! - **Checkbox rows** (multi-toggle UIs, e.g. per-column visibility): a styled
@@ -1337,9 +1337,8 @@ impl<Message> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOverlay<'
     ) {
         // Escape / outside-press dismissal — see `widgets::menu_dismiss` for
         // the capture semantics (outside presses deliberately stay
-        // uncaptured). The trigger rect
-        // counts as inside because the trigger's own Widget::update toggles
-        // when clicked, so we leave that case alone.
+        // uncaptured). The trigger rect counts as inside because the trigger's
+        // own Widget::update toggles when pressed, so we leave that case alone.
         if menu_dismiss::handle_dismiss(
             event,
             shell,
@@ -1452,13 +1451,8 @@ mod tests {
     /// Placeholder message used by the smoke tests below. Mirrors the shape a
     /// real call site (e.g. the library-filter popover) would use: one Toggle
     /// arm for item presses and one OpenChange arm for trigger / outside-click
-    /// / Escape events. The inner payloads are never read — these tests only
-    /// exercise constructor / `Into<Element>` plumbing.
+    /// / Escape events.
     #[derive(Debug, Clone)]
-    #[expect(
-        dead_code,
-        reason = "the payloads are never read: these tests only construct messages"
-    )]
     enum TestMessage {
         Toggle(i32),
         OpenChange(Option<iced::Rectangle>),
@@ -1558,6 +1552,107 @@ mod tests {
         assert!(!is_primary_press(&Event::Mouse(
             mouse::Event::ButtonPressed(mouse::Button::Right)
         )));
+    }
+
+    /// A finger works a menu as the left button does: on the trigger it opens
+    /// and closes it, on a row it picks (a toggle's menu stays, a command's
+    /// goes), outside it closes the menu and passes on to what it landed on (a
+    /// list to scroll, another menu's trigger). Sliding and lifting do nothing.
+    #[tokio::test]
+    async fn a_finger_works_a_menu_as_the_mouse_does() {
+        use iced::touch::Event::{FingerLifted, FingerMoved, FingerPressed};
+
+        use crate::test_helpers::{finger, send, send_to_overlay};
+        let renderer = crate::test_helpers::software_renderer().await;
+        let _font = crate::theme::THEME_MODE_LOCK.lock();
+        let window = Size::new(600.0, 400.0);
+        let at = Rectangle::new(Point::ORIGIN, Size::new(80.0, 24.0));
+        let trigger = || {
+            iced::widget::Space::new()
+                .width(Length::Fixed(at.width))
+                .height(Length::Fixed(at.height))
+                .boxed()
+        };
+        let checks = |open: bool| {
+            let rows = vec![(1, "Stars", true), (2, "Plays", false)];
+            let open_at = open.then_some(at);
+            checkbox_dropdown(
+                trigger(),
+                rows,
+                TestMessage::Toggle,
+                TestMessage::OpenChange,
+                open,
+                open_at,
+            )
+            .boxed()
+        };
+        let actions = || {
+            action_menu(
+                trigger(),
+                MenuEdge::Left,
+                vec![(1, "assets/icons/disc-3.svg", "Push", "")],
+                TestMessage::Toggle,
+                TestMessage::OpenChange,
+                true,
+                Some(at),
+            )
+            .boxed()
+        };
+        let pressed = |at| finger(|id, position| FingerPressed { id, position }, at);
+        let others = |at| {
+            [
+                finger(|id, position| FingerMoved { id, position }, at),
+                finger(|id, position| FingerLifted { id, position }, at),
+            ]
+        };
+        let (on_trigger, on_row, outside) = ((10.0, 10.0), (40.0, 42.0), (500.0, 300.0));
+
+        for open in [false, true] {
+            let event = pressed(on_trigger);
+            let took = send(&renderer, checks(open), window, &event, on_trigger);
+            assert!(took.captured);
+            assert!(matches!(
+                took.sent.as_slice(),
+                [TestMessage::OpenChange(bounds)] if bounds.is_none() == open
+            ));
+            for event in others(on_trigger) {
+                let took = send(&renderer, checks(open), window, &event, on_trigger);
+                assert!(took.sent.is_empty() && !took.captured, "{event:?}");
+            }
+        }
+
+        let menu =
+            |element, event: &Event, at| send_to_overlay(&renderer, element, window, event, at);
+        let took = menu(checks(true), &pressed(on_row), on_row);
+        assert!(took.captured);
+        assert!(matches!(took.sent.as_slice(), [TestMessage::Toggle(1)]));
+        let took = menu(actions(), &pressed(on_row), on_row);
+        assert!(took.captured);
+        assert!(matches!(
+            took.sent.as_slice(),
+            [TestMessage::Toggle(1), TestMessage::OpenChange(None)]
+        ));
+
+        for element in [checks(true), actions()] {
+            let took = menu(element, &pressed(outside), outside);
+            assert!(!took.captured, "the press goes on to what is under it");
+            assert!(matches!(
+                took.sent.as_slice(),
+                [TestMessage::OpenChange(None)]
+            ));
+        }
+        // The trigger's own press closes it, once.
+        assert!(
+            menu(actions(), &pressed(on_trigger), on_trigger)
+                .sent
+                .is_empty()
+        );
+        for at in [on_row, outside] {
+            for event in others(at) {
+                let took = menu(actions(), &event, at);
+                assert!(took.sent.is_empty(), "{event:?} at {at:?}");
+            }
+        }
     }
 
     #[test]

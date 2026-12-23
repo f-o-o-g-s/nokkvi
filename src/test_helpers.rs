@@ -533,31 +533,82 @@ pub(crate) struct Pressed<M> {
 /// Press the left button at `(x, y)` on `element`, laid out in at most `max`.
 pub(crate) fn press<M>(
     renderer: &iced::Renderer,
+    element: iced::Element<'_, M>,
+    max: iced::Size,
+    at: (f32, f32),
+) -> Pressed<M> {
+    let click = iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left));
+    send(renderer, element, max, &click, at)
+}
+
+/// A finger's `event` at `(x, y)`.
+pub(crate) fn finger(
+    event: fn(iced::touch::Finger, iced::Point) -> iced::touch::Event,
+    (x, y): (f32, f32),
+) -> iced::Event {
+    iced::Event::Touch(event(iced::touch::Finger(0), iced::Point::new(x, y)))
+}
+
+/// Hand `event` to `element`, laid out in at most `max`, with the pointer at
+/// `(x, y)` (a finger moves it too).
+pub(crate) fn send<M>(
+    renderer: &iced::Renderer,
     mut element: iced::Element<'_, M>,
     max: iced::Size,
+    event: &iced::Event,
     (x, y): (f32, f32),
 ) -> Pressed<M> {
-    use iced::{
-        advanced::{
-            Layout, Shell, Widget as _,
-            shell::{Bus, Waker},
-        },
-        mouse, window,
-    };
-    static HEADLESS: window::Headless = window::Headless;
+    use iced::advanced::{Layout, Widget as _};
     let mut tree = mount(renderer, &mut element, max);
+    let laid_out = Layout::new(tree.size);
+    answer(|shell| {
+        element.update(
+            &mut tree,
+            event,
+            laid_out,
+            iced::mouse::Cursor::Available(iced::Point::new(x, y)),
+            renderer,
+            shell,
+            &iced::Rectangle::with_size(max),
+        );
+    })
+}
+
+/// Hand `event` to the topmost overlay `element` shows (an open menu) in a
+/// `window`, with the pointer at `(x, y)`.
+pub(crate) fn send_to_overlay<M>(
+    renderer: &iced::Renderer,
+    mut element: iced::Element<'_, M>,
+    window: iced::Size,
+    event: &iced::Event,
+    (x, y): (f32, f32),
+) -> Pressed<M> {
+    use iced::advanced::{Layout, Widget as _};
+    let mut tree = mount(renderer, &mut element, window);
+    let laid_out = Layout::new(tree.size);
+    let mut overlays = element.overlay(
+        &mut tree,
+        laid_out,
+        renderer,
+        &iced::Rectangle::with_size(window),
+        iced::Vector::ZERO,
+        window,
+    );
+    let menu = overlays.last_mut().expect("an overlay").as_overlay_mut();
+    let cursor = iced::mouse::Cursor::Available(iced::Point::new(x, y));
+    answer(|shell| menu.update(event, cursor, renderer, shell))
+}
+
+/// What a widget sent through the shell `update` hands it.
+fn answer<M>(update: impl FnOnce(&mut iced::advanced::Shell<'_, M>)) -> Pressed<M> {
+    use iced::advanced::{
+        Shell,
+        shell::{Bus, Waker},
+    };
+    static HEADLESS: iced::window::Headless = iced::window::Headless;
     let mut bus = Bus::new();
     let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
-    let laid_out = Layout::new(tree.size);
-    element.update(
-        &mut tree,
-        &iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-        laid_out,
-        mouse::Cursor::Available(iced::Point::new(x, y)),
-        renderer,
-        &mut shell,
-        &iced::Rectangle::with_size(max),
-    );
+    update(&mut shell);
     let captured = shell.is_event_captured();
     Pressed {
         sent: bus.drain().map(|(message, _)| message).collect(),
