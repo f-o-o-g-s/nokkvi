@@ -1244,6 +1244,35 @@ async fn a_wheel_notch_after_a_seek_keeps_the_covers() {
     }
 }
 
+/// The step between the two lists keeps a cursor that shows on show.
+#[test]
+fn switching_between_the_lists_keeps_the_cursor_on_show() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut lost = Vec::new();
+    for (from, to) in [
+        (QueueLayout::List, QueueLayout::Albums),
+        (QueueLayout::Albums, QueueLayout::List),
+    ] {
+        for cursor in 30..60 {
+            let mut app = app_with(from);
+            page(&mut app, SlotListPageMessage::ScrollListBy(1600.0));
+            if !app.queue_page.common.slot_list.shows_item(cursor, TOTAL) {
+                continue;
+            }
+            page(
+                &mut app,
+                SlotListPageMessage::SetOffset(cursor, Modifiers::empty()),
+            );
+            app.settings.queue_layout = to;
+            app.resync_slot_counts();
+            if !app.queue_page.common.slot_list.shows_item(cursor, TOTAL) {
+                lost.push((to, cursor));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "out of sight: {lost:?}");
+}
+
 /// Ctrl+D takes no song that is wholly behind the held header, whatever the
 /// scale leaves of it in rounding.
 #[test]

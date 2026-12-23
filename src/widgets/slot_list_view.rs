@@ -221,6 +221,14 @@ impl SlotListView {
         if let Some((source, layout)) = layout {
             let layout = Arc::new(layout);
             if let Some(list) = &mut self.list {
+                // Other heights or headers push rows out at the edges: a
+                // cursor that showed stays on show, as through a resize.
+                let cursor = self.selected_offset.unwrap_or(self.viewport_offset);
+                let reshaped =
+                    (list.source.metrics, list.source.grouped) != (source.metrics, source.grouped);
+                if reshaped && list.reveal.is_none() && list.viewport.shows_song(cursor) {
+                    list.reveal = Some(ListReveal::Step(cursor));
+                }
                 list.viewport.set_layout(layout);
                 list.source = source;
             } else {
