@@ -3372,6 +3372,15 @@ impl CustomAudioEngine {
         self.stop_without_fade().await;
     }
 
+    /// [`Self::stop`], then let go of the track. `play()` starts whatever the
+    /// engine holds, so once the queue is empty a song left here would play
+    /// on over what is queued next.
+    pub async fn stop_and_unload(&mut self) {
+        self.stop().await;
+        self.set_source(String::new(), crate::audio::SourceKind::Track, None, None)
+            .await;
+    }
+
     /// Stop for a RADIO SWITCH (the UI radio-start paths: play station /
     /// cycle station). With "Fade Radio Switches" enabled and something
     /// audibly playing, runs the fixed `RADIO_SWITCH_FADE_MS` out-ramp and

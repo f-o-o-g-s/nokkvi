@@ -245,6 +245,10 @@ pub enum TrackTransitionPlan {
     Overtaken,
     /// Queue exhausted or no transition available — stop the engine.
     Stop,
+    /// Consume took the queue's last row with the song that ended: stop, and
+    /// let go of the song, or Play would bring it back over what is queued
+    /// next.
+    StopEmpty,
     /// The engine moved to the next track by itself and the queue has
     /// followed. Nothing to do: the transport stays as it is (a join that
     /// landed while paused stays paused).
@@ -753,13 +757,18 @@ impl QueueNavigator {
             // to a track the queue no longer holds next; both leave the
             // cursor where it was.
             self.queue_ran_out.fetch_add(1, Ordering::SeqCst);
+            let emptied = consume_effect.is_some() && queue_manager.is_queue_empty();
             drop(queue_manager);
             if let Some(effect) = consume_effect {
                 effect.apply_locked(engine).await;
             }
             reposition_effect.apply_locked(engine).await;
             debug!(" No next song available (queue empty or at end)");
-            return TrackTransitionPlan::Stop;
+            return if emptied {
+                TrackTransitionPlan::StopEmpty
+            } else {
+                TrackTransitionPlan::Stop
+            };
         }
 
         // Transition: peek (re-peek subsumes the previous defense against
@@ -848,6 +857,10 @@ impl QueueNavigator {
             TrackTransitionPlan::Overtaken => Ok(None),
             TrackTransitionPlan::Stop => {
                 engine.stop().await;
+                Ok(None)
+            }
+            TrackTransitionPlan::StopEmpty => {
+                engine.stop_and_unload().await;
                 Ok(None)
             }
             TrackTransitionPlan::Advanced { song, reason, lap } => {
@@ -998,11 +1011,16 @@ impl QueueNavigator {
                 // Skips can outrun Autoplay's fill: this end counts like a
                 // natural one, or nothing would play the batch on its way.
                 self.queue_ran_out.fetch_add(1, Ordering::SeqCst);
+                let emptied = queue_manager.is_queue_empty();
                 drop(queue_manager);
                 *self.current_song_id.lock().await = None;
                 consume_effect.apply_locked(engine).await;
                 reposition_effect.apply_locked(engine).await;
-                engine.stop().await;
+                if emptied {
+                    engine.stop_and_unload().await;
+                } else {
+                    engine.stop().await;
+                }
                 return Ok(NextOutcome::Drained);
             }
             drop(queue_manager);

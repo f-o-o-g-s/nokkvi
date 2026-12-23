@@ -1579,15 +1579,7 @@ impl PlaybackController {
         match plan {
             RemovalAftermath::NoCurrentChange => Ok(()),
             RemovalAftermath::StopEmpty => {
-                {
-                    let mut engine = self.audio_engine.lock().await;
-                    engine.stop().await;
-                    // `play()` resumes whatever source is loaded, so a removed
-                    // song left here would play on over what is queued next.
-                    engine
-                        .set_source(String::new(), crate::audio::SourceKind::Track, None, None)
-                        .await;
-                }
+                self.audio_engine.lock().await.stop_and_unload().await;
                 self.queue_navigator
                     .lock()
                     .await

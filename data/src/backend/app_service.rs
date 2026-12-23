@@ -2699,10 +2699,7 @@ impl AppService {
             if transport == RemovalTransport::StreamingRadio {
                 ClearQueueOutcome::StationKept
             } else {
-                engine.stop().await;
-                engine
-                    .set_source(String::new(), crate::audio::SourceKind::Track, None, None)
-                    .await;
+                engine.stop_and_unload().await;
                 ClearQueueOutcome::EngineStopped
             }
         };
@@ -4207,6 +4204,44 @@ mod tests {
             .iter()
             .filter(|r| r.path == "/rest/getSimilarSongs2")
             .count()
+    }
+
+    /// An album played out under Consume and queued again plays from its top:
+    /// the row that finished is gone, so the queue holds nothing the engine's
+    /// last song could stand for. A Next past the last song ends the same way.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_album_queued_again_after_consume_emptied_the_queue_starts_at_its_top() {
+        for skipped in [false, true] {
+            let (_server, app, db_path) = instant_mix_app("seed").await;
+            queue_of(&app, &["c"], Some(0)).await;
+            let _ = app.playback().toggle_consume().await;
+            app.audio_engine()
+                .lock()
+                .await
+                .load_track_with_rg("http://127.0.0.1:9/rest/stream?id=c&_=1", None, None, None)
+                .await;
+            if skipped {
+                let _ = app.playback().next().await;
+            } else {
+                app.playback().complete_track_for_test().await;
+            }
+            assert!(queue_song_ids(&app).await.is_empty(), "consumed");
+            assert_eq!(app.queue_ran_out_epoch(), 1, "Autoplay still resumes");
+            let songs: Vec<Song> = ["a", "b", "c"]
+                .iter()
+                .map(|id| Song::test_default(id, id))
+                .collect();
+            let effect = app.queue().add_songs(songs).await;
+            effect.apply_to(&app.audio_engine()).await;
+
+            let _ = app.playback().play().await;
+
+            let qm = app.queue().queue_manager();
+            let current = qm.lock().await.get_current_song().map(|song| song.id);
+            assert_eq!(current.as_deref(), Some("a"), "skipped: {skipped}");
+            drop(app);
+            let _ = std::fs::remove_file(&db_path);
+        }
     }
 
     /// The UI runs both verbs through `shell_task` (`Send + 'static`).
