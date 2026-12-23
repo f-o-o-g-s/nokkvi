@@ -105,6 +105,19 @@ impl Nokkvi {
         }
     }
 
+    /// Keep the first of the rows just dropped in sight. A list holds its
+    /// picture through an edit, so rows dropped on the gap at its edge would
+    /// land right behind it.
+    fn show_dropped_rows(&mut self, first: u64) {
+        let row = self
+            .filter_queue_songs()
+            .iter()
+            .position(|song| song.entry_id == first);
+        if let Some(row) = row {
+            self.queue_page.common.slot_list.show_item(row);
+        }
+    }
+
     /// The ticked rows' `entry_id`s and the anchor's, read against the rows
     /// the Queue shows before a reload replaces them. A plain click's one-row
     /// marker is no tick: `focused_queue_entry` carries that.
@@ -652,6 +665,7 @@ impl Nokkvi {
                         .common
                         .slot_list
                         .set_selected(insert_at, new_len);
+                    self.show_dropped_rows(source_entry_id);
 
                     self.shell_spawn("queue_move_item", move |shell| async move {
                         shell
@@ -722,8 +736,10 @@ impl Nokkvi {
                 // Optimistic local reorder: one pass that moves each row once.
                 // A list's cursor goes with its song, as a dragged album's does.
                 let focused = self.focused_list_entry();
+                let first = self.library.queue_songs[indices[0]].entry_id;
                 move_block_before(&mut self.library.queue_songs, &indices, raw_target);
                 self.refocus_queue_entry(focused);
+                self.show_dropped_rows(first);
 
                 self.shell_spawn("queue_move_batch", move |shell| async move {
                     shell

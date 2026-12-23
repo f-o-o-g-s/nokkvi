@@ -1014,6 +1014,65 @@ fn ctrl_d_after_a_drag_takes_the_dragged_song() {
     }
 }
 
+/// Songs dragged from out of sight to the gap at the window's edge, mid-list,
+/// show where the drop line was, and a drop in the middle scrolls nothing.
+#[test]
+fn songs_dropped_at_the_edge_of_the_window_show() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut hidden = Vec::new();
+    for layout in [QueueLayout::List, QueueLayout::Albums] {
+        for (down, block) in [(true, false), (true, true), (false, false), (false, true)] {
+            let case = format!("{layout:?}, down {down}, block {block}");
+            let mut app = app_with(layout);
+            let wheel = |app: &mut Nokkvi, pixels| {
+                page(app, SlotListPageMessage::ScrollListBy(pixels));
+            };
+            let drag = |app: &mut Nokkvi, event| {
+                let _ = app.update(Message::Queue(QueueMessage::DragReorder(event)));
+            };
+            wheel(&mut app, if down { 317.0 } else { 2017.0 });
+            let start = list(&app).viewport().visible_rows().start;
+            let index = (2..)
+                .find(|slot| {
+                    let row = list(&app).viewport().layout().rows()[start + slot];
+                    matches!(row, ListRow::Song(_))
+                })
+                .expect("a song's row");
+            let item = list(&app).viewport().layout().item_at_row(start + index);
+            let songs = if block {
+                item..item + 2
+            } else {
+                item..item + 1
+            };
+            let moved: Vec<u64> = order(&app)[songs.clone()].to_vec();
+            if block {
+                app.queue_page.common.slot_list.selected_indices = songs.collect();
+            }
+            drag(&mut app, DragEvent::Picked { index });
+            wheel(&mut app, if down { 1203.0 } else { -1203.0 });
+            let rows = list(&app).viewport().visible_rows();
+            let target_index = if down { rows.len() } else { 0 };
+            drag(
+                &mut app,
+                DragEvent::Dropped {
+                    index,
+                    target_index,
+                },
+            );
+            let at = order(&app).iter().position(|e| *e == moved[0]).expect("it");
+            assert_ne!(at, item, "{case}: it moved");
+            assert_eq!(order(&app)[at..at + moved.len()], moved, "{case}");
+            if !list(&app).viewport().shows_song(at) {
+                hidden.push(case.clone());
+            }
+            let after = scroll(&app);
+            app.resync_slot_counts();
+            assert_eq!(scroll(&app), after, "{case}: paid once");
+        }
+    }
+    assert!(hidden.is_empty(), "out of sight: {hidden:#?}");
+}
+
 /// A song wholly behind the header held at the top is out of sight too, and so
 /// is one below the bottom edge whose own header still shows.
 #[test]
