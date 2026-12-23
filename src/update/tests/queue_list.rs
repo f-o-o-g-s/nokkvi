@@ -596,7 +596,8 @@ async fn the_held_header_is_a_drop_target() {
     let view = list(&ui.app).viewport();
     let row = view.visible_rows().start + slot_index;
     let held = view.layout().metrics().header;
-    assert!(view.row_y(row) >= held && view.row_y(row - 1) < held + 1.0);
+    // Clear to the pixel: the scroll is whole pixels, the rows' heights not.
+    assert!(view.row_y(row) >= held - 0.5 && view.row_y(row - 1) < held - 0.5);
 }
 
 /// Dragging up onto the held header keeps the drag live, so the list scrolls.
@@ -701,7 +702,7 @@ async fn a_drop_on_the_held_header_lands_clear_of_it() {
         let first = view.visible_rows().start;
         let clear = view
             .visible_rows()
-            .find(|&row| view.row_y(row) >= header + 1.0)
+            .find(|&row| view.row_y(row) >= header)
             .expect("a row clear of the header");
         assert!(view.row_y(clear - 1) < header);
         clear - first
@@ -1214,6 +1215,42 @@ async fn shift_down_moves_the_same_song_in_the_backend() {
     let _ = app.handle_move_track(false);
     backend_follows(&app, &shell).await;
     let _ = std::fs::remove_file(db_path);
+}
+
+/// Rows exactly under the held header, where a key step puts them: a drag let
+/// go over the header and one from another pane name the same row.
+#[tokio::test]
+async fn a_drop_on_the_held_header_agrees_with_one_from_another_pane() {
+    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
+    let top = ui.top();
+    for row in [70, 53] {
+        let slots = &mut ui.app.queue_page.common.slot_list;
+        slots.step_offset(row, TOTAL);
+        ui.app.resync_slot_counts();
+    }
+    let (clear, header, song) = {
+        let view = list(&ui.app).viewport();
+        let m = view.layout().metrics();
+        let first = view.visible_rows().start;
+        let clear = view
+            .visible_rows()
+            .find(|&r| view.row_y(r) >= m.header)
+            .expect("clear");
+        assert_eq!(view.row_y(clear), m.header);
+        (clear - first, m.header, m.grouped_song)
+    };
+    ui.move_to(top + 10.0);
+    assert_eq!(ui.hovered().expect("hover").slot_index(), clear);
+    let from = top + header + song * 4.5;
+    ui.press(from);
+    ui.move_to(from - 30.0);
+    ui.move_to(top + header / 2.0);
+    let sent = ui.release(top + header / 2.0);
+    let target = format!("target_index: {clear} ");
+    assert!(
+        sent.iter().any(|m| m.contains(&target)),
+        "{clear}: {sent:?}"
+    );
 }
 
 /// The rows a scrollbar drag stops on get their covers, also when a wheel

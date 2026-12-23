@@ -118,6 +118,8 @@ pub(crate) struct DragColumn<'a, Message, Theme = iced::Theme, Renderer = iced::
     first_y: Option<f32>,
     /// `Some(y)`: the first child is held there. See [`Self::held`].
     held_y: Option<f32>,
+    /// Where a drag let go over the held child lands.
+    held_drop_slot: usize,
 }
 
 /// The slot index [`DragEvent::Picked`] gives for the child held over the rows
@@ -152,6 +154,7 @@ where
             on_drag: None,
             first_y: None,
             held_y: None,
+            held_drop_slot: 0,
         }
     }
 
@@ -195,10 +198,18 @@ where
     /// them: an album's header while its songs scroll beneath. It takes the
     /// pointer ahead of the rows under it, and a drag that starts on it picks
     /// [`HELD_SLOT`]. Pushed before the rows, so it keeps its place in the
-    /// widget tree however many of them show.
-    pub(crate) fn held(mut self, child: Element<'a, Message, Theme, Renderer>, y: f32) -> Self {
+    /// widget tree however many of them show. `drop_slot` is where a drag let
+    /// go over it lands: the first row clear of it, since the gap above a row
+    /// it half covers is behind it.
+    pub(crate) fn held(
+        mut self,
+        child: Element<'a, Message, Theme, Renderer>,
+        y: f32,
+        drop_slot: usize,
+    ) -> Self {
         self.children.insert(0, child);
         self.held_y = Some(y);
+        self.held_drop_slot = drop_slot;
         self
     }
 
@@ -262,18 +273,11 @@ where
             return rows;
         }
 
-        // Over the held child, the first row clear of it: the gap above a row
-        // it half covers is behind it.
-        let held_bottom = self
+        if self
             .held_bounds(layout, children)
-            .map(|held| held.y + held.height)
-            .filter(|bottom| cursor_y < *bottom);
-        if let Some(held_bottom) = held_bottom {
-            return layout
-                .iter(children)
-                .skip(self.lead())
-                .position(|(row, _)| row.bounds().y >= held_bottom)
-                .unwrap_or(rows);
+            .is_some_and(|held| cursor_y < held.y + held.height)
+        {
+            return self.held_drop_slot;
         }
 
         for (i, (child_layout, _)) in layout.iter(children).skip(self.lead()).enumerate() {

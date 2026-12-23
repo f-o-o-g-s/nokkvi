@@ -152,7 +152,7 @@ pub(crate) fn list_view_with_drag<'a, T, Message: Clone + 'a>(
     }
 
     // Always held, if only as nothing: the rows keep their places after it.
-    let (held, held_y): (Element<'a, Message>, f32) = match sticky {
+    let (held, held_y, drop_slot): (Element<'a, Message>, f32, usize) = match sticky {
         Some(sticky) => {
             let chrome = RowChrome::new(config, metrics.header);
             let head = header(sticky.group, &layout.groups()[sticky.group], chrome);
@@ -176,9 +176,10 @@ pub(crate) fn list_view_with_drag<'a, T, Message: Clone + 'a>(
                     ..Default::default()
                 })
                 .boxed();
-            // A song dropped here from another pane lands ahead of the first
-            // row clear of it, as a drag within the list does.
-            let bottom = sticky.y + metrics.header;
+            // A song dropped here, from the list or from another pane, lands
+            // ahead of the first row clear of it. A row a key step put right
+            // under it can miss its edge by a rounding remainder.
+            let bottom = sticky.y + metrics.header - metrics.pixel / 2.0;
             let below = visible
                 .clone()
                 .find(|&row| view.row_y(row) >= bottom)
@@ -198,16 +199,16 @@ pub(crate) fn list_view_with_drag<'a, T, Message: Clone + 'a>(
                 }
             };
             let head = interactive_slot(head, chrome, None, false, Some((&on_hover, hovered)));
-            (head, sticky.y)
+            (head, sticky.y, slot_index)
         }
-        None => (Space::new().boxed(), 0.0),
+        None => (Space::new().boxed(), 0.0, 0),
     };
     let rows = DragColumn::from_vec(children)
         .width(Length::Fill)
         .height(Length::Fill)
         .on_drag(on_drag_event)
         .scrolled(view.row_y(visible.start))
-        .held(held, held_y);
+        .held(held, held_y, drop_slot);
 
     // Always a stack: a root that changed would drop the column's drag
     // (`slot_list_view_with_drag`).
