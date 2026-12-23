@@ -625,6 +625,7 @@ mod tests {
             vec![
                 "general.nav_layout",
                 "general.nav_one_strip",
+                "general.nav_view_button",
                 "general.nav_display_mode",
                 "__toggle_nav_tabs",
                 "__toggle_nav_buttons",

@@ -193,6 +193,8 @@ pub struct TomlSettings {
     pub lock_pane_sizes: bool,
     /// Whether the top bar and a list's Compact toolbar share one line.
     pub nav_one_strip: bool,
+    /// Whether that line shows one view button with a menu in place of the tabs.
+    pub nav_view_button: bool,
     /// Whether the app menu button sits at the navigation's end.
     pub nav_menu_at_end: bool,
     pub horizontal_volume: bool,
@@ -538,6 +540,7 @@ impl Default for TomlSettings {
             layout_rules: Vec::new(),
             lock_pane_sizes: false,
             nav_one_strip: true,
+            nav_view_button: false,
             nav_menu_at_end: false,
             horizontal_volume: false,
             autohide_toolbar: false,

@@ -335,6 +335,18 @@ keyword_table! {
             "top bar",
             "save space",
         ],
+        "general.nav_view_button" => &[
+            "one button",
+            "one tab",
+            "view menu",
+            "view picker",
+            "dropdown",
+            "hide tabs",
+            "fewer tabs",
+            "collapse tabs",
+            "one strip",
+            "less clutter",
+        ],
         "general.nav_menu_at_end" => &[
             "hamburger",
             "menu position",

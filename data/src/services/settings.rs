@@ -1042,6 +1042,11 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_nav_view_button(&mut self, enabled: bool) -> Result<()> {
+        self.settings.player.nav_view_button = enabled;
+        self.save()
+    }
+
     pub fn set_nav_menu_at_end(&mut self, at_end: bool) -> Result<()> {
         self.settings.player.nav_menu_at_end = at_end;
         self.save()
@@ -2035,6 +2040,7 @@ mod sentinel_roundtrip_tests {
             layout_rules: vec!["w<=900: Desk".to_string()], // default empty
             lock_pane_sizes: true,                  // default false
             nav_one_strip: false,                   // default true
+            nav_view_button: true,                  // default false
             nav_menu_at_end: true,                  // default false
 
             // Playback / crossfade

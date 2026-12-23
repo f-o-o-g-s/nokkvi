@@ -218,6 +218,11 @@ crate::player_settings_schema! {
     /// and the Compact toolbar only.
     #[serde(default = "default_true")]
     same nav_one_strip: bool = true,
+    /// Whether One Strip's line shows one button, the current view's, with a
+    /// menu of the others in place of the tabs (Single View Button; default:
+    /// false). It acts only where the line is drawn.
+    #[serde(default)]
+    same nav_view_button: bool = false,
     /// Whether the app menu button sits at the END of the navigation (the
     /// top bar's right, the sidebar's bottom) instead of its start.
     #[serde(default)]

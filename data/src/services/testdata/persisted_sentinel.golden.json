@@ -58,6 +58,7 @@
   ],
   "lock_pane_sizes": true,
   "nav_one_strip": false,
+  "nav_view_button": true,
   "nav_menu_at_end": true,
   "crossfade_enabled": true,
   "lyrics_enabled": true,

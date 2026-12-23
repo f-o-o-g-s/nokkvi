@@ -78,6 +78,7 @@ impl Nokkvi {
             layout_holds_card: self.layout.holds_card(),
             lock_pane_sizes: self.settings.lock_pane_sizes,
             nav_one_strip: self.settings.nav_one_strip,
+            nav_view_button: self.settings.nav_view_button,
             nav_menu_at_end: self.settings.nav_menu_at_end,
             scrollbar_visibility: crate::theme::scrollbar_visibility().as_label().into(),
             queue_layout: self.settings.queue_layout.as_label().into(),

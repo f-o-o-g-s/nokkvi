@@ -1,8 +1,8 @@
 //! Interface tab setting entries — navigation, lists, player bar, font, and
 //! metadata strip.
 //!
-//! 32 rows come from `define_settings!` via `build_interface_tab_settings_items`
-//! (5 Navigation, One Strip among them + 8 Slot List + 3 Player Bar + 2 Font & Icons (`ui_scale`
+//! 33 rows come from `define_settings!` via `build_interface_tab_settings_items`
+//! (6 Navigation, One Strip and Single View Button among them + 8 Slot List + 3 Player Bar + 2 Font & Icons (`ui_scale`
 //! slider, `icon_set`) +
 //! 5 Metadata Strip + 6 Artwork Column: mode dropdown, `artwork_cover`
 //! dropdown, `cover_pane_fit` dropdown, `cover_extend_edges` toggle,
@@ -432,8 +432,10 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
 
     // One Strip puts the top bar and the Compact toolbar on one line, so its
     // row shows only while both are in use, right after the navigation's. Taken
-    // unconditionally and pushed conditionally (`MacroRows::finish`).
+    // unconditionally and pushed conditionally (`MacroRows::finish`). Single
+    // View Button is about that line's tabs: its row follows while it is on.
     let one_strip_row = macro_rows.take("general.nav_one_strip");
+    let view_button_row = macro_rows.take("general.nav_view_button");
     if NavLayout::from_label(data.nav_layout.as_ref()) == NavLayout::Top
         && ToolbarStyle::from_label(data.toolbar_style.as_ref()) == ToolbarStyle::Compact
     {
@@ -443,7 +445,11 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
                 |e| matches!(e, SettingsEntry::Item(it) if it.key.as_ref() == "general.nav_layout"),
             )
             .map_or(items.len(), |pos| pos + 1);
-        items.insert(insert_at, one_strip_row);
+        let rows = [
+            Some(one_strip_row),
+            data.nav_one_strip.then_some(view_button_row),
+        ];
+        items.splice(insert_at..insert_at, rows.into_iter().flatten());
     }
 
     // Stretched-only knob: image fit applies only when the column is
@@ -945,6 +951,7 @@ mod tests {
         let both = rows("Top", "Compact");
         let nav = key_pos(&both, "general.nav_layout").expect("the layout's row");
         assert_eq!(key_pos(&both, "general.nav_one_strip"), Some(nav + 1));
+        assert_eq!(key_pos(&both, "general.nav_view_button"), Some(nav + 2));
         for (nav, toolbar) in [("Top", "Full"), ("Side", "Compact"), ("None", "Compact")] {
             let items = rows(nav, toolbar);
             assert_eq!(
@@ -952,6 +959,28 @@ mod tests {
                 None,
                 "{nav} {toolbar}"
             );
+            assert_eq!(
+                key_pos(&items, "general.nav_view_button"),
+                None,
+                "{nav} {toolbar}"
+            );
+        }
+    }
+
+    /// Single View Button is about One Strip's line: with One Strip off its
+    /// row goes and One Strip's stays.
+    #[test]
+    fn the_single_view_button_shows_only_with_one_strip_on() {
+        for (on, shows) in [(true, true), (false, false)] {
+            let items = build_interface_items(&InterfaceSettingsData {
+                nav_layout: "Top".into(),
+                toolbar_style: "Compact".into(),
+                nav_one_strip: on,
+                nav_view_button: true,
+                ..Default::default()
+            });
+            assert!(key_pos(&items, "general.nav_one_strip").is_some());
+            assert_eq!(key_pos(&items, "general.nav_view_button").is_some(), shows);
         }
     }
 

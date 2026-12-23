@@ -164,6 +164,8 @@ pub struct InterfaceSettingsData {
     pub lock_pane_sizes: bool,
     /// One Strip toggle.
     pub nav_one_strip: bool,
+    /// Single View Button toggle.
+    pub nav_view_button: bool,
     /// App Menu Button at End toggle.
     pub nav_menu_at_end: bool,
     /// Scrollbar visibility label (On hover / Always / Hidden).
@@ -249,6 +251,7 @@ impl InterfaceSettingsData {
             layout_holds_card: false,
             lock_pane_sizes: live.lock_pane_sizes,
             nav_one_strip: live.nav_one_strip,
+            nav_view_button: live.nav_view_button,
             nav_menu_at_end: live.nav_menu_at_end,
             scrollbar_visibility: live.scrollbar_visibility.as_label().into(),
             queue_layout: live.queue_layout.as_label().into(),
@@ -318,6 +321,7 @@ impl Default for InterfaceSettingsData {
             layout_holds_card: false,
             lock_pane_sizes: false,
             nav_one_strip: true,
+            nav_view_button: false,
             nav_menu_at_end: false,
             scrollbar_visibility: Cow::Borrowed("test-default"),
             queue_layout: Cow::Borrowed("test-default"),

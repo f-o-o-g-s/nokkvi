@@ -305,3 +305,31 @@ fn one_strip_is_found_by_what_it_joins() {
         );
     }
 }
+
+#[test]
+fn the_single_view_button_is_found_by_what_it_does() {
+    let data = view_data(
+        InterfaceSettingsData {
+            toolbar_style: "Compact".into(),
+            ..Default::default()
+        },
+        PlaybackSettingsData::default(),
+    );
+    for query in [
+        "single view",
+        "one button",
+        "dropdown",
+        "hide tabs",
+        "clutter",
+    ] {
+        assert!(
+            SettingsPage::search_all_entries(&data, query)
+                .iter()
+                .any(|entry| matches!(
+                    entry,
+                    SettingsEntry::Item(item) if item.key.as_ref() == "general.nav_view_button"
+                )),
+            "{query:?}"
+        );
+    }
+}

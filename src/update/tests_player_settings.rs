@@ -296,6 +296,7 @@ fn every_interface_field_is_applied_on_settings_load() {
         player_bar_over_cover_auto_hide: !shipped.player_bar_over_cover_auto_hide,
         lock_pane_sizes: !shipped.lock_pane_sizes,
         nav_one_strip: !shipped.nav_one_strip,
+        nav_view_button: !shipped.nav_view_button,
         nav_menu_at_end: !shipped.nav_menu_at_end,
         scrollbar_visibility: ScrollbarVisibility::Hidden,
         queue_layout: nokkvi_data::types::player_settings::QueueLayout::Albums,

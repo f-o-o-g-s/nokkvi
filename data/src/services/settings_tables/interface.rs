@@ -87,6 +87,24 @@ define_settings! {
                 read_field: |d| d.nav_one_strip,
             },
         },
+        NavViewButton {
+            key: "general.nav_view_button",
+            value_type: Bool,
+            setter: |mgr, v: bool| mgr.set_nav_view_button(v),
+            toml_apply: |ts, p| p.nav_view_button = ts.nav_view_button,
+            read: |src, out| out.nav_view_button = src.nav_view_button,
+            write: |ps, ts| ts.nav_view_button = ps.nav_view_button,
+            ui_meta: {
+                label: "Single View Button",
+                category: "Navigation",
+                subtitle: Some(
+                    "On: One Strip shows one button with the current view's name in place of the \
+                     tabs. Click it for a menu of the views; more of the toolbar's buttons fit \
+                     beside it. Off: a tab for every view.",
+                ),
+                read_field: |d| d.nav_view_button,
+            },
+        },
         NavDisplayModeSetting {
             key: "general.nav_display_mode",
             value_type: Enum,
@@ -1068,6 +1086,7 @@ mod tests {
             layout_holds_card: false,
             lock_pane_sizes: false,
             nav_one_strip: true,
+            nav_view_button: false,
             nav_menu_at_end: false,
             scrollbar_visibility: "Always".into(),
             queue_layout: "Slots".into(),
@@ -1099,7 +1118,8 @@ mod tests {
         }
     }
 
-    /// 40 entries get ui_meta — 7 Layout + 1 Navigation (menu at the end) +
+    /// 44 entries get ui_meta — 7 Layout + 3 Navigation (One Strip, Single View
+    /// Button, menu at the end) +
     /// 6 Slot List (toolbar style + autohide toggle + collapsed-appearance +
     /// hidden-height + grip + scrollbar visibility) + 1 Views + 1 Appearance
     /// (icon set) + 10 Player Bar (the bar's style, Over the Cover, its style,
@@ -1112,10 +1132,10 @@ mod tests {
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_forty_three_rows() {
+    fn build_interface_tab_settings_items_emits_forty_four_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 43);
+        assert_eq!(entries.len(), 44);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1394,6 +1414,7 @@ mod tests {
         let keys: Vec<&str> = TAB_INTERFACE_SETTINGS.iter().map(|d| d.key).collect();
         assert!(keys.contains(&"general.nav_layout"));
         assert!(keys.contains(&"general.nav_one_strip"));
+        assert!(keys.contains(&"general.nav_view_button"));
         assert!(keys.contains(&"general.strip_separator"));
         assert!(keys.contains(&"general.playlists_artwork_overlay"));
         assert!(keys.contains(&"general.artwork_auto_max_pct"));
@@ -1428,7 +1449,7 @@ mod tests {
         assert!(keys.contains(&"general.player_bar_card_rating"));
         assert!(keys.contains(&"general.player_bar_over_cover_auto_hide"));
         assert!(keys.contains(&"general.ui_scale"));
-        assert_eq!(keys.len(), 55);
+        assert_eq!(keys.len(), 56);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated
@@ -1743,6 +1764,39 @@ mod tests {
         let mut back = TomlSettings::default();
         write_interface_tab_toml(&live, &mut back);
         assert!(!back.nav_one_strip, "off writes back off");
+    }
+
+    /// Single View Button ships off: One Strip keeps its tabs until the user
+    /// asks for the one button. An on survives the round trip.
+    #[test]
+    fn the_single_view_button_ships_off() {
+        let (mut mgr, _tmp) = make_test_manager();
+        assert!(
+            !mgr.get_player_settings().nav_view_button,
+            "a fresh install"
+        );
+        assert!(!PersistedPlayerSettings::default().nav_view_button);
+        let absent: TomlSettings = toml::from_str("").expect("parse an empty [settings]");
+        assert!(!absent.nav_view_button, "absent from config.toml, off");
+        assert!(!InterfaceSettingsData::default().nav_view_button);
+
+        let result = dispatch_interface_tab_setting(
+            "general.nav_view_button",
+            SettingValue::Bool(true),
+            &mut mgr,
+        );
+        assert!(matches!(result, Some(Ok(_))), "dispatch claimed it");
+        let live = mgr.get_player_settings();
+        assert!(live.nav_view_button);
+
+        let ts: TomlSettings =
+            toml::from_str("nav_view_button = true\n").expect("parse [settings]");
+        let mut p = PersistedPlayerSettings::default();
+        apply_toml_interface_tab(&ts, &mut p);
+        assert!(p.nav_view_button, "a config that says true turns it on");
+        let mut back = TomlSettings::default();
+        write_interface_tab_toml(&live, &mut back);
+        assert!(back.nav_view_button, "on writes back on");
     }
 
     /// The Compact toolbar ships as the default: the one-line strip that never
