@@ -537,15 +537,23 @@ impl Nokkvi {
                 shown_at = self.queue_search_positions();
             }
             QueueAction::GroupAlbums => {
-                if self.group_queue_albums() {
-                    self.toast_info("Songs grouped by album");
-                } else {
-                    self.toast_info("Albums are already grouped");
-                }
+                let moved = self.group_queue_albums();
+                let said = match (moved, self.playing_song_splits_an_album()) {
+                    (true, false) => "Songs grouped by album",
+                    (true, true) => {
+                        "Songs grouped by album. An album on both sides of the playing song stays in two parts."
+                    }
+                    (false, false) => "Albums are already grouped",
+                    (false, true) => {
+                        "Nothing to group: an album on both sides of the playing song stays in two parts."
+                    }
+                };
+                self.toast_info(said);
                 shown_at = self.queue_search_positions();
             }
             QueueAction::RestoreOrder => {
                 self.restore_queue_order();
+                self.toast_info("Queue order restored");
                 shown_at = self.queue_search_positions();
             }
             QueueAction::SearchChanged(_query) => {
@@ -1255,6 +1263,16 @@ impl Nokkvi {
         self.keep_queue_order(before);
         self.arrange_queue(order);
         true
+    }
+
+    /// Whether an album still lies in two parts once grouped: its songs from
+    /// above the playing one stay above, or grouping would have songs still to
+    /// come skipped ([`Self::grouped_queue_order`]).
+    fn playing_song_splits_an_album(&self) -> bool {
+        let mut done = HashSet::new();
+        let rows = &self.library.queue_songs;
+        rows.chunk_by(|a, b| a.album_id == b.album_id)
+            .any(|run| !run[0].album_id.is_empty() && !done.insert(run[0].album_id.as_str()))
     }
 
     /// Albums has few headers to show while albums lie scattered: say where

@@ -1499,16 +1499,27 @@ fn group_albums_and_restore_order() {
         let _ = app.update(Message::Queue(message));
     };
     let mut app = scattered(QueueLayout::Albums);
+    let said = |app: &Nokkvi| app.toast.current().expect("a toast").message.clone();
     let before = order(&app);
     send(&mut app, QueueMessage::GroupAlbums);
     assert_eq!(order(&app), [1000, 1002, 1005, 1001, 1004, 1003]);
+    assert_eq!(said(&app), "Songs grouped by album");
+    send(&mut app, QueueMessage::GroupAlbums);
+    assert_eq!(said(&app), "Albums are already grouped");
     send(&mut app, QueueMessage::RestoreOrder);
     assert_eq!(order(&app), before);
+    assert_eq!(said(&app), "Queue order restored");
 
     // Song 1001 plays: what is to come stays below it.
     play(&mut app, 1);
     send(&mut app, QueueMessage::GroupAlbums);
     assert_eq!(order(&app), [1000, 1001, 1004, 1002, 1005, 1003]);
+    // Album a stays on both sides of it, and the toast says why.
+    for start in ["Songs grouped by album. ", "Nothing to group: "] {
+        assert!(said(&app).starts_with(start), "{}", said(&app));
+        assert!(said(&app).ends_with("stays in two parts."));
+        send(&mut app, QueueMessage::GroupAlbums);
+    }
     play(&mut app, 2);
     // Grouping again keeps the first order.
     send(&mut app, QueueMessage::GroupAlbums);
