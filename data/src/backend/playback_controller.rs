@@ -470,24 +470,23 @@ impl PlaybackController {
 
     /// The row a Play starts once the queue has ended: the engine still holds
     /// the last song, but the queue names no row, so starting the engine alone
-    /// played it as "Not Playing" and stopped after it. The held song's last
-    /// row, or the first row when that song has left the queue. `None` while a
-    /// row is current, the engine is not stopped, or it holds no queue song.
+    /// played it as "Not Playing" and stopped after it. The row that ended, or
+    /// the first row when that one has left the queue (Consume took it): a copy
+    /// of its song queued since is another play. `None` while a row is current,
+    /// the engine is not stopped, or it holds no queue song.
     async fn row_after_the_end(&self, audio: &CustomAudioEngine) -> Option<u64> {
         if audio.playing() || audio.state() != crate::audio::engine::PlaybackState::Stopped {
             return None;
         }
-        let held = crate::services::playback::StreamSession::song_id_of(audio.source())?;
+        crate::services::playback::StreamSession::song_id_of(audio.source())?;
         let queue_manager = self.queue_service.queue_manager();
         let queue_manager = queue_manager.lock().await;
         if queue_manager.current_index().is_some() {
             return None;
         }
-        let rows = queue_manager.rows();
-        rows.iter()
-            .rfind(|row| row.song_id == held)
-            .or_else(|| rows.first())
-            .map(|row| row.entry_id)
+        queue_manager
+            .ended_row()
+            .or_else(|| queue_manager.entry_id_at(0))
     }
 
     /// `play()` on an engine that holds a source. From stopped (after Stop,

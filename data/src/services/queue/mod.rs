@@ -88,6 +88,9 @@ pub struct QueueManager {
     /// queue replace, a reload). An id whose row was removed since stays
     /// behind harmlessly: `entry_id`s are never reused within a session.
     pub(crate) autoplay_entries: HashSet<u64>,
+    /// The row that was playing when the queue last ran out
+    /// ([`Self::run_out`]).
+    ended_row: Option<u64>,
     /// What the queue holds that storage doesn't yet, for the writer
     /// ([`saver`]).
     pub(crate) unsaved: Unsaved,
@@ -267,6 +270,7 @@ impl QueueManager {
             max_history_size: 100,
             next_entry_id,
             autoplay_entries: HashSet::new(),
+            ended_row: None,
             unsaved: Unsaved::Nothing,
             save_wake: std::sync::Arc::default(),
         };
@@ -291,6 +295,7 @@ impl QueueManager {
         self.pool = pool;
         self.playback_history.clear();
         self.autoplay_entries.clear();
+        self.ended_row = None;
         // What was unsaved belonged to the queue the claim replaced (the
         // claim flushed it first).
         self.unsaved = Unsaved::Nothing;
@@ -1095,6 +1100,19 @@ impl QueueManager {
         let mut tx = self.write();
         tx.set_cursor_to_row(index);
         tx.commit_no_save()
+    }
+
+    /// The queue ended with `ended`: no row is current. The row is kept for the
+    /// next Play ([`Self::ended_row`]), named before Consume takes it.
+    pub fn run_out(&mut self, ended: Option<u64>) -> NextTrackResetEffect {
+        self.ended_row = ended;
+        self.reposition_to_index(None)
+    }
+
+    /// The row the queue last ended with, while the queue still holds it.
+    pub fn ended_row(&self) -> Option<u64> {
+        self.ended_row
+            .filter(|&entry_id| self.index_of_entry(entry_id).is_some())
     }
 
     /// "Play from here" that begins a NEW playback session: reposition onto

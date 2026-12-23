@@ -4232,6 +4232,43 @@ mod tests {
         }
     }
 
+    /// Consume took the song that ended, and older rows are left: a copy of it
+    /// queued later is not what Play starts.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_song_consume_took_does_not_pick_its_later_copy() {
+        for skipped in [false, true] {
+            let (_server, app, db_path) = instant_mix_app("seed").await;
+            queue_of(&app, &["x", "y", "c"], Some(2)).await;
+            let _ = app.playback().toggle_consume().await;
+            app.audio_engine()
+                .lock()
+                .await
+                .load_track_with_rg("http://127.0.0.1:9/rest/stream?id=c&_=1", None, None, None)
+                .await;
+            if skipped {
+                let _ = app.playback().next().await;
+            } else {
+                app.playback().complete_track_for_test().await;
+            }
+            assert_eq!(queue_song_ids(&app).await, ["x", "y"]);
+            let songs: Vec<Song> = ["a", "b", "c"]
+                .iter()
+                .map(|id| Song::test_default(id, id))
+                .collect();
+            app.queue()
+                .add_songs(songs)
+                .await
+                .apply_to(&app.audio_engine())
+                .await;
+            let _ = app.playback().play().await;
+            let qm = app.queue().queue_manager();
+            let current = qm.lock().await.get_current_song().map(|song| song.id);
+            assert_ne!(current.as_deref(), Some("c"), "skipped: {skipped}");
+            drop(app);
+            let _ = std::fs::remove_file(&db_path);
+        }
+    }
+
     /// The UI runs both verbs through `shell_task` (`Send + 'static`).
     #[tokio::test]
     async fn autoplay_verbs_spawn() {

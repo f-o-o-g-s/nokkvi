@@ -245,10 +245,6 @@ pub enum TrackTransitionPlan {
     Overtaken,
     /// Queue exhausted or no transition available — stop the engine.
     Stop,
-    /// Consume took the queue's last row with the song that ended: stop, and
-    /// let go of the song, or Play would bring it back over what is queued
-    /// next.
-    StopEmpty,
     /// The engine moved to the next track by itself and the queue has
     /// followed. Nothing to do: the transport stays as it is (a join that
     /// landed while paused stays paused).
@@ -740,6 +736,9 @@ impl QueueNavigator {
             // engine lock is already held, so discharge in-line via
             // `apply_locked` before releasing the queue lock.
             let prev_id = self.current_song_id.lock().await.clone();
+            let ended = queue_manager
+                .current_index()
+                .and_then(|idx| queue_manager.entry_id_at(idx));
             let consume_effect = if let Some(ref pid) = prev_id
                 && let Some(idx) = queue_manager.current_index()
             {
@@ -748,7 +747,7 @@ impl QueueNavigator {
                 None
             };
             *self.current_song_id.lock().await = None;
-            let reposition_effect = queue_manager.reposition_to_index(None);
+            let reposition_effect = queue_manager.run_out(ended);
             queue_manager.mark_unsaved(crate::services::queue::saver::Unsaved::All);
             // The natural queue end, counted under the queue lock so a
             // reader holding that lock sees the count and the cleared
@@ -757,18 +756,13 @@ impl QueueNavigator {
             // to a track the queue no longer holds next; both leave the
             // cursor where it was.
             self.queue_ran_out.fetch_add(1, Ordering::SeqCst);
-            let emptied = consume_effect.is_some() && queue_manager.is_queue_empty();
             drop(queue_manager);
             if let Some(effect) = consume_effect {
                 effect.apply_locked(engine).await;
             }
             reposition_effect.apply_locked(engine).await;
             debug!(" No next song available (queue empty or at end)");
-            return if emptied {
-                TrackTransitionPlan::StopEmpty
-            } else {
-                TrackTransitionPlan::Stop
-            };
+            return TrackTransitionPlan::Stop;
         }
 
         // Transition: peek (re-peek subsumes the previous defense against
@@ -857,10 +851,6 @@ impl QueueNavigator {
             TrackTransitionPlan::Overtaken => Ok(None),
             TrackTransitionPlan::Stop => {
                 engine.stop().await;
-                Ok(None)
-            }
-            TrackTransitionPlan::StopEmpty => {
-                engine.stop_and_unload().await;
                 Ok(None)
             }
             TrackTransitionPlan::Advanced { song, reason, lap } => {
@@ -1007,20 +997,15 @@ impl QueueNavigator {
             // here, so the entry_id resolves against the live queue.
             if let Some(eid) = consume_entry {
                 let consume_effect = queue_manager.remove_entry_by_id(eid);
-                let reposition_effect = queue_manager.reposition_to_index(None);
+                let reposition_effect = queue_manager.run_out(Some(eid));
                 // Skips can outrun Autoplay's fill: this end counts like a
                 // natural one, or nothing would play the batch on its way.
                 self.queue_ran_out.fetch_add(1, Ordering::SeqCst);
-                let emptied = queue_manager.is_queue_empty();
                 drop(queue_manager);
                 *self.current_song_id.lock().await = None;
                 consume_effect.apply_locked(engine).await;
                 reposition_effect.apply_locked(engine).await;
-                if emptied {
-                    engine.stop_and_unload().await;
-                } else {
-                    engine.stop().await;
-                }
+                engine.stop().await;
                 return Ok(NextOutcome::Drained);
             }
             drop(queue_manager);
