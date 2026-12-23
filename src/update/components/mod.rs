@@ -662,7 +662,19 @@ impl Nokkvi {
         Fut: std::future::Future<Output = anyhow::Result<T>> + Send,
         T: Send + 'static,
     {
-        self.shell_task(action_fn, move |result| match result {
+        self.shell_task(action_fn, move |result| {
+            Self::labeled_queue_message(result, success_label, error_ctx)
+        })
+    }
+
+    /// What [`Self::shell_labeled_queue_task`] answers: the success toast with
+    /// a queue load after it, or the failure's.
+    fn labeled_queue_message<T>(
+        result: anyhow::Result<T>,
+        success_label: impl FnOnce(T) -> String,
+        error_ctx: &'static str,
+    ) -> Message {
+        match result {
             Ok(value) => {
                 let success_label = success_label(value);
                 info!(" {}", success_label);
@@ -686,7 +698,25 @@ impl Nokkvi {
                     ),
                 ))
             }
-        })
+        }
+    }
+
+    /// The answer of songs dropped into the queue at `at` from another pane.
+    pub(crate) fn queue_insert_message(
+        result: anyhow::Result<usize>,
+        at: usize,
+        success_label: impl FnOnce(usize) -> String,
+    ) -> Message {
+        let nothing = !matches!(result, Ok(count) if count > 0);
+        let answer = Self::labeled_queue_message(result, success_label, "insert into the queue");
+        if nothing {
+            Message::QueueLoader(crate::app_message::QueueLoaderMessage::DropBroughtNothing {
+                at,
+                then: Box::new(answer),
+            })
+        } else {
+            answer
+        }
     }
 
     /// Execute a radio API mutation, showing a success toast and reloading
@@ -2060,6 +2090,7 @@ impl Nokkvi {
         // The next queue numbers its rows from 0 again.
         self.queue_page.order_before_sort = None;
         self.queue_page.follow_hold = None;
+        self.queue_page.dropped_at = None;
         // Artwork caches are session-bound: server-A's cover bytes must not be
         // served for server-B's album IDs if the IDs happen to overlap after
         // re-login. Default rebuilds the LRUs at their declared capacities.

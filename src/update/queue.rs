@@ -175,6 +175,9 @@ impl Nokkvi {
                 // Another queue came in, over the one that was here.
                 let replaced =
                     !old.is_empty() && !songs.iter().any(|song| old.contains(&song.entry_id));
+                if replaced {
+                    self.queue_page.dropped_at = None;
+                }
                 // The songs dropped from another pane, once here.
                 let dropped: HashSet<u64> = songs
                     .iter()
@@ -1457,6 +1460,13 @@ impl Nokkvi {
                 self.handle_queue_duplicates_removed(dropped)
             }
             QueueLoaderMessage::Cleared(outcome) => self.handle_queue_cleared(outcome),
+            QueueLoaderMessage::DropBroughtNothing { at, then } => {
+                // A later drop may be waiting for its own songs.
+                if self.queue_page.dropped_at == Some(at) {
+                    self.queue_page.dropped_at = None;
+                }
+                Task::done(*then)
+            }
         }
     }
 }

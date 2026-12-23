@@ -2402,3 +2402,51 @@ fn a_removal_keeps_the_cursor_from_auto_follow() {
         }
     }
 }
+
+/// A drop from another pane that brings no song (it failed, or resolved to
+/// none) leaves nothing for a later load to scroll to: songs added at that
+/// place, or another queue. Nor does one whose queue was replaced meanwhile.
+#[tokio::test]
+async fn a_drop_that_brings_nothing_is_forgotten() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let other = || {
+        let mut songs = rows();
+        for song in &mut songs {
+            song.entry_id += 5000;
+        }
+        songs
+    };
+    let drop_songs = |app: &mut Nokkvi| {
+        app.cross_pane_drag.pending_queue_insert_position = Some(60);
+        let nothing = nokkvi_data::types::batch::BatchPayload::new();
+        let _ = app.add_or_insert_batch_to_queue_task(nothing);
+        assert_eq!(app.queue_page.dropped_at, Some(60));
+    };
+    for layout in [QueueLayout::List, QueueLayout::Albums] {
+        for result in [Ok(0), Err(anyhow::anyhow!("no such album"))] {
+            let case = format!("{layout:?}, {result:?}");
+            let mut app = app_with(layout);
+            drop_songs(&mut app);
+            let answer = Nokkvi::queue_insert_message(result, 60, |_| "Inserted".to_string());
+            let _ = app.update(answer);
+            load(&mut app, other());
+            assert_eq!(scroll(&app), 0.0, "{case}: another queue starts at its top");
+            assert_eq!(app.queue_page.dropped_at, None, "{case}");
+        }
+        // Songs that came are still waited for.
+        let mut app = app_with(layout);
+        drop_songs(&mut app);
+        let answer = Nokkvi::queue_insert_message(Ok(2), 60, |_| "Inserted".to_string());
+        let _ = app.update(answer);
+        assert_eq!(app.queue_page.dropped_at, Some(60), "{layout:?}");
+
+        // Another queue came in first.
+        load(&mut app, other());
+        assert_eq!(scroll(&app), 0.0, "{layout:?}: replaced");
+        assert_eq!(app.queue_page.dropped_at, None, "{layout:?}: replaced");
+
+        drop_songs(&mut app);
+        let _ = app.reset_session_state(crate::update::components::SessionEnd::Ended);
+        assert_eq!(app.queue_page.dropped_at, None, "{layout:?}: signed out");
+    }
+}
