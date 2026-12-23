@@ -25,7 +25,7 @@ All notable changes to this project will be documented in this file.
 - After removing every song from the queue by hand, Play starts what you queue next instead of the removed song.
 - After Clear Queue, the highlight starts at the top of what you queue next.
 - Songs ticked in the queue stay ticked when the next song starts, so Ctrl+D no longer removes the playing song instead.
-- After dragging a song you hadn't selected, Ctrl+D takes that song, not one from an earlier selection; the playlist editor too.
+- After dragging a song you hadn't selected, Ctrl+D takes that song, not one from an earlier selection.
 - Pressing Play after the queue has ended shows the song it replays instead of "Not Playing".
 - With several panes, tapping one on a touchscreen gives it the keyboard, as a click does.
 - With a toolbar menu open, one click on another menu's button opens that one; it took two.
