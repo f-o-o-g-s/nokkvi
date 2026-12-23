@@ -99,7 +99,7 @@ impl<'a, Message> HeaderButton<'a, Message> {
             Self::Trawl(_) => ("assets/icons/anchor.svg", "Trawl — build a mix", None),
             Self::QueueLayout(layout, _) => {
                 let icon = match layout {
-                    QueueLayout::Slots => "assets/icons/list-video.svg",
+                    QueueLayout::Slots => "assets/icons/rows-3.svg",
                     QueueLayout::List => "assets/icons/list.svg",
                     QueueLayout::Albums => "assets/icons/disc-3.svg",
                 };
@@ -2199,6 +2199,12 @@ mod tests {
             HeaderButton::SortToggle(m()).face(false).tooltip(),
             "Sort: Descending"
         );
+
+        // The Queue's tab beside it wears `list-video`.
+        for layout in [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums] {
+            let icon = HeaderButton::QueueLayout(layout, m()).face(true).icon;
+            assert_ne!(icon, "assets/icons/list-video.svg", "{layout:?}");
+        }
 
         let HeaderButton::Menu(menu) = &buttons[6] else {
             panic!("the columns cog is a menu");

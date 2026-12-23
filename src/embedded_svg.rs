@@ -181,6 +181,7 @@ const NAME_MAP: &[(&str, &str)] = &[
         "rotate-ccw",
         "assets/icons-phosphor/arrow-counter-clockwise-regular.svg",
     ),
+    ("rows-3", "assets/icons-phosphor/rows-regular.svg"),
     ("save", "assets/icons-phosphor/floppy-disk-regular.svg"),
     (
         "search",
