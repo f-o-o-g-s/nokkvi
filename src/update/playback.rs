@@ -361,8 +361,8 @@ pub(crate) fn play_failed_message(error: &anyhow::Error) -> Message {
 }
 
 /// What a Next answered becomes on the UI: a moved queue refreshes
-/// (reloaded under consume, which removed a row), the end of the queue says
-/// so (button and MPRIS alike), and a song that failed to load says why
+/// (reloaded under consume, which removed a row, the last one too), the end of
+/// the queue says so (button and MPRIS alike), and a song that failed to load says why
 /// (the server's transcode limit, live): the queue moved onto it, so a Play
 /// tries it again.
 /// `refills`: Consume let the Next empty the queue and Autoplay is about to
@@ -378,6 +378,7 @@ pub(crate) fn next_track_result_message(
             play_failed_message(&e)
         }
         Ok(false) if refills => Message::LoadQueue,
+        Ok(false) if consume => Message::Playback(PlaybackMessage::QueueRanOut),
         Ok(false) => Message::Toast(ToastMessage::Push(nokkvi_data::types::toast::Toast::new(
             "No next track",
             nokkvi_data::types::toast::ToastLevel::Info,
@@ -3576,6 +3577,10 @@ impl Nokkvi {
             PlaybackMessage::Pause => self.handle_pause(),
             PlaybackMessage::Stop => self.handle_stop(),
             PlaybackMessage::NextTrack => self.handle_next_track(),
+            PlaybackMessage::QueueRanOut => {
+                self.toast_info("No next track");
+                Task::done(Message::LoadQueue)
+            }
             PlaybackMessage::PrevTrack => self.handle_prev_track(),
             PlaybackMessage::ToggleRandom => self.handle_toggle_random(),
             PlaybackMessage::RandomToggled(random) => self.handle_random_toggled(random),

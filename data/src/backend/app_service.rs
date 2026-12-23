@@ -4269,6 +4269,41 @@ mod tests {
         }
     }
 
+    /// Consume emptied the queue: Play has nothing to start, and must not run
+    /// the song the engine still holds with no row to its name.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn play_after_consume_emptied_the_queue_starts_nothing() {
+        for (skipped, toggle) in [(false, false), (false, true), (true, false), (true, true)] {
+            let (_server, app, db_path) = instant_mix_app("seed").await;
+            queue_of(&app, &["c"], Some(0)).await;
+            let _ = app.playback().toggle_consume().await;
+            app.audio_engine()
+                .lock()
+                .await
+                .load_track_with_rg("http://127.0.0.1:9/rest/stream?id=c&_=1", None, None, None)
+                .await;
+            if skipped {
+                let _ = app.playback().next().await;
+            } else {
+                app.playback().complete_track_for_test().await;
+            }
+            assert!(queue_song_ids(&app).await.is_empty());
+            // Starting the held song fails on its dead address.
+            let played = if toggle {
+                app.playback().play_pause().await
+            } else {
+                app.playback().play().await
+            };
+            assert!(
+                played.is_ok(),
+                "skipped {skipped}, toggle {toggle}: {played:?}"
+            );
+            assert!(!app.audio_engine().lock().await.playing());
+            drop(app);
+            let _ = std::fs::remove_file(&db_path);
+        }
+    }
+
     /// The UI runs both verbs through `shell_task` (`Send + 'static`).
     #[tokio::test]
     async fn autoplay_verbs_spawn() {

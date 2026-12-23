@@ -2837,6 +2837,17 @@ fn the_end_of_the_queue_still_says_no_next_track() {
     assert_eq!(toast.level, ToastLevel::Info);
     assert_eq!(toast.message, "No next track");
 
+    // Consume took the last song: the rows load again, and it still says so.
+    let message = crate::update::playback::next_track_result_message(Ok(false), true, false);
+    assert!(matches!(
+        message,
+        crate::app_message::Message::Playback(crate::app_message::PlaybackMessage::QueueRanOut)
+    ));
+    let mut app = test_app();
+    let _ = app.update(message);
+    let said = app.toast.toasts.back().map(|toast| toast.message.as_str());
+    assert_eq!(said, Some("No next track"));
+
     assert!(matches!(
         crate::update::playback::next_track_result_message(Ok(true), true, true),
         crate::app_message::Message::LoadQueue

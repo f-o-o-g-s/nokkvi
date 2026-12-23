@@ -449,9 +449,9 @@ impl PlaybackController {
     /// Play/pause playback
     pub async fn play_pause(&self) -> Result<()> {
         let mut audio = self.audio_engine.lock().await;
-        if let Some(entry_id) = self.row_after_the_end(&audio).await {
+        if let Some(row) = self.row_after_the_end(&audio).await {
             drop(audio);
-            return self.play_entry_from_queue(entry_id).await;
+            return self.play_after_the_end(row).await;
         }
         if audio.playing() {
             audio.pause();
@@ -472,9 +472,10 @@ impl PlaybackController {
     /// the last song, but the queue names no row, so starting the engine alone
     /// played it as "Not Playing" and stopped after it. The row that ended, or
     /// the first row when that one has left the queue (Consume took it): a copy
-    /// of its song queued since is another play. `None` while a row is current,
-    /// the engine is not stopped, or it holds no queue song.
-    async fn row_after_the_end(&self, audio: &CustomAudioEngine) -> Option<u64> {
+    /// of its song queued since is another play. `Some(None)` when Consume
+    /// emptied the queue. `None` while a row is current, the engine is not
+    /// stopped, or it holds no queue song.
+    async fn row_after_the_end(&self, audio: &CustomAudioEngine) -> Option<Option<u64>> {
         if audio.playing() || audio.state() != crate::audio::engine::PlaybackState::Stopped {
             return None;
         }
@@ -484,9 +485,17 @@ impl PlaybackController {
         if queue_manager.current_index().is_some() {
             return None;
         }
-        queue_manager
-            .ended_row()
-            .or_else(|| queue_manager.entry_id_at(0))
+        let ended = queue_manager.ended_row();
+        Some(ended.or_else(|| queue_manager.entry_id_at(0)))
+    }
+
+    /// Play the row [`Self::row_after_the_end`] named; an empty queue has
+    /// nothing to start.
+    async fn play_after_the_end(&self, row: Option<u64>) -> Result<()> {
+        match row {
+            Some(entry_id) => self.play_entry_from_queue(entry_id).await,
+            None => Ok(()),
+        }
     }
 
     /// `play()` on an engine that holds a source. From stopped (after Stop,
@@ -514,9 +523,9 @@ impl PlaybackController {
     pub async fn play(&self) -> Result<()> {
         let mut audio = self.audio_engine.lock().await;
 
-        if let Some(entry_id) = self.row_after_the_end(&audio).await {
+        if let Some(row) = self.row_after_the_end(&audio).await {
             drop(audio);
-            return self.play_entry_from_queue(entry_id).await;
+            return self.play_after_the_end(row).await;
         }
 
         // If we have a source set, try to play/resume

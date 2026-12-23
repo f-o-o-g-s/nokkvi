@@ -327,6 +327,9 @@ pub enum PlaybackMessage {
     Pause,
     Stop,
     NextTrack,
+    /// A Next under Consume found no song: it can have taken the last one out
+    /// of the queue, so the rows are loaded again.
+    QueueRanOut,
     PrevTrack,
     ToggleRandom,
     RandomToggled(bool),
