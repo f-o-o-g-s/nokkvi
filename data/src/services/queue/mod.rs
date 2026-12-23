@@ -1234,12 +1234,14 @@ impl QueueManager {
             return NextTrackResetEffect::new();
         }
 
-        // Resolve target → raw position BEFORE any removal. `End` and an
-        // unknown `AboveEntry` both fall through to "append".
+        // Resolve target → raw position BEFORE any removal. A target row that
+        // left the queue meanwhile (Consume, a removal) moves nothing: the
+        // rows were not sent to the end.
         let target_idx = match target {
-            MoveBatchTarget::AboveEntry(eid) => {
-                self.index_of_entry(eid).unwrap_or(self.queue.rows.len())
-            }
+            MoveBatchTarget::AboveEntry(eid) => match self.index_of_entry(eid) {
+                Some(idx) => idx,
+                None => return NextTrackResetEffect::new(),
+            },
             MoveBatchTarget::End => self.queue.rows.len(),
         };
 
@@ -2436,6 +2438,18 @@ pub(crate) mod tests {
 
         let ids = qm.song_ids_snapshot();
         assert_eq!(ids, vec!["s1", "s0", "s2"]);
+    }
+
+    /// The row named as the target can be gone by the time the move arrives
+    /// (Consume took it, a removal went first): the end is not where the rows
+    /// were sent.
+    #[test]
+    fn move_batch_by_entry_ids_stays_put_when_the_target_is_gone() {
+        let (mut qm, _temp) = make_test_manager(songs_n(5), Some(0));
+        let before = row_pairs(&qm);
+        let moved = [qm.entry_id_at(1).unwrap(), qm.entry_id_at(2).unwrap()];
+        let _ = qm.move_batch_by_entry_ids(&moved, MoveBatchTarget::AboveEntry(u64::MAX));
+        assert_eq!(row_pairs(&qm), before);
     }
 
     #[test]
