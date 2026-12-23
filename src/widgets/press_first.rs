@@ -1,5 +1,5 @@
-//! A wrapper that publishes a message when a mouse button goes down inside
-//! it, BEFORE its child sees the press.
+//! A wrapper that publishes a message when a press (a mouse button, a finger)
+//! begins inside it, BEFORE its child sees the press.
 //!
 //! The pane layout focuses a pane on a press. `mouse_area` and
 //! `pane_grid::on_click` both publish after their content, so the message the
@@ -16,6 +16,8 @@ use iced::{
         widget::{Operation, Tree},
     },
 };
+
+use crate::widgets::menu_dismiss::press_began;
 
 /// See the module docs.
 pub(crate) struct PressFirst<W, Message> {
@@ -82,7 +84,7 @@ where
         viewport: &Rectangle,
     ) {
         if let Some(on_press) = &self.on_press
-            && matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_)))
+            && press_began(event)
             && cursor.is_over(layout.bounds())
         {
             shell.publish(on_press.clone());
@@ -148,5 +150,35 @@ where
             translation,
             window,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn a_finger_focuses_a_pane_as_the_mouse_does() {
+        use iced::Widget as _;
+
+        use crate::test_helpers::{finger, press, send, software_renderer};
+        let renderer = software_renderer().await;
+        let size = iced::Size::new(80.0, 24.0);
+        let pane = || -> iced::Element<'static, &'static str> {
+            super::PressFirst::new(
+                iced::widget::mouse_area(iced::widget::Space::new().width(80.0).height(24.0))
+                    .on_press("row"),
+                "focus",
+            )
+            .boxed()
+        };
+        let at = (10.0, 10.0);
+        assert_eq!(press(&renderer, pane(), size, at).sent, ["focus", "row"]);
+        let tap = finger(
+            |id, position| iced::touch::Event::FingerPressed { id, position },
+            at,
+        );
+        assert_eq!(
+            send(&renderer, pane(), size, &tap, at).sent,
+            ["focus", "row"]
+        );
     }
 }
