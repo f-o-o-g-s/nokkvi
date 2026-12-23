@@ -23,7 +23,8 @@
 //! settings) is hand-inserted beneath the mini Seekbar Style row only when
 //! the Player Bar Style is Mini Player. Over the Cover's macro rows
 //! (`general.player_bar_over_cover_style`, then
-//! `general.player_bar_card_surface`, `general.player_bar_card_position` and
+//! `general.player_bar_card_surface`, `general.player_bar_card_corners`,
+//! `general.player_bar_card_position` and
 //! `general.player_bar_card_rating` for the Card style only, then
 //! `general.player_bar_over_cover_auto_hide`)
 //! are inserted beneath its toggle only while it is on. Section headers, the
@@ -394,15 +395,16 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
 
     // Over the Cover's own rows sit right under its toggle and show only
     // while it is on: what it draws over the cover, then, for the Card style
-    // only, what the card is drawn on, where it sits and whether it draws the
-    // song's stars, then whether it hides when idle (both styles). A Now
-    // Playing Card pane draws on the Card Surface and its stars with none of
-    // that on, so those two rows show for one too.
+    // only, what the card is drawn on, its corners, where it sits and whether
+    // it draws the song's stars, then whether it hides when idle (both
+    // styles). A Now Playing Card pane has the surface, the corners and the
+    // stars with none of that on, so those three rows show for one too.
     // Taken unconditionally and pushed conditionally (`MacroRows::finish`).
     // Reads `data` rather than `Nokkvi.settings`, so the gate is
     // deterministic in tests.
     let over_cover_style_row = macro_rows.take("general.player_bar_over_cover_style");
     let card_surface_row = macro_rows.take("general.player_bar_card_surface");
+    let card_corners_row = macro_rows.take("general.player_bar_card_corners");
     let card_position_row = macro_rows.take("general.player_bar_card_position");
     let card_rating_row = macro_rows.take("general.player_bar_card_rating");
     let auto_hide_row = macro_rows.take("general.player_bar_over_cover_auto_hide");
@@ -420,6 +422,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         let rows = [
             over.then_some(over_cover_style_row),
             (card || data.layout_holds_card).then_some(card_surface_row),
+            (card || data.layout_holds_card).then_some(card_corners_row),
             card.then_some(card_position_row),
             (card || data.layout_holds_card).then_some(card_rating_row),
             over.then_some(auto_hide_row),
@@ -830,13 +833,14 @@ mod tests {
     }
 
     /// Over the Cover's style row shows only while it is on, right under its
-    /// toggle; the Card Surface, Card Position and Rating Stars rows follow
-    /// it only for the Card style, then Auto-Hide for both styles.
+    /// toggle; the Card Surface, Card Corners, Card Position and Rating Stars
+    /// rows follow it only for the Card style, then Auto-Hide for both styles.
     #[test]
     fn the_over_the_cover_rows_show_under_its_toggle_while_it_is_on() {
         use nokkvi_data::types::player_settings::OverCoverStyle;
         const STYLE: &str = "general.player_bar_over_cover_style";
         const SURFACE: &str = "general.player_bar_card_surface";
+        const CORNERS: &str = "general.player_bar_card_corners";
         const POSITION: &str = "general.player_bar_card_position";
         const STARS: &str = "general.player_bar_card_rating";
         const AUTO_HIDE: &str = "general.player_bar_over_cover_auto_hide";
@@ -845,6 +849,7 @@ mod tests {
         assert!(key_pos(&off, STARS).is_none(), "off: no stars row");
         assert!(key_pos(&off, STYLE).is_none(), "off: no style row");
         assert!(key_pos(&off, SURFACE).is_none(), "off: no surface row");
+        assert!(key_pos(&off, CORNERS).is_none(), "off: no corners row");
         assert!(key_pos(&off, POSITION).is_none(), "off: no position row");
         assert!(key_pos(&off, AUTO_HIDE).is_none(), "off: no Auto-Hide row");
 
@@ -856,12 +861,13 @@ mod tests {
         let over = key_pos(&card, "general.player_bar_over_cover").expect("Over the Cover");
         assert_eq!(key_pos(&card, STYLE), Some(over + 1));
         assert_eq!(key_pos(&card, SURFACE), Some(over + 2));
-        assert_eq!(key_pos(&card, POSITION), Some(over + 3));
-        assert_eq!(key_pos(&card, STARS), Some(over + 4));
-        assert_eq!(key_pos(&card, AUTO_HIDE), Some(over + 5));
+        assert_eq!(key_pos(&card, CORNERS), Some(over + 3));
+        assert_eq!(key_pos(&card, POSITION), Some(over + 4));
+        assert_eq!(key_pos(&card, STARS), Some(over + 5));
+        assert_eq!(key_pos(&card, AUTO_HIDE), Some(over + 6));
         assert_eq!(
             key_pos(&card, "general.horizontal_volume"),
-            Some(over + 6),
+            Some(over + 7),
             "the rest of the section follows"
         );
 
@@ -873,11 +879,12 @@ mod tests {
         let over = key_pos(&bar, "general.player_bar_over_cover").expect("Over the Cover");
         assert_eq!(key_pos(&bar, STYLE), Some(over + 1));
         assert!(key_pos(&bar, SURFACE).is_none(), "Bar: no surface row");
+        assert!(key_pos(&bar, CORNERS).is_none(), "Bar: no corners row");
         assert!(key_pos(&bar, POSITION).is_none(), "Bar: no position row");
         assert!(key_pos(&bar, STARS).is_none(), "Bar: no stars row");
         assert_eq!(key_pos(&bar, AUTO_HIDE), Some(over + 2), "both styles hide");
 
-        // A Now Playing Card pane draws on the Card Surface, with its stars,
+        // A Now Playing Card pane has its surface, its corners and its stars
         // whatever Over the Cover says, so those rows are there for it, and
         // only those.
         let pane = build_interface_items(&InterfaceSettingsData {
@@ -886,7 +893,8 @@ mod tests {
         });
         let over = key_pos(&pane, "general.player_bar_over_cover").expect("Over the Cover");
         assert_eq!(key_pos(&pane, SURFACE), Some(over + 1));
-        assert_eq!(key_pos(&pane, STARS), Some(over + 2));
+        assert_eq!(key_pos(&pane, CORNERS), Some(over + 2));
+        assert_eq!(key_pos(&pane, STARS), Some(over + 3));
         for gone in [STYLE, POSITION, AUTO_HIDE] {
             assert!(key_pos(&pane, gone).is_none(), "{gone}");
         }
@@ -898,7 +906,8 @@ mod tests {
         });
         let over = key_pos(&pane_and_bar, "general.player_bar_over_cover").expect("the toggle");
         assert_eq!(key_pos(&pane_and_bar, SURFACE), Some(over + 2));
-        assert_eq!(key_pos(&pane_and_bar, STARS), Some(over + 3));
+        assert_eq!(key_pos(&pane_and_bar, CORNERS), Some(over + 3));
+        assert_eq!(key_pos(&pane_and_bar, STARS), Some(over + 4));
         assert!(
             key_pos(&pane_and_bar, POSITION).is_none(),
             "no card on a cover"

@@ -35,6 +35,7 @@
   "player_bar_over_cover": false,
   "player_bar_over_cover_style": "card",
   "player_bar_card_surface": "tinted",
+  "player_bar_card_corners": "match_app",
   "player_bar_card_position": "bottom",
   "player_bar_card_rating": true,
   "player_bar_over_cover_auto_hide": true,

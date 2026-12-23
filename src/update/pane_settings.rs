@@ -121,6 +121,9 @@ pub enum PaneSetting {
     /// What the Now Playing card is drawn on (Tinted / Frosted / Theme). On
     /// the card's own menu and a Now Playing Card pane's.
     CardSurface,
+    /// Whether the Now Playing card's own corners are round (Match App /
+    /// Square / Round). Beside Card Surface wherever that is listed.
+    CardCorners,
     /// Where the Now Playing card sits on its cover (Top / Middle / Bottom).
     /// On the card's own menu only.
     CardPosition,
@@ -166,6 +169,7 @@ impl PaneSetting {
             Self::BarOverCoverStyle => Some("general.player_bar_over_cover_style"),
             Self::BarOverCoverAutoHide => Some("general.player_bar_over_cover_auto_hide"),
             Self::CardSurface => Some("general.player_bar_card_surface"),
+            Self::CardCorners => Some("general.player_bar_card_corners"),
             Self::CardPosition => Some("general.player_bar_card_position"),
             Self::CardRating => Some("general.player_bar_card_rating"),
             Self::NavLayout => Some("general.nav_layout"),
@@ -209,6 +213,7 @@ impl PaneSetting {
             | Self::BarOverCoverStyle
             | Self::BarOverCoverAutoHide
             | Self::CardSurface
+            | Self::CardCorners
             | Self::CardPosition
             | Self::CardRating
             | Self::NavLayout => None,
@@ -427,6 +432,7 @@ fn setting_words(setting: PaneSetting) -> Option<SettingWords> {
         | PaneSetting::BarOverCoverStyle
         | PaneSetting::BarOverCoverAutoHide
         | PaneSetting::CardSurface
+        | PaneSetting::CardCorners
         | PaneSetting::CardPosition
         | PaneSetting::CardRating
         | PaneSetting::NavLayout => None,
@@ -525,11 +531,12 @@ impl Nokkvi {
                 }
                 groups
             }
-            // The card in a pane of its own: what it is drawn on, its stars
-            // and its seek bar's style. Where it sits and when it hides are
+            // The card in a pane of its own: what it is drawn on, its
+            // corners, its stars and its seek bar's style. Where it sits and when it hides are
             // the lifted card's.
             PanelKind::NowPlayingCard => vec![
                 PaneSettingGroup::Choices(PaneSetting::CardSurface),
+                PaneSettingGroup::Choices(PaneSetting::CardCorners),
                 PaneSettingGroup::Checks(&[PaneSetting::CardRating]),
                 *Self::seek_style_in_force(),
             ],
@@ -560,17 +567,18 @@ impl Nokkvi {
     /// The groups of the Now Playing card's own menu: the settings that
     /// shape the card and nothing of the docked bar's (its style, its mode
     /// buttons: the card draws none of them). Over the Cover first (off
-    /// docks the bar: the way out), its style, the card's surface and its
-    /// position, its stars and Auto-Hide (two checks, one group), then the
+    /// docks the bar: the way out), its style, the card's surface, its
+    /// corners and its position, its stars and Auto-Hide (two checks, one group), then the
     /// seek style the card draws. The one list the menu's rows and its Reset
     /// to Defaults read.
-    fn cover_card_setting_groups() -> [PaneSettingGroup; 6] {
+    fn cover_card_setting_groups() -> [PaneSettingGroup; 7] {
         use PaneSetting as S;
         use PaneSettingGroup::{Checks, Choices};
         [
             BAR_OVER_COVER,
             Choices(S::BarOverCoverStyle),
             Choices(S::CardSurface),
+            Choices(S::CardCorners),
             Choices(S::CardPosition),
             Checks(&[S::CardRating, S::BarOverCoverAutoHide]),
             *Self::seek_style_in_force(),
@@ -795,6 +803,7 @@ impl Nokkvi {
                 Toggle(self.settings.player_bar_over_cover_auto_hide)
             }
             PaneSetting::CardSurface => Choice(self.settings.player_bar_card_surface.as_label()),
+            PaneSetting::CardCorners => Choice(self.settings.player_bar_card_corners.as_label()),
             PaneSetting::CardPosition => Choice(self.settings.player_bar_card_position.as_label()),
             PaneSetting::CardRating => Toggle(self.settings.player_bar_card_rating),
             PaneSetting::NavLayout => Choice(crate::theme::nav_layout().as_label()),

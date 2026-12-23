@@ -119,6 +119,26 @@ define_labeled_enum! {
 }
 
 define_labeled_enum! {
+    /// Whether the Now Playing card and its small cover have round corners
+    /// (`player_bar_card_corners`), wherever the card is drawn. The controls
+    /// on it follow Rounded Corners whatever this says.
+    ///
+    /// Serializes to snake_case strings in `config.toml` and the redb-backed
+    /// `PersistedPlayerSettings`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum CoverCardCorners {
+        /// As the app's own containers: round only with Rounded Corners On.
+        #[default]
+        MatchApp { label: "Match App", wire: "match_app" },
+        /// Square in a rounded app too.
+        Square { label: "Square", wire: "square" },
+        /// Round in a square app too.
+        Round { label: "Round", wire: "round" },
+    }
+}
+
+define_labeled_enum! {
     /// Where the Card style of Over the Cover sits on its cover
     /// (`player_bar_card_position`). Listed top to bottom, as the card sits.
     /// A floating card (no cover has room) keeps to the bottom whatever this
@@ -310,6 +330,20 @@ mod tests {
                 surface
             );
             assert_eq!(CoverCardSurface::from_label(surface.as_label()), surface);
+        }
+        assert_eq!(CoverCardCorners::LABELS, ["Match App", "Square", "Round"]);
+        assert_eq!(CoverCardCorners::default(), CoverCardCorners::MatchApp);
+        for (corners, wire) in [
+            (CoverCardCorners::MatchApp, "\"match_app\""),
+            (CoverCardCorners::Square, "\"square\""),
+            (CoverCardCorners::Round, "\"round\""),
+        ] {
+            assert_eq!(serde_json::to_string(&corners).unwrap(), wire);
+            assert_eq!(
+                serde_json::from_str::<CoverCardCorners>(wire).unwrap(),
+                corners
+            );
+            assert_eq!(CoverCardCorners::from_label(corners.as_label()), corners);
         }
         for (position, wire) in [
             (CoverCardPosition::Top, "\"top\""),

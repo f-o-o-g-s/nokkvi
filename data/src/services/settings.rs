@@ -1006,6 +1006,14 @@ impl SettingsManager {
         self.save()
     }
 
+    pub fn set_player_bar_card_corners(
+        &mut self,
+        corners: crate::types::player_settings::CoverCardCorners,
+    ) -> Result<()> {
+        self.settings.player.player_bar_card_corners = corners;
+        self.save()
+    }
+
     pub fn set_player_bar_card_position(
         &mut self,
         position: crate::types::player_settings::CoverCardPosition,
@@ -2017,6 +2025,7 @@ mod sentinel_roundtrip_tests {
             player_bar_over_cover: true,                                      // default false
             player_bar_over_cover_style: crate::types::player_settings::OverCoverStyle::Bar, // default Card
             player_bar_card_surface: crate::types::player_settings::CoverCardSurface::Theme, // default Tinted
+            player_bar_card_corners: crate::types::player_settings::CoverCardCorners::Square, // default Match App
             player_bar_card_position: crate::types::player_settings::CoverCardPosition::Top, // default Bottom
             player_bar_card_rating: false,          // default true
             player_bar_over_cover_auto_hide: false, // default true
@@ -2423,6 +2432,10 @@ mod sentinel_roundtrip_tests {
         assert_eq!(
             ui_ps1.player_bar_card_surface,
             ui_ps2.player_bar_card_surface
+        );
+        assert_eq!(
+            ui_ps1.player_bar_card_corners,
+            ui_ps2.player_bar_card_corners
         );
         assert_eq!(
             ui_ps1.player_bar_card_position,

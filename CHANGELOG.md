@@ -9,12 +9,13 @@ All notable changes to this project will be documented in this file.
 - Queue Layout, a new Queue toolbar button and Interface setting, can show the queue as a freely scrolling list instead of slots.
 - Its Albums layout groups the queue under album headers; click, right-click or drag a header to act on the whole album.
 - Group Albums, in the sort menu of the Queue's Albums layout, brings each album's scattered songs together without skipping any still to come.
+- Card Corners, beside Card Surface, keeps the Now Playing card square in a rounded app, or round in a square one.
 - Restore Order, at the end of the Queue's sort menu after a sort, puts the songs back in the order they had before.
 
 ### Changed
 
 - Sorting the queue by Album now puts each album's songs in disc and track order.
-- With Rounded Corners on Player Only, the Now Playing card is square and only its buttons and sliders are round.
+- With Rounded Corners on Player Only, the Now Playing card is square with round controls; Card Corners on Round brings the old look back.
 - Shift+Up/Down moves every selected song together, in the queue and the playlist editor.
 
 ### Fixed

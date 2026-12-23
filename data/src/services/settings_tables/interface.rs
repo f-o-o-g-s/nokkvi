@@ -17,11 +17,11 @@ use crate::{
             ARTWORK_AUTO_MAX_PCT_MAX, ARTWORK_AUTO_MAX_PCT_MIN, ARTWORK_VERTICAL_HEIGHT_PCT_MAX,
             ARTWORK_VERTICAL_HEIGHT_PCT_MIN, AUTOHIDE_TOOLBAR_HEIGHT_MAX,
             AUTOHIDE_TOOLBAR_HEIGHT_MIN, ArtworkColumnMode, ArtworkCover, ArtworkStretchFit,
-            CollapsedAppearance, CoverCardPosition, CoverCardSurface, CoverPaneFit, IconSet,
-            NavDisplayMode, NavLayout, OverCoverStyle, PlayerBarStyle, QueueLayout,
-            ScrollbarVisibility, SeekbarStyle, SlotRowHeight, StripClickAction, StripSeparator,
-            TheaterControls, ToolbarStyle, TrackInfoDisplay, UI_SCALE_MAX, UI_SCALE_MIN,
-            UI_SCALE_SLIDER_STEP,
+            CollapsedAppearance, CoverCardCorners, CoverCardPosition, CoverCardSurface,
+            CoverPaneFit, IconSet, NavDisplayMode, NavLayout, OverCoverStyle, PlayerBarStyle,
+            QueueLayout, ScrollbarVisibility, SeekbarStyle, SlotRowHeight, StripClickAction,
+            StripSeparator, TheaterControls, ToolbarStyle, TrackInfoDisplay, UI_SCALE_MAX,
+            UI_SCALE_MIN, UI_SCALE_SLIDER_STEP,
         },
         setting_def::Tab,
         settings_data::InterfaceSettingsData,
@@ -467,6 +467,27 @@ define_settings! {
                 ),
                 options: CoverCardSurface::LABELS,
                 read_field: |d| d.player_bar_card_surface.as_ref(),
+            },
+        },
+        PlayerBarCardCorners {
+            key: "general.player_bar_card_corners",
+            value_type: Enum,
+            setter: |mgr, v: String| {
+                mgr.set_player_bar_card_corners(CoverCardCorners::from_label(&v))
+            },
+            toml_apply: |ts, p| p.player_bar_card_corners = ts.player_bar_card_corners,
+            read: |src, out| out.player_bar_card_corners = src.player_bar_card_corners,
+            write: |ps, ts| ts.player_bar_card_corners = ps.player_bar_card_corners,
+            ui_meta: {
+                label: "Card Corners",
+                category: "Player Bar",
+                subtitle: Some(
+                    "Match App: round only while Rounded Corners is On. Square or Round: the \
+                     card and its small cover stay that way whatever the rest of the app does. \
+                     The card's buttons and sliders follow Rounded Corners either way.",
+                ),
+                options: CoverCardCorners::LABELS,
+                read_field: |d| d.player_bar_card_corners.as_ref(),
             },
         },
         PlayerBarCardPosition {
@@ -1040,6 +1061,7 @@ mod tests {
             player_bar_over_cover: false,
             player_bar_over_cover_style: "Card".into(),
             player_bar_card_surface: "Tinted".into(),
+            player_bar_card_corners: "Match App".into(),
             player_bar_card_position: "Bottom".into(),
             player_bar_card_rating: true,
             player_bar_over_cover_auto_hide: true,
@@ -1090,10 +1112,10 @@ mod tests {
     /// (`strip_show_*`, `*_artwork_overlay`) plus the conditional
     /// `artwork_column_stretch_fit` stay hand-written.
     #[test]
-    fn build_interface_tab_settings_items_emits_forty_two_rows() {
+    fn build_interface_tab_settings_items_emits_forty_three_rows() {
         let data = default_interface_data();
         let entries = build_interface_tab_settings_items(&data);
-        assert_eq!(entries.len(), 42);
+        assert_eq!(entries.len(), 43);
         for e in &entries {
             assert!(matches!(e, SettingsEntry::Item(_)));
         }
@@ -1401,11 +1423,12 @@ mod tests {
         assert!(keys.contains(&"general.player_bar_over_cover"));
         assert!(keys.contains(&"general.player_bar_over_cover_style"));
         assert!(keys.contains(&"general.player_bar_card_surface"));
+        assert!(keys.contains(&"general.player_bar_card_corners"));
         assert!(keys.contains(&"general.player_bar_card_position"));
         assert!(keys.contains(&"general.player_bar_card_rating"));
         assert!(keys.contains(&"general.player_bar_over_cover_auto_hide"));
         assert!(keys.contains(&"general.ui_scale"));
-        assert_eq!(keys.len(), 54);
+        assert_eq!(keys.len(), 55);
     }
 
     /// Read-side: `dump_interface_tab_player_settings` copies the migrated
@@ -1569,8 +1592,8 @@ mod tests {
         assert_eq!(live.seekbar_style, SeekbarStyle::Classic);
     }
 
-    /// Over the Cover Style, Card Surface, Card Position, Rating Stars and
-    /// Auto-Hide: a row's value persists through its setter, and
+    /// Over the Cover Style, Card Surface, Card Corners, Card Position, Rating
+    /// Stars and Auto-Hide: a row's value persists through its setter, and
     /// config.toml's values load and write back.
     #[test]
     fn the_card_settings_and_auto_hide_persist_and_round_trip() {
@@ -1578,11 +1601,13 @@ mod tests {
         let live = mgr.get_player_settings();
         assert_eq!(live.player_bar_over_cover_style, OverCoverStyle::Card);
         assert_eq!(live.player_bar_card_surface, CoverCardSurface::Tinted);
+        assert_eq!(live.player_bar_card_corners, CoverCardCorners::MatchApp);
         assert_eq!(live.player_bar_card_position, CoverCardPosition::Bottom);
 
         for (key, val) in [
             ("general.player_bar_over_cover_style", "Bar"),
             ("general.player_bar_card_surface", "Theme"),
+            ("general.player_bar_card_corners", "Square"),
             ("general.player_bar_card_position", "Top"),
         ] {
             let result = dispatch_interface_tab_setting(
@@ -1607,13 +1632,14 @@ mod tests {
         let live = mgr.get_player_settings();
         assert_eq!(live.player_bar_over_cover_style, OverCoverStyle::Bar);
         assert_eq!(live.player_bar_card_surface, CoverCardSurface::Theme);
+        assert_eq!(live.player_bar_card_corners, CoverCardCorners::Square);
         assert_eq!(live.player_bar_card_position, CoverCardPosition::Top);
         assert!(!live.player_bar_over_cover_auto_hide);
         assert!(!live.player_bar_card_rating);
 
         let ts: TomlSettings = toml::from_str(
             "player_bar_over_cover_style = \"bar\"\nplayer_bar_card_surface = \"theme\"\n\
-             player_bar_card_position = \"middle\"\nplayer_bar_over_cover_auto_hide = false\n\
+             player_bar_card_corners = \"round\"\nplayer_bar_card_position = \"middle\"\nplayer_bar_over_cover_auto_hide = false\n\
              player_bar_card_rating = false\n",
         )
         .expect("parse [settings]");
@@ -1625,6 +1651,7 @@ mod tests {
         apply_toml_interface_tab(&ts, &mut p);
         assert_eq!(p.player_bar_over_cover_style, OverCoverStyle::Bar);
         assert_eq!(p.player_bar_card_surface, CoverCardSurface::Theme);
+        assert_eq!(p.player_bar_card_corners, CoverCardCorners::Round);
         assert_eq!(p.player_bar_card_position, CoverCardPosition::Middle);
         assert!(!p.player_bar_over_cover_auto_hide);
         assert!(!p.player_bar_card_rating);
@@ -1632,6 +1659,7 @@ mod tests {
         let mut live = crate::types::player_settings::LivePlayerSettings::default();
         live.player_bar_over_cover_style = p.player_bar_over_cover_style;
         live.player_bar_card_surface = p.player_bar_card_surface;
+        live.player_bar_card_corners = p.player_bar_card_corners;
         live.player_bar_card_position = p.player_bar_card_position;
         live.player_bar_over_cover_auto_hide = p.player_bar_over_cover_auto_hide;
         live.player_bar_card_rating = p.player_bar_card_rating;
@@ -1639,6 +1667,7 @@ mod tests {
         write_interface_tab_toml(&live, &mut back);
         assert_eq!(back.player_bar_over_cover_style, OverCoverStyle::Bar);
         assert_eq!(back.player_bar_card_surface, CoverCardSurface::Theme);
+        assert_eq!(back.player_bar_card_corners, CoverCardCorners::Round);
         assert_eq!(back.player_bar_card_position, CoverCardPosition::Middle);
         assert!(!back.player_bar_over_cover_auto_hide);
         assert!(!back.player_bar_card_rating);

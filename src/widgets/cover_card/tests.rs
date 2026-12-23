@@ -66,26 +66,38 @@ fn a_card_pane_takes_the_steps_of_the_cover_its_card_would_sit_on() {
     );
 }
 
-/// Rounded Corners on Player Only rounds the card's controls and leaves the
-/// card and its small cover square, like everything else that holds content.
+/// Card Corners: Match App rounds the card and its small cover only where the
+/// whole app is round (Player Only rounds just the controls on it), Square
+/// and Round hold in every mode. The controls follow Rounded Corners alone.
 #[test]
-fn player_only_rounds_the_controls_and_not_the_card() {
+fn the_cards_corners_follow_the_app_or_their_own_setting() {
+    use CoverCardCorners::{MatchApp, Round, Square};
     let _guard = theme::THEME_MODE_LOCK.lock();
-    for (mode, card_round, controls_round) in [
+    let round = |radius: iced::border::Radius| radius != 0.0.into();
+    for (mode, matching, controls) in [
         (RoundedMode::Off, false, false),
         (RoundedMode::PlayerOnly, false, true),
         (RoundedMode::On, true, true),
     ] {
         let _mode = RoundedModeGuard::set(mode);
-        let round = |radius: iced::border::Radius| radius != 0.0.into();
-        assert_eq!(round(card_radius()), card_round, "{mode:?}: the card");
-        assert_eq!(round(tile_radius()), card_round, "{mode:?}: its cover");
+        for (corners, want) in [(MatchApp, matching), (Square, false), (Round, true)] {
+            assert_eq!(
+                (round(card_radius(corners)), round(tile_radius(corners))),
+                (want, want),
+                "{mode:?}, {corners:?}: the card and its cover"
+            );
+        }
         assert_eq!(
             round(theme::ui_radius_pill_player()),
-            controls_round,
+            controls,
             "{mode:?}: its controls"
         );
     }
+    let _mode = RoundedModeGuard::set(RoundedMode::On);
+    assert_eq!(card_radius(MatchApp), theme::ui_radius_lg());
+    assert_eq!(card_radius(Round), theme::ui_radius_lg());
+    assert_eq!(tile_radius(MatchApp), theme::ui_radius_md());
+    assert_eq!(tile_radius(Round), theme::ui_radius_md());
 }
 
 /// The song row is as tall as its two lines: a marquee clips to the height
@@ -625,6 +637,7 @@ mod on_screen {
                 cover: picture,
                 room: CardRoom::Cover(cover),
                 surface,
+                corners: CoverCardCorners::MatchApp,
                 at_top: false,
             }),
             live,
@@ -793,6 +806,7 @@ mod on_screen {
                 cover: NO_PICTURE,
                 room,
                 surface,
+                corners: CoverCardCorners::MatchApp,
                 at_top: false,
             });
             (card, room)

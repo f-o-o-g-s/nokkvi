@@ -30,7 +30,9 @@ use iced::{
     font::Weight,
     widget::{Space, Stack, button, column, container, image, mouse_area, row, text},
 };
-pub(crate) use nokkvi_data::types::player_settings::{CoverCardPosition, CoverCardSurface};
+pub(crate) use nokkvi_data::types::player_settings::{
+    CoverCardCorners, CoverCardPosition, CoverCardSurface,
+};
 
 use super::player_bar::{PlayerBarMessage, PlayerBarViewData, fixed_centered, svg_icon};
 use crate::{
@@ -161,6 +163,8 @@ pub(crate) struct CoverCardData<'a> {
     /// The Card Surface in force, for the card's colours
     /// ([`CoverCardData::ground`] can still be Theme on Tinted).
     pub surface: CoverCardSurface,
+    /// The Card Corners setting, for the card and its small cover.
+    pub corners: CoverCardCorners,
     /// It sits along the top of its cover, or its pane in the top half of
     /// the window: its ⋯ opens below itself (`PlayerModesMenu::prefer_below`),
     /// not up out of the cover or the window.
@@ -219,7 +223,7 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
     );
     let small = match tile {
         Some(Tile { side, above }) => layer(
-            small_cover(side, &data.cover),
+            small_cover(side, &data.cover, data.corners),
             iced::Padding::default()
                 .top(top)
                 .horizontal(if above { 0.0 } else { padding }),
@@ -232,7 +236,7 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
         .boxed(),
         None => Space::new().boxed(),
     };
-    let layers = ground_layers(data.ground, &data.cover, size, rim)
+    let layers = ground_layers(data.ground, &data.cover, size, rim, data.corners)
         .into_iter()
         .chain([rows.boxed(), small]);
     // The wheel anywhere on the card sets the volume, as anywhere on the

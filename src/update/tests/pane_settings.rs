@@ -1932,10 +1932,11 @@ fn the_card_menus_reset_restores_what_it_lists_and_only_that() {
     let _entered = runtime.enter();
     start_from_the_defaults(&mut app);
 
-    const CARD: [PaneSetting; 7] = [
+    const CARD: [PaneSetting; 8] = [
         PaneSetting::BarOverCover,
         PaneSetting::BarOverCoverStyle,
         PaneSetting::CardSurface,
+        PaneSetting::CardCorners,
         PaneSetting::CardPosition,
         PaneSetting::CardRating,
         PaneSetting::BarOverCoverAutoHide,
@@ -1955,6 +1956,7 @@ fn the_card_menus_reset_restores_what_it_lists_and_only_that() {
         Toggle(true),
         Choice("Bar"),
         Choice("Theme"),
+        Choice("Square"),
         Choice("Top"),
         Toggle(false),
         Toggle(false),

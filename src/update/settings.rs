@@ -71,6 +71,7 @@ impl Nokkvi {
                 .as_label()
                 .into(),
             player_bar_card_surface: self.settings.player_bar_card_surface.as_label().into(),
+            player_bar_card_corners: self.settings.player_bar_card_corners.as_label().into(),
             player_bar_card_position: self.settings.player_bar_card_position.as_label().into(),
             player_bar_card_rating: self.settings.player_bar_card_rating,
             player_bar_over_cover_auto_hide: self.settings.player_bar_over_cover_auto_hide,

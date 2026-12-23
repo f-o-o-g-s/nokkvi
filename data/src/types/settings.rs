@@ -6,12 +6,12 @@ use crate::{
         hotkey_config::HotkeyConfig,
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
-            CollapsedAppearance, CoverCardPosition, CoverCardSurface, CoverPaneFit, CrossfadeCurve,
-            EnterBehavior, FadeOnSkip, IconSet, LibraryPageSize, LyricsAlignment,
-            LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight, NavDisplayMode,
-            NavLayout, NormalizationLevel, OverCoverStyle, PlayerBarStyle, QueueLayout,
-            RatingReminderTrigger, RoundedMode, ScrollbarVisibility, SeekbarStyle, SkipLowRated,
-            SlotRowHeight, SongChangeNotification, StreamFormat, StreamMaxBitrate,
+            CollapsedAppearance, CoverCardCorners, CoverCardPosition, CoverCardSurface,
+            CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet, LibraryPageSize,
+            LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight,
+            NavDisplayMode, NavLayout, NormalizationLevel, OverCoverStyle, PlayerBarStyle,
+            QueueLayout, RatingReminderTrigger, RoundedMode, ScrollbarVisibility, SeekbarStyle,
+            SkipLowRated, SlotRowHeight, SongChangeNotification, StreamFormat, StreamMaxBitrate,
             StripClickAction, StripSeparator, TheaterControls, ToolbarStyle, TrackArtwork,
             TrackInfoDisplay, VerboseConfig, VisualizationMode, VolumeNormalizationMode,
             deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
@@ -173,6 +173,10 @@ crate::player_settings_schema! {
     /// Tinted).
     #[serde(default)]
     same player_bar_card_surface: CoverCardSurface = CoverCardSurface::default(),
+    /// Whether the Now Playing card's own corners follow the app's Rounded
+    /// Corners or stay square or round (default: Match App).
+    #[serde(default)]
+    same player_bar_card_corners: CoverCardCorners = CoverCardCorners::default(),
     /// Where the Over the Cover card sits on its cover: along the top edge,
     /// across the middle or along the bottom edge (default: Bottom).
     #[serde(default)]

@@ -123,16 +123,25 @@ impl Ink {
     }
 }
 
-/// The card's corners. The card is a container, so it rounds with the rest
-/// of the app; Player Only rounds the controls on it (the `_player` radii in
-/// `rows.rs`) and leaves it square.
-pub(super) fn card_radius() -> iced::border::Radius {
-    theme::ui_radius_lg()
+/// Whether the card and its small cover are round. The card is a container,
+/// so by default it rounds with the app's own (not under Player Only, which
+/// rounds the controls on it: the `_player` radii in `rows.rs`).
+fn is_round(corners: CoverCardCorners) -> bool {
+    match corners {
+        CoverCardCorners::MatchApp => theme::is_rounded_mode(),
+        CoverCardCorners::Square => false,
+        CoverCardCorners::Round => true,
+    }
+}
+
+/// The card's corners.
+pub(super) fn card_radius(corners: CoverCardCorners) -> iced::border::Radius {
+    theme::ui_radius_lg_if(is_round(corners))
 }
 
 /// The small cover's corners, a step under the card's.
-pub(super) fn tile_radius() -> iced::border::Radius {
-    theme::ui_radius_md()
+pub(super) fn tile_radius(corners: CoverCardCorners) -> iced::border::Radius {
+    theme::ui_radius_md_if(is_round(corners))
 }
 
 /// The 1 px rim around the card and its small cover, lighter at the top for
@@ -203,14 +212,19 @@ fn tile_shadow() -> Shadow {
 
 /// A solid layer the card's size: the shadow (iced draws one only under a
 /// solid background), and the whole ground for Tinted and Theme.
-fn solid_layer<'a>(size: Size, fill: Color, shadow: bool) -> Element<'a, PlayerBarMessage> {
+fn solid_layer<'a>(
+    size: Size,
+    radius: iced::border::Radius,
+    fill: Color,
+    shadow: bool,
+) -> Element<'a, PlayerBarMessage> {
     container(Space::new())
         .width(Length::Fixed(size.width))
         .height(Length::Fixed(size.height))
         .style(move |_: &Theme| container::Style {
             background: Some(fill.into()),
             border: Border {
-                radius: card_radius(),
+                radius,
                 ..Default::default()
             },
             shadow: if shadow {
@@ -290,30 +304,27 @@ pub(super) fn ground_layers<'a>(
     cover: &CardCover,
     size: Size,
     rim: Rim,
+    corners: CoverCardCorners,
 ) -> [Element<'a, PlayerBarMessage>; GROUND_LAYERS] {
+    let radius = card_radius(corners);
     let (under, over) = match ground {
         CardGround::Tinted { color, shown } => (
-            solid_layer(size, faded(color, shown), false),
+            solid_layer(size, radius, faded(color, shown), false),
             Space::new().boxed(),
         ),
         CardGround::Frosted => {
             let [under, over] = cover.layers().map(|(pictures, shown)| {
-                picture_layer(
-                    pictures.map(|p| p.ground.clone()),
-                    size,
-                    card_radius(),
-                    shown,
-                )
+                picture_layer(pictures.map(|p| p.ground.clone()), size, radius, shown)
             });
             (under, over)
         }
         CardGround::Theme => (Space::new().boxed(), Space::new().boxed()),
     };
     [
-        solid_layer(size, theme::bg1(), true),
+        solid_layer(size, radius, theme::bg1(), true),
         under,
         over,
-        rim_layer(size, card_radius(), rim),
+        rim_layer(size, radius, rim),
     ]
 }
 
@@ -325,8 +336,13 @@ const GROUND_LAYERS: usize = 4;
 /// fades them, and the rim. Each is a layer of its own: iced draws a layer's
 /// boxes before its pictures, so a rim on the picture's own layer would hide
 /// under it. The same on every surface.
-pub(super) fn small_cover<'a>(side: f32, cover: &CardCover) -> Element<'a, PlayerBarMessage> {
+pub(super) fn small_cover<'a>(
+    side: f32,
+    cover: &CardCover,
+    corners: CoverCardCorners,
+) -> Element<'a, PlayerBarMessage> {
     let size = Size::new(side, side);
+    let radius = tile_radius(corners);
     let glyph = if cover.station {
         "assets/icons/radio-tower.svg"
     } else {
@@ -336,23 +352,23 @@ pub(super) fn small_cover<'a>(side: f32, cover: &CardCover) -> Element<'a, Playe
     let base = container(svg_icon(glyph, side * TILE_GLYPH, glyph_color))
         .center_x(Length::Fixed(side))
         .center_y(Length::Fixed(side))
-        .style(|_: &Theme| container::Style {
+        .style(move |_: &Theme| container::Style {
             background: Some(theme::bg2().into()),
             border: Border {
-                radius: tile_radius(),
+                radius,
                 ..Default::default()
             },
             shadow: tile_shadow(),
             ..Default::default()
         });
     let [under, over] = cover.layers().map(|(pictures, shown)| {
-        picture_layer(pictures.map(|p| p.tile.clone()), size, tile_radius(), shown)
+        picture_layer(pictures.map(|p| p.tile.clone()), size, radius, shown)
     });
     Stack::with_children([
         base.boxed(),
         under,
         over,
-        rim_layer(size, tile_radius(), Rim::on_picture()),
+        rim_layer(size, radius, Rim::on_picture()),
     ])
     .width(Length::Fixed(side))
     .height(Length::Fixed(side))

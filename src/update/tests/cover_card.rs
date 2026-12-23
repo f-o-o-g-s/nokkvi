@@ -1161,14 +1161,14 @@ pub(super) mod card {
 
     /// Its menu lists what shapes it there, and its reset puts back that.
     #[test]
-    fn a_card_panes_menu_lists_its_surface_stars_and_seek_style() {
+    fn a_card_panes_menu_lists_its_surface_corners_stars_and_seek_style() {
         use crate::update::pane_settings::PaneSetting as S;
         let _guard = BarGuard::take();
         let app = card_app(View::Albums, "col(70, main, now-playing-card)", false);
         let listed = app.pane_menu_settings(PanelKind::NowPlayingCard);
-        assert_eq!(listed[..2], [S::CardSurface, S::CardRating]);
+        assert_eq!(listed[..3], [S::CardSurface, S::CardCorners, S::CardRating]);
         assert!(matches!(
-            listed[2..],
+            listed[3..],
             [S::SeekbarStyle | S::MiniSeekbarStyle]
         ));
         assert_eq!(app.pane_reset_settings(PanelKind::NowPlayingCard), listed);
@@ -1954,6 +1954,11 @@ mod card_menu {
             "[ ] Frosted",
             "[ ] Theme",
             "---",
+            "# Card Corners",
+            "[x] Match App",
+            "[ ] Square",
+            "[ ] Round",
+            "---",
             "# Card Position",
             "[ ] Top",
             "[ ] Middle",
@@ -1980,6 +1985,7 @@ mod card_menu {
                 S::BarOverCover,
                 S::BarOverCoverStyle,
                 S::CardSurface,
+                S::CardCorners,
                 S::CardPosition,
                 S::CardRating,
                 S::BarOverCoverAutoHide,
@@ -2001,6 +2007,8 @@ mod card_menu {
         crate::theme::set_seekbar_style(SeekbarStyle::Waveform);
         let mut app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, true);
         app.settings.player_bar_card_surface = CoverCardSurface::Theme;
+        app.settings.player_bar_card_corners =
+            nokkvi_data::types::player_settings::CoverCardCorners::Square;
         app.settings.player_bar_card_position =
             nokkvi_data::types::player_settings::CoverCardPosition::Middle;
         app.settings.player_bar_over_cover_auto_hide = false;
@@ -2017,6 +2025,7 @@ mod card_menu {
             [
                 (PaneSetting::BarOverCover, Toggle(false)),
                 (PaneSetting::CardSurface, Choice("Tinted")),
+                (PaneSetting::CardCorners, Choice("Match App")),
                 (PaneSetting::CardPosition, Choice("Bottom")),
                 (PaneSetting::CardRating, Toggle(true)),
                 (PaneSetting::BarOverCoverAutoHide, Toggle(true)),

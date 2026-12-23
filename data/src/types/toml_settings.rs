@@ -11,12 +11,12 @@ use crate::{
     types::{
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
-            CollapsedAppearance, CoverCardPosition, CoverCardSurface, CoverPaneFit, CrossfadeCurve,
-            EnterBehavior, FadeOnSkip, IconSet, LibraryPageSize, LyricsAlignment,
-            LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight, NavDisplayMode,
-            NavLayout, NormalizationLevel, OverCoverStyle, PlayerBarStyle, QueueLayout,
-            RatingReminderTrigger, RoundedMode, ScrollbarVisibility, SeekbarStyle, SkipLowRated,
-            SlotRowHeight, SongChangeNotification, StreamFormat, StreamMaxBitrate,
+            CollapsedAppearance, CoverCardCorners, CoverCardPosition, CoverCardSurface,
+            CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet, LibraryPageSize,
+            LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight,
+            NavDisplayMode, NavLayout, NormalizationLevel, OverCoverStyle, PlayerBarStyle,
+            QueueLayout, RatingReminderTrigger, RoundedMode, ScrollbarVisibility, SeekbarStyle,
+            SkipLowRated, SlotRowHeight, SongChangeNotification, StreamFormat, StreamMaxBitrate,
             StripClickAction, TheaterControls, ToolbarStyle, TrackArtwork, TrackInfoDisplay,
             VerboseConfig, VisualizationMode, VolumeNormalizationMode,
             deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
@@ -171,6 +171,8 @@ pub struct TomlSettings {
     pub player_bar_over_cover_style: OverCoverStyle,
     /// What the Over the Cover card is drawn on (default Tinted).
     pub player_bar_card_surface: CoverCardSurface,
+    /// The Now Playing card's own corners (default Match App).
+    pub player_bar_card_corners: CoverCardCorners,
     /// Where the Over the Cover card sits on its cover (default Bottom).
     pub player_bar_card_position: CoverCardPosition,
     /// Whether the Now Playing card draws the playing song's stars.
@@ -526,6 +528,7 @@ impl Default for TomlSettings {
             player_bar_over_cover: false,
             player_bar_over_cover_style: OverCoverStyle::default(),
             player_bar_card_surface: CoverCardSurface::default(),
+            player_bar_card_corners: CoverCardCorners::default(),
             player_bar_card_position: CoverCardPosition::default(),
             player_bar_card_rating: true,
             player_bar_over_cover_auto_hide: true,

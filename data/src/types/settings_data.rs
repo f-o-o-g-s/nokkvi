@@ -149,6 +149,8 @@ pub struct InterfaceSettingsData {
     pub player_bar_over_cover_style: Cow<'static, str>,
     /// Card Surface label (Tinted / Frosted / Theme).
     pub player_bar_card_surface: Cow<'static, str>,
+    /// Card Corners label (Match App / Square / Round).
+    pub player_bar_card_corners: Cow<'static, str>,
     /// Card Position label (Top / Middle / Bottom).
     pub player_bar_card_position: Cow<'static, str>,
     /// Rating Stars toggle (the Now Playing card's).
@@ -239,6 +241,7 @@ impl InterfaceSettingsData {
             player_bar_over_cover: live.player_bar_over_cover,
             player_bar_over_cover_style: live.player_bar_over_cover_style.as_label().into(),
             player_bar_card_surface: live.player_bar_card_surface.as_label().into(),
+            player_bar_card_corners: live.player_bar_card_corners.as_label().into(),
             player_bar_card_position: live.player_bar_card_position.as_label().into(),
             player_bar_card_rating: live.player_bar_card_rating,
             player_bar_over_cover_auto_hide: live.player_bar_over_cover_auto_hide,
@@ -308,6 +311,7 @@ impl Default for InterfaceSettingsData {
             player_bar_over_cover: false,
             player_bar_over_cover_style: Cow::Borrowed("test-default"),
             player_bar_card_surface: Cow::Borrowed("test-default"),
+            player_bar_card_corners: Cow::Borrowed("test-default"),
             player_bar_card_position: Cow::Borrowed("test-default"),
             player_bar_card_rating: true,
             player_bar_over_cover_auto_hide: true,

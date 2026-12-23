@@ -1386,6 +1386,7 @@ impl Nokkvi {
             cover: self.cover_card_cover(std::time::Instant::now()),
             room: site.room(),
             surface: self.settings.player_bar_card_surface,
+            corners: self.settings.player_bar_card_corners,
             at_top,
         })
     }

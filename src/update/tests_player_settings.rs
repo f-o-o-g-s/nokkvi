@@ -290,6 +290,7 @@ fn every_interface_field_is_applied_on_settings_load() {
         player_bar_over_cover: !shipped.player_bar_over_cover,
         player_bar_over_cover_style: nokkvi_data::types::player_settings::OverCoverStyle::Bar,
         player_bar_card_surface: nokkvi_data::types::player_settings::CoverCardSurface::Theme,
+        player_bar_card_corners: nokkvi_data::types::player_settings::CoverCardCorners::Square,
         player_bar_card_position: nokkvi_data::types::player_settings::CoverCardPosition::Top,
         player_bar_card_rating: !shipped.player_bar_card_rating,
         player_bar_over_cover_auto_hide: !shipped.player_bar_over_cover_auto_hide,

@@ -148,6 +148,20 @@ pub(crate) fn ui_radius_lg() -> iced::border::Radius {
     gated_radius(is_rounded_mode(), R_LG)
 }
 
+/// [`ui_radius_md`]'s step when `round`, whatever the mode: for a surface
+/// with a corners setting of its own (the Now Playing card's Card Corners).
+#[inline]
+pub(crate) fn ui_radius_md_if(round: bool) -> iced::border::Radius {
+    gated_radius(round, R_MD)
+}
+
+/// [`ui_radius_lg`]'s step when `round`, whatever the mode; see
+/// [`ui_radius_md_if`].
+#[inline]
+pub(crate) fn ui_radius_lg_if(round: bool) -> iced::border::Radius {
+    gated_radius(round, R_LG)
+}
+
 /// Scale step `pill` — 999 px in rounded mode, 0 in flat. Use for tabs,
 /// transport buttons, search field, slider handles.
 #[inline]
@@ -167,7 +181,8 @@ pub(crate) fn ui_radius_pill() -> iced::border::Radius {
 // `xs`, `md`, or `lg` step; the goal is for every radius decision inside the
 // bottom playback chrome to route through a `_player` helper, never the
 // global `is_rounded_mode()`-gated set. The Now Playing card is the one split:
-// its controls take these, the card and its small cover the global set.
+// its controls take these, the card and its small cover its own Card Corners
+// setting (the global set by default).
 
 /// Player-chrome variant of [`ui_radius_sm`].
 #[inline]

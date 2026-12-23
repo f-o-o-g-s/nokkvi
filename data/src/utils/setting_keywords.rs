@@ -392,6 +392,15 @@ keyword_table! {
             "card bottom",
             "where the card sits",
         ],
+        "general.player_bar_card_corners" => &[
+            "card corners",
+            "rounded card",
+            "square card",
+            "sharp corners",
+            "card radius",
+            "border radius",
+            "rounded mode",
+        ],
         "general.player_bar_card_surface" => &[
             "tint",
             "frosted",
