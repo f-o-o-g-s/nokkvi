@@ -66,6 +66,28 @@ fn a_card_pane_takes_the_steps_of_the_cover_its_card_would_sit_on() {
     );
 }
 
+/// Rounded Corners on Player Only rounds the card's controls and leaves the
+/// card and its small cover square, like everything else that holds content.
+#[test]
+fn player_only_rounds_the_controls_and_not_the_card() {
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    for (mode, card_round, controls_round) in [
+        (RoundedMode::Off, false, false),
+        (RoundedMode::PlayerOnly, false, true),
+        (RoundedMode::On, true, true),
+    ] {
+        let _mode = RoundedModeGuard::set(mode);
+        let round = |radius: iced::border::Radius| radius != 0.0.into();
+        assert_eq!(round(card_radius()), card_round, "{mode:?}: the card");
+        assert_eq!(round(tile_radius()), card_round, "{mode:?}: its cover");
+        assert_eq!(
+            round(theme::ui_radius_pill_player()),
+            controls_round,
+            "{mode:?}: its controls"
+        );
+    }
+}
+
 /// The song row is as tall as its two lines: a marquee clips to the height
 /// it is given, so a row short of them cut the tails off the artist's g, p
 /// and y on the compact card (36 px for 39 px of text).

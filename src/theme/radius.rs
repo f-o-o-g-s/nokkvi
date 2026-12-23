@@ -166,25 +166,13 @@ pub(crate) fn ui_radius_pill() -> iced::border::Radius {
 // Add the corresponding `_player` variant when a player widget needs the
 // `xs`, `md`, or `lg` step; the goal is for every radius decision inside the
 // bottom playback chrome to route through a `_player` helper, never the
-// global `is_rounded_mode()`-gated set.
+// global `is_rounded_mode()`-gated set. The Now Playing card is the one split:
+// its controls take these, the card and its small cover the global set.
 
 /// Player-chrome variant of [`ui_radius_sm`].
 #[inline]
 pub(crate) fn ui_radius_sm_player() -> iced::border::Radius {
     gated_radius(is_rounded_for_player(), R_SM)
-}
-
-/// Player-chrome variant of [`ui_radius_md`] (the Now Playing card's small
-/// cover).
-#[inline]
-pub(crate) fn ui_radius_md_player() -> iced::border::Radius {
-    gated_radius(is_rounded_for_player(), R_MD)
-}
-
-/// Player-chrome variant of [`ui_radius_lg`] (the Now Playing card).
-#[inline]
-pub(crate) fn ui_radius_lg_player() -> iced::border::Radius {
-    gated_radius(is_rounded_for_player(), R_LG)
 }
 
 /// Player-chrome variant of [`ui_radius_pill`].

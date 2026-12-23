@@ -123,15 +123,16 @@ impl Ink {
     }
 }
 
-/// The card's corners: player chrome, so they round under Rounded Mode's
-/// player-only setting too, as its buttons do.
-fn radius() -> iced::border::Radius {
-    theme::ui_radius_lg_player()
+/// The card's corners. The card is a container, so it rounds with the rest
+/// of the app; Player Only rounds the controls on it (the `_player` radii in
+/// `rows.rs`) and leaves it square.
+pub(super) fn card_radius() -> iced::border::Radius {
+    theme::ui_radius_lg()
 }
 
 /// The small cover's corners, a step under the card's.
-fn tile_radius() -> iced::border::Radius {
-    theme::ui_radius_md_player()
+pub(super) fn tile_radius() -> iced::border::Radius {
+    theme::ui_radius_md()
 }
 
 /// The 1 px rim around the card and its small cover, lighter at the top for
@@ -209,7 +210,7 @@ fn solid_layer<'a>(size: Size, fill: Color, shadow: bool) -> Element<'a, PlayerB
         .style(move |_: &Theme| container::Style {
             background: Some(fill.into()),
             border: Border {
-                radius: radius(),
+                radius: card_radius(),
                 ..Default::default()
             },
             shadow: if shadow {
@@ -297,7 +298,12 @@ pub(super) fn ground_layers<'a>(
         ),
         CardGround::Frosted => {
             let [under, over] = cover.layers().map(|(pictures, shown)| {
-                picture_layer(pictures.map(|p| p.ground.clone()), size, radius(), shown)
+                picture_layer(
+                    pictures.map(|p| p.ground.clone()),
+                    size,
+                    card_radius(),
+                    shown,
+                )
             });
             (under, over)
         }
@@ -307,7 +313,7 @@ pub(super) fn ground_layers<'a>(
         solid_layer(size, theme::bg1(), true),
         under,
         over,
-        rim_layer(size, radius(), rim),
+        rim_layer(size, card_radius(), rim),
     ]
 }
 

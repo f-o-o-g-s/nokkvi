@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - Sorting the queue by Album now puts each album's songs in disc and track order.
+- With Rounded Corners on Player Only, the Now Playing card is square and only its buttons and sliders are round.
 - Shift+Up/Down moves every selected song together, in the queue and the playlist editor.
 
 ### Fixed

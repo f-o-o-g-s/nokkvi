@@ -47,8 +47,10 @@ pub(crate) fn build_theme_items(
         icon: DISPLAY_ICON,
     });
     e.push(SettingItem::enum_val(
-        SettingMeta::new("general.rounded_mode", "Rounded Corners", "Display")
-            .with_subtitle("Apply rounded borders to UI elements"),
+        SettingMeta::new("general.rounded_mode", "Rounded Corners", "Display").with_subtitle(
+            "On: the whole app · Player Only: the player's buttons and bars, with the Now \
+                 Playing card itself square",
+        ),
         rounded_mode.as_label(),
         RoundedMode::default().as_label(),
         RoundedMode::LABELS.to_vec(),
