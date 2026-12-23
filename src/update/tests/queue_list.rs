@@ -1216,6 +1216,35 @@ async fn shift_down_moves_the_same_song_in_the_backend() {
     let _ = std::fs::remove_file(db_path);
 }
 
+/// Ctrl+D takes no song that is wholly behind the held header, whatever the
+/// scale leaves of it in rounding.
+#[test]
+fn ctrl_d_at_a_scale_takes_no_song_behind_the_header() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for scale in [1.0, 1.05, 1.1, 1.25] {
+        let mut app = app_with(QueueLayout::Albums);
+        app.settings.ui_scale = scale;
+        app.resync_slot_counts();
+        page(
+            &mut app,
+            SlotListPageMessage::SetOffset(43, Modifiers::empty()),
+        );
+        let to = {
+            let view = list(&app).viewport();
+            let rows = view.layout().rows();
+            let next = rows
+                .iter()
+                .position(|r| *r == ListRow::Song(44))
+                .expect("row");
+            view.row_y(next) - view.layout().metrics().header
+        };
+        page(&mut app, SlotListPageMessage::ScrollListBy(to));
+        let key = crate::app_message::HotkeyMessage::RemoveFromQueue;
+        let _ = app.update(Message::Hotkey(key));
+        assert_eq!(order(&app).len(), TOTAL, "removed unseen at {scale}");
+    }
+}
+
 /// Play Next on the album that is playing moves its other songs and leaves the
 /// playing one current: taken along, the row after it showed as playing.
 #[tokio::test]

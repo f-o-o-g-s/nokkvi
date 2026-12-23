@@ -442,7 +442,10 @@ impl ListViewport {
             .sticky_header()
             .map_or(0.0, |held| held.y + self.layout.metrics.header);
         let top = self.row_y(row);
-        top < self.height && top + self.layout.row_height(row) > held
+        // A row that ends right at an edge can reach past it by a rounding
+        // remainder, which is nothing to see.
+        let least = self.layout.metrics.pixel / 2.0;
+        top < self.height - least && top + self.layout.row_height(row) > held + least
     }
 
     /// Where a row's top sits in the window.
