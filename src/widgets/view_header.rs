@@ -2568,7 +2568,10 @@ mod tests {
         // Typing into the Queue's search turns "59 songs" into "12 of 59
         // songs"; on a narrow pane the wider label makes the playlist identity
         // drop the count cell. The search input's state (its focus) must
-        // survive that re-render, or the field blurs after one keystroke.
+        // survive that re-render, or the field blurs after one keystroke. The
+        // headers are built one by one, and the toolbar's style is part of
+        // their shape: no other test may switch it in between.
+        let _mode = crate::theme::THEME_MODE_LOCK.lock();
         let tag =
             Tree::new::<String, iced::Theme, iced::Renderer>(&iced::widget::text_input("", "")).tag;
         let mut shown = identity_header(false);
