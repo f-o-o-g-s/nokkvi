@@ -1141,6 +1141,45 @@ fn restore_order_puts_the_queue_back() {
     }
 }
 
+/// Songs queued after the first sort keep the order they were queued in when a
+/// second sort is undone.
+#[test]
+fn restore_order_keeps_songs_queued_since_in_the_order_they_came() {
+    let mut app = app_with(QueueLayout::List);
+    app.queue_page.common.sort_ascending = false;
+    let sort = |app: &mut Nokkvi| {
+        let title = QueueMessage::SortModeSelected(QueueSortMode::Title);
+        let _ = app.update(Message::Queue(title));
+    };
+    let queued = order(&app);
+    load(&mut app, rows()[..40].to_vec());
+    sort(&mut app);
+    let mut more = Vec::clone(&app.library.queue_songs);
+    more.extend_from_slice(&rows()[40..]);
+    load(&mut app, more);
+    sort(&mut app);
+    assert_ne!(order(&app)[40..], queued[40..]);
+    let _ = app.update(Message::Queue(QueueMessage::RestoreOrder));
+    assert_eq!(order(&app), queued);
+}
+
+/// Continue with an instant mix keeps the playing row and brings a new queue,
+/// which has no older order to go back to.
+#[test]
+fn restore_order_is_gone_once_a_mix_replaces_all_but_the_playing_song() {
+    let mut app = app_with(QueueLayout::List);
+    app.queue_page.common.sort_ascending = false;
+    let title = QueueMessage::SortModeSelected(QueueSortMode::Title);
+    let _ = app.update(Message::Queue(title));
+    assert!(app.queue_page.order_before_sort.is_some());
+    let mut mix = rows()[..6].to_vec();
+    for song in &mut mix[1..] {
+        song.entry_id += 5000;
+    }
+    load(&mut app, mix);
+    assert!(app.queue_page.order_before_sort.is_none());
+}
+
 /// Six songs of three albums, none beside another of its own.
 fn scattered(layout: QueueLayout) -> Nokkvi {
     let mut app = app_with(layout);

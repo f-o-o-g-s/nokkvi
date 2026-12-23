@@ -1171,7 +1171,7 @@ impl Nokkvi {
         let before = self.queue_entry_ids();
         self.sort_queue_songs();
         if self.queue_entry_ids() != before {
-            self.queue_page.order_before_sort.get_or_insert(before);
+            self.keep_queue_order(before);
         }
         self.centre_queue_on_playing();
         // Physically reorder backend queue so next/prev follows sorted order.
@@ -1187,9 +1187,18 @@ impl Nokkvi {
         rows.iter().map(|song| song.entry_id).collect()
     }
 
+    /// Keep the rows' order from `before` a sort for Restore Order. An order
+    /// kept from an earlier sort stays, and the rows queued since then follow
+    /// it in the order they came, or a second sort would lose theirs.
+    fn keep_queue_order(&mut self, before: Vec<u64>) {
+        let order = self.queue_page.order_before_sort.get_or_insert_default();
+        let known: HashSet<u64> = order.iter().copied().collect();
+        order.extend(before.into_iter().filter(|entry| !known.contains(entry)));
+    }
+
     /// The sort menu's Restore Order: the rows go back to where they were
     /// before the first sort, whatever was sorted or moved since; songs queued
-    /// since go last.
+    /// since go last, in the order they came.
     pub(crate) fn restore_queue_order(&mut self) {
         if let Some(order) = self.queue_page.order_before_sort.take() {
             self.arrange_queue(order);
@@ -1234,7 +1243,7 @@ impl Nokkvi {
             return false;
         };
         let before = self.queue_entry_ids();
-        self.queue_page.order_before_sort.get_or_insert(before);
+        self.keep_queue_order(before);
         self.arrange_queue(order);
         true
     }
@@ -1256,15 +1265,17 @@ impl Nokkvi {
         }
     }
 
-    /// A queue that holds none of the rows a sort moved is another queue, with
-    /// no order of its own to go back to.
+    /// A queue that holds none of the rows a sort moved, or only one (Continue
+    /// with an instant mix keeps the playing song), is another queue, with no
+    /// order of its own to go back to.
     fn forget_replaced_order(&mut self) {
         let Some(order) = &self.queue_page.order_before_sort else {
             return;
         };
         let known: std::collections::HashSet<u64> = order.iter().copied().collect();
         let rows = &self.library.queue_songs;
-        if !rows.iter().any(|song| known.contains(&song.entry_id)) {
+        let left = rows.iter().filter(|song| known.contains(&song.entry_id));
+        if left.take(2).count() < 2 {
             self.queue_page.order_before_sort = None;
         }
     }
@@ -1320,7 +1331,7 @@ impl Nokkvi {
         // than a stale deterministic mode (Random is never persisted either).
         self.queue_page.queue_sorted = false;
         let before = self.queue_entry_ids();
-        self.queue_page.order_before_sort.get_or_insert(before);
+        self.keep_queue_order(before);
 
         self.shell_task(
             |shell| async move {
