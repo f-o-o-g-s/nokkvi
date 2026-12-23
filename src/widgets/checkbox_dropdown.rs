@@ -1543,6 +1543,20 @@ mod tests {
             pressed.sent.as_slice(),
             [TestMessage::OpenChange(Some(at))] if *at == Rectangle::with_size(size)
         ));
+        // Nothing to press, no hand over it.
+        let hand = |rows| {
+            let mut shown = menu(rows);
+            let tree = crate::test_helpers::mount(&renderer, &mut shown, size);
+            let over = shown.mouse_interaction(
+                &tree,
+                Layout::new(tree.size),
+                mouse::Cursor::Available(Point::new(10.0, 10.0)),
+                &Rectangle::with_size(size),
+                &renderer,
+            );
+            over == mouse::Interaction::Pointer
+        };
+        assert_eq!([hand(0), hand(1)], [false, true]);
         assert!(is_primary_press(&Event::Touch(
             iced::touch::Event::FingerPressed {
                 id: iced::touch::Finger(0),

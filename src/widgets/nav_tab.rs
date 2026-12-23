@@ -556,4 +556,15 @@ mod tests {
             }
         }
     }
+
+    /// The view the keys act on carries a line in the menu, the quiet tab's
+    /// other mark: its row is no plain one, and not the current one either.
+    #[test]
+    fn the_view_with_the_keys_is_marked_in_the_menu() {
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let line = |state| menu_row_look(state).line;
+        assert_eq!(line(TabState::Idle), None);
+        assert!(line(TabState::KeysElsewhere).is_some());
+        assert_ne!(line(TabState::KeysElsewhere), line(TabState::Current));
+    }
 }

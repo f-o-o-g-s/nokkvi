@@ -2282,3 +2282,168 @@ mod card_menu {
         );
     }
 }
+
+/// Card Corners reaches the drawn card and its small cover, inside the pane's
+/// margin: the window is drawn, not only measured.
+#[tokio::test]
+async fn card_corners_reaches_the_drawn_card() {
+    use iced::advanced::{
+        Layout, Renderer as _, Widget as _,
+        renderer::{Headless, Style},
+    };
+    use nokkvi_data::types::player_settings::{CoverCardCorners, RoundedMode};
+    let mut renderer = crate::test_helpers::software_renderer().await;
+    let _guard = super::bar_over_cover::BarGuard::take();
+    let window = iced::Size::new(1200.0, 900.0);
+    let mut draw = |corners: CoverCardCorners| {
+        let mut app = card::card_app(
+            crate::View::Albums,
+            "row(50, main, now-playing-card)",
+            false,
+        );
+        app.settings.player_bar_card_corners = corners;
+        let _ = app.update(crate::app_message::Message::WindowResized(
+            window.width,
+            window.height,
+        ));
+        let rect = app.card_pane_rect().expect("the card in its pane");
+        let mut view = app.view(iced::window::Id::unique());
+        let tree = crate::test_helpers::mount(&renderer, &mut view, window);
+        renderer.reset(iced::Rectangle::with_size(window));
+        view.draw(
+            &tree,
+            &mut renderer,
+            &iced::Theme::Dark,
+            &Style {
+                text_color: iced::Color::WHITE,
+            },
+            Layout::new(tree.size),
+            iced::mouse::Cursor::Unavailable,
+            &iced::Rectangle::with_size(window),
+        );
+        let shot = renderer.screenshot(iced::Size::new(1200, 900), 1.0, iced::Color::BLACK);
+        let at = |x: f32, y: f32| {
+            let i = (y as usize * 1200 + x as usize) * 4;
+            [shot[i], shot[i + 1], shot[i + 2]]
+        };
+        // Outside the card's left edge is the seam, inside it the card.
+        let mid = rect.y + 40.0;
+        assert_ne!(
+            at(rect.x - 2.0, mid),
+            at(rect.x + 3.0, mid),
+            "the card starts at its rect"
+        );
+        assert_eq!(at(rect.x + 3.0, mid), at(rect.x + 8.0, mid));
+        let differ = (0..rect.width as usize)
+            .flat_map(|x| (0..rect.height as usize).map(move |y| (x, y)))
+            .map(|(x, y)| at(rect.x + x as f32, rect.y + y as f32))
+            .collect::<Vec<_>>();
+        (rect, differ)
+    };
+    let prior = crate::theme::rounded_mode();
+    for mode in [RoundedMode::Off, RoundedMode::On] {
+        crate::theme::set_rounded_mode(mode);
+        let (rect, square) = draw(CoverCardCorners::Square);
+        let (_, round) = draw(CoverCardCorners::Round);
+        crate::theme::set_rounded_mode(prior);
+        let h = rect.height as usize;
+        let changed: Vec<_> = square
+            .iter()
+            .zip(&round)
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .map(|(i, _)| (i / h, i % h))
+            .collect();
+        let w = rect.width as usize;
+        let on_card = |&(x, y): &(usize, usize)| (x < 24 || x + 24 > w) && (y < 24 || y + 24 > h);
+        assert!(
+            changed.iter().any(on_card),
+            "{mode:?}: the card's own corners"
+        );
+        assert!(
+            changed.iter().filter(|p| !on_card(p)).count() > 100,
+            "{mode:?}: the small cover"
+        );
+    }
+}
+
+/// The margin beside bars and a sidebar docked on the card's own pane.
+#[test]
+fn a_card_pane_keeps_its_margin_beside_what_is_docked_on_it() {
+    use crate::widgets::cover_card::PANE_MARGIN as M;
+    let _guard = super::bar_over_cover::BarGuard::take();
+    let prior = crate::theme::nav_layout();
+    for (side, spec, wanted) in [
+        (
+            false,
+            "col(50, main, over(now-playing-card, nav))",
+            [M, M, M, M],
+        ),
+        (
+            false,
+            "col(50, under(now-playing-card, nav), main)",
+            [M, M, M, M],
+        ),
+        (
+            true,
+            "row(50, main, left(now-playing-card, side-nav))",
+            [M, M, M, M],
+        ),
+        (true, "row(50, now-playing-card, main)", [M, 0.0, M, M]),
+    ] {
+        crate::theme::set_nav_layout(if side {
+            nokkvi_data::types::player_settings::NavLayout::Side
+        } else {
+            nokkvi_data::types::player_settings::NavLayout::Top
+        });
+        let mut app = card::card_app(crate::View::Albums, spec, false);
+        let _ = app.update(crate::app_message::Message::WindowResized(1200.0, 900.0));
+        let body = app.card_pane_body();
+        let card = app.card_pane_rect();
+        crate::theme::set_nav_layout(prior);
+        let (body, card) = (body.expect(spec), card.expect(spec));
+        assert_eq!(
+            [
+                card.y - body.y,
+                body.x + body.width - card.x - card.width,
+                body.y + body.height - card.y - card.height,
+                card.x - body.x
+            ],
+            wanted,
+            "{spec}"
+        );
+    }
+}
+
+/// The card's margin is in everything that is sized by the card: its pane's
+/// least size, with the editor's title bar too, what rides on its rows and
+/// the scale it is drawn at.
+#[test]
+fn what_is_sized_by_the_card_counts_its_margin() {
+    use crate::{
+        app_message::Message,
+        widgets::cover_card::{PANE_MARGIN as M, PANE_MIN_CARD, in_pane, rows_in_pane},
+    };
+    let _guard = BarGuard::take();
+    let wide = |spec: &str, editing: bool| {
+        let mut app = card::card_app(View::Albums, spec, false);
+        app.layout.editing = editing;
+        let _ = app.update(Message::WindowResized(1200.0, 900.0));
+        app
+    };
+    // The gap is at its right, the window at its left.
+    let app = wide("row(24px, now-playing-card, main)", false);
+    let body = app.card_pane_body().expect("its pane");
+    assert_eq!(body.width, PANE_MIN_CARD.width + M);
+    // Under the editor its title bar is over the card, and the margin back.
+    let app = wide("col(-24px, main, now-playing-card)", true);
+    let card = app.card_pane_rect().expect("the card");
+    assert_eq!(card.height, PANE_MIN_CARD.height);
+
+    let app = wide("row(37, now-playing-card, main)", false);
+    let card = app.card_pane_rect().expect("the card");
+    let (top, height) = rows_in_pane(card.size());
+    let bar = app.chrome_rect(nokkvi_data::types::pane_layout::Chrome::PlayerBar);
+    assert_eq!((bar.y, bar.height), (card.y + top, height));
+    assert_eq!(app.player_bar_scale(), in_pane(card.size()).1);
+}

@@ -1304,6 +1304,17 @@ async fn a_drop_past_the_top_edge_lands_clear_of_the_held_header() {
     }
 }
 
+/// The toolbar's button writes the setting the Settings row shows, so the
+/// rows are built again on the next visit.
+#[test]
+fn the_layout_button_marks_the_settings_rows_stale() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = scattered(QueueLayout::Slots);
+    app.settings_page.config_dirty = false;
+    let _ = app.update(Message::Queue(QueueMessage::SetLayout(QueueLayout::List)));
+    assert!(app.settings_page.config_dirty);
+}
+
 /// The rows a scrollbar drag stops on get their covers, also when a wheel
 /// notch that shows no other row follows within the settle time.
 #[tokio::test]
