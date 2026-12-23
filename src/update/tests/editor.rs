@@ -636,6 +636,8 @@ fn editor_drag_outside_the_ticks_lets_them_go() {
 
 #[test]
 fn editor_drop_moves_pick_time_row_after_midwait_viewport_shift() {
+    // Every update recounts the slots from the live nav layout and row height.
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     // Regression: the editor drop must move the row grabbed at PICK time, not
     // whatever the frozen pick slot re-resolves to after a mid-drag viewport
     // shift (reachable today via a mid-drag wheel scroll). Mirror of the queue's
@@ -667,13 +669,11 @@ fn editor_drop_moves_pick_time_row_after_midwait_viewport_shift() {
         DragEvent::Picked { index: 3 },
     )));
 
-    // Mid-drag the viewport shifts (auto-follow re-center / wheel scroll).
-    app.playlist_editor
-        .as_mut()
-        .unwrap()
-        .common
-        .slot_list
-        .set_offset(11, 20);
+    // Mid-drag the viewport shifts (auto-follow re-center / wheel scroll). The
+    // pick's update recounted the slots, so the window is pinned again.
+    let editor = app.playlist_editor.as_mut().unwrap();
+    editor.common.slot_list.slot_count = 9;
+    editor.common.slot_list.set_offset(11, 20);
 
     // Release over slot 7. At offset 11: slot 7 → item 14 (destination follows
     // the live cursor). The frozen pick slot 3 would map to item 10 — the bug.
@@ -845,6 +845,8 @@ fn editor_reorder_under_active_search_is_guarded() {
 
 #[test]
 fn editor_batch_drag_moves_whole_selection() {
+    // Every update recounts the slots from the live nav layout and row height.
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     // Batch drag: two rows selected, pick one of them, drop before a later row.
     // The whole selection moves as a contiguous block and the selection clears.
     // Covers the new batch capture (Picked) + reorder (Dropped) path.
@@ -945,6 +947,8 @@ fn editor_dragged_stores_live_state_when_pick_active() {
 
 #[test]
 fn editor_within_list_drag_ghost_identity_constant_across_offset_shift() {
+    // Every update recounts the slots from the live nav layout and row height.
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     // Editor parity for the ghost-identity contract: the floating ghost resolves
     // the grabbed row by entry_id, so it stays pinned to the same track across a
     // mid-drag viewport shift (no cycling) — mirrors the queue's test.
@@ -996,6 +1000,8 @@ fn editor_within_list_drag_ghost_identity_constant_across_offset_shift() {
 
 #[test]
 fn tick_edge_bottom_autoscrolls_editor_viewport() {
+    // Every update recounts the slots from the live nav layout and row height.
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     // Editor-surface parity for edge auto-scroll (the editor branch of
     // tick_within_list_autoscroll is structurally parallel to the queue's and
     // must not drift).
