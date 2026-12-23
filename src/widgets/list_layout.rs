@@ -296,7 +296,10 @@ impl ListViewport {
         if height == self.height {
             return;
         }
-        let at_end = self.scroll > 0.0 && self.scroll >= self.max_scroll();
+        // The scrollbar's end is the exact one rounded to a whole pixel, which
+        // can be the one before it.
+        let pixel = f64::from(self.layout.metrics.pixel);
+        let at_end = self.scroll > 0.0 && self.scroll > self.max_scroll() - pixel;
         self.height = height;
         self.set_scroll(if at_end {
             self.max_scroll()
@@ -548,6 +551,20 @@ mod tests {
     fn singles(keys: impl IntoIterator<Item = u64>) -> Arc<ListLayout> {
         let spec: Vec<_> = keys.into_iter().map(|key| (key, "", None)).collect();
         Arc::new(ListLayout::new(&items(&spec), METRICS, true))
+    }
+
+    /// The scrollbar's end is a rounded pixel short of the exact one.
+    #[test]
+    fn a_list_sought_to_its_end_stays_there_at_a_fractional_height() {
+        let mut view = ListViewport::new(singles(0..50), 200.6);
+        view.seek(1.0);
+        view.set_height(150.6);
+        assert!(
+            view.scroll() >= view.max_scroll() - 1.0,
+            "{} of {}",
+            view.scroll(),
+            view.max_scroll()
+        );
     }
 
     /// A slow touchpad sends a fraction of a pixel at a time.
