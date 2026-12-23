@@ -28,6 +28,7 @@ All notable changes to this project will be documented in this file.
 - After dragging a song you hadn't selected, Ctrl+D takes that song, not one from an earlier selection; the playlist editor too.
 - Pressing Play after the queue has ended shows the song it replays instead of "Not Playing".
 - With several panes, tapping one on a touchscreen gives it the keyboard, as a click does.
+- With a toolbar menu open, one click on another menu's button opens that one; it took two.
 - Play Next on songs that include the playing one leaves it playing and moves the others, instead of showing the wrong song as playing.
 - With Consume on, an album played to its end and queued again starts from its first song instead of its last.
 - With Consume on, skipping faster than Autoplay can add songs no longer stops the music for good.

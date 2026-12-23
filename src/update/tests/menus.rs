@@ -112,3 +112,31 @@ fn a_more_row_hands_its_menu_over() {
     let _ = app.handle_set_open_menu(None);
     assert_eq!(app.open_menu, None);
 }
+
+/// A press on another menu's button closes the open menu and opens the other
+/// in one batch: the close is done when it is handled, or it would land after
+/// the open and shut that one too.
+#[test]
+fn a_pages_menu_closes_before_the_next_one_opens() {
+    use crate::app_message::{Message, OpenMenu};
+    let at = iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(20.0, 20.0));
+    for close in [
+        Message::Queue(crate::views::QueueMessage::SetOpenMenu(None)),
+        Message::PlayerBar(crate::widgets::PlayerBarMessage::SetOpenMenu(None)),
+    ] {
+        let mut app = crate::test_helpers::test_app();
+        app.screen = crate::Screen::Home;
+        app.open_menu = Some(OpenMenu::CheckboxDropdown {
+            view: crate::View::Queue,
+            trigger_bounds: at,
+        });
+        let said = format!("{close:?}");
+        let _ = app.update(close);
+        assert!(
+            app.open_menu.is_none(),
+            "{said}: still open, the close is yet to come"
+        );
+        let _ = app.update(Message::SetOpenMenu(Some(OpenMenu::Hamburger)));
+        assert!(matches!(app.open_menu, Some(OpenMenu::Hamburger)));
+    }
+}

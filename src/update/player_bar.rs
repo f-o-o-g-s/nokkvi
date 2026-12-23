@@ -86,7 +86,9 @@ impl Nokkvi {
             // Handled in place, like `ToggleLyrics`.
             PlayerBarMessage::RateSong(song_id, star) => self.handle_rate_from_card(song_id, star),
             PlayerBarMessage::ToggleLightMode => Task::done(Message::ToggleLightMode),
-            PlayerBarMessage::SetOpenMenu(next) => Task::done(Message::SetOpenMenu(next)),
+            // In place, or the close a press sends first would land after the
+            // open it sends next, and shut that menu too.
+            PlayerBarMessage::SetOpenMenu(next) => self.handle_set_open_menu(next),
             // Opened in place, like `ToggleLyrics`: the re-dispatch hop adds
             // nothing.
             PlayerBarMessage::SwitchAccount => self

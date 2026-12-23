@@ -62,7 +62,9 @@ pub(crate) fn dispatch_view_chrome<M: HasViewChrome>(
     view: crate::View,
 ) -> Option<Task<Message>> {
     if let Some(menu) = msg.extract_set_open_menu() {
-        return Some(Task::done(Message::SetOpenMenu(menu)));
+        // In place: one press closes the open menu and opens the next, and a
+        // close put off would land after the open and shut that one too.
+        return Some(handler.handle_set_open_menu(menu));
     }
     if msg.is_roulette() {
         return Some(Task::done(Message::Roulette(RouletteMessage::Start(view))));
