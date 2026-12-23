@@ -1168,9 +1168,10 @@ impl QueueManager {
         if to > len || from == to {
             return NextTrackResetEffect::new();
         }
-        let target = self
-            .entry_id_at(to)
-            .map_or(MoveBatchTarget::End, MoveBatchTarget::AboveEntry);
+        let target = match self.entry_id_at(to) {
+            Some(row) => MoveBatchTarget::AboveEntry(row),
+            None => MoveBatchTarget::BelowEntry(self.entry_id_at(len - 1).expect("a last row")),
+        };
         let moved: Vec<u64> = self.entry_id_at(from).into_iter().collect();
         self.move_batch_by_entry_ids(&moved, target)
     }
@@ -1212,12 +1213,12 @@ impl QueueManager {
         // Resolve target → raw position BEFORE any removal. A target row that
         // left the queue meanwhile (Consume, a removal) moves nothing: the
         // rows were not sent to the end.
-        let target_idx = match target {
-            MoveBatchTarget::AboveEntry(eid) => match self.index_of_entry(eid) {
-                Some(idx) => idx,
-                None => return NextTrackResetEffect::new(),
-            },
-            MoveBatchTarget::End => self.queue.rows.len(),
+        let (eid, below) = match target {
+            MoveBatchTarget::AboveEntry(eid) => (eid, 0),
+            MoveBatchTarget::BelowEntry(eid) => (eid, 1),
+        };
+        let Some(target_idx) = self.index_of_entry(eid).map(|idx| idx + below) else {
+            return NextTrackResetEffect::new();
         };
 
         // Capture the playing row's `entry_id` so current_index can be
@@ -1413,6 +1414,10 @@ pub(crate) mod tests {
 
     pub(crate) fn make_test_song(id: &str) -> Song {
         Song::test_default(id, &format!("Song {id}"))
+    }
+
+    fn below_the_last(qm: &QueueManager) -> MoveBatchTarget {
+        MoveBatchTarget::BelowEntry(qm.entry_ids().last().copied().expect("a row"))
     }
 
     pub(crate) fn make_test_manager(
@@ -1806,7 +1811,8 @@ pub(crate) mod tests {
                     .iter()
                     .filter_map(|&i| qm.entry_id_at(i))
                     .collect();
-                let _ = qm.move_batch_by_entry_ids(&eids, MoveBatchTarget::End);
+                let last = below_the_last(qm);
+                let _ = qm.move_batch_by_entry_ids(&eids, last);
             }),
             ("sort_queue", |qm| {
                 let _ = qm.sort_queue(QueueSortMode::Title, false);
@@ -2395,7 +2401,7 @@ pub(crate) mod tests {
         let (mut qm, _t) = make_test_manager(songs_n(4), None);
         let eids = qm.entry_ids();
 
-        let _ = qm.move_batch_by_entry_ids(&[eids[0], eids[2]], MoveBatchTarget::End);
+        let _ = qm.move_batch_by_entry_ids(&[eids[0], eids[2]], below_the_last(&qm));
 
         let ids = qm.song_ids_snapshot();
         assert_eq!(ids, vec!["s1", "s3", "s0", "s2"]);
@@ -2408,7 +2414,7 @@ pub(crate) mod tests {
         let eids = qm.entry_ids();
 
         // 9999 is a fresh u64 that hasn't been handed out.
-        let _ = qm.move_batch_by_entry_ids(&[eids[0], 9999, eids[2]], MoveBatchTarget::End);
+        let _ = qm.move_batch_by_entry_ids(&[eids[0], 9999, eids[2]], below_the_last(&qm));
 
         let ids = qm.song_ids_snapshot();
         assert_eq!(ids, vec!["s1", "s0", "s2"]);
@@ -2432,7 +2438,7 @@ pub(crate) mod tests {
         let before_ids = qm.song_ids_snapshot();
         let before_eids = qm.entry_ids();
 
-        let _ = qm.move_batch_by_entry_ids(&[], MoveBatchTarget::End);
+        let _ = qm.move_batch_by_entry_ids(&[], below_the_last(&qm));
 
         assert_eq!(qm.song_ids_snapshot(), before_ids);
         assert_eq!(qm.entry_ids(), before_eids.as_slice());
@@ -2444,7 +2450,7 @@ pub(crate) mod tests {
         let eids = qm.entry_ids();
 
         // Same entry_id passed twice → resolves to one move.
-        let _ = qm.move_batch_by_entry_ids(&[eids[0], eids[0]], MoveBatchTarget::End);
+        let _ = qm.move_batch_by_entry_ids(&[eids[0], eids[0]], below_the_last(&qm));
 
         let ids = qm.song_ids_snapshot();
         assert_eq!(ids, vec!["s1", "s2", "s0"]);
@@ -2456,7 +2462,7 @@ pub(crate) mod tests {
         let (mut qm, _t) = make_test_manager(songs_n(4), Some(1));
         let eids = qm.entry_ids();
 
-        let _ = qm.move_batch_by_entry_ids(&[eids[0]], MoveBatchTarget::End);
+        let _ = qm.move_batch_by_entry_ids(&[eids[0]], below_the_last(&qm));
 
         assert_eq!(qm.song_ids_snapshot(), vec!["s1", "s2", "s3", "s0"]);
         assert_eq!(qm.queue.current_index(), Some(0));
@@ -2469,7 +2475,7 @@ pub(crate) mod tests {
         let (mut qm, _t) = make_test_manager(songs_n(4), Some(2));
         let eids = qm.entry_ids();
 
-        let _ = qm.move_batch_by_entry_ids(&[eids[1], eids[2]], MoveBatchTarget::End);
+        let _ = qm.move_batch_by_entry_ids(&[eids[1], eids[2]], below_the_last(&qm));
 
         assert_eq!(qm.song_ids_snapshot(), vec!["s0", "s3", "s1", "s2"]);
         assert_eq!(qm.queue.current_index(), Some(3));
@@ -2488,7 +2494,7 @@ pub(crate) mod tests {
         let eids = qm.entry_ids();
 
         // Move only the FIRST "a" to end; the second "a" stays put.
-        let _ = qm.move_batch_by_entry_ids(&[eids[0]], MoveBatchTarget::End);
+        let _ = qm.move_batch_by_entry_ids(&[eids[0]], below_the_last(&qm));
 
         assert_eq!(qm.song_ids_snapshot(), vec!["b", "a", "a"]);
         assert_eq!(
@@ -2512,7 +2518,7 @@ pub(crate) mod tests {
         assert_eq!(qm.rows()[3].song_id, "s2");
 
         // The pre-shift entry_id still resolves to s2.
-        let _ = qm.move_batch_by_entry_ids(&[target_eid], MoveBatchTarget::End);
+        let _ = qm.move_batch_by_entry_ids(&[target_eid], below_the_last(&qm));
 
         assert_eq!(qm.song_ids_snapshot().last(), Some(&"s2".to_string()));
     }
@@ -2610,7 +2616,7 @@ pub(crate) mod tests {
         let before_order = qm.queue.order.clone();
 
         // Move two non-current rows to the end.
-        let _ = qm.move_batch_by_entry_ids(&[eids[3], eids[4]], MoveBatchTarget::End);
+        let _ = qm.move_batch_by_entry_ids(&[eids[3], eids[4]], below_the_last(&qm));
 
         // Still a valid permutation.
         let mut sorted_before = before_order.to_vec();
@@ -4456,7 +4462,7 @@ pub(crate) mod tests {
         let _: NextTrackResetEffect = qm.set_repeat(RepeatMode::Track);
         let _: NextTrackResetEffect = qm.reposition_to_index(Some(0));
         let _: NextTrackResetEffect = qm.set_queue(vec![make_test_song("h")], Some(0));
-        let _: NextTrackResetEffect = qm.move_batch_by_entry_ids(&[], MoveBatchTarget::End);
+        let _: NextTrackResetEffect = qm.move_batch_by_entry_ids(&[], below_the_last(&qm));
     }
 
     /// Whether applying a queue mutation's effect threw the engine's

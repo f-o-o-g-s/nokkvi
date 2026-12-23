@@ -507,8 +507,10 @@ pub enum MoveBatchTarget {
     /// against the entry's current position before the descending-removal
     /// pass — i.e. the moved block lands where that entry sat.
     AboveEntry(u64),
-    /// Append the moved rows at the end of the queue.
-    End,
+    /// Insert the moved rows right below the row with this `entry_id`: past the
+    /// last row shown, which need not be the queue's last (a page of a large
+    /// play lands in the backend first).
+    BelowEntry(u64),
 }
 
 #[cfg(test)]

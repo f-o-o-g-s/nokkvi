@@ -1,7 +1,6 @@
 //! Queue management hotkey handlers
 
 use iced::Task;
-use nokkvi_data::types::queue::MoveBatchTarget;
 use tracing::{debug, info};
 
 use crate::{Nokkvi, View, app_message::Message};
@@ -333,10 +332,9 @@ impl Nokkvi {
         // The backend is told which song and above which one: its rows can be
         // ahead of the ones shown (a page of a large play, a consumed song).
         let entry = |row: usize| self.library.queue_songs.get(row).map(|song| song.entry_id);
-        let Some(moved) = entry(from) else {
+        let (Some(moved), Some(target)) = (entry(from), self.queue_move_target(to)) else {
             return Task::none();
         };
-        let target = entry(to).map_or(MoveBatchTarget::End, MoveBatchTarget::AboveEntry);
 
         // Optimistic local reorder (same logic as QueueAction::MoveItem in update/queue.rs)
         let item = self.library.queue_songs.remove(from);
@@ -406,8 +404,9 @@ impl Nokkvi {
 
         let entry = |row: usize| self.library.queue_songs.get(row).map(|song| song.entry_id);
         let entry_ids: Vec<u64> = rows.iter().filter_map(|&row| entry(row)).collect();
-        let backend_target =
-            entry(target).map_or(MoveBatchTarget::End, MoveBatchTarget::AboveEntry);
+        let Some(backend_target) = self.queue_move_target(target) else {
+            return Task::none();
+        };
         move_block_before(&mut self.library.queue_songs, rows, target);
 
         let start = block_start(rows, target);

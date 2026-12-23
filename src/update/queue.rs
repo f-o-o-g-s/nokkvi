@@ -34,6 +34,18 @@ impl Nokkvi {
             .position(|s| s.entry_id == entry_id)
     }
 
+    /// Where rows moved above the shown row at `to` go in the backend: above
+    /// that song, or below the last one shown when `to` is past it. The
+    /// backend can hold rows after that one which the Queue has not loaded.
+    /// `None` for an empty queue.
+    pub(crate) fn queue_move_target(&self, to: usize) -> Option<MoveBatchTarget> {
+        let rows = &self.library.queue_songs;
+        match rows.get(to) {
+            Some(song) => Some(MoveBatchTarget::AboveEntry(song.entry_id)),
+            None => Some(MoveBatchTarget::BelowEntry(rows.last()?.entry_id)),
+        }
+    }
+
     /// Load the queue's rows: the one place they are built
     /// (`QueueService::rows`), as the queue is when the load runs.
     pub(crate) fn handle_load_queue(&self) -> Task<Message> {
@@ -621,18 +633,14 @@ impl Nokkvi {
                 if to <= len && from != to {
                     // Capture the backend target by entry_id BEFORE the
                     // optimistic reorder shifts indices: insert above the row
-                    // currently at `to`, or append when `to` is past the last
-                    // row. Sending entry_ids (not a raw index) lets the backend
+                    // currently at `to`, or below the last one when `to` is past
+                    // it. Sending entry_ids (not a raw index) lets the backend
                     // re-resolve under its own write lock, so a rapid second
                     // drag can't relocate the wrong server-side row — matching
                     // the MoveBatch path.
-                    let target_for_backend = self
-                        .library
-                        .queue_songs
-                        .get(to)
-                        .map_or(MoveBatchTarget::End, |s| {
-                            MoveBatchTarget::AboveEntry(s.entry_id)
-                        });
+                    let Some(target_for_backend) = self.queue_move_target(to) else {
+                        return Task::none();
+                    };
 
                     let item = self.library.queue_songs.remove(from);
                     let insert_at = if from < to { to - 1 } else { to };
@@ -672,14 +680,18 @@ impl Nokkvi {
                     return Task::none();
                 }
 
-                // Target — either a row's entry_id, or "end of queue" if the
-                // user dropped past the last row (`target == filtered len`).
+                // Target — either a row's entry_id, or none if the user dropped
+                // past the last row (`target == filtered len`).
                 let target_entry_id =
                     ShownRows::at_positions(&self.library.queue_songs, shown_at.as_deref())
                         .get(target)
                         .map(|s| s.entry_id);
-                let target_for_backend =
-                    target_entry_id.map_or(MoveBatchTarget::End, MoveBatchTarget::AboveEntry);
+                let raw_target = target_entry_id
+                    .and_then(|eid| self.queue_position_by_entry_id(eid))
+                    .unwrap_or(self.library.queue_songs.len());
+                let Some(target_for_backend) = self.queue_move_target(raw_target) else {
+                    return Task::none();
+                };
 
                 // Resolve the entry_ids to their current positions in
                 // `library.queue_songs` in ONE pass (ascending, each row once:
@@ -699,10 +711,6 @@ impl Nokkvi {
                 if indices.is_empty() {
                     return Task::none();
                 }
-
-                let raw_target = target_entry_id
-                    .and_then(|eid| self.queue_position_by_entry_id(eid))
-                    .unwrap_or(self.library.queue_songs.len());
 
                 debug!(
                     "📦 [QUEUE] Batch move: {} items → target_eid {:?} (raw {})",

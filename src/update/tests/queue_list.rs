@@ -1327,6 +1327,24 @@ fn the_layout_button_marks_the_settings_rows_stale() {
     assert!(app.settings_page.config_dirty);
 }
 
+/// Shift+Down onto the last shown row, while the backend holds rows the Queue
+/// has not loaded: the song goes below its neighbour, not to the very end.
+#[tokio::test]
+async fn shift_down_onto_the_last_shown_row_stays_above_what_is_not_loaded() {
+    let (mut app, shell, db_path) = app_on_backend(QueueLayout::Slots, 4).await;
+    let _ = shell.queue().add_songs(backend_songs(4..8)).await;
+    page(
+        &mut app,
+        SlotListPageMessage::SetOffset(2, Modifiers::empty()),
+    );
+    let _ = app.handle_move_track(false);
+    assert!(backend_follows(&app, &shell).await);
+    let rows = shell.queue().rows().await;
+    let held: Vec<&str> = rows.iter().map(|song| song.id.as_str()).collect();
+    assert_eq!(held, ["s0", "s1", "s3", "s2", "s4", "s5", "s6", "s7"]);
+    let _ = std::fs::remove_file(db_path);
+}
+
 /// The rows a scrollbar drag stops on get their covers, also when a wheel
 /// notch that shows no other row follows within the settle time.
 #[tokio::test]
