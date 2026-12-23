@@ -66,7 +66,7 @@ pub struct ListSource {
 /// A scroll owed to a row. Handlers name the row while the layout may still
 /// be the one from before their change, so it is paid once the layout is
 /// current ([`SlotListView::show_list`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum ListReveal {
     /// The cursor stepped here: scroll just enough to show it.
     Step(usize),
@@ -76,6 +76,9 @@ enum ListReveal {
     Centre(usize),
     /// Its album's header was clicked: see `ListViewport::reveal_group`.
     Album(usize),
+    /// Dropped here: scroll just enough to show them, the first ones where
+    /// they don't all fit.
+    Dropped(Range<usize>),
 }
 
 /// A slot list shown as a list instead: rows of their own heights, scrolled
@@ -110,6 +113,10 @@ impl ListMode {
             }
             Some(ListReveal::Album(item)) => {
                 self.viewport.reveal_group(item);
+            }
+            Some(ListReveal::Dropped(items)) => {
+                self.viewport.reveal(items.end.saturating_sub(1));
+                self.viewport.reveal(items.start);
             }
             None => {}
         }
@@ -302,6 +309,13 @@ impl SlotListView {
     /// is. The slots always show theirs.
     pub fn show_item(&mut self, item: usize) {
         self.reveal(ListReveal::Step(item));
+    }
+
+    /// Show the songs just dropped on `items`. A list holds its picture
+    /// through an edit, so a drop at its edge or above its held header would
+    /// land out of sight.
+    pub fn show_dropped(&mut self, items: Range<usize>) {
+        self.reveal(ListReveal::Dropped(items));
     }
 
     /// Bring in the album of `item` when none of its songs shows.

@@ -766,17 +766,16 @@ impl SlotListPageState {
         self.slot_list.selected_indices = block.collect();
     }
 
-    /// Tick the rows a drag just dropped, with the cursor on the first and a
-    /// list scrolled just enough to show it: it holds its picture through an
-    /// edit, so rows dropped on the gap at its edge would land right behind it.
+    /// Tick the rows a drag just dropped, with the cursor on the first, and
+    /// show them.
     pub fn select_dropped_rows(&mut self, rows: BTreeSet<usize>, total: usize) {
-        let Some(&first) = rows.first() else {
+        let (Some(&first), Some(&last)) = (rows.first(), rows.last()) else {
             return;
         };
         self.slot_list.set_selected(first, total);
         self.slot_list.anchor_index = Some(first);
         self.slot_list.selected_indices = rows;
-        self.slot_list.show_item(first);
+        self.slot_list.show_dropped(first..last + 1);
     }
 
     /// Resolve target indices for context menu batch operations.

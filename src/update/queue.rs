@@ -175,13 +175,13 @@ impl Nokkvi {
                 // Another queue came in, over the one that was here.
                 let replaced =
                     !old.is_empty() && !songs.iter().any(|song| old.contains(&song.entry_id));
-                // The first of the songs dropped from another pane, once here.
-                let dropped = self
-                    .queue_page
-                    .dropped_at
-                    .and_then(|at| songs.get(at))
+                // The songs dropped from another pane, once here.
+                let dropped: HashSet<u64> = songs
+                    .iter()
+                    .skip(self.queue_page.dropped_at.unwrap_or(songs.len()))
                     .map(|song| song.entry_id)
-                    .filter(|entry| !old.contains(entry));
+                    .take_while(|entry| !old.contains(entry))
+                    .collect();
                 self.library.queue_songs = songs.into();
                 self.forget_replaced_order();
                 if replaced {
@@ -202,14 +202,16 @@ impl Nokkvi {
                 }
                 self.refocus_queue_entry(focused);
                 self.retick_queue_entries(ticked);
-                if let Some(dropped) = dropped {
+                if !dropped.is_empty() {
                     self.queue_page.dropped_at = None;
-                    let row = self
-                        .filter_queue_songs()
-                        .iter()
-                        .position(|song| song.entry_id == dropped);
-                    if let Some(row) = row {
-                        self.queue_page.common.slot_list.show_item(row);
+                    let rows = self.filter_queue_songs();
+                    let is_new = |song: &QueueSongUIViewData| dropped.contains(&song.entry_id);
+                    let first = rows.iter().position(is_new);
+                    let count = rows.iter().filter(|song| is_new(song)).count();
+                    drop(rows);
+                    if let Some(first) = first {
+                        let list = &mut self.queue_page.common.slot_list;
+                        list.show_dropped(first..first + count);
                     }
                 }
                 // With no row left to show, the list starts over at its top:
@@ -665,7 +667,7 @@ impl Nokkvi {
                     let new_len = self.library.queue_songs.len();
                     let list = &mut self.queue_page.common.slot_list;
                     list.set_selected(insert_at, new_len);
-                    list.show_item(insert_at);
+                    list.show_dropped(insert_at..insert_at + 1);
 
                     self.shell_spawn("queue_move_item", move |shell| async move {
                         shell

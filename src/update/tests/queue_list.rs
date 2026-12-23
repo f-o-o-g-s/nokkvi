@@ -730,9 +730,14 @@ fn held_album(app: &Nokkvi) -> std::ops::Range<usize> {
 #[test]
 fn a_song_dropped_from_another_pane_shows_once_it_is_loaded() {
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
-    for layout in [QueueLayout::List, QueueLayout::Albums] {
+    let lists = [QueueLayout::List, QueueLayout::Albums];
+    // Below the window, then above it.
+    for (layout, at) in lists
+        .into_iter()
+        .flat_map(|list| [(list, 9.0), (list, 1500.0)])
+    {
         let mut app = app_with(layout);
-        page(&mut app, SlotListPageMessage::ScrollListBy(1500.0));
+        page(&mut app, SlotListPageMessage::ScrollListBy(at));
         app.cross_pane_drag.pending_queue_insert_position = Some(20);
         let nothing = nokkvi_data::types::batch::BatchPayload::new();
         let _ = app.add_or_insert_batch_to_queue_task(nothing);
@@ -740,16 +745,20 @@ fn a_song_dropped_from_another_pane_shows_once_it_is_loaded() {
         load(&mut app, rows());
         assert!(!list(&app).viewport().shows_song(20), "{layout:?}");
         let mut songs = rows();
-        let mut new = songs[0].clone();
-        (new.entry_id, new.album_id) = (5000, "new".into());
-        songs.insert(20, new);
+        let add = |songs: &mut Vec<QueueSongUIViewData>, entry| {
+            let mut new = songs[0].clone();
+            (new.entry_id, new.album_id) = (entry, "new".into());
+            songs.insert(20, new);
+        };
+        for entry in [5002, 5001, 5000] {
+            add(&mut songs, entry);
+        }
         load(&mut app, songs.clone());
-        assert!(list(&app).viewport().shows_song(20), "{layout:?}");
+        let view = list(&app).viewport();
+        assert!((20..23).all(|song| view.shows_song(song)), "{layout:?}");
         // Once: later songs added there leave the view alone.
         page(&mut app, SlotListPageMessage::ScrollListBy(1500.0));
-        let mut new = songs[0].clone();
-        (new.entry_id, new.album_id) = (5001, "new".into());
-        songs.insert(20, new);
+        add(&mut songs, 5003);
         load(&mut app, songs);
         assert!(!list(&app).viewport().shows_song(20), "{layout:?}");
     }
@@ -1099,60 +1108,85 @@ fn songs_dragged_together_stay_ticked() {
     }
 }
 
-/// Songs dragged from out of sight to the gap at the window's edge, mid-list,
-/// show where the drop line was, and a drop in the middle scrolls nothing.
+/// After any drop the dropped songs show, the block as far as it fits, clear
+/// of the held header: mid-list, at the end, on the gap at either edge and on
+/// the held header. A drop that shows them already scrolls nothing.
 #[test]
-fn songs_dropped_at_the_edge_of_the_window_show() {
+fn dropped_songs_show_wherever_they_land() {
     let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut hidden = Vec::new();
     for layout in [QueueLayout::List, QueueLayout::Albums] {
-        for (down, block) in [(true, false), (true, true), (false, false), (false, true)] {
-            let case = format!("{layout:?}, down {down}, block {block}");
-            let mut app = app_with(layout);
-            let wheel = |app: &mut Nokkvi, pixels| {
-                page(app, SlotListPageMessage::ScrollListBy(pixels));
-            };
-            let drag = |app: &mut Nokkvi, event| {
-                let _ = app.update(Message::Queue(QueueMessage::DragReorder(event)));
-            };
-            wheel(&mut app, if down { 317.0 } else { 2017.0 });
-            let start = list(&app).viewport().visible_rows().start;
-            let index = (2..)
-                .find(|slot| {
-                    let row = list(&app).viewport().layout().rows()[start + slot];
-                    matches!(row, ListRow::Song(_))
-                })
-                .expect("a song's row");
-            let item = list(&app).viewport().layout().item_at_row(start + index);
-            let songs = if block {
-                item..item + 2
-            } else {
-                item..item + 1
-            };
-            let moved: Vec<u64> = order(&app)[songs.clone()].to_vec();
-            if block {
-                app.queue_page.common.slot_list.selected_indices = songs.collect();
+        for block in [1, 5] {
+            // Where the list is at the pick, then the scroll to the drop.
+            for (from, by, onto) in [
+                (317.0, 1203.0, "bottom"),
+                (2017.0, -1203.0, "top"),
+                (317.0, 9999.0, "bottom"),
+                (2017.0, -1203.0, "held"),
+                (817.0, 0.0, "middle"),
+                (917.0, 0.0, "middle"),
+                (1017.0, 0.0, "middle"),
+            ] {
+                let case = format!("{layout:?}, {block} from {from} by {by} to the {onto}");
+                if onto == "held" && layout == QueueLayout::List {
+                    continue;
+                }
+                let mut app = app_with(layout);
+                if onto == "middle" {
+                    // Room below the block at every row height.
+                    (app.window.width, app.window.height) = (3000.0, 1600.0);
+                    app.resync_slot_counts();
+                }
+                let drag = |app: &mut Nokkvi, event| {
+                    let _ = app.update(Message::Queue(QueueMessage::DragReorder(event)));
+                };
+                page(&mut app, SlotListPageMessage::ScrollListBy(from));
+                let start = list(&app).viewport().visible_rows().start;
+                let index = (2..)
+                    .find(|slot| {
+                        let row = list(&app).viewport().layout().rows()[start + slot];
+                        matches!(row, ListRow::Song(_))
+                    })
+                    .expect("a song's row");
+                let item = list(&app).viewport().layout().item_at_row(start + index);
+                let moved: Vec<u64> = order(&app)[item..item + block].to_vec();
+                if block > 1 {
+                    let ticks = (item..item + block).collect();
+                    app.queue_page.common.slot_list.selected_indices = ticks;
+                }
+                drag(&mut app, DragEvent::Picked { index });
+                page(&mut app, SlotListPageMessage::ScrollListBy(by));
+                let rows = list(&app).viewport().visible_rows();
+                let target_index = match onto {
+                    "bottom" => rows.len(),
+                    "top" => 0,
+                    "held" => HELD_SLOT,
+                    // Past the song after the block, headers between or not.
+                    _ => (index..rows.len())
+                        .find(|slot| {
+                            let layout = list(&app).viewport().layout();
+                            layout.item_at_row(rows.start + slot) > item + block
+                        })
+                        .expect("a row further down"),
+                };
+                let before = scroll(&app);
+                drag(
+                    &mut app,
+                    DragEvent::Dropped {
+                        index,
+                        target_index,
+                    },
+                );
+                let at = order(&app).iter().position(|e| *e == moved[0]).expect("it");
+                assert_ne!(at, item, "{case}: it moved");
+                assert_eq!(order(&app)[at..at + block], moved, "{case}");
+                let view = list(&app).viewport();
+                if !(at..at + block).all(|song| view.shows_song(song)) {
+                    hidden.push(case);
+                } else if onto == "middle" {
+                    assert_eq!(scroll(&app), before, "{case}: shown already");
+                }
             }
-            drag(&mut app, DragEvent::Picked { index });
-            wheel(&mut app, if down { 1203.0 } else { -1203.0 });
-            let rows = list(&app).viewport().visible_rows();
-            let target_index = if down { rows.len() } else { 0 };
-            drag(
-                &mut app,
-                DragEvent::Dropped {
-                    index,
-                    target_index,
-                },
-            );
-            let at = order(&app).iter().position(|e| *e == moved[0]).expect("it");
-            assert_ne!(at, item, "{case}: it moved");
-            assert_eq!(order(&app)[at..at + moved.len()], moved, "{case}");
-            if !list(&app).viewport().shows_song(at) {
-                hidden.push(case.clone());
-            }
-            let after = scroll(&app);
-            app.resync_slot_counts();
-            assert_eq!(scroll(&app), after, "{case}: paid once");
         }
     }
     assert!(hidden.is_empty(), "out of sight: {hidden:#?}");
