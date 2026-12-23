@@ -1471,10 +1471,14 @@ fn the_mini_players_menu_lists_its_visible_controls_and_its_own_style() {
         crate::theme::track_info_display(),
         crate::theme::mini_player_seekbar_style(),
         crate::theme::mini_player_show_artwork(),
+        crate::theme::mini_player_show_volume(),
+        crate::theme::mini_player_show_modes(),
     );
     crate::theme::set_strip_or_mini(TrackInfoDisplay::MiniPlayer);
     crate::theme::set_mini_player_seekbar_style(SeekbarStyle::Cells);
     crate::theme::set_mini_player_show_artwork(false);
+    crate::theme::set_mini_player_show_volume(true);
+    crate::theme::set_mini_player_show_modes(true);
     let app = test_app();
     let shown = lines(&crate::widgets::context_menu::join_panel_groups(
         app.pane_setting_menu(PanelKind::PlayerBar),
@@ -1482,6 +1486,8 @@ fn the_mini_players_menu_lists_its_visible_controls_and_its_own_style() {
     crate::theme::set_strip_or_mini(saved.0);
     crate::theme::set_mini_player_seekbar_style(saved.1);
     crate::theme::set_mini_player_show_artwork(saved.2);
+    crate::theme::set_mini_player_show_volume(saved.3);
+    crate::theme::set_mini_player_show_modes(saved.4);
 
     assert_eq!(
         shown[..12],

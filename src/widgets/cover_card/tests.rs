@@ -480,6 +480,7 @@ fn a_narrow_cover_keeps_a_margin_each_side() {
 /// ~535 px: the small cover never gives way to them.
 #[test]
 fn the_stars_never_blink_as_a_cover_widens() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let fit = |width: u16| stars_fit(&card_body(CardRoom::Cover(square(f32::from(width)))), false);
     for mode in [RoundedMode::On, RoundedMode::Off] {
         let _mode = RoundedModeGuard::set(mode);
@@ -497,6 +498,7 @@ fn the_stars_never_blink_as_a_cover_widens() {
 /// have the stars; the least pane does not.
 #[test]
 fn the_stars_fit_the_owners_panes() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let _mode = RoundedModeGuard::set(RoundedMode::Off);
     let fits = |pane: Size| {
         let (room, _) = in_pane(pane);
