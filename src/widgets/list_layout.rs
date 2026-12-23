@@ -339,6 +339,28 @@ impl ListViewport {
         clear < self.scroll && self.set_scroll(clear)
     }
 
+    /// Bring in the album of `item`, whose header was clicked, when none of its
+    /// songs shows whole: the least scrolling that shows its header with as
+    /// many of them under it as fit.
+    pub fn reveal_group(&mut self, item: usize) -> bool {
+        let Some(group) = self.layout.group_of(item) else {
+            return false;
+        };
+        let group = &self.layout.groups[group];
+        let held = self.held_over(item) as f32;
+        let whole = |song: usize| {
+            let row = self.layout.item_rows[song];
+            let top = self.row_y(row);
+            top >= held && top + self.layout.row_height(row) <= self.height
+        };
+        if group.items.clone().any(whole) {
+            return false;
+        }
+        let top = self.layout.tops[group.header_row];
+        let end = self.layout.tops[group.end_row] - f64::from(self.height);
+        self.set_scroll(top.min(end.max(self.scroll)))
+    }
+
     /// The room a held header takes above `item`.
     fn held_over(&self, item: usize) -> f64 {
         match self.layout.group_of(item) {
@@ -581,6 +603,34 @@ mod tests {
     /// The playing song half under the held header moves the list by what is
     /// hidden; one that shows with the next two rows leaves it alone; one at
     /// the bottom goes to the middle, with what comes next in view.
+    /// Album "a" (header 0..60, songs to 260), a lone song, album "b".
+    #[test]
+    fn a_clicked_header_brings_in_songs_out_of_sight() {
+        let mut view = ListViewport::new(albums(), 150.0);
+        // Its last song shows whole under the held header: nothing moves.
+        view.scroll_by(150.0);
+        assert!(!view.reveal_group(0));
+        // Pushed half out, with every song above the window: back to its top.
+        view.scroll_by(80.0);
+        assert_eq!(view.sticky_header().map(|s| s.y), Some(-30.0));
+        assert!(view.reveal_group(0));
+        assert_eq!(view.scroll(), 0.0);
+
+        // Peeking in at the bottom: as much of it as fits, from its header.
+        let header = view.layout().tops[7] as f32;
+        view.scroll_by(header - 140.0);
+        assert!(view.reveal_group(6));
+        assert_eq!(view.row_y(7), 0.0);
+        // A window with room for all of it moves only that far.
+        let mut view = ListViewport::new(albums(), 300.0);
+        view.scroll_by(header - 290.0);
+        assert!(view.reveal_group(6));
+        let end = view.layout().tops[view.layout().rows().len()];
+        assert_eq!(view.scroll(), end - 300.0);
+
+        assert!(!view.reveal_group(5), "a lone song has no header");
+    }
+
     #[test]
     fn follow_keeps_what_comes_next_in_view() {
         let mut view = ListViewport::new(albums(), 200.0);

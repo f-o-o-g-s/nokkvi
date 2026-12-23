@@ -158,7 +158,9 @@ pub(super) static UI_MODE: UiModeFlags = UiModeFlags {
     nav_in_pane: AtomicBool::new(false),
     nav_on_line: AtomicBool::new(false),
     nav_display_mode: AtomicU8::new(NavDisplayMode::TextOnly as u8),
-    slot_row_height: AtomicU8::new(SlotRowHeight::Default as u8),
+    // What the shipped settings load, so a test's settings load changes no
+    // height under another test.
+    slot_row_height: AtomicU8::new(SlotRowHeight::Compact as u8),
     opacity_gradient: AtomicBool::new(true),
     slot_text_links: AtomicBool::new(false),
     scrollbar_visibility: AtomicU8::new(ScrollbarVisibility::Always as u8),

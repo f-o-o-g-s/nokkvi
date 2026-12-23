@@ -67,6 +67,8 @@ enum ListReveal {
     Jump(usize),
     /// Asked to be centred, wherever it shows.
     Centre(usize),
+    /// Its album's header was clicked: see `ListViewport::reveal_group`.
+    Album(usize),
 }
 
 /// A slot list shown as a list instead: rows of their own heights, scrolled
@@ -95,6 +97,9 @@ impl ListMode {
             }
             Some(ListReveal::Centre(item)) => {
                 self.viewport.center_on(item);
+            }
+            Some(ListReveal::Album(item)) => {
+                self.viewport.reveal_group(item);
             }
             None => {}
         }
@@ -278,6 +283,11 @@ impl SlotListView {
     /// is. The slots always show theirs.
     pub fn show_item(&mut self, item: usize) {
         self.reveal(ListReveal::Step(item));
+    }
+
+    /// Bring in the album of `item` when none of its songs shows.
+    pub fn show_album(&mut self, item: usize) {
+        self.reveal(ListReveal::Album(item));
     }
 
     /// Whether `item` is on screen (in slots: in one of them).

@@ -86,6 +86,7 @@ fn order(app: &Nokkvi) -> Vec<u64> {
 
 #[test]
 fn the_setting_picks_slots_a_list_or_albums() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with(QueueLayout::Slots);
     assert!(app.queue_page.common.slot_list.list().is_none());
 
@@ -103,6 +104,7 @@ fn the_setting_picks_slots_a_list_or_albums() {
 /// Switching the layout keeps the row the user is on, and shows it.
 #[test]
 fn switching_the_layout_keeps_the_focused_row() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with(QueueLayout::Slots);
     page(
         &mut app,
@@ -122,6 +124,7 @@ fn switching_the_layout_keeps_the_focused_row() {
 
 #[test]
 fn the_wheel_scrolls_and_leaves_the_cursor() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with(QueueLayout::Albums);
     let cursor = focused(&app);
     page(&mut app, SlotListPageMessage::ScrollListBy(1234.0));
@@ -138,6 +141,7 @@ fn the_wheel_scrolls_and_leaves_the_cursor() {
 /// cursor walks down the screen first.
 #[test]
 fn a_key_step_scrolls_only_at_the_edge() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with(QueueLayout::List);
     page(&mut app, SlotListPageMessage::NavigateDown);
     page(&mut app, SlotListPageMessage::NavigateDown);
@@ -154,6 +158,7 @@ fn a_key_step_scrolls_only_at_the_edge() {
 
 #[test]
 fn the_scrollbar_seeks_the_list_without_moving_the_cursor() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with(QueueLayout::Albums);
     page(&mut app, SlotListPageMessage::ScrollListTo(1.0));
     let viewport = list(&app).viewport();
@@ -164,6 +169,7 @@ fn the_scrollbar_seeks_the_list_without_moving_the_cursor() {
 /// Nothing re-lays the list out while its rows, search and sizes hold.
 #[test]
 fn the_layout_follows_the_rows_and_is_kept_between_changes() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with(QueueLayout::Albums);
     let before = list(&app).viewport().layout().clone();
     page(&mut app, SlotListPageMessage::ScrollListBy(50.0));
@@ -188,6 +194,7 @@ fn the_layout_follows_the_rows_and_is_kept_between_changes() {
 /// it was and the cursor on its song.
 #[test]
 fn a_reload_holds_the_view_and_the_cursor_on_its_song() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with(QueueLayout::List);
     page(
         &mut app,
@@ -210,6 +217,7 @@ fn a_reload_holds_the_view_and_the_cursor_on_its_song() {
 /// stays where the user scrolled it; the slots centre on it as always.
 #[test]
 fn auto_follow_shows_a_playing_row_once_in_a_list() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with(QueueLayout::Albums);
     let playing = 1050;
     app.queue_current.entry_id = Some(playing);
@@ -270,9 +278,53 @@ fn a_header_click_selects_its_album() {
     assert_eq!(selected(&app).len(), 30, "a range past the end is stale");
 }
 
+/// A click on a header whose songs are all out of sight brings them in, so the
+/// selection shows; taking an album out of the selection moves nothing.
+#[test]
+fn a_header_click_shows_the_album_it_selects() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app_with(QueueLayout::Albums);
+    // The second album's header at the top, less 20 px: the first's is held,
+    // pushed out over its songs.
+    let second = {
+        let view = list(&app).viewport();
+        let rows = view.layout().rows();
+        let row = rows.iter().position(|row| *row == ListRow::Header(1));
+        f64::from(view.row_y(row.expect("a second album")))
+    };
+    page(
+        &mut app,
+        SlotListPageMessage::ScrollListBy(second as f32 - 20.0),
+    );
+    app.resync_slot_counts();
+    assert_eq!(scroll(&app), second - 20.0);
+
+    page(
+        &mut app,
+        SlotListPageMessage::SelectRange(PER_ALBUM..2 * PER_ALBUM, Modifiers::empty()),
+    );
+    assert_eq!(scroll(&app), second - 20.0, "its songs show already");
+    page(
+        &mut app,
+        SlotListPageMessage::SelectRange(0..PER_ALBUM, Modifiers::empty()),
+    );
+    assert_eq!(scroll(&app), 0.0);
+
+    page(
+        &mut app,
+        SlotListPageMessage::ScrollListBy(second as f32 - 20.0),
+    );
+    page(
+        &mut app,
+        SlotListPageMessage::SelectRange(0..PER_ALBUM, Modifiers::CTRL),
+    );
+    assert_eq!(scroll(&app), second - 20.0);
+}
+
 /// Row 11 of the Albums layout at the top is the second album's header.
 #[test]
 fn dragging_a_header_moves_its_album() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with(QueueLayout::Albums);
     let viewport = list(&app).viewport();
     let header = viewport
@@ -417,6 +469,7 @@ impl Ui {
 /// second Ctrl+D takes the next song and not one far off screen.
 #[test]
 fn a_second_removal_takes_the_next_song() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     for layout in [QueueLayout::List, QueueLayout::Albums] {
         let mut app = app_with(layout);
         page(&mut app, SlotListPageMessage::ScrollListBy(2600.0));
@@ -437,6 +490,7 @@ fn a_second_removal_takes_the_next_song() {
 /// A header dragged with its album takes the cursor along.
 #[test]
 fn the_cursor_goes_with_a_dragged_album() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with(QueueLayout::Albums);
     let header = list(&app)
         .viewport()
@@ -462,6 +516,7 @@ fn the_cursor_goes_with_a_dragged_album() {
 /// far: at most the pixels the held header covers.
 #[test]
 fn playing_a_song_on_screen_does_not_jump() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with(QueueLayout::Albums);
     let y = {
         let view = list(&app).viewport();
@@ -479,6 +534,7 @@ fn playing_a_song_on_screen_does_not_jump() {
 /// Shift+C centres the playing song even when it already shows.
 #[test]
 fn center_on_playing_centres_a_song_on_screen() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with(QueueLayout::List);
     app.scrobble.tracked_song_id = Some("s2".to_string());
     app.queue_current.entry_id = Some(1002);
@@ -666,6 +722,7 @@ async fn a_drop_on_the_held_header_lands_clear_of_it() {
 /// a later song of what is queued next, out of sight, and Enter would play it.
 #[test]
 fn an_emptied_queue_forgets_the_cursor() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     for layout in [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums] {
         let mut app = app_with(layout);
         page(
@@ -684,6 +741,7 @@ fn an_emptied_queue_forgets_the_cursor() {
 /// list scrolled away from its cursor stays where the user put it.
 #[test]
 fn a_smaller_window_keeps_the_cursor_in_view() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     for layout in [QueueLayout::List, QueueLayout::Albums] {
         let mut app = app_with(layout);
         for row in [57, 98] {
@@ -719,6 +777,7 @@ fn a_smaller_window_keeps_the_cursor_in_view() {
 /// the list goes to it. One on screen stays where it was clicked.
 #[test]
 fn a_song_played_out_of_sight_is_shown() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     for (scrolled, followed) in [(0.0, false), (2000.0, true)] {
         let mut app = app_with(QueueLayout::Albums);
         app.settings.auto_follow_playing = true;
@@ -738,6 +797,7 @@ fn a_song_played_out_of_sight_is_shown() {
 /// is shown around the playing song, not where that song was before.
 #[test]
 fn a_random_sort_centres_the_playing_song() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     for layout in [QueueLayout::List, QueueLayout::Albums] {
         let mut app = app_with(layout);
         app.scrobble.tracked_song_id = Some("s10".to_string());
@@ -760,6 +820,7 @@ fn a_random_sort_centres_the_playing_song() {
 /// Ctrl+D on a row the wheel left out of sight shows it first.
 #[test]
 fn ctrl_d_shows_a_row_out_of_sight_before_removing_it() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let key = || Message::Hotkey(crate::app_message::HotkeyMessage::RemoveFromQueue);
     for layout in [QueueLayout::List, QueueLayout::Albums] {
         let mut app = app_with(layout);
@@ -854,6 +915,7 @@ async fn pointer_motion_fetches_no_covers() {
 /// and once the drag is over, it stays put.
 #[test]
 fn only_a_drag_held_at_an_edge_scrolls_the_list() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     for layout in [QueueLayout::List, QueueLayout::Albums] {
         let mut app = app_with(layout);
         app.queue_page.drag_source = Some(vec![1003]);
@@ -955,6 +1017,7 @@ fn ctrl_d_after_a_drag_takes_the_dragged_song() {
 /// is one below the bottom edge whose own header still shows.
 #[test]
 fn a_song_behind_a_header_is_out_of_sight() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with(QueueLayout::Albums);
     for (song, on_top) in [(50, true), (50, false)] {
         page(
@@ -1006,6 +1069,7 @@ fn removing_a_song_above_keeps_the_cursor_on_its_song() {
 /// fetches; the rows it stops on are fetched when it is over.
 #[test]
 fn a_roulette_spin_fetches_covers_at_its_own_pace() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     use crate::app_message::RouletteMessage;
 
     let mut app = app_with(QueueLayout::List);
@@ -1021,6 +1085,7 @@ fn a_roulette_spin_fetches_covers_at_its_own_pace() {
 /// one whole, and it stays selected for the next press.
 #[test]
 fn shift_down_moves_a_selected_album_past_the_next() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with(QueueLayout::Albums);
     let album = SlotListPageMessage::SelectRange(10..20, Modifiers::empty());
     page(&mut app, album);
@@ -1212,6 +1277,7 @@ fn a_replaced_queue_forgets_the_order_before_the_sort() {
 /// Ticked songs move one row at a time, in every layout.
 #[test]
 fn shift_up_moves_the_ticked_songs_together() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     for layout in [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums] {
         let mut app = app_with(layout);
         for row in [22, 23] {

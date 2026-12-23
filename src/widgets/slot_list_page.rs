@@ -634,7 +634,12 @@ impl SlotListPageState {
                 SlotListPageAction::None
             }
             SlotListPageMessage::SelectRange(items, mods) => {
+                let first = items.start;
                 self.handle_range_click(items, total, mods);
+                // A Ctrl+click that took the album out leaves the list still.
+                if self.slot_list.selected_indices.contains(&first) {
+                    self.slot_list.show_album(first);
+                }
                 SlotListPageAction::None
             }
             SlotListPageMessage::SelectionToggle(offset) => {
