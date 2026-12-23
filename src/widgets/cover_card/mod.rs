@@ -80,6 +80,8 @@ const SEEK_ROW: f32 = 20.0;
 /// The seek row's elapsed and remaining times.
 const TIME_SIZE: f32 = 11.5;
 const SUBTITLE_SIZE: f32 = 13.0;
+/// Between the title and the subtitle.
+const SONG_LINES_GAP: f32 = 2.0;
 /// Heart, kebab, shuffle and repeat.
 const SMALL_BUTTON: f32 = 28.0;
 const SMALL_ICON: f32 = 16.0;

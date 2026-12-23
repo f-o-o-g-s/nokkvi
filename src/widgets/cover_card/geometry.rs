@@ -47,11 +47,13 @@ impl Metrics {
         skip: 36.0,
     };
 
+    /// The shorter card. Its row gaps are tight so the song row can hold both
+    /// its lines (`the_song_row_holds_both_its_lines`) at the same height.
     pub(super) fn compact() -> Self {
         Self {
-            song_row: 36.0,
+            song_row: 40.0,
             transport_row: 40.0,
-            row_gap: 6.0,
+            row_gap: 4.0,
             title: 15.5,
             play: 40.0,
             skip: 32.0,

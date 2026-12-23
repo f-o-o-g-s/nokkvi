@@ -53,6 +53,22 @@ fn a_card_pane_takes_the_steps_of_the_cover_its_card_would_sit_on() {
     );
 }
 
+/// The song row is as tall as its two lines: a marquee clips to the height
+/// it is given, so a row short of them cut the tails off the artist's g, p
+/// and y on the compact card (36 px for 39 px of text).
+#[test]
+fn the_song_row_holds_both_its_lines() {
+    let line = |size: f32| theme::UI_LINE_HEIGHT.to_absolute(iced::Pixels(size)).0;
+    for m in [Metrics::FULL, Metrics::compact()] {
+        let lines = line(m.title) + SONG_LINES_GAP + line(SUBTITLE_SIZE);
+        assert!(
+            m.song_row >= lines,
+            "a {} px song row for {lines} px of text",
+            m.song_row
+        );
+    }
+}
+
 #[test]
 fn the_side_margin_and_the_gutter_follow_the_cover() {
     assert_eq!(card_margin(300.0), 16.0);

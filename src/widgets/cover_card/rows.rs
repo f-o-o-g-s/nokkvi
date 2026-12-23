@@ -259,7 +259,7 @@ pub(super) fn song_row(
             .size(SUBTITLE_SIZE)
             .color(ink.small),
     ]
-    .spacing(2)
+    .spacing(SONG_LINES_GAP)
     .padding(iced::Padding::default().left(BUTTON_INSET))
     .width(Length::Fill);
     // A right press on the song opens the song's menu, as on the bar's

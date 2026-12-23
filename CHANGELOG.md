@@ -25,6 +25,7 @@ All notable changes to this project will be documented in this file.
 - After dragging a song you hadn't selected, Ctrl+D takes that song, not one from an earlier selection; the playlist editor too.
 - Pressing Play after the queue has ended shows the song it replays instead of "Not Playing".
 - With Consume on, skipping faster than Autoplay can add songs no longer stops the music for good.
+- The compact Now Playing card no longer cuts off the tails of letters like g, p and y in the artist and album line.
 
 ### Removed
 
