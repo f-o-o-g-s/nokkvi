@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file.
 - With Rounded Corners on Player Only, the Now Playing card is square with round controls; Card Corners on Round brings the old look back.
 - Shift+Up/Down moves every selected song together, in the queue and the playlist editor.
 - Songs you drag together stay selected where you drop them, in the queue and the playlist editor.
+- Ctrl+D in the playlist editor removes the selected songs from the playlist you are editing.
 
 ### Fixed
 

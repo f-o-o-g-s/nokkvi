@@ -289,6 +289,32 @@ impl Nokkvi {
         }
     }
 
+    /// Ctrl+D in the editor: its ticked songs, else the highlighted one, as
+    /// the queue's (`queue_removal_row`). Staged like every other edit. The
+    /// songs of a rules session are a preview, with none to take.
+    pub(crate) fn handle_editor_remove_focused(&mut self) -> Task<Message> {
+        let shown = self.filter_editor_songs().len();
+        let Some(editor) = self.playlist_editor.as_ref() else {
+            return Task::none();
+        };
+        if editor.rules_session().is_some() {
+            self.toast_info("This playlist's songs come from its rules");
+            return Task::none();
+        }
+        let row = editor
+            .common
+            .activation_batch()
+            .and_then(|batch| batch.first().copied())
+            .or_else(|| editor.common.get_center_item_index(shown));
+        match row {
+            Some(row) => self.handle_editor_remove_at(row),
+            None => {
+                self.toast_warn("No song selected");
+                Task::none()
+            }
+        }
+    }
+
     /// Remove from the editor buffer at a slot index (multi-selection aware).
     ///
     /// Mirrors the queue's context-menu remove (the `QueueContextEntry::RemoveFromQueue`

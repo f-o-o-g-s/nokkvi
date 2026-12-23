@@ -283,6 +283,76 @@ fn seeded_editor(app: &mut crate::Nokkvi) {
     ])));
 }
 
+/// Ctrl+D takes the editor's highlighted song, or its ticked ones, while the
+/// editor has the keyboard; the live queue is never touched.
+#[test]
+fn the_remove_key_takes_songs_from_the_edited_playlist() {
+    use crate::widgets::SlotListPageMessage as L;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let key = || Message::Hotkey(crate::app_message::HotkeyMessage::RemoveFromQueue);
+    let app = || {
+        let mut app = test_app();
+        app.current_view = crate::View::PlaylistEditor;
+        app.library.queue_songs = vec![make_queue_song("q", "Q", "A", "B")].into();
+        seeded_editor_with(&mut app, &["a", "b", "c", "d"]);
+        app
+    };
+    let send = |app: &mut crate::Nokkvi, message| {
+        let _ = app.update(Message::Editor(EditorMessage::SlotList(message)));
+    };
+
+    let mut one = app();
+    let click = L::SetOffset(2, iced::keyboard::Modifiers::empty());
+    send(&mut one, click);
+    let _ = one.update(key());
+    assert_eq!(editor_ids(&one), ["a", "b", "d"]);
+    assert_eq!(one.library.queue_songs.len(), 1, "the queue is left alone");
+    assert!(one.toast.toasts.is_empty(), "no refusal");
+
+    let mut ticks = app();
+    for row in [1, 3] {
+        send(&mut ticks, L::SelectionToggle(row));
+    }
+    let _ = ticks.update(key());
+    assert_eq!(editor_ids(&ticks), ["a", "c"]);
+
+    // The search's rows, not the buffer's.
+    let mut search = app();
+    send(&mut search, L::SearchQueryChanged("Song c".into()));
+    let _ = search.update(key());
+    assert_eq!(editor_ids(&search), ["a", "b", "d"]);
+
+    // The library pane beside it has the keyboard: nothing goes.
+    let mut browsing = app();
+    browsing.browsing_panel = Some(crate::views::BrowsingPanel::new());
+    browsing.pane_focus = crate::state::PaneFocus::Browser;
+    assert!(browsing.focused_browsing_tab().is_some());
+    let _ = browsing.update(key());
+    assert_eq!(editor_ids(&browsing), ["a", "b", "c", "d"]);
+    assert_eq!(
+        browsing.toast.toasts.len(),
+        1,
+        "it says where the key works"
+    );
+
+    // A rules playlist shows a preview: its songs are not the editor's to take.
+    let mut rules = app();
+    let edit = rules.playlist_editor.take().expect("an editor").edit;
+    let session = crate::state::RulesSessionUi::open(
+        nokkvi_data::types::rules_session::RulesTarget::Create,
+        nokkvi_data::types::smart_criteria::SmartRules::new_empty(),
+        nokkvi_data::types::smart_criteria::ServerCaps::default(),
+    );
+    rules.playlist_editor = Some(PlaylistEditorState::new_rules(edit, session));
+    let _ = rules.update(key());
+    let said = rules
+        .toast
+        .toasts
+        .back()
+        .map(|toast| toast.message.as_str());
+    assert_eq!(said, Some("This playlist's songs come from its rules"));
+}
+
 #[test]
 fn editor_name_changed_marks_name_dirty() {
     let mut app = test_app();

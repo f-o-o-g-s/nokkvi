@@ -61,7 +61,7 @@ Every view message enum carries `SlotList(SlotListPageMessage)` (`widgets/slot_l
 
 ## Browsing Panel (Split-View)
 
-Ctrl+E from Queue opens it. It reuses the library page structs, so with the pane layout up it shows only the tabs whose view has no pane (`browsing_tab_allowed`). `PaneFocus` starts on Queue, flips to Browser only when Similar results open, and resets to Queue on panel open/close and edit-mode edges. A key that acts on "the list" resolves it through `current_target_view()` (`None` = Similar) or `current_view_page()`, never `current_view`, which still says Queue with the browser focused; Ctrl+D is the one key that means the queue on purpose (`queue_removal_row`). Cross-pane drag state is `Nokkvi.cross_pane_drag` (`CrossPaneDragUi`, whose manual `Default` keeps `selection_count` at 1); its gotchas are in gotchas/slot-lists.md.
+Ctrl+E from Queue opens it. It reuses the library page structs, so with the pane layout up it shows only the tabs whose view has no pane (`browsing_tab_allowed`). `PaneFocus` starts on Queue, flips to Browser only when Similar results open, and resets to Queue on panel open/close and edit-mode edges. A key that acts on "the list" resolves it through `current_target_view()` (`None` = Similar) or `current_view_page()`, never `current_view`, which still says Queue with the browser focused; Ctrl+D is the one key that means the queue on purpose (`queue_removal_row`), or the edited playlist while the editor has the keyboard (`handle_editor_remove_focused`; the `remove-from-queue` verb stays the queue's). Cross-pane drag state is `Nokkvi.cross_pane_drag` (`CrossPaneDragUi`, whose manual `Default` keeps `selection_count` at 1); its gotchas are in gotchas/slot-lists.md.
 
 ## Update Handler Pattern
 

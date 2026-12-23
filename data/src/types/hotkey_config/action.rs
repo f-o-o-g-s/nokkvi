@@ -549,7 +549,7 @@ define_hotkey_actions! {
         },
         RemoveFromQueue {
             display: "Remove from Queue",
-            description: "Remove focused item from the queue",
+            description: "Remove the focused or selected songs from the queue, or from the playlist being edited",
             category: "Item Actions",
             toml_key: "remove_from_queue",
             settings_key: "hotkey.remove_from_queue",

@@ -193,7 +193,7 @@ keyword_table! {
         // ── Hotkeys · Item Actions ───────────────────────────────────────────
         "hotkey.toggle_star" => &["heart", "favorite", "loved", "like"],
         "hotkey.add_to_queue" => &["enqueue", "append", "play later"],
-        "hotkey.remove_from_queue" => &["delete", "drop", "unqueue"],
+        "hotkey.remove_from_queue" => &["delete", "drop", "unqueue", "playlist"],
         "hotkey.clear_queue" => &["empty", "wipe", "reset queue"],
         "hotkey.increase_rating" | "hotkey.decrease_rating" => &["stars", "rate"],
         "hotkey.get_info" => &["properties", "details", "metadata", "tags"],

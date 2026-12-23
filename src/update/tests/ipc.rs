@@ -1197,7 +1197,7 @@ fn volume_rejects_empty_value() {
 #[test]
 fn clear_queue_responds_ok_from_any_view() {
     // `clear-queue` is an `act` verb that bypasses the in-app handler's
-    // "Not in queue view" gate. The IPC contract is: responder fires ok with
+    // queue-view gate. The IPC contract is: responder fires ok with
     // an {"ok":true} acknowledgement regardless of which view the running
     // instance is on. The actual backend wipe is exercised by the
     // playback-handler tests.

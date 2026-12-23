@@ -80,8 +80,12 @@ impl Nokkvi {
     /// Ctrl+D. The wheel leaves a list's cursor behind, so the row it would
     /// take can be out of sight: that press shows the row, and the next one
     /// removes it. A ticked set and the CLI verb, which name their rows, act
-    /// at once.
+    /// at once. While the playlist editor has the keyboard the key takes its
+    /// songs instead; the verb stays the queue's.
     pub(crate) fn handle_remove_from_queue_key(&mut self) -> Task<Message> {
+        if self.current_view == View::PlaylistEditor && self.focused_browsing_tab().is_none() {
+            return self.handle_editor_remove_focused();
+        }
         let list = &self.queue_page.common.slot_list;
         if self.current_view == View::Queue
             && list.list().is_some()
@@ -99,9 +103,9 @@ impl Nokkvi {
     pub(crate) fn handle_remove_from_queue(&mut self) -> Task<Message> {
         debug!("  RemoveFromQueue (Ctrl+D) hotkey pressed");
 
-        // Only works in Queue view
+        // Only the queue's rows from here on.
         if self.current_view != View::Queue {
-            self.toast_warn("Not in queue view");
+            self.toast_warn("Go to the queue or the playlist you are editing to remove songs");
             return Task::none();
         }
 
