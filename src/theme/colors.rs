@@ -501,8 +501,18 @@ pub(super) const RAISED_FILL_MIN_CONTRAST: f32 = 1.15;
 ///   does: under a cover's accent that is the playing row's own colour, where
 ///   the text shade beside it read as another one.
 pub(super) fn resolve_quiet_tab(t: &ResolvedTheme, light: bool) -> QuietTab {
-    let bar = t.bg0_hard;
-    let fill = push_until(t.bg1, legible_text_on(bar), |fill| {
+    resolve_quiet_cell(t, light, t.bg0_hard, t.bg1)
+}
+
+/// [`resolve_quiet_tab`] for the rows of an open menu, whose ground is `bg1`:
+/// the current row is raised from that by the same step, to `bg2`, and every
+/// pair keeps the same floors.
+pub(super) fn resolve_quiet_menu_row(t: &ResolvedTheme, light: bool) -> QuietTab {
+    resolve_quiet_cell(t, light, t.bg1, t.bg2)
+}
+
+fn resolve_quiet_cell(t: &ResolvedTheme, light: bool, bar: Color, raised: Color) -> QuietTab {
+    let fill = push_until(raised, legible_text_on(bar), |fill| {
         contrast_ratio(fill, bar) >= RAISED_FILL_MIN_CONTRAST
     });
     let pigment = if light { t.accent } else { t.accent_bright };
@@ -590,6 +600,13 @@ pub(crate) fn quiet_tab() -> QuietTab {
             }
         })
     })
+}
+
+/// The live theme's [`resolve_quiet_menu_row`]. Asked for only while a menu
+/// that marks its current row is open, so it is solved each time.
+pub(crate) fn quiet_menu_row() -> QuietTab {
+    let light = is_light_mode();
+    read_color(|t| resolve_quiet_menu_row(t, light))
 }
 
 /// Resolve the lyric active-line ink for the glyph-halo surface. The lyric

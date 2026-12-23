@@ -9,7 +9,7 @@ use tracing::{debug, trace};
 
 use crate::{
     Nokkvi, View,
-    app_message::{Message, NavigationMessage, SlotListMessage, SplitViewMessage},
+    app_message::{Message, NavigationMessage, OpenMenu, SlotListMessage, SplitViewMessage},
     theme,
     update::modals::ActiveModal,
     views, widgets,
@@ -269,13 +269,19 @@ impl Nokkvi {
             });
             return Task::none();
         }
-        let Some(focus) = nav_focus_for(self.current_view).landing(&self.nav_focus_ring()) else {
+        let Some(focus) = nav_focus_for(self.nav_focus_start()).landing(&self.nav_focus_ring())
+        else {
             self.toast_info(
                 "Nothing to highlight: every tab and the Harbour button are hidden \
                  (Settings → Interface → Navigation)",
             );
             return Task::none();
         };
+        // The view button shows the highlight itself, and its open menu would
+        // take the arrows' Escape.
+        if matches!(self.open_menu, Some(OpenMenu::NavViews { .. })) {
+            self.open_menu = None;
+        }
         self.nav_focus = Some(focus);
         debug!(" [NAV] Tabs highlighted on {:?}", self.nav_focus);
         self.sfx_engine.play(audio::SfxType::Tab);

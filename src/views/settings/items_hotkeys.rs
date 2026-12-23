@@ -1,13 +1,13 @@
 //! Hotkeys tab setting entries and key/action mapping helpers
 
-use nokkvi_data::types::hotkey_config::{HotkeyAction, HotkeyConfig, KeyCombo};
+use nokkvi_data::types::hotkey_config::{HotkeyAction, HotkeyConfig};
 
 use super::{
     items::{SettingItem, SettingMeta, SettingValue, SettingsEntry},
     sentinel::SentinelKind,
 };
 use crate::{
-    hotkeys::{by_tab_order, number_key, numbered_tab},
+    hotkeys::{by_tab_order, number_that_opens, numbered_tab, opened_by},
     widgets::nav_bar::{NavView, ShownTabs},
 };
 
@@ -37,19 +37,14 @@ fn tab_number_note(
     action: HotkeyAction,
     order: &ShownTabs,
 ) -> Option<String> {
-    let opens = |combo: &KeyCombo| by_tab_order(combo, config.lookup_combo(combo), order);
     let view = NavView::from_hotkey_action(action)?;
     let bound = config.get_binding(&action);
-    let own = (1..)
-        .zip(order.views())
-        .find(|(_, v)| **v == view)
-        .map(|(number, _)| number_key(number));
 
     let on_number = numbered_tab(&bound, order).map(NavView::hotkey_action);
     // A row whose own key fires something else leads with that warning: a
     // number another action took, or any other key another action wins.
     let fires_as_shown = match on_number {
-        Some(_) => opens(&bound) == on_number,
+        Some(_) => opened_by(config, &bound, Some(order)) == on_number,
         None => config.shadowed_by(&action).is_none(),
     };
     if !fires_as_shown {
@@ -59,9 +54,8 @@ fn tab_number_note(
     if let Some(opened) = on_number {
         parts.push((bound.clone(), opened));
     }
-    if let Some(own) = own
+    if let Some(own) = number_that_opens(config, view, order)
         && own != bound
-        && opens(&own) == Some(action)
     {
         parts.push((own, action));
     }
@@ -320,7 +314,7 @@ mod tests {
     fn a_row_on_a_number_past_the_shown_tabs_keeps_the_rebind_hint() {
         let config = HotkeyConfig::default();
         let seven = config.get_binding(&HotkeyAction::SwitchToRadios);
-        assert_eq!(seven, number_key(7), "the default this test leans on");
+        assert_eq!(seven.display(), "7", "the default this test leans on");
         let tabs = dragged_hiding(&[NavView::Radios, NavView::Genres]);
         assert_eq!(
             hotkey_subtitle(&config, &HotkeyAction::SwitchToRadios, Some(&tabs)),

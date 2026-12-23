@@ -890,8 +890,10 @@ impl Nokkvi {
                 | ContextMenuId::TheaterPanel
                 | ContextMenuId::LayoutPanel(_) => false,
             },
-            // The navigation's library picker and the views' header menus.
+            // The navigation's library picker and view button, and the views'
+            // header menus.
             OpenMenu::LibrarySelector { .. }
+            | OpenMenu::NavViews { .. }
             | OpenMenu::NavPaneMenu
             | OpenMenu::CheckboxDropdown { .. }
             | OpenMenu::CheckboxDropdownSimilar { .. }

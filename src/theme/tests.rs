@@ -247,7 +247,20 @@ fn selection_ring_clears_contrast_floor_on_every_theme() {
 /// text on its ground, and the line on the raised fill and on the bar, at rest
 /// and under the pointer's wash.
 fn assert_quiet_tab_reads(name: &str, mode: &str, t: &ResolvedTheme) {
-    let tab = resolve_quiet_tab(t, mode == "light");
+    let light = mode == "light";
+    assert_quiet_cell_reads(name, mode, t, resolve_quiet_tab(t, light), t.bg0_hard);
+    // A row of an open menu, on the menu's own ground.
+    let row = resolve_quiet_menu_row(t, light);
+    assert_quiet_cell_reads(&format!("{name} menu"), mode, t, row, t.bg1);
+}
+
+fn assert_quiet_cell_reads(
+    name: &str,
+    mode: &str,
+    t: &ResolvedTheme,
+    tab: super::colors::QuietTab,
+    bar: Color,
+) {
     let pigment = if mode == "light" {
         t.accent
     } else {
@@ -256,7 +269,6 @@ fn assert_quiet_tab_reads(name: &str, mode: &str, t: &ResolvedTheme) {
     let hovered = |color| blend_toward(color, pigment, HOVER_ALPHA);
     let text = LEGIBLE_TEXT_CONTRAST;
     let shape = SELECTION_RING_MIN_CONTRAST;
-    let bar = t.bg0_hard;
     for (what, ink, ground, floor) in [
         ("idle label", tab.idle_ink, bar, text),
         ("hovered idle label", tab.idle_ink, hovered(bar), text),

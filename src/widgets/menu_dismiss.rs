@@ -55,9 +55,7 @@ pub(crate) fn handle_dismiss<Message>(
 }
 
 /// `true` when the event begins a press — any mouse button or a touch
-/// press. Used by the outside-press predicates of the three overlays that
-/// honor touch (`checkbox_dropdown` historically matches mouse presses
-/// only and keeps its own narrower check).
+/// press. Used by every overlay's outside-press predicate.
 pub(crate) fn press_began(event: &Event) -> bool {
     matches!(
         event,

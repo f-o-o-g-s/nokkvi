@@ -2011,6 +2011,9 @@ pub enum OpenMenu {
         host: LibraryHost,
         trigger_bounds: iced::Rectangle,
     },
+    /// The menu of the views under One Strip's one view button (Single View
+    /// Button), anchored at the button's bounds.
+    NavViews { trigger_bounds: iced::Rectangle },
 }
 
 impl OpenMenu {
@@ -2034,7 +2037,7 @@ impl OpenMenu {
                 LibraryHost::Bar => MenuAnchor::Chrome,
                 LibraryHost::Toolbar(view) => MenuAnchor::Header(MenuHeader::View(*view)),
             },
-            Self::Hamburger | Self::PlayerModes => MenuAnchor::Chrome,
+            Self::Hamburger | Self::PlayerModes | Self::NavViews { .. } => MenuAnchor::Chrome,
             // In a pane of the content area, like a panel's own menu.
             Self::NavPaneMenu => MenuAnchor::Content,
             Self::Context { id, .. } => match id {
@@ -2075,6 +2078,7 @@ impl OpenMenu {
             | Self::CheckboxDropdownPreview { .. }
             | Self::ToolbarMore { .. }
             | Self::Context { .. }
+            | Self::NavViews { .. }
             | Self::LibrarySelector { .. } => false,
         }
     }
@@ -2650,6 +2654,12 @@ mod tests {
             (OpenMenu::Hamburger, MenuAnchor::Chrome),
             (OpenMenu::NavPaneMenu, MenuAnchor::Content),
             (OpenMenu::PlayerModes, MenuAnchor::Chrome),
+            (
+                OpenMenu::NavViews {
+                    trigger_bounds: bounds,
+                },
+                MenuAnchor::Chrome,
+            ),
             (
                 OpenMenu::LibrarySelector {
                     host: LibraryHost::Bar,

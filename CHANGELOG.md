@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - Group Albums, in the sort menu of the Queue's Albums layout, brings each album's scattered songs together without skipping any still to come.
 - Card Corners, beside Card Surface, keeps the Now Playing card square in a rounded app, or round in a square one.
 - Restore Order, at the end of the Queue's sort menu after a sort, puts the songs back in the order they had before.
+- Single View Button, a setting under One Strip, replaces the tabs with one button that names the current view and opens a menu of views.
 
 ### Changed
 

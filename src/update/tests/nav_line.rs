@@ -816,6 +816,19 @@ async fn the_tools_are_told_the_width_the_navigation_leaves() {
     with(|data| data.settings_open = true);
     with(|data| data.editor_session_active = true);
     with(|data| data.search_in_use = true);
+    // The one view button in the tabs' place, whatever it says.
+    with(|data| data.view_button = true);
+    with(|data| {
+        data.view_button = true;
+        data.settings_open = true;
+        data.editor_session_active = true;
+    });
+    with(|data| {
+        data.view_button = true;
+        data.harbour_active = true;
+        data.menu_at_end = true;
+        data.search_in_use = true;
+    });
     for mode in [RoundedMode::Off, RoundedMode::On] {
         theme::set_rounded_mode(mode);
         for display in [
@@ -1424,4 +1437,399 @@ fn line_tool_cells_is_the_most_buttons_any_toolbar_has() {
         Some(LINE_TOOL_CELLS),
         "no view has as many as the reserve counts: {counts:?}"
     );
+}
+
+// ============================================================================
+// Single View Button
+// ============================================================================
+
+use iced::keyboard::key::Named;
+
+use crate::{
+    app_message::{ContextMenuId, OpenMenu},
+    widgets::nav_bar::{NavFocus, NavItem, NavView},
+};
+
+/// [`line_app`] with Single View Button on.
+fn button_app(view: View, spec: &str) -> Nokkvi {
+    let mut app = line_app(view, spec);
+    app.settings.nav_view_button = true;
+    let _ = app.settle_pane_layout();
+    app
+}
+
+/// Something that happens to the app, and its name for a failed assertion.
+type Step = (&'static str, fn(&mut Nokkvi));
+
+fn views_menu() -> OpenMenu {
+    OpenMenu::NavViews {
+        trigger_bounds: iced::Rectangle::new(
+            iced::Point::new(38.0, 0.0),
+            iced::Size::new(120.0, 37.0),
+        ),
+    }
+}
+
+/// The button is whole or its icon and arrow, whatever the width, the display
+/// mode and the form before, a leftover icon form of the tabs' included.
+#[test]
+fn the_view_button_never_takes_the_icon_form() {
+    use nokkvi_data::types::player_settings::NavDisplayMode;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let mut app = button_app(View::Albums, "");
+    for display in DISPLAYS {
+        theme::set_nav_display_mode(display);
+        let needs = line_needs(&app.line_shape());
+        assert_eq!(
+            needs.labels.is_none(),
+            display == NavDisplayMode::IconsOnly,
+            "{display:?}"
+        );
+        for previous in [LineForm::Labels, LineForm::Icons, LineForm::Bare] {
+            app.nav_line_form = previous;
+            for width in (0..=4000).step_by(7) {
+                let form = app.line_form_at(&app.line_shape(), width as f32);
+                assert_ne!(form, LineForm::Icons, "{display:?} {previous:?} {width}");
+                if let Some(need) = needs.labels
+                    && width as f32 >= need + 8.0
+                {
+                    assert_eq!(form, LineForm::Labels, "{display:?} {previous:?} {width}");
+                }
+            }
+        }
+    }
+}
+
+/// The name outranks the unfolded tools: the button keeps it at widths where
+/// the tabs have long lost their labels, and a whole button leaves a search in
+/// use its room.
+#[test]
+fn the_view_button_keeps_its_name_where_the_tabs_lose_theirs() {
+    use crate::widgets::{
+        nav_bar::LinePlan,
+        view_header::{ToolbarRoom, line_search_growth, line_tools_least},
+    };
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let tabs = line_app(View::Albums, "");
+    let button = button_app(View::Albums, "");
+    let need = |app: &Nokkvi| line_needs(&app.line_shape()).labels.expect("a label");
+    assert!(
+        need(&button) < need(&tabs) / 2.0,
+        "{} {}",
+        need(&button),
+        need(&tabs)
+    );
+    let width = need(&button);
+    let room = LinePlan::new(&button.nav_bar_view_data(width), LineForm::Labels, width).room();
+    let least = ToolbarRoom::line(0.0, 38.0);
+    assert!(room.width + 0.01 >= line_tools_least(least) + line_search_growth(least));
+    assert!(room.lent.abs() < 0.01, "a search borrows nothing of it");
+}
+
+/// Nothing on the line moves with what the button says: the view, Settings,
+/// Harbour, an edit, the keyboard highlight, a search.
+#[tokio::test]
+async fn the_view_button_is_one_width() {
+    let renderer = software_renderer().await;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let app = button_app(View::Albums, "");
+    for display in DISPLAYS {
+        theme::set_nav_display_mode(display);
+        for form in [LineForm::Labels, LineForm::Bare] {
+            let base = app.nav_bar_view_data(1400.0);
+            assert!(base.view_button);
+            let rest = laid_out_line(&renderer, &base, form);
+            for view in NavView::ALL {
+                let mut data = base.clone();
+                data.current_view = view;
+                assert_eq!(laid_out_line(&renderer, &data, form), rest, "{view:?}");
+                data.nav_focus = Some(NavFocus::Tab(view));
+                data.search_in_use = true;
+                assert_eq!(laid_out_line(&renderer, &data, form), rest, "{view:?}");
+            }
+            let mut data = base.clone();
+            data.settings_open = true;
+            data.editor_session_active = true;
+            assert_eq!(laid_out_line(&renderer, &data, form), rest, "Settings");
+            // No rows, no arrow, the same width.
+            let mut data = base;
+            data.tabs = crate::widgets::nav_bar::NavTabOrder::default().shown(
+                &NavView::ALL.into_iter().fold(
+                    Default::default(),
+                    |hidden: crate::widgets::nav_bar::NavHidden, view| {
+                        hidden.with(NavItem::Tab(view), true)
+                    },
+                ),
+            );
+            assert_eq!(laid_out_line(&renderer, &data, form), rest, "no tabs");
+        }
+    }
+}
+
+/// The setting acts on the line only, and off it leaves the line's shape as
+/// it was.
+#[test]
+fn the_view_button_is_the_lines_alone() {
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let mut app = button_app(View::Albums, "");
+    assert!(app.draws_view_button());
+    assert!(app.nav_bar_view_data(1200.0).view_button);
+    app.settings.nav_one_strip = false;
+    let _ = app.settle_pane_layout();
+    assert!(!app.draws_view_button());
+    let data = app.nav_bar_view_data(1200.0);
+    assert!(!data.view_button, "two strips keep their tabs");
+    app.settings.nav_one_strip = true;
+    app.settings.nav_view_button = false;
+    let _ = app.settle_pane_layout();
+    assert!(!app.nav_bar_view_data(1200.0).view_button);
+}
+
+/// A press on the button opens its menu at the button, a second one closes it,
+/// and with every tab hidden there is nothing to open, except in Settings.
+#[tokio::test]
+async fn a_press_on_the_view_button_opens_and_closes_its_menu() {
+    let renderer = software_renderer().await;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let mut app = button_app(View::Albums, "");
+    let width = 1200.0;
+    let pressed = |app: &Nokkvi| {
+        let line = app.one_strip(app.nav_line(), width);
+        let size = iced::Size::new(width, theme::nav_line_height());
+        press(&renderer, line, size, (60.0, 10.0)).sent
+    };
+    let sent = pressed(&app);
+    let [Message::SetOpenMenu(Some(menu @ OpenMenu::NavViews { trigger_bounds }))] =
+        sent.as_slice()
+    else {
+        panic!("{sent:?}");
+    };
+    assert!(trigger_bounds.contains(iced::Point::new(60.0, 10.0)));
+    let _ = app.update(Message::SetOpenMenu(Some(menu.clone())));
+    assert_eq!(app.open_menu.as_ref(), Some(menu));
+    assert!(matches!(
+        pressed(&app).as_slice(),
+        [Message::SetOpenMenu(None)]
+    ));
+
+    app.open_menu = None;
+    for view in NavView::ALL {
+        app.set_nav_item_hidden(NavItem::Tab(view), true);
+    }
+    assert!(pressed(&app).is_empty(), "a plain label");
+    app.current_view = View::Settings;
+    let _ = app.settle_pane_layout();
+    assert!(matches!(
+        pressed(&app).as_slice(),
+        [Message::SetOpenMenu(Some(OpenMenu::NavViews { .. }))]
+    ));
+}
+
+/// A pick sends what the tab sends, then the close; from Settings the first
+/// row closes Settings.
+#[tokio::test]
+async fn a_pick_in_the_view_menu_opens_the_view_and_closes_the_menu() {
+    use iced::{
+        advanced::{
+            Layout, Shell, Widget as _,
+            shell::{Bus, Waker},
+        },
+        mouse, touch,
+    };
+    let renderer = software_renderer().await;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let window = iced::Size::new(1200.0, 700.0);
+    // The messages of a press at `y` px under the menu's top.
+    let pick = |app: &Nokkvi, y: f32, event: iced::Event| -> Vec<Message> {
+        static HEADLESS: iced::window::Headless = iced::window::Headless;
+        let mut line = app.one_strip(app.nav_line(), window.width);
+        let mut tree = mount(&renderer, &mut line, window);
+        let layout = Layout::new(tree.size);
+        let mut overlays = line.overlay(
+            &mut tree,
+            layout,
+            &renderer,
+            &iced::Rectangle::with_size(window),
+            iced::Vector::ZERO,
+            window,
+        );
+        let menu = overlays.last_mut().expect("the menu").as_overlay_mut();
+        let mut bus = Bus::new();
+        let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
+        let cursor = mouse::Cursor::Available(iced::Point::new(80.0, 37.0 + 4.0 + y));
+        menu.update(&event, cursor, &renderer, &mut shell);
+        bus.drain().map(|(message, _)| message).collect()
+    };
+    let click = iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+    let tap = iced::Event::Touch(touch::Event::FingerPressed {
+        id: touch::Finger(0),
+        position: iced::Point::new(80.0, 51.0),
+    });
+    for event in [click.clone(), tap] {
+        let mut app = button_app(View::Albums, "");
+        app.open_menu = Some(views_menu());
+        let sent = pick(&app, 10.0, event);
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [
+                    Message::Navigation(NavigationMessage::SwitchView(View::Queue)),
+                    Message::SetOpenMenu(None)
+                ]
+            ),
+            "{sent:?}"
+        );
+        for message in sent {
+            let _ = app.update(message);
+        }
+        assert_eq!((app.current_view, app.open_menu), (View::Queue, None));
+    }
+
+    let mut app = button_app(View::Albums, "");
+    let _ = app.update(Message::ToggleSettings);
+    assert_eq!(app.current_view, View::Settings);
+    app.open_menu = Some(views_menu());
+    for message in pick(&app, 10.0, click) {
+        let _ = app.update(message);
+    }
+    assert_eq!((app.current_view, app.open_menu), (View::Albums, None));
+}
+
+/// The menu goes with its button: the setting or the line turned off, another
+/// host for the navigation, the last tab hidden. A tab's own right-click menu
+/// goes when the button takes the tabs' place.
+#[test]
+fn the_view_menu_closes_with_its_button() {
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let cases: [Step; 5] = [
+        ("the setting", |app| app.settings.nav_view_button = false),
+        ("One Strip", |app| app.settings.nav_one_strip = false),
+        ("Theater Mode", |app| app.theater.active = true),
+        ("the sidebar", |_| theme::set_nav_layout(NavLayout::Side)),
+        ("the last tab", |app| {
+            app.settings.nav_hidden_items = NavView::ALL
+                .iter()
+                .map(|view| view.key().to_string())
+                .collect();
+        }),
+    ];
+    for (what, change) in cases {
+        theme::set_nav_layout(NavLayout::Top);
+        let mut app = button_app(View::Albums, "");
+        let _ = app.update(Message::SetOpenMenu(Some(views_menu())));
+        let _ = app.update(Message::NoOp);
+        assert_eq!(app.open_menu, Some(views_menu()), "{what}: it stays open");
+        change(&mut app);
+        let _ = app.update(Message::NoOp);
+        assert_eq!(app.open_menu, None, "{what}");
+    }
+
+    theme::set_nav_layout(NavLayout::Top);
+    let tab_menu = OpenMenu::Context {
+        id: ContextMenuId::NavTab(NavView::Songs),
+        position: iced::Point::new(200.0, 10.0),
+    };
+    let mut app = line_app(View::Albums, "");
+    let _ = app.update(Message::SetOpenMenu(Some(tab_menu.clone())));
+    assert_eq!(app.open_menu, Some(tab_menu), "a tab's menu stays open");
+    app.settings.nav_view_button = true;
+    let _ = app.update(Message::NoOp);
+    assert_eq!(app.open_menu, None);
+}
+
+/// Focus Navigation starts on the view the button names, the line's, where
+/// the tabs start on the keyboard's; it closes the button's menu; from
+/// Settings and a hidden tab's view it lands as the ring says.
+#[test]
+fn the_highlight_starts_on_the_view_the_button_names() {
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let panes = "row(40, queue, over(main, nav))";
+    let tab = |view| Some(NavFocus::Tab(view));
+    for (on, start) in [(true, NavView::Albums), (false, NavView::Queue)] {
+        let mut app = line_app(View::Albums, panes);
+        app.settings.nav_view_button = on;
+        app.focus_view(View::Queue);
+        let _ = app.settle_pane_layout();
+        expect_line(&app, NavLine::Shared(View::Albums), "two panes");
+        let _ = app.handle_focus_navigation();
+        assert_eq!(app.nav_focus, tab(start), "the button {on}");
+    }
+
+    let mut app = button_app(View::Albums, "");
+    app.open_menu = Some(views_menu());
+    let _ = app.handle_focus_navigation();
+    assert_eq!(app.nav_focus, tab(NavView::Albums));
+    assert_eq!(app.open_menu, None, "the highlight takes the menu's place");
+    // The arrows leaf on, and Enter opens the one the button shows.
+    for key in [Named::ArrowRight, Named::Enter] {
+        let _ = app.nav_focus_key_intercept(&iced::keyboard::Key::Named(key), None);
+    }
+    assert_eq!((app.current_view, app.nav_focus), (View::Artists, None));
+
+    let mut app = button_app(View::Settings, "");
+    let _ = app.handle_focus_navigation();
+    assert_eq!(app.nav_focus, tab(NavView::Queue), "Settings");
+    let mut app = button_app(View::Songs, "");
+    app.set_nav_item_hidden(NavItem::Tab(NavView::Songs), true);
+    let _ = app.handle_focus_navigation();
+    assert_eq!(app.nav_focus, tab(NavView::Queue), "a hidden tab");
+}
+
+/// A search typed on the line keeps the keyboard through everything the
+/// button does: its menu, the highlight, an edit session's row.
+#[test]
+fn a_search_on_the_line_survives_the_view_button() {
+    use iced::advanced::widget::{Tree, tree::State};
+    struct Kept;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let tag = Tree::new::<Message, iced::Theme, iced::Renderer>(&iced::widget::text_input::<
+        Message,
+        iced::Theme,
+    >("", ""))
+    .tag;
+    for width in [1200.0, 300.0] {
+        let mut app = button_app(View::Albums, "");
+        let mut line = app.one_strip(NavLine::Shared(View::Albums), width);
+        let mut tree = Tree::new(&line);
+        tree.diff(&mut line);
+        drop(line);
+        text_input_node(&mut tree, tag)
+            .expect("the line's search")
+            .state = State::new(Kept);
+        let steps: [Step; 4] = [
+            ("menu open", |app| app.open_menu = Some(views_menu())),
+            ("menu shut", |app| app.open_menu = None),
+            ("highlight", |app| {
+                app.nav_focus = Some(NavFocus::Tab(NavView::Radios));
+            }),
+            ("no tabs", |app| {
+                app.nav_focus = None;
+                app.settings.nav_hidden_items = NavView::ALL
+                    .iter()
+                    .map(|view| view.key().to_string())
+                    .collect();
+            }),
+        ];
+        for (what, step) in steps {
+            step(&mut app);
+            let mut next = app.one_strip(NavLine::Shared(View::Albums), width);
+            tree.diff(&mut next);
+            assert!(
+                matches!(
+                    &text_input_node(&mut tree, tag).expect("the line's search").state,
+                    State::Some(state) if state.is::<Kept>()
+                ),
+                "{what} at {width} px: the search was built anew"
+            );
+        }
+    }
 }

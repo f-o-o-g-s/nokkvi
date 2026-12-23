@@ -16,6 +16,10 @@
 //!   subtitle, **no** checkbox glyph. The menu **closes** on click
 //!   (`close_on_click = true`, publishing `on_open_change(None)` alongside the
 //!   row's action). See [`action_menu`].
+//! - **View rows** (the navigation's view button, One Strip's Single View
+//!   Button): icon, label, the view's key dim at the right, and the current
+//!   view's row marked as a navigation's item is. Closes on click like the
+//!   action rows. See [`view_menu`].
 //!
 //! Mirrors [`crate::widgets::context_menu`] but with a **left-click trigger**
 //! (vs right-click) **anchored below the trigger** (vs at the cursor).
@@ -44,6 +48,7 @@ use crate::{
     widgets::{
         menu_constants::{MENU_ICON_SIZE, MENU_MIN_WIDTH, MENU_TEXT_SIZE, menu_layer_bounds},
         menu_dismiss,
+        nav_tab::TabState,
         view_header::IconCell,
     },
 };
@@ -73,6 +78,8 @@ const ACTION_ICON_GAP: f32 = 10.0;
 /// An action row's side padding.
 const ACTION_PAD_LEFT: f32 = 10.0;
 const ACTION_PAD_RIGHT: f32 = 16.0;
+/// Least gap between a view row's label and its key.
+const VIEW_KEY_GAP: f32 = 24.0;
 /// Padding between a menu's rows and its frame.
 const MENU_PADDING: f32 = 4.0;
 
@@ -104,6 +111,15 @@ enum DropdownItemData<Key> {
         /// Dim second line naming the action's effect; an empty string renders
         /// no subtitle (keeps the row single-line).
         subtitle: &'static str,
+    },
+    /// A view to go to, marked by its [`TabState`] ([`dropdown_item_view`]).
+    View {
+        key: Key,
+        icon: &'static str,
+        label: &'static str,
+        /// The key that opens the view, dim at the right.
+        hotkey: Option<String>,
+        state: TabState,
     },
 }
 
@@ -148,6 +164,7 @@ where
         menu_width: MENU_MIN_WIDTH,
         menu: None,
         close_on_click: false,
+        prefer_above: false,
     }
 }
 
@@ -355,6 +372,72 @@ where
         menu_width,
         menu: None,
         close_on_click: true,
+        prefer_above: false,
+    }
+}
+
+/// One row of a [`view_menu`].
+#[derive(Debug, Clone)]
+pub(crate) struct ViewRow<Message> {
+    pub message: Message,
+    pub icon: &'static str,
+    pub label: &'static str,
+    /// The key that opens the view, as Settings writes it.
+    pub hotkey: Option<String>,
+    /// How the row is marked: the current view's, the view the keys act on in
+    /// another pane, or neither.
+    pub state: TabState,
+}
+
+/// The menu of the views under the navigation's one view button, hung from the
+/// button's left edge: a pick sends its row's message and closes the menu. It
+/// is as wide as its widest row. `above` opens it over the button while there
+/// is room (a line docked at the bottom). With no rows the trigger is a plain
+/// label.
+pub(crate) fn view_menu<'a, Message: Clone + 'a>(
+    trigger: Element<'a, Message>,
+    rows: Vec<ViewRow<Message>>,
+    on_open_change: impl Fn(Option<Rectangle>) -> Message + 'a,
+    open_at: Option<Rectangle>,
+    above: bool,
+) -> CheckboxDropdown<'a, usize, Message> {
+    // Measured only for a menu that is drawn.
+    let menu_width = if open_at.is_some() {
+        rows.iter()
+            .map(|row| view_row_width(row.label, row.hotkey.as_deref()))
+            .fold(MENU_MIN_WIDTH, f32::max)
+    } else {
+        MENU_MIN_WIDTH
+    };
+    let (messages, items): (Vec<_>, Vec<_>) = rows
+        .into_iter()
+        .enumerate()
+        .map(|(key, row)| {
+            (
+                row.message,
+                DropdownItemData::View {
+                    key,
+                    icon: row.icon,
+                    label: row.label,
+                    hotkey: row.hotkey,
+                    state: row.state,
+                },
+            )
+        })
+        .unzip();
+    CheckboxDropdown {
+        trigger,
+        edge: MenuEdge::Left,
+        items,
+        on_item_toggle: Box::new(move |row: usize| messages[row].clone()),
+        on_open_change: Box::new(on_open_change),
+        is_open: open_at.is_some(),
+        trigger_bounds: open_at,
+        header: None,
+        menu_width,
+        menu: None,
+        close_on_click: true,
+        prefer_above: above,
     }
 }
 
@@ -420,6 +503,7 @@ where
         menu_width: LIBRARY_SELECTOR_WIDTH,
         menu: None,
         close_on_click: false,
+        prefer_above: false,
     }
 }
 
@@ -691,6 +775,79 @@ fn dropdown_item_action<'a, Message: Clone + 'a>(
     .boxed()
 }
 
+/// Width of the view menu that shows this row on one line.
+fn view_row_width(label: &str, hotkey: Option<&str>) -> f32 {
+    use crate::widgets::text_measure::{TextFace, text_width};
+    let label = text_width(
+        label,
+        TextFace::new(
+            MENU_TEXT_SIZE,
+            theme::weighted_ui_font(iced::font::Weight::Medium),
+        ),
+    );
+    let hotkey = hotkey.map_or(0.0, |key| {
+        VIEW_KEY_GAP + text_width(key, TextFace::new(ACTION_SUBTITLE_SIZE, theme::ui_font())).ceil()
+    });
+    label.ceil()
+        + hotkey
+        + 2.0 * MENU_PADDING
+        + ACTION_PAD_LEFT
+        + MENU_ICON_SIZE
+        + ACTION_ICON_GAP
+        + ACTION_PAD_RIGHT
+}
+
+/// Render a view row: icon, label, the view's key dim at the right, on the
+/// ground its `state` gives ([`super::nav_tab::menu_row_look`]).
+fn dropdown_item_view<'a, Message: Clone + 'a>(
+    icon: &'static str,
+    label: &'static str,
+    hotkey: Option<&str>,
+    state: TabState,
+    on_press: Message,
+) -> Element<'a, Message> {
+    use iced::widget::text::Wrapping;
+    let ink = super::nav_tab::menu_row_look(state).ink;
+    let row_content = row![
+        super::nav_bar::colored_icon(icon, MENU_ICON_SIZE, ink),
+        iced::widget::Space::new().width(Length::Fixed(ACTION_ICON_GAP)),
+        text(label)
+            .size(MENU_TEXT_SIZE)
+            .font(theme::weighted_ui_font(iced::font::Weight::Medium))
+            .color(ink)
+            .wrapping(Wrapping::None),
+        iced::widget::Space::new().width(Length::Fill),
+    ]
+    .extend(hotkey.map(|key| {
+        text(key.to_string())
+            .size(ACTION_SUBTITLE_SIZE)
+            .font(theme::ui_font())
+            .color(theme::fg2())
+            .wrapping(Wrapping::None)
+            .boxed()
+    }))
+    .align_y(iced::Alignment::Center);
+    let cell = container(row_content)
+        .width(Length::Fill)
+        .padding(iced::Padding {
+            left: ACTION_PAD_LEFT,
+            right: ACTION_PAD_RIGHT,
+            top: 6.0,
+            bottom: 6.0,
+        });
+    mouse_area(
+        super::hover_overlay::HoverOverlay::new(super::nav_tab::menu_row_face(
+            cell,
+            state,
+            MENU_ICON_SIZE,
+        ))
+        .border_radius(theme::ui_radius_xs()),
+    )
+    .on_press(on_press)
+    .interaction(iced::mouse::Interaction::Pointer)
+    .boxed()
+}
+
 /// Build the menu element that floats below the trigger when open. Dispatches
 /// each item to the matching row renderer based on its variant. When `header`
 /// is set, prepends the header row + a 1 px separator above the items.
@@ -740,6 +897,13 @@ where
                 label,
                 subtitle,
             } => dropdown_item_action(icon, label, subtitle, on_item_toggle(*key)),
+            DropdownItemData::View {
+                key,
+                icon,
+                label,
+                hotkey,
+                state,
+            } => dropdown_item_view(icon, label, hotkey.as_deref(), *state, on_item_toggle(*key)),
         };
         rows.push(row);
     }
@@ -841,6 +1005,17 @@ pub(crate) struct CheckboxDropdown<'a, Key, Message> {
     /// `on_open_change(None)` in the same frame the row fires its action, so the
     /// menu closes on click. Checkbox dropdowns pass `false` and stay open.
     close_on_click: bool,
+    /// Open over the trigger while there is room, in place of under it.
+    prefer_above: bool,
+}
+
+/// A left press or a finger's: what opens a menu and picks its rows.
+fn is_primary_press(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | Event::Touch(iced::touch::Event::FingerPressed { .. })
+    )
 }
 
 /// Tree-state. We still keep `menu_tree` because the overlay's button widgets
@@ -926,8 +1101,11 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        // Intercept left-click on the trigger bounds to toggle open/closed.
-        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
+        // Intercept a left press (or a finger's) on the trigger bounds to
+        // toggle open/closed. A menu with no rows never opens: its trigger is
+        // a plain label.
+        if !self.items.is_empty()
+            && is_primary_press(event)
             && cursor.position_over(layout.bounds()).is_some()
         {
             let intent = if self.is_open {
@@ -963,7 +1141,7 @@ where
         viewport: &Rectangle,
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        if cursor.position_over(layout.bounds()).is_some() {
+        if !self.items.is_empty() && cursor.position_over(layout.bounds()).is_some() {
             return mouse::Interaction::Pointer;
         }
         self.trigger
@@ -1005,6 +1183,7 @@ where
                 self.trigger_bounds,
                 translation,
                 self.close_on_click,
+                self.prefer_above,
                 renderer,
                 window,
             )
@@ -1042,6 +1221,7 @@ fn build_overlay<'a, 'b, Key, Message>(
     trigger_bounds: Option<Rectangle>,
     translation: Vector,
     close_on_click: bool,
+    prefer_above: bool,
     renderer: &iced::Renderer,
     window: Size,
 ) -> Option<overlay::Element<'b, Message, Theme, iced::Renderer>>
@@ -1072,6 +1252,7 @@ where
             trigger_bounds + translation,
             edge,
             close_on_click,
+            prefer_above,
             renderer,
             window,
         )))
@@ -1089,8 +1270,15 @@ const MENU_GAP: f32 = 4.0;
 
 /// Where a menu of size `menu` goes for `trigger`: below it and level with its
 /// `edge`, so it never looks pulled away from what opened it, then moved
-/// inside the `window`. With no room below it goes above the trigger.
-fn menu_origin(trigger: Rectangle, edge: MenuEdge, menu: Size, window: Size) -> Point {
+/// inside the `window`. With no room below it goes above the trigger, and so
+/// it does under `prefer_above` where the room above holds it.
+fn menu_origin(
+    trigger: Rectangle,
+    edge: MenuEdge,
+    prefer_above: bool,
+    menu: Size,
+    window: Size,
+) -> Point {
     let x = match edge {
         MenuEdge::Right => trigger.x + trigger.width - menu.width,
         MenuEdge::Left => trigger.x,
@@ -1098,8 +1286,9 @@ fn menu_origin(trigger: Rectangle, edge: MenuEdge, menu: Size, window: Size) -> 
     let below = trigger.y + trigger.height + MENU_GAP;
     let max_x = window.width - MENU_WINDOW_INSET - menu.width;
     let max_y = window.height - MENU_WINDOW_INSET - menu.height;
-    let y = if below > max_y {
-        trigger.y - menu.height - MENU_GAP
+    let above = trigger.y - menu.height - MENU_GAP;
+    let y = if below > max_y || (prefer_above && above >= MENU_WINDOW_INSET) {
+        above
     } else {
         below
     };
@@ -1135,6 +1324,7 @@ impl<'a, 'b, Message> MenuOverlay<'a, 'b, Message> {
         trigger_bounds: Rectangle,
         edge: MenuEdge,
         close_on_click: bool,
+        prefer_above: bool,
         renderer: &iced::Renderer,
         window: Size,
     ) -> Self {
@@ -1145,7 +1335,7 @@ impl<'a, 'b, Message> MenuOverlay<'a, 'b, Message> {
         menu.layout(&mut state.menu_tree, renderer, &limits);
 
         let menu_size = state.menu_tree.size;
-        let origin = menu_origin(trigger_bounds, edge, menu_size, window);
+        let origin = menu_origin(trigger_bounds, edge, prefer_above, menu_size, window);
 
         Self {
             menu,
@@ -1168,14 +1358,14 @@ impl<Message> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOverlay<'
     ) {
         // Escape / outside-press dismissal — see `widgets::menu_dismiss` for
         // the capture semantics (outside presses deliberately stay
-        // uncaptured). Mouse presses only — historical; the trigger rect
+        // uncaptured). The trigger rect
         // counts as inside because the trigger's own Widget::update toggles
         // when clicked, so we leave that case alone.
         if menu_dismiss::handle_dismiss(
             event,
             shell,
             || {
-                matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_)))
+                menu_dismiss::press_began(event)
                     && cursor.position_over(self.layout.bounds()).is_none()
                     && cursor.position_over(self.trigger_bounds).is_none()
             },
@@ -1210,15 +1400,10 @@ impl<Message> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOverlay<'
         // another menu's trigger), and a press on the trigger never reaches this
         // overlay — the trigger's own `Widget::update` toggles it. Mirrors the
         // "publish action then SetOpenMenu(None)" contract of the context-menu /
-        // hamburger action menus. Left-mouse only, matching this dropdown
-        // family's mouse-only trigger-open (`Widget::update`) and outside-dismiss
-        // predicate — no touch backend is wired for any dropdown here, and
-        // Escape dismisses regardless.
+        // hamburger action menus. The left button and a finger, as the rows
+        // and the trigger take them.
         if self.close_on_click
-            && matches!(
-                event,
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-            )
+            && is_primary_press(event)
             && cursor.position_over(menu_bounds).is_some()
         {
             shell.publish((self.on_open_change)(None));
@@ -1312,6 +1497,7 @@ mod tests {
         let at = menu_origin(
             trigger,
             edge,
+            false,
             Size::new(300.0, 120.0),
             Size::new(566.0, 700.0),
         );
@@ -1322,6 +1508,94 @@ mod tests {
     fn a_menu_hangs_from_the_edge_its_trigger_asks_for() {
         assert_eq!(origin(MenuEdge::Right, 400.0, 32.0, 24.0), (124.0, 60.0));
         assert_eq!(origin(MenuEdge::Left, 120.0, 32.0, 200.0), (120.0, 60.0));
+    }
+
+    /// Under a line docked at the bottom of a pane there can be room both
+    /// ways: the menu goes up, as the button's arrow says, unless it would
+    /// leave the window there.
+    #[test]
+    fn a_menu_that_prefers_above_goes_there_while_it_fits() {
+        let at = |y: f32| {
+            let trigger = Rectangle::new(Point::new(120.0, y), Size::new(100.0, 24.0));
+            let (menu, window) = (Size::new(200.0, 120.0), Size::new(566.0, 700.0));
+            menu_origin(trigger, MenuEdge::Left, true, menu, window).y
+        };
+        assert_eq!(at(400.0), 276.0);
+        assert_eq!(at(60.0), 88.0, "no room above: below");
+    }
+
+    /// A view menu is as wide as its rows need, from the menus' least width,
+    /// not an action menu's 300 px; a long key widens it.
+    #[test]
+    fn a_view_menu_is_as_wide_as_its_rows_need() {
+        let _font = crate::theme::THEME_MODE_LOCK.lock();
+        let width = |hotkey: Option<&str>| {
+            view_menu(
+                iced::widget::Space::new().boxed(),
+                vec![ViewRow {
+                    message: TestMessage::Toggle(0),
+                    icon: "assets/icons/disc-3.svg",
+                    label: "Albums",
+                    hotkey: hotkey.map(str::to_string),
+                    state: TabState::Current,
+                }],
+                TestMessage::OpenChange,
+                Some(Rectangle::default()),
+                false,
+            )
+            .menu_width
+        };
+        assert_eq!(width(Some("2")), MENU_MIN_WIDTH);
+        let long = "Super + Ctrl + Shift + Alt + PageDown";
+        assert_eq!(width(Some(long)), view_row_width("Albums", Some(long)));
+        assert!(width(Some(long)) > MENU_MIN_WIDTH);
+    }
+
+    /// A press on a trigger with no rows opens nothing and passes on; with
+    /// rows a mouse press and a finger both open the menu at the trigger.
+    #[tokio::test]
+    async fn a_menu_with_no_rows_takes_no_press() {
+        let renderer = crate::test_helpers::software_renderer().await;
+        let menu = |rows: usize| {
+            view_menu(
+                iced::widget::Space::new()
+                    .width(Length::Fixed(80.0))
+                    .height(Length::Fixed(24.0))
+                    .boxed(),
+                vec![
+                    ViewRow {
+                        message: TestMessage::Toggle(0),
+                        icon: "assets/icons/disc-3.svg",
+                        label: "Albums",
+                        hotkey: None,
+                        state: TabState::Idle,
+                    };
+                    rows
+                ],
+                TestMessage::OpenChange,
+                None,
+                false,
+            )
+            .boxed()
+        };
+        let size = Size::new(80.0, 24.0);
+        let pressed = crate::test_helpers::press(&renderer, menu(0), size, (10.0, 10.0));
+        assert!(pressed.sent.is_empty() && !pressed.captured);
+        let pressed = crate::test_helpers::press(&renderer, menu(1), size, (10.0, 10.0));
+        assert!(pressed.captured);
+        assert!(matches!(
+            pressed.sent.as_slice(),
+            [TestMessage::OpenChange(Some(at))] if *at == Rectangle::with_size(size)
+        ));
+        assert!(is_primary_press(&Event::Touch(
+            iced::touch::Event::FingerPressed {
+                id: iced::touch::Finger(0),
+                position: Point::ORIGIN,
+            }
+        )));
+        assert!(!is_primary_press(&Event::Mouse(
+            mouse::Event::ButtonPressed(mouse::Button::Right)
+        )));
     }
 
     #[test]

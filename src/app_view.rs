@@ -3173,7 +3173,22 @@ impl Nokkvi {
             menu_at_end: self.settings.nav_menu_at_end,
             show_library_picker: !hidden.hides(widgets::nav_bar::NavItem::Libraries),
             library_count: self.library_filter_counts().0,
+            view_button: self.settings.nav_view_button,
         }
+    }
+
+    /// The key that opens each shown tab's view, for the view button's menu.
+    fn view_menu_keys(&self) -> Vec<(widgets::NavView, String)> {
+        let numbers = self.tab_numbers();
+        self.shown_tabs()
+            .views()
+            .iter()
+            .filter_map(|&view| {
+                let key =
+                    crate::hotkeys::key_that_opens(&self.hotkey_config, view, numbers.as_ref())?;
+                Some((view, key.display()))
+            })
+            .collect()
     }
 
     /// The top nav bar's view data, for a bar `effective_width` wide drawn
@@ -3235,6 +3250,14 @@ impl Nokkvi {
         let shape = self.line_shape();
         let (_, active_library_count) = self.library_filter_counts();
 
+        let view_button = shape.view_button && line.is_line();
+        let views_menu_at = match &self.open_menu {
+            Some(crate::app_message::OpenMenu::NavViews { trigger_bounds }) if view_button => {
+                Some(*trigger_bounds)
+            }
+            _ => None,
+        };
+
         // One lookup feeds both the open flag and the menu position.
         let (strip_context_open, strip_context_position) = strip_context_state(&self.open_menu);
 
@@ -3254,6 +3277,11 @@ impl Nokkvi {
             harbour_active: matches!(shown, View::Harbour)
                 && (shared.is_some() || self.keyboard_has_list()),
             keys_elsewhere,
+            view_button,
+            views_menu_at,
+            // The strings are built for an open menu only.
+            view_keys: views_menu_at.map_or_else(Vec::new, |_| self.view_menu_keys()),
+            keys_on: nav_item_of(self.current_view),
             no_view_shown: shared.is_none() && !self.keyboard_has_list(),
             search_in_use: shared.is_some_and(|view| self.search_in_use(view)),
             track_title,

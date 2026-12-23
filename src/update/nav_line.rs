@@ -263,6 +263,30 @@ impl Nokkvi {
         true
     }
 
+    /// Whether the line shows one view button with a menu in place of the
+    /// tabs: Single View Button, which acts on One Strip's line only.
+    pub(crate) fn draws_view_button(&self) -> bool {
+        self.settings.nav_view_button && self.nav_line().is_line()
+    }
+
+    /// Whether the view button's menu has a row to open for
+    /// (`NavBarViewData::view_rows`): a shown tab, Close Settings or Editing.
+    pub(crate) fn view_menu_has_rows(&self) -> bool {
+        self.shown_tabs().len() > 0
+            || self.current_view == View::Settings
+            || self.playlist_editor.is_some()
+    }
+
+    /// The view the keyboard highlight starts on (Focus Navigation): the one
+    /// the view button names, which is the line's list, or with tabs the view
+    /// the keys act on.
+    pub(crate) fn nav_focus_start(&self) -> View {
+        match self.nav_line() {
+            NavLine::Shared(view) if self.settings.nav_view_button => view,
+            NavLine::Shared(_) | NavLine::Held | NavLine::TwoStrips => self.current_view,
+        }
+    }
+
     /// The width the top navigation lays out against: beside the lowered
     /// artwork the list's, on a pane its pane's, else the window's.
     pub(crate) fn nav_bar_width(&self) -> f32 {

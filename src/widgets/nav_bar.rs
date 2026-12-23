@@ -15,6 +15,7 @@ use nokkvi_data::types::{hotkey_config::HotkeyAction, player_settings::NavDispla
 use crate::{
     theme,
     widgets::{
+        checkbox_dropdown::ViewRow,
         hamburger_menu::{HamburgerMenu, MenuAction},
         nav_tab::{TabPlace, TabState, tab_face, tab_look},
         view_header::{ToolbarRoom, cell_divider},
@@ -562,6 +563,16 @@ pub(crate) struct NavBarViewData {
     /// belongs to another pane's list (One Strip), which is then
     /// `current_view` ([`TabState::KeysElsewhere`]).
     pub keys_elsewhere: Option<NavItem>,
+    /// Whether the bar is One Strip's line with one view button and a menu in
+    /// place of the tabs (Single View Button).
+    pub view_button: bool,
+    /// The button's bounds while its menu is open.
+    pub views_menu_at: Option<iced::Rectangle>,
+    /// The key that opens each shown tab's view, for the open menu's rows;
+    /// empty while it is shut.
+    pub view_keys: Vec<(NavView, String)>,
+    /// The item of the view the keys act on, on screen or not.
+    pub keys_on: Option<NavItem>,
     /// Whether no nav item is the current one: the pane layout is up and no
     /// pane shows the view the keyboard is on (a layout without a main
     /// pane), so no tab is lit.
@@ -978,6 +989,18 @@ pub(crate) fn harbour_icon_handle() -> iced::widget::svg::Handle {
     })
 }
 
+/// The themed longship, `size` square, on a cell in `state`. Highlighted, the
+/// boat is drawn as one silhouette in the chip's ink, as the tabs' labels are:
+/// on the `fg0` chip its own `fg0` body would vanish (the dark outline is a
+/// fraction of a pixel at this size).
+fn harbour_glyph(size: f32, state: TabState) -> iced::widget::Svg<'static> {
+    let silhouette = matches!(state, TabState::Highlighted { .. }).then(|| tab_look(state).ink);
+    iced::widget::svg(harbour_icon_handle())
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .style(move |_, _| iced::widget::svg::Style { color: silhouette })
+}
+
 /// The pinned Harbour button (the themed longship) shared by both nav layouts.
 /// `cell` is the square size; the icon is inset within it. It looks as a tab
 /// in the same `state` does; `place` is the bar it is on.
@@ -987,15 +1010,7 @@ pub(crate) fn harbour_nav_button(
     cell: f32,
 ) -> Element<'static, NavBarMessage> {
     let icon_px = cell * 0.62;
-    let silhouette = matches!(state, TabState::Highlighted { .. }).then(|| tab_look(state).ink);
-    // Highlighted, the boat is drawn as one silhouette in the chip's ink, as
-    // the tabs' labels are: on the `fg0` chip its own `fg0` body would vanish
-    // (the dark outline is a fraction of a pixel at this size).
-    let icon = iced::widget::svg(harbour_icon_handle())
-        .width(Length::Fixed(icon_px))
-        .height(Length::Fixed(icon_px))
-        .style(move |_, _| iced::widget::svg::Style { color: silhouette });
-    let inner = container(icon)
+    let inner = container(harbour_glyph(icon_px, state))
         .width(Length::Fixed(cell))
         .height(Length::Fixed(cell))
         .align_x(Alignment::Center)
@@ -1463,17 +1478,27 @@ impl NavBarViewData {
     /// the editor or Harbour (`current_view` falls back to `Queue` for a view
     /// that has none): their own cells say so.
     fn tab_state(&self, view: NavView) -> TabState {
-        let current = !self.settings_open
+        self.item_state(
+            NavItem::Tab(view),
+            NavFocus::Tab(view),
+            self.is_current(view),
+        )
+    }
+
+    fn is_current(&self, view: NavView) -> bool {
+        !self.settings_open
             && !self.editor_active
             && !self.harbour_active
             && !self.no_view_shown
-            && self.current_view == view;
-        self.item_state(NavItem::Tab(view), NavFocus::Tab(view), current)
+            && self.current_view == view
     }
 
-    /// How the Harbour button is drawn.
+    /// How the Harbour button is drawn. Beside the one view button, which says
+    /// "Harbour" itself then, it is never the current one: the bar shows one
+    /// accent line.
     fn harbour_state(&self) -> TabState {
-        self.item_state(NavItem::Harbour, NavFocus::Harbour, self.harbour_active)
+        let current = self.harbour_active && !self.view_button;
+        self.item_state(NavItem::Harbour, NavFocus::Harbour, current)
     }
 
     fn item_state(&self, item: NavItem, focus: NavFocus, current: bool) -> TabState {
@@ -1500,6 +1525,7 @@ impl NavBarViewData {
             menu_at_end: self.menu_at_end,
             show_library_picker: self.show_library_picker,
             library_count: self.library_count,
+            view_button: self.view_button,
         }
     }
 
@@ -1526,6 +1552,8 @@ pub(crate) struct LineShape {
     pub menu_at_end: bool,
     pub show_library_picker: bool,
     pub library_count: usize,
+    /// One view button with a menu in place of the tabs (Single View Button).
+    pub view_button: bool,
 }
 
 impl LineShape {
@@ -1579,6 +1607,9 @@ pub(crate) enum LineForm {
     /// current.
     Icons,
     /// The icon cells alone: too narrow for the name slot.
+    ///
+    /// The one view button (Single View Button) has two forms only: `Labels`
+    /// is the whole button, `Bare` its icon and arrow.
     Bare,
 }
 
@@ -1602,7 +1633,8 @@ pub(crate) struct LineNeeds {
     ///
     /// [`line_tools_reserve`]: super::view_header::line_tools_reserve
     pub labels: Option<f32>,
-    /// The icon cells, the name slot and the least the tools keep.
+    /// The icon cells, the name slot and the least the tools keep; out of
+    /// reach (infinite) with the one view button, which has no such form.
     pub icons: f32,
 }
 
@@ -1674,11 +1706,234 @@ fn line_names() -> impl Iterator<Item = &'static str> {
 /// The name slot's width: the widest name it can show, in the current font,
 /// so it is one width whichever view is current.
 fn name_slot_width() -> f32 {
+    widest_line_name() + 2.0 * f32::from(LINE_TAB_PAD)
+}
+
+/// The widest of [`line_names`] in the current font, in whole pixels.
+fn widest_line_name() -> f32 {
     line_names()
         .map(|name| tab_content_width(name, NavDisplayMode::TextOnly, LINE_TAB_TEXT))
         .fold(0.0, f32::max)
         .ceil()
-        + 2.0 * f32::from(LINE_TAB_PAD)
+}
+
+/// The arrow at the end of the view button, and the gap before it.
+const VIEW_ARROW_SIZE: f32 = 10.0;
+const VIEW_ARROW_GAP: f32 = 6.0;
+
+/// The width of what the view button shows in `display`: the icon, the widest
+/// name it can show, the arrow. One width whatever it names, so nothing on
+/// the line moves with the view or the keyboard highlight.
+fn view_button_content_width(display: NavDisplayMode) -> f32 {
+    let face = match display {
+        NavDisplayMode::IconsOnly => TAB_ICON_SIZE,
+        NavDisplayMode::TextOnly => widest_line_name(),
+        NavDisplayMode::TextAndIcons => TAB_ICON_SIZE + TAB_ICON_GAP + widest_line_name(),
+    };
+    face + VIEW_ARROW_GAP + VIEW_ARROW_SIZE
+}
+
+/// The view button's own width: [`view_button_content_width`] in the cell's
+/// padding.
+fn view_button_width(cells: TabCells) -> f32 {
+    view_button_content_width(cells.display) + 2.0 * f32::from(cells.padding_x)
+}
+
+/// What the view button shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ViewButtonFace {
+    label: &'static str,
+    /// `None` is Harbour's, the themed longship.
+    icon: Option<&'static str>,
+    state: TabState,
+}
+
+impl ViewButtonFace {
+    fn of(item: NavItem, state: TabState) -> Self {
+        match item {
+            NavItem::Tab(view) => Self::named(view.tab(), state),
+            NavItem::Harbour | NavItem::Libraries => Self {
+                label: NavItem::Harbour.label(),
+                icon: None,
+                state,
+            },
+        }
+    }
+
+    fn named((label, icon): (&'static str, &'static str), state: TabState) -> Self {
+        Self {
+            label,
+            icon: Some(icon),
+            state,
+        }
+    }
+}
+
+impl NavBarViewData {
+    /// What the view button says: the line's own view, which the tools beside
+    /// it belong to. While the keyboard highlight is on a tab it shows that
+    /// tab, so the arrows leaf through the names in place, and so it does for
+    /// Harbour where a narrow line dropped its button (`harbour_drawn`).
+    fn view_button_face(&self, harbour_drawn: bool) -> ViewButtonFace {
+        match self.nav_focus {
+            Some(NavFocus::Tab(view)) => {
+                let current = self.is_current(view);
+                return ViewButtonFace::of(NavItem::Tab(view), TabState::Highlighted { current });
+            }
+            Some(NavFocus::Harbour) if !harbour_drawn => {
+                let current = self.harbour_active;
+                return ViewButtonFace::of(NavItem::Harbour, TabState::Highlighted { current });
+            }
+            Some(NavFocus::Harbour) | None => {}
+        }
+        if self.settings_open {
+            ViewButtonFace::named(SETTINGS_TAB, TabState::Current)
+        } else if self.editor_active {
+            ViewButtonFace::named(EDITING_TAB, TabState::Current)
+        } else if self.harbour_active {
+            ViewButtonFace::of(NavItem::Harbour, TabState::Current)
+        } else if self.no_view_shown {
+            // Nothing on screen is the current view: the one the keys are on,
+            // unmarked.
+            let on = self.keys_on.unwrap_or(NavItem::Tab(self.current_view));
+            ViewButtonFace::of(on, TabState::Idle)
+        } else {
+            ViewButtonFace::of(NavItem::Tab(self.current_view), TabState::Current)
+        }
+    }
+
+    /// The rows of the view button's menu: the way out of Settings while it
+    /// is open, the shown tabs in their order, and the playlist editor during
+    /// an edit. Each sends what its cell on the line of tabs sends.
+    fn view_rows(&self) -> Vec<ViewRow<NavBarMessage>> {
+        let close = self.settings_open.then_some(ViewRow {
+            message: NavBarMessage::CloseSettings,
+            icon: "assets/icons/x.svg",
+            label: "Close Settings",
+            hotkey: None,
+            state: TabState::Idle,
+        });
+        let tabs = self.tabs.views().iter().map(|&view| {
+            let (label, icon) = view.tab();
+            let current = self.is_current(view);
+            ViewRow {
+                message: NavBarMessage::SwitchView(view),
+                icon,
+                label,
+                hotkey: self
+                    .view_keys
+                    .iter()
+                    .find(|(of, _)| *of == view)
+                    .map(|(_, key)| key.clone()),
+                state: if self.keys_elsewhere == Some(NavItem::Tab(view)) && !current {
+                    TabState::KeysElsewhere
+                } else {
+                    TabState::current(current)
+                },
+            }
+        });
+        let editing = self.editor_session_active.then_some(ViewRow {
+            message: NavBarMessage::SwitchToEditor,
+            icon: EDITING_TAB.1,
+            label: EDITING_TAB.0,
+            hotkey: None,
+            state: TabState::current(self.editor_active),
+        });
+        close.into_iter().chain(tabs).chain(editing).collect()
+    }
+}
+
+/// The one button that stands for the tabs (Single View Button): what
+/// [`NavBarViewData::view_button_face`] says and an arrow, over the menu of
+/// the views. The icon and the name start at the left and the arrow keeps the
+/// right end, so neither moves with the name. With no rows to open it is a
+/// plain label: no arrow, no hover, no press.
+fn view_button(
+    data: &NavBarViewData,
+    cells: TabCells,
+    buttons: LineButtons,
+) -> Element<'static, NavBarMessage> {
+    let ViewButtonFace { label, icon, state } = data.view_button_face(buttons.harbour);
+    let rows = data.view_rows();
+    let opens = !rows.is_empty();
+    let ink = tab_look(state).ink;
+    let gap = |width| Space::new().width(Length::Fixed(width)).boxed();
+
+    let (shows_icon, shows_name) = match cells.display {
+        NavDisplayMode::IconsOnly => (true, false),
+        NavDisplayMode::TextOnly => (false, true),
+        NavDisplayMode::TextAndIcons => (true, true),
+    };
+    let glyph = shows_icon.then(|| match icon {
+        Some(path) => colored_icon(path, TAB_ICON_SIZE, ink).boxed(),
+        None => harbour_glyph(TAB_ICON_SIZE, state).boxed(),
+    });
+    let name = shows_name.then(|| {
+        text(label.to_uppercase())
+            .size(cells.text_size)
+            .font(theme::weighted_ui_font(Weight::Bold))
+            .wrapping(Wrapping::None)
+            .width(Length::Fixed(widest_line_name()))
+            .boxed()
+    });
+    // Up where the menu opens upwards.
+    let above = data.at_bottom;
+    let arrow = if opens {
+        let path = if above {
+            "assets/icons/chevron-up.svg"
+        } else {
+            "assets/icons/chevron-down.svg"
+        };
+        colored_icon(path, VIEW_ARROW_SIZE, ink).boxed()
+    } else {
+        gap(VIEW_ARROW_SIZE)
+    };
+    let content = iced::widget::Row::<Element<'static, NavBarMessage>>::new()
+        .extend(glyph)
+        .extend((shows_icon && shows_name).then(|| gap(TAB_ICON_GAP)))
+        .extend(name)
+        .push(gap(VIEW_ARROW_GAP))
+        .push(arrow)
+        .align_y(Alignment::Center);
+
+    let height = if theme::is_rounded_mode() {
+        Length::Fixed(NAV_PILL_HEIGHT)
+    } else {
+        Length::Fill
+    };
+    let cell = container(content)
+        .padding([0, cells.padding_x])
+        .width(Length::Fixed(view_button_width(cells)))
+        .height(height)
+        .align_y(Alignment::Center);
+    let mark = view_button_content_width(cells.display);
+    let trigger = super::hover_overlay::HoverOverlay::new(tab_face(cell, state, cells.place, mark))
+        .border_radius(cells.place.radius())
+        .wash_enabled(opens)
+        .boxed();
+    // Inside the dropdown: it comes and goes with the open menu.
+    let trigger = if cells.named_below {
+        super::menu_chrome::menu_tooltip(
+            trigger,
+            label,
+            iced::widget::tooltip::Position::Bottom,
+            data.views_menu_at.is_some(),
+        )
+    } else {
+        trigger
+    };
+    super::checkbox_dropdown::view_menu(
+        trigger,
+        rows,
+        |at| {
+            NavBarMessage::SetOpenMenu(
+                at.map(|trigger_bounds| crate::app_message::OpenMenu::NavViews { trigger_bounds }),
+            )
+        },
+        data.views_menu_at,
+        above,
+    )
+    .boxed()
 }
 
 /// The least widths a line needs for each form of its tabs, from its
@@ -1703,6 +1958,7 @@ pub(crate) fn line_needs(shape: &LineShape) -> LineNeeds {
         shape.menu_at_end,
         shape.library_shows(),
         shape.library_count,
+        shape.view_button,
     )
         .hash(&mut hasher);
     let key = hasher.finish();
@@ -1735,6 +1991,17 @@ fn measure_line_needs(shape: &LineShape) -> LineNeeds {
         );
         lead + tail
     };
+    if shape.view_button {
+        // The name outranks the unfolded tools, being all that says where you
+        // are: it needs the tools' least room, and a search in use its own.
+        let tools = super::view_header::line_tools_least(room)
+            + super::view_header::line_search_growth(room);
+        return LineNeeds {
+            labels: (theme::nav_display_mode() != NavDisplayMode::IconsOnly)
+                .then(|| width(LineForm::Labels) + tools),
+            icons: f32::INFINITY,
+        };
+    }
     LineNeeds {
         labels: (theme::nav_display_mode() != NavDisplayMode::IconsOnly)
             .then(|| width(LineForm::Labels) + super::view_header::line_tools_reserve(room)),
@@ -1854,8 +2121,9 @@ impl LinePlan {
         let (cell, edge) = line_cell_and_edge();
 
         let slot = match form {
-            LineForm::Icons => name_slot_width(),
-            LineForm::Labels | LineForm::Bare => 0.0,
+            // The one view button says the name itself.
+            LineForm::Icons if !data.view_button => name_slot_width(),
+            LineForm::Icons | LineForm::Labels | LineForm::Bare => 0.0,
         };
         let (name, lent) = if data.search_in_use {
             (0.0, slot)
@@ -1936,18 +2204,19 @@ impl NavLineParts {
             (None, harbour)
         };
 
-        let lead_row = with_tabs(
-            row![
-                iced::widget::Row::<Element<'static, NavBarMessage>>::new()
-                    .extend(start_menu)
-                    .extend(start_harbour)
-                    .height(Length::Fill)
-                    .align_y(Alignment::Center)
-                    .boxed()
-            ],
-            data,
-            cells,
-        )
+        let lane = row![
+            iced::widget::Row::<Element<'static, NavBarMessage>>::new()
+                .extend(start_menu)
+                .extend(start_harbour)
+                .height(Length::Fill)
+                .align_y(Alignment::Center)
+                .boxed()
+        ];
+        let lead_row = if data.view_button {
+            lane.push(tab_cell(cells, view_button(data, cells, buttons)))
+        } else {
+            with_tabs(lane, data, cells)
+        }
         .push(name_slot(data, name))
         .padding(iced::Padding {
             left: edge,
@@ -2042,8 +2311,22 @@ fn nav_line_widths(
         .iter()
         .map(|view| tab(view.tab().0))
         .sum();
+    // One button in the tabs' place, and in Settings' and the editor's.
+    let (tabs, now) = if shape.view_button {
+        let button = view_button_width(cells) + gaps;
+        (
+            button,
+            now.map(|now| LineNow {
+                settings_open: false,
+                editor_session_active: false,
+                ..now
+            }),
+        )
+    } else {
+        (tabs, now)
+    };
     // The strip's own spacing in rounded mode.
-    let between = if theme::is_rounded_mode() {
+    let between = if theme::is_rounded_mode() && !shape.view_button {
         shape.tabs.len().saturating_sub(1) as f32
     } else {
         0.0
@@ -3457,6 +3740,230 @@ mod layout_invariants {
                 center.size.width,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod view_button {
+    //! What One Strip's one view button says, and the rows of its menu.
+    use super::{
+        NavBarMessage, NavBarViewData, NavFocus, NavItem, NavView, TabState, ViewButtonFace,
+        line_names,
+    };
+    use crate::{View, test_helpers::home_app, update::nav_line::NavLine};
+
+    /// The bar's data with the button on, on `view`'s line.
+    fn on(view: View) -> NavBarViewData {
+        let mut app = home_app();
+        app.settings.nav_view_button = true;
+        app.current_view = view;
+        app.nav_bar_view_data_on(1200.0, NavLine::Shared(view))
+    }
+
+    fn says(face: ViewButtonFace) -> (&'static str, TabState) {
+        (face.label, face.state)
+    }
+
+    #[test]
+    fn it_names_the_lines_view_settings_the_editor_and_harbour() {
+        let current = TabState::Current;
+        let albums = on(View::Albums);
+        assert_eq!(says(albums.view_button_face(true)), ("Albums", current));
+        assert_eq!(
+            says(on(View::Harbour).view_button_face(true)),
+            ("Harbour", current)
+        );
+        let mut data = albums.clone();
+        data.settings_open = true;
+        assert_eq!(says(data.view_button_face(true)), ("Settings", current));
+        let mut data = albums.clone();
+        data.editor_active = true;
+        assert_eq!(says(data.view_button_face(true)), ("Editing", current));
+        // An open menu changes nothing: the bar keeps its one line.
+        let mut data = albums;
+        data.views_menu_at = Some(iced::Rectangle::default());
+        assert_eq!(says(data.view_button_face(true)), ("Albums", current));
+    }
+
+    /// Panes up and none of them the current view's: the button names the view
+    /// the keys are on, unmarked, and never the Queue it falls back to.
+    #[test]
+    fn with_no_view_shown_it_names_the_keyboards_unmarked() {
+        let mut data = on(View::Harbour);
+        data.harbour_active = false;
+        data.no_view_shown = true;
+        assert_eq!(
+            says(data.view_button_face(true)),
+            ("Harbour", TabState::Idle)
+        );
+        data.keys_on = Some(NavItem::Tab(NavView::Songs));
+        assert_eq!(says(data.view_button_face(true)), ("Songs", TabState::Idle));
+    }
+
+    /// The highlight leafs through the names in place. Harbour has its own
+    /// button to highlight, unless a narrow line dropped it.
+    #[test]
+    fn the_keyboard_highlight_shows_in_the_button() {
+        let mut data = on(View::Albums);
+        let chip = |current| TabState::Highlighted { current };
+        data.nav_focus = Some(NavFocus::Tab(NavView::Songs));
+        assert_eq!(says(data.view_button_face(true)), ("Songs", chip(false)));
+        data.nav_focus = Some(NavFocus::Tab(NavView::Albums));
+        assert_eq!(says(data.view_button_face(true)), ("Albums", chip(true)));
+        data.nav_focus = Some(NavFocus::Harbour);
+        assert_eq!(
+            says(data.view_button_face(true)),
+            ("Albums", TabState::Current)
+        );
+        assert_eq!(data.harbour_state(), chip(false));
+        assert_eq!(says(data.view_button_face(false)), ("Harbour", chip(false)));
+        // On the line of tabs a hidden tab's highlight never comes up.
+        data.nav_focus = None;
+        assert_eq!(
+            says(data.view_button_face(true)),
+            ("Albums", TabState::Current)
+        );
+    }
+
+    /// Harbour current: the view button says so with the bar's one accent
+    /// line. With tabs the longship has it.
+    #[test]
+    fn the_bar_shows_one_accent_line() {
+        let mut data = on(View::Harbour);
+        assert_eq!(data.harbour_state(), TabState::Idle);
+        assert_eq!(data.view_button_face(true).state, TabState::Current);
+        data.view_button = false;
+        assert_eq!(data.harbour_state(), TabState::Current);
+        // The keys in a pane showing Harbour, the line another list's.
+        let mut data = on(View::Albums);
+        data.keys_elsewhere = Some(NavItem::Harbour);
+        assert_eq!(data.harbour_state(), TabState::KeysElsewhere);
+        assert_eq!(data.view_button_face(true).state, TabState::Current);
+    }
+
+    /// Every name the button can show is one its fixed width is measured for.
+    #[test]
+    fn every_name_it_shows_is_in_its_width() {
+        let names: Vec<_> = line_names().collect();
+        for view in View::ALL {
+            let mut data = on(*view);
+            data.settings_open = *view == View::Settings;
+            data.editor_active = *view == View::PlaylistEditor;
+            let label = data.view_button_face(true).label;
+            assert!(names.contains(&label), "{view:?}: {label}");
+        }
+    }
+
+    fn rows(data: &NavBarViewData) -> Vec<(&'static str, TabState)> {
+        data.view_rows()
+            .iter()
+            .map(|row| (row.label, row.state))
+            .collect()
+    }
+
+    #[test]
+    fn the_menu_lists_the_shown_tabs_in_order_and_marks_the_current() {
+        let mut app = home_app();
+        app.settings.nav_view_button = true;
+        app.settings.nav_tab_order = vec!["radio".into(), "songs".into()];
+        app.settings.nav_hidden_items = vec!["genres".into(), "playlists".into()];
+        app.current_view = View::Songs;
+        let data = app.nav_bar_view_data_on(1200.0, NavLine::Shared(View::Songs));
+        let idle = TabState::Idle;
+        assert_eq!(
+            rows(&data),
+            [
+                ("Radio", idle),
+                ("Songs", TabState::Current),
+                ("Queue", idle),
+                ("Albums", idle),
+                ("Artists", idle),
+            ]
+        );
+        assert!(matches!(
+            data.view_rows()[0].message,
+            NavBarMessage::SwitchView(NavView::Radios)
+        ));
+        // A hidden tab's view is named on the button and marks no row.
+        app.current_view = View::Genres;
+        let data = app.nav_bar_view_data_on(1200.0, NavLine::Shared(View::Genres));
+        assert_eq!(
+            says(data.view_button_face(true)),
+            ("Genres", TabState::Current)
+        );
+        assert!(rows(&data).iter().all(|(_, state)| *state == idle));
+    }
+
+    /// Two panes: the row of the view the keys act on has its own mark, beside
+    /// the line's list's.
+    #[test]
+    fn the_menu_marks_the_view_the_keys_act_on_apart() {
+        let mut data = on(View::Albums);
+        data.keys_elsewhere = Some(NavItem::Tab(NavView::Queue));
+        let marked: Vec<_> = rows(&data)
+            .into_iter()
+            .filter(|(_, state)| *state != TabState::Idle)
+            .collect();
+        assert_eq!(
+            marked,
+            [
+                ("Queue", TabState::KeysElsewhere),
+                ("Albums", TabState::Current)
+            ]
+        );
+    }
+
+    /// Settings always has its way out and an edit session its way back, also
+    /// with every tab hidden, when nothing else would open a menu.
+    #[test]
+    fn settings_and_an_edit_session_have_a_row_with_every_tab_hidden() {
+        let mut app = home_app();
+        app.settings.nav_view_button = true;
+        app.settings.nav_hidden_items = NavView::ALL
+            .iter()
+            .map(|view| view.key().to_string())
+            .collect();
+        for (view, expected) in [
+            (View::Albums, &[][..]),
+            (View::Settings, &["Close Settings"][..]),
+        ] {
+            app.current_view = view;
+            let mut data = app.nav_bar_view_data_on(1200.0, NavLine::Held);
+            let labels = |data: &NavBarViewData| -> Vec<_> {
+                data.view_rows().iter().map(|row| row.label).collect()
+            };
+            assert_eq!(labels(&data), expected, "{view:?}");
+            assert_eq!(app.view_menu_has_rows(), !expected.is_empty(), "{view:?}");
+            data.editor_session_active = true;
+            assert_eq!(labels(&data).last(), Some(&"Editing"), "{view:?}");
+        }
+        app.current_view = View::Settings;
+        let data = app.nav_bar_view_data_on(1200.0, NavLine::Held);
+        assert!(matches!(
+            data.view_rows()[0].message,
+            NavBarMessage::CloseSettings
+        ));
+    }
+
+    /// The keys are worked out for an open menu only.
+    #[test]
+    fn an_open_menu_shows_the_keys() {
+        let mut app = home_app();
+        app.settings.nav_view_button = true;
+        app.current_view = View::Albums;
+        let keys = |app: &crate::Nokkvi| -> Vec<_> {
+            app.nav_bar_view_data_on(1200.0, NavLine::Shared(View::Albums))
+                .view_rows()
+                .into_iter()
+                .map(|row| row.hotkey)
+                .collect()
+        };
+        assert!(keys(&app).iter().all(Option::is_none));
+        app.open_menu = Some(crate::app_message::OpenMenu::NavViews {
+            trigger_bounds: iced::Rectangle::default(),
+        });
+        let expected: Vec<_> = (1..=7).map(|n: u32| Some(n.to_string())).collect();
+        assert_eq!(keys(&app), expected);
     }
 }
 

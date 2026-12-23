@@ -9,7 +9,7 @@ use iced::Task;
 
 use crate::{
     Nokkvi,
-    app_message::{Message, OpenMenu},
+    app_message::{ContextMenuId, Message, OpenMenu},
 };
 
 impl Nokkvi {
@@ -48,7 +48,8 @@ impl Nokkvi {
     /// MPRIS client's included), the library picker by whatever changes the
     /// panes or the main pane's view, a line's "more" button (and a menu
     /// handed over from it) by whatever unfolds the line (the playlist's name
-    /// leaving it, the library picker leaving it after a library change).
+    /// leaving it, the library picker leaving it after a library change), the
+    /// view button by whatever takes One Strip's line or the setting away.
     /// Left open in state, the menu would come back up by itself with the
     /// next button.
     pub(crate) fn settle_open_menu(&mut self) {
@@ -68,6 +69,16 @@ impl Nokkvi {
                 | OpenMenu::PlaylistsCreate { .. }
                 | OpenMenu::QueueSync { .. }),
             ) => from_more(menu),
+            // The view button goes with the line, the setting or its last
+            // row (a tab hidden by a config reload).
+            Some(OpenMenu::NavViews { .. }) => {
+                !self.draws_view_button() || !self.view_menu_has_rows()
+            }
+            // The view button took the tabs' place.
+            Some(OpenMenu::Context {
+                id: ContextMenuId::NavTab(_),
+                ..
+            }) => self.draws_view_button(),
             // Their buttons never leave while their menu is open.
             Some(
                 OpenMenu::Hamburger

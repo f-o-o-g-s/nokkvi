@@ -178,8 +178,16 @@ pub(crate) fn tab_face<'a, W>(
     place: TabPlace,
     mark: f32,
 ) -> TabFace<'a, W> {
-    let look = tab_look(state);
-    let radius = place.radius();
+    face(cell, tab_look(state), place.edge(), place.radius(), mark)
+}
+
+fn face<'a, W>(
+    cell: Container<'a, W>,
+    look: TabLook,
+    edge: TabEdge,
+    radius: Radius,
+    mark: f32,
+) -> TabFace<'a, W> {
     TabFace {
         cell: cell.style(move |_theme| container::Style {
             background: Some(look.fill.into()),
@@ -190,11 +198,53 @@ pub(crate) fn tab_face<'a, W>(
             },
             ..Default::default()
         }),
-        edge: place.edge(),
+        edge,
         radius: radius.top_left,
         mark,
         line: look.line,
     }
+}
+
+/// How a row of the view button's menu is drawn (One Strip's Single View
+/// Button): the current view's row is raised from the menu with the accent
+/// line, as the current item of a navigation drawn as a list is, and the view
+/// the keys act on in another pane has the quieter line alone. Every other row
+/// is a menu's plain row.
+pub(crate) fn menu_row_look(state: TabState) -> TabLook {
+    let quiet = theme::quiet_menu_row();
+    let plain = TabLook {
+        fill: Color::TRANSPARENT,
+        ink: theme::fg0(),
+        line: None,
+    };
+    match state {
+        TabState::Current | TabState::Highlighted { .. } => TabLook {
+            fill: quiet.fill,
+            ink: quiet.ink,
+            line: Some(quiet.line),
+        },
+        TabState::KeysElsewhere => TabLook {
+            line: Some(quiet.idle_ink),
+            ..plain
+        },
+        TabState::Idle | TabState::Open => plain,
+    }
+}
+
+/// A menu row's face, [`menu_row_look`]'s ground and line under `cell`: the
+/// line is on the row's left edge, `mark` long in a rounded row.
+pub(crate) fn menu_row_face<'a, W>(
+    cell: Container<'a, W>,
+    state: TabState,
+    mark: f32,
+) -> TabFace<'a, W> {
+    face(
+        cell,
+        menu_row_look(state),
+        TabPlace::PaneList.edge(),
+        theme::ui_radius_xs(),
+        mark,
+    )
 }
 
 /// See [`tab_face`].
