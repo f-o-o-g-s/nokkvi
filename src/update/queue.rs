@@ -778,7 +778,17 @@ impl Nokkvi {
                 );
             }
             QueueAction::PlayNext(entry_ids) => {
+                // The playing song stays where it is (`QueueManager::play_next`):
+                // an album picked by its header can hold it.
+                let playing = self.queue_current.entry_id;
+                let entry_ids: Vec<u64> = entry_ids
+                    .into_iter()
+                    .filter(|&entry| Some(entry) != playing)
+                    .collect();
                 if entry_ids.is_empty() {
+                    if playing.is_some() {
+                        self.toast_info("That song is already playing");
+                    }
                     return Task::none();
                 }
 

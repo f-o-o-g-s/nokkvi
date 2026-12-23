@@ -1141,6 +1141,75 @@ fn restore_order_puts_the_queue_back() {
     }
 }
 
+/// The app on a real backend holding songs `s0`.., the first one current.
+async fn app_on_backend(
+    layout: QueueLayout,
+    count: usize,
+) -> (
+    Nokkvi,
+    nokkvi_data::backend::app_service::AppService,
+    std::path::PathBuf,
+) {
+    let (shelled, db_path) = super::library::test_app_with_shell().await;
+    let shell = shelled.app_service.clone().expect("shell");
+    let _ = shell
+        .queue()
+        .set_queue(backend_songs(0..count), Some(0))
+        .await;
+    let mut app = app_with(layout);
+    app.app_service = Some(shell.clone());
+    let rows = shell.queue().rows().await;
+    load(&mut app, rows);
+    (app, shell, db_path)
+}
+
+/// Songs whose titles are in another order than their numbers.
+fn backend_songs(numbers: std::ops::Range<usize>) -> Vec<nokkvi_data::types::song::Song> {
+    numbers
+        .map(|i| {
+            serde_json::from_value(serde_json::json!({
+                "id": format!("s{i}"),
+                "title": format!("Song {:03}", (i * 37) % 101),
+                "artist": "Artist",
+                "album": format!("Album {i}"),
+                "albumId": format!("a{i}"),
+                "duration": 100,
+            }))
+            .expect("song")
+        })
+        .collect()
+}
+
+/// Play Next on the album that is playing moves its other songs and leaves the
+/// playing one current: taken along, the row after it showed as playing.
+#[tokio::test]
+async fn play_next_on_the_playing_album_leaves_the_playing_song() {
+    let (mut app, shell, db_path) = app_on_backend(QueueLayout::Albums, 4).await;
+    let rows = order(&app);
+    app.queue_current.entry_id = Some(rows[0]);
+    let said = |app: &Nokkvi| app.toast.current().map(|toast| toast.message.clone());
+    let play_next = |rows| QueueMessage::AlbumMenuAction(rows, QueueContextEntry::PlayNext);
+
+    let _ = app.update(Message::Queue(play_next(0..1)));
+    assert_eq!(said(&app).as_deref(), Some("That song is already playing"));
+    let _ = app.update(Message::Queue(play_next(0..3)));
+    assert_eq!(said(&app).as_deref(), Some("2 songs will play next"));
+
+    // As the task the menu returned does it, the UI's idea of the playing row
+    // a song behind.
+    shell.play_next_in_queue(vec![rows[0], rows[3]]).await;
+    let held: Vec<u64> = shell
+        .queue()
+        .rows()
+        .await
+        .iter()
+        .map(|s| s.entry_id)
+        .collect();
+    assert_eq!(held, [rows[0], rows[3], rows[1], rows[2]]);
+    assert_eq!(shell.queue().current_index().await, Some(0));
+    let _ = std::fs::remove_file(db_path);
+}
+
 /// Songs queued after the first sort keep the order they were queued in when a
 /// second sort is undone.
 #[test]

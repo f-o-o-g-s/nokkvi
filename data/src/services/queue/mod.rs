@@ -1293,15 +1293,20 @@ impl QueueManager {
 
     /// Play Next for rows of the queue: move them right after the current row,
     /// in the order given (to the end with no current row). The current row
-    /// itself can be among them: the cursor goes on as it does for a removal.
-    /// An unknown `entry_id` is skipped and a repeated one counts once.
+    /// itself stays: taken out, the cursor would name the row after it while
+    /// the engine plays on. An unknown `entry_id` is skipped and a repeated
+    /// one counts once.
     ///
     /// The rows keep their `entry_id`s, as every move does: the UI's
     /// selection and its order from before a sort name them by it. An
     /// Autoplay row among them loses its mark, or Autoplay going off would
     /// take a song the user asked for.
     pub fn play_next(&mut self, entry_ids: &[u64]) -> NextTrackResetEffect {
-        let mut seen = HashSet::new();
+        let current = self
+            .queue
+            .current_index()
+            .and_then(|idx| self.entry_id_at(idx));
+        let mut seen: HashSet<u64> = current.into_iter().collect();
         // The songs are read before the removal, which drops a song's pool
         // entry along with its last row.
         let moved: Vec<(u64, Song)> = entry_ids
@@ -1316,7 +1321,8 @@ impl QueueManager {
             return NextTrackResetEffect::new().only_if(false);
         }
         let count = moved.len();
-        let removed = self.remove_entries_by_ids(entry_ids);
+        let taken: Vec<u64> = moved.iter().map(|(entry_id, _)| *entry_id).collect();
+        let removed = self.remove_entries_by_ids(&taken);
 
         let mut tx = self.write();
         let at = tx
@@ -3589,12 +3595,15 @@ pub(crate) mod tests {
         assert!(qm.pending_autoplay_entries().is_empty());
         assert_queue_invariants(&qm, "play_next");
 
-        // The playing row too: the next one takes the cursor, as a removal
-        // hands it on, and the row plays after it.
+        // The playing row stays where it is and stays current: an album
+        // picked by its header has it among its songs.
         let a = qm.entry_id_at(0).unwrap();
+        let c = qm.entry_id_at(4).unwrap();
+        let _ = qm.play_next(&[a, c]);
+        assert_eq!(song_ids_of(&qm.queue), ["a", "c", "d", "x", "b"]);
+        assert_eq!(qm.queue.current_index(), Some(0));
         let _ = qm.play_next(&[a]);
-        assert_eq!(song_ids_of(&qm.queue), ["d", "a", "x", "b", "c"]);
-        assert_eq!(qm.entry_id_at(1), Some(a));
+        assert_eq!(song_ids_of(&qm.queue), ["a", "c", "d", "x", "b"]);
         assert_eq!(qm.queue.current_index(), Some(0));
     }
 
