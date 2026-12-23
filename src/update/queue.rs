@@ -331,8 +331,7 @@ impl Nokkvi {
             self.queue_page.common.handle(message.clone(), total);
             let mut tasks = vec![self.scrollbar_fade_timer(View::Queue)];
             if matches!(message, SlotListPageMessage::ScrollListTo(_)) {
-                // The covers wait for the scrollbar to come to rest.
-                self.queue_page.common.slot_list.list_rows_changed();
+                self.queue_page.common.slot_list.covers_wait_for_the_seek();
                 tasks.push(self.seek_settled_timer(View::Queue));
             }
             return Task::batch(tasks);

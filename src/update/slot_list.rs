@@ -256,7 +256,10 @@ impl Nokkvi {
         // through `EditorMessage::SlotList` and never arms a seek timer —
         // both no-op.
         match view {
-            View::Queue => self.load_queue_viewport_artwork(),
+            View::Queue => {
+                self.queue_page.common.slot_list.seek_settled();
+                self.load_queue_viewport_artwork()
+            }
             View::Settings | View::PlaylistEditor => Task::none(),
             View::Harbour => {
                 // Same crisp single-cover + 300px collage warm the keyboard /

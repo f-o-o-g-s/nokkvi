@@ -80,6 +80,9 @@ pub struct ListMode {
     reveal: Option<ListReveal>,
     /// The rows, search and items [`SlotListView::list_rows_changed`] last saw.
     covered: Option<(u64, String, Range<usize>)>,
+    /// The `scroll_generation_id` of a scrollbar drag whose covers wait for it
+    /// to come to rest ([`SlotListView::covers_wait_for_the_seek`]).
+    seeking: Option<u64>,
 }
 
 impl ListMode {
@@ -228,6 +231,7 @@ impl SlotListView {
                         self.selected_offset.unwrap_or(self.viewport_offset),
                     )),
                     covered: None,
+                    seeking: None,
                 });
             }
         }
@@ -319,12 +323,31 @@ impl SlotListView {
         (items.end <= total_items).then_some(items)
     }
 
+    /// The scrollbar moved the list: the covers of the rows it passes are left
+    /// out until it rests ([`Self::seek_settled`]), or until any other scroll
+    /// overtakes its settle timer.
+    pub fn covers_wait_for_the_seek(&mut self) {
+        if let Some(list) = &mut self.list {
+            list.seeking = Some(self.scroll_generation_id);
+        }
+    }
+
+    /// The scrollbar rested: the rows it stopped on are to be covered.
+    pub fn seek_settled(&mut self) {
+        if let Some(list) = &mut self.list {
+            list.seeking = None;
+        }
+    }
+
     /// Whether the list shows other rows than when it was last asked: their
     /// covers are to be fetched.
     pub fn list_rows_changed(&mut self) -> bool {
         let Some(list) = &mut self.list else {
             return false;
         };
+        if list.seeking == Some(self.scroll_generation_id) {
+            return false;
+        }
         let shown = list.viewport.visible_items();
         let source = &list.source;
         if list

@@ -1216,6 +1216,34 @@ async fn shift_down_moves_the_same_song_in_the_backend() {
     let _ = std::fs::remove_file(db_path);
 }
 
+/// The rows a scrollbar drag stops on get their covers, also when a wheel
+/// notch that shows no other row follows within the settle time.
+#[tokio::test]
+async fn a_wheel_notch_after_a_seek_keeps_the_covers() {
+    for layout in [QueueLayout::List, QueueLayout::Albums] {
+        let (mut app, db_path) = super::library::test_app_with_shell().await;
+        app.screen = crate::Screen::Home;
+        app.current_view = View::Queue;
+        app.window.width = 1000.0;
+        app.window.height = 800.0;
+        app.settings.queue_layout = layout;
+        let mut songs = rows();
+        for song in &mut songs {
+            song.artwork_url = "http://localhost/cover".to_string();
+        }
+        app.library.queue_songs = songs.into();
+        let _ = app.update(Message::NoOp);
+        assert!(!app.artwork.album_art_pending.contains("a9"));
+        page(&mut app, SlotListPageMessage::ScrollListTo(1.0));
+        let timer = app.queue_page.common.slot_list.scroll_generation_id;
+        page(&mut app, SlotListPageMessage::ScrollListBy(90.0));
+        let settled = crate::app_message::SlotListMessage::SeekSettled(View::Queue, timer);
+        let _ = app.update(Message::SlotList(settled));
+        assert!(app.artwork.album_art_pending.contains("a9"), "{layout:?}");
+        let _ = std::fs::remove_file(db_path);
+    }
+}
+
 /// Ctrl+D takes no song that is wholly behind the held header, whatever the
 /// scale leaves of it in rounding.
 #[test]
