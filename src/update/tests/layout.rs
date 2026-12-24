@@ -7503,3 +7503,83 @@ fn the_library_popover_is_open_only_under_a_trigger_that_is_drawn() {
         assert_eq!(app.open_menu.is_some(), stays, "{host:?} in {spec}");
     }
 }
+
+/// An icon alone in a Navigation pane has a tooltip with its name, none while
+/// its own menu is open; an item that shows its word has none.
+#[test]
+fn a_navigation_panes_lone_icons_have_tooltips() {
+    use iced::{
+        Widget as _,
+        advanced::widget::{Tree, tree::Tag},
+        widget::{Space, tooltip::Position},
+    };
+    use nokkvi_data::types::player_settings::NavDisplayMode;
+
+    use crate::widgets::{
+        menu_chrome::tooltip_on,
+        nav_bar::NavFocus,
+        nav_pane::{NavPaneIcon, NavPaneMenu, NavPaneMenus, NavPaneSide, NavPaneTarget, nav_pane},
+    };
+
+    fn grown(mut pane: iced::Element<'static, Message>) -> Tree {
+        let mut tree = Tree::new(&pane);
+        tree.diff(&mut pane);
+        tree
+    }
+    fn tips(tree: &Tree, tag: Tag) -> usize {
+        // A container answers with its content's tag; a tooltip has two
+        // children, the cell and the tip.
+        usize::from(tree.tag == tag && tree.children.len() == 2)
+            + tree
+                .children
+                .iter()
+                .map(|child| tips(child, tag))
+                .sum::<usize>()
+    }
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let app = crate::test_helpers::test_app();
+    let tag = grown(tooltip_on(Space::new().boxed(), "", Position::Bottom)).tag;
+    let count = |mode, width: f32, open: Option<NavPaneTarget>| {
+        let pane = nav_pane(
+            &app.navigation_pane_items(),
+            crate::layout_view::nav_pane_actions(),
+            Some(NavPaneMenu {
+                icon: NavPaneIcon::Logo,
+                open: false,
+                at_end: false,
+            }),
+            |_, _| Space::new().boxed(),
+            NavPaneMenus {
+                open: open.map(|target| (target, iced::Point::ORIGIN)),
+                on_toggle: |_, _| Message::StripClicked,
+                on_entry: |_| Message::StripClicked,
+            },
+            width,
+            900.0,
+            mode,
+            NavPaneSide::default(),
+        );
+        tips(&grown(pane), tag)
+    };
+    let icons = NavDisplayMode::IconsOnly;
+    assert_eq!(count(icons, 60.0, None), 9);
+    let harbour = NavPaneTarget::Item(NavFocus::Harbour);
+    for own in [harbour, NavPaneTarget::Menu] {
+        assert_eq!(count(icons, 60.0, Some(own)), 8, "{own:?}");
+    }
+    let words = NavDisplayMode::TextOnly;
+    assert_eq!(count(words, 240.0, None), 0);
+    assert_eq!(count(words, 60.0, None), 9, "no room for the words");
+}
+
+/// The names hang into the window: away from the edge the pane is on.
+#[test]
+fn a_navigation_panes_names_hang_towards_the_middle() {
+    use crate::widgets::nav_pane::NavPaneSide;
+    let side = |spec| app_with_layout(View::Albums, spec).navigation_pane_side();
+    assert!(!side("row(20, navigation, main)").right);
+    assert!(side("row(80, main, navigation)").right);
+    assert!(!side("col(20, navigation, main)").lower);
+    assert!(side("col(80, main, navigation)").lower);
+    assert_eq!(side("row(60, main, queue)"), NavPaneSide::default());
+}

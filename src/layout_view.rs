@@ -772,6 +772,20 @@ impl Nokkvi {
         }
     }
 
+    /// The half of the window the Navigation pane is in.
+    pub(crate) fn navigation_pane_side(&self) -> crate::widgets::nav_pane::NavPaneSide {
+        self.layout
+            .pane_of(PanelKind::Navigation)
+            .map(|pane| {
+                let at = self.pane_body_rect(pane).center();
+                crate::widgets::nav_pane::NavPaneSide {
+                    right: at.x > self.window.width / 2.0,
+                    lower: at.y > self.window.height / 2.0,
+                }
+            })
+            .unwrap_or_default()
+    }
+
     /// The navigation as a pane's panel: the bars' items laid out to fit
     /// the pane, measured where it is drawn (`widgets::nav_pane`).
     fn navigation_pane(&self) -> Element<'_, Message> {
@@ -779,7 +793,7 @@ impl Nokkvi {
             app_message::OpenMenu,
             widgets::{
                 hamburger_menu::{HamburgerMenu, PRIVATE_MODE_ICON},
-                nav_pane::{NavPaneIcon, NavPaneMenu, NavPaneMenus, NavPaneSide, nav_pane},
+                nav_pane::{NavPaneIcon, NavPaneMenu, NavPaneMenus, nav_pane},
             },
         };
         let items = self.navigation_pane_items();
@@ -812,16 +826,7 @@ impl Nokkvi {
             },
             on_entry: |entry| crate::app_view::map_nav_bar_message(entry.message()),
         };
-        let side =
-            self.layout
-                .pane_of(PanelKind::Navigation)
-                .map_or_else(NavPaneSide::default, |pane| {
-                    let at = self.pane_body_rect(pane).center();
-                    NavPaneSide {
-                        right: at.x > self.window.width / 2.0,
-                        lower: at.y > self.window.height / 2.0,
-                    }
-                });
+        let side = self.navigation_pane_side();
         iced::widget::responsive(move |size| {
             // The press target and the menu's anchor, over the item's face.
             let trigger = move |width: f32, height: f32| -> Element<'_, Message> {

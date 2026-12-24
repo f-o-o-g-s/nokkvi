@@ -623,6 +623,22 @@ mod tests {
 
     const BOTH: NavDisplayMode = NavDisplayMode::TextAndIcons;
 
+    /// A list's names hang across the window, a row's above or below it.
+    #[test]
+    fn a_name_hangs_towards_the_other_half() {
+        use tooltip::Position::{Bottom, Left, Right, Top};
+        let list = nav_pane_plan(60.0, 900.0, 9, NavDisplayMode::IconsOnly);
+        let row = nav_pane_plan(1400.0, 44.0, 9, NavDisplayMode::IconsOnly);
+        for (plan, right, lower, tip) in [
+            (list, false, true, Right),
+            (list, true, false, Left),
+            (row, true, false, Bottom),
+            (row, false, true, Top),
+        ] {
+            assert_eq!(NavPaneSide { right, lower }.tip(plan), tip);
+        }
+    }
+
     #[test]
     fn a_short_wide_pane_is_a_row_and_a_taller_one_a_list() {
         assert!(!nav_pane_plan(1400.0, 44.0, 8, BOTH).vertical);

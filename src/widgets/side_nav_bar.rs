@@ -663,7 +663,9 @@ mod tests {
                 if shown == NavDisplayMode::IconsOnly {
                     assert!((harbour.height - queue.height).abs() < 1.01, "{mode:?}");
                 } else {
-                    assert_eq!(harbour.height, harbour_cell_height(spacing), "{mode:?}");
+                    // The icon, a gap above and below it, and its rule.
+                    let height = ICON_TAB_HEIGHT + 2.0 * spacing + 1.0;
+                    assert_eq!(harbour.height, height, "{mode:?}");
                     assert!(queue.height > harbour.height, "{mode:?} {shown:?}");
                 }
             }
