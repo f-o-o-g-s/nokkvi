@@ -29,6 +29,9 @@ struct BarLook {
     display: NavDisplayMode,
     rounded: RoundedMode,
     strip: TrackInfoDisplay,
+    /// Title, artist, album and format info: the bar keeps room for those
+    /// that show, and another test's settings load may have left them off.
+    song: [bool; 4],
 }
 
 impl BarLook {
@@ -37,7 +40,14 @@ impl BarLook {
             display: theme::nav_display_mode(),
             rounded: theme::rounded_mode(),
             strip: theme::track_info_display(),
+            song: [
+                theme::strip_show_title(),
+                theme::strip_show_artist(),
+                theme::strip_show_album(),
+                theme::strip_show_format_info(),
+            ],
         };
+        Self::show_song([true; 4]);
         theme::set_nav_display_mode(display);
         theme::set_rounded_mode(if rounded {
             RoundedMode::On
@@ -47,6 +57,13 @@ impl BarLook {
         theme::set_track_info_display(strip);
         saved
     }
+
+    fn show_song([title, artist, album, format_info]: [bool; 4]) {
+        theme::set_strip_show_title(title);
+        theme::set_strip_show_artist(artist);
+        theme::set_strip_show_album(album);
+        theme::set_strip_show_format_info(format_info);
+    }
 }
 
 impl Drop for BarLook {
@@ -54,6 +71,7 @@ impl Drop for BarLook {
         theme::set_nav_display_mode(self.display);
         theme::set_rounded_mode(self.rounded);
         theme::set_track_info_display(self.strip);
+        Self::show_song(self.song);
     }
 }
 
