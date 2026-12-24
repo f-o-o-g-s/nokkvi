@@ -1026,14 +1026,16 @@ pub struct LayoutPreset {
 impl LayoutPreset {
     /// This layout in place of `shown`, the bars where the user docked them.
     /// A built-in layout that docked the navigation itself takes it along
-    /// when it goes.
+    /// when it goes. It is known by its panels, so one whose panes were
+    /// resized or added to still is that layout.
     pub fn in_place_of(&self, shown: &PaneLayout) -> Result<PaneLayout, PaneLayoutError> {
         let mut chrome = shown.chrome();
-        let panes = shown.panes_spec();
-        if LAYOUT_PRESETS
-            .iter()
-            .any(|preset| preset.nav == chrome.nav && preset.spec == panes)
-        {
+        let docked_by = |preset: &LayoutPreset| {
+            preset.nav == chrome.nav
+                && PaneLayout::parse(preset.spec)
+                    .is_ok_and(|own| own.leaves().into_iter().all(|panel| shown.contains(panel)))
+        };
+        if chrome.nav != ChromeDock::Default && LAYOUT_PRESETS.iter().any(docked_by) {
             chrome.nav = ChromeDock::Default;
         }
         self.layout(chrome)
@@ -3281,6 +3283,18 @@ mod tests {
             side.in_place_of(&shipped).unwrap().to_spec(),
             "row(66, main, queue)"
         );
+        // Also once its divider was dragged or a pane was added to it.
+        for changed in [
+            "row(-square, col(-260px, over(main, nav), now-playing-card), browsing-art, line)",
+            "row(70, row(-square, col(-24px, over(main, nav), now-playing-card), browsing-art), queue)",
+        ] {
+            let shown = PaneLayout::parse(changed).unwrap();
+            assert_eq!(
+                side.in_place_of(&shown).unwrap().to_spec(),
+                "row(66, main, queue)",
+                "{changed}"
+            );
+        }
         let own = PaneLayout::parse("row(50, over(main, nav), queue)").unwrap();
         assert_eq!(side.in_place_of(&own).unwrap().chrome(), own.chrome());
     }
