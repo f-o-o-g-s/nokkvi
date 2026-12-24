@@ -1,7 +1,13 @@
 //! `text_field`: iced's `text_input` that keeps its font when the app
-//! replaces its text.
+//! replaces its text, and its keyboard to itself.
 //!
-//! Why: at the pinned iced rev, `text_input::layout` overwrites the editor
+//! The keyboard: iced hands a widget the state of whatever widget of its type
+//! stood in its place, whatever their ids say. A view switch puts one search
+//! field in another's place, so the new one came up holding the keyboard and
+//! typed the next hotkeys. A field whose id is not the last one's starts
+//! afresh here.
+//!
+//! The font: at the pinned iced rev, `text_input::layout` overwrites the editor
 //! buffer whenever the `value` prop differs from what its state holds, and
 //! `Editor::overwrite` writes the new text with DEFAULT attributes (no font
 //! family). The font is re-applied only when the font itself changes, so a
@@ -14,7 +20,7 @@
 //! holds. When that is not the `value` it is about to be handed, an overwrite
 //! is coming, so the input lays out once in another font and then in its own.
 //! Both passes change the font, which makes iced re-apply it to the buffer
-//! the overwrite just reset. The input's state is never rebuilt, so focus,
+//! the overwrite just reset. That never rebuilds the input's state, so focus,
 //! caret, selection and an IME composition all stay.
 //!
 //! Every text input in nokkvi is built through [`text_field`]
@@ -23,7 +29,7 @@
 //! Upstream fixed the cause in iced-rs/iced cd04b74c (2026-10-21, "Keep
 //! `Font` on `Editor::overwrite`"). Once the pinned rev has it,
 //! `a_bare_text_input_loses_its_font_to_an_outside_value` fails: delete this
-//! wrapper's two-pass layout then (or the whole wrapper).
+//! wrapper's two-pass layout then.
 
 use std::borrow::Cow;
 
@@ -76,28 +82,34 @@ where
     placeholder: Cow<'a, str>,
 }
 
-/// The value the input was last laid out with.
+/// What the input was last laid out as.
 #[derive(Default)]
 struct Laid {
+    id: Option<Id>,
     value: String,
 }
 
-/// Reads the text a `text_input` holds. An empty input reports its
-/// placeholder (`operation::TextInput::text`).
-struct ReadText(Option<String>);
+/// Reads a `text_input`'s id and the text it holds. An empty input reports
+/// its placeholder (`operation::TextInput::text`).
+#[derive(Default)]
+struct ReadInput {
+    id: Option<Id>,
+    text: Option<String>,
+}
 
-impl Operation for ReadText {
+impl Operation for ReadInput {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
         operate(self);
     }
 
     fn text_input(
         &mut self,
-        _id: Option<&Id>,
+        id: Option<&Id>,
         _bounds: Rectangle,
         state: &mut dyn operation::TextInput,
     ) {
-        self.0 = Some(state.text().into_owned());
+        self.id = id.cloned();
+        self.text = Some(state.text().into_owned());
     }
 }
 
@@ -165,7 +177,7 @@ where
         };
         let child = &mut tree.children[0];
 
-        let mut held = ReadText(None);
+        let mut held = ReadInput::default();
         Widget::<Message, Theme, Renderer>::operate(
             &mut input,
             child,
@@ -175,7 +187,13 @@ where
             &mut held,
         );
         let laid = tree.state.downcast_mut::<Laid>();
-        let pending = held.0.as_deref().is_some_and(|held| {
+        if laid.id != held.id {
+            // Another field's state (or a fresh mount's, where nothing is
+            // lost): its keyboard, caret and undo steps are not ours.
+            *child = Tree::new::<Message, Theme, Renderer>(&input);
+            laid.id = held.id;
+        }
+        let pending = held.text.as_deref().is_some_and(|held| {
             overwrite_pending(held, &self.placeholder, &self.value, &laid.value)
         });
         if laid.value != self.value {
@@ -532,6 +550,70 @@ mod tests {
         let mut mounted = Mounted::new(&mut first);
         mounted.show(&mut bare(""));
         assert_eq!(mounted.show(&mut bare("Hail 10")), IN_FALLBACK);
+    }
+
+    /// Whether the mounted field holds the keyboard; `take` gives it.
+    fn focused(field: &mut Field<'_>, mounted: &mut Mounted, take: bool) -> bool {
+        struct Keyboard {
+            take: bool,
+            held: bool,
+        }
+        impl Operation for Keyboard {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+
+            fn focusable(
+                &mut self,
+                _id: Option<&Id>,
+                _bounds: Rectangle,
+                state: &mut dyn operation::Focusable,
+            ) {
+                if self.take {
+                    state.focus();
+                }
+                self.held = state.is_focused();
+            }
+        }
+        let mut keyboard = Keyboard { take, held: false };
+        let size = mounted.tree.size;
+        field.operate(
+            &mut mounted.tree,
+            Layout::new(size),
+            &Rectangle::with_size(size),
+            &mounted.probe,
+            &mut keyboard,
+        );
+        keyboard.held
+    }
+
+    /// iced hands a field the state of whatever field stood in its place, so
+    /// the Queue's search came up with the keyboard after a play from the
+    /// Albums search, and the next hotkey was typed into it.
+    #[test]
+    fn a_field_with_another_id_starts_without_the_keyboard() {
+        let named = |id: &'static str, value: &'static str| {
+            text_field("Search...", value, APP_FONT, move |input| {
+                input.on_input(|typed: String| typed).id(id)
+            })
+        };
+        let mut first = named("albums", "disc");
+        let mut mounted = Mounted::new(&mut first);
+        assert!(focused(&mut first, &mut mounted, true));
+
+        // Typed into, it keeps the keyboard and its font.
+        let mut typed = named("albums", "disco");
+        assert_eq!(mounted.show(&mut typed), IN_APP_FONT);
+        assert!(focused(&mut typed, &mut mounted, false));
+
+        for value in ["disco", "", "other"] {
+            let mut albums = named("albums", "disco");
+            mounted.show(&mut albums);
+            assert!(focused(&mut albums, &mut mounted, true));
+            let mut queue = named("queue", value);
+            assert_eq!(mounted.show(&mut queue), IN_APP_FONT);
+            assert!(!focused(&mut queue, &mut mounted, false), "{value:?}");
+        }
     }
 
     #[test]

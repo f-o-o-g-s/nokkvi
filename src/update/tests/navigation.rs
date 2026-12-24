@@ -2973,3 +2973,92 @@ mod nav_menu_button_and_harbour {
         assert_eq!(app.settings.nav_menu_at_end, shipped);
     }
 }
+
+/// A play from a search opens the Queue while the search still has the
+/// keyboard. The next view's search field stands in the same place, and it
+/// took the keyboard over: Space no longer paused, it was typed.
+#[tokio::test]
+async fn no_view_switch_leaves_a_search_field_with_the_keyboard() {
+    use iced::{
+        Rectangle, Size,
+        advanced::{
+            Layout, Widget as _, layout,
+            widget::{
+                Operation,
+                operation::{Outcome, black_box, focusable},
+            },
+        },
+    };
+
+    const VIEWS: [View; 8] = [
+        View::Queue,
+        View::Albums,
+        View::Artists,
+        View::Songs,
+        View::Genres,
+        View::Playlists,
+        View::Radios,
+        View::Harbour,
+    ];
+    let renderer = software_renderer().await;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let size = Size::new(1200.0, 800.0);
+    let bounds = Rectangle::with_size(size);
+    let window = iced::window::Id::unique();
+    for one_strip in [true, false] {
+        for (from, to) in VIEWS.into_iter().zip(VIEWS.into_iter().cycle().skip(1)) {
+            let mut app = home_app();
+            app.window.width = size.width;
+            app.window.height = size.height;
+            app.settings.nav_one_strip = one_strip;
+            app.current_view = from;
+            settle(&mut app);
+            let id = app.view_page(from).unwrap().search_input_id();
+            app.view_page_mut(from)
+                .unwrap()
+                .common_mut()
+                .search_input_focused = true;
+
+            let focused = |view: &mut iced::Element<'_, crate::Message>,
+                           tree: &mut iced::advanced::widget::Tree| {
+                let mut find = focusable::find_focused();
+                let laid_out = Layout::new(tree.size);
+                view.operate(
+                    tree,
+                    laid_out,
+                    &bounds,
+                    &renderer,
+                    &mut black_box(&mut find),
+                );
+                match find.finish() {
+                    Outcome::Some(id) => Some(id),
+                    Outcome::None | Outcome::Chain(_) => None,
+                }
+            };
+            let mut tree = {
+                let mut view = app.view(window);
+                let mut tree = mount(&renderer, &mut view, size);
+                let mut focus = focusable::focus::<()>(id.into());
+                let laid_out = Layout::new(tree.size);
+                view.operate(&mut tree, laid_out, &bounds, &renderer, &mut focus);
+                assert_eq!(
+                    focused(&mut view, &mut tree),
+                    Some(id.into()),
+                    "the {from:?} search takes the keyboard"
+                );
+                tree
+            };
+
+            let _ = app.handle_switch_view(to);
+            settle(&mut app);
+            let mut view = app.view(window);
+            tree.diff(&mut view);
+            view.layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, size));
+            assert_eq!(
+                focused(&mut view, &mut tree),
+                None,
+                "{from:?} to {to:?}, one strip {one_strip}"
+            );
+        }
+    }
+}
