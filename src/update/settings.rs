@@ -624,11 +624,7 @@ impl Nokkvi {
         };
         match result {
             Some(Ok((effect, after, written))) => {
-                if let Err(e) = written {
-                    tracing::warn!(" [SETTINGS] Failed to write config: {e}");
-                    self.toast_warn(format!("Failed to save setting: {e}"));
-                }
-                let apply_task = self.apply_visualizer_settings(after);
+                let apply_task = self.apply_visualizer_write(after, written);
                 let side_task = self.dispatch_settings_side_effect(effect);
                 Task::batch([apply_task, side_task])
             }
@@ -642,6 +638,41 @@ impl Nokkvi {
                 Task::none()
             }
         }
+    }
+
+    /// Several `visualizer.*` settings changed as one, for a menu entry that
+    /// moves more than its own row: one save, one apply, and one toast when
+    /// the save fails.
+    pub(super) fn change_visualizer_settings(
+        &mut self,
+        change: impl FnOnce(&mut nokkvi_data::types::visualizer_config::VisualizerConfig),
+    ) -> Task<Message> {
+        let Some(shell) = self.app_service.as_ref() else {
+            return Task::none();
+        };
+        let mgr_arc = shell.settings().settings_manager();
+        let (after, written) = {
+            let mut mgr = mgr_arc.blocking_lock();
+            let written = mgr
+                .with_visualizer(change)
+                .and_then(|()| mgr.write_visualizer_toml(None));
+            (mgr.visualizer().clone(), written)
+        };
+        self.apply_visualizer_write(after, written)
+    }
+
+    /// The visualizer the manager holds after a write is in effect whether or
+    /// not it reached config.toml, and the user is told when it did not.
+    fn apply_visualizer_write(
+        &mut self,
+        after: nokkvi_data::types::visualizer_config::VisualizerConfig,
+        written: anyhow::Result<()>,
+    ) -> Task<Message> {
+        if let Err(e) = written {
+            tracing::warn!(" [SETTINGS] Failed to write config: {e}");
+            self.toast_warn(format!("Failed to save setting: {e}"));
+        }
+        self.apply_visualizer_settings(after)
     }
 
     /// Slim apply path for a visualizer-only change: mirror it onto

@@ -2737,6 +2737,39 @@ mod visualizer_in_the_card {
         assert!(!app.lifted_bar_target(later));
     }
 
+    /// One pick is one save, however many modes it moves: one that can't be
+    /// saved says so once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pick_that_cannot_be_saved_says_so_once() {
+        let _guard = BarGuard::take();
+        let (mut app, db) = crate::update::tests::library::test_app_with_shell().await;
+        let mgr = app
+            .app_service
+            .as_ref()
+            .expect("a shell")
+            .settings()
+            .settings_manager();
+        // A file of its own: the process has one config.toml for all tests.
+        let broken = db.with_extension("broken.toml");
+        std::fs::write(&broken, "[visualizer\nopacity = ").unwrap();
+        mgr.lock().await.write_toml_to(broken.clone());
+        app.settings.visualization_mode = VisualizationMode::Bars;
+        tokio::task::block_in_place(|| {
+            let _ = app.handle_set_pane_setting(
+                S::VisualizerPlacement,
+                PaneSettingValue::Choice("Now Playing Card"),
+            );
+        });
+        let _ = std::fs::remove_file(broken);
+        let _ = std::fs::remove_file(db);
+        assert_eq!(app.toast.toasts.len(), 1);
+        assert_eq!(
+            app.settings.visualizer.scope.placement,
+            PictureVisualizerPlacement::NowPlayingCard,
+            "in effect all the same"
+        );
+    }
+
     /// [`placed`] in a card pane of its own, with a visualizer to draw.
     fn with_visualizer(mode: VisualizationMode) -> crate::Nokkvi {
         let mut app = placed(CARD_PANE, false, mode);

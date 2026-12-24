@@ -339,6 +339,25 @@ const fn placement_label(placement: VisualizerPlacement) -> &'static str {
     }
 }
 
+/// The placement a menu names `label`.
+fn placement_labelled(label: &str) -> Option<VisualizerPlacement> {
+    VisualizerPlacement::ALL
+        .iter()
+        .copied()
+        .find(|placement| placement_label(*placement) == label)
+}
+
+/// Where the modes that fill a picture go for a pick of `placement`: they
+/// have no bottom band, and go over the cover for it.
+const fn picture_placement(placement: VisualizerPlacement) -> PictureVisualizerPlacement {
+    match placement {
+        VisualizerPlacement::OverCover | VisualizerPlacement::BottomBand => {
+            PictureVisualizerPlacement::OverCover
+        }
+        VisualizerPlacement::NowPlayingCard => PictureVisualizerPlacement::NowPlayingCard,
+    }
+}
+
 /// The heading of a cover pane's own layer rows.
 pub(crate) const OVER_THE_COVER_TITLE: &str = "Over the Cover";
 
@@ -678,46 +697,24 @@ impl Nokkvi {
     /// bottom band, go over the cover for it. The Visualizer settings still
     /// place each mode on its own.
     fn place_every_visualizer(&mut self, placement: VisualizerPlacement) -> Task<Message> {
-        let picture = match placement {
-            VisualizerPlacement::OverCover | VisualizerPlacement::BottomBand => {
-                PictureVisualizerPlacement::OverCover
-            }
-            VisualizerPlacement::NowPlayingCard => PictureVisualizerPlacement::NowPlayingCard,
-        };
+        if self.every_visualizer_is_at(placement) {
+            return Task::none();
+        }
+        let picture = picture_placement(placement);
+        self.change_visualizer_settings(|cfg| {
+            cfg.bars.placement = placement;
+            cfg.lines.placement = placement;
+            cfg.scope.placement = picture;
+            cfg.milkdrop.placement = picture;
+        })
+    }
+
+    /// Whether a pick of `placement` ([`Self::place_every_visualizer`]) would
+    /// move nothing.
+    fn every_visualizer_is_at(&self, placement: VisualizerPlacement) -> bool {
         let cfg = &self.settings.visualizer;
-        let moves = [
-            (keys::BARS_PLACEMENT, cfg.bars.placement != placement),
-            (keys::LINES_PLACEMENT, cfg.lines.placement != placement),
-            (keys::SCOPE_PLACEMENT, cfg.scope.placement != picture),
-            (keys::MILKDROP_PLACEMENT, cfg.milkdrop.placement != picture),
-        ];
-        let tasks: Vec<_> = moves
-            .into_iter()
-            .filter(|(_, moves)| *moves)
-            .map(|(key, _)| {
-                let (val, options) = if [keys::BARS_PLACEMENT, keys::LINES_PLACEMENT].contains(&key)
-                {
-                    (
-                        placement.as_wire_str(),
-                        VisualizerPlacement::all_wire_strs(),
-                    )
-                } else {
-                    (
-                        picture.as_wire_str(),
-                        PictureVisualizerPlacement::all_wire_strs(),
-                    )
-                };
-                self.handle_visualizer_config_write(
-                    key.to_string(),
-                    SettingValue::Enum {
-                        val: val.to_string(),
-                        options,
-                    },
-                    None,
-                )
-            })
-            .collect();
-        Task::batch(tasks)
+        [cfg.bars.placement, cfg.lines.placement] == [placement; 2]
+            && [cfg.scope.placement, cfg.milkdrop.placement] == [picture_placement(placement); 2]
     }
 
     /// Where the visualizer goes, on either menu of the card: the placement
@@ -1213,15 +1210,10 @@ impl Nokkvi {
             (
                 PaneSetting::VisualizerPlacement | PaneSetting::PictureVisualizerPlacement,
                 PaneSettingValue::Choice(label),
-            ) => {
-                match VisualizerPlacement::ALL
-                    .iter()
-                    .find(|placement| placement_label(**placement) == label)
-                {
-                    Some(placement) => self.place_every_visualizer(*placement),
-                    None => Task::none(),
-                }
-            }
+            ) => match placement_labelled(label) {
+                Some(placement) => self.place_every_visualizer(placement),
+                None => Task::none(),
+            },
             (PaneSetting::CardVisualizerOverCover, PaneSettingValue::Toggle(on)) => self
                 .handle_visualizer_config_write(
                     keys::CARD_OVER_COVER.to_string(),

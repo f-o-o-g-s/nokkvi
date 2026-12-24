@@ -291,6 +291,13 @@ impl SettingsManager {
         }
     }
 
+    /// Point the config.toml writes at `path`, for a test in another crate
+    /// that needs a file of its own (every test in a process shares one).
+    #[cfg(any(test, feature = "hermetic-test-dirs"))]
+    pub fn write_toml_to(&mut self, path: std::path::PathBuf) {
+        self.toml_path = Some(path);
+    }
+
     /// The four sections as memory holds them now.
     fn section_images(&self) -> SectionImages {
         SectionImages::of(
