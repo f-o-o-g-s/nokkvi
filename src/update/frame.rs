@@ -10,7 +10,7 @@ use iced::Task;
 use nokkvi_data::types::player_settings::VisualizationMode;
 
 use crate::{
-    Nokkvi,
+    Nokkvi, View,
     app_message::Message,
     state::{
         AMBIENT_IDLE_AFTER, AMBIENT_INPUT_REARM, TICK_IDLE, TICK_LIVELY, TICK_LIVELY_HOLD,
@@ -124,10 +124,10 @@ impl Nokkvi {
     /// the next frame message, so left on it redraws at the monitor's refresh
     /// rate while nothing moves (17% of a core, paused on a 240 Hz display).
     /// It is on only while a step above has something to move: the transport
-    /// runs (the glow, the lyric clock, the boat), a visualizer mode is on
-    /// and the transport ran within its settle window (its shaders animate on
-    /// their own clock, so a paused or stopped visualizer freezes once the
-    /// bars have fallen), Theater Mode's chrome slides or is due to flip, the
+    /// runs (the glow, the lyric clock, the boat), a visualizer mode is on,
+    /// something on screen draws it and the transport ran within its settle
+    /// window (its shaders animate on their own clock, so a paused or stopped
+    /// visualizer freezes once the bars have fallen), Theater Mode's chrome slides or is due to flip, the
     /// lifted player bar or Now Playing card slides or is due to flip, the
     /// card's tint or cover fades in, the Harbour scene shows with the music playing or a present user (its sea
     /// breathes while paused, until the window loses focus or sits a minute
@@ -195,7 +195,7 @@ impl Nokkvi {
         }
     }
 
-    /// A visualizer mode is on and the transport ran within
+    /// A visualizer is on screen and the transport ran within
     /// [`VISUALIZER_SETTLE`]: the bars and peaks fall and a swell settles
     /// after a pause or stop, then the picture holds still (MilkDrop
     /// included) until playback resumes, so a paused app costs no frames.
@@ -205,11 +205,9 @@ impl Nokkvi {
             && (self.transport_running() || self.idle.transport_within(now, VISUALIZER_SETTLE))
     }
 
-    /// With the panes up, the visualizer can be drawn nowhere: no Visualizer
-    /// pane, every cover pane leaving it off (`now-playing:cover`) and no
-    /// bottom band for its mode. Its frames would rebuild the view for
-    /// nothing then. Without the panes, or in Theater Mode, the surface on
-    /// screen decides as it always did.
+    /// Nothing on screen draws the visualizer: no bottom band for its mode and
+    /// no cover that shows it ([`Self::over_cover_on_screen`]). Its frames
+    /// would rebuild the view for nothing then.
     ///
     /// Placed in a Now Playing card that hides over its cover, it goes with
     /// the card (`TransientChrome` asks for the slides' own frames).
@@ -223,10 +221,22 @@ impl Nokkvi {
             return matches!(self.card_site(), Some(CardSite::Cover(_)))
                 && self.lifted_bar.offset(now) >= 1.0;
         }
-        if self.theater.active || !self.layout_active() || self.over_cover_host().is_some() {
-            return false;
+        slots.bottom_band.is_none() && !self.over_cover_on_screen()
+    }
+
+    /// Whether a surface that draws the over-cover visualizer is on screen:
+    /// Theater Mode, one of the panes ([`Self::over_cover_host`]), or, where
+    /// one view fills the content area, the Queue's cover or a station's.
+    /// Whether that cover has room there is the artwork column's own question.
+    fn over_cover_on_screen(&self) -> bool {
+        if self.theater.active {
+            return true;
         }
-        slots.bottom_band.is_none()
+        if self.layout_active() {
+            return self.over_cover_host().is_some();
+        }
+        self.queue_artwork_on_screen()
+            || (self.view_on_screen(View::Radios) && self.view_artwork_shown(View::Radios))
     }
 
     /// The Harbour scene shows and someone is there to watch it: the music

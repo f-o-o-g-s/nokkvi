@@ -189,6 +189,112 @@ fn a_visualizer_no_pane_draws_wants_no_frames() {
     app.visualizer_config.write().bars.placement = placement;
 }
 
+/// Where one view fills the content area, only the Queue's cover and a
+/// station's draw the visualizer: under any other view, Settings and the
+/// playlist editor over the panes too, its frames would rebuild that view for
+/// nothing.
+#[test]
+fn a_visualizer_the_view_does_not_draw_wants_no_frames() {
+    use nokkvi_data::types::pane_layout::PaneLayout;
+
+    use crate::{
+        update::FrameDemand,
+        visualizer_config::{PictureVisualizerPlacement, VisualizerPlacement},
+    };
+    // Every mode over the cover, `view` filling the content area.
+    let showing = |view: View, mode| {
+        let mut app = idle_app();
+        app.current_view = view;
+        app.sync_main_view();
+        app.playback.playing = true;
+        app.settings.visualization_mode = mode;
+        let mut cfg = app.visualizer_config.write();
+        cfg.bars.placement = VisualizerPlacement::OverCover;
+        cfg.lines.placement = VisualizerPlacement::OverCover;
+        cfg.scope.placement = PictureVisualizerPlacement::OverCover;
+        cfg.milkdrop.placement = PictureVisualizerPlacement::OverCover;
+        drop(cfg);
+        app
+    };
+    for mode in [
+        VisualizationMode::Bars,
+        VisualizationMode::Lines,
+        VisualizationMode::Scope,
+        VisualizationMode::Milkdrop,
+    ] {
+        for view in [
+            View::Albums,
+            View::Artists,
+            View::Songs,
+            View::Genres,
+            View::Playlists,
+            View::Settings,
+            View::PlaylistEditor,
+        ] {
+            let mut app = showing(view, mode);
+            assert!(!app.frames_wanted(), "{mode:?} under {view:?}");
+            app.theater.active = true;
+            assert!(app.frames_wanted(), "{mode:?} in Theater Mode");
+            app.theater.active = false;
+            // On the very message that brings the cover back.
+            app.current_view = View::Queue;
+            app.sync_main_view();
+            assert!(app.frames_wanted(), "{mode:?} back on the Queue");
+        }
+        assert!(showing(View::Radios, mode).frames_wanted(), "{mode:?}");
+        assert_eq!(
+            showing(View::Harbour, mode).frame_demand(),
+            FrameDemand::Ambient,
+            "{mode:?}: Harbour's scene alone moves"
+        );
+    }
+
+    // The bottom band is under every view, the card where one is drawn.
+    for view in [View::Albums, View::Settings, View::PlaylistEditor] {
+        let app = showing(view, VisualizationMode::Bars);
+        app.visualizer_config.write().bars.placement = VisualizerPlacement::BottomBand;
+        assert!(app.frames_wanted(), "the bottom band under {view:?}");
+        app.visualizer_config.write().bars.placement = VisualizerPlacement::NowPlayingCard;
+        assert!(!app.frames_wanted(), "no card under {view:?}");
+    }
+
+    // Settings and the playlist editor cover the panes.
+    let mut app = showing(View::Albums, VisualizationMode::Bars);
+    let panes = PaneLayout::parse("row(50, main, now-playing)").unwrap();
+    let _ = app.apply_pane_layout(&panes);
+    assert!(app.frames_wanted(), "the Now Playing pane draws it");
+    for view in [View::Settings, View::PlaylistEditor] {
+        app.current_view = view;
+        assert!(!app.frames_wanted(), "{view:?} covers the panes");
+    }
+    app.current_view = View::Albums;
+    assert!(app.frames_wanted(), "the panes are back");
+}
+
+/// While nothing draws the line its boat gets no frames; the first one back
+/// picks up where it was, not where the minutes between would have taken it.
+#[test]
+fn the_surfing_boat_waits_out_a_gap_between_frames() {
+    let mut app = idle_app();
+    app.playback.playing = true;
+    app.settings.visualization_mode = VisualizationMode::Lines;
+    app.visualizer_config.write().lines.boat = true;
+    app.boat.x_velocity = 0.05;
+    let start = Instant::now();
+    let at = |app: &mut crate::Nokkvi, after: Duration| {
+        crate::update::boat::step_boat(app, start + after);
+        assert!(app.boat.visible);
+        app.boat.x_ratio
+    };
+    at(&mut app, Duration::ZERO);
+    let before = at(&mut app, Duration::from_millis(16));
+    let after = at(&mut app, Duration::from_mins(7));
+    assert!(
+        (after - before).abs() < 0.1,
+        "from {before} to {after} across the gap"
+    );
+}
+
 #[test]
 fn the_tick_stamps_the_transport_only_while_it_runs() {
     let mut app = idle_app();
@@ -447,7 +553,10 @@ fn the_harbour_scene_alone_runs_on_the_ambient_timer() {
         "only the sea moves"
     );
 
+    // In the bottom band, under Harbour as under any view.
     app.settings.visualization_mode = VisualizationMode::Bars;
+    app.visualizer_config.write().bars.placement =
+        crate::visualizer_config::VisualizerPlacement::BottomBand;
     assert_eq!(
         app.frame_demand(),
         FrameDemand::Display,

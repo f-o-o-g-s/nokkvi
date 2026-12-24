@@ -16,6 +16,10 @@ use crate::{
     widgets::boat::{self, MusicSignals},
 };
 
+/// The longest gap one step of either boat advances: after a frame stall, or a
+/// stretch with nothing on screen to draw it, it resumes from where it stood.
+const MAX_STEP: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// One physics step for the Lines boat against the live bar buffer.
 /// Visibility is derived; when hidden, position/velocity/phase are preserved
 /// so the boat resumes mid-stroke when re-shown.
@@ -78,7 +82,7 @@ pub(crate) fn step_boat(app: &mut Nokkvi, now: Instant) {
     }
 
     let dt = match app.boat.last_tick {
-        Some(prev) => now.saturating_duration_since(prev),
+        Some(prev) => now.saturating_duration_since(prev).min(MAX_STEP),
         None => std::time::Duration::ZERO,
     };
     app.boat.last_tick = Some(now);
@@ -232,10 +236,6 @@ impl Nokkvi {
     }
 }
 
-/// The longest gap one Harbour step advances: a frame stall or an idle hold
-/// resumes from where the scene stood.
-const HARBOUR_MAX_STEP: std::time::Duration = std::time::Duration::from_millis(100);
-
 pub(crate) fn step_harbour_scene(app: &mut Nokkvi, now: Instant) {
     let on_harbour = app.harbour_scene_on_screen();
     if !on_harbour {
@@ -248,7 +248,7 @@ pub(crate) fn step_harbour_scene(app: &mut Nokkvi, now: Instant) {
     // (`Nokkvi::frames_wanted`), and the first frame after that gap picks up
     // where it stopped instead of lurching the sea and the boat forward.
     let dt = match app.harbour_scene.boat.last_tick {
-        Some(prev) => now.saturating_duration_since(prev).min(HARBOUR_MAX_STEP),
+        Some(prev) => now.saturating_duration_since(prev).min(MAX_STEP),
         None => std::time::Duration::ZERO,
     };
     app.harbour_scene.boat.last_tick = Some(now);

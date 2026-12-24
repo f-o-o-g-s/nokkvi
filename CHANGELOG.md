@@ -42,6 +42,7 @@ All notable changes to this project will be documented in this file.
 - Play Next on songs that include the playing one leaves it playing and moves the others, instead of showing the wrong song as playing.
 - With Consume on, an album played to its end and queued again starts from its first song instead of its last.
 - With Consume on, skipping faster than Autoplay can add songs no longer stops the music for good.
+- With a visualizer on, views that don't show it, like Albums and Settings, no longer use extra CPU while music plays.
 - The compact Now Playing card no longer cuts off the tails of letters like g, p and y in the artist and album line.
 - A Now Playing Card pane no longer leaves a wider gap on the sides that face another pane.
 - On a touchscreen, a tap now opens the toolbar's menus: columns, the playlist's name and One Strip's ⋮.
