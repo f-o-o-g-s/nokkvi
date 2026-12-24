@@ -314,6 +314,8 @@ impl NavPaneTarget {
 pub(crate) struct NavPaneMenus<Message> {
     /// The item whose menu is open, and where.
     pub open: Option<(NavPaneTarget, iced::Point)>,
+    /// Whether any menu is open, the pane's or not: no tooltip opens over it.
+    pub any_open: bool,
     /// A right-click on an item (the point to open at) or its menu's
     /// dismissal (`None`).
     pub on_toggle: fn(NavPaneTarget, Option<iced::Point>) -> Message,
@@ -437,14 +439,13 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
     let width = width - scroll_gutter(height, count, bar);
     let plan = nav_pane_plan(width, height, count, mode);
     let (item_width, item_height) = item_size(plan, width, count);
-    // An icon standing alone is named by a tooltip, none while a menu of the
-    // item's own is open.
-    let named = |cell, label, target, open: bool| {
+    // An icon standing alone is named by a tooltip, none while a menu is open.
+    let named = |cell, label| {
         if plan.labels {
-            return cell;
+            cell
+        } else {
+            tooltip_unless_open(cell, label, side.tip(plan), menus.any_open)
         }
-        let open = open || menus.open.is_some_and(|(of, _)| of == target);
-        tooltip_unless_open(cell, label, side.tip(plan), open)
     };
     let (first, last) = match menu {
         Some(menu) => {
@@ -456,7 +457,7 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
             .width(Length::Fill)
             .boxed();
             let target = NavPaneTarget::Menu;
-            let cell = with_item_menu(target, named(cell, MENU_LABEL, target, menu.open), menus);
+            let cell = with_item_menu(target, named(cell, MENU_LABEL), menus);
             // Beside the strip: a list's row spans the pane, a row's cell
             // takes one share of it (the strip takes the other items').
             let cell = if plan.vertical {
@@ -498,7 +499,7 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
             continue;
         };
         // No press of its own: the strip owns its items' clicks.
-        let cell = named(nav_pane_cell(item, plan), item.label, item.target, false);
+        let cell = named(nav_pane_cell(item, plan), item.label);
         let cell = with_item_menu(item.target, cell, menus);
         strip = strip.push(key, cell);
         held += 1;

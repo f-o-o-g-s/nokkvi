@@ -52,7 +52,9 @@ pub(crate) fn menu_tooltip<'a, Message: 'a>(
 }
 
 /// A navigation button's or tab's tooltip ([`tooltip_on`]), left out
-/// wherever it hangs while a menu of the button's own is open (`menu_open`).
+/// wherever it hangs while `menu_open`: any menu for a navigation's cells
+/// (one opens over the content, where a neighbour's tooltip would cover it),
+/// the button's own for the player bar's.
 pub(crate) fn tooltip_unless_open<'a, Message: 'a>(
     button: Element<'a, Message>,
     label: impl text::IntoFragment<'a>,

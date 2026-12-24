@@ -560,6 +560,8 @@ pub(crate) struct NavBarViewData {
     pub app_menu: AppMenuState,
     /// The item whose right-click menu (hide it) is open, and where.
     pub tab_menu: Option<(NavFocus, iced::Point)>,
+    /// Whether any menu is open, the bar's or not: no tooltip opens over it.
+    pub menu_open: bool,
     /// The keyboard-highlighted item (Focus Navigation), drawn as an inverted
     /// chip (`nav_tab::tab_look`).
     pub nav_focus: Option<NavFocus>,
@@ -1498,8 +1500,7 @@ struct TabCells {
     place: TabPlace,
     /// The padding of an icon cell among cells of words (Harbour's).
     icon_pad: u16,
-    /// Whether this cell's right-click menu is open: its tooltip goes while
-    /// it shows.
+    /// Whether a menu is open anywhere: no cell has a tooltip then.
     menu_open: bool,
 }
 
@@ -1590,11 +1591,6 @@ fn nav_tab(
     super::menu_chrome::tooltip_unless_open(tab, label, cells.place.tip(), cells.menu_open)
 }
 
-/// Whether `item`'s right-click menu is the open one.
-pub(crate) fn tab_menu_open(item: NavFocus, tab_menu: Option<(NavFocus, iced::Point)>) -> bool {
-    tab_menu.is_some_and(|(open, _)| open == item)
-}
-
 /// A tab in the cell that holds its own gaps, so the cells pack with no
 /// spacing between them.
 /// Flat mode → the cell is the tab and, on a ruled run, its trailing 1 px
@@ -1649,10 +1645,7 @@ fn with_tabs(
         .align(Alignment::Center);
     for &item in data.items.iter() {
         let (label, icon_path) = item.tab();
-        let cells = TabCells {
-            menu_open: tab_menu_open(item, data.tab_menu),
-            ..cells.of(item)
-        };
+        let cells = cells.of(item);
         let tab = nav_tab(cells, label, icon_path, data.item_state(item), None);
         strip = strip.push(
             item,
@@ -1712,9 +1705,10 @@ pub(super) const SETTINGS_TAB: (&str, &str) = ("Settings", "assets/icons/setting
 const EDITING_TAB: (&str, &str) = ("Editing", "assets/icons/pencil.svg");
 
 /// The application menu's button (the longship) under its right-click menu,
-/// `cell` in size, on both bars.
+/// `cell` in size, on both bars. `menu_open`: some menu is, its own or not.
 pub(crate) fn app_menu_button(
     state: AppMenuState,
+    menu_open: bool,
     cell: iced::Size,
     place: TabPlace,
 ) -> Element<'static, NavBarMessage> {
@@ -1734,7 +1728,6 @@ pub(crate) fn app_menu_button(
     )
     .border_radius(theme::ui_radius_pill())
     .boxed();
-    let menu_open = state.open || state.right_click.is_some();
     with_nav_menu(
         super::menu_chrome::tooltip_unless_open(button, "Menu", place.tip(), menu_open),
         NavMenuEntry::for_menu_button(),
@@ -2169,8 +2162,7 @@ fn view_button(data: &NavBarViewData, cells: TabCells) -> Element<'static, NavBa
     };
     // Inside the dropdown: it comes and goes with the open menu.
     let trigger = if cells.names_itself() {
-        let menu_open = data.views_menu_at.is_some();
-        super::menu_chrome::tooltip_unless_open(trigger, label, cells.place.tip(), menu_open)
+        super::menu_chrome::tooltip_unless_open(trigger, label, cells.place.tip(), cells.menu_open)
     } else {
         trigger
     };
@@ -2342,7 +2334,10 @@ impl LinePlan {
     ///
     /// [`line_tools_least`]: super::view_header::line_tools_least
     pub(crate) fn new(data: &NavBarViewData, form: LineForm, line: f32) -> Self {
-        let cells = line_cells(form, data.at_bottom);
+        let cells = TabCells {
+            menu_open: data.menu_open,
+            ..line_cells(form, data.at_bottom)
+        };
         // The buttons are as tall as the line inside its hairline, and square:
         // the first one's glyph is as far from the window's edge as from the
         // line's.
@@ -2411,7 +2406,12 @@ impl NavLineParts {
         // The library picker is one of the tools here, in their sizes.
         let room = ToolbarRoom::line(0.0, cell);
 
-        let menu = app_menu_button(data.app_menu, iced::Size::new(cell, cell), cells.place);
+        let menu = app_menu_button(
+            data.app_menu,
+            data.menu_open,
+            iced::Size::new(cell, cell),
+            cells.place,
+        );
         let (start_menu, end_menu) = if data.menu_at_end {
             (None, Some(menu))
         } else {
@@ -2639,7 +2639,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         ruled: true,
         place,
         icon_pad: ICON_CELL_PAD,
-        menu_open: false,
+        menu_open: data.menu_open,
     };
 
     // -------------------------------------------------------------------------
@@ -2657,6 +2657,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
     };
     let hamburger = app_menu_button(
         data.app_menu,
+        data.menu_open,
         iced::Size::new(NAV_PILL_HEIGHT, cluster_pill_h),
         place,
     );
@@ -4184,7 +4185,7 @@ mod view_button {
 mod icon_cells {
     use nokkvi_data::types::player_settings::NavDisplayMode;
 
-    use super::{LineForm, NavFocus, NavView, TabCells, TabWidth, line_cells, tab_menu_open};
+    use super::{LineForm, NavFocus, NavView, TabCells, TabWidth, line_cells};
 
     fn cells(display: NavDisplayMode) -> TabCells {
         TabCells {
@@ -4228,15 +4229,5 @@ mod icon_cells {
             words.of(NavFocus::Tab(NavView::Songs)).width,
             TabWidth::Share
         );
-    }
-
-    /// An item's right-click menu takes its own tooltip away, nobody else's.
-    #[test]
-    fn only_the_items_own_menu_is_open_over_it() {
-        let playlists = NavFocus::Tab(NavView::Playlists);
-        let open = Some((playlists, iced::Point::new(135.0, 18.0)));
-        assert!(!tab_menu_open(playlists, None));
-        assert!(tab_menu_open(playlists, open));
-        assert!(!tab_menu_open(NavFocus::Harbour, open));
     }
 }

@@ -129,6 +129,8 @@ pub(crate) struct SideNavBarData {
     pub app_menu: super::nav_bar::AppMenuState,
     /// The item whose right-click menu (hide it) is open, and where.
     pub tab_menu: Option<(NavFocus, iced::Point)>,
+    /// Whether any menu is open, the bar's or not: no tooltip opens over it.
+    pub menu_open: bool,
     /// The keyboard-highlighted item (Focus Navigation), drawn as an inverted
     /// chip (`nav_tab::tab_look`).
     pub nav_focus: Option<NavFocus>,
@@ -382,11 +384,10 @@ pub(crate) fn sidebar(data: &SideNavBarData, height: f32) -> Element<'static, Na
     // An icon standing alone names itself.
     let named = |cell: Element<'static, NavBarMessage>,
                  label: &'static str,
-                 fit: SideFit,
-                 menu_open: bool|
+                 fit: SideFit|
      -> Element<'static, NavBarMessage> {
         if fit.display == NavDisplayMode::IconsOnly {
-            super::menu_chrome::tooltip_unless_open(cell, label, place.tip(), menu_open)
+            super::menu_chrome::tooltip_unless_open(cell, label, place.tip(), data.menu_open)
         } else {
             cell
         }
@@ -395,7 +396,6 @@ pub(crate) fn sidebar(data: &SideNavBarData, height: f32) -> Element<'static, Na
                    fit: SideFit,
                    is_active: bool,
                    is_focused: bool,
-                   menu_open: bool,
                    on_press: Option<NavBarMessage>|
      -> Element<'static, NavBarMessage> {
         let state = TabState::new(is_active, is_focused);
@@ -409,7 +409,7 @@ pub(crate) fn sidebar(data: &SideNavBarData, height: f32) -> Element<'static, Na
             Some(message) => tab.on_press(message).boxed(),
             None => tab.boxed(),
         };
-        named(tab, label, fit, menu_open)
+        named(tab, label, fit)
     };
 
     // Separator line between tabs (horizontal rule in the vertical layout).
@@ -447,7 +447,6 @@ pub(crate) fn sidebar(data: &SideNavBarData, height: f32) -> Element<'static, Na
             SETTINGS_TAB,
             fit,
             true,
-            false,
             false,
             Some(NavBarMessage::CloseSettings),
         )
@@ -489,7 +488,8 @@ pub(crate) fn sidebar(data: &SideNavBarData, height: f32) -> Element<'static, Na
     let cluster_radius = theme::ui_radius_pill();
 
     let menu_cell = iced::Size::new(cluster_cell_width, cluster_cell_height);
-    let hamburger = super::nav_bar::app_menu_button(data.app_menu, menu_cell, place);
+    let hamburger =
+        super::nav_bar::app_menu_button(data.app_menu, data.menu_open, menu_cell, place);
     let hamburger: Element<'static, NavBarMessage> = container(hamburger)
         .width(Length::Fixed(nav_width))
         .center_x(Length::Fixed(nav_width))
@@ -628,7 +628,6 @@ pub(crate) fn sidebar(data: &SideNavBarData, height: f32) -> Element<'static, Na
             fit,
             data.lit == Some(item),
             nav_focus == Some(item),
-            super::nav_bar::tab_menu_open(item, data.tab_menu),
             None,
         );
         let tab = super::nav_bar::tab_with_menu(item, tab, data.tab_menu);
@@ -648,7 +647,6 @@ pub(crate) fn sidebar(data: &SideNavBarData, height: f32) -> Element<'static, Na
             ("Editing", "assets/icons/pencil.svg"),
             fit,
             editor_active,
-            false,
             false,
             Some(NavBarMessage::SwitchToEditor),
         );

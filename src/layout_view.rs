@@ -818,6 +818,7 @@ impl Nokkvi {
         // Each item's right-click menu, under the pane's own ids.
         let menus = NavPaneMenus {
             open: self.nav_pane_item_menu(),
+            any_open: self.open_menu.is_some(),
             on_toggle: |target, position| {
                 Message::SetOpenMenu(position.map(|position| OpenMenu::Context {
                     id: crate::app_message::ContextMenuId::NavPaneItem(target),

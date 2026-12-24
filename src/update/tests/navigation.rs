@@ -2845,10 +2845,11 @@ mod nav_menu_button_and_harbour {
     }
 
     /// Every icon that stands alone has a tooltip, on both bars: the app menu's
-    /// button and Harbour beside words, every cell under Icons Only, Settings'
-    /// too. An item's goes while its own menu is open.
+    /// button, Harbour beside words, every cell under Icons Only, Settings'
+    /// too. While any menu is open none has: a menu hangs over
+    /// the content, where a neighbour's tooltip would open across it.
     #[test]
-    fn an_icon_alone_has_a_tooltip_until_its_own_menu_opens() {
+    fn an_icon_alone_has_a_tooltip_while_no_menu_is_open() {
         use iced::advanced::widget::{Tree, tree::Tag};
         use nokkvi_data::types::player_settings::NavDisplayMode;
 
@@ -2885,25 +2886,34 @@ mod nav_menu_button_and_harbour {
         ] {
             crate::theme::set_nav_display_mode(mode);
             let mut app = home_app();
-            let both = |app: &crate::Nokkvi| {
-                let top = nav_bar(app.nav_bar_view_data(1200.0));
-                let side =
-                    crate::widgets::side_nav_bar::sidebar(&app.side_nav_view_data(false), 1000.0);
-                [top, side].map(|bar| tips(&grown(bar), tag))
+            let both = |app: &crate::Nokkvi, libraries| {
+                let mut top = app.nav_bar_view_data(1200.0);
+                let mut side = app.side_nav_view_data(false);
+                (top.library_count, side.library_count) = (libraries, libraries);
+                let side = crate::widgets::side_nav_bar::sidebar(&side, 1000.0);
+                [nav_bar(top), side].map(|bar| tips(&grown(bar), tag))
             };
-            assert_eq!(both(&app), [cells + 1; 2], "{mode:?}");
+            assert_eq!(both(&app, 1), [cells + 1; 2], "{mode:?}");
             for menu in [
                 OpenMenu::Hamburger,
                 menu_of(ContextMenuId::NavMenuButton),
                 menu_of(ContextMenuId::NavTab(NavFocus::Harbour)),
+                OpenMenu::LibrarySelector {
+                    host: crate::app_message::LibraryHost::Bar,
+                    trigger_bounds: iced::Rectangle::default(),
+                },
             ] {
                 app.open_menu = Some(menu.clone());
-                assert_eq!(both(&app), [cells; 2], "{mode:?} {menu:?}");
+                assert_eq!(both(&app, 3), [0; 2], "{mode:?} {menu:?}");
             }
             app.open_menu = None;
             app.current_view = crate::View::Settings;
             let settings = usize::from(mode == NavDisplayMode::IconsOnly);
-            assert_eq!(both(&app), [cells + 1 + settings; 2], "{mode:?} Settings");
+            assert_eq!(
+                both(&app, 1),
+                [cells + 1 + settings; 2],
+                "{mode:?} Settings"
+            );
         }
         crate::theme::set_nav_display_mode(display);
     }

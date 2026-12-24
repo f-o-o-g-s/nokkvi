@@ -7505,7 +7505,7 @@ fn the_library_popover_is_open_only_under_a_trigger_that_is_drawn() {
 }
 
 /// An icon alone in a Navigation pane has a tooltip with its name, none while
-/// its own menu is open; an item that shows its word has none.
+/// a menu is open; an item that shows its word has none.
 #[test]
 fn a_navigation_panes_lone_icons_have_tooltips() {
     use iced::{
@@ -7551,6 +7551,7 @@ fn a_navigation_panes_lone_icons_have_tooltips() {
             |_, _| Space::new().boxed(),
             NavPaneMenus {
                 open: open.map(|target| (target, iced::Point::ORIGIN)),
+                any_open: open.is_some(),
                 on_toggle: |_, _| Message::StripClicked,
                 on_entry: |_| Message::StripClicked,
             },
@@ -7565,7 +7566,7 @@ fn a_navigation_panes_lone_icons_have_tooltips() {
     assert_eq!(count(icons, 60.0, None), 9);
     let harbour = NavPaneTarget::Item(NavFocus::Harbour);
     for own in [harbour, NavPaneTarget::Menu] {
-        assert_eq!(count(icons, 60.0, Some(own)), 8, "{own:?}");
+        assert_eq!(count(icons, 60.0, Some(own)), 0, "{own:?}");
     }
     let words = NavDisplayMode::TextOnly;
     assert_eq!(count(words, 240.0, None), 0);
