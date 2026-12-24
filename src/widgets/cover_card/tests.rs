@@ -1261,10 +1261,10 @@ fn milkdrop_takes_the_whole_cover() {
 fn a_scope_is_a_miniature_by_the_size_it_is_drawn_at() {
     let mut viz = card_visualizer(true);
     assert!(viz.is_miniature(224.0));
-    assert!(!viz.is_miniature(320.0));
+    assert!(!viz.is_miniature(260.0));
     viz.scale = 2.0;
-    assert!(viz.is_miniature(140.0));
-    assert!(!viz.is_miniature(160.0));
+    assert!(viz.is_miniature(110.0));
+    assert!(!viz.is_miniature(140.0), "a wide pane's cover");
 }
 
 /// White bars leave light small text its contrast; dark ones, which cost it

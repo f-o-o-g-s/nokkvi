@@ -158,9 +158,10 @@ const RIM: f32 = 1.0;
 
 /// The side, in the px it is drawn at, under which the Scope on the card's
 /// cover is its ring alone. The Tunnel's lines and the Echo keep their width
-/// in pixels, so on a cover this small they run together: at 224 px they burnt
-/// its middle to a white disc.
-const MINIATURE: f32 = 300.0;
+/// in pixels, so on a cover this small they run together: at 224 px, with
+/// both turned up, they burnt its middle to a white disc. A wide pane's cover
+/// is 280 px at most and has room for them.
+const MINIATURE: f32 = 240.0;
 
 /// The contrast the small text keeps over a Tinted or Theme card's bars: as
 /// over Frosted's picture.
