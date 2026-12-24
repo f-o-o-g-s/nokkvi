@@ -1303,6 +1303,35 @@ fn bars_behind_the_controls_are_dimmed_as_far_as_the_text_needs() {
     assert_eq!(legible_share(tinted, &[Color::BLACK], small), MOST_SHARE);
     let frosted = legible_share(CardGround::Frosted, &[Color::WHITE], small);
     assert!((LEAST_SHARE..0.5).contains(&frosted), "{frosted}");
+    // There the text may go down to 3:1 and no further.
+    let picture = cover_frost::brightest_ground(small);
+    let over = |share: f32| {
+        let mix = |g: f32| g + (1.0 - g) * share;
+        let under = Color::from_rgb(mix(picture.r), mix(picture.g), mix(picture.b));
+        cover_frost::small_text_contrast(under, small)
+    };
+    assert!(frosted > LEAST_SHARE && over(frosted) >= 3.0, "{frosted}");
+}
+
+/// Behind the controls the visualizer leaves out what adds light over the
+/// text, takes the text's share and knows the size it is drawn at; on the
+/// card's cover it is whole.
+#[test]
+fn the_visualizer_is_plain_behind_the_controls_alone() {
+    use super::visualizer::Spot;
+    use crate::visualizer_config::{ThemeBarColors, VisualizerConfig};
+    let mut card = card_visualizer(false);
+    card.scale = 2.0;
+    let mut cfg = VisualizerConfig::default();
+    (cfg.bloom, cfg.crt) = (true, 0.5);
+    let params = |spot| {
+        card.sized(spot, Size::new(600.0, 200.0), 580.0, 0.25)
+            .build_shader_params(&cfg, &ThemeBarColors::default())
+    };
+    let (behind, over) = (params(Spot::Behind), params(Spot::OverCover));
+    assert!(!behind.bloom_enabled && over.bloom_enabled);
+    assert_eq!((behind.crt, over.crt), (0.0, 0.5));
+    assert_eq!((behind.scene_strength, behind.drawn_scale), (0.25, 2.0));
 }
 
 /// The small text never reads worse for the visualizer behind it: the ink

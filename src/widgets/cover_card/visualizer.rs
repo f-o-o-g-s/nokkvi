@@ -62,7 +62,7 @@ impl CardVisualizer {
         if self.mode.fills_panel() {
             return self.picture(side, radius);
         }
-        self.band(self.viz.clone(), Size::new(side, side), radius, self.shown)
+        self.band(Spot::OverCover, Size::new(side, side), radius, self.shown)
     }
 
     /// How far in from the edges of a cover with corners of `radius` a
@@ -118,14 +118,29 @@ impl CardVisualizer {
         small: Color,
     ) -> Element<'a, PlayerBarMessage> {
         let share = legible_share(ground, &self.colors, small);
-        self.band(self.viz.clone().plain(), size, radius, share * self.shown)
+        self.band(Spot::Behind, size, radius, share * self.shown)
+    }
+
+    /// The visualizer as it goes on a `size` box, `width` px of it wide.
+    /// Behind text it is a plain one: the effects that add light over the
+    /// bars know nothing of the share the text needs.
+    pub(super) fn sized(&self, spot: Spot, size: Size, width: f32, strength: f32) -> Visualizer {
+        let viz = match spot {
+            Spot::OverCover => self.viz.clone(),
+            Spot::Behind => self.viz.clone().plain(),
+        };
+        viz.mode(self.mode)
+            .window_height(size.height * self.scale)
+            .width(width * self.scale)
+            .drawn_at(self.scale)
+            .strength(strength)
     }
 
     /// The visualizer standing on the bottom edge of a `size` box, inside its
     /// rim and clear of its round corners.
     fn band<'a>(
         &self,
-        viz: Visualizer,
+        spot: Spot,
         size: Size,
         radius: f32,
         strength: f32,
@@ -134,12 +149,7 @@ impl CardVisualizer {
         let width = (size.width - 2.0 * inset).max(0.0);
         let room = (size.height - 2.0 * RIM).max(0.0);
         let band = room * self.height_percent.clamp(0.0, 1.0);
-        let viz = viz
-            .mode(self.mode)
-            .window_height(size.height * self.scale)
-            .width(width * self.scale)
-            .drawn_at(self.scale)
-            .strength(strength);
+        let viz = self.sized(spot, size, width, strength);
         // The Horizon's far rows crest above the band (over the cover only).
         let headroom = viz.horizon_headroom(band).min(room - band);
         container(

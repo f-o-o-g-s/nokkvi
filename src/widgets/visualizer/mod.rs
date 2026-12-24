@@ -948,7 +948,7 @@ impl Visualizer {
     ///   state set by `width()` / `mode()` / the `peak_*` setters.
     /// - `cfg.lines.glow_intensity` — neon-halo strength for Lines mode,
     ///   exposed in the Visualizer settings tab and consumed by `lines.wgsl`.
-    fn build_shader_params(
+    pub(crate) fn build_shader_params(
         &self,
         cfg: &crate::visualizer_config::VisualizerConfig,
         colors: &crate::visualizer_config::ThemeBarColors,
@@ -2057,6 +2057,33 @@ mod build_shader_params_tests {
             .build_shader_params(&cfg, &ThemeBarColors::default());
         assert_eq!((params.global_opacity, params.scene_strength), (0.8, 0.25));
         assert_eq!(lines.horizon_headroom(200.0), 0.0);
+    }
+
+    /// A canvas in a scaled parent is laid out at its own size and drawn at
+    /// the parent's: what is sized off the layout follows the drawn one.
+    #[test]
+    fn a_scaled_canvas_sizes_the_line_by_what_is_drawn() {
+        use iced::widget::shader::Program;
+        let cfg = VisualizerConfig::default();
+        let shared = Arc::new(RwLock::new(cfg.clone()));
+        let thickness = |scale: f32| {
+            let lines = Visualizer::new(64, shared.clone(), Default::default())
+                .mode(VisualizationMode::Lines)
+                .drawn_at(scale);
+            let params = lines.build_shader_params(&cfg, &ThemeBarColors::default());
+            let drawn = Program::<()>::draw(
+                &shader::ShaderVisualizer::new(lines.state.clone(), lines.mode, params),
+                &(),
+                iced::mouse::Cursor::Unavailable,
+                iced::Rectangle::with_size(iced::Size::new(300.0, 100.0)),
+            );
+            match drawn {
+                shader::VisualizerDraw::Scene(scene) => scene.config.line_thickness,
+                shader::VisualizerDraw::Spill => unreachable!("a visualizer draws its scene"),
+            }
+        };
+        assert!(thickness(1.0) > 0.0);
+        assert_eq!(thickness(2.0), 2.0 * thickness(1.0));
     }
 
     /// Over the cover the Reflection's water may hang below the band, which
