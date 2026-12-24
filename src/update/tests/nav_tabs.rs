@@ -245,6 +245,9 @@ async fn every_tab_label_is_inside_its_cell() {
 /// last ones were squeezed off its end.
 #[tokio::test]
 async fn the_tabs_beside_the_song_info_stay_on_the_bar() {
+    use nokkvi_data::types::player_settings::BitPerfectMode;
+
+    use crate::state::BitPerfectStatus;
     let renderer = software_renderer().await;
     let _guard = theme::THEME_MODE_LOCK.lock();
     for rounded in [false, true] {
@@ -260,10 +263,26 @@ async fn the_tabs_beside_the_song_info_stay_on_the_bar() {
                 data.format_suffix = "flac".to_owned();
                 data.sample_rate_khz = 44.1;
                 data.bitrate_kbps = 1411;
-                data.bit_perfect_status = crate::state::BitPerfectStatus::Verified;
-                for width in widths() {
-                    let case = format!("song info, {name}, {display:?}, rounded {rounded}");
-                    check(&renderer, &data, width, &case);
+                data.bit_perfect_mode = BitPerfectMode::Strict;
+                // The badge can name the app that holds the device, at any
+                // length: it goes before a tab is cut.
+                for (status, holder) in [
+                    (BitPerfectStatus::Verified, None),
+                    (
+                        BitPerfectStatus::Resampled {
+                            device_rate: 48_000,
+                        },
+                        Some("An app with quite a long name".to_owned()),
+                    ),
+                ] {
+                    data.bit_perfect_status = status;
+                    data.bit_perfect_holder = holder;
+                    for width in widths() {
+                        let case = format!(
+                            "song info, {name}, {display:?}, rounded {rounded}, {status:?}"
+                        );
+                        check(&renderer, &data, width, &case);
+                    }
                 }
             }
         }
@@ -500,4 +519,51 @@ async fn every_settings_chip_holds_its_label() {
             }
         }
     }
+}
+
+/// The badge names the app that holds the device ("RESAMPLED→48k · Zen"),
+/// wider than any other, and goes whenever playback stops: the tabs stay.
+#[test]
+fn an_app_holding_the_device_never_moves_the_tabs() {
+    use nokkvi_data::types::player_settings::BitPerfectMode;
+
+    use crate::state::BitPerfectStatus;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = BarLook::set(
+        NavDisplayMode::TextAndIcons,
+        false,
+        TrackInfoDisplay::TopBar,
+    );
+    let mut app = home_app();
+    app.settings.nav_one_strip = false;
+    app.settings.bit_perfect = BitPerfectMode::Strict;
+    let mut data = app.nav_bar_view_data_on(864.0, NavLine::TwoStrips);
+    let mut moved = Vec::new();
+    for width in 640_u16..1500 {
+        data.window_width = f32::from(width);
+        data.is_playing = false;
+        data.bit_perfect_status = BitPerfectStatus::Off;
+        data.bit_perfect_holder = None;
+        let stopped = data.tab_fit();
+        data.is_playing = true;
+        data.format_suffix = "flac".to_owned();
+        data.sample_rate_khz = 44.1;
+        data.bitrate_kbps = 1411;
+        data.bit_perfect_status = BitPerfectStatus::Resampled {
+            device_rate: 48_000,
+        };
+        data.bit_perfect_holder = Some("Chromium".to_owned());
+        let playing = data.tab_fit();
+        if (playing.display, playing.text_size, playing.padding_x)
+            != (stopped.display, stopped.text_size, stopped.padding_x)
+        {
+            moved.push((width, stopped, playing));
+        }
+    }
+    assert!(
+        moved.is_empty(),
+        "{} widths, first {:?}",
+        moved.len(),
+        moved.first()
+    );
 }

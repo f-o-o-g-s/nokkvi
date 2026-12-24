@@ -1072,6 +1072,11 @@ impl NavBarViewData {
                 0.0
             };
         let beside = song + format;
+        // One wider than its room takes the song's, then goes: no tab is cut
+        // for it, and none moves.
+        let drawn = self
+            .format_info()
+            .map_or(format, |info| info.width().max(format));
         let ceiling = tab_text_size(self.window_width);
         let fits = |display, size, padding_x, beside: f32| {
             lane.natural_width(self, display, size, padding_x) + beside <= lane.width
@@ -1091,12 +1096,12 @@ impl NavBarViewData {
                 display,
                 text_size,
                 padding_x,
-                format_info: true,
+                format_info: fits(display, text_size, padding_x, drawn),
             };
         }
         let icons = NavDisplayMode::IconsOnly;
         // The ways to a view outrank the bitrate.
-        let format_info = fits(icons, ceiling, ICON_TAB_PAD, format);
+        let format_info = fits(icons, ceiling, ICON_TAB_PAD, drawn);
         TabFit {
             display: icons,
             text_size: ceiling,
@@ -1108,8 +1113,9 @@ impl NavBarViewData {
     }
 
     /// The room kept for the format info, playing or not: the widest a common
-    /// file's is, so a live bitrate and the next song move no tab. Rarer ones
-    /// (a five-digit bitrate, a long app name in the badge) take their own.
+    /// file's is, so no bitrate, next song or pause moves a tab. A rarer one
+    /// (a five-digit bitrate, the app that holds the device in the badge)
+    /// takes the rest from the song beside it.
     fn format_reserve(&self) -> f32 {
         use nokkvi_data::types::player_settings::BitPerfectMode;
         if !theme::strip_show_format_info() {
@@ -1124,9 +1130,7 @@ impl NavBarViewData {
             .iter()
             .map(|badge| FormatInfo::part(badge, Weight::Bold))
             .fold(0.0, f32::max);
-        let common = FormatInfo::part("FLAC 176.4kHz · 8888kbps", Weight::Medium) + badge;
-        self.format_info()
-            .map_or(common, |info| info.width().max(common))
+        FormatInfo::part("FLAC 176.4kHz · 8888kbps", Weight::Medium) + badge
     }
 
     /// The format info at the bar's end, while it has any to show.
