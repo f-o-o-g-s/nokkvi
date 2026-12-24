@@ -537,6 +537,20 @@ mod on_screen {
             .expect("the software renderer needs no GPU")
     }
 
+    /// Private mode shows on the card's app menu, as on the bars'.
+    #[tokio::test]
+    async fn private_mode_changes_the_app_menus_icon() {
+        let mut renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let mut bar = sample_data();
+        let mut drawn = |private| {
+            bar.private_mode = private;
+            let button = super::super::rows::app_menu_button(&bar);
+            crate::test_helpers::picture(&mut renderer, button, Size::new(28, 28))
+        };
+        assert!(drawn(true) != drawn(false));
+    }
+
     /// A song playing 20 s into 3:20, with a queue behind it.
     fn playing_bar() -> PlayerBarViewData {
         let mut bar = sample_data();

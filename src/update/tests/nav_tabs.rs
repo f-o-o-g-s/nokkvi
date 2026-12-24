@@ -470,6 +470,55 @@ async fn the_tabs_leave_the_song_its_room() {
     }
 }
 
+/// Beside a sidebar the Settings page is narrower than the window, and its
+/// chips take the size that fits the page.
+#[tokio::test]
+async fn the_settings_chips_fit_the_page_beside_a_sidebar() {
+    use nokkvi_data::types::player_settings::NavLayout;
+
+    use crate::views::settings::chip_text_size;
+    /// The tree of the element drawn as `sample` is.
+    fn found<'a>(tree: &'a Tree, sample: &Tree) -> Option<&'a Tree> {
+        if tree.size == sample.size && tree.children.len() == sample.children.len() {
+            return Some(tree);
+        }
+        tree.children.iter().find_map(|child| found(child, sample))
+    }
+    let renderer = software_renderer().await;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let layout = theme::nav_layout();
+    theme::set_nav_layout(NavLayout::Side);
+    let mut app = home_app();
+    app.current_view = crate::View::Settings;
+    let texts_of = |tree: &Tree| {
+        let mut all = Vec::new();
+        leaves(tree, Point::ORIGIN, &mut all);
+        texts(&all)
+            .iter()
+            .map(|text| text.height)
+            .collect::<Vec<_>>()
+    };
+    let mut told_apart = 0;
+    for width in widths().filter(|width| *width < 1400.0) {
+        app.window.width = width;
+        let page = app.content_pane_width();
+        assert!(page < width);
+        told_apart += usize::from(chip_text_size(page) != chip_text_size(width));
+        let size = Size::new(page, app.window.height);
+        let mut settings = app.page_content(
+            app.current_view,
+            crate::widgets::base_slot_list_layout::ArtworkBleed::NONE,
+        );
+        let drawn = mount(&renderer, &mut settings, size);
+        let mut strip = app.settings_page.render_narrow_strip(page);
+        let strip = mount(&renderer, &mut strip, size);
+        let on_page = found(&drawn, &strip).expect("the page has its strip");
+        assert_eq!(texts_of(on_page), texts_of(&strip), "{width}");
+    }
+    assert!(told_apart > 0, "the page's width decides nowhere");
+    theme::set_nav_layout(layout);
+}
+
 /// The Settings categories over the page, in a window too narrow for their
 /// sidebar.
 #[tokio::test]

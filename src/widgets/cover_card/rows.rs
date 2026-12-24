@@ -204,7 +204,7 @@ fn modes_menu(
 /// The app menu's button (`OpenMenu::Hamburger`), as the player bar draws
 /// it where no navigation does: the longship, or private mode's hat in the
 /// accent.
-fn app_menu_button(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
+pub(super) fn app_menu_button(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
     use crate::widgets::{
         app_logo,
         hamburger_menu::{HamburgerMenu, PRIVATE_MODE_ICON},

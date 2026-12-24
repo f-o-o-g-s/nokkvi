@@ -987,23 +987,30 @@ impl Nokkvi {
     /// `join_panel_groups` takes: one group per setting (the badges of one
     /// Settings row share a group), then Reset to Defaults alone, where a
     /// listed setting has a default for it to write. Empty for a panel that
-    /// lists no setting.
+    /// lists no setting. The Now Playing card's starts with the preset
+    /// controls while MilkDrop plays on it (`with_card_presets`).
     pub(crate) fn pane_setting_menu(&self, panel: PanelKind) -> Vec<Vec<PanelMenuEntry<Message>>> {
-        self.settings_menu(
+        let settings = self.settings_menu(
             Some(panel),
             self.pane_setting_groups(panel),
             Message::Layout(LayoutMessage::ResetPaneSettings(panel)),
-        )
+        );
+        if panel == PanelKind::NowPlayingCard {
+            self.with_card_presets(settings)
+        } else {
+            settings
+        }
     }
 
     /// The Now Playing card's own right-click menu
-    /// ([`Self::cover_card_setting_groups`]), then Reset to Defaults.
+    /// ([`Self::cover_card_setting_groups`]), then Reset to Defaults, under
+    /// the preset controls while MilkDrop plays on it (`with_card_presets`).
     pub(crate) fn cover_card_menu(&self) -> Vec<Vec<PanelMenuEntry<Message>>> {
-        self.settings_menu(
+        self.with_card_presets(self.settings_menu(
             None,
             self.cover_card_setting_groups(),
             Message::Layout(LayoutMessage::ResetCoverCardSettings),
-        )
+        ))
     }
 
     /// Every setting the card's menu lists, in menu order: what its Reset

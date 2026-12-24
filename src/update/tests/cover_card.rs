@@ -2704,25 +2704,33 @@ mod visualizer_in_the_card {
     /// them.
     #[test]
     fn milkdrop_in_the_card_has_its_preset_controls_there() {
+        use crate::app_message::Message;
         let _guard = BarGuard::take();
-        let has = |app: &crate::Nokkvi| {
+        // Whether the six preset rows lead each menu.
+        let presets_lead = |app: &crate::Nokkvi| {
             [
                 app.cover_card_menu(),
                 app.pane_setting_menu(PanelKind::NowPlayingCard),
             ]
             .map(|menu| {
-                let settings = menu.len();
-                let groups = app.with_card_presets(menu);
-                (groups.len() - settings, groups[0].len())
+                let presets: Vec<usize> = menu
+                    .iter()
+                    .map(|group| {
+                        let is_preset = |message: &Message| matches!(message, Message::Milkdrop(_));
+                        group.iter().filter(|row| is_preset(&row.message)).count()
+                    })
+                    .collect();
+                assert_eq!(presets[1..].iter().sum::<usize>(), 0);
+                presets[0] == 6 && menu[0].len() == 6
             })
         };
         let mut app = placed(CARD_PANE, false, VisualizationMode::Milkdrop);
-        assert_eq!(has(&app), [(1, 6), (1, 6)]);
+        assert_eq!(presets_lead(&app), [true; 2]);
         app.settings.visualizer.milkdrop.placement = PictureVisualizerPlacement::OverCover;
         *app.visualizer_config.write() = app.settings.visualizer.clone();
-        assert!(has(&app).iter().all(|(added, _)| *added == 0));
+        assert_eq!(presets_lead(&app), [false; 2]);
         let app = placed(CARD_PANE, false, VisualizationMode::Scope);
-        assert!(has(&app).iter().all(|(added, _)| *added == 0));
+        assert_eq!(presets_lead(&app), [false; 2]);
     }
 
     /// MilkDrop on the card leaves the big cover as any other mode there

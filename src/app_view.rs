@@ -1455,7 +1455,7 @@ impl Nokkvi {
         self.chrome_with_settings_menu(
             card,
             crate::app_message::ContextMenuId::CoverCard,
-            self.with_card_presets(self.cover_card_menu()),
+            self.cover_card_menu(),
         )
     }
 
@@ -1467,7 +1467,7 @@ impl Nokkvi {
         self.chrome_with_settings_menu(
             card,
             crate::app_message::ContextMenuId::PlayerBar,
-            self.with_card_presets(self.pane_setting_menu(PanelKind::NowPlayingCard)),
+            self.pane_setting_menu(PanelKind::NowPlayingCard),
         )
     }
 

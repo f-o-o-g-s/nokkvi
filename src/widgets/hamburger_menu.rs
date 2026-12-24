@@ -711,6 +711,30 @@ mod tests {
         height: 44.0,
     };
 
+    /// Private mode shows on the trigger, in a navigation and in the player
+    /// bar: the switch is easy to forget.
+    #[tokio::test]
+    async fn private_mode_changes_the_triggers_icon() {
+        use iced::Widget as _;
+
+        use crate::test_helpers::{picture, software_renderer};
+        let mut renderer = software_renderer().await;
+        let _guard = theme::THEME_MODE_LOCK.lock();
+        for player_bar in [false, true] {
+            let mut drawn = |private| {
+                let trigger =
+                    HamburgerMenu::new(|_| (), |_| (), false, false).private_mode(private);
+                let trigger = if player_bar {
+                    trigger.player_bar_style()
+                } else {
+                    trigger
+                };
+                picture(&mut renderer, trigger.boxed(), Size::new(44, 44))
+            };
+            assert!(drawn(true) != drawn(false), "player bar {player_bar}");
+        }
+    }
+
     /// In the player bar there is no room below the button. The menu used to
     /// be pushed up over it, so the click meant to close the menu picked the
     /// row under the pointer (Close to Tray, or Quit on the lower half).

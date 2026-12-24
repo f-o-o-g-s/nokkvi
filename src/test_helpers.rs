@@ -514,6 +514,30 @@ pub(crate) async fn software_renderer() -> iced::Renderer {
         .expect("the software renderer needs no GPU")
 }
 
+/// The picture `element` draws in `size`, as rgba.
+pub(crate) fn picture<M>(
+    renderer: &mut iced::Renderer,
+    mut element: iced::Element<'_, M>,
+    size: iced::Size<u32>,
+) -> Vec<u8> {
+    use iced::advanced::{Layout, Renderer as _, Widget as _, renderer};
+    let room = iced::Size::new(size.width as f32, size.height as f32);
+    let tree = mount(renderer, &mut element, room);
+    renderer.reset(iced::Rectangle::with_size(room));
+    element.draw(
+        &tree,
+        renderer,
+        &iced::Theme::Dark,
+        &renderer::Style {
+            text_color: iced::Color::WHITE,
+        },
+        Layout::new(tree.size),
+        iced::mouse::Cursor::Unavailable,
+        &iced::Rectangle::with_size(room),
+    );
+    renderer::Headless::screenshot(renderer, size, 1.0, iced::Color::BLACK)
+}
+
 /// The size `element` takes in at most `max`.
 pub(crate) fn laid_out<M>(
     renderer: &iced::Renderer,
