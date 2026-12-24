@@ -777,3 +777,98 @@ async fn the_sidebar_counts_the_cells_it_lays_out() {
         }
     }
 }
+
+// ============================================================================
+// A drag past the bar's other cells
+// ============================================================================
+
+/// A tab dragged on over the app menu's button opened its "Menu" tooltip and
+/// lit it: the button is beside the strip, whose own guard covers its tabs.
+/// Each event is handed over as the window's runtime does: what an overlay
+/// claims the pointer from gets no cursor.
+#[tokio::test]
+async fn a_tab_dragged_over_the_app_menu_opens_no_tooltip() {
+    use iced::{
+        Event, Vector,
+        advanced::{
+            Layout, Shell, Widget as _, overlay,
+            shell::{Bus, Waker},
+        },
+        mouse::{self, Button, Cursor, Interaction},
+        window,
+    };
+    static HEADLESS: window::Headless = window::Headless;
+    let renderer = software_renderer().await;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = BarLook::set(NavDisplayMode::TextAndIcons, false, TrackInfoDisplay::Off);
+    let window = Size::new(1000.0, 600.0);
+    let mut bar = nav_bar(home_app().nav_bar_view_data_on(window.width, NavLine::TwoStrips));
+    let size = Size::new(window.width, theme::nav_bar_height());
+    let mut tree = mount(&renderer, &mut bar, size);
+    let laid_out = Layout::new(tree.size);
+    let viewport = Rectangle::with_size(size);
+    let mut bus = Bus::new();
+
+    // Whether a tooltip is open once `event` landed, with what claims the
+    // pointer over the bar.
+    let mut give = |event: Event, at: Point| {
+        let at = Cursor::Available(at);
+        let mut claimed = |tree: &mut Tree| {
+            let shown = bar.overlay(tree, laid_out, &renderer, &viewport, Vector::ZERO, window);
+            let count = shown.len();
+            let claim = overlay::Group::new(shown).mouse_interaction(at, &renderer);
+            (count, claim)
+        };
+        let cursor = match claimed(&mut tree) {
+            (_, Interaction::None) => at,
+            _ => at.levitate(),
+        };
+        let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
+        bar.update(
+            &mut tree, &event, laid_out, cursor, &renderer, &mut shell, &viewport,
+        );
+        let shown = bar.overlay(
+            &mut tree,
+            laid_out,
+            &renderer,
+            &viewport,
+            Vector::ZERO,
+            window,
+        );
+        shown
+            .iter()
+            .filter(|overlay| {
+                overlay.as_overlay().mouse_interaction(at, &renderer) == Interaction::None
+            })
+            .count()
+    };
+    let redraw = || Event::Window(window::Event::RedrawRequested(iced::time::Instant::now()));
+    let moved = |position| Event::Mouse(mouse::Event::CursorMoved { position });
+    let (ship, albums) = (Point::new(12.0, 15.0), Point::new(230.0, 15.0));
+
+    give(moved(ship), ship);
+    assert_eq!(give(redraw(), ship), 1, "at rest the button names itself");
+    give(moved(albums), albums);
+    assert_eq!(give(redraw(), albums), 0);
+    give(
+        Event::Mouse(mouse::Event::ButtonPressed(Button::Left)),
+        albums,
+    );
+    give(moved(Point::new(180.0, 15.0)), Point::new(180.0, 15.0));
+    give(moved(ship), ship);
+    assert_eq!(give(redraw(), ship), 0, "a tooltip under a dragged tab");
+    give(
+        Event::Mouse(mouse::Event::ButtonReleased(Button::Left)),
+        ship,
+    );
+    assert_eq!(
+        give(redraw(), ship),
+        1,
+        "and names itself again after the drop"
+    );
+    let sent: Vec<_> = bus.drain().map(|(message, _)| message).collect();
+    assert!(
+        matches!(sent[..], [NavBarMessage::MoveItem { to: 0, .. }]),
+        "{sent:?}"
+    );
+}

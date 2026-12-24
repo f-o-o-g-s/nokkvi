@@ -12,7 +12,9 @@
 //! from a drag yet: a press and release on one child publishes `on_select`, so
 //! dragging a tab never opens it. A child takes a press only where it shows the
 //! pointer cursor, so the gaps inside a cell stay dead. While a drag is live
-//! the children get no pointer events, so nothing under the moving tab hovers.
+//! the children get no pointer events, so nothing under the moving tab hovers,
+//! and an empty overlay holds the pointer ([`HeldPointer`]), so nothing beside
+//! the strip does either.
 //! Escape (which publishes `on_cancel`), losing the window or losing the touch
 //! drops the child back where it was.
 //!
@@ -549,9 +551,13 @@ where
             // A press while the same pointer holds a child means its release
             // never came: start over.
             (Phase::Press, _) => {
-                if dragging {
+                // The drag's own overlay lifted the cursor off the strip.
+                let cursor = if dragging {
                     shell.request_redraw();
-                }
+                    cursor.land()
+                } else {
+                    cursor
+                };
                 let pressed = if shell.is_event_captured() && !dragging {
                     None
                 } else {
@@ -766,8 +772,10 @@ where
         translation: Vector,
         window: Size,
     ) -> Vec<overlay::Element<'b, Message, Theme, Renderer>> {
-        tree.state.downcast_mut::<State<K>>().translation = translation;
-        overlay::from_children(
+        let state = tree.state.downcast_mut::<State<K>>();
+        state.translation = translation;
+        let dragging = matches!(state.drag, Drag::Dragging { .. });
+        let mut shown = overlay::from_children(
             &mut self.children,
             tree,
             layout,
@@ -775,7 +783,39 @@ where
             viewport,
             translation,
             window,
-        )
+        );
+        if dragging {
+            shown.push(overlay::Element::new(Box::new(HeldPointer)));
+        }
+        shown
+    }
+}
+
+/// A live drag's claim on the pointer: it draws nothing, and iced gives the
+/// widgets under an overlay that shows a cursor of its own no pointer, so
+/// nothing beside the strip lights or opens a tooltip as the child passes
+/// over it. The strip reads the drag from the events.
+struct HeldPointer;
+
+impl<Message, Renderer> overlay::Overlay<Message, Theme, Renderer> for HeldPointer
+where
+    Renderer: iced::advanced::Renderer,
+{
+    fn draw(
+        &self,
+        _renderer: &mut Renderer,
+        _theme: &Theme,
+        _style: &renderer::Style,
+        _cursor: mouse::Cursor,
+    ) {
+    }
+
+    fn mouse_interaction(
+        &self,
+        _cursor: mouse::Cursor,
+        _renderer: &Renderer,
+    ) -> mouse::Interaction {
+        mouse::Interaction::Grabbing
     }
 }
 
@@ -1375,7 +1415,9 @@ mod tests {
         let mut strip = Mounted::new(StripAxis::Horizontal);
         strip.press(430.0);
         strip.move_to(20.0);
-        assert!(strip.press(150.0).redraw);
+        // The drag's own overlay is still up when the press lands.
+        strip.cursor = mouse::Cursor::Available(strip.at(150.0)).levitate();
+        assert!(strip.send(&left(true)).redraw);
         assert_eq!(strip.release(), vec![Out::Select('b')]);
     }
 
