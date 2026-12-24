@@ -239,6 +239,7 @@ async fn a_login_says_what_saved_state_could_not_be_read() {
         username: "me".to_owned(),
         user_id: String::new(),
         unreadable: vec!["Couldn't read the saved queue".to_owned()],
+        config_notice: None,
     }));
 
     assert!(
@@ -250,6 +251,38 @@ async fn a_login_says_what_saved_state_could_not_be_read() {
         "toasts: {:?}",
         app.toast.toasts
     );
+
+    crate::services::navidrome_sse::clear();
+    drop(app);
+    let _ = std::fs::remove_file(&db_path);
+}
+
+/// Every session reads config.toml again and finds the same bad value, so an
+/// account switch brought its toast back: a launch says it once, and says
+/// another one.
+#[tokio::test]
+async fn an_account_switch_repeats_no_word_about_config_toml() {
+    let _guard = sse_slot_guard();
+    let (mut app, db_path) = super::library::test_app_with_shell().await;
+    let mut toasts_of_a_login = |notice: &str| {
+        let shell = app.app_service.take().expect("the shell just built");
+        app.toast.toasts.clear();
+        let _ = app.handle_login_result(Ok(crate::app_message::LoginSuccess {
+            shell,
+            resolved_url: "http://localhost:1".to_owned(),
+            username: "me".to_owned(),
+            user_id: String::new(),
+            unreadable: Vec::new(),
+            config_notice: Some(notice.to_owned()),
+        }));
+        app.toast
+            .toasts
+            .iter()
+            .filter(|t| t.message == notice)
+            .count()
+    };
+    let told = ["bad scope", "bad scope", "bad bars"].map(&mut toasts_of_a_login);
+    assert_eq!(told, [1, 0, 1]);
 
     crate::services::navidrome_sse::clear();
     drop(app);

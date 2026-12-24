@@ -226,6 +226,9 @@ pub struct Nokkvi {
     pub cached_storage: Option<nokkvi_data::services::state_storage::StateStorage>,
     /// The saved accounts and the one in use (`update/accounts.rs`).
     pub accounts: crate::state::AccountsState,
+    /// What this launch last told the user config.toml holds that can't be
+    /// read, so an account switch doesn't say it again.
+    pub told_config_notice: Option<String>,
 
     // -------------------------------------------------------------------------
     // Screen/Navigation State
@@ -599,6 +602,7 @@ impl Default for Nokkvi {
             app_service: None,
             cached_storage,
             accounts,
+            told_config_notice: None,
             sfx_engine: nokkvi_data::audio::SfxEngine::default(),
             screen: Screen::Login,
             current_view: View::Queue,

@@ -227,15 +227,16 @@ async fn finish_login(
     let user_id = shell.auth().user_id().await;
     // After the queue claim above, which can find this session's parked queue
     // unreadable.
-    let mut unreadable = nokkvi_data::services::unreadable::take_notices(shell.storage());
+    let unreadable = nokkvi_data::services::unreadable::take_notices(shell.storage());
     let settings = shell.settings().settings_manager();
-    unreadable.extend(settings.lock().await.take_load_notice());
+    let config_notice = settings.lock().await.take_load_notice();
     Ok(crate::app_message::LoginSuccess {
         shell,
         resolved_url,
         username,
         user_id,
         unreadable,
+        config_notice,
     })
 }
 
@@ -1146,6 +1147,7 @@ impl Nokkvi {
                     username,
                     user_id,
                     unreadable,
+                    config_notice,
                 } = success;
                 // Persist the RESOLVED server URL (the candidate that actually
                 // connected) so config save, SSE registration, and the resume
@@ -1170,6 +1172,14 @@ impl Nokkvi {
 
                 for problem in unreadable {
                     self.toast_error(problem);
+                }
+                // Each session reads config.toml again: a launch says once
+                // what is wrong with it.
+                if let Some(notice) = config_notice
+                    && self.told_config_notice.as_ref() != Some(&notice)
+                {
+                    self.toast_error(notice.clone());
+                    self.told_config_notice = Some(notice);
                 }
 
                 // The session's tokens are already saved, stamped with their

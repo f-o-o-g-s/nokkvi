@@ -1878,6 +1878,7 @@ impl Nokkvi {
             // Set (not cleared) in phase 1 to the live redb handle, which
             // re-login must reuse (exclusive lock).
             cached_storage: _,
+            told_config_notice: _,
             current_view: _,
             pre_settings_view: _,
             editor_return_view: _,

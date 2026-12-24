@@ -99,10 +99,13 @@ pub struct LoginSuccess {
     /// the playlist ownership gate. Empty when unavailable — conservative:
     /// every ownership check then reads "not owned".
     pub user_id: String,
-    /// What couldn't be read, for the user, a sentence each: saved state
-    /// (`nokkvi_data::services::unreadable`) and config.toml values
-    /// (`SettingsManager::take_load_notice`).
+    /// Saved state that couldn't be read, for the user: a sentence each
+    /// (`nokkvi_data::services::unreadable`).
     pub unreadable: Vec<String>,
+    /// The config.toml values that couldn't be
+    /// (`SettingsManager::take_load_notice`). Every session reads the file
+    /// again and brings the sentence again: `Nokkvi::told_config_notice`.
+    pub config_notice: Option<String>,
 }
 
 /// Why a login or resume ended without a session.
