@@ -2985,6 +2985,36 @@ mod visualizer_in_the_card {
         assert!(lists(&app), "off, it is the pane's to set ahead of time");
     }
 
+    /// The big cover's menu steps the visualizer wherever that plays: with it
+    /// on the card or in the bottom band, a layer turned off earlier on this
+    /// cover says nothing about it, and took the modes off the menu.
+    #[test]
+    fn a_cover_steps_the_visualizer_wherever_it_plays() {
+        use nokkvi_data::types::pane_layout::PlayingLayer;
+        let _guard = BarGuard::take();
+        let spec = "col(70, row(60, main, now-playing), now-playing-card)";
+        for (placement, layer, steps) in [
+            (VisualizerPlacement::NowPlayingCard, true, true),
+            (VisualizerPlacement::NowPlayingCard, false, true),
+            (VisualizerPlacement::BottomBand, false, true),
+            (VisualizerPlacement::OverCover, true, true),
+            (VisualizerPlacement::OverCover, false, false),
+        ] {
+            let mut app = placed(spec, false, VisualizationMode::Bars);
+            app.settings.visualizer.bars.placement = placement;
+            *app.visualizer_config.write() = app.settings.visualizer.clone();
+            app.layout
+                .layers
+                .set(PanelKind::NowPlaying, PlayingLayer::Visualizer, layer);
+            assert_eq!(
+                app.pane_menu_settings(PanelKind::NowPlaying)
+                    .contains(&S::VisualizerMode),
+                steps,
+                "{placement:?}, layer {layer}"
+            );
+        }
+    }
+
     /// A pick on the menu moves every mode, whichever is on, so stepping
     /// through them keeps the visualizer in one place. Also when the mode on
     /// is there already and the others are not.

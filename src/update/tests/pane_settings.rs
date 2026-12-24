@@ -632,7 +632,7 @@ fn the_over_the_cover_rows_are_the_panes_own() {
     );
     assert_eq!(app.settings.visualization_mode, VisualizationMode::Scope);
     assert!(app.over_cover_yields(OverCoverHost::NowPlaying));
-    assert!(!app.panel_hosts_visualizer(PanelKind::NowPlaying));
+    assert!(!app.panel_steps_visualizer(PanelKind::NowPlaying));
     assert_eq!(app.settings.pane_layout, "row(50, main, now-playing:cover)");
     assert!(
         !app.pane_menu_settings(PanelKind::NowPlaying)
@@ -984,7 +984,7 @@ fn browsing_art_following_radios_lists_the_visualizer_it_draws() {
     );
     // Off: no surface draws it, and the mode is nobody's to list here.
     set(&mut app, own, PaneSettingValue::Toggle(false));
-    assert!(!app.panel_hosts_visualizer(PanelKind::Artwork));
+    assert!(!app.panel_steps_visualizer(PanelKind::Artwork));
     assert!(app.over_cover_yields(crate::update::layout::OverCoverHost::Radios));
     assert_eq!(
         app.pane_menu_settings(PanelKind::Artwork),

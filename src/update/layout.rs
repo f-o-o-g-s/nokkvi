@@ -2126,16 +2126,13 @@ impl Nokkvi {
         }
     }
 
-    /// Whether `panel` draws the over-cover visualizer itself
-    /// ([`Self::over_cover_host`]): Now Playing on screen beside no
+    /// Whether `panel` would draw the over-cover visualizer itself with the
+    /// cover panels drawing the layers `layers` says
+    /// ([`Self::over_cover_host_with`]): Now Playing on screen beside no
     /// Visualizer panel, or the Browsing Art pane while it shows the playing
     /// song and neither of those is on screen, or while it follows Radios
     /// and the station's panel it draws there hosts it. False for every
     /// other panel.
-    pub(crate) fn panel_hosts_visualizer(&self, panel: PanelKind) -> bool {
-        self.panel_hosts_visualizer_with(panel, self.layout.layers)
-    }
-
     fn panel_hosts_visualizer_with(&self, panel: PanelKind, layers: PanelLayers) -> bool {
         match (panel, self.over_cover_host_with(layers)) {
             (PanelKind::NowPlaying, Some(OverCoverHost::NowPlaying))
@@ -2192,12 +2189,29 @@ impl Nokkvi {
         match layer {
             PlayingLayer::Lyrics => self.panel_hosts_lyrics_with(panel, layers),
             PlayingLayer::Visualizer => {
-                let slots = self.visualizer_slots(&self.visualizer_config.read());
-                slots.card.is_none()
-                    && slots.bottom_band.is_none()
+                self.visualizer_goes_over_covers()
                     && self.panel_hosts_visualizer_with(panel, layers)
             }
         }
+    }
+
+    /// Whether the visualizer's placement leaves it to the cover panels:
+    /// neither the Now Playing card nor the bottom band has it.
+    fn visualizer_goes_over_covers(&self) -> bool {
+        let slots = self.visualizer_slots(&self.visualizer_config.read());
+        slots.card.is_none() && slots.bottom_band.is_none()
+    }
+
+    /// Whether `panel`'s menu steps the visualizer: the cover that draws it,
+    /// or the one that would while it plays in the Now Playing card or the
+    /// bottom band. What this cover's own layer says is about its picture
+    /// alone, so there it takes no modes off the menu.
+    pub(crate) fn panel_steps_visualizer(&self, panel: PanelKind) -> bool {
+        let mut layers = self.layout.layers;
+        if !self.visualizer_goes_over_covers() {
+            layers.set(panel, PlayingLayer::Visualizer, true);
+        }
+        self.panel_hosts_visualizer_with(panel, layers)
     }
 
     /// Whether the Visualizer panel has the visualizer: it is on screen and

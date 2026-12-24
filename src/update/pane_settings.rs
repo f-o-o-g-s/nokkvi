@@ -817,7 +817,7 @@ impl Nokkvi {
         if self.panel_could_host_bar(panel) {
             groups.extend(self.bar_over_cover_groups());
         }
-        if self.panel_hosts_visualizer(panel) {
+        if self.panel_steps_visualizer(panel) {
             groups.push(Choices(S::VisualizerMode));
         }
         groups
