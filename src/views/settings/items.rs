@@ -499,6 +499,25 @@ mod tests {
         }
     }
 
+    /// Reset to Default on a Theme row gives what a new install has.
+    #[test]
+    fn theme_rows_reset_to_the_shipped_values() {
+        let shipped = nokkvi_data::services::settings_tables::shipped_live_settings();
+        let entries = build_theme_items(
+            &nokkvi_data::types::theme_file::ThemeFile::default(),
+            shipped.rounded_mode,
+            shipped.opacity_gradient,
+            shipped.dynamic_accent,
+            shipped.dynamic_visualizer,
+            false,
+        );
+        for entry in &entries {
+            if let SettingsEntry::Item(item) = entry {
+                assert_eq!(item.default.display(), item.value.display(), "{}", item.key);
+            }
+        }
+    }
+
     #[test]
     fn theme_items_structure() {
         let theme = nokkvi_data::types::theme_file::ThemeFile::default();
