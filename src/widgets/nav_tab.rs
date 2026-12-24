@@ -16,7 +16,7 @@ use iced::{
         widget::{Operation, Tree},
     },
     border::Radius,
-    widget::{Container, container},
+    widget::{Container, container, tooltip},
 };
 
 use crate::theme;
@@ -143,6 +143,24 @@ impl TabPlace {
         match self {
             Self::TopBar { .. } | Self::Sidebar { .. } => theme::ui_radius_pill(),
             Self::PaneRow | Self::PaneList | Self::PaneTabs => theme::ui_radius_sm(),
+        }
+    }
+
+    /// The side of a cell its tooltip hangs on: over the content, clear of the
+    /// cells beside it.
+    pub(crate) const fn tip(self) -> tooltip::Position {
+        match self {
+            Self::TopBar { at_bottom: true } => tooltip::Position::Top,
+            Self::TopBar { at_bottom: false } | Self::PaneRow | Self::PaneTabs => {
+                tooltip::Position::Bottom
+            }
+            Self::Sidebar {
+                content_on_left: true,
+            } => tooltip::Position::Left,
+            Self::Sidebar {
+                content_on_left: false,
+            }
+            | Self::PaneList => tooltip::Position::Right,
         }
     }
 

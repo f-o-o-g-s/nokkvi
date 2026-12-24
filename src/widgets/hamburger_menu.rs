@@ -1,7 +1,7 @@
 //! Hamburger Menu Widget
 //!
-//! A custom widget that renders a hamburger (☰) icon button in the nav bar.
-//! When clicked, it opens a dropdown menu overlay with settings toggles.
+//! The application menu's button, which wears the app's longship
+//! (`app_logo`), and the menu it opens as an overlay.
 //!
 //! Controlled by the parent: `is_open` and `on_open_change` are passed in, so
 //! a single root-level `Option<OpenMenu>` enforces mutual exclusion with the
@@ -22,6 +22,7 @@ use iced::{
 use crate::{
     theme,
     widgets::{
+        app_logo,
         menu_constants::{
             MENU_HAMBURGER_WIDTH as MENU_WIDTH, MENU_ITEM_HEIGHT, MENU_PADDING,
             MENU_SEPARATOR_HEIGHT, MENU_SEPARATOR_ROW_HEIGHT, MENU_SEPARATOR_VPAD, MENU_SHADOW,
@@ -86,13 +87,15 @@ impl MenuAction {
 // HamburgerMenu Widget
 // ============================================================================
 
-/// Custom hamburger menu widget with overlay dropdown.
+/// What the button wears in place of the longship while private mode is on.
+pub(crate) const PRIVATE_MODE_ICON: &str = "assets/icons/hat-glasses.svg";
+
+/// The application menu's button with its overlay dropdown.
 ///
 /// Open/closed is owned by the parent (controlled component): the parent
 /// passes `is_open` derived from `Nokkvi.open_menu`, and receives open/close
 /// requests through `on_open_change(bool)`.
 pub(crate) struct HamburgerMenu<Message> {
-    icon_handle: Handle,
     /// Called with the selected menu action
     on_action: Box<dyn Fn(MenuAction) -> Message>,
     /// Emitted with `true` to request open, `false` to request close.
@@ -113,8 +116,6 @@ pub(crate) struct HamburgerMenu<Message> {
     button_width: f32,
     /// Icon button chassis height
     button_height: f32,
-    /// Icon size within the button
-    icon_size: f32,
     /// When true, use 3D player bar button styling
     player_bar_style: bool,
     /// Whether the button is one of a navigation bar's ([`Self::on_nav`]).
@@ -128,11 +129,7 @@ impl<Message: Clone> HamburgerMenu<Message> {
         is_open: bool,
         is_light_mode: bool,
     ) -> Self {
-        let svg_content = crate::embedded_svg::get_svg("assets/icons/menu.svg");
-        let icon_handle = Handle::from_memory(svg_content.as_bytes());
-
         Self {
-            icon_handle,
             on_action: Box::new(on_action),
             on_open_change: Box::new(on_open_change),
             is_open,
@@ -142,7 +139,6 @@ impl<Message: Clone> HamburgerMenu<Message> {
             bare: false,
             button_width: 28.0,
             button_height: 28.0,
-            icon_size: 18.0,
             player_bar_style: false,
             on_nav: false,
         }
@@ -186,21 +182,16 @@ impl<Message: Clone> HamburgerMenu<Message> {
     /// player keeps the menu for it, `mini_modes_row`).
     pub(crate) fn private_mode(mut self, on: bool) -> Self {
         self.private_mode = on;
-        if on {
-            let svg = crate::embedded_svg::get_svg("assets/icons/hat-glasses.svg");
-            self.icon_handle = Handle::from_memory(svg.as_bytes());
-        }
         self
     }
 
-    /// Use player-bar button chassis (44 × 44 button, 20 px icon, `ui_radius_sm()`
+    /// Use player-bar button chassis (44 × 44 button, `ui_radius_sm()`
     /// in rounded mode). Same flat chrome as the nav-bar use; only the
     /// size and corner radius differ.
     pub(crate) fn player_bar_style(mut self) -> Self {
         self.player_bar_style = true;
         self.button_width = 44.0;
         self.button_height = 44.0;
-        self.icon_size = 20.0;
         self
     }
 }
@@ -268,17 +259,16 @@ impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for Hambur
         let bounds = layout.bounds();
 
         // On a nav the button has the tabs' own two looks. Elsewhere: idle =
-        // `bg0_hard()` chrome with a `fg0()` icon, open = the accent. Hover
-        // comes from `HoverOverlay` at the call site so this widget only
-        // renders open-vs-idle.
+        // `bg0_hard()` chrome, open = the accent. Hover comes from
+        // `HoverOverlay` at the call site so this widget only renders
+        // open-vs-idle. The hat is drawn in `hat_color`, the longship in its
+        // own colours.
         let cell = tab_look(TabState::open(self.is_open));
-        let (bg_color, icon_color) = match (self.is_open, self.on_nav, self.private_mode) {
-            (true, false, _) => (theme::accent_fill(), theme::on_accent_fill()),
+        let (bg_color, hat_color) = match (self.is_open, self.on_nav) {
+            (true, false) => (theme::accent_fill(), theme::on_accent_fill()),
             // Private mode keeps its accent on the raised ground.
-            (true, true, true) => (cell.fill, theme::selection_ring_on(cell.fill)),
-            (_, true, false) => (cell.fill, cell.ink),
-            (false, _, true) => (theme::bg0_hard(), theme::accent_bright()),
-            (false, false, false) => (theme::bg0_hard(), theme::fg0()),
+            (true, true) => (cell.fill, theme::selection_ring_on(cell.fill)),
+            (false, _) => (theme::bg0_hard(), theme::accent_bright()),
         };
 
         // Corner radius: pill in nav-bar use (matches `.nk-nav-btn`
@@ -304,20 +294,26 @@ impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for Hambur
             bg_color,
         );
 
-        // Draw centered SVG icon (shared across nav-bar and player-bar use)
-        let icon_x = bounds.center_x() - self.icon_size / 2.0;
-        let icon_y = bounds.center_y() - self.icon_size / 2.0;
+        // The centred icon: private mode's hat, or the longship.
+        let (handle, color, size) = if self.private_mode {
+            let hat = crate::embedded_svg::get_svg(PRIVATE_MODE_ICON);
+            let size = if self.player_bar_style { 20.0 } else { 18.0 };
+            (Handle::from_memory(hat.as_bytes()), Some(hat_color), size)
+        } else {
+            let size = app_logo::size_in(bounds.width.min(bounds.height));
+            (app_logo::handle(), None, size)
+        };
         let icon_bounds = Rectangle {
-            x: icon_x,
-            y: icon_y,
-            width: self.icon_size,
-            height: self.icon_size,
+            x: bounds.center_x() - size / 2.0,
+            y: bounds.center_y() - size / 2.0,
+            width: size,
+            height: size,
         };
 
         renderer.draw_svg(
             SvgData {
-                handle: self.icon_handle.clone(),
-                color: Some(icon_color),
+                handle,
+                color,
                 rotation: Radians(0.0),
                 opacity: 1.0,
             },
@@ -373,7 +369,7 @@ impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for Hambur
 // Menu Overlay
 // ============================================================================
 
-/// Menu overlay that appears below the hamburger icon
+/// The open menu, below its button.
 struct MenuOverlay<'a, Message> {
     /// The visible menu, in window coordinates.
     bounds: Rectangle,

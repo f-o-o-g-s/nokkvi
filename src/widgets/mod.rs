@@ -70,6 +70,7 @@ pub(crate) mod visualizer;
 // UI widgets (from old ui/)
 pub(crate) mod about_modal;
 pub(crate) mod account_picker;
+pub(crate) mod app_logo;
 pub(crate) mod checkbox_dropdown;
 pub(crate) mod checkbox_glyph;
 pub(crate) mod context_menu;

@@ -382,26 +382,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
 
     let hamburger_inner: Element<'static, NavBarMessage> = super::hover_overlay::HoverOverlay::new(
         crate::widgets::hamburger_menu::HamburgerMenu::new(
-            |action| match action {
-                crate::widgets::hamburger_menu::MenuAction::ToggleLightMode => {
-                    NavBarMessage::ToggleLightMode
-                }
-                crate::widgets::hamburger_menu::MenuAction::SwitchAccount => {
-                    NavBarMessage::SwitchAccount
-                }
-                crate::widgets::hamburger_menu::MenuAction::TogglePrivateMode => {
-                    NavBarMessage::TogglePrivateMode
-                }
-                crate::widgets::hamburger_menu::MenuAction::OpenSettings => {
-                    NavBarMessage::OpenSettings
-                }
-                crate::widgets::hamburger_menu::MenuAction::EditLayout => NavBarMessage::EditLayout,
-                crate::widgets::hamburger_menu::MenuAction::About => NavBarMessage::About,
-                crate::widgets::hamburger_menu::MenuAction::CloseToTray => {
-                    NavBarMessage::CloseToTray
-                }
-                crate::widgets::hamburger_menu::MenuAction::Quit => NavBarMessage::Quit,
-            },
+            NavBarMessage::from_menu_action,
             |open| {
                 NavBarMessage::SetOpenMenu(open.then_some(crate::app_message::OpenMenu::Hamburger))
             },
@@ -502,6 +483,9 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     // cluster at the top (the app menu outermost), or in a fixed group
     // after the tabs, which push it to the bottom (the app menu outermost
     // there too).
+    let menu_open = data.hamburger_open || data.button_menu.is_some();
+    let hamburger =
+        super::menu_chrome::tooltip_unless_open(hamburger, "Menu", place.tip(), menu_open);
     let hamburger = super::nav_bar::button_with_menu(
         super::nav_bar::NavButton::Menu,
         hamburger,

@@ -240,7 +240,7 @@ pub(crate) fn boat_overlay<'a, M: 'a>(
     //   the sprite (`boat_h*(1 - sink)`) hangs below in pixel coords
     //   (in air, away from center). The SVG itself is baked with a
     //   `scale(1, -1)` around the viewBox center via
-    //   `themed_boat_svg(..., vertical_flip = true)` so the hull
+    //   `themed_boat_svg_painted(..., vertical_flip = true)` so the hull
     //   visually points down, matching the surf-the-lower-wave
     //   intuition.
     let target_y = if render_inverted {

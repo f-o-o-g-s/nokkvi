@@ -1,7 +1,7 @@
 //! Navigation Bar Component
 //!
 //! Waybar-style flat navigation bar with three sections:
-//! - Left: Hamburger menu, library-filter trigger, navigation tabs (Queue, Albums, etc.) - flat, no 3D effect
+//! - Left: the app menu, library-filter trigger, navigation tabs (Queue, Albums, etc.) - flat, no 3D effect
 //! - Center: Track info text
 //! - Right: Audio format info
 
@@ -745,6 +745,10 @@ pub(crate) const NAV_TABS: &[(&str, &str, NavView)] = &[
     ),
 ];
 
+/// Harbour's label and icon, wherever an icon stands for the view. (The
+/// anchor is Trawl's, the longship the app menu's.)
+pub(crate) const HARBOUR_TAB: (&str, &str) = ("Harbour", "assets/icons/house.svg");
+
 /// Build a colored SVG icon widget at the given size.
 ///
 /// Shared helper to eliminate repeated boilerplate across nav bars.
@@ -960,48 +964,7 @@ fn tab_content<'a>(
     }
 }
 
-/// The pinned longship nav button's themed SVG handle, cached and rebuilt only
-/// when the active theme changes (the mark recolors per theme). Keyed on
-/// `theme::theme_generation()` so a theme flip re-rasterizes it exactly once —
-/// rebuilding every frame would churn the handle id and force a re-raster each
-/// render. `themed_boat_svg(0, false, false)` = the upright, theme-following
-/// longship (no tilt/mirror, which are for the animated sprite).
-pub(crate) fn harbour_icon_handle() -> iced::widget::svg::Handle {
-    use std::cell::RefCell;
-    thread_local! {
-        static CACHE: RefCell<Option<(u64, iced::widget::svg::Handle)>> =
-            const { RefCell::new(None) };
-    }
-    let build = || {
-        iced::widget::svg::Handle::from_memory(
-            crate::embedded_svg::themed_boat_svg(0.0, false, false).into_bytes(),
-        )
-    };
-    let generation = theme::theme_generation();
-    CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.as_ref().map(|(g, _)| *g) != Some(generation) {
-            *cache = Some((generation, build()));
-        }
-        cache
-            .as_ref()
-            .map_or_else(build, |(_, handle)| handle.clone())
-    })
-}
-
-/// The themed longship, `size` square, on a cell in `state`. Highlighted, the
-/// boat is drawn as one silhouette in the chip's ink, as the tabs' labels are:
-/// on the `fg0` chip its own `fg0` body would vanish (the dark outline is a
-/// fraction of a pixel at this size).
-fn harbour_glyph(size: f32, state: TabState) -> iced::widget::Svg<'static> {
-    let silhouette = matches!(state, TabState::Highlighted { .. }).then(|| tab_look(state).ink);
-    iced::widget::svg(harbour_icon_handle())
-        .width(Length::Fixed(size))
-        .height(Length::Fixed(size))
-        .style(move |_, _| iced::widget::svg::Style { color: silhouette })
-}
-
-/// The pinned Harbour button (the themed longship) shared by both nav layouts.
+/// The Harbour button shared by both nav layouts.
 /// `cell` is the square size; the icon is inset within it. It looks as a tab
 /// in the same `state` does; `place` is the bar it is on.
 pub(crate) fn harbour_nav_button(
@@ -1009,8 +972,8 @@ pub(crate) fn harbour_nav_button(
     place: TabPlace,
     cell: f32,
 ) -> Element<'static, NavBarMessage> {
-    let icon_px = cell * 0.62;
-    let inner = container(harbour_glyph(icon_px, state))
+    let icon_px = TAB_ICON_SIZE;
+    let inner = container(colored_icon(HARBOUR_TAB.1, icon_px, tab_look(state).ink))
         .width(Length::Fixed(cell))
         .height(Length::Fixed(cell))
         .align_x(Alignment::Center)
@@ -1397,9 +1360,13 @@ const SETTINGS_TAB: (&str, &str) = ("Settings", "assets/icons/settings.svg");
 /// The playlist editor's.
 const EDITING_TAB: (&str, &str) = ("Editing", "assets/icons/pencil.svg");
 
-/// The application menu's button (the hamburger) under its right-click menu,
+/// The application menu's button (the longship) under its right-click menu,
 /// `cell` in size.
-fn app_menu_button(data: &NavBarViewData, cell: iced::Size) -> Element<'static, NavBarMessage> {
+fn app_menu_button(
+    data: &NavBarViewData,
+    cell: iced::Size,
+    place: TabPlace,
+) -> Element<'static, NavBarMessage> {
     let hamburger = super::hover_overlay::HoverOverlay::new(
         HamburgerMenu::new(
             NavBarMessage::from_menu_action,
@@ -1416,6 +1383,9 @@ fn app_menu_button(data: &NavBarViewData, cell: iced::Size) -> Element<'static, 
     )
     .border_radius(theme::ui_radius_pill())
     .boxed();
+    let menu_open = data.hamburger_open || data.button_menu.is_some();
+    let hamburger =
+        super::menu_chrome::tooltip_unless_open(hamburger, "Menu", place.tip(), menu_open);
     button_with_menu(NavButton::Menu, hamburger, data.button_menu)
 }
 
@@ -1743,8 +1713,7 @@ fn view_button_width(cells: TabCells) -> f32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ViewButtonFace {
     label: &'static str,
-    /// `None` is Harbour's, the themed longship.
-    icon: Option<&'static str>,
+    icon: &'static str,
     state: TabState,
 }
 
@@ -1752,20 +1721,12 @@ impl ViewButtonFace {
     fn of(item: NavItem, state: TabState) -> Self {
         match item {
             NavItem::Tab(view) => Self::named(view.tab(), state),
-            NavItem::Harbour | NavItem::Libraries => Self {
-                label: NavItem::Harbour.label(),
-                icon: None,
-                state,
-            },
+            NavItem::Harbour | NavItem::Libraries => Self::named(HARBOUR_TAB, state),
         }
     }
 
     fn named((label, icon): (&'static str, &'static str), state: TabState) -> Self {
-        Self {
-            label,
-            icon: Some(icon),
-            state,
-        }
+        Self { label, icon, state }
     }
 }
 
@@ -1870,10 +1831,7 @@ fn view_button(
         NavDisplayMode::TextOnly => (false, true),
         NavDisplayMode::TextAndIcons => (true, true),
     };
-    let glyph = shows_icon.then(|| match icon {
-        Some(path) => colored_icon(path, TAB_ICON_SIZE, ink).boxed(),
-        None => harbour_glyph(TAB_ICON_SIZE, state).boxed(),
-    });
+    let glyph = shows_icon.then(|| colored_icon(icon, TAB_ICON_SIZE, ink).boxed());
     let name = shows_name.then(|| {
         text(label.to_uppercase())
             .size(cells.text_size)
@@ -2194,7 +2152,7 @@ impl NavLineParts {
         // The library picker is one of the tools here, in their sizes.
         let room = ToolbarRoom::line(0.0, cell);
 
-        let menu = app_menu_button(data, iced::Size::new(cell, cell));
+        let menu = app_menu_button(data, iced::Size::new(cell, cell), cells.place);
         let harbour = harbour_button(data, buttons.harbour, cells.place, cell);
         let (start_menu, end_menu) = if data.menu_at_end {
             (None, Some(menu))
@@ -2475,7 +2433,11 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
     } else {
         theme::nav_bar_height() - 1.0
     };
-    let hamburger = app_menu_button(&data, iced::Size::new(NAV_PILL_HEIGHT, cluster_pill_h));
+    let hamburger = app_menu_button(
+        &data,
+        iced::Size::new(NAV_PILL_HEIGHT, cluster_pill_h),
+        place,
+    );
 
     // Library-filter trigger: at the LEFT edge of the top nav, BEFORE the
     // first tab, so it's always visible regardless of nav-bar contents on

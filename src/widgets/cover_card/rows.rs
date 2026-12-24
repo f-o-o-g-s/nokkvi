@@ -123,16 +123,21 @@ fn song_lines(bar: &PlayerBarViewData, compact: bool) -> (String, String) {
     }
 }
 
+/// A menu trigger's icon in `color`, or in the accent pill's ink while its
+/// menu is open.
+fn menu_glyph(icon: &'static str, color: Color, open: bool) -> Element<'static, PlayerBarMessage> {
+    let color = if open { theme::on_accent_fill() } else { color };
+    svg_icon(icon, SMALL_ICON, color).boxed()
+}
+
 /// A menu trigger's face: the glyph, on an accent pill while its menu is
 /// open (the card's on state), `size` big.
 fn menu_face(
-    icon: &'static str,
+    glyph: Element<'static, PlayerBarMessage>,
     size: Size,
-    color: Color,
     open: bool,
 ) -> Element<'static, PlayerBarMessage> {
-    let color = if open { theme::on_accent_fill() } else { color };
-    container(svg_icon(icon, SMALL_ICON, color))
+    container(glyph)
         .center_x(Length::Fixed(size.width))
         .center_y(Length::Fixed(size.height))
         .style(move |_: &Theme| container::Style {
@@ -186,22 +191,30 @@ fn modes_menu(
     .bare(size)
     .prefer_below(below);
     menu_button(
-        menu_face("assets/icons/ellipsis-vertical.svg", size, ink.small, open),
+        menu_face(
+            menu_glyph("assets/icons/ellipsis-vertical.svg", ink.small, open),
+            size,
+            open,
+        ),
         trigger.boxed(),
         size,
     )
 }
 
 /// The app menu's button (`OpenMenu::Hamburger`), as the player bar draws
-/// it where no navigation does: its glyph, or private mode's in the accent.
-fn app_menu_button(bar: &PlayerBarViewData, ink: Ink) -> Element<'static, PlayerBarMessage> {
-    use crate::widgets::hamburger_menu::HamburgerMenu;
+/// it where no navigation does: the longship, or private mode's hat in the
+/// accent.
+fn app_menu_button(bar: &PlayerBarViewData) -> Element<'static, PlayerBarMessage> {
+    use crate::widgets::{
+        app_logo,
+        hamburger_menu::{HamburgerMenu, PRIVATE_MODE_ICON},
+    };
     let size = Size::new(SMALL_BUTTON, SMALL_BUTTON);
     let open = bar.hamburger_open;
-    let (icon, color) = if bar.private_mode {
-        ("assets/icons/hat-glasses.svg", theme::accent())
+    let glyph = if bar.private_mode {
+        menu_glyph(PRIVATE_MODE_ICON, theme::accent(), open)
     } else {
-        ("assets/icons/menu.svg", ink.small)
+        app_logo::app_logo(app_logo::size_in(SMALL_BUTTON)).boxed()
     };
     let trigger = HamburgerMenu::new(
         widgets::player_bar::app_menu_message,
@@ -213,7 +226,13 @@ fn app_menu_button(bar: &PlayerBarViewData, ink: Ink) -> Element<'static, Player
     .private_mode(bar.private_mode)
     .bare()
     .chassis(size.width, size.height);
-    menu_button(menu_face(icon, size, color, open), trigger.boxed(), size)
+    let button = menu_button(menu_face(glyph, size, open), trigger.boxed(), size);
+    widgets::menu_chrome::tooltip_unless_open(
+        button,
+        "Menu",
+        iced::widget::tooltip::Position::Top,
+        open,
+    )
 }
 
 /// The playing song's stars, the heart's size and on its line: as tall as
@@ -304,7 +323,7 @@ pub(super) fn song_row(
         .map(|song| song_stars(song, m, ink));
     // Where the bar would carry the app menu (no navigation draws it), the
     // card carries it in the bar's place, or it is out of reach.
-    let app_menu = bar.layout.app_menu.then(|| app_menu_button(bar, ink));
+    let app_menu = bar.layout.app_menu.then(|| app_menu_button(bar));
     iced::widget::Row::<Element<'static, PlayerBarMessage>>::new()
         .push(lines)
         .extend(stars)

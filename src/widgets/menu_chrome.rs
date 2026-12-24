@@ -51,6 +51,21 @@ pub(crate) fn menu_tooltip<'a, Message: 'a>(
     }
 }
 
+/// A navigation button's or tab's tooltip ([`tooltip_on`]), left out
+/// wherever it hangs while a menu of the button's own is open (`menu_open`).
+pub(crate) fn tooltip_unless_open<'a, Message: 'a>(
+    button: Element<'a, Message>,
+    label: impl text::IntoFragment<'a>,
+    position: tooltip::Position,
+    menu_open: bool,
+) -> Element<'a, Message> {
+    if menu_open {
+        button
+    } else {
+        tooltip_on(button, label, position)
+    }
+}
+
 /// Whether a menu button's tooltip shows: not while its menu is open under a
 /// tooltip that hangs below the button. Every menu hangs from its button's
 /// lower edge, so it would cover the tooltip (on the line the toolbar shares

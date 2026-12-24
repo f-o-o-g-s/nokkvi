@@ -91,7 +91,7 @@ const fn panel_icon(kind: PanelKind) -> &'static str {
         PanelKind::View(PaneView::Genres) => "assets/icons/tags.svg",
         PanelKind::View(PaneView::Playlists) => "assets/icons/list-video.svg",
         PanelKind::View(PaneView::Radios) => "assets/icons/radio-tower.svg",
-        PanelKind::View(PaneView::Harbour) => "assets/icons/anchor.svg",
+        PanelKind::View(PaneView::Harbour) => crate::widgets::nav_bar::HARBOUR_TAB.1,
         PanelKind::NowPlaying => "assets/icons/circle-play.svg",
         PanelKind::Visualizer => "assets/icons/audio-lines.svg",
         PanelKind::Lyrics => "assets/icons/captions.svg",
@@ -748,7 +748,7 @@ impl Nokkvi {
     /// playlist editor.
     pub(crate) fn navigation_pane_items(&self) -> Vec<crate::widgets::nav_pane::NavPaneItem> {
         use crate::widgets::{
-            nav_bar::{NavButton, NavFocus, harbour_icon_handle},
+            nav_bar::{HARBOUR_TAB, NavButton, NavFocus},
             nav_pane::{NavPaneIcon, NavPaneItem, NavPaneTarget},
         };
         let lit = |view: View| self.current_view == view && self.keyboard_has_list();
@@ -768,8 +768,8 @@ impl Nokkvi {
                     }
                     NavFocus::Harbour => (
                         NavPaneTarget::Button(NavButton::Harbour),
-                        "Harbour",
-                        NavPaneIcon::Handle(harbour_icon_handle()),
+                        HARBOUR_TAB.0,
+                        NavPaneIcon::Path(HARBOUR_TAB.1),
                         View::Harbour,
                     ),
                 };
@@ -804,8 +804,8 @@ impl Nokkvi {
         use crate::{
             app_message::OpenMenu,
             widgets::{
-                hamburger_menu::HamburgerMenu,
-                nav_pane::{NavPaneMenu, NavPaneMenus, nav_pane},
+                hamburger_menu::{HamburgerMenu, PRIVATE_MODE_ICON},
+                nav_pane::{NavPaneIcon, NavPaneMenu, NavPaneMenus, NavPaneSide, nav_pane},
             },
         };
         let items = self.navigation_pane_items();
@@ -820,9 +820,9 @@ impl Nokkvi {
         let menu = NavPaneMenu {
             // Private mode shows in the menu's icon, as on the bars.
             icon: if private {
-                "assets/icons/hat-glasses.svg"
+                NavPaneIcon::Path(PRIVATE_MODE_ICON)
             } else {
-                "assets/icons/menu.svg"
+                NavPaneIcon::Logo
             },
             open,
             at_end: self.settings.nav_menu_at_end,
@@ -838,6 +838,16 @@ impl Nokkvi {
             },
             on_entry: |entry| crate::app_view::map_nav_bar_message(entry.message()),
         };
+        let side =
+            self.layout
+                .pane_of(PanelKind::Navigation)
+                .map_or_else(NavPaneSide::default, |pane| {
+                    let at = self.pane_body_rect(pane).center();
+                    NavPaneSide {
+                        right: at.x > self.window.width / 2.0,
+                        lower: at.y > self.window.height / 2.0,
+                    }
+                });
         iced::widget::responsive(move |size| {
             // The press target and the menu's anchor, over the item's face.
             let trigger = move |width: f32, height: f32| -> Element<'_, Message> {
@@ -865,6 +875,7 @@ impl Nokkvi {
                 size.width,
                 size.height,
                 mode,
+                side,
             )
         })
         .boxed()

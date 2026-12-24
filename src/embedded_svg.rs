@@ -102,6 +102,7 @@ const NAME_MAP: &[(&str, &str)] = &[
     ("hat-glasses", "assets/icons-phosphor/detective-regular.svg"),
     ("heart", "assets/icons-phosphor/heart-regular.svg"),
     ("heart-filled", "assets/icons-phosphor/heart-fill.svg"),
+    ("house", "assets/icons-phosphor/house-regular.svg"),
     ("image", "assets/icons-phosphor/image-regular.svg"),
     ("infinity", "assets/icons-phosphor/infinity-regular.svg"),
     ("info", "assets/icons-phosphor/info-regular.svg"),
@@ -133,7 +134,6 @@ const NAME_MAP: &[(&str, &str)] = &[
         "maximize-2",
         "assets/icons-phosphor/arrows-out-simple-regular.svg",
     ),
-    ("menu", "assets/icons-phosphor/list-regular.svg"),
     ("mic", "assets/icons-phosphor/microphone-regular.svg"),
     (
         "minimize-2",
@@ -292,7 +292,7 @@ const LOGO_SVG: &str = include_str!("../assets/nokkvi_logo.svg");
 const LOGO_TOKEN_BODY: &str = "#e7eceb"; // sail + hull (off-white)
 const LOGO_TOKEN_SHIELDS: &str = "#6d9a94"; // 3 shield blocks (teal)
 const LOGO_TOKEN_WOOD: &str = "#cba576"; // mast + yard (tan)
-const LOGO_TOKEN_OUTLINE: &str = "#111817"; // group stroke (near-black)
+pub(crate) const LOGO_TOKEN_OUTLINE: &str = "#111817"; // group stroke (near-black)
 
 /// The master's `viewBox` as `[min_x, min_y, width, height]`. Every piece of
 /// boat geometry (rotation pivot, mirror/flip translations, padding) is derived
@@ -313,7 +313,7 @@ const MOON_FACE_SVG: &str = include_str!("../assets/moon_face.svg");
 /// doodads all key on the mode-stable dark visualizer palette — the face
 /// fill takes the lightest PEAK color (`theme::brightest_peak_color`, the
 /// scene's starlight, so the moon shares the stars' light) and the line work takes the border ink, exactly the color
-/// `themed_boat_svg` strokes the hull with. Handle caching lives on
+/// `themed_boat_svg_painted` strokes the hull with. Handle caching lives on
 /// `BoatState` beside the boat and anchor handles, sharing their
 /// theme-generation invalidation.
 pub(crate) fn themed_moon_face_svg() -> String {
@@ -429,7 +429,7 @@ fn color_to_hex(c: Color) -> String {
 ///
 /// The near-black group outline (`LOGO_TOKEN_OUTLINE`) is deliberately left
 /// fixed so the mark keeps its shape definition on any background. The boat
-/// overlay overrides that stroke separately in `themed_boat_svg()`.
+/// overlay overrides that stroke separately in `themed_boat_svg_painted()`.
 pub(crate) fn themed_logo_svg() -> String {
     use crate::theme;
 
@@ -566,6 +566,17 @@ fn strip_stroke_width_attrs(svg: &str) -> String {
     out
 }
 
+/// How the boat sprite is painted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum BoatPaint {
+    /// The themed logo colours with an ink outline (Lines, the day scene).
+    #[default]
+    Plain,
+    /// The night Trawl scene's: the logo by moonlight (see
+    /// [`lit_logo_svg`]).
+    Lit,
+}
+
 /// Return the themed logo SVG reshaped for the boat overlay: a uniform
 /// theme-matched outline, plus an optional tilt rotation, horizontal mirror,
 /// and vertical flip — all baked into the SVG so resvg rasterizes the
@@ -601,22 +612,6 @@ fn strip_stroke_width_attrs(svg: &str) -> String {
 /// aliasing a rotated bitmap shows at small sizes. Theme changes are picked up
 /// automatically via `BoatState::clear_if_theme_changed`, which keys on
 /// `theme_generation()`.
-pub(crate) fn themed_boat_svg(angle_radians: f32, mirrored: bool, vertical_flip: bool) -> String {
-    themed_boat_svg_painted(angle_radians, mirrored, vertical_flip, BoatPaint::Plain)
-}
-
-/// How the boat sprite is painted.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum BoatPaint {
-    /// The themed logo colours with an ink outline (Lines, the day scene).
-    #[default]
-    Plain,
-    /// The night Trawl scene's: the logo by moonlight (see
-    /// [`lit_logo_svg`]).
-    Lit,
-}
-
-/// [`themed_boat_svg`] with an explicit [`BoatPaint`].
 pub(crate) fn themed_boat_svg_painted(
     angle_radians: f32,
     mirrored: bool,
@@ -939,6 +934,11 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+
+    /// The boat in the logo's own colours.
+    fn themed_boat_svg(angle_radians: f32, mirrored: bool, vertical_flip: bool) -> String {
+        themed_boat_svg_painted(angle_radians, mirrored, vertical_flip, BoatPaint::Plain)
+    }
 
     /// Recursively collect all `.rs` files under a directory, skipping
     /// `embedded_svg.rs` (which contains the generated KNOWN_PATHS itself).
@@ -1461,7 +1461,7 @@ mod tests {
     }
 
     /// The Lucide anchor SVG must carry the **dark** visualizer border color
-    /// and opacity as its STROKE. Same accessor as `themed_boat_svg`, so the
+    /// and opacity as its STROKE. Same accessor as `themed_boat_svg_painted`, so the
     /// boat and its anchor stay mode-stable together. Pins the Lucide set
     /// (Phosphor is the default and fills instead of strokes).
     #[test]

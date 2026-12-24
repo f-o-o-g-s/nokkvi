@@ -2036,10 +2036,13 @@ pub(crate) fn player_bar<'a>(
         .close_to_tray(data.show_close_to_tray)
         .private_mode(data.private_mode)
         .player_bar_style();
-        mode_toggles_row = mode_toggles_row.push(Element::from(
+        mode_toggles_row = mode_toggles_row.push(crate::widgets::menu_chrome::tooltip_unless_open(
             HoverOverlay::new(hamburger)
                 .border_radius(theme::ui_radius_sm_player())
                 .boxed(),
+            "Menu",
+            tooltip::Position::Top,
+            hamburger_open,
         ));
     }
 

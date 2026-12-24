@@ -13,18 +13,20 @@
 
 use iced::{
     Alignment, Element, Length, Widget as _,
-    widget::{Column, Row, Space, container, mouse_area, row, scrollable, svg, text},
+    widget::{Column, Row, Space, container, mouse_area, row, scrollable, text, tooltip},
 };
 use nokkvi_data::types::player_settings::{NavDisplayMode, ScrollbarVisibility};
 
 use crate::{
-    embedded_svg, theme,
+    theme,
     widgets::{
         NavView,
+        app_logo::app_logo,
         context_menu::context_menu,
         drag_strip::{DragStrip, StripAxis},
         hover_overlay::HoverOverlay,
-        nav_bar::{NavButton, NavFocus, NavMenuEntry},
+        menu_chrome::tooltip_unless_open,
+        nav_bar::{NavButton, NavFocus, NavMenuEntry, colored_icon},
         nav_tab::{TabPlace, TabState, tab_face, tab_look},
         text_measure::{TextFace, text_width},
     },
@@ -237,12 +239,12 @@ fn list_indent(item: f32) -> f32 {
 }
 
 /// What an item's icon is drawn from.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NavPaneIcon {
     /// An embedded icon, tinted with the item's ink.
     Path(&'static str),
-    /// A ready handle that carries its own colours (the Harbour longship).
-    Handle(svg::Handle),
+    /// The app's longship in its own colours (the app menu's item).
+    Logo,
 }
 
 /// What an item of a Navigation pane is: a tab, or one of the two buttons
@@ -332,12 +334,37 @@ pub(crate) struct NavPaneItem {
 pub(crate) struct NavPaneMenu {
     /// The icon the item shows where the plan shows icons (the menu's, or
     /// private mode's).
-    pub icon: &'static str,
+    pub icon: NavPaneIcon,
     /// Whether the menu is open.
     pub open: bool,
     /// Whether the item sits after the views (the Navigation settings' own
     /// choice) or before them.
     pub at_end: bool,
+}
+
+/// Which half of the window a Navigation pane is in: an icon's tooltip hangs
+/// towards the other, where there is room for it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct NavPaneSide {
+    pub right: bool,
+    pub lower: bool,
+}
+
+impl NavPaneSide {
+    /// The side of a cell its tooltip hangs on, clear of the cells beside it.
+    fn tip(self, plan: NavPanePlan) -> tooltip::Position {
+        if plan.vertical {
+            TabPlace::Sidebar {
+                content_on_left: self.right,
+            }
+            .tip()
+        } else {
+            TabPlace::TopBar {
+                at_bottom: self.lower,
+            }
+            .tip()
+        }
+    }
 }
 
 /// The size one item has in a pane `width` wide laid out as `plan` with
@@ -376,6 +403,7 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
     width: f32,
     height: f32,
     mode: NavDisplayMode,
+    side: NavPaneSide,
 ) -> Element<'a, Message> {
     // The menu takes one item's place in the plan, so the rows share the
     // height (or the cells the width) with it.
@@ -386,18 +414,23 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
     let width = width - scroll_gutter(height, count, bar);
     let plan = nav_pane_plan(width, height, count, mode);
     let (item_width, item_height) = item_size(plan, width, count);
+    // An icon standing alone is named by a tooltip, none while a menu of the
+    // item's own is open.
+    let named = |cell, label, target, open: bool| {
+        if plan.labels {
+            return cell;
+        }
+        let open = open || menus.open.is_some_and(|(of, _)| of == target);
+        tooltip_unless_open(cell, label, side.tip(plan), open)
+    };
     let (first, last) = match menu {
         Some(menu) => {
-            let face = nav_pane_face(
-                "Menu",
-                &NavPaneIcon::Path(menu.icon),
-                TabState::open(menu.open),
-                plan,
-            );
+            let face = nav_pane_face("Menu", menu.icon, TabState::open(menu.open), plan);
             let cell = iced::widget::stack![face, trigger(item_width, item_height)]
                 .width(Length::Fill)
                 .boxed();
-            let cell = with_item_menu(NavPaneTarget::Button(NavButton::Menu), cell, menus);
+            let target = NavPaneTarget::Button(NavButton::Menu);
+            let cell = with_item_menu(target, named(cell, "Menu", target, menu.open), menus);
             // Beside the strip: a list's row spans the pane, a row's cell
             // takes one share of it (the strip takes the other items').
             let cell = if plan.vertical {
@@ -439,7 +472,8 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
             continue;
         };
         // No press of its own: the strip owns its items' clicks.
-        let cell = with_item_menu(item.target, nav_pane_cell(item, plan), menus);
+        let cell = named(nav_pane_cell(item, plan), item.label, item.target, false);
+        let cell = with_item_menu(item.target, cell, menus);
         strip = strip.push(key, cell);
         held += 1;
     }
@@ -526,7 +560,7 @@ fn nav_pane_cell<'a, Message: Clone + 'a>(
     mouse_area(
         HoverOverlay::new(nav_pane_face(
             item.label,
-            &item.icon,
+            item.icon,
             TabState::current(item.active),
             plan,
         ))
@@ -540,7 +574,7 @@ fn nav_pane_cell<'a, Message: Clone + 'a>(
 /// the ground and with the line a bar's tab has. No press of its own.
 fn nav_pane_face<'a, Message: 'a>(
     label: &'static str,
-    icon: &NavPaneIcon,
+    icon: NavPaneIcon,
     state: TabState,
     plan: NavPanePlan,
 ) -> Element<'a, Message> {
@@ -549,16 +583,10 @@ fn nav_pane_face<'a, Message: 'a>(
         .spacing(list_icon_gap(plan.icon))
         .align_y(Alignment::Center);
     if plan.icons {
-        let icon = match icon {
-            NavPaneIcon::Path(path) => embedded_svg::svg_widget(path)
-                .style(move |_theme, _status| svg::Style { color: Some(ink) }),
-            NavPaneIcon::Handle(handle) => svg(handle.clone()),
-        };
-        content = content.push(
-            icon.width(Length::Fixed(plan.icon))
-                .height(Length::Fixed(plan.icon))
-                .boxed(),
-        );
+        content = content.push(match icon {
+            NavPaneIcon::Path(path) => colored_icon(path, plan.icon, ink).boxed(),
+            NavPaneIcon::Logo => app_logo(plan.icon).boxed(),
+        });
     }
     if plan.labels {
         content = content.push(
