@@ -421,12 +421,22 @@ fn render_numeric_row<'a>(
             .push(Space::new().width(Length::Fixed(10.0)).boxed())
             .push(track_el);
     }
-    layout = layout
-        .push(Space::new().width(Length::Fixed(8.0)).boxed())
-        .push(right_arrow);
 
-    layout.boxed()
+    // The last button stands on room kept free for it: in the row it would be
+    // laid out last, and the slider left it none in a narrow window.
+    iced::widget::stack![
+        container(layout).padding(Padding::default().right(8.0 + ARROW_BUTTON)),
+        container(right_arrow)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::End)
+            .align_y(Alignment::Center),
+    ]
+    .boxed()
 }
+
+/// The step buttons' side.
+const ARROW_BUTTON: f32 = 22.0;
 
 /// 22×22 flat arrow button — 1 px [`theme::border()`] outline, [`theme::bg0()`]
 /// fill, [`theme::fg2()`] chevron. Clickable only on the center row (same rule
@@ -451,8 +461,8 @@ fn arrow_button<'a>(
         });
 
     let body = container(icon)
-        .width(Length::Fixed(22.0))
-        .height(Length::Fixed(22.0))
+        .width(Length::Fixed(ARROW_BUTTON))
+        .height(Length::Fixed(ARROW_BUTTON))
         .align_x(Alignment::Center)
         .align_y(Alignment::Center)
         .style(move |_: &iced::Theme| container::Style {
@@ -474,8 +484,8 @@ fn arrow_button<'a>(
 
 /// Slider track sitting between the value badge and the right stepper.
 /// Wraps the shared [`SettingsSlider`](crate::widgets::settings_slider)
-/// widget at a fixed `NUMERIC_TRACK_WIDTH` so the row layout stays stable
-/// across values. Draggable only when the row is focused; non-focused rows
+/// widget at `NUMERIC_TRACK_WIDTH`, whatever the value, less what a narrow
+/// window takes from it. Draggable only when the row is focused; non-focused rows
 /// dim by `eff_opacity` and ignore pointer input so the row-button still
 /// receives the click and focuses the row.
 fn numeric_slider_track<'a>(

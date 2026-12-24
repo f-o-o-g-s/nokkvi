@@ -695,6 +695,75 @@ async fn every_settings_badge_is_whole_in_a_narrow_window() {
     assert!(cut.is_empty(), "{} cut: {cut:#?}", cut.len());
 }
 
+/// A number's row keeps both its step buttons in a narrow window: the slider
+/// gives up the room. It was laid out first, and the last button got none.
+#[tokio::test]
+async fn a_settings_number_keeps_both_its_buttons_in_a_narrow_window() {
+    use crate::views::settings::{
+        SettingsTab,
+        items::SettingsEntry,
+        rendering::{DetailRowState, render_detail_row},
+    };
+    const BUTTON: Size = Size::new(22.0, 22.0);
+    fn sized(tree: &Tree, origin: Point, out: &mut Vec<Rectangle>) {
+        let here = origin + tree.translation;
+        if tree.size == BUTTON && tree.children.iter().all(|child| child.size != BUTTON) {
+            out.push(Rectangle::new(here, tree.size));
+        }
+        for child in &tree.children {
+            sized(child, here, out);
+        }
+    }
+    let renderer = software_renderer().await;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let mut app = home_app();
+    app.current_view = crate::View::Settings;
+    let (mut numbers, mut cut) = (0, Vec::new());
+    for tab in SettingsTab::ALL {
+        app.settings_page.active_category = *tab;
+        app.settings_page.config_dirty = true;
+        app.refresh_settings_entries_if_dirty();
+        for entry in &app.settings_page.cached_entries {
+            let SettingsEntry::Item(item) = entry else {
+                continue;
+            };
+            if !item.value.is_incrementable() {
+                continue;
+            }
+            numbers += 1;
+            for width in [520.0, 560.0, 620.0, 800.0, 1200.0] {
+                let state = DetailRowState {
+                    is_focused: true,
+                    is_editing: false,
+                    is_capturing: false,
+                    hex_input: "",
+                    toggle_cursor: None,
+                    conflict_text: None,
+                    match_spans: None,
+                };
+                let mut row = render_detail_row(item, 0, state);
+                let tree = mount(&renderer, &mut row, Size::new(width, 2000.0));
+                let mut buttons = Vec::new();
+                sized(&tree, Point::ORIGIN, &mut buttons);
+                let whole = buttons.len() == 2
+                    && buttons[0].x + buttons[0].width < buttons[1].x
+                    && (buttons[0].y - buttons[1].y).abs() < 1.0
+                    && buttons[1].x + buttons[1].width <= width - 28.0;
+                if !whole {
+                    cut.push(format!("{} at {width}: {buttons:?}", item.label));
+                }
+            }
+        }
+    }
+    assert!(numbers > 20, "{numbers} number rows");
+    assert!(
+        cut.is_empty(),
+        "{} cut: {:#?}",
+        cut.len(),
+        &cut[..cut.len().min(6)]
+    );
+}
+
 // ============================================================================
 // The sidebar: the same rule, turned on its side
 // ============================================================================
