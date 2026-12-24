@@ -63,11 +63,22 @@ impl CardVisualizer {
         self.band(self.viz.clone(), Size::new(side, side), radius, self.shown)
     }
 
-    /// Scope or MilkDrop on a cover `side` px square: the whole of it, inside
-    /// the rim, and drawn in just far enough that a square canvas keeps
-    /// within round corners.
+    /// How far in from the edges of a cover with corners of `radius` a
+    /// picture stands. MilkDrop is opaque and takes the whole cover, corners
+    /// cut to its own (a frame of a light cover showed round it); the Scope
+    /// is drawn on the cover, inside the rim and just far enough in that a
+    /// square canvas keeps within round corners.
+    pub(super) fn picture_inset(&self, radius: f32) -> f32 {
+        if self.mode == VisualizationMode::Milkdrop {
+            0.0
+        } else {
+            RIM.max(radius * (1.0 - std::f32::consts::FRAC_1_SQRT_2))
+        }
+    }
+
+    /// Scope or MilkDrop on a cover `side` px square.
     fn picture<'a>(&self, side: f32, radius: f32) -> Element<'a, PlayerBarMessage> {
-        let inset = RIM.max(radius * (1.0 - std::f32::consts::FRAC_1_SQRT_2));
+        let inset = self.picture_inset(radius);
         let canvas = (side - 2.0 * inset).max(0.0);
         let viz = self
             .viz
@@ -76,6 +87,7 @@ impl CardVisualizer {
             .window_height(canvas * self.scale)
             .width(canvas * self.scale)
             .drawn_at(self.scale)
+            .rounded(radius * self.scale)
             .strength(self.shown);
         let viz = if self.is_miniature(canvas) {
             viz.miniature()

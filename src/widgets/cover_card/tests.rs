@@ -1236,6 +1236,25 @@ fn card_visualizer(over_cover: bool) -> CardVisualizer {
     }
 }
 
+/// MilkDrop covers the card's cover to its edge; the Scope, drawn on that
+/// cover, keeps inside the rim and round corners.
+#[test]
+fn milkdrop_takes_the_whole_cover() {
+    use crate::widgets::visualizer::VisualizationMode;
+    let inset = |mode, radius| {
+        CardVisualizer {
+            mode,
+            ..card_visualizer(true)
+        }
+        .picture_inset(radius)
+    };
+    for radius in [0.0, 14.0] {
+        assert_eq!(inset(VisualizationMode::Milkdrop, radius), 0.0);
+        assert!(inset(VisualizationMode::Scope, radius) >= 1.0);
+    }
+    assert!(inset(VisualizationMode::Scope, 14.0) > 4.0);
+}
+
 /// The Scope's figures are left out by the size it is drawn at, which a wide
 /// card pane makes up to twice the card's own.
 #[test]

@@ -509,6 +509,8 @@ pub struct Visualizer {
     spill_floor: Option<f32>,
     /// How many times its laid-out size the canvas is drawn (`drawn_at`).
     drawn_scale: f32,
+    /// The radius MilkDrop's corners are cut to (`rounded`).
+    corner_radius: f32,
     /// The share of the Opacity setting it is drawn at (`strength`).
     strength: f32,
     /// Without the effects that add light over the scene (`plain`).
@@ -565,6 +567,7 @@ impl Visualizer {
             headroom: 0.0,
             spill_floor: None,
             drawn_scale: 1.0,
+            corner_radius: 0.0,
             strength: 1.0,
             plain: false,
             miniature: false,
@@ -622,6 +625,14 @@ impl Visualizer {
     /// [`Self::width`] the drawn width too.
     pub(crate) fn drawn_at(mut self, scale: f32) -> Self {
         self.drawn_scale = scale;
+        self
+    }
+
+    /// Cut MilkDrop's corners to `radius`, in the px it is drawn at: it is
+    /// opaque, so on a round tile its square ones stuck out. The other modes
+    /// draw nothing in the corners.
+    pub(crate) fn rounded(mut self, radius: f32) -> Self {
+        self.corner_radius = radius;
         self
     }
 
@@ -1073,6 +1084,7 @@ impl Visualizer {
         if self.mode == VisualizationMode::Milkdrop {
             return shader(milkdrop::MilkdropProgram {
                 shared: self.state.milkdrop_shared(),
+                corner_radius: self.corner_radius,
             })
             .width(Length::Fill)
             .height(Length::Fill)

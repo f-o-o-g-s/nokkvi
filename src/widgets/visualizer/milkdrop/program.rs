@@ -32,6 +32,8 @@ const FADE_SOFTNESS: f32 = 0.2;
 #[derive(Clone)]
 pub(crate) struct MilkdropProgram {
     pub shared: Arc<MilkdropShared>,
+    /// The radius of the panel's corners in logical px; 0 = square.
+    pub corner_radius: f32,
 }
 
 impl<Message> shader::Program<Message> for MilkdropProgram {
@@ -60,12 +62,14 @@ impl<Message> shader::Program<Message> for MilkdropProgram {
     ) -> Self::Primitive {
         MilkdropPrimitive {
             shared: self.shared.clone(),
+            corner_radius: self.corner_radius,
         }
     }
 }
 
 pub(crate) struct MilkdropPrimitive {
     shared: Arc<MilkdropShared>,
+    corner_radius: f32,
 }
 
 impl std::fmt::Debug for MilkdropPrimitive {
@@ -244,7 +248,7 @@ impl MilkdropPipeline {
 
     /// Write this frame's blit parameters from the blit plan (`draw` follows
     /// the same plan). `trim` has no queue, so the end state is written here.
-    fn write_params(&self, queue: &wgpu::Queue, aspect: f32) {
+    fn write_params(&self, queue: &wgpu::Queue, aspect: f32, corner: f32) {
         let (pattern, seed, progress) = match self.slots.blit_plan(|slot| slot.frames_rendered) {
             BlitPlan::Mix { progress, fade, .. } => (fade.pattern.shader_id(), fade.seed, progress),
             BlitPlan::Solo(_) | BlitPlan::Nothing => (0, 0, 1.0),
@@ -257,7 +261,7 @@ impl MilkdropPipeline {
             progress.to_bits(),
             FADE_SOFTNESS.to_bits(),
             aspect.to_bits(),
-            0,
+            corner.to_bits(),
         ];
         queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&words));
     }
@@ -471,7 +475,8 @@ impl shader::Primitive for MilkdropPrimitive {
             }
         }
 
-        pipeline.write_params(queue, aspect);
+        let corner = self.corner_radius / bounds.height.max(1.0);
+        pipeline.write_params(queue, aspect, corner);
     }
 
     fn draw(&self, pipeline: &Self::Pipeline, render_pass: &mut wgpu::RenderPass<'_>) -> bool {
@@ -563,7 +568,8 @@ impl shader::Pipeline for MilkdropPipeline {
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: None,
+                    // For the round corners; everywhere else it is opaque.
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),

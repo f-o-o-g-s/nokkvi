@@ -25,7 +25,8 @@ struct BlitParams {
     softness: f32,
     // Panel width / height, so wipes and rings are not squashed.
     aspect: f32,
-    _pad1: f32,
+    // The corners' radius over the panel's height; 0 = square.
+    corner: f32,
 }
 
 struct VertexOut {
@@ -107,8 +108,17 @@ fn pattern_at(uv: vec2f) -> f32 {
     }
 }
 
+// How much of a pixel lies inside the panel's round corners.
+fn inside_corners(uv: vec2f, pixel: f32) -> f32 {
+    let half = vec2f(0.5 * params.aspect, 0.5);
+    let p = abs(vec2f((uv.x - 0.5) * params.aspect, uv.y - 0.5));
+    let past = length(max(p - half + params.corner, vec2f(0.0))) - params.corner;
+    return clamp(0.5 - past / pixel, 0.0, 1.0);
+}
+
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4f {
+    let pixel = max(fwidth(in.uv.y), 1e-6);
     // Both samples first: textureSample needs uniform control flow.
     let b = textureSample(t_in, s_in, in.uv).rgb;
     let a = textureSample(t_out, s_out, in.uv).rgb;
@@ -138,6 +148,10 @@ fn fs_main(in: VertexOut) -> @location(0) vec4f {
     if (params.decode_srgb != 0u) {
         rgb = srgb_to_linear(rgb);
     }
-    // Opaque: the preset replaces the cover underneath.
-    return vec4f(rgb, 1.0);
+    // Opaque: the preset replaces the cover underneath, up to the corners.
+    if (params.corner <= 0.0) {
+        return vec4f(rgb, 1.0);
+    }
+    let kept = inside_corners(in.uv, pixel);
+    return vec4f(rgb * kept, kept);
 }
