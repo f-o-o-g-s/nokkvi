@@ -7630,6 +7630,36 @@ fn a_launch_starts_on_the_look_config_toml_names() {
     assert_eq!(fresh.layout.layout().to_spec(), SHIPPED_LAYOUT);
 }
 
+/// Every navigation and player bar setting is on the first frame: copied by
+/// `start_on_saved_look`, or a theme atomic (`apply_settings_look`). One that
+/// is neither jumps when the settings load.
+#[test]
+fn every_bar_setting_is_on_the_first_frame() {
+    let copied = include_str!("../layout.rs");
+    let copied = &copied[copied.find("fn start_on_saved_look").expect("the seeding")..];
+    let copied = &copied[..copied.find("\n    }\n").expect("its end")];
+    let themed = include_str!("../../theme/look.rs");
+    let settings = nokkvi_data::types::toml_settings::TomlSettings::default();
+    let settings = serde_json::to_value(settings).expect("serialize");
+    let missing: Vec<&String> = settings
+        .as_object()
+        .expect("a table")
+        .keys()
+        .filter(|key| key.starts_with("nav_") || key.starts_with("player_bar_"))
+        .filter(|key| {
+            let named = |text: &str, of: &str| {
+                text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
+                    .any(|word| {
+                        word.strip_prefix(of)
+                            .is_some_and(|rest| rest.split('.').next() == Some(key.as_str()))
+                    })
+            };
+            !named(copied, "startup.") && !named(themed, "settings.")
+        })
+        .collect();
+    assert!(missing.is_empty(), "not on the first frame: {missing:?}");
+}
+
 /// A new user who tries another built-in layout can have the one they started
 /// with back, the navigation on its list included.
 #[test]

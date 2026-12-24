@@ -118,12 +118,13 @@ impl SettingsManager {
         };
         if let Err(e) = &sections {
             tracing::warn!("Error reading config.toml: {e}");
-            if first_run {
-                apply_toml_settings_to_internal(
-                    &TomlSettings::default(),
-                    &mut manager.settings.player,
-                );
-            }
+        }
+        let unreadable = sections.as_ref().map_or(true, |read| {
+            read.malformed
+                .contains(&crate::services::toml_settings_io::TomlSection::Settings)
+        });
+        if first_run && unreadable {
+            apply_toml_settings_to_internal(&TomlSettings::default(), &mut manager.settings.player);
         }
         let migrate = needs_migration(&sections);
         let sections = sections.unwrap_or_default();
@@ -1904,10 +1905,73 @@ impl SettingsManager {
 /// consolidated `apply_toml_columns_tab` covers every column-toggle bool —
 /// including `queue_show_genre` and `songs_show_genre` that the pre-macro
 /// hand-written body silently dropped.
-/// The settings a launch knows before any session: config.toml's
-/// `[settings]` (`config`, when it read) over what a fresh install has,
-/// clamped as a load clamps them. The UI draws its first frames, and the login
-/// screen, with the look these name; redb's copy waits for the login.
+/// The settings a launch knows before any session, which the UI draws its
+/// first frames and the login screen with: those the settings load will bring
+/// ([`SettingsManager::open`]), so nothing jumps when it does.
+///
+/// config.toml's `[settings]` says it all when it reads whole. Where it doesn't
+/// (no section, a value that can't be read), what app.redb saved stands, and
+/// only with nothing there either is this a new install. app.redb is opened for
+/// that alone, and closed again: redb locks the file, and the run's own handle
+/// comes later (`credentials::open_session_storage`).
+pub fn startup_settings() -> crate::types::player_settings::LivePlayerSettings {
+    let paths = crate::utils::paths::get_config_path()
+        .and_then(|config| Ok((config, crate::utils::paths::get_app_db_path()?)));
+    match paths {
+        Ok((config, db)) => startup_settings_at(&config, &db),
+        Err(_) => startup_live_settings(None),
+    }
+}
+
+/// [`startup_settings`] from the files at `config_path` and `db_path`.
+fn startup_settings_at(
+    config_path: &std::path::Path,
+    db_path: &std::path::Path,
+) -> crate::types::player_settings::LivePlayerSettings {
+    use crate::services::toml_settings_io::read_toml_settings_over;
+
+    let absent = TomlSettings::default();
+    if let Ok(Some((settings, rejected))) = read_toml_settings_over(config_path, &absent)
+        && rejected.is_empty()
+    {
+        return startup_live_settings(Some(&settings));
+    }
+    let saved = saved_at(db_path);
+    let current = saved.as_ref().unwrap_or(&absent);
+    match read_toml_settings_over(config_path, current) {
+        Ok(Some((settings, _))) => startup_live_settings(Some(&settings)),
+        Ok(None) => startup_live_settings(saved.as_ref()),
+        Err(_) => startup_live_settings(Some(current)),
+    }
+}
+
+/// The settings saved in the app.redb at `db_path`, without making one.
+fn saved_at(db_path: &std::path::Path) -> Option<TomlSettings> {
+    if !db_path.exists() {
+        return None;
+    }
+    let saved = StateStorage::new(db_path.to_path_buf())
+        .and_then(|storage| {
+            storage.load::<UserSettings>(crate::services::storage_keys::USER_SETTINGS)
+        })
+        .unwrap_or_else(|e| {
+            tracing::warn!("Could not read the saved settings for the first frame: {e:#}");
+            None
+        });
+    saved.map(|mut saved| {
+        saved.player.validate();
+        TomlSettings::from_player_settings_with_existing(
+            &crate::services::settings_tables::live_from_persisted(
+                &saved.player,
+                &crate::types::visualizer_config::VisualizerConfig::default(),
+            ),
+            None,
+        )
+    })
+}
+
+/// config.toml's `[settings]` (`config`) over what a fresh install has, clamped
+/// as a load clamps them.
 pub fn startup_live_settings(
     config: Option<&TomlSettings>,
 ) -> crate::types::player_settings::LivePlayerSettings {
@@ -4626,6 +4690,57 @@ mod reload_tests {
             look(&opened(&redb, &tmp.path().join("config.toml"))),
             theirs
         );
+    }
+
+    /// The first frame is drawn with the settings the load brings a moment
+    /// later, whatever config.toml says and whether nokkvi ran here before.
+    #[test]
+    fn a_launch_starts_on_the_settings_its_load_brings() {
+        let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
+        let as_toml = |live: &crate::types::player_settings::LivePlayerSettings| {
+            let settings = TomlSettings::from_player_settings_with_existing(live, None);
+            toml::Value::try_from(settings).expect("serialize")
+        };
+        let before = {
+            let mut saved = UserSettings::default();
+            super::apply_toml_settings_to_internal(&TomlSettings::default(), &mut saved.player);
+            saved.player.pane_layout = "row(60, main, queue)".to_string();
+            saved.player.nav_view_button = false;
+            saved
+        };
+        for (who, saved) in [
+            ("nobody", None),
+            ("an old look", Some(before)),
+            ("the new look", Some(UserSettings::default())),
+        ] {
+            for config in [
+                None,
+                Some("theme = \"svalbard\"\n"),
+                Some("[settings]\nlight_mode = true\n"),
+                Some(
+                    "[settings]\npane_layout = 7\nqueue_show_index = \"x\"\nseek_step_secs = 12\n",
+                ),
+                Some("settings = 5\n"),
+                Some("[settings\nlight_mode = true\n"),
+            ] {
+                let tmp = tempfile::tempdir().expect("tempdir");
+                let (redb, path) = (tmp.path().join("a.redb"), tmp.path().join("config.toml"));
+                if let Some(saved) = &saved {
+                    StateStorage::new(redb.clone())
+                        .and_then(|storage| {
+                            storage.save(crate::services::storage_keys::USER_SETTINGS, saved)
+                        })
+                        .expect("save");
+                }
+                if let Some(config) = config {
+                    std::fs::write(&path, config).expect("seed");
+                }
+                let first = super::startup_settings_at(&path, &redb);
+                assert_eq!(redb.exists(), saved.is_some(), "no app.redb is made for it");
+                let loaded = opened(&redb, &path).get_player_settings();
+                assert_eq!(as_toml(&first), as_toml(&loaded), "{who}, {config:?}");
+            }
+        }
     }
 
     /// A config.toml saved mid-edit with a syntax error must leave the live

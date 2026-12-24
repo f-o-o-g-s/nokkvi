@@ -39,11 +39,19 @@ fn parse_config(content: &str) -> Result<toml::Value> {
 /// Returns `Ok(None)` when the file or the section doesn't exist.
 fn read_section<T: serde::de::DeserializeOwned>(section: &str) -> Result<Option<T>> {
     let config_path = get_config_path().context("Failed to get config path")?;
+    read_section_at(&config_path, section)
+}
+
+/// [`read_section`] from the file at `config_path`.
+fn read_section_at<T: serde::de::DeserializeOwned>(
+    config_path: &std::path::Path,
+    section: &str,
+) -> Result<Option<T>> {
     if !config_path.exists() {
         return Ok(None);
     }
 
-    let content = std::fs::read_to_string(&config_path).context("Failed to read config.toml")?;
+    let content = std::fs::read_to_string(config_path).context("Failed to read config.toml")?;
     let doc = parse_config(&content)?;
 
     doc.get(section)
@@ -60,12 +68,23 @@ fn read_section<T: serde::de::DeserializeOwned>(section: &str) -> Result<Option<
 /// read is its default ([`section_leniently`]): one typo must not turn light
 /// mode off with it.
 pub fn read_toml_settings() -> Result<Option<TomlSettings>> {
-    let Some(value) = read_section::<toml::Value>("settings")? else {
+    let config_path = get_config_path().context("Failed to get config path")?;
+    let read = read_toml_settings_over(&config_path, &TomlSettings::default())?;
+    Ok(read.map(|(settings, _)| settings))
+}
+
+/// [`read_toml_settings`] from the file at `config_path`, a value that can't
+/// be read taken from `current`. Also returns the keys of those.
+pub fn read_toml_settings_over(
+    config_path: &std::path::Path,
+    current: &TomlSettings,
+) -> Result<Option<(TomlSettings, Vec<String>)>> {
+    let Some(value) = read_section_at::<toml::Value>(config_path, "settings")? else {
         return Ok(None);
     };
-    let (settings, _) = section_leniently(TomlSection::Settings, &value, &TomlSettings::default())
-        .context("Failed to deserialize [settings] section")?;
-    Ok(Some(settings))
+    section_leniently(TomlSection::Settings, &value, current)
+        .map(Some)
+        .context("Failed to deserialize [settings] section")
 }
 
 /// Read the `[visualizer]` section from config.toml, validated (range-clamped

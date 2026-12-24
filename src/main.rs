@@ -1688,11 +1688,8 @@ pub fn main() -> iced::Result {
     // lands on the login screen loads no settings until a login, and drew the
     // atomics' static values there (`theme::apply_settings_look`). The panes,
     // the card and the columns are the app's own state: `boot` starts it on
-    // them. A file that can't be read is not a new install's: its keys mean
-    // what they do when left out.
-    let config = nokkvi_data::services::toml_settings_io::read_toml_settings()
-        .unwrap_or_else(|_| Some(nokkvi_data::types::toml_settings::TomlSettings::default()));
-    let startup = nokkvi_data::services::settings::startup_live_settings(config.as_ref());
+    // them.
+    let startup = nokkvi_data::services::settings::startup_settings();
     update::seed_startup_ui_scale(startup.ui_scale);
     theme::apply_settings_look(&startup);
 
