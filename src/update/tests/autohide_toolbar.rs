@@ -109,7 +109,7 @@ fn cycle_sort_mode_reveals_toolbar() {
 }
 
 #[test]
-fn focus_search_closes_a_dropdown_hanging_from_the_header() {
+fn focus_search_closes_the_open_menu() {
     // On a narrow Compact toolbar the search takes the controls' room, so a
     // dropdown left open there would vanish with its trigger and stay open
     // in state, out of reach of the press that dismisses it.
@@ -121,10 +121,11 @@ fn focus_search_closes_a_dropdown_hanging_from_the_header() {
     let _ = app.handle_focus_search();
     assert!(app.open_menu.is_none());
 
-    // A menu that hangs from the chrome is not the header's to close.
+    // One that hangs from the chrome goes as it does for a view key: the
+    // ship's lay over the results.
     app.open_menu = Some(crate::app_message::OpenMenu::Hamburger);
     let _ = app.handle_focus_search();
-    assert_eq!(app.open_menu, Some(crate::app_message::OpenMenu::Hamburger));
+    assert_eq!(app.open_menu, None);
 }
 
 #[test]

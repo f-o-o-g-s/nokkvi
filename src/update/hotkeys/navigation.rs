@@ -769,12 +769,13 @@ impl Nokkvi {
             );
         }
 
-        // A dropdown hanging from the header closes: on a narrow Compact
-        // toolbar the search takes the controls' room, and a dropdown left
-        // open would vanish with its trigger while staying open in state,
-        // out of reach of the press that dismisses it (and come back open
-        // when the controls do).
-        self.close_header_menu();
+        // The open menu closes, as a view key closes it: typing goes on
+        // under it, and it lay over the results. One hanging from the header
+        // must not outlive this: on a narrow Compact toolbar the search takes
+        // the controls' room, and a dropdown left open would vanish with its
+        // trigger while staying open in state, out of reach of the press that
+        // dismisses it (and come back open when the controls do).
+        self.open_menu = None;
 
         // Surface the auto-hide toolbar so the search field exists to receive
         // focus (the focus operation below targets a widget that only renders
