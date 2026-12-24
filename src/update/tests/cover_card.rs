@@ -2709,6 +2709,34 @@ mod visualizer_in_the_card {
         assert!(app.build_queue_view_data(Default::default()).milkdrop_on);
     }
 
+    /// The preset picker previews on the card, so the card comes up with it
+    /// and stays until it closes, wherever the pointer goes.
+    #[test]
+    fn the_preset_picker_holds_the_card_it_previews_on() {
+        let _guard = BarGuard::take();
+        let open = |app: &mut crate::Nokkvi| {
+            app.window.focused = true;
+            app.lifted_bar.release();
+            app.milkdrop.picker = Some(crate::widgets::milkdrop_picker::MilkdropPickerState::new(
+                &app.milkdrop.library,
+                None,
+                false,
+            ));
+        };
+        let later = Instant::now() + Duration::from_secs(10);
+        let mut app = placed(NOW_PLAYING_BESIDE, true, VisualizationMode::Milkdrop);
+        open(&mut app);
+        assert!(app.lifted_bar_target(later), "up while it previews");
+        app.milkdrop.picker = None;
+        assert!(!app.lifted_bar_target(later), "and let go with it");
+        // Over the cover the card would only lie on the preview.
+        let mut app = placed(NOW_PLAYING_BESIDE, true, VisualizationMode::Milkdrop);
+        app.settings.visualizer.milkdrop.placement = PictureVisualizerPlacement::OverCover;
+        *app.visualizer_config.write() = app.settings.visualizer.clone();
+        open(&mut app);
+        assert!(!app.lifted_bar_target(later));
+    }
+
     /// A pick on the menu moves every mode, whichever is on, so stepping
     /// through them keeps the visualizer in one place. Also when the mode on
     /// is there already and the others are not.

@@ -799,7 +799,8 @@ impl Nokkvi {
     /// being arranged) and with Auto-Hide off (whatever the focus, the
     /// pointer or the holds: a window on a second monitor keeps showing it);
     /// otherwise while the window has focus and the pointer is on the bar, a
-    /// menu FROM the bar is open, or an action or the pointer still holds it
+    /// menu FROM the bar is open, the MilkDrop preset picker previews on the
+    /// card, or an action or the pointer still holds it
     /// ([`LiftedBarState::held`]). Floating, Auto-Hide off changes nothing:
     /// always up, it would cover the bottom rows of a list that does not
     /// know it is there.
@@ -818,7 +819,19 @@ impl Nokkvi {
             && (self.lifted_bar.bar_hovered
                 || self.lifted_bar.card_pressed
                 || self.bar_menu_open()
+                || self.preset_picker_previews_on_the_card()
                 || self.lifted_bar.held(now))
+    }
+
+    /// The MilkDrop preset picker is open and the card's cover is where the
+    /// centred preset plays: a hidden card draws nothing, and MilkDrop loads
+    /// no preset while it is not drawn.
+    fn preset_picker_previews_on_the_card(&self) -> bool {
+        self.milkdrop.picker.is_some()
+            && self
+                .visualizer_slots(&self.visualizer_config.read())
+                .card
+                .is_some()
     }
 
     /// The left button went down (the window's press stream, captured or
