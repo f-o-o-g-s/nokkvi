@@ -51,6 +51,7 @@ use crate::{
     views::settings::items::{SettingItem, SettingValue},
     widgets::{
         context_menu::{PanelMenuEntry, PanelMenuLead},
+        cover_card,
         player_bar::ModeId,
     },
 };
@@ -718,12 +719,14 @@ impl Nokkvi {
     }
 
     /// Where the visualizer goes, on either menu of the card: the placement
-    /// of the mode on right now, then Draw Over the Card's Cover while that
-    /// is the card.
+    /// of the mode on right now, none while a Visualizer pane has every mode
+    /// whatever its placement, then Draw Over the Card's Cover while the card
+    /// draws bars or a line and has its cover above the controls to put them
+    /// on.
     fn card_visualizer_groups(&self) -> Vec<PaneSettingGroup> {
-        let Some(placement) = self.visualizer_placement_now() else {
+        if self.visualizer_placement_now().is_none() || self.visualizer_panel_hosts() {
             return Vec::new();
-        };
+        }
         if matches!(
             self.settings.visualization_mode,
             VisualizationMode::Scope | VisualizationMode::Milkdrop
@@ -733,7 +736,15 @@ impl Nokkvi {
             )];
         }
         let mut groups = vec![PaneSettingGroup::Choices(PaneSetting::VisualizerPlacement)];
-        if placement == VisualizerPlacement::NowPlayingCard {
+        let on_the_card = self
+            .visualizer_slots(&self.visualizer_config.read())
+            .card
+            .is_some();
+        if on_the_card
+            && self
+                .card_site()
+                .is_some_and(|site| cover_card::stacks_small_cover(site.room()))
+        {
             groups.push(PaneSettingGroup::Checks(&[
                 PaneSetting::CardVisualizerOverCover,
             ]));

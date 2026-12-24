@@ -351,6 +351,13 @@ pub(crate) fn draws_small_cover(room: CardRoom) -> bool {
     card_body(room).tile.is_some()
 }
 
+/// Whether the card in `room` has its small cover above the controls, where
+/// Draw Over the Card's Cover has something to choose
+/// ([`CardVisualizer::spot`]).
+pub(crate) fn stacks_small_cover(room: CardRoom) -> bool {
+    card_body(room).tile.is_some_and(|tile| tile.above)
+}
+
 /// The card's size over `cover`.
 pub(super) fn card_size(cover: Size) -> Size {
     let body = card_body(CardRoom::Cover(cover));

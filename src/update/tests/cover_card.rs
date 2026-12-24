@@ -2466,6 +2466,8 @@ mod visualizer_in_the_card {
     };
 
     const CARD_PANE: &str = "col(70, main, now-playing-card)";
+    /// Taller than wide: the card's cover sits above its controls.
+    const STACKED_PANE: &str = "row(70, main, now-playing-card)";
 
     /// `spec` with `mode` on, every mode placed in the card.
     fn placed(spec: &str, over: bool, mode: VisualizationMode) -> crate::Nokkvi {
@@ -2597,7 +2599,7 @@ mod visualizer_in_the_card {
             .collect()
         };
         for mode in [VisualizationMode::Bars, VisualizationMode::Lines] {
-            let mut app = placed(CARD_PANE, false, mode);
+            let mut app = placed(STACKED_PANE, false, mode);
             let both = vec![S::VisualizerPlacement, S::CardVisualizerOverCover];
             assert_eq!(listed(&app), [both.clone(), both]);
             assert_eq!(
@@ -2606,13 +2608,20 @@ mod visualizer_in_the_card {
             );
             app.settings.visualizer.bars.placement = VisualizerPlacement::BottomBand;
             app.settings.visualizer.lines.placement = VisualizerPlacement::BottomBand;
+            *app.visualizer_config.write() = app.settings.visualizer.clone();
             let placement = vec![S::VisualizerPlacement];
             assert_eq!(listed(&app), [placement.clone(), placement]);
         }
         for mode in [VisualizationMode::Scope, VisualizationMode::Milkdrop] {
             let app = placed(CARD_PANE, false, mode);
             let own = vec![S::PictureVisualizerPlacement];
-            assert_eq!(listed(&app), [own.clone(), own], "{mode:?}: no bottom band");
+            assert_eq!(
+                listed(&app),
+                [own.clone(), own.clone()],
+                "{mode:?}: no bottom band"
+            );
+            let app = placed(STACKED_PANE, false, mode);
+            assert_eq!(listed(&app), [own.clone(), own], "{mode:?}: always on it");
             assert_eq!(
                 app.pane_setting_now(S::PictureVisualizerPlacement),
                 PaneSettingValue::Choice("Now Playing Card")
@@ -2620,6 +2629,28 @@ mod visualizer_in_the_card {
         }
         let app = placed(CARD_PANE, false, VisualizationMode::Off);
         assert_eq!(listed(&app), [vec![], vec![]]);
+
+        // Bars behind a card whose cover sits beside the controls, a wide
+        // pane's or any lifted card's: nothing for the check to change.
+        let beside = vec![S::VisualizerPlacement];
+        for (spec, over) in [
+            (CARD_PANE, false),
+            (super::super::bar_over_cover::NOW_PLAYING_BESIDE, true),
+        ] {
+            let app = placed(spec, over, VisualizationMode::Bars);
+            assert_eq!(slots(&app), at(Some(Drawn::Bars), None), "{spec}");
+            assert_eq!(listed(&app), [beside.clone(), beside.clone()], "{spec}");
+        }
+        // A Visualizer pane has every mode, whatever its placement.
+        for mode in [VisualizationMode::Bars, VisualizationMode::Scope] {
+            let app = placed(
+                "col(70, row(50, main, visualizer), now-playing-card)",
+                false,
+                mode,
+            );
+            assert_eq!(slots(&app).card, None);
+            assert_eq!(listed(&app), [vec![], vec![]], "{mode:?}");
+        }
     }
 
     /// The card is the one place a mode placed on it can be seen, so stepping
