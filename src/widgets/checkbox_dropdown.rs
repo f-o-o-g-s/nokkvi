@@ -57,11 +57,6 @@ use crate::{
 const COLUMNS_ICON: &str = "assets/icons/columns-3-cog.svg";
 const COLUMNS_LABEL: &str = "Show/hide columns";
 
-/// Max width of the name column in two-column rows (px). Sized for the
-/// wider `LIBRARY_SELECTOR_WIDTH` so longer library names ("Longmont
-/// Potion Castle") don't ellipsize unnecessarily.
-const MAX_NAME_WIDTH: f32 = 220.0;
-
 /// Wider popover width used by [`library_selector_popover`]. The column
 /// dropdowns (Albums/Artists/Songs header gear) keep using
 /// `MENU_MIN_WIDTH` — only the library selector overrides this.
@@ -451,7 +446,7 @@ pub(crate) fn view_menu<'a, Message: Clone + 'a>(
 /// only handles row clicks, click-outside-to-close, and Escape.
 ///
 /// Each item is `(id, name, right_label, checked)`:
-/// - `name` is the primary label (ellipsized at [`MAX_NAME_WIDTH`]).
+/// - `name` is the primary label (ellipsized where the metadata starts).
 /// - `right_label` is the dim right-aligned metadata (e.g. a song count).
 ///   Pass an empty string when no metadata is available.
 /// - `checked` drives the leading filled-or-outlined checkbox glyph.
@@ -609,8 +604,8 @@ fn dropdown_item<'a, Message: Clone + 'a>(
 }
 
 /// Render a two-column dropdown item: styled checkbox glyph + name
-/// (ellipsized at [`MAX_NAME_WIDTH`]) + flexible spacer + dim
-/// right-aligned metadata label.
+/// (ellipsized in what the label leaves it) + dim right-aligned metadata
+/// label.
 ///
 /// Used by the library selector. The checkbox glyph is a filled
 /// `accent_bright` rounded square with a centered `check.svg` (checked)
@@ -630,7 +625,7 @@ fn dropdown_item_two_column<'a, Message: Clone + 'a>(
         .size(MENU_TEXT_SIZE)
         .font(theme::ui_font())
         .color(theme::fg0())
-        .width(Length::Fixed(MAX_NAME_WIDTH))
+        .width(Length::Fill)
         .wrapping(iced::widget::text::Wrapping::None)
         .ellipsis(iced::widget::text::Ellipsis::End);
 
@@ -639,14 +634,9 @@ fn dropdown_item_two_column<'a, Message: Clone + 'a>(
         .font(theme::ui_font())
         .color(theme::fg2());
 
-    let row_content = row![
-        check_element,
-        name_text,
-        iced::widget::Space::new().width(Length::Fill),
-        right_text,
-    ]
-    .spacing(10)
-    .align_y(iced::Alignment::Center);
+    let row_content = row![check_element, name_text, right_text]
+        .spacing(10)
+        .align_y(iced::Alignment::Center);
 
     // Same hover-overlay pattern as `dropdown_item` — see comment there.
     // Padding is roomier here (12 / 8 vs 8 / 4) because library names
@@ -1775,6 +1765,48 @@ mod tests {
         )
         .button(IconCell::full())
         .boxed();
+    }
+
+    /// The song counts end at the header's edge however long they are: the name
+    /// gives way. A name of a fixed width left them 38 px, and "17,652" ran 9 px
+    /// past "684" and the header's "2 / 2".
+    #[tokio::test]
+    async fn the_libraries_counts_end_at_one_edge() {
+        use crate::{
+            test_helpers::{mount, software_renderer},
+            widgets::text_measure::{TextFace, text_width},
+        };
+        /// The last text of a row: where it ends and how wide it is.
+        fn last_text(tree: &iced::advanced::widget::Tree, at: f32) -> (f32, f32) {
+            let at = at + tree.translation.x;
+            tree.children.last().map_or_else(
+                || (at + tree.size.width, tree.size.width),
+                |last| last_text(last, at),
+            )
+        }
+        let renderer = software_renderer().await;
+        let _guard = theme::THEME_MODE_LOCK.lock();
+        let max = Size::new(LIBRARY_SELECTOR_WIDTH - 2.0 * MENU_PADDING, 40.0);
+        let mut rows = vec![("2 / 2", dropdown_header_row("Active Libraries", "2 / 2"))];
+        for count in ["684", "17,652", "1,234,567"] {
+            for name in [
+                "Lossless",
+                "A library with a name longer than the menu has room for",
+            ] {
+                let row = dropdown_item_two_column(name, count, true, TestMessage::Toggle(1));
+                rows.push((count, row));
+            }
+        }
+        let face = TextFace::new(MENU_TEXT_SIZE, theme::ui_font());
+        for (count, mut row) in rows {
+            let (end, width) = last_text(&mount(&renderer, &mut row, max), 0.0);
+            assert!(
+                (end - (max.width - 16.0)).abs() < 1.01,
+                "{count} ends at {end}"
+            );
+            let needs = text_width(count, face);
+            assert!(width + 1.01 > needs, "{count} has {width} of {needs}");
+        }
     }
 
     #[test]
