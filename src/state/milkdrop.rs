@@ -80,6 +80,9 @@ pub struct MilkdropState {
     /// The load in flight re-colours the preset on screen (a theme change),
     /// so it keeps the timer, skips the name toast and counts as shown.
     pub recolouring: bool,
+    /// The preset just hidden, until the next one is on screen: its name's
+    /// toast replaces the one that said so, and says both.
+    pub just_hidden: Option<String>,
     /// The switch interval the current timer was armed with; a different
     /// live setting re-arms it.
     pub armed_interval: Option<std::time::Duration>,
@@ -121,6 +124,7 @@ impl Default for MilkdropState {
             cover_large_requested: None,
             cover_owner: None,
             recolouring: false,
+            just_hidden: None,
             armed_interval: None,
             chosen_generation: None,
             picker: None,

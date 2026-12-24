@@ -48,6 +48,7 @@ All notable changes to this project will be documented in this file.
 - Tab names in the top bar and Settings' narrow category row no longer run into each other; they shrink to fit, then become icons.
 - One visualizer value in config.toml that can't be read no longer resets all your other visualizer settings the next time you change one.
 - Escape on an open menu closes the menu alone; the list under it no longer jumps to the top or loses its search.
+- Hiding a MilkDrop preset now tells you so even with Show Preset Names on; the next preset's name replaced the message.
 
 ### Removed
 

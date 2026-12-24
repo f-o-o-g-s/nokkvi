@@ -668,6 +668,45 @@ fn hide_persists_and_advances() {
     assert!(saved.hidden.contains(&shown), "written to curation.toml");
 }
 
+/// The name of the preset that takes a hidden one's place comes a moment
+/// later, in a toast that replaces the one before it: it says both.
+#[test]
+fn the_next_presets_name_keeps_what_was_hidden() {
+    let lands = |app: &mut Nokkvi| {
+        let generation = app.milkdrop.generation;
+        built(app, generation, Ok(()));
+        first_frame(app);
+    };
+    let says = |app: &Nokkvi| app.toast.current().map(|toast| toast.message.clone());
+    for names in [true, false] {
+        let dir = TestDir::new();
+        let mut app = curated_app(&dir);
+        set_milkdrop_config(&app, |md| md.show_preset_names = names);
+        on_screen(&mut app);
+        let hidden = app.milkdrop.on_screen.clone().expect("a preset on screen");
+        control(&mut app, crate::app_message::MilkdropControl::Hide);
+        let gone = format!("{hidden} won't show again");
+        assert_eq!(says(&app), Some(format!("MilkDrop: {gone}")));
+        lands(&mut app);
+        let next = app.milkdrop.on_screen.clone().expect("the next one");
+        assert_ne!(next, hidden);
+        let both = if names {
+            format!("MilkDrop: {gone}. Now: {next}")
+        } else {
+            format!("MilkDrop: {gone}")
+        };
+        assert_eq!(says(&app), Some(both));
+
+        // Only the one that took its place says so.
+        control(&mut app, crate::app_message::MilkdropControl::Next);
+        lands(&mut app);
+        let third = app.milkdrop.on_screen.clone().expect("a third");
+        if names {
+            assert_eq!(says(&app), Some(third));
+        }
+    }
+}
+
 #[test]
 fn favorite_toggles_and_persists() {
     let dir = TestDir::new();
