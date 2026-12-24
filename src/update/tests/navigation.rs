@@ -561,6 +561,16 @@ mod nav_hidden_items {
         assert_eq!(app.nav_focus, None);
     }
 
+    /// A tab dragged on the bar while Settings is open: the badges follow it.
+    #[test]
+    fn a_drag_reorders_the_badges_of_an_open_settings() {
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let mut app = app_on_interface_settings();
+        assert_eq!(row_badges(&app, "__toggle_nav_tabs")[0].0, "Queue");
+        move_tab(&mut app, NavView::Radios, 0);
+        assert_eq!(row_badges(&app, "__toggle_nav_tabs")[0].0, "Radio");
+    }
+
     /// The on/off of each badge of the Settings row `key`, as drawn.
     fn row_badges(app: &Nokkvi, key: &str) -> Vec<(String, bool)> {
         use crate::views::settings::items::SettingsEntry;
@@ -598,9 +608,9 @@ mod nav_hidden_items {
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let mut app = app_on_interface_settings();
         let all_on = |badges: Vec<(String, bool)>| badges.iter().all(|(_, on)| *on);
-        assert_eq!(row_badges(&app, "__toggle_nav_tabs").len(), 7);
+        assert_eq!(row_badges(&app, "__toggle_nav_tabs").len(), 8);
         assert!(all_on(row_badges(&app, "__toggle_nav_tabs")));
-        assert_eq!(row_badges(&app, "__toggle_nav_buttons").len(), 2);
+        assert_eq!(row_badges(&app, "__toggle_nav_buttons").len(), 1);
         assert!(all_on(row_badges(&app, "__toggle_nav_buttons")));
 
         // A change made while the rows are on screen redraws them.
@@ -615,12 +625,13 @@ mod nav_hidden_items {
             ("Songs", true),
             ("Genres", true),
             ("Playlists", true),
+            ("Harbour", true),
         ]
         .map(|(label, on)| (label.to_string(), on));
         assert_eq!(row_badges(&app, "__toggle_nav_tabs"), expect);
         assert_eq!(
             row_badges(&app, "__toggle_nav_buttons"),
-            [("Harbour", true), ("Library Picker", false)].map(|(l, on)| (l.to_string(), on))
+            [("Library Picker".to_string(), false)]
         );
     }
 

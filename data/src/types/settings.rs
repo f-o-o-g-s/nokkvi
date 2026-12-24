@@ -140,7 +140,7 @@ crate::player_settings_schema! {
     #[serde(default, deserialize_with = "deserialize_string_list_lenient")]
     same nav_tab_order: Vec<String> = Vec::new(),
     /// The nav items the bars leave out, as their keys: a tab's key (`queue`,
-    /// `albums`, …), `harbour` for the Harbour button, `libraries` for the
+    /// `albums`, …), `harbour` for Harbour, `libraries` for the
     /// library picker. Set in Settings → Interface → Navigation or from a
     /// tab's right-click menu. Empty = everything shows; the UI drops unknown
     /// keys. Its own key beside `nav_tab_order`, which stays a full order, so

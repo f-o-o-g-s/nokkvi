@@ -15,6 +15,10 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- The app menu's button is now the nokkvi longship instead of three lines, and Harbour's icon is a house.
+- Harbour is now one of the tabs: drag it anywhere along the top bar or sidebar; the Single View Button lists it too.
+- A Harbour you dragged to the middle of a Navigation pane now shows there in the top bar and sidebar too, not at their end.
+- Tabs shown as icons now show their name when you point at them.
 - Sorting the queue by Album now puts each album's songs in disc and track order.
 - With Rounded Corners on Player Only, the Now Playing card is square with round controls; Card Corners on Round brings the old look back.
 - Shift+Up/Down moves every selected song together, in the queue and the playlist editor.

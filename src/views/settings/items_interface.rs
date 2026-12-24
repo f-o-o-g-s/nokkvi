@@ -110,34 +110,29 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         },
         macro_rows.take("general.nav_layout"),
         macro_rows.take("general.nav_display_mode"),
-        // One badge per tab, in the order the bars draw them; the two
-        // buttons get a row of their own, since nine badges overrun the
-        // detail pane in a narrow window (the badges never wrap).
+        // One badge per tab and Harbour's, in the order the bars draw them;
+        // the library picker, which has no place in it, gets a row of its own
+        // (the badges never wrap, and nine overrun a narrow detail pane).
         SettingItem::toggle_set(
             SettingMeta::new("__toggle_nav_tabs", "Visible Tabs", "Navigation").with_subtitle(
-                "The tabs the top bar, the sidebar and a Navigation pane show. A hidden tab \
-                 keeps its place in the order, and its view still opens from its hotkey. \
-                 Right-click a tab to hide it.",
+                "The tabs, Harbour among them, that the top bar, the sidebar, a Navigation pane \
+                 and the Single View Button's menu show. A hidden one keeps its place in the \
+                 order, and its view still opens from its hotkey. Right-click a tab to hide it.",
             ),
             nav_tab_order
-                .views()
+                .items(&NavHidden::default())
                 .iter()
-                .map(|view| nav_badge(NavItem::Tab(*view), &nav_hidden))
+                .map(|item| nav_badge(item.item(), &nav_hidden))
                 .collect(),
         ),
         SettingItem::toggle_set(
             SettingMeta::new("__toggle_nav_buttons", "Visible Buttons", "Navigation")
                 .with_subtitle(
-                    "Harbour: the longship button that opens Harbour · Library Picker: chooses \
-                     which libraries are listed, on servers with more than one; hiding it \
-                     keeps the libraries chosen. The app menu button always stays. Right-click \
-                     the Harbour button to hide it or to move it to the other end; in a \
-                     Navigation pane, drag it among the tabs.",
+                    "Library Picker: chooses which libraries are listed, on servers with more \
+                     than one; hiding it keeps the libraries chosen. The app menu button (the \
+                     longship) always stays.",
                 ),
-            vec![
-                nav_badge(NavItem::Harbour, &nav_hidden),
-                nav_badge(NavItem::Libraries, &nav_hidden),
-            ],
+            vec![nav_badge(NavItem::Libraries, &nav_hidden)],
         ),
         macro_rows.take("general.nav_menu_at_end"),
         macro_rows.take("general.number_keys_follow_tab_order"),
@@ -148,8 +143,8 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
                 "Navigation",
             )
             .with_subtitle(
-                "Puts the tabs back in their original order, with Harbour after them. Drag a \
-                 tab along the top bar, the sidebar or a Navigation pane to move it.",
+                "Puts the tabs back in their original order, with Harbour last. Drag a tab or \
+                 Harbour along the top bar, the sidebar or a Navigation pane to move it.",
             ),
             "Press Enter",
             "Press Enter",
@@ -607,8 +602,8 @@ mod tests {
         keys.iter().map(|key| (*key).to_string()).collect()
     }
 
-    /// Visible Tabs: one badge per tab, every one on, in the built-in order
-    /// until the user drags a tab.
+    /// Visible Tabs: one badge per tab and Harbour's after them, every one on,
+    /// in the built-in order until the user drags one.
     #[test]
     fn visible_tabs_has_a_badge_per_tab_all_on_by_default() {
         let items = build_interface_items(&InterfaceSettingsData::default());
@@ -623,7 +618,8 @@ mod tests {
                 "Songs",
                 "Genres",
                 "Playlists",
-                "Radio"
+                "Radio",
+                "Harbour"
             ]
         );
         assert!(badges.iter().all(|(_, _, on)| *on));
@@ -637,7 +633,7 @@ mod tests {
     #[test]
     fn visible_tabs_follows_the_users_order_and_the_hidden_list() {
         let items = build_interface_items(&InterfaceSettingsData {
-            nav_tab_order: strings(&["radio", "albums", "queue"]),
+            nav_tab_order: strings(&["radio", "albums", "harbour", "queue"]),
             nav_hidden_items: strings(&["albums", "genres", "harbour"]),
             ..Default::default()
         });
@@ -648,6 +644,7 @@ mod tests {
         let expect = [
             ("Radio", true),
             ("Albums", false),
+            ("Harbour", false),
             ("Queue", true),
             ("Artists", true),
             ("Songs", true),
@@ -658,35 +655,24 @@ mod tests {
         assert_eq!(shown, expect);
     }
 
-    /// Visible Buttons: the Harbour button and the library picker, and never
-    /// the app menu, which always stays.
+    /// Visible Buttons: the library picker, and never the app menu, which
+    /// always stays.
     #[test]
-    fn visible_buttons_lists_harbour_and_the_library_picker() {
-        let items = build_interface_items(&InterfaceSettingsData::default());
-        assert_eq!(
-            badges(&items, "__toggle_nav_buttons"),
-            [
-                (
-                    "Harbour".to_string(),
-                    NavItem::Harbour.setting_key().to_string(),
-                    true
-                ),
-                (
+    fn visible_buttons_lists_the_library_picker() {
+        for (hidden, on) in [(&[][..], true), (&["libraries", "queue"][..], false)] {
+            let items = build_interface_items(&InterfaceSettingsData {
+                nav_hidden_items: strings(hidden),
+                ..Default::default()
+            });
+            assert_eq!(
+                badges(&items, "__toggle_nav_buttons"),
+                [(
                     "Library Picker".to_string(),
                     NavItem::Libraries.setting_key().to_string(),
-                    true
-                ),
-            ]
-        );
-        let items = build_interface_items(&InterfaceSettingsData {
-            nav_hidden_items: strings(&["libraries", "queue"]),
-            ..Default::default()
-        });
-        let on: Vec<bool> = badges(&items, "__toggle_nav_buttons")
-            .into_iter()
-            .map(|(_, _, on)| on)
-            .collect();
-        assert_eq!(on, [true, false]);
+                    on
+                )]
+            );
+        }
     }
 
     /// Between them the two rows hold a badge for every item, each once.

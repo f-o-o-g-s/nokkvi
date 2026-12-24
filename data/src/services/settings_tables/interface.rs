@@ -99,8 +99,8 @@ define_settings! {
                 category: "Navigation",
                 subtitle: Some(
                     "On: One Strip shows one button with the current view's name in place of the \
-                     tabs. Click it for a menu of the views; more of the toolbar's buttons fit \
-                     beside it. Off: a tab for every view.",
+                     tabs. Click it for a menu of the views, Harbour included; more of the \
+                     toolbar's buttons fit beside it. Off: a tab for every view.",
                 ),
                 read_field: |d| d.nav_view_button,
             },
@@ -131,8 +131,9 @@ define_settings! {
                 label: "Number Keys Follow Tab Order",
                 category: "Layout",
                 subtitle: Some(
-                    "On: 1 to 7 open the first to seventh tab, wherever you dragged them. Off: each \
-                     number keeps its view. A number bound to anything but a tab keeps it.",
+                    "On: 1 to 7 open the first to seventh tab, wherever you dragged them; \
+                     Harbour is not counted. Off: each number keeps its view. A number bound to \
+                     anything but a tab keeps it.",
                 ),
                 read_field: |d| d.number_keys_follow_tab_order,
             },
@@ -184,7 +185,8 @@ define_settings! {
                 label: "App Menu Button at End",
                 category: "Navigation",
                 subtitle: Some(
-                    "On: the app menu button sits at the right end of the top bar, or the                      bottom of the sidebar. Off: at the left end, or the top.",
+                    "On: the app menu button (the longship) sits at the right end of the top \
+                     bar, or the bottom of the sidebar. Off: at the left end, or the top.",
                 ),
                 read_field: |d| d.nav_menu_at_end,
             },
@@ -978,7 +980,7 @@ define_settings! {
             read: |src, out| out.artwork_column_width_pct = src.artwork_column_width_pct,
             write: |ps, ts| ts.artwork_column_width_pct = ps.artwork_column_width_pct,
         },
-        // `nav_tab_order` persists from dragging a nav tab (`MoveTab`). Its one
+        // `nav_tab_order` persists from dragging a nav item (`MoveNavItem`). Its one
         // Settings row, Reset Tab Order, is an action and shows no value.
         NavTabOrder {
             key: "interface.nav_tab_order",

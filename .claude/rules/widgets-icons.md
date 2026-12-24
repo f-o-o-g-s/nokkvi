@@ -17,4 +17,4 @@ paths:
 
 Every icon follows the set through `get_svg`. The boat's drop-anchor sprite is a cached handle, so `set_icon_set` bumps `theme_generation()` to rebuild it; `anchor_svg_ring_top_fraction()` is set-specific (the rope hook sits at a different height in each glyph).
 
-`themed_logo_svg()` rewrites the longship logo's fills through role accessors (`logo_body()`, `logo_shields()`, `logo_wood()`), all read from the theme's DARK palette, so the mark is the same in light and dark mode; the near-black outline (`LOGO_TOKEN_OUTLINE`) stays fixed. `themed_boat_svg()` reshapes the same logo for the Lines boat.
+`themed_logo_svg()` rewrites the longship logo's fills through role accessors (`logo_body()`, `logo_shields()`, `logo_wood()`), all read from the theme's DARK palette, so the mark is the same in light and dark mode; the near-black outline (`LOGO_TOKEN_OUTLINE`) stays fixed. `themed_boat_svg_painted()` reshapes the same logo for the Lines boat.

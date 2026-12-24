@@ -180,6 +180,8 @@ impl NavTabOrder {
         keys
     }
 
+    /// The full order of the tabs, hidden ones too.
+    #[cfg(test)]
     pub(crate) fn views(&self) -> &[NavView; 7] {
         &self.tabs
     }
