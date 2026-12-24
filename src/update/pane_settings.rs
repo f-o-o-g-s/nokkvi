@@ -1157,11 +1157,27 @@ impl Nokkvi {
             .into_iter()
             .filter_map(|setting| {
                 let default = Self::pane_setting_default(setting)?;
-                (self.pane_setting_now(setting) != default).then_some((setting, default))
+                (!self.pane_setting_is_at(setting, default)).then_some((setting, default))
             })
             .collect();
         writes.sort_by_key(|(setting, _)| setting.saves_on_a_task());
         writes
+    }
+
+    /// Whether writing `value` to `setting` would change nothing. A placement
+    /// row is ticked at the mode that is on, and its write moves every mode.
+    fn pane_setting_is_at(&self, setting: PaneSetting, value: PaneSettingValue) -> bool {
+        let placement = match (setting, value) {
+            (
+                PaneSetting::VisualizerPlacement | PaneSetting::PictureVisualizerPlacement,
+                PaneSettingValue::Choice(label),
+            ) => placement_labelled(label),
+            _ => None,
+        };
+        match placement {
+            Some(placement) => self.every_visualizer_is_at(placement),
+            None => self.pane_setting_now(setting) == value,
+        }
     }
 
     /// Write one listed setting: through `handle_settings_general` for a

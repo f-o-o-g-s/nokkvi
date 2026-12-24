@@ -2770,6 +2770,36 @@ mod visualizer_in_the_card {
         );
     }
 
+    /// A reset puts every mode back as a pick does, also when the mode that
+    /// is on sits at the default already.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_reset_moves_every_mode_as_a_pick_does() {
+        let _guard = BarGuard::take();
+        let (mut app, db) = crate::update::tests::library::test_app_with_shell().await;
+        app.settings.visualization_mode = VisualizationMode::Bars;
+        tokio::task::block_in_place(|| {
+            let _ = app.handle_set_pane_setting(
+                S::VisualizerPlacement,
+                PaneSettingValue::Choice("Now Playing Card"),
+            );
+            // Bars put back alone, in the Settings.
+            let _ = app.handle_visualizer_config_write(
+                crate::visualizer_config::keys::BARS_PLACEMENT.to_string(),
+                crate::views::settings::items::SettingValue::Enum {
+                    val: VisualizerPlacement::OverCover.as_wire_str().to_string(),
+                    options: Vec::new(),
+                },
+                None,
+            );
+            let _ = app.handle_reset_cover_card_settings();
+        });
+        let _ = std::fs::remove_file(db);
+        let v = &app.settings.visualizer;
+        assert_eq!(v.lines.placement, VisualizerPlacement::OverCover);
+        assert_eq!(v.scope.placement, PictureVisualizerPlacement::OverCover);
+        assert_eq!(v.milkdrop.placement, PictureVisualizerPlacement::OverCover);
+    }
+
     /// [`placed`] in a card pane of its own, with a visualizer to draw.
     fn with_visualizer(mode: VisualizationMode) -> crate::Nokkvi {
         let mut app = placed(CARD_PANE, false, mode);
