@@ -3708,7 +3708,11 @@ impl Nokkvi {
             }
             View::Settings => self
                 .settings_page
-                .view(self.window.width, self.window.height)
+                .view(
+                    self.window.width,
+                    self.content_pane_width(),
+                    self.window.height,
+                )
                 .map(Message::Settings)
                 .boxed(),
             View::Harbour => {

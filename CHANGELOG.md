@@ -43,6 +43,7 @@ All notable changes to this project will be documented in this file.
 - The compact Now Playing card no longer cuts off the tails of letters like g, p and y in the artist and album line.
 - A Now Playing Card pane no longer leaves a wider gap on the sides that face another pane.
 - On a touchscreen, a tap now opens the toolbar's menus: columns, the playlist's name and One Strip's ⋮.
+- Tab names in the top bar and Settings' narrow category row no longer run into each other; they shrink to fit, then become icons.
 
 ### Removed
 

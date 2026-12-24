@@ -708,10 +708,11 @@ const NAV_PILL_HEIGHT: f32 = 32.0;
 const NAV_DIVIDER_HEIGHT: f32 = 22.0;
 
 /// How many of `items` split the lane evenly with the Settings / Editing
-/// cells: the tabs, and Harbour too under Icons Only, where it is a cell like
-/// theirs. Beside words it is an icon cell of a fixed size.
-pub(crate) fn sharing_cells(items: &ShownItems) -> usize {
-    let icons_only = theme::nav_display_mode() == NavDisplayMode::IconsOnly;
+/// cells: the tabs, and Harbour too where they are icons (`display`, what the
+/// bar draws and not the setting: [`TabFit`]), a cell like theirs. Beside
+/// words it is an icon cell of a fixed size.
+fn sharing_cells(items: &ShownItems, display: NavDisplayMode) -> usize {
+    let icons_only = display == NavDisplayMode::IconsOnly;
     items
         .iter()
         .filter(|item| icons_only || **item != NavFocus::Harbour)
@@ -722,8 +723,8 @@ pub(crate) fn sharing_cells(items: &ShownItems) -> usize {
 /// Settings / Editing cells (each `FillPortion(1)`): one share per cell that
 /// splits it ([`sharing_cells`]), so they are all the same size however many
 /// show. `None` for a strip with none, which takes no share.
-pub(crate) fn strip_portion(items: &ShownItems) -> Option<Length> {
-    u16::try_from(sharing_cells(items))
+pub(crate) fn strip_portion(items: &ShownItems, display: NavDisplayMode) -> Option<Length> {
+    u16::try_from(sharing_cells(items, display))
         .ok()
         .filter(|shown| *shown > 0)
         .map(Length::FillPortion)
@@ -809,17 +810,12 @@ fn info_separator<'a, M: 'a>() -> Element<'a, M> {
         .boxed()
 }
 
-/// Tab label font size — scales down at narrow window widths so adjacent
-/// `FillPortion(1)` tab cells don't overrun each other when the metadata
-/// strip lives elsewhere (`tabs_expand`). Bands are picked so the longest
-/// label (`PLAYLISTS`) stays inside its per-tab share, accounting for the
-/// hamburger + library + divider cluster (~120 px) and 7-tab division.
-/// At very narrow widths (<500 px) some overflow is unavoidable for text
-/// modes — the floor of 9 px keeps the labels legible without dipping
-/// into illegibility.
+/// The most a tab's label gets at `window_width`, whatever its font: the
+/// ceiling [`largest_label_size`] starts from. It knows no label's width, so
+/// it says nothing about what fits; on its own it drew PLAYLISTS over its
+/// neighbour's icon.
 ///
-/// Reused by the settings narrow-mode chip strip so its 6 chips scale on
-/// the same curve as the top nav.
+/// The settings' narrow chips start from the same one.
 pub(crate) fn tab_text_size(window_width: f32) -> f32 {
     if window_width >= 800.0 {
         14.0
@@ -854,6 +850,347 @@ fn nav_tab_text_size(window_width: f32, cells: usize) -> f32 {
     tab_text_size(seven_cell_width(window_width, cells))
 }
 
+/// What the cells of a bar of its own are drawn as, so that every label fits.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct TabFit {
+    /// The setting, or icons where no word fits.
+    pub display: NavDisplayMode,
+    pub text_size: f32,
+    /// Padding beside what a cell shows (px, each side).
+    pub padding_x: u16,
+    /// Whether the format info keeps its place at the bar's end.
+    pub format_info: bool,
+}
+
+/// The label sizes a strip steps through as it narrows, largest first. Under
+/// the last a label is no longer legible and icons take its place.
+const LABEL_SIZES: [f32; 4] = [14.0, 12.0, 10.0, 9.0];
+
+/// The largest of [`LABEL_SIZES`] up to `ceiling` that `fits`; `None` where
+/// none does and the strip shows icons.
+pub(crate) fn largest_label_size(ceiling: f32, fits: impl Fn(f32) -> bool) -> Option<f32> {
+    LABEL_SIZES
+        .into_iter()
+        .filter(|size| *size <= ceiling)
+        .find(|size| fits(*size))
+}
+
+/// The least padding beside a label (px, each side): what the labels give up
+/// before they shrink.
+const LEAST_LABEL_PAD: u16 = 6;
+
+/// An icon tab's padding (px, each side), which only the narrowest windows
+/// cut into.
+const ICON_TAB_PAD: u16 = 6;
+
+/// The widest padding up to `most` that `fits`, none where even that does not.
+fn widest_pad(most: u16, fits: impl Fn(u16) -> bool) -> u16 {
+    (0..=most).rev().find(|pad| fits(*pad)).unwrap_or(0)
+}
+
+/// The room a bar of its own has for its tabs, from the sizes `nav_bar`
+/// builds its parts with (`update/tests/nav_tabs.rs` lays both out).
+#[derive(Debug, Clone, Copy)]
+struct TabLane {
+    /// The width left for the tabs, Harbour, and the Settings and Editing
+    /// cells, less the rules closing a rounded run.
+    width: f32,
+    /// What a cell holds beside its tab: a flat one's rule, a rounded one's
+    /// gaps.
+    gap: f32,
+    /// The rounded strip's own spacing, all of it.
+    between: f32,
+}
+
+impl TabLane {
+    fn of(data: &NavBarViewData) -> Self {
+        let rounded = theme::is_rounded_mode();
+        let library = data.library_shows();
+        let menu_first = !data.menu_at_end;
+        let divider = menu_first || library;
+        let picker = if library {
+            super::library_filter_trigger::bar_trigger_width(
+                data.library_count,
+                data.active_library_count,
+                NAV_PILL_HEIGHT,
+            )
+        } else {
+            0.0
+        };
+        let one = |shows: bool| f32::from(u8::from(shows));
+        // The app menu is on the bar at either end.
+        let cluster = NAV_PILL_HEIGHT + picker + one(divider);
+        if !rounded {
+            return Self {
+                width: data.window_width - cluster,
+                gap: 1.0,
+                between: 0.0,
+            };
+        }
+        // The picker keeps its place in the cluster with nothing to draw.
+        let cluster_gaps = NAV_TRAY_GAP * (one(menu_first) + one(divider));
+        let closing = one(!data.settings_open && !data.items.is_empty())
+            + one(data.settings_open)
+            + one(data.editor_session_active);
+        Self {
+            width: data.window_width - 2.0 * NAV_TRAY_PAD_H - cluster - cluster_gaps - closing,
+            gap: 2.0 * NAV_TRAY_GAP,
+            between: data.items.len().saturating_sub(1) as f32,
+        }
+    }
+
+    /// The narrowest cell where the cells, drawn as `display`, split the lane.
+    /// The strip takes one share a tab and holds Harbour's icon cell beside
+    /// words in them, so its tabs are a little narrower than the Settings and
+    /// Editing cells.
+    fn shared_cell(self, data: &NavBarViewData, display: NavDisplayMode) -> f32 {
+        let tabs = sharing_cells(&data.items, display) as f32;
+        let others = data.other_cells().count() as f32;
+        let harbour = if data.has_harbour() && display != NavDisplayMode::IconsOnly {
+            harbour_cell_width() + self.gap
+        } else {
+            0.0
+        };
+        let cell = if tabs > 0.0 {
+            let strip = self.width * tabs / (tabs + others);
+            (strip - self.between - harbour) / tabs
+        } else {
+            (self.width - harbour) / others.max(1.0)
+        };
+        cell - self.gap
+    }
+
+    /// The width the cells take together at their natural size, drawn as
+    /// `display` with `padding_x` either side.
+    fn natural_width(
+        self,
+        data: &NavBarViewData,
+        display: NavDisplayMode,
+        text_size: f32,
+        padding_x: u16,
+    ) -> f32 {
+        let words: f32 = data
+            .words()
+            .map(|label| {
+                tab_content_width(label, display, text_size) + 2.0 * f32::from(padding_x) + self.gap
+            })
+            .sum();
+        let harbour = match (data.has_harbour(), display) {
+            (false, _) => 0.0,
+            (true, NavDisplayMode::IconsOnly) => {
+                TAB_ICON_SIZE + 2.0 * f32::from(padding_x) + self.gap
+            }
+            (true, NavDisplayMode::TextOnly | NavDisplayMode::TextAndIcons) => {
+                harbour_cell_width() + self.gap
+            }
+        };
+        words + harbour + self.between
+    }
+}
+
+/// Harbour's icon cell beside word tabs.
+fn harbour_cell_width() -> f32 {
+    TAB_ICON_SIZE + 2.0 * f32::from(ICON_CELL_PAD)
+}
+
+impl NavBarViewData {
+    fn has_harbour(&self) -> bool {
+        self.items.contains(&NavFocus::Harbour)
+    }
+
+    /// The labels of the cells after the tabs: Settings' and the editor's
+    /// while they show.
+    fn other_cells(&self) -> impl Iterator<Item = &'static str> {
+        self.settings_open
+            .then_some(SETTINGS_TAB.0)
+            .into_iter()
+            .chain(self.editor_session_active.then_some(EDITING_TAB.0))
+    }
+
+    /// The label of every cell that is a word where the tabs are.
+    fn words(&self) -> impl Iterator<Item = &'static str> {
+        self.items
+            .iter()
+            .filter(|item| **item != NavFocus::Harbour)
+            .map(|item| item.tab().0)
+            .chain(self.other_cells())
+    }
+
+    /// How a bar of its own draws its cells: the setting's words at the
+    /// largest size they all fit in, else icons, which name themselves in
+    /// tooltips. The window's width sets the most a label gets
+    /// ([`tab_text_size`]); the labels as measured in the user's font decide
+    /// what fits. It reads the bar's width and never its own last answer: the
+    /// bar is one height in every form, so nothing it decides comes back to it.
+    pub(crate) fn tab_fit(&self) -> TabFit {
+        let display = theme::nav_display_mode();
+        let lane = TabLane::of(self);
+        if song_in_bar() {
+            return self.fit_beside_song(display, lane);
+        }
+        let icon_cell = lane.shared_cell(self, NavDisplayMode::IconsOnly);
+        let icons = TabFit {
+            display: NavDisplayMode::IconsOnly,
+            text_size: tab_text_size(self.window_width),
+            padding_x: widest_pad(ICON_TAB_PAD, |pad| {
+                TAB_ICON_SIZE + 2.0 * f32::from(pad) <= icon_cell
+            }),
+            format_info: false,
+        };
+        if display == NavDisplayMode::IconsOnly {
+            return icons;
+        }
+        let cells = sharing_cells(&self.items, display) + self.other_cells().count();
+        // The labels are centred in their cells, so the least padding shows
+        // only where a label needs it.
+        let room = lane.shared_cell(self, display) - 2.0 * f32::from(LEAST_LABEL_PAD);
+        largest_label_size(nav_tab_text_size(self.window_width, cells), |size| {
+            self.words()
+                .all(|label| tab_content_width(label, display, size) <= room)
+        })
+        .map_or(icons, |text_size| TabFit {
+            display,
+            text_size,
+            padding_x: LEAST_LABEL_PAD,
+            ..icons
+        })
+    }
+
+    /// [`Self::tab_fit`] with the song in the bar: the cells are as wide as
+    /// what they show, beside fixed room for the song and the format info.
+    /// What plays decides none of it, or the tabs would move with the bitrate.
+    fn fit_beside_song(&self, display: NavDisplayMode, lane: TabLane) -> TabFit {
+        let format = self.format_reserve();
+        let song =
+            if theme::strip_show_title() || theme::strip_show_artist() || theme::strip_show_album()
+            {
+                SONG_LEAST
+            } else {
+                0.0
+            };
+        let beside = song + format;
+        let ceiling = tab_text_size(self.window_width);
+        let fits = |display, size, padding_x, beside: f32| {
+            lane.natural_width(self, display, size, padding_x) + beside <= lane.width
+        };
+        let words = (display != NavDisplayMode::IconsOnly)
+            .then(|| {
+                largest_label_size(ceiling, |size| fits(display, size, LEAST_LABEL_PAD, beside))
+            })
+            .flatten();
+        if let Some(text_size) = words {
+            // At least the padding the size was found at.
+            let padding_x = widest_pad(tab_padding_x(display), |pad| {
+                fits(display, text_size, pad, beside)
+            })
+            .max(LEAST_LABEL_PAD);
+            return TabFit {
+                display,
+                text_size,
+                padding_x,
+                format_info: true,
+            };
+        }
+        let icons = NavDisplayMode::IconsOnly;
+        // The ways to a view outrank the bitrate.
+        let format_info = fits(icons, ceiling, ICON_TAB_PAD, format);
+        TabFit {
+            display: icons,
+            text_size: ceiling,
+            padding_x: widest_pad(ICON_TAB_PAD, |pad| {
+                format_info || fits(icons, ceiling, pad, 0.0)
+            }),
+            format_info,
+        }
+    }
+
+    /// The room kept for the format info, playing or not: the widest a common
+    /// file's is, so a live bitrate and the next song move no tab. Rarer ones
+    /// (a five-digit bitrate, a long app name in the badge) take their own.
+    fn format_reserve(&self) -> f32 {
+        use crate::state::BitPerfectStatus;
+        if !theme::strip_show_format_info() {
+            return 0.0;
+        }
+        let badges: &[&str] = match self.bit_perfect_status {
+            BitPerfectStatus::Off => &[],
+            BitPerfectStatus::Verified
+            | BitPerfectStatus::Resampled { .. }
+            | BitPerfectStatus::Unknown
+            | BitPerfectStatus::Unverifiable => &["BIT-PERFECT", "RESAMPLED→176.4k"],
+        };
+        let badge = badges
+            .iter()
+            .map(|badge| FormatInfo::part(badge, Weight::Bold))
+            .fold(0.0, f32::max);
+        let common = FormatInfo::part("FLAC 176.4kHz · 8888kbps", Weight::Medium) + badge;
+        self.format_info()
+            .map_or(common, |info| info.width().max(common))
+    }
+
+    /// The format info at the bar's end, while it has any to show.
+    fn format_info(&self) -> Option<FormatInfo> {
+        if !(self.is_playing && song_in_bar() && theme::strip_show_format_info()) {
+            return None;
+        }
+        let (left, right) = super::format_info::format_audio_info_split(
+            &self.format_suffix,
+            self.sample_rate_khz,
+            self.bitrate_kbps,
+        )?;
+        Some(FormatInfo {
+            text: match right {
+                Some(right) => format!("{left} · {right}"),
+                None => left,
+            },
+            badge: super::track_info_strip::bit_perfect_badge(
+                self.bit_perfect_status,
+                self.bit_perfect_holder.as_deref(),
+            )
+            .map(|(label, _)| label),
+        })
+    }
+}
+
+/// Whether the bar holds the song's own info beside the tabs.
+fn song_in_bar() -> bool {
+    use nokkvi_data::types::player_settings::TrackInfoDisplay;
+    theme::track_info_display() == TrackInfoDisplay::TopBar
+}
+
+/// What the format info at the bar's end says.
+struct FormatInfo {
+    text: String,
+    badge: Option<String>,
+}
+
+/// The format info's text size, the gap between its parts and its padding at
+/// the bar's end.
+const FORMAT_TEXT: f32 = 10.0;
+const FORMAT_GAP: f32 = 6.0;
+
+/// The least room the song keeps before the tabs are words: a few words of
+/// its title, and "No track loaded".
+const SONG_LEAST: f32 = 120.0;
+
+impl FormatInfo {
+    /// The width it is drawn at.
+    fn width(&self) -> f32 {
+        Self::part(&self.text, Weight::Medium)
+            + self
+                .badge
+                .as_deref()
+                .map_or(0.0, |badge| Self::part(badge, Weight::Bold))
+    }
+
+    /// The width of one part, with the rule before it.
+    fn part(label: &str, weight: Weight) -> f32 {
+        use crate::widgets::text_measure::{TextFace, text_width};
+        let face = TextFace::new(FORMAT_TEXT, theme::weighted_ui_font(weight));
+        1.0 + FORMAT_GAP + text_width(label, face) + FORMAT_GAP
+    }
+}
+
 /// Icon size (px) inside a tab.
 const TAB_ICON_SIZE: f32 = 14.0;
 
@@ -867,7 +1204,7 @@ const ICON_CELL_PAD: u16 = ((NAV_PILL_HEIGHT - TAB_ICON_SIZE) / 2.0) as u16;
 /// A tab's horizontal padding (px, each side).
 fn tab_padding_x(display_mode: NavDisplayMode) -> u16 {
     match display_mode {
-        NavDisplayMode::IconsOnly => 6,
+        NavDisplayMode::IconsOnly => ICON_TAB_PAD,
         NavDisplayMode::TextOnly | NavDisplayMode::TextAndIcons => 14,
     }
 }
@@ -914,9 +1251,10 @@ fn metadata_breakpoint_width(
 /// Build tab content based on display mode (text, icon+text, icon-only).
 ///
 /// Shared between nav tab rendering and the settings indicator.
-/// `text_size` is the active label size from [`tab_text_size`] — callers
-/// resolve it from `window_width` so labels shrink in lockstep with the
-/// shrinking tab cells.
+/// `text_size` is one size for every cell of the strip, picked so that each
+/// label fits ([`NavBarViewData::tab_fit`]). Nothing here clips: a label wider
+/// than its cell is drawn over the next one, to the right only under Text +
+/// Icons (the row is held to the cell, so there is no overflow to centre).
 fn tab_content<'a>(
     label: &'static str,
     icon_path: &'static str,
@@ -932,8 +1270,7 @@ fn tab_content<'a>(
         // than the available space — iced anchored the Shrink child at the
         // content area's left edge instead of centering its overflow. Fill
         // gives the inner a real lane, and the text/row inside it stays
-        // visually centered (with symmetric overflow at very narrow widths)
-        // via the inner's `align_x(Center)`.
+        // visually centered via the inner's `align_x(Center)`.
         //
         // The text widget itself also gets `align_x(Horizontal::Center)` and
         // `wrapping(None)` so iced's text layout draws the glyphs centered
@@ -1261,7 +1598,7 @@ fn with_tabs(
     // A strip with every item hidden stays in the row (the tree keeps its
     // shape) and takes no width.
     let strip_width = match cells.width {
-        TabWidth::Share => strip_portion(&data.items).unwrap_or(Length::Shrink),
+        TabWidth::Share => strip_portion(&data.items, cells.display).unwrap_or(Length::Shrink),
         TabWidth::Natural | TabWidth::Measured => Length::Shrink,
     };
     // The tabs ride in a `DragStrip`: press and drag one along the bar to
@@ -2242,25 +2579,11 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
     // branches in here were dead. The merged-mode marquee gate stays:
     // when `TrackInfoDisplay::TopBar` is active the tabs surrender lane
     // width so the metadata strip can take it.
-    let show_nav_metadata = {
-        use nokkvi_data::types::player_settings::TrackInfoDisplay;
-        theme::track_info_display() == TrackInfoDisplay::TopBar
-    };
+    let show_nav_metadata = song_in_bar();
     let tabs_expand = !show_nav_metadata;
-    // Resolved once per render and forwarded into every tab; pinning a
-    // single size per pass keeps every cell's label in lockstep so they
-    // shrink together (no jagged staircase across the strip). Cells that
-    // split the lane are wider with fewer tabs, so their labels shrink
-    // later; tabs at their natural width beside the metadata keep the
-    // seven-tab sizes, which the metadata breakpoints below count on.
-    let text_size = if tabs_expand {
-        let cells = sharing_cells(&data.items)
-            + usize::from(data.settings_open)
-            + usize::from(data.editor_session_active);
-        nav_tab_text_size(window_width, cells)
-    } else {
-        tab_text_size(window_width)
-    };
+    // One answer for every cell of the strip, so their labels shrink
+    // together (no jagged staircase across it) and turn to icons together.
+    let fit = data.tab_fit();
 
     let place = TabPlace::TopBar {
         at_bottom: data.at_bottom,
@@ -2271,9 +2594,9 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         } else {
             TabWidth::Natural
         },
-        display: theme::nav_display_mode(),
-        text_size,
-        padding_x: tab_padding_x(theme::nav_display_mode()),
+        display: fit.display,
+        text_size: fit.text_size,
+        padding_x: fit.padding_x,
         ruled: true,
         place,
         icon_pad: ICON_CELL_PAD,
@@ -2356,11 +2679,13 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
     let merged_mode_active = theme::strip_merged_mode();
     // Hidden tabs leave their width to the metadata, so the fields collapse
     // that much later than with all seven.
+    // Read for the setting's tabs at the window's own label size, not as they
+    // are fitted, so the fields come and go at the widths they always did.
     let metadata_width = metadata_breakpoint_width(
         data.window_width,
         &data.items,
         theme::nav_display_mode(),
-        text_size,
+        tab_text_size(window_width),
     );
 
     let show_title = show_nav_metadata
@@ -2422,6 +2747,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
             .height(Length::Fill)
             .center_x(Length::Fill)
             .center_y(Length::Fill)
+            .clip(true)
             .boxed()
         } else {
             // Playing or paused - build nav-bar-specific track info
@@ -2584,57 +2910,47 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         };
 
     // -------------------------------------------------------------------------
-    // Format Info (independent of metadata — stays visible at narrow widths)
+    // Format Info (independent of metadata — stays visible at narrow widths,
+    // until the icon tabs need its room: `TabFit::format_info`)
     // -------------------------------------------------------------------------
     let format_section: Element<'static, NavBarMessage> =
-        if is_playing && show_nav_metadata && theme::strip_show_format_info() {
-            let format_split = super::format_info::format_audio_info_split(
-                &data.format_suffix,
-                data.sample_rate_khz,
-                data.bitrate_kbps,
-            );
-            if let Some((left, right)) = format_split {
-                let combined = match right {
-                    Some(r) => format!("{left} · {r}"),
-                    None => left,
-                };
-                let fmt_sep = info_separator;
-                let mut fmt_row = row![
-                    fmt_sep(),
-                    text(combined)
-                        .size(10.0)
-                        .font(theme::weighted_ui_font(Weight::Medium))
-                        .color(nav_strip_text(theme::fg3()))
-                        .wrapping(Wrapping::None),
-                ];
-                // Honest bit-perfect badge — the MiniPlayer strip renders its
-                // metadata inline (not via track_info_strip), so it reuses the
-                // shared `bit_perfect_badge_widget` here too (one source for the
-                // badge's font/size/color), placed after the format text exactly
-                // like track_info_strip, or the badge is invisible in MiniPlayer
-                // mode. `nav_strip_text` adapts the color to this strip's bg.
-                if let Some(badge) = super::track_info_strip::bit_perfect_badge_widget(
-                    data.bit_perfect_status,
-                    data.bit_perfect_holder.as_deref(),
-                    nav_strip_text,
-                ) {
-                    fmt_row = fmt_row.push(fmt_sep());
-                    fmt_row = fmt_row.push(badge);
-                }
-                fmt_row
-                    .spacing(6)
-                    .align_y(Alignment::Center)
-                    .height(Length::Fill)
-                    .padding(iced::Padding {
-                        top: 0.0,
-                        right: 6.0,
-                        bottom: 0.0,
-                        left: 0.0,
-                    })
-                    .boxed()
-            } else {
-                Space::new().width(Length::Shrink).boxed()
+        if let Some(FormatInfo { text: combined, .. }) =
+            data.format_info().filter(|_| fit.format_info)
+        {
+            let fmt_sep = info_separator;
+            let mut fmt_row = row![
+                fmt_sep(),
+                text(combined)
+                    .size(FORMAT_TEXT)
+                    .font(theme::weighted_ui_font(Weight::Medium))
+                    .color(nav_strip_text(theme::fg3()))
+                    .wrapping(Wrapping::None),
+            ];
+            // Honest bit-perfect badge — the MiniPlayer strip renders its
+            // metadata inline (not via track_info_strip), so it reuses the
+            // shared `bit_perfect_badge_widget` here too (one source for the
+            // badge's font/size/color), placed after the format text exactly
+            // like track_info_strip, or the badge is invisible in MiniPlayer
+            // mode. `nav_strip_text` adapts the color to this strip's bg.
+            if let Some(badge) = super::track_info_strip::bit_perfect_badge_widget(
+                data.bit_perfect_status,
+                data.bit_perfect_holder.as_deref(),
+                nav_strip_text,
+            ) {
+                fmt_row = fmt_row.push(fmt_sep());
+                fmt_row = fmt_row.push(badge);
             }
+            fmt_row
+                .spacing(FORMAT_GAP)
+                .align_y(Alignment::Center)
+                .height(Length::Fill)
+                .padding(iced::Padding {
+                    top: 0.0,
+                    right: FORMAT_GAP,
+                    bottom: 0.0,
+                    left: 0.0,
+                })
+                .boxed()
         } else {
             Space::new().width(Length::Shrink).boxed()
         };
@@ -2830,7 +3146,7 @@ mod nav_items {
         let items = NavTabOrder::default().items(&hiding_tabs(&NavView::ALL));
         assert_eq!(items.to_vec(), [NavFocus::Harbour]);
         crate::theme::set_nav_display_mode(NavDisplayMode::TextOnly);
-        assert_eq!(strip_portion(&items), None);
+        assert_eq!(strip_portion(&items, NavDisplayMode::TextOnly), None);
     }
 
     /// Queue, Songs and Radios hidden: one before, one between and one after
@@ -3264,33 +3580,29 @@ mod nav_items {
     #[test]
     fn the_strip_takes_one_share_of_the_lane_per_cell_that_splits_it() {
         use iced::Length;
-        let _guard = crate::theme::THEME_MODE_LOCK.lock();
-        let display = crate::theme::nav_display_mode();
         let order = NavTabOrder::default();
         for (mode, extra) in [
             (NavDisplayMode::TextOnly, 0),
             (NavDisplayMode::TextAndIcons, 0),
             (NavDisplayMode::IconsOnly, 1),
         ] {
-            crate::theme::set_nav_display_mode(mode);
             for (hidden, tabs) in [
                 (NavHidden::default(), 7),
                 (hiding_tabs(&[Queue, Genres, Radios]), 4),
             ] {
                 assert_eq!(
-                    strip_portion(&order.items(&hidden)),
+                    strip_portion(&order.items(&hidden), mode),
                     Some(Length::FillPortion(tabs + extra)),
                     "{mode:?}"
                 );
                 let without = hidden.with(NavItem::Harbour, true);
                 assert_eq!(
-                    strip_portion(&order.items(&without)),
+                    strip_portion(&order.items(&without), mode),
                     Some(Length::FillPortion(tabs)),
                     "{mode:?}"
                 );
             }
         }
-        crate::theme::set_nav_display_mode(display);
     }
 
     /// Seven cells or more read the window as it is, as they always did;

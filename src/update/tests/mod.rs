@@ -63,6 +63,7 @@ mod playing_cover;
 #[macro_use]
 mod navigation_macros;
 mod nav_line;
+mod nav_tabs;
 mod navigation;
 mod notifications;
 mod page_loader;

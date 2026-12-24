@@ -44,6 +44,8 @@ use items::{ActivateKind, SettingValue, SettingsEntry};
 #[cfg(test)]
 pub(crate) use sub_lists::ThemePreviewColors;
 pub(crate) use sub_lists::{FontRow, FontSubListState, SubListState, ThemeRow, ThemeSubListState};
+#[cfg(test)]
+pub(crate) use view::chip_text_size;
 
 /// The Interface and Playback tabs' rows as the Settings view builds them,
 /// for a surface outside Settings that lists a setting under the row's own

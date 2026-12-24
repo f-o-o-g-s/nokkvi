@@ -36,7 +36,7 @@ const SIDEBAR_HEADER_HEIGHT: f32 = 60.0;
 const SIDEBAR_FOOTER_HEIGHT: f32 = 44.0;
 
 /// Below this window width the layout collapses to the narrow variant —
-/// the 340 px sidebar swaps for a horizontal scrollable chip strip
+/// the 340 px sidebar swaps for a horizontal chip strip
 /// above the detail pane. Tuned from a running-app review: at ~1320 px
 /// the wide sidebar still rendered but the detail pane felt
 /// claustrophobic. 1400 keeps the wide layout for ≥ 1080p monitors and
@@ -56,13 +56,15 @@ impl SettingsPage {
     ///        (color array editor) when one is open.
     /// Font picker still overlays as a modal stack on top of everything.
     ///
-    /// Takes only the two window dimensions — the entry list comes from
+    /// Takes only the window's dimensions and the page's own width
+    /// (`page_width`: the window's less a sidebar) — the entry list comes from
     /// `cached_entries`, which the update path rebuilds on every mutation
     /// (tab switch, search, config writes, hot-reloads, view entry) via
     /// `refresh_entries` / `Nokkvi::refresh_settings_entries_if_dirty`.
     pub(crate) fn view(
         &self,
         window_width: f32,
+        page_width: f32,
         window_height: f32,
     ) -> Element<'_, SettingsMessage> {
         let font = theme::ui_font();
@@ -84,7 +86,7 @@ impl SettingsPage {
         // Narrow: horizontal category strip + search header above the
         //         detail pane, both stacked vertically.
         let base: Element<'_, SettingsMessage> = if is_narrow {
-            let strip = self.render_narrow_strip(window_width);
+            let strip = self.render_narrow_strip(page_width);
             let search_bar = self.render_narrow_search_header();
             column![search_bar, strip, right_pane]
                 .width(Length::Fill)
@@ -337,15 +339,15 @@ impl SettingsPage {
     /// per category, each taking an equal `FillPortion(1)` share of the
     /// strip width so the row spans without scrolling. Active chip gets
     /// the accent border + `accent_soft` fill + accent text; inactive
-    /// chips use the `bg_border_2` outline. Label font scales via
-    /// `tab_text_size` on the same curve as the top nav, so the strip
-    /// stays readable as the window narrows.
-    fn render_narrow_strip(&self, window_width: f32) -> Element<'_, SettingsMessage> {
+    /// chips use the `bg_border_2` outline. The labels shrink together to
+    /// what fits a strip `strip_width` wide, then give way to the icons with
+    /// their names in tooltips ([`chip_text_size`]), as the top nav's do.
+    pub(crate) fn render_narrow_strip(&self, strip_width: f32) -> Element<'_, SettingsMessage> {
         let active_index = self.sidebar_slot_list.viewport_offset;
         let has_focus = self.focus == SettingsFocus::Sidebar;
-        let text_size = crate::widgets::nav_bar::tab_text_size(window_width);
-        let mut chip_row = row![Space::new().width(Length::Fixed(16.0))]
-            .spacing(6)
+        let text_size = chip_text_size(strip_width);
+        let mut chip_row = row![Space::new().width(Length::Fixed(CHIP_STRIP_EDGE))]
+            .spacing(CHIP_SPACING)
             .width(Length::Fill)
             .align_y(Alignment::Center);
         for (idx, tab) in SettingsTab::ALL.iter().enumerate() {
@@ -357,7 +359,7 @@ impl SettingsPage {
                 text_size,
             ));
         }
-        chip_row = chip_row.push(Space::new().width(Length::Fixed(16.0)).boxed());
+        chip_row = chip_row.push(Space::new().width(Length::Fixed(CHIP_STRIP_EDGE)).boxed());
 
         let body = container(chip_row)
             .width(Length::Fill)
@@ -772,13 +774,43 @@ fn render_picker_modal<'a>(
     .boxed()
 }
 
+/// The narrow strip's edges, the gap between its parts, and a chip's padding,
+/// icon and icon gap.
+const CHIP_STRIP_EDGE: f32 = 16.0;
+const CHIP_SPACING: f32 = 6.0;
+const CHIP_PAD: f32 = 12.0;
+const CHIP_ICON: f32 = 13.0;
+const CHIP_ICON_GAP: f32 = 8.0;
+
+/// The chips' label size on a strip `width` wide: the largest every label
+/// fits its chip at, `None` where none does and the chips are icons.
+pub(crate) fn chip_text_size(width: f32) -> Option<f32> {
+    use crate::widgets::{
+        nav_bar::{largest_label_size, tab_text_size},
+        text_measure::{TextFace, text_width},
+    };
+    let chips = SettingsTab::ALL.len() as f32;
+    // A gap before each chip and one after the last.
+    let chip = (width - 2.0 * CHIP_STRIP_EDGE - CHIP_SPACING * (chips + 1.0)) / chips;
+    let room = chip - 2.0 * CHIP_PAD - CHIP_ICON - CHIP_ICON_GAP;
+    largest_label_size(tab_text_size(width), |size| {
+        // Each chip is bold while it is current and Medium otherwise: held to
+        // the wider, so stepping through them never changes the size.
+        SettingsTab::ALL.iter().all(|tab| {
+            [Weight::Bold, Weight::Medium].into_iter().all(|weight| {
+                let face = TextFace::new(size, theme::weighted_ui_font(weight));
+                text_width(tab.label(), face) <= room
+            })
+        })
+    })
+}
+
 /// Narrow-variant category chip: pill-shaped, icon + name only (no
 /// blurb), `accent` border + `accent_soft` fill on the active chip,
 /// `bg2` outline + `bg0` fill on inactive. Each chip claims a
 /// `FillPortion(1)` slice of the strip so all six chips span the
-/// available width together; the label scales via `text_size` from the
-/// shared `tab_text_size` curve so labels stay inside their share as
-/// the window narrows. While the strip has the keyboard the active
+/// available width together; `text_size` is the strip's one label size,
+/// `None` for the icon alone under a tooltip ([`chip_text_size`]). While the strip has the keyboard the active
 /// chip's border doubles, a focus ring, so the Escape that moved it there
 /// shows. Click emits `SidebarClickItem(idx)` — same handler as the
 /// wide-sidebar row.
@@ -787,7 +819,7 @@ fn render_narrow_chip<'a>(
     idx: usize,
     is_active: bool,
     has_focus: bool,
-    text_size: f32,
+    text_size: Option<f32>,
 ) -> Element<'a, SettingsMessage> {
     let border_color = if is_active {
         theme::accent_bright()
@@ -812,40 +844,42 @@ fn render_narrow_chip<'a>(
     };
 
     let icon = embedded_svg::svg_widget(tab.icon_path())
-        .width(Length::Fixed(13.0))
-        .height(Length::Fixed(13.0))
+        .width(Length::Fixed(CHIP_ICON))
+        .height(Length::Fixed(CHIP_ICON))
         .style(move |_, _| svg::Style {
             color: Some(text_color),
         });
-    let label = text(tab.label())
-        .size(text_size)
-        .color(text_color)
-        .font(theme::weighted_ui_font(if is_active {
-            Weight::Bold
-        } else {
-            Weight::Medium
-        }))
-        .wrapping(iced::widget::text::Wrapping::None);
+    let label = text_size.map(|text_size| {
+        text(tab.label())
+            .size(text_size)
+            .color(text_color)
+            .font(theme::weighted_ui_font(if is_active {
+                Weight::Bold
+            } else {
+                Weight::Medium
+            }))
+            .wrapping(iced::widget::text::Wrapping::None)
+            .boxed()
+    });
 
     // Inner container claims the chip's full content area and centers
     // the icon+label row inside — without it the row anchors at the
     // padded left edge of the `FillPortion(1)` button, leaving the
     // right side of each chip blank.
-    let content = container(row![icon, label].spacing(8).align_y(Alignment::Center))
-        .width(Length::Fill)
-        .align_x(Alignment::Center)
-        .align_y(Alignment::Center);
+    let content = container(
+        row![icon]
+            .extend(label)
+            .spacing(CHIP_ICON_GAP)
+            .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .align_x(Alignment::Center)
+    .align_y(Alignment::Center);
 
-    button(content)
+    let chip = button(content)
         .on_press(SettingsMessage::SidebarClickItem(idx))
         .width(Length::FillPortion(1))
-        .padding(
-            Padding::new(0.0)
-                .top(8.0)
-                .bottom(8.0)
-                .left(12.0)
-                .right(12.0),
-        )
+        .padding(Padding::from([8.0, CHIP_PAD]))
         .style(move |_theme: &iced::Theme, status: button::Status| {
             let hovered = matches!(status, button::Status::Hovered);
             let bg = if is_active {
@@ -866,7 +900,15 @@ fn render_narrow_chip<'a>(
                 ..Default::default()
             }
         })
-        .boxed()
+        .boxed();
+    if text_size.is_some() {
+        return chip;
+    }
+    crate::widgets::menu_chrome::tooltip_on(
+        chip,
+        tab.label(),
+        iced::widget::tooltip::Position::Bottom,
+    )
 }
 
 /// Single sidebar row at the design's compact proportions: 38 px icon

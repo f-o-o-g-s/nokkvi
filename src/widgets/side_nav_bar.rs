@@ -499,11 +499,12 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     // Editing cell, and otherwise fills the column so an app menu at the end
     // stays at the bottom.
     let other_cells = settings_open || data.editor_session_active;
-    let strip_height = super::nav_bar::strip_portion(&data.items).unwrap_or(if other_cells {
-        Length::Shrink
-    } else {
-        Length::Fill
-    });
+    let strip_height =
+        super::nav_bar::strip_portion(&data.items, display).unwrap_or(if other_cells {
+            Length::Shrink
+        } else {
+            Length::Fill
+        });
     let mut strip = super::nav_bar::tab_strip(super::drag_strip::StripAxis::Vertical)
         .width(Length::Fixed(nav_width))
         .height(strip_height);

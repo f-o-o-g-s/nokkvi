@@ -93,6 +93,15 @@ pub(crate) const fn has_picker(library_count: usize) -> bool {
     library_count > 1
 }
 
+/// The width the top bar's trigger draws at on a server with a picker, its
+/// icon alone taking `neutral`.
+pub(crate) fn bar_trigger_width(library_count: usize, active_count: usize, neutral: f32) -> f32 {
+    match RenderMode::of(active_count, library_count) {
+        RenderMode::Neutral => neutral,
+        RenderMode::Filtered { .. } => FILTERED_CHASSIS_WIDTH,
+    }
+}
+
 /// Build the library-filter nav-bar trigger.
 ///
 /// Returns `Space::new()` when `library_count <= 1` (suppressed state);

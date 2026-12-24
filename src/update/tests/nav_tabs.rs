@@ -1,0 +1,481 @@
+//! The tabs on a bar of their own: every label is inside its cell at every
+//! width (`NavBarViewData::tab_fit`), and the Settings chips, which are sized
+//! the same way.
+
+use iced::{
+    Point, Rectangle, Size,
+    advanced::widget::{Tree, tree::Tag},
+    font::Weight,
+};
+use nokkvi_data::types::player_settings::{NavDisplayMode, RoundedMode, TrackInfoDisplay};
+
+use crate::{
+    test_helpers::*,
+    theme,
+    update::nav_line::NavLine,
+    widgets::{
+        nav_bar::{NavBarViewData, NavFocus, nav_bar},
+        text_measure::{TextFace, text_width},
+    },
+};
+
+/// The globals the bar is drawn by, put back on drop. Take `THEME_MODE_LOCK`
+/// first.
+struct BarLook {
+    display: NavDisplayMode,
+    rounded: RoundedMode,
+    strip: TrackInfoDisplay,
+}
+
+impl BarLook {
+    fn set(display: NavDisplayMode, rounded: bool, strip: TrackInfoDisplay) -> Self {
+        let saved = Self {
+            display: theme::nav_display_mode(),
+            rounded: theme::rounded_mode(),
+            strip: theme::track_info_display(),
+        };
+        theme::set_nav_display_mode(display);
+        theme::set_rounded_mode(if rounded {
+            RoundedMode::On
+        } else {
+            RoundedMode::Off
+        });
+        theme::set_track_info_display(strip);
+        saved
+    }
+}
+
+impl Drop for BarLook {
+    fn drop(&mut self) {
+        theme::set_nav_display_mode(self.display);
+        theme::set_rounded_mode(self.rounded);
+        theme::set_track_info_display(self.strip);
+    }
+}
+
+/// A leaf of a laid-out tree, where it is on the bar.
+struct Leaf {
+    tag: Tag,
+    at: Rectangle,
+}
+
+fn leaves(tree: &Tree, origin: Point, out: &mut Vec<Leaf>) {
+    let here = origin + tree.translation;
+    if tree.children.is_empty() {
+        out.push(Leaf {
+            tag: tree.tag,
+            at: Rectangle::new(here, tree.size),
+        });
+    }
+    for child in &tree.children {
+        leaves(child, here, out);
+    }
+}
+
+/// The tag of iced's `text` widget, whose state is private.
+fn text_tag() -> Tag {
+    Tree::new::<(), iced::Theme, iced::Renderer>(&iced::widget::text("x")).tag
+}
+
+fn bold_width(label: &str, size: f32) -> f32 {
+    text_width(
+        label,
+        TextFace::new(size, theme::weighted_ui_font(Weight::Bold)),
+    )
+}
+
+/// The laid-out texts in the order they are drawn. A tooltip's is not laid
+/// out, so it has no height.
+fn texts(leaves: &[Leaf]) -> Vec<Rectangle> {
+    let tag = text_tag();
+    leaves
+        .iter()
+        .filter(|leaf| leaf.tag == tag && leaf.at.height > 0.0)
+        .map(|leaf| leaf.at)
+        .collect()
+}
+
+/// The words the bar has a cell for, in the order they are drawn.
+fn words(data: &NavBarViewData) -> Vec<String> {
+    data.items
+        .iter()
+        .filter(|item| **item != NavFocus::Harbour)
+        .map(|item| item.tab().0)
+        .chain(data.settings_open.then_some("Settings"))
+        .chain(data.editor_session_active.then_some("Editing"))
+        .map(str::to_uppercase)
+        .collect()
+}
+
+/// Lays `data`'s bar out `width` wide and checks that nothing in a cell is
+/// cut or drawn past it.
+fn check(renderer: &iced::Renderer, data: &NavBarViewData, width: f32, case: &str) {
+    let mut data = data.clone();
+    data.window_width = width;
+    let fit = data.tab_fit();
+    let words = words(&data);
+    let cells = words.len() + usize::from(data.items.contains(&NavFocus::Harbour));
+    let menu_at_end = data.menu_at_end;
+    let tree = mount(
+        renderer,
+        &mut nav_bar(data),
+        Size::new(width, theme::nav_bar_height()),
+    );
+    let mut all = Vec::new();
+    leaves(&tree, Point::ORIGIN, &mut all);
+
+    if fit.display != NavDisplayMode::IconsOnly {
+        let drawn = texts(&all);
+        assert!(
+            drawn.len() >= words.len(),
+            "{case} at {width}: a word a cell"
+        );
+        for (word, at) in words.iter().zip(&drawn) {
+            let needs = bold_width(word, fit.text_size);
+            // `text_width` is rounded up to a whole pixel.
+            assert!(
+                at.width > needs - 1.0,
+                "{case} at {width}: {word} needs {needs} px and has {}",
+                at.width
+            );
+            assert!(at.x + at.width <= width + 0.01, "{case} at {width}: {word}");
+        }
+    }
+    if fit.display != NavDisplayMode::TextOnly {
+        // The 14 px glyphs: one a cell, none squeezed.
+        let whole = all
+            .iter()
+            .filter(|leaf| leaf.at.size() == Size::new(14.0, 14.0))
+            .filter(|leaf| leaf.at.x + 14.0 <= width + 0.01)
+            .count();
+        assert!(
+            whole >= cells,
+            "{case} at {width}: {whole} of {cells} icons"
+        );
+    }
+    if menu_at_end {
+        // container > column > ground > row: the app menu closes it.
+        let row = &tree.children[0].children[0].children[0];
+        let menu = row.children.last().expect("the app menu");
+        assert!((menu.size.width - 32.0).abs() < 0.01, "{case} at {width}");
+        assert!(
+            menu.translation.x + 32.0 <= width + 0.01,
+            "{case} at {width}"
+        );
+    }
+}
+
+/// Widths across the range the labels change in, and both sides of each step
+/// of the label sizes.
+fn widths() -> impl Iterator<Item = f32> {
+    (400_u16..1000)
+        .step_by(23)
+        .chain([499, 500, 596, 649, 650, 799, 800, 1920])
+        .map(f32::from)
+}
+
+/// The bar's own cases: what it holds beside the tabs, and which tabs.
+fn bars() -> Vec<(&'static str, NavBarViewData)> {
+    use crate::widgets::nav_bar::{NavHidden, NavItem, NavTabOrder, NavView};
+    let mut app = home_app();
+    app.settings.nav_one_strip = false;
+    let mut plain = app.nav_bar_view_data_on(1000.0, NavLine::TwoStrips);
+    plain.library_count = 2;
+    plain.active_library_count = 2;
+    let mut bars = vec![("plain", plain.clone())];
+    let mut with = |name, change: fn(&mut NavBarViewData)| {
+        let mut data = plain.clone();
+        change(&mut data);
+        bars.push((name, data));
+    };
+    with("no picker", |data| data.library_count = 1);
+    with("filtered, menu at the end", |data| {
+        data.active_library_count = 1;
+        data.menu_at_end = true;
+    });
+    with("menu at the end, no picker", |data| {
+        data.library_count = 1;
+        data.menu_at_end = true;
+    });
+    with("Settings open", |data| data.settings_open = true);
+    with("Settings and Editing", |data| {
+        data.active_library_count = 1;
+        data.settings_open = true;
+        data.editor_session_active = true;
+    });
+    with("three tabs, no Harbour", |data| {
+        let hidden = [
+            NavItem::Harbour,
+            NavItem::Tab(NavView::Queue),
+            NavItem::Tab(NavView::Albums),
+            NavItem::Tab(NavView::Artists),
+            NavItem::Tab(NavView::Songs),
+        ]
+        .into_iter()
+        .fold(NavHidden::default(), |set, item| set.with(item, true));
+        data.items = NavTabOrder::default().items(&hidden);
+    });
+    bars
+}
+
+/// The label sizes came from the window's width alone, so PLAYLISTS was drawn
+/// over its neighbour's icon at 596 px.
+#[tokio::test]
+async fn every_tab_label_is_inside_its_cell() {
+    let renderer = software_renderer().await;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    for rounded in [false, true] {
+        for display in [
+            NavDisplayMode::TextOnly,
+            NavDisplayMode::TextAndIcons,
+            NavDisplayMode::IconsOnly,
+        ] {
+            let _look = BarLook::set(display, rounded, TrackInfoDisplay::Off);
+            for (name, data) in bars() {
+                for width in widths() {
+                    let case = format!("{name}, {display:?}, rounded {rounded}");
+                    check(&renderer, &data, width, &case);
+                }
+            }
+        }
+    }
+}
+
+/// With the song in the top bar the tabs keep their natural width, and the
+/// last ones were squeezed off its end.
+#[tokio::test]
+async fn the_tabs_beside_the_song_info_stay_on_the_bar() {
+    let renderer = software_renderer().await;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    for rounded in [false, true] {
+        for display in [
+            NavDisplayMode::TextOnly,
+            NavDisplayMode::TextAndIcons,
+            NavDisplayMode::IconsOnly,
+        ] {
+            let _look = BarLook::set(display, rounded, TrackInfoDisplay::TopBar);
+            for (name, mut data) in bars() {
+                data.is_playing = true;
+                data.track_title = "A song".to_owned();
+                data.format_suffix = "flac".to_owned();
+                data.sample_rate_khz = 44.1;
+                data.bitrate_kbps = 1411;
+                data.bit_perfect_status = crate::state::BitPerfectStatus::Verified;
+                for width in widths() {
+                    let case = format!("song info, {name}, {display:?}, rounded {rounded}");
+                    check(&renderer, &data, width, &case);
+                }
+            }
+        }
+    }
+}
+
+/// A wider bar never draws smaller labels, or icons where a narrower one had
+/// words: each step is crossed once.
+#[test]
+fn a_wider_bar_never_shows_less_of_the_labels() {
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    for strip in [TrackInfoDisplay::Off, TrackInfoDisplay::TopBar] {
+        for display in [NavDisplayMode::TextOnly, NavDisplayMode::TextAndIcons] {
+            for rounded in [false, true] {
+                let _look = BarLook::set(display, rounded, strip);
+                for (name, mut data) in bars() {
+                    let mut before = 0.0;
+                    for width in 300_u16..1400 {
+                        data.window_width = f32::from(width);
+                        let fit = data.tab_fit();
+                        let size = if fit.display == display {
+                            fit.text_size
+                        } else {
+                            assert_eq!(fit.display, NavDisplayMode::IconsOnly);
+                            0.0
+                        };
+                        assert!(size >= before, "{name} {display:?} {strip:?} at {width}");
+                        before = size;
+                    }
+                    assert!(before > 0.0, "{name}: words on a wide bar");
+                    assert_eq!(before, 14.0, "{name}: at their full size");
+                }
+            }
+        }
+    }
+}
+
+/// What plays moves no tab: the bitrate is live and changes many times a song.
+#[test]
+fn the_song_playing_never_moves_the_tabs() {
+    use crate::state::BitPerfectStatus;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    for display in [NavDisplayMode::TextOnly, NavDisplayMode::TextAndIcons] {
+        for rounded in [false, true] {
+            let _look = BarLook::set(display, rounded, TrackInfoDisplay::TopBar);
+            for (name, mut data) in bars() {
+                for (off, on) in [
+                    (BitPerfectStatus::Off, BitPerfectStatus::Off),
+                    (BitPerfectStatus::Unknown, BitPerfectStatus::Verified),
+                ] {
+                    for width in (400_u16..1300).step_by(3) {
+                        data.window_width = f32::from(width);
+                        data.is_playing = false;
+                        data.bit_perfect_status = off;
+                        let stopped = data.tab_fit();
+                        data.is_playing = true;
+                        data.bit_perfect_status = on;
+                        for (suffix, khz, kbps) in [
+                            ("mp3", 44.1, 96),
+                            ("flac", 44.1, 1111),
+                            ("flac", 176.4, 8888),
+                        ] {
+                            data.format_suffix = suffix.to_owned();
+                            data.sample_rate_khz = khz;
+                            data.bitrate_kbps = kbps;
+                            assert_eq!(data.tab_fit(), stopped, "{name} at {width}, {kbps}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The widths (px) the labels' sizes start at as the bar widens, smallest
+/// first; the icons' end is the first.
+fn steps(data: &NavBarViewData) -> Vec<(f32, u16)> {
+    let mut data = data.clone();
+    let mut steps: Vec<(f32, u16)> = Vec::new();
+    for width in 300_u16..1600 {
+        data.window_width = f32::from(width);
+        let fit = data.tab_fit();
+        if fit.display != NavDisplayMode::IconsOnly
+            && steps.last().is_none_or(|(size, _)| *size != fit.text_size)
+        {
+            steps.push((fit.text_size, width));
+        }
+    }
+    steps
+}
+
+/// Words stay as long as they fit: icons are the last resort, after every
+/// smaller size.
+#[test]
+fn the_labels_shrink_before_they_turn_to_icons() {
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let bars = bars();
+    let (_, plain) = &bars[0];
+    for (display, strip) in [
+        (NavDisplayMode::TextOnly, TrackInfoDisplay::Off),
+        (NavDisplayMode::TextAndIcons, TrackInfoDisplay::Off),
+        (NavDisplayMode::TextOnly, TrackInfoDisplay::TopBar),
+    ] {
+        let _look = BarLook::set(display, false, strip);
+        let steps = steps(plain);
+        let sizes: Vec<f32> = steps.iter().map(|(size, _)| *size).collect();
+        assert_eq!(sizes, [9.0, 10.0, 12.0, 14.0], "{display:?} {strip:?}");
+        // Where words start, the longest has the 6 px either side it is
+        // promised and hardly more.
+        if strip == TrackInfoDisplay::Off {
+            let icon = if display == NavDisplayMode::TextAndIcons {
+                18.0
+            } else {
+                0.0
+            };
+            let cell = bold_width("PLAYLISTS", 9.0) + icon + 12.0 + 1.0;
+            // App menu, picker, divider, seven cells, Harbour's.
+            let least = 32.0 + 32.0 + 1.0 + 7.0 * cell + 33.0;
+            let first = f32::from(steps[0].1);
+            assert!((first - least).abs() <= 1.0, "{first} against {least}");
+        }
+    }
+}
+
+/// The song in the bar keeps room of its own beside words, and beside icons
+/// the format info shows while there is any for it.
+#[tokio::test]
+async fn the_tabs_leave_the_song_its_room() {
+    let renderer = software_renderer().await;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    for display in [NavDisplayMode::TextOnly, NavDisplayMode::TextAndIcons] {
+        let _look = BarLook::set(display, false, TrackInfoDisplay::TopBar);
+        let (_, mut data) = bars().swap_remove(0);
+        data.is_playing = true;
+        data.format_suffix = "flac".to_owned();
+        data.sample_rate_khz = 44.1;
+        data.bitrate_kbps = 1411;
+        let mut pads = Vec::new();
+        let mut icons_with_format = false;
+        for width in widths() {
+            data.window_width = width;
+            let fit = data.tab_fit();
+            if fit.display == NavDisplayMode::IconsOnly {
+                icons_with_format |= fit.format_info;
+                continue;
+            }
+            pads.push(fit.padding_x);
+            let tree = mount(
+                &renderer,
+                &mut nav_bar(data.clone()),
+                Size::new(width, theme::nav_bar_height()),
+            );
+            // container > column > ground > row: tabs, song, format.
+            let song = &tree.children[0].children[0].children[0].children[1];
+            assert!(
+                song.size.width >= 119.0,
+                "{display:?}: {} px for the song at {width}",
+                song.size.width
+            );
+        }
+        assert!(icons_with_format, "{display:?}");
+        assert_eq!(pads.iter().max(), Some(&14), "{display:?}");
+    }
+}
+
+/// The Settings categories over the page, in a window too narrow for their
+/// sidebar.
+#[tokio::test]
+async fn every_settings_chip_holds_its_label() {
+    use crate::views::settings::{SettingsTab, chip_text_size};
+    let renderer = software_renderer().await;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let mut app = home_app();
+    // Every size is used on the way down, and icons after the last.
+    let mut sizes: Vec<Option<f32>> = (400_u16..1400)
+        .map(|width| chip_text_size(f32::from(width)))
+        .collect();
+    sizes.dedup();
+    assert_eq!(
+        sizes,
+        [None, Some(9.0), Some(10.0), Some(12.0), Some(14.0)],
+        "each step once"
+    );
+    for width in widths().filter(|width| *width < 1400.0) {
+        let size = chip_text_size(width);
+        for current in 0..SettingsTab::ALL.len() {
+            app.settings_page.sidebar_slot_list.viewport_offset = current;
+            let mut strip = app.settings_page.render_narrow_strip(width);
+            let tree = mount(&renderer, &mut strip, Size::new(width, 56.0));
+            let mut all = Vec::new();
+            leaves(&tree, Point::ORIGIN, &mut all);
+            let drawn = texts(&all);
+            let Some(size) = size else {
+                assert!(drawn.is_empty(), "icons alone at {width}");
+                continue;
+            };
+            assert_eq!(drawn.len(), SettingsTab::ALL.len());
+            for (at, (tab, drawn)) in SettingsTab::ALL.iter().zip(&drawn).enumerate() {
+                let weight = if at == current {
+                    Weight::Bold
+                } else {
+                    Weight::Medium
+                };
+                let face = TextFace::new(size, theme::weighted_ui_font(weight));
+                let needs = text_width(tab.label(), face);
+                assert!(
+                    drawn.width > needs - 1.0,
+                    "{} needs {needs} px at {width} and has {}",
+                    tab.label(),
+                    drawn.width
+                );
+            }
+        }
+    }
+}
