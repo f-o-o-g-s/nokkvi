@@ -104,7 +104,7 @@ fn push_visualizer_color_entries(
 
 /// Build settings entries for the Visualizer tab from live config.
 ///
-/// The 69 scalar/enum rows come from `define_settings!` via
+/// The scalar/enum rows come from `define_settings!` via
 /// `build_visualizer_tab_settings_items` (the Visualizer table in
 /// `data/src/services/settings_tables/visualizer.rs`) — one `ui_meta` cluster
 /// per dispatchable key, consumed here through the `MacroRows` take-in-

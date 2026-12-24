@@ -131,11 +131,12 @@ const FACE_BRIGHTNESS_TOP: f32 = 1.4;
 const FACE_BRIGHTNESS_SIDE: f32 = 0.45;
 const BRIGHTNESS_LIGHTEN_FACTOR: f32 = 0.5;
 
-/// Which render slot the active visualizer occupies. The bottom band (above the
-/// player bar, visible on every view) and the over-cover overlay (the panel
-/// cover in the Queue, Radios and Theater) are mutually exclusive: at most one field is `Some`, and
-/// both are `None` when the visualizer is `Off`. Each field carries the widget
-/// mode to draw in that slot.
+/// Which render slot the active visualizer occupies: the bottom band (above the
+/// player bar, visible on every view), the over-cover overlay (the panel cover
+/// in the Queue, Radios, Theater Mode and the cover panes) or the Now Playing
+/// card. They are mutually exclusive: at most one field is `Some`, and all are
+/// `None` when the visualizer is `Off`. Each field carries the widget mode to
+/// draw in that slot.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct VisualizerSlots {
     /// Mode to draw in the bottom band, if any.

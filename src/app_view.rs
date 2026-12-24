@@ -1374,8 +1374,8 @@ impl Nokkvi {
         })
     }
 
-    /// What the card at `site` draws of the visualizer, while a Bars or
-    /// Lines placed in the card is on.
+    /// What the card at `site` draws of the visualizer, while the mode that
+    /// is on is placed in the card.
     pub(crate) fn card_visualizer(
         &self,
         site: CardSite,

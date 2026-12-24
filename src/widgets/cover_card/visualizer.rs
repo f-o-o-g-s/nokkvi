@@ -27,8 +27,10 @@ pub(crate) struct CardVisualizer {
     /// How many times its own size the card is drawn (`widgets::scaled`).
     pub scale: f32,
     /// How far a card that slides over a cover has come in, 0..=1. The
-    /// visualizer's picture is squeezed into what is left of a clipped
-    /// canvas, so it fades with the slide instead of showing that.
+    /// finished picture is put at the top left of what the clip leaves of its
+    /// canvas, so on a card leaving through the top the bars would stand
+    /// still, cut at the bottom: it fades with the slide instead. MilkDrop
+    /// takes no strength and slides along.
     pub shown: f32,
 }
 

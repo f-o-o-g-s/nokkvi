@@ -26,10 +26,10 @@ use crate::{
 };
 
 /// Whether MilkDrop should animate: MilkDrop mode, playing and not paused, on
-/// the Home screen, with a panel that shows it on screen. Only the Queue and
-/// Radios artwork panels and Theater Mode render the over-cover slot, so on any
-/// other view nothing advances, switches or builds; the renderer is kept (not
-/// released) so returning shows the frozen frame at once.
+/// the Home screen, with a surface that shows it on screen
+/// (`Nokkvi::milkdrop_panel_visible`). With none, nothing advances, switches
+/// or builds; the renderer is kept (not released) so returning shows the
+/// frozen frame at once.
 pub(crate) fn milkdrop_running(
     mode: VisualizationMode,
     playing: bool,
@@ -107,10 +107,10 @@ impl Nokkvi {
         self.settings.visualization_mode == VisualizationMode::Milkdrop
     }
 
-    /// A MilkDrop panel is on screen: the window is open, the view is one that
-    /// renders the over-cover slot, and the panel's `prepare` actually ran
-    /// lately (the Queue without an artwork column, a narrow window or a
-    /// split view draw none).
+    /// A MilkDrop panel is on screen: the window is open, a cover or a card
+    /// that can draw it is up, and its `prepare` actually ran lately (the
+    /// Queue without an artwork column, a narrow window, a split view and a
+    /// card slid out of sight draw none).
     fn milkdrop_panel_visible(&self) -> bool {
         self.main_window_id.is_some()
             && (self.theater.active
