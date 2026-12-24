@@ -12,15 +12,15 @@ All notable changes to this project will be documented in this file.
 - Card Corners, beside Card Surface, keeps the Now Playing card square in a rounded app, or round in a square one.
 - Restore Order, at the end of the Queue's sort menu after a sort, puts the songs back in the order they had before.
 - Single View Button, a setting under One Strip, replaces the tabs with one button that shows the current view and opens a menu of views.
-- Every visualizer can now play inside the Now Playing card: right-click the card and pick Now Playing Card under Placement.
-- Draw Over the Card's Cover puts Bars and Lines over a tall card's cover or behind the whole card; Card Visualizer Height sizes them.
+- Every visualizer can now play inside the Now Playing card: with one on, right-click the card and pick Now Playing Card under Visualizer Placement.
+- Draw Over the Card's Cover puts Bars and Lines over a tall card's cover, or behind its cover and controls; Card Visualizer Height sizes them.
 
 ### Changed
 
 - The app menu's button is now the nokkvi longship instead of three lines, and Harbour's icon is a house.
-- Harbour is now one of the tabs: drag it anywhere along the top bar or sidebar; the Single View Button lists it too.
+- Harbour is now one of the tabs: drag it anywhere along the top bar or the sidebar.
 - A Harbour you dragged to the middle of a Navigation pane now shows there in the top bar and sidebar too, not at their end.
-- Tabs shown as icons now show their name when you point at them.
+- Tabs shown as icons in the sidebar, a Navigation pane or a top bar without One Strip now name themselves when pointed at.
 - Sorting the queue by Album now puts each album's songs in disc and track order.
 - With Rounded Corners on Player Only, the Now Playing card is square with round controls; Card Corners on Round brings the old look back.
 - Shift+Up/Down moves every selected song together, in the queue and the playlist editor.
