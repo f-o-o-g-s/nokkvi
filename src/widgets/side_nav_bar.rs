@@ -510,7 +510,14 @@ pub(crate) fn sidebar(data: &SideNavBarData, height: f32) -> Element<'static, Na
         ))
         .align_x(iced::Alignment::Center),
     )
-    .border_radius(cluster_radius);
+    .border_radius(cluster_radius)
+    .boxed();
+    let library_shows = data.library_shows();
+    let library_trigger_inner = if library_shows {
+        super::nav_bar::named_library_trigger(library_trigger_inner, place, data.menu_open)
+    } else {
+        library_trigger_inner
+    };
     let library_trigger: Element<'_, NavBarMessage> = container(library_trigger_inner)
         .width(Length::Fixed(nav_width))
         .center_x(Length::Fixed(nav_width))
@@ -571,7 +578,6 @@ pub(crate) fn sidebar(data: &SideNavBarData, height: f32) -> Element<'static, Na
     };
     // The cluster's rule closes it off from the tabs; with nothing in the
     // cluster there is nothing to close off.
-    let library_shows = data.library_shows();
     let cluster_has_items = start_menu.is_some() || library_shows;
     let cluster = iced::widget::Column::<Element<'static, NavBarMessage>>::new()
         .extend(start_menu)

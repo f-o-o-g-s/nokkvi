@@ -2845,16 +2845,25 @@ mod nav_menu_button_and_harbour {
     }
 
     /// Every icon that stands alone has a tooltip, on both bars: the app menu's
-    /// button, Harbour beside words, every cell under Icons Only, Settings'
-    /// too. While any menu is open none has: a menu hangs over
+    /// button, the library picker, Harbour beside words, every cell under Icons
+    /// Only, Settings' too. While any menu is open none has: a menu hangs over
     /// the content, where a neighbour's tooltip would open across it.
     #[test]
     fn an_icon_alone_has_a_tooltip_while_no_menu_is_open() {
         use iced::advanced::widget::{Tree, tree::Tag};
         use nokkvi_data::types::player_settings::NavDisplayMode;
 
-        use crate::widgets::{NavBarMessage, menu_chrome::tooltip_on, nav_bar::nav_bar};
+        use crate::widgets::{
+            NavBarMessage,
+            menu_chrome::tooltip_on,
+            nav_bar::{LineForm, LinePlan, NavLineParts, nav_bar, nav_line},
+        };
 
+        fn grown<M>(mut bar: iced::Element<'static, M>) -> Tree {
+            let mut tree = Tree::new(&bar);
+            tree.diff(&mut bar);
+            tree
+        }
         fn tips(tree: &Tree, tag: Tag) -> usize {
             // A container answers with its content's tag; a tooltip has two
             // children, the cell and the tip.
@@ -2865,15 +2874,10 @@ mod nav_menu_button_and_harbour {
                     .map(|child| tips(child, tag))
                     .sum::<usize>()
         }
-        let grown = |mut bar: iced::Element<'static, NavBarMessage>| {
-            let mut tree = Tree::new(&bar);
-            tree.diff(&mut bar);
-            tree
-        };
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let display = crate::theme::nav_display_mode();
         let blank = iced::Widget::boxed(iced::widget::Space::new());
-        let tag = grown(tooltip_on(
+        let tag = grown::<NavBarMessage>(tooltip_on(
             blank,
             "",
             iced::widget::tooltip::Position::Bottom,
@@ -2894,6 +2898,7 @@ mod nav_menu_button_and_harbour {
                 [nav_bar(top), side].map(|bar| tips(&grown(bar), tag))
             };
             assert_eq!(both(&app, 1), [cells + 1; 2], "{mode:?}");
+            assert_eq!(both(&app, 3), [cells + 2; 2], "{mode:?} the picker");
             for menu in [
                 OpenMenu::Hamburger,
                 menu_of(ContextMenuId::NavMenuButton),
@@ -2907,6 +2912,18 @@ mod nav_menu_button_and_harbour {
                 assert_eq!(both(&app, 3), [0; 2], "{mode:?} {menu:?}");
             }
             app.open_menu = None;
+            // On the shared line too, in every form of its tabs.
+            for form in [LineForm::Labels, LineForm::Icons, LineForm::Bare] {
+                let line = |libraries| {
+                    let mut data = app.nav_bar_view_data(1400.0);
+                    data.library_count = libraries;
+                    let parts = NavLineParts::new(&data, LinePlan::new(&data, form, 1400.0));
+                    let tools = iced::Widget::boxed(iced::widget::Space::new());
+                    let to_root = crate::app_view::map_nav_bar_message;
+                    tips(&grown(nav_line(parts, tools, to_root)), tag)
+                };
+                assert_eq!(line(3), line(1) + 1, "{mode:?} {form:?}");
+            }
             app.current_view = crate::View::Settings;
             let settings = usize::from(mode == NavDisplayMode::IconsOnly);
             assert_eq!(

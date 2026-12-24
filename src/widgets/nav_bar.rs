@@ -1736,6 +1736,17 @@ pub(crate) fn app_menu_button(
     )
 }
 
+/// The library picker's `trigger`, saying what it is for while it rests: its
+/// books are an icon alone, on a bar and on the shared line.
+pub(super) fn named_library_trigger(
+    trigger: Element<'static, NavBarMessage>,
+    place: TabPlace,
+    menu_open: bool,
+) -> Element<'static, NavBarMessage> {
+    let name = super::library_filter_trigger::LIBRARY_TOOLTIP;
+    super::menu_chrome::tooltip_unless_open(trigger, name, place.tip(), menu_open)
+}
+
 /// The library-filter trigger, `height` tall (its popover is the root's:
 /// `library_popover`). It is the icon, the N/M label and the filtered-state
 /// pip, and emits `LibraryOpenChange` on left-click with the captured
@@ -1746,31 +1757,39 @@ pub(crate) fn app_menu_button(
 /// widget-tree shape never churns across renders (the iced re-render trap that
 /// destroys `text_input` focus, `.claude/rules/gotchas/view-tree.md`).
 fn library_trigger(data: &NavBarViewData, height: f32) -> Element<'static, NavBarMessage> {
-    super::hover_overlay::HoverOverlay::new(super::library_filter_trigger::library_filter_trigger(
-        // Hidden by the user (`nav_hidden_items`): the trigger suppresses
-        // itself as on a one-library server, and its popover stays shut.
-        if data.show_library_picker {
-            data.library_count
-        } else {
-            0
-        },
-        data.active_library_count,
-        data.library_selector_open && data.show_library_picker,
-        // Match the adjacent nav-tab pill height; widen the filtered
-        // chassis so the `N/M` count fits beside the icon. The caller's
-        // height keeps the open-state accent fill inside the bar.
-        iced::Size::new(NAV_PILL_HEIGHT, height),
-        iced::Size::new(
-            super::library_filter_trigger::FILTERED_CHASSIS_WIDTH,
-            height,
+    let trigger = super::hover_overlay::HoverOverlay::new(
+        super::library_filter_trigger::library_filter_trigger(
+            // Hidden by the user (`nav_hidden_items`): the trigger suppresses
+            // itself as on a one-library server, and its popover stays shut.
+            if data.show_library_picker {
+                data.library_count
+            } else {
+                0
+            },
+            data.active_library_count,
+            data.library_selector_open && data.show_library_picker,
+            // Match the adjacent nav-tab pill height; widen the filtered
+            // chassis so the `N/M` count fits beside the icon. The caller's
+            // height keeps the open-state accent fill inside the bar.
+            iced::Size::new(NAV_PILL_HEIGHT, height),
+            iced::Size::new(
+                super::library_filter_trigger::FILTERED_CHASSIS_WIDTH,
+                height,
+            ),
+            |open, trigger_bounds| NavBarMessage::LibraryOpenChange {
+                open,
+                trigger_bounds,
+            },
         ),
-        |open, trigger_bounds| NavBarMessage::LibraryOpenChange {
-            open,
-            trigger_bounds,
-        },
-    ))
+    )
     .border_radius(theme::ui_radius_pill())
-    .boxed()
+    .boxed();
+    if data.library_shows() {
+        let at_bottom = data.at_bottom;
+        named_library_trigger(trigger, TabPlace::TopBar { at_bottom }, data.menu_open)
+    } else {
+        trigger
+    }
 }
 
 impl NavBarViewData {
@@ -2453,9 +2472,10 @@ impl NavLineParts {
                 },
             )
             .map(|trigger| {
-                super::hover_overlay::HoverOverlay::new(trigger)
+                let trigger = super::hover_overlay::HoverOverlay::new(trigger)
                     .border_radius(theme::ui_radius_pill())
-                    .boxed()
+                    .boxed();
+                named_library_trigger(trigger, cells.place, data.menu_open)
             })
         });
         let tail_row = iced::widget::Row::<Element<'static, NavBarMessage>>::new()
