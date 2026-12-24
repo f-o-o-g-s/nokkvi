@@ -869,7 +869,9 @@ pub(crate) struct TabFit {
 
 /// The label sizes a strip steps through as it narrows, largest first. Under
 /// the last a label is no longer legible and icons take its place.
-const LABEL_SIZES: [f32; 4] = [14.0, 12.0, 10.0, 9.0];
+const LABEL_SIZES: [f32; 4] = [14.0, 12.0, 10.0, LEAST_LABEL_SIZE];
+/// The smallest a tab's name is drawn at.
+pub(super) const LEAST_LABEL_SIZE: f32 = 9.0;
 
 /// The largest of [`LABEL_SIZES`] up to `ceiling` that `fits`; `None` where
 /// none does and the strip shows icons.

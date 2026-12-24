@@ -25,8 +25,8 @@ use crate::{
         hover_overlay::HoverOverlay,
         menu_chrome::tooltip_unless_open,
         nav_bar::{
-            HARBOUR_TAB, LEAST_LABEL_PAD, NAV_TABS, NavFocus, NavMenuEntry, colored_icon,
-            largest_label_size,
+            HARBOUR_TAB, LEAST_LABEL_PAD, LEAST_LABEL_SIZE, NAV_TABS, NavFocus, NavMenuEntry,
+            colored_icon,
         },
         nav_tab::{TabPlace, TabState, tab_face, tab_look},
         text_measure::{TextFace, text_width},
@@ -43,7 +43,7 @@ const STRIP_INSET: f32 = 4.0;
 const CELL_MIN: f32 = 24.0;
 const CELL_MAX: f32 = 56.0;
 /// The least width a cell of the row keeps its label at, where the label fits
-/// at all ([`row_font`]).
+/// at all ([`row_labels_fit`]).
 const CELL_LABEL_MIN_WIDTH: f32 = 84.0;
 /// The least width a list needs to keep its labels beside the icons.
 const LIST_LABEL_MIN_WIDTH: f32 = 110.0;
@@ -95,22 +95,35 @@ pub(crate) fn nav_pane_plan(
         let item = (height - 2.0 * STRIP_INSET).clamp(CELL_MIN, CELL_MAX);
         let icon = (item * 0.45).clamp(14.0, 24.0);
         let font = (item * 0.34).clamp(FONT_MIN, 16.0);
+        // Where the two do not fit, the icon first comes down to its label's
+        // size and then follows it, or it takes the room the label shrinks
+        // for.
+        let icon_beside = |size: f32| (size * 0.45 / 0.34).clamp(14.0, icon);
+        let room = |icon: f32| {
+            let beside = if wants_icons {
+                icon + list_icon_gap(icon)
+            } else {
+                0.0
+            };
+            row_cell_width(width, items) - beside
+        };
         let fitting = (wants_labels && width / count >= CELL_LABEL_MIN_WIDTH)
             .then(|| {
-                let beside = if wants_icons {
-                    icon + list_icon_gap(icon)
-                } else {
-                    0.0
-                };
-                row_font(font, row_cell_width(width, items) - beside)
+                if row_labels_fit(font, room(icon)) {
+                    return Some((font, icon));
+                }
+                std::iter::successors(Some(font), |size| Some(size.ceil() - 1.0))
+                    .take_while(|size| *size >= LEAST_LABEL_SIZE)
+                    .map(|size| (size, icon_beside(size)))
+                    .find(|(size, icon)| row_labels_fit(*size, room(*icon)))
             })
             .flatten();
         let labels = fitting.is_some();
         NavPanePlan {
             vertical: false,
             item,
-            font: fitting.unwrap_or(font),
-            icon,
+            font: fitting.map_or(font, |(size, _)| size),
+            icon: fitting.map_or(icon, |(_, icon)| icon),
             labels,
             icons: wants_icons || !labels,
         }
@@ -144,24 +157,19 @@ pub(crate) fn nav_pane_plan(
     }
 }
 
-/// The text size of a row's labels in `room` px of a cell: `font`, the size
-/// the pane's height gives, or the bars' next one down every label fits at
-/// with the bars' least padding. `None` where none does.
-fn row_font(font: f32, room: f32) -> Option<f32> {
+/// Whether every label of a row fits `room` px at `size` with the bars' least
+/// padding. A row steps down by whole pixels to the size where they do: the
+/// bars' own steps are 2 px apart, so a taller row would skip a size a shorter
+/// one has.
+fn row_labels_fit(size: f32, room: f32) -> bool {
     let room = room - 2.0 * f32::from(LEAST_LABEL_PAD);
-    let fits = |size| {
-        // The current item's label is bold, the widest it gets.
-        let face = TextFace::new(size, theme::weighted_ui_font(iced::font::Weight::Bold));
-        NAV_TABS
-            .iter()
-            .map(|(label, ..)| *label)
-            .chain([HARBOUR_TAB.0, MENU_LABEL])
-            .all(|label| text_width(label, face) <= room)
-    };
-    if fits(font) {
-        return Some(font);
-    }
-    largest_label_size(font, fits)
+    // The current item's label is bold, the widest it gets.
+    let face = TextFace::new(size, theme::weighted_ui_font(iced::font::Weight::Bold));
+    NAV_TABS
+        .iter()
+        .map(|(label, ..)| *label)
+        .chain([HARBOUR_TAB.0, MENU_LABEL])
+        .all(|label| text_width(label, face) <= room)
 }
 
 /// The width of one of a row's `count` cells in a pane `width` wide.
@@ -779,6 +787,27 @@ mod tests {
             }
         }
         assert!(whole > smaller && smaller > 0, "{whole} {smaller}");
+    }
+
+    /// Where a tall row's text gives way its icon does too: at 800 px a 64 px
+    /// row drew 10 px words beside 24 px icons, a 44 px one 12 beside 16.
+    #[test]
+    fn a_taller_row_never_draws_smaller_words() {
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        for mode in [NavDisplayMode::TextOnly, BOTH] {
+            for width in (600_u16..1400).step_by(25).map(f32::from) {
+                let mut last: Option<NavPanePlan> = None;
+                for height in (36_u8..=96).step_by(4).map(f32::from) {
+                    let plan = nav_pane_plan(width, height, 9, mode);
+                    if let Some(last) = last {
+                        // A step of the sizes is not the shorter row's own.
+                        let holds = plan.labels && plan.font > last.font - 1.0;
+                        assert!(holds || !last.labels, "{mode:?} {width}x{height}: {plan:?}");
+                    }
+                    last = Some(plan);
+                }
+            }
+        }
     }
 
     #[test]
