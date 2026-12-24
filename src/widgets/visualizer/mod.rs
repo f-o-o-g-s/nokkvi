@@ -646,7 +646,7 @@ impl Visualizer {
 
     /// For a canvas the size of a thumbnail: [`Self::plain`], and without the
     /// Tunnel and Echo, whose lines keep their width in pixels and run
-    /// together into one white disc there.
+    /// together into one white disc there, nor the dust.
     pub(crate) fn miniature(mut self) -> Self {
         self.miniature = true;
         self.plain()
@@ -983,8 +983,13 @@ impl Visualizer {
                 cfg.scope.outline_opacity,
                 cfg.scope.animation_speed,
                 cfg.scope.get_gradient_mode_value(),
-                // The Tunnel is the ring's interior; the radial fill would veil it.
-                if tunnel { 0.0 } else { cfg.scope.fill_opacity },
+                // The Tunnel is the ring's interior; the radial fill would veil
+                // it. A miniature leaves the Tunnel out and the ring open.
+                if cfg.scope.tunnel {
+                    0.0
+                } else {
+                    cfg.scope.fill_opacity
+                },
                 cfg.scope.glow_intensity,
                 cfg.scope.get_style_value(),
                 false,
@@ -1038,7 +1043,7 @@ impl Visualizer {
             lines_style: style,
             scope_radius: cfg.scope.radius,
             scope_sensitivity: cfg.scope.sensitivity,
-            scope_particles: cfg.scope.particles,
+            scope_particles: cfg.scope.particles && !self.miniature,
             scope_beam: cfg.scope.beam,
             scope_tunnel: tunnel,
             bars_flash_intensity: if self.plain {
@@ -2000,6 +2005,8 @@ mod build_shader_params_tests {
     fn a_miniature_scope_is_its_ring() {
         let mut cfg = VisualizerConfig::default();
         cfg.scope.tunnel = true;
+        cfg.scope.particles = true;
+        cfg.scope.fill_opacity = 0.5;
         cfg.scope.echo = 1.0;
         cfg.scope.glow_intensity = 1.0;
         let shared = Arc::new(RwLock::new(cfg.clone()));
@@ -2007,8 +2014,12 @@ mod build_shader_params_tests {
             .mode(VisualizationMode::Scope)
             .miniature();
         let params = scope.build_shader_params(&cfg, &ThemeBarColors::default());
-        assert!(!params.scope_tunnel);
+        assert!(!params.scope_tunnel && !params.scope_particles);
         assert_eq!((params.echo, params.lines_glow_intensity), (0.0, 0.0));
+        assert_eq!(
+            params.lines_fill_opacity, 0.0,
+            "the Tunnel hides the Fill, drawn or not"
+        );
     }
 
     /// Behind text neither the water nor the Horizon is drawn: both cover the
