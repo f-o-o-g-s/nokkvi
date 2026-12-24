@@ -380,14 +380,17 @@ struct Ui {
 }
 
 impl Ui {
-    async fn new(app: Nokkvi) -> Self {
+    async fn new(mut app: Nokkvi) -> Self {
         let renderer = software_renderer().await;
+        let sizes = crate::theme::THEME_MODE_LOCK.lock();
+        // The bars take their form as the app settles, which moves the list.
+        settle(&mut app);
         Self {
             app,
             tree: None,
             renderer,
             id: window::Id::unique(),
-            _sizes: crate::theme::THEME_MODE_LOCK.lock(),
+            _sizes: sizes,
         }
     }
 
@@ -1684,8 +1687,9 @@ fn picking_a_layout_never_moves_a_song() {
     assert_eq!(hints(&app), 0);
 }
 
-/// Another queue says so once; a reload, a song added to it and the queue a
-/// launch brings back do not.
+/// The first queue that comes in scattered says so, and no later one: every
+/// mix is. A reload, a song added to it and the queue a launch brings back
+/// say nothing.
 #[test]
 fn a_new_queue_in_albums_hints_at_scattered_albums() {
     let mut app = scattered(QueueLayout::Albums);
@@ -1699,9 +1703,15 @@ fn a_new_queue_in_albums_hints_at_scattered_albums() {
         song.entry_id += 5000;
     }
     let before: Vec<u64> = other.iter().map(|song| song.entry_id).collect();
-    let _ = app.handle_queue_loaded(Ok(other));
+    let _ = app.handle_queue_loaded(Ok(other.clone()));
     assert_eq!(hints(&app), 1);
     assert_eq!(order(&app), before);
+    app.toast.toasts.clear();
+    for song in &mut other {
+        song.entry_id += 5000;
+    }
+    let _ = app.handle_queue_loaded(Ok(other));
+    assert_eq!(hints(&app), 0, "a second mix");
 
     let mut app = app_with(QueueLayout::Albums);
     app.library.queue_songs = Vec::new().into();

@@ -42,17 +42,17 @@ pub struct SongsPage {
 // dynamic 18% slot still auto-renders Date/Year when sorted by those modes;
 // Genre lives in the album column slot via the dedicated Genre toggle.
 //
-// Stars and Plays opt-in (today only show on their sort modes).
-// Album/Duration/Love always-on today. Index/Thumbnail default on to match
-// historical always-on rendering. Genre opt-in; auto-shows when sort = Genre
+// Stars and Plays are opt-in and show on their sort modes. Duration, Love and
+// Thumbnail default on; Album and Index off, as they cut titles short in the
+// shipped layout's ~500 px list. Genre is opt-in and shows when sort = Genre
 // regardless of toggle. Select opt-in — checkbox column for multi-selection.
 super::define_view_columns! {
     SongsColumn => SongsColumnVisibility {
         Select("Select"): select = false => set_songs_show_select @ songs_show_select,
-        Index("Index"): index = true => set_songs_show_index @ songs_show_index,
+        Index("Index"): index = false => set_songs_show_index @ songs_show_index,
         Thumbnail("Thumbnail"): thumbnail = true => set_songs_show_thumbnail @ songs_show_thumbnail,
         Stars("Stars"): stars = false => set_songs_show_stars @ songs_show_stars,
-        Album("Album"): album = true => set_songs_show_album @ songs_show_album,
+        Album("Album"): album = false => set_songs_show_album @ songs_show_album,
         Genre("Genre"): genre = false => set_songs_show_genre @ songs_show_genre,
         Duration("Duration"): duration = true => set_songs_show_duration @ songs_show_duration,
         Plays("Plays"): plays = false => set_songs_show_plays @ songs_show_plays,
@@ -226,10 +226,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn songs_column_visibility_default_preserves_today_behavior() {
+    fn songs_column_visibility_default_leaves_the_title_its_room() {
         let v = SongsColumnVisibility::default();
         assert!(!v.stars);
-        assert!(v.album);
+        assert!(!v.album);
         assert!(v.duration);
         assert!(!v.plays);
         assert!(v.love);

@@ -12,8 +12,8 @@
 //!   `*_column_keys_stay_flat_*` tests next to those structs — field names
 //!   here are wire keys and must never change without a migration.
 //! - [`LivePlayerSettings`][crate::types::player_settings::LivePlayerSettings]
-//!   embeds it as a plain field, so its derived `Default` carries the real
-//!   shipped column defaults instead of all-`false`.
+//!   embeds it as a plain field, so its derived `Default` carries real
+//!   column defaults instead of all-`false`.
 //!
 //! The container-level `#[serde(default)]` fills missing keys from
 //! [`ViewColumns::default`], replacing the per-field `default_true`
@@ -35,7 +35,7 @@ pub struct ViewColumns {
     /// Whether the queue's stars rating column is visible (default: true).
     /// Subject to a separate responsive width gate — see queue.rs.
     pub queue_show_stars: bool,
-    /// Whether the queue's album column is visible (default: true).
+    /// Whether the queue's album column is visible (absent: true; new installs: false).
     pub queue_show_album: bool,
     /// Whether the queue's duration column is visible (default: true).
     pub queue_show_duration: bool,
@@ -44,7 +44,7 @@ pub struct ViewColumns {
     /// Whether the queue's plays column is visible (default: false).
     /// When sort = MostPlayed, the column auto-shows regardless of this toggle.
     pub queue_show_plays: bool,
-    /// Whether the queue's leading row-index column is visible (default: true).
+    /// Whether the queue's leading row-index column is visible (absent: true; new installs: false).
     pub queue_show_index: bool,
     /// Whether the queue's leading thumbnail column is visible (default: true).
     pub queue_show_thumbnail: bool,
@@ -174,6 +174,32 @@ pub struct ViewColumns {
     pub preview_show_duration: bool,
 }
 
+impl ViewColumns {
+    /// The columns a new install starts with. Its list is ~500 px wide in the
+    /// first window, and these cut the names short there.
+    pub fn shipped() -> Self {
+        Self {
+            queue_show_index: false,
+            queue_show_album: false,
+            albums_show_index: false,
+            albums_show_songcount: false,
+            songs_show_index: false,
+            songs_show_album: false,
+            artists_show_index: false,
+            artists_show_stars: false,
+            artists_show_songcount: false,
+            artists_show_plays: false,
+            genres_show_index: false,
+            playlists_show_index: false,
+            similar_show_index: false,
+            ..Self::default()
+        }
+    }
+}
+
+/// What a store that lacks a key means by it, for redb and config.toml alike:
+/// frozen, like `TomlSettings::default()`. A new install starts with
+/// [`ViewColumns::shipped`].
 impl Default for ViewColumns {
     fn default() -> Self {
         Self {

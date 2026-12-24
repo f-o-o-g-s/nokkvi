@@ -7586,3 +7586,55 @@ fn a_navigation_panes_names_hang_towards_the_middle() {
     assert!(side("col(80, main, navigation)").lower);
     assert_eq!(side("row(60, main, queue)"), NavPaneSide::default());
 }
+
+/// A new user who tries another built-in layout can have the one they started
+/// with back, the navigation on its list included.
+#[test]
+fn gallery_brings_back_the_layout_a_new_install_starts_with() {
+    use nokkvi_data::types::pane_layout::{PaneLayout, SHIPPED_LAYOUT};
+
+    let mut app = home_app();
+    let _ = app.handle_window_resized(1440.0, 900.0);
+    let _ = app.apply_pane_layout(&PaneLayout::parse(SHIPPED_LAYOUT).expect("a layout"));
+    for (key, want) in [("classic", "main"), ("gallery", SHIPPED_LAYOUT)] {
+        let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset(key)));
+        assert_eq!(app.layout.layout().to_spec(), want, "{key}");
+    }
+}
+
+/// Gallery docks the navigation on its list; the next built-in layout has it
+/// back where it was. And a layout the user saved as "Gallery" before there
+/// was one stays what that name gives them.
+#[test]
+fn gallery_takes_its_navigation_along_and_leaves_a_saved_name_alone() {
+    use nokkvi_data::types::pane_layout::{PaneLayout, SHIPPED_LAYOUT};
+
+    let mut app = home_app();
+    let _ = app.handle_window_resized(1440.0, 900.0);
+    let _ = app.apply_pane_layout(&PaneLayout::parse(SHIPPED_LAYOUT).expect("a layout"));
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("queue-side")));
+    assert_eq!(app.layout.layout().to_spec(), "row(66, main, queue)");
+
+    app.settings.saved_layouts = vec!["Gallery: row(50, main, queue)".to_string()];
+    let named = app.layout_named("gallery").expect("a layout");
+    assert_eq!(named.to_spec(), "row(50, main, queue)");
+    let _ = app.update(Message::Layout(LayoutMessage::ApplyPreset("gallery")));
+    assert_eq!(app.layout.layout().to_spec(), SHIPPED_LAYOUT);
+}
+
+/// The playlist editor shows each song's place and album whatever a new
+/// install's Queue leaves out: it has no menu to bring them back.
+#[test]
+fn the_playlist_editor_keeps_its_own_columns() {
+    let app = test_app();
+    assert!(!app.queue_page.column_visibility.index);
+    let edit = nokkvi_data::types::playlist_edit::PlaylistEditState::new(
+        "p1".to_string(),
+        "Mix".to_string(),
+        String::new(),
+        false,
+        Vec::new(),
+    );
+    let editor = crate::state::PlaylistEditorState::new_create(edit);
+    assert!(editor.columns.index && editor.columns.album);
+}

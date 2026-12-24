@@ -2068,9 +2068,9 @@ mod card_menu {
         crate::theme::set_strip_or_mini(TrackInfoDisplay::Off);
         crate::theme::set_seekbar_style(SeekbarStyle::Waveform);
         let mut app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, true);
-        app.settings.player_bar_card_surface = CoverCardSurface::Theme;
+        app.settings.player_bar_card_surface = CoverCardSurface::Frosted;
         app.settings.player_bar_card_corners =
-            nokkvi_data::types::player_settings::CoverCardCorners::Square;
+            nokkvi_data::types::player_settings::CoverCardCorners::Round;
         app.settings.player_bar_card_position =
             nokkvi_data::types::player_settings::CoverCardPosition::Middle;
         app.settings.player_bar_over_cover_auto_hide = false;
@@ -2086,8 +2086,8 @@ mod card_menu {
             writes,
             [
                 (PaneSetting::BarOverCover, Toggle(false)),
-                (PaneSetting::CardSurface, Choice("Tinted")),
-                (PaneSetting::CardCorners, Choice("Match App")),
+                (PaneSetting::CardSurface, Choice("Theme")),
+                (PaneSetting::CardCorners, Choice("Square")),
                 (PaneSetting::CardPosition, Choice("Bottom")),
                 (PaneSetting::CardRating, Toggle(true)),
                 (PaneSetting::BarOverCoverAutoHide, Toggle(true)),

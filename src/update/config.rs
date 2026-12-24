@@ -31,14 +31,7 @@ impl Nokkvi {
         // briefly linger in the otherwise-sparse [settings] section until the
         // next full settings save prunes it. Correctness-neutral — an absent
         // key and an explicit `false` deserialize identically.
-        if let Err(e) =
-            crate::config_writer::ConfigKey::app_scalar("settings.light_mode".to_string()).write(
-                &crate::views::settings::items::SettingValue::Bool(new_state),
-                None,
-            )
-        {
-            tracing::warn!(" Failed to write light_mode to config.toml: {e}");
-        }
+        self.write_light_mode(new_state);
         // The Theme tab's Mode row mirrors the light-mode atomic — this
         // toggle is reachable from the chrome menus while Settings is open,
         // so refresh the cached entries (no-op off-Settings; the dirty flag
@@ -47,6 +40,24 @@ impl Nokkvi {
         self.refresh_settings_entries_if_dirty();
         // Force UI refresh
         Task::done(Message::Playback(PlaybackMessage::Tick))
+    }
+
+    /// Write `light_mode` to config.toml, the one setting only the file holds.
+    pub(super) fn write_light_mode(&self, on: bool) {
+        let written = nokkvi_data::utils::paths::get_config_path()
+            .and_then(|path| {
+                nokkvi_data::services::toml_settings_io::ensure_settings_section(
+                    &path,
+                    &self.settings,
+                )
+            })
+            .and_then(|()| {
+                crate::config_writer::ConfigKey::app_scalar("settings.light_mode".to_string())
+                    .write(&crate::views::settings::items::SettingValue::Bool(on), None)
+            });
+        if let Err(e) = written {
+            tracing::warn!(" Failed to write light_mode to config.toml: {e}");
+        }
     }
 
     /// React to a theme TOML hot-reload: pull new colors + light-mode flag,

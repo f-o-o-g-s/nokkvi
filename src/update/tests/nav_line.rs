@@ -80,7 +80,8 @@ impl Drop for LineLook {
     }
 }
 
-/// The app with One Strip on, in `spec`'s panes (empty: the classic single
+/// The app with One Strip on and its tabs shown ([`button_app`] has the one
+/// view button new installs start with), in `spec`'s panes (empty: the classic single
 /// view) at the owner's wide window.
 fn line_app(view: View, spec: &str) -> Nokkvi {
     line_app_at(view, spec, 1920.0, 1007.0)
@@ -91,6 +92,7 @@ fn line_app_at(view: View, spec: &str, width: f32, height: f32) -> Nokkvi {
     theme::set_nav_on_line(false);
     let mut app = home_app();
     app.settings.nav_one_strip = true;
+    app.settings.nav_view_button = false;
     app.current_view = view;
     app.sync_main_view();
     if !spec.is_empty() {

@@ -806,56 +806,52 @@ fn column_macro_covers_expected_field_count() {
 }
 
 #[test]
-fn column_visibility_defaults_agree_with_live_player_settings_defaults() {
-    // domain-types-3 guard: `LivePlayerSettings::default()` carries the real
-    // shipped column defaults via the shared `ViewColumns::default()`, so the
-    // pre-`PlayerSettingsLoaded` window and a `restore_from` over a default
-    // settings struct must agree with each view's own macro-declared
-    // `{View}ColumnVisibility::default()`. This pins the 4th drift surface
-    // (the UI macro literal defaults in views/*/mod.rs) to the canonical
-    // source of truth in data/src/types/view_columns.rs — retune a default in
+fn column_visibility_defaults_agree_with_the_shipped_columns() {
+    // domain-types-3 guard: before `PlayerSettingsLoaded` a page draws its own
+    // macro-declared `{View}ColumnVisibility::default()`, which must be what a
+    // new install starts with (`ViewColumns::shipped()`). Retune a column in
     // one place without the other and this fails naming the view.
-    let live = LivePlayerSettings::default();
+    let live = nokkvi_data::services::settings_tables::shipped_live_settings();
 
     assert_eq!(
         crate::views::queue::QueueColumnVisibility::default(),
         crate::views::queue::QueueColumnVisibility::restore_from(&live),
-        "Queue column defaults drifted from ViewColumns::default()"
+        "Queue column defaults drifted from ViewColumns::shipped()"
     );
     assert_eq!(
         crate::views::albums::AlbumsColumnVisibility::default(),
         crate::views::albums::AlbumsColumnVisibility::restore_from(&live),
-        "Albums column defaults drifted from ViewColumns::default()"
+        "Albums column defaults drifted from ViewColumns::shipped()"
     );
     assert_eq!(
         crate::views::artists::ArtistsColumnVisibility::default(),
         crate::views::artists::ArtistsColumnVisibility::restore_from(&live),
-        "Artists column defaults drifted from ViewColumns::default()"
+        "Artists column defaults drifted from ViewColumns::shipped()"
     );
     assert_eq!(
         crate::views::genres::GenresColumnVisibility::default(),
         crate::views::genres::GenresColumnVisibility::restore_from(&live),
-        "Genres column defaults drifted from ViewColumns::default()"
+        "Genres column defaults drifted from ViewColumns::shipped()"
     );
     assert_eq!(
         crate::views::playlists::PlaylistsColumnVisibility::default(),
         crate::views::playlists::PlaylistsColumnVisibility::restore_from(&live),
-        "Playlists column defaults drifted from ViewColumns::default()"
+        "Playlists column defaults drifted from ViewColumns::shipped()"
     );
     assert_eq!(
         crate::views::songs::SongsColumnVisibility::default(),
         crate::views::songs::SongsColumnVisibility::restore_from(&live),
-        "Songs column defaults drifted from ViewColumns::default()"
+        "Songs column defaults drifted from ViewColumns::shipped()"
     );
     assert_eq!(
         crate::views::similar::SimilarColumnVisibility::default(),
         crate::views::similar::SimilarColumnVisibility::restore_from(&live),
-        "Similar column defaults drifted from ViewColumns::default()"
+        "Similar column defaults drifted from ViewColumns::shipped()"
     );
     assert_eq!(
         crate::state::PreviewColumnVisibility::default(),
         crate::state::PreviewColumnVisibility::restore_from(&live),
-        "Preview column defaults drifted from ViewColumns::default()"
+        "Preview column defaults drifted from ViewColumns::shipped()"
     );
 }
 

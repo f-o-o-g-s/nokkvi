@@ -63,8 +63,7 @@ pub struct TomlSettings {
     /// Per-view column-visibility toggles — flattened so every
     /// `<view>_show_<col>` key stays a TOP-LEVEL `[settings]` key (pinned by
     /// `toml_column_keys_stay_flat_on_the_toml_wire`). Missing keys fill from
-    /// `ViewColumns::default()` — the single source of truth for the shipped
-    /// column defaults.
+    /// `ViewColumns::default()`.
     #[serde(flatten)]
     pub view_columns: ViewColumns,
 
@@ -169,9 +168,9 @@ pub struct TomlSettings {
     pub player_bar_over_cover: bool,
     /// What Over the Cover draws over the cover (default Card).
     pub player_bar_over_cover_style: OverCoverStyle,
-    /// What the Over the Cover card is drawn on (default Tinted).
+    /// What the Now Playing card is drawn on (absent: Tinted).
     pub player_bar_card_surface: CoverCardSurface,
-    /// The Now Playing card's own corners (default Match App).
+    /// The Now Playing card's own corners (absent: Match App).
     pub player_bar_card_corners: CoverCardCorners,
     /// Where the Over the Cover card sits on its cover (default Bottom).
     pub player_bar_card_position: CoverCardPosition,
@@ -471,6 +470,14 @@ fn round_f32_array<S: Serializer, const N: usize>(arr: &[f32; N], s: S) -> Resul
     seq.end()
 }
 
+/// What each key means when a `[settings]` table leaves it out, and what a save
+/// therefore leaves out. **These values never change once released**: a file
+/// says nothing about a setting its user never touched, so another value here
+/// would change the window of everyone who already uses nokkvi. What a NEW
+/// install starts with is `PersistedPlayerSettings::default()`; where the two
+/// differ, its first save writes the key out, which any older or newer nokkvi
+/// then reads as it stands. `testdata/absent_settings.toml` holds the frozen
+/// copy (`an_absent_key_never_changes_its_meaning`).
 impl Default for TomlSettings {
     fn default() -> Self {
         Self {
@@ -853,26 +860,84 @@ mod tests {
         assert!(parsed.view_columns.songs_show_genre);
     }
 
+    /// The frozen copy of what a key left out of `[settings]` means. A new
+    /// setting adds its line here; a line already here stays as it is, and a
+    /// different start for new installs goes into the schema row
+    /// (`PersistedPlayerSettings::default()`) alone.
     #[test]
-    fn toml_view_column_defaults_preserve_today_behavior() {
-        let s = TomlSettings::default();
-        // Albums: stars + plays opt-in (today only show on their sort modes).
-        assert!(!s.view_columns.albums_show_stars);
-        assert!(s.view_columns.albums_show_songcount);
-        assert!(!s.view_columns.albums_show_plays);
-        assert!(s.view_columns.albums_show_love);
-        // Songs: same opt-in pattern.
-        assert!(!s.view_columns.songs_show_stars);
-        assert!(s.view_columns.songs_show_album);
-        assert!(s.view_columns.songs_show_duration);
-        assert!(!s.view_columns.songs_show_plays);
-        assert!(s.view_columns.songs_show_love);
-        // Artists: everything on (today's permanent layout).
-        assert!(s.view_columns.artists_show_stars);
-        assert!(s.view_columns.artists_show_albumcount);
-        assert!(s.view_columns.artists_show_songcount);
-        assert!(s.view_columns.artists_show_plays);
-        assert!(s.view_columns.artists_show_love);
+    fn an_absent_key_never_changes_its_meaning() {
+        let frozen: toml::Table =
+            toml::from_str(include_str!("../services/testdata/absent_settings.toml"))
+                .expect("the frozen copy");
+        let now = toml::Value::try_from(TomlSettings::default()).expect("serialize");
+        let now = now.as_table().expect("a table");
+        for (key, value) in now {
+            assert_eq!(frozen.get(key), Some(value), "{key}");
+        }
+        let gone: Vec<_> = frozen
+            .keys()
+            .filter(|key| !now.contains_key(*key))
+            .collect();
+        assert!(gone.is_empty(), "no longer settings: {gone:?}");
+    }
+
+    /// A store with a key missing reads it the same way, whichever it is: the
+    /// redb copy of an older nokkvi lacks the settings added since.
+    #[test]
+    fn redb_reads_a_missing_key_as_config_toml_does() {
+        let redb: crate::types::settings::PersistedPlayerSettings =
+            serde_json::from_str("{}").expect("an empty store");
+        let redb = serde_json::to_value(redb).expect("serialize");
+        let file = serde_json::to_value(TomlSettings::default()).expect("serialize");
+        for key in NEW_INSTALL_KEYS {
+            assert_eq!(redb.get(key), file.get(key), "{key}");
+        }
+    }
+
+    /// The settings a new install starts with that are not what leaving the
+    /// key out means: the look it opens on.
+    const NEW_INSTALL_KEYS: [&str; 20] = [
+        "pane_layout",
+        "player_bar_card_surface",
+        "player_bar_card_corners",
+        "rounded_mode",
+        "nav_view_button",
+        "nav_display_mode",
+        "queue_layout",
+        "queue_show_index",
+        "queue_show_album",
+        "albums_show_index",
+        "artists_show_index",
+        "songs_show_index",
+        "genres_show_index",
+        "playlists_show_index",
+        "similar_show_index",
+        "artists_show_stars",
+        "artists_show_songcount",
+        "artists_show_plays",
+        "albums_show_songcount",
+        "songs_show_album",
+    ];
+
+    /// Only those keys differ, so a new install's file spells out its look and
+    /// stays sparse for the rest.
+    #[test]
+    fn a_new_install_differs_from_an_empty_file_only_in_its_look() {
+        let shipped = crate::services::settings_tables::shipped_live_settings();
+        let shipped =
+            serde_json::to_value(TomlSettings::from_player_settings(&shipped)).expect("serialize");
+        let absent = serde_json::to_value(TomlSettings::default()).expect("serialize");
+        let mut differs: Vec<_> = absent
+            .as_object()
+            .expect("an object")
+            .iter()
+            .filter(|(key, value)| shipped.get(key.as_str()) != Some(value))
+            .map(|(key, _)| key.as_str())
+            .collect();
+        differs.sort_unstable();
+        let mut expected = NEW_INSTALL_KEYS;
+        expected.sort_unstable();
+        assert_eq!(differs, expected);
     }
 
     #[test]

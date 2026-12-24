@@ -59,18 +59,19 @@ pub struct ArtistsPage {
 // Toggleable artists columns. The artist name is always shown; everything
 // else is user-toggleable through the columns-cog dropdown.
 //
-// All-on matches today's permanent layout (after the Plays-column commit) —
-// no surprise visual change on first launch. Select defaults off — opt-in
-// discovery affordance for multi-selection.
+// The shipped list is ~500 px wide beside its cover, where all of them cut the
+// names short: the album count and the heart are on, and Stars and Plays show
+// under their own sort (`auto_show_on_sort`). Select defaults off, an opt-in
+// for multi-selection.
 super::define_view_columns! {
     ArtistsColumn => ArtistsColumnVisibility {
         Select("Select"): select = false => set_artists_show_select @ artists_show_select,
-        Index("Index"): index = true => set_artists_show_index @ artists_show_index,
+        Index("Index"): index = false => set_artists_show_index @ artists_show_index,
         Thumbnail("Thumbnail"): thumbnail = true => set_artists_show_thumbnail @ artists_show_thumbnail,
-        Stars("Stars"): stars = true => set_artists_show_stars @ artists_show_stars,
+        Stars("Stars"): stars = false => set_artists_show_stars @ artists_show_stars,
         AlbumCount("Album Count"): albumcount = true => set_artists_show_albumcount @ artists_show_albumcount,
-        SongCount("Song Count"): songcount = true => set_artists_show_songcount @ artists_show_songcount,
-        Plays("Plays"): plays = true => set_artists_show_plays @ artists_show_plays,
+        SongCount("Song Count"): songcount = false => set_artists_show_songcount @ artists_show_songcount,
+        Plays("Plays"): plays = false => set_artists_show_plays @ artists_show_plays,
         Love("Love"): love = true => set_artists_show_love @ artists_show_love,
     }
 }
@@ -368,23 +369,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn artists_column_visibility_default_all_on() {
+    fn artists_column_visibility_default_leaves_the_name_its_room() {
         let v = ArtistsColumnVisibility::default();
-        assert!(v.stars);
+        assert!(!v.stars);
         assert!(v.albumcount);
-        assert!(v.songcount);
-        assert!(v.plays);
+        assert!(!v.songcount);
+        assert!(!v.plays);
         assert!(v.love);
     }
 
     #[test]
     fn artists_column_visibility_get_set_round_trip() {
         let mut v = ArtistsColumnVisibility::default();
-        v.set(ArtistsColumn::Stars, false);
-        v.set(ArtistsColumn::Plays, false);
-        assert!(!v.get(ArtistsColumn::Stars));
-        assert!(v.get(ArtistsColumn::AlbumCount));
-        assert!(v.get(ArtistsColumn::SongCount));
+        v.set(ArtistsColumn::Stars, true);
+        v.set(ArtistsColumn::AlbumCount, false);
+        assert!(v.get(ArtistsColumn::Stars));
+        assert!(!v.get(ArtistsColumn::AlbumCount));
+        assert!(!v.get(ArtistsColumn::SongCount));
         assert!(!v.get(ArtistsColumn::Plays));
         assert!(v.get(ArtistsColumn::Love));
     }

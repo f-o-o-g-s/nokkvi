@@ -41,23 +41,22 @@ pub struct AlbumsPage {
     pub column_visibility: AlbumsColumnVisibility,
 }
 
-// Toggleable albums columns. Index/Art/Title+Artist are always shown.
+// Toggleable albums columns. Title+Artist are always shown.
 // The dynamic 21% slot still auto-renders Date/Year/Duration/Genre when
 // sorted by those modes — Stars and Plays are now dedicated columns.
 //
-// Stars and Plays default off — today they only appear when their sort
-// mode is active (see view::view::auto_show_on_sort with
-// [SortMode::Rating] / [SortMode::MostPlayed] respectively). SongCount
-// and Love default on (always-shown today). Index/Thumbnail default on
-// to match historical always-on rendering of those leading columns.
-// Select defaults off — opt-in discovery affordance for multi-selection.
+// Stars and Plays default off: they appear while their sort mode is active
+// (see view::view::auto_show_on_sort with [SortMode::Rating] /
+// [SortMode::MostPlayed] respectively). SongCount and Index default off too,
+// as they cut titles short in the shipped layout's ~500 px list. Thumbnail and
+// Love default on. Select defaults off, an opt-in for multi-selection.
 super::define_view_columns! {
     AlbumsColumn => AlbumsColumnVisibility {
         Select("Select"): select = false => set_albums_show_select @ albums_show_select,
-        Index("Index"): index = true => set_albums_show_index @ albums_show_index,
+        Index("Index"): index = false => set_albums_show_index @ albums_show_index,
         Thumbnail("Thumbnail"): thumbnail = true => set_albums_show_thumbnail @ albums_show_thumbnail,
         Stars("Stars"): stars = false => set_albums_show_stars @ albums_show_stars,
-        SongCount("Song Count"): songcount = true => set_albums_show_songcount @ albums_show_songcount,
+        SongCount("Song Count"): songcount = false => set_albums_show_songcount @ albums_show_songcount,
         Plays("Plays"): plays = false => set_albums_show_plays @ albums_show_plays,
         Love("Love"): love = true => set_albums_show_love @ albums_show_love,
     }
@@ -288,11 +287,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn albums_column_visibility_default_preserves_today_behavior() {
+    fn albums_column_visibility_default_leaves_the_title_its_room() {
         let v = AlbumsColumnVisibility::default();
-        // Stars/Plays opt-in (today only show on their sort modes).
+        // Stars and Plays show on their sort modes.
         assert!(!v.stars);
-        assert!(v.songcount);
+        assert!(!v.songcount);
         assert!(!v.plays);
         assert!(v.love);
     }

@@ -821,6 +821,30 @@ fn write_sections(config_path: &std::path::Path, sections: &[SectionWrite<'_>]) 
     })
 }
 
+/// Give a config.toml without `[settings]` the section as `live` has it, for a
+/// writer of one key: a section holding that key alone would say that every
+/// other one is as it was before new installs got their own look. A file that
+/// has the section is left alone.
+pub fn ensure_settings_section(
+    config_path: &std::path::Path,
+    live: &crate::types::player_settings::LivePlayerSettings,
+) -> Result<()> {
+    let content = match std::fs::read_to_string(config_path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).context("Failed to read config.toml"),
+    };
+    if parse_config(&content)?.get("settings").is_some() {
+        return Ok(());
+    }
+    let settings = TomlSettings::from_player_settings_with_existing(live, None);
+    let verbose = live.verbose_config == crate::types::player_settings::VerboseConfig::On;
+    write_sections(
+        config_path,
+        &[SectionWrite::settings(&settings, verbose, None)?],
+    )
+}
+
 /// Write the `[settings]` section to config.toml, preserving all other content.
 ///
 /// When `verbose` is false, only non-default keys are written (plus the
@@ -2088,6 +2112,31 @@ volume_normalization = true
             let file = "[settings]\nnav_harbour_at_start = true\nverbose_config = \"clean\"\n";
             let text = saved(file, &TomlSettings::default(), false);
             assert!(!text.contains("nav_harbour_at_start"), "{text}");
+        }
+
+        /// A one-key write into a file without `[settings]` starts from what is
+        /// on screen, so the next launch looks the same; a section that is
+        /// there stays as written.
+        #[test]
+        fn a_section_made_for_one_key_holds_the_look_on_screen() {
+            let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
+            let dir = tempfile::TempDir::new().expect("tempdir");
+            let path = dir.path().join("config.toml");
+            let live = crate::services::settings_tables::shipped_live_settings();
+
+            std::fs::write(&path, "theme = \"svalbard\"\n").expect("seed");
+            super::super::ensure_settings_section(&path, &live).expect("write");
+            let text = std::fs::read_to_string(&path).expect("read");
+            assert!(text.starts_with("theme = \"svalbard\"\n"), "{text}");
+            let doc: toml::Table = toml::from_str(&text).expect("parse");
+            let read: TomlSettings = doc["settings"].clone().try_into().expect("settings");
+            assert_eq!(read.pane_layout, live.pane_layout);
+            assert_eq!(read.rounded_mode, live.rounded_mode);
+
+            let theirs = "[settings]\nseek_step_secs = 12\n";
+            std::fs::write(&path, theirs).expect("seed");
+            super::super::ensure_settings_section(&path, &live).expect("write");
+            assert_eq!(std::fs::read_to_string(&path).expect("read"), theirs);
         }
 
         /// Every save stamps the file with the format it follows, and never

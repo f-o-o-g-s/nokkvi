@@ -1016,43 +1016,94 @@ pub struct LayoutPreset {
     pub key: &'static str,
     /// The name the edit banner shows.
     pub label: &'static str,
-    /// The layout, as a spec.
+    /// Its panes, as a spec.
     pub spec: &'static str,
+    /// Where it puts the navigation while that sits where it always did. A
+    /// navigation the user docked somewhere stays there.
+    pub nav: ChromeDock,
 }
 
+impl LayoutPreset {
+    /// This layout in place of `shown`, the bars where the user docked them.
+    /// A built-in layout that docked the navigation itself takes it along
+    /// when it goes.
+    pub fn in_place_of(&self, shown: &PaneLayout) -> Result<PaneLayout, PaneLayoutError> {
+        let mut chrome = shown.chrome();
+        let panes = shown.panes_spec();
+        if LAYOUT_PRESETS
+            .iter()
+            .any(|preset| preset.nav == chrome.nav && preset.spec == panes)
+        {
+            chrome.nav = ChromeDock::Default;
+        }
+        self.layout(chrome)
+    }
+
+    /// This layout in a window whose bars are docked as `chrome` says.
+    pub fn layout(&self, chrome: ChromeDocks) -> Result<PaneLayout, PaneLayoutError> {
+        let nav = match chrome.nav {
+            ChromeDock::Default => self.nav,
+            docked => docked,
+        };
+        Ok(PaneLayout::parse(self.spec)?.with_chrome(ChromeDocks { nav, ..chrome }))
+    }
+}
+
+/// The layout a new install starts with ("Gallery" in [`LAYOUT_PRESETS`]):
+/// the list, with the top bar on it, over the Now Playing card, beside a
+/// Browsing Art pane as wide as the window is tall. The square steps aside
+/// where the list would have too little room, so a narrow window is the list
+/// over the card. An empty or missing `pane_layout`
+/// still means the main view alone (`TomlSettings::default()`).
+pub const SHIPPED_LAYOUT: &str =
+    "row(-square, col(-24px, over(main, nav), now-playing-card, line), browsing-art, line)";
+
 /// The built-in layouts, in the order the edit banner lists them. The first
-/// is the default: the main view alone. The last is the blank canvas: one
-/// empty pane, with nothing placed.
-pub const LAYOUT_PRESETS: [LayoutPreset; 8] = [
+/// is the main view alone, what an empty spec means; the second is the one a
+/// new install starts with. The last is the blank canvas: one empty pane,
+/// with nothing placed.
+pub const LAYOUT_PRESETS: [LayoutPreset; 9] = [
     LayoutPreset {
         key: "classic",
         label: "Classic",
         spec: "main",
+        nav: ChromeDock::Default,
+    },
+    LayoutPreset {
+        key: "gallery",
+        label: "Gallery",
+        spec: "row(-square, col(-24px, main, now-playing-card, line), browsing-art, line)",
+        nav: ChromeDock::Pane(PanelKind::Main, ChromeEdge::Top),
     },
     LayoutPreset {
         key: "queue-side",
         label: "Queue Sidebar",
         spec: "row(66, main, queue)",
+        nav: ChromeDock::Default,
     },
     LayoutPreset {
         key: "now-playing-side",
         label: "Now Playing Sidebar",
         spec: "row(66, main, now-playing)",
+        nav: ChromeDock::Default,
     },
     LayoutPreset {
         key: "stack",
         label: "Stack",
         spec: "row(60, main, col(50, now-playing, queue))",
+        nav: ChromeDock::Default,
     },
     LayoutPreset {
         key: "columns",
         label: "Three Columns",
         spec: "row(36, main, row(52, queue, now-playing))",
+        nav: ChromeDock::Default,
     },
     LayoutPreset {
         key: "browser",
         label: "Browser",
         spec: "row(26, artists, row(46, main, col(50, now-playing, queue)))",
+        nav: ChromeDock::Default,
     },
     // The now-playing layers each in a pane of their own: Now Playing over the
     // queue (the lyrics and the visualizer have panes, so it shows the cover
@@ -1062,6 +1113,7 @@ pub const LAYOUT_PRESETS: [LayoutPreset; 8] = [
         key: "stage",
         label: "Stage",
         spec: "col(72, row(22, col(42, now-playing, queue), row(64, main, lyrics)), visualizer)",
+        nav: ChromeDock::Default,
     },
     // Nothing placed: one empty pane to split and fill, the main view
     // included or left out.
@@ -1069,6 +1121,7 @@ pub const LAYOUT_PRESETS: [LayoutPreset; 8] = [
         key: "blank",
         label: "Blank",
         spec: "empty",
+        nav: ChromeDock::Default,
     },
 ];
 
@@ -1310,7 +1363,7 @@ impl PaneLayout {
             .iter()
             .find(|preset| preset.key.eq_ignore_ascii_case(wanted))
         {
-            Some(preset) => Self::parse(preset.spec),
+            Some(preset) => preset.layout(ChromeDocks::default()),
             None => Self::parse(wanted),
         }
     }
@@ -1928,7 +1981,8 @@ pub struct SavedLayout {
 /// line per layout that can be written by hand. Reading is lenient: an entry
 /// that is not a name and a layout that parses is skipped, a name seen
 /// before (any case) is skipped, and the list stops at
-/// [`MAX_SAVED_LAYOUTS`]. A name is unique whatever its case.
+/// [`MAX_SAVED_LAYOUTS`]. A name is unique whatever its case. One that a
+/// built-in layout has taken since it was saved stays the user's.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SavedLayouts(Vec<SavedLayout>);
 
@@ -1944,9 +1998,10 @@ impl SavedLayouts {
             let Some((name, spec)) = entry.split_once(':') else {
                 continue;
             };
-            let Ok(name) = Self::clean_name(name) else {
+            let name = Self::tidy_name(name);
+            if name.is_empty() || Self::is_command(&name) {
                 continue;
-            };
+            }
             let Ok(layout) = PaneLayout::parse(spec) else {
                 continue;
             };
@@ -1968,35 +2023,43 @@ impl SavedLayouts {
     /// The name as it is stored: trimmed, inner runs of spaces single, cut
     /// at [`SAVED_LAYOUT_NAME_MAX`] characters, without the characters the
     /// stored line or a spec gives a meaning (`:`, `(`, `)`, `,`, quotes) or
-    /// control characters. Refused when nothing is left, or when it is a
-    /// built-in layout's key or a `nokkvi layout` command.
-    pub fn clean_name(name: &str) -> Result<String, SavedNameError> {
+    /// control characters.
+    fn tidy_name(name: &str) -> String {
         let kept: String = name
             .chars()
             .filter(|c| !c.is_control() && !matches!(c, ':' | '(' | ')' | ',' | '"' | '\''))
             .collect();
-        let name: String = kept
-            .split_whitespace()
+        kept.split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
             .chars()
             .take(SAVED_LAYOUT_NAME_MAX)
             .collect::<String>()
             .trim_end()
-            .to_string();
-        if name.is_empty() {
-            return Err(SavedNameError::Empty);
-        }
-        // A command word alone, or leading the name: `layout save me` saves.
+            .to_string()
+    }
+
+    /// Whether `nokkvi layout <name>` reads as a command: the word alone, or
+    /// leading the name (`layout save me` saves).
+    fn is_command(name: &str) -> bool {
         let first = name.split(' ').next().unwrap_or_default();
-        let reserved = PaneLayout::preset(&name).is_some()
-            || Self::COMMANDS
-                .iter()
-                .any(|word| word.eq_ignore_ascii_case(first));
-        if reserved {
-            return Err(SavedNameError::Reserved);
+        Self::COMMANDS
+            .iter()
+            .any(|word| word.eq_ignore_ascii_case(first))
+    }
+
+    /// The name a NEW saved layout gets ([`Self::tidy_name`]). Refused when
+    /// nothing is left, or when it is a built-in layout's key or a
+    /// `nokkvi layout` command.
+    pub fn clean_name(name: &str) -> Result<String, SavedNameError> {
+        let name = Self::tidy_name(name);
+        if name.is_empty() {
+            Err(SavedNameError::Empty)
+        } else if PaneLayout::preset(&name).is_some() || Self::is_command(&name) {
+            Err(SavedNameError::Reserved)
+        } else {
+            Ok(name)
         }
-        Ok(name)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &SavedLayout> {
@@ -2023,8 +2086,7 @@ impl SavedLayouts {
     /// holds (the name keeps its stored spelling and its place), else at the
     /// end. Returns the name as stored.
     pub fn put(&mut self, name: &str, layout: PaneLayout) -> Result<String, SavedNameError> {
-        let name = Self::clean_name(name)?;
-        let lower = name.to_lowercase();
+        let lower = Self::tidy_name(name).to_lowercase();
         if let Some(saved) = self
             .0
             .iter_mut()
@@ -2033,6 +2095,7 @@ impl SavedLayouts {
             saved.layout = layout;
             return Ok(saved.name.clone());
         }
+        let name = Self::clean_name(name)?;
         if self.0.len() >= MAX_SAVED_LAYOUTS {
             return Err(SavedNameError::Full);
         }
@@ -2358,7 +2421,9 @@ mod tests {
             // Blank is the one built-in layout with nothing placed.
             let expected = usize::from(preset.key != "blank");
             assert_eq!(mains, expected, "{}", preset.key);
-            assert_eq!(PaneLayout::from_preset_or_spec(preset.key).unwrap(), layout);
+            let named = PaneLayout::from_preset_or_spec(preset.key).unwrap();
+            assert_eq!(named.panes_spec(), layout.panes_spec());
+            assert_eq!(named.chrome().nav, preset.nav, "{}", preset.key);
         }
         assert!(
             PaneLayout::parse(LAYOUT_PRESETS[0].spec)
@@ -2750,7 +2815,7 @@ mod tests {
             "no separator here",
             "Broken: row(50, main",
             ": row(50, main, queue)",
-            "stage: row(50, main, queue)",
+            "list: row(50, main, queue)",
             "good: row(50, main, now-playing)",
             "Other:row(50,main,lyrics)",
         ]
@@ -2764,6 +2829,20 @@ mod tests {
             saved.get("good").map(|s| s.layout.to_spec()),
             Some("row(50, main, queue)".to_string())
         );
+    }
+
+    /// A layout saved before a built-in one took its name is still there, can
+    /// be saved over and deleted; only a new one is refused the name.
+    #[test]
+    fn a_saved_layout_outlives_a_built_in_one_of_its_name() {
+        let entries = vec!["Gallery: row(50, main, queue)".to_string()];
+        let mut saved = SavedLayouts::from_entries(&entries);
+        assert_eq!(saved.entries(), entries);
+        let again = PaneLayout::parse("row(40, main, queue)").unwrap();
+        assert_eq!(saved.put("gallery", again.clone()), Ok("Gallery".into()));
+        assert_eq!(saved.get("gallery").map(|s| &s.layout), Some(&again));
+        assert!(saved.remove("gallery"));
+        assert_eq!(saved.put("Gallery", again), Err(SavedNameError::Reserved));
     }
 
     #[test]
@@ -3162,13 +3241,48 @@ mod tests {
             .unwrap()
             .with_chrome(docks);
         assert_eq!(stage.chrome(), docks);
-        assert_eq!(stage.panes_spec(), LAYOUT_PRESETS[6].spec);
+        assert_eq!(
+            stage.panes_spec(),
+            PaneLayout::preset("stage").unwrap().spec
+        );
         // No queue pane in this one: the player bar goes back, the nav stays.
         let side = PaneLayout::from_preset_or_spec("now-playing-side")
             .unwrap()
             .with_chrome(docks);
         assert_eq!(side.chrome().player_bar, ChromeDock::Default);
         assert_eq!(side.chrome().nav, ChromeDock::Window(ChromeEdge::Bottom));
+    }
+
+    /// Gallery from the editor is the layout a new install starts with, bars
+    /// included, also after Classic (which has no list pane to hold the
+    /// navigation, so it goes home). A navigation docked elsewhere stays.
+    #[test]
+    fn gallery_is_the_layout_a_new_install_starts_with() {
+        let shipped = PaneLayout::parse(SHIPPED_LAYOUT).unwrap();
+        assert_eq!(shipped.to_spec(), SHIPPED_LAYOUT);
+        let gallery = PaneLayout::preset("gallery").unwrap();
+        assert_eq!(gallery.layout(ChromeDocks::default()).unwrap(), shipped);
+
+        let classic = PaneLayout::preset("classic").unwrap();
+        let classic = classic.layout(shipped.chrome()).unwrap();
+        assert!(classic.is_default());
+        assert_eq!(gallery.layout(classic.chrome()).unwrap(), shipped);
+
+        let docks = ChromeDocks {
+            nav: ChromeDock::Window(ChromeEdge::Bottom),
+            ..ChromeDocks::default()
+        };
+        assert_eq!(gallery.layout(docks).unwrap().chrome(), docks);
+
+        // Left for another layout, it takes its navigation along; one the
+        // user docked on the list of a layout of their own stays.
+        let side = PaneLayout::preset("queue-side").unwrap();
+        assert_eq!(
+            side.in_place_of(&shipped).unwrap().to_spec(),
+            "row(66, main, queue)"
+        );
+        let own = PaneLayout::parse("row(50, over(main, nav), queue)").unwrap();
+        assert_eq!(side.in_place_of(&own).unwrap().chrome(), own.chrome());
     }
 
     #[test]

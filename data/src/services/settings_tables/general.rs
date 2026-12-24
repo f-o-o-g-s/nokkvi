@@ -411,8 +411,8 @@ define_settings! {
                 category: "Application",
                 subtitle: Some(
                     "How config.toml is written · On: every setting incl. defaults · \
-                     Off: only changed settings, with comments · \
-                     Clean: only changed settings, no comments",
+                     Off: your changes and the look a new install starts with, \
+                     with comments · Clean: the same, no comments",
                 ),
                 // A verbosity gradient, not default-first: see the enum.
                 options: VerboseConfig::LABELS,

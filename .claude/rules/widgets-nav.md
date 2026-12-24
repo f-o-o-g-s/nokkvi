@@ -37,7 +37,7 @@ What shares the line and when: ui-layout-line.md. The tabs' side, in `nav_bar.rs
 
 ## The one view button (Single View Button)
 
-`settings.nav_view_button`, off by default, acts on One Strip's line only: ask `Nokkvi::draws_view_button()`, never the setting alone. One button and a menu (`OpenMenu::NavViews`, `checkbox_dropdown::view_menu`) stand in the place of the tabs, Settings and Editing. The button has no right-click menu.
+`settings.nav_view_button`, on for new installs, acts on One Strip's line only: ask `Nokkvi::draws_view_button()`, never the setting alone. One button and a menu (`OpenMenu::NavViews`, `checkbox_dropdown::view_menu`) stand in the place of the tabs, Settings and Editing. The button has no right-click menu.
 
 - **Two forms**: `Labels` is the whole button, `Bare` its icon and arrow; `line_needs` answers an infinite `icons`, so `plan_line_form` never gives `Icons`. The whole button needs only the tools' least room and a search's growth, so the name stays while the tools fold.
 - **One width whatever it names** (`view_button_width`, the widest of `line_names`), read by the count and the cell alike, so nothing moves with the view or the highlight.

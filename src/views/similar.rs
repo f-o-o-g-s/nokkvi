@@ -35,7 +35,7 @@ pub struct SimilarPage {
 super::define_view_columns! {
     SimilarColumn => SimilarColumnVisibility {
         Select("Select"): select = false => set_similar_show_select @ similar_show_select,
-        Index("Index"): index = true => set_similar_show_index @ similar_show_index,
+        Index("Index"): index = false => set_similar_show_index @ similar_show_index,
         Thumbnail("Thumbnail"): thumbnail = true => set_similar_show_thumbnail @ similar_show_thumbnail,
         Album("Album"): album = true => set_similar_show_album @ similar_show_album,
         Duration("Duration"): duration = true => set_similar_show_duration @ similar_show_duration,

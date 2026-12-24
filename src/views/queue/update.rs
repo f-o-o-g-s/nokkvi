@@ -450,7 +450,7 @@ mod tests {
             QueueMessage::ToggleColumnVisible(QueueColumn::Album),
             &songs,
         );
-        assert!(!page.column_visibility.album);
+        assert!(page.column_visibility.album);
 
         // Genre default is off → toggle ON, message carries Genre+true.
         let (_t, action) = page.update(

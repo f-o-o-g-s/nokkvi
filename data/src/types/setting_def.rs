@@ -821,13 +821,13 @@ mod tests {
         let mut ts = crate::types::toml_settings::TomlSettings::default();
         ts.view_columns.queue_show_select = true; // default false
         ts.view_columns.queue_show_stars = false; // default true
-        ts.view_columns.queue_show_album = false; // default true — NOT declared
+        ts.view_columns.queue_show_album = true; // a new install: false — NOT declared
         let mut p = crate::types::settings::PersistedPlayerSettings::default();
         mock_columns_apply_toml(&ts, &mut p);
         assert!(p.view_columns.queue_show_select);
         assert!(!p.view_columns.queue_show_stars);
         assert!(
-            p.view_columns.queue_show_album,
+            !p.view_columns.queue_show_album,
             "undeclared field must NOT be copied by the clause"
         );
 

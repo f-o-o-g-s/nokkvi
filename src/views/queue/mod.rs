@@ -62,6 +62,9 @@ pub struct QueuePage {
     /// the sort menu's Restore Order. `None` until a sort moves something, and
     /// again once the order is back or the queue is another one.
     pub order_before_sort: Option<Vec<u64>>,
+    /// Whether this run has said that a queue's albums are scattered: every
+    /// mix is, so a new queue says it once.
+    pub told_scattered: bool,
     /// The playing row Auto-Follow last brought into view, by `entry_id`. The
     /// list layouts follow a row once ([`Self::follow_due`]).
     pub followed_entry: Option<u64>,
@@ -112,10 +115,10 @@ pub struct QueuePage {
 super::define_view_columns! {
     QueueColumn => QueueColumnVisibility {
         Select("Select"): select = false => set_queue_show_select @ queue_show_select,
-        Index("Index"): index = true => set_queue_show_index @ queue_show_index,
+        Index("Index"): index = false => set_queue_show_index @ queue_show_index,
         Thumbnail("Thumbnail"): thumbnail = true => set_queue_show_thumbnail @ queue_show_thumbnail,
         Stars("Stars"): stars = true => set_queue_show_stars @ queue_show_stars,
-        Album("Album"): album = true => set_queue_show_album @ queue_show_album,
+        Album("Album"): album = false => set_queue_show_album @ queue_show_album,
         Genre("Genre"): genre = false => set_queue_show_genre @ queue_show_genre,
         Duration("Duration"): duration = true => set_queue_show_duration @ queue_show_duration,
         Love("Love"): love = true => set_queue_show_love @ queue_show_love,
@@ -535,6 +538,7 @@ impl Default for QueuePage {
             column_visibility: QueueColumnVisibility::default(),
             last_sort_signature: None,
             order_before_sort: None,
+            told_scattered: false,
             followed_entry: None,
             follow_hold: None,
             playlist_strip_expanded: false,
@@ -698,10 +702,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn queue_column_visibility_default_shows_legacy_columns_only() {
+    fn queue_column_visibility_default_leaves_out_what_the_albums_layout_shows() {
         let v = QueueColumnVisibility::default();
         assert!(v.stars);
-        assert!(v.album);
+        // The album's header names it; a song on its own has its cover.
+        assert!(!v.album);
+        assert!(v.thumbnail);
         assert!(v.duration);
         assert!(v.love);
         // Plays is opt-in (auto-shown only when sort = MostPlayed).
@@ -711,6 +717,7 @@ mod tests {
     #[test]
     fn queue_column_visibility_get_set_round_trip() {
         let mut v = QueueColumnVisibility::default();
+        v.set(QueueColumn::Album, true);
         assert!(v.get(QueueColumn::Stars));
         v.set(QueueColumn::Stars, false);
         assert!(!v.get(QueueColumn::Stars));

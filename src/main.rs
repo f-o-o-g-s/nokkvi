@@ -1686,10 +1686,11 @@ pub fn main() -> iced::Result {
     // as it creates the window, before the settings load. So is the rest of
     // the look (rounded corners, row density, the strip, ...): a launch that
     // lands on the login screen loads no settings until a login, and drew the
-    // atomics' static values there (`theme::apply_settings_look`).
+    // atomics' static values there (`theme::apply_settings_look`). A file
+    // that can't be read is not a new install's: its keys mean
+    // what they do when left out.
     let config = nokkvi_data::services::toml_settings_io::read_toml_settings()
-        .ok()
-        .flatten();
+        .unwrap_or_else(|_| Some(nokkvi_data::types::toml_settings::TomlSettings::default()));
     let startup = nokkvi_data::services::settings::startup_live_settings(config.as_ref());
     update::seed_startup_ui_scale(startup.ui_scale);
     theme::apply_settings_look(&startup);
@@ -2122,6 +2123,11 @@ pub(crate) fn main_window_settings() -> iced::window::Settings {
             application_id: "org.nokkvi.nokkvi".to_string(),
             ..Default::default()
         },
+        // Wide enough for the layout a new install starts with: a cover as
+        // wide as the window is tall, and a list of ~500 px beside it, where
+        // every control still has its room. A compositor that places windows
+        // itself resizes it, and GNOME and KDE cap it to a smaller screen.
+        size: iced::Size::new(1280.0, 760.0),
         // Routed via `Message::WindowCloseRequested` so close-to-tray can
         // close + reopen the window instead of exiting the runtime.
         exit_on_close_request: false,

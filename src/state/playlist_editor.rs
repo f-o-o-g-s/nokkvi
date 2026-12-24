@@ -106,19 +106,34 @@ pub struct PlaylistEditorState {
     pub drag_target_slot: Option<usize>,
 }
 
+/// The columns a track editor opens with: the place of each song and its album
+/// included, since the order is what gets edited. They are the editor's own,
+/// whatever the Queue shows.
+const EDITOR_COLUMNS: QueueColumnVisibility = QueueColumnVisibility {
+    select: false,
+    index: true,
+    thumbnail: true,
+    stars: true,
+    album: true,
+    genre: false,
+    duration: true,
+    love: true,
+    plays: false,
+};
+
 impl PlaylistEditorState {
     /// Create an editor session from its dirty-detection metadata.
     ///
     /// `songs` starts empty (filled when the async resolve returns via
     /// `EditorMessage::SongsLoaded`), `common` uses the queue's sort-less
-    /// slot-list shape, and `columns` defaults to a fresh queue page's.
+    /// slot-list shape, and `columns` is [`EDITOR_COLUMNS`].
     pub fn new(edit: PlaylistEditState) -> Self {
         Self {
             kind: EditorSessionKind::Tracks,
             songs: Vec::new(),
             common: SlotListPageState::new_without_sort_mode(),
             edit,
-            columns: QueueColumnVisibility::default(),
+            columns: EDITOR_COLUMNS,
             // Starts Loading: the buffer fills once the async resolve returns
             // via `EditorMessage::SongsLoaded` (→ Loaded) or `SongsLoadFailed`
             // (→ Failed). Defaulting inside `new()` keeps every call site (one
@@ -143,7 +158,7 @@ impl PlaylistEditorState {
             songs: Vec::new(),
             common: SlotListPageState::new_without_sort_mode(),
             edit,
-            columns: QueueColumnVisibility::default(),
+            columns: EDITOR_COLUMNS,
             load_state: EditorLoadState::Loaded,
             creating: false,
             drag_source: None,
@@ -164,7 +179,7 @@ impl PlaylistEditorState {
             songs: Vec::new(),
             common: SlotListPageState::new_without_sort_mode(),
             edit,
-            columns: QueueColumnVisibility::default(),
+            columns: EDITOR_COLUMNS,
             load_state: EditorLoadState::Loaded,
             creating: false,
             drag_source: None,

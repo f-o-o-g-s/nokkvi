@@ -2986,7 +2986,7 @@ impl Nokkvi {
                 self.release_focus_from(current);
                 self.pane_layout_changed()
             }
-            LayoutMessage::ApplyPreset(key) => match self.layout_named(key) {
+            LayoutMessage::ApplyPreset(key) => match self.preset_layout(key) {
                 Ok(layout) => {
                     if guard.fitted && !self.layout_would_fit(&layout) {
                         self.toast_warn("The window is too small for that layout");
@@ -3312,24 +3312,33 @@ impl Nokkvi {
         fits
     }
 
-    /// The layout `text` names: a built-in one by its key, which arranges
-    /// the panes and leaves the bars where they are (as far as its panes
-    /// allow), or a spec, taken as written.
+    /// The built-in layout with this key: it arranges the panes and leaves the
+    /// bars where the user docked them (as far as its panes allow).
+    fn preset_layout(
+        &self,
+        key: &str,
+    ) -> Result<PaneLayout, nokkvi_data::types::pane_layout::PaneLayoutError> {
+        match PaneLayout::preset(key) {
+            Some(preset) => Ok(preset
+                .in_place_of(&self.layout.layout())?
+                .with_layers(self.layout.layers)),
+            None => PaneLayout::parse(key),
+        }
+    }
+
+    /// The layout `text` names: one the user saved, a built-in one by its
+    /// key, or a spec, taken as written. A saved one comes first, as it can
+    /// have its name from before a built-in layout took it.
     pub(crate) fn layout_named(
         &self,
         text: &str,
     ) -> Result<PaneLayout, nokkvi_data::types::pane_layout::PaneLayoutError> {
-        if let Some(preset) = PaneLayout::preset(text) {
-            return Ok(PaneLayout::parse(preset.spec)?
-                .with_chrome(self.layout.chrome)
-                .with_layers(self.layout.layers));
-        }
         // A layout the user saved comes back whole, bars included: it is
         // what they arranged.
         if let Some(saved) = self.saved_layouts().get(text) {
             return Ok(saved.layout.clone());
         }
-        PaneLayout::parse(text)
+        self.preset_layout(text)
     }
 
     /// The layouts the user saved under a name (`settings.saved_layouts`).

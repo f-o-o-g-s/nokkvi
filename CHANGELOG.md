@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 - Single View Button, a setting under One Strip, replaces the tabs with one button that shows the current view and opens a menu of views.
 - Every visualizer can now play inside the Now Playing card: with one on, right-click the card and pick Now Playing Card under Visualizer Placement.
 - Draw Over the Card's Cover puts Bars and Lines over a tall card's cover, or behind its cover and controls; Card Visualizer Height sizes them.
+- Gallery, a new built-in layout in Edit Layout, puts the list over the Now Playing card, beside a cover as tall as the window.
 
 ### Changed
 
@@ -26,6 +27,8 @@ All notable changes to this project will be documented in this file.
 - Shift+Up/Down moves every selected song together, in the queue and the playlist editor.
 - Songs you drag together stay selected where you drop them, in the queue and the playlist editor.
 - Ctrl+D in the playlist editor removes the selected songs from the playlist you are editing.
+- New installs start with the Gallery layout, the Albums queue and fewer columns; if you already use nokkvi, your setup stays as it is.
+- The window opens at 1280x760 instead of 1024x768, on desktops that let it pick its size.
 
 ### Fixed
 

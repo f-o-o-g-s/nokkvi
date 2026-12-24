@@ -960,12 +960,7 @@ impl Nokkvi {
             SettingsSideEffect::None => Task::none(),
             SettingsSideEffect::SetLightModeAtomic(on) => {
                 crate::theme::set_light_mode(on);
-                if let Err(e) =
-                    crate::config_writer::ConfigKey::app_scalar("settings.light_mode".to_string())
-                        .write(&crate::views::settings::items::SettingValue::Bool(on), None)
-                {
-                    tracing::warn!(" [SETTINGS] Failed to write light_mode to config.toml: {e}");
-                }
+                self.write_light_mode(on);
                 // `handle_player_settings_loaded` already rebuilt the cached
                 // entries this frame — but against the OLD atomic (it re-reads
                 // config.toml from BEFORE the write above), consuming the

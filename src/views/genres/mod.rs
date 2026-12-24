@@ -42,7 +42,7 @@ pub struct GenresPage {
 super::define_view_columns! {
     GenresColumn => GenresColumnVisibility {
         Select("Select"): select = false => set_genres_show_select @ genres_show_select,
-        Index("Index"): index = true => set_genres_show_index @ genres_show_index,
+        Index("Index"): index = false => set_genres_show_index @ genres_show_index,
         Thumbnail("Thumbnail"): thumbnail = true => set_genres_show_thumbnail @ genres_show_thumbnail,
         AlbumCount("Album count"): albumcount = true => set_genres_show_albumcount @ genres_show_albumcount,
         SongCount("Song count"): songcount = true => set_genres_show_songcount @ genres_show_songcount,

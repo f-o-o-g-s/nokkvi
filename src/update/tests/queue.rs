@@ -1208,6 +1208,7 @@ async fn queue_slot_hover_does_not_dispatch_artwork_prefetch() {
     };
 
     let (mut app, db_path) = test_app_with_shell().await;
+    app.settings.queue_layout = nokkvi_data::types::player_settings::QueueLayout::Slots;
 
     // Seed a non-empty queue + viewport so the (pre-fix) prefetch tail has
     // uncached slots to dispatch fetches for (rows need an artwork URL, or the
@@ -1261,6 +1262,7 @@ async fn queue_drag_motion_does_not_dispatch_artwork_prefetch() {
     };
 
     let (mut app, db_path) = test_app_with_shell().await;
+    app.settings.queue_layout = nokkvi_data::types::player_settings::QueueLayout::Slots;
     app.library.queue_songs = make_queue_songs_with_art(20).into();
     app.queue_page.common.slot_list.set_offset(5, 20);
     // An accepted pick, armed directly: `handle_queue` resyncs `slot_count`
@@ -1943,7 +1945,9 @@ fn app_with_numbered_queue(n: usize) -> crate::Nokkvi {
     app.library.queue_songs = (0..n)
         .map(|i| make_queue_song(&format!("s{i}"), &format!("T{i}"), "Artist", "Album"))
         .collect();
-    // Pin a deterministic 9-slot window (center 4) so the math below is fixed.
+    // Pin the Slots layout and a deterministic 9-slot window (center 4) so the
+    // math below is fixed; the list layouts' own is in `queue_list.rs`.
+    app.settings.queue_layout = nokkvi_data::types::player_settings::QueueLayout::Slots;
     app.queue_page.common.slot_list.slot_count = 9;
     app
 }
@@ -2954,6 +2958,7 @@ async fn queue_artwork_tail_reads_filtered_rows_under_search() {
     use crate::{app_message::Message, views::QueueMessage, widgets::SlotListPageMessage};
 
     let (mut app, db_path) = test_app_with_shell().await;
+    app.settings.queue_layout = nokkvi_data::types::player_settings::QueueLayout::Slots;
     app.library.queue_songs = make_queue_songs_with_art(20).into();
     let nav_down = || Message::Queue(QueueMessage::SlotList(SlotListPageMessage::NavigateDown));
 
@@ -3299,8 +3304,10 @@ fn drag_drop_lands_on_the_rendered_row_with_the_detail_block_open() {
 
 /// A queue with one row per id in `ids` (repeats are duplicate rows with
 /// their own entry_ids); titles are `Song <id>` so a search can target one.
+/// A queue of `ids` in the Slots layout, whose focus is a slot offset.
 fn app_with_queue(ids: &[&str]) -> crate::Nokkvi {
     let mut app = test_app();
+    app.settings.queue_layout = nokkvi_data::types::player_settings::QueueLayout::Slots;
     app.library.queue_songs = ids
         .iter()
         .map(|id| make_queue_song(id, &format!("Song {id}"), "Artist", "Album"))

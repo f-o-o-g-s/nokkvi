@@ -1614,8 +1614,8 @@ mod tests {
         let (mut mgr, _tmp) = make_test_manager();
         let live = mgr.get_player_settings();
         assert_eq!(live.player_bar_over_cover_style, OverCoverStyle::Card);
-        assert_eq!(live.player_bar_card_surface, CoverCardSurface::Tinted);
-        assert_eq!(live.player_bar_card_corners, CoverCardCorners::MatchApp);
+        assert_eq!(live.player_bar_card_surface, CoverCardSurface::Theme);
+        assert_eq!(live.player_bar_card_corners, CoverCardCorners::Square);
         assert_eq!(live.player_bar_card_position, CoverCardPosition::Bottom);
 
         for (key, val) in [
@@ -1701,9 +1701,10 @@ mod tests {
         }
     }
 
-    /// Player Bar Above is the shipped metadata strip: the Mini Player's
-    /// thumbnail repeats the cover the artwork column and the queue rows
-    /// already show. `TomlSettings::default()` decides what a sparse
+    /// Player Bar Above is the shipped metadata strip. The shipped layout's
+    /// Now Playing card stands in for the bar and names the song itself; the
+    /// strip names it wherever the bar is back (Theater Mode, Settings, a
+    /// layout with no card). `TomlSettings::default()` decides what a sparse
     /// config.toml leaves out and what a missing key loads as, so it has to
     /// name the same mode as `PersistedPlayerSettings::default()` (the
     /// ui_meta literal is held to that one by the parity guard above).
@@ -1759,37 +1760,33 @@ mod tests {
         assert!(!back.nav_one_strip, "off writes back off");
     }
 
-    /// Single View Button ships off: One Strip keeps its tabs until the user
-    /// asks for the one button. An on survives the round trip.
+    /// Single View Button ships on: a new install's One Strip has the one
+    /// button. An off survives the round trip.
     #[test]
-    fn the_single_view_button_ships_off() {
+    fn the_single_view_button_ships_on() {
         let (mut mgr, _tmp) = make_test_manager();
-        assert!(
-            !mgr.get_player_settings().nav_view_button,
-            "a fresh install"
-        );
-        assert!(!PersistedPlayerSettings::default().nav_view_button);
+        assert!(mgr.get_player_settings().nav_view_button, "a fresh install");
+        assert!(PersistedPlayerSettings::default().nav_view_button);
         let absent: TomlSettings = toml::from_str("").expect("parse an empty [settings]");
         assert!(!absent.nav_view_button, "absent from config.toml, off");
-        assert!(!InterfaceSettingsData::default().nav_view_button);
 
         let result = dispatch_interface_tab_setting(
             "general.nav_view_button",
-            SettingValue::Bool(true),
+            SettingValue::Bool(false),
             &mut mgr,
         );
         assert!(matches!(result, Some(Ok(_))), "dispatch claimed it");
         let live = mgr.get_player_settings();
-        assert!(live.nav_view_button);
+        assert!(!live.nav_view_button);
 
         let ts: TomlSettings =
-            toml::from_str("nav_view_button = true\n").expect("parse [settings]");
+            toml::from_str("nav_view_button = false\n").expect("parse [settings]");
         let mut p = PersistedPlayerSettings::default();
         apply_toml_interface_tab(&ts, &mut p);
-        assert!(p.nav_view_button, "a config that says true turns it on");
+        assert!(!p.nav_view_button, "a config that says false turns it off");
         let mut back = TomlSettings::default();
         write_interface_tab_toml(&live, &mut back);
-        assert!(back.nav_view_button, "on writes back on");
+        assert!(!back.nav_view_button, "off writes back off");
     }
 
     /// The Compact toolbar ships as the default: the one-line strip that never

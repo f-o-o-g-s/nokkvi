@@ -187,7 +187,7 @@ impl Nokkvi {
                     .collect();
                 self.library.queue_songs = songs.into();
                 self.forget_replaced_order();
-                if replaced {
+                if replaced && !self.queue_page.told_scattered {
                     self.hint_at_scattered_albums();
                 }
                 // The selection holds positions, which name other songs once
@@ -1352,6 +1352,7 @@ impl Nokkvi {
         if matches!(self.settings.queue_layout, QueueLayout::Albums)
             && self.grouped_queue_order().is_some()
         {
+            self.queue_page.told_scattered = true;
             self.toast_info("Some albums are scattered. Group Albums is in the sort menu.");
         }
     }

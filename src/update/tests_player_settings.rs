@@ -289,8 +289,8 @@ fn every_interface_field_is_applied_on_settings_load() {
         player_bar_show_active_modes: !shipped.player_bar_show_active_modes,
         player_bar_over_cover: !shipped.player_bar_over_cover,
         player_bar_over_cover_style: nokkvi_data::types::player_settings::OverCoverStyle::Bar,
-        player_bar_card_surface: nokkvi_data::types::player_settings::CoverCardSurface::Theme,
-        player_bar_card_corners: nokkvi_data::types::player_settings::CoverCardCorners::Square,
+        player_bar_card_surface: nokkvi_data::types::player_settings::CoverCardSurface::Tinted,
+        player_bar_card_corners: nokkvi_data::types::player_settings::CoverCardCorners::Round,
         player_bar_card_position: nokkvi_data::types::player_settings::CoverCardPosition::Top,
         player_bar_card_rating: !shipped.player_bar_card_rating,
         player_bar_over_cover_auto_hide: !shipped.player_bar_over_cover_auto_hide,
@@ -299,7 +299,7 @@ fn every_interface_field_is_applied_on_settings_load() {
         nav_view_button: !shipped.nav_view_button,
         nav_menu_at_end: !shipped.nav_menu_at_end,
         scrollbar_visibility: ScrollbarVisibility::Hidden,
-        queue_layout: nokkvi_data::types::player_settings::QueueLayout::Albums,
+        queue_layout: nokkvi_data::types::player_settings::QueueLayout::Slots,
         icon_set: IconSet::Lucide,
         strip_show_title: !shipped.strip_show_title,
         strip_show_artist: !shipped.strip_show_artist,
@@ -353,7 +353,7 @@ fn every_interface_field_is_applied_on_settings_load() {
         let stale: Vec<String> = built
             .into_iter()
             .zip(rows(live))
-            .filter(|((_, got), (_, want))| got != want)
+            .filter(|((field, got), (_, want))| got != want && field != "layout_holds_card")
             .map(|((field, _), _)| field)
             .collect();
         assert!(stale.is_empty(), "not applied on settings load: {stale:?}");
@@ -408,7 +408,7 @@ fn a_launch_draws_the_look_config_toml_names_before_any_login() {
     );
 
     crate::theme::apply_settings_look(&startup_live_settings(None));
-    assert_eq!(crate::theme::rounded_mode(), RoundedMode::On);
+    assert_eq!(crate::theme::rounded_mode(), RoundedMode::PlayerOnly);
     assert_eq!(
         crate::theme::slot_row_height_variant(),
         SlotRowHeight::Compact

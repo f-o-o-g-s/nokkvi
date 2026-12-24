@@ -84,6 +84,11 @@ pub(super) fn styled_app(
     app.screen = crate::Screen::Home;
     app.settings.player_bar_over_cover = over;
     app.settings.player_bar_over_cover_style = style;
+    // The card that reads its cover; the shipped one takes the theme's.
+    app.settings.player_bar_card_surface =
+        nokkvi_data::types::player_settings::CoverCardSurface::Tinted;
+    app.settings.player_bar_card_corners =
+        nokkvi_data::types::player_settings::CoverCardCorners::MatchApp;
     app.current_view = view;
     app.sync_main_view();
     let _ = app.handle_window_resized(1920.0, 1080.0);

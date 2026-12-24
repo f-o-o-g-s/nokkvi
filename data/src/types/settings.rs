@@ -88,18 +88,18 @@ crate::player_settings_schema! {
     /// e.g. "/music/Library" for local Navidrome, or "/mnt/nas/music" for NFS mounts.
     #[serde(default)]
     same local_music_path: String = String::new(),
-    /// Rounded corners mode (default: `On`).
+    /// Rounded corners mode (default: `PlayerOnly`).
     ///
     /// Field-level shim accepts legacy bool values (`true` → `On`,
     /// `false` → `Off`) for configs written before the tri-state migration.
     #[serde( default, deserialize_with = "deserialize_rounded_mode_with_bool_compat" )]
-    same rounded_mode: RoundedMode = RoundedMode::On,
+    same rounded_mode: RoundedMode = RoundedMode::PlayerOnly,
     /// Navigation layout mode (default: Top = horizontal bar)
     #[serde(default)]
     same nav_layout: NavLayout = NavLayout::default(),
-    /// Navigation display mode (default: TextOnly)
+    /// Navigation display mode (default: TextAndIcons)
     #[serde(default)]
-    same nav_display_mode: NavDisplayMode = NavDisplayMode::default(),
+    same nav_display_mode: NavDisplayMode = NavDisplayMode::TextAndIcons,
     /// Track info display mode (off / player bar / top bar)
     #[serde(default)]
     same track_info_display: TrackInfoDisplay = TrackInfoDisplay::PlayerBarAbove,
@@ -126,9 +126,10 @@ crate::player_settings_schema! {
     /// the bar entirely.
     #[serde(default)]
     same scrollbar_visibility: ScrollbarVisibility = ScrollbarVisibility::default(),
-    /// How the Queue lays its rows out (default `Slots`).
+    /// How the Queue lays its rows out (default `Albums`; a store without the
+    /// key was written under `Slots`).
     #[serde(default)]
-    same queue_layout: QueueLayout = QueueLayout::default(),
+    same queue_layout: QueueLayout = QueueLayout::Albums,
     /// Which icon family the UI renders (default `Phosphor`). Missing keys fill
     /// from `IconSet::default()` (Phosphor), so configs without the key adopt
     /// Phosphor on upgrade; pick `Lucide` to keep the original outline set.
@@ -170,13 +171,14 @@ crate::player_settings_schema! {
     same player_bar_over_cover_style: OverCoverStyle = OverCoverStyle::default(),
     /// What the Over the Cover card is drawn on: the cover's main colour,
     /// toned for the theme's text, or the theme's raised surface (default:
-    /// Tinted).
+    /// Theme; a store without the key was written under Tinted).
     #[serde(default)]
-    same player_bar_card_surface: CoverCardSurface = CoverCardSurface::default(),
+    same player_bar_card_surface: CoverCardSurface = CoverCardSurface::Theme,
     /// Whether the Now Playing card's own corners follow the app's Rounded
-    /// Corners or stay square or round (default: Match App).
+    /// Corners or stay square or round (default: Square; a store without the
+    /// key was written under Match App).
     #[serde(default)]
-    same player_bar_card_corners: CoverCardCorners = CoverCardCorners::default(),
+    same player_bar_card_corners: CoverCardCorners = CoverCardCorners::Square,
     /// Where the Over the Cover card sits on its cover: along the top edge,
     /// across the middle or along the bottom edge (default: Bottom).
     #[serde(default)]
@@ -195,11 +197,12 @@ crate::player_settings_schema! {
     #[serde(default)]
     same number_keys_follow_tab_order: bool = false,
     /// The window's pane layout as a spec (`row(62, main, queue)`, see
-    /// `types::pane_layout`), set by the layout editor. Empty = the default
-    /// layout, the main view alone; the UI falls back to it on a spec it
-    /// can't read.
+    /// `types::pane_layout`), set by the layout editor. A new install starts
+    /// with `SHIPPED_LAYOUT`. Empty = the main view alone, which is also what
+    /// a store without the key means and what the UI falls back to on a spec
+    /// it can't read.
     #[serde(default)]
-    same pane_layout: String = String::new(),
+    same pane_layout: String = crate::types::pane_layout::SHIPPED_LAYOUT.to_string(),
     /// The layouts the user saved under a name, one `"<name>: <spec>"` entry
     /// each (`types::pane_layout::SavedLayouts`, which reads it leniently).
     #[serde(default, deserialize_with = "deserialize_string_list_lenient")]
@@ -220,9 +223,10 @@ crate::player_settings_schema! {
     same nav_one_strip: bool = true,
     /// Whether One Strip's line shows one button, the current view's, with a
     /// menu of the others in place of the tabs (Single View Button; default:
-    /// false). It acts only where the line is drawn.
+    /// true; a store without the key was written under false). It acts only
+    /// where the line is drawn.
     #[serde(default)]
-    same nav_view_button: bool = false,
+    same nav_view_button: bool = true,
     /// Whether the app menu button sits at the END of the navigation (the
     /// top bar's right, the sidebar's bottom) instead of its start.
     #[serde(default)]
@@ -543,10 +547,10 @@ crate::player_settings_schema! {
     /// Per-view column-visibility toggles — flattened so every
     /// `<view>_show_<col>` key stays a TOP-LEVEL key on the persisted JSON
     /// wire (pinned by `persisted_column_keys_stay_flat_on_the_json_wire`).
-    /// Missing keys fill from `ViewColumns::default()` — the single source
-    /// of truth for the shipped column defaults.
+    /// Missing keys fill from `ViewColumns::default()`; a new install starts
+    /// with `ViewColumns::shipped()`.
     #[serde(flatten)]
-    same view_columns: ViewColumns = ViewColumns::default(),
+    same view_columns: ViewColumns = ViewColumns::shipped(),
     /// Whether the metadata text overlay is rendered on the large artwork in Albums view.
     #[serde(default = "default_true")]
     same albums_artwork_overlay: bool = true,
@@ -1026,16 +1030,14 @@ mod tests {
     }
 
     /// Wire-format pin (defaults): the serde fill value for a MISSING column
-    /// key must equal the struct `Default` for every column toggle. Sparse
-    /// redb rows written before a column existed must read back as the
-    /// shipped default — if the two ever diverge, an upgrade silently flips
-    /// columns for existing users.
+    /// key is `ViewColumns::default()`, the frozen reading config.toml has for
+    /// it too, never what a new install starts with (`ViewColumns::shipped`):
+    /// an upgrade would silently flip columns for existing users.
     #[test]
-    fn persisted_missing_column_keys_fill_from_struct_defaults() {
+    fn persisted_missing_column_keys_fill_with_what_absence_means() {
         let filled: PersistedPlayerSettings = serde_json::from_str("{}").expect("deserialize");
         let filled = serde_json::to_value(filled).expect("serialize filled");
-        let defaults =
-            serde_json::to_value(PersistedPlayerSettings::default()).expect("serialize defaults");
+        let defaults = serde_json::to_value(ViewColumns::default()).expect("serialize defaults");
 
         let mut checked = 0_usize;
         for (key, default_value) in defaults.as_object().expect("object") {
@@ -1043,7 +1045,7 @@ mod tests {
                 assert_eq!(
                     filled.get(key),
                     Some(default_value),
-                    "serde fill for missing `{key}` diverges from the struct default"
+                    "serde fill for missing `{key}` diverges from config.toml's"
                 );
                 checked += 1;
             }

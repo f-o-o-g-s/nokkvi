@@ -49,7 +49,7 @@ pub struct PlaylistsPage {
 super::define_view_columns! {
     PlaylistsColumn => PlaylistsColumnVisibility {
         Select("Select"): select = false => set_playlists_show_select @ playlists_show_select,
-        Index("Index"): index = true => set_playlists_show_index @ playlists_show_index,
+        Index("Index"): index = false => set_playlists_show_index @ playlists_show_index,
         Thumbnail("Thumbnail"): thumbnail = true => set_playlists_show_thumbnail @ playlists_show_thumbnail,
         Stars("Stars"): stars = false => set_playlists_show_stars @ playlists_show_stars,
         SongCount("Song count"): songcount = false => set_playlists_show_songcount @ playlists_show_songcount,

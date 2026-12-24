@@ -365,10 +365,10 @@ mod tests {
             0,
             &artists,
         );
-        assert!(!page.column_visibility.plays);
+        assert!(page.column_visibility.plays);
         assert!(matches!(
             action,
-            ArtistsAction::ColumnVisibilityChanged(ArtistsColumn::Plays, false)
+            ArtistsAction::ColumnVisibilityChanged(ArtistsColumn::Plays, true)
         ));
     }
 }

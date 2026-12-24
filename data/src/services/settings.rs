@@ -90,8 +90,9 @@ impl SettingsManager {
     /// [`Self::new`] on the config.toml at `toml_path` (a test's own).
     fn open(storage: StateStorage, toml_path: Option<std::path::PathBuf>) -> Self {
         // Phase 1: redb (always needed for volume, playlist IDs, etc.)
-        let redb_settings = Self::load_saved(&storage);
-        let mut redb_settings = redb_settings;
+        let saved = Self::load_saved(&storage);
+        let first_run = saved.is_none();
+        let mut redb_settings = saved.unwrap_or_default();
         // Saved state from before the mini player was the bar's own style.
         redb_settings.player.settle_player_bar_style();
         let mut manager = Self {
@@ -107,9 +108,22 @@ impl SettingsManager {
         // Phase 2: config.toml, the source of truth for user-facing settings
         // (redb retains volume, playlist IDs and other runtime state). One file
         // read + one parse for all four sections (review #10).
-        let sections = manager.read_sections();
+        // With nothing in redb, the settings in effect are a new install's: a
+        // `[settings]` value that can't be read then means what leaving it out
+        // does, as whoever wrote the file has used nokkvi before.
+        let sections = if first_run {
+            manager.read_sections_over(TomlSettings::default())
+        } else {
+            manager.read_sections()
+        };
         if let Err(e) = &sections {
             tracing::warn!("Error reading config.toml: {e}");
+            if first_run {
+                apply_toml_settings_to_internal(
+                    &TomlSettings::default(),
+                    &mut manager.settings.player,
+                );
+            }
         }
         let migrate = needs_migration(&sections);
         let sections = sections.unwrap_or_default();
@@ -174,14 +188,15 @@ impl SettingsManager {
     /// hotkey this build lacks, and the volume and the default playlist are
     /// stored nowhere else. The original is kept before what could be read
     /// replaces it ([`unreadable`](crate::services::unreadable)).
-    fn load_saved(storage: &StateStorage) -> UserSettings {
+    /// `None` when it holds none: a first run, or a deleted app.redb.
+    fn load_saved(storage: &StateStorage) -> Option<UserSettings> {
         use crate::services::{
             storage_keys::{USER_SETTINGS, USER_SETTINGS_UNREADABLE},
             unreadable,
         };
 
         let whole = match storage.load::<UserSettings>(USER_SETTINGS) {
-            Ok(saved) => return saved.unwrap_or_default(),
+            Ok(saved) => return saved,
             Err(e) => e,
         };
         tracing::warn!("The saved settings don't read whole, trying value by value: {whole:#}");
@@ -225,18 +240,27 @@ impl SettingsManager {
         if let Err(e) = replaced {
             tracing::warn!("Could not keep a copy of the unreadable settings: {e:#}");
         }
-        settings
+        Some(settings)
     }
 
     /// Read config.toml over the settings now in effect.
     fn read_sections(&self) -> Result<crate::services::toml_settings_io::TomlSections> {
+        self.read_sections_over(TomlSettings::from_player_settings_with_existing(
+            &self.get_player_settings(),
+            None,
+        ))
+    }
+
+    /// [`Self::read_sections`] with `settings` for the `[settings]` values
+    /// that can't be read.
+    fn read_sections_over(
+        &self,
+        settings: TomlSettings,
+    ) -> Result<crate::services::toml_settings_io::TomlSections> {
         crate::services::toml_settings_io::read_all_toml_sections(
             &self.toml_path()?,
             &crate::services::toml_settings_io::CurrentSections {
-                settings: TomlSettings::from_player_settings_with_existing(
-                    &self.get_player_settings(),
-                    None,
-                ),
+                settings,
                 hotkeys: self.settings.hotkeys.to_toml_map(true),
                 views: TomlViewPreferences::from_all_view_prefs(&self.get_view_preferences()),
                 visualizer: self.visualizer.clone(),
@@ -3114,7 +3138,7 @@ name = "sentinel preset"
                 json["hotkeys"]["bindings"]["ToggleRandom"].clone();
         });
 
-        let loaded = SettingsManager::load_saved(&storage);
+        let loaded = SettingsManager::load_saved(&storage).expect("saved settings");
 
         let defaults = UserSettings::default();
         assert_eq!(loaded.player.volume, 0.31);
@@ -3146,7 +3170,7 @@ name = "sentinel preset"
     fn a_settings_blob_that_is_no_settings_is_kept_and_the_user_is_told() {
         let (storage, raw, _temp) = saved_settings_with(|json| *json = "gibberish".into());
 
-        let loaded = SettingsManager::load_saved(&storage);
+        let loaded = SettingsManager::load_saved(&storage).expect("saved settings");
 
         assert_eq!(loaded.player.volume, UserSettings::default().player.volume);
         assert_eq!(kept_settings(&storage), Some(raw));
@@ -3162,7 +3186,7 @@ name = "sentinel preset"
         save.retire();
 
         // A retired view reads and refuses to write, like a full disk.
-        let _ = SettingsManager::load_saved(&save);
+        let _ = SettingsManager::load_saved(&save).expect("saved settings");
 
         assert_eq!(
             storage
@@ -3176,7 +3200,13 @@ name = "sentinel preset"
     fn readable_settings_are_not_copied() {
         let (storage, _raw, _temp) = saved_settings_with(|_| {});
 
-        assert_eq!(SettingsManager::load_saved(&storage).player.volume, 0.31);
+        assert_eq!(
+            SettingsManager::load_saved(&storage)
+                .expect("saved settings")
+                .player
+                .volume,
+            0.31
+        );
 
         assert_eq!(kept_settings(&storage), None);
     }
@@ -4479,7 +4509,12 @@ mod eq_setter_tests {
 #[cfg(test)]
 mod reload_tests {
     use super::SettingsManager;
-    use crate::services::{state_storage::StateStorage, toml_settings_io::TomlSections};
+    use crate::{
+        services::{state_storage::StateStorage, toml_settings_io::TomlSections},
+        types::{
+            player_settings::RoundedMode, settings::UserSettings, toml_settings::TomlSettings,
+        },
+    };
 
     fn manager() -> (SettingsManager, tempfile::TempDir) {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -4506,6 +4541,91 @@ mod reload_tests {
             assert!(notice.is_none_or(|text| text.contains("scope.radius")));
             assert_eq!(manager.take_load_notice(), None, "once");
         }
+    }
+
+    fn opened(redb: &std::path::Path, toml: &std::path::Path) -> SettingsManager {
+        let storage = StateStorage::new(redb.to_path_buf()).expect("storage");
+        SettingsManager::open(storage, Some(toml.to_path_buf()))
+    }
+
+    /// A new install writes the look it starts with out in full, so a nokkvi
+    /// that ships another one, older or newer, leaves it as it is.
+    #[test]
+    fn a_new_install_writes_out_the_look_it_starts_with() {
+        let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (redb, path) = (tmp.path().join("a.redb"), tmp.path().join("config.toml"));
+        // The login writes the server before the settings are first opened.
+        std::fs::write(&path, "server_url = \"http://a\"\n").expect("seed");
+        drop(opened(&redb, &path));
+
+        let doc: toml::Table =
+            toml::from_str(&std::fs::read_to_string(&path).expect("read")).expect("parse");
+        let written = doc["settings"].as_table().expect("[settings]");
+        let absent = toml::Value::try_from(TomlSettings::default()).expect("serialize");
+        let shipped = TomlSettings::from_player_settings(
+            &crate::services::settings_tables::shipped_live_settings(),
+        );
+        let shipped = toml::Value::try_from(shipped).expect("serialize");
+        for (key, value) in shipped.as_table().expect("a table") {
+            if absent.get(key) != Some(value) {
+                assert_eq!(written.get(key), Some(value), "{key}");
+            }
+        }
+        assert_eq!(
+            written["pane_layout"].as_str(),
+            Some(crate::types::pane_layout::SHIPPED_LAYOUT)
+        );
+    }
+
+    /// Someone who used nokkvi before the look moved keeps theirs, whichever
+    /// of their two files is left and whatever in config.toml can't be read.
+    #[test]
+    fn whoever_used_nokkvi_before_keeps_the_look_they_had() {
+        let _guard = crate::utils::paths::INTERNAL_WRITE_TEST_LOCK.lock();
+        let look = |manager: &SettingsManager| {
+            let live = manager.get_player_settings();
+            (
+                live.pane_layout,
+                live.rounded_mode,
+                live.view_columns.queue_show_index,
+            )
+        };
+        let theirs = (String::new(), RoundedMode::On, true);
+        for config in [
+            "[settings]\nlight_mode = true\n",
+            "config_format = 1\n\n[settings]\nlight_mode = true\n",
+            "[settings]\nrounded_mode = 3\npane_layout = 7\nqueue_show_index = \"x\"\n",
+            "[settings\nlight_mode = true\n",
+        ] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let path = tmp.path().join("config.toml");
+            std::fs::write(&path, config).expect("seed");
+            assert_eq!(
+                look(&opened(&tmp.path().join("a.redb"), &path)),
+                theirs,
+                "{config}"
+            );
+        }
+
+        // app.redb alone, from a nokkvi that had none of these settings.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let redb = tmp.path().join("a.redb");
+        {
+            let storage = StateStorage::new(redb.clone()).expect("storage");
+            let mut saved = serde_json::to_value(UserSettings::default()).expect("serialize");
+            let player = saved["player"].as_object_mut().expect("player");
+            for key in ["pane_layout", "rounded_mode", "queue_show_index"] {
+                assert!(player.remove(key).is_some(), "{key}");
+            }
+            storage
+                .save(crate::services::storage_keys::USER_SETTINGS, &saved)
+                .expect("save");
+        }
+        assert_eq!(
+            look(&opened(&redb, &tmp.path().join("config.toml"))),
+            theirs
+        );
     }
 
     /// A config.toml saved mid-edit with a syntax error must leave the live
