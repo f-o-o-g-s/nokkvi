@@ -7576,6 +7576,8 @@ fn a_navigation_panes_lone_icons_have_tooltips() {
 #[test]
 fn a_navigation_panes_names_hang_towards_the_middle() {
     use crate::widgets::nav_pane::NavPaneSide;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let _nav = NavGuard::shipped();
     let side = |spec| app_with_layout(View::Albums, spec).navigation_pane_side();
     assert!(!side("row(20, navigation, main)").right);
     assert!(side("row(80, main, navigation)").right);
