@@ -3009,7 +3009,12 @@ mod visualizer_in_the_card {
             (VisualizerPlacement::OverCover, false, false),
         ] {
             let mut app = placed(spec, false, VisualizationMode::Bars);
-            app.settings.visualizer.bars.placement = placement;
+            let v = &mut app.settings.visualizer;
+            (v.bars.placement, v.lines.placement) = (placement, placement);
+            if placement != VisualizerPlacement::NowPlayingCard {
+                v.scope.placement = PictureVisualizerPlacement::OverCover;
+                v.milkdrop.placement = PictureVisualizerPlacement::OverCover;
+            }
             *app.visualizer_config.write() = app.settings.visualizer.clone();
             app.layout
                 .layers
@@ -3019,6 +3024,14 @@ mod visualizer_in_the_card {
                     .contains(&S::VisualizerMode),
                 steps,
                 "{placement:?}, layer {layer}"
+            );
+            // The menu that turned it off can turn it on again.
+            app.settings.visualization_mode = VisualizationMode::Off;
+            assert_eq!(
+                app.pane_menu_settings(PanelKind::NowPlaying)
+                    .contains(&S::VisualizerMode),
+                steps,
+                "off, {placement:?}, layer {layer}"
             );
         }
     }

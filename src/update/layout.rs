@@ -21,7 +21,7 @@ use nokkvi_data::types::{
         PanelKind, PanelLayers, PlayingLayer, SIDE_NAV_KEY, SavedLayouts, SideDock, SideEdge,
         SplitAxis,
     },
-    player_settings::NavLayout,
+    player_settings::{NavLayout, VisualizationMode},
 };
 use tracing::{debug, warn};
 
@@ -2189,26 +2189,36 @@ impl Nokkvi {
         match layer {
             PlayingLayer::Lyrics => self.panel_hosts_lyrics_with(panel, layers),
             PlayingLayer::Visualizer => {
-                self.visualizer_goes_over_covers()
+                self.mode_goes_over_covers(self.settings.visualization_mode)
                     && self.panel_hosts_visualizer_with(panel, layers)
             }
         }
     }
 
-    /// Whether the visualizer's placement leaves it to the cover panels:
+    /// Whether `mode`'s placement leaves the visualizer to the cover panels:
     /// neither the Now Playing card nor the bottom band has it.
-    fn visualizer_goes_over_covers(&self) -> bool {
-        let slots = self.visualizer_slots(&self.visualizer_config.read());
+    fn mode_goes_over_covers(&self, mode: VisualizationMode) -> bool {
+        let slots = self.visualizer_slots_for(mode, &self.visualizer_config.read());
         slots.card.is_none() && slots.bottom_band.is_none()
     }
 
     /// Whether `panel`'s menu steps the visualizer: the cover that draws it,
     /// or the one that would while it plays in the Now Playing card or the
     /// bottom band. What this cover's own layer says is about its picture
-    /// alone, so there it takes no modes off the menu.
+    /// alone, so there it takes no modes off the menu. Off plays nowhere, so
+    /// it asks where any mode would: the menu that turned the visualizer off
+    /// can turn it on again.
     pub(crate) fn panel_steps_visualizer(&self, panel: PanelKind) -> bool {
+        let mode = self.settings.visualization_mode;
+        let over_covers = if mode == VisualizationMode::Off {
+            VisualizationMode::ALL
+                .into_iter()
+                .all(|mode| self.mode_goes_over_covers(mode))
+        } else {
+            self.mode_goes_over_covers(mode)
+        };
         let mut layers = self.layout.layers;
-        if !self.visualizer_goes_over_covers() {
+        if !over_covers {
             layers.set(panel, PlayingLayer::Visualizer, true);
         }
         self.panel_hosts_visualizer_with(panel, layers)
