@@ -147,11 +147,10 @@ fn escape_leaves_theater_after_modals() {
 }
 
 #[test]
-fn captured_escape_is_swallowed_in_theater() {
-    // In theater no text input is mounted, so a Captured Escape is the one an
-    // overlay menu just consumed closing itself. It must not also leave.
+fn an_escape_that_closed_a_menu_stays_in_theater() {
     let mut app = home_app();
     let _ = app.enter_theater();
+    crate::widgets::menu_dismiss::note_escape_taken();
     let _ = app.handle_raw_key_event(
         Key::Named(Named::Escape),
         None,

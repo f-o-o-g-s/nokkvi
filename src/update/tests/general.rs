@@ -255,6 +255,28 @@ fn login_screen_suppresses_global_hotkeys() {
     );
 }
 
+/// One press, one meaning: the Escape that closed a menu leaves the list under
+/// it where it was, and the next one is the list's again.
+#[test]
+fn an_escape_that_closed_a_menu_leaves_the_list_alone() {
+    let mut app = test_app();
+    app.screen = crate::Screen::Home;
+    app.current_view = View::Songs;
+    app.songs_page.common.slot_list.selected_indices.insert(3);
+    let mut escape = || {
+        let _ = app.handle_raw_key_event(
+            iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+            None,
+            iced::keyboard::Modifiers::default(),
+            iced::event::Status::Captured,
+        );
+        app.songs_page.common.slot_list.selected_indices.len()
+    };
+    crate::widgets::menu_dismiss::note_escape_taken();
+    assert_eq!(escape(), 1, "the menu took this one");
+    assert_eq!(escape(), 0, "the next clears the selection");
+}
+
 #[test]
 fn escape_not_suppressed_when_captured() {
     // Escape should always fire, even when a text_input has captured the event.

@@ -1725,7 +1725,7 @@ fn escape_that_closed_a_filters_menu_leaves_trawl_open() {
         app.trawl.modal.is_some()
     };
 
-    crate::widgets::dropdown::note_escape_taken();
+    crate::widgets::menu_dismiss::note_escape_taken();
     assert!(escape(), "the menu took this one");
     assert!(!escape(), "the next closes Trawl");
 }

@@ -17,12 +17,34 @@
 //! disappears next frame. Capturing here would silently break the switch
 //! behavior.
 
+use std::cell::Cell;
+
 use iced::{Event, advanced::Shell, keyboard, mouse, touch};
+
+thread_local! {
+    /// Whether an open menu closed on an Escape the key handler has not seen
+    /// yet. Widgets and the update loop share the UI thread.
+    static ESCAPE_TAKEN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// An open menu closed on this Escape: the key handler leaves the press alone.
+pub(crate) fn note_escape_taken() {
+    ESCAPE_TAKEN.set(true);
+}
+
+/// Whether the Escape now in the key handler closed a menu, asked once per
+/// press. nokkvi hears every key whether a widget captured it or not
+/// (`Message::RawKeyEvent`), and its message lands after the widget's update.
+pub(crate) fn take_escape() -> bool {
+    ESCAPE_TAKEN.replace(false)
+}
 
 /// Handle the two shared dismissal gestures for an overlay menu.
 ///
 /// - **Escape**: publishes `close()`, captures the event, and requests a
-///   redraw — consumed so it can't leak into hosted children or ancestors.
+///   redraw — consumed so it can't leak into hosted children or ancestors —
+///   and tells the key handler, which hears captured keys too
+///   ([`take_escape`]), so the list under the menu keeps its place.
 /// - **Outside press** (`outside_press()` returns `true`): publishes
 ///   `close()` and requests a redraw, deliberately WITHOUT capturing (see
 ///   the module docs for why capturing would break trigger switching).
@@ -35,6 +57,7 @@ pub(crate) fn handle_dismiss<Message>(
     close: impl FnOnce() -> Message,
 ) -> bool {
     if escape_pressed(event) {
+        note_escape_taken();
         shell.publish(close());
         shell.capture_event();
         shell.request_redraw();
@@ -149,6 +172,7 @@ mod tests {
         let handled = handle_dismiss(&event, &mut shell, || true, || Close);
 
         assert!(handled);
+        assert!(!take_escape());
         assert!(!shell.is_event_captured());
         assert_eq!(published(&mut bus), vec![Close]);
     }
@@ -175,6 +199,8 @@ mod tests {
         let handled = handle_dismiss(&event, &mut shell, || false, || Close);
 
         assert!(handled);
+        assert!(take_escape(), "the key handler hears of it");
+        assert!(!take_escape(), "once");
         assert!(shell.is_event_captured());
         assert_eq!(published(&mut bus), vec![Close]);
     }

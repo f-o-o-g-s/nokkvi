@@ -826,10 +826,11 @@ impl Nokkvi {
             key,
             iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape)
         );
-        // A picker's open menu closed on this press: one press, one meaning.
+        // An open menu closed on this press: one press, one meaning.
         // The event status can't say so here, as a focused text field
         // captures Escape too and that press still closes its modal.
-        if is_escape && crate::widgets::dropdown::take_escape() {
+        if is_escape && crate::widgets::menu_dismiss::take_escape() {
+            self.stamp_theater_activity();
             return Task::none();
         }
         let is_tab = matches!(
@@ -993,13 +994,6 @@ impl Nokkvi {
         // Any key press counts as activity for Theater Mode's bar.
         self.stamp_theater_activity();
         if self.theater.active && top_modal.is_none() {
-            // No text input is mounted in theater, so a Captured Escape is
-            // one an overlay menu just consumed closing itself
-            // (`menu_dismiss::handle_dismiss`): the menu closes on this press,
-            // theater on the next.
-            if is_escape && status == iced::event::Status::Captured {
-                return Task::none();
-            }
             match resolved_action.map(|a| self.theater_key_policy_here(a)) {
                 Some(crate::update::theater::TheaterKeyPolicy::ExitOnly) => {
                     return self.exit_theater();

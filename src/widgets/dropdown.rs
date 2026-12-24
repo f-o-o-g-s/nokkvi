@@ -12,8 +12,6 @@
 //! relies on how one answers a press without a cursor. It goes AROUND the
 //! `HugLabel`, which keeps every cursor outside the label from its child.
 
-use std::cell::Cell;
-
 use iced::{
     Event, Length, Rectangle, Size, Vector,
     advanced::{
@@ -23,20 +21,7 @@ use iced::{
     },
 };
 
-use crate::widgets::menu_dismiss::{escape_pressed, press_began};
-
-thread_local! {
-    /// Whether an open menu closed on an Escape the key handler has not seen
-    /// yet. Widgets and the update loop share the UI thread.
-    static ESCAPE_TAKEN: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Whether the Escape now in the key handler closed a menu, asked once per
-/// press. nokkvi hears every key whether a widget captured it or not
-/// (`Message::RawKeyEvent`), and its message lands after the widget's update.
-pub(crate) fn take_escape() -> bool {
-    ESCAPE_TAKEN.replace(false)
-}
+use crate::widgets::menu_dismiss::{escape_pressed, note_escape_taken, press_began};
 
 /// See the module docs.
 pub(crate) struct Dropdown<W> {
@@ -134,7 +119,7 @@ where
             if closed {
                 shell.request_redraw();
                 if escape {
-                    ESCAPE_TAKEN.set(true);
+                    note_escape_taken();
                     shell.capture_event();
                 }
                 return;
@@ -202,12 +187,6 @@ where
             window,
         )
     }
-}
-
-/// Say an open menu closed on Escape, for a test of the key handler.
-#[cfg(test)]
-pub(crate) fn note_escape_taken() {
-    ESCAPE_TAKEN.set(true);
 }
 
 #[cfg(test)]
@@ -315,8 +294,11 @@ mod tests {
             assert_eq!(sent[1], (vec!["open"], true));
             assert_eq!(sent[2], (vec!["close"], true));
             assert_eq!(sent[3], (vec![], false), "closed again");
-            assert!(super::take_escape(), "the key handler hears of it");
-            assert!(!super::take_escape(), "once");
+            assert!(
+                crate::widgets::menu_dismiss::take_escape(),
+                "the key handler hears of it"
+            );
+            assert!(!crate::widgets::menu_dismiss::take_escape(), "once");
         }
     }
 
