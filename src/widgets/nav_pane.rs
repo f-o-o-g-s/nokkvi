@@ -24,7 +24,10 @@ use crate::{
         drag_strip::{DragStrip, StripAxis},
         hover_overlay::HoverOverlay,
         menu_chrome::tooltip_unless_open,
-        nav_bar::{NavFocus, NavMenuEntry, colored_icon},
+        nav_bar::{
+            HARBOUR_TAB, LEAST_LABEL_PAD, NAV_TABS, NavFocus, NavMenuEntry, colored_icon,
+            largest_label_size,
+        },
         nav_tab::{TabPlace, TabState, tab_face, tab_look},
         text_measure::{TextFace, text_width},
     },
@@ -39,7 +42,8 @@ const ROW_MAX: f32 = 64.0;
 const STRIP_INSET: f32 = 4.0;
 const CELL_MIN: f32 = 24.0;
 const CELL_MAX: f32 = 56.0;
-/// The least width one cell of the row needs to keep its label.
+/// The least width a cell of the row keeps its label at, where the label fits
+/// at all ([`row_font`]).
 const CELL_LABEL_MIN_WIDTH: f32 = 84.0;
 /// The least width a list needs to keep its labels beside the icons.
 const LIST_LABEL_MIN_WIDTH: f32 = 110.0;
@@ -49,6 +53,8 @@ const PAD: f32 = 4.0;
 /// a list's text is sized so that label fits the row beside its icon.
 const WIDEST_LABEL_EMS: f32 = 5.8;
 const FONT_MIN: f32 = 11.0;
+/// The app menu's item.
+const MENU_LABEL: &str = "Menu";
 /// A scrolling list's bar: the rail's width, the handle's inside it, and the
 /// air around the rail. The slot lists' bar has the same build.
 const SCROLL_RAIL: f32 = 12.0;
@@ -75,7 +81,7 @@ pub(crate) struct NavPanePlan {
 /// [`ROW_MIN`] and [`ROW_MAX`]. Labels and icons follow the Nav Display
 /// setting while there is room for a label; where there is none (a narrow
 /// list, a crowded row) the icons stand alone, so an item is never an empty
-/// cell.
+/// cell. A row's labels are measured in the user's font, as the bars' are.
 pub(crate) fn nav_pane_plan(
     width: f32,
     height: f32,
@@ -87,12 +93,24 @@ pub(crate) fn nav_pane_plan(
     let wants_icons = mode != NavDisplayMode::TextOnly;
     if height <= STRIP_MAX_HEIGHT {
         let item = (height - 2.0 * STRIP_INSET).clamp(CELL_MIN, CELL_MAX);
-        let labels = wants_labels && width / count >= CELL_LABEL_MIN_WIDTH;
+        let icon = (item * 0.45).clamp(14.0, 24.0);
+        let font = (item * 0.34).clamp(FONT_MIN, 16.0);
+        let fitting = (wants_labels && width / count >= CELL_LABEL_MIN_WIDTH)
+            .then(|| {
+                let beside = if wants_icons {
+                    icon + list_icon_gap(icon)
+                } else {
+                    0.0
+                };
+                row_font(font, row_cell_width(width, items) - beside)
+            })
+            .flatten();
+        let labels = fitting.is_some();
         NavPanePlan {
             vertical: false,
             item,
-            font: (item * 0.34).clamp(11.0, 16.0),
-            icon: (item * 0.45).clamp(14.0, 24.0),
+            font: fitting.unwrap_or(font),
+            icon,
             labels,
             icons: wants_icons || !labels,
         }
@@ -124,6 +142,32 @@ pub(crate) fn nav_pane_plan(
             icons,
         }
     }
+}
+
+/// The text size of a row's labels in `room` px of a cell: `font`, the size
+/// the pane's height gives, or the bars' next one down every label fits at
+/// with the bars' least padding. `None` where none does.
+fn row_font(font: f32, room: f32) -> Option<f32> {
+    let room = room - 2.0 * f32::from(LEAST_LABEL_PAD);
+    let fits = |size| {
+        // The current item's label is bold, the widest it gets.
+        let face = TextFace::new(size, theme::weighted_ui_font(iced::font::Weight::Bold));
+        NAV_TABS
+            .iter()
+            .map(|(label, ..)| *label)
+            .chain([HARBOUR_TAB.0, MENU_LABEL])
+            .all(|label| text_width(label, face) <= room)
+    };
+    if fits(font) {
+        return Some(font);
+    }
+    largest_label_size(font, fits)
+}
+
+/// The width of one of a row's `count` cells in a pane `width` wide.
+fn row_cell_width(width: f32, count: usize) -> f32 {
+    let count = count.max(1) as f32;
+    ((width - 2.0 * PAD - GAP * (count - 1.0)) / count).max(0.0)
 }
 
 /// The height `count` rows of a list share in a pane `height` tall: what
@@ -351,12 +395,10 @@ impl NavPaneSide {
 /// The size one item has in a pane `width` wide laid out as `plan` with
 /// `count` items: a list row spans the pane, a row's cells share it.
 fn item_size(plan: NavPanePlan, width: f32, count: usize) -> (f32, f32) {
-    let inner = (width - 2.0 * PAD).max(0.0);
     let item_width = if plan.vertical {
-        inner
+        (width - 2.0 * PAD).max(0.0)
     } else {
-        let count = count.max(1) as f32;
-        ((inner - GAP * (count - 1.0)) / count).max(0.0)
+        row_cell_width(width, count)
     };
     (item_width, plan.item)
 }
@@ -406,12 +448,12 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
     };
     let (first, last) = match menu {
         Some(menu) => {
-            let face = nav_pane_face("Menu", menu.icon, TabState::open(menu.open), plan);
+            let face = nav_pane_face(MENU_LABEL, menu.icon, TabState::open(menu.open), plan);
             let cell = iced::widget::stack![face, trigger(item_width, item_height)]
                 .width(Length::Fill)
                 .boxed();
             let target = NavPaneTarget::Menu;
-            let cell = with_item_menu(target, named(cell, "Menu", target, menu.open), menus);
+            let cell = with_item_menu(target, named(cell, MENU_LABEL, target, menu.open), menus);
             // Beside the strip: a list's row spans the pane, a row's cell
             // takes one share of it (the strip takes the other items').
             let cell = if plan.vertical {
@@ -641,6 +683,8 @@ mod tests {
 
     #[test]
     fn a_short_wide_pane_is_a_row_and_a_taller_one_a_list() {
+        // A row's labels are measured in the font in force.
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         assert!(!nav_pane_plan(1400.0, 44.0, 8, BOTH).vertical);
         assert!(!nav_pane_plan(1400.0, STRIP_MAX_HEIGHT, 8, BOTH).vertical);
         assert!(nav_pane_plan(1400.0, STRIP_MAX_HEIGHT + 1.0, 8, BOTH).vertical);
@@ -649,6 +693,8 @@ mod tests {
 
     #[test]
     fn items_grow_with_the_pane_up_to_a_limit() {
+        // A row's labels are measured in the font in force.
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         // A list's rows share the height, between the two bounds.
         assert_eq!(nav_pane_plan(260.0, 160.0, 8, BOTH).item, ROW_MIN);
         assert_eq!(nav_pane_plan(260.0, 400.0, 8, BOTH).item, 47.0);
@@ -676,6 +722,8 @@ mod tests {
 
     #[test]
     fn where_no_label_fits_the_icons_stand_alone_in_every_mode() {
+        // A row's labels are measured in the font in force.
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         for mode in [NavDisplayMode::TextOnly, BOTH, NavDisplayMode::IconsOnly] {
             // A narrow list, and a row with too many cells for its width.
             for plan in [
@@ -687,6 +735,46 @@ mod tests {
         }
         // Fewer cells in the same row keep their labels.
         assert!(nav_pane_plan(400.0, 44.0, 4, BOTH).labels);
+    }
+
+    /// A row's text and icons grow with the pane's height, and "Playlists"
+    /// ran out of an 84 px cell in a tall one, or in a wide font.
+    #[test]
+    fn a_rows_labels_fit_their_cells_whatever_the_height() {
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let (mut whole, mut smaller) = (0, 0);
+        for mode in [NavDisplayMode::TextOnly, BOTH] {
+            for height in (24_u8..=96).step_by(4).map(f32::from) {
+                for width in (400_u16..1400).step_by(25).map(f32::from) {
+                    let plan = nav_pane_plan(width, height, 9, mode);
+                    assert!(!plan.vertical);
+                    let natural = (plan.item * 0.34).clamp(FONT_MIN, 16.0);
+                    if !plan.labels {
+                        assert!(plan.icons, "never an empty cell");
+                        continue;
+                    }
+                    let face =
+                        TextFace::new(plan.font, theme::weighted_ui_font(iced::font::Weight::Bold));
+                    let icon = if plan.icons {
+                        plan.icon + list_icon_gap(plan.icon)
+                    } else {
+                        0.0
+                    };
+                    let needs = text_width("Playlists", face) + icon;
+                    let (cell, _) = item_size(plan, width, 9);
+                    assert!(
+                        needs <= cell,
+                        "{mode:?} {width}x{height}: needs {needs} of {cell}"
+                    );
+                    if plan.font == natural {
+                        whole += 1;
+                    } else {
+                        smaller += 1;
+                    }
+                }
+            }
+        }
+        assert!(whole > smaller && smaller > 0, "{whole} {smaller}");
     }
 
     #[test]
@@ -707,6 +795,8 @@ mod tests {
 
     #[test]
     fn an_item_spans_a_list_and_shares_a_row() {
+        // A row's labels are measured in the font in force.
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let list = nav_pane_plan(300.0, 600.0, 9, BOTH);
         assert_eq!(item_size(list, 300.0, 9), (300.0 - 2.0 * PAD, list.item));
         let strip = nav_pane_plan(908.0, 44.0, 9, BOTH);

@@ -24,9 +24,11 @@ use iced::{
 use nokkvi_data::types::player_settings::NavDisplayMode;
 
 use super::{
-    nav_bar::{NavBarMessage, NavFocus, ShownItems, colored_icon},
+    nav_bar::{
+        LEAST_LABEL_PAD, LaneShare, NavBarMessage, NavFocus, ShownItems, colored_icon,
+        largest_label_size, other_labels, tab_content_width, tab_labels,
+    },
     nav_tab::{TabPlace, TabState, tab_face, tab_look},
-    text_measure::{TextFace, text_width},
 };
 use crate::theme;
 
@@ -73,7 +75,8 @@ const ICON_SLOT_HEIGHT: f32 = 22.0;
 
 /// Icon size in the side nav bar
 const ICON_SIZE: f32 = 14.0;
-/// Text size of a tab's sideways label.
+/// The most a tab's sideways label is drawn at; a shorter cell steps it down
+/// ([`SideFit`]).
 const LABEL_SIZE: f32 = 12.0;
 
 /// Inner gutter (px) around rounded-mode tab cards. Matches the design
@@ -144,12 +147,95 @@ pub(crate) struct SideNavBarData {
     pub library_selector_open: bool,
 }
 
+/// How the sidebar draws its cells, so that every label fits.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SideFit {
+    /// The setting, or icons where no word fits.
+    pub display: NavDisplayMode,
+    pub text_size: f32,
+}
+
+impl SideNavBarData {
+    /// Whether the picker draws in the cluster at the top.
+    fn library_shows(&self) -> bool {
+        self.show_library_picker && super::library_filter_trigger::has_picker(self.library_count)
+    }
+
+    /// The setting's words at the largest size they all fit their cells at in
+    /// a sidebar `height` tall, else icons, which name themselves in tooltips:
+    /// the top bar's rule (`NavBarViewData::tab_fit`), turned on its side.
+    pub(crate) fn fit(&self, height: f32) -> SideFit {
+        let display = theme::nav_display_mode();
+        let icons = SideFit {
+            display: NavDisplayMode::IconsOnly,
+            text_size: LABEL_SIZE,
+        };
+        if display == NavDisplayMode::IconsOnly {
+            return icons;
+        }
+        let beside = match display {
+            NavDisplayMode::TextAndIcons => ICON_SLOT_HEIGHT,
+            NavDisplayMode::TextOnly | NavDisplayMode::IconsOnly => 0.0,
+        };
+        let room = self.label_cell(height, display) - beside - 2.0 * f32::from(LEAST_LABEL_PAD);
+        largest_label_size(LABEL_SIZE, |size| {
+            tab_labels(&self.items)
+                .chain(other_labels(self.settings_open, self.editor_session_active))
+                .all(|label| label_length(label, size) <= room)
+        })
+        .map_or(icons, |text_size| SideFit { display, text_size })
+    }
+
+    /// The shortest cell of a sidebar `height` tall drawn as `display`, from
+    /// the sizes [`sidebar`] builds with (`update/tests/nav_tabs.rs` lays both
+    /// out).
+    pub(crate) fn label_cell(&self, height: f32, display: NavDisplayMode) -> f32 {
+        let (spacing, tray) = if theme::is_rounded_mode() {
+            (SIDE_NAV_CARD_GUTTER, 2.0 * SIDE_NAV_TRAY_PAD_V)
+        } else {
+            (0.0, 0.0)
+        };
+        let picker = if self.library_shows() {
+            ICON_TAB_HEIGHT
+        } else {
+            0.0
+        };
+        // The picker keeps its place in the cluster with nothing to draw.
+        let cluster = if !self.menu_at_end {
+            ICON_TAB_HEIGHT + picker + 1.0 + 2.0 * spacing
+        } else if self.library_shows() {
+            picker + 1.0 + spacing
+        } else {
+            0.0
+        };
+        let end_menu = if self.menu_at_end {
+            2.0 * spacing + 1.0 + ICON_TAB_HEIGHT
+        } else {
+            0.0
+        };
+        let others = other_labels(self.settings_open, self.editor_session_active);
+        LaneShare {
+            lane: height - tray - cluster - end_menu,
+            gap: 2.0 * spacing + 1.0,
+            between: 0.0,
+            harbour: ICON_TAB_HEIGHT,
+        }
+        .cell(&self.items, others.count(), display)
+    }
+}
+
+/// The length of a tab's sideways label at `size`.
+fn label_length(label: &str, size: f32) -> f32 {
+    tab_content_width(label, NavDisplayMode::TextOnly, size)
+}
+
 /// Canvas program that draws the side-nav tab's rotated label.
 ///
 /// The label alone: the cell around it draws its ground and the current tab's
 /// line (`nav_tab`).
 struct RotatedLabel {
     label: &'static str,
+    size: f32,
     color: Color,
 }
 
@@ -175,7 +261,7 @@ impl<Message> canvas::Program<Message> for RotatedLabel {
             content: self.label.to_uppercase(),
             position: Point::new(0.0, 0.0),
             color: self.color,
-            size: iced::Pixels(LABEL_SIZE),
+            size: iced::Pixels(self.size),
             font: theme::weighted_ui_font(Weight::Bold),
             align_x: iced::alignment::Horizontal::Center.into(),
             align_y: iced::alignment::Vertical::Center,
@@ -197,13 +283,14 @@ impl<Message> canvas::Program<Message> for RotatedLabel {
 fn side_nav_tab_content(
     label: &'static str,
     icon_path: &'static str,
-    display_mode: NavDisplayMode,
+    SideFit { display, text_size }: SideFit,
     text_color: Color,
 ) -> Element<'static, NavBarMessage> {
     let card_width = side_nav_tab_width();
-    match display_mode {
+    match display {
         NavDisplayMode::TextOnly => canvas(RotatedLabel {
             label,
+            size: text_size,
             color: text_color,
         })
         .width(Length::Fixed(card_width))
@@ -230,6 +317,7 @@ fn side_nav_tab_content(
 
             let label_canvas = canvas(RotatedLabel {
                 label,
+                size: text_size,
                 color: text_color,
             })
             .width(Length::Fixed(card_width))
@@ -244,8 +332,20 @@ fn side_nav_tab_content(
     }
 }
 
-/// Build the vertical side navigation bar
+/// Build the vertical side navigation bar, in whatever height it is given (the
+/// window's, or a pane's it is docked on).
 pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessage> {
+    container(iced::widget::responsive(move |size| {
+        sidebar(&data, size.height)
+    }))
+    .width(Length::Fixed(side_nav_total_width()))
+    .height(Length::Fill)
+    .boxed()
+}
+
+/// [`side_nav_bar`] at a known `height`, which sizes its labels.
+pub(crate) fn sidebar(data: &SideNavBarData, height: f32) -> Element<'static, NavBarMessage> {
+    let fit = data.fit(height);
     let content_on_left = data.content_on_left;
     let settings_open = data.settings_open;
     let editor_active = data.editor_active;
@@ -263,45 +363,43 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     // leaving a trailing dead zone below the last cell. `align_y` keeps the
     // centered glyph (icon / rotated label / stacked pair) anchored in the
     // middle of the now-taller cell.
-    let nav_face =
-        |label: &'static str, icon_path: &'static str, display: NavDisplayMode, state: TabState| {
-            let ink = tab_look(state).ink;
-            let content = side_nav_tab_content(label, icon_path, display, ink);
-            let cell = container(content)
-                .padding(0)
-                .width(Length::Fixed(side_nav_tab_width()))
-                .height(Length::FillPortion(1))
-                .align_y(iced::Alignment::Center);
-            let mark = match display {
-                NavDisplayMode::IconsOnly => ICON_SIZE,
-                NavDisplayMode::TextOnly | NavDisplayMode::TextAndIcons => {
-                    let face = TextFace::new(LABEL_SIZE, theme::weighted_ui_font(Weight::Bold));
-                    text_width(&label.to_uppercase(), face)
-                }
-            };
-            tab_face(cell, state, place, mark)
+    let nav_face = |label: &'static str, icon_path: &'static str, fit: SideFit, state: TabState| {
+        let ink = tab_look(state).ink;
+        let content = side_nav_tab_content(label, icon_path, fit, ink);
+        let cell = container(content)
+            .padding(0)
+            .width(Length::Fixed(side_nav_tab_width()))
+            .height(Length::FillPortion(1))
+            .align_y(iced::Alignment::Center);
+        let mark = match fit.display {
+            NavDisplayMode::IconsOnly => ICON_SIZE,
+            NavDisplayMode::TextOnly | NavDisplayMode::TextAndIcons => {
+                label_length(label, fit.text_size)
+            }
         };
+        tab_face(cell, state, place, mark)
+    };
     // An icon standing alone names itself.
     let named = |cell: Element<'static, NavBarMessage>,
                  label: &'static str,
-                 display: NavDisplayMode,
+                 fit: SideFit,
                  menu_open: bool|
      -> Element<'static, NavBarMessage> {
-        if display == NavDisplayMode::IconsOnly {
+        if fit.display == NavDisplayMode::IconsOnly {
             super::menu_chrome::tooltip_unless_open(cell, label, place.tip(), menu_open)
         } else {
             cell
         }
     };
     let nav_tab = |(label, icon_path): (&'static str, &'static str),
-                   display: NavDisplayMode,
+                   fit: SideFit,
                    is_active: bool,
                    is_focused: bool,
                    menu_open: bool,
                    on_press: Option<NavBarMessage>|
      -> Element<'static, NavBarMessage> {
         let state = TabState::new(is_active, is_focused);
-        let face = nav_face(label, icon_path, display, state);
+        let face = nav_face(label, icon_path, fit, state);
         let tab = mouse_area(
             super::hover_overlay::HoverOverlay::new(face).border_radius(theme::ui_radius_pill()),
         )
@@ -311,7 +409,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
             Some(message) => tab.on_press(message).boxed(),
             None => tab.boxed(),
         };
-        named(tab, label, display, menu_open)
+        named(tab, label, fit, menu_open)
     };
 
     // Separator line between tabs (horizontal rule in the vertical layout).
@@ -343,11 +441,10 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     };
 
     // Settings' cell while Settings is open: the current one, and not a button.
-    let display = theme::nav_display_mode();
     let settings_indicator: Option<Element<'_, NavBarMessage>> = settings_open.then(|| {
         let icon = "assets/icons/settings.svg";
-        let face = nav_face("Settings", icon, display, TabState::Current).boxed();
-        named(face, "Settings", display, false)
+        let face = nav_face("Settings", icon, fit, TabState::Current).boxed();
+        named(face, "Settings", fit, false)
     });
 
     // -------------------------------------------------------------------------
@@ -468,8 +565,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     };
     // The cluster's rule closes it off from the tabs; with nothing in the
     // cluster there is nothing to close off.
-    let library_shows =
-        data.show_library_picker && super::library_filter_trigger::has_picker(data.library_count);
+    let library_shows = data.library_shows();
     let cluster_has_items = start_menu.is_some() || library_shows;
     let cluster = iced::widget::Column::<Element<'static, NavBarMessage>>::new()
         .extend(start_menu)
@@ -500,7 +596,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     // stays at the bottom.
     let other_cells = settings_open || data.editor_session_active;
     let strip_height =
-        super::nav_bar::strip_portion(&data.items, display).unwrap_or(if other_cells {
+        super::nav_bar::strip_portion(&data.items, fit.display).unwrap_or(if other_cells {
             Length::Shrink
         } else {
             Length::Fill
@@ -511,18 +607,19 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     for &item in data.items.iter() {
         // Beside the sideways words Harbour is its icon alone, in a cell as
         // tall as the app menu's; under Icons Only it is a cell like theirs.
-        let (display, height) = if item == NavFocus::Harbour && display != NavDisplayMode::IconsOnly
-        {
-            (
-                NavDisplayMode::IconsOnly,
-                Length::Fixed(harbour_cell_height(stack_spacing)),
-            )
+        let words = fit.display != NavDisplayMode::IconsOnly;
+        let (fit, height) = if item == NavFocus::Harbour && words {
+            let icon = SideFit {
+                display: NavDisplayMode::IconsOnly,
+                ..fit
+            };
+            (icon, Length::Fixed(harbour_cell_height(stack_spacing)))
         } else {
-            (display, share)
+            (fit, share)
         };
         let tab = nav_tab(
             item.tab(),
-            display,
+            fit,
             data.lit == Some(item),
             nav_focus == Some(item),
             super::nav_bar::tab_menu_open(item, data.tab_menu),
@@ -543,7 +640,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     if data.editor_session_active {
         let editing = nav_tab(
             ("Editing", "assets/icons/pencil.svg"),
-            display,
+            fit,
             editor_active,
             false,
             false,
@@ -651,7 +748,7 @@ mod tests {
                 let mut app = home_app();
                 app.current_view = View::Albums;
                 app.settings.nav_tab_order = vec!["queue".into(), "harbour".into()];
-                let mut bar = side_nav_bar(app.side_nav_view_data(false));
+                let mut bar = sidebar(&app.side_nav_view_data(false), 900.0);
                 let size = Size::new(side_nav_total_width(), 900.0);
                 let tree = mount(&renderer, &mut bar, size);
                 // container > row > tray > column > [cluster, strip]

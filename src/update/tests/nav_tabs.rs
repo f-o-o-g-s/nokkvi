@@ -1,20 +1,24 @@
 //! The tabs on a bar of their own: every label is inside its cell at every
-//! width (`NavBarViewData::tab_fit`), and the Settings chips, which are sized
-//! the same way.
+//! width (`NavBarViewData::tab_fit`), and at every height of the sidebar; and
+//! the Settings chips, which are sized the same way.
 
 use iced::{
     Point, Rectangle, Size,
     advanced::widget::{Tree, tree::Tag},
     font::Weight,
+    widget::canvas,
 };
 use nokkvi_data::types::player_settings::{NavDisplayMode, RoundedMode, TrackInfoDisplay};
 
 use crate::{
+    Nokkvi,
     test_helpers::*,
     theme,
     update::nav_line::NavLine,
     widgets::{
+        NavBarMessage,
         nav_bar::{NavBarViewData, NavFocus, nav_bar},
+        side_nav_bar::{SideNavBarData, side_nav_total_width, sidebar},
         text_measure::{TextFace, text_width},
     },
 };
@@ -615,4 +619,161 @@ fn an_app_holding_the_device_never_moves_the_tabs() {
         moved.len(),
         moved.first()
     );
+
+// ============================================================================
+// The sidebar: the same rule, turned on its side
+// ============================================================================
+
+/// The sidebars [`every_sidebar_label_is_inside_its_cell`] draws, by name.
+fn sidebars() -> Vec<(&'static str, SideNavBarData)> {
+    let sidebar = |set: fn(&mut Nokkvi)| {
+        let mut app = home_app();
+        set(&mut app);
+        app.side_nav_view_data(false)
+    };
+    let with = |set: fn(&mut SideNavBarData)| {
+        let mut data = sidebar(|_| {});
+        set(&mut data);
+        data
+    };
+    vec![
+        ("every item", sidebar(|_| {})),
+        (
+            "the library picker",
+            with(|data| (data.library_count, data.active_library_count) = (3, 3)),
+        ),
+        (
+            "Settings and an edit",
+            with(|data| (data.settings_open, data.editor_session_active) = (true, true)),
+        ),
+        (
+            "the menu at the end",
+            sidebar(|app| app.settings.nav_menu_at_end = true),
+        ),
+        (
+            "the menu at the end, the picker at the top",
+            with(|data| {
+                data.menu_at_end = true;
+                (data.library_count, data.active_library_count) = (3, 3);
+            }),
+        ),
+        (
+            "three tabs, no Harbour",
+            sidebar(|app| {
+                app.settings.nav_hidden_items = ["queue", "albums", "artists", "songs", "harbour"]
+                    .map(str::to_owned)
+                    .to_vec();
+            }),
+        ),
+    ]
+}
+
+/// What the labels of the sidebar's cells are drawn on, top to bottom.
+fn sideways_labels(tree: &Tree) -> Vec<Rectangle> {
+    struct Blank;
+    impl canvas::Program<NavBarMessage> for Blank {
+        type State = ();
+        fn draw(
+            &self,
+            _state: &(),
+            _renderer: &iced::Renderer,
+            _theme: &iced::Theme,
+            _bounds: Rectangle,
+            _cursor: iced::mouse::Cursor,
+        ) -> Vec<canvas::Geometry> {
+            Vec::new()
+        }
+    }
+    let blank = canvas(Blank);
+    let tag = Tree::new::<NavBarMessage, iced::Theme, iced::Renderer>(&blank).tag;
+    let mut found = Vec::new();
+    leaves(tree, Point::ORIGIN, &mut found);
+    found
+        .iter()
+        .filter(|leaf| leaf.tag == tag)
+        .map(|leaf| leaf.at)
+        .collect()
+}
+
+/// A sideways label longer than its cell was cut at both ends and ran under
+/// its icon ("LAYLIST" at 620 px). At every height each fits, with the least
+/// padding at both ends; where none does the cells are icons.
+#[tokio::test]
+async fn every_sidebar_label_is_inside_its_cell() {
+    let renderer = software_renderer().await;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    for display in [NavDisplayMode::TextOnly, NavDisplayMode::TextAndIcons] {
+        for rounded in [false, true] {
+            let _look = BarLook::set(display, rounded, TrackInfoDisplay::Off);
+            for (name, data) in sidebars() {
+                let labels: Vec<&str> = data
+                    .items
+                    .iter()
+                    .filter(|item| **item != NavFocus::Harbour)
+                    .map(|item| item.tab().0)
+                    .chain(data.settings_open.then_some("Settings"))
+                    .chain(data.editor_session_active.then_some("Editing"))
+                    .collect();
+                let mut sizes = Vec::new();
+                for height in (120_u16..1200).step_by(13).map(f32::from) {
+                    let case = format!("{name}, {display:?}, rounded {rounded}, {height} px");
+                    let fit = data.fit(height);
+                    let mut bar = sidebar(&data, height);
+                    let size = Size::new(side_nav_total_width(), height);
+                    let tree = mount(&renderer, &mut bar, size);
+                    let drawn = sideways_labels(&tree);
+                    if fit.display == NavDisplayMode::IconsOnly {
+                        assert!(drawn.is_empty(), "{case}");
+                        sizes.push(0.0);
+                        continue;
+                    }
+                    assert_eq!(drawn.len(), labels.len(), "{case}");
+                    for (label, at) in labels.iter().zip(drawn) {
+                        let needs = bold_width(&label.to_uppercase(), fit.text_size) + 12.0;
+                        assert!(
+                            needs <= at.height + 1.01,
+                            "{case}: {label} needs {needs}, has {}",
+                            at.height
+                        );
+                    }
+                    sizes.push(fit.text_size);
+                }
+                // Taller is never smaller, a tall one is as it always was, and
+                // the smaller sizes come before the icons.
+                assert!(sizes.is_sorted(), "{name}: {sizes:?}");
+                assert_eq!(sizes.last(), Some(&12.0), "{name}");
+                assert!(
+                    sizes.contains(&10.0) && sizes.contains(&0.0),
+                    "{name}: {sizes:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The room the labels are measured against is the room the cells get
+/// (`LaneShare`), or a label would shrink too soon or too late.
+#[tokio::test]
+async fn the_sidebar_counts_the_cells_it_lays_out() {
+    let renderer = software_renderer().await;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    for rounded in [false, true] {
+        let _look = BarLook::set(NavDisplayMode::TextOnly, rounded, TrackInfoDisplay::Off);
+        for (name, data) in sidebars() {
+            for height in [700.0, 871.0, 1100.0] {
+                let mut bar = sidebar(&data, height);
+                let size = Size::new(side_nav_total_width(), height);
+                let tree = mount(&renderer, &mut bar, size);
+                let least = sideways_labels(&tree)
+                    .iter()
+                    .map(|at| at.height)
+                    .fold(f32::INFINITY, f32::min);
+                let counted = data.label_cell(height, NavDisplayMode::TextOnly);
+                assert!(
+                    (counted - least).abs() < 1.01,
+                    "{name}, rounded {rounded}, {height} px: counted {counted}, laid out {least}"
+                );
+            }
+        }
+    }
 }

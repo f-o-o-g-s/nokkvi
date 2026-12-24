@@ -2887,7 +2887,8 @@ mod nav_menu_button_and_harbour {
             let mut app = home_app();
             let both = |app: &crate::Nokkvi| {
                 let top = nav_bar(app.nav_bar_view_data(1200.0));
-                let side = crate::widgets::side_nav_bar(app.side_nav_view_data(false));
+                let side =
+                    crate::widgets::side_nav_bar::sidebar(&app.side_nav_view_data(false), 1000.0);
                 [top, side].map(|bar| tips(&grown(bar), tag))
             };
             assert_eq!(both(&app), [cells + 1; 2], "{mode:?}");

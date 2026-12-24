@@ -880,7 +880,7 @@ pub(crate) fn largest_label_size(ceiling: f32, fits: impl Fn(f32) -> bool) -> Op
 
 /// The least padding beside a label (px, each side): what the labels give up
 /// before they shrink.
-const LEAST_LABEL_PAD: u16 = 6;
+pub(super) const LEAST_LABEL_PAD: u16 = 6;
 
 /// An icon tab's padding (px, each side), which only the narrowest windows
 /// cut into.
@@ -943,24 +943,14 @@ impl TabLane {
     }
 
     /// The narrowest cell where the cells, drawn as `display`, split the lane.
-    /// The strip takes one share a tab and holds Harbour's icon cell beside
-    /// words in them, so its tabs are a little narrower than the Settings and
-    /// Editing cells.
     fn shared_cell(self, data: &NavBarViewData, display: NavDisplayMode) -> f32 {
-        let tabs = sharing_cells(&data.items, display) as f32;
-        let others = data.other_cells().count() as f32;
-        let harbour = if data.has_harbour() && display != NavDisplayMode::IconsOnly {
-            harbour_cell_width() + self.gap
-        } else {
-            0.0
-        };
-        let cell = if tabs > 0.0 {
-            let strip = self.width * tabs / (tabs + others);
-            (strip - self.between - harbour) / tabs
-        } else {
-            (self.width - harbour) / others.max(1.0)
-        };
-        cell - self.gap
+        LaneShare {
+            lane: self.width,
+            gap: self.gap,
+            between: self.between,
+            harbour: harbour_cell_width(),
+        }
+        .cell(&data.items, data.other_cells().count(), display)
     }
 
     /// The width the cells take together at their natural size, drawn as
@@ -991,6 +981,57 @@ impl TabLane {
     }
 }
 
+/// A lane its cells split evenly, the top bar's across or the sidebar's down.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct LaneShare {
+    /// The length the strip and the Settings and Editing cells split.
+    pub lane: f32,
+    /// What a cell holds beside its tab: its gaps and its rule.
+    pub gap: f32,
+    /// The strip's own spacing, all of it.
+    pub between: f32,
+    /// Harbour's icon cell beside words, less its gap.
+    pub harbour: f32,
+}
+
+impl LaneShare {
+    /// The shortest cell of `items` and `others` more, drawn as `display`. The
+    /// strip takes one share a tab and holds Harbour's icon cell beside words
+    /// in them, so its tabs are a little shorter than the Settings and Editing
+    /// cells.
+    pub(super) fn cell(self, items: &ShownItems, others: usize, display: NavDisplayMode) -> f32 {
+        let tabs = sharing_cells(items, display) as f32;
+        let others = others as f32;
+        let apart = display != NavDisplayMode::IconsOnly && items.contains(&NavFocus::Harbour);
+        let harbour = if apart { self.harbour + self.gap } else { 0.0 };
+        let cell = if tabs > 0.0 {
+            let strip = self.lane * tabs / (tabs + others);
+            (strip - self.between - harbour) / tabs
+        } else {
+            (self.lane - harbour) / others.max(1.0)
+        };
+        cell - self.gap
+    }
+}
+
+/// The labels of the cells after the tabs, Settings' and the editor's, while
+/// they show.
+pub(super) fn other_labels(settings: bool, editing: bool) -> impl Iterator<Item = &'static str> {
+    settings
+        .then_some(SETTINGS_TAB.0)
+        .into_iter()
+        .chain(editing.then_some(EDITING_TAB.0))
+}
+
+/// The labels of the tabs that are words where the tabs are: all but
+/// Harbour's.
+pub(super) fn tab_labels(items: &ShownItems) -> impl Iterator<Item = &'static str> {
+    items
+        .iter()
+        .filter(|item| **item != NavFocus::Harbour)
+        .map(|item| item.tab().0)
+}
+
 /// Harbour's icon cell beside word tabs.
 fn harbour_cell_width() -> f32 {
     TAB_ICON_SIZE + 2.0 * f32::from(ICON_CELL_PAD)
@@ -1004,19 +1045,12 @@ impl NavBarViewData {
     /// The labels of the cells after the tabs: Settings' and the editor's
     /// while they show.
     fn other_cells(&self) -> impl Iterator<Item = &'static str> {
-        self.settings_open
-            .then_some(SETTINGS_TAB.0)
-            .into_iter()
-            .chain(self.editor_session_active.then_some(EDITING_TAB.0))
+        other_labels(self.settings_open, self.editor_session_active)
     }
 
     /// The label of every cell that is a word where the tabs are.
     fn words(&self) -> impl Iterator<Item = &'static str> {
-        self.items
-            .iter()
-            .filter(|item| **item != NavFocus::Harbour)
-            .map(|item| item.tab().0)
-            .chain(self.other_cells())
+        tab_labels(&self.items).chain(self.other_cells())
     }
 
     /// How a bar of its own draws its cells: the setting's words at the
@@ -1223,7 +1257,7 @@ fn tab_min_width(view: NavView, display_mode: NavDisplayMode, text_size: f32) ->
 }
 
 /// The width of what a tab shows: its icon, its label, or both.
-fn tab_content_width(label: &str, display_mode: NavDisplayMode, text_size: f32) -> f32 {
+pub(super) fn tab_content_width(label: &str, display_mode: NavDisplayMode, text_size: f32) -> f32 {
     use crate::widgets::text_measure::{TextFace, text_width};
     let face = TextFace::new(text_size, theme::weighted_ui_font(Weight::Bold));
     let label = || text_width(&label.to_uppercase(), face);
