@@ -1197,7 +1197,25 @@ impl Nokkvi {
             self.stamp_lifted_bar_activity();
         }
         self.lifted_bar.face = Some(face);
+        self.note_visualizer_mode();
         self.note_playing_item();
+    }
+
+    /// The visualizer's half of [`Self::note_bar_changes`]: a mode placed on
+    /// the card is seen nowhere else, so stepping to it or away from it
+    /// brings the card up.
+    fn note_visualizer_mode(&mut self) {
+        let now = self.settings.visualization_mode;
+        let Some(was) = self.lifted_bar.visualizer.replace(now) else {
+            return;
+        };
+        let on_the_card = |mode| {
+            let cfg = self.visualizer_config.read();
+            self.visualizer_slots_for(mode, &cfg).card.is_some()
+        };
+        if was != now && (on_the_card(was) || on_the_card(now)) {
+            self.stamp_lifted_bar_activity();
+        }
     }
 
     /// The song or station half of [`Self::note_bar_changes`].

@@ -117,6 +117,9 @@ pub struct LiftedBarState {
     /// a play, a pause, a mode turned on or off or the volume brings the bar
     /// up, from whatever route did it.
     pub face: Option<BarFace>,
+    /// The visualizer's mode at the last settle. A new one shows the card
+    /// while the old or the new one plays on it (`note_bar_changes`).
+    pub visualizer: Option<nokkvi_data::types::player_settings::VisualizationMode>,
     /// Where the bar was drawn at the last settle: when it moves (another
     /// host, the editor's title bars, a tab brought up over the cover, a new
     /// Card Position) the pointer is not on the bar until its next move says
@@ -173,6 +176,7 @@ impl Default for LiftedBarState {
             },
             item: None,
             face: None,
+            visualizer: None,
             last_box: None,
             last_floating: None,
             last_card_position: None,

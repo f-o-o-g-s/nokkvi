@@ -1888,8 +1888,16 @@ impl Nokkvi {
         &self,
         cfg: &crate::visualizer_config::VisualizerConfig,
     ) -> widgets::visualizer::VisualizerSlots {
-        let mut slots =
-            widgets::visualizer::resolve_placement(self.settings.visualization_mode, cfg);
+        self.visualizer_slots_for(self.settings.visualization_mode, cfg)
+    }
+
+    /// [`Self::visualizer_slots`] were `mode` the one on.
+    pub(crate) fn visualizer_slots_for(
+        &self,
+        mode: nokkvi_data::types::player_settings::VisualizationMode,
+        cfg: &crate::visualizer_config::VisualizerConfig,
+    ) -> widgets::visualizer::VisualizerSlots {
+        let mut slots = widgets::visualizer::resolve_placement(mode, cfg);
         if self.visualizer_panel_hosts()
             && let Some(mode) = slots.bottom_band.take().or_else(|| slots.card.take())
         {

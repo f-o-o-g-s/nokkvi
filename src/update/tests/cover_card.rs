@@ -2622,6 +2622,34 @@ mod visualizer_in_the_card {
         assert_eq!(listed(&app), [vec![], vec![]]);
     }
 
+    /// The card is the one place a mode placed on it can be seen, so stepping
+    /// to it or away from it brings the card up, as shuffle and volume do.
+    #[test]
+    fn a_new_mode_brings_up_the_card_it_plays_on() {
+        let _guard = BarGuard::take();
+        let stepped = |placement: VisualizerPlacement, mode| {
+            let mut app = placed(super::super::bar_over_cover::NOW_PLAYING_BESIDE, true, mode);
+            app.settings.visualizer.lines.placement = placement;
+            app.settings.visualizer.bars.placement = placement;
+            *app.visualizer_config.write() = app.settings.visualizer.clone();
+            app.window.focused = true;
+            app.note_bar_changes();
+            app.lifted_bar.release();
+            assert!(!app.lifted_bar_target(Instant::now()), "down");
+            app.note_bar_changes();
+            assert!(!app.lifted_bar_target(Instant::now()), "nothing new");
+            let _ = app.update(crate::app_message::Message::Playback(
+                crate::app_message::PlaybackMessage::CycleVisualization,
+            ));
+            app.lifted_bar_target(Instant::now())
+        };
+        let card = VisualizerPlacement::NowPlayingCard;
+        assert!(stepped(card, VisualizationMode::Bars), "Bars to Lines");
+        assert!(stepped(card, VisualizationMode::Off), "Off to Bars");
+        let cover = VisualizerPlacement::OverCover;
+        assert!(!stepped(cover, VisualizationMode::Bars), "over the cover");
+    }
+
     /// MilkDrop on the card's cover brings its preset controls to both of the
     /// card's menus, first; played anywhere else, that surface's menu has
     /// them.
