@@ -154,8 +154,10 @@ crate::wire_enum! {
     /// only while audio is playing; it's the more striking first impression
     /// (the app opens to the Queue). `BottomBand` is the classic placement: a
     /// band across the bottom of the window, above the player bar, visible on
-    /// every view. Scope is always drawn over the cover and has no placement
-    /// of its own.
+    /// every view. `NowPlayingCard` draws inside the Now Playing card, wherever
+    /// the card is (in a pane or Over the Cover), and over the cover while no
+    /// card is on screen. Scope is always drawn over the cover and has no
+    /// placement of its own.
     #[repr(u32)]
     pub enum VisualizerPlacement {
         /// A band across the bottom of the window, above the player bar.
@@ -165,6 +167,10 @@ crate::wire_enum! {
         /// default Queue view.
         #[default]
         OverCover = 1 => "over_cover",
+        /// Inside the Now Playing card: over its own cover where that sits
+        /// above the controls (`VisualizerConfig::card_over_cover`), else
+        /// behind the controls.
+        NowPlayingCard = 2 => "now_playing_card",
     }
 }
 
@@ -689,6 +695,8 @@ pub mod keys {
     pub const LOWER_CUTOFF_FREQ: &str = "visualizer.lower_cutoff_freq";
     pub const HIGHER_CUTOFF_FREQ: &str = "visualizer.higher_cutoff_freq";
     pub const HEIGHT_PERCENT: &str = "visualizer.height_percent";
+    pub const CARD_HEIGHT_PERCENT: &str = "visualizer.card_height_percent";
+    pub const CARD_OVER_COVER: &str = "visualizer.card_over_cover";
     pub const OPACITY: &str = "visualizer.opacity";
     pub const AUTO_SENSITIVITY: &str = "visualizer.auto_sensitivity";
     pub const BLOOM: &str = "visualizer.bloom";
@@ -780,6 +788,8 @@ pub mod keys {
         LOWER_CUTOFF_FREQ,
         HIGHER_CUTOFF_FREQ,
         HEIGHT_PERCENT,
+        CARD_HEIGHT_PERCENT,
+        CARD_OVER_COVER,
         OPACITY,
         AUTO_SENSITIVITY,
         BLOOM,
@@ -902,6 +912,17 @@ pub struct VisualizerConfig {
     /// Default: 0.40 (40%)
     pub height_percent: f32,
 
+    /// Bars/Lines height inside the Now Playing card (0.1-1.0): a share of the
+    /// card's own cover when drawn over it, else of the card.
+    /// Default: 0.70 (70%)
+    pub card_height_percent: f32,
+
+    /// Inside a Now Playing card tall enough to put its cover above the
+    /// controls: draw over that cover (`true`), or behind the cover and the
+    /// controls. A shorter card always draws behind its controls.
+    /// Default: true
+    pub card_over_cover: bool,
+
     /// Overall visualizer opacity (0.0 = invisible, 1.0 = fully opaque).
     /// Default: 1.0
     pub opacity: f32,
@@ -963,6 +984,8 @@ impl Default for VisualizerConfig {
             lower_cutoff_freq: 20,
             higher_cutoff_freq: 10000,
             height_percent: 0.40,
+            card_height_percent: 0.70,
+            card_over_cover: true,
             opacity: 1.0,
             bloom: true,
             bloom_intensity: 0.6,
@@ -1044,6 +1067,9 @@ impl VisualizerConfig {
 
         // Validate height_percent (10% to 60% — above 60% the visualizer overlaps the player bar)
         self.height_percent = finite_clamp32(self.height_percent, 0.1, 0.60);
+
+        // Inside the card nothing sits above or below the band to overlap.
+        self.card_height_percent = finite_clamp32(self.card_height_percent, 0.1, 1.0);
 
         // Validate opacity (0.0–1.0)
         self.opacity = finite_clamp32(self.opacity, 0.0, 1.0);
@@ -1306,6 +1332,7 @@ mod tests {
         let placement_cases: &[(VisualizerPlacement, &str)] = &[
             (VisualizerPlacement::BottomBand, "bottom_band"),
             (VisualizerPlacement::OverCover, "over_cover"),
+            (VisualizerPlacement::NowPlayingCard, "now_playing_card"),
         ];
         for (variant, expected_wire) in placement_cases {
             assert_eq!(variant.as_wire_str(), *expected_wire);
@@ -1373,6 +1400,7 @@ mod tests {
         let placement_cases: &[(VisualizerPlacement, &str)] = &[
             (VisualizerPlacement::BottomBand, "bottom_band"),
             (VisualizerPlacement::OverCover, "over_cover"),
+            (VisualizerPlacement::NowPlayingCard, "now_playing_card"),
         ];
         for (variant, expected_wire) in placement_cases {
             assert_eq!(variant.as_wire_str(), *expected_wire);
@@ -1601,10 +1629,12 @@ placement = "nowhere"
 
         for v in VisualizerPlacement::ALL {
             match v {
-                VisualizerPlacement::BottomBand | VisualizerPlacement::OverCover => {}
+                VisualizerPlacement::BottomBand
+                | VisualizerPlacement::OverCover
+                | VisualizerPlacement::NowPlayingCard => {}
             }
         }
-        assert_eq!(VisualizerPlacement::ALL.len(), 2);
+        assert_eq!(VisualizerPlacement::ALL.len(), 3);
 
         // Wire strings must be pairwise distinct per enum — duplicates would
         // make the dropdown's selected-value matching ambiguous.
@@ -1658,7 +1688,7 @@ placement = "nowhere"
         assert_eq!(LinesStyle::all_wire_strs(), vec!["smooth", "angular"]);
         assert_eq!(
             VisualizerPlacement::all_wire_strs(),
-            vec!["bottom_band", "over_cover"],
+            vec!["bottom_band", "over_cover", "now_playing_card"],
         );
     }
 
@@ -1670,7 +1700,7 @@ placement = "nowhere"
     #[test]
     fn validate_snaps_nan_floats_to_finite_values() {
         let cf: ConfigFile = toml::from_str(
-            "[visualizer]\nnoise_reduction = nan\nopacity = nan\nmonstercat = nan\nheight_percent = nan\n\n[visualizer.bars]\nbar_width_min = nan\ntrails = nan\n\n[visualizer.lines]\nline_thickness = nan\n\n[visualizer.scope]\nradius = nan\necho = nan\n",
+            "[visualizer]\nnoise_reduction = nan\nopacity = nan\nmonstercat = nan\nheight_percent = nan\ncard_height_percent = nan\n\n[visualizer.bars]\nbar_width_min = nan\ntrails = nan\n\n[visualizer.lines]\nline_thickness = nan\n\n[visualizer.scope]\nradius = nan\necho = nan\n",
         )
         .expect("nan floats parse");
         let mut v = cf.visualizer;
@@ -1680,6 +1710,7 @@ placement = "nowhere"
         assert!(v.opacity.is_finite());
         assert_eq!(v.monstercat, 0.0, "NaN monstercat snaps to off");
         assert!(v.height_percent.is_finite());
+        assert!(v.card_height_percent.is_finite());
         assert!(v.bars.bar_width_min.is_finite());
         assert!(v.bars.trails.is_finite());
         assert!(v.lines.line_thickness.is_finite());

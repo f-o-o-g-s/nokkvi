@@ -596,7 +596,7 @@ impl Nokkvi {
     /// reload) and nothing else in the file moves. A key this write adds gets
     /// the row's description above it, outside `Clean`. Finishes through the
     /// slim `apply_visualizer_settings` path.
-    fn handle_visualizer_config_write(
+    pub(super) fn handle_visualizer_config_write(
         &mut self,
         key_str: String,
         value: crate::views::settings::items::SettingValue,

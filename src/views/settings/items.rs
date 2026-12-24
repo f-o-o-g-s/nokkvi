@@ -217,6 +217,8 @@ mod tests {
             &[
                 restore.as_str(),
                 vkeys::HEIGHT_PERCENT,
+                vkeys::CARD_HEIGHT_PERCENT,
+                vkeys::CARD_OVER_COVER,
                 vkeys::OPACITY,
                 vkeys::BLOOM,
                 vkeys::BLOOM_INTENSITY,
@@ -349,9 +351,9 @@ mod tests {
         );
 
         // Single coarse backstop: the per-section pins above sum to
-        // 7 + 4 + 26 + 5 + 5 + 17 + 18 + 6 = 88. Catches an item landing OUTSIDE
+        // 9 + 4 + 26 + 5 + 5 + 17 + 18 + 6 = 90. Catches an item landing OUTSIDE
         // the pinned sections (which the section asserts cannot see).
-        assert_eq!(count_items(&entries), 88);
+        assert_eq!(count_items(&entries), 90);
     }
 
     /// Every dispatchable Visualizer-table key renders exactly one UI row —

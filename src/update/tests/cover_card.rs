@@ -1169,7 +1169,10 @@ pub(super) mod card {
         assert_eq!(listed[..3], [S::CardSurface, S::CardCorners, S::CardRating]);
         assert!(matches!(
             listed[3..],
-            [S::SeekbarStyle | S::MiniSeekbarStyle]
+            [
+                S::VisualizerPlacement,
+                S::SeekbarStyle | S::MiniSeekbarStyle
+            ]
         ));
         assert_eq!(app.pane_reset_settings(PanelKind::NowPlayingCard), listed);
     }
@@ -1938,15 +1941,9 @@ mod card_menu {
         crate::theme::set_seekbar_style(SeekbarStyle::Waveform);
         crate::theme::set_mini_player_seekbar_style(SeekbarStyle::Cells);
         let app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, true);
-        let standard = (
-            lines(app.cover_card_menu()),
-            crate::Nokkvi::cover_card_menu_settings(),
-        );
+        let standard = (lines(app.cover_card_menu()), app.cover_card_menu_settings());
         crate::theme::set_strip_or_mini(TrackInfoDisplay::MiniPlayer);
-        let mini = (
-            lines(app.cover_card_menu()),
-            crate::Nokkvi::cover_card_menu_settings(),
-        );
+        let mini = (lines(app.cover_card_menu()), app.cover_card_menu_settings());
         crate::theme::set_seekbar_style(seek.0);
         crate::theme::set_mini_player_seekbar_style(seek.1);
 
@@ -1976,6 +1973,11 @@ mod card_menu {
             "[x] Rating Stars",
             "[x] Auto-Hide",
             "---",
+            "# Visualizer Placement",
+            "[x] Over Cover",
+            "[ ] Bottom Band",
+            "[ ] Now Playing Card",
+            "---",
             "# Seekbar Style",
         ]);
         let want = |on: &str| -> Vec<String> {
@@ -1998,6 +2000,7 @@ mod card_menu {
                 S::CardPosition,
                 S::CardRating,
                 S::BarOverCoverAutoHide,
+                S::VisualizerPlacement,
                 seek,
             ]
         };
@@ -2446,4 +2449,181 @@ fn what_is_sized_by_the_card_counts_its_margin() {
     let bar = app.chrome_rect(nokkvi_data::types::pane_layout::Chrome::PlayerBar);
     assert_eq!((bar.y, bar.height), (card.y + top, height));
     assert_eq!(app.player_bar_scale(), in_pane(card.size()).1);
+}
+
+/// The visualizer placed in the card (`VisualizerPlacement::NowPlayingCard`).
+mod visualizer_in_the_card {
+    use std::time::{Duration, Instant};
+
+    use nokkvi_data::types::{pane_layout::PanelKind, player_settings::VisualizationMode};
+
+    use super::*;
+    use crate::{
+        state::{ChromeMotion, SLIDE_DURATION},
+        update::pane_settings::{PaneSetting as S, PaneSettingValue},
+        visualizer_config::VisualizerPlacement,
+        widgets::visualizer::{VisualizationMode as Drawn, VisualizerSlots},
+    };
+
+    const CARD_PANE: &str = "col(70, main, now-playing-card)";
+
+    /// `spec` with `mode` on, Bars and Lines placed in the card.
+    fn placed(spec: &str, over: bool, mode: VisualizationMode) -> crate::Nokkvi {
+        let mut app = super::card::card_app(View::Albums, spec, over);
+        app.settings.visualization_mode = mode;
+        app.settings.visualizer.bars.placement = VisualizerPlacement::NowPlayingCard;
+        app.settings.visualizer.lines.placement = VisualizerPlacement::NowPlayingCard;
+        *app.visualizer_config.write() = app.settings.visualizer.clone();
+        app.playback.playing = true;
+        app
+    }
+
+    fn slots(app: &crate::Nokkvi) -> VisualizerSlots {
+        let placement = VisualizerPlacement::NowPlayingCard;
+        app.visualizer_slots(placement, placement)
+    }
+
+    fn at(card: Option<Drawn>, over_art: Option<Drawn>) -> VisualizerSlots {
+        VisualizerSlots {
+            card,
+            over_art,
+            bottom_band: None,
+        }
+    }
+
+    /// In the card wherever one is drawn, over the cover where none is, and
+    /// in the Visualizer pane while the layout has one: always one place.
+    #[test]
+    fn it_follows_the_card_and_falls_back_to_the_cover() {
+        let _guard = BarGuard::take();
+        for (mode, drawn) in [
+            (VisualizationMode::Bars, Drawn::Bars),
+            (VisualizationMode::Lines, Drawn::Lines),
+        ] {
+            let app = placed(CARD_PANE, false, mode);
+            assert_eq!(slots(&app), at(Some(drawn), None), "a card pane");
+            let app = placed(NOW_PLAYING_BESIDE, true, mode);
+            assert_eq!(slots(&app), at(Some(drawn), None), "a card on a cover");
+            let app = placed(NOW_PLAYING_BESIDE, false, mode);
+            assert_eq!(slots(&app), at(None, Some(drawn)), "no card");
+            let app = placed(
+                "col(70, row(50, main, visualizer), now-playing-card)",
+                false,
+                mode,
+            );
+            assert_eq!(slots(&app), at(None, Some(drawn)), "a Visualizer pane");
+            let mut app = placed(CARD_PANE, false, mode);
+            app.theater.active = true;
+            assert_eq!(slots(&app), at(None, Some(drawn)), "Theater Mode");
+        }
+        let app = placed(CARD_PANE, false, VisualizationMode::Scope);
+        assert_eq!(slots(&app), at(None, Some(Drawn::Scope)), "never the Scope");
+    }
+
+    /// A card pane is a place that draws it, so the frames run with no cover
+    /// in the layout; a card slid out of sight takes them with it.
+    #[test]
+    fn its_frames_run_while_the_card_shows() {
+        let _guard = BarGuard::take();
+        let app = placed(CARD_PANE, false, VisualizationMode::Bars);
+        assert!(app.frames_wanted(), "a card pane");
+
+        let long_ago = Instant::now()
+            .checked_sub(SLIDE_DURATION * 4 + Duration::from_secs(1))
+            .unwrap();
+        let mut app = placed(NOW_PLAYING_BESIDE, true, VisualizationMode::Bars);
+        app.lifted_bar.chrome = ChromeMotion::Shown {
+            since: long_ago,
+            from: 1.0,
+        };
+        assert!(app.frames_wanted(), "up on its cover");
+        app.lifted_bar.chrome = ChromeMotion::Hidden {
+            since: long_ago,
+            from: 0.0,
+        };
+        assert!(!app.frames_wanted(), "gone from its cover");
+    }
+
+    /// The boat has no sea in the card.
+    #[test]
+    fn the_boat_stays_out_of_the_card() {
+        let _guard = BarGuard::take();
+        for (spec, sails) in [(CARD_PANE, false), (NOW_PLAYING_BESIDE, true)] {
+            let mut app = placed(spec, false, VisualizationMode::Lines);
+            app.visualizer_config.write().lines.boat = true;
+            crate::update::boat::step_boat(&mut app, Instant::now());
+            assert_eq!(app.boat.visible, sails, "{spec}");
+        }
+    }
+
+    /// Both of the card's menus list the placement of the mode on, and the
+    /// cover toggle under it only while the card has the visualizer.
+    #[test]
+    fn the_cards_menus_list_where_it_goes() {
+        let _guard = BarGuard::take();
+        let listed = |app: &crate::Nokkvi| -> Vec<Vec<S>> {
+            [
+                app.pane_menu_settings(PanelKind::NowPlayingCard),
+                app.cover_card_menu_settings(),
+            ]
+            .into_iter()
+            .map(|menu| {
+                menu.into_iter()
+                    .filter(|s| matches!(s, S::VisualizerPlacement | S::CardVisualizerOverCover))
+                    .collect()
+            })
+            .collect()
+        };
+        for mode in [VisualizationMode::Bars, VisualizationMode::Lines] {
+            let mut app = placed(CARD_PANE, false, mode);
+            let both = vec![S::VisualizerPlacement, S::CardVisualizerOverCover];
+            assert_eq!(listed(&app), [both.clone(), both]);
+            assert_eq!(
+                app.pane_setting_now(S::VisualizerPlacement),
+                PaneSettingValue::Choice("Now Playing Card")
+            );
+            app.settings.visualizer.bars.placement = VisualizerPlacement::BottomBand;
+            app.settings.visualizer.lines.placement = VisualizerPlacement::BottomBand;
+            let placement = vec![S::VisualizerPlacement];
+            assert_eq!(listed(&app), [placement.clone(), placement]);
+        }
+        for mode in [
+            VisualizationMode::Off,
+            VisualizationMode::Scope,
+            VisualizationMode::Milkdrop,
+        ] {
+            let app = placed(CARD_PANE, false, mode);
+            assert_eq!(listed(&app), [vec![], vec![]], "{mode:?} has no placement");
+        }
+    }
+
+    /// A pick on the menu writes the placement of the mode on, and no other.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pick_writes_the_active_modes_placement() {
+        let _guard = BarGuard::take();
+        let (mut app, db) = crate::update::tests::library::test_app_with_shell().await;
+        app.settings.visualization_mode = VisualizationMode::Lines;
+        let bars = app.settings.visualizer.bars.placement;
+        tokio::task::block_in_place(|| {
+            let _ = app.handle_set_pane_setting(
+                S::VisualizerPlacement,
+                PaneSettingValue::Choice("Now Playing Card"),
+            );
+            let _ = app.handle_set_pane_setting(
+                S::CardVisualizerOverCover,
+                PaneSettingValue::Toggle(false),
+            );
+        });
+        assert_eq!(
+            app.settings.visualizer.lines.placement,
+            VisualizerPlacement::NowPlayingCard
+        );
+        assert_eq!(app.settings.visualizer.bars.placement, bars);
+        assert!(!app.settings.visualizer.card_over_cover);
+        assert!(
+            !app.visualizer_config.read().card_over_cover,
+            "drawn at once"
+        );
+        let _ = std::fs::remove_file(db);
+    }
 }

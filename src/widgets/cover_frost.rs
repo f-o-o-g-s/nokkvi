@@ -80,7 +80,7 @@ const LIGHT_INK_SMALL: f32 = 0.82;
 /// The contrast the small text is held to over the ground, all but
 /// [`WORST_SHARE`] of it: WCAG AA for small text, with a hair to spare. The
 /// few pixels past it (a bright spot) can be nearer 3.5:1.
-const SMALL_TEXT_CONTRAST: f32 = 4.6;
+pub(crate) const SMALL_TEXT_CONTRAST: f32 = 4.6;
 /// The share of the ground that may miss [`SMALL_TEXT_CONTRAST`].
 const WORST_SHARE: f32 = 0.02;
 /// The least of itself the ground keeps under light text...
@@ -255,7 +255,7 @@ fn kept_share(frost: &RgbImage, ink: Color, toward: Color) -> f32 {
 
 /// The contrast of the card's small text, in `small` ([`small_ink`]), drawn
 /// on `ground`.
-fn small_text_contrast(ground: Color, small: Color) -> f32 {
+pub(crate) fn small_text_contrast(ground: Color, small: Color) -> f32 {
     let drawn = |ink: f32, ground: f32| ink * small.a + ground * (1.0 - small.a);
     theme::contrast_ratio(
         Color::from_rgb(
@@ -265,6 +265,22 @@ fn small_text_contrast(ground: Color, small: Color) -> f32 {
         ),
         ground,
     )
+}
+
+/// The grey nearest the text's own lightness that the small text, in `small`,
+/// still reads on at [`SMALL_TEXT_CONTRAST`]: as bright (or, under dark text,
+/// as dark) as a frosted ground is left.
+pub(crate) fn brightest_ground(small: Color) -> Color {
+    let light = ink_is_light(small);
+    let grey = |level: u8| {
+        let level = if light { level } else { u8::MAX - level };
+        Color::from_rgb8(level, level, level)
+    };
+    let last = (0..=u8::MAX)
+        .take_while(|level| small_text_contrast(grey(*level), small) >= SMALL_TEXT_CONTRAST)
+        .last()
+        .unwrap_or(0);
+    grey(last)
 }
 
 #[cfg(test)]

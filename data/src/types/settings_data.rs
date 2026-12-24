@@ -604,6 +604,8 @@ impl Default for PlaybackSettingsData {
 #[derive(Debug, Clone)]
 pub struct VisualizerSettingsData {
     pub height_percent: f64,
+    pub card_height_percent: f64,
+    pub card_over_cover: bool,
     pub opacity: f64,
     pub bloom: bool,
     pub bloom_intensity: f64,
@@ -686,6 +688,8 @@ impl Default for VisualizerSettingsData {
     fn default() -> Self {
         Self {
             height_percent: 0.0,
+            card_height_percent: 0.0,
+            card_over_cover: false,
             opacity: 0.0,
             bloom: false,
             bloom_intensity: 0.0,
@@ -770,6 +774,8 @@ impl From<&crate::types::visualizer_config::VisualizerConfig> for VisualizerSett
     fn from(c: &crate::types::visualizer_config::VisualizerConfig) -> Self {
         Self {
             height_percent: f64::from(c.height_percent),
+            card_height_percent: f64::from(c.card_height_percent),
+            card_over_cover: c.card_over_cover,
             opacity: f64::from(c.opacity),
             bloom: c.bloom,
             bloom_intensity: f64::from(c.bloom_intensity),

@@ -115,7 +115,7 @@ pub(super) fn builtin_visualizer(
 /// Every shipped palette as `(name, mode, ResolvedTheme)` — for theme-wide
 /// contrast guards. Reads embedded built-in TOML; no disk, no global theme
 /// state, so these sweeps are deterministic and lock-free.
-pub(super) fn all_builtin_palettes() -> Vec<(String, &'static str, ResolvedTheme)> {
+pub(crate) fn all_builtin_palettes() -> Vec<(String, &'static str, ResolvedTheme)> {
     let mut out = Vec::new();
     for stem in nokkvi_data::services::theme_loader::builtin_theme_stems() {
         let tf = nokkvi_data::services::theme_loader::load_builtin_theme(stem)

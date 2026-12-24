@@ -1,0 +1,146 @@
+//! The Bars / Lines visualizer inside the card (Placement `now_playing_card`):
+//! over the card's own cover where that sits above the controls, else behind
+//! the controls, dimmed to what the small text stays legible over.
+//!
+//! Both are fitted to the card's own body, so a pane of any size takes them:
+//! the band is a share of the cover it stands on, or of the card.
+
+use super::*;
+use crate::widgets::visualizer::{VisualizationMode, Visualizer};
+
+/// What the card draws of the visualizer (`Nokkvi::card_visualizer`).
+#[derive(Clone)]
+pub(crate) struct CardVisualizer {
+    pub viz: Visualizer,
+    /// Bars or Lines: the other modes fill a panel and never come here.
+    pub mode: VisualizationMode,
+    /// The Card Visualizer Height setting.
+    pub height_percent: f32,
+    /// Draw Over the Card's Cover, for a card whose cover sits above the
+    /// controls.
+    pub over_cover: bool,
+    /// Every colour the bars, the line and the peaks take.
+    pub colors: Vec<Color>,
+    /// How many times its own size the card is drawn (`widgets::scaled`).
+    pub scale: f32,
+    /// How far a card that slides over a cover has come in, 0..=1. The
+    /// visualizer's picture is squeezed into what is left of a clipped
+    /// canvas, so it fades with the slide instead of showing that.
+    pub shown: f32,
+}
+
+/// Where in the card the visualizer is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Spot {
+    /// On the card's own cover, at full strength.
+    OverCover,
+    /// Between the ground and the cover and controls.
+    Behind,
+}
+
+impl CardVisualizer {
+    pub(super) fn spot(&self, tile: Option<Tile>) -> Spot {
+        if self.over_cover && tile.is_some_and(|tile| tile.above) {
+            Spot::OverCover
+        } else {
+            Spot::Behind
+        }
+    }
+
+    /// The layer over a cover `side` px square.
+    pub(super) fn over<'a>(&self, side: f32, radius: f32) -> Element<'a, PlayerBarMessage> {
+        self.band(self.viz.clone(), Size::new(side, side), radius, self.shown)
+    }
+
+    /// The layer behind the controls of a card `size` big.
+    pub(super) fn behind<'a>(
+        &self,
+        size: Size,
+        radius: f32,
+        ground: CardGround,
+        small: Color,
+    ) -> Element<'a, PlayerBarMessage> {
+        let share = legible_share(ground, &self.colors, small);
+        self.band(self.viz.clone().plain(), size, radius, share * self.shown)
+    }
+
+    /// The visualizer standing on the bottom edge of a `size` box, inside its
+    /// rim and clear of its round corners.
+    fn band<'a>(
+        &self,
+        viz: Visualizer,
+        size: Size,
+        radius: f32,
+        strength: f32,
+    ) -> Element<'a, PlayerBarMessage> {
+        let inset = radius.max(RIM);
+        let width = (size.width - 2.0 * inset).max(0.0);
+        let room = (size.height - 2.0 * RIM).max(0.0);
+        let band = room * self.height_percent.clamp(0.0, 1.0);
+        let viz = viz
+            .mode(self.mode)
+            .window_height(size.height * self.scale)
+            .width(width * self.scale)
+            .drawn_at(self.scale)
+            .strength(strength);
+        // The Horizon's far rows crest above the band (over the cover only).
+        let headroom = viz.horizon_headroom(band).min(room - band);
+        container(
+            container(viz.headroom(headroom).view())
+                .width(Length::Fixed(width))
+                .height(Length::Fixed(band + headroom)),
+        )
+        .padding(iced::Padding::default().horizontal(inset).bottom(RIM))
+        .width(Length::Fixed(size.width))
+        .height(Length::Fixed(size.height))
+        .align_y(Alignment::End)
+        .boxed()
+    }
+}
+
+/// The rim's width, which the visualizer stays inside.
+const RIM: f32 = 1.0;
+
+/// The contrast the small text keeps over a Tinted or Theme card's bars: as
+/// over Frosted's picture.
+const OVER_BARS: f32 = cover_frost::SMALL_TEXT_CONTRAST;
+/// ... and over a Frosted card's, whose ground may already be as bright as
+/// the small text allows: bars held to that would not show at all there.
+const OVER_FROSTED_BARS: f32 = 3.0;
+/// The least of themselves the bars keep, on a palette whose small text has
+/// no contrast to spare.
+pub(super) const LEAST_SHARE: f32 = 0.10;
+/// The most of themselves they keep: text can pass its contrast over bars
+/// this strong and still be work to read across their edges.
+pub(super) const MOST_SHARE: f32 = 0.40;
+/// The steps the share is looked for in.
+const SHARE_STEP: f32 = 0.025;
+
+/// The most of themselves bars in `colors` may be drawn at behind text in
+/// `small`, on `ground`: up to the first strength at which one of them would
+/// take the text under its contrast, and never past [`MOST_SHARE`].
+pub(super) fn legible_share(ground: CardGround, colors: &[Color], small: Color) -> f32 {
+    let (ground, floor) = match ground {
+        CardGround::Tinted { color, .. } => (color, OVER_BARS),
+        CardGround::Theme => (theme::bg1(), OVER_BARS),
+        CardGround::Frosted => (cover_frost::brightest_ground(small), OVER_FROSTED_BARS),
+    };
+    let reads = |share: f32| {
+        colors.iter().all(|bar| {
+            let mix = |g: f32, b: f32| g + (b - g) * share;
+            let under = Color::from_rgb(
+                mix(ground.r, bar.r),
+                mix(ground.g, bar.g),
+                mix(ground.b, bar.b),
+            );
+            cover_frost::small_text_contrast(under, small) >= floor
+        })
+    };
+    let steps = (MOST_SHARE / SHARE_STEP).round() as u16;
+    let kept = (1..=steps)
+        .map(|step| f32::from(step) * SHARE_STEP)
+        .take_while(|share| reads(*share))
+        .last()
+        .unwrap_or(0.0);
+    kept.max(LEAST_SHARE)
+}

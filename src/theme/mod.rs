@@ -27,4 +27,4 @@ pub(crate) use style::*;
 pub(crate) use ui_mode::*;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

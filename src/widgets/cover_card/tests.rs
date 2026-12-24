@@ -640,6 +640,7 @@ mod on_screen {
                 room: CardRoom::Cover(cover),
                 surface,
                 corners: CoverCardCorners::MatchApp,
+                visualizer: None,
                 at_top: false,
             }),
             live,
@@ -809,6 +810,7 @@ mod on_screen {
                 room,
                 surface,
                 corners: CoverCardCorners::MatchApp,
+                visualizer: None,
                 at_top: false,
             });
             (card, room)
@@ -1180,4 +1182,106 @@ fn a_small_cover_takes_the_shorter_card() {
     assert_eq!(card_size(square(372.0)).height, 132.0);
     assert_eq!(card_size(square(480.0)).height, 158.0);
     assert_eq!(card_size(square(712.0)).height, 172.0);
+}
+
+/// Over its cover only where the cover sits above the controls and the
+/// setting asks for it; behind the controls everywhere else.
+#[test]
+fn the_visualizer_goes_over_the_cover_only_on_a_stacked_card() {
+    use super::visualizer::Spot;
+    let spot = |over_cover: bool, pane: Size| {
+        let viz = card_visualizer(over_cover);
+        viz.spot(card_body(in_pane(pane).0).tile)
+    };
+    let (tall, short) = (Size::new(480.0, 640.0), Size::new(602.0, 132.0));
+    let wide = Size::new(760.0, 300.0);
+    assert_eq!(spot(true, tall), Spot::OverCover);
+    assert_eq!(spot(false, tall), Spot::Behind);
+    for pane in [short, wide] {
+        assert_eq!(spot(true, pane), Spot::Behind, "{pane:?}");
+    }
+}
+
+fn card_visualizer(over_cover: bool) -> CardVisualizer {
+    CardVisualizer {
+        viz: widgets::visualizer::visualizer(
+            32,
+            crate::visualizer_config::create_shared_config(),
+            std::sync::Arc::default(),
+        ),
+        mode: widgets::visualizer::VisualizationMode::Bars,
+        height_percent: 0.7,
+        over_cover,
+        colors: vec![Color::WHITE],
+        scale: 1.0,
+        shown: 1.0,
+    }
+}
+
+/// White bars leave light small text its contrast; dark ones, which cost it
+/// none, still stay under the cap. Frosted's bars are dimmed too, but show.
+#[test]
+fn bars_behind_the_controls_are_dimmed_as_far_as_the_text_needs() {
+    use super::visualizer::{LEAST_SHARE, MOST_SHARE, legible_share};
+    let ground = Color::from_rgb8(0x19, 0x22, 0x21);
+    let tinted = CardGround::Tinted {
+        color: ground,
+        shown: 1.0,
+    };
+    let small = cover_frost::small_ink(Color::from_rgb8(0xe7, 0xec, 0xeb));
+    let share = legible_share(tinted, &[Color::WHITE], small);
+    assert!((LEAST_SHARE..0.5).contains(&share), "{share}");
+    let under = Color::from_rgb(
+        ground.r + (1.0 - ground.r) * share,
+        ground.g + (1.0 - ground.g) * share,
+        ground.b + (1.0 - ground.b) * share,
+    );
+    assert!(cover_frost::small_text_contrast(under, small) >= cover_frost::SMALL_TEXT_CONTRAST);
+    assert_eq!(legible_share(tinted, &[Color::BLACK], small), MOST_SHARE);
+    let frosted = legible_share(CardGround::Frosted, &[Color::WHITE], small);
+    assert!((LEAST_SHARE..0.5).contains(&frosted), "{frosted}");
+}
+
+/// Every shipped theme's own bars, behind a Theme card's controls.
+#[test]
+fn the_small_text_reads_over_the_bars_on_every_theme() {
+    use super::visualizer::{LEAST_SHARE, legible_share};
+    for (name, mode, theme) in crate::theme::tests::all_builtin_palettes() {
+        let file = nokkvi_data::services::theme_loader::load_builtin_theme(&name).unwrap();
+        let palette = if mode == "light" {
+            &file.light
+        } else {
+            &file.dark
+        };
+        let viz = &palette.visualizer;
+        let colors: Vec<Color> = viz
+            .bar_gradient_colors
+            .iter()
+            .chain(&viz.peak_gradient_colors)
+            .filter_map(|hex| crate::theme_config::parse_hex_color(hex))
+            .collect();
+        assert!(!colors.is_empty(), "{name}/{mode}");
+        let small = cover_frost::small_ink(theme.fg0);
+        let ground = CardGround::Tinted {
+            color: theme.bg1,
+            shown: 1.0,
+        };
+        let share = legible_share(ground, &colors, small);
+        for bar in colors {
+            let mix = |g: f32, b: f32| g + (b - g) * share;
+            let under = Color::from_rgb(
+                mix(theme.bg1.r, bar.r),
+                mix(theme.bg1.g, bar.g),
+                mix(theme.bg1.b, bar.b),
+            );
+            let contrast = cover_frost::small_text_contrast(under, small);
+            // A palette with no contrast to spare keeps the least of its bars.
+            let floor = if share > LEAST_SHARE {
+                cover_frost::SMALL_TEXT_CONTRAST
+            } else {
+                3.5
+            };
+            assert!(contrast >= floor, "{name}/{mode}: {contrast:.2} at {share}");
+        }
+    }
 }

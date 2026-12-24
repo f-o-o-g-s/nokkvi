@@ -1370,7 +1370,39 @@ impl Nokkvi {
             room: site.room(),
             surface: self.settings.player_bar_card_surface,
             corners: self.settings.player_bar_card_corners,
+            visualizer: self.card_visualizer(site),
             at_top,
+        })
+    }
+
+    /// What the card at `site` draws of the visualizer, while a Bars or
+    /// Lines placed in the card is on.
+    fn card_visualizer(
+        &self,
+        site: CardSite,
+    ) -> Option<crate::widgets::cover_card::CardVisualizer> {
+        use crate::state::TransientChrome;
+        let viz = self.visualizer.as_ref()?;
+        let cfg = self.visualizer_config.read();
+        let mode = self
+            .visualizer_slots(cfg.bars.placement, cfg.lines.placement)
+            .card?;
+        let theme: crate::visualizer_config::ThemeBarColors =
+            crate::theme::get_visualizer_colors().into();
+        let mut colors = theme.get_bar_gradient_colors();
+        colors.extend(theme.get_peak_gradient_colors());
+        let (scale, shown) = match site {
+            CardSite::Cover(_) => (1.0, 1.0 - self.lifted_bar.offset(std::time::Instant::now())),
+            CardSite::Pane(_) => (self.player_bar_scale(), 1.0),
+        };
+        Some(crate::widgets::cover_card::CardVisualizer {
+            viz: viz.clone(),
+            mode,
+            height_percent: cfg.card_height_percent,
+            over_cover: cfg.card_over_cover,
+            colors,
+            scale,
+            shown,
         })
     }
 
@@ -1830,7 +1862,12 @@ impl Nokkvi {
     /// on top: while that panel has the visualizer, a Bars or Lines placed
     /// in the bottom band draws in the panel instead. One source for the
     /// bottom-band and the over-cover render sites, so they never disagree.
-    fn visualizer_slots(
+    ///
+    /// A mode placed in the Now Playing card is over the cover instead while
+    /// no card is on screen, and in the Visualizer panel like a bottom band
+    /// while that has the visualizer. So `card` is `Some` only where a card
+    /// draws it.
+    pub(crate) fn visualizer_slots(
         &self,
         bars: crate::visualizer_config::VisualizerPlacement,
         lines: crate::visualizer_config::VisualizerPlacement,
@@ -1838,9 +1875,12 @@ impl Nokkvi {
         let mut slots =
             widgets::visualizer::resolve_placement(self.settings.visualization_mode, bars, lines);
         if self.visualizer_panel_hosts()
-            && let Some(mode) = slots.bottom_band.take()
+            && let Some(mode) = slots.bottom_band.take().or_else(|| slots.card.take())
         {
             slots.over_art = Some(mode);
+        }
+        if slots.card.is_some() && self.card_site().is_none() {
+            slots.over_art = slots.card.take();
         }
         slots
     }

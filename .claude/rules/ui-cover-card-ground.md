@@ -6,7 +6,7 @@ paths:
 
 # The Now Playing card's ground (Card Surface), ink and layers
 
-What the card is drawn on and in (`widgets/cover_card/ground.rs`), its small cover, and the work its ground needs (`update/cover_card.rs`). The surface picks the ground, the ink and the card's rim; the card's size and steps (ui-cover-card-geometry.md) and the small cover are the same on all three. Where the card sits is ui-cover-card.md; its rows ui-cover-card-rows.md. `cover_card_in_use()` (lifted in the Card style, withheld by the editor too, or a card pane drawn) gates the work its ground needs; `cover_card_style()` is the card's one gate (ui-cover-card.md).
+What the card is drawn on and in (`widgets/cover_card/ground.rs`), its small cover, and the work its ground needs (`update/cover_card.rs`). The surface picks the ground, the ink and the card's rim; the card's size and steps (ui-cover-card-geometry.md) and the small cover are the same on all three. Where the card sits is ui-cover-card.md; its rows ui-cover-card-rows.md; the visualizer it can carry ui-cover-card-visualizer.md. `cover_card_in_use()` (lifted in the Card style, withheld by the editor too, or a card pane drawn) gates the work its ground needs; `cover_card_style()` is the card's one gate (ui-cover-card.md).
 
 ## The ground (Card Surface)
 

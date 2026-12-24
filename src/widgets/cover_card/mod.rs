@@ -52,17 +52,19 @@ mod ground;
 mod rows;
 #[cfg(test)]
 mod tests;
+mod visualizer;
 
 /// The handler tests measure the card on a cover against it.
 #[cfg(test)]
 pub(crate) use self::geometry::card_rect;
-use self::{geometry::*, ground::*, rows::*};
+use self::{geometry::*, ground::*, rows::*, visualizer::Spot};
 pub(crate) use self::{
     geometry::{
         CardRoom, PANE_MARGIN, PANE_MIN_CARD, card_clip, card_fits, card_slid_rect,
         draws_small_cover, in_pane, pane_frame, rows_in_pane,
     },
     ground::{CardCover, CardGround},
+    visualizer::CardVisualizer,
 };
 
 /// The widest the card is drawn, whatever the cover's width.
@@ -165,6 +167,8 @@ pub(crate) struct CoverCardData<'a> {
     pub surface: CoverCardSurface,
     /// The Card Corners setting, for the card and its small cover.
     pub corners: CoverCardCorners,
+    /// The visualizer, while its placement is the card.
+    pub visualizer: Option<CardVisualizer>,
     /// It sits along the top of its cover, or its pane in the top half of
     /// the window: its ⋯ opens below itself (`PlayerModesMenu::prefer_below`),
     /// not up out of the cover or the window.
@@ -193,7 +197,11 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
     // The one switch for the stars, the setting and the width: off, the song
     // row has no stars child.
     let stars = data.rating_stars && stars_fit(&body, data.bar.layout.app_menu);
-    let ink = Ink::on(data.surface);
+    let visualizer = data.visualizer.as_ref().map(|viz| (viz, viz.spot(tile)));
+    let ink = match visualizer {
+        Some((_, Spot::Behind)) => Ink::on(data.surface).over_bars(),
+        Some((_, Spot::OverCover)) | None => Ink::on(data.surface),
+    };
     let rim = Rim::on(data.surface);
     let rows = column![
         song_row(&data, compact, narrow, m, stars, ink),
@@ -221,9 +229,23 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
             .left(side)
             .right(side + beside),
     );
+    // The visualizer has a layer in both its places, drawn or not.
+    let over_cover = |side: f32| match visualizer {
+        Some((viz, Spot::OverCover)) => viz.over(side, tile_radius(data.corners).bottom_left),
+        Some((_, Spot::Behind)) | None => Space::new().boxed(),
+    };
+    let behind = match visualizer {
+        Some((viz, Spot::Behind)) => viz.behind(
+            size,
+            card_radius(data.corners).bottom_left,
+            data.ground,
+            ink.small,
+        ),
+        Some((_, Spot::OverCover)) | None => Space::new().boxed(),
+    };
     let small = match tile {
         Some(Tile { side, above }) => layer(
-            small_cover(side, &data.cover, data.corners),
+            small_cover(side, &data.cover, data.corners, over_cover(side)),
             iced::Padding::default()
                 .top(top)
                 .horizontal(if above { 0.0 } else { padding }),
@@ -238,7 +260,7 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
     };
     let layers = ground_layers(data.ground, &data.cover, size, rim, data.corners)
         .into_iter()
-        .chain([rows.boxed(), small]);
+        .chain([behind, rows.boxed(), small]);
     // The wheel anywhere on the card sets the volume, as anywhere on the
     // docked bar (the same message; the slider takes its own wheel first).
     // A hidden card gets no cursor from its layer's gate, so the wheel there

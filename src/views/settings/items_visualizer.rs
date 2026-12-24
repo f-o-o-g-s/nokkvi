@@ -153,6 +153,8 @@ pub(crate) fn build_visualizer_items(
         "Press Enter",
     ));
     e.push(m.take(keys::HEIGHT_PERCENT));
+    e.push(m.take(keys::CARD_HEIGHT_PERCENT));
+    e.push(m.take(keys::CARD_OVER_COVER));
     e.push(m.take(keys::OPACITY));
     e.push(m.take(keys::BLOOM));
     e.push(m.take(keys::BLOOM_INTENSITY));

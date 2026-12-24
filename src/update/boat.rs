@@ -41,12 +41,17 @@ pub(crate) fn step_boat(app: &mut Nokkvi, now: Instant) {
     // (`Nokkvi::visualizer_slots`), and the boat rides where the line is.
     let lines_in_bottom_band =
         cfg.lines.placement == VisualizerPlacement::BottomBand && !app.visualizer_panel_hosts();
+    // The card is too small a sea, and its controls lie over it.
+    let in_card = app
+        .visualizer_slots(cfg.bars.placement, cfg.lines.placement)
+        .card
+        .is_some();
     let angular = cfg.lines.style == LinesStyle::Angular;
     let height_percent = cfg.height_percent;
     let lines_mirror = cfg.lines.mirror;
     drop(cfg);
 
-    let visible = in_lines_mode && cfg_boat_on;
+    let visible = in_lines_mode && cfg_boat_on && !in_card;
 
     if !visible {
         // Drop the dt baseline so the next visible frame doesn't see a stale gap.

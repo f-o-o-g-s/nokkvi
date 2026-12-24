@@ -87,14 +87,17 @@ pub(crate) struct VisualizerSlots {
     pub bottom_band: Option<VisualizationMode>,
     /// Mode to draw over the now-playing cover art, if any.
     pub over_art: Option<VisualizationMode>,
+    /// Mode to draw inside the Now Playing card, if any. Only the app knows
+    /// whether a card is on screen (`Nokkvi::visualizer_slots`).
+    pub card: Option<VisualizationMode>,
 }
 
 /// Resolve the active engine visualization mode plus the per-mode placement
-/// settings into the two mutually exclusive render slots.
+/// settings into the three mutually exclusive render slots.
 ///
 /// `Scope` always draws over the cover (it has no bottom-band form). `Bars` and
 /// `Lines` follow their own [`VisualizerPlacement`](crate::visualizer_config::VisualizerPlacement)
-/// (`OverCover` by default, or `BottomBand`). `Off` draws nothing. This is the
+/// (`OverCover` by default, `BottomBand` or `NowPlayingCard`). `Off` draws nothing. This is the
 /// single source of truth for the render fork in `app_view`, so the two render
 /// sites can never disagree (drawing the same mode twice, or nowhere).
 pub(crate) fn resolve_placement(
@@ -109,23 +112,27 @@ pub(crate) fn resolve_placement(
     let route = |placement, widget_mode| match placement {
         VisualizerPlacement::BottomBand => VisualizerSlots {
             bottom_band: Some(widget_mode),
-            over_art: None,
+            ..VisualizerSlots::default()
         },
         VisualizerPlacement::OverCover => VisualizerSlots {
-            bottom_band: None,
             over_art: Some(widget_mode),
+            ..VisualizerSlots::default()
+        },
+        VisualizerPlacement::NowPlayingCard => VisualizerSlots {
+            card: Some(widget_mode),
+            ..VisualizerSlots::default()
         },
     };
 
     match mode {
         Mode::Off => VisualizerSlots::default(),
         Mode::Scope => VisualizerSlots {
-            bottom_band: None,
             over_art: Some(VisualizationMode::Scope),
+            ..VisualizerSlots::default()
         },
         Mode::Milkdrop => VisualizerSlots {
-            bottom_band: None,
             over_art: Some(VisualizationMode::Milkdrop),
+            ..VisualizerSlots::default()
         },
         Mode::Bars => route(bars_placement, VisualizationMode::Bars),
         Mode::Lines => route(lines_placement, VisualizationMode::Lines),
@@ -137,7 +144,9 @@ mod placement_tests {
     use nokkvi_data::types::player_settings::VisualizationMode as Mode;
 
     use super::{VisualizationMode as WidgetMode, resolve_placement};
-    use crate::visualizer_config::VisualizerPlacement::{BottomBand, OverCover};
+    use crate::visualizer_config::VisualizerPlacement::{
+        self, BottomBand, NowPlayingCard, OverCover,
+    };
 
     /// Exactly one slot is ever `Some` (both `None` only for `Off`). This pins
     /// the invariant that the active visualizer renders in one place, never two
@@ -155,7 +164,9 @@ mod placement_tests {
             for bars in placements {
                 for lines in placements {
                     let slots = resolve_placement(mode, bars, lines);
-                    let filled = slots.bottom_band.is_some() as u8 + slots.over_art.is_some() as u8;
+                    let filled = slots.bottom_band.is_some() as u8
+                        + slots.over_art.is_some() as u8
+                        + slots.card.is_some() as u8;
                     let expected = if mode == Mode::Off { 0 } else { 1 };
                     assert_eq!(
                         filled, expected,
@@ -176,8 +187,8 @@ mod placement_tests {
     #[test]
     fn scope_is_always_over_cover_regardless_of_placement_settings() {
         // Scope ignores the Bars/Lines placement knobs entirely.
-        for bars in [BottomBand, OverCover] {
-            for lines in [BottomBand, OverCover] {
+        for bars in VisualizerPlacement::ALL.iter().copied() {
+            for lines in VisualizerPlacement::ALL.iter().copied() {
                 let slots = resolve_placement(Mode::Scope, bars, lines);
                 assert_eq!(slots.over_art, Some(WidgetMode::Scope));
                 assert_eq!(slots.bottom_band, None);
@@ -187,8 +198,8 @@ mod placement_tests {
 
     #[test]
     fn placement_puts_milkdrop_over_art() {
-        for bars in [BottomBand, OverCover] {
-            for lines in [BottomBand, OverCover] {
+        for bars in VisualizerPlacement::ALL.iter().copied() {
+            for lines in VisualizerPlacement::ALL.iter().copied() {
                 let slots = resolve_placement(Mode::Milkdrop, bars, lines);
                 assert_eq!(slots.over_art, Some(WidgetMode::Milkdrop));
                 assert_eq!(slots.bottom_band, None);
@@ -218,6 +229,15 @@ mod placement_tests {
         let slots = resolve_placement(Mode::Lines, OverCover, BottomBand);
         assert_eq!(slots.bottom_band, Some(WidgetMode::Lines));
         assert_eq!(slots.over_art, None);
+
+        // Into the card, each on its own again.
+        let slots = resolve_placement(Mode::Bars, NowPlayingCard, OverCover);
+        assert_eq!(slots.card, Some(WidgetMode::Bars));
+        let slots = resolve_placement(Mode::Lines, NowPlayingCard, OverCover);
+        assert_eq!(
+            (slots.card, slots.over_art),
+            (None, Some(WidgetMode::Lines))
+        );
     }
 }
 
@@ -416,6 +436,12 @@ pub struct Visualizer {
     /// Over the cover: the lowest window y the Reflection's water may hang
     /// down to below the band (`spill_floor`). `None` keeps it in the band.
     spill_floor: Option<f32>,
+    /// How many times its laid-out size the canvas is drawn (`drawn_at`).
+    drawn_scale: f32,
+    /// The share of the Opacity setting it is drawn at (`strength`).
+    strength: f32,
+    /// Without the effects that add light over the scene (`plain`).
+    plain: bool,
     /// Refcount-keyed kill switch for the FFT worker.
     /// See [`state::FftShutdownGuard`] for the lifecycle invariant.
     _shutdown_guard: std::sync::Arc<state::FftShutdownGuard>,
@@ -465,6 +491,9 @@ impl Visualizer {
             dynamic_bars: true,
             headroom: 0.0,
             spill_floor: None,
+            drawn_scale: 1.0,
+            strength: 1.0,
+            plain: false,
             _shutdown_guard: shutdown_guard,
         }
     }
@@ -477,7 +506,7 @@ impl Visualizer {
     /// upward, and passes it to [`Self::headroom`]; the bars / line keep the
     /// band. 0 when this mode's Horizon is off.
     pub(crate) fn horizon_headroom(&self, band_h: f32) -> f32 {
-        let (reflection, horizon) = reflection_and_horizon(&self.config.read(), self.mode);
+        let (reflection, horizon) = self.grounds(&self.config.read());
         if !horizon {
             return 0.0;
         }
@@ -511,6 +540,41 @@ impl Visualizer {
     /// of the band from its top (`WATER_LINE` until a spilling frame lands).
     pub(crate) fn scene_share(&self) -> f32 {
         self.state.scene_share()
+    }
+
+    /// The canvas lies in a [`Scaled`](crate::widgets::scaled::Scaled)
+    /// parent, drawn `scale` times the size it lays out at. The GPU sees the
+    /// drawn size, so what is sized off the layout follows it; give
+    /// [`Self::width`] the drawn width too.
+    pub(crate) fn drawn_at(mut self, scale: f32) -> Self {
+        self.drawn_scale = scale;
+        self
+    }
+
+    /// Draw at `share` of the Opacity setting, 0..=1.
+    pub(crate) fn strength(mut self, share: f32) -> Self {
+        self.strength = share.clamp(0.0, 1.0);
+        self
+    }
+
+    /// Without the effects that add light over the bars whatever their
+    /// opacity (bloom, the stroke's glow, the beat's flash and lift, the
+    /// film), nor the grounds that pile up past it (the Reflection's near
+    /// opaque water, the Horizon's stacked rows): for a visualizer behind
+    /// text, whose legibility is worked out from the colours alone. Trails
+    /// and Echo keep the brighter of two pixels, so they stay within it.
+    pub(crate) fn plain(mut self) -> Self {
+        self.plain = true;
+        self
+    }
+
+    /// `(reflection, horizon)` as this one draws them.
+    fn grounds(&self, cfg: &crate::visualizer_config::VisualizerConfig) -> (bool, bool) {
+        if self.plain {
+            (false, false)
+        } else {
+            reflection_and_horizon(cfg, self.mode)
+        }
     }
 
     /// The floor [`Self::spill_floor`] set, if any.
@@ -809,7 +873,7 @@ impl Visualizer {
             // No shader params for MilkDrop; `view()` returns before this runs.
             VisualizationMode::Milkdrop => (0.0, 0.0),
         };
-        let (reflection, horizon) = reflection_and_horizon(cfg, self.mode);
+        let (reflection, horizon) = self.grounds(cfg);
 
         let (
             outline_thickness,
@@ -873,31 +937,36 @@ impl Visualizer {
             peak_hold_time: cfg.bars.peak_hold_time as f32 / 1000.0,
             peak_fade_time: cfg.bars.peak_fade_time as f32 / 1000.0,
             bar_depth_3d: cfg.bars.bar_depth_3d,
-            global_opacity: cfg.opacity,
+            global_opacity: cfg.opacity * self.strength,
             lines_outline_thickness: outline_thickness,
             lines_outline_opacity: outline_opacity,
             lines_animation_speed: animation_speed,
             lines_gradient_mode: gradient_mode,
             lines_fill_opacity: fill_opacity,
             lines_mirror: mirror,
-            lines_glow_intensity: glow_intensity,
+            lines_glow_intensity: if self.plain { 0.0 } else { glow_intensity },
             lines_style: style,
             scope_radius: cfg.scope.radius,
             scope_sensitivity: cfg.scope.sensitivity,
             scope_particles: cfg.scope.particles,
             scope_beam: cfg.scope.beam,
             scope_tunnel: cfg.scope.tunnel,
-            bars_flash_intensity: cfg.bars.flash_intensity,
-            bloom_enabled: cfg.bloom,
+            bars_flash_intensity: if self.plain {
+                0.0
+            } else {
+                cfg.bars.flash_intensity
+            },
+            bloom_enabled: cfg.bloom && !self.plain,
             bloom_intensity: cfg.bloom_intensity,
-            beat_reactivity: cfg.beat_reactivity,
+            beat_reactivity: if self.plain { 0.0 } else { cfg.beat_reactivity },
             trails,
             echo,
-            crt: cfg.crt,
+            crt: if self.plain { 0.0 } else { cfg.crt },
             reflection,
             horizon,
             headroom: self.headroom,
             spill_floor: self.spill_floor,
+            drawn_scale: self.drawn_scale,
         }
     }
 
@@ -1815,6 +1884,22 @@ mod build_shader_params_tests {
 
         shared.write().bars.horizon = false;
         assert_eq!(viz(VisualizationMode::Bars).horizon_headroom(200.0), 0.0);
+    }
+
+    /// Behind text neither the water nor the Horizon is drawn: both cover the
+    /// ground past the strength the text was measured against.
+    #[test]
+    fn a_plain_visualizer_draws_no_water_and_no_horizon() {
+        let mut cfg = VisualizerConfig::default();
+        cfg.lines.horizon = true;
+        cfg.lines.reflection = true;
+        let shared = Arc::new(RwLock::new(cfg.clone()));
+        let lines = Visualizer::new(64, shared, Default::default())
+            .mode(VisualizationMode::Lines)
+            .plain();
+        let params = lines.build_shader_params(&cfg, &ThemeBarColors::default());
+        assert!(!params.reflection && !params.horizon);
+        assert_eq!(lines.horizon_headroom(200.0), 0.0);
     }
 
     /// Over the cover the Reflection's water may hang below the band, which

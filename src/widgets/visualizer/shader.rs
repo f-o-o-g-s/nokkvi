@@ -540,6 +540,9 @@ pub(crate) struct ShaderParams {
     /// water may hang down to below the widget (`Visualizer::spill_floor`).
     /// `None` keeps the water inside the band.
     pub spill_floor: Option<f32>,
+    /// How many times its laid-out size the canvas is drawn
+    /// (`Visualizer::drawn_at`).
+    pub drawn_scale: f32,
 }
 
 impl VisualizerPrimitive {
@@ -2544,9 +2547,12 @@ impl<Message> shader::Program<Message> for ShaderVisualizer {
         // Convert thickness ratios to pixels and create adjusted params
         let mut adjusted_params = self.params.clone();
         // Sized off the band, not the canvas the Horizon's headroom adds to.
-        adjusted_params.headroom = self.params.headroom.clamp(0.0, bounds.height);
+        // `prepare` gets the drawn bounds, so both are in drawn px.
+        let scale = self.params.drawn_scale;
+        let height = bounds.height * scale;
+        adjusted_params.headroom = (self.params.headroom * scale).clamp(0.0, height);
         adjusted_params.line_thickness =
-            self.params.line_thickness * (bounds.height - adjusted_params.headroom);
+            self.params.line_thickness * (height - adjusted_params.headroom);
         // peak_thickness is a ratio (e.g., 0.66 = 66% of bar_width).
         // The WGSL shader multiplies by bar_width to get pixel height,
         // so we pass the ratio through directly (no bounds.height scaling).

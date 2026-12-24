@@ -5,7 +5,7 @@ paths:
 
 # The Now Playing card's rows and controls
 
-What the card draws (`widgets/cover_card/mod.rs`, `rows.rs`). Where it sits and the card's own menu are ui-cover-card.md; its sizes and steps ui-cover-card-geometry.md; its ground, ink and layers ui-cover-card-ground.md.
+What the card draws (`widgets/cover_card/mod.rs`, `rows.rs`). Where it sits and the card's own menu are ui-cover-card.md; its sizes and steps ui-cover-card-geometry.md; its ground, ink and layers ui-cover-card-ground.md; the visualizer between them ui-cover-card-visualizer.md.
 
 ## What it draws
 

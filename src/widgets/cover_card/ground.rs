@@ -123,6 +123,18 @@ impl Ink {
     }
 }
 
+impl Ink {
+    /// The same with the small text brighter, for the visualizer behind it
+    /// ([`CardVisualizer`]): on the theme's own dim tier the bars would have
+    /// to go nearly out of sight.
+    pub(super) fn over_bars(self) -> Self {
+        Self {
+            small: cover_frost::small_ink(self.main),
+            ..self
+        }
+    }
+}
+
 /// Whether the card and its small cover are round. The card is a container,
 /// so by default it rounds with the app's own (not under Player Only, which
 /// rounds the controls on it: the `_player` radii in `rows.rs`).
@@ -335,11 +347,13 @@ const GROUND_LAYERS: usize = 4;
 /// glyph that stands in for a missing picture, the pictures as the ground
 /// fades them, and the rim. Each is a layer of its own: iced draws a layer's
 /// boxes before its pictures, so a rim on the picture's own layer would hide
-/// under it. The same on every surface.
+/// under it. The same on every surface. `drawn_over` is what is drawn on the cover
+/// (the visualizer, or a placeholder that keeps its layer).
 pub(super) fn small_cover<'a>(
     side: f32,
     cover: &CardCover,
     corners: CoverCardCorners,
+    drawn_over: Element<'a, PlayerBarMessage>,
 ) -> Element<'a, PlayerBarMessage> {
     let size = Size::new(side, side);
     let radius = tile_radius(corners);
@@ -368,6 +382,7 @@ pub(super) fn small_cover<'a>(
         base.boxed(),
         under,
         over,
+        drawn_over,
         rim_layer(size, radius, Rim::on_picture()),
     ])
     .width(Length::Fixed(side))

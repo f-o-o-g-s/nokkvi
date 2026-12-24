@@ -201,7 +201,7 @@ impl Nokkvi {
     /// included) until playback resumes, so a paused app costs no frames.
     fn visualizer_settling(&self, now: Instant) -> bool {
         self.settings.visualization_mode != VisualizationMode::Off
-            && !self.visualizer_drawn_nowhere()
+            && !self.visualizer_drawn_nowhere(now)
             && (self.transport_running() || self.idle.transport_within(now, VISUALIZER_SETTLE))
     }
 
@@ -210,18 +210,23 @@ impl Nokkvi {
     /// bottom band for its mode. Its frames would rebuild the view for
     /// nothing then. Without the panes, or in Theater Mode, the surface on
     /// screen decides as it always did.
-    fn visualizer_drawn_nowhere(&self) -> bool {
+    ///
+    /// Placed in a Now Playing card that hides over its cover, it goes with
+    /// the card (`TransientChrome` asks for the slides' own frames).
+    fn visualizer_drawn_nowhere(&self, now: Instant) -> bool {
+        use crate::{state::TransientChrome, update::bar_over_cover::CardSite};
+        let slots = {
+            let cfg = self.visualizer_config.read();
+            self.visualizer_slots(cfg.bars.placement, cfg.lines.placement)
+        };
+        if slots.card.is_some() {
+            return matches!(self.card_site(), Some(CardSite::Cover(_)))
+                && self.lifted_bar.offset(now) >= 1.0;
+        }
         if self.theater.active || !self.layout_active() || self.over_cover_host().is_some() {
             return false;
         }
-        let cfg = self.visualizer_config.read();
-        crate::widgets::visualizer::resolve_placement(
-            self.settings.visualization_mode,
-            cfg.bars.placement,
-            cfg.lines.placement,
-        )
-        .bottom_band
-        .is_none()
+        slots.bottom_band.is_none()
     }
 
     /// The Harbour scene shows and someone is there to watch it: the music

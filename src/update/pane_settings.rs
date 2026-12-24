@@ -40,6 +40,7 @@ use nokkvi_data::types::{
     pane_layout::{PanelKind, PlayingLayer},
     player_settings::{CoverPaneFit, VisualizationMode},
     settings::PersistedPlayerSettings,
+    visualizer_config::{VisualizerConfig, VisualizerPlacement, keys},
 };
 use tracing::warn;
 
@@ -77,6 +78,14 @@ pub enum PaneSetting {
     /// The visualizer's mode (Off, Bars, …): the player bar's button, not a
     /// Settings row.
     VisualizerMode,
+    /// Where the Bars or Lines on right now is drawn (Over Cover / Bottom
+    /// Band / Now Playing Card): that mode's Placement in the Visualizer
+    /// settings. On the card's own menu and a Now Playing Card pane's.
+    VisualizerPlacement,
+    /// Whether a card with its cover above the controls has the visualizer
+    /// over that cover (Visualizer settings). After the placement, while
+    /// that is the card.
+    CardVisualizerOverCover,
     /// Whether a cover pane (Now Playing, Browsing Art) draws a layer over
     /// its cover: the pane's own, kept in the layout, not a Settings row.
     /// On that pane's menu while it would draw the layer
@@ -149,7 +158,10 @@ impl PaneSetting {
             Self::LyricsWordHighlight => Some("general.lyrics_word_highlight"),
             Self::LyricsOtherLines => Some("general.lyrics_other_lines"),
             Self::LyricsBackdropBlur => Some("general.lyrics_backdrop_blur"),
-            Self::VisualizerMode | Self::PaneLayer(..) => None,
+            Self::VisualizerMode
+            | Self::VisualizerPlacement
+            | Self::CardVisualizerOverCover
+            | Self::PaneLayer(..) => None,
             Self::StripShowTitle => Some("general.strip_show_title"),
             Self::StripShowArtist => Some("general.strip_show_artist"),
             Self::StripShowAlbum => Some("general.strip_show_album"),
@@ -194,6 +206,8 @@ impl PaneSetting {
             | Self::LyricsOtherLines
             | Self::LyricsBackdropBlur
             | Self::VisualizerMode
+            | Self::VisualizerPlacement
+            | Self::CardVisualizerOverCover
             | Self::PaneLayer(..)
             | Self::StripShowTitle
             | Self::StripShowArtist
@@ -293,6 +307,25 @@ const VISUALIZER_MODE_TITLE: &str = "Mode";
 /// surface, which the group sits apart from the pane's own Over the Cover
 /// rows to say.
 const VISUALIZER_TITLE: &str = "Visualizer Mode";
+
+/// The heading of the visualizer's places on the card's menus.
+const VISUALIZER_PLACEMENT_TITLE: &str = "Visualizer Placement";
+
+/// The visualizer's places as the menus name them (its Settings row lists
+/// config.toml's words).
+const PLACEMENT_LABELS: [&str; 3] = [
+    placement_label(VisualizerPlacement::OverCover),
+    placement_label(VisualizerPlacement::BottomBand),
+    placement_label(VisualizerPlacement::NowPlayingCard),
+];
+
+const fn placement_label(placement: VisualizerPlacement) -> &'static str {
+    match placement {
+        VisualizerPlacement::OverCover => "Over Cover",
+        VisualizerPlacement::BottomBand => "Bottom Band",
+        VisualizerPlacement::NowPlayingCard => "Now Playing Card",
+    }
+}
 
 /// The heading of a cover pane's own layer rows.
 pub(crate) const OVER_THE_COVER_TITLE: &str = "Over the Cover";
@@ -397,6 +430,22 @@ fn setting_words(setting: PaneSetting) -> Option<SettingWords> {
             row: None,
             choices: VisualizationMode::LABELS,
             default: Some(PaneSettingValue::Choice(SHIPPED_VISUALIZER_MODE.label())),
+        }),
+        PaneSetting::VisualizerPlacement => Some(SettingWords {
+            label: VISUALIZER_PLACEMENT_TITLE,
+            row: None,
+            choices: &PLACEMENT_LABELS,
+            default: Some(PaneSettingValue::Choice(placement_label(
+                VisualizerPlacement::default(),
+            ))),
+        }),
+        PaneSetting::CardVisualizerOverCover => Some(SettingWords {
+            label: "Draw Over the Card's Cover",
+            row: None,
+            choices: &[],
+            default: Some(PaneSettingValue::Toggle(
+                VisualizerConfig::default().card_over_cover,
+            )),
         }),
         // On by default: Reset to Defaults gives the pane the layer back.
         PaneSetting::PaneLayer(_, layer) => Some(SettingWords {
@@ -534,12 +583,16 @@ impl Nokkvi {
             // The card in a pane of its own: what it is drawn on, its
             // corners, its stars and its seek bar's style. Where it sits and when it hides are
             // the lifted card's.
-            PanelKind::NowPlayingCard => vec![
-                PaneSettingGroup::Choices(PaneSetting::CardSurface),
-                PaneSettingGroup::Choices(PaneSetting::CardCorners),
-                PaneSettingGroup::Checks(&[PaneSetting::CardRating]),
-                *Self::seek_style_in_force(),
-            ],
+            PanelKind::NowPlayingCard => {
+                let mut groups = vec![
+                    PaneSettingGroup::Choices(PaneSetting::CardSurface),
+                    PaneSettingGroup::Choices(PaneSetting::CardCorners),
+                    PaneSettingGroup::Checks(&[PaneSetting::CardRating]),
+                ];
+                groups.extend(self.card_visualizer_groups());
+                groups.push(*Self::seek_style_in_force());
+                groups
+            }
             PanelKind::Main
             | PanelKind::View(_)
             | PanelKind::TrackInfo
@@ -571,18 +624,48 @@ impl Nokkvi {
     /// corners and its position, its stars and Auto-Hide (two checks, one group), then the
     /// seek style the card draws. The one list the menu's rows and its Reset
     /// to Defaults read.
-    fn cover_card_setting_groups() -> [PaneSettingGroup; 7] {
+    fn cover_card_setting_groups(&self) -> Vec<PaneSettingGroup> {
         use PaneSetting as S;
         use PaneSettingGroup::{Checks, Choices};
-        [
+        let mut groups = vec![
             BAR_OVER_COVER,
             Choices(S::BarOverCoverStyle),
             Choices(S::CardSurface),
             Choices(S::CardCorners),
             Choices(S::CardPosition),
             Checks(&[S::CardRating, S::BarOverCoverAutoHide]),
-            *Self::seek_style_in_force(),
-        ]
+        ];
+        groups.extend(self.card_visualizer_groups());
+        groups.push(*Self::seek_style_in_force());
+        groups
+    }
+
+    /// The config key and the live value of the Placement of the mode on
+    /// right now; `None` for the modes that have none (Off, and Scope and
+    /// MilkDrop, always over the cover).
+    fn visualizer_placement_now(&self) -> Option<(&'static str, VisualizerPlacement)> {
+        let cfg = &self.settings.visualizer;
+        match self.settings.visualization_mode {
+            VisualizationMode::Bars => Some((keys::BARS_PLACEMENT, cfg.bars.placement)),
+            VisualizationMode::Lines => Some((keys::LINES_PLACEMENT, cfg.lines.placement)),
+            VisualizationMode::Off | VisualizationMode::Scope | VisualizationMode::Milkdrop => None,
+        }
+    }
+
+    /// Where the visualizer goes, on either menu of the card: the placement
+    /// of the mode on right now, then Draw Over the Card's Cover while that
+    /// is the card.
+    fn card_visualizer_groups(&self) -> Vec<PaneSettingGroup> {
+        let Some((_, placement)) = self.visualizer_placement_now() else {
+            return Vec::new();
+        };
+        let mut groups = vec![PaneSettingGroup::Choices(PaneSetting::VisualizerPlacement)];
+        if placement == VisualizerPlacement::NowPlayingCard {
+            groups.push(PaneSettingGroup::Checks(&[
+                PaneSetting::CardVisualizerOverCover,
+            ]));
+        }
+        groups
     }
 
     /// The choices of the seek bar style in force, the one the player bar,
@@ -777,6 +860,13 @@ impl Nokkvi {
                 Choice(self.settings.lyrics_backdrop_blur.as_label())
             }
             PaneSetting::VisualizerMode => Choice(self.settings.visualization_mode.label()),
+            PaneSetting::VisualizerPlacement => Choice(placement_label(
+                self.visualizer_placement_now()
+                    .map_or_else(VisualizerPlacement::default, |(_, placement)| placement),
+            )),
+            PaneSetting::CardVisualizerOverCover => {
+                Toggle(self.settings.visualizer.card_over_cover)
+            }
             PaneSetting::PaneLayer(panel, layer) => Toggle(self.layout.layers.shows(panel, layer)),
             PaneSetting::StripShowTitle => Toggle(crate::theme::strip_show_title()),
             PaneSetting::StripShowArtist => Toggle(crate::theme::strip_show_artist()),
@@ -828,15 +918,15 @@ impl Nokkvi {
     pub(crate) fn cover_card_menu(&self) -> Vec<Vec<PanelMenuEntry<Message>>> {
         self.settings_menu(
             None,
-            Self::cover_card_setting_groups().to_vec(),
+            self.cover_card_setting_groups(),
             Message::Layout(LayoutMessage::ResetCoverCardSettings),
         )
     }
 
     /// Every setting the card's menu lists, in menu order: what its Reset
     /// to Defaults puts back.
-    pub(crate) fn cover_card_menu_settings() -> Vec<PaneSetting> {
-        Self::cover_card_setting_groups()
+    pub(crate) fn cover_card_menu_settings(&self) -> Vec<PaneSetting> {
+        self.cover_card_setting_groups()
             .iter()
             .flat_map(|group| group.settings().iter().copied())
             .collect()
@@ -844,7 +934,7 @@ impl Nokkvi {
 
     /// The writes the card menu's Reset to Defaults makes.
     pub(crate) fn cover_card_reset_writes(&self) -> Vec<(PaneSetting, PaneSettingValue)> {
-        self.reset_writes(Self::cover_card_menu_settings())
+        self.reset_writes(self.cover_card_menu_settings())
     }
 
     /// The card menu's Reset to Defaults: every setting it lists back to its
@@ -1045,6 +1135,28 @@ impl Nokkvi {
                     }
                 }
             }
+            (PaneSetting::VisualizerPlacement, PaneSettingValue::Choice(label)) => {
+                let picked = VisualizerPlacement::ALL
+                    .iter()
+                    .find(|placement| placement_label(**placement) == label);
+                match (self.visualizer_placement_now(), picked) {
+                    (Some((key, _)), Some(placement)) => self.handle_visualizer_config_write(
+                        key.to_string(),
+                        SettingValue::Enum {
+                            val: placement.as_wire_str().to_string(),
+                            options: VisualizerPlacement::all_wire_strs(),
+                        },
+                        None,
+                    ),
+                    _ => Task::none(),
+                }
+            }
+            (PaneSetting::CardVisualizerOverCover, PaneSettingValue::Toggle(on)) => self
+                .handle_visualizer_config_write(
+                    keys::CARD_OVER_COVER.to_string(),
+                    SettingValue::Bool(on),
+                    None,
+                ),
             (PaneSetting::PaneLayer(panel, layer), PaneSettingValue::Toggle(shown)) => {
                 self.set_panel_layer(panel, layer, shown)
             }

@@ -894,6 +894,8 @@ keyword_table! {
         // ── Visualizer · Frame / Signal / Bars / Lines / Scope ───────────────
         "__restore_visualizer" => &["reset", "defaults", "revert", "factory"],
         "visualizer.height_percent" => &["size"],
+        "visualizer.card_height_percent" => &["size", "now playing card", "mini", "pane"],
+        "visualizer.card_over_cover" => &["now playing card", "behind", "background", "artwork"],
         "visualizer.noise_reduction" => &["smoothing", "denoise"],
         "visualizer.lower_cutoff_freq" => &["bass", "low frequency", "highpass"],
         "visualizer.higher_cutoff_freq" => &["treble", "high frequency", "lowpass"],
@@ -965,6 +967,7 @@ keyword_table! {
             "bottom band",
             "player bar",
             "over cover",
+            "now playing card",
             "cover art",
             "album art",
         ],
