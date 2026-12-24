@@ -421,7 +421,7 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
     items: &[NavPaneItem],
     actions: NavPaneActions<Message>,
     menu: Option<NavPaneMenu>,
-    trigger: impl Fn(f32, f32) -> Element<'a, Message>,
+    trigger: impl Fn(iced::Size, bool) -> Element<'a, Message>,
     menus: NavPaneMenus<Message>,
     width: f32,
     height: f32,
@@ -449,9 +449,12 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
     let (first, last) = match menu {
         Some(menu) => {
             let face = nav_pane_face(MENU_LABEL, menu.icon, TabState::open(menu.open), plan);
-            let cell = iced::widget::stack![face, trigger(item_width, item_height)]
-                .width(Length::Fill)
-                .boxed();
+            let cell = iced::widget::stack![
+                face,
+                trigger(iced::Size::new(item_width, item_height), plan.vertical)
+            ]
+            .width(Length::Fill)
+            .boxed();
             let target = NavPaneTarget::Menu;
             let cell = with_item_menu(target, named(cell, MENU_LABEL, target, menu.open), menus);
             // Beside the strip: a list's row spans the pane, a row's cell

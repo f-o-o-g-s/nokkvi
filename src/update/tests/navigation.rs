@@ -2930,6 +2930,23 @@ mod nav_menu_button_and_harbour {
         }
     }
 
+    /// In a Navigation pane's list the Menu row is as wide as the pane: its
+    /// menu opens under the word, not at the row's far end.
+    #[tokio::test]
+    async fn a_navigation_lists_menu_opens_at_the_rows_left_edge() {
+        let renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let mut app = home_app();
+        app.open_menu = Some(OpenMenu::NavPaneMenu);
+        let size = iced::Size::new(870.0, 600.0);
+        let click =
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left));
+        // Just under the first row. A press outside the open menu is let go.
+        let on_menu =
+            |x| send_to_overlay(&renderer, app.navigation_pane(), size, &click, (x, 90.0)).captured;
+        assert!(on_menu(20.0) && !on_menu(840.0));
+    }
+
     #[test]
     fn hiding_harbour_closes_its_menu_and_leaves_the_app_menus() {
         let mut app = test_app();

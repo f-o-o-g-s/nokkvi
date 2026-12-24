@@ -788,7 +788,7 @@ impl Nokkvi {
 
     /// The navigation as a pane's panel: the bars' items laid out to fit
     /// the pane, measured where it is drawn (`widgets::nav_pane`).
-    fn navigation_pane(&self) -> Element<'_, Message> {
+    pub(crate) fn navigation_pane(&self) -> Element<'_, Message> {
         use crate::{
             app_message::OpenMenu,
             widgets::{
@@ -829,7 +829,7 @@ impl Nokkvi {
         let side = self.navigation_pane_side();
         iced::widget::responsive(move |size| {
             // The press target and the menu's anchor, over the item's face.
-            let trigger = move |width: f32, height: f32| -> Element<'_, Message> {
+            let trigger = move |face: iced::Size, in_list: bool| -> Element<'_, Message> {
                 HoverOverlay::new(
                     HamburgerMenu::new(
                         nav_pane_menu_message,
@@ -840,7 +840,8 @@ impl Nokkvi {
                     .close_to_tray(tray)
                     .private_mode(private)
                     .bare()
-                    .chassis(width, height),
+                    .hang_left(in_list)
+                    .chassis(face.width, face.height),
                 )
                 .border_radius(theme::ui_radius_sm())
                 .boxed()

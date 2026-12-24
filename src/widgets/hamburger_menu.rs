@@ -23,6 +23,7 @@ use crate::{
     theme,
     widgets::{
         app_logo,
+        checkbox_dropdown::MenuEdge,
         menu_constants::{
             MENU_HAMBURGER_WIDTH as MENU_WIDTH, MENU_ITEM_HEIGHT, MENU_PADDING,
             MENU_SEPARATOR_HEIGHT, MENU_SEPARATOR_ROW_HEIGHT, MENU_SEPARATOR_VPAD, MENU_SHADOW,
@@ -120,6 +121,8 @@ pub(crate) struct HamburgerMenu<Message> {
     player_bar_style: bool,
     /// Whether the button is one of a navigation bar's ([`Self::on_nav`]).
     on_nav: bool,
+    /// Which of the button's edges the menu lines up with.
+    hangs: MenuEdge,
 }
 
 impl<Message: Clone> HamburgerMenu<Message> {
@@ -141,7 +144,19 @@ impl<Message: Clone> HamburgerMenu<Message> {
             button_height: 28.0,
             player_bar_style: false,
             on_nav: false,
+            hangs: MenuEdge::Right,
         }
+    }
+
+    /// Hang the menu from the button's left edge: a list's row is as wide as
+    /// its pane, and its right end is far from the word that was clicked.
+    pub(crate) fn hang_left(mut self, left: bool) -> Self {
+        self.hangs = if left {
+            MenuEdge::Left
+        } else {
+            MenuEdge::Right
+        };
+        self
     }
 
     /// The button sits on a navigation bar and looks like one of its tabs:
@@ -355,7 +370,7 @@ impl<Message: Clone + 'static> Widget<Message, Theme, iced::Renderer> for Hambur
 
         let groups = menu_groups(self.close_to_tray);
         vec![overlay::Element::new(Box::new(MenuOverlay {
-            bounds: menu_bounds(trigger, window, groups),
+            bounds: menu_bounds(trigger, self.hangs, window, groups),
             groups,
             on_action: &self.on_action,
             on_open_change: &self.on_open_change,
@@ -491,11 +506,13 @@ const ABOVE_GAP: f32 = 4.0;
 /// button) it opens above the trigger instead: pushed up over the trigger, it
 /// would take the click meant to close it. Only a window too short for either
 /// side makes the two overlap.
-fn menu_bounds(trigger: Rectangle, window: Size, groups: Groups) -> Rectangle {
+fn menu_bounds(trigger: Rectangle, hangs: MenuEdge, window: Size, groups: Groups) -> Rectangle {
     let height = menu_height(groups);
-    let x = (trigger.x + trigger.width - MENU_WIDTH)
-        .min(window.width - MENU_WIDTH)
-        .max(0.0);
+    let x = match hangs {
+        MenuEdge::Left => trigger.x,
+        MenuEdge::Right => trigger.x + trigger.width - MENU_WIDTH,
+    };
+    let x = x.min(window.width - MENU_WIDTH).max(0.0);
     let below = trigger.y + trigger.height;
     let above = trigger.y - ABOVE_GAP - height;
     let y = if below + height <= window.height {
@@ -741,7 +758,7 @@ mod tests {
     #[test]
     fn a_trigger_at_the_bottom_opens_the_menu_above_itself() {
         for groups in [menu_groups(false), menu_groups(true)] {
-            let menu = menu_bounds(PLAYER_BAR_TRIGGER, WINDOW, groups);
+            let menu = menu_bounds(PLAYER_BAR_TRIGGER, MenuEdge::Right, WINDOW, groups);
             assert_eq!(menu.y + menu.height, PLAYER_BAR_TRIGGER.y - 4.0);
             assert_eq!(
                 menu.x + menu.width,
@@ -754,7 +771,7 @@ mod tests {
     #[test]
     fn a_trigger_at_the_top_drops_the_menu_below_itself() {
         for groups in [menu_groups(false), menu_groups(true)] {
-            let menu = menu_bounds(TOP_TRIGGER, WINDOW, groups);
+            let menu = menu_bounds(TOP_TRIGGER, MenuEdge::Right, WINDOW, groups);
             assert_eq!(menu.y, TOP_TRIGGER.y + TOP_TRIGGER.height);
             assert_eq!(menu.x, 0.0, "held inside the window's left edge");
         }
@@ -770,7 +787,7 @@ mod tests {
             y: window.height - 58.0,
             ..PLAYER_BAR_TRIGGER
         };
-        let menu = menu_bounds(trigger, window, groups);
+        let menu = menu_bounds(trigger, MenuEdge::Right, window, groups);
         assert!(menu.y >= 0.0 && menu.y + menu.height <= window.height);
     }
 
@@ -880,7 +897,7 @@ mod tests {
                 menu_height(groups)
             );
             assert_eq!(
-                menu_bounds(TOP_TRIGGER, WINDOW, groups).height,
+                menu_bounds(TOP_TRIGGER, MenuEdge::Right, WINDOW, groups).height,
                 menu_height(groups)
             );
         }
