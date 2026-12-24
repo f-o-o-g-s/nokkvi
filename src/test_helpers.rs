@@ -624,7 +624,7 @@ pub(crate) fn send_to_overlay<M>(
 }
 
 /// What a widget sent through the shell `update` hands it.
-fn answer<M>(update: impl FnOnce(&mut iced::advanced::Shell<'_, M>)) -> Pressed<M> {
+pub(crate) fn answer<M>(update: impl FnOnce(&mut iced::advanced::Shell<'_, M>)) -> Pressed<M> {
     use iced::advanced::{
         Shell,
         shell::{Bus, Waker},

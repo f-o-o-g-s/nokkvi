@@ -151,3 +151,77 @@ fn edit_set_fraction_auto_enters_edit_mode_like_edit_left() {
     let _ = page.update(SettingsMessage::EditSetFraction(0.25), &data);
     assert_eq!(page.editing_index, Some(idx));
 }
+
+/// A drag that jumps from the track onto the step button beside it ends at
+/// the maximum: the button lies in a layer of its own, and iced takes the
+/// pointer from what is under the layer it is over.
+#[tokio::test]
+async fn a_slider_dragged_onto_the_step_button_goes_to_its_end() {
+    use iced::{
+        Event, Point, Rectangle, Size,
+        advanced::{Layout, Widget as _, widget::Tree},
+        mouse::{self, Button, Cursor},
+    };
+
+    use crate::views::settings::rendering::{DetailRowState, render_detail_row};
+
+    /// The slider, by its size: nothing else in the row has it.
+    fn slider(tree: &Tree, origin: Point) -> Option<Rectangle> {
+        let here = origin + tree.translation;
+        if tree.size == Size::new(132.0, 22.0) && tree.children.is_empty() {
+            return Some(Rectangle::new(here, tree.size));
+        }
+        tree.children.iter().find_map(|child| slider(child, here))
+    }
+
+    let renderer = software_renderer().await;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = test_app();
+    app.current_view = crate::View::Settings;
+    app.settings_page.config_dirty = true;
+    app.refresh_settings_entries_if_dirty();
+    let item = app
+        .settings_page
+        .cached_entries
+        .iter()
+        .find_map(|entry| match entry {
+            SettingsEntry::Item(item) if item.value.is_incrementable() => Some(item),
+            _ => None,
+        })
+        .expect("a number row");
+    let state = DetailRowState {
+        is_focused: true,
+        is_editing: false,
+        is_capturing: false,
+        hex_input: "",
+        toggle_cursor: None,
+        conflict_text: None,
+        match_spans: None,
+    };
+    let size = Size::new(1000.0, 90.0);
+    let mut row = render_detail_row(item, 0, state);
+    let mut tree = mount(&renderer, &mut row, size);
+    let track = slider(&tree, Point::ORIGIN).expect("the slider");
+    let mut give = |event: mouse::Event, at: Point| {
+        let laid_out = Layout::new(tree.size);
+        answer(|shell| {
+            row.update(
+                &mut tree,
+                &Event::Mouse(event),
+                laid_out,
+                Cursor::Available(at),
+                &renderer,
+                shell,
+                &Rectangle::with_size(size),
+            );
+        })
+        .sent
+    };
+    let _ = give(mouse::Event::ButtonPressed(Button::Left), track.center());
+    let button = Point::new(track.x + track.width + 8.0 + 11.0, track.center_y());
+    let sent = give(mouse::Event::CursorMoved { position: button }, button);
+    assert!(
+        matches!(sent[..], [SettingsMessage::EditSetFraction(1.0)]),
+        "{sent:?}"
+    );
+}

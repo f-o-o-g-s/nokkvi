@@ -161,8 +161,11 @@ impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for SettingsSlider<'
             }
             Event::Mouse(mouse::Event::CursorMoved { .. })
             | Event::Touch(touch::Event::FingerMoved { .. }) => {
+                // A drag goes on over what lies above the row: iced lifts the
+                // cursor off everything under a layer it is over, and the
+                // step button beside the track is in one.
                 if state.drag.is_dragging()
-                    && let Some(Point { x, .. }) = cursor.position()
+                    && let Some(Point { x, .. }) = cursor.land().position()
                 {
                     let frac = Self::fraction_at(x, bounds);
                     // 0.0 threshold → publish every move (no throttle).
