@@ -4907,7 +4907,7 @@ fn a_navigation_pane_items_menu_is_its_own_and_not_a_bars() {
         position: iced::Point::new(30.0, 90.0),
     });
     assert_eq!(app.nav_pane_item_menu(), None);
-    assert!(app.nav_bar_view_data(1200.0).menu_button_menu.is_some());
+    assert!(app.nav_bar_view_data(1200.0).app_menu.right_click.is_some());
 }
 
 #[test]

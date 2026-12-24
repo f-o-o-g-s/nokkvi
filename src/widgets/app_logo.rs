@@ -14,8 +14,8 @@ use iced::{
 
 use crate::theme;
 
-/// The logo's handle, rebuilt when the active theme changes and only then: a
-/// new handle every frame would be rasterized anew every frame.
+/// The logo's handle, kept until the active theme changes: the button is drawn
+/// every frame, and each build rewrites the whole SVG in the theme's colours.
 pub(crate) fn handle() -> Handle {
     use std::cell::RefCell;
     thread_local! {
@@ -69,11 +69,12 @@ mod tests {
     #[test]
     fn a_theme_change_rebuilds_the_logo_and_nothing_else_does() {
         let _guard = theme::THEME_MODE_LOCK.lock();
+        let same_build = |a: &Handle, b: &Handle| std::ptr::eq(a.data(), b.data());
         let before = handle();
-        assert_eq!(handle().id(), before.id());
-        theme::reload_theme();
+        assert!(same_build(&handle(), &before));
         theme::bump_theme_generation();
         let after = handle();
-        assert_eq!(handle().id(), after.id());
+        assert!(!same_build(&after, &before));
+        assert!(same_build(&handle(), &after));
     }
 }

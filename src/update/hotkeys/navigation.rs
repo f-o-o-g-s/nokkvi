@@ -81,10 +81,7 @@ pub(crate) enum EditValueRoute {
 /// The bar may not draw it (a hidden tab): [`NavFocus::landing`] then picks
 /// the item the highlight starts on.
 fn nav_focus_for(view: View) -> NavFocus {
-    if view == View::Harbour {
-        return NavFocus::Harbour;
-    }
-    Option::<NavView>::from(view).map_or(NavFocus::Tab(NavView::Queue), NavFocus::Tab)
+    crate::app_view::nav_item_of(view).unwrap_or(NavFocus::Tab(NavView::Queue))
 }
 
 /// The signed second offset one Seek key press asks for.

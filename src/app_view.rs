@@ -72,21 +72,22 @@ impl From<View> for Option<widgets::NavView> {
     }
 }
 
-/// The navigation's item for `view`: its tab, or Harbour's.
-fn nav_item_of(view: View) -> Option<widgets::nav_bar::NavFocus> {
+/// The navigation's item for `view`: its tab, or Harbour's. Settings and the
+/// editor have none.
+pub(crate) fn nav_item_of(view: View) -> Option<widgets::nav_bar::NavFocus> {
     use widgets::nav_bar::NavFocus;
-    match view {
-        View::Harbour => Some(NavFocus::Harbour),
-        // A tab's view is its tab; Settings and the editor have none.
-        View::Albums
-        | View::Queue
-        | View::Songs
-        | View::Artists
-        | View::Genres
-        | View::Playlists
-        | View::Radios
-        | View::Settings
-        | View::PlaylistEditor => Option::<widgets::NavView>::from(view).map(NavFocus::Tab),
+    if view == View::Harbour {
+        return Some(NavFocus::Harbour);
+    }
+    Option::<widgets::NavView>::from(view).map(NavFocus::Tab)
+}
+
+impl From<widgets::nav_bar::NavFocus> for View {
+    fn from(item: widgets::nav_bar::NavFocus) -> Self {
+        match item {
+            widgets::nav_bar::NavFocus::Tab(tab) => tab.into(),
+            widgets::nav_bar::NavFocus::Harbour => Self::Harbour,
+        }
     }
 }
 
@@ -171,19 +172,6 @@ fn nav_tab_menu_state(
     }
 }
 
-/// Where the app menu button's right-click menu (Move to Other End) opened,
-/// while it is: both bars hand it to `nav_bar::menu_button_with_menu`.
-fn menu_button_menu_state(open_menu: &Option<crate::app_message::OpenMenu>) -> Option<iced::Point> {
-    use crate::app_message::{ContextMenuId, OpenMenu};
-    match open_menu {
-        Some(OpenMenu::Context {
-            id: ContextMenuId::NavMenuButton,
-            position,
-        }) => Some(*position),
-        _ => None,
-    }
-}
-
 /// The library picker's state, from `Nokkvi::library_filter_view_data()`: the
 /// trigger reads it on the top bar, the sidebar and the one toolbar that
 /// carries it, and the popover at the root.
@@ -208,8 +196,8 @@ pub(crate) struct LibraryFilterViewData {
 /// sent its entries in one, which nothing handled).
 pub(crate) fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
     match msg {
-        widgets::NavBarMessage::SwitchView(nav_view) => {
-            Message::Navigation(NavigationMessage::SwitchView(nav_view.into()))
+        widgets::NavBarMessage::Open(item) => {
+            Message::Navigation(NavigationMessage::SwitchView(item.into()))
         }
         widgets::NavBarMessage::MoveItem { item, to } => {
             Message::Navigation(NavigationMessage::MoveNavItem { item, to })
@@ -225,9 +213,6 @@ pub(crate) fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
         }
         widgets::NavBarMessage::SwitchToEditor => {
             Message::Navigation(NavigationMessage::SwitchView(View::PlaylistEditor))
-        }
-        widgets::NavBarMessage::SwitchToHarbour => {
-            Message::Navigation(NavigationMessage::SwitchView(View::Harbour))
         }
         widgets::NavBarMessage::ToggleLightMode => Message::ToggleLightMode,
         widgets::NavBarMessage::OpenSettings => {
@@ -3066,35 +3051,49 @@ impl Nokkvi {
     /// The sidebar's view data. `content_on_left` is whether the content it
     /// leads to is on its left (the pane layout docked it on a right edge).
     pub(crate) fn side_nav_view_data(&self, content_on_left: bool) -> widgets::SideNavBarData {
-        // Settings has no NavView counterpart; the sidebar treats it
-        // as Queue (`settings_open` flag below highlights it instead).
-        let side_nav_view: widgets::NavView =
-            Option::<widgets::NavView>::from(self.current_view).unwrap_or(widgets::NavView::Queue);
         let (library_count, active_library_count) = self.library_filter_counts();
         let nav_hidden = self.nav_hidden();
         widgets::SideNavBarData {
             content_on_left,
-            current_view: side_nav_view,
+            lit: self.lit_nav_item(None),
             items: self.nav_items(),
             show_library_picker: !nav_hidden.hides(widgets::nav_bar::NavItem::Libraries),
             menu_at_end: self.settings.nav_menu_at_end,
             tab_menu: nav_tab_menu_state(&self.open_menu),
-            menu_button_menu: menu_button_menu_state(&self.open_menu),
+            app_menu: self.app_menu_state(),
             nav_focus: self.nav_focus,
             settings_open: self.current_view == View::Settings,
             editor_session_active: self.playlist_editor.is_some(),
             editor_active: matches!(self.current_view, View::PlaylistEditor),
-            harbour_active: matches!(self.current_view, View::Harbour) && self.keyboard_has_list(),
-            no_view_shown: !self.keyboard_has_list(),
             library_count,
             active_library_count,
             library_selector_open: library_selector_bounds(&self.open_menu).is_some(),
-            hamburger_open: matches!(
-                self.open_menu,
-                Some(crate::app_message::OpenMenu::Hamburger)
-            ),
-            is_light_mode: crate::theme::is_light_mode(),
-            show_close_to_tray: self.settings.show_tray_icon,
+        }
+    }
+
+    /// The item the navigation lights as the current one: the keyboard's
+    /// view's while it is drawn, or on a line that belongs to a list (One
+    /// Strip) that list's (`line`). Every bar and the Navigation pane read
+    /// this one rule.
+    pub(crate) fn lit_nav_item(&self, line: Option<View>) -> Option<widgets::nav_bar::NavFocus> {
+        line.or_else(|| self.keyboard_has_list().then_some(self.current_view))
+            .and_then(nav_item_of)
+    }
+
+    /// What the app menu's button on a bar is drawn from.
+    fn app_menu_state(&self) -> widgets::nav_bar::AppMenuState {
+        use crate::app_message::{ContextMenuId, OpenMenu};
+        widgets::nav_bar::AppMenuState {
+            open: matches!(self.open_menu, Some(OpenMenu::Hamburger)),
+            right_click: match &self.open_menu {
+                Some(OpenMenu::Context {
+                    id: ContextMenuId::NavMenuButton,
+                    position,
+                }) => Some(*position),
+                _ => None,
+            },
+            light_mode: crate::theme::is_light_mode(),
+            close_to_tray: self.settings.show_tray_icon,
             private_mode: self.private_mode.is_on(),
         }
     }
@@ -3200,11 +3199,6 @@ impl Nokkvi {
         effective_width: f32,
         line: NavLine,
     ) -> widgets::NavBarViewData {
-        // Convert app::View to widgets::NavView for the component. Settings
-        // is not a nav-bar column — fall back to Queue (ignored when
-        // `settings_open` is set, which highlights the settings icon instead).
-        let settings_open = matches!(self.current_view, View::Settings);
-        //
         // On a line shared with a list's toolbar the lit tab is that list's,
         // so it names the tools beside it; the view the keys act on in
         // another pane is marked apart.
@@ -3212,13 +3206,10 @@ impl Nokkvi {
             NavLine::Shared(view) => Some(view),
             NavLine::Held | NavLine::TwoStrips => None,
         };
-        let shown = shared.unwrap_or(self.current_view);
-        let current_nav_view: widgets::NavView =
-            Option::<widgets::NavView>::from(shown).unwrap_or(widgets::NavView::Queue);
-        let keys_elsewhere =
-            (shared.is_some() && shown != self.current_view && self.keyboard_has_list())
-                .then(|| nav_item_of(self.current_view))
-                .flatten();
+        let keys_on = nav_item_of(self.current_view);
+        let keys_elsewhere = keys_on.filter(|_| {
+            shared.is_some_and(|view| view != self.current_view) && self.keyboard_has_list()
+        });
 
         // Create NavBarViewData with current playback state or radio overrides
         let song = !line.is_line();
@@ -3255,25 +3246,22 @@ impl Nokkvi {
         let (strip_context_open, strip_context_position) = strip_context_state(&self.open_menu);
 
         widgets::NavBarViewData {
-            current_view: current_nav_view,
+            lit: self.lit_nav_item(shared),
             items: shape.items,
             show_library_picker: shape.show_library_picker,
             menu_at_end: shape.menu_at_end,
             tab_menu: nav_tab_menu_state(&self.open_menu),
-            menu_button_menu: menu_button_menu_state(&self.open_menu),
+            app_menu: self.app_menu_state(),
             nav_focus: self.nav_focus,
             at_bottom: shape.at_bottom,
             editor_session_active: self.playlist_editor.is_some(),
             editor_active: matches!(self.current_view, View::PlaylistEditor),
-            harbour_active: matches!(shown, View::Harbour)
-                && (shared.is_some() || self.keyboard_has_list()),
             keys_elsewhere,
             view_button,
             views_menu_at,
             // The strings are built for an open menu only.
             view_keys: views_menu_at.map_or_else(Vec::new, |_| self.view_menu_keys()),
-            keys_on: nav_item_of(self.current_view),
-            no_view_shown: shared.is_none() && !self.keyboard_has_list(),
+            keys_on,
             search_in_use: shared.is_some_and(|view| self.search_in_use(view)),
             track_title,
             track_artist,
@@ -3289,10 +3277,7 @@ impl Nokkvi {
             bit_perfect_holder: self.playback.bit_perfect_holder.clone().filter(|_| song),
             bitrate_kbps: self.playback.bitrate,
             window_width: effective_width,
-            is_light_mode: crate::theme::is_light_mode(),
-            show_close_to_tray: self.settings.show_tray_icon,
-            private_mode: self.private_mode.is_on(),
-            settings_open,
+            settings_open: self.current_view == View::Settings,
             local_music_path: if song {
                 self.settings.local_music_path.clone()
             } else {
@@ -3303,10 +3288,6 @@ impl Nokkvi {
             radio_url,
             icy_artist,
             icy_title,
-            hamburger_open: matches!(
-                self.open_menu,
-                Some(crate::app_message::OpenMenu::Hamburger)
-            ),
             strip_context_open,
             strip_context_position,
             library_count: shape.library_count,
@@ -3827,7 +3808,9 @@ mod tests {
     /// view switch, mirroring the contextual editor pill's `SwitchToEditor`.
     #[test]
     fn nav_bar_switch_to_harbour_maps_to_harbour_view() {
-        let msg = map_nav_bar_message(widgets::NavBarMessage::SwitchToHarbour);
+        let msg = map_nav_bar_message(widgets::NavBarMessage::Open(
+            widgets::nav_bar::NavFocus::Harbour,
+        ));
         assert!(matches!(
             msg,
             Message::Navigation(NavigationMessage::SwitchView(View::Harbour))

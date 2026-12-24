@@ -462,9 +462,9 @@ mod nav_hidden_items {
         badge(&mut app, NavItem::Tab(NavView::Genres), false);
         let _ = app.handle_switch_view(View::Genres);
         assert_eq!(app.current_view, View::Genres);
-        // The bar's current view names a tab it does not draw.
+        // The bar's lit item is one it does not draw.
         let data = app.nav_bar_view_data(1200.0);
-        assert_eq!(data.current_view, NavView::Genres);
+        assert_eq!(data.lit, Some(NavFocus::Tab(NavView::Genres)));
         assert!(!data.items.contains(&NavFocus::Tab(NavView::Genres)));
     }
 
@@ -2828,20 +2828,20 @@ mod nav_menu_button_and_harbour {
     #[test]
     fn an_open_right_click_menu_reaches_both_bars() {
         let mut app = test_app();
-        assert_eq!(app.nav_bar_view_data(1200.0).menu_button_menu, None);
+        assert_eq!(app.nav_bar_view_data(1200.0).app_menu.right_click, None);
 
         let at = Point::new(12.0, 8.0);
         app.open_menu = Some(menu_of(ContextMenuId::NavMenuButton));
-        assert_eq!(app.nav_bar_view_data(1200.0).menu_button_menu, Some(at));
-        assert_eq!(app.side_nav_view_data(false).menu_button_menu, Some(at));
+        assert_eq!(app.nav_bar_view_data(1200.0).app_menu.right_click, Some(at));
+        assert_eq!(app.side_nav_view_data(false).app_menu.right_click, Some(at));
         app.open_menu = Some(menu_of(ContextMenuId::NavTab(NavFocus::Harbour)));
         let harbour = Some((NavFocus::Harbour, at));
         assert_eq!(app.nav_bar_view_data(1200.0).tab_menu, harbour);
         assert_eq!(app.side_nav_view_data(false).tab_menu, harbour);
-        assert_eq!(app.nav_bar_view_data(1200.0).menu_button_menu, None);
+        assert_eq!(app.nav_bar_view_data(1200.0).app_menu.right_click, None);
         // The app menu itself is not its button's right-click menu.
         app.open_menu = Some(OpenMenu::Hamburger);
-        assert_eq!(app.nav_bar_view_data(1200.0).menu_button_menu, None);
+        assert_eq!(app.nav_bar_view_data(1200.0).app_menu.right_click, None);
     }
 
     #[test]

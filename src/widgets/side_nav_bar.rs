@@ -24,7 +24,7 @@ use iced::{
 use nokkvi_data::types::player_settings::NavDisplayMode;
 
 use super::{
-    nav_bar::{NavBarMessage, NavFocus, NavView, ShownItems, colored_icon},
+    nav_bar::{NavBarMessage, NavFocus, ShownItems, colored_icon},
     nav_tab::{TabPlace, TabState, tab_face, tab_look},
     text_measure::{TextFace, text_width},
 };
@@ -110,7 +110,10 @@ pub(crate) struct SideNavBarData {
     /// layout docked it on a right edge): the 1 px edge rule is drawn on
     /// that side.
     pub content_on_left: bool,
-    pub current_view: NavView,
+    /// The item lit as the current one (`Nokkvi::lit_nav_item`); `None` under
+    /// Settings and the editor, whose own cells say so, and while no pane
+    /// shows the keyboard's view.
+    pub lit: Option<NavFocus>,
     /// The tabs and Harbour, in order (`nav_tab_order` less the hidden ones);
     /// dragging one changes the order.
     pub items: ShownItems,
@@ -120,9 +123,7 @@ pub(crate) struct SideNavBarData {
     /// Whether the app menu button sits at the sidebar's bottom
     /// (`nav_menu_at_end`), in place of its top.
     pub menu_at_end: bool,
-    /// Where the app menu button's right-click menu (Move to Other End) is
-    /// open.
-    pub menu_button_menu: Option<iced::Point>,
+    pub app_menu: super::nav_bar::AppMenuState,
     /// The item whose right-click menu (hide it) is open, and where.
     pub tab_menu: Option<(NavFocus, iced::Point)>,
     /// The keyboard-highlighted item (Focus Navigation), drawn as an inverted
@@ -133,13 +134,6 @@ pub(crate) struct SideNavBarData {
     pub editor_session_active: bool,
     /// The editor view is the current destination — highlight that cell.
     pub editor_active: bool,
-    /// Harbour is the current destination (`current_view` falls back to
-    /// `Queue` for it).
-    pub harbour_active: bool,
-    /// Whether no nav item is the current one: the pane layout is up and no
-    /// pane shows the view the keyboard is on (a layout without a main
-    /// pane), so no tab is lit.
-    pub no_view_shown: bool,
     /// Total libraries known to the client. `<= 1` hides the footer
     /// library trigger entirely (same suppression rule as the top-nav
     /// variant — see `libraries_imp_plan.md` §2).
@@ -148,12 +142,6 @@ pub(crate) struct SideNavBarData {
     pub active_library_count: usize,
     /// Whether the library-filter popover is currently open.
     pub library_selector_open: bool,
-    pub hamburger_open: bool,
-    pub is_light_mode: bool,
-    /// Whether the hamburger lists Close to Tray (the tray icon is on).
-    pub show_close_to_tray: bool,
-    /// Whether private mode is on (the app menu shows it).
-    pub private_mode: bool,
 }
 
 /// Canvas program that draws the side-nav tab's rotated label.
@@ -261,10 +249,6 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     let content_on_left = data.content_on_left;
     let settings_open = data.settings_open;
     let editor_active = data.editor_active;
-    // See the top-nav note: suppress the (fallback-Queue) tab highlight while
-    // Harbour is the active destination — its own cell carries it.
-    let harbour_active = data.harbour_active;
-    let current = data.current_view;
     let is_rounded = theme::is_rounded_mode();
 
     let nav_focus = data.nav_focus;
@@ -401,23 +385,9 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     // `ui_radius_pill()` returns `0.0.into()` in flat mode.
     let cluster_radius = theme::ui_radius_pill();
 
-    let hamburger_inner: Element<'static, NavBarMessage> = super::hover_overlay::HoverOverlay::new(
-        crate::widgets::hamburger_menu::HamburgerMenu::new(
-            NavBarMessage::from_menu_action,
-            |open| {
-                NavBarMessage::SetOpenMenu(open.then_some(crate::app_message::OpenMenu::Hamburger))
-            },
-            data.hamburger_open,
-            data.is_light_mode,
-        )
-        .close_to_tray(data.show_close_to_tray)
-        .private_mode(data.private_mode)
-        .on_nav()
-        .chassis(cluster_cell_width, cluster_cell_height),
-    )
-    .border_radius(cluster_radius)
-    .boxed();
-    let hamburger: Element<'static, NavBarMessage> = container(hamburger_inner)
+    let menu_cell = iced::Size::new(cluster_cell_width, cluster_cell_height);
+    let hamburger = super::nav_bar::app_menu_button(data.app_menu, menu_cell, place);
+    let hamburger: Element<'static, NavBarMessage> = container(hamburger)
         .width(Length::Fixed(nav_width))
         .center_x(Length::Fixed(nav_width))
         .boxed();
@@ -491,10 +461,6 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     // evenly.
     // The app menu sits at one end of the sidebar: it leads the cluster at the
     // top, or stands after the tabs, which push it to the bottom.
-    let menu_open = data.hamburger_open || data.menu_button_menu.is_some();
-    let hamburger =
-        super::menu_chrome::tooltip_unless_open(hamburger, "Menu", place.tip(), menu_open);
-    let hamburger = super::nav_bar::menu_button_with_menu(hamburger, data.menu_button_menu);
     let (start_menu, end_menu) = if data.menu_at_end {
         (None, Some(hamburger))
     } else {
@@ -542,18 +508,6 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
         .width(Length::Fixed(nav_width))
         .height(strip_height);
     for &item in data.items.iter() {
-        // No regular tab is active while editing — the editor cell carries the
-        // active state (current_view falls back to Queue for the editor view).
-        let is_active = match item {
-            NavFocus::Tab(view) => {
-                !settings_open
-                    && !editor_active
-                    && !harbour_active
-                    && !data.no_view_shown
-                    && current == view
-            }
-            NavFocus::Harbour => harbour_active,
-        };
         // Beside the sideways words Harbour is its icon alone, in a cell as
         // tall as the app menu's; under Icons Only it is a cell like theirs.
         let (display, height) = if item == NavFocus::Harbour && display != NavDisplayMode::IconsOnly
@@ -568,7 +522,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
         let tab = nav_tab(
             item.tab(),
             display,
-            is_active,
+            data.lit == Some(item),
             nav_focus == Some(item),
             super::nav_bar::tab_menu_open(item, data.tab_menu),
             None,

@@ -234,44 +234,41 @@ impl NavTabOrder {
     /// ([`Self::items`]: what a `DragStrip` index counts). The shown tabs take
     /// their new order in the places shown tabs hold ([`Self::shown_places`]);
     /// every hidden tab keeps its own place, and showing it again puts it back
-    /// where it was. Harbour lands before every tab when it is first and after
-    /// them all when it is last, and otherwise right after the tab it is
-    /// behind. A hidden item, an index past the items or a drop in place
-    /// changes nothing.
-    pub(crate) fn moved_item(self, item: NavFocus, to: usize, hidden: &NavHidden) -> Self {
+    /// where it was. Harbour dropped first lands before every tab, last after
+    /// them all, and otherwise right behind the tab before it; a tab dragged
+    /// past it moves it no further than that takes, so the hidden tabs beside
+    /// it stay on their side. A hidden item, an index past the items or a drop
+    /// in place changes nothing.
+    pub(crate) fn moved_item(mut self, item: NavFocus, to: usize, hidden: &NavHidden) -> Self {
         let mut shown = self.items(hidden).to_vec();
-        if to >= shown.len() || !shown.contains(&item) {
+        let Some(from) = shown.iter().position(|i| *i == item) else {
+            return self;
+        };
+        if to == from || to >= shown.len() {
             return self;
         }
-        shown.retain(|i| *i != item);
+        shown.remove(from);
         shown.insert(to, item);
-        let tabs: Vec<NavView> = shown
-            .iter()
-            .filter_map(|item| match item {
-                NavFocus::Tab(view) => Some(*view),
-                NavFocus::Harbour => None,
-            })
-            .collect();
-        let mut order = self.with_shown_tabs(&tabs, hidden);
-        let place_of = |view: NavView| order.tabs.iter().position(|v| *v == view);
-        order.harbour = match shown.iter().position(|i| *i == NavFocus::Harbour) {
-            // Hidden: it keeps its place.
-            None => order.harbour,
-            Some(0) => 0,
-            Some(at) if at + 1 == shown.len() => order.tabs.len(),
-            Some(at) => match shown[at - 1] {
-                NavFocus::Tab(before) => place_of(before).map_or(order.harbour, |place| place + 1),
-                NavFocus::Harbour => order.harbour,
-            },
-        };
-        order
-    }
 
-    /// This order with the tabs that show put in the order `shown` lists
-    /// them, in the places shown tabs hold.
-    fn with_shown_tabs(mut self, shown: &[NavView], hidden: &NavHidden) -> Self {
-        for (place, view) in self.shown_places(hidden).into_iter().zip(shown) {
-            self.tabs[place] = *view;
+        let places = self.shown_places(hidden);
+        let tabs = shown.iter().filter_map(|item| match item {
+            NavFocus::Tab(view) => Some(*view),
+            NavFocus::Harbour => None,
+        });
+        for (place, view) in places.iter().zip(tabs) {
+            self.tabs[*place] = view;
+        }
+        // How many shown tabs come before Harbour; hidden, it keeps its place.
+        if let Some(before) = shown.iter().position(|i| *i == NavFocus::Harbour) {
+            let behind = before.checked_sub(1).map_or(0, |last| places[last] + 1);
+            let ahead = places.get(before).copied().unwrap_or(self.tabs.len());
+            self.harbour = if item != NavFocus::Harbour {
+                self.harbour.clamp(behind, ahead)
+            } else if before == places.len() {
+                ahead
+            } else {
+                behind
+            };
         }
         self
     }
@@ -329,7 +326,7 @@ impl NavItem {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Tab(view) => view.tab().0,
-            Self::Harbour => "Harbour",
+            Self::Harbour => HARBOUR_TAB.0,
             Self::Libraries => "Library Picker",
         }
     }
@@ -462,8 +459,9 @@ impl std::ops::Deref for ShownItems {
 
 /// An item of the navigation with a place in its order: a tab, or Harbour.
 ///
-/// Also the nav item the keyboard highlights (`Nokkvi.nav_focus`): how a TV remote,
-/// which has arrows and OK but no pointer or number keys, reaches the views.
+/// Also the nav item the keyboard highlights (`Nokkvi.nav_focus`): how a TV
+/// remote, which has arrows and OK but no pointer or number keys, reaches the
+/// views.
 /// Focus Navigation (a remote's Menu) puts it on the current view's item; the
 /// arrows walk [`ShownItems`], the on-screen order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -486,14 +484,6 @@ impl NavFocus {
         match self {
             Self::Tab(view) => view.tab(),
             Self::Harbour => HARBOUR_TAB,
-        }
-    }
-
-    /// What a click on it sends.
-    pub(crate) const fn open_message(self) -> NavBarMessage {
-        match self {
-            Self::Tab(view) => NavBarMessage::SwitchView(view),
-            Self::Harbour => NavBarMessage::SwitchToHarbour,
         }
     }
 
@@ -535,10 +525,29 @@ impl NavFocus {
     }
 }
 
+/// What the app menu's button on a bar is drawn from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct AppMenuState {
+    /// Whether its menu is open (controlled state).
+    pub open: bool,
+    /// Where its right-click menu (Move to Other End) is open.
+    pub right_click: Option<iced::Point>,
+    /// The light mode in force (the menu's toggle names the other one).
+    pub light_mode: bool,
+    /// Whether the menu lists Close to Tray (the tray icon is on).
+    pub close_to_tray: bool,
+    /// Whether private mode is on (the button wears its hat).
+    pub private_mode: bool,
+}
+
 /// Pure view data passed from root for nav bar rendering
 #[derive(Debug, Clone)]
 pub(crate) struct NavBarViewData {
-    pub current_view: NavView,
+    /// The item of the view the bar belongs to, lit as the current one: the
+    /// keyboard's, or on One Strip's line its list's (`Nokkvi::lit_nav_item`).
+    /// `None` under Settings and the editor, whose own cells say so, and while
+    /// no pane shows the keyboard's view.
+    pub lit: Option<NavFocus>,
     /// The tabs and Harbour, in order (`nav_tab_order` less the hidden ones);
     /// dragging one changes the order.
     pub items: ShownItems,
@@ -548,9 +557,7 @@ pub(crate) struct NavBarViewData {
     /// Whether the app menu button sits at the bar's right end, after
     /// everything else (`nav_menu_at_end`), in place of its left end.
     pub menu_at_end: bool,
-    /// Where the app menu button's right-click menu (Move to Other End) is
-    /// open.
-    pub menu_button_menu: Option<iced::Point>,
+    pub app_menu: AppMenuState,
     /// The item whose right-click menu (hide it) is open, and where.
     pub tab_menu: Option<(NavFocus, iced::Point)>,
     /// The keyboard-highlighted item (Focus Navigation), drawn as an inverted
@@ -562,16 +569,11 @@ pub(crate) struct NavBarViewData {
     /// A playlist-edit session is active — render the contextual "Editing"
     /// pill so the editor view is reachable without disturbing the Queue tab.
     pub editor_session_active: bool,
-    /// The editor view is the current destination — highlight the pill (and
-    /// suppress the regular tabs' active state, since `current_view` falls back
-    /// to `Queue` for the tab-less editor view).
+    /// The editor view is the current destination — highlight the pill.
     pub editor_active: bool,
-    /// Harbour is the current destination (`current_view` falls back to
-    /// `Queue` for it).
-    pub harbour_active: bool,
     /// The item of the view the keys act on, while the bar is a line that
-    /// belongs to another pane's list (One Strip), which is then
-    /// `current_view` ([`TabState::KeysElsewhere`]).
+    /// belongs to another pane's list (One Strip), which is then the
+    /// [`Self::lit`] one ([`TabState::KeysElsewhere`]).
     pub keys_elsewhere: Option<NavFocus>,
     /// Whether the bar is One Strip's line with one view button and a menu in
     /// place of the tabs (Single View Button).
@@ -583,10 +585,6 @@ pub(crate) struct NavBarViewData {
     pub view_keys: Vec<(NavFocus, String)>,
     /// The item of the view the keys act on, on screen or not.
     pub keys_on: Option<NavFocus>,
-    /// Whether no nav item is the current one: the pane layout is up and no
-    /// pane shows the view the keyboard is on (a layout without a main
-    /// pane), so no tab is lit.
-    pub no_view_shown: bool,
     /// Whether the search of the toolbar on the line is in use (it holds a
     /// query or the keyboard): it takes the name slot's room (One Strip).
     pub search_in_use: bool,
@@ -607,12 +605,6 @@ pub(crate) struct NavBarViewData {
     pub bitrate_kbps: u32,
     /// Current window width for responsive breakpoints
     pub window_width: f32,
-    /// Current light mode state (for hamburger menu toggle label)
-    pub is_light_mode: bool,
-    /// Whether the hamburger lists Close to Tray (the tray icon is on).
-    pub show_close_to_tray: bool,
-    /// Whether private mode is on (the app menu shows it).
-    pub private_mode: bool,
     /// Whether the settings view is currently open (disables nav tab highlighting)
     pub settings_open: bool,
     /// Local music path for "Show in File Manager" (empty = not configured)
@@ -623,8 +615,6 @@ pub(crate) struct NavBarViewData {
     pub radio_url: Option<String>,
     pub icy_artist: Option<String>,
     pub icy_title: Option<String>,
-    /// Whether the hamburger menu is currently open (controlled state).
-    pub hamburger_open: bool,
     /// Whether the now-playing strip's right-click context menu is open
     /// (controlled state).
     pub strip_context_open: bool,
@@ -647,7 +637,8 @@ pub(crate) struct NavBarViewData {
 /// Messages emitted by nav bar interactions
 #[derive(Debug, Clone)]
 pub(crate) enum NavBarMessage {
-    SwitchView(NavView),
+    /// Open an item's view: a tab's, or Harbour.
+    Open(NavFocus),
     /// A tab or Harbour was dragged to index `to` among the items drawn
     /// (`DragStrip`); bubbled to root, which persists the order.
     MoveItem {
@@ -663,9 +654,6 @@ pub(crate) enum NavBarMessage {
     /// Navigate to the contextual playlist-editor view (the "Editing" pill).
     /// Carries no `NavView` — the editor has no permanent tab.
     SwitchToEditor,
-    /// Navigate to the Harbour home view. Carries no `NavView` — Harbour is
-    /// not a `NAV_TABS` tab.
-    SwitchToHarbour,
     ToggleLightMode,
     OpenSettings,
     /// The Settings tab, shown while Settings is open: back to the view
@@ -1067,20 +1055,6 @@ fn with_nav_menu(
     .boxed()
 }
 
-/// The app menu's button under its right-click menu (both bars). `open` is
-/// where that menu is up.
-pub(crate) fn menu_button_with_menu(
-    button: Element<'static, NavBarMessage>,
-    open: Option<iced::Point>,
-) -> Element<'static, NavBarMessage> {
-    with_nav_menu(
-        button,
-        NavMenuEntry::for_menu_button(),
-        crate::app_message::ContextMenuId::NavMenuButton,
-        open,
-    )
-}
-
 impl NavBarMessage {
     /// What an entry of the application menu sends: the menu is the same
     /// wherever its button sits (a bar, a Navigation pane).
@@ -1105,7 +1079,7 @@ pub(crate) fn tab_strip(
 ) -> super::drag_strip::DragStrip<'static, NavFocus, NavBarMessage> {
     super::drag_strip::DragStrip::new(
         axis,
-        NavFocus::open_message,
+        NavBarMessage::Open,
         |item, to| NavBarMessage::MoveItem { item, to },
         NavBarMessage::TabDragCancelled,
     )
@@ -1276,8 +1250,8 @@ fn tab_cell(
     }
 }
 
-/// `lane` with the tabs and Harbour after what it holds, then the Settings indicator and
-/// the editor's cell while they show.
+/// `lane` with the tabs and Harbour after what it holds, then the Settings
+/// indicator and the editor's cell while they show.
 fn with_tabs(
     mut lane: iced::widget::Row<Element<'static, NavBarMessage>>,
     data: &NavBarViewData,
@@ -1362,32 +1336,35 @@ const SETTINGS_TAB: (&str, &str) = ("Settings", "assets/icons/settings.svg");
 const EDITING_TAB: (&str, &str) = ("Editing", "assets/icons/pencil.svg");
 
 /// The application menu's button (the longship) under its right-click menu,
-/// `cell` in size.
-fn app_menu_button(
-    data: &NavBarViewData,
+/// `cell` in size, on both bars.
+pub(crate) fn app_menu_button(
+    state: AppMenuState,
     cell: iced::Size,
     place: TabPlace,
 ) -> Element<'static, NavBarMessage> {
-    let hamburger = super::hover_overlay::HoverOverlay::new(
+    let button = super::hover_overlay::HoverOverlay::new(
         HamburgerMenu::new(
             NavBarMessage::from_menu_action,
             |open| {
                 NavBarMessage::SetOpenMenu(open.then_some(crate::app_message::OpenMenu::Hamburger))
             },
-            data.hamburger_open,
-            data.is_light_mode,
+            state.open,
+            state.light_mode,
         )
-        .close_to_tray(data.show_close_to_tray)
-        .private_mode(data.private_mode)
+        .close_to_tray(state.close_to_tray)
+        .private_mode(state.private_mode)
         .on_nav()
         .chassis(cell.width, cell.height),
     )
     .border_radius(theme::ui_radius_pill())
     .boxed();
-    let menu_open = data.hamburger_open || data.menu_button_menu.is_some();
-    let hamburger =
-        super::menu_chrome::tooltip_unless_open(hamburger, "Menu", place.tip(), menu_open);
-    menu_button_with_menu(hamburger, data.menu_button_menu)
+    let menu_open = state.open || state.right_click.is_some();
+    with_nav_menu(
+        super::menu_chrome::tooltip_unless_open(button, "Menu", place.tip(), menu_open),
+        NavMenuEntry::for_menu_button(),
+        crate::app_message::ContextMenuId::NavMenuButton,
+        state.right_click,
+    )
 }
 
 /// The library-filter trigger, `height` tall (its popover is the root's:
@@ -1428,26 +1405,10 @@ fn library_trigger(data: &NavBarViewData, height: f32) -> Element<'static, NavBa
 }
 
 impl NavBarViewData {
-    /// Whether `item` is the current one. No tab is under Settings, the editor
-    /// or Harbour (`current_view` falls back to `Queue` for a view that has
-    /// none): their own cells say so.
-    fn is_current(&self, item: NavFocus) -> bool {
-        match item {
-            NavFocus::Tab(view) => {
-                !self.settings_open
-                    && !self.editor_active
-                    && !self.harbour_active
-                    && !self.no_view_shown
-                    && self.current_view == view
-            }
-            NavFocus::Harbour => self.harbour_active,
-        }
-    }
-
     /// How `item`'s cell is drawn.
     fn item_state(&self, item: NavFocus) -> TabState {
         if self.nav_focus == Some(item) {
-            TabState::new(self.is_current(item), true)
+            TabState::new(self.lit == Some(item), true)
         } else {
             self.row_state(item)
         }
@@ -1456,7 +1417,7 @@ impl NavBarViewData {
     /// How `item` is marked where the keyboard highlight does not go: the row
     /// of the view button's menu.
     fn row_state(&self, item: NavFocus) -> TabState {
-        let current = self.is_current(item);
+        let current = self.lit == Some(item);
         if self.keys_elsewhere == Some(item) && !current {
             TabState::KeysElsewhere
         } else {
@@ -1719,15 +1680,13 @@ impl NavBarViewData {
             ViewButtonFace::named(SETTINGS_TAB, TabState::Current)
         } else if self.editor_active {
             ViewButtonFace::named(EDITING_TAB, TabState::Current)
-        } else if self.harbour_active {
-            ViewButtonFace::of(NavFocus::Harbour, TabState::Current)
-        } else if self.no_view_shown {
+        } else if let Some(item) = self.lit {
+            ViewButtonFace::of(item, TabState::Current)
+        } else {
             // Nothing on screen is the current view: the one the keys are on,
             // unmarked.
-            let on = self.keys_on.unwrap_or(NavFocus::Tab(self.current_view));
+            let on = self.keys_on.unwrap_or(NavFocus::Tab(NavView::Queue));
             ViewButtonFace::of(on, TabState::Idle)
-        } else {
-            ViewButtonFace::of(NavFocus::Tab(self.current_view), TabState::Current)
         }
     }
 
@@ -1739,7 +1698,7 @@ impl NavBarViewData {
 
     /// The rows of the view button's menu: the way out of Settings while it
     /// is open, the shown tabs and Harbour in their order, and the playlist
-    /// editor during an edit. Each sends what its cell on the line of tabs sends.
+    /// editor during an edit. Each sends what its cell on the line sends.
     fn view_rows(&self) -> Vec<ViewRow<NavBarMessage>> {
         let close = self.settings_open.then_some(ViewRow {
             message: NavBarMessage::CloseSettings,
@@ -1751,7 +1710,7 @@ impl NavBarViewData {
         let items = self.items.iter().map(|&item| {
             let (label, icon) = item.tab();
             ViewRow {
-                message: item.open_message(),
+                message: NavBarMessage::Open(item),
                 icon,
                 label,
                 hotkey: self
@@ -1932,12 +1891,8 @@ impl NavBarViewData {
             SETTINGS_TAB.0
         } else if self.editor_active {
             EDITING_TAB.0
-        } else if self.harbour_active {
-            NavItem::Harbour.label()
-        } else if self.no_view_shown {
-            ""
         } else {
-            self.current_view.tab().0
+            self.lit.map_or("", |item| item.tab().0)
         }
     }
 }
@@ -2080,7 +2035,7 @@ impl NavLineParts {
         // The library picker is one of the tools here, in their sizes.
         let room = ToolbarRoom::line(0.0, cell);
 
-        let menu = app_menu_button(data, iced::Size::new(cell, cell), cells.place);
+        let menu = app_menu_button(data.app_menu, iced::Size::new(cell, cell), cells.place);
         let (start_menu, end_menu) = if data.menu_at_end {
             (None, Some(menu))
         } else {
@@ -2161,8 +2116,8 @@ struct LineWidths {
 }
 
 /// The widths of both [`NavLineParts`] but the name slot, the picker drawn or
-/// not (`library`), from the same numbers they are built with (a test lays them out and
-/// compares). With no `now` they are what the form is planned by: no
+/// not (`library`), from the same numbers they are built with (a test lays them
+/// out and compares). With no `now` they are what the form is planned by: no
 /// Settings or Editing cell, and the library picker at its widest.
 fn nav_line_widths(
     shape: &LineShape,
@@ -2339,7 +2294,7 @@ pub(crate) fn nav_bar(data: NavBarViewData) -> Element<'static, NavBarMessage> {
         theme::nav_bar_height() - 1.0
     };
     let hamburger = app_menu_button(
-        &data,
+        data.app_menu,
         iced::Size::new(NAV_PILL_HEIGHT, cluster_pill_h),
         place,
     );
@@ -3049,8 +3004,9 @@ mod nav_items {
         assert_eq!(middle.views(), &NavView::ALL);
     }
 
-    /// Every drop, under every way of hiding the items: the navigation shows the dragged item at the index it was dropped on with the others
-    /// in their order, no hidden tab moves, and the order still holds every
+    /// Every drop, under every way of hiding the items: the navigation shows
+    /// the dragged item at the index it was dropped on with the others in their
+    /// order, no hidden tab moves, and the order still holds every
     /// tab once.
     #[test]
     fn every_drop_lands_where_the_navigation_shows_it() {
@@ -3088,6 +3044,44 @@ mod nav_items {
                 }
             }
         }
+    }
+
+    /// A tab dragged on its own side of Harbour leaves Harbour's saved place
+    /// alone, hidden tabs beside it included: shown again, they are on the side
+    /// of Harbour they were on.
+    #[test]
+    fn a_tab_dragged_beside_harbour_leaves_it_among_the_hidden_tabs() {
+        let none = NavHidden::default();
+        let before = |order: &NavTabOrder, hidden: &NavHidden| {
+            let items = order.items(hidden).to_vec();
+            items.iter().take_while(|item| **item != H).count()
+        };
+        for place in 0..=7 {
+            let order = NavTabOrder::default().moved_item(H, place, &none);
+            for mask in 0u16..128 {
+                let mut hidden = NavHidden::default();
+                for (bit, view) in NavView::ALL.into_iter().enumerate() {
+                    hidden = hidden.with(NavItem::Tab(view), mask & (1 << bit) != 0);
+                }
+                let shown = order.items(&hidden);
+                for &item in shown.iter().filter(|item| **item != H) {
+                    for to in 0..shown.len() {
+                        let moved = order.moved_item(item, to, &hidden);
+                        if before(&moved, &hidden) == before(&order, &hidden) {
+                            assert_eq!(before(&moved, &none), place, "{mask:07b} {item:?} -> {to}");
+                        }
+                    }
+                }
+            }
+        }
+        // Artists hidden between Albums and Harbour: Queue and Albums swap,
+        // and Artists comes back ahead of Harbour as it was.
+        let order = NavTabOrder::default().moved_item(H, 3, &none);
+        let moved = order.moved_item(NavFocus::Tab(Queue), 1, &hiding_tabs(&[Artists]));
+        assert_eq!(
+            tabs_and_harbour(&moved.items(&none))[..4],
+            ["albums", "queue", "artists", "harbour"]
+        );
     }
 
     /// With nothing hidden a drop is the item taken out and put back at the
@@ -3586,8 +3580,7 @@ mod view_button {
     #[test]
     fn with_no_view_shown_it_names_the_keyboards_unmarked() {
         let mut data = on(View::Harbour);
-        data.harbour_active = false;
-        data.no_view_shown = true;
+        data.lit = None;
         assert_eq!(says(data.view_button_face()), ("Harbour", TabState::Idle));
         data.keys_on = Some(NavFocus::Tab(NavView::Songs));
         assert_eq!(says(data.view_button_face()), ("Songs", TabState::Idle));
@@ -3674,7 +3667,7 @@ mod view_button {
         );
         assert!(matches!(
             data.view_rows()[0].message,
-            NavBarMessage::SwitchView(NavView::Radios)
+            NavBarMessage::Open(NavFocus::Tab(NavView::Radios))
         ));
         // A hidden tab's view is named on the button and marks no row.
         app.current_view = View::Genres;
@@ -3702,7 +3695,7 @@ mod view_button {
         );
         assert!(matches!(
             data.view_rows()[1].message,
-            NavBarMessage::SwitchToHarbour
+            NavBarMessage::Open(NavFocus::Harbour)
         ));
         app.settings.nav_hidden_items = vec!["harbour".into()];
         let data = app.nav_bar_view_data_on(1200.0, NavLine::Shared(View::Harbour));

@@ -468,7 +468,9 @@ pub(crate) fn nav_pane_menu_message(action: crate::widgets::hamburger_menu::Menu
 pub(crate) fn nav_pane_open_message(target: crate::widgets::nav_pane::NavPaneTarget) -> Message {
     use crate::widgets::nav_pane::NavPaneTarget;
     match target {
-        NavPaneTarget::Item(item) => crate::app_view::map_nav_bar_message(item.open_message()),
+        NavPaneTarget::Item(item) => {
+            crate::app_view::map_nav_bar_message(crate::widgets::NavBarMessage::Open(item))
+        }
         NavPaneTarget::Menu => {
             Message::SetOpenMenu(Some(crate::app_message::OpenMenu::NavPaneMenu))
         }
@@ -739,24 +741,17 @@ impl Nokkvi {
     /// its view has the keyboard and is drawn, outside Settings and the
     /// playlist editor.
     pub(crate) fn navigation_pane_items(&self) -> Vec<crate::widgets::nav_pane::NavPaneItem> {
-        use crate::widgets::{
-            nav_bar::NavFocus,
-            nav_pane::{NavPaneIcon, NavPaneItem, NavPaneTarget},
-        };
-        let lit = |view: View| self.current_view == view && self.keyboard_has_list();
+        use crate::widgets::nav_pane::{NavPaneIcon, NavPaneItem, NavPaneTarget};
+        let lit = self.lit_nav_item(None);
         self.nav_items()
             .iter()
             .map(|&item| {
                 let (label, icon) = item.tab();
-                let view = match item {
-                    NavFocus::Tab(tab) => View::from(tab),
-                    NavFocus::Harbour => View::Harbour,
-                };
                 NavPaneItem {
                     target: NavPaneTarget::Item(item),
                     label,
                     icon: NavPaneIcon::Path(icon),
-                    active: lit(view),
+                    active: lit == Some(item),
                 }
             })
             .collect()

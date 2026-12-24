@@ -838,7 +838,7 @@ async fn the_tools_are_told_the_width_the_navigation_leaves() {
     });
     with(|data| {
         data.view_button = true;
-        data.harbour_active = true;
+        data.lit = Some(NavFocus::Harbour);
         data.menu_at_end = true;
         data.search_in_use = true;
     });
@@ -871,22 +871,19 @@ fn the_lit_tab_is_the_lines_own_list() {
     let _guard = theme::THEME_MODE_LOCK.lock();
     let _look = LineLook::set();
     let mut app = line_app(View::Albums, "row(40, queue, over(main, nav))");
+    let albums = Some(NavFocus::Tab(NavView::Albums));
     let lit = |app: &Nokkvi| {
         let data = app.nav_bar_view_data(900.0);
-        assert!(!data.no_view_shown);
-        (data.current_view, data.keys_elsewhere)
+        (data.lit, data.keys_elsewhere)
     };
-    assert_eq!(lit(&app), (NavView::Albums, None));
+    assert_eq!(lit(&app), (albums, None));
     app.focus_view(View::Queue);
     let _ = app.settle_pane_layout();
-    assert_eq!(
-        lit(&app),
-        (NavView::Albums, Some(NavFocus::Tab(NavView::Queue)))
-    );
+    assert_eq!(lit(&app), (albums, Some(NavFocus::Tab(NavView::Queue))));
     // On two strips the lit tab is the keyboard's, as ever.
     app.settings.nav_one_strip = false;
     let _ = app.settle_pane_layout();
-    assert_eq!(lit(&app), (NavView::Queue, None));
+    assert_eq!(lit(&app), (Some(NavFocus::Tab(NavView::Queue)), None));
 }
 
 /// A press between the tabs and the tools is a press in the list's pane, as
@@ -1271,7 +1268,7 @@ fn nothing_a_view_does_changes_what_the_tabs_need() {
             );
             data.editor_session_active = true;
             data.search_in_use = true;
-            data.harbour_active = true;
+            data.lit = Some(NavFocus::Harbour);
             assert_eq!(
                 line_needs(&data.line_shape()),
                 unfiltered,
@@ -1324,14 +1321,14 @@ async fn a_tab_keeps_its_place_whatever_view_is_current() {
             assert_eq!(places.len(), 8, "{display:?} {form:?}");
             for current in NavView::ALL {
                 let mut data = base.clone();
-                data.current_view = current;
+                data.lit = Some(NavFocus::Tab(current));
                 assert_eq!(
                     tab_places(&renderer, &data, form, 800.0),
                     places,
                     "{display:?} {form:?} {current:?}"
                 );
                 data.search_in_use = true;
-                data.harbour_active = true;
+                data.lit = Some(NavFocus::Harbour);
                 assert_eq!(
                     tab_places(&renderer, &data, form, 800.0),
                     places,
@@ -1549,7 +1546,7 @@ async fn the_view_button_is_one_width() {
             let rest = laid_out_line(&renderer, &base, form);
             for view in NavView::ALL {
                 let mut data = base.clone();
-                data.current_view = view;
+                data.lit = Some(NavFocus::Tab(view));
                 assert_eq!(laid_out_line(&renderer, &data, form), rest, "{view:?}");
                 data.nav_focus = Some(NavFocus::Tab(view));
                 data.search_in_use = true;
@@ -1765,6 +1762,50 @@ async fn a_clipped_line_still_holds_every_item() {
         app.settings.nav_tab_order[..3],
         ["harbour", "albums", "queue"]
     );
+}
+
+/// The cells a narrow line clips are gone for the pointer too: a press past
+/// the clip is the tools', never a tab's under them.
+#[tokio::test]
+async fn a_clipped_tab_takes_no_press_over_the_tools() {
+    use iced::Widget as _;
+    use nokkvi_data::types::player_settings::RoundedMode;
+
+    use crate::widgets::nav_bar::{LinePlan, NavLineParts, nav_line};
+    let renderer = software_renderer().await;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let _look = LineLook::set();
+    let rounded = theme::rounded_mode();
+    for mode in [RoundedMode::Off, RoundedMode::On] {
+        theme::set_rounded_mode(mode);
+        let app = line_app(View::Albums, "");
+        for width in [230.0, 260.0, 300.0, 340.0] {
+            let data = app.nav_bar_view_data(width);
+            let plan = LinePlan::new(&data, LineForm::Bare, width);
+            let tools_at = width - plan.tools_width();
+            let mut hits = 0;
+            for x in (0..width as i32).step_by(4) {
+                let tools = iced::widget::Space::new().width(iced::Length::Fill).boxed();
+                let line = nav_line(
+                    NavLineParts::new(&data, plan),
+                    tools,
+                    crate::app_view::map_nav_bar_message,
+                );
+                let size = iced::Size::new(width, theme::nav_line_height());
+                let took = press(&renderer, line, size, (x as f32, 18.0)).captured;
+                hits += usize::from(took);
+                assert!(
+                    !took || (x as f32) < tools_at,
+                    "{mode:?} {width}: a press at {x}, the tools start at {tools_at}"
+                );
+            }
+            assert!(
+                hits > 5,
+                "{mode:?} {width}: the tabs on screen take presses"
+            );
+        }
+    }
+    theme::set_rounded_mode(rounded);
 }
 
 /// Focus Navigation starts on the view the button names, the line's, where

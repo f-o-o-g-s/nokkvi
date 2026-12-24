@@ -74,9 +74,9 @@ pub(crate) fn number_that_opens(
 
 /// A key that really opens `item`'s view. While the number keys follow the tab
 /// order a tab's is its place's number, as Settings' Hotkeys notes say, so a
-/// list of the tabs counts up (Harbour is not counted); where another action holds the number, or without the
-/// order, the key it is bound to, unless something else wins that. `None` when
-/// no key does.
+/// list of the tabs counts up (Harbour is not counted). Where another action
+/// holds the number, or without the order, it is the key the view is bound to,
+/// unless something else wins that. `None` when no key does.
 pub(crate) fn key_that_opens(
     config: &HotkeyConfig,
     item: NavFocus,
@@ -296,13 +296,13 @@ mod tests {
                 Some(bare('3'))
             );
         }
-        // Another action on the same key: only the one that wins it lists it.
-        config.set_binding(HotkeyAction::ToggleRandom, bare('3'));
-        let wins = config.lookup_combo(&bare('3')) == Some(HotkeyAction::SwitchToHarbour);
+        // A view that wins the same key takes it from Harbour's row.
+        config.set_binding(HotkeyAction::SwitchToQueue, bare('3'));
         assert_eq!(
-            key_that_opens(&config, NavFocus::Harbour, None).is_some(),
-            wins
+            config.lookup_combo(&bare('3')),
+            Some(HotkeyAction::SwitchToQueue)
         );
+        assert_eq!(key_that_opens(&config, NavFocus::Harbour, None), None);
     }
 
     /// A hidden tab leaves its number free, so the last tab's own number opens
