@@ -2908,6 +2908,28 @@ mod nav_menu_button_and_harbour {
         crate::theme::set_nav_display_mode(display);
     }
 
+    /// The lit Settings cell closes Settings on the sidebar as on the top bar,
+    /// where the same cell did and the sidebar's was a dead label.
+    #[tokio::test]
+    async fn the_settings_cell_closes_settings_on_both_bars() {
+        use crate::widgets::{NavBarMessage, nav_bar::nav_bar, side_nav_bar::sidebar};
+        let renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let mut app = home_app();
+        app.current_view = crate::View::Settings;
+        let (wide, tall) = (iced::Size::new(1200.0, 32.0), iced::Size::new(64.0, 900.0));
+        let top = nav_bar(app.nav_bar_view_data(wide.width));
+        let side = sidebar(&app.side_nav_view_data(false), tall.height);
+        // Settings' cell is the last on both.
+        for (bar, max, at) in [(top, wide, (1150.0, 14.0)), (side, tall, (24.0, 860.0))] {
+            let sent = press(&renderer, bar, max, at).sent;
+            assert!(
+                matches!(sent[..], [NavBarMessage::CloseSettings]),
+                "{max:?}: {sent:?}"
+            );
+        }
+    }
+
     #[test]
     fn hiding_harbour_closes_its_menu_and_leaves_the_app_menus() {
         let mut app = test_app();

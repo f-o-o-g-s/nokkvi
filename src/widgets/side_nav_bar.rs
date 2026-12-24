@@ -25,8 +25,8 @@ use nokkvi_data::types::player_settings::NavDisplayMode;
 
 use super::{
     nav_bar::{
-        LEAST_LABEL_PAD, LaneShare, NavBarMessage, NavFocus, ShownItems, colored_icon,
-        largest_label_size, other_labels, tab_content_width, tab_labels,
+        LEAST_LABEL_PAD, LaneShare, NavBarMessage, NavFocus, SETTINGS_TAB, ShownItems,
+        colored_icon, largest_label_size, other_labels, tab_content_width, tab_labels,
     },
     nav_tab::{TabPlace, TabState, tab_face, tab_look},
 };
@@ -440,11 +440,17 @@ pub(crate) fn sidebar(data: &SideNavBarData, height: f32) -> Element<'static, Na
         }
     };
 
-    // Settings' cell while Settings is open: the current one, and not a button.
+    // Settings' cell while Settings is open: the current one, and a click
+    // closes Settings, as on the top bar.
     let settings_indicator: Option<Element<'_, NavBarMessage>> = settings_open.then(|| {
-        let icon = "assets/icons/settings.svg";
-        let face = nav_face("Settings", icon, fit, TabState::Current).boxed();
-        named(face, "Settings", fit, false)
+        nav_tab(
+            SETTINGS_TAB,
+            fit,
+            true,
+            false,
+            false,
+            Some(NavBarMessage::CloseSettings),
+        )
     });
 
     // -------------------------------------------------------------------------

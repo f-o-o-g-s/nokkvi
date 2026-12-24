@@ -1707,7 +1707,7 @@ fn with_tabs(
 }
 
 /// The Settings indicator's label and icon.
-const SETTINGS_TAB: (&str, &str) = ("Settings", "assets/icons/settings.svg");
+pub(super) const SETTINGS_TAB: (&str, &str) = ("Settings", "assets/icons/settings.svg");
 /// The playlist editor's.
 const EDITING_TAB: (&str, &str) = ("Editing", "assets/icons/pencil.svg");
 
