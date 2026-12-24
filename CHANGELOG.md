@@ -62,6 +62,7 @@ All notable changes to this project will be documented in this file.
 - Hiding a MilkDrop preset now tells you so even with Show Preset Names on; the next preset's name replaced the message.
 - If you build nokkvi yourself, About names the commit you built; after a rebuild it could still show an older one.
 - With the built-in font, the song title on the Now Playing card no longer comes out in a different typeface.
+- Starting nokkvi no longer flashes the Classic layout for a moment before your own appears.
 - Resetting Opacity Gradient in Settings now turns it off, the way nokkvi ships it; it turned it on.
 - Shuffle, Repeat and the ⋮ on the Now Playing card now say what they are when pointed at, like the player bar's buttons.
 

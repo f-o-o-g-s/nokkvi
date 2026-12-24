@@ -7587,6 +7587,49 @@ fn a_navigation_panes_names_hang_towards_the_middle() {
     assert_eq!(side("row(60, main, queue)"), NavPaneSide::default());
 }
 
+/// The first frame of a resumed session comes before its settings load: it is
+/// drawn on the panes, the navigation and the view config.toml names.
+#[test]
+fn a_launch_starts_on_the_look_config_toml_names() {
+    use nokkvi_data::types::{
+        pane_layout::SHIPPED_LAYOUT,
+        player_settings::{CoverCardCorners, CoverCardSurface, QueueLayout},
+    };
+
+    let startup = nokkvi_data::types::player_settings::LivePlayerSettings {
+        pane_layout: "row(60, main, queue)".to_string(),
+        nav_view_button: false,
+        nav_tab_order: vec!["songs".to_string()],
+        start_view: "Albums".to_string(),
+        player_bar_card_surface: CoverCardSurface::Tinted,
+        player_bar_card_corners: CoverCardCorners::MatchApp,
+        queue_layout: QueueLayout::Slots,
+        view_columns: nokkvi_data::types::view_columns::ViewColumns::default(),
+        ..nokkvi_data::services::settings_tables::shipped_live_settings()
+    };
+    let mut app = test_app();
+    app.start_on_saved_look(&startup);
+    assert_eq!(
+        app.settings.player_bar_card_surface,
+        CoverCardSurface::Tinted
+    );
+    assert_eq!(
+        app.settings.player_bar_card_corners,
+        CoverCardCorners::MatchApp
+    );
+    assert_eq!(app.settings.queue_layout, QueueLayout::Slots);
+    assert!(app.queue_page.column_visibility.index);
+    assert!(app.albums_page.column_visibility.songcount);
+    assert_eq!(app.layout.layout().to_spec(), startup.pane_layout);
+    assert_eq!(app.current_view, View::Albums);
+    assert!(!app.settings.nav_view_button);
+    assert_eq!(app.settings.nav_tab_order, startup.nav_tab_order);
+
+    let mut fresh = test_app();
+    fresh.start_on_saved_look(&nokkvi_data::services::settings_tables::shipped_live_settings());
+    assert_eq!(fresh.layout.layout().to_spec(), SHIPPED_LAYOUT);
+}
+
 /// A new user who tries another built-in layout can have the one they started
 /// with back, the navigation on its list included.
 #[test]

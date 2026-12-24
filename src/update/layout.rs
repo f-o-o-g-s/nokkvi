@@ -4125,6 +4125,37 @@ impl Nokkvi {
         Task::batch([loaded, self.auto_layout_timer()])
     }
 
+    /// Start on the panes, the navigation, the card, the columns and the view
+    /// config.toml names, so the first frame of a resumed session is drawn as
+    /// the ones after its settings load. Those are what the app holds itself;
+    /// the rest of the look is seeded with the theme
+    /// (`theme::apply_settings_look`). The settings load still brings every
+    /// setting and loads what is on screen.
+    pub(crate) fn start_on_saved_look(
+        &mut self,
+        startup: &nokkvi_data::types::player_settings::LivePlayerSettings,
+    ) {
+        self.settings.nav_one_strip = startup.nav_one_strip;
+        self.settings.nav_view_button = startup.nav_view_button;
+        self.settings.nav_menu_at_end = startup.nav_menu_at_end;
+        self.settings.nav_tab_order = startup.nav_tab_order.clone();
+        self.settings.nav_hidden_items = startup.nav_hidden_items.clone();
+        self.settings.queue_layout = startup.queue_layout;
+        self.settings.player_bar_card_surface = startup.player_bar_card_surface;
+        self.settings.player_bar_card_corners = startup.player_bar_card_corners;
+        self.settings.player_bar_card_position = startup.player_bar_card_position;
+        self.settings.player_bar_card_rating = startup.player_bar_card_rating;
+        self.settings.player_bar_over_cover = startup.player_bar_over_cover;
+        self.settings.player_bar_over_cover_style = startup.player_bar_over_cover_style;
+        self.settings.player_bar_over_cover_auto_hide = startup.player_bar_over_cover_auto_hide;
+        self.settings.player_bar_menu_modes = startup.player_bar_menu_modes.clone();
+        self.settings.player_bar_show_active_modes = startup.player_bar_show_active_modes;
+        self.restore_columns(startup);
+        self.current_view = View::from_start_view_name(&startup.start_view).unwrap_or(View::Queue);
+        self.rebuild_panes_if_news(&startup.pane_layout);
+        self.sync_main_view();
+    }
+
     fn load_pane_layout_setting(&mut self, spec: &str, session_start: bool) -> Task<Message> {
         if session_start {
             // Only the start view is loaded by its own path.

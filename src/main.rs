@@ -1686,8 +1686,9 @@ pub fn main() -> iced::Result {
     // as it creates the window, before the settings load. So is the rest of
     // the look (rounded corners, row density, the strip, ...): a launch that
     // lands on the login screen loads no settings until a login, and drew the
-    // atomics' static values there (`theme::apply_settings_look`). A file
-    // that can't be read is not a new install's: its keys mean
+    // atomics' static values there (`theme::apply_settings_look`). The panes,
+    // the card and the columns are the app's own state: `boot` starts it on
+    // them. A file that can't be read is not a new install's: its keys mean
     // what they do when left out.
     let config = nokkvi_data::services::toml_settings_io::read_toml_settings()
         .unwrap_or_else(|_| Some(nokkvi_data::types::toml_settings::TomlSettings::default()));
@@ -1697,7 +1698,7 @@ pub fn main() -> iced::Result {
 
     // `.settings()` replaces the whole struct, so it comes before the
     // builders below that fill in fonts and antialiasing.
-    iced::daemon(boot, Nokkvi::update, Nokkvi::view)
+    iced::daemon(move || boot(&startup), Nokkvi::update, Nokkvi::view)
         .settings(iced::Settings {
             line_height: theme::UI_LINE_HEIGHT,
             ..iced::Settings::default()
@@ -2076,8 +2077,11 @@ fn refuse_starting_launch() -> ! {
 /// subscriptions (see `reference-iced/winit/src/lib.rs::run` — `runtime.run`
 /// happens at line ~119, `runtime.track(... subscriptions ...)` at ~123), so
 /// the `ResumeSession` message lands before any `Tick` would fire.
-fn boot() -> (Nokkvi, Task<Message>) {
-    let state = Nokkvi::default();
+fn boot(
+    startup: &nokkvi_data::types::player_settings::LivePlayerSettings,
+) -> (Nokkvi, Task<Message>) {
+    let mut state = Nokkvi::default();
+    state.start_on_saved_look(startup);
     let auto_login = state.should_auto_login;
     let (_id, open_task) = iced::window::open(main_window_settings());
     // Fire-and-forget cleanup of MPRIS art cache files for dead nokkvi PIDs.
