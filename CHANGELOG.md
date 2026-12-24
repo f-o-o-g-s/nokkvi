@@ -50,6 +50,7 @@ All notable changes to this project will be documented in this file.
 - Starting with a value in config.toml that can't be read now says which one, before a changed setting writes over it.
 - In light mode with a theme that has no light colors, such as Nord or Dracula, the Tinted Now Playing card's text is readable.
 - Escape on an open menu closes the menu alone; the list under it no longer jumps to the top or loses its search.
+- In the Bottom Band, a tall visualizer no longer runs down over the title and seek bar of a Now Playing Card pane.
 - Hiding a MilkDrop preset now tells you so even with Show Preset Names on; the next preset's name replaced the message.
 
 ### Removed

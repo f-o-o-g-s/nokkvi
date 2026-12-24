@@ -1080,6 +1080,24 @@ pub(super) mod card {
         }
     }
 
+    /// The bottom band stands on the rows of a tall card pane too: with a
+    /// high Visualizer Height it was taller than the room above them and hung
+    /// down over the title and the seek bar.
+    #[test]
+    fn the_bottom_band_ends_at_a_card_panes_rows() {
+        let _guard = BarGuard::take();
+        for main in [40, 60, 76] {
+            let spec = format!("col({main}, main, now-playing-card)");
+            let app = card_app(View::Albums, &spec, false);
+            let room = app.window.height - app.bottom_band_reserve();
+            assert!(room > 0.0, "{main}");
+            for percent in [0.2, 0.6, 0.9] {
+                let height = app.bottom_band_height(percent);
+                assert!(height <= room, "{main}, {percent}: {height} of {room} px");
+            }
+        }
+    }
+
     /// A card behind a tab keeps its pane as wide as it needs, as the
     /// heights take the tallest tab: bringing the card's tab up (a click,
     /// Ctrl+Tab) never pushes the panes past the window, where they stop

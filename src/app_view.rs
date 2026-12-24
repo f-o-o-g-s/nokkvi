@@ -1224,8 +1224,7 @@ impl Nokkvi {
         // its span: right of the side nav's full-height sidebar, or the
         // bars/lines bleed under the icons, and beside a lowered bar over the
         // list only, clear of the artwork column.
-        let stack =
-            self.bottom_band_layers(Stack::new().push(base_layer), self.bottom_chrome_reserve());
+        let stack = self.bottom_band_layers(Stack::new().push(base_layer));
         // The lifted player bar: one layer at a fixed index, there or not.
         let stack = stack.push(match card_site {
             Some(CardSite::Cover(place)) => self.cover_card_layer(lifted_bar, place),
@@ -1562,7 +1561,7 @@ impl Nokkvi {
             },
         );
 
-        let stack = self.bottom_band_layers(Stack::new().push(panel.boxed()), 0.0);
+        let stack = self.bottom_band_layers(Stack::new().push(panel.boxed()));
 
         // The chrome is translated, never resized: a `Column` spacer would
         // squash a `Fixed`-height bar instead of moving it (and `pin` has the
@@ -1914,10 +1913,33 @@ impl Nokkvi {
         slots
     }
 
+    /// The height kept free below the bottom band: up to the player bar's top
+    /// ([`Nokkvi::bottom_chrome_reserve`]), nothing in Theater Mode, where the
+    /// bar floats over the band.
+    pub(crate) fn bottom_band_reserve(&self) -> f32 {
+        if self.theater.active {
+            0.0
+        } else {
+            self.bottom_chrome_reserve()
+        }
+    }
+
+    /// The bottom band's own height: the Visualizer Height setting's, scaled
+    /// with the window (`widgets::visualizer::visualizer_area_height`), and
+    /// never past the room above what it stands on: over a tall card pane's
+    /// rows it would hang down over the title and the seek bar.
+    pub(crate) fn bottom_band_height(&self, height_percent: f32) -> f32 {
+        widgets::visualizer::visualizer_area_height(
+            self.bottom_chrome_span().width,
+            self.window.height,
+            height_percent,
+        )
+        .min((self.window.height - self.bottom_band_reserve()).max(0.0))
+    }
+
     /// Push the bottom-band visualizer and its surfing boat onto `stack`:
-    /// always exactly [`BOTTOM_BAND_LAYERS`] layers, real or placeholder.
-    /// `bar_reserved` is the height kept free below the band (the player bar;
-    /// `0.0` in Theater Mode, where the bar floats over the band). The band
+    /// always exactly [`BOTTOM_BAND_LAYERS`] layers, real or placeholder. It
+    /// stands on [`Nokkvi::bottom_band_reserve`]. The band
     /// spans the bar's x-range ([`Nokkvi::bottom_chrome_span`]): clear of the
     /// side nav, and beside the artwork column only as wide as the lowered bar.
     ///
@@ -1929,7 +1951,6 @@ impl Nokkvi {
     fn bottom_band_layers<'a>(
         &'a self,
         mut stack: Stack<Element<'a, Message>>,
-        bar_reserved: f32,
     ) -> Stack<Element<'a, Message>> {
         let mut pushed = 0;
 
@@ -1963,8 +1984,7 @@ impl Nokkvi {
 
             // Visualizer height scales with window (configurable via config.toml, min 80px)
             // Read height_percent from shared config (hot-reloadable). Sizing logic lives
-            // in `widgets::visualizer::visualizer_area_height` so `update::boat::step_boat`
-            // can derive the same value without duplicating the curve.
+            // in `bottom_band_height`, which `update::boat::step_boat` reads too.
             let cfg = self.visualizer_config.read();
             let height_percent = cfg.height_percent;
             let viz_opacity = cfg.opacity;
@@ -1972,12 +1992,9 @@ impl Nokkvi {
                 crate::widgets::boat::LineGeometry::in_band(cfg.lines.mirror, cfg.lines.reflection);
             drop(cfg);
 
-            let visualizer_height = widgets::visualizer::visualizer_area_height(
-                span.width,
-                self.window.height,
-                height_percent,
-            );
-            let spacer_height = (self.window.height - bar_reserved - visualizer_height).max(0.0);
+            let visualizer_height = self.bottom_band_height(height_percent);
+            let spacer_height =
+                (self.window.height - self.bottom_band_reserve() - visualizer_height).max(0.0);
             // The Horizon's far rows crest above the band, over the view; the
             // bars / line (and the boat below, which keeps this spacer) stay put.
             let headroom = viz_with_mode

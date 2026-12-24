@@ -13,10 +13,7 @@ use nokkvi_data::types::player_settings::VisualizationMode;
 use crate::{
     Nokkvi,
     visualizer_config::{LinesStyle, VisualizerPlacement},
-    widgets::{
-        boat::{self, MusicSignals},
-        visualizer::visualizer_area_height,
-    },
+    widgets::boat::{self, MusicSignals},
 };
 
 /// One physics step for the Lines boat against the live bar buffer.
@@ -112,7 +109,7 @@ pub(crate) fn step_boat(app: &mut Nokkvi, now: Instant) {
     // constant applies — see the `else` arm.
     app.boat.x_wrap_margin = if lines_in_bottom_band {
         let area_width = app.bottom_chrome_span().width;
-        let area_height = visualizer_area_height(area_width, app.window.height, height_percent);
+        let area_height = app.bottom_band_height(height_percent);
         let (boat_w, _boat_h) = boat::boat_pixel_size(area_height);
         if area_width > 0.0 {
             (boat_w * boat::BOAT_WRAP_MARGIN_BOAT_WIDTHS) / area_width
