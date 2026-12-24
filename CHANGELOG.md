@@ -50,7 +50,7 @@ All notable changes to this project will be documented in this file.
 - Clicking the lit Settings tab in the sidebar closes Settings, as it does in the top bar.
 - In a narrow window, settings no longer lose their last choices or a number's second arrow button; choices wrap and sliders get shorter.
 - Song counts in the library picker line up however long they are.
-- After you play a search result, the Queue's own search box no longer takes the keyboard, so Space and your other hotkeys work.
+- After you play a result from another view's search, the Queue's search box no longer takes the keyboard, so Space and your other hotkeys work.
 - One visualizer value in config.toml that can't be read no longer resets all your other visualizer settings the next time you change one.
 - Starting with a value in config.toml that can't be read now says which one, before a changed setting writes over it.
 - In light mode with a theme that has no light colors, such as Nord or Dracula, the Tinted Now Playing card's text is readable.
