@@ -619,6 +619,63 @@ fn an_app_holding_the_device_never_moves_the_tabs() {
         moved.len(),
         moved.first()
     );
+}
+
+/// A settings row's chips keep their words in a narrow window: they wrap, and
+/// the row grows. Visible Tabs lost its last badges off the row's end, so a
+/// hidden Harbour could not be brought back there.
+#[tokio::test]
+async fn every_settings_badge_is_whole_in_a_narrow_window() {
+    use crate::views::settings::{
+        SettingsTab,
+        items::SettingsEntry,
+        rendering::{DetailRowState, render_detail_row},
+    };
+    let renderer = software_renderer().await;
+    let _guard = theme::THEME_MODE_LOCK.lock();
+    let mut app = home_app();
+    app.current_view = crate::View::Settings;
+    let mut cut = Vec::new();
+    for tab in SettingsTab::ALL {
+        app.settings_page.active_category = *tab;
+        app.settings_page.config_dirty = true;
+        app.refresh_settings_entries_if_dirty();
+        for entry in &app.settings_page.cached_entries {
+            let SettingsEntry::Item(item) = entry else {
+                continue;
+            };
+            // The words of the row in `width` px, each its own size.
+            let words = |width: f32| {
+                let state = DetailRowState {
+                    is_focused: true,
+                    is_editing: false,
+                    is_capturing: false,
+                    hex_input: "",
+                    toggle_cursor: None,
+                    conflict_text: None,
+                    match_spans: None,
+                };
+                let mut row = render_detail_row(item, 0, state);
+                let tree = mount(&renderer, &mut row, Size::new(width, 2000.0));
+                let mut found = Vec::new();
+                leaves(&tree, Point::ORIGIN, &mut found);
+                texts(&found)
+            };
+            let whole = words(3000.0);
+            for width in [560.0, 700.0, 800.0, 1000.0] {
+                let drawn = words(width);
+                let same = drawn.len() == whole.len()
+                    && drawn.iter().zip(&whole).all(|(drawn, whole)| {
+                        drawn.size() == whole.size() && drawn.x + drawn.width <= width - 28.0
+                    });
+                if !same {
+                    cut.push(format!("{} at {width}", item.label));
+                }
+            }
+        }
+    }
+    assert!(cut.is_empty(), "{} cut: {cut:#?}", cut.len());
+}
 
 // ============================================================================
 // The sidebar: the same rule, turned on its side

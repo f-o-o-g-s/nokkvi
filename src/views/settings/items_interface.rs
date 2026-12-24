@@ -111,8 +111,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         macro_rows.take("general.nav_layout"),
         macro_rows.take("general.nav_display_mode"),
         // One badge per tab and Harbour's, in the order the bars draw them;
-        // the library picker, which has no place in it, gets a row of its own
-        // (the badges never wrap, and nine overrun a narrow detail pane).
+        // the library picker, which has no place in it, gets a row of its own.
         SettingItem::toggle_set(
             SettingMeta::new("__toggle_nav_tabs", "Visible Tabs", "Navigation").with_subtitle(
                 "The tabs, Harbour among them, that the top bar, the sidebar, a Navigation pane \
@@ -194,8 +193,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
             if is_mini_player { mini } else { bar }
         },
         // The bar's mode buttons, one badge each, in the two groups its
-        // overflow menu lists them in (ten badges overrun the detail pane in
-        // a narrow window: the badges never wrap).
+        // overflow menu lists them in.
         SettingItem::toggle_set(
             SettingMeta::new(
                 "__toggle_bar_modes_queue",

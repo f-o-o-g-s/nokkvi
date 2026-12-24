@@ -48,6 +48,7 @@ All notable changes to this project will be documented in this file.
 - On a touchscreen, a tap now opens the toolbar's menus: columns, the playlist's name and One Strip's ⋮.
 - Tab names in the top bar, sidebar, Navigation pane and Settings' narrow category row are no longer cut off; they shrink, then become icons.
 - Clicking the lit Settings tab in the sidebar closes Settings, as it does in the top bar.
+- In a narrow window, settings with many choices, like Visible Tabs and Artwork Resolution, wrap instead of losing the last ones.
 - After you play a search result, the Queue's own search box no longer takes the keyboard, so Space and your other hotkeys work.
 - One visualizer value in config.toml that can't be read no longer resets all your other visualizer settings the next time you change one.
 - Starting with a value in config.toml that can't be read now says which one, before a changed setting writes over it.

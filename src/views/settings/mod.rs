@@ -29,7 +29,7 @@ mod items_playback;
 mod items_theme;
 mod items_visualizer;
 pub(crate) mod presets;
-mod rendering;
+pub(crate) mod rendering;
 #[cfg(test)]
 mod search_coverage_tests;
 pub(crate) mod sentinel;

@@ -1,6 +1,6 @@
 //! Pill-segmented option chip group used by Settings Bool / Enum / ToggleSet widgets.
 //!
-//! Renders a horizontal row of option chips with the design's flat chip vocabulary:
+//! Renders a horizontal row of option chips, wrapped where it is too narrow, with the design's flat chip vocabulary:
 //! - **Flat mode**: 1 px [`theme::border()`] outline, `theme::bg0()` fill,
 //!   `theme::fg2()` label text, mono 11 px UPPERCASE with 0.1 em-equivalent
 //!   letter-spacing approximation.
@@ -87,6 +87,8 @@ where
     // adjacent-cell look in flat mode + rounded-mode 4 px pill gap.
     let chip_gap: f32 = if theme::is_rounded_mode() { 4.0 } else { 0.0 };
     let mut chip_row = row![].spacing(chip_gap).align_y(Alignment::Center);
+    // Chips that don't fit wrap onto the next line, against the row's end.
+    const LINE_GAP: f32 = 4.0;
 
     let cursor_index = match variant {
         PillVariant::Multi { cursor_index } => cursor_index,
@@ -98,10 +100,15 @@ where
         chip_row = chip_row.push(chip);
     }
 
-    container(chip_row)
-        .height(Length::Shrink)
-        .align_y(Alignment::Center)
-        .boxed()
+    container(
+        chip_row
+            .wrap()
+            .vertical_spacing(LINE_GAP)
+            .align_x(Alignment::End),
+    )
+    .height(Length::Shrink)
+    .align_y(Alignment::Center)
+    .boxed()
 }
 
 /// Single chip — sized for ~11 px label text, 5 px vertical / 14 px horizontal
