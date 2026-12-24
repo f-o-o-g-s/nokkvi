@@ -1260,6 +1260,29 @@ fn bars_behind_the_controls_are_dimmed_as_far_as_the_text_needs() {
     assert!((LEAST_SHARE..0.5).contains(&frosted), "{frosted}");
 }
 
+/// The small text never reads worse for the visualizer behind it: the ink
+/// it takes there is the card's own wherever that is the stronger one.
+#[test]
+fn the_ink_over_the_bars_reads_at_least_as_well_as_the_cards_own() {
+    let mut dimmer = Vec::new();
+    for (name, mode, theme) in crate::theme::tests::all_builtin_palettes() {
+        let read = |ink| cover_frost::small_text_contrast(theme.bg1, ink);
+        let (own, over_bars) = (
+            read(theme.fg2),
+            read(small_over_bars(theme.fg2, theme.fg0, theme.bg1)),
+        );
+        if over_bars < own {
+            dimmer.push(format!("{name}/{mode}: {own:.2} -> {over_bars:.2}"));
+        }
+    }
+    assert!(
+        dimmer.is_empty(),
+        "{}:\n{}",
+        dimmer.len(),
+        dimmer.join("\n")
+    );
+}
+
 /// Every shipped theme's own bars, behind a Theme card's controls.
 #[test]
 fn the_small_text_reads_over_the_bars_on_every_theme() {
@@ -1279,7 +1302,7 @@ fn the_small_text_reads_over_the_bars_on_every_theme() {
             .filter_map(|hex| crate::theme_config::parse_hex_color(hex))
             .collect();
         assert!(!colors.is_empty(), "{name}/{mode}");
-        let small = cover_frost::small_ink(theme.fg0);
+        let small = small_over_bars(theme.fg2, theme.fg0, theme.bg1);
         let ground = CardGround::Tinted {
             color: theme.bg1,
             shown: 1.0,

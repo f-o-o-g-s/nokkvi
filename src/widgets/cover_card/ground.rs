@@ -124,14 +124,33 @@ impl Ink {
 }
 
 impl Ink {
-    /// The same with the small text brighter, for the visualizer behind it
-    /// ([`CardVisualizer`]): on the theme's own dim tier the bars would have
-    /// to go nearly out of sight.
-    pub(super) fn over_bars(self) -> Self {
+    /// The same with the small text as strong as it gets on `ground`, for the
+    /// visualizer behind it ([`CardVisualizer`]): on a dim tier the bars
+    /// would have to go nearly out of sight.
+    pub(super) fn over_bars(self, ground: CardGround) -> Self {
+        let under = match ground {
+            CardGround::Tinted { color, .. } => color,
+            CardGround::Theme => theme::bg1(),
+            // `small` is the frost's own ink already.
+            CardGround::Frosted => return self,
+        };
         Self {
-            small: cover_frost::small_ink(self.main),
+            small: small_over_bars(self.small, self.main, under),
             ..self
         }
+    }
+}
+
+/// The small text's ink with the visualizer behind it: the card's `own`, or
+/// a step back from the title's `main` where that reads better on `ground`.
+/// Most themes' `own` is the stronger one; Svalbard's is a dim tier.
+pub(super) fn small_over_bars(own: Color, main: Color, ground: Color) -> Color {
+    let raised = cover_frost::small_ink(main);
+    let reads = |ink| cover_frost::small_text_contrast(ground, ink);
+    if reads(raised) > reads(own) {
+        raised
+    } else {
+        own
     }
 }
 

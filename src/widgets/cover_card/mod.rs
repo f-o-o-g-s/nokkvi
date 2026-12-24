@@ -202,7 +202,7 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
         .as_ref()
         .and_then(|viz| Some((viz, viz.spot(tile)?)));
     let ink = match visualizer {
-        Some((_, Spot::Behind)) => Ink::on(data.surface).over_bars(),
+        Some((_, Spot::Behind)) => Ink::on(data.surface).over_bars(data.ground),
         Some((_, Spot::OverCover)) | None => Ink::on(data.surface),
     };
     let rim = Rim::on(data.surface);
