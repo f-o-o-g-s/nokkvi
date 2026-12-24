@@ -3275,6 +3275,7 @@ impl Nokkvi {
             sample_rate_khz: self.playback.sample_rate as f32 / 1000.0,
             bit_perfect_status: self.playback.bit_perfect_status,
             bit_perfect_holder: self.playback.bit_perfect_holder.clone().filter(|_| song),
+            bit_perfect_mode: self.settings.bit_perfect,
             bitrate_kbps: self.playback.bitrate,
             window_width: effective_width,
             settings_open: self.current_view == View::Settings,

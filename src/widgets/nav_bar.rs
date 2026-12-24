@@ -601,6 +601,9 @@ pub(crate) struct NavBarViewData {
     pub bit_perfect_status: crate::state::BitPerfectStatus,
     /// When resampled, the app holding the device (inline `· Zen`).
     pub bit_perfect_holder: Option<String>,
+    /// The bit-perfect setting: the status reads Off whenever nothing plays,
+    /// so the badge's room goes by this ([`Self::format_reserve`]).
+    pub bit_perfect_mode: nokkvi_data::types::player_settings::BitPerfectMode,
     /// Bitrate in kbps (e.g., 320, 1411)
     pub bitrate_kbps: u32,
     /// Current window width for responsive breakpoints
@@ -1108,16 +1111,14 @@ impl NavBarViewData {
     /// file's is, so a live bitrate and the next song move no tab. Rarer ones
     /// (a five-digit bitrate, a long app name in the badge) take their own.
     fn format_reserve(&self) -> f32 {
-        use crate::state::BitPerfectStatus;
+        use nokkvi_data::types::player_settings::BitPerfectMode;
         if !theme::strip_show_format_info() {
             return 0.0;
         }
-        let badges: &[&str] = match self.bit_perfect_status {
-            BitPerfectStatus::Off => &[],
-            BitPerfectStatus::Verified
-            | BitPerfectStatus::Resampled { .. }
-            | BitPerfectStatus::Unknown
-            | BitPerfectStatus::Unverifiable => &["BIT-PERFECT", "RESAMPLED→176.4k"],
+        let badges: &[&str] = if self.bit_perfect_mode == BitPerfectMode::Off {
+            &[]
+        } else {
+            &["BIT-PERFECT", "RESAMPLED→176.4k"]
         };
         let badge = badges
             .iter()

@@ -301,35 +301,57 @@ fn a_wider_bar_never_shows_less_of_the_labels() {
     }
 }
 
-/// What plays moves no tab: the bitrate is live and changes many times a song.
+/// What plays moves no tab: the bitrate is live and changes many times a song,
+/// and the bit-perfect status reads Off whenever nothing plays.
 #[test]
 fn the_song_playing_never_moves_the_tabs() {
-    use crate::state::BitPerfectStatus;
+    use nokkvi_data::types::player_settings::BitPerfectMode;
+
+    use crate::state::BitPerfectStatus::{Off, Resampled, Unknown, Unverifiable, Verified};
     let _guard = theme::THEME_MODE_LOCK.lock();
+    let mut app = home_app();
+    app.settings.bit_perfect = BitPerfectMode::Strict;
+    assert_eq!(
+        app.nav_bar_view_data(1000.0).bit_perfect_mode,
+        BitPerfectMode::Strict
+    );
+    let resampled = Resampled {
+        device_rate: 176_400,
+    };
     for display in [NavDisplayMode::TextOnly, NavDisplayMode::TextAndIcons] {
         for rounded in [false, true] {
             let _look = BarLook::set(display, rounded, TrackInfoDisplay::TopBar);
             for (name, mut data) in bars() {
-                for (off, on) in [
-                    (BitPerfectStatus::Off, BitPerfectStatus::Off),
-                    (BitPerfectStatus::Unknown, BitPerfectStatus::Verified),
+                for (mode, statuses) in [
+                    (BitPerfectMode::Off, &[Off][..]),
+                    (
+                        BitPerfectMode::Strict,
+                        &[Off, Unknown, Verified, resampled, Unverifiable],
+                    ),
                 ] {
+                    data.bit_perfect_mode = mode;
                     for width in (400_u16..1300).step_by(3) {
                         data.window_width = f32::from(width);
                         data.is_playing = false;
-                        data.bit_perfect_status = off;
+                        data.bit_perfect_status = Off;
                         let stopped = data.tab_fit();
                         data.is_playing = true;
-                        data.bit_perfect_status = on;
-                        for (suffix, khz, kbps) in [
-                            ("mp3", 44.1, 96),
-                            ("flac", 44.1, 1111),
-                            ("flac", 176.4, 8888),
-                        ] {
-                            data.format_suffix = suffix.to_owned();
-                            data.sample_rate_khz = khz;
-                            data.bitrate_kbps = kbps;
-                            assert_eq!(data.tab_fit(), stopped, "{name} at {width}, {kbps}");
+                        for status in statuses {
+                            data.bit_perfect_status = *status;
+                            for (suffix, khz, kbps) in [
+                                ("mp3", 44.1, 96),
+                                ("flac", 44.1, 1111),
+                                ("flac", 176.4, 8888),
+                            ] {
+                                data.format_suffix = suffix.to_owned();
+                                data.sample_rate_khz = khz;
+                                data.bitrate_kbps = kbps;
+                                assert_eq!(
+                                    data.tab_fit(),
+                                    stopped,
+                                    "{name} at {width}, {kbps}, {status:?}"
+                                );
+                            }
                         }
                     }
                 }
