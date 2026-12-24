@@ -570,10 +570,10 @@ fn new_rows_are_noticed_once() {
 #[tokio::test]
 async fn the_held_header_drags_its_album() {
     let top = Ui::new(app_with(QueueLayout::Albums)).await.top();
-    let mut app = app_with(QueueLayout::Albums);
-    page(&mut app, SlotListPageMessage::ScrollListBy(900.0));
-    let held = list(&app).viewport().sticky_header().expect("held").group as u64;
-    let mut ui = Ui::new(app).await;
+    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
+    page(&mut ui.app, SlotListPageMessage::ScrollListBy(900.0));
+    let viewport = list(&ui.app).viewport();
+    let held = viewport.sticky_header().expect("held").group as u64;
     ui.press(top + 10.0);
     ui.move_to(top + 60.0);
     ui.move_to(top + 200.0);
@@ -586,10 +586,9 @@ async fn the_held_header_drags_its_album() {
 #[tokio::test]
 async fn the_held_header_is_a_drop_target() {
     let top = Ui::new(app_with(QueueLayout::Albums)).await.top();
-    let mut app = app_with(QueueLayout::Albums);
-    page(&mut app, SlotListPageMessage::ScrollListBy(900.0));
-    let first = held_album(&app).start;
-    let mut ui = Ui::new(app).await;
+    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
+    page(&mut ui.app, SlotListPageMessage::ScrollListBy(900.0));
+    let first = held_album(&ui.app).start;
     let header = list(&ui.app).viewport().layout().metrics().header;
     for y in [10.0, header - 10.0] {
         ui.move_to(top + y);
@@ -602,9 +601,8 @@ async fn the_held_header_is_a_drop_target() {
 #[tokio::test]
 async fn a_drag_onto_the_held_header_scrolls_up() {
     let top = Ui::new(app_with(QueueLayout::Albums)).await.top();
-    let mut app = app_with(QueueLayout::Albums);
-    page(&mut app, SlotListPageMessage::ScrollListBy(2000.0));
-    let mut ui = Ui::new(app).await;
+    let mut ui = Ui::new(app_with(QueueLayout::Albums)).await;
+    page(&mut ui.app, SlotListPageMessage::ScrollListBy(2000.0));
     ui.press(top + 300.0);
     ui.move_to(top + 280.0);
     ui.move_to(top + 20.0);
