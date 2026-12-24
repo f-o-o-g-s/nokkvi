@@ -493,9 +493,16 @@ where
         });
 
         // A live drag keeps the pointer from the children. Everything else
-        // reaches them: redraws, keys, and every event outside a drag.
+        // reaches them: redraws, keys, and every event outside a drag. A
+        // redraw then comes with no cursor, or each child the dragged one
+        // passes over would open its tooltip.
         let is_pointer = matches!(event, Event::Mouse(_) | Event::Touch(_));
         if !(dragging && is_pointer) {
+            let cursor = if dragging {
+                mouse::Cursor::Unavailable
+            } else {
+                cursor
+            };
             self.forward(tree, event, layout, cursor, renderer, shell, viewport);
         }
 
@@ -774,7 +781,10 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
     use iced::{
         Widget as _,
@@ -802,6 +812,9 @@ mod tests {
         gap: f32,
         log: Log,
         captures: bool,
+        /// Set by a redraw that finds the cursor on the child, which is when
+        /// a tooltip opens.
+        tip: Rc<Cell<bool>>,
     }
 
     impl iced::advanced::widget::Meta for Probe {}
@@ -822,13 +835,18 @@ mod tests {
             &mut self,
             _tree: &mut Tree,
             event: &Event,
-            _layout: Layout,
-            _cursor: mouse::Cursor,
+            layout: Layout,
+            cursor: mouse::Cursor,
             _renderer: &(),
             shell: &mut Shell<'_, Out>,
             _viewport: &Rectangle,
         ) {
             self.log.borrow_mut().push(event.clone());
+            if matches!(event, Event::Window(window::Event::RedrawRequested(_)))
+                && cursor.is_over(layout.bounds())
+            {
+                self.tip.set(true);
+            }
             if self.captures {
                 shell.publish(Out::Child);
                 shell.capture_event();
@@ -883,6 +901,7 @@ mod tests {
         gap: f32,
         captures: bool,
         log: Log,
+        tip: Rc<Cell<bool>>,
         tree: Tree,
         cursor: mouse::Cursor,
         /// How far a list the strip sits in is scrolled along the axis: the
@@ -900,6 +919,7 @@ mod tests {
                 gap: 0.0,
                 captures: false,
                 log: Log::default(),
+                tip: Rc::default(),
                 tree: Tree::empty(),
                 cursor: mouse::Cursor::Unavailable,
                 scroll: 0.0,
@@ -930,6 +950,7 @@ mod tests {
                     gap: self.gap,
                     log: self.log.clone(),
                     captures: self.captures,
+                    tip: self.tip.clone(),
                 };
                 strip = strip.push(*key, probe.boxed());
             }
@@ -1263,6 +1284,25 @@ mod tests {
         strip.seen();
         assert!(!strip.send(&wheel()).captured);
         assert_eq!(strip.seen(), vec![wheel()]);
+    }
+
+    /// A tooltip opens on any redraw that finds the cursor over it, and a drag
+    /// redraws on every move: the children it passes would each say their name.
+    #[test]
+    fn no_child_opens_a_tooltip_under_a_dragged_one() {
+        let redraw = Event::Window(window::Event::RedrawRequested(iced::time::Instant::now()));
+        let mut strip = Mounted::new(StripAxis::Horizontal);
+        strip.move_to(50.0);
+        strip.send(&redraw);
+        assert!(strip.tip.take(), "at rest the child under the cursor does");
+        strip.press(50.0);
+        strip.move_to(80.0);
+        strip.move_to(200.0);
+        strip.send(&redraw);
+        assert!(!strip.tip.take());
+        strip.release();
+        strip.send(&redraw);
+        assert!(strip.tip.take(), "and again after the drop");
     }
 
     #[test]
