@@ -222,6 +222,7 @@ impl SettingsManager {
                 ),
                 hotkeys: self.settings.hotkeys.to_toml_map(true),
                 views: TomlViewPreferences::from_all_view_prefs(&self.get_view_preferences()),
+                visualizer: self.visualizer.clone(),
             },
         )
     }

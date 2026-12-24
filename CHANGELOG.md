@@ -46,6 +46,7 @@ All notable changes to this project will be documented in this file.
 - A Now Playing Card pane no longer leaves a wider gap on the sides that face another pane.
 - On a touchscreen, a tap now opens the toolbar's menus: columns, the playlist's name and One Strip's ⋮.
 - Tab names in the top bar and Settings' narrow category row no longer run into each other; they shrink to fit, then become icons.
+- One visualizer value in config.toml that can't be read no longer resets all your other visualizer settings the next time you change one.
 
 ### Removed
 

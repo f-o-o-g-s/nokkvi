@@ -70,15 +70,21 @@ pub fn read_toml_settings() -> Result<Option<TomlSettings>> {
 
 /// Read the `[visualizer]` section from config.toml, validated (range-clamped
 /// via `VisualizerConfig::validate`). Returns `None` if the file or section
-/// doesn't exist. The unmodeled color sub-tables are ignored by serde and stay
-/// on disk (a write patches `[visualizer]` key by key).
+/// doesn't exist. A value that can't be read is its default
+/// ([`section_leniently`]). The unmodeled color sub-tables are ignored by
+/// serde and stay on disk (a write patches `[visualizer]` key by key).
 pub fn read_toml_visualizer() -> Result<Option<VisualizerConfig>> {
-    Ok(
-        read_section::<VisualizerConfig>("visualizer")?.map(|mut v| {
-            v.validate();
-            v
-        }),
+    let Some(value) = read_section::<toml::Value>("visualizer")? else {
+        return Ok(None);
+    };
+    let (mut visualizer, _) = section_leniently(
+        TomlSection::Visualizer,
+        &value,
+        &VisualizerConfig::default(),
     )
+    .context("Failed to deserialize [visualizer] section")?;
+    visualizer.validate();
+    Ok(Some(visualizer))
 }
 
 /// All four config.toml sections, from ONE file read + ONE parse.
@@ -153,6 +159,7 @@ pub struct CurrentSections {
     pub settings: TomlSettings,
     pub hotkeys: std::collections::BTreeMap<String, String>,
     pub views: TomlViewPreferences,
+    pub visualizer: VisualizerConfig,
 }
 
 /// Deserialize a section, value by value when it fails as a whole: one wrongly
@@ -176,27 +183,72 @@ where
         return Err(whole);
     };
     let current = toml::Value::try_from(current).ok();
-    let mut usable = toml::Table::new();
     let mut rejected = Vec::new();
-    for (key, value) in table {
-        let alone = toml::Table::from_iter([(key.clone(), value.clone())]);
-        match toml::Value::Table(alone).try_into::<T>() {
-            Ok(_) => {
-                usable.insert(key.clone(), value.clone());
-            }
-            Err(e) => {
-                tracing::warn!("Ignoring {section} {key} in config.toml: {e}");
-                rejected.push(format!("{section} {key}"));
-                if let Some(value) = current.as_ref().and_then(|c| c.get(key)) {
-                    usable.insert(key.clone(), value.clone());
-                }
-            }
-        }
-    }
+    let usable = usable_part(
+        table,
+        current.as_ref(),
+        "",
+        &|table| toml::Value::Table(table).try_into::<T>().map(|_| ()),
+        &mut rejected,
+    );
     if rejected.is_empty() {
         return Err(whole);
     }
-    Ok((toml::Value::Table(usable).try_into::<T>()?, rejected))
+    for (key, e) in &rejected {
+        tracing::warn!("Ignoring {section} {key} in config.toml: {e}");
+    }
+    let read = toml::Value::Table(usable).try_into::<T>()?;
+    let keys = rejected.into_iter().map(|(key, _)| key);
+    Ok((read, keys.map(|key| format!("{section} {key}")).collect()))
+}
+
+/// `table` with each entry that doesn't `read` replaced by its `current`
+/// value, or left out where that has none. A table that doesn't read as a
+/// whole (`[visualizer.bars]`) is taken entry by entry in turn, so one bad
+/// value costs neither its neighbours nor its table. Each value replaced is
+/// added to `rejected` by its dotted path under `path`.
+fn usable_part(
+    table: &toml::Table,
+    current: Option<&toml::Value>,
+    path: &str,
+    reads: &dyn Fn(toml::Table) -> std::result::Result<(), toml::de::Error>,
+    rejected: &mut Vec<(String, toml::de::Error)>,
+) -> toml::Table {
+    let mut usable = toml::Table::new();
+    for (key, value) in table {
+        let alone = |value: toml::Value| reads(toml::Table::from_iter([(key.clone(), value)]));
+        let Err(e) = alone(value.clone()) else {
+            usable.insert(key.clone(), value.clone());
+            continue;
+        };
+        let path = if path.is_empty() {
+            key.clone()
+        } else {
+            format!("{path}.{key}")
+        };
+        let current = current.and_then(|c| c.get(key));
+        if let Some(inner) = value.as_table() {
+            let before = rejected.len();
+            let part = usable_part(
+                inner,
+                current,
+                &path,
+                &|table| alone(toml::Value::Table(table)),
+                rejected,
+            );
+            let part = toml::Value::Table(part);
+            if rejected.len() > before && alone(part.clone()).is_ok() {
+                usable.insert(key.clone(), part);
+                continue;
+            }
+            rejected.truncate(before);
+        }
+        rejected.push((path, e));
+        if let Some(value) = current {
+            usable.insert(key.clone(), value.clone());
+        }
+    }
+    usable
 }
 
 /// Read config.toml once and extract all four sections. Returns all-`None`
@@ -227,8 +279,6 @@ pub fn read_all_toml_sections(current: &CurrentSections) -> Result<TomlSections>
 /// Pure section extraction from an already-parsed document. A value that can't
 /// be read keeps its `current` one ([`section_leniently`]); a SECTION that can't
 /// degrades to `None`. Both warn, and neither poisons anything else.
-/// `[visualizer]` is read whole: a value it can't read fails the section,
-/// which then keeps the visualizer memory holds.
 fn sections_from_value(doc: &toml::Value, current: &CurrentSections) -> TomlSections {
     fn extract<T: serde::de::DeserializeOwned + serde::Serialize>(
         doc: &toml::Value,
@@ -257,19 +307,16 @@ fn sections_from_value(doc: &toml::Value, current: &CurrentSections) -> TomlSect
         sections.hotkeys_normalized = normalized;
     }
     sections.views = extract(doc, TomlSection::Views, &current.views, &mut sections);
-    if let Some(value) = doc.get(TomlSection::Visualizer.table_name()) {
-        match value.clone().try_into::<VisualizerConfig>() {
-            Ok(mut visualizer) => {
-                visualizer.validate();
-                sections.visualizer = Some(visualizer);
-            }
-            Err(e) => {
-                let section = TomlSection::Visualizer;
-                tracing::warn!("Error deserializing {section} from config.toml: {e}");
-                sections.malformed.push(section);
-            }
-        }
-    }
+    sections.visualizer = extract(
+        doc,
+        TomlSection::Visualizer,
+        &current.visualizer,
+        &mut sections,
+    )
+    .map(|mut visualizer| {
+        visualizer.validate();
+        visualizer
+    });
     sections
 }
 
@@ -1130,8 +1177,7 @@ mod tests {
                 .is_empty()
         );
 
-        let broken: toml::Value =
-            toml::from_str("views = 5\n\n[visualizer]\nopacity = \"loud\"\n").unwrap();
+        let broken: toml::Value = toml::from_str("views = 5\nvisualizer = \"loud\"\n").unwrap();
         let sections = super::sections_from_value(&broken, &Default::default());
         assert!(sections.visualizer.is_none());
         assert_eq!(
@@ -1179,6 +1225,41 @@ mod tests {
                 "[settings] seek_step_secs",
                 "[hotkeys] switch_to_queue",
                 "[views] albums_ascending"
+            ]
+        );
+    }
+
+    /// The same for `[visualizer]`, one table deeper too: read whole, one bad
+    /// value left the defaults in memory at startup, and the next write put
+    /// those over everything else the section held.
+    #[test]
+    fn a_bad_visualizer_value_costs_that_value_only() {
+        let doc: toml::Value = toml::from_str(
+            "[visualizer]\nopacity = 0.5\ncard_height_percent = \"70%\"\n\n\
+             [visualizer.bars]\nmax_bars = 24\ntrails = \"long\"\n\n\
+             [visualizer.lines]\nhorizon = true\n\n\
+             [visualizer.scope]\nradius = []\n",
+        )
+        .unwrap();
+        let mut current = super::CurrentSections::default();
+        current.visualizer.card_height_percent = 0.45;
+        current.visualizer.bars.trails = 0.3;
+        let sections = super::sections_from_value(&doc, &current);
+
+        let read = sections.visualizer.as_ref().expect("[visualizer]");
+        assert_eq!(read.opacity, 0.5);
+        assert_eq!(read.bars.max_bars, 24);
+        assert!(read.lines.horizon);
+        assert_eq!(read.card_height_percent, 0.45, "keeps the current value");
+        assert_eq!(read.bars.trails, 0.3, "keeps the current value");
+        assert_eq!(read.scope, current.visualizer.scope);
+        assert!(sections.malformed.is_empty());
+        assert_eq!(
+            sections.problems(),
+            vec![
+                "[visualizer] bars.trails",
+                "[visualizer] card_height_percent",
+                "[visualizer] scope.radius",
             ]
         );
     }
