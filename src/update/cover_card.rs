@@ -1,6 +1,6 @@
 //! What the Now Playing card (on a cover in Over the Cover's Card style, or in
 //! a Now Playing Card pane) takes from the playing cover: Tinted's ground, its
-//! main colour, darkened (lightened in light mode), and its two pictures, the
+//! main colour, darkened (lightened under dark text), and its two pictures, the
 //! small sharp copy every surface draws and the whole cover blurred, Frosted's
 //! ground.
 //!
@@ -39,10 +39,10 @@ use crate::{
     },
 };
 
-/// Oklch lightness of the Tinted ground in dark mode: dark enough for the
-/// theme's light text at every hue.
+/// Oklch lightness of the Tinted ground under a theme's light text: dark
+/// enough for it at every hue.
 const TINT_DARK_L: f32 = 0.27;
-/// ... and in light mode, under the theme's dark text.
+/// ... and under dark text.
 const TINT_LIGHT_L: f32 = 0.90;
 /// The most chroma the ground keeps on orange and yellow hues: more turns
 /// them rust and olive at those lightnesses (a warm charcoal instead).
@@ -70,7 +70,8 @@ fn tint_at(seed: crate::theme::AccentSeed, l: f32) -> Color {
     Color::from_oklch(Oklch { l, c, h, a })
 }
 
-/// The card's two tones of a cover's palette: `(dark mode, light mode)`.
+/// The card's two tones of a cover's palette, `(dark, light)`: the one for
+/// light text and the one for dark ([`tone_under`]).
 fn tones(palette: &CoverPalette) -> (Color, Color) {
     let seed = palette.primary();
     (tint_at(seed, TINT_DARK_L), tint_at(seed, TINT_LIGHT_L))
@@ -92,19 +93,23 @@ enum TintStep {
 /// so a white cover's card keeps its hue where black would leave a grey slab.
 /// Black (white) for a cover with no colour to read.
 fn frost_toward(cover: &image::DynamicImage, ink: Color) -> Color {
-    let light_ink = cover_frost::ink_is_light(ink);
     let thumb = cover.thumbnail(64, 64).to_rgba8();
     let palette = crate::theme::palette_from_rgba(thumb.width(), thumb.height(), thumb.as_raw());
     match palette.as_ref().map(tones) {
-        Some((dark, light)) => {
-            if light_ink {
-                dark
-            } else {
-                light
-            }
-        }
-        None if light_ink => Color::BLACK,
+        Some(tones) => tone_under(ink, tones),
+        None if cover_frost::ink_is_light(ink) => Color::BLACK,
         None => Color::WHITE,
+    }
+}
+
+/// The one of a cover's two tones ([`tones`]) that text in `ink` reads on. It
+/// goes by the text and never by the light / dark mode: six shipped themes
+/// have no light colours, so their text is near white in light mode too.
+pub(crate) fn tone_under(ink: Color, (dark, light): (Color, Color)) -> Color {
+    if cover_frost::ink_is_light(ink) {
+        dark
+    } else {
+        light
     }
 }
 
@@ -612,6 +617,33 @@ fn pictures(ground: Option<Handle>, tile: Option<Handle>) -> Option<CardPictures
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Title and small text read on the Tinted ground in every shipped
+    /// palette, whatever its light mode is made of.
+    #[test]
+    fn the_text_reads_on_a_tinted_card_in_every_palette() {
+        let covers = [(200, 40, 40), (40, 90, 200), (60, 160, 70), (128, 128, 128)];
+        let mut bad = Vec::new();
+        for (name, mode, theme) in crate::theme::tests::all_builtin_palettes() {
+            let worst = |ink| {
+                covers
+                    .iter()
+                    .map(|(r, g, b)| {
+                        let seed =
+                            crate::theme::AccentSeed::from_color(Color::from_rgb8(*r, *g, *b));
+                        let tones = (tint_at(seed, TINT_DARK_L), tint_at(seed, TINT_LIGHT_L));
+                        cover_frost::small_text_contrast(tone_under(theme.fg0, tones), ink)
+                    })
+                    .fold(f32::MAX, f32::min)
+            };
+            let (title, small) = (worst(theme.fg0), worst(theme.fg2));
+            // everforest/light's own text is that pale on any light ground.
+            if title < 4.0 || small < 2.9 {
+                bad.push(format!("{name}/{mode}: title {title:.2}, small {small:.2}"));
+            }
+        }
+        assert!(bad.is_empty(), "{}:\n{}", bad.len(), bad.join("\n"));
+    }
 
     fn picture() -> Handle {
         Handle::from_rgba(1, 1, vec![0, 0, 0, 255])

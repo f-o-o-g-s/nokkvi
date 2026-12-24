@@ -1422,14 +1422,12 @@ impl Nokkvi {
             CoverCardSurface::Tinted
                 if host.is_none_or(|host| self.host_shows_playing_cover(host)) =>
             {
-                let light = crate::theme::is_light_mode();
-                self.cover_card_tint().and_then(|t| t.tint).map_or(
-                    CardGround::Theme,
-                    |(dark, light_tone)| CardGround::Tinted {
-                        color: if light { light_tone } else { dark },
+                self.cover_card_tint()
+                    .and_then(|t| t.tint)
+                    .map_or(CardGround::Theme, |tones| CardGround::Tinted {
+                        color: crate::update::cover_card::tone_under(crate::theme::fg0(), tones),
                         shown: self.cover_card_ground_shown(std::time::Instant::now()),
-                    },
-                )
+                    })
             }
             CoverCardSurface::Tinted | CoverCardSurface::Theme => CardGround::Theme,
             CoverCardSurface::Frosted => CardGround::Frosted,

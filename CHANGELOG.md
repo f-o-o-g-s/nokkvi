@@ -49,6 +49,7 @@ All notable changes to this project will be documented in this file.
 - One visualizer value in config.toml that can't be read no longer resets all your other visualizer settings the next time you change one.
 - Escape on an open menu closes the menu alone; the list under it no longer jumps to the top or loses its search.
 - Hiding a MilkDrop preset now tells you so even with Show Preset Names on; the next preset's name replaced the message.
+- In light mode with a theme that has no light colors, such as Nord or Dracula, the Tinted Now Playing card's text is readable.
 
 ### Removed
 

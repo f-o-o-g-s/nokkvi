@@ -100,14 +100,16 @@ impl Ink {
         let at = |a: f32| Color { a, ..main };
         match surface {
             CoverCardSurface::Tinted | CoverCardSurface::Theme => {
-                let light = theme::is_light_mode();
-                let by_mode = |dark: f32, in_light: f32| at(if light { in_light } else { dark });
+                // By the text, never by the mode: a theme without light
+                // colours keeps its dark card in light mode.
+                let on_dark = cover_frost::ink_is_light(main);
+                let by_ground = |dark: f32, light: f32| at(if on_dark { dark } else { light });
                 Self {
                     main,
                     small: theme::fg2(),
                     dimmed: theme::fg4(),
-                    unplayed: by_mode(0.38, 0.32),
-                    rail: by_mode(0.18, 0.14),
+                    unplayed: by_ground(0.38, 0.32),
+                    rail: by_ground(0.18, 0.14),
                     line: at(0.20),
                 }
             }
@@ -189,7 +191,7 @@ impl Rim {
     pub(super) fn on(surface: CoverCardSurface) -> Self {
         match surface {
             CoverCardSurface::Tinted | CoverCardSurface::Theme => {
-                Self::new(!theme::is_light_mode(), 0.10, 0.16)
+                Self::new(cover_frost::ink_is_light(theme::fg0()), 0.10, 0.16)
             }
             CoverCardSurface::Frosted => Self::on_picture(),
         }
