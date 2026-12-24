@@ -2617,42 +2617,73 @@ mod visualizer_in_the_card {
         assert_eq!(listed(&app), [vec![], vec![]]);
     }
 
-    /// A pick on the menu writes the placement of the mode on, and no other.
+    /// A pick on the menu moves every mode, whichever is on, so stepping
+    /// through them keeps the visualizer in one place. Also when the mode on
+    /// is there already and the others are not.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_pick_writes_the_active_modes_placement() {
+    async fn a_pick_moves_every_mode() {
+        use PictureVisualizerPlacement as Picture;
+        use VisualizerPlacement as Place;
         let _guard = BarGuard::take();
         let (mut app, db) = crate::update::tests::library::test_app_with_shell().await;
-        app.settings.visualization_mode = VisualizationMode::Lines;
-        let bars = app.settings.visualizer.bars.placement;
-        tokio::task::block_in_place(|| {
-            let _ = app.handle_set_pane_setting(
-                S::VisualizerPlacement,
-                PaneSettingValue::Choice("Now Playing Card"),
-            );
-            let _ = app.handle_set_pane_setting(
-                S::CardVisualizerOverCover,
-                PaneSettingValue::Toggle(false),
-            );
-        });
-        assert_eq!(
-            app.settings.visualizer.lines.placement,
-            VisualizerPlacement::NowPlayingCard
+        let pick = |app: &mut crate::Nokkvi, mode, setting, value| {
+            app.settings.visualization_mode = mode;
+            tokio::task::block_in_place(|| {
+                let _ = app.handle_set_pane_setting(setting, value);
+            });
+            let v = &app.settings.visualizer;
+            (
+                (v.bars.placement, v.lines.placement),
+                (v.scope.placement, v.milkdrop.placement),
+            )
+        };
+        let (bars, scope) = (VisualizationMode::Bars, VisualizationMode::Scope);
+        let (edge, picture) = (S::VisualizerPlacement, S::PictureVisualizerPlacement);
+        let all = |place, pic| ((place, place), (pic, pic));
+
+        let at = pick(
+            &mut app,
+            scope,
+            picture,
+            PaneSettingValue::Choice("Now Playing Card"),
         );
-        assert_eq!(app.settings.visualizer.bars.placement, bars);
-        app.settings.visualization_mode = VisualizationMode::Scope;
-        tokio::task::block_in_place(|| {
-            let _ = app.handle_set_pane_setting(
-                S::PictureVisualizerPlacement,
-                PaneSettingValue::Choice("Now Playing Card"),
-            );
-        });
-        assert_eq!(
-            app.settings.visualizer.scope.placement,
-            PictureVisualizerPlacement::NowPlayingCard
+        assert_eq!(at, all(Place::NowPlayingCard, Picture::NowPlayingCard));
+        let at = pick(
+            &mut app,
+            bars,
+            edge,
+            PaneSettingValue::Choice("Bottom Band"),
         );
-        assert_eq!(
-            app.settings.visualizer.milkdrop.placement,
-            PictureVisualizerPlacement::OverCover
+        assert_eq!(at, all(Place::BottomBand, Picture::OverCover));
+        let at = pick(
+            &mut app,
+            scope,
+            picture,
+            PaneSettingValue::Choice("Over Cover"),
+        );
+        assert_eq!(at, all(Place::OverCover, Picture::OverCover));
+
+        // One mode placed alone in the Settings, then its own ticked choice.
+        let _ = pick(
+            &mut app,
+            bars,
+            edge,
+            PaneSettingValue::Choice("Now Playing Card"),
+        );
+        app.settings.visualizer.scope.placement = Picture::OverCover;
+        let at = pick(
+            &mut app,
+            bars,
+            edge,
+            PaneSettingValue::Choice("Now Playing Card"),
+        );
+        assert_eq!(at, all(Place::NowPlayingCard, Picture::NowPlayingCard));
+
+        let _ = pick(
+            &mut app,
+            bars,
+            S::CardVisualizerOverCover,
+            PaneSettingValue::Toggle(false),
         );
         assert!(!app.settings.visualizer.card_over_cover);
         assert!(

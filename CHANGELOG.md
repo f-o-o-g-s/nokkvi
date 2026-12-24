@@ -12,7 +12,7 @@ All notable changes to this project will be documented in this file.
 - Card Corners, beside Card Surface, keeps the Now Playing card square in a rounded app, or round in a square one.
 - Restore Order, at the end of the Queue's sort menu after a sort, puts the songs back in the order they had before.
 - Single View Button, a setting under One Strip, replaces the tabs with one button that shows the current view and opens a menu of views.
-- Every visualizer can now play inside the Now Playing card: choose Now Playing Card under its Placement, or right-click the card.
+- Every visualizer can now play inside the Now Playing card: right-click the card and pick Now Playing Card under Placement.
 - Draw Over the Card's Cover puts Bars and Lines over a tall card's cover or behind the whole card; Card Visualizer Height sizes them.
 
 ### Changed
