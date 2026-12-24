@@ -960,7 +960,8 @@ keyword_table! {
             "pixels",
         ],
         "visualizer.milkdrop.show_preset_names" => &["milkdrop", "preset", "name", "toast", "title"],
-        "visualizer.bars.placement" | "visualizer.lines.placement" => &[
+        "visualizer.bars.placement" => &[
+            "bars placement",
             "position",
             "location",
             "where",
@@ -971,7 +972,31 @@ keyword_table! {
             "cover art",
             "album art",
         ],
-        "visualizer.scope.placement" | "visualizer.milkdrop.placement" => &[
+        "visualizer.lines.placement" => &[
+            "lines placement",
+            "position",
+            "location",
+            "where",
+            "bottom band",
+            "player bar",
+            "over cover",
+            "now playing card",
+            "cover art",
+            "album art",
+        ],
+        "visualizer.scope.placement" => &[
+            "scope placement",
+            "position",
+            "location",
+            "where",
+            "over cover",
+            "now playing card",
+            "small cover",
+            "cover art",
+            "album art",
+        ],
+        "visualizer.milkdrop.placement" => &[
+            "milkdrop placement",
             "position",
             "location",
             "where",

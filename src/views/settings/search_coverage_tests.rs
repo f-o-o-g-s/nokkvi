@@ -333,3 +333,25 @@ fn the_single_view_button_is_found_by_what_it_does() {
         );
     }
 }
+
+/// Four rows are called Placement and nothing else: each is found by its
+/// section's name with that word.
+#[test]
+fn a_placement_is_found_by_its_mode() {
+    let data = view_data(
+        InterfaceSettingsData::default(),
+        PlaybackSettingsData::default(),
+    );
+    for mode in ["bars", "lines", "scope", "milkdrop"] {
+        let key = format!("visualizer.{mode}.placement");
+        assert!(
+            SettingsPage::search_all_entries(&data, &format!("{mode} placement"))
+                .iter()
+                .any(|entry| matches!(
+                    entry,
+                    SettingsEntry::Item(item) if item.key.as_ref() == key
+                )),
+            "{mode}"
+        );
+    }
+}
