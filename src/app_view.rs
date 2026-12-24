@@ -1410,7 +1410,7 @@ impl Nokkvi {
     /// the colour is the playing song's, which the card names, and no other
     /// picture sits under it to contradict it. Tinted is Theme until the
     /// cover's colour is read, then fades it in.
-    fn cover_card_ground(
+    pub(crate) fn cover_card_ground(
         &self,
         host: Option<crate::update::bar_over_cover::BarHost>,
     ) -> crate::widgets::cover_card::CardGround {

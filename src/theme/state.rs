@@ -193,6 +193,21 @@ pub(crate) fn reload_theme() {
     debug!(" Theme hot-reloaded from theme file");
 }
 
+/// Wear the shipped theme `stem`, for a test that holds [`THEME_MODE_LOCK`]
+/// and calls [`reload_theme`] when it is done.
+#[cfg(test)]
+pub(crate) fn wear_builtin_theme(stem: &str) {
+    let file = nokkvi_data::services::theme_loader::load_builtin_theme(stem)
+        .unwrap_or_else(|| panic!("no built-in theme {stem}"));
+    DUAL_THEME.store(Arc::new(ActiveTheme::compose(
+        ResolvedDualTheme::from_theme_file(&file),
+        DualVisualizer::of(&file),
+        None,
+        CoverFollow::default(),
+    )));
+    THEME_GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
 /// Lay the cover's colors over the theme (`Some`), or return to the theme
 /// file's own (`None`), recoloring what `follow` names: the accent tokens and
 /// the roles derived from them (see `theme_config::AccentRoles`), and/or the

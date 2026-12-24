@@ -268,13 +268,15 @@ fn usable_part(
 /// sections when the file doesn't exist; errors only on a read failure or a
 /// file-level parse failure (which would have failed every per-section
 /// reader identically).
-pub fn read_all_toml_sections(current: &CurrentSections) -> Result<TomlSections> {
-    let config_path = get_config_path().context("Failed to get config path")?;
+pub fn read_all_toml_sections(
+    config_path: &std::path::Path,
+    current: &CurrentSections,
+) -> Result<TomlSections> {
     if !config_path.exists() {
-        crate::utils::paths::record_loaded(&config_path, "");
+        crate::utils::paths::record_loaded(config_path, "");
         return Ok(TomlSections::default());
     }
-    let content = std::fs::read_to_string(&config_path).context("Failed to read config.toml")?;
+    let content = std::fs::read_to_string(config_path).context("Failed to read config.toml")?;
     let doc = parse_config(&content)?;
     let format = crate::services::config_format::format_of(&doc);
     if format > crate::services::config_format::CONFIG_FORMAT {
@@ -285,7 +287,7 @@ pub fn read_all_toml_sections(current: &CurrentSections) -> Result<TomlSections>
     }
     // The caller puts these sections in memory: from here a file that reads
     // differently holds an edit memory has not taken in (`SectionWrite`).
-    crate::utils::paths::record_loaded(&config_path, &content);
+    crate::utils::paths::record_loaded(config_path, &content);
     Ok(sections_from_value(&doc, current))
 }
 

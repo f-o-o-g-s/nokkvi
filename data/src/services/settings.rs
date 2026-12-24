@@ -84,6 +84,11 @@ fn needs_migration(sections: &Result<crate::services::toml_settings_io::TomlSect
 
 impl SettingsManager {
     pub fn new(storage: StateStorage) -> Result<Self> {
+        Ok(Self::open(storage, None))
+    }
+
+    /// [`Self::new`] on the config.toml at `toml_path` (a test's own).
+    fn open(storage: StateStorage, toml_path: Option<std::path::PathBuf>) -> Self {
         // Phase 1: redb (always needed for volume, playlist IDs, etc.)
         let redb_settings = Self::load_saved(&storage);
         let mut redb_settings = redb_settings;
@@ -95,7 +100,7 @@ impl SettingsManager {
             storage,
             skip_toml_writes: false,
             loaded: parking_lot::Mutex::default(),
-            toml_path: None,
+            toml_path,
             load_notice: None,
         };
 
@@ -155,7 +160,7 @@ impl SettingsManager {
         }
 
         manager.note_loaded();
-        Ok(manager)
+        manager
     }
 
     /// What couldn't be loaded from config.toml, a sentence for the user.
@@ -226,6 +231,7 @@ impl SettingsManager {
     /// Read config.toml over the settings now in effect.
     fn read_sections(&self) -> Result<crate::services::toml_settings_io::TomlSections> {
         crate::services::toml_settings_io::read_all_toml_sections(
+            &self.toml_path()?,
             &crate::services::toml_settings_io::CurrentSections {
                 settings: TomlSettings::from_player_settings_with_existing(
                     &self.get_player_settings(),
@@ -4479,6 +4485,27 @@ mod reload_tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let storage = StateStorage::new(tmp.path().join("test_settings.redb")).expect("storage");
         (SettingsManager::for_test(storage), tmp)
+    }
+
+    /// The value a launch could not read is told once, and a file it could
+    /// read says nothing.
+    #[test]
+    fn a_launch_tells_once_which_values_it_could_not_read() {
+        for (radius, told) in [("\"big\"", true), ("0.4", false)] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let path = tmp.path().join("config.toml");
+            std::fs::write(
+                &path,
+                format!("[settings]\n\n[visualizer.scope]\nradius = {radius}\n"),
+            )
+            .expect("seed");
+            let storage = StateStorage::new(tmp.path().join("test.redb")).expect("storage");
+            let mut manager = SettingsManager::open(storage, Some(path));
+            let notice = manager.take_load_notice();
+            assert_eq!(notice.is_some(), told, "{radius}: {notice:?}");
+            assert!(notice.is_none_or(|text| text.contains("scope.radius")));
+            assert_eq!(manager.take_load_notice(), None, "once");
+        }
     }
 
     /// A config.toml saved mid-edit with a syntax error must leave the live

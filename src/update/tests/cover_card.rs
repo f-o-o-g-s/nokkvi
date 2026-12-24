@@ -295,6 +295,38 @@ pub(super) mod card {
         }
     }
 
+    /// The card takes the tone its text reads on: Nord has no light colours,
+    /// so in light mode too its card is the dark one.
+    #[test]
+    fn a_tinted_card_goes_by_its_text_and_not_by_the_mode() {
+        use crate::widgets::cover_card::CardGround;
+        struct Look(bool);
+        impl Drop for Look {
+            fn drop(&mut self) {
+                crate::theme::set_light_mode(self.0);
+                crate::theme::reload_theme();
+            }
+        }
+        let _guard = BarGuard::take();
+        let _look = Look(crate::theme::is_light_mode());
+        let mut app = quiet(View::Albums, NOW_PLAYING_BESIDE);
+        app.settings.player_bar_card_surface = TINTED;
+        let owner = playing_station(&mut app, "s", false);
+        let mini = mini_id(&app, "s");
+        app.handle_cover_card_tint_ready(read(&owner, mini));
+        crate::theme::set_light_mode(true);
+        for (theme, tone) in [
+            ("nord", iced::Color::BLACK),
+            ("everforest", iced::Color::WHITE),
+        ] {
+            crate::theme::wear_builtin_theme(theme);
+            let CardGround::Tinted { color, .. } = app.cover_card_ground(None) else {
+                panic!("{theme}: the tint is read");
+            };
+            assert_eq!(color, tone, "{theme} in light mode");
+        }
+    }
+
     /// One read per cover: the mini is read, and the large landing after it
     /// starts no second read (a second reading could move the colour
     /// mid-song, with no fade).
