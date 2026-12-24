@@ -2617,6 +2617,32 @@ mod visualizer_in_the_card {
         assert_eq!(listed(&app), [vec![], vec![]]);
     }
 
+    /// MilkDrop on the card's cover brings its preset controls to both of the
+    /// card's menus, first; played anywhere else, that surface's menu has
+    /// them.
+    #[test]
+    fn milkdrop_in_the_card_has_its_preset_controls_there() {
+        let _guard = BarGuard::take();
+        let has = |app: &crate::Nokkvi| {
+            [
+                app.cover_card_menu(),
+                app.pane_setting_menu(PanelKind::NowPlayingCard),
+            ]
+            .map(|menu| {
+                let settings = menu.len();
+                let groups = app.with_card_presets(menu);
+                (groups.len() - settings, groups[0].len())
+            })
+        };
+        let mut app = placed(CARD_PANE, false, VisualizationMode::Milkdrop);
+        assert_eq!(has(&app), [(1, 6), (1, 6)]);
+        app.settings.visualizer.milkdrop.placement = PictureVisualizerPlacement::OverCover;
+        *app.visualizer_config.write() = app.settings.visualizer.clone();
+        assert!(has(&app).iter().all(|(added, _)| *added == 0));
+        let app = placed(CARD_PANE, false, VisualizationMode::Scope);
+        assert!(has(&app).iter().all(|(added, _)| *added == 0));
+    }
+
     /// A pick on the menu moves every mode, whichever is on, so stepping
     /// through them keeps the visualizer in one place. Also when the mode on
     /// is there already and the others are not.

@@ -901,7 +901,7 @@ pub(crate) fn join_panel_groups_under<Message>(
     entries
 }
 
-/// The MilkDrop rows appended to the Queue and Theater panel menus, in menu
+/// The MilkDrop rows of the cover panels' menus and the Now Playing card's, in menu
 /// order; `map` wraps each control in the host's message type.
 pub(crate) fn milkdrop_panel_entries<Message>(
     locked: bool,

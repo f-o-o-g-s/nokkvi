@@ -1460,7 +1460,7 @@ impl Nokkvi {
         self.chrome_with_settings_menu(
             card,
             crate::app_message::ContextMenuId::CoverCard,
-            self.cover_card_menu(),
+            self.with_card_presets(self.cover_card_menu()),
         )
     }
 
@@ -1472,7 +1472,35 @@ impl Nokkvi {
         self.chrome_with_settings_menu(
             card,
             crate::app_message::ContextMenuId::PlayerBar,
-            self.pane_setting_menu(PanelKind::NowPlayingCard),
+            self.with_card_presets(self.pane_setting_menu(PanelKind::NowPlayingCard)),
+        )
+    }
+
+    /// `settings`, one of the card's menus, under the preset controls while
+    /// MilkDrop plays on the card's cover: they act on what the card shows,
+    /// and its settings are a long list to reach past.
+    pub(crate) fn with_card_presets(
+        &self,
+        mut settings: Vec<Vec<widgets::context_menu::PanelMenuEntry<Message>>>,
+    ) -> Vec<Vec<widgets::context_menu::PanelMenuEntry<Message>>> {
+        let on_card = self.visualizer_slots(&self.visualizer_config.read()).card
+            == Some(widgets::visualizer::VisualizationMode::Milkdrop);
+        if on_card {
+            settings.insert(0, self.milkdrop_preset_rows());
+        }
+        settings
+    }
+
+    /// The MilkDrop preset controls of a panel's menu (Next, Previous,
+    /// Choose, Lock, Favorite, Hide).
+    fn milkdrop_preset_rows(&self) -> Vec<widgets::context_menu::PanelMenuEntry<Message>> {
+        widgets::context_menu::milkdrop_panel_entries(
+            self.milkdrop.locked,
+            self.milkdrop
+                .on_screen
+                .as_deref()
+                .is_some_and(|name| self.milkdrop.library.is_favorite(name)),
+            |c| Message::Milkdrop(crate::app_message::MilkdropMessage::Control(c)),
         )
     }
 
@@ -1708,14 +1736,7 @@ impl Nokkvi {
             )));
         }
         let preset_group = if self.milkdrop_mode_active() && draws_visualizer {
-            crate::widgets::context_menu::milkdrop_panel_entries(
-                self.milkdrop.locked,
-                self.milkdrop
-                    .on_screen
-                    .as_deref()
-                    .is_some_and(|name| self.milkdrop.library.is_favorite(name)),
-                |c| Message::Milkdrop(crate::app_message::MilkdropMessage::Control(c)),
-            )
+            self.milkdrop_preset_rows()
         } else {
             Vec::new()
         };
