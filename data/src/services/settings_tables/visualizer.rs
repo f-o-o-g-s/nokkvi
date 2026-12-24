@@ -105,7 +105,7 @@ define_settings! {
             ui_meta: {
                 label: "Draw Over the Card's Cover",
                 category: "Frame",
-                subtitle: Some("For a Now Playing card with its cover above the controls\non: over that cover\noff: behind the cover and the controls, dimmed so they stay readable, as on a shorter card"),
+                subtitle: Some("Bars/Lines with Placement on now_playing_card, on a card with its cover above the controls\non: over that cover\noff: behind the cover and the controls, dimmed so they stay readable, as on a shorter card"),
                 read_field: |d| d.card_over_cover,
             },
         },
@@ -268,7 +268,7 @@ define_settings! {
             ui_meta: {
                 label: "Placement",
                 category: "Bars",
-                subtitle: Some("Where the Bars visualizer is drawn\nbottom_band: a band above the player bar (every view)\nover_cover: on the now-playing cover art (Queue view, while playing)\nnow_playing_card: inside the Now Playing card, or on the cover art while no card is shown"),
+                subtitle: Some("Where the Bars visualizer is drawn\nbottom_band: a band above the player bar (every view)\nover_cover: on the now-playing cover art\nnow_playing_card: inside the Now Playing card, or on the cover art while no card is shown"),
                 options: VisualizerPlacement::all_wire_strs(),
                 read_field: |d| d.bars_placement.as_ref(),
             },
@@ -703,7 +703,7 @@ define_settings! {
             ui_meta: {
                 label: "Placement",
                 category: "Lines",
-                subtitle: Some("Where the Lines visualizer is drawn\nbottom_band: a band above the player bar (every view)\nover_cover: on the now-playing cover art (Queue view, while playing)\nnow_playing_card: inside the Now Playing card, or on the cover art while no card is shown"),
+                subtitle: Some("Where the Lines visualizer is drawn\nbottom_band: a band above the player bar (every view)\nover_cover: on the now-playing cover art\nnow_playing_card: inside the Now Playing card, or on the cover art while no card is shown"),
                 options: VisualizerPlacement::all_wire_strs(),
                 read_field: |d| d.lines_placement.as_ref(),
             },
@@ -1600,6 +1600,39 @@ mod tests {
                 "row {} with value {:?} must dispatch cleanly (row/table type drift)",
                 item.key,
                 item.value
+            );
+        }
+    }
+
+    /// The four Placement rows say the same of a place they share: Bars' and
+    /// Lines' named the Queue alone, where Radios, Theater Mode and the panes
+    /// draw them too. The row for the card's cover names the setting it
+    /// follows, as the height's does.
+    #[test]
+    fn the_placement_rows_agree() {
+        let data = crate::types::settings_data::VisualizerSettingsData::from(
+            &crate::types::visualizer_config::VisualizerConfig::default(),
+        );
+        let rows: Vec<_> = build_visualizer_tab_settings_items(&data)
+            .into_iter()
+            .filter_map(|row| match row {
+                crate::types::setting_item::SettingsEntry::Item(item) => Some(item),
+                crate::types::setting_item::SettingsEntry::Header { .. } => None,
+            })
+            .collect();
+        let over_cover: Vec<_> = rows
+            .iter()
+            .filter(|row| row.label == "Placement")
+            .filter_map(|row| row.subtitle.as_deref())
+            .filter_map(|text| text.lines().find(|line| line.starts_with("over_cover:")))
+            .collect();
+        assert_eq!(over_cover, ["over_cover: on the now-playing cover art"; 4]);
+        for key in [keys::CARD_HEIGHT_PERCENT, keys::CARD_OVER_COVER] {
+            let row = rows.iter().find(|row| *row.key == *key).expect("its row");
+            let says = row.subtitle.as_deref().expect("its words");
+            assert!(
+                says.contains("Placement on now_playing_card"),
+                "{key}: {says}"
             );
         }
     }

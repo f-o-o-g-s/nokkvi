@@ -162,7 +162,7 @@ crate::wire_enum! {
     pub enum VisualizerPlacement {
         /// A band across the bottom of the window, above the player bar.
         BottomBand = 0 => "bottom_band",
-        /// Over the now-playing cover art (Queue view, while playing).
+        /// Over the now-playing cover art, wherever that is on screen.
         /// Default — the integrated cover look greets a new user on the
         /// default Queue view.
         #[default]
