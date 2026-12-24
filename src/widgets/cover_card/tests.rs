@@ -1236,6 +1236,18 @@ fn card_visualizer(over_cover: bool) -> CardVisualizer {
     }
 }
 
+/// The Scope's figures are left out by the size it is drawn at, which a wide
+/// card pane makes up to twice the card's own.
+#[test]
+fn a_scope_is_a_miniature_by_the_size_it_is_drawn_at() {
+    let mut viz = card_visualizer(true);
+    assert!(viz.is_miniature(224.0));
+    assert!(!viz.is_miniature(320.0));
+    viz.scale = 2.0;
+    assert!(viz.is_miniature(140.0));
+    assert!(!viz.is_miniature(160.0));
+}
+
 /// White bars leave light small text its contrast; dark ones, which cost it
 /// none, still stay under the cap. Frosted's bars are dimmed too, but show.
 #[test]

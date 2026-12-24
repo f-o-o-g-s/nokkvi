@@ -77,7 +77,7 @@ impl CardVisualizer {
             .width(canvas * self.scale)
             .drawn_at(self.scale)
             .strength(self.shown);
-        let viz = if canvas < MINIATURE {
+        let viz = if self.is_miniature(canvas) {
             viz.miniature()
         } else {
             viz
@@ -87,6 +87,12 @@ impl CardVisualizer {
             .width(Length::Fixed(side))
             .height(Length::Fixed(side))
             .boxed()
+    }
+
+    /// Whether a canvas `side` px square, in the card's own px, is drawn too
+    /// small for the Scope's figures.
+    pub(super) fn is_miniature(&self, side: f32) -> bool {
+        side * self.scale < MINIATURE
     }
 
     /// The layer behind the controls of a card `size` big.
@@ -138,9 +144,11 @@ impl CardVisualizer {
 /// The rim's width, which the visualizer stays inside.
 const RIM: f32 = 1.0;
 
-/// The small cover side under which the Scope is drawn as its ring alone. A
-/// bar-sized card's cover is about 110 px, a stacked one's 200 and up.
-const MINIATURE: f32 = 180.0;
+/// The side, in the px it is drawn at, under which the Scope on the card's
+/// cover is its ring alone. The Tunnel's lines and the Echo keep their width
+/// in pixels, so on a cover this small they run together: at 224 px they burnt
+/// its middle to a white disc.
+const MINIATURE: f32 = 300.0;
 
 /// The contrast the small text keeps over a Tinted or Theme card's bars: as
 /// over Frosted's picture.
