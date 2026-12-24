@@ -23,6 +23,32 @@ fn emit_git_hash() {
     if !hash.is_empty() {
         println!("cargo:rustc-env=GIT_HASH={hash}");
     }
+    rerun_on_a_commit();
+}
+
+/// Run this script again once HEAD moves, or a rebuild in a warm `target/`
+/// keeps the hash of an older commit: the `rerun-if-changed` lines below turn
+/// off cargo's own rerun on any change. Release builds only, whose hash
+/// somebody reads: it costs a relink of the UI crate per commit.
+fn rerun_on_a_commit() {
+    if env::var("PROFILE").as_deref() != Ok("release") {
+        return;
+    }
+    // Asked of git, as a worktree keeps both outside its `.git`. HEAD moves
+    // with a checkout, its log with a commit too. A path that isn't there
+    // would run the script on every build.
+    for file in ["HEAD", "logs/HEAD"] {
+        let path = std::process::Command::new("git")
+            .args(["rev-parse", "--git-path", file])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| PathBuf::from(s.trim()));
+        if let Some(path) = path.filter(|path| path.is_file()) {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
 }
 
 /// Walk `assets/icons/`, emit `OUT_DIR/embedded_svg_generated.rs` containing a
