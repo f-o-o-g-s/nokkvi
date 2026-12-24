@@ -82,8 +82,8 @@ fn on_each_number_opens_the_tab_in_that_place() {
 #[test]
 fn a_drag_and_a_reset_move_the_numbers_at_once() {
     let mut app = app(true);
-    let _ = app.update(Message::Navigation(NavigationMessage::MoveTab {
-        tab: NavView::Genres,
+    let _ = app.update(Message::Navigation(NavigationMessage::MoveNavItem {
+        item: crate::widgets::nav_bar::NavFocus::Tab(NavView::Genres),
         to: 0,
     }));
     press(&mut app, "1");
@@ -296,8 +296,8 @@ fn a_drag_refreshes_the_hotkey_notes_on_screen() {
     };
     assert!(note(&app).contains("1 opens Radios"), "{}", note(&app));
 
-    let _ = app.update(Message::Navigation(NavigationMessage::MoveTab {
-        tab: NavView::Genres,
+    let _ = app.update(Message::Navigation(NavigationMessage::MoveNavItem {
+        item: crate::widgets::nav_bar::NavFocus::Tab(NavView::Genres),
         to: 0,
     }));
     assert!(note(&app).contains("1 opens Genres"), "{}", note(&app));

@@ -79,8 +79,8 @@ pub enum View {
     Playlists,
     Radios,
     /// Harbour home / landing view. A start-view-eligible top-level destination
-    /// reached via a pinned longship button (right edge of the top nav, bottom
-    /// of the side nav) rather than a regular `NAV_TABS` tab — so it maps to
+    /// with a place of its own among the navigation's tabs
+    /// (`nav_bar::NavFocus::Harbour`) but no `NAV_TABS` entry — so it maps to
     /// `None` in the `View ↔ NavView` conversions. It IS a slot-list view: it
     /// impls `ViewPage` and `view_page(View::Harbour)` returns its page (unlike
     /// Settings, which returns `None`), so the generic slot-list handlers

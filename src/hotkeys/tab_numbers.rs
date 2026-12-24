@@ -4,7 +4,7 @@
 
 use nokkvi_data::types::hotkey_config::{HotkeyAction, HotkeyConfig, KeyCode, KeyCombo};
 
-use crate::widgets::nav_bar::{NavView, ShownTabs};
+use crate::widgets::nav_bar::{NavFocus, NavView, ShownTabs};
 
 /// The tab a plain number key opens by its place among the tabs on screen
 /// (`tabs`, the user's order less the hidden ones): `1` the first that
@@ -72,22 +72,25 @@ pub(crate) fn number_that_opens(
     (opened_by(config, &key, Some(tabs)) == Some(view.hotkey_action())).then_some(key)
 }
 
-/// A key that really opens `view`. While the number keys follow the tab order
-/// that is its place's number, as Settings' Hotkeys notes say, so a list of
-/// the tabs counts up; where another action holds the number, or without the
+/// A key that really opens `item`'s view. While the number keys follow the tab
+/// order a tab's is its place's number, as Settings' Hotkeys notes say, so a
+/// list of the tabs counts up (Harbour is not counted); where another action holds the number, or without the
 /// order, the key it is bound to, unless something else wins that. `None` when
 /// no key does.
 pub(crate) fn key_that_opens(
     config: &HotkeyConfig,
-    view: NavView,
+    item: NavFocus,
     tabs: Option<&ShownTabs>,
 ) -> Option<KeyCombo> {
-    tabs.and_then(|tabs| number_that_opens(config, view, tabs))
-        .or_else(|| {
-            let action = view.hotkey_action();
-            let bound = config.get_binding(&action);
-            (opened_by(config, &bound, tabs) == Some(action)).then_some(bound)
-        })
+    let number = match item {
+        NavFocus::Tab(view) => tabs.and_then(|tabs| number_that_opens(config, view, tabs)),
+        NavFocus::Harbour => None,
+    };
+    number.or_else(|| {
+        let action = item.hotkey_action();
+        let bound = config.get_binding(&action);
+        (opened_by(config, &bound, tabs) == Some(action)).then_some(bound)
+    })
 }
 
 #[cfg(test)]
@@ -228,7 +231,7 @@ mod tests {
     fn a_view_is_listed_with_a_key_that_opens_it() {
         let mut config = HotkeyConfig::default();
         let key = |config: &HotkeyConfig, view, tabs: Option<&ShownTabs>| {
-            key_that_opens(config, view, tabs)
+            key_that_opens(config, NavFocus::Tab(view), tabs)
         };
         let shown = ShownTabs::default();
         for view in NavView::ALL {
@@ -271,6 +274,37 @@ mod tests {
         }
     }
 
+    /// Harbour is not counted: its row shows its own binding, and none where
+    /// another action really wins that key.
+    #[test]
+    fn harbour_is_listed_with_its_own_key_while_it_wins_it() {
+        let mut config = HotkeyConfig::default();
+        let bound = config.get_binding(&HotkeyAction::SwitchToHarbour);
+        for tabs in [None, Some(&ShownTabs::default())] {
+            assert_eq!(
+                key_that_opens(&config, NavFocus::Harbour, tabs),
+                Some(bound.clone())
+            );
+        }
+        // On a tab's number it keeps the number, order or not.
+        config.set_binding(HotkeyAction::SwitchToHarbour, bare('3'));
+        config.set_binding(HotkeyAction::SwitchToArtists, bare('9'));
+        let shown = ShownTabs::default();
+        for tabs in [None, Some(&shown)] {
+            assert_eq!(
+                key_that_opens(&config, NavFocus::Harbour, tabs),
+                Some(bare('3'))
+            );
+        }
+        // Another action on the same key: only the one that wins it lists it.
+        config.set_binding(HotkeyAction::ToggleRandom, bare('3'));
+        let wins = config.lookup_combo(&bare('3')) == Some(HotkeyAction::SwitchToHarbour);
+        assert_eq!(
+            key_that_opens(&config, NavFocus::Harbour, None).is_some(),
+            wins
+        );
+    }
+
     /// A hidden tab leaves its number free, so the last tab's own number opens
     /// it as well: the list still counts the places on screen.
     #[test]
@@ -281,7 +315,7 @@ mod tests {
         let listed: Vec<_> = tabs
             .views()
             .iter()
-            .map(|view| key_that_opens(&config, *view, Some(&tabs)))
+            .map(|view| key_that_opens(&config, NavFocus::Tab(*view), Some(&tabs)))
             .collect();
         let places: Vec<_> = "123456".chars().map(|c| Some(bare(c))).collect();
         assert_eq!(listed, places);

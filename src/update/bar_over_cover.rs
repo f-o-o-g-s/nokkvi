@@ -878,7 +878,7 @@ impl Nokkvi {
                 ContextMenuId::Strip => theme::player_bar_strip_edge().is_some(),
                 // The navigation's items and the content's rows and panels.
                 ContextMenuId::NavTab(_)
-                | ContextMenuId::NavButton(_)
+                | ContextMenuId::NavMenuButton
                 | ContextMenuId::NavPaneItem(_)
                 | ContextMenuId::LibraryRow { .. }
                 | ContextMenuId::QueueRow(_)

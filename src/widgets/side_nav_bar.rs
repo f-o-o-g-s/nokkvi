@@ -24,7 +24,7 @@ use iced::{
 use nokkvi_data::types::player_settings::NavDisplayMode;
 
 use super::{
-    nav_bar::{NavBarMessage, NavFocus, NavView, ShownTabs, colored_icon},
+    nav_bar::{NavBarMessage, NavFocus, NavView, ShownItems, colored_icon},
     nav_tab::{TabPlace, TabState, tab_face, tab_look},
     text_measure::{TextFace, text_width},
 };
@@ -97,6 +97,13 @@ fn side_nav_tab_width() -> f32 {
     }
 }
 
+/// The height of Harbour's cell beside word tabs, its gaps (`spacing` above
+/// and below) and its rule included: an icon needs no more than the app menu's
+/// cell has.
+fn harbour_cell_height(spacing: f32) -> f32 {
+    ICON_TAB_HEIGHT + 2.0 * spacing + 1.0
+}
+
 /// Data passed to the side nav bar for rendering
 pub(crate) struct SideNavBarData {
     /// Whether the content the sidebar leads to is on its LEFT (the pane
@@ -104,26 +111,20 @@ pub(crate) struct SideNavBarData {
     /// that side.
     pub content_on_left: bool,
     pub current_view: NavView,
-    /// The tabs to draw, in order (`nav_tab_order` less the hidden ones);
-    /// dragging a tab changes the order.
-    pub tabs: ShownTabs,
-    /// Whether the pinned Harbour longship cell shows (`nav_hidden_items`).
-    pub show_harbour: bool,
+    /// The tabs and Harbour, in order (`nav_tab_order` less the hidden ones);
+    /// dragging one changes the order.
+    pub items: ShownItems,
     /// Whether the library picker shows (`nav_hidden_items`; it also hides
     /// itself on a server with one library).
     pub show_library_picker: bool,
     /// Whether the app menu button sits at the sidebar's bottom
     /// (`nav_menu_at_end`), in place of its top.
     pub menu_at_end: bool,
-    /// Whether the Harbour button sits at the sidebar's top, in place of
-    /// its bottom: it does while it leads the order
-    /// (`NavTabOrder::harbour_leads`).
-    pub harbour_at_start: bool,
-    /// The nav button whose right-click menu (Move to Other End) is open,
-    /// and where.
-    pub button_menu: Option<(super::nav_bar::NavButton, iced::Point)>,
-    /// The tab whose right-click menu (Hide Tab) is open, and where.
-    pub tab_menu: Option<(NavView, iced::Point)>,
+    /// Where the app menu button's right-click menu (Move to Other End) is
+    /// open.
+    pub menu_button_menu: Option<iced::Point>,
+    /// The item whose right-click menu (hide it) is open, and where.
+    pub tab_menu: Option<(NavFocus, iced::Point)>,
     /// The keyboard-highlighted item (Focus Navigation), drawn as an inverted
     /// chip (`nav_tab::tab_look`).
     pub nav_focus: Option<NavFocus>,
@@ -132,8 +133,8 @@ pub(crate) struct SideNavBarData {
     pub editor_session_active: bool,
     /// The editor view is the current destination — highlight that cell.
     pub editor_active: bool,
-    /// Harbour is the current destination — highlight the pinned longship cell
-    /// at the bottom of the sidebar.
+    /// Harbour is the current destination (`current_view` falls back to
+    /// `Queue` for it).
     pub harbour_active: bool,
     /// Whether no nav item is the current one: the pane layout is up and no
     /// pane shows the view the keyboard is on (a layout without a main
@@ -261,7 +262,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     let settings_open = data.settings_open;
     let editor_active = data.editor_active;
     // See the top-nav note: suppress the (fallback-Queue) tab highlight while
-    // Harbour is the active destination — the pinned longship carries it.
+    // Harbour is the active destination — its own cell carries it.
     let harbour_active = data.harbour_active;
     let current = data.current_view;
     let is_rounded = theme::is_rounded_mode();
@@ -278,38 +279,47 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     // leaving a trailing dead zone below the last cell. `align_y` keeps the
     // centered glyph (icon / rotated label / stacked pair) anchored in the
     // middle of the now-taller cell.
-    let nav_face = |label: &'static str, icon_path: &'static str, state: TabState| {
-        let ink = tab_look(state).ink;
-        let content = side_nav_tab_content(label, icon_path, theme::nav_display_mode(), ink);
-        let cell = container(content)
-            .padding(0)
-            .width(Length::Fixed(side_nav_tab_width()))
-            .height(Length::FillPortion(1))
-            .align_y(iced::Alignment::Center);
-        let mark = match theme::nav_display_mode() {
-            NavDisplayMode::IconsOnly => ICON_SIZE,
-            NavDisplayMode::TextOnly | NavDisplayMode::TextAndIcons => {
-                let face = TextFace::new(LABEL_SIZE, theme::weighted_ui_font(Weight::Bold));
-                text_width(&label.to_uppercase(), face)
-            }
+    let nav_face =
+        |label: &'static str, icon_path: &'static str, display: NavDisplayMode, state: TabState| {
+            let ink = tab_look(state).ink;
+            let content = side_nav_tab_content(label, icon_path, display, ink);
+            let cell = container(content)
+                .padding(0)
+                .width(Length::Fixed(side_nav_tab_width()))
+                .height(Length::FillPortion(1))
+                .align_y(iced::Alignment::Center);
+            let mark = match display {
+                NavDisplayMode::IconsOnly => ICON_SIZE,
+                NavDisplayMode::TextOnly | NavDisplayMode::TextAndIcons => {
+                    let face = TextFace::new(LABEL_SIZE, theme::weighted_ui_font(Weight::Bold));
+                    text_width(&label.to_uppercase(), face)
+                }
+            };
+            tab_face(cell, state, place, mark)
         };
-        tab_face(cell, state, place, mark)
-    };
-    let nav_tab = |label: &'static str,
-                   icon_path: &'static str,
+    let nav_tab = |(label, icon_path): (&'static str, &'static str),
+                   display: NavDisplayMode,
                    is_active: bool,
                    is_focused: bool,
+                   menu_open: bool,
                    on_press: Option<NavBarMessage>|
-     -> Element<'_, NavBarMessage> {
-        let face = nav_face(label, icon_path, TabState::new(is_active, is_focused));
+     -> Element<'static, NavBarMessage> {
+        let state = TabState::new(is_active, is_focused);
+        let face = nav_face(label, icon_path, display, state);
         let tab = mouse_area(
             super::hover_overlay::HoverOverlay::new(face).border_radius(theme::ui_radius_pill()),
         )
         .interaction(iced::mouse::Interaction::Pointer);
         // The regular tabs pass `None`: their `DragStrip` owns the click.
-        match on_press {
+        let tab = match on_press {
             Some(message) => tab.on_press(message).boxed(),
             None => tab.boxed(),
+        };
+        // An icon standing alone names itself.
+        if display == NavDisplayMode::IconsOnly {
+            super::menu_chrome::tooltip_unless_open(tab, label, place.tip(), menu_open)
+        } else {
+            tab
         }
     };
 
@@ -342,8 +352,11 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     };
 
     // Settings' cell while Settings is open: the current one, and not a button.
-    let settings_indicator: Option<Element<'_, NavBarMessage>> = settings_open
-        .then(|| nav_face("Settings", "assets/icons/settings.svg", TabState::Current).boxed());
+    let display = theme::nav_display_mode();
+    let settings_indicator: Option<Element<'_, NavBarMessage>> = settings_open.then(|| {
+        let icon = "assets/icons/settings.svg";
+        nav_face("Settings", icon, display, TabState::Current).boxed()
+    });
 
     // -------------------------------------------------------------------------
     // Library-filter trigger (rendered ABOVE the Queue tab; its popover is the
@@ -468,78 +481,51 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     // (which travel with a dragged tab), so the cells pack with no spacing and
     // the strip's tabs and the Settings / Editing cells split the height
     // evenly.
-    // The Harbour longship in its cell; `None` while the user hides it.
-    let harbour: Option<Element<'static, NavBarMessage>> = data.show_harbour.then(|| {
-        container(super::nav_bar::harbour_nav_button(
-            TabState::new(data.harbour_active, nav_focus == Some(NavFocus::Harbour)),
-            place,
-            ICON_TAB_HEIGHT,
-        ))
-        .width(Length::Fixed(nav_width))
-        .center_x(Length::Fixed(nav_width))
-        .boxed()
-    });
-    // Each of the two buttons sits at one end of the sidebar: in the
-    // cluster at the top (the app menu outermost), or in a fixed group
-    // after the tabs, which push it to the bottom (the app menu outermost
-    // there too).
-    let menu_open = data.hamburger_open || data.button_menu.is_some();
+    // The app menu sits at one end of the sidebar: it leads the cluster at the
+    // top, or stands after the tabs, which push it to the bottom.
+    let menu_open = data.hamburger_open || data.menu_button_menu.is_some();
     let hamburger =
         super::menu_chrome::tooltip_unless_open(hamburger, "Menu", place.tip(), menu_open);
-    let hamburger = super::nav_bar::button_with_menu(
-        super::nav_bar::NavButton::Menu,
-        hamburger,
-        data.button_menu,
-    );
-    let harbour = harbour.map(|button| {
-        super::nav_bar::button_with_menu(
-            super::nav_bar::NavButton::Harbour,
-            button,
-            data.button_menu,
-        )
-    });
+    let hamburger = super::nav_bar::menu_button_with_menu(hamburger, data.menu_button_menu);
     let (start_menu, end_menu) = if data.menu_at_end {
         (None, Some(hamburger))
     } else {
         (Some(hamburger), None)
     };
-    let (start_harbour, end_harbour) = if data.harbour_at_start {
-        (harbour, None)
-    } else {
-        (None, harbour)
-    };
     // The cluster's rule closes it off from the tabs; with nothing in the
     // cluster there is nothing to close off.
     let library_shows =
         data.show_library_picker && super::library_filter_trigger::has_picker(data.library_count);
-    let cluster_has_items = start_menu.is_some() || start_harbour.is_some() || library_shows;
+    let cluster_has_items = start_menu.is_some() || library_shows;
     let cluster = iced::widget::Column::<Element<'static, NavBarMessage>>::new()
         .extend(start_menu)
-        .extend(start_harbour)
         .push(library_trigger)
         .extend(cluster_has_items.then(separator))
         .spacing(stack_spacing)
         .width(Length::Fixed(nav_width));
-    let tab_cell = |tab: Element<'static, NavBarMessage>| -> Element<'static, NavBarMessage> {
-        column![
-            container(wrap_in_gutter(tab, is_rounded, nav_width))
-                .padding([stack_spacing, 0.0])
-                .height(Length::Fill),
-            separator(),
-        ]
-        .width(Length::Fixed(nav_width))
-        .height(Length::FillPortion(1))
-        .boxed()
-    };
+    let tab_cell =
+        |tab: Element<'static, NavBarMessage>, height: Length| -> Element<'static, NavBarMessage> {
+            column![
+                container(wrap_in_gutter(tab, is_rounded, nav_width))
+                    .padding([stack_spacing, 0.0])
+                    .height(Length::Fill),
+                separator(),
+            ]
+            .width(Length::Fixed(nav_width))
+            .height(height)
+            .boxed()
+        };
+    let share = Length::FillPortion(1);
 
     // The tabs ride in a vertical `DragStrip`: press and drag one up or down
-    // to move it (`MoveTab`), a click (press and release) switches the view.
+    // to move it (`MoveItem`), a click (press and release) switches the view.
     //
-    // With every tab hidden the strip stays in the column (the tree keeps its
-    // shape): it takes no height beside a Settings / Editing cell, and
-    // otherwise fills the column so the Harbour cell stays at the bottom.
+    // With no cell sharing the height the strip stays in the column (the tree
+    // keeps its shape): it takes only its own height beside a Settings /
+    // Editing cell, and otherwise fills the column so an app menu at the end
+    // stays at the bottom.
     let other_cells = settings_open || data.editor_session_active;
-    let strip_height = super::nav_bar::strip_portion(&data.tabs).unwrap_or(if other_cells {
+    let strip_height = super::nav_bar::strip_portion(&data.items).unwrap_or(if other_cells {
         Length::Shrink
     } else {
         Length::Fill
@@ -547,54 +533,71 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     let mut strip = super::nav_bar::tab_strip(super::drag_strip::StripAxis::Vertical)
         .width(Length::Fixed(nav_width))
         .height(strip_height);
-    for &view in data.tabs.views() {
-        let (label, icon_path) = view.tab();
+    for &item in data.items.iter() {
         // No regular tab is active while editing — the editor cell carries the
         // active state (current_view falls back to Queue for the editor view).
-        let is_active = !settings_open
-            && !editor_active
-            && !harbour_active
-            && !data.no_view_shown
-            && current == view;
+        let is_active = match item {
+            NavFocus::Tab(view) => {
+                !settings_open
+                    && !editor_active
+                    && !harbour_active
+                    && !data.no_view_shown
+                    && current == view
+            }
+            NavFocus::Harbour => harbour_active,
+        };
+        // Beside the sideways words Harbour is its icon alone, in a cell as
+        // tall as the app menu's; under Icons Only it is a cell like theirs.
+        let (display, height) = if item == NavFocus::Harbour && display != NavDisplayMode::IconsOnly
+        {
+            (
+                NavDisplayMode::IconsOnly,
+                Length::Fixed(harbour_cell_height(stack_spacing)),
+            )
+        } else {
+            (display, share)
+        };
         let tab = nav_tab(
-            label,
-            icon_path,
+            item.tab(),
+            display,
             is_active,
-            nav_focus == Some(NavFocus::Tab(view)),
+            nav_focus == Some(item),
+            super::nav_bar::tab_menu_open(item, data.tab_menu),
             None,
         );
-        let tab = super::nav_bar::tab_with_menu(view, tab, data.tab_menu);
-        strip = strip.push(view, tab_cell(tab));
+        let tab = super::nav_bar::tab_with_menu(item, tab, data.tab_menu);
+        strip = strip.push(item, tab_cell(tab, height));
     }
     let mut tabs = column![cluster.boxed(), strip.boxed()]
         .width(Length::Fixed(nav_width))
         .height(Length::Fill);
 
     if let Some(indicator) = settings_indicator {
-        tabs = tabs.push(tab_cell(indicator));
+        tabs = tabs.push(tab_cell(indicator, share));
     }
 
     // Contextual editor cell — present only while an edit session is active.
     if data.editor_session_active {
-        tabs = tabs.push(tab_cell(nav_tab(
-            "Editing",
-            "assets/icons/pencil.svg",
+        let editing = nav_tab(
+            ("Editing", "assets/icons/pencil.svg"),
+            display,
             editor_active,
             false,
+            false,
             Some(NavBarMessage::SwitchToEditor),
-        )));
+        );
+        tabs = tabs.push(tab_cell(editing, share));
     }
 
     // What sits at the bottom: a FIXED-height group appended after the
     // `FillPortion(1)` tabs, so the tabs expand and push it to the bottom
-    // edge (the mirror of the cluster pinned at the top). Left out when
-    // neither button is there: the last child, so nothing before it moves
-    // in the tree.
-    if end_harbour.is_some() || end_menu.is_some() {
+    // edge (the mirror of the cluster pinned at the top). Left out while the
+    // app menu is at the top: the last child, so nothing before it moves in
+    // the tree.
+    if end_menu.is_some() {
         tabs = tabs.push(
             iced::widget::Column::<Element<'static, NavBarMessage>>::new()
                 .push(separator())
-                .extend(end_harbour)
                 .extend(end_menu)
                 .spacing(stack_spacing)
                 .padding(iced::Padding::ZERO.top(stack_spacing))
@@ -648,4 +651,61 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
         .width(Length::Fixed(side_nav_total_width()))
         .height(Length::Fill)
         .boxed()
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::Size;
+
+    use super::*;
+    use crate::{
+        View,
+        test_helpers::{home_app, mount, software_renderer},
+    };
+
+    /// Harbour's cell is as wide as the tabs'. Beside sideways words it is an
+    /// icon of the app menu's height; under Icons Only it takes a share of the
+    /// height as every tab does.
+    #[tokio::test]
+    async fn harbours_cell_is_as_wide_as_the_tabs() {
+        use nokkvi_data::types::player_settings::RoundedMode;
+        let renderer = software_renderer().await;
+        let _guard = theme::THEME_MODE_LOCK.lock();
+        let (display, rounded) = (theme::nav_display_mode(), theme::rounded_mode());
+        for mode in [RoundedMode::Off, RoundedMode::On] {
+            theme::set_rounded_mode(mode);
+            let spacing = if theme::is_rounded_mode() {
+                SIDE_NAV_CARD_GUTTER
+            } else {
+                0.0
+            };
+            for shown in [
+                NavDisplayMode::TextOnly,
+                NavDisplayMode::TextAndIcons,
+                NavDisplayMode::IconsOnly,
+            ] {
+                theme::set_nav_display_mode(shown);
+                let mut app = home_app();
+                app.current_view = View::Albums;
+                app.settings.nav_tab_order = vec!["queue".into(), "harbour".into()];
+                let mut bar = side_nav_bar(app.side_nav_view_data(false));
+                let size = Size::new(side_nav_total_width(), 900.0);
+                let tree = mount(&renderer, &mut bar, size);
+                // container > row > tray > column > [cluster, strip]
+                let strip = &tree.children[0].children[0].children[0].children[1];
+                assert_eq!(strip.children.len(), 8, "{mode:?} {shown:?}");
+                let (queue, harbour) = (&strip.children[0].size, &strip.children[1].size);
+                assert_eq!(harbour.width, queue.width, "{mode:?} {shown:?}");
+                assert_eq!(harbour.width, side_nav_width(), "{mode:?} {shown:?}");
+                if shown == NavDisplayMode::IconsOnly {
+                    assert!((harbour.height - queue.height).abs() < 1.01, "{mode:?}");
+                } else {
+                    assert_eq!(harbour.height, harbour_cell_height(spacing), "{mode:?}");
+                    assert!(queue.height > harbour.height, "{mode:?} {shown:?}");
+                }
+            }
+        }
+        theme::set_nav_display_mode(display);
+        theme::set_rounded_mode(rounded);
+    }
 }

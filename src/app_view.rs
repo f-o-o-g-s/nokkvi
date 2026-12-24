@@ -65,18 +65,18 @@ impl From<View> for Option<widgets::NavView> {
             // Contextual destinations with no permanent nav tab.
             View::Settings
             | View::PlaylistEditor
-            // Harbour has a nav presence, but a *pinned* longship button (M6),
-            // not a `NAV_TABS` tab — so it has no `NavView`.
+            // Harbour has a place in the order, but is not a `NAV_TABS` tab —
+            // so it has no `NavView`.
             | View::Harbour => None,
         }
     }
 }
 
-/// The navigation's item for `view`: its tab, or Harbour's button.
-fn nav_item_of(view: View) -> Option<widgets::nav_bar::NavItem> {
-    use widgets::nav_bar::NavItem;
+/// The navigation's item for `view`: its tab, or Harbour's.
+fn nav_item_of(view: View) -> Option<widgets::nav_bar::NavFocus> {
+    use widgets::nav_bar::NavFocus;
     match view {
-        View::Harbour => Some(NavItem::Harbour),
+        View::Harbour => Some(NavFocus::Harbour),
         // A tab's view is its tab; Settings and the editor have none.
         View::Albums
         | View::Queue
@@ -86,7 +86,7 @@ fn nav_item_of(view: View) -> Option<widgets::nav_bar::NavItem> {
         | View::Playlists
         | View::Radios
         | View::Settings
-        | View::PlaylistEditor => Option::<widgets::NavView>::from(view).map(NavItem::Tab),
+        | View::PlaylistEditor => Option::<widgets::NavView>::from(view).map(NavFocus::Tab),
     }
 }
 
@@ -156,11 +156,11 @@ fn strip_context_state(
     }
 }
 
-/// The nav tab whose right-click menu (Hide Tab) is open, and where it
+/// The nav item whose right-click menu (hide it) is open, and where it
 /// opened: both bars hand it to `nav_bar::tab_with_menu`.
 fn nav_tab_menu_state(
     open_menu: &Option<crate::app_message::OpenMenu>,
-) -> Option<(widgets::NavView, iced::Point)> {
+) -> Option<(widgets::nav_bar::NavFocus, iced::Point)> {
     use crate::app_message::{ContextMenuId, OpenMenu};
     match open_menu {
         Some(OpenMenu::Context {
@@ -171,17 +171,15 @@ fn nav_tab_menu_state(
     }
 }
 
-/// The nav button whose right-click menu (Move to Other End) is open, and
-/// where it opened: both bars hand it to `nav_bar::button_with_menu`.
-fn nav_button_menu_state(
-    open_menu: &Option<crate::app_message::OpenMenu>,
-) -> Option<(widgets::nav_bar::NavButton, iced::Point)> {
+/// Where the app menu button's right-click menu (Move to Other End) opened,
+/// while it is: both bars hand it to `nav_bar::menu_button_with_menu`.
+fn menu_button_menu_state(open_menu: &Option<crate::app_message::OpenMenu>) -> Option<iced::Point> {
     use crate::app_message::{ContextMenuId, OpenMenu};
     match open_menu {
         Some(OpenMenu::Context {
-            id: ContextMenuId::NavButton(button),
+            id: ContextMenuId::NavMenuButton,
             position,
-        }) => Some((*button, *position)),
+        }) => Some(*position),
         _ => None,
     }
 }
@@ -213,8 +211,8 @@ pub(crate) fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
         widgets::NavBarMessage::SwitchView(nav_view) => {
             Message::Navigation(NavigationMessage::SwitchView(nav_view.into()))
         }
-        widgets::NavBarMessage::MoveTab { tab, to } => {
-            Message::Navigation(NavigationMessage::MoveTab { tab, to })
+        widgets::NavBarMessage::MoveItem { item, to } => {
+            Message::Navigation(NavigationMessage::MoveNavItem { item, to })
         }
         widgets::NavBarMessage::TabDragCancelled => {
             Message::Navigation(NavigationMessage::TabDragCancelled)
@@ -222,8 +220,8 @@ pub(crate) fn map_nav_bar_message(msg: widgets::NavBarMessage) -> Message {
         widgets::NavBarMessage::HideItem(item) => {
             Message::Navigation(NavigationMessage::HideNavItem(item))
         }
-        widgets::NavBarMessage::MoveButton(button) => {
-            Message::Navigation(NavigationMessage::MoveNavButton(button))
+        widgets::NavBarMessage::MoveMenuButton => {
+            Message::Navigation(NavigationMessage::MoveMenuButton)
         }
         widgets::NavBarMessage::SwitchToEditor => {
             Message::Navigation(NavigationMessage::SwitchView(View::PlaylistEditor))
@@ -3077,13 +3075,11 @@ impl Nokkvi {
         widgets::SideNavBarData {
             content_on_left,
             current_view: side_nav_view,
-            tabs: self.shown_tabs(),
-            show_harbour: !nav_hidden.hides(widgets::nav_bar::NavItem::Harbour),
+            items: self.nav_items(),
             show_library_picker: !nav_hidden.hides(widgets::nav_bar::NavItem::Libraries),
             menu_at_end: self.settings.nav_menu_at_end,
-            harbour_at_start: self.nav_tab_order().harbour_leads(&nav_hidden),
             tab_menu: nav_tab_menu_state(&self.open_menu),
-            button_menu: nav_button_menu_state(&self.open_menu),
+            menu_button_menu: menu_button_menu_state(&self.open_menu),
             nav_focus: self.nav_focus,
             settings_open: self.current_view == View::Settings,
             editor_session_active: self.playlist_editor.is_some(),
@@ -3166,10 +3162,8 @@ impl Nokkvi {
     pub(crate) fn line_shape(&self) -> widgets::nav_bar::LineShape {
         let hidden = self.nav_hidden();
         widgets::nav_bar::LineShape {
-            tabs: self.shown_tabs(),
+            items: self.nav_items(),
             at_bottom: self.chrome_place(Chrome::NavBar).edge() == ChromeEdge::Bottom,
-            show_harbour: !hidden.hides(widgets::nav_bar::NavItem::Harbour),
-            harbour_at_start: self.nav_tab_order().harbour_leads(&hidden),
             menu_at_end: self.settings.nav_menu_at_end,
             show_library_picker: !hidden.hides(widgets::nav_bar::NavItem::Libraries),
             library_count: self.library_filter_counts().0,
@@ -3177,16 +3171,15 @@ impl Nokkvi {
         }
     }
 
-    /// The key that opens each shown tab's view, for the view button's menu.
-    fn view_menu_keys(&self) -> Vec<(widgets::NavView, String)> {
+    /// The key that opens each shown item's view, for the view button's menu.
+    fn view_menu_keys(&self) -> Vec<(widgets::nav_bar::NavFocus, String)> {
         let numbers = self.tab_numbers();
-        self.shown_tabs()
-            .views()
+        self.nav_items()
             .iter()
-            .filter_map(|&view| {
+            .filter_map(|&item| {
                 let key =
-                    crate::hotkeys::key_that_opens(&self.hotkey_config, view, numbers.as_ref())?;
-                Some((view, key.display()))
+                    crate::hotkeys::key_that_opens(&self.hotkey_config, item, numbers.as_ref())?;
+                Some((item, key.display()))
             })
             .collect()
     }
@@ -3263,13 +3256,11 @@ impl Nokkvi {
 
         widgets::NavBarViewData {
             current_view: current_nav_view,
-            tabs: shape.tabs,
-            show_harbour: shape.show_harbour,
+            items: shape.items,
             show_library_picker: shape.show_library_picker,
             menu_at_end: shape.menu_at_end,
-            harbour_at_start: shape.harbour_at_start,
             tab_menu: nav_tab_menu_state(&self.open_menu),
-            button_menu: nav_button_menu_state(&self.open_menu),
+            menu_button_menu: menu_button_menu_state(&self.open_menu),
             nav_focus: self.nav_focus,
             at_bottom: shape.at_bottom,
             editor_session_active: self.playlist_editor.is_some(),
@@ -3803,8 +3794,8 @@ mod tests {
 
     /// Every `View` variant must convert to either `Some(NavView)` or `None`.
     /// The `None` set is the views with no permanent nav tab: the contextual
-    /// Settings and PlaylistEditor, plus Harbour (reached via a *pinned*
-    /// longship button, not a `NAV_TABS` tab). The table doubles as a
+    /// Settings and PlaylistEditor, plus Harbour (an item among the
+    /// tabs, not a `NAV_TABS` tab). The table doubles as a
     /// length-anchor: adding a `View` variant without updating the conversion
     /// fails this test, not just at compile time.
     #[test]
@@ -3832,7 +3823,7 @@ mod tests {
         }
     }
 
-    /// The pinned Harbour longship button (no `NavView`) maps to a Harbour
+    /// Harbour's item (no `NavView`) maps to a Harbour
     /// view switch, mirroring the contextual editor pill's `SwitchToEditor`.
     #[test]
     fn nav_bar_switch_to_harbour_maps_to_harbour_view() {

@@ -466,15 +466,10 @@ pub(crate) fn nav_pane_menu_message(action: crate::widgets::hamburger_menu::Menu
 /// sends, through the bars' own mapping. (The app menu's item opens through
 /// its trigger; a click that reached this opens the menu too.)
 pub(crate) fn nav_pane_open_message(target: crate::widgets::nav_pane::NavPaneTarget) -> Message {
-    use crate::widgets::{NavBarMessage, nav_bar::NavButton, nav_pane::NavPaneTarget};
+    use crate::widgets::nav_pane::NavPaneTarget;
     match target {
-        NavPaneTarget::Tab(view) => {
-            crate::app_view::map_nav_bar_message(NavBarMessage::SwitchView(view))
-        }
-        NavPaneTarget::Button(NavButton::Harbour) => {
-            crate::app_view::map_nav_bar_message(NavBarMessage::SwitchToHarbour)
-        }
-        NavPaneTarget::Button(NavButton::Menu) => {
+        NavPaneTarget::Item(item) => crate::app_view::map_nav_bar_message(item.open_message()),
+        NavPaneTarget::Menu => {
             Message::SetOpenMenu(Some(crate::app_message::OpenMenu::NavPaneMenu))
         }
     }
@@ -482,8 +477,7 @@ pub(crate) fn nav_pane_open_message(target: crate::widgets::nav_pane::NavPaneTar
 
 /// What a Navigation pane's items do under the left button: a click opens
 /// the item as on the bars, a drag moves it in the order the bars share
-/// (`MoveNavItem`: the pane's strip holds Harbour beside the tabs, so its
-/// index counts one more item than a bar's `MoveTab`).
+/// (`MoveNavItem`).
 pub(crate) fn nav_pane_actions() -> crate::widgets::nav_pane::NavPaneActions<Message> {
     use crate::{app_view::map_nav_bar_message, widgets::NavBarMessage};
     crate::widgets::nav_pane::NavPaneActions {
@@ -740,43 +734,28 @@ impl Nokkvi {
         layer.boxed()
     }
 
-    /// The items a Navigation pane lists: the tabs the bars draw and the
-    /// Harbour button while it shows, in the user's order
-    /// (`NavTabOrder::items`: Harbour at its own place among the tabs, where
-    /// the bars keep it at an end). An item is lit by the bars' own rule:
+    /// The items a Navigation pane lists: what the bars draw, in the user's
+    /// order (`NavTabOrder::items`). An item is lit by the bars' own rule:
     /// its view has the keyboard and is drawn, outside Settings and the
     /// playlist editor.
     pub(crate) fn navigation_pane_items(&self) -> Vec<crate::widgets::nav_pane::NavPaneItem> {
         use crate::widgets::{
-            nav_bar::{HARBOUR_TAB, NavButton, NavFocus},
+            nav_bar::NavFocus,
             nav_pane::{NavPaneIcon, NavPaneItem, NavPaneTarget},
         };
         let lit = |view: View| self.current_view == view && self.keyboard_has_list();
-        self.nav_tab_order()
-            .items(&self.nav_hidden())
-            .into_iter()
-            .map(|item| {
-                let (target, label, icon, view) = match item {
-                    NavFocus::Tab(tab) => {
-                        let (label, icon) = tab.tab();
-                        (
-                            NavPaneTarget::Tab(tab),
-                            label,
-                            NavPaneIcon::Path(icon),
-                            View::from(tab),
-                        )
-                    }
-                    NavFocus::Harbour => (
-                        NavPaneTarget::Button(NavButton::Harbour),
-                        HARBOUR_TAB.0,
-                        NavPaneIcon::Path(HARBOUR_TAB.1),
-                        View::Harbour,
-                    ),
+        self.nav_items()
+            .iter()
+            .map(|&item| {
+                let (label, icon) = item.tab();
+                let view = match item {
+                    NavFocus::Tab(tab) => View::from(tab),
+                    NavFocus::Harbour => View::Harbour,
                 };
                 NavPaneItem {
-                    target,
+                    target: NavPaneTarget::Item(item),
                     label,
-                    icon,
+                    icon: NavPaneIcon::Path(icon),
                     active: lit(view),
                 }
             })

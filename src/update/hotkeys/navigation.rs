@@ -76,7 +76,7 @@ pub(crate) enum EditValueRoute {
     Nothing,
 }
 
-/// The nav item that stands for `view`: its tab, the Harbour longship, or the
+/// The nav item that stands for `view`: its tab, Harbour's, or the
 /// Queue tab for the views with no item of their own (Settings, the editor).
 /// The bar may not draw it (a hidden tab): [`NavFocus::landing`] then picks
 /// the item the highlight starts on.
@@ -269,10 +269,9 @@ impl Nokkvi {
             });
             return Task::none();
         }
-        let Some(focus) = nav_focus_for(self.nav_focus_start()).landing(&self.nav_focus_ring())
-        else {
+        let Some(focus) = nav_focus_for(self.nav_focus_start()).landing(&self.nav_items()) else {
             self.toast_info(
-                "Nothing to highlight: every tab and the Harbour button are hidden \
+                "Nothing to highlight: every tab and Harbour are hidden \
                  (Settings → Interface → Navigation)",
             );
             return Task::none();
@@ -327,7 +326,7 @@ impl Nokkvi {
         debug!(" [NAV] {key:?} on the highlighted {focus:?}: {action:?}");
         match action {
             NavFocusKey::Move(forward) => {
-                let next = focus.step(forward, &self.nav_focus_ring());
+                let next = focus.step(forward, &self.nav_items());
                 if next != focus {
                     self.sfx_engine.play(audio::SfxType::Tab);
                 }

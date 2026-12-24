@@ -4684,12 +4684,12 @@ fn a_press_on_a_navigation_pane_item_switches_the_view() {
 
 /// The tabs a Navigation pane draws, in its order.
 fn nav_pane_tabs(app: &crate::Nokkvi) -> Vec<crate::widgets::NavView> {
-    use crate::widgets::nav_pane::NavPaneTarget;
+    use crate::widgets::{nav_bar::NavFocus, nav_pane::NavPaneTarget};
     app.navigation_pane_items()
         .into_iter()
         .filter_map(|item| match item.target {
-            NavPaneTarget::Tab(view) => Some(view),
-            NavPaneTarget::Button(_) => None,
+            NavPaneTarget::Item(NavFocus::Tab(view)) => Some(view),
+            NavPaneTarget::Item(NavFocus::Harbour) | NavPaneTarget::Menu => None,
         })
         .collect()
 }
@@ -4784,18 +4784,17 @@ fn harbour_drags_among_a_navigation_panes_tabs() {
         app.settings.nav_tab_order[..4],
         ["queue", "albums", "harbour", "artists"]
     );
-    // The tabs did not move, and a bar, with two places for the button,
-    // keeps it at its end.
+    // The tabs did not move, and a bar draws it in the same place.
     assert_eq!(nav_pane_tabs(&app), NavView::ALL);
     assert_eq!(app.shown_tabs().views(), NavView::ALL);
-    assert!(!app.nav_bar_view_data(1200.0).harbour_at_start);
-    assert!(!app.side_nav_view_data(false).harbour_at_start);
+    assert_eq!(app.nav_bar_view_data(1200.0).items[2], NavFocus::Harbour);
+    assert_eq!(app.side_nav_view_data(false).items[2], NavFocus::Harbour);
 
-    // Dropped first: the bars draw it at their start.
+    // Dropped first: the bars too.
     let _ = app.update((actions.on_move)(NavFocus::Harbour, 0));
     assert_eq!(labels(&app)[0], "Harbour");
-    assert!(app.nav_bar_view_data(1200.0).harbour_at_start);
-    assert!(app.side_nav_view_data(false).harbour_at_start);
+    assert_eq!(app.nav_bar_view_data(1200.0).items[0], NavFocus::Harbour);
+    assert_eq!(app.side_nav_view_data(false).items[0], NavFocus::Harbour);
 
     // Dropped last: the shipped order again, saved as no list at all.
     let _ = app.update((actions.on_move)(NavFocus::Harbour, 7));
@@ -4813,7 +4812,7 @@ fn a_click_on_a_navigation_panes_harbour_item_opens_harbour() {
 
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     let open = crate::layout_view::nav_pane_actions().on_open;
-    let _ = app.update(open(NavPaneTarget::of(NavFocus::Harbour)));
+    let _ = app.update(open(NavPaneTarget::Item(NavFocus::Harbour)));
     assert_eq!(app.current_view, View::Harbour);
 }
 
@@ -4843,7 +4842,7 @@ fn nav_pane_item_menu(
 fn a_navigation_panes_items_have_their_bar_twins_menus() {
     use crate::widgets::{
         NavView,
-        nav_bar::{NavButton, NavItem, NavMenuEntry},
+        nav_bar::{NavFocus, NavMenuEntry},
         nav_pane::NavPaneTarget,
     };
     // A Navigation pane on screen takes the docked navigation off it,
@@ -4853,34 +4852,32 @@ fn a_navigation_panes_items_have_their_bar_twins_menus() {
 
     let app = app_with_layout(View::Albums, "row(20, navigation, main)");
     let items = app.navigation_pane_items();
-    // Every item names what it is: the tabs, then the Harbour button.
+    // Every item names what it is: the tabs, then Harbour.
     let targets: Vec<_> = items.iter().map(|item| item.target).collect();
-    assert_eq!(targets.len(), 8);
-    assert!(
-        targets[..7]
-            .iter()
-            .all(|target| matches!(target, NavPaneTarget::Tab(_)))
-    );
-    assert_eq!(targets[7], NavPaneTarget::Button(NavButton::Harbour));
+    let expected: Vec<_> = NavView::ALL
+        .map(NavFocus::Tab)
+        .into_iter()
+        .chain([NavFocus::Harbour])
+        .map(NavPaneTarget::Item)
+        .collect();
+    assert_eq!(targets, expected);
 
-    // A tab hides; Harbour moves or hides; the app menu's item only moves.
+    // A tab and Harbour hide; the app menu's item only moves.
+    for item in [NavFocus::Tab(NavView::Songs), NavFocus::Harbour] {
+        assert_eq!(
+            NavPaneTarget::Item(item).entries(),
+            [NavMenuEntry::Hide(item)]
+        );
+    }
     assert_eq!(
-        NavPaneTarget::Tab(NavView::Songs).entries(),
-        [NavMenuEntry::Hide(NavItem::Tab(NavView::Songs))]
-    );
-    assert_eq!(
-        NavPaneTarget::Button(NavButton::Harbour).entries(),
-        NavMenuEntry::for_button(NavButton::Harbour)
-    );
-    assert_eq!(
-        NavPaneTarget::Button(NavButton::Menu).entries(),
-        [NavMenuEntry::MoveToOtherEnd(NavButton::Menu)]
+        NavPaneTarget::Menu.entries(),
+        [NavMenuEntry::MoveToOtherEnd]
     );
 }
 
 #[test]
 fn a_navigation_pane_items_menu_is_its_own_and_not_a_bars() {
-    use crate::widgets::{NavView, nav_bar::NavButton, nav_pane::NavPaneTarget};
+    use crate::widgets::{NavView, nav_bar::NavFocus, nav_pane::NavPaneTarget};
     // A Navigation pane on screen takes the docked navigation off it,
     // which the whole test binary reads.
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
@@ -4890,7 +4887,7 @@ fn a_navigation_pane_items_menu_is_its_own_and_not_a_bars() {
     assert_eq!(app.nav_pane_item_menu(), None);
 
     // A pane item's menu is open in the pane, and on neither bar.
-    let songs = NavPaneTarget::Tab(NavView::Songs);
+    let songs = NavPaneTarget::Item(NavFocus::Tab(NavView::Songs));
     app.open_menu = Some(nav_pane_item_menu(songs));
     assert_eq!(
         app.nav_pane_item_menu(),
@@ -4901,23 +4898,23 @@ fn a_navigation_pane_items_menu_is_its_own_and_not_a_bars() {
 
     // And a bar's is not the pane's: the two never open together.
     app.open_menu = Some(crate::app_message::OpenMenu::Context {
-        id: crate::app_message::ContextMenuId::NavTab(NavView::Songs),
+        id: crate::app_message::ContextMenuId::NavTab(NavFocus::Tab(NavView::Songs)),
         position: iced::Point::new(30.0, 90.0),
     });
     assert_eq!(app.nav_pane_item_menu(), None);
     app.open_menu = Some(crate::app_message::OpenMenu::Context {
-        id: crate::app_message::ContextMenuId::NavButton(NavButton::Harbour),
+        id: crate::app_message::ContextMenuId::NavMenuButton,
         position: iced::Point::new(30.0, 90.0),
     });
     assert_eq!(app.nav_pane_item_menu(), None);
-    assert!(app.nav_bar_view_data(1200.0).button_menu.is_some());
+    assert!(app.nav_bar_view_data(1200.0).menu_button_menu.is_some());
 }
 
 #[test]
 fn hiding_from_a_navigation_panes_menu_drops_the_item_and_closes_the_menu() {
     use crate::widgets::{
         NavView,
-        nav_bar::{NavButton, NavItem},
+        nav_bar::{NavFocus, NavItem},
         nav_pane::NavPaneTarget,
     };
     // A Navigation pane on screen takes the docked navigation off it,
@@ -4928,7 +4925,9 @@ fn hiding_from_a_navigation_panes_menu_drops_the_item_and_closes_the_menu() {
     let mut app = app_with_layout(View::Albums, "row(20, navigation, main)");
     let (songs, _) = NavView::Songs.tab();
 
-    app.open_menu = Some(nav_pane_item_menu(NavPaneTarget::Tab(NavView::Songs)));
+    app.open_menu = Some(nav_pane_item_menu(NavPaneTarget::Item(NavFocus::Tab(
+        NavView::Songs,
+    ))));
     let _ = app.update(Message::Navigation(
         crate::app_message::NavigationMessage::HideNavItem(NavItem::Tab(NavView::Songs)),
     ));
@@ -4939,9 +4938,7 @@ fn hiding_from_a_navigation_panes_menu_drops_the_item_and_closes_the_menu() {
             .any(|(label, _)| *label == songs)
     );
 
-    app.open_menu = Some(nav_pane_item_menu(NavPaneTarget::Button(
-        NavButton::Harbour,
-    )));
+    app.open_menu = Some(nav_pane_item_menu(NavPaneTarget::Item(NavFocus::Harbour)));
     let _ = app.update(Message::Navigation(
         crate::app_message::NavigationMessage::HideNavItem(NavItem::Harbour),
     ));
@@ -4954,7 +4951,7 @@ fn hiding_from_a_navigation_panes_menu_drops_the_item_and_closes_the_menu() {
 
     // The app menu's item is not one that hides: its menu stays through
     // another item's going.
-    let menu = nav_pane_item_menu(NavPaneTarget::Button(NavButton::Menu));
+    let menu = nav_pane_item_menu(NavPaneTarget::Menu);
     app.open_menu = Some(menu.clone());
     app.set_nav_item_hidden(NavItem::Tab(NavView::Genres), true);
     assert_eq!(app.open_menu, Some(menu));

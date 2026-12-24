@@ -6,10 +6,9 @@
 //! ([`nav_pane_plan`]): a row of cells in a short, wide pane, a list of rows
 //! (icon and label) in a taller one, with text and icons that grow with the
 //! room up to a limit. It draws the items the bars draw (the shown tabs and
-//! the Harbour button, in the user's order), in the bars' own look
-//! (`nav_tab`), and they ride in the bars' `DragStrip`: a click opens one, a drag moves it.
-//! Harbour is one of them here, at any place among the tabs; the app menu's
-//! item stays at its end.
+//! Harbour, in the user's order), in the bars' own look (`nav_tab`), and they
+//! ride in the bars' `DragStrip`: a click opens one, a drag moves it. The app
+//! menu's item stays at its end.
 
 use iced::{
     Alignment, Element, Length, Widget as _,
@@ -20,13 +19,12 @@ use nokkvi_data::types::player_settings::{NavDisplayMode, ScrollbarVisibility};
 use crate::{
     theme,
     widgets::{
-        NavView,
         app_logo::app_logo,
         context_menu::context_menu,
         drag_strip::{DragStrip, StripAxis},
         hover_overlay::HoverOverlay,
         menu_chrome::tooltip_unless_open,
-        nav_bar::{NavButton, NavFocus, NavMenuEntry, colored_icon},
+        nav_bar::{NavFocus, NavMenuEntry, colored_icon},
         nav_tab::{TabPlace, TabState, tab_face, tab_look},
         text_measure::{TextFace, text_width},
     },
@@ -247,39 +245,22 @@ pub(crate) enum NavPaneIcon {
     Logo,
 }
 
-/// What an item of a Navigation pane is: a tab, or one of the two buttons
-/// (Harbour, the app menu). It names the item's right-click menu.
+/// What an item of a Navigation pane is: one with a place in the order (a
+/// tab, Harbour), or the app menu's. It names the item's right-click menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavPaneTarget {
-    Tab(NavView),
-    Button(NavButton),
+    Item(NavFocus),
+    /// The app menu's: it sits at one end, and the pane's strip does not hold
+    /// it.
+    Menu,
 }
 
 impl NavPaneTarget {
-    /// The item as a place in the navigation's order: a tab or Harbour.
-    /// `None` for the app menu's item, which has no place in it (it sits at
-    /// one end, and the pane's strip does not hold it).
-    pub(crate) const fn ordered(self) -> Option<NavFocus> {
-        match self {
-            Self::Tab(view) => Some(NavFocus::Tab(view)),
-            Self::Button(NavButton::Harbour) => Some(NavFocus::Harbour),
-            Self::Button(NavButton::Menu) => None,
-        }
-    }
-
-    /// The pane's item for a place in the order.
-    pub(crate) const fn of(item: NavFocus) -> Self {
-        match item {
-            NavFocus::Tab(view) => Self::Tab(view),
-            NavFocus::Harbour => Self::Button(NavButton::Harbour),
-        }
-    }
-
     /// The item's right-click menu: what its twin on a bar has.
     pub(crate) fn entries(self) -> Vec<NavMenuEntry> {
         match self {
-            Self::Tab(view) => NavMenuEntry::for_tab(view),
-            Self::Button(button) => NavMenuEntry::for_button(button),
+            Self::Item(item) => NavMenuEntry::for_item(item),
+            Self::Menu => NavMenuEntry::for_menu_button(),
         }
     }
 }
@@ -429,7 +410,7 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
             let cell = iced::widget::stack![face, trigger(item_width, item_height)]
                 .width(Length::Fill)
                 .boxed();
-            let target = NavPaneTarget::Button(NavButton::Menu);
+            let target = NavPaneTarget::Menu;
             let cell = with_item_menu(target, named(cell, "Menu", target, menu.open), menus);
             // Beside the strip: a list's row spans the pane, a row's cell
             // takes one share of it (the strip takes the other items').
@@ -457,7 +438,7 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
         } else {
             StripAxis::Horizontal
         },
-        move |item| on_open(NavPaneTarget::of(item)),
+        move |item| on_open(NavPaneTarget::Item(item)),
         on_move,
         on_drag_cancelled,
     )
@@ -468,7 +449,7 @@ pub(crate) fn nav_pane<'a, Message: Clone + 'a>(
     for item in items {
         // Every item with a place in the order; the app menu's is drawn
         // above, from `menu`.
-        let Some(key) = item.target.ordered() else {
+        let NavPaneTarget::Item(key) = item.target else {
             continue;
         };
         // No press of its own: the strip owns its items' clicks.

@@ -14,7 +14,7 @@ use crate::{
     services, views,
     widgets::{
         self,
-        nav_bar::{NavFocus, NavHidden, NavItem, NavTabOrder, ShownTabs},
+        nav_bar::{NavFocus, NavHidden, NavItem, NavTabOrder, ShownItems, ShownTabs},
     },
 };
 
@@ -330,16 +330,16 @@ impl Nokkvi {
         NavHidden::from_keys(&self.settings.nav_hidden_items)
     }
 
-    /// The tabs both bars draw, in order: the user's order less the hidden
-    /// tabs.
+    /// The tabs that show, in the user's order: what the number keys count.
     pub(crate) fn shown_tabs(&self) -> ShownTabs {
         self.nav_tab_order().shown(&self.nav_hidden())
     }
 
-    /// The items the keyboard highlight walks (Focus Navigation): the shown
-    /// tabs, then the Harbour button while it shows.
-    pub(crate) fn nav_focus_ring(&self) -> Vec<NavFocus> {
-        NavFocus::ring(&self.shown_tabs(), &self.nav_hidden())
+    /// The items the navigation draws and the keyboard highlight walks (Focus
+    /// Navigation), in order: the shown tabs with Harbour at its place among
+    /// them while it shows.
+    pub(crate) fn nav_items(&self) -> ShownItems {
+        self.nav_tab_order().items(&self.nav_hidden())
     }
 
     /// The tabs the number keys count, `None` while each key keeps its view
@@ -351,34 +351,22 @@ impl Nokkvi {
             .then(|| self.shown_tabs())
     }
 
-    /// Move a dragged nav tab to index `to` among the tabs on screen and
-    /// persist the new order.
-    fn handle_move_nav_tab(&mut self, tab: widgets::NavView, to: usize) {
-        let current = self.nav_tab_order();
-        let order = current.moved_shown(tab, to, &self.nav_hidden());
-        if order != current {
-            debug!(" [NAV] {tab:?} moved to {to}: {:?}", order.views());
-            self.save_nav_tab_order(order);
-        }
-    }
-
-    /// A nav item's right-click menu entry (a tab's, the Harbour button's):
+    /// A nav item's right-click menu entry (a tab's, Harbour's):
     /// hide it wherever the navigation is drawn and say where it comes back
     /// from (the menu has no way to show it again).
     fn handle_hide_nav_item(&mut self, item: NavItem) {
         self.set_nav_item_hidden(item, true);
         let what = match item {
             NavItem::Tab(_) => format!("{} tab", item.label()),
-            NavItem::Harbour => format!("{} button", item.label()),
-            NavItem::Libraries => item.label().to_string(),
+            NavItem::Harbour | NavItem::Libraries => item.label().to_string(),
         };
         self.toast_info(format!(
             "{what} hidden. Show it again in Settings → Interface → Navigation."
         ));
     }
 
-    /// Move a nav item dragged in a Navigation pane (a tab, or Harbour) to
-    /// index `to` among the items the pane draws, and persist the new order.
+    /// Move a dragged nav item (a tab, or Harbour) to index `to` among the
+    /// items the navigation draws, and persist the new order.
     fn handle_move_nav_item(&mut self, item: NavFocus, to: usize) {
         let current = self.nav_tab_order();
         let order = current.moved_item(item, to, &self.nav_hidden());
@@ -388,28 +376,14 @@ impl Nokkvi {
         }
     }
 
-    /// A nav button's "Move to Other End". The app menu's flips the setting
-    /// that says which end it sits at, through the Settings row's own path;
-    /// Harbour's moves it to the other end of the order (before every tab,
-    /// or after them all).
-    pub(crate) fn handle_move_nav_button(
-        &mut self,
-        button: crate::widgets::nav_bar::NavButton,
-    ) -> Task<Message> {
-        use crate::{views::settings::items::SettingValue, widgets::nav_bar::NavButton};
+    /// The app menu button's "Move to Other End": flips the setting that says
+    /// which end it sits at, through the Settings row's own path.
+    pub(crate) fn handle_move_menu_button(&mut self) -> Task<Message> {
         self.open_menu = None;
-        match button {
-            NavButton::Menu => self.handle_settings_general(
-                "general.nav_menu_at_end".to_string(),
-                SettingValue::Bool(!self.settings.nav_menu_at_end),
-            ),
-            NavButton::Harbour => {
-                let order = self.nav_tab_order();
-                let leads = order.harbour_leads(&self.nav_hidden());
-                self.save_nav_tab_order(order.with_harbour_leading(!leads));
-                Task::none()
-            }
-        }
+        self.handle_settings_general(
+            "general.nav_menu_at_end".to_string(),
+            crate::views::settings::items::SettingValue::Bool(!self.settings.nav_menu_at_end),
+        )
     }
 
     /// Let go of what hung from a nav item the navigation no longer draws:
@@ -434,7 +408,7 @@ impl Nokkvi {
         }
         if self
             .nav_focus
-            .is_some_and(|focus| !self.nav_focus_ring().contains(&focus))
+            .is_some_and(|focus| !self.nav_items().contains(&focus))
         {
             self.nav_focus = None;
         }
@@ -528,11 +502,10 @@ impl Nokkvi {
             order.keys()
         };
         self.settings.nav_tab_order.clone_from(&keys);
-        // The Hotkeys rows name the tabs the number keys open.
-        if self.settings.number_keys_follow_tab_order {
-            self.settings_page.config_dirty = true;
-            self.refresh_settings_entries_if_dirty();
-        }
+        // The Visible Tabs badges are in this order, and the Hotkeys rows name
+        // the tabs the number keys open.
+        self.settings_page.config_dirty = true;
+        self.refresh_settings_entries_if_dirty();
         self.shell_spawn("persist_nav_tab_order", move |shell| async move {
             shell.settings().set_nav_tab_order(keys).await
         });
@@ -549,10 +522,6 @@ impl Nokkvi {
         use crate::state::PendingExpand;
         match msg {
             NavigationMessage::SwitchView(view) => self.handle_switch_view(view),
-            NavigationMessage::MoveTab { tab, to } => {
-                self.handle_move_nav_tab(tab, to);
-                Task::none()
-            }
             NavigationMessage::MoveNavItem { item, to } => {
                 self.handle_move_nav_item(item, to);
                 Task::none()
@@ -565,7 +534,7 @@ impl Nokkvi {
                 self.handle_hide_nav_item(item);
                 Task::none()
             }
-            NavigationMessage::MoveNavButton(button) => self.handle_move_nav_button(button),
+            NavigationMessage::MoveMenuButton => self.handle_move_menu_button(),
             NavigationMessage::QueueAfterPlay => self.handle_queue_after_play(),
             NavigationMessage::NavigateAndFilter {
                 view,

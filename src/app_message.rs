@@ -914,27 +914,21 @@ pub enum RouletteMessage {
 pub enum NavigationMessage {
     /// Switch the top pane to a new view.
     SwitchView(crate::View),
-    /// A nav tab was dragged to index `to` of the new order (either bar);
-    /// persists `nav_tab_order`.
-    MoveTab {
-        tab: crate::widgets::NavView,
-        to: usize,
-    },
     /// A nav item (a tab, or Harbour) was dragged to index `to` among the
-    /// items a Navigation pane draws, whose strip holds Harbour beside the
-    /// tabs; persists `nav_tab_order`.
+    /// items the navigation draws (a bar or a Navigation pane); persists
+    /// `nav_tab_order`.
     MoveNavItem {
         item: crate::widgets::nav_bar::NavFocus,
         to: usize,
     },
     /// The Escape being pressed dropped a dragged tab back.
     TabDragCancelled,
-    /// A nav item's right-click menu (a tab's, the Harbour button's): hide
+    /// A nav item's right-click menu (a tab's, Harbour's): hide
     /// the item wherever the navigation is drawn (persists
     /// `nav_hidden_items`).
     HideNavItem(crate::widgets::nav_bar::NavItem),
-    /// A nav button's right-click menu: move it to its bar's other end.
-    MoveNavButton(crate::widgets::nav_bar::NavButton),
+    /// The app menu button's right-click menu: move it to its bar's other end.
+    MoveMenuButton,
     /// A play just replaced the queue: show the Queue view, as a switch to
     /// it does. With the queue already on screen in a pane of the layout,
     /// the keyboard stays where the play was started and the queue reloads.
@@ -2058,7 +2052,7 @@ impl OpenMenu {
                 | ContextMenuId::CoverCard
                 | ContextMenuId::CoverCardSong
                 | ContextMenuId::NavTab(_)
-                | ContextMenuId::NavButton(_) => MenuAnchor::Chrome,
+                | ContextMenuId::NavMenuButton => MenuAnchor::Chrome,
                 ContextMenuId::LibraryRow { .. }
                 | ContextMenuId::QueueRow(_)
                 | ContextMenuId::QueueAlbum(_)
@@ -2176,13 +2170,13 @@ pub enum ContextMenuId {
     /// A pane-layout panel that shows the playing song (Now Playing, Cover,
     /// Visualizer, Lyrics): each at most once, so its kind names it.
     LayoutPanel(nokkvi_data::types::pane_layout::PanelKind),
-    /// A nav tab (top bar or sidebar, one bar on screen at a time): its
-    /// one-entry menu hides the tab.
-    NavTab(crate::widgets::NavView),
-    /// The app menu button or the Harbour button on a bar: its one-entry
-    /// menu moves it to the bar's other end.
-    NavButton(crate::widgets::nav_bar::NavButton),
-    /// An item of a Navigation pane (a tab, the Harbour item, the app
+    /// A nav item (top bar or sidebar, one bar on screen at a time): its
+    /// one-entry menu hides the tab or Harbour.
+    NavTab(crate::widgets::nav_bar::NavFocus),
+    /// The app menu button on a bar: its one-entry menu moves it to the bar's
+    /// other end.
+    NavMenuButton,
+    /// An item of a Navigation pane (a tab, Harbour, the app
     /// menu's): the menu its bar twin has, under an id of its own, since a
     /// bar can be on screen beside the pane and one id would open both.
     NavPaneItem(crate::widgets::nav_pane::NavPaneTarget),
@@ -2192,21 +2186,12 @@ impl ContextMenuId {
     /// The hideable nav item this menu hangs from (a bar's or a Navigation
     /// pane's), so the menu goes when the item is hidden.
     pub(crate) fn nav_item(&self) -> Option<crate::widgets::nav_bar::NavItem> {
-        use crate::widgets::{
-            nav_bar::{NavButton, NavItem},
-            nav_pane::NavPaneTarget,
-        };
+        use crate::widgets::nav_pane::NavPaneTarget;
         match self {
-            Self::NavTab(tab) | Self::NavPaneItem(NavPaneTarget::Tab(tab)) => {
-                Some(NavItem::Tab(*tab))
-            }
-            Self::NavButton(NavButton::Harbour)
-            | Self::NavPaneItem(NavPaneTarget::Button(NavButton::Harbour)) => {
-                Some(NavItem::Harbour)
-            }
+            Self::NavTab(item) | Self::NavPaneItem(NavPaneTarget::Item(item)) => Some(item.item()),
             // The app menu's button always stays.
-            Self::NavButton(NavButton::Menu)
-            | Self::NavPaneItem(NavPaneTarget::Button(NavButton::Menu))
+            Self::NavMenuButton
+            | Self::NavPaneItem(NavPaneTarget::Menu)
             | Self::Strip
             | Self::PlayerBar
             | Self::CoverCard
@@ -2687,14 +2672,16 @@ mod tests {
             ),
             (at(ContextMenuId::Strip), MenuAnchor::Chrome),
             (
-                at(ContextMenuId::NavTab(crate::widgets::NavView::Songs)),
+                at(ContextMenuId::NavTab(
+                    crate::widgets::nav_bar::NavFocus::Harbour,
+                )),
                 MenuAnchor::Chrome,
             ),
             (at(ContextMenuId::QueueRow(0)), MenuAnchor::Content),
             (at(ContextMenuId::TheaterPanel), MenuAnchor::Content),
             (
                 at(ContextMenuId::NavPaneItem(
-                    crate::widgets::nav_pane::NavPaneTarget::Tab(crate::widgets::NavView::Songs),
+                    crate::widgets::nav_pane::NavPaneTarget::Menu,
                 )),
                 MenuAnchor::Content,
             ),
