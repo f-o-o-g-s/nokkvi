@@ -277,6 +277,29 @@ fn an_escape_that_closed_a_menu_leaves_the_list_alone() {
     assert_eq!(escape(), 0, "the next clears the selection");
 }
 
+/// So too while Settings waits for a key: the wait goes on, and the next
+/// Escape ends it.
+#[test]
+fn an_escape_that_closed_a_menu_ends_no_hotkey_capture() {
+    let mut app = test_app();
+    app.screen = crate::Screen::Home;
+    app.current_view = View::Settings;
+    app.settings_page.capturing_hotkey =
+        Some(nokkvi_data::types::hotkey_config::HotkeyAction::TogglePlay);
+    let mut escape = || {
+        let _ = app.handle_raw_key_event(
+            iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+            None,
+            iced::keyboard::Modifiers::default(),
+            iced::event::Status::Captured,
+        );
+        app.settings_page.capturing_hotkey.is_some()
+    };
+    crate::widgets::menu_dismiss::note_escape_taken();
+    assert!(escape(), "the menu took this one");
+    assert!(!escape(), "the next ends the wait");
+}
+
 #[test]
 fn escape_not_suppressed_when_captured() {
     // Escape should always fire, even when a text_input has captured the event.

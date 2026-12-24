@@ -765,6 +765,21 @@ impl Nokkvi {
             key
         };
 
+        // Escape always reaches the dispatcher: it closes overlays / clears
+        // search. Read up here so every guard block below can ask it.
+        let is_escape = matches!(
+            key,
+            iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape)
+        );
+        // An open menu closed on this press: one press, one meaning, ahead of
+        // a hotkey capture too, or the press would end that as well.
+        // The event status can't say so here, as a focused text field
+        // captures Escape too and that press still closes its modal.
+        if is_escape && crate::widgets::menu_dismiss::take_escape() {
+            self.stamp_theater_activity();
+            return Task::none();
+        }
+
         // If settings is in hotkey capture mode, forward the raw event there
         // instead of dispatching it as a normal hotkey action
         if self.settings_page.capturing_hotkey.is_some() {
@@ -820,19 +835,6 @@ impl Nokkvi {
             None => {}
         }
 
-        // Escape always reaches the dispatcher: it closes overlays / clears
-        // search. Hoisted (with Tab) so the guard blocks below can read them.
-        let is_escape = matches!(
-            key,
-            iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape)
-        );
-        // An open menu closed on this press: one press, one meaning.
-        // The event status can't say so here, as a focused text field
-        // captures Escape too and that press still closes its modal.
-        if is_escape && crate::widgets::menu_dismiss::take_escape() {
-            self.stamp_theater_activity();
-            return Task::none();
-        }
         let is_tab = matches!(
             key,
             iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab)
