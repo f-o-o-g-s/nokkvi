@@ -58,6 +58,7 @@ All notable changes to this project will be documented in this file.
 - In the Bottom Band, a tall visualizer no longer runs down over the title and seek bar of a Now Playing Card pane.
 - Hiding a MilkDrop preset now tells you so even with Show Preset Names on; the next preset's name replaced the message.
 - If you build nokkvi yourself, About names the commit you built; after a rebuild it could still show an older one.
+- With the built-in font, the song title on the Now Playing card no longer comes out in a different typeface.
 
 ### Removed
 

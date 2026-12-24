@@ -203,6 +203,17 @@ fn effective_weight(family: &str, requested: Weight) -> Weight {
     css_to_weight(nearest_available_weight(&weights, req))
 }
 
+/// The bundled Fira Sans face for `requested`: the nearest of the three that
+/// ship, and Bold for a Semibold, which sits between two of them. A Semibold
+/// is there to stand out, and Medium barely does.
+fn bundled_weight(requested: Weight) -> Weight {
+    match requested {
+        Weight::Thin | Weight::ExtraLight | Weight::Light | Weight::Normal => Weight::Normal,
+        Weight::Medium => Weight::Medium,
+        Weight::Semibold | Weight::Bold | Weight::ExtraBold | Weight::Black => Weight::Bold,
+    }
+}
+
 /// [`ui_font`] at `weight`, down-graded to the nearest weight the active family
 /// actually provides. Use this for every weighted UI text run in place of
 /// `Font { weight, ..ui_font() }` so single-weight custom fonts render in their
@@ -210,10 +221,10 @@ fn effective_weight(family: &str, requested: Weight) -> Weight {
 pub(crate) fn weighted_ui_font(weight: Weight) -> Font {
     let family = resolved_font_family();
     if family.is_empty() {
-        // No custom font: the default look relies on iced's bundled Fira Sans
-        // plus nokkvi's bundled Medium/Bold faces, which cover these weights.
+        // No custom font: iced's bundled Fira Sans plus nokkvi's Medium and
+        // Bold faces. A weight between them would leave the family too.
         return Font {
-            weight,
+            weight: bundled_weight(weight),
             ..Font::DEFAULT
         };
     }
@@ -254,7 +265,7 @@ mod tests {
     use iced::font::Weight;
 
     use super::{
-        BUILT_IN_FONT_LABEL, FAMILY_WEIGHTS, css_to_weight, effective_weight,
+        BUILT_IN_FONT_LABEL, FAMILY_WEIGHTS, bundled_weight, css_to_weight, effective_weight,
         font_family_label_with, nearest_available_weight, resolve_family, weight_to_css,
     };
 
@@ -303,6 +314,22 @@ mod tests {
         ] {
             assert_eq!(css_to_weight(weight_to_css(w)), w);
         }
+    }
+
+    /// The built-in font has three faces, and a weight without one leaves the
+    /// family for whatever the system falls back to: the Now Playing card's
+    /// song title asked for Semibold and came out in another typeface.
+    #[test]
+    fn the_built_in_font_is_only_asked_for_weights_it_ships() {
+        let shipped = [Weight::Normal, Weight::Medium, Weight::Bold];
+        for css in (100..=900).step_by(100) {
+            let weight = css_to_weight(css);
+            assert!(shipped.contains(&bundled_weight(weight)), "{weight:?}");
+        }
+        for weight in shipped {
+            assert_eq!(bundled_weight(weight), weight);
+        }
+        assert_eq!(bundled_weight(Weight::Semibold), Weight::Bold);
     }
 
     #[test]
