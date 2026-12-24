@@ -256,7 +256,7 @@ fn song_stars(song: &CardSong, m: Metrics, ink: Ink) -> Element<'static, PlayerB
 
 /// The song (title, artist · album), its stars (`with_stars`: the setting
 /// on and the width for them, [`stars_fit`]) and the heart where a song
-/// plays, the ≡ where
+/// plays, the app menu where
 /// the card carries the app menu, and the ⋯. The text stays the row's first
 /// child, so the stars coming or going never rebuild its marquees.
 pub(super) fn song_row(

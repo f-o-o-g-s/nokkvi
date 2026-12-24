@@ -146,7 +146,7 @@ pub(crate) struct CoverCardData<'a> {
     pub song: Option<CardSong>,
     /// The Rating Stars setting (`player_bar_card_rating`): off, the card
     /// draws no stars anywhere: the song row holds the text, the heart,
-    /// the ≡ and the ⋯ alone.
+    /// the app menu and the ⋯ alone.
     pub rating_stars: bool,
     /// The song row's own menu (the strip's song actions, under
     /// `ContextMenuId::CoverCardSong`): whether it is open, and where.

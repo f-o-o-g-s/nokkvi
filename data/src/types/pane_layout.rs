@@ -171,8 +171,8 @@ pub enum PanelKind {
     /// layout holds this or [`PanelKind::PlayerBar`], never both
     /// ([`PanelKind::is_player_bar`]).
     NowPlayingCard,
-    /// The navigation as a pane's panel: the tabs the bars show (and the
-    /// Harbour button), laid out to fit the pane, a row in a wide one and a
+    /// The navigation as a pane's panel: the tabs the bars show, Harbour
+    /// among them, laid out to fit the pane, a row in a wide one and a
     /// list in a tall one, at the pane's size. While a pane shows it, no
     /// docked navigation is drawn: the top bar or the sidebar the Nav
     /// Layout setting names is back wherever the panes are not.

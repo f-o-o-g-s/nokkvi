@@ -2844,6 +2844,69 @@ mod nav_menu_button_and_harbour {
         assert_eq!(app.nav_bar_view_data(1200.0).app_menu.right_click, None);
     }
 
+    /// Every icon that stands alone has a tooltip, on both bars: the app menu's
+    /// button and Harbour beside words, every cell under Icons Only, Settings'
+    /// too. An item's goes while its own menu is open.
+    #[test]
+    fn an_icon_alone_has_a_tooltip_until_its_own_menu_opens() {
+        use iced::advanced::widget::{Tree, tree::Tag};
+        use nokkvi_data::types::player_settings::NavDisplayMode;
+
+        use crate::widgets::{NavBarMessage, menu_chrome::tooltip_on, nav_bar::nav_bar};
+
+        fn tips(tree: &Tree, tag: Tag) -> usize {
+            // A container answers with its content's tag; a tooltip has two
+            // children, the cell and the tip.
+            usize::from(tree.tag == tag && tree.children.len() == 2)
+                + tree
+                    .children
+                    .iter()
+                    .map(|child| tips(child, tag))
+                    .sum::<usize>()
+        }
+        let grown = |mut bar: iced::Element<'static, NavBarMessage>| {
+            let mut tree = Tree::new(&bar);
+            tree.diff(&mut bar);
+            tree
+        };
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let display = crate::theme::nav_display_mode();
+        let blank = iced::Widget::boxed(iced::widget::Space::new());
+        let tag = grown(tooltip_on(
+            blank,
+            "",
+            iced::widget::tooltip::Position::Bottom,
+        ))
+        .tag;
+        for (mode, cells) in [
+            (NavDisplayMode::TextOnly, 1),
+            (NavDisplayMode::TextAndIcons, 1),
+            (NavDisplayMode::IconsOnly, 8),
+        ] {
+            crate::theme::set_nav_display_mode(mode);
+            let mut app = home_app();
+            let both = |app: &crate::Nokkvi| {
+                let top = nav_bar(app.nav_bar_view_data(1200.0));
+                let side = crate::widgets::side_nav_bar(app.side_nav_view_data(false));
+                [top, side].map(|bar| tips(&grown(bar), tag))
+            };
+            assert_eq!(both(&app), [cells + 1; 2], "{mode:?}");
+            for menu in [
+                OpenMenu::Hamburger,
+                menu_of(ContextMenuId::NavMenuButton),
+                menu_of(ContextMenuId::NavTab(NavFocus::Harbour)),
+            ] {
+                app.open_menu = Some(menu.clone());
+                assert_eq!(both(&app), [cells; 2], "{mode:?} {menu:?}");
+            }
+            app.open_menu = None;
+            app.current_view = crate::View::Settings;
+            let settings = usize::from(mode == NavDisplayMode::IconsOnly);
+            assert_eq!(both(&app), [cells + 1 + settings; 2], "{mode:?} Settings");
+        }
+        crate::theme::set_nav_display_mode(display);
+    }
+
     #[test]
     fn hiding_harbour_closes_its_menu_and_leaves_the_app_menus() {
         let mut app = test_app();

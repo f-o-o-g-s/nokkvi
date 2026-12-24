@@ -530,7 +530,7 @@ pub(super) fn card_halo() -> f32 {
     shadow.blur_radius + shadow.offset.x.abs().max(shadow.offset.y.abs())
 }
 
-/// The width the song row's two text lines get beside the heart, the ≡ where
+/// The width the song row's two text lines get beside the heart, the app menu where
 /// the card carries the app menu, and the ⋯ (the row's 4 px apart), from
 /// the text's own inset: what the title shows of itself with no stars.
 pub(super) fn song_text_width(body: &Body, app_menu: bool) -> f32 {
