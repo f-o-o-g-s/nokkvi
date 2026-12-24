@@ -2594,6 +2594,15 @@ impl Nokkvi {
         }
     }
 
+    /// Whether MilkDrop is the picture over a cover (or in the Visualizer
+    /// pane), not on the Now Playing card's own. What a cover changes for
+    /// MilkDrop asks this; `milkdrop_mode_active` is only the mode.
+    fn milkdrop_over_cover(&self) -> bool {
+        self.visualizer_slots(&self.visualizer_config.read())
+            .over_art
+            == Some(widgets::visualizer::VisualizationMode::Milkdrop)
+    }
+
     /// The frosted cover for the lyrics backdrop, when it should replace the
     /// sharp playing-track art: lyrics showing, a non-`Off` blur level, and a
     /// cached blur matching the live `(album, source handle, level)` — the
@@ -2609,7 +2618,7 @@ impl Nokkvi {
         }
         // MilkDrop replaces the cover it draws over, so there is no cover
         // to frost: unless the lyrics have a surface MilkDrop is not on.
-        if self.milkdrop_mode_active() && self.lyrics_share_the_visualizer() {
+        if self.milkdrop_over_cover() && self.lyrics_share_the_visualizer() {
             return None;
         }
         let level = self.settings.lyrics_backdrop_blur;
@@ -3027,7 +3036,8 @@ impl Nokkvi {
             // the centered row's and the view would drop the lyrics.
             cover_locks_to_playing: (self.playback.playing && !self.playback.paused)
                 || lyrics.is_some(),
-            milkdrop_on: self.milkdrop_mode_active(),
+            milkdrop_on: self.milkdrop_over_cover()
+                && !self.over_cover_yields(crate::update::layout::OverCoverHost::Queue),
             milkdrop_locked: self.milkdrop.locked,
             milkdrop_favorite: self
                 .milkdrop

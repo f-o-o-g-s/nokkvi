@@ -2469,7 +2469,12 @@ mod visualizer_in_the_card {
 
     /// `spec` with `mode` on, every mode placed in the card.
     fn placed(spec: &str, over: bool, mode: VisualizationMode) -> crate::Nokkvi {
-        let mut app = super::card::card_app(View::Albums, spec, over);
+        placed_in(View::Albums, spec, over, mode)
+    }
+
+    /// [`placed`] with `view` as the main view.
+    fn placed_in(view: View, spec: &str, over: bool, mode: VisualizationMode) -> crate::Nokkvi {
+        let mut app = super::card::card_app(view, spec, over);
         app.settings.visualization_mode = mode;
         app.settings.visualizer.bars.placement = VisualizerPlacement::NowPlayingCard;
         app.settings.visualizer.lines.placement = VisualizerPlacement::NowPlayingCard;
@@ -2641,6 +2646,67 @@ mod visualizer_in_the_card {
         assert!(has(&app).iter().all(|(added, _)| *added == 0));
         let app = placed(CARD_PANE, false, VisualizationMode::Scope);
         assert!(has(&app).iter().all(|(added, _)| *added == 0));
+    }
+
+    /// MilkDrop on the card leaves the big cover as any other mode there
+    /// does: the lyrics over it keep their blurred backdrop.
+    #[test]
+    fn milkdrop_on_the_card_leaves_the_lyrics_their_blurred_cover() {
+        use nokkvi_data::types::player_settings::{LyricsBackdropBlur, LyricsMode};
+        let _guard = BarGuard::take();
+        let blurred = |app: &mut crate::Nokkvi| {
+            app.library.queue_songs =
+                vec![crate::test_helpers::make_queue_song("s1", "T", "A", "Al")].into();
+            app.scrobble.tracked_song_id = Some("s1".to_string());
+            app.settings.lyrics_mode = LyricsMode::On;
+            app.settings.lyrics_backdrop_blur = LyricsBackdropBlur::Medium;
+            let pixel = |v: u8| iced::widget::image::Handle::from_rgba(1, 1, vec![v, v, v, 255]);
+            let sharp = pixel(9);
+            app.artwork.lyrics_blurred = Some(crate::state::LyricsBlurredCover {
+                album_id: "album_s1".to_string(),
+                source_id: sharp.id(),
+                level: LyricsBackdropBlur::Medium,
+                handle: Some(pixel(0)),
+                frosted_ready: true,
+                allocations: Vec::new(),
+            });
+            app.artwork.large_artwork.put("album_s1".to_string(), sharp);
+            app.lyrics_blurred_cover_for_view().is_some()
+        };
+        for (view, spec, over) in [
+            (View::Albums, NOW_PLAYING_BESIDE, true),
+            (
+                View::Albums,
+                "col(70, row(60, main, now-playing), now-playing-card)",
+                false,
+            ),
+            (View::Queue, "main", true),
+        ] {
+            for mode in [VisualizationMode::Scope, VisualizationMode::Milkdrop] {
+                let mut app = placed_in(view, spec, over, mode);
+                assert!(slots(&app).card.is_some(), "{spec} {mode:?}");
+                assert!(blurred(&mut app), "{spec} {mode:?}");
+            }
+            // Over the cover it is the picture there, and nothing is left to
+            // blur.
+            let mut app = placed_in(view, spec, over, VisualizationMode::Milkdrop);
+            app.settings.visualizer.milkdrop.placement = PictureVisualizerPlacement::OverCover;
+            *app.visualizer_config.write() = app.settings.visualizer.clone();
+            assert!(!blurred(&mut app), "{spec}, over the cover");
+        }
+    }
+
+    /// The Queue cover's own menu has the preset controls only while MilkDrop
+    /// is on that cover.
+    #[test]
+    fn the_queue_covers_menu_has_presets_only_where_milkdrop_plays() {
+        let _guard = BarGuard::take();
+        let mut app = placed_in(View::Queue, "main", true, VisualizationMode::Milkdrop);
+        assert_eq!(slots(&app).card, Some(Drawn::Milkdrop));
+        assert!(!app.build_queue_view_data(Default::default()).milkdrop_on);
+        app.settings.visualizer.milkdrop.placement = PictureVisualizerPlacement::OverCover;
+        *app.visualizer_config.write() = app.settings.visualizer.clone();
+        assert!(app.build_queue_view_data(Default::default()).milkdrop_on);
     }
 
     /// A pick on the menu moves every mode, whichever is on, so stepping
