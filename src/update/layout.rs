@@ -2183,14 +2183,20 @@ impl Nokkvi {
     /// Whether `panel` would draw `layer` if it let itself: what its
     /// menu's Over the Cover row for that layer is about. False while a
     /// panel of the layer's own (Lyrics, Visualizer) or a panel before it in
-    /// the layer's order takes the layer, where the row would change
-    /// nothing on screen.
+    /// the layer's order takes the layer, or the visualizer's placement puts
+    /// it in the Now Playing card or the bottom band, where the row would
+    /// change nothing on screen.
     pub(crate) fn panel_could_host(&self, panel: PanelKind, layer: PlayingLayer) -> bool {
         let mut layers = self.layout.layers;
         layers.set(panel, layer, true);
         match layer {
             PlayingLayer::Lyrics => self.panel_hosts_lyrics_with(panel, layers),
-            PlayingLayer::Visualizer => self.panel_hosts_visualizer_with(panel, layers),
+            PlayingLayer::Visualizer => {
+                let slots = self.visualizer_slots(&self.visualizer_config.read());
+                slots.card.is_none()
+                    && slots.bottom_band.is_none()
+                    && self.panel_hosts_visualizer_with(panel, layers)
+            }
         }
     }
 

@@ -2881,6 +2881,33 @@ mod visualizer_in_the_card {
         assert!(app.milkdrop_is_running());
     }
 
+    /// A cover pane lists the visualizer among its layers only while its
+    /// placement sends it to a cover: with the card or the bottom band
+    /// drawing it, the check changed nothing on screen.
+    #[test]
+    fn a_cover_lists_the_visualizer_only_while_it_goes_over_covers() {
+        use nokkvi_data::types::pane_layout::PlayingLayer;
+        let _guard = BarGuard::take();
+        let spec = "col(70, row(60, main, now-playing), now-playing-card)";
+        let lists = |app: &crate::Nokkvi| {
+            app.panel_could_host(PanelKind::NowPlaying, PlayingLayer::Visualizer)
+        };
+        for mode in [VisualizationMode::Bars, VisualizationMode::Milkdrop] {
+            assert!(!lists(&placed(spec, false, mode)), "{mode:?} on the card");
+        }
+        let mut app = placed(spec, false, VisualizationMode::Bars);
+        for (placement, listed) in [
+            (VisualizerPlacement::OverCover, true),
+            (VisualizerPlacement::BottomBand, false),
+        ] {
+            app.settings.visualizer.bars.placement = placement;
+            *app.visualizer_config.write() = app.settings.visualizer.clone();
+            assert_eq!(lists(&app), listed, "{placement:?}");
+        }
+        app.settings.visualization_mode = VisualizationMode::Off;
+        assert!(lists(&app), "off, it is the pane's to set ahead of time");
+    }
+
     /// A pick on the menu moves every mode, whichever is on, so stepping
     /// through them keeps the visualizer in one place. Also when the mode on
     /// is there already and the others are not.
