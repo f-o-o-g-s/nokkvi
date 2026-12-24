@@ -297,6 +297,18 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
             };
             tab_face(cell, state, place, mark)
         };
+    // An icon standing alone names itself.
+    let named = |cell: Element<'static, NavBarMessage>,
+                 label: &'static str,
+                 display: NavDisplayMode,
+                 menu_open: bool|
+     -> Element<'static, NavBarMessage> {
+        if display == NavDisplayMode::IconsOnly {
+            super::menu_chrome::tooltip_unless_open(cell, label, place.tip(), menu_open)
+        } else {
+            cell
+        }
+    };
     let nav_tab = |(label, icon_path): (&'static str, &'static str),
                    display: NavDisplayMode,
                    is_active: bool,
@@ -315,12 +327,7 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
             Some(message) => tab.on_press(message).boxed(),
             None => tab.boxed(),
         };
-        // An icon standing alone names itself.
-        if display == NavDisplayMode::IconsOnly {
-            super::menu_chrome::tooltip_unless_open(tab, label, place.tip(), menu_open)
-        } else {
-            tab
-        }
+        named(tab, label, display, menu_open)
     };
 
     // Separator line between tabs (horizontal rule in the vertical layout).
@@ -355,7 +362,8 @@ pub(crate) fn side_nav_bar(data: SideNavBarData) -> Element<'static, NavBarMessa
     let display = theme::nav_display_mode();
     let settings_indicator: Option<Element<'_, NavBarMessage>> = settings_open.then(|| {
         let icon = "assets/icons/settings.svg";
-        nav_face("Settings", icon, display, TabState::Current).boxed()
+        let face = nav_face("Settings", icon, display, TabState::Current).boxed();
+        named(face, "Settings", display, false)
     });
 
     // -------------------------------------------------------------------------
