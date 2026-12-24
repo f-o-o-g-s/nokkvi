@@ -151,6 +151,19 @@ impl TomlSections {
             .chain(self.rejected.iter().cloned())
             .collect()
     }
+
+    /// The sentence for the first login of a launch, while anything couldn't
+    /// be loaded: what is saved next replaces it in the file, so it is the
+    /// user's last chance to see what they had written there.
+    pub fn load_notice(&self) -> Option<String> {
+        let problems = self.problems();
+        (!problems.is_empty()).then(|| {
+            format!(
+                "Couldn't load {} from config.toml. Changing a setting writes over it.",
+                problems.join(", ")
+            )
+        })
+    }
 }
 
 /// The values in effect, which a value that can't be read falls back to.
@@ -1184,6 +1197,29 @@ mod tests {
             sections.malformed,
             vec![super::TomlSection::Views, super::TomlSection::Visualizer]
         );
+    }
+
+    /// A launch names every value it left out, in all four sections: the next
+    /// save writes over them.
+    #[test]
+    fn a_launch_names_the_values_it_left_out() {
+        let notice = |text: &str| {
+            let doc: toml::Value = toml::from_str(text).unwrap();
+            super::sections_from_value(&doc, &Default::default()).load_notice()
+        };
+        assert_eq!(notice("[settings]\nstart_view = \"Queue\"\n"), None);
+        let named = notice(
+            "views = 5\n[settings]\nseek_step_secs = \"ten\"\n\
+             [visualizer.bars]\nled_bars = \"many\"\n",
+        )
+        .expect("three to name");
+        for what in [
+            "[views]",
+            "[settings] seek_step_secs",
+            "[visualizer] bars.led_bars",
+        ] {
+            assert!(named.contains(what), "{what}: {named}");
+        }
     }
 
     /// The reproduced bug: one wrongly typed value failed all of `[settings]`,

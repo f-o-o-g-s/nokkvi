@@ -59,6 +59,9 @@ pub struct SettingsManager {
     /// The file the sections are written to: `None` is the app's
     /// config.toml; a test points it at a file of its own.
     toml_path: Option<std::path::PathBuf>,
+    /// What this launch couldn't load from config.toml, for the user
+    /// ([`Self::take_load_notice`]).
+    load_notice: Option<String>,
 }
 
 impl std::fmt::Debug for SettingsManager {
@@ -93,6 +96,7 @@ impl SettingsManager {
             skip_toml_writes: false,
             loaded: parking_lot::Mutex::default(),
             toml_path: None,
+            load_notice: None,
         };
 
         // Phase 2: config.toml, the source of truth for user-facing settings
@@ -104,6 +108,7 @@ impl SettingsManager {
         }
         let migrate = needs_migration(&sections);
         let sections = sections.unwrap_or_default();
+        manager.load_notice = sections.load_notice();
         tracing::debug!(
             "⚙️ [SETTINGS] TOML sections: [settings]={}, [hotkeys]={}, [views]={}",
             sections.settings.is_some(),
@@ -151,6 +156,12 @@ impl SettingsManager {
 
         manager.note_loaded();
         Ok(manager)
+    }
+
+    /// What couldn't be loaded from config.toml, a sentence for the user.
+    /// Handed out once, to the login that stands.
+    pub fn take_load_notice(&mut self) -> Option<String> {
+        self.load_notice.take()
     }
 
     /// The settings redb holds, value by value when the blob doesn't read
@@ -239,6 +250,7 @@ impl SettingsManager {
             skip_toml_writes: true,
             loaded: parking_lot::Mutex::default(),
             toml_path: None,
+            load_notice: None,
         }
     }
 
@@ -260,6 +272,7 @@ impl SettingsManager {
             skip_toml_writes: true,
             loaded: parking_lot::Mutex::default(),
             toml_path: None,
+            load_notice: None,
         }
     }
 

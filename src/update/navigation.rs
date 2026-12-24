@@ -227,7 +227,9 @@ async fn finish_login(
     let user_id = shell.auth().user_id().await;
     // After the queue claim above, which can find this session's parked queue
     // unreadable.
-    let unreadable = nokkvi_data::services::unreadable::take_notices(shell.storage());
+    let mut unreadable = nokkvi_data::services::unreadable::take_notices(shell.storage());
+    let settings = shell.settings().settings_manager();
+    unreadable.extend(settings.lock().await.take_load_notice());
     Ok(crate::app_message::LoginSuccess {
         shell,
         resolved_url,
