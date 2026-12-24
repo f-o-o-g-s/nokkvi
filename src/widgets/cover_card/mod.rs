@@ -197,7 +197,10 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
     // The one switch for the stars, the setting and the width: off, the song
     // row has no stars child.
     let stars = data.rating_stars && stars_fit(&body, data.bar.layout.app_menu);
-    let visualizer = data.visualizer.as_ref().map(|viz| (viz, viz.spot(tile)));
+    let visualizer = data
+        .visualizer
+        .as_ref()
+        .and_then(|viz| Some((viz, viz.spot(tile)?)));
     let ink = match visualizer {
         Some((_, Spot::Behind)) => Ink::on(data.surface).over_bars(),
         Some((_, Spot::OverCover)) | None => Ink::on(data.surface),

@@ -1,4 +1,5 @@
-//! The Bars / Lines visualizer inside the card (Placement `now_playing_card`):
+//! The visualizer inside the card (Placement `now_playing_card`). Scope and
+//! MilkDrop fill the card's own cover. Bars and Lines stand on an edge:
 //! over the card's own cover where that sits above the controls, else behind
 //! the controls, dimmed to what the small text stays legible over.
 //!
@@ -12,7 +13,8 @@ use crate::widgets::visualizer::{VisualizationMode, Visualizer};
 #[derive(Clone)]
 pub(crate) struct CardVisualizer {
     pub viz: Visualizer,
-    /// Bars or Lines: the other modes fill a panel and never come here.
+    /// Bars and Lines stand on an edge and go to either [`Spot`]; Scope and
+    /// MilkDrop fill a picture, so they only ever go on the card's cover.
     pub mode: VisualizationMode,
     /// The Card Visualizer Height setting.
     pub height_percent: f32,
@@ -39,17 +41,51 @@ pub(super) enum Spot {
 }
 
 impl CardVisualizer {
-    pub(super) fn spot(&self, tile: Option<Tile>) -> Spot {
-        if self.over_cover && tile.is_some_and(|tile| tile.above) {
+    /// `None` for a Scope or MilkDrop in a card with no room for its cover:
+    /// `Nokkvi::visualizer_slots` sends them over the big cover then.
+    pub(super) fn spot(&self, tile: Option<Tile>) -> Option<Spot> {
+        if self.mode.fills_panel() {
+            return tile.map(|_| Spot::OverCover);
+        }
+        Some(if self.over_cover && tile.is_some_and(|tile| tile.above) {
             Spot::OverCover
         } else {
             Spot::Behind
-        }
+        })
     }
 
     /// The layer over a cover `side` px square.
     pub(super) fn over<'a>(&self, side: f32, radius: f32) -> Element<'a, PlayerBarMessage> {
+        if self.mode.fills_panel() {
+            return self.picture(side, radius);
+        }
         self.band(self.viz.clone(), Size::new(side, side), radius, self.shown)
+    }
+
+    /// Scope or MilkDrop on a cover `side` px square: the whole of it, inside
+    /// the rim, and drawn in just far enough that a square canvas keeps
+    /// within round corners.
+    fn picture<'a>(&self, side: f32, radius: f32) -> Element<'a, PlayerBarMessage> {
+        let inset = RIM.max(radius * (1.0 - std::f32::consts::FRAC_1_SQRT_2));
+        let canvas = (side - 2.0 * inset).max(0.0);
+        let viz = self
+            .viz
+            .clone()
+            .mode(self.mode)
+            .window_height(canvas * self.scale)
+            .width(canvas * self.scale)
+            .drawn_at(self.scale)
+            .strength(self.shown);
+        let viz = if canvas < MINIATURE {
+            viz.miniature()
+        } else {
+            viz
+        };
+        container(viz.view())
+            .padding(inset)
+            .width(Length::Fixed(side))
+            .height(Length::Fixed(side))
+            .boxed()
     }
 
     /// The layer behind the controls of a card `size` big.
@@ -100,6 +136,10 @@ impl CardVisualizer {
 
 /// The rim's width, which the visualizer stays inside.
 const RIM: f32 = 1.0;
+
+/// The small cover side under which the Scope is drawn as its ring alone. A
+/// bar-sized card's cover is about 110 px, a stacked one's 200 and up.
+const MINIATURE: f32 = 180.0;
 
 /// The contrast the small text keeps over a Tinted or Theme card's bars: as
 /// over Frosted's picture.

@@ -2461,26 +2461,27 @@ mod visualizer_in_the_card {
     use crate::{
         state::{ChromeMotion, SLIDE_DURATION},
         update::pane_settings::{PaneSetting as S, PaneSettingValue},
-        visualizer_config::VisualizerPlacement,
+        visualizer_config::{PictureVisualizerPlacement, VisualizerPlacement},
         widgets::visualizer::{VisualizationMode as Drawn, VisualizerSlots},
     };
 
     const CARD_PANE: &str = "col(70, main, now-playing-card)";
 
-    /// `spec` with `mode` on, Bars and Lines placed in the card.
+    /// `spec` with `mode` on, every mode placed in the card.
     fn placed(spec: &str, over: bool, mode: VisualizationMode) -> crate::Nokkvi {
         let mut app = super::card::card_app(View::Albums, spec, over);
         app.settings.visualization_mode = mode;
         app.settings.visualizer.bars.placement = VisualizerPlacement::NowPlayingCard;
         app.settings.visualizer.lines.placement = VisualizerPlacement::NowPlayingCard;
+        app.settings.visualizer.scope.placement = PictureVisualizerPlacement::NowPlayingCard;
+        app.settings.visualizer.milkdrop.placement = PictureVisualizerPlacement::NowPlayingCard;
         *app.visualizer_config.write() = app.settings.visualizer.clone();
         app.playback.playing = true;
         app
     }
 
     fn slots(app: &crate::Nokkvi) -> VisualizerSlots {
-        let placement = VisualizerPlacement::NowPlayingCard;
-        app.visualizer_slots(placement, placement)
+        app.visualizer_slots(&app.settings.visualizer)
     }
 
     fn at(card: Option<Drawn>, over_art: Option<Drawn>) -> VisualizerSlots {
@@ -2499,6 +2500,8 @@ mod visualizer_in_the_card {
         for (mode, drawn) in [
             (VisualizationMode::Bars, Drawn::Bars),
             (VisualizationMode::Lines, Drawn::Lines),
+            (VisualizationMode::Scope, Drawn::Scope),
+            (VisualizationMode::Milkdrop, Drawn::Milkdrop),
         ] {
             let app = placed(CARD_PANE, false, mode);
             assert_eq!(slots(&app), at(Some(drawn), None), "a card pane");
@@ -2516,8 +2519,15 @@ mod visualizer_in_the_card {
             app.theater.active = true;
             assert_eq!(slots(&app), at(None, Some(drawn)), "Theater Mode");
         }
-        let app = placed(CARD_PANE, false, VisualizationMode::Scope);
-        assert_eq!(slots(&app), at(None, Some(Drawn::Scope)), "never the Scope");
+        // A pane too narrow for the small cover keeps the Bars, and sends the
+        // modes that need that cover back over the big one.
+        let narrow = "row(80, main, col(-160px, now-playing, now-playing-card))";
+        let app = placed(narrow, false, VisualizationMode::Bars);
+        let site = app.card_site().expect("a card");
+        assert!(!crate::widgets::cover_card::draws_small_cover(site.room()));
+        assert_eq!(slots(&app), at(Some(Drawn::Bars), None));
+        let app = placed(narrow, false, VisualizationMode::Milkdrop);
+        assert_eq!(slots(&app), at(None, Some(Drawn::Milkdrop)));
     }
 
     /// A card pane is a place that draws it, so the frames run with no cover
@@ -2569,7 +2579,14 @@ mod visualizer_in_the_card {
             .into_iter()
             .map(|menu| {
                 menu.into_iter()
-                    .filter(|s| matches!(s, S::VisualizerPlacement | S::CardVisualizerOverCover))
+                    .filter(|s| {
+                        matches!(
+                            s,
+                            S::VisualizerPlacement
+                                | S::PictureVisualizerPlacement
+                                | S::CardVisualizerOverCover
+                        )
+                    })
                     .collect()
             })
             .collect()
@@ -2587,14 +2604,17 @@ mod visualizer_in_the_card {
             let placement = vec![S::VisualizerPlacement];
             assert_eq!(listed(&app), [placement.clone(), placement]);
         }
-        for mode in [
-            VisualizationMode::Off,
-            VisualizationMode::Scope,
-            VisualizationMode::Milkdrop,
-        ] {
+        for mode in [VisualizationMode::Scope, VisualizationMode::Milkdrop] {
             let app = placed(CARD_PANE, false, mode);
-            assert_eq!(listed(&app), [vec![], vec![]], "{mode:?} has no placement");
+            let own = vec![S::PictureVisualizerPlacement];
+            assert_eq!(listed(&app), [own.clone(), own], "{mode:?}: no bottom band");
+            assert_eq!(
+                app.pane_setting_now(S::PictureVisualizerPlacement),
+                PaneSettingValue::Choice("Now Playing Card")
+            );
         }
+        let app = placed(CARD_PANE, false, VisualizationMode::Off);
+        assert_eq!(listed(&app), [vec![], vec![]]);
     }
 
     /// A pick on the menu writes the placement of the mode on, and no other.
@@ -2619,6 +2639,21 @@ mod visualizer_in_the_card {
             VisualizerPlacement::NowPlayingCard
         );
         assert_eq!(app.settings.visualizer.bars.placement, bars);
+        app.settings.visualization_mode = VisualizationMode::Scope;
+        tokio::task::block_in_place(|| {
+            let _ = app.handle_set_pane_setting(
+                S::PictureVisualizerPlacement,
+                PaneSettingValue::Choice("Now Playing Card"),
+            );
+        });
+        assert_eq!(
+            app.settings.visualizer.scope.placement,
+            PictureVisualizerPlacement::NowPlayingCard
+        );
+        assert_eq!(
+            app.settings.visualizer.milkdrop.placement,
+            PictureVisualizerPlacement::OverCover
+        );
         assert!(!app.settings.visualizer.card_over_cover);
         assert!(
             !app.visualizer_config.read().card_over_cover,

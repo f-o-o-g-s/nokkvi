@@ -217,7 +217,7 @@ impl Nokkvi {
         use crate::{state::TransientChrome, update::bar_over_cover::CardSite};
         let slots = {
             let cfg = self.visualizer_config.read();
-            self.visualizer_slots(cfg.bars.placement, cfg.lines.placement)
+            self.visualizer_slots(&cfg)
         };
         if slots.card.is_some() {
             return matches!(self.card_site(), Some(CardSite::Cover(_)))

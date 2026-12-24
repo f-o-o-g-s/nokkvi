@@ -1384,9 +1384,7 @@ impl Nokkvi {
         use crate::state::TransientChrome;
         let viz = self.visualizer.as_ref()?;
         let cfg = self.visualizer_config.read();
-        let mode = self
-            .visualizer_slots(cfg.bars.placement, cfg.lines.placement)
-            .card?;
+        let mode = self.visualizer_slots(&cfg).card?;
         let theme: crate::visualizer_config::ThemeBarColors =
             crate::theme::get_visualizer_colors().into();
         let mut colors = theme.get_bar_gradient_colors();
@@ -1869,17 +1867,23 @@ impl Nokkvi {
     /// draws it.
     pub(crate) fn visualizer_slots(
         &self,
-        bars: crate::visualizer_config::VisualizerPlacement,
-        lines: crate::visualizer_config::VisualizerPlacement,
+        cfg: &crate::visualizer_config::VisualizerConfig,
     ) -> widgets::visualizer::VisualizerSlots {
         let mut slots =
-            widgets::visualizer::resolve_placement(self.settings.visualization_mode, bars, lines);
+            widgets::visualizer::resolve_placement(self.settings.visualization_mode, cfg);
         if self.visualizer_panel_hosts()
             && let Some(mode) = slots.bottom_band.take().or_else(|| slots.card.take())
         {
             slots.over_art = Some(mode);
         }
-        if slots.card.is_some() && self.card_site().is_none() {
+        // Scope and MilkDrop go on the card's small cover, so a card without
+        // the room for one is no place for them.
+        let card_takes = |mode: widgets::visualizer::VisualizationMode| {
+            self.card_site().is_some_and(|site| {
+                !mode.fills_panel() || widgets::cover_card::draws_small_cover(site.room())
+            })
+        };
+        if slots.card.is_some_and(|mode| !card_takes(mode)) {
             slots.over_art = slots.card.take();
         }
         slots
@@ -1907,12 +1911,12 @@ impl Nokkvi {
         // Add the bottom-band visualizer overlay. `resolve_placement` decides
         // whether the active mode draws here (a band above the player bar) or
         // over the now-playing cover art: Bars/Lines follow their per-mode
-        // placement setting, Scope always draws over the cover, Off shows
+        // placement setting, Scope and MilkDrop never draw here, Off shows
         // nothing. It is the single source of truth shared with the over-cover
         // render site below, so the two can never disagree.
         let (bottom_band_mode, spills) = {
             let cfg = self.visualizer_config.read();
-            let slots = self.visualizer_slots(cfg.bars.placement, cfg.lines.placement);
+            let slots = self.visualizer_slots(&cfg);
             let spills = slots
                 .over_art
                 .is_some_and(|mode| widgets::visualizer::reflection_spills(&cfg, mode));
@@ -2604,7 +2608,7 @@ impl Nokkvi {
     /// the single source of truth for the Queue now-playing cover and the Radios
     /// station-art panel (the two call sites were previously byte-identical).
     /// `over_art` is `Some` when the active visualizer mode is placed over the
-    /// cover (Scope always; Bars/Lines when their placement is `OverCover`); the
+    /// cover (`visualizer_slots`); the
     /// boat rides only the Lines over-cover mode while visible. Both render
     /// regardless of play state — when audio pauses no fresh FFT chunk arrives so
     /// they freeze in place rather than vanish — matching the bottom-band path.
@@ -2647,9 +2651,7 @@ impl Nokkvi {
         // the per-glyph halo is what keeps text readable over the motion).
         let (over_art_mode, height_percent, opacity, mirror, reflection, spills) = {
             let cfg = self.visualizer_config.read();
-            let mode = self
-                .visualizer_slots(cfg.bars.placement, cfg.lines.placement)
-                .over_art;
+            let mode = self.visualizer_slots(&cfg).over_art;
             (
                 mode,
                 cfg.height_percent,
@@ -3016,8 +3018,8 @@ impl Nokkvi {
             bleed,
             open_menu: self.open_menu.as_ref(),
             drop_indicator_slot: self.drop_indicator_slot(),
-            // Over-cover visualizer + surfing boat (Scope always; Bars/Lines when
-            // placed OverCover), shared with the Radios station-art panel via
+            // Over-cover visualizer + surfing boat (when the mode on is
+            // placed there), shared with the Radios station-art panel via
             // `over_cover_overlays`. Rendered regardless of play state, so it
             // freezes in place when paused.
             over_art_visualizer,

@@ -241,8 +241,7 @@ pub struct QueueViewData<'a> {
     pub drop_indicator_slot: Option<usize>,
     /// Cloned visualizer drawn over the now-playing cover art, paired with which
     /// widget mode to render and the Visualizer Height fraction. `Some` when the
-    /// active mode is `Scope` (always over the cover) or when Bars/Lines have
-    /// their placement set to `OverCover`; `None` for the bottom-band placement
+    /// active mode is placed over the cover; `None` for the other placements
     /// and `Off`. The view renders it regardless of play state — when paused, no
     /// fresh audio reaches the FFT worker, so the waveform holds its last frame
     /// and the overlay freezes in place instead of vanishing. (The bottom-band

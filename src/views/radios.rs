@@ -63,9 +63,8 @@ pub struct RadiosViewData<'a> {
     /// Large station artwork (`station_id -> Handle`) for the artwork panel:
     /// a resolution-sized logo or the live now-playing stream image.
     pub radio_large_art: &'a std::collections::HashMap<String, iced::widget::image::Handle>,
-    /// Over-cover visualizer drawn over the station artwork (Scope always;
-    /// Bars/Lines when their placement is `OverCover`). `None` for bottom-band
-    /// placement or `Off`. Mirrors the Queue view's field.
+    /// Over-cover visualizer drawn over the station artwork, when the mode on
+    /// is placed there. `None` for the other placements or `Off`. Mirrors the Queue view's field.
     pub over_art_visualizer: Option<(
         crate::widgets::visualizer::Visualizer,
         crate::widgets::visualizer::VisualizationMode,

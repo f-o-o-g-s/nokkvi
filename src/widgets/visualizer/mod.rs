@@ -95,58 +95,75 @@ pub(crate) struct VisualizerSlots {
 /// Resolve the active engine visualization mode plus the per-mode placement
 /// settings into the three mutually exclusive render slots.
 ///
-/// `Scope` always draws over the cover (it has no bottom-band form). `Bars` and
-/// `Lines` follow their own [`VisualizerPlacement`](crate::visualizer_config::VisualizerPlacement)
-/// (`OverCover` by default, `BottomBand` or `NowPlayingCard`). `Off` draws nothing. This is the
-/// single source of truth for the render fork in `app_view`, so the two render
+/// Each mode follows its own Placement. `Scope` and `MilkDrop` fill a whole
+/// picture, so theirs has no bottom band. `Off` draws nothing. This is the
+/// single source of truth for the render fork in `app_view`, so the render
 /// sites can never disagree (drawing the same mode twice, or nowhere).
 pub(crate) fn resolve_placement(
     mode: nokkvi_data::types::player_settings::VisualizationMode,
-    bars_placement: crate::visualizer_config::VisualizerPlacement,
-    lines_placement: crate::visualizer_config::VisualizerPlacement,
+    cfg: &crate::visualizer_config::VisualizerConfig,
 ) -> VisualizerSlots {
     use nokkvi_data::types::player_settings::VisualizationMode as Mode;
 
     use crate::visualizer_config::VisualizerPlacement;
 
-    let route = |placement, widget_mode| match placement {
-        VisualizerPlacement::BottomBand => VisualizerSlots {
-            bottom_band: Some(widget_mode),
-            ..VisualizerSlots::default()
-        },
-        VisualizerPlacement::OverCover => VisualizerSlots {
-            over_art: Some(widget_mode),
-            ..VisualizerSlots::default()
-        },
-        VisualizerPlacement::NowPlayingCard => VisualizerSlots {
-            card: Some(widget_mode),
-            ..VisualizerSlots::default()
-        },
+    let (widget_mode, placement) = match mode {
+        Mode::Off => return VisualizerSlots::default(),
+        Mode::Bars => (VisualizationMode::Bars, cfg.bars.placement),
+        Mode::Lines => (VisualizationMode::Lines, cfg.lines.placement),
+        Mode::Scope => (VisualizationMode::Scope, cfg.scope.placement.into()),
+        Mode::Milkdrop => (VisualizationMode::Milkdrop, cfg.milkdrop.placement.into()),
     };
-
-    match mode {
-        Mode::Off => VisualizerSlots::default(),
-        Mode::Scope => VisualizerSlots {
-            over_art: Some(VisualizationMode::Scope),
-            ..VisualizerSlots::default()
-        },
-        Mode::Milkdrop => VisualizerSlots {
-            over_art: Some(VisualizationMode::Milkdrop),
-            ..VisualizerSlots::default()
-        },
-        Mode::Bars => route(bars_placement, VisualizationMode::Bars),
-        Mode::Lines => route(lines_placement, VisualizationMode::Lines),
+    let mut slots = VisualizerSlots::default();
+    match placement {
+        VisualizerPlacement::BottomBand => slots.bottom_band = Some(widget_mode),
+        VisualizerPlacement::OverCover => slots.over_art = Some(widget_mode),
+        VisualizerPlacement::NowPlayingCard => slots.card = Some(widget_mode),
     }
+    slots
 }
 
 #[cfg(test)]
 mod placement_tests {
     use nokkvi_data::types::player_settings::VisualizationMode as Mode;
 
-    use super::{VisualizationMode as WidgetMode, resolve_placement};
-    use crate::visualizer_config::VisualizerPlacement::{
-        self, BottomBand, NowPlayingCard, OverCover,
+    use super::{VisualizationMode as WidgetMode, VisualizerSlots};
+    use crate::visualizer_config::{
+        PictureVisualizerPlacement, VisualizerConfig,
+        VisualizerPlacement::{self, BottomBand, NowPlayingCard, OverCover},
     };
+
+    /// The slots with Bars and Lines placed so, Scope and MilkDrop as shipped.
+    fn resolve_placement(
+        mode: Mode,
+        bars: VisualizerPlacement,
+        lines: VisualizerPlacement,
+    ) -> VisualizerSlots {
+        let mut cfg = VisualizerConfig::default();
+        cfg.bars.placement = bars;
+        cfg.lines.placement = lines;
+        super::resolve_placement(mode, &cfg)
+    }
+
+    /// Scope and MilkDrop go into the card each on its own placement.
+    #[test]
+    fn scope_and_milkdrop_follow_their_own_placement() {
+        let mut cfg = VisualizerConfig::default();
+        cfg.scope.placement = PictureVisualizerPlacement::NowPlayingCard;
+        let scope = super::resolve_placement(Mode::Scope, &cfg);
+        assert_eq!(
+            (scope.card, scope.over_art),
+            (Some(WidgetMode::Scope), None)
+        );
+        let milkdrop = super::resolve_placement(Mode::Milkdrop, &cfg);
+        assert_eq!(milkdrop.over_art, Some(WidgetMode::Milkdrop));
+        cfg.milkdrop.placement = PictureVisualizerPlacement::NowPlayingCard;
+        let milkdrop = super::resolve_placement(Mode::Milkdrop, &cfg);
+        assert_eq!(
+            (milkdrop.card, milkdrop.over_art),
+            (Some(WidgetMode::Milkdrop), None)
+        );
+    }
 
     /// Exactly one slot is ever `Some` (both `None` only for `Off`). This pins
     /// the invariant that the active visualizer renders in one place, never two
@@ -185,8 +202,7 @@ mod placement_tests {
     }
 
     #[test]
-    fn scope_is_always_over_cover_regardless_of_placement_settings() {
-        // Scope ignores the Bars/Lines placement knobs entirely.
+    fn scope_ignores_the_bars_and_lines_placements() {
         for bars in VisualizerPlacement::ALL.iter().copied() {
             for lines in VisualizerPlacement::ALL.iter().copied() {
                 let slots = resolve_placement(Mode::Scope, bars, lines);
@@ -442,6 +458,8 @@ pub struct Visualizer {
     strength: f32,
     /// Without the effects that add light over the scene (`plain`).
     plain: bool,
+    /// Without the figures a thumbnail has no pixels for (`miniature`).
+    miniature: bool,
     /// Refcount-keyed kill switch for the FFT worker.
     /// See [`state::FftShutdownGuard`] for the lifecycle invariant.
     _shutdown_guard: std::sync::Arc<state::FftShutdownGuard>,
@@ -494,6 +512,7 @@ impl Visualizer {
             drawn_scale: 1.0,
             strength: 1.0,
             plain: false,
+            miniature: false,
             _shutdown_guard: shutdown_guard,
         }
     }
@@ -566,6 +585,14 @@ impl Visualizer {
     pub(crate) fn plain(mut self) -> Self {
         self.plain = true;
         self
+    }
+
+    /// For a canvas the size of a thumbnail: [`Self::plain`], and without the
+    /// Tunnel and Echo, whose lines keep their width in pixels and run
+    /// together into one white disc there.
+    pub(crate) fn miniature(mut self) -> Self {
+        self.miniature = true;
+        self.plain()
     }
 
     /// `(reflection, horizon)` as this one draws them.
@@ -873,6 +900,8 @@ impl Visualizer {
             // No shader params for MilkDrop; `view()` returns before this runs.
             VisualizationMode::Milkdrop => (0.0, 0.0),
         };
+        let echo = if self.miniature { 0.0 } else { echo };
+        let tunnel = cfg.scope.tunnel && !self.miniature;
         let (reflection, horizon) = self.grounds(cfg);
 
         let (
@@ -891,11 +920,7 @@ impl Visualizer {
                 cfg.scope.animation_speed,
                 cfg.scope.get_gradient_mode_value(),
                 // The Tunnel is the ring's interior; the radial fill would veil it.
-                if cfg.scope.tunnel {
-                    0.0
-                } else {
-                    cfg.scope.fill_opacity
-                },
+                if tunnel { 0.0 } else { cfg.scope.fill_opacity },
                 cfg.scope.glow_intensity,
                 cfg.scope.get_style_value(),
                 false,
@@ -950,7 +975,7 @@ impl Visualizer {
             scope_sensitivity: cfg.scope.sensitivity,
             scope_particles: cfg.scope.particles,
             scope_beam: cfg.scope.beam,
-            scope_tunnel: cfg.scope.tunnel,
+            scope_tunnel: tunnel,
             bars_flash_intensity: if self.plain {
                 0.0
             } else {
@@ -1884,6 +1909,22 @@ mod build_shader_params_tests {
 
         shared.write().bars.horizon = false;
         assert_eq!(viz(VisualizationMode::Bars).horizon_headroom(200.0), 0.0);
+    }
+
+    /// A thumbnail's ring is drawn alone, whatever figures are on.
+    #[test]
+    fn a_miniature_scope_is_its_ring() {
+        let mut cfg = VisualizerConfig::default();
+        cfg.scope.tunnel = true;
+        cfg.scope.echo = 1.0;
+        cfg.scope.glow_intensity = 1.0;
+        let shared = Arc::new(RwLock::new(cfg.clone()));
+        let scope = Visualizer::new(64, shared, Default::default())
+            .mode(VisualizationMode::Scope)
+            .miniature();
+        let params = scope.build_shader_params(&cfg, &ThemeBarColors::default());
+        assert!(!params.scope_tunnel);
+        assert_eq!((params.echo, params.lines_glow_intensity), (0.0, 0.0));
     }
 
     /// Behind text neither the water nor the Horizon is drawn: both cover the

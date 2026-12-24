@@ -156,8 +156,8 @@ crate::wire_enum! {
     /// band across the bottom of the window, above the player bar, visible on
     /// every view. `NowPlayingCard` draws inside the Now Playing card, wherever
     /// the card is (in a pane or Over the Cover), and over the cover while no
-    /// card is on screen. Scope is always drawn over the cover and has no
-    /// placement of its own.
+    /// card is on screen. Scope and MilkDrop have
+    /// [`PictureVisualizerPlacement`].
     #[repr(u32)]
     pub enum VisualizerPlacement {
         /// A band across the bottom of the window, above the player bar.
@@ -171,6 +171,30 @@ crate::wire_enum! {
         /// above the controls (`VisualizerConfig::card_over_cover`), else
         /// behind the controls.
         NowPlayingCard = 2 => "now_playing_card",
+    }
+}
+
+crate::wire_enum! {
+    /// Where a mode that fills a whole picture (Scope / MilkDrop) is drawn:
+    /// it has no form in the bottom band, and in the Now Playing card it
+    /// always goes on the card's own cover, never behind the controls.
+    #[repr(u32)]
+    pub enum PictureVisualizerPlacement {
+        /// Over the now-playing cover art. Default.
+        #[default]
+        OverCover = 0 => "over_cover",
+        /// On the Now Playing card's cover; over the now-playing cover art
+        /// while no card shows one.
+        NowPlayingCard = 1 => "now_playing_card",
+    }
+}
+
+impl From<PictureVisualizerPlacement> for VisualizerPlacement {
+    fn from(placement: PictureVisualizerPlacement) -> Self {
+        match placement {
+            PictureVisualizerPlacement::OverCover => Self::OverCover,
+            PictureVisualizerPlacement::NowPlayingCard => Self::NowPlayingCard,
+        }
     }
 }
 
@@ -495,6 +519,9 @@ impl LinesConfig {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ScopeConfig {
+    /// Where the Scope is drawn. See [`PictureVisualizerPlacement`].
+    #[serde(deserialize_with = "deserialize_or_default")]
+    pub placement: PictureVisualizerPlacement,
     /// Number of points around the ring (more = finer waveform detail).
     /// Default: 16 (a chunky, smooth-blobby ring)
     pub point_count: usize,
@@ -561,6 +588,7 @@ pub struct ScopeConfig {
 impl Default for ScopeConfig {
     fn default() -> Self {
         Self {
+            placement: PictureVisualizerPlacement::OverCover,
             point_count: 16,
             radius: 0.7,
             sensitivity: 1.5,
@@ -643,6 +671,9 @@ impl MilkdropRenderQuality {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct MilkdropConfig {
+    /// Where the MilkDrop picture is drawn. See [`PictureVisualizerPlacement`].
+    #[serde(deserialize_with = "deserialize_or_default")]
+    pub placement: PictureVisualizerPlacement,
     /// Seconds before another preset (0 = keep the current one until Next
     /// Preset). Clamped to 0-600. Default: 30
     pub preset_interval_secs: u32,
@@ -665,6 +696,7 @@ pub struct MilkdropConfig {
 impl Default for MilkdropConfig {
     fn default() -> Self {
         Self {
+            placement: PictureVisualizerPlacement::OverCover,
             preset_interval_secs: 30,
             switch_on_track_change: true,
             preset_source: MilkdropPresetSource::All,
@@ -750,6 +782,7 @@ pub mod keys {
 
     // ── Scope (circular oscilloscope) ────────────────────────────────────
     pub const SCOPE_POINT_COUNT: &str = "visualizer.scope.point_count";
+    pub const SCOPE_PLACEMENT: &str = "visualizer.scope.placement";
     pub const SCOPE_RADIUS: &str = "visualizer.scope.radius";
     pub const SCOPE_SENSITIVITY: &str = "visualizer.scope.sensitivity";
     pub const SCOPE_LINE_THICKNESS: &str = "visualizer.scope.line_thickness";
@@ -769,6 +802,7 @@ pub mod keys {
     pub const SCOPE_TUNNEL: &str = "visualizer.scope.tunnel";
 
     // MilkDrop section
+    pub const MILKDROP_PLACEMENT: &str = "visualizer.milkdrop.placement";
     pub const MILKDROP_PRESET_INTERVAL_SECS: &str = "visualizer.milkdrop.preset_interval_secs";
     pub const MILKDROP_PRESET_CROSSFADE_SECS: &str = "visualizer.milkdrop.preset_crossfade_secs";
     pub const MILKDROP_SWITCH_ON_TRACK_CHANGE: &str = "visualizer.milkdrop.switch_on_track_change";
@@ -836,6 +870,7 @@ pub mod keys {
         LINES_REFLECTION_BELOW_COVER,
         LINES_HORIZON,
         LINES_PLACEMENT,
+        SCOPE_PLACEMENT,
         SCOPE_POINT_COUNT,
         SCOPE_RADIUS,
         SCOPE_SENSITIVITY,
@@ -854,6 +889,7 @@ pub mod keys {
         SCOPE_TRAILS,
         SCOPE_ECHO,
         SCOPE_TUNNEL,
+        MILKDROP_PLACEMENT,
         MILKDROP_PRESET_INTERVAL_SECS,
         MILKDROP_PRESET_CROSSFADE_SECS,
         MILKDROP_SWITCH_ON_TRACK_CHANGE,
@@ -1911,5 +1947,6 @@ echo = 0.25
         check(LinesGradientMode::ALL, |v| v.as_wire_str());
         check(LinesStyle::ALL, |v| v.as_wire_str());
         check(VisualizerPlacement::ALL, |v| v.as_wire_str());
+        check(PictureVisualizerPlacement::ALL, |v| v.as_wire_str());
     }
 }

@@ -932,7 +932,7 @@ pub(crate) fn wrap_with_panel_menu<'a, Message: Clone + 'a>(
 /// Artwork panel with the active visualizer overlaid on the cover (when
 /// `over_art` is `Some`) plus a right-click menu built from `menu_entries`.
 /// Used by the Queue now-playing panel for the over-cover visualizer placement
-/// (the Scope ring always, and Bars/Lines when their placement is `OverCover`).
+/// (any mode placed there).
 /// The tuple carries the cloned visualizer and which widget mode to draw; `boat`
 /// adds the surfing-boat overlay on top when Lines rides over the cover.
 /// `placeholder` controls the art-less fill (e.g. Radios passes `RadioTower` so

@@ -1195,10 +1195,28 @@ fn the_visualizer_goes_over_the_cover_only_on_a_stacked_card() {
     };
     let (tall, short) = (Size::new(480.0, 640.0), Size::new(602.0, 132.0));
     let wide = Size::new(760.0, 300.0);
-    assert_eq!(spot(true, tall), Spot::OverCover);
-    assert_eq!(spot(false, tall), Spot::Behind);
+    assert_eq!(spot(true, tall), Some(Spot::OverCover));
+    assert_eq!(spot(false, tall), Some(Spot::Behind));
     for pane in [short, wide] {
-        assert_eq!(spot(true, pane), Spot::Behind, "{pane:?}");
+        assert_eq!(spot(true, pane), Some(Spot::Behind), "{pane:?}");
+    }
+}
+
+/// Scope and MilkDrop fill a picture: on the card's cover wherever it is, and
+/// nowhere in a card that has no room for one.
+#[test]
+fn scope_and_milkdrop_keep_to_the_cards_cover() {
+    use super::visualizer::Spot;
+    use crate::widgets::visualizer::VisualizationMode;
+    for mode in [VisualizationMode::Scope, VisualizationMode::Milkdrop] {
+        let viz = CardVisualizer {
+            mode,
+            ..card_visualizer(false)
+        };
+        for tile in [Tile::above(300.0), Tile::beside(108.0)] {
+            assert_eq!(viz.spot(Some(tile)), Some(Spot::OverCover));
+        }
+        assert_eq!(viz.spot(None), None);
     }
 }
 

@@ -317,6 +317,7 @@ mod tests {
             &entries,
             "Scope",
             &[
+                vkeys::SCOPE_PLACEMENT,
                 vkeys::SCOPE_RADIUS,
                 vkeys::SCOPE_SENSITIVITY,
                 vkeys::SCOPE_POINT_COUNT,
@@ -341,6 +342,7 @@ mod tests {
             &entries,
             "MilkDrop",
             &[
+                vkeys::MILKDROP_PLACEMENT,
                 vkeys::MILKDROP_PRESET_INTERVAL_SECS,
                 vkeys::MILKDROP_PRESET_CROSSFADE_SECS,
                 vkeys::MILKDROP_SWITCH_ON_TRACK_CHANGE,
@@ -351,9 +353,9 @@ mod tests {
         );
 
         // Single coarse backstop: the per-section pins above sum to
-        // 9 + 4 + 26 + 5 + 5 + 17 + 18 + 6 = 90. Catches an item landing OUTSIDE
+        // 9 + 4 + 26 + 5 + 5 + 17 + 19 + 7 = 92. Catches an item landing OUTSIDE
         // the pinned sections (which the section asserts cannot see).
-        assert_eq!(count_items(&entries), 90);
+        assert_eq!(count_items(&entries), 92);
     }
 
     /// Every dispatchable Visualizer-table key renders exactly one UI row —

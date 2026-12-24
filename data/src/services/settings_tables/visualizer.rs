@@ -40,7 +40,7 @@ use crate::{
         visualizer_config::{
             BarsGradientMode, BarsGradientOrientation, BarsPeakGradientMode, BarsPeakMode,
             LinesGradientMode, LinesStyle, MilkdropPresetSource, MilkdropRenderQuality,
-            VisualizerPlacement,
+            PictureVisualizerPlacement, VisualizerPlacement,
         },
     },
 };
@@ -962,6 +962,21 @@ define_settings! {
             },
         },
         // -- Scope ---------------------------------------------------------------
+        ScopePlacement {
+            key: "visualizer.scope.placement",
+            value_type: Enum,
+            setter: |mgr, v: String| mgr.with_visualizer(|vz| vz.scope.placement = PictureVisualizerPlacement::from_wire_str(&v)),
+            toml_apply: |_ts, _p| {},
+            read: |_src, _out| {},
+            write: |_ps, _ts| {},
+            ui_meta: {
+                label: "Placement",
+                category: "Scope",
+                subtitle: Some("Where Scope is drawn\nover_cover: on the now-playing cover art\nnow_playing_card: on the small cover of the Now Playing card, or on the cover art while no card shows one"),
+                options: PictureVisualizerPlacement::all_wire_strs(),
+                read_field: |d| d.scope_placement.as_ref(),
+            },
+        },
         ScopeRadius {
             key: "visualizer.scope.radius",
             value_type: Float,
@@ -1256,6 +1271,21 @@ define_settings! {
             },
         },
         // -- MilkDrop ------------------------------------------------------------
+        MilkdropPlacement {
+            key: "visualizer.milkdrop.placement",
+            value_type: Enum,
+            setter: |mgr, v: String| mgr.with_visualizer(|vz| vz.milkdrop.placement = PictureVisualizerPlacement::from_wire_str(&v)),
+            toml_apply: |_ts, _p| {},
+            read: |_src, _out| {},
+            write: |_ps, _ts| {},
+            ui_meta: {
+                label: "Placement",
+                category: "MilkDrop",
+                subtitle: Some("Where MilkDrop is drawn\nover_cover: on the now-playing cover art\nnow_playing_card: on the small cover of the Now Playing card, or on the cover art while no card shows one"),
+                options: PictureVisualizerPlacement::all_wire_strs(),
+                read_field: |d| d.milkdrop_placement.as_ref(),
+            },
+        },
         MilkdropPresetIntervalSecs {
             key: "visualizer.milkdrop.preset_interval_secs",
             value_type: Int,

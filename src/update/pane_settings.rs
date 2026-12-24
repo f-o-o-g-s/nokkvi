@@ -40,7 +40,7 @@ use nokkvi_data::types::{
     pane_layout::{PanelKind, PlayingLayer},
     player_settings::{CoverPaneFit, VisualizationMode},
     settings::PersistedPlayerSettings,
-    visualizer_config::{VisualizerConfig, VisualizerPlacement, keys},
+    visualizer_config::{PictureVisualizerPlacement, VisualizerConfig, VisualizerPlacement, keys},
 };
 use tracing::warn;
 
@@ -82,6 +82,9 @@ pub enum PaneSetting {
     /// Band / Now Playing Card): that mode's Placement in the Visualizer
     /// settings. On the card's own menu and a Now Playing Card pane's.
     VisualizerPlacement,
+    /// The same for the Scope or MilkDrop on right now, which have no bottom
+    /// band.
+    PictureVisualizerPlacement,
     /// Whether a card with its cover above the controls has the visualizer
     /// over that cover (Visualizer settings). After the placement, while
     /// that is the card.
@@ -160,6 +163,7 @@ impl PaneSetting {
             Self::LyricsBackdropBlur => Some("general.lyrics_backdrop_blur"),
             Self::VisualizerMode
             | Self::VisualizerPlacement
+            | Self::PictureVisualizerPlacement
             | Self::CardVisualizerOverCover
             | Self::PaneLayer(..) => None,
             Self::StripShowTitle => Some("general.strip_show_title"),
@@ -207,6 +211,7 @@ impl PaneSetting {
             | Self::LyricsBackdropBlur
             | Self::VisualizerMode
             | Self::VisualizerPlacement
+            | Self::PictureVisualizerPlacement
             | Self::CardVisualizerOverCover
             | Self::PaneLayer(..)
             | Self::StripShowTitle
@@ -316,6 +321,12 @@ const VISUALIZER_PLACEMENT_TITLE: &str = "Visualizer Placement";
 const PLACEMENT_LABELS: [&str; 3] = [
     placement_label(VisualizerPlacement::OverCover),
     placement_label(VisualizerPlacement::BottomBand),
+    placement_label(VisualizerPlacement::NowPlayingCard),
+];
+
+/// [`PLACEMENT_LABELS`] for the modes that fill a picture.
+const PICTURE_PLACEMENT_LABELS: [&str; 2] = [
+    placement_label(VisualizerPlacement::OverCover),
     placement_label(VisualizerPlacement::NowPlayingCard),
 ];
 
@@ -437,6 +448,14 @@ fn setting_words(setting: PaneSetting) -> Option<SettingWords> {
             choices: &PLACEMENT_LABELS,
             default: Some(PaneSettingValue::Choice(placement_label(
                 VisualizerPlacement::default(),
+            ))),
+        }),
+        PaneSetting::PictureVisualizerPlacement => Some(SettingWords {
+            label: VISUALIZER_PLACEMENT_TITLE,
+            row: None,
+            choices: &PICTURE_PLACEMENT_LABELS,
+            default: Some(PaneSettingValue::Choice(placement_label(
+                PictureVisualizerPlacement::default().into(),
             ))),
         }),
         PaneSetting::CardVisualizerOverCover => Some(SettingWords {
@@ -641,14 +660,18 @@ impl Nokkvi {
     }
 
     /// The config key and the live value of the Placement of the mode on
-    /// right now; `None` for the modes that have none (Off, and Scope and
-    /// MilkDrop, always over the cover).
+    /// right now (Scope and MilkDrop in the words of the other two); `None`
+    /// while it is Off.
     fn visualizer_placement_now(&self) -> Option<(&'static str, VisualizerPlacement)> {
         let cfg = &self.settings.visualizer;
         match self.settings.visualization_mode {
             VisualizationMode::Bars => Some((keys::BARS_PLACEMENT, cfg.bars.placement)),
             VisualizationMode::Lines => Some((keys::LINES_PLACEMENT, cfg.lines.placement)),
-            VisualizationMode::Off | VisualizationMode::Scope | VisualizationMode::Milkdrop => None,
+            VisualizationMode::Scope => Some((keys::SCOPE_PLACEMENT, cfg.scope.placement.into())),
+            VisualizationMode::Milkdrop => {
+                Some((keys::MILKDROP_PLACEMENT, cfg.milkdrop.placement.into()))
+            }
+            VisualizationMode::Off => None,
         }
     }
 
@@ -659,6 +682,14 @@ impl Nokkvi {
         let Some((_, placement)) = self.visualizer_placement_now() else {
             return Vec::new();
         };
+        if matches!(
+            self.settings.visualization_mode,
+            VisualizationMode::Scope | VisualizationMode::Milkdrop
+        ) {
+            return vec![PaneSettingGroup::Choices(
+                PaneSetting::PictureVisualizerPlacement,
+            )];
+        }
         let mut groups = vec![PaneSettingGroup::Choices(PaneSetting::VisualizerPlacement)];
         if placement == VisualizerPlacement::NowPlayingCard {
             groups.push(PaneSettingGroup::Checks(&[
@@ -860,10 +891,12 @@ impl Nokkvi {
                 Choice(self.settings.lyrics_backdrop_blur.as_label())
             }
             PaneSetting::VisualizerMode => Choice(self.settings.visualization_mode.label()),
-            PaneSetting::VisualizerPlacement => Choice(placement_label(
-                self.visualizer_placement_now()
-                    .map_or_else(VisualizerPlacement::default, |(_, placement)| placement),
-            )),
+            PaneSetting::VisualizerPlacement | PaneSetting::PictureVisualizerPlacement => {
+                Choice(placement_label(
+                    self.visualizer_placement_now()
+                        .map_or_else(VisualizerPlacement::default, |(_, placement)| placement),
+                ))
+            }
             PaneSetting::CardVisualizerOverCover => {
                 Toggle(self.settings.visualizer.card_over_cover)
             }
@@ -1145,6 +1178,22 @@ impl Nokkvi {
                         SettingValue::Enum {
                             val: placement.as_wire_str().to_string(),
                             options: VisualizerPlacement::all_wire_strs(),
+                        },
+                        None,
+                    ),
+                    _ => Task::none(),
+                }
+            }
+            (PaneSetting::PictureVisualizerPlacement, PaneSettingValue::Choice(label)) => {
+                let picked = PictureVisualizerPlacement::ALL
+                    .iter()
+                    .find(|placement| placement_label((**placement).into()) == label);
+                match (self.visualizer_placement_now(), picked) {
+                    (Some((key, _)), Some(placement)) => self.handle_visualizer_config_write(
+                        key.to_string(),
+                        SettingValue::Enum {
+                            val: placement.as_wire_str().to_string(),
+                            options: PictureVisualizerPlacement::all_wire_strs(),
                         },
                         None,
                     ),

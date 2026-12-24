@@ -113,7 +113,8 @@ impl Nokkvi {
                 || (self.view_on_screen(View::Radios) && self.view_artwork_shown(View::Radios))
                 || self.now_playing_panel_on_screen()
                 || self.artwork_pane_shows_playing()
-                || self.panel_on_screen(nokkvi_data::types::pane_layout::PanelKind::Visualizer))
+                || self.panel_on_screen(nokkvi_data::types::pane_layout::PanelKind::Visualizer)
+                || self.card_site().is_some())
             && self.milkdrop.shared.mounted_recently()
     }
 

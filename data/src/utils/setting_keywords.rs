@@ -971,6 +971,16 @@ keyword_table! {
             "cover art",
             "album art",
         ],
+        "visualizer.scope.placement" | "visualizer.milkdrop.placement" => &[
+            "position",
+            "location",
+            "where",
+            "over cover",
+            "now playing card",
+            "small cover",
+            "cover art",
+            "album art",
+        ],
         "visualizer.crt" => &[
             "retro",
             "scanlines",

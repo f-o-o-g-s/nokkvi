@@ -251,6 +251,7 @@ pub(crate) fn build_visualizer_items(
         label: "Scope",
         icon: SC,
     });
+    e.push(m.take(keys::SCOPE_PLACEMENT));
     e.push(m.take(keys::SCOPE_RADIUS));
     e.push(m.take(keys::SCOPE_SENSITIVITY));
     e.push(m.take(keys::SCOPE_POINT_COUNT));
@@ -275,6 +276,7 @@ pub(crate) fn build_visualizer_items(
         label: "MilkDrop",
         icon: MD,
     });
+    e.push(m.take(keys::MILKDROP_PLACEMENT));
     e.push(m.take(keys::MILKDROP_PRESET_INTERVAL_SECS));
     e.push(m.take(keys::MILKDROP_PRESET_CROSSFADE_SECS));
     e.push(m.take(keys::MILKDROP_SWITCH_ON_TRACK_CHANGE));
