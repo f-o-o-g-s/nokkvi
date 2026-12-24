@@ -965,6 +965,12 @@ pub(crate) fn card_mode_rows(
     rows
 }
 
+/// What the card's own shuffle and repeat toggles say on hover: the bar's
+/// words for the same modes.
+pub(crate) fn card_toggle_tips(data: &PlayerBarViewData) -> [&'static str; 2] {
+    [ModeId::Shuffle, ModeId::Repeat].map(|mode| mode_descriptor(mode, data).tooltip)
+}
+
 /// The inline button for one mode, by its face.
 fn inline_mode_button(d: ModeDescriptor) -> Element<'static, PlayerBarMessage> {
     match d.face {

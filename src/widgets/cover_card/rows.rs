@@ -37,10 +37,12 @@ fn icon_button<'a>(
 
 /// A shuffle or repeat toggle: an accent pill while on, so the state never
 /// rests on the icon's colour alone (the macOS 26 lesson: a red cover made
-/// colour-only toggles read as on).
+/// colour-only toggles read as on). `tip` says the mode in words, as the bar's
+/// button does.
 fn mode_toggle<'a>(
     icon: &'static str,
     on: bool,
+    tip: &'static str,
     ink: Ink,
     message: PlayerBarMessage,
 ) -> Element<'a, PlayerBarMessage> {
@@ -49,7 +51,11 @@ fn mode_toggle<'a>(
     } else {
         ink.small
     };
-    icon_button(icon, SMALL_BUTTON, SMALL_ICON, color, on, message)
+    widgets::menu_chrome::tooltip_on(
+        icon_button(icon, SMALL_BUTTON, SMALL_ICON, color, on, message),
+        tip,
+        iced::widget::tooltip::Position::Top,
+    )
 }
 
 /// The play / pause button: the card's one filled button.
@@ -190,7 +196,7 @@ fn modes_menu(
     )
     .bare(size)
     .prefer_below(below);
-    menu_button(
+    let button = menu_button(
         menu_face(
             menu_glyph("assets/icons/ellipsis-vertical.svg", ink.small, open),
             size,
@@ -198,6 +204,12 @@ fn modes_menu(
         ),
         trigger.boxed(),
         size,
+    );
+    widgets::menu_chrome::tooltip_unless_open(
+        button,
+        "Playback Modes",
+        iced::widget::tooltip::Position::Top,
+        open,
     )
 }
 
@@ -489,6 +501,7 @@ pub(super) fn transport_row(
     } else {
         "assets/icons/repeat-1.svg"
     };
+    let [shuffle_tip, repeat_tip] = widgets::player_bar::card_toggle_tips(bar);
     // A station has no queue to shuffle or repeat: the toggles go, and the
     // Fill sides keep the transport centred. A narrow card has them in its
     // ellipsis menu.
@@ -499,12 +512,14 @@ pub(super) fn transport_row(
             mode_toggle(
                 "assets/icons/shuffle.svg",
                 bar.is_random_mode,
+                shuffle_tip,
                 ink,
                 PlayerBarMessage::ToggleRandom,
             ),
             mode_toggle(
                 repeat_icon,
                 bar.is_repeat_mode || bar.is_repeat_queue_mode,
+                repeat_tip,
                 ink,
                 PlayerBarMessage::ToggleRepeat,
             ),
