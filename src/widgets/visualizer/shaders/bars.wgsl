@@ -75,6 +75,7 @@ const BRIGHTNESS_LIGHTEN_FACTOR: f32 = 0.5;
 // Top face brightness, shared by the topmost LED's top quad and the top faces
 // the lower LEDs show through their gaps.
 const FACE_BRIGHTNESS_TOP: f32 = 1.4;
+const FACE_BRIGHTNESS_SIDE: f32 = 0.45;
 
 // ---------- Animation constants ----------
 // Complete cycle through gradient/peak colors in ~4 seconds (1.0 / 0.25).
@@ -622,7 +623,7 @@ fn compute_side_fill(
     r.quad_h = item_height;
     r.color = fill_color;
     r.is_gradient_bar = select(0.0, 1.0, use_gradient);
-    r.brightness = 0.45;
+    r.brightness = FACE_BRIGHTNESS_SIDE;
     return r;
 }
 

@@ -2737,6 +2737,87 @@ mod visualizer_in_the_card {
         assert!(!app.lifted_bar_target(later));
     }
 
+    /// [`placed`] in a card pane of its own, with a visualizer to draw.
+    fn with_visualizer(mode: VisualizationMode) -> crate::Nokkvi {
+        let mut app = placed(CARD_PANE, false, mode);
+        app.visualizer = Some(crate::widgets::visualizer::Visualizer::new(
+            192,
+            app.visualizer_config.clone(),
+            app.milkdrop.shared.clone(),
+        ));
+        app
+    }
+
+    /// The card is handed the visualizer placed in it, with its own height and
+    /// spot; placed anywhere else, none.
+    #[test]
+    fn the_card_is_handed_the_visualizer_placed_in_it() {
+        let _guard = BarGuard::take();
+        let app = with_visualizer(VisualizationMode::Bars);
+        let of = |app: &crate::Nokkvi| app.card_visualizer(app.card_site().expect("a card"));
+        {
+            let mut cfg = app.visualizer_config.write();
+            cfg.height_percent = 0.2;
+            cfg.card_height_percent = 0.55;
+            cfg.card_over_cover = false;
+        }
+        let card = of(&app).expect("in the card");
+        assert_eq!(card.mode, Drawn::Bars);
+        assert_eq!((card.height_percent, card.over_cover), (0.55, false));
+        assert_eq!((card.scale, card.shown), (app.player_bar_scale(), 1.0));
+        app.visualizer_config.write().bars.placement = VisualizerPlacement::OverCover;
+        assert!(of(&app).is_none());
+    }
+
+    /// The card's text is kept legible over every shade the bars are drawn
+    /// in: a 3D bar's dark sides and light tops, and a Pulse at its loudest,
+    /// reach further than the theme's own colours.
+    #[test]
+    fn the_card_is_told_every_shade_of_its_bars() {
+        use nokkvi_data::types::visualizer_config::BarsGradientMode;
+        let _guard = BarGuard::take();
+        let app = with_visualizer(VisualizationMode::Bars);
+        let brightness = |app: &crate::Nokkvi| {
+            let card = app
+                .card_visualizer(app.card_site().expect("a card"))
+                .expect("in the card");
+            card.colors
+                .iter()
+                .map(|c| c.r + c.g + c.b)
+                .fold((3.0_f32, 0.0_f32), |(low, high), c| {
+                    (low.min(c), high.max(c))
+                })
+        };
+        {
+            let mut cfg = app.visualizer_config.write();
+            cfg.bars.gradient_mode = BarsGradientMode::Static;
+            cfg.bars.bar_depth_3d = 0.0;
+        }
+        let (low, high) = brightness(&app);
+        app.visualizer_config.write().bars.gradient_mode = BarsGradientMode::Pulse;
+        let (_, pulse) = brightness(&app);
+        assert!(pulse > high + 0.05, "{pulse} against {high}");
+        {
+            let mut cfg = app.visualizer_config.write();
+            cfg.bars.gradient_mode = BarsGradientMode::Static;
+            cfg.bars.bar_depth_3d = 6.0;
+        }
+        let (side, top) = brightness(&app);
+        assert!(side < low * 0.5, "{side} against {low}");
+        assert!(top > high + 0.05, "{top} against {high}");
+    }
+
+    /// A layout whose only place for MilkDrop is the card runs it there.
+    #[test]
+    fn milkdrop_runs_with_only_the_card_to_draw_it() {
+        let _guard = BarGuard::take();
+        let mut app = with_visualizer(VisualizationMode::Milkdrop);
+        app.main_window_id = Some(iced::window::Id::unique());
+        app.playback.paused = false;
+        app.milkdrop.shared.mark_mounted();
+        assert!(app.milkdrop_is_running());
+    }
+
     /// A pick on the menu moves every mode, whichever is on, so stepping
     /// through them keeps the visualizer in one place. Also when the mode on
     /// is there already and the others are not.

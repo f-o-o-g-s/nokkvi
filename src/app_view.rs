@@ -1377,7 +1377,7 @@ impl Nokkvi {
 
     /// What the card at `site` draws of the visualizer, while a Bars or
     /// Lines placed in the card is on.
-    fn card_visualizer(
+    pub(crate) fn card_visualizer(
         &self,
         site: CardSite,
     ) -> Option<crate::widgets::cover_card::CardVisualizer> {
@@ -1387,8 +1387,6 @@ impl Nokkvi {
         let mode = self.visualizer_slots(&cfg).card?;
         let theme: crate::visualizer_config::ThemeBarColors =
             crate::theme::get_visualizer_colors().into();
-        let mut colors = theme.get_bar_gradient_colors();
-        colors.extend(theme.get_peak_gradient_colors());
         let (scale, shown) = match site {
             CardSite::Cover(_) => (1.0, 1.0 - self.lifted_bar.offset(std::time::Instant::now())),
             CardSite::Pane(_) => (self.player_bar_scale(), 1.0),
@@ -1398,7 +1396,7 @@ impl Nokkvi {
             mode,
             height_percent: cfg.card_height_percent,
             over_cover: cfg.card_over_cover,
-            colors,
+            colors: crate::widgets::visualizer::drawn_shades(mode, &cfg, &theme),
             scale,
             shown,
         })

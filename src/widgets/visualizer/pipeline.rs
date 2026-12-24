@@ -538,9 +538,10 @@ fn fs_blit(in: VertexOut) -> @location(0) vec4f {
     return textureSample(t_resolve, s_resolve, in.uv);
 }
 
-// Trail fade: output is multiplied by the Zero src-factor, so the value is
-// irrelevant — the pass exists only to scale the destination by the blend
-// constant (trail *= decay). Returns 0 to keep it explicit.
+// Trail fade and scene dim: output is multiplied by the Zero src-factor, so
+// the value is irrelevant — the pass exists only to scale the destination by
+// the blend constant (trail *= decay, scene *= strength). Returns 0 to keep it
+// explicit.
 @fragment
 fn fs_fade(in: VertexOut) -> @location(0) vec4f {
     return vec4f(0.0);
@@ -643,6 +644,23 @@ fn fs_fade(in: VertexOut) -> @location(0) vec4f {
             trail_fade_blend,
             TRAIL_FORMAT,
             "visualizer trail fade pipeline",
+        );
+        // The same multiply over the scene's own texture. No bind group: the
+        // blit's holds that texture, which can't be read in the pass that
+        // draws into it.
+        let scene_dim_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("visualizer scene dim pipeline layout"),
+            bind_group_layouts: &[],
+            immediate_size: 0,
+        });
+        let scene_dim_pipeline = build_postprocess_pipeline(
+            device,
+            &scene_dim_layout,
+            &blit_shader,
+            ("vs_blit", "fs_fade"),
+            trail_fade_blend,
+            format,
+            "visualizer scene dim pipeline",
         );
         let trail_max_pipeline = build_postprocess_pipeline(
             device,
@@ -983,6 +1001,7 @@ fn fs_fade(in: VertexOut) -> @location(0) vec4f {
             bloom_bg_a: None,
             bloom_bg_b: None,
             trail_fade_pipeline,
+            scene_dim_pipeline,
             trail_max_pipeline,
             trail_texture: None,
             blit_bg_trail: None,

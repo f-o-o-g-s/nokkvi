@@ -16,6 +16,7 @@ pub(crate) mod state;
 mod tunnel;
 
 use iced::{Color, Element, Length};
+use nokkvi_data::types::visualizer_config::BarsGradientMode;
 pub(crate) use shader::{ShaderParams, ShaderVisualizer};
 pub(crate) use state::{SharedVisualizerConfig, VisualizerState};
 
@@ -75,6 +76,60 @@ impl VisualizationMode {
         }
     }
 }
+
+/// Every shade the bars, the line and the peak caps are drawn in: the theme's
+/// `colors`, and what bars.wgsl makes of them (a gradient that brightens, the
+/// faces of a 3D bar). For whoever has to know what text over them reads on.
+pub(crate) fn drawn_shades(
+    mode: VisualizationMode,
+    cfg: &crate::visualizer_config::VisualizerConfig,
+    colors: &crate::visualizer_config::ThemeBarColors,
+) -> Vec<Color> {
+    let bars = mode == VisualizationMode::Bars;
+    let of_all = |shades: Vec<Color>, change: fn(f32) -> f32| {
+        shades.into_iter().map(move |c| Color {
+            r: change(c.r).min(1.0),
+            g: change(c.g).min(1.0),
+            b: change(c.b).min(1.0),
+            ..c
+        })
+    };
+    let mut shades = colors.get_bar_gradient_colors();
+    let gradient = shades.clone();
+    match cfg.bars.gradient_mode {
+        BarsGradientMode::Swell if bars => {
+            shades.extend(of_all(gradient.clone(), |c| {
+                c * (1.0 + BARS_SWELL_BRIGHTNESS)
+            }));
+            shades.extend(of_all(gradient, |c| c * (1.0 - BARS_SWELL_BRIGHTNESS)));
+        }
+        BarsGradientMode::Pulse if bars => {
+            shades.extend(of_all(gradient, |c| c * (1.0 + BARS_PULSE_BRIGHTNESS)));
+        }
+        BarsGradientMode::Static
+        | BarsGradientMode::Wave
+        | BarsGradientMode::Drift
+        | BarsGradientMode::Swell
+        | BarsGradientMode::Pulse
+        | BarsGradientMode::Ripple => {}
+    }
+    shades.extend(colors.get_peak_gradient_colors());
+    if bars && cfg.bars.bar_depth_3d > 0.0 {
+        let faces = shades.clone();
+        shades.extend(of_all(faces.clone(), |c| {
+            c + (FACE_BRIGHTNESS_TOP - 1.0) * BRIGHTNESS_LIGHTEN_FACTOR
+        }));
+        shades.extend(of_all(faces, |c| c * FACE_BRIGHTNESS_SIDE));
+    }
+    shades
+}
+
+/// bars.wgsl's constants of the same names, for [`drawn_shades`].
+const BARS_SWELL_BRIGHTNESS: f32 = 0.12;
+const BARS_PULSE_BRIGHTNESS: f32 = 0.25;
+const FACE_BRIGHTNESS_TOP: f32 = 1.4;
+const FACE_BRIGHTNESS_SIDE: f32 = 0.45;
+const BRIGHTNESS_LIGHTEN_FACTOR: f32 = 0.5;
 
 /// Which render slot the active visualizer occupies. The bottom band (above the
 /// player bar, visible on every view) and the over-cover overlay (the panel
@@ -580,8 +635,10 @@ impl Visualizer {
     /// opacity (bloom, the stroke's glow, the beat's flash and lift, the
     /// film), nor the grounds that pile up past it (the Reflection's near
     /// opaque water, the Horizon's stacked rows): for a visualizer behind
-    /// text, whose legibility is worked out from the colours alone. Trails
-    /// and Echo keep the brighter of two pixels, so they stay within it.
+    /// text, whose legibility is worked out from the colours alone. Its
+    /// [`Self::strength`] holds for the finished picture, so a fill under a
+    /// stroke or the faces of a 3D bar don't add up past it. Trails and Echo
+    /// keep the brighter of two pixels, so they stay within it.
     pub(crate) fn plain(mut self) -> Self {
         self.plain = true;
         self
@@ -903,6 +960,13 @@ impl Visualizer {
         let echo = if self.miniature { 0.0 } else { echo };
         let tunnel = cfg.scope.tunnel && !self.miniature;
         let (reflection, horizon) = self.grounds(cfg);
+        // Behind text the strength holds for the finished picture; elsewhere
+        // it only fades it, as the Opacity setting does.
+        let (global_opacity, scene_strength) = if self.plain {
+            (cfg.opacity, self.strength)
+        } else {
+            (cfg.opacity * self.strength, 1.0)
+        };
 
         let (
             outline_thickness,
@@ -962,7 +1026,8 @@ impl Visualizer {
             peak_hold_time: cfg.bars.peak_hold_time as f32 / 1000.0,
             peak_fade_time: cfg.bars.peak_fade_time as f32 / 1000.0,
             bar_depth_3d: cfg.bars.bar_depth_3d,
-            global_opacity: cfg.opacity * self.strength,
+            global_opacity,
+            scene_strength,
             lines_outline_thickness: outline_thickness,
             lines_outline_opacity: outline_opacity,
             lines_animation_speed: animation_speed,
@@ -1182,6 +1247,25 @@ mod wgsl_helper_tests {
             !BARS.contains("if (brightness < 0.5)"),
             "side-face unslant is still keyed on brightness",
         );
+    }
+
+    #[test]
+    fn drawn_shades_has_the_shaders_own_constants() {
+        for (name, value) in [
+            ("BARS_SWELL_BRIGHTNESS", super::BARS_SWELL_BRIGHTNESS),
+            ("BARS_PULSE_BRIGHTNESS", super::BARS_PULSE_BRIGHTNESS),
+            ("FACE_BRIGHTNESS_TOP", super::FACE_BRIGHTNESS_TOP),
+            ("FACE_BRIGHTNESS_SIDE", super::FACE_BRIGHTNESS_SIDE),
+            (
+                "BRIGHTNESS_LIGHTEN_FACTOR",
+                super::BRIGHTNESS_LIGHTEN_FACTOR,
+            ),
+        ] {
+            assert!(
+                BARS.contains(&format!("const {name}: f32 = {value};")),
+                "bars.wgsl: {name} is not {value}"
+            );
+        }
     }
 
     #[test]
@@ -1940,6 +2024,14 @@ mod build_shader_params_tests {
             .plain();
         let params = lines.build_shader_params(&cfg, &ThemeBarColors::default());
         assert!(!params.reflection && !params.horizon);
+        // One share for the finished picture, over the Opacity setting: a
+        // share of each coat added up past it wherever two lay on each other.
+        cfg.opacity = 0.8;
+        let params = lines
+            .clone()
+            .strength(0.25)
+            .build_shader_params(&cfg, &ThemeBarColors::default());
+        assert_eq!((params.global_opacity, params.scene_strength), (0.8, 0.25));
         assert_eq!(lines.horizon_headroom(200.0), 0.0);
     }
 

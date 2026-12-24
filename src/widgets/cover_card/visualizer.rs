@@ -21,7 +21,8 @@ pub(crate) struct CardVisualizer {
     /// Draw Over the Card's Cover, for a card whose cover sits above the
     /// controls.
     pub over_cover: bool,
-    /// Every colour the bars, the line and the peaks take.
+    /// Every colour the bars, the line and the peaks take
+    /// (`widgets::visualizer::drawn_shades`).
     pub colors: Vec<Color>,
     /// How many times its own size the card is drawn (`widgets::scaled`).
     pub scale: f32,

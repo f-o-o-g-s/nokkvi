@@ -1135,6 +1135,34 @@ pub struct ConfigFile {
 mod tests {
     use super::*;
 
+    /// The names config.toml holds for the card's settings, and what an older
+    /// or a wrong file gets.
+    #[test]
+    fn the_cards_settings_keep_their_names_and_defaults() {
+        let cfg = VisualizerConfig::default();
+        assert_eq!((cfg.card_height_percent, cfg.card_over_cover), (0.70, true));
+        assert_eq!(
+            PictureVisualizerPlacement::all_wire_strs(),
+            ["over_cover", "now_playing_card"]
+        );
+        assert_eq!(
+            VisualizerPlacement::all_wire_strs(),
+            ["bottom_band", "over_cover", "now_playing_card"]
+        );
+        let mut cfg: VisualizerConfig = toml::from_str(
+            "card_height_percent = 7.0\n[scope]\nplacement = \"bottom_band\"\n\
+             [milkdrop]\nplacement = \"now_playing_card\"",
+        )
+        .expect("valid TOML");
+        cfg.validate();
+        assert_eq!(cfg.card_height_percent, 1.0);
+        assert_eq!(cfg.scope.placement, PictureVisualizerPlacement::OverCover);
+        assert_eq!(
+            cfg.milkdrop.placement,
+            PictureVisualizerPlacement::NowPlayingCard
+        );
+    }
+
     #[test]
     fn render_quality_maps_to_short_side() {
         assert_eq!(MilkdropRenderQuality::Low.short_side_px(), 480);
