@@ -4,7 +4,7 @@ paths:
   - "src/update/{queue,progressive_queue,editor,rules_editor,nsp_import,cross_pane_drag,harbour,ipc}.rs"
   - "src/update/hotkeys/{mod,queue}.rs"
   - "src/state/{playlist_editor,rules_session,autoplay}.rs"
-  - "src/update/tests/{queue,editor,rules_editor,autoplay}.rs"
+  - "src/update/tests/{queue,editor,editor_list,rules_editor,autoplay}.rs"
   - "src/update/tests_queue_filter.rs"
 ---
 
@@ -40,6 +40,7 @@ Push / pull (`push_queue_task` / `pull_queue_task`, `update/queue.rs`; also the 
 
 `PlaylistEditState` for dirty detection. `View::PlaylistEditor` hosts two session kinds (`EditorSessionKind::{Tracks, Rules}`, `src/state/playlist_editor.rs`):
 - **Tracks** — the ordered-track editor. Save via `handle_save_playlist_edits()`. Browsing panel cannot close during edit. Remove Duplicates (the edit-bar button and the row menu entry under Remove from Playlist, both `EditorMessage::RemoveDuplicates`) filters the WHOLE buffer through `nokkvi_data::utils::dedupe::duplicate_entry_ids` (first copy of each song id stays; an active search, the clicked row and the multi-selection never narrow it) and is staged like every edit until Save.
+- **Tracks as a list** (its chip in Settings' Show as a List; no layout button, the slots' fixed columns, no album headers): the rows are `song_list_pane`'s, so what the Queue's List draws it draws, and its drag is the Queue's (ui-queue-list.md). It has no `ViewPage`, so `step_steered_list` hands it the step keys, in a list only: the wheel leaves a list's cursor, and Ctrl+D, Shift+Up/Down and the artwork panel act on it (the slots never took the keys). What lands shows (`show_dropped`), and the cursor stays on its song through a drop from the browsing panel, a removal, Remove Duplicates and a reload. It is not in `all_slot_list_commons_mut`, so `handle_window_resized` names it. `random_edits_never_leave_the_list_broken` (`update/tests/editor_list.rs`) takes a new editor message.
 - **Rules** — the smart-playlist rules editor (`views/playlist_editor/rules_view.rs`; handlers `update/rules_editor.rs` + `.nsp` import `update/nsp_import.rs`; root msgs `Message::RulesEditor(RulesEditorMessage)` + `NspImportPicked`). The header import uploads without opening the editor, so it runs the editor's `refresh_delay_diagnostic` on the file first: an Error refuses the file, a Warning (server older than 0.64) toasts and imports. No browsing panel. The preview pane owns its own columns dropdown (`OpenMenu::CheckboxDropdownPreview`: no `View` variant, parallel to Similar). Editing-mode keys route through `rules_session_key_intercept` (see gotchas/hotkeys.md "Bare modifier/lock keydowns are dropped"). **Gate placement**: `handle_raw_key_event` runs it only with no root modal open and outside theater, and before any resolved action dispatches, so no SFX or toolbar arm fires first. A free-text `Refresh` row (per-playlist refresh delay) sits under `Limit` and renders when `caps.per_playlist_refresh_delay` or the rules already carry a delay; preview-draft bodies go through `SmartRules::to_preview_value` (via `RulesSessionUi::draft_preview_body`), which strips the delay, while Save keeps `to_value`. Save's conflict check compares `RulesBaseline` (name, comment, public, rules: what the PUT overwrites), never `updatedAt`: reading a smart playlist's tracks stamps it, and a public flip does not.
 
 ## Autoplay (UI)
