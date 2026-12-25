@@ -500,6 +500,22 @@ fn sfx_volume_changed_sets_state_and_pushes_toast() {
     assert!(last.right_aligned, "sfx volume toast is right-aligned");
 }
 
+/// The toast says the volume the slider and the Settings row show: 0.53 is a
+/// hair under 53 percent in an f32, and cut off it read "52%".
+#[test]
+fn a_volume_toast_rounds_to_the_nearest_percent() {
+    let mut app = test_app();
+    for hundredths in 0..=100_u8 {
+        let volume = f32::from(hundredths) / 100.0;
+        let _ = app.handle_sfx_volume_changed(volume);
+        let said = app.toast.toasts.back().map(|toast| toast.message.clone());
+        assert_eq!(said, Some(format!("SFX Volume: {hundredths}%")));
+        let _ = app.handle_volume_committed(volume);
+        let said = app.toast.toasts.back().map(|toast| toast.message.clone());
+        assert_eq!(said, Some(format!("Volume: {hundredths}%")));
+    }
+}
+
 /// UI Sounds Volume is a Settings row, and the player bar's slider or the wheel
 /// over the Now Playing card's key can move it while Settings is open.
 #[test]

@@ -3533,7 +3533,7 @@ impl Nokkvi {
     /// Single source of truth for volume-change feedback across slider drag,
     /// scroll-wheel, and MPRIS — replaces the old hover-tooltip percentage.
     fn push_volume_toast(toast: &mut crate::state::ToastState, label: &str, vol: f32) {
-        let pct = (vol.clamp(0.0, 1.0) * 100.0) as u32;
+        let pct = (vol.clamp(0.0, 1.0) * 100.0).round() as u32;
         toast.push(
             nokkvi_data::types::toast::Toast::info_short(format!("{label}: {pct}%"))
                 .right_aligned(),
