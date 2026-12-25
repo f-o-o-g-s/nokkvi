@@ -29,7 +29,10 @@ pub(super) async fn load_genre_album_ids(
     service
         .load_genre_albums(&entity_id)
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(|e| {
+            tracing::debug!(" The albums of genre {entity_id} did not load: {e:#}");
+            Vec::new()
+        })
 }
 
 /// Fetch album IDs for a playlist from the API.
@@ -48,7 +51,10 @@ pub(super) async fn load_playlist_album_ids(
     service
         .load_playlist_albums(&entity_id)
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(|e| {
+            tracing::debug!(" The albums of playlist {entity_id} did not load: {e:#}");
+            Vec::new()
+        })
 }
 
 impl Nokkvi {
@@ -144,8 +150,8 @@ impl Nokkvi {
             ArtworkMessage::CollageAlbumIdsLoaded(target, results) => {
                 self.handle_collage_album_ids_loaded(target, results)
             }
-            ArtworkMessage::CollageMiniLoaded(target, id, handle_opt) => {
-                self.handle_collage_mini_loaded(target, id, handle_opt)
+            ArtworkMessage::CollageMiniLoaded(target, id, handle_opt, album_ids) => {
+                self.handle_collage_mini_loaded(target, id, handle_opt, album_ids)
             }
             ArtworkMessage::CollageLoaded(target, id, handle_opt, collage_handles, album_ids) => {
                 self.handle_collage_artwork_loaded(

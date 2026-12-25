@@ -777,7 +777,8 @@ pub enum ArtworkMessage {
     LoadCollageMini(CollageTarget, String, String, String, Vec<String>),
     StartCollagePrefetch(CollageTarget),
     CollageAlbumIdsLoaded(CollageTarget, Vec<CollageIds>),
-    CollageMiniLoaded(CollageTarget, String, Option<image::Handle>),
+    /// The tile, and the album ids it was loaded with.
+    CollageMiniLoaded(CollageTarget, String, Option<image::Handle>, Vec<String>),
     CollageLoaded(
         CollageTarget,
         String,
