@@ -11,13 +11,16 @@ use iced::{
     Element, Event, Length, Rectangle, Size, Theme, Vector,
     advanced::{
         Layout, Shell, Widget, layout, mouse, overlay, renderer,
-        widget::{Operation, Tree},
+        widget::{Operation, Tree, tree},
     },
+    touch,
 };
 
 /// Parts laid out in fixed boxes inside `size`. Where two overlap, the later
 /// one is on top and takes the pointer, as in a `Stack`; every part sees every
-/// event, as in a `Row`, and none draws a layer of its own.
+/// event, as in a `Row`, and none draws a layer of its own. While the button is
+/// held the pointer is every part's: a seek or a volume dragged over a button
+/// goes on there, and lands where it is let go.
 ///
 /// A part whose box has no width is [`away`]: this card has no room for it. It
 /// is not drawn and the pointer is nowhere for it, but it stays in the tree
@@ -39,6 +42,10 @@ impl<'a, Message> Placed<'a, Message> {
     }
 }
 
+/// The left button (or a finger) went down on the card and is not up yet.
+#[derive(Default)]
+struct Held(bool);
+
 /// Whether the card has no room for the part that stands in `at`.
 fn away(at: &Rectangle) -> bool {
     at.width <= 0.0
@@ -47,6 +54,14 @@ fn away(at: &Rectangle) -> bool {
 impl<Message> iced::advanced::widget::Meta for Placed<'_, Message> {}
 
 impl<Message> Widget<Message, Theme, iced::Renderer> for Placed<'_, Message> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Held>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Held::default())
+    }
+
     fn diff(&mut self, tree: &mut Tree) {
         tree.diff_children(&mut self.parts);
     }
@@ -105,6 +120,20 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Placed<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        let state = tree.state.downcast_mut::<Held>();
+        let (pressed, let_go) = match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | Event::Touch(touch::Event::FingerPressed { .. }) => (true, false),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | Event::Touch(touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. }) => {
+                (false, true)
+            }
+            _ => (false, false),
+        };
+        // The press itself is the top part's alone, and the release still the
+        // held part's.
+        let held = state.0 && !pressed;
+        state.0 = (state.0 || pressed) && !let_go;
         for ((part, at), (layout, tree)) in self
             .parts
             .iter_mut()
@@ -118,7 +147,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Placed<'_, Message> {
                 continue;
             }
             part.update(tree, event, layout, cursor, renderer, shell, viewport);
-            if !cursor.is_levitating()
+            if !held
+                && !cursor.is_levitating()
                 && part.mouse_interaction(tree, layout, cursor, viewport, renderer)
                     != mouse::Interaction::None
             {
