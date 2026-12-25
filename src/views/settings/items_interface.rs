@@ -208,7 +208,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
                      menu (the three dots), where it still shows whether it is on and still \
                      toggles. Turn every button off, in this row and the next, to keep only \
                      the menu. The Now Playing card follows both rows while its All Mode Keys \
-                     is off, apart from Shuffle and Repeat, which it keeps.",
+                     is off; Shuffle and Repeat stay where they are on it.",
             ),
             mode_badges(KEBAB_GROUPS[0], menu_modes),
         ),

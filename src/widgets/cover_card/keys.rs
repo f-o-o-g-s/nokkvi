@@ -7,7 +7,7 @@
 use iced::widget::tooltip::Position;
 
 use super::*;
-use crate::widgets::player_bar::ModeKey;
+use crate::widgets::player_bar::{CardKeys, ModeKey};
 
 /// An unlit key's ground: black, so it is a darker shade of whatever the
 /// card is drawn on, a picture too. Light cards take less of it.
@@ -88,6 +88,7 @@ fn mode_key(
         HoverOverlay::new(button)
             .border_radius(radius)
             .on_accent_surface(lit)
+            .wash_enabled(key.enabled)
             .boxed(),
         key.tip,
         position,
@@ -96,11 +97,12 @@ fn mode_key(
 }
 
 /// The keys between the rows and the small cover, [`COLUMN_KEYS`] to a
-/// column, the first column next to the cover, so its keys keep their seats
-/// when a second one opens. Every tooltip opens over the cover, past the
-/// keys at its right: nowhere else would it hide no star, heart or key.
+/// column, the first column next to the cover: the keys that always stand
+/// come first, so they keep their seats when a second one opens. Every
+/// tooltip opens over the cover, past the keys at its right: nowhere else
+/// would it hide no star, heart or key.
 pub(super) fn side_keys(
-    mut near: Vec<ModeKey>,
+    keys: CardKeys,
     m: Metrics,
     ink: Ink,
 ) -> Element<'static, PlayerBarMessage> {
@@ -123,6 +125,8 @@ pub(super) fn side_keys(
         .spacing(KEY_GAP)
         .boxed()
     };
+    let mut near = keys.always;
+    near.extend(keys.while_on);
     let far = near.split_off(near.len().min(COLUMN_KEYS));
     if far.is_empty() {
         column(near, over_the_cover)
@@ -137,9 +141,10 @@ pub(super) fn side_keys(
 }
 
 /// The small keys on the artist's line, each `width` wide, ending on the
-/// text's inset.
+/// text's inset. The keys that always stand are the last ones there, so the
+/// others come and go left of them.
 pub(super) fn small_keys_line(
-    keys: Vec<ModeKey>,
+    keys: CardKeys,
     width: f32,
     ink: Ink,
 ) -> Element<'static, PlayerBarMessage> {
@@ -149,7 +154,9 @@ pub(super) fn small_keys_line(
         radius: theme::ui_radius_xs_player(),
     };
     let keys = keys
+        .while_on
         .into_iter()
+        .chain(keys.always)
         .map(|key| mode_key(key, face, ink, (Position::Bottom, 4.0)));
     container(iced::widget::Row::with_children(keys).spacing(SMALL_KEY_GAP))
         .padding(iced::Padding::default().right(BUTTON_INSET))

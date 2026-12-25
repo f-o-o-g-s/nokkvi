@@ -654,23 +654,29 @@ pub(super) fn song_lines_split(m: Metrics) -> (f32, f32) {
     (title, m.song_row - title)
 }
 
-/// The small keys on the artist's line of the card in `body`: how wide each
-/// is, and how far the artist's name stops short of the title's end for them
-/// (`corner` px stand right of the title, [`corner_width`]). They narrow
-/// before the name is down to [`ARTIST_FLOOR`].
-pub(super) fn small_keys(body: &Body, keys: usize, corner: f32) -> (f32, f32) {
-    if keys == 0 {
-        return (SMALL_KEY.width, 0.0);
-    }
-    let count = keys as f32;
-    let gaps = (count - 1.0) * SMALL_KEY_GAP;
+/// The width of a small key on the artist's line of the card in `body`:
+/// narrow enough for `most` of them to leave the artist's name
+/// [`ARTIST_FLOOR`]. By the most the settings can put there, never the ones
+/// standing, so none is resized or moved by another.
+pub(super) fn small_key_width(body: &Body, most: usize) -> f32 {
+    let most = most.max(1) as f32;
     // The name starts at the text's inset; the last key ends on it.
     let line = body.rows() - 2.0 * BUTTON_INSET;
-    let width = ((line - ARTIST_FLOOR - ARTIST_CLEAR - gaps) / count)
+    ((line - ARTIST_FLOOR - ARTIST_CLEAR - (most - 1.0) * SMALL_KEY_GAP) / most)
         .floor()
-        .clamp(SMALL_KEY_MIN, SMALL_KEY.width);
-    let taken = count * width + gaps + ARTIST_CLEAR + BUTTON_INSET;
-    (width, (taken - corner).max(0.0))
+        .clamp(SMALL_KEY_MIN, SMALL_KEY.width)
+}
+
+/// How far the artist's name stops short of the title's end for `keys` small
+/// keys `width` px wide, `corner` px standing right of the title
+/// ([`corner_width`]).
+pub(super) fn artist_inset(keys: usize, width: f32, corner: f32) -> f32 {
+    if keys == 0 {
+        return 0.0;
+    }
+    let keys = keys as f32;
+    let taken = keys * width + (keys - 1.0) * SMALL_KEY_GAP + ARTIST_CLEAR + BUTTON_INSET;
+    (taken - corner).max(0.0)
 }
 
 /// The transport row round previous, play and next, which stand where a card

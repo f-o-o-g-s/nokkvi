@@ -1043,10 +1043,26 @@ pub(crate) struct ModeKey {
     pub message: PlayerBarMessage,
 }
 
-/// The keys standing on the card now, seat by seat: the modes that always
-/// have one first, so none of them moves when another mode goes on or off,
-/// then the ones out of the menu while they are on.
-pub(crate) fn card_mode_keys(data: &PlayerBarViewData, keys: CardModeKeys) -> Vec<ModeKey> {
+/// The keys standing on the card now.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CardKeys {
+    /// The modes that always have one. The card gives them the seats no other
+    /// key's coming or going moves.
+    pub always: Vec<ModeKey>,
+    /// The modes out of the menu while they are on.
+    pub while_on: Vec<ModeKey>,
+    /// The most keys these settings can put on the card, whatever is on now.
+    pub most: usize,
+}
+
+impl CardKeys {
+    pub(crate) fn len(&self) -> usize {
+        self.always.len() + self.while_on.len()
+    }
+}
+
+/// The keys standing on the card now, each list in the menu's order.
+pub(crate) fn card_mode_keys(data: &PlayerBarViewData, keys: CardModeKeys) -> CardKeys {
     let key = |mode: ModeId| {
         let d = mode_descriptor(mode, data);
         ModeKey {
@@ -1063,14 +1079,21 @@ pub(crate) fn card_mode_keys(data: &PlayerBarViewData, keys: CardModeKeys) -> Ve
             message: d.message,
         }
     };
-    let always = card_modes()
-        .filter(|mode| !keys.keeps_in_menu(*mode))
-        .map(key);
-    let while_on = card_modes()
-        .filter(|mode| keys.keeps_in_menu(*mode) && keys.shows_active())
-        .map(key)
-        .filter(|key| key.on && key.enabled);
-    always.chain(while_on).collect()
+    let (kept, always): (Vec<_>, Vec<_>) = card_modes().partition(|mode| keys.keeps_in_menu(*mode));
+    let kept = if keys.shows_active() {
+        kept
+    } else {
+        Vec::new()
+    };
+    CardKeys {
+        most: always.len() + kept.len(),
+        always: always.into_iter().map(key).collect(),
+        while_on: kept
+            .into_iter()
+            .map(key)
+            .filter(|key| key.on && key.enabled)
+            .collect(),
+    }
 }
 
 /// Whether a mode in the card's menu is on with nothing on the card to say
@@ -3807,10 +3830,14 @@ pub(crate) mod mode_descriptor_tests {
             .collect()
     }
 
-    /// The card's keys as their tooltips, seat by seat.
+    /// The card's keys as their tooltips, the ones that always stand first.
     fn card_keys(data: &PlayerBarViewData, keys: super::CardModeKeys) -> Vec<&'static str> {
-        super::card_mode_keys(data, keys)
+        let super::CardKeys {
+            always, while_on, ..
+        } = super::card_mode_keys(data, keys);
+        always
             .into_iter()
+            .chain(while_on)
             .map(|key| key.tip)
             .collect()
     }
@@ -3921,6 +3948,8 @@ pub(crate) mod mode_descriptor_tests {
             "Show Active off: nothing comes out of the menu"
         );
         assert!(as_the_bar(true).has_menu(false) && as_the_bar(true).can_stand());
+        let most = |show_active| super::card_mode_keys(&data, as_the_bar(show_active)).most;
+        assert_eq!((most(true), most(false)), (8, 2), "whatever is on");
     }
 
     /// The dot on the card's menu button: a mode in the menu is on and
@@ -3963,6 +3992,7 @@ pub(crate) mod mode_descriptor_tests {
         data.is_consume_mode = true;
         data.eq_enabled = true;
         let inert: Vec<_> = super::card_mode_keys(&data, All)
+            .always
             .into_iter()
             .filter(|key| !key.enabled)
             .map(|key| key.tip)

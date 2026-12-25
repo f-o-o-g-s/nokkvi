@@ -293,7 +293,7 @@ pub(super) struct SongRow {
     /// The mode keys standing on the artist's line, where that is their
     /// place ([`KeySpot::UnderStars`]), none lit there included: everything
     /// else in the row then keeps to the title's line.
-    pub(super) small_keys: Option<Vec<widgets::player_bar::ModeKey>>,
+    pub(super) small_keys: Option<widgets::player_bar::CardKeys>,
 }
 
 /// The song (title, artist · album), its stars and the heart where a song
@@ -326,7 +326,10 @@ pub(super) fn song_row(
         data.song.is_some(),
         extras,
     );
-    let (key_width, name_inset) = small_keys(body, keys.as_ref().map_or(0, Vec::len), corner);
+    let (key_width, name_inset) = keys.as_ref().map_or((0.0, 0.0), |keys| {
+        let width = small_key_width(body, keys.most);
+        (width, artist_inset(keys.len(), width, corner))
+    });
     let lines = column![
         widgets::marquee_text::marquee_text(title)
             .size(m.title)
@@ -388,16 +391,19 @@ pub(super) fn song_row(
     let dots = extras
         .dots
         .then(|| modes_menu(data, data.room.narrow(), button_height, ink));
-    let on_the_title = keys.is_some();
+    // Wrapped whether or not the keys stand under them: a container passes
+    // for its content in the tree, so one coming and going would hand the
+    // stars the state they had before it (another song's).
+    let on_line = if keys.is_some() {
+        Alignment::Start
+    } else {
+        Alignment::Center
+    };
     let seat = |control: Element<'static, PlayerBarMessage>| {
-        if on_the_title {
-            container(control)
-                .height(Length::Fixed(m.song_row))
-                .align_y(Alignment::Start)
-                .boxed()
-        } else {
-            control
-        }
+        container(control)
+            .height(Length::Fixed(m.song_row))
+            .align_y(on_line)
+            .boxed()
     };
     let song = iced::widget::Row::<Element<'static, PlayerBarMessage>>::new()
         .push(lines)

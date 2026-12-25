@@ -639,8 +639,8 @@ fn the_small_keys_leave_the_artists_name_readable() {
             }
             let stars = stars && stars_fit(&body, extras, 0.0);
             let corner = corner_width(stars, heart, extras);
-            let (width, inset) = small_keys(&body, 8, corner);
-            let name = body.rows() - BUTTON_INSET - corner - inset;
+            let width = small_key_width(&body, 8);
+            let name = body.rows() - BUTTON_INSET - corner - artist_inset(8, width, corner);
             assert!(name >= ARTIST_FLOOR, "{room:?}: {name} px of name");
             assert!((SMALL_KEY_MIN..=SMALL_KEY.width).contains(&width));
             narrowest = narrowest.min(width);
@@ -687,7 +687,8 @@ fn the_mode_keys_go_under_the_stars_where_they_have_no_room_beside_the_cover() {
 fn a_lit_key_reads_on_every_theme() {
     let mut own_is_faint = 0;
     for (name, mode, theme) in crate::theme::tests::all_builtin_palettes() {
-        let (fill, own) = (theme.accent, theme.bg0_hard);
+        // What `accent_fill()` and `on_accent_fill()` give on that theme.
+        let (fill, own) = (theme.accent_bright, theme.bg0_hard);
         let icon = keys::icon_on(fill, own);
         let contrast = theme::contrast_ratio(fill, icon);
         assert!(contrast >= 4.5, "{name}/{mode}: {contrast:.2}");
@@ -1373,7 +1374,7 @@ mod on_screen {
             );
         }
         let (title, artist) = song_lines_split(body.m);
-        let (width, _) = small_keys(&body, 8, 0.0);
+        let width = small_key_width(&body, 8);
         let right = size.width - body.padding - body.beside();
         Point::new(
             right - width / 2.0 - (7 - n) as f32 * (width + SMALL_KEY_GAP),
@@ -1436,6 +1437,70 @@ mod on_screen {
                 assert_eq!(toggled(&sent), [mode], "seat {n} in {room:?}: {sent:?}");
                 assert_eq!(sent.len(), 1, "{sent:?}");
             }
+        }
+    }
+
+    /// A mode that always has a key keeps it under the pointer whatever other
+    /// mode goes on or off, in every shape of card: beside the small cover the
+    /// others open left of it, and on the artist's line too, where the keys
+    /// end at the right.
+    #[tokio::test]
+    async fn no_mode_moves_a_key_that_always_stands() {
+        let renderer = software_renderer().await;
+        let always = [
+            crate::widgets::player_bar::ModeId::Autoplay,
+            crate::widgets::player_bar::ModeId::Lyrics,
+        ];
+        let CardModeKeys::AsTheBar { menu, .. } = no_keys() else {
+            unreachable!("no_keys follows the bar");
+        };
+        let keys = CardModeKeys::AsTheBar {
+            menu: always
+                .into_iter()
+                .fold(menu, |menu, mode| menu.with(mode, false)),
+            show_active: true,
+        };
+        let quiet = playing_bar();
+        let mut one = playing_bar();
+        one.is_consume_mode = true;
+        let mut most = playing_bar();
+        most.is_consume_mode = true;
+        most.crossfade_enabled = true;
+        most.eq_enabled = true;
+        most.sound_effects_enabled = true;
+        most.bit_perfect_mode = nokkvi_data::types::player_settings::BitPerfectMode::Strict;
+        for room in key_rooms() {
+            // Every point of the card that presses one of the two with
+            // nothing else on presses the same one with the others on.
+            let size = match room {
+                CardRoom::Cover(cover) => card_size(cover),
+                CardRoom::Pane { size, .. } => size,
+            };
+            let body = card_body(room);
+            let rows_top = room.group_top(&body) + body.above_the_rows();
+            let y = match key_spot(&body, super::KEYS_AND_DOTS) {
+                KeySpot::Beside => rows_top + key_size(body.m).height / 2.0,
+                KeySpot::UnderStars | KeySpot::Nowhere => {
+                    let (title, artist) = song_lines_split(body.m);
+                    rows_top + title + artist / 2.0
+                }
+            };
+            let at = |bar: &PlayerBarViewData, x: f32| {
+                let data = keyed(bar, room, keys);
+                toggled(&run(&renderer, data, true, &click(), Point::new(x, y)).0)
+            };
+            let mut hit = 0;
+            for x in (0..size.width as usize).step_by(4) {
+                let x = x as f32 + 0.5;
+                let before = at(&quiet, x);
+                if before.is_empty() {
+                    continue;
+                }
+                hit += 1;
+                assert_eq!(at(&one, x), before, "{room:?} at {x}: Consume on");
+                assert_eq!(at(&most, x), before, "{room:?} at {x}: most on");
+            }
+            assert!(hit >= 3, "{room:?}: found no key");
         }
     }
 
