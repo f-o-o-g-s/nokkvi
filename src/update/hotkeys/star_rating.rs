@@ -10,12 +10,15 @@ use crate::{
     views::{DiscographyRow, expansion::SlotListEntry},
 };
 
-/// Run `$body` once against every in-memory collection that can hold the
-/// affected song, binding `$items` to the collection's mutable slice and
-/// `$label` to its debug-log entity label. The canonical set lives in one
-/// place so the three song-propagation handlers (starred / rating / play
-/// count) cannot silently miss a collection: library songs, queue songs,
-/// similar results, and the albums/playlists expansion children.
+/// Run `$body` once against every in-memory collection that holds the song
+/// `$id`, binding `$items` to the collection's mutable slice and `$label` to
+/// its debug-log entity label. The canonical set lives in one place so the
+/// three song-propagation handlers (starred / rating / play count) cannot
+/// silently miss a collection: library songs, queue songs, similar results,
+/// and the albums/playlists expansion children.
+///
+/// A collection without the song is only read: a list is laid out again
+/// whenever its rows were borrowed to change them (`RevisedRows`).
 ///
 /// A macro rather than a closure because the element types are heterogeneous
 /// (`SongUIViewData` / `QueueSongUIViewData` / `Song`) — each `$body`
@@ -23,33 +26,33 @@ use crate::{
 /// list helpers, which all three element types implement via
 /// `Starable` / `Ratable` / `PlayCountable`.
 macro_rules! for_each_song_collection {
-    ($self:ident, |$items:ident, $label:ident| $body:expr) => {{
-        {
-            let $items = &mut $self.library.songs[..];
-            let $label = "song";
-            $body
-        }
-        {
-            let $items = &mut $self.library.queue_songs[..];
-            let $label = "queue song";
-            $body
-        }
+    ($self:ident, $id:expr, |$items:ident, $label:ident| $body:expr) => {{
+        for_each_song_collection!(@in $self.library.songs, "song", $id, $items, $label, $body);
+        for_each_song_collection!(
+            @in $self.library.queue_songs, "queue song", $id, $items, $label, $body
+        );
         if let Some(similar) = &mut $self.similar_songs {
-            let $items = &mut similar.songs[..];
-            let $label = "similar";
-            $body
+            for_each_song_collection!(@in similar.songs, "similar", $id, $items, $label, $body);
         }
-        {
-            let $items = &mut $self.albums_page.expansion.children[..];
-            let $label = "album track";
+        for_each_song_collection!(
+            @in $self.albums_page.expansion.children, "album track", $id, $items, $label, $body
+        );
+        for_each_song_collection!(
+            @in $self.playlists_page.expansion.children,
+            "playlist track",
+            $id,
+            $items,
+            $label,
             $body
-        }
-        {
-            let $items = &mut $self.playlists_page.expansion.children[..];
-            let $label = "playlist track";
-            $body
-        }
+        );
     }};
+    (@in $rows:expr, $name:literal, $id:expr, $items:ident, $label:ident, $body:expr) => {
+        if $rows.iter().any(|song| song.id == $id) {
+            let $items = &mut $rows[..];
+            let $label = $name;
+            $body
+        }
+    };
 }
 
 /// Info about the currently centered item in the slot list, used by star/rating hotkeys.
@@ -401,7 +404,7 @@ impl Nokkvi {
             "🔄 Updating starred status for song {} to {}",
             song_id, starred
         );
-        for_each_song_collection!(self, |items, label| {
+        for_each_song_collection!(self, song_id, |items, label| {
             nokkvi_data::backend::update_starred_in_list(items, &song_id, starred, label);
         });
         self.shell_task(
@@ -608,7 +611,7 @@ impl Nokkvi {
         } else {
             Some(new_rating)
         };
-        for_each_song_collection!(self, |items, label| {
+        for_each_song_collection!(self, song_id, |items, label| {
             nokkvi_data::backend::update_rating_in_list(items, &song_id, rating_opt, label);
         });
         // Persist to queue storage
@@ -628,7 +631,7 @@ impl Nokkvi {
     /// UI mirrors what Navidrome just incremented server-side.
     pub(crate) fn handle_song_play_count_incremented(&mut self, song_id: String) -> Task<Message> {
         debug!("🔁 Bumping play count for song {}", song_id);
-        for_each_song_collection!(self, |items, label| {
+        for_each_song_collection!(self, song_id, |items, label| {
             nokkvi_data::backend::increment_play_count_in_list(items, &song_id, label);
         });
 

@@ -593,3 +593,44 @@ fn a_failed_love_shows_an_error_toast_and_restores_the_star() {
     let _ = app.update(revert);
     assert!(!app.library.queue_songs[0].starred);
 }
+
+/// A list is laid out again when its rows may have changed, so a star, a rating
+/// or a play touches only the lists that hold the song.
+#[test]
+fn a_star_leaves_the_lists_without_the_song_alone() {
+    let mut app = similar_focused_over_a_queue();
+    let song = make_song("s1", "Song 1", "Artist");
+    expand_albums_with(&mut app, "a1", vec![song.clone()]);
+    expand_playlists_with(&mut app, "p1", vec![song]);
+    let revisions = |app: &crate::Nokkvi| {
+        let without = [
+            app.library.queue_songs.revision(),
+            app.similar_songs.as_ref().unwrap().songs.revision(),
+        ];
+        let with = [
+            app.albums_page.expansion.children.revision(),
+            app.playlists_page.expansion.children.revision(),
+        ];
+        (without, with)
+    };
+    let changes: [fn(&mut crate::Nokkvi); 3] = [
+        |app| {
+            let _ = app.handle_song_starred_status_updated("s1".into(), true);
+        },
+        |app| {
+            let _ = app.handle_song_rating_updated("s1".into(), 4);
+        },
+        |app| {
+            let _ = app.handle_song_play_count_incremented("s1".into());
+        },
+    ];
+    for change in changes {
+        let before = revisions(&app);
+        change(&mut app);
+        let after = revisions(&app);
+        assert_eq!(after.0, before.0);
+        assert!(after.1.iter().zip(before.1).all(|(now, was)| *now != was));
+    }
+    let song = &app.albums_page.expansion.children[0];
+    assert!(song.is_starred && song.rating == Some(4));
+}
