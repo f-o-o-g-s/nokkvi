@@ -177,6 +177,7 @@ pub(crate) fn tree_items<'a, P, C: Clone>(
         .map(|entry| match entry {
             SlotListEntry::Parent(parent) => ListItem {
                 key: keys.of("", id(parent)),
+                open: expansion.is_expanded_parent(id(parent)),
                 ..row(parent)
             },
             SlotListEntry::Child(own, parent) => {

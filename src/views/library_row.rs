@@ -279,12 +279,50 @@ impl RowTicks {
         self.cells & (1 << cell as u16) != 0
     }
 
+    /// In a list of Two Lines a row says `facts` under its name, closed as
+    /// open, so that opening it moves neither: take their columns out, and
+    /// keep which of them were to show.
+    pub(crate) fn facts_under_names(
+        &mut self,
+        facts: &[LibraryCell],
+        metrics: &ListMetrics,
+    ) -> FactsUnder {
+        let shown = *self;
+        if metrics.one_line {
+            return FactsUnder(Self::default());
+        }
+        for fact in facts {
+            *self = self.without(*fact);
+        }
+        FactsUnder(shown)
+    }
+
     /// Without `cell`: the stars and the heart of playlists on a server that
     /// has none, the album of songs under its header.
     pub(crate) fn without(mut self, cell: LibraryCell) -> Self {
         self.cells &= !(1 << cell as u16);
         self.sorted = self.sorted.filter(|(sorted, _)| *sorted != cell);
         self
+    }
+}
+
+/// Which facts a closed row says under its name
+/// ([`RowTicks::facts_under_names`]); an open one says them all.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FactsUnder(RowTicks);
+
+impl FactsUnder {
+    /// The second line of a row, "9 albums · 100 songs", if it has one.
+    pub(crate) fn line<const N: usize>(
+        self,
+        open: bool,
+        facts: [(LibraryCell, &str); N],
+    ) -> Option<String> {
+        let said = facts
+            .into_iter()
+            .filter(|(cell, _)| open || self.0.shows(*cell));
+        let said: Vec<&str> = said.map(|(_, text)| text).collect();
+        (!said.is_empty()).then(|| said.join(" · "))
     }
 }
 
@@ -549,7 +587,9 @@ impl LibraryRows {
     /// What a row under the open one with the columns `parent` shows of its own
     /// kind's `ticks`: Songs' for a song, Albums' for an album. `numbered`: it
     /// leads with its track number, and its name starts where its parent's
-    /// does; any other's cover starts there. The index is the open view's.
+    /// does; any other's cover starts there, or one cover in where the parent
+    /// has none: without it nobody sees where the open one ends. The index is
+    /// the open view's.
     pub(crate) fn child_columns(
         &self,
         width: f32,
@@ -559,8 +599,10 @@ impl LibraryRows {
     ) -> LineColumns<LibraryCell> {
         let name = if parent.cover {
             self.open.cover + self.open.gap
-        } else {
+        } else if numbered {
             0.0
+        } else {
+            self.child.cover + self.open.gap
         };
         let number = numbered.then_some(self.figures.number);
         let indent = number.map_or(name, |number| {

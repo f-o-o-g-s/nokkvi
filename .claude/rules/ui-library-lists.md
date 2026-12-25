@@ -1,8 +1,9 @@
 ---
 paths:
-  - "src/views/{library_row,library_cells,header_row,line_columns,list_menu}.rs"
+  - "src/views/{library_list,library_row,library_cells,header_row,line_columns,list_menu}.rs"
+  - "src/views/{albums,artists,genres,playlists}/list.rs"
   - "src/update/library_lists.rs"
-  - "src/update/tests/library_lists.rs"
+  - "src/update/tests/{library_lists,list_texts,albums_list,artists_list}.rs"
   - "data/src/types/{library_lists,list_columns,name_set}.rs"
 ---
 # Library views as lists
@@ -14,5 +15,11 @@ Every library view, Radios and the playlist editor can be drawn as one pixel-scr
 - **Ask what shows, never the set**: `Nokkvi::list_ticks(list) -> Option<RowTicks>` (`None` = slots), which a view gets as `ViewData.columns` and the select-all bar reads. A sort brings its own value in whether its column is ticked or not (`RowTicks::of`; Artist and Favorited bring the artist and the heart).
 - **The toolbar** (`views/list_menu.rs`): `ToolbarData.list` gives the layout button (`ListToolbar::button`) and the menu (`ListToolbar::menu`: Slots' ticks as they were, or every list's Row Height and Spacing over the view's columns). Radios use `rows_menu`, which has no ticks. The playlist editor has no button: its badge in Settings switches it. A pick is `XMessage::List(ListMenuMessage<C>)`, run at the root by `handle_list_menu` for every view; the page never sees it.
 - **One row for every view** (`library_row.rs`): `LibraryRows::columns(width, &ticks)` decides once for the whole list, `row(LibraryRow, ..)` draws closed, open and child rows in either Row Height, and the view's closure says what each `LibraryCell` holds (`SongCells` and `AlbumCells` in `library_cells.rs` do for songs and albums). An open row keeps the columns of the closed ones, so nothing in it moves; a child's figures stand under its parent's (`child_columns`).
+- **A view whose rows open draws through `LibraryListView`** (`library_list.rs`). `view.rs` picks `list` or `slots`; `views/<view>/list.rs` says what a row holds and its menu, and the frame works the columns out once (`ListLines`) and puts the press, the menu and the Select box around each row, in that order.
+- **The rows under an open one show what their own view's list shows** (`child_song_ticks`, `child_album_ticks`), but Select and Index follow the open view, which draws them. A song gets its track number's room even without a number, so the names line up; its artist shows where it is not the album's. An album under its artist says its year (`BesideAlbum::Year`), and on Appears On its artist, ticked or not (`Guest`).
+- **A line among those rows is `child_line`**: a disc of an open album, a release type of an artist, on the rows' ground with its name where theirs start (`ListLines::child_start`). A disc under an album header keeps the Queue's bare line; `list_view` tells the two apart by `ListGroup::lead`.
+- **In Two Lines a row's counts stand under its name, closed as open**, so opening it moves nothing: `RowTicks::facts_under_names` takes their columns out before the list is drawn, and `FactsUnder::line` says them. In One Line they are columns until the row opens.
+- **An open row's count closes it** (a `NameLink` to `FocusAndExpand`, so while text links are on), and so does its menu (`with_unfold`, ui-row-menus.md).
+- **A test reads a whole view with `list_texts::texts_of`** (each text and where it stands) and clicks it with `click_at`. A widget that wraps rows passes `operate` on, or the texts under it go missing.
 - **A header row is `header_row`** (`header_row.rs`): the Queue's and Songs' album headers and every open parent.
 - **Rows draw content on their ground; the view adds the press**: `primary_slot_button` for a row that plays, `highlight_only_slot_button` for one that doesn't. The width to give them is the cell less `card_padding.x()` and the Select column.

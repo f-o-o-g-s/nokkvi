@@ -68,8 +68,8 @@ impl ListMetrics {
 /// What an item is to its neighbours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RowKind {
-    /// A row of the view itself. One followed by the other kinds is open:
-    /// they are its own rows, up to the next `Row`.
+    /// A row of the view itself. The other kinds that follow an open one are
+    /// its own rows, up to the next `Row`.
     #[default]
     Row,
     /// A row of the open parent above: its song, its album.
@@ -81,6 +81,9 @@ pub enum RowKind {
 /// What the layout needs to know of one item.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ListItem<'a> {
+    /// A row of the view opened by the user. Its own rows follow it, unless it
+    /// has none: an artist without an album, an empty playlist.
+    pub open: bool,
     /// Identity that survives a reorder (the queue's `entry_id`), told apart
     /// from every other row's: the picture is held still by it.
     pub key: u64,
@@ -190,7 +193,7 @@ impl ListLayout {
                 .iter()
                 .take_while(|item| item.kind != RowKind::Row)
                 .count();
-            if own_rows > 0 && items[start].kind == RowKind::Row {
+            if (items[start].open || own_rows > 0) && items[start].kind == RowKind::Row {
                 let end = start + 1 + own_rows;
                 layout.push_open(start, &items[start + 1..end], &mut bottom);
                 start = end;
@@ -664,9 +667,13 @@ impl ListViewport {
         }
     }
 
-    /// A window with no room for a row under a held header holds none.
+    /// A window with no room for a row under a held header holds none, and
+    /// neither does an open parent with nothing in it.
     fn holds_header(&self, group: usize) -> bool {
         let group = &self.layout.groups[group];
+        if group.items.is_empty() {
+            return false;
+        }
         let first = self.layout.item_rows[group.items.start];
         self.height >= self.layout.header_height(group) + self.layout.row_height(first)
     }
@@ -892,6 +899,42 @@ mod tests {
             }
         }
         Arc::new(ListLayout::new(&rows, ONE_LINE, false))
+    }
+
+    /// The view draws the open row as a header whether or not it holds
+    /// anything, so it has a header's height; the wheel, the cursor and the
+    /// held header meet a group of no rows.
+    #[test]
+    fn a_parent_with_nothing_in_it_opens_all_the_same() {
+        let rows: Vec<_> = (0..40)
+            .map(|key| ListItem {
+                key,
+                open: key == 2,
+                ..ListItem::default()
+            })
+            .collect();
+        let layout = Arc::new(ListLayout::new(&rows, ONE_LINE, false));
+        let group = &layout.groups()[0];
+        assert_eq!((group.lead, group.items.clone()), (Some(2), 3..3));
+        let heights: Vec<_> = (0..5).map(|row| layout.row_height(row)).collect();
+        assert_eq!(heights, [30.0, 30.0, 70.0, 30.0, 30.0]);
+        let own: Vec<_> = (0..5).map(|item| layout.own_row(item)).collect();
+        assert_eq!(own, [0, 1, 2, 3, 4]);
+        let mut view = ListViewport::new(layout, 100.0);
+        assert!(view.reveal_opened(2));
+        assert_eq!(view.shown_at(2), Some(30.0), "all of it, and no more");
+        for scroll in 0..200 {
+            view.set_scroll(f64::from(scroll));
+            assert_eq!(view.sticky_header(), None, "nothing to hold it over");
+        }
+        // The last row of a list, with no row after it either.
+        let last = ListItem {
+            open: true,
+            ..ListItem::default()
+        };
+        let mut view = ListViewport::new(Arc::new(ListLayout::new(&[last], ONE_LINE, false)), 50.0);
+        assert!(!view.reveal_opened(0), "it starts at the top already");
+        assert_eq!(view.sticky_header(), None);
     }
 
     /// An open parent is a row like the others, taller, with its own rows in a

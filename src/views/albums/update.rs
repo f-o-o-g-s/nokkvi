@@ -187,6 +187,9 @@ impl AlbumsPage {
                         (Task::none(), AlbumsAction::None)
                     }
                 }
+                AlbumsMessage::ContextMenuAction(row, LibraryContextEntry::Unfold { .. }) => {
+                    self.update(AlbumsMessage::FocusAndExpand(row), total_items, albums)
+                }
                 AlbumsMessage::ContextMenuAction(clicked_idx, entry) => (
                     Task::none(),
                     self.context_menu_action(clicked_idx, entry, albums),

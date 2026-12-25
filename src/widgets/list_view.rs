@@ -86,6 +86,10 @@ fn wheel_pixels(delta: ScrollDelta) -> f32 {
 pub(crate) type HeaderBuilder<'b, 'a, Message> =
     dyn Fn(usize, &ListGroup, RowChrome) -> Element<'a, Message> + 'b;
 
+/// Draws the line over a disc of an open album, whose own rows it is among. An
+/// album under a header has the list's own ([`disc_line`]).
+pub(crate) type DiscBuilder<'b, 'a, Message> = dyn Fn(u32) -> Element<'a, Message> + 'b;
+
 /// A drag within the list: its events, and the row its drop line is drawn at.
 type Reorder<'a, Message> = (Box<dyn Fn(DragEvent) -> Message + 'a>, Option<usize>);
 
@@ -93,14 +97,11 @@ type Reorder<'a, Message> = (Box<dyn Fn(DragEvent) -> Message + 'a>, Option<usiz
 /// library views, whose rows are dragged to another pane instead
 /// (`cross_pane_drag`). `header` draws the album headers a layout was asked
 /// for (`ListShape::albums`); an open parent is drawn by `render_item`, in its
-/// place and held at the top alike.
+/// place and held at the top alike, and `open_disc` draws the line over a disc
+/// of it.
 #[expect(
     clippy::too_many_arguments,
     reason = "mirrors slot_list_view_with_scroll, its counterpart for the slots"
-)]
-#[expect(
-    dead_code,
-    reason = "the first library view with a list calls it; drop this line then"
 )]
 pub(crate) fn list_view<'a, T, Message: Clone + 'a>(
     sl: &SlotListView,
@@ -110,6 +111,7 @@ pub(crate) fn list_view<'a, T, Message: Clone + 'a>(
     on_list: impl Fn(SlotListPageMessage) -> Message + Clone + 'a,
     on_hover: SlotHoverCallback<'a, Message>,
     header: Option<&HeaderBuilder<'_, 'a, Message>>,
+    open_disc: &DiscBuilder<'_, 'a, Message>,
     render_item: impl FnMut(&T, SlotListRowContext) -> Element<'a, Message>,
 ) -> Element<'a, Message> {
     list_body(
@@ -120,6 +122,7 @@ pub(crate) fn list_view<'a, T, Message: Clone + 'a>(
         on_list,
         on_hover,
         header,
+        Some(open_disc),
         None,
         render_item,
     )
@@ -150,6 +153,7 @@ pub(crate) fn list_view_with_drag<'a, T, Message: Clone + 'a>(
         on_list,
         on_hover,
         Some(header),
+        None,
         Some((Box::new(on_drag_event), drop_indicator_slot)),
         render_item,
     )
@@ -157,7 +161,7 @@ pub(crate) fn list_view_with_drag<'a, T, Message: Clone + 'a>(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "the two lists above in one, told apart by `reorder`"
+    reason = "the lists above in one, told apart by what they pass"
 )]
 fn list_body<'a, T, Message: Clone + 'a>(
     sl: &SlotListView,
@@ -167,6 +171,7 @@ fn list_body<'a, T, Message: Clone + 'a>(
     on_list: impl Fn(SlotListPageMessage) -> Message + Clone + 'a,
     on_hover: SlotHoverCallback<'a, Message>,
     header: Option<&HeaderBuilder<'_, 'a, Message>>,
+    open_disc: Option<&DiscBuilder<'_, 'a, Message>>,
     reorder: Option<Reorder<'a, Message>>,
     mut render_item: impl FnMut(&T, SlotListRowContext) -> Element<'a, Message>,
 ) -> Element<'a, Message> {
@@ -190,7 +195,11 @@ fn list_body<'a, T, Message: Clone + 'a>(
         let mut ctx = chrome.context(sl, config, item_index, |sl| {
             sl.viewport_offset == item_index
         });
-        ctx.group = layout.group_of(item_index);
+        // The rows of an open parent are rows like any other: a click on the
+        // parent puts the cursor on it, not on the first of them.
+        ctx.group = layout
+            .group_of(item_index)
+            .filter(|group| layout.groups()[*group].lead.is_none());
         // Smaller rows, the same type: the list reads as one.
         ctx.metrics = RowChrome::new(config, metrics.letters).metrics;
         let flash = ctx.is_center.then_some(sl.flash_center_at).flatten();
@@ -214,7 +223,14 @@ fn list_body<'a, T, Message: Clone + 'a>(
                 let head = album_header(group, &layout.groups()[group], chrome);
                 (head, None, false)
             }
-            ListRow::Disc { disc, .. } => (disc_line(disc), None, false),
+            ListRow::Disc { disc, item } => {
+                let group = layout.group_of(item).map(|group| &layout.groups()[group]);
+                let opened = group.is_some_and(|group| group.lead.is_some());
+                let line = open_disc
+                    .filter(|_| opened)
+                    .map_or_else(|| disc_line(disc), |line| line(disc));
+                (line, None, false)
+            }
             ListRow::Missing(item) => {
                 let mut ctx = chrome.context(sl, config, item, |sl| sl.viewport_offset == item);
                 ctx.metrics = RowChrome::new(config, metrics.letters).metrics;

@@ -12,6 +12,7 @@ pub(crate) mod genres;
 pub(crate) mod harbour;
 pub(crate) mod header_row;
 pub(crate) mod library_cells;
+pub(crate) mod library_list;
 pub(crate) mod library_row;
 pub(crate) mod line_columns;
 pub(crate) mod list_menu;

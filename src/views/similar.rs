@@ -265,7 +265,7 @@ impl SimilarPage {
             }),
             // Shuffle Play is left out of this menu (Replace Queue with All
             // Found plays the list), and Remove from Playlist is a playlist
-            // track's; the rest are the shared entries.
+            // track's, and no song opens; the rest are the shared entries.
             Entry::ShufflePlay
             | Entry::InstantMix
             | Entry::AddToQueue
@@ -277,6 +277,7 @@ impl SimilarPage {
             | Entry::FindSimilar
             | Entry::TopSongs
             | Entry::SimilarArtists
+            | Entry::Unfold { .. }
             | Entry::RemoveFromPlaylist => {
                 let targets = self.common.menu_targets(clicked_idx, entry);
                 let Some(song) = songs.get(clicked_idx) else {

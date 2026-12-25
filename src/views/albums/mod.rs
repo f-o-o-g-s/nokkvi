@@ -32,6 +32,7 @@ use crate::{
     widgets::{SlotListPageState, view_header::SortMode},
 };
 
+mod list;
 mod update;
 mod view;
 
@@ -72,10 +73,11 @@ super::define_view_columns! {
 
 /// View data passed from root (read-only, borrows from app state to avoid allocations)
 pub struct AlbumsViewData<'a> {
-    /// The columns its rows and the rows under them show now as a list, `None`
-    /// while the view is in slots (`Nokkvi::list_ticks`).
-    #[expect(dead_code, reason = "read once the view draws its rows as a list")]
+    /// The columns its rows show now as a list, `None` while the view is in
+    /// slots (`Nokkvi::list_ticks`).
     pub(crate) columns: Option<super::library_row::RowTicks>,
+    /// Those of the songs under an open album (`Nokkvi::child_song_ticks`).
+    pub(crate) song_columns: super::library_row::RowTicks,
     pub albums: &'a [AlbumUIViewData],
     pub album_art: &'a HashMap<String, image::Handle>,
     /// Blurred stand-ins for covers on their way (`ArtworkState::placeholders`).

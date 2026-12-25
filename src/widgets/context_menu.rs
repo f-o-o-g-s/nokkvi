@@ -36,6 +36,13 @@ use crate::{
 // Shared Library Context Menu Entry
 // ============================================================================
 
+/// What the rows under a row that opens are, as its menu names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowHolds {
+    Songs,
+    Albums,
+}
+
 /// Context menu entries shared across all library views (albums, songs, artists, genres, playlists).
 /// Queue view has its own `QueueContextEntry` with queue-specific actions.
 #[derive(Debug, Clone, Copy)]
@@ -59,6 +66,12 @@ pub enum LibraryContextEntry {
     TopSongs,
     /// Open the Similar Artists modal for the row's artist (ListenBrainz).
     SimilarArtists,
+    /// Show the rows under this one, or hide them while it is `open`: what
+    /// Shift+Enter does. In lists only ([`with_unfold`]).
+    Unfold {
+        holds: RowHolds,
+        open: bool,
+    },
     /// Remove this track (by playlist position) from its parent playlist.
     /// Emitted only on child rows under a NON-smart playlist parent — the
     /// server rejects track mutations on smart playlists.
@@ -86,6 +99,7 @@ impl LibraryContextEntry {
             | Self::FindSimilar
             | Self::TopSongs
             | Self::SimilarArtists
+            | Self::Unfold { .. }
             | Self::RemoveFromPlaylist
             // The Similar tab's whole-list entries take every result.
             | Self::ReplaceQueueWithAllFound
@@ -152,6 +166,30 @@ pub(crate) fn library_entries_with_folder() -> Vec<LibraryContextEntry> {
             LibraryContextEntry::ShowInFolder,
         ],
     ])
+}
+
+/// `entries`, the menu of a row that opens, with the one that shows or hides
+/// the rows it `holds`: the first of those that open something. For a list,
+/// where the count that opens a slot can have left a narrow row.
+pub(crate) fn with_unfold(
+    entries: &[LibraryContextEntry],
+    holds: RowHolds,
+    open: bool,
+) -> Vec<LibraryContextEntry> {
+    let unfold = LibraryContextEntry::Unfold { holds, open };
+    let mut groups: Vec<Vec<LibraryContextEntry>> = entries
+        .split(|entry| matches!(entry, LibraryContextEntry::Separator))
+        .map(<[_]>::to_vec)
+        .collect();
+    let panels = groups
+        .iter_mut()
+        .find(|group| matches!(group.first(), Some(LibraryContextEntry::FindSimilar)));
+    match panels {
+        Some(panels) => panels.insert(0, unfold),
+        None => groups.push(vec![unfold]),
+    }
+    let groups: Vec<_> = groups.iter().map(Vec::as_slice).collect();
+    library_groups(&groups)
 }
 
 /// Opens a panel about a song: songs like it, its artist's top songs and
@@ -283,6 +321,20 @@ pub(crate) fn library_entry_view<'a, Message: Clone + 'a>(
             Some("assets/icons/radar.svg"),
             "Find Similar",
             on_action(LibraryContextEntry::FindSimilar),
+        ),
+        LibraryContextEntry::Unfold { holds, open } => menu_button(
+            Some(if open {
+                "assets/icons/chevron-up.svg"
+            } else {
+                "assets/icons/chevron-down.svg"
+            }),
+            match (holds, open) {
+                (RowHolds::Songs, false) => "Show Songs",
+                (RowHolds::Songs, true) => "Hide Songs",
+                (RowHolds::Albums, false) => "Show Albums",
+                (RowHolds::Albums, true) => "Hide Albums",
+            },
+            on_action(entry),
         ),
         LibraryContextEntry::RemoveFromPlaylist => menu_button(
             Some("assets/icons/list-minus.svg"),
@@ -1269,6 +1321,17 @@ where
         self.base.layout(&mut tree.children[0], renderer, limits);
 
         tree.size = tree.children[0].size;
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut widget::Tree,
+        layout: Layout,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        (self.base).operate(&mut tree.children[0], layout, viewport, renderer, operation);
     }
 
     fn draw(

@@ -190,9 +190,13 @@ pub(crate) fn list_child_song_row<'a, M: Clone + 'static, F: Fn(usize) -> M + Cl
 pub(crate) enum BesideAlbum<M> {
     /// Its year: the parent is its artist.
     Year,
-    /// Its artist, and what a click there does: under a genre, or an album its
-    /// open artist only appears on.
+    /// Its artist, and what a click there does: under a genre, while Albums'
+    /// list has the Artist column.
+    #[allow(dead_code, reason = "Genres' list says it, which comes next")]
     Artist(Option<M>),
+    /// Its artist whatever the columns: the open one only appears on it, and
+    /// nothing else says whose it is.
+    Guest(Option<M>),
 }
 
 /// An album under an open artist or genre, in a list ([`list_child_album_row`]).
@@ -222,6 +226,7 @@ pub(crate) fn list_child_album_row<'a, M: Clone + 'static, F: Fn(usize) -> M + C
         BesideAlbum::Artist(page) => ticks
             .artist
             .then(|| NameLink::to(album.artist.clone(), page)),
+        BesideAlbum::Guest(page) => Some(NameLink::to(album.artist.clone(), page)),
         // Once in a row is enough.
         BesideAlbum::Year if columns.shows(LibraryCell::Year) => None,
         BesideAlbum::Year => album.year.map(|year| NameLink::plain(year.to_string())),
