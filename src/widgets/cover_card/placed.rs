@@ -18,6 +18,11 @@ use iced::{
 /// Parts laid out in fixed boxes inside `size`. Where two overlap, the later
 /// one is on top and takes the pointer, as in a `Stack`; every part sees every
 /// event, as in a `Row`, and none draws a layer of its own.
+///
+/// A part whose box has no width is [`away`]: this card has no room for it. It
+/// is not drawn and the pointer is nowhere for it, but it stays in the tree
+/// and hears the events, so a slider held as the card lost it still ends its
+/// drag.
 pub(super) struct Placed<'a, Message> {
     size: Size,
     boxes: Vec<Rectangle>,
@@ -32,6 +37,11 @@ impl<'a, Message> Placed<'a, Message> {
         let (boxes, parts) = parts.into_iter().unzip();
         Self { size, boxes, parts }
     }
+}
+
+/// Whether the card has no room for the part that stands in `at`.
+fn away(at: &Rectangle) -> bool {
+    at.width <= 0.0
 }
 
 impl<Message> iced::advanced::widget::Meta for Placed<'_, Message> {}
@@ -55,7 +65,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Placed<'_, Message> {
             .zip(&self.boxes)
             .zip(&mut tree.children)
         {
-            let room = layout::Limits::new(Size::ZERO, at.size());
+            // Laid out all the same, or a slider would measure itself against
+            // nothing.
+            let most = if away(at) { self.size } else { at.size() };
+            let room = layout::Limits::new(Size::ZERO, most);
             part.layout(tree, renderer, &room);
             tree.translation = Vector::new(at.x, at.y);
         }
@@ -92,12 +105,18 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Placed<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        for (part, (layout, tree)) in self
+        for ((part, at), (layout, tree)) in self
             .parts
             .iter_mut()
+            .zip(&self.boxes)
             .zip(layout.iter_mut(&mut tree.children))
             .rev()
         {
+            if away(at) {
+                let nowhere = mouse::Cursor::Unavailable;
+                part.update(tree, event, layout, nowhere, renderer, shell, viewport);
+                continue;
+            }
             part.update(tree, event, layout, cursor, renderer, shell, viewport);
             if !cursor.is_levitating()
                 && part.mouse_interaction(tree, layout, cursor, viewport, renderer)
@@ -118,9 +137,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Placed<'_, Message> {
     ) -> mouse::Interaction {
         self.parts
             .iter()
+            .zip(&self.boxes)
             .zip(layout.iter(&tree.children))
             .rev()
-            .map(|(part, (layout, tree))| {
+            .filter(|((_, at), _)| !away(at))
+            .map(|((part, _), (layout, tree))| {
                 part.mouse_interaction(tree, layout, cursor, viewport, renderer)
             })
             .find(|&interaction| interaction != mouse::Interaction::None)
@@ -137,8 +158,13 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Placed<'_, Message> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        for (part, (layout, tree)) in self.parts.iter().zip(layout.iter(&tree.children)) {
-            if layout.bounds().intersects(viewport) {
+        for ((part, at), (layout, tree)) in self
+            .parts
+            .iter()
+            .zip(&self.boxes)
+            .zip(layout.iter(&tree.children))
+        {
+            if !away(at) && layout.bounds().intersects(viewport) {
                 part.draw(tree, renderer, theme, style, layout, cursor, viewport);
             }
         }

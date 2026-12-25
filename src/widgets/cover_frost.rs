@@ -24,6 +24,10 @@ pub enum CardShape {
     /// The same in three columns: a card 1140 px wide or more, as low as a
     /// docked one.
     Strip,
+    /// A card half as low, a low window's, with a small cover to match.
+    Low,
+    /// ... and that one in three columns.
+    LowStrip,
     /// The same on a card in a pane about as tall as it is wide
     /// ([`CardShape::beside_in`]).
     Square,
@@ -43,6 +47,10 @@ impl CardShape {
             // blur comes out as wide as it is high. A longer picture kept the
             // cover's edges as blocks, `Wide`'s own drew them as streaks.
             Self::Strip => (424, 44),
+            // 72 px high: as wide a picture as the taller card's, about half
+            // as high, or the blur came out as flat streaks.
+            Self::Low => (308, 36),
+            Self::LowStrip => (424, 24),
             Self::Square => (240, 240),
             Self::Tall => (172, 308),
         }
@@ -71,6 +79,8 @@ impl CardShape {
     const fn tile_side(self) -> u32 {
         match self {
             Self::Wide | Self::Strip | Self::Square => 280,
+            // 60 px of the card.
+            Self::Low | Self::LowStrip => 140,
             Self::Tall => 720,
         }
     }
@@ -296,9 +306,11 @@ mod tests {
 
     const LIGHT: Color = Color::from_rgb(0.92, 0.94, 0.93);
     const DARK: Color = Color::from_rgb(0.12, 0.13, 0.14);
-    const SHAPES: [CardShape; 4] = [
+    const SHAPES: [CardShape; 6] = [
         CardShape::Wide,
         CardShape::Strip,
+        CardShape::Low,
+        CardShape::LowStrip,
         CardShape::Square,
         CardShape::Tall,
     ];

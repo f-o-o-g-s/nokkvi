@@ -143,7 +143,8 @@ pub(crate) enum CardSite {
     /// A Now Playing Card pane's own panel: the card inside the pane's
     /// margin, in window coordinates ([`Nokkvi::card_pane_rect`]).
     Pane(Rectangle),
-    /// Docked in the player bar's place ([`PlayerDock::Card`]): the card
+    /// Docked in the player bar's place ([`PlayerDock::Card`], or
+    /// [`PlayerDock::ShortCard`] in a low window): the card
     /// inside its band, in window coordinates
     /// ([`Nokkvi::docked_card_rect`]).
     Dock(Rectangle),
@@ -182,7 +183,7 @@ pub(crate) const CARD_MIN_COVER_WIDTH: f32 = 260.0;
 pub(crate) const CARD_BAND_MIN_WIDTH: f32 =
     crate::widgets::cover_card::PANE_MIN_CARD.width + 2.0 * crate::widgets::cover_card::PANE_MARGIN;
 
-/// Whether a window has the height for the docked card
+/// Which Now Playing card a window has the height for
 /// ([`Nokkvi::player_form`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PlayerForm {
@@ -226,30 +227,41 @@ impl Nokkvi {
     /// The card, where the layout has a Now Playing Card pane (behind a tab
     /// too), whatever the Player Bar Style: what a pane shows is what the
     /// player looks like, so it looks the same where the pane is not drawn.
-    /// The bar stands in for it in a window too short ([`Self::player_form`])
-    /// or too narrow for it.
+    /// In a low window it is the short card ([`Self::player_form`]), which
+    /// takes no more height than the bar; the bar stands in for it only in a
+    /// window too narrow for any card.
     pub(crate) fn docked_face(&self) -> PlayerFace {
         if !self.layout.holds_card() || self.dock_width() < CARD_BAND_MIN_WIDTH {
             return PlayerFace::Bar;
         }
         match self.player_form() {
             PlayerForm::Tall => PlayerFace::Card,
-            PlayerForm::Short => PlayerFace::Bar,
+            PlayerForm::Short => PlayerFace::ShortCard,
         }
     }
 
-    /// Whether the window has the height for the docked card, by its size
+    /// Whether the window has the height for the tall card, by its size
     /// and what the user set up: the tallest top chrome the settings give, a
     /// Settings page of use and the card's band, and the panes' least height
-    /// beside that band. Heights only: a window made wider never turns the
-    /// player tall, and no view has another form than the next.
+    /// with that card docked or in its pane. Heights only: a window made wider
+    /// never turns the player tall, and no view has another form than the
+    /// next.
     fn player_form(&self) -> PlayerForm {
         let band = crate::widgets::cover_card::DOCK_BAND;
         let page = self.window.height - tallest_top_chrome() - band;
-        if page >= crate::views::settings::LEAST_PAGE_HEIGHT && self.panes_fit_height_beside(band) {
+        if page >= crate::views::settings::LEAST_PAGE_HEIGHT && self.panes_fit_a_tall_card() {
             PlayerForm::Tall
         } else {
             PlayerForm::Short
+        }
+    }
+
+    /// The least height of a Now Playing Card pane's card: the docked one's,
+    /// so a pane as low as it goes has the card Settings has.
+    pub(crate) fn card_least_height(&self) -> f32 {
+        match self.player_form() {
+            PlayerForm::Tall => crate::widgets::cover_card::PANE_MIN_CARD.height,
+            PlayerForm::Short => crate::widgets::cover_card::SHORT_CARD,
         }
     }
 
@@ -277,6 +289,7 @@ impl Nokkvi {
         match self.docked_face() {
             PlayerFace::Bar => PlayerDock::Bar,
             PlayerFace::Card => PlayerDock::Card,
+            PlayerFace::ShortCard => PlayerDock::ShortCard,
         }
     }
 
@@ -570,8 +583,9 @@ impl Nokkvi {
     /// dock takes there. `None` while the player there is the bar, is
     /// lifted, or has a pane of its own.
     fn docked_card_rect(&self) -> Option<Rectangle> {
-        if self.player_dock() != PlayerDock::Card {
-            return None;
+        match self.player_dock() {
+            PlayerDock::Card | PlayerDock::ShortCard => {}
+            PlayerDock::Bar | PlayerDock::Lifted => return None,
         }
         match self.chrome_place(Chrome::PlayerBar) {
             ChromePlace::Window(edge) | ChromePlace::Pane(_, edge) => Some(

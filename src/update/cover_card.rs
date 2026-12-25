@@ -242,7 +242,7 @@ impl Nokkvi {
     }
 
     /// The shape of the card: tall where its pane stacks it, a strip where it
-    /// draws its three columns
+    /// draws its three columns, lower ones for a short card
     /// ([`in_pane`](crate::widgets::cover_card::in_pane)), square where the
     /// card in its pane (inside the pane's margin: the ground is squeezed to
     /// the card) is about as tall as wide ([`CardShape::beside_in`]), else
@@ -252,6 +252,8 @@ impl Nokkvi {
             Some(CardRoom::Pane { size, form }) => match form {
                 PaneForm::Stacked => CardShape::Tall,
                 PaneForm::Wide => CardShape::Strip,
+                PaneForm::Short(_) => CardShape::Low,
+                PaneForm::ShortWide => CardShape::LowStrip,
                 PaneForm::Beside => CardShape::beside_in(size),
             },
             Some(CardRoom::Cover(_)) | None => CardShape::Wide,

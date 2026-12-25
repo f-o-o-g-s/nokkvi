@@ -28,7 +28,7 @@ use crate::{
         layout::ChromePlace,
     },
     widgets::{
-        cover_card::{DOCK_BAND, PANE_MARGIN, PANE_MIN_CARD},
+        cover_card::{DOCK_BAND, PANE_MARGIN, PANE_MIN_CARD, SHORT_CARD, SHORT_DOCK_BAND},
         player_bar::{player_bar_height, player_bar_reserve},
     },
 };
@@ -126,6 +126,25 @@ fn assert_docked(app: &Nokkvi, on: &str) {
     );
     // What rides on the player stands on the band, clear of the card.
     assert_eq!(app.bottom_chrome_reserve(), 139.0, "{on}");
+}
+
+/// The short card is docked along the whole of the window's bottom edge, in
+/// its own band.
+fn assert_short(app: &Nokkvi, on: &str) {
+    let window = app.window.height;
+    let bar = app.chrome_rect(Chrome::PlayerBar);
+    assert_eq!(app.layout.player_dock, PlayerDock::ShortCard, "{on}");
+    assert_eq!(theme::player_dock(), PlayerDock::ShortCard, "{on}");
+    assert_eq!(player_bar_reserve(), 79.0, "{on}");
+    assert_eq!(app.window_chrome_height(ChromeEdge::Bottom), 79.0, "{on}");
+    assert_eq!((bar.y, bar.height), (window - 79.0, 79.0), "{on}");
+    // Beside a sidebar it starts where that ends.
+    assert_eq!(bar.x + bar.width, app.window.width, "{on}");
+    let Some(CardSite::Dock(card)) = app.card_site() else {
+        panic!("{on}: {:?}", app.card_site());
+    };
+    assert_eq!((card.y, card.height), (window - 75.0, 72.0), "{on}");
+    assert_eq!(app.bottom_chrome_reserve(), 79.0, "{on}");
 }
 
 /// The bar is docked, in its own height.
@@ -285,15 +304,20 @@ fn a_card_on_any_dock_is_measured_the_same_from_everywhere() {
             sized(&mut app, 1280.0, height);
             let fits = app.layout_fits();
             let face = app.docked_face();
-            if face == PlayerFace::Card {
+            let (band, height_of) = match face {
+                PlayerFace::Card => (DOCK_BAND, PANE_MIN_CARD.height),
+                PlayerFace::ShortCard => (SHORT_DOCK_BAND, SHORT_CARD),
+                PlayerFace::Bar => panic!("{dock:?} at {height}: the bar"),
+            };
+            {
                 let bar = app.chrome_rect(Chrome::PlayerBar);
                 let Some(CardSite::Dock(card)) = app.card_site() else {
                     panic!("{dock:?} at {height}: {:?}", app.card_site());
                 };
-                assert_eq!(bar.height, DOCK_BAND, "{dock:?}");
+                assert_eq!(bar.height, band, "{dock:?}");
                 let above = card.y - bar.y;
                 assert_eq!(above, if gap_above { 4.0 } else { 3.0 }, "{dock:?}");
-                assert_eq!(card.height, PANE_MIN_CARD.height, "{dock:?}");
+                assert_eq!(card.height, height_of, "{dock:?}");
             }
             go(&mut app, View::Settings);
             assert_eq!(app.layout_fits(), fits, "{dock:?} at {height}");
@@ -302,10 +326,10 @@ fn a_card_on_any_dock_is_measured_the_same_from_everywhere() {
     }
 }
 
-/// The height the card is first docked at in a window `width` wide.
+/// The height the tall card is first docked at in a window `width` wide.
 fn limit(app: &mut Nokkvi, width: f32) -> f32 {
     let mut limit = None;
-    let mut was = PlayerFace::Bar;
+    let mut was = PlayerFace::ShortCard;
     let heights = (300..500).step_by(20).chain(500..800);
     for height in heights.chain((800..2000).step_by(10)) {
         app.window.width = width;
@@ -321,11 +345,11 @@ fn limit(app: &mut Nokkvi, width: f32) -> f32 {
     limit.expect("tall enough at last")
 }
 
-/// A window too short for the card has the bar in its place. The limit leaves
+/// A window too low for the tall card has the short one. The limit leaves
 /// Settings three rows, it is one height whatever the view and the width, and
 /// a wider window never crosses it.
 #[test]
-fn a_short_window_keeps_the_bar() {
+fn a_low_window_docks_the_short_card() {
     let _guard = Look::shipped();
     for nav in [NavLayout::Top, NavLayout::Side, NavLayout::None] {
         theme::set_nav_layout(nav);
@@ -349,8 +373,139 @@ fn a_short_window_keeps_the_bar() {
             // A top bar that shares a list's line stands taller there.
             assert!(rows < 264.0 + 7.0, "{nav:?} {strip:?}: {rows} px of rows");
             sized(&mut app, 1280.0, height - 1.0);
-            assert_bar(&app, "a pixel under it");
+            assert_short(&app, "a pixel under it");
+            // The bar comes back for no height: the card is as low as it.
+            sized(&mut app, 1280.0, 240.0);
+            assert_short(&app, "as low as a window gets");
         }
+    }
+}
+
+/// The height of the card in its pane.
+fn pane_card(app: &Nokkvi) -> f32 {
+    let Some(CardSite::Pane(card)) = app.card_site() else {
+        panic!("{:?}", app.card_site());
+    };
+    card.height
+}
+
+/// A card pane as low as it goes takes the dock's form, so the player is one
+/// size in the list and in Settings on both sides of the limit. Nothing is
+/// written: a taller window has the tall card back.
+#[test]
+fn a_card_pane_at_its_least_follows_the_docks_form() {
+    let _guard = Look::shipped();
+    for (spec, width) in [
+        (SHIPPED_LAYOUT, 1280.0),
+        ("col(-24px, main, now-playing-card, line)", 564.0),
+        // Dragged down to the least of the tall card, by pixels and by share.
+        ("col(-135px, main, now-playing-card, line)", 564.0),
+        ("col(90, main, now-playing-card, line)", 564.0),
+        (
+            "col(-24px, main, tabs(*now-playing-card, track-info), line)",
+            564.0,
+        ),
+    ] {
+        let mut app = at_home(View::Albums, spec);
+        let limit = limit(&mut app, width);
+        let saved = app.layout.layout().to_spec();
+        for (height, card) in [(limit, 132.0), (limit - 1.0, 72.0), (limit, 132.0)] {
+            go(&mut app, View::Albums);
+            sized(&mut app, width, height);
+            assert!(app.layout_active(), "{spec} at {height}");
+            assert_eq!(pane_card(&app), card, "{spec} at {height}");
+            let rides = app.bottom_chrome_reserve();
+            go(&mut app, View::Settings);
+            let Some(CardSite::Dock(docked)) = app.card_site() else {
+                panic!("{spec} at {height}: {:?}", app.card_site());
+            };
+            assert_eq!(docked.height, card, "{spec} at {height}, in Settings");
+            // Under the pane's own tabs the card keeps its margin, a pixel
+            // less than the gap.
+            let moved = app.bottom_chrome_reserve() - rides;
+            let least = if spec.contains("tabs") { -1.0 } else { 0.0 };
+            assert!(
+                (least..=0.0).contains(&moved.min(-moved)),
+                "{spec}: {moved}"
+            );
+        }
+        assert_eq!(app.layout.layout().to_spec(), saved, "{spec}");
+    }
+}
+
+/// A card pane the user made taller keeps its height in a low window, and the
+/// tall card with it.
+#[test]
+fn a_card_pane_made_taller_keeps_its_height() {
+    let _guard = Look::shipped();
+    for (spec, card) in [
+        ("col(-136px, main, now-playing-card, line)", 133.0),
+        ("col(-200px, main, now-playing-card, line)", 197.0),
+        ("col(200px, now-playing-card, main, line)", 197.0),
+    ] {
+        let mut app = at_home(View::Albums, spec);
+        for height in [900.0, 560.0, 420.0] {
+            sized(&mut app, 564.0, height);
+            assert_eq!(pane_card(&app), card, "{spec} at {height}");
+        }
+    }
+    let mut app = at_home(View::Albums, "col(70, main, now-playing-card, line)");
+    sized(&mut app, 564.0, 560.0);
+    assert!(pane_card(&app) > 132.0, "a share of the window");
+}
+
+/// The divider over the card's pane in a low window: the card is short until
+/// it is pulled up past the tall card's least, and tall from there.
+#[test]
+fn a_divider_pulled_up_in_a_low_window_goes_from_short_to_tall() {
+    let _guard = Look::shipped();
+    let mut app = at_home(View::Albums, "col(-24px, main, now-playing-card, line)");
+    sized(&mut app, 564.0, 500.0);
+    assert_eq!(pane_card(&app), 72.0);
+    let split = *app
+        .layout
+        .grid
+        .layout()
+        .split_regions(4.0, 0.0, app.layout_grid_size())
+        .keys()
+        .next()
+        .expect("one divider");
+    let grid = app.layout_grid_size().height;
+    let mut was = 72.0;
+    for pane in 60..260_u16 {
+        let ratio = (grid - f32::from(pane) - 2.0) / grid;
+        let event = iced::widget::pane_grid::ResizeEvent { split, ratio };
+        let _ = app.handle_layout(LayoutMessage::Resized(event));
+        let card = pane_card(&app);
+        assert!(card == 72.0 || card > 132.0, "{pane}: {card}");
+        assert!(card >= was, "{pane}: {was} to {card}");
+        was = card;
+    }
+    assert!(was > 200.0, "{was}");
+}
+
+/// The panes never go as the window grows: the tall card comes only where
+/// they still fit beside it.
+#[test]
+fn a_taller_window_never_loses_the_panes_to_the_tall_card() {
+    let _guard = Look::shipped();
+    for spec in [
+        SHIPPED_LAYOUT,
+        COVERED,
+        "col(20, main, col(25, queue, col(33, songs, col(-24px, genres, now-playing-card))))",
+        "col(20, main, col(25, queue, col(33, songs, col(50, genres, tabs(*lyrics, now-playing-card)))))",
+        "row(50, col(-24px, main, now-playing-card), col(50, queue, col(50, lyrics, songs)))",
+    ] {
+        let mut app = at_home(View::Albums, spec);
+        let mut fitted = false;
+        for height in 240..1100 {
+            app.window.width = 1920.0;
+            app.window.height = height as f32;
+            let fits = app.layout_fits();
+            assert!(fits || !fitted, "{spec}: the panes went at {height}");
+            fitted = fits;
+        }
+        assert!(fitted, "{spec}");
     }
 }
 
@@ -420,17 +575,17 @@ fn a_pane_the_card_is_docked_on_is_as_wide_as_the_card() {
 }
 
 /// The docked card names the song itself: the bar's metadata strip is the
-/// bar's, and it is back with it under the limit.
+/// bar's, and neither form carries it.
 #[test]
-fn the_docked_card_carries_no_strip_and_the_bar_under_the_limit_does() {
+fn the_docked_card_carries_no_strip() {
     let _guard = Look::shipped();
     theme::set_track_info_display(TrackInfoDisplay::PlayerBar);
     let mut app = at_home(View::Settings, SHIPPED_LAYOUT);
     assert_docked(&app, "tall");
     assert_eq!(theme::player_bar_strip_edge(), None);
     sized(&mut app, 1280.0, 500.0);
-    assert_bar(&app, "short");
-    assert!(theme::player_bar_strip_edge().is_some());
+    assert_short(&app, "short");
+    assert_eq!(theme::player_bar_strip_edge(), None);
 }
 
 /// Beside the Queue's artwork column the card is docked over the list alone,
@@ -595,7 +750,7 @@ fn the_cursors_row_stays_in_view_as_the_card_docks() {
     app.library.queue_songs = songs.into();
     let height = limit(&mut app, 1000.0);
     sized(&mut app, 1000.0, height - 1.0);
-    assert_bar(&app, "under the limit");
+    assert_short(&app, "under the limit");
 
     let row = lowest_row_on_show(&mut app);
     sized(&mut app, 1000.0, height);

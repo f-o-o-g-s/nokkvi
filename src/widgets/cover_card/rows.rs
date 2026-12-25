@@ -210,8 +210,10 @@ pub(super) fn modes_menu(
     let narrow = data.room.narrow();
     let open = bar.player_modes_open;
     // At a small icon's size the dots are 1.5 px, faint among the keys and the
-    // skips of the wide card, which has the room for larger ones.
-    let dots = if data.room.wide() { 20.0 } else { SMALL_ICON };
+    // skips of the wide card, which has the room for larger ones, as has the
+    // short one, whose only way to the modes this is.
+    let larger = data.room.wide() || data.room.short().is_some();
+    let dots = if larger { 20.0 } else { SMALL_ICON };
     let trigger = PlayerModesMenu::new(
         card_mode_rows(bar, data.mode_keys, narrow),
         |open| PlayerBarMessage::SetOpenMenu(open.then_some(OpenMenu::PlayerModes)),
@@ -298,8 +300,9 @@ pub(super) fn song(
 ) -> Element<'static, PlayerBarMessage> {
     let bar = data.bar;
     let (title, subtitle) = song_lines(bar, data.room.compact());
-    // The wide card's title stands alone on the middle where nothing plays.
-    let no_second_line = subtitle.is_empty() && data.room.wide();
+    // Alone where nothing plays, the title stands on the middle of the wide
+    // card, and of the short one's line beside the transport.
+    let no_second_line = subtitle.is_empty() && (data.room.wide() || data.room.short().is_some());
     let name_inset = small_keys.map_or(0.0, |keys| keys.artist_inset);
     let lines = column![
         widgets::marquee_text::marquee_text(title)

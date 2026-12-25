@@ -295,6 +295,9 @@ pub(crate) enum PlayerFace {
     /// The Now Playing card, in a band of its own along the edge
     /// (`widgets::cover_card::DOCK_BAND`).
     Card,
+    /// The same in a window too low for that: the short card, in a band half
+    /// as high (`widgets::cover_card::SHORT_DOCK_BAND`).
+    ShortCard,
 }
 
 /// What the player does at its dock right now (`Nokkvi::player_dock`): its
@@ -305,6 +308,8 @@ pub(crate) enum PlayerDock {
     Bar,
     /// The Now Playing card is.
     Card,
+    /// The short one is.
+    ShortCard,
     /// Over the Cover lifted the player off its dock: it takes no room from
     /// the content area and is drawn over a cover, or floating over the
     /// window's bottom edge.
@@ -315,6 +320,7 @@ atomic_u8_enum! {
     PlayerDock {
         Bar,
         Card,
+        ShortCard,
         Lifted,
     } default Bar
 }
@@ -428,7 +434,7 @@ pub(crate) enum PlayerBarStripEdge {
 pub(crate) fn player_bar_strip_edge() -> Option<PlayerBarStripEdge> {
     match player_dock() {
         PlayerDock::Bar => docked_player_bar_strip_edge(),
-        PlayerDock::Card => None,
+        PlayerDock::Card | PlayerDock::ShortCard => None,
         PlayerDock::Lifted => lifted_strip_edge(),
     }
 }

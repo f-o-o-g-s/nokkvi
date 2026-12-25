@@ -147,7 +147,7 @@ fn the_cards_corners_follow_the_app_or_their_own_setting() {
 #[test]
 fn the_song_row_holds_both_its_lines() {
     let line = |size: f32| theme::UI_LINE_HEIGHT.to_absolute(iced::Pixels(size)).0;
-    for m in [Metrics::FULL, Metrics::compact()] {
+    for m in [Metrics::FULL, Metrics::COMPACT] {
         let lines = line(m.title) + SONG_LINES_GAP + line(SUBTITLE_SIZE);
         assert!(
             m.song_row >= lines,
@@ -298,10 +298,7 @@ fn a_card_in_a_pane_fills_it_and_grows_with_it() {
         (Some(Tile::beside(140.0)), Some(VOLUME_LENGTH))
     );
     assert_eq!(narrower.slider, None);
-    assert_eq!(
-        PANE_MIN_CARD.height,
-        Metrics::compact().height(TIGHT_PADDING)
-    );
+    assert_eq!(PANE_MIN_CARD.height, Metrics::COMPACT.height(TIGHT_PADDING));
     assert_eq!(
         PANE_MIN_CARD.width,
         card_size(square(260.0)).width,
@@ -397,7 +394,7 @@ fn a_card_pane_with_room_for_the_full_card_never_blinks_compact() {
                 body.columns.is_some() || body.padding == PADDING,
                 "{width} x {height}"
             );
-            assert_ne!(body.m, Metrics::compact(), "{width} x {height}");
+            assert_ne!(body.m, Metrics::COMPACT, "{width} x {height}");
             assert!(body.tile.is_some(), "{width} x {height}");
             assert!(body.slider.is_some(), "{width} x {height}");
         }
@@ -653,6 +650,258 @@ fn nothing_on_the_wide_card_overlaps() {
     }
 }
 
+/// The room of a card `width` wide in a low window, the app menu on it or not.
+fn short_room(width: f32, app_menu: bool) -> CardRoom {
+    in_pane_with(Size::new(width, SHORT_CARD), app_menu).0
+}
+
+/// Under the least tall card's height a pane has the short one, at any
+/// height there and at the size its text has on the tall card or larger; from
+/// that height on it never has.
+#[test]
+fn a_pane_lower_than_the_tall_card_has_the_short_one() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    assert_eq!(SHORT_CARD, 72.0);
+    assert_eq!(SHORT_DOCK_BAND, 79.0);
+    for width in (228..2600_u16).step_by(41) {
+        for height in 72..200_u16 {
+            let pane = Size::new(f32::from(width), f32::from(height));
+            let (room, scale) = in_pane_with(pane, false);
+            let CardRoom::Pane { size, form } = room else {
+                unreachable!("a pane")
+            };
+            let short = matches!(form, PaneForm::Short(_) | PaneForm::ShortWide);
+            assert_eq!(short, height < 132, "{pane:?}: {form:?}");
+            assert!(scale >= 1.0, "{pane:?}");
+            assert_eq!(
+                room.wide(),
+                short && width >= 1140 || form == PaneForm::Wide
+            );
+            let body = card_body(room);
+            let drawn = body.group_height() + 2.0 * body.inset;
+            assert!(size.height + 0.01 >= drawn, "{pane:?} is cut to {size:?}");
+        }
+    }
+}
+
+/// What the short card's line holds at each width it was drawn for, and how
+/// much title it leaves. By the width and the app menu alone.
+#[test]
+fn the_short_card_grows_a_part_at_a_time() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let line = |width: f32, app_menu| short_room(width, app_menu).short();
+    for (width, holds) in [
+        (228.0, ShortLine::Least),
+        (383.0, ShortLine::Least),
+        (384.0, ShortLine::Heart),
+        (404.0, ShortLine::Heart),
+        (405.0, ShortLine::Cover),
+        (589.0, ShortLine::Cover),
+        (590.0, ShortLine::Volume),
+        (689.0, ShortLine::Volume),
+        (690.0, ShortLine::Modes),
+        (1139.0, ShortLine::Modes),
+    ] {
+        assert_eq!(line(width, false), Some(holds), "{width}");
+    }
+    assert_eq!(line(1140.0, false), None, "three columns");
+    // The app menu takes its own width of every step, and none goes back.
+    let mut last = ShortLine::Least;
+    for width in 228..1236_u16 {
+        let holds = line(f32::from(width), true).expect("no columns yet");
+        assert!(holds >= last, "{width}: {last:?} to {holds:?}");
+        last = holds;
+    }
+    assert_eq!(last, ShortLine::Modes);
+    assert_eq!(line(1236.0, true), None);
+}
+
+/// Everything on the short card is inside it and touches nothing else, at
+/// every width, the app menu there or not.
+#[test]
+fn nothing_on_the_short_card_overlaps() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    for (dots, app_menu) in [(false, false), (true, false), (false, true), (true, true)] {
+        for width in 228..2600_u16 {
+            let width = f32::from(width);
+            let room = short_room(width, app_menu);
+            let body = card_body(room);
+            let line = room.short();
+            let extras = Extras {
+                keys: line.is_none(),
+                dots: dots || line.is_some(),
+                app_menu,
+            };
+            let holds = Holds {
+                stars: stars_fit(&body, extras, 0.0),
+                song: true,
+                extras,
+                small_keys: false,
+            };
+            let seats = Seats::new(&body, room.group_top(&body), holds, 0.0);
+            let cover = body.tile.map_or_else(Rectangle::default, |tile| {
+                assert_eq!(tile.side, 60.0, "{width}");
+                Rectangle::new(Point::new(width - 6.0 - tile.side, 6.0), square(tile.side))
+            });
+            let toggle = |right: bool| {
+                let end = seats.modes.x + seats.modes.width - SMALL_BUTTON;
+                Rectangle {
+                    x: if right { end } else { seats.modes.x },
+                    width: SMALL_BUTTON.min(seats.modes.width),
+                    ..seats.modes
+                }
+            };
+            let parts = [
+                ("song", seats.song),
+                ("stars", seats.stars),
+                ("heart", seats.heart),
+                ("app menu", seats.app_menu),
+                ("dots", seats.dots),
+                ("seek", seats.seek),
+                ("shuffle", toggle(false)),
+                ("repeat", toggle(true)),
+                ("transport", seats.transport),
+                ("volume", seats.volume),
+                ("keys", seats.key_row),
+                ("cover", cover),
+            ];
+            let card = Rectangle::with_size(Size::new(width, SHORT_CARD));
+            for (n, (name, at)) in parts.iter().enumerate() {
+                if at.width == 0.0 {
+                    continue;
+                }
+                let inside = card.intersection(at).unwrap_or_default();
+                assert!(
+                    (inside.width - at.width).abs() < 0.01
+                        && (inside.height - at.height).abs() < 0.01,
+                    "{name} at {width}: {at:?}"
+                );
+                for (other, beside) in &parts[n + 1..] {
+                    let shared = at.intersection(beside).filter(|_| beside.width > 0.0);
+                    assert!(
+                        shared.is_none_or(|shared| shared.width < 0.01 || shared.height < 0.01),
+                        "{name} and {other} at {width}: {at:?} {beside:?}"
+                    );
+                }
+            }
+            assert_eq!(seats.quality, Rectangle::default(), "in the tooltip only");
+        }
+    }
+}
+
+/// A station, or nothing to play, takes the heart and the stars off a short
+/// card and moves no control.
+#[test]
+fn no_song_moves_a_control_on_the_short_card() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    for width in [
+        228.0, 314.0, 384.0, 405.0, 502.0, 558.0, 590.0, 690.0, 890.0, 1140.0, 1844.0,
+    ] {
+        for app_menu in [false, true] {
+            let room = short_room(width, app_menu);
+            let body = card_body(room);
+            let extras = Extras {
+                keys: false,
+                dots: true,
+                app_menu,
+            };
+            let seats = |song| {
+                let holds = Holds {
+                    stars: stars_fit(&body, extras, 0.0),
+                    song,
+                    extras,
+                    small_keys: false,
+                };
+                Seats::new(&body, room.group_top(&body), holds, 0.0)
+            };
+            let (song, none) = (seats(true), seats(false));
+            assert_eq!(none.heart, Rectangle::default(), "{width}");
+            assert_eq!(
+                Seats {
+                    heart: song.heart,
+                    stars: song.stars,
+                    song: song.song,
+                    ..none
+                },
+                song,
+                "{width}"
+            );
+        }
+    }
+}
+
+/// From the wide card's step the short one stands in the same columns: the
+/// transport and the seek bar on the same x, keys of the same size, so a
+/// window dragged lower moves them up and never aside. Its stars come only
+/// beside a long title.
+#[test]
+fn the_short_wide_card_keeps_the_wide_ones_columns() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    for app_menu in [false, true] {
+        for width in (wide_step(app_menu) as u16..2600).step_by(13) {
+            let seats = |height| {
+                let (room, _) = in_pane_with(Size::new(f32::from(width), height), app_menu);
+                let body = card_body(room);
+                let extras = Extras {
+                    keys: true,
+                    dots: false,
+                    app_menu,
+                };
+                let holds = Holds {
+                    stars: stars_fit(&body, extras, 0.0),
+                    song: true,
+                    extras,
+                    small_keys: false,
+                };
+                (
+                    Seats::new(&body, room.group_top(&body), holds, 0.0),
+                    holds.stars,
+                )
+            };
+            let ((tall, _), (short, stars)) = (seats(132.0), seats(SHORT_CARD));
+            assert_eq!(
+                (tall.seek.x, tall.seek.width),
+                (short.seek.x, short.seek.width),
+                "{width}"
+            );
+            assert_eq!(tall.transport.center_x(), short.transport.center_x());
+            assert_eq!(tall.key_row.size(), short.key_row.size(), "{width}");
+            assert_eq!(short.song.center_y(), SHORT_CARD / 2.0);
+            assert_eq!(short.heart.center_y(), short.transport.center_y());
+            // The app menu stands in the right column.
+            assert_eq!(stars, width >= 1348, "{width}");
+        }
+    }
+}
+
+/// A short card's line has no room for a mode key, whatever Card Mode Keys
+/// says: its three dots are always there and list every mode, shuffle and
+/// repeat too until they have buttons. In columns the setting is back in force.
+#[test]
+fn the_short_cards_dots_list_every_mode() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    for keys in [
+        CoverCardKeys::All,
+        CoverCardKeys::OnlyActive,
+        CoverCardKeys::None,
+    ] {
+        for width in [228.0, 558.0, 690.0, 1100.0] {
+            let room = short_room(width, false);
+            assert_eq!(room.mode_keys(keys), CoverCardKeys::None, "{width}");
+            assert_eq!(room.narrow(), width < 690.0, "{width}");
+            for station in [false, true] {
+                assert!(has_modes_menu(room, keys, station), "{width} {keys:?}");
+            }
+        }
+        let wide = short_room(1274.0, false);
+        assert_eq!(wide.mode_keys(keys), keys);
+        assert_eq!(
+            has_modes_menu(wide, keys, false),
+            keys != CoverCardKeys::All
+        );
+    }
+}
+
 /// Over a cover the card never stacks, however tall that is.
 #[test]
 fn the_card_over_a_cover_never_stacks() {
@@ -682,7 +931,7 @@ fn the_card_fits_wherever_its_compact_rows_do() {
     // A strip of a cover: the compact rows, the small cover as tall.
     let strip = card_body(CardRoom::Cover(Size::new(1587.0, 160.0)));
     assert_eq!(strip.tile, Some(Tile::beside(108.0)));
-    assert_eq!(strip.m, Metrics::compact());
+    assert_eq!(strip.m, Metrics::COMPACT);
 }
 
 /// The slide moves the resting card by its height and gutter, down from
@@ -801,7 +1050,7 @@ fn the_stars_never_blink_as_a_cover_widens() {
 /// tall as the small cover, for 50 px of the rows; one for 22.
 #[test]
 fn the_mode_keys_stand_two_columns_wide_beside_the_small_cover() {
-    let body = card_body(super::in_pane(Size::new(574.0, 128.0)).0);
+    let body = card_body(super::in_pane(Size::new(574.0, 132.0)).0);
     assert_eq!(key_spot(&body, ALL_KEYS), KeySpot::Beside);
     let key = key_size(body.m);
     assert_eq!(key, Size::new(24.0, 24.0));
@@ -986,7 +1235,7 @@ mod on_screen {
         mouse, touch, window,
     };
 
-    use super::{super::*, NO_KEYS, TINTED};
+    use super::{super::*, ALL_KEYS, NO_KEYS, TINTED, short_room};
     use crate::widgets::{
         player_bar::{card_mode_keys, mode_descriptor_tests::sample_data},
         pointer_gate::PointerGate,
@@ -1346,6 +1595,7 @@ mod on_screen {
             grown(super::super::in_pane(Size::new(420.0, 620.0)).0),
             "a stacked one"
         );
+        assert_eq!(tall, grown(short_room(1844.0, false)), "a short one");
     }
 
     /// A drag of the volume outlives a pane that stacks the card under it,
@@ -1381,6 +1631,9 @@ mod on_screen {
         let wide = Size::new(600.0, 172.0 + 2.0 * PANE_MARGIN);
         let all = CoverCardKeys::All;
         let columns = Size::new(1280.0, 132.0 + 2.0 * PANE_MARGIN);
+        // The same two in a window dragged under the limit, and back.
+        let short = Size::new(600.0, SHORT_CARD + 2.0 * PANE_MARGIN);
+        let short_columns = Size::new(1280.0, SHORT_CARD + 2.0 * PANE_MARGIN);
         for (from, pane, surface, keys) in [
             (wide, Size::new(420.0, 420.0), frosted, NO_KEYS),
             (wide, wide, TINTED, NO_KEYS),
@@ -1389,6 +1642,11 @@ mod on_screen {
             (wide, columns, frosted, NO_KEYS),
             (wide, columns, frosted, all),
             (columns, wide, frosted, NO_KEYS),
+            (wide, short, frosted, NO_KEYS),
+            (short, wide, frosted, NO_KEYS),
+            (short, Size::new(320.0, short.height), frosted, NO_KEYS),
+            (columns, short_columns, frosted, all),
+            (short_columns, columns, frosted, all),
         ] {
             let (mut before, room) = card(from, frosted, NO_KEYS);
             let mut tree = Tree::new(&before);
@@ -1397,7 +1655,17 @@ mod on_screen {
             let limits = layout::Limits::new(Size::ZERO, size);
             before.layout(&mut tree, &renderer, &limits);
             let Body { m, padding, .. } = card_body(room);
-            let on_slider = if room.wide() {
+            let on_slider = if from == short || from == short_columns {
+                let holds = Holds {
+                    stars: false,
+                    song: true,
+                    extras: ALL_KEYS,
+                    small_keys: false,
+                };
+                let body = card_body(room);
+                let seat = Seats::new(&body, room.group_top(&body), holds, 0.0).volume;
+                Point::new(seat.x + seat.width - 20.0, seat.center_y())
+            } else if room.wide() {
                 Point::new(size.width - 136.0 - 55.0, 94.0)
             } else {
                 Point::new(
@@ -1739,7 +2007,7 @@ mod on_screen {
     /// tall pane, a narrow cover, the least pane, a stacked one and a wide one.
     fn key_rooms() -> [CardRoom; 7] {
         [
-            super::super::in_pane(Size::new(574.0, 128.0)).0,
+            super::super::in_pane(Size::new(574.0, 132.0)).0,
             CardRoom::Cover(Size::new(712.0, 712.0)),
             super::super::in_pane(Size::new(600.0, 300.0)).0,
             CardRoom::Cover(Size::new(420.0, 420.0)),

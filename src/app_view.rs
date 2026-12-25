@@ -742,7 +742,9 @@ impl Nokkvi {
         let side = horizontal_artwork_side_width(&layout, pane_width, self.window.height);
         let list = (pane_width - side).max(0.0);
         let least = match crate::theme::player_dock() {
-            PlayerDock::Card => crate::update::bar_over_cover::CARD_BAND_MIN_WIDTH,
+            PlayerDock::Card | PlayerDock::ShortCard => {
+                crate::update::bar_over_cover::CARD_BAND_MIN_WIDTH
+            }
             PlayerDock::Bar | PlayerDock::Lifted => 0.0,
         };
         (list >= least).then_some(list)

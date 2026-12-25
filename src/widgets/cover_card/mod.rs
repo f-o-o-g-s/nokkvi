@@ -63,9 +63,9 @@ pub(crate) use self::geometry::card_rect;
 use self::{geometry::*, ground::*, placed::Placed, rows::*, visualizer::Spot};
 pub(crate) use self::{
     geometry::{
-        CardRoom, DOCK_BAND, DOCK_GAP, PANE_MARGIN, PANE_MIN_CARD, PaneForm, card_clip, card_fits,
-        card_slid_rect, dock_frame, docked_in, draws_small_cover, in_pane, pane_frame,
-        rows_in_pane, stacks_small_cover,
+        CardRoom, DOCK_BAND, DOCK_GAP, PANE_MARGIN, PANE_MIN_CARD, PaneForm, SHORT_CARD,
+        SHORT_DOCK_BAND, card_clip, card_fits, card_slid_rect, dock_frame, docked_in,
+        draws_small_cover, in_pane, pane_frame, rows_in_pane, stacks_small_cover,
     },
     ground::{CardCover, CardGround},
     visualizer::CardVisualizer,
@@ -115,6 +115,13 @@ const COVER_ROW_GAP: f32 = 15.0;
 const TILE_GAP: f32 = 18.0;
 /// The kebab's button width on the tall card (see `modes_menu`).
 const KEBAB_WIDTH: f32 = 18.0;
+/// The short card's inset over, under and right of what it holds: its small
+/// cover's round corners run along the card's own.
+const SHORT_INSET: f32 = 6.0;
+/// What the three dots' whole button takes of a short card's line, from the
+/// row's end: its glyph stands where a tall card's does, so part of the button
+/// is past that end.
+const SHORT_DOTS: f32 = BUTTON_INSET + DOTS_INSET + SMALL_BUTTON / 2.0;
 /// How far the middle of its three dots stands inside the text's edge, there
 /// and in the wide card's whole button.
 const DOTS_INSET: f32 = KEBAB_WIDTH / 2.0 - BUTTON_INSET;
@@ -134,6 +141,9 @@ const STARS_LEAD: f32 = 4.0;
 /// in flat mode, 498 round), so they never blink off and on as a cover
 /// widens (`the_stars_never_blink_as_a_cover_widens`).
 const STARS_TITLE_FLOOR: f32 = 116.0;
+/// ... and the least beside the short card's columns, whose title has no
+/// line to itself: a long album still reads whole.
+const SHORT_STARS_TITLE_FLOOR: f32 = 280.0;
 /// The keys in one column beside the small cover.
 const COLUMN_KEYS: usize = 4;
 const KEY_WIDTH: f32 = 24.0;
@@ -218,7 +228,7 @@ pub(crate) struct CoverCardData<'a> {
 /// ([`CoverCardKeys::in_the_menu`]), or the card is too narrow for shuffle and
 /// repeat, which do nothing on a station. `Nokkvi` closes the menu with them.
 pub(crate) fn has_modes_menu(room: CardRoom, keys: CoverCardKeys, station: bool) -> bool {
-    keys.in_the_menu() || (room.narrow() && !station)
+    room.mode_keys(keys).in_the_menu() || (room.narrow() && !station)
 }
 
 /// The card.
@@ -228,6 +238,7 @@ pub(crate) fn cover_card(mut data: CoverCardData<'_>) -> Element<'static, Player
     let Body {
         m, padding, tile, ..
     } = body;
+    data.mode_keys = data.room.mode_keys(data.mode_keys);
     // In a pane the card is the pane, its rows (with a small cover above
     // them) centred in what is left over.
     let size = data.room.card(&body);
@@ -326,7 +337,7 @@ pub(crate) fn cover_card(mut data: CoverCardData<'_>) -> Element<'static, Player
             small_cover(side, &data.cover, data.corners, over_cover(side)),
             iced::Padding::default()
                 .top(top)
-                .horizontal(if above { 0.0 } else { padding }),
+                .horizontal(if above { 0.0 } else { body.inset }),
         )
         .align_x(if above {
             Alignment::Center
@@ -384,10 +395,10 @@ fn controls(
     // A heart and stars only where a song plays: a station or nothing queued
     // has nothing to star. They sit outside the song's menu: a right press on
     // them opens the card's.
-    let heart = data
-        .song
-        .as_ref()
-        .map_or_else(nothing, |song| heart(song, seats.heart.size(), ink));
+    let heart = match &data.song {
+        Some(song) if seats.heart.width > 0.0 => heart(song, seats.heart.size(), ink),
+        Some(_) | None => nothing(),
+    };
     let stars = match &data.song {
         Some(song) if seats.stars.width > 0.0 => song_stars(song, seats.stars.height, ink),
         Some(_) | None => nothing(),
@@ -442,6 +453,8 @@ fn controls(
                 modes(bar, data.room.narrow(), seats.modes_gap, ink),
             ),
             (seats.transport, transport(bar, m, ink)),
+            // There on a short card with no room for it too, undrawn: its
+            // slider may be held.
             (
                 seats.volume,
                 volume(bar, Volume::new(body, keys_width), ink),

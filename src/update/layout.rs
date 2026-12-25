@@ -244,6 +244,9 @@ struct Measure {
     /// The least width a docked player is drawn in, which the pane it is
     /// docked on keeps.
     player_width: f32,
+    /// The least height of the card in a Now Playing Card pane
+    /// (`Nokkvi::card_least_height`), handed in like `player`.
+    card: f32,
 }
 
 /// What a fit of the panes comes to: each split's ratio, and the panes a
@@ -428,13 +431,15 @@ impl Nokkvi {
         need.width <= have.width + 0.5 && need.height <= have.height + 0.5
     }
 
-    /// Whether the panes have their least height beside a player docked
-    /// `player` tall. Never their width, which no player's height changes.
-    pub(super) fn panes_fit_height_beside(&self, player: f32) -> bool {
+    /// Whether the panes have their least height with the tall Now Playing
+    /// card, docked or in its pane. Never their width, which no card's height
+    /// changes.
+    pub(super) fn panes_fit_a_tall_card(&self) -> bool {
         let m = Measure {
             editor: false,
-            player,
+            player: crate::widgets::cover_card::DOCK_BAND,
             player_width: 0.0,
+            card: crate::widgets::cover_card::PANE_MIN_CARD.height,
         };
         let need = self.node_min_size(self.layout.grid.layout(), m).height;
         need <= self.closed_grid_size(m).height + 0.5
@@ -449,8 +454,11 @@ impl Nokkvi {
             player: self.grid_player_height(face),
             player_width: match face {
                 theme::PlayerFace::Bar => 0.0,
-                theme::PlayerFace::Card => super::bar_over_cover::CARD_BAND_MIN_WIDTH,
+                theme::PlayerFace::Card | theme::PlayerFace::ShortCard => {
+                    super::bar_over_cover::CARD_BAND_MIN_WIDTH
+                }
             },
+            card: self.card_least_height(),
         }
     }
 
@@ -483,10 +491,7 @@ impl Nokkvi {
             // layout lifts nothing while it holds one.
             PanelKind::PlayerBar if self.grid_bar_lifted() => (STRIP_HEIGHT, STRIP_HEIGHT),
             PanelKind::PlayerBar => (m.player, m.player),
-            PanelKind::NowPlayingCard => {
-                let card = crate::widgets::cover_card::PANE_MIN_CARD.height;
-                (card, card)
-            }
+            PanelKind::NowPlayingCard => (m.card, m.card),
             PanelKind::TrackInfo => (TRACK_INFO_MIN_HEIGHT, TRACK_INFO_MIN_HEIGHT),
             PanelKind::MetadataStrip => (STRIP_HEIGHT, STRIP_HEIGHT),
             PanelKind::SeekBar => (SEEK_PANE_MIN_HEIGHT, SEEK_PANE_MIN_HEIGHT),
@@ -664,6 +669,29 @@ impl Nokkvi {
         moved
     }
 
+    /// The least height of `node` with the tall card in it, where a horizontal
+    /// divider sets the height of a Now Playing Card's own pane.
+    fn least_with_a_tall_card(
+        &self,
+        node: &pane_grid::Node,
+        axis: Axis,
+        m: Measure,
+    ) -> Option<f32> {
+        let pane_grid::Node::Pane(pane) = node else {
+            return None;
+        };
+        if axis != Axis::Horizontal || self.layout.pane_of(PanelKind::NowPlayingCard) != Some(*pane)
+        {
+            return None;
+        }
+        let tall = Measure {
+            card: crate::widgets::cover_card::PANE_MIN_CARD.height,
+            ..m
+        };
+        // Half a pixel of slack: the sides are rounded to whole pixels.
+        Some(self.pane_min_size(*pane, tall).height + 0.5)
+    }
+
     fn fit_node(&self, node: &pane_grid::Node, size: Size, m: Measure, out: &mut Fit) {
         let editor = m.editor;
         let pane_grid::Node::Split {
@@ -740,7 +768,22 @@ impl Nokkvi {
                 },
                 (None, None) => length * wanted - PANE_SPACING / 2.0,
             };
-            asked.clamp(need_a, most)
+            let asked = asked.clamp(need_a, most);
+            let (a_least, b_least) = (
+                self.least_with_a_tall_card(a, *axis, m),
+                self.least_with_a_tall_card(b, *axis, m),
+            );
+            // A Now Playing Card pane no taller than the tall card's least is
+            // as low as it goes, however it came there: it has the least of
+            // the card this window has. Between the two it would be a short
+            // card in a taller pane.
+            if a_least.is_some_and(|least| asked <= least) {
+                need_a
+            } else if b_least.is_some_and(|least| length - PANE_SPACING - asked <= least) {
+                most
+            } else {
+                asked
+            }
         } else {
             // No room for both minimums (a cramped editor, a window being
             // dragged small): share what there is by need.
@@ -1187,11 +1230,13 @@ impl Nokkvi {
         use crate::widgets::player_bar::{
             MINI_SCRUB_EXTENT, PLAYER_BAR_STRIP_EXTENT, docked_player_bar_height,
         };
-        let theme::PlayerFace::Bar = face else {
+        match face {
             // The card names the song and has a seek bar of its own, whatever
             // the panes draw.
-            return crate::widgets::cover_card::DOCK_BAND;
-        };
+            theme::PlayerFace::Card => return crate::widgets::cover_card::DOCK_BAND,
+            theme::PlayerFace::ShortCard => return crate::widgets::cover_card::SHORT_DOCK_BAND,
+            theme::PlayerFace::Bar => {}
+        }
         let strip = if self.layout.has(PanelKind::MetadataStrip)
             && !theme::strip_in_pane()
             && theme::player_bar_strip_mode_edge().is_some()

@@ -27,7 +27,7 @@ impl Metrics {
     /// fills.
     fn for_room(room: CardRoom) -> Self {
         if room.compact() {
-            Self::compact()
+            Self::COMPACT
         } else {
             Self::full()
         }
@@ -58,16 +58,14 @@ impl Metrics {
 
     /// The shorter card. Its row gaps are tight so the song row can hold both
     /// its lines (`the_song_row_holds_both_its_lines`) at the same height.
-    pub(super) fn compact() -> Self {
-        Self {
-            song_row: 40.0,
-            transport_row: 40.0,
-            row_gap: 4.0,
-            title: 15.5,
-            play: 40.0,
-            skip: 32.0,
-        }
-    }
+    pub(super) const COMPACT: Self = Self {
+        song_row: 40.0,
+        transport_row: 40.0,
+        row_gap: 4.0,
+        title: 15.5,
+        play: 40.0,
+        skip: 32.0,
+    };
 
     /// These rows with the small cover beside or above them,
     /// [`COVER_ROW_GAP`] apart.
@@ -96,7 +94,7 @@ impl Metrics {
     }
 
     /// Previous, play and next.
-    fn transport_width(self) -> f32 {
+    const fn transport_width(self) -> f32 {
         2.0 * self.skip + self.play + 2.0 * TRANSPORT_GAP
     }
 }
@@ -159,7 +157,11 @@ impl Tile {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Body {
     pub(super) m: Metrics,
+    /// From the card's left and right edges to its text.
     pub(super) padding: f32,
+    /// From its top and bottom edges to what it holds, and from its right
+    /// edge to a small cover there: the padding, or less on a short card.
+    pub(super) inset: f32,
     pub(super) width: f32,
     /// The small cover: as tall as the rows beside them, or above them as
     /// wide as they are. `None` where it has none.
@@ -169,6 +171,9 @@ pub(super) struct Body {
     /// The wide form's three columns; `None` on every other card, whose rows
     /// stand one under another.
     pub(super) columns: Option<Columns>,
+    /// What a short card's one line over its seek row holds; `None` on a tall
+    /// card, and on a short one wide enough for the columns.
+    pub(super) short: Option<ShortLine>,
 }
 
 /// The wide card's lines, from the top of its group: how tall it is, and the
@@ -176,10 +181,26 @@ pub(super) struct Body {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Lines {
     height: f32,
-    /// The song, the transport between shuffle and repeat, and the mode keys.
+    /// The transport between shuffle and repeat, and the mode keys.
     upper: f32,
-    /// The stars and the heart, the seek row, and the volume.
+    /// The seek row, and the volume.
     lower: f32,
+    /// Where the song's heart and stars are.
+    song: SongLines,
+    /// From the card's edges to its small cover ([`Body::inset`]), and from
+    /// that cover to the right column.
+    inset: f32,
+    to_cover: f32,
+}
+
+/// Where the wide card has the song's stars and heart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SongLines {
+    /// On the lower line, under the song on the upper one.
+    Under,
+    /// On the upper line at the column's end, the song beside them on the
+    /// card's middle: a short card has no line to spare under it.
+    Beside,
 }
 
 /// The wide card at the dock's height, the tall card's least.
@@ -187,6 +208,20 @@ const WIDE_LINES: Lines = Lines {
     height: PANE_MIN_CARD.height,
     upper: 52.0,
     lower: 94.0,
+    song: SongLines::Under,
+    inset: TIGHT_PADDING,
+    to_cover: 16.0,
+};
+
+/// ... and at the short dock's: the short card's rows ([`short_body`]), so
+/// neither moves up or down as the card widens past the step.
+const SHORT_WIDE_LINES: Lines = Lines {
+    height: SHORT_CARD,
+    upper: SHORT_INSET + Metrics::COMPACT.song_row / 2.0,
+    lower: SHORT_CARD - SHORT_INSET - SEEK_ROW / 2.0,
+    song: SongLines::Beside,
+    inset: SHORT_INSET,
+    to_cover: TILE_GAP - BUTTON_INSET,
 };
 
 /// The wide card: the song at the left, the transport over the seek row in
@@ -211,8 +246,6 @@ const MIDDLE_MAX: f32 = 860.0;
 const COLUMN_GAP: f32 = 24.0;
 /// Between the heart's button and the quality line beside it.
 const QUALITY_GAP: f32 = 8.0;
-/// Between the keys (and the volume under them) and the small cover.
-const COLUMN_TO_COVER: f32 = 16.0;
 /// The most keys that can stand in the wide card's row: every mode's.
 const ROW_KEYS: usize = 2 * COLUMN_KEYS;
 
@@ -235,9 +268,9 @@ const fn app_menu_beside_keys(app_menu: bool) -> f32 {
 /// middle column of a third of the card ([`Columns::on`]). A narrower one is
 /// tall.
 pub(super) const fn wide_step(app_menu: bool) -> f32 {
-    let cover = WIDE_LINES.height - 2.0 * TIGHT_PADDING;
+    let cover = WIDE_LINES.height - 2.0 * WIDE_LINES.inset;
     let right = key_row(KEY_WIDTH) + app_menu_beside_keys(app_menu);
-    3.0 * (right + COLUMN_TO_COVER + cover + COLUMN_GAP + TIGHT_PADDING)
+    3.0 * (right + WIDE_LINES.to_cover + cover + COLUMN_GAP + TIGHT_PADDING)
 }
 
 impl Columns {
@@ -250,15 +283,18 @@ impl Columns {
         }
     }
 
-    /// The small cover's side: as tall as the card inside its padding.
+    /// The small cover's side: as tall as the card inside its inset.
     pub(super) fn cover(self) -> f32 {
-        self.lines.height - 2.0 * TIGHT_PADDING
+        self.lines.height - 2.0 * self.lines.inset
     }
 
     /// The side of a mode key: as large as a button of the card where the
-    /// right column has the width for a row of them.
+    /// right column has the width for a row of them. The tall card's column,
+    /// on a short one too, whose smaller cover leaves more: a window dragged
+    /// lower changes no key.
     pub(super) fn key(self, app_menu: bool) -> f32 {
-        let right = self.side - self.cover() - COLUMN_TO_COVER;
+        let cover = WIDE_LINES.height - 2.0 * WIDE_LINES.inset;
+        let right = self.side - cover - WIDE_LINES.to_cover;
         if right - app_menu_beside_keys(app_menu) >= key_row(SMALL_BUTTON) {
             SMALL_BUTTON
         } else {
@@ -268,11 +304,14 @@ impl Columns {
 }
 
 impl Body {
-    /// The height of what the card holds, inside its padding: its rows, or
-    /// the wide card's lines.
+    /// The height of what the card holds, inside its inset: its rows, or
+    /// the wide card's lines, or the short one's line and seek row.
     pub(super) fn rows_height(&self) -> f32 {
-        self.columns
-            .map_or_else(|| self.m.rows_height(), |columns| columns.cover())
+        match (self.columns, self.short) {
+            (Some(columns), _) => columns.cover(),
+            (None, Some(_)) => SHORT_CARD - 2.0 * SHORT_INSET,
+            (None, None) => self.m.rows_height(),
+        }
     }
 
     /// The rows' inset from the card's sides: the padding less
@@ -288,12 +327,12 @@ impl Body {
         width - 2.0 * Self::rows_inset(padding) - beside
     }
 
-    /// What a small cover beside the rows takes of the card's width, its gap
-    /// included; 0 for one above them, or none.
+    /// What a small cover beside the rows takes of the card's width inside its
+    /// padding, its gap included; 0 for one above them, or none.
     pub(super) fn beside(&self) -> f32 {
-        self.tile
-            .filter(|tile| !tile.above)
-            .map_or(0.0, |tile| TILE_GAP + tile.side)
+        self.tile.filter(|tile| !tile.above).map_or(0.0, |tile| {
+            TILE_GAP + tile.side - (self.padding - self.inset)
+        })
     }
 
     /// The width of the rows, from the glyphs' inset on one side to the
@@ -335,6 +374,108 @@ pub(crate) enum PaneForm {
     Stacked,
     /// Three columns ([`Columns`]): a wide, low pane, the dock's too.
     Wide,
+    /// One line over the seek row, on a card lower than the least tall one: a
+    /// low window's ([`SHORT_CARD`]).
+    Short(ShortLine),
+    /// The same as wide as [`Self::Wide`], in its columns.
+    ShortWide,
+}
+
+/// What a short card's line has the room for beside the song, previous, play
+/// and next, and the three dots: each adds one thing to the last. By the
+/// card's width and the app menu alone ([`Self::on`]), never by the song.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ShortLine {
+    Least,
+    Heart,
+    Cover,
+    /// The volume, with its slider: the wheel sets it on every card, so an
+    /// icon alone would only cost the title its width.
+    Volume,
+    /// Shuffle and repeat, and the transport in the middle.
+    Modes,
+}
+
+impl ShortLine {
+    const GROWING: [Self; 4] = [Self::Heart, Self::Cover, Self::Volume, Self::Modes];
+
+    /// The least title each step leaves: a longer one the wider the card, but
+    /// for the small cover's.
+    const fn least_title(self) -> f32 {
+        match self {
+            Self::Least => 0.0,
+            Self::Heart => 175.0,
+            Self::Cover => 124.0,
+            Self::Volume => 199.0,
+            Self::Modes => 225.0,
+        }
+    }
+
+    /// What a card `width` wide has the room for.
+    fn on(width: f32, app_menu: bool) -> Self {
+        Self::GROWING
+            .into_iter()
+            .take_while(|line| line.title(width, app_menu) >= line.least_title())
+            .last()
+            .unwrap_or(Self::Least)
+    }
+
+    /// What stands left of the three dots, from them on: the app menu, the
+    /// heart, the volume, and shuffle and repeat. 0 for one the line has not.
+    fn parts(self, app_menu: bool) -> [f32; 4] {
+        let held = |held: bool, width: f32| if held { width } else { 0.0 };
+        [
+            held(app_menu, SMALL_BUTTON),
+            held(self >= Self::Heart, SMALL_BUTTON),
+            held(self >= Self::Volume, volume_side(VOLUME_LENGTH)),
+            held(self >= Self::Modes, MODES_SIDE),
+        ]
+    }
+
+    /// The boxes of the three dots and of [`Self::parts`] on a line that ends
+    /// at `end`, its middle `upper`: the dots' own air is the gap before
+    /// them, [`SONG_ROW_GAP`] stands between the others. A part the line has
+    /// not has no width.
+    fn seats(self, app_menu: bool, end: f32, upper: f32) -> (Rectangle, [Rectangle; 4]) {
+        let dots = centred(end - SHORT_DOTS, upper, SMALL_BUTTON, SMALL_BUTTON);
+        let (mut end, mut gap) = (dots.x, 0.0);
+        let parts = self.parts(app_menu).map(|width| {
+            if width <= 0.0 {
+                return Rectangle {
+                    x: end,
+                    ..Rectangle::default()
+                };
+            }
+            end -= gap + width;
+            gap = SONG_ROW_GAP;
+            centred(end, upper, width, SMALL_BUTTON)
+        });
+        (dots, parts)
+    }
+
+    /// The width of the title on a card `width` wide.
+    fn title(self, width: f32, app_menu: bool) -> f32 {
+        let cover = if self >= Self::Cover {
+            TILE_GAP - (TIGHT_PADDING - SHORT_INSET) + SHORT_CARD - 2.0 * SHORT_INSET
+        } else {
+            0.0
+        };
+        let rows = Body::rows_width(width, TIGHT_PADDING, cover);
+        let (_, [.., leftmost]) = self.seats(app_menu, 0.0, 0.0);
+        let right = -leftmost.x;
+        let transport = Metrics::COMPACT.transport_width();
+        let before = if self >= Self::Modes {
+            // Centred, and only where its right side holds what stands there.
+            let side = (rows - transport) / 2.0;
+            if side < SIDE_CLEAR + right {
+                return 0.0;
+            }
+            side
+        } else {
+            rows - right - TRANSPORT_GAP - transport
+        };
+        before - SIDE_CLEAR - BUTTON_INSET
+    }
 }
 
 impl CardRoom {
@@ -360,19 +501,47 @@ impl CardRoom {
 
     /// Under [`NARROW_COVER_WIDTH`]: shuffle and repeat leave the transport
     /// row for the ellipsis menu.
+    ///
+    /// A short card's line drops them sooner ([`ShortLine::Modes`]).
     pub(super) fn narrow(self) -> bool {
-        self.cover_width() < NARROW_COVER_WIDTH
+        match self.short() {
+            Some(line) => line < ShortLine::Modes,
+            None => self.cover_width() < NARROW_COVER_WIDTH,
+        }
     }
 
-    /// The wide form's three columns.
+    /// The wide form's three columns, on a tall card or a short one.
     pub(super) fn wide(self) -> bool {
-        matches!(
-            self,
+        match self {
+            Self::Pane { form, .. } => match form {
+                PaneForm::Wide | PaneForm::ShortWide => true,
+                PaneForm::Beside | PaneForm::Stacked | PaneForm::Short(_) => false,
+            },
+            Self::Cover(_) => false,
+        }
+    }
+
+    /// What the one line of a short card holds; `None` on every other card,
+    /// the one in columns too.
+    pub(super) fn short(self) -> Option<ShortLine> {
+        match self {
             Self::Pane {
-                form: PaneForm::Wide,
+                form: PaneForm::Short(line),
                 ..
-            }
-        )
+            } => Some(line),
+            Self::Pane { .. } | Self::Cover(_) => None,
+        }
+    }
+
+    /// The Card Mode Keys setting as it goes for the card here: a short
+    /// card's one line has no room for a key, and its three dots list every
+    /// mode.
+    pub(super) fn mode_keys(self, set: CoverCardKeys) -> CoverCardKeys {
+        if self.short().is_some() {
+            CoverCardKeys::None
+        } else {
+            set
+        }
     }
 
     /// The card in it, `body` its own.
@@ -430,7 +599,7 @@ fn rows_for(room: CardRoom, full: Metrics) -> (Metrics, f32) {
     if room.fits(full.height(padding)) {
         (full, padding)
     } else {
-        (Metrics::compact(), TIGHT_PADDING)
+        (Metrics::COMPACT, TIGHT_PADDING)
     }
 }
 
@@ -447,7 +616,7 @@ fn stacked_body(room: CardRoom) -> Option<Body> {
         let fits = rows >= usual.transport_needs(volume_side(VOLUME_LENGTH));
         (fits && !room.compact()).then_some(VOLUME_LENGTH)
     };
-    [(usual, room.padding()), (Metrics::compact(), TIGHT_PADDING)]
+    [(usual, room.padding()), (Metrics::COMPACT, TIGHT_PADDING)]
         .into_iter()
         .find_map(|(m, padding)| {
             let rows = m.rows_height();
@@ -456,10 +625,12 @@ fn stacked_body(room: CardRoom) -> Option<Body> {
             (side >= rows).then_some(Body {
                 m,
                 padding,
+                inset: padding,
                 width: size.width,
                 tile: Some(Tile::above(side)),
                 slider,
                 columns: None,
+                short: None,
             })
         })
 }
@@ -480,7 +651,11 @@ pub(super) fn card_body(room: CardRoom) -> Body {
                     return body;
                 }
             }
-            PaneForm::Wide => return wide_body(size.width, WIDE_LINES),
+            PaneForm::Wide => return wide_body(size.width, Metrics::full(), WIDE_LINES),
+            PaneForm::ShortWide => {
+                return wide_body(size.width, Metrics::COMPACT, SHORT_WIDE_LINES);
+            }
+            PaneForm::Short(line) => return short_body(size.width, line),
             PaneForm::Beside => {}
         }
     }
@@ -493,33 +668,58 @@ pub(super) fn card_body(room: CardRoom) -> Body {
         return Body {
             m,
             padding,
+            inset: padding,
             width,
             tile: None,
             slider: (!room.compact()).then_some(VOLUME_LENGTH),
             columns: None,
+            short: None,
         };
     }
     let fits_slider = rows >= m.transport_needs(volume_side(VOLUME_LENGTH));
     Body {
         m,
         padding,
+        inset: padding,
         width,
         tile: Some(Tile::beside(tile)),
         slider: fits_slider.then_some(VOLUME_LENGTH),
         columns: None,
+        short: None,
     }
 }
 
-/// The wide card `width` px wide on `lines`.
-fn wide_body(width: f32, lines: Lines) -> Body {
+/// The wide card `width` px wide on `lines`, its buttons and texts `m`'s.
+fn wide_body(width: f32, m: Metrics, lines: Lines) -> Body {
     let columns = Columns::on(width, lines);
     Body {
-        m: Metrics::full(),
+        m,
         padding: TIGHT_PADDING,
+        inset: lines.inset,
         width,
         tile: Some(Tile::beside(columns.cover())),
         slider: Some(WIDE_VOLUME_LENGTH),
         columns: Some(columns),
+        short: None,
+    }
+}
+
+/// The short card `width` px wide: the song, the transport and `line` on one
+/// line over the seek row, and the small cover at its right end as tall as
+/// both. Its corners follow the card's, [`SHORT_INSET`] inside them.
+fn short_body(width: f32, line: ShortLine) -> Body {
+    let cover = SHORT_CARD - 2.0 * SHORT_INSET;
+    Body {
+        m: Metrics::COMPACT,
+        padding: TIGHT_PADDING,
+        inset: SHORT_INSET,
+        width,
+        tile: (line >= ShortLine::Cover).then_some(Tile::beside(cover)),
+        // Where the line has no room for it too: whether it is drawn is its
+        // seat's to say (`Placed`).
+        slider: Some(VOLUME_LENGTH),
+        columns: None,
+        short: Some(line),
     }
 }
 
@@ -554,6 +754,11 @@ pub(crate) const PANE_MARGIN: f32 = widgets::slot_list::SLOT_CARD_INSET;
 /// cover it sits on (`CARD_MIN_COVER_WIDTH`).
 pub(crate) const PANE_MIN_CARD: Size = Size::new(228.0, 132.0);
 
+/// The height of the short card, a low window's
+/// (`Nokkvi::card_least_height`), as wide at the least as the tall one: the
+/// compact card's line and the seek row, [`SHORT_INSET`] inside it.
+pub(crate) const SHORT_CARD: f32 = 2.0 * SHORT_INSET + Metrics::COMPACT.song_row + SEEK_ROW;
+
 /// Between a docked card and the page: the gap between two panes, with the
 /// hairline in it ([`dock_frame`]), so a card docked along an edge sits where
 /// a Now Playing Card pane as tall as the card has it.
@@ -565,8 +770,9 @@ pub(crate) const fn dock_band(card: f32) -> f32 {
     DOCK_GAP + card + PANE_MARGIN
 }
 
-/// The band the card is docked in.
+/// The band the tall card is docked in, and the short one's.
 pub(crate) const DOCK_BAND: f32 = dock_band(PANE_MIN_CARD.height);
+pub(crate) const SHORT_DOCK_BAND: f32 = dock_band(SHORT_CARD);
 
 /// What a card docked on `edge` leaves free of its band on each side: the gap
 /// on the page's side, whichever that is, and [`PANE_MARGIN`] on the others.
@@ -670,6 +876,29 @@ pub(super) fn in_pane_with(pane: Size, app_menu: bool) -> (CardRoom, f32) {
         let size = Size::new(own(pane.width, whole.width), own(pane.height, whole.height));
         (CardRoom::Pane { size, form }, scale)
     };
+    // Lower than the least tall card, a low window's or a cramped pane's: the
+    // short one. By the height alone, so a docked card and a pane's as low are
+    // one card. Half a pixel of slack: a pane drawn larger loses a hair of its
+    // height to rounding.
+    if pane.height < PANE_MIN_CARD.height - 0.5 {
+        let wide = wide_step(app_menu);
+        if pane.width >= wide {
+            return drawn(Size::new(wide, SHORT_CARD), PaneForm::ShortWide);
+        }
+        let whole = Size::new(SHORT_FULL_WIDTH, SHORT_CARD);
+        let (room, scale) = drawn(whole, PaneForm::Short(ShortLine::Least));
+        let line = ShortLine::on(room.card_width(), app_menu);
+        let CardRoom::Pane { size, .. } = room else {
+            return (room, scale);
+        };
+        return (
+            CardRoom::Pane {
+                size,
+                form: PaneForm::Short(line),
+            },
+            scale,
+        );
+    }
     // The cover goes above the rows where it would cost them a control beside
     // them, and in a pane at least as tall as it is wide, where the card
     // would be a strip across its middle.
@@ -700,7 +929,7 @@ pub(crate) struct RowsInPane {
     /// fill the card, and it grows with the pane from there, up to where the
     /// full rows fit and fill it again.
     pub spare: f32,
-    /// The card's padding.
+    /// The card's padding over and under them.
     pub padding: f32,
     /// The rows' own height.
     pub height: f32,
@@ -715,12 +944,15 @@ pub(crate) fn rows_in_pane(pane: Size) -> RowsInPane {
     let body = card_body(room);
     let rows_top = room.group_top(&body) + body.above_the_rows();
     RowsInPane {
-        spare: (rows_top - body.padding) * scale,
-        padding: body.padding * scale,
+        spare: (rows_top - body.inset) * scale,
+        padding: body.inset * scale,
         height: body.rows_height() * scale,
     }
 }
 
+/// The narrowest short card whose line holds all it can
+/// ([`ShortLine::Modes`]).
+const SHORT_FULL_WIDTH: f32 = 690.0;
 /// The narrowest card in a pane whose rows draw every control beside the small
 /// cover.
 pub(super) const PANE_FULL_WIDTH: f32 = 550.0;
@@ -748,7 +980,7 @@ pub(super) fn card_gutter(cover: Size) -> f32 {
 /// is the host rule's, `CARD_MIN_COVER_WIDTH`): the compact rows, which a
 /// short cover takes ([`rows_for`]).
 pub(crate) fn card_fits(cover: Size) -> bool {
-    cover.height >= Metrics::compact().height(TIGHT_PADDING) + 2.0 * CARD_MIN_GUTTER
+    cover.height >= Metrics::COMPACT.height(TIGHT_PADDING) + 2.0 * CARD_MIN_GUTTER
 }
 
 /// Where the card sits on `cover` at `position` (the one in force:
@@ -873,9 +1105,22 @@ pub(super) fn song_text_width(body: &Body, extras: Extras, keys: f32) -> f32 {
 /// the small cover, the transport and the volume never give way to them:
 /// they give way first. One answer for the drawing and its tests.
 pub(super) fn stars_fit(body: &Body, extras: Extras, keys: f32) -> bool {
-    // The wide card has them on a line of their own.
-    body.columns.is_some()
-        || song_text_width(body, extras, keys) - stars_width() - SONG_ROW_GAP >= STARS_TITLE_FLOOR
+    if body.short.is_some() {
+        return false;
+    }
+    match body.columns {
+        Some(columns) => match columns.lines.song {
+            // A line of their own.
+            SongLines::Under => true,
+            SongLines::Beside => {
+                let beside = SMALL_BUTTON + stars_width() + 2.0 * SONG_ROW_GAP;
+                columns.side - beside >= SHORT_STARS_TITLE_FLOOR
+            }
+        },
+        None => {
+            song_text_width(body, extras, keys) - stars_width() - SONG_ROW_GAP >= STARS_TITLE_FLOOR
+        }
+    }
 }
 
 /// Where the mode keys stand.
@@ -1059,9 +1304,62 @@ impl Seats {
     /// The boxes on the card in `body`, what it holds starting at `top` and
     /// `keys` px of its rows given to the mode keys beside them.
     pub(super) fn new(body: &Body, top: f32, holds: Holds, keys: f32) -> Self {
-        match body.columns {
-            Some(columns) => Self::in_columns(body, columns, top, holds),
-            None => Self::in_rows(body, top, holds, keys),
+        match (body.columns, body.short) {
+            (Some(columns), _) => Self::in_columns(body, columns, top, holds),
+            (None, Some(line)) => Self::in_short_rows(body, line, top, holds),
+            (None, None) => Self::in_rows(body, top, holds, keys),
+        }
+    }
+
+    /// The short card's line and the seek row under it. The heart keeps its
+    /// place with no song to love, and so does everything beside it: nothing
+    /// under a pointer moves as a station takes over.
+    fn in_short_rows(body: &Body, line: ShortLine, top: f32, holds: Holds) -> Self {
+        let m = body.m;
+        let left = Body::rows_inset(body.padding);
+        let width = body.rows();
+        let upper = top + m.song_row / 2.0;
+        let (dots, [app_menu, heart, volume, modes]) =
+            line.seats(holds.extras.app_menu, left + width, upper);
+        let transport_width = m.transport_width();
+        let transport = centred(
+            if line >= ShortLine::Modes {
+                left + (width - transport_width) / 2.0
+            } else {
+                modes.x - TRANSPORT_GAP - transport_width
+            },
+            upper,
+            transport_width,
+            m.transport_row,
+        );
+        Self {
+            song: Rectangle {
+                x: left,
+                y: top,
+                width: (transport.x - SIDE_CLEAR - left).max(0.0),
+                height: m.song_row,
+            },
+            stars: Rectangle::default(),
+            heart: if holds.song {
+                heart
+            } else {
+                Rectangle::default()
+            },
+            app_menu,
+            dots,
+            small_keys: Rectangle::default(),
+            seek: Rectangle {
+                x: left + BUTTON_INSET,
+                y: top + m.song_row,
+                width: width - 2.0 * BUTTON_INSET,
+                height: SEEK_ROW,
+            },
+            modes,
+            modes_gap: MODES_GAP,
+            transport,
+            volume,
+            key_row: Rectangle::default(),
+            quality: Rectangle::default(),
         }
     }
 
@@ -1158,35 +1456,55 @@ impl Seats {
             middle,
             side,
         } = columns;
-        let origin = top - body.padding;
+        let origin = top - body.inset;
         let (upper, lower) = (origin + lines.upper, origin + lines.lower);
         // Every control reaches its glyph's inset past the column's text.
         let text = body.padding;
         let left = text - BUTTON_INSET;
         // The song alone on the card (a station, nothing queued) stands on
         // the card's middle: nothing is under it.
-        let song_middle = if holds.song {
-            upper
-        } else {
-            origin + lines.height / 2.0
+        let song_middle = match lines.song {
+            SongLines::Under if holds.song => upper,
+            SongLines::Under | SongLines::Beside => origin + lines.height / 2.0,
         };
-        let stars = if holds.stars && holds.song {
-            centred(text - STARS_LEAD, lower, stars_width(), SMALL_BUTTON)
+        let (rated, loved) = (holds.stars && holds.song, holds.song);
+        let (stars_x, heart_x, song_width) = match lines.song {
+            SongLines::Under => {
+                let stars = text - STARS_LEAD;
+                let heart = if rated {
+                    stars + stars_width() + SONG_ROW_GAP
+                } else {
+                    left
+                };
+                (stars, heart, side + BUTTON_INSET)
+            }
+            SongLines::Beside => {
+                let heart = text + side - SMALL_BUTTON;
+                let stars = heart - SONG_ROW_GAP - stars_width();
+                let end = match (rated, loved) {
+                    (true, _) => stars - SONG_ROW_GAP,
+                    (false, true) => heart - SONG_ROW_GAP,
+                    (false, false) => text + side,
+                };
+                (stars, heart, end - left)
+            }
+        };
+        let song_line = match lines.song {
+            SongLines::Under => lower,
+            SongLines::Beside => upper,
+        };
+        let stars = if rated {
+            centred(stars_x, song_line, stars_width(), SMALL_BUTTON)
         } else {
             Rectangle::default()
         };
-        let heart = if holds.song {
-            let x = if holds.stars {
-                stars.x + stars.width + SONG_ROW_GAP
-            } else {
-                left
-            };
-            centred(x, lower, SMALL_BUTTON, SMALL_BUTTON)
+        let heart = if loved {
+            centred(heart_x, song_line, SMALL_BUTTON, SMALL_BUTTON)
         } else {
             Rectangle::default()
         };
-        // The right column ends here, 16 px before the small cover.
-        let end = body.width - body.padding - columns.cover() - COLUMN_TO_COVER;
+        // The right column ends here, clear of the small cover.
+        let end = body.width - lines.inset - columns.cover() - lines.to_cover;
         // The glyph of the three dots ends the line where a tall card's does,
         // in the middle of a whole button.
         let dots = if holds.extras.dots {
@@ -1226,7 +1544,7 @@ impl Seats {
         let modes_width = modes_gap + 2.0 * SMALL_BUTTON;
         let volume_width = volume_side(WIDE_VOLUME_LENGTH);
         Self {
-            song: centred(left, song_middle, side + BUTTON_INSET, m.song_row),
+            song: centred(left, song_middle, song_width, m.song_row),
             stars,
             heart,
             app_menu,
@@ -1248,7 +1566,7 @@ impl Seats {
                 SMALL_BUTTON,
             ),
             key_row: centred(keys_end - key_row(key), upper, key_row(key), key),
-            quality: if holds.song {
+            quality: if holds.song && lines.song == SongLines::Under {
                 let x = heart.x + SMALL_BUTTON + QUALITY_GAP;
                 centred(x, lower, text + side - x, SMALL_BUTTON)
             } else {

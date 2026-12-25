@@ -306,6 +306,7 @@ pub(crate) fn player_bar_reserve() -> f32 {
     match theme::player_dock() {
         theme::PlayerDock::Bar => player_bar_height(),
         theme::PlayerDock::Card => super::cover_card::DOCK_BAND,
+        theme::PlayerDock::ShortCard => super::cover_card::SHORT_DOCK_BAND,
         theme::PlayerDock::Lifted => 0.0,
     }
 }
