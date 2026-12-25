@@ -191,7 +191,11 @@ fn anchored_viewport_on_load<T: LoaderTarget + ?Sized>(
         sl.clear_selection_for_refresh();
     } else {
         let current = T::slot_list_mut(app).viewport_offset;
-        let anchor_idx = anchor_id.and_then(|id| {
+        // A list's cursor goes to rows that are not loaded and past those a
+        // reload brings. It keeps its number there: the anchor is the row it
+        // was on when the reload was sent.
+        let as_list = app.loads_as_list::<T>();
+        let anchor_idx = anchor_id.filter(|_| !as_list).and_then(|id| {
             T::library(app)
                 .iter()
                 .position(|item| T::item_id(item) == id)
@@ -199,11 +203,7 @@ fn anchored_viewport_on_load<T: LoaderTarget + ?Sized>(
         // The clamp is against the rows shown, flattened under an
         // expansion (`reanchor` then lands the viewport exactly). A list shows
         // the ones that are not loaded too.
-        let missing = if app.loads_as_list::<T>() {
-            missing_rows::<T>(app)
-        } else {
-            0
-        };
+        let missing = if as_list { missing_rows::<T>(app) } else { 0 };
         let shown = T::flattened_len(app) + missing;
         let new_offset = anchor_idx.unwrap_or_else(|| current.min(shown.saturating_sub(1)));
         let sl = T::slot_list_mut(app);
