@@ -31,12 +31,10 @@ use iced::{
     widget::{Space, Stack, button, column, container, image, mouse_area, row, text},
 };
 pub(crate) use nokkvi_data::types::player_settings::{
-    CoverCardCorners, CoverCardPosition, CoverCardSurface,
+    CoverCardCorners, CoverCardKeys, CoverCardPosition, CoverCardSurface,
 };
 
-use super::player_bar::{
-    CardModeKeys, PlayerBarMessage, PlayerBarViewData, fixed_centered, svg_icon,
-};
+use super::player_bar::{PlayerBarMessage, PlayerBarViewData, fixed_centered, svg_icon};
 use crate::{
     app_message::{ContextMenuId, OpenMenu},
     theme,
@@ -177,7 +175,7 @@ pub(crate) struct CoverCardData<'a> {
     /// the app menu and the ⋯ alone.
     pub rating_stars: bool,
     /// Which modes have a key on the card, and which its three dots list.
-    pub mode_keys: CardModeKeys,
+    pub mode_keys: CoverCardKeys,
     /// The song row's own menu (the strip's song actions, under
     /// `ContextMenuId::CoverCardSong`): whether it is open, and where.
     pub song_menu: (bool, Option<Point>),
@@ -203,11 +201,11 @@ pub(crate) struct CoverCardData<'a> {
     pub at_top: bool,
 }
 
-/// Whether the card in `room` has its three dots: a mode lives in its menu
-/// ([`CardModeKeys::has_menu`]), or the card is too narrow for shuffle and
+/// Whether the card in `room` has its three dots: its menu lists the modes
+/// ([`CoverCardKeys::in_the_menu`]), or the card is too narrow for shuffle and
 /// repeat, which do nothing on a station. `Nokkvi` closes the menu with them.
-pub(crate) fn has_modes_menu(room: CardRoom, keys: CardModeKeys, station: bool) -> bool {
-    keys.has_menu(room.narrow() && !station)
+pub(crate) fn has_modes_menu(room: CardRoom, keys: CoverCardKeys, station: bool) -> bool {
+    keys.in_the_menu() || (room.narrow() && !station)
 }
 
 /// The card.

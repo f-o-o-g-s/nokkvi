@@ -11,17 +11,17 @@ use crate::{
         name_set::NameSet,
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
-            CollapsedAppearance, CoverCardCorners, CoverCardPosition, CoverCardSurface,
-            CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet, LibraryPageSize,
-            ListRowHeight, ListSpacing, LyricsAlignment, LyricsBackdropBlur, LyricsMode,
-            LyricsOtherLines, LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel,
-            OverCoverStyle, PlayerBarStyle, QueueLayout, RatingReminderTrigger, RoundedMode,
-            ScrollbarVisibility, SeekbarStyle, SkipLowRated, SlotRowHeight, SongChangeNotification,
-            StreamFormat, StreamMaxBitrate, StripClickAction, StripSeparator, TheaterControls,
-            ToolbarStyle, TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
-            VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
-            deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
-            deserialize_verbose_config_with_bool_compat,
+            CollapsedAppearance, CoverCardCorners, CoverCardKeys, CoverCardPosition,
+            CoverCardSurface, CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
+            LibraryPageSize, ListRowHeight, ListSpacing, LyricsAlignment, LyricsBackdropBlur,
+            LyricsMode, LyricsOtherLines, LyricsWordHighlight, NavDisplayMode, NavLayout,
+            NormalizationLevel, OverCoverStyle, PlayerBarStyle, QueueLayout, RatingReminderTrigger,
+            RoundedMode, ScrollbarVisibility, SeekbarStyle, SkipLowRated, SlotRowHeight,
+            SongChangeNotification, StreamFormat, StreamMaxBitrate, StripClickAction,
+            StripSeparator, TheaterControls, ToolbarStyle, TrackArtwork, TrackInfoDisplay,
+            VerboseConfig, VisualizationMode, VolumeNormalizationMode,
+            deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
+            deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
         },
         queue::{QueueSortPreferences, SortPreferences},
         queue_sort_mode::QueueSortMode,
@@ -222,11 +222,10 @@ crate::player_settings_schema! {
     /// beside its heart, which rate it (default: true).
     #[serde(default = "default_true")]
     same player_bar_card_rating: bool = true,
-    /// Whether the Now Playing card always has a key for each playback mode
-    /// (default: true). Off, it has the player bar's buttons: the rest are in
-    /// its menu.
-    #[serde(default = "default_true")]
-    same player_bar_card_mode_keys: bool = true,
+    /// Which playback modes have a key on the Now Playing card: every one,
+    /// the ones that are on, or none (default: All).
+    #[serde(default)]
+    same player_bar_card_keys: CoverCardKeys = CoverCardKeys::default(),
     /// Whether the Over the Cover card (or bar) slides away once the pointer
     /// rests or leaves its cover (default: true). Off, it stays up while it
     /// sits on a cover; floating, it still slides away.

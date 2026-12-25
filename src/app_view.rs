@@ -834,32 +834,9 @@ impl Nokkvi {
         }
     }
 
-    /// Home screen layout (nav bar + content + player bar)
-    fn home_view(&self) -> Element<'_, Message> {
-        // Resolve the lowered player bar once per frame; the result threads
-        // through `main_content` into each view's `*ViewData.bleed`, which
-        // `BaseSlotListLayoutConfig.bleed` then carries into
-        // `horizontal_layout`. Every nav layout below docks its chrome around
-        // `main_content` with `dock_chrome`, whose shape is the same lowered
-        // or not.
-        let bleed = self.artwork_bleed();
-        let lowered_bar_width = bleed.bottom;
-        // A bar the pane layout docked on a pane lays out against that
-        // pane's width, as the lowered bar does against the slot list's.
-        // A bar that is a pane's own panel is drawn scaled up to the pane
-        // (`player_bar_scale`), so it lays out in that much less width.
-        let player_bar_scale = self.player_bar_scale();
-        // Over the Cover: a bar lifted off its dock is drawn in a layer of
-        // its own, at its host's width (`lifted_bar_layer`).
-        let lifted_box = self.lifted_bar_box();
-        let player_bar_width = match lifted_box {
-            Some((host, _)) => Some(host.width),
-            None => lowered_bar_width.or_else(|| {
-                self.chrome_pane_width(Chrome::PlayerBar)
-                    .map(|width| width / player_bar_scale)
-            }),
-        };
-
+    /// What the player bar draws from, `width` px wide (`None`: across the
+    /// window), and the Now Playing card in its place.
+    pub(crate) fn player_bar_data(&self, width: Option<f32>) -> widgets::PlayerBarViewData {
         // Optional radio metadata mapping
         let (radio_name, icy_artist, icy_title) = match &self.active_playback {
             crate::state::ActivePlayback::Radio(state) => (
@@ -903,7 +880,7 @@ impl Nokkvi {
             // The lowered bar lays out against its own width: its modes cull
             // into the kebab from the window-width layout, and the width gates
             // (SFX slider, MiniPlayer sections) read the bar's width too.
-            window_width: player_bar_width.unwrap_or(self.window.width),
+            window_width: width.unwrap_or(self.window.width),
             top_separator: !matches!(self.chrome_place(Chrome::PlayerBar), ChromePlace::Panel(_)),
             // MiniPlayer remaps per the width-driven regime: the wide
             // three-section layout passes the mode-cull count through (modes
@@ -912,14 +889,15 @@ impl Nokkvi {
             // uses the raw width-driven layout. `compute_layout` still owns
             // `self.player_bar_layout` — `effective_player_bar_layout` is a
             // render-only override.
-            layout: crate::widgets::player_bar::effective_player_bar_layout(
-                player_bar_width.map_or(self.player_bar_layout, |width| {
+            layout: crate::widgets::player_bar::effective_player_bar_layout(width.map_or(
+                self.player_bar_layout,
+                |width| {
                     crate::widgets::player_bar::compute_layout(
                         self.bar_fold_width(width),
                         self.player_bar_layout,
                     )
-                }),
-            ),
+                },
+            )),
             is_light_mode: crate::theme::is_light_mode(),
             show_close_to_tray: self.settings.show_tray_icon,
             private_mode: self.private_mode.is_on(),
@@ -975,6 +953,36 @@ impl Nokkvi {
         player_bar_data.layout = player_bar_data
             .layout
             .with_app_menu(self.bar_has_app_menu());
+        player_bar_data
+    }
+
+    /// Home screen layout (nav bar + content + player bar)
+    fn home_view(&self) -> Element<'_, Message> {
+        // Resolve the lowered player bar once per frame; the result threads
+        // through `main_content` into each view's `*ViewData.bleed`, which
+        // `BaseSlotListLayoutConfig.bleed` then carries into
+        // `horizontal_layout`. Every nav layout below docks its chrome around
+        // `main_content` with `dock_chrome`, whose shape is the same lowered
+        // or not.
+        let bleed = self.artwork_bleed();
+        let lowered_bar_width = bleed.bottom;
+        // A bar the pane layout docked on a pane lays out against that
+        // pane's width, as the lowered bar does against the slot list's.
+        // A bar that is a pane's own panel is drawn scaled up to the pane
+        // (`player_bar_scale`), so it lays out in that much less width.
+        let player_bar_scale = self.player_bar_scale();
+        // Over the Cover: a bar lifted off its dock is drawn in a layer of
+        // its own, at its host's width (`lifted_bar_layer`).
+        let lifted_box = self.lifted_bar_box();
+        let player_bar_width = match lifted_box {
+            Some((host, _)) => Some(host.width),
+            None => lowered_bar_width.or_else(|| {
+                self.chrome_pane_width(Chrome::PlayerBar)
+                    .map(|width| width / player_bar_scale)
+            }),
+        };
+
+        let player_bar_data = self.player_bar_data(player_bar_width);
 
         // Shared strip data — borrows playback state, no clones needed.
         let strip_data = self.strip_data();
@@ -991,7 +999,7 @@ impl Nokkvi {
                         &strip_data,
                         Some(widgets::PlayerBarMessage::StripClicked),
                     ),
-                    radio_name.is_some(),
+                    player_bar_data.is_radio,
                     !self.settings.local_music_path.is_empty(),
                     self.is_current_track_starred(),
                     strip_context_state(&self.open_menu),
@@ -1045,7 +1053,7 @@ impl Nokkvi {
             };
             let wrapped: Element<'_, Message> = widgets::context_menu::wrap_strip_context_menu(
                 strip,
-                radio_name.is_some(),
+                player_bar_data.is_radio,
                 !self.settings.local_music_path.is_empty(),
                 self.is_current_track_starred(),
                 strip_context_state(&self.open_menu),
@@ -1360,7 +1368,7 @@ impl Nokkvi {
             bar,
             song: self.cover_card_song(),
             rating_stars: self.settings.player_bar_card_rating,
-            mode_keys: self.card_mode_keys(),
+            mode_keys: self.settings.player_bar_card_keys,
             song_menu: crate::widgets::context_menu::open_state_for(
                 self.open_menu.as_ref(),
                 &crate::app_message::ContextMenuId::CoverCardSong,

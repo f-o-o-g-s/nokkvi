@@ -1211,7 +1211,7 @@ pub(super) mod card {
 
     /// Its menu lists what shapes it there, and its reset puts back that.
     #[test]
-    fn a_card_panes_menu_lists_its_surface_corners_stars_mode_keys_and_seek_style() {
+    fn a_card_panes_menu_lists_its_surface_corners_mode_keys_stars_and_seek_style() {
         use crate::update::pane_settings::PaneSetting as S;
         let _guard = BarGuard::take();
         let app = card_app(View::Albums, "col(70, main, now-playing-card)", false);
@@ -1221,8 +1221,8 @@ pub(super) mod card {
             [
                 S::CardSurface,
                 S::CardCorners,
-                S::CardRating,
-                S::CardModeKeys
+                S::CardModeKeys,
+                S::CardRating
             ]
         );
         assert!(matches!(
@@ -1955,7 +1955,7 @@ mod card_menu {
 
     use iced::Point;
     use nokkvi_data::types::player_settings::{
-        CoverCardSurface, OverCoverStyle, SeekbarStyle, TrackInfoDisplay,
+        CoverCardKeys, CoverCardSurface, OverCoverStyle, SeekbarStyle, TrackInfoDisplay,
     };
 
     use super::*;
@@ -1988,7 +1988,7 @@ mod card_menu {
     /// The settings that shape the card, the seek style the card draws (the
     /// mini player's own in its style), and a reset: none of the docked
     /// bar's own (its style, its mode buttons, Show Active Mode Buttons: the
-    /// card follows those two while All Mode Keys is off, they stay the bar's).
+    /// card has Card Mode Keys).
     #[test]
     fn it_lists_the_settings_that_shape_the_card_and_nothing_else() {
         let _guard = BarGuard::take();
@@ -2029,8 +2029,12 @@ mod card_menu {
             "[ ] Middle",
             "[x] Bottom",
             "---",
+            "# Card Mode Keys",
+            "[x] All",
+            "[ ] Only Active",
+            "[ ] None",
+            "---",
             "[x] Rating Stars",
-            "[x] All Mode Keys",
             "[x] Auto-Hide",
             "---",
             "# Visualizer Placement",
@@ -2058,8 +2062,8 @@ mod card_menu {
                 S::CardSurface,
                 S::CardCorners,
                 S::CardPosition,
-                S::CardRating,
                 S::CardModeKeys,
+                S::CardRating,
                 S::BarOverCoverAutoHide,
                 S::VisualizerPlacement,
                 seek,
@@ -2086,7 +2090,7 @@ mod card_menu {
             nokkvi_data::types::player_settings::CoverCardPosition::Middle;
         app.settings.player_bar_over_cover_auto_hide = false;
         app.settings.player_bar_card_rating = false;
-        app.settings.player_bar_card_mode_keys = false;
+        app.settings.player_bar_card_keys = CoverCardKeys::None;
         // The bar's own, which the card menu does not list.
         app.settings.player_bar_show_active_modes = true;
         app.settings.player_bar_menu_modes = vec!["repeat".to_string()];
@@ -2101,8 +2105,8 @@ mod card_menu {
                 (PaneSetting::CardSurface, Choice("Theme")),
                 (PaneSetting::CardCorners, Choice("Square")),
                 (PaneSetting::CardPosition, Choice("Bottom")),
+                (PaneSetting::CardModeKeys, Choice("All")),
                 (PaneSetting::CardRating, Toggle(true)),
-                (PaneSetting::CardModeKeys, Toggle(true)),
                 (PaneSetting::BarOverCoverAutoHide, Toggle(true)),
                 (PaneSetting::SeekbarStyle, Choice("Classic")),
             ]
@@ -2232,46 +2236,25 @@ mod card_menu {
 
     /// The card's three dots go once every mode has a key, and their menu with
     /// them: nothing draws it then, so nothing could dismiss it, and it held
-    /// the card up. While some mode lives in it the menu stays.
+    /// the card up. The bar's own mode settings have no say in it.
     #[test]
     fn the_modes_menu_closes_with_the_cards_three_dots() {
         let _guard = BarGuard::take();
         for spec in [NOW_PLAYING_BESIDE, "row(62, main, now-playing-card)"] {
             let mut app = super::card::card_app(View::Albums, spec, true);
-            app.settings.player_bar_card_mode_keys = false;
-            app.settings.player_bar_menu_modes = vec!["eq".to_owned()];
             assert!(app.card_site().is_some(), "{spec}");
-            app.open_menu = Some(OpenMenu::PlayerModes);
+            for keys in [CoverCardKeys::OnlyActive, CoverCardKeys::None] {
+                app.settings.player_bar_card_keys = keys;
+                app.settings.player_bar_menu_modes = Vec::new();
+                app.open_menu = Some(OpenMenu::PlayerModes);
+                let _ = app.settle_pane_layout();
+                assert_eq!(app.open_menu, Some(OpenMenu::PlayerModes), "{spec}");
+            }
+            app.settings.player_bar_card_keys = CoverCardKeys::All;
+            app.settings.player_bar_menu_modes = vec!["eq".to_owned()];
             let _ = app.settle_pane_layout();
-            assert_eq!(app.open_menu, Some(OpenMenu::PlayerModes), "{spec}");
-            app.settings.player_bar_card_mode_keys = true;
-            let _ = app.settle_pane_layout();
-            assert_eq!(app.open_menu, None, "{spec}: All Mode Keys on");
-            // Off again with no mode kept in the menu.
-            app.settings.player_bar_card_mode_keys = false;
-            app.settings.player_bar_menu_modes = Vec::new();
-            app.open_menu = Some(OpenMenu::PlayerModes);
-            let _ = app.settle_pane_layout();
-            assert_eq!(app.open_menu, None, "{spec}: nothing in it");
+            assert_eq!(app.open_menu, None, "{spec}: every mode has a key");
         }
-    }
-
-    /// Which modes the card gives a key: every one with All Mode Keys on,
-    /// whatever the player bar's settings say; off, those settings decide.
-    #[test]
-    fn the_cards_keys_follow_the_bars_settings_only_with_all_mode_keys_off() {
-        use crate::widgets::player_bar::{CardModeKeys, MenuModes};
-        let mut app = crate::test_helpers::test_app();
-        let kept = ["eq".to_owned(), "sfx".to_owned()];
-        app.settings.player_bar_menu_modes = kept.to_vec();
-        app.settings.player_bar_show_active_modes = true;
-        assert_eq!(app.card_mode_keys(), CardModeKeys::All, "as shipped");
-        app.settings.player_bar_card_mode_keys = false;
-        let as_the_bar = CardModeKeys::AsTheBar {
-            menu: MenuModes::from_keys(&kept),
-            show_active: true,
-        };
-        assert_eq!(app.card_mode_keys(), as_the_bar);
     }
 
     /// The song's menu closes once a station plays: the card's song row, and

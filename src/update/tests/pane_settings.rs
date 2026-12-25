@@ -1944,8 +1944,8 @@ fn the_card_menus_reset_restores_what_it_lists_and_only_that() {
         PaneSetting::CardSurface,
         PaneSetting::CardCorners,
         PaneSetting::CardPosition,
-        PaneSetting::CardRating,
         PaneSetting::CardModeKeys,
+        PaneSetting::CardRating,
         PaneSetting::BarOverCoverAutoHide,
         PaneSetting::SeekbarStyle,
     ];
@@ -1965,7 +1965,7 @@ fn the_card_menus_reset_restores_what_it_lists_and_only_that() {
         Choice("Theme"),
         Choice("Square"),
         Choice("Top"),
-        Toggle(false),
+        Choice("Only Active"),
         Toggle(false),
         Toggle(false),
         Choice("Waveform"),

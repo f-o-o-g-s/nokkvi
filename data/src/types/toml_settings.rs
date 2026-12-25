@@ -16,15 +16,15 @@ use crate::{
         name_set::NameSet,
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
-            CollapsedAppearance, CoverCardCorners, CoverCardPosition, CoverCardSurface,
-            CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet, LibraryPageSize,
-            ListRowHeight, ListSpacing, LyricsAlignment, LyricsBackdropBlur, LyricsMode,
-            LyricsOtherLines, LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel,
-            OverCoverStyle, PlayerBarStyle, QueueLayout, RatingReminderTrigger, RoundedMode,
-            ScrollbarVisibility, SeekbarStyle, SkipLowRated, SlotRowHeight, SongChangeNotification,
-            StreamFormat, StreamMaxBitrate, StripClickAction, TheaterControls, ToolbarStyle,
-            TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
-            VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
+            CollapsedAppearance, CoverCardCorners, CoverCardKeys, CoverCardPosition,
+            CoverCardSurface, CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet,
+            LibraryPageSize, ListRowHeight, ListSpacing, LyricsAlignment, LyricsBackdropBlur,
+            LyricsMode, LyricsOtherLines, LyricsWordHighlight, NavDisplayMode, NavLayout,
+            NormalizationLevel, OverCoverStyle, PlayerBarStyle, QueueLayout, RatingReminderTrigger,
+            RoundedMode, ScrollbarVisibility, SeekbarStyle, SkipLowRated, SlotRowHeight,
+            SongChangeNotification, StreamFormat, StreamMaxBitrate, StripClickAction,
+            TheaterControls, ToolbarStyle, TrackArtwork, TrackInfoDisplay, VerboseConfig,
+            VisualizationMode, VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
             deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
             deserialize_verbose_config_with_bool_compat,
         },
@@ -198,8 +198,8 @@ pub struct TomlSettings {
     pub player_bar_card_position: CoverCardPosition,
     /// Whether the Now Playing card draws the playing song's stars.
     pub player_bar_card_rating: bool,
-    /// Whether the Now Playing card always has a key for each playback mode.
-    pub player_bar_card_mode_keys: bool,
+    /// Which playback modes have a key on the Now Playing card (default All).
+    pub player_bar_card_keys: CoverCardKeys,
     /// Whether the Over the Cover card or bar slides away when idle.
     pub player_bar_over_cover_auto_hide: bool,
     /// Whether 1 to 7 open the tab in that place instead of a fixed view.
@@ -574,7 +574,7 @@ impl Default for TomlSettings {
             player_bar_card_corners: CoverCardCorners::default(),
             player_bar_card_position: CoverCardPosition::default(),
             player_bar_card_rating: true,
-            player_bar_card_mode_keys: true,
+            player_bar_card_keys: CoverCardKeys::default(),
             player_bar_over_cover_auto_hide: true,
             number_keys_follow_tab_order: false,
             pane_layout: String::new(),

@@ -4162,7 +4162,7 @@ impl Nokkvi {
         self.settings.player_bar_card_corners = startup.player_bar_card_corners;
         self.settings.player_bar_card_position = startup.player_bar_card_position;
         self.settings.player_bar_card_rating = startup.player_bar_card_rating;
-        self.settings.player_bar_card_mode_keys = startup.player_bar_card_mode_keys;
+        self.settings.player_bar_card_keys = startup.player_bar_card_keys;
         self.settings.player_bar_over_cover = startup.player_bar_over_cover;
         self.settings.player_bar_over_cover_style = startup.player_bar_over_cover_style;
         self.settings.player_bar_over_cover_auto_hide = startup.player_bar_over_cover_auto_hide;

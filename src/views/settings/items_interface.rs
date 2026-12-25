@@ -17,11 +17,12 @@
 //! the Player Bar Style is Mini Player. Over the Cover's macro rows
 //! (`general.player_bar_over_cover_style`, then
 //! `general.player_bar_card_surface`, `general.player_bar_card_corners`,
-//! `general.player_bar_card_position`,
-//! `general.player_bar_card_rating` and
-//! `general.player_bar_card_mode_keys` for the Card style only, then
+//! `general.player_bar_card_position` and
+//! `general.player_bar_card_rating` for the Card style only, then
 //! `general.player_bar_over_cover_auto_hide`)
-//! are inserted beneath its toggle only while it is on. Section headers, the
+//! are inserted beneath its toggle only while it is on. The card's
+//! `general.player_bar_card_keys` shows with its other rows, but under the
+//! bar's own mode button rows. Section headers, the
 //! eight ToggleSet rows (`__toggle_nav_tabs`, `__toggle_nav_buttons`,
 //! `__toggle_library_lists`, `__toggle_bar_modes_queue`,
 //! `__toggle_bar_modes_audio` (the player bar's mode buttons: one list,
@@ -230,8 +231,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
                      button turned off here leaves the bar and stays in the bar's overflow \
                      menu (the three dots), where it still shows whether it is on and still \
                      toggles. Turn every button off, in this row and the next, to keep only \
-                     the menu. The Now Playing card follows both rows while its All Mode Keys \
-                     is off; Shuffle and Repeat stay where they are on it.",
+                     the menu.",
             ),
             mode_badges(KEBAB_GROUPS[0], menu_modes),
         ),
@@ -407,11 +407,12 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
 
     // Over the Cover's own rows sit right under its toggle and show only
     // while it is on: what it draws over the cover, then, for the Card style
-    // only, what the card is drawn on, its corners, where it sits, whether
-    // it draws the song's stars and whether it has a key for every mode, then
-    // whether it hides when idle (both styles). A Now Playing Card pane has
-    // the surface, the corners, the stars and the mode keys with none of that
-    // on, so those four rows show for one too.
+    // only, what the card is drawn on, its corners, where it sits and
+    // whether it draws the song's stars, then whether it hides when idle
+    // (both styles). A Now Playing Card pane has the surface, the corners and
+    // the stars with none of that on, so those three rows show for one too.
+    // So does Card Mode Keys, which sits under the bar's three rows for the
+    // same buttons: who looks there for the card's finds it.
     // Taken unconditionally and pushed conditionally (`MacroRows::finish`).
     // Reads `data` rather than `Nokkvi.settings`, so the gate is
     // deterministic in tests.
@@ -420,9 +421,12 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
     let card_corners_row = macro_rows.take("general.player_bar_card_corners");
     let card_position_row = macro_rows.take("general.player_bar_card_position");
     let card_rating_row = macro_rows.take("general.player_bar_card_rating");
-    let card_mode_keys_row = macro_rows.take("general.player_bar_card_mode_keys");
+    let card_keys_row = macro_rows.take("general.player_bar_card_keys");
     let auto_hide_row = macro_rows.take("general.player_bar_over_cover_auto_hide");
     let over = data.player_bar_over_cover;
+    let card = over
+        && OverCoverStyle::from_label(data.player_bar_over_cover_style.as_ref())
+            == OverCoverStyle::Card;
     if over || data.layout_holds_card {
         let insert_at = items
             .iter()
@@ -430,19 +434,24 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
                 matches!(e, SettingsEntry::Item(it) if it.key.as_ref() == "general.player_bar_over_cover")
             })
             .map_or(items.len(), |pos| pos + 1);
-        let card = over
-            && OverCoverStyle::from_label(data.player_bar_over_cover_style.as_ref())
-                == OverCoverStyle::Card;
         let rows = [
             over.then_some(over_cover_style_row),
             (card || data.layout_holds_card).then_some(card_surface_row),
             (card || data.layout_holds_card).then_some(card_corners_row),
             card.then_some(card_position_row),
             (card || data.layout_holds_card).then_some(card_rating_row),
-            (card || data.layout_holds_card).then_some(card_mode_keys_row),
             over.then_some(auto_hide_row),
         ];
         items.splice(insert_at..insert_at, rows.into_iter().flatten());
+    }
+    if card || data.layout_holds_card {
+        let insert_at = items
+            .iter()
+            .position(|e| {
+                matches!(e, SettingsEntry::Item(it) if it.key.as_ref() == "general.player_bar_show_active_modes")
+            })
+            .map_or(items.len(), |pos| pos + 1);
+        items.insert(insert_at, card_keys_row);
     }
 
     // One Strip puts the top bar and the Compact toolbar on one line, so its
@@ -881,9 +890,10 @@ mod tests {
     }
 
     /// Over the Cover's style row shows only while it is on, right under its
-    /// toggle; the Card Surface, Card Corners, Card Position, Rating Stars and
-    /// All Mode Keys rows follow it only for the Card style, then Auto-Hide
-    /// for both styles.
+    /// toggle; the Card Surface, Card Corners, Card Position and Rating Stars
+    /// rows follow it only for the Card style, then Auto-Hide for both styles.
+    /// Card Mode Keys shows with the card's rows, under Show Active Mode
+    /// Buttons.
     #[test]
     fn the_over_the_cover_rows_show_under_its_toggle_while_it_is_on() {
         use nokkvi_data::types::player_settings::OverCoverStyle;
@@ -892,7 +902,12 @@ mod tests {
         const CORNERS: &str = "general.player_bar_card_corners";
         const POSITION: &str = "general.player_bar_card_position";
         const STARS: &str = "general.player_bar_card_rating";
-        const MODE_KEYS: &str = "general.player_bar_card_mode_keys";
+        const MODE_KEYS: &str = "general.player_bar_card_keys";
+        const SHOW_ACTIVE: &str = "general.player_bar_show_active_modes";
+        let under_show_active = |items: &[SettingsEntry]| {
+            let above = key_pos(items, SHOW_ACTIVE).expect("Show Active Mode Buttons");
+            key_pos(items, MODE_KEYS) == Some(above + 1)
+        };
         const AUTO_HIDE: &str = "general.player_bar_over_cover_auto_hide";
 
         let off = build_interface_items(&InterfaceSettingsData::default());
@@ -915,11 +930,11 @@ mod tests {
         assert_eq!(key_pos(&card, CORNERS), Some(over + 3));
         assert_eq!(key_pos(&card, POSITION), Some(over + 4));
         assert_eq!(key_pos(&card, STARS), Some(over + 5));
-        assert_eq!(key_pos(&card, MODE_KEYS), Some(over + 6));
-        assert_eq!(key_pos(&card, AUTO_HIDE), Some(over + 7));
+        assert_eq!(key_pos(&card, AUTO_HIDE), Some(over + 6));
+        assert!(under_show_active(&card));
         assert_eq!(
             key_pos(&card, "general.horizontal_volume"),
-            Some(over + 8),
+            Some(over + 7),
             "the rest of the section follows"
         );
 
@@ -948,7 +963,7 @@ mod tests {
         assert_eq!(key_pos(&pane, SURFACE), Some(over + 1));
         assert_eq!(key_pos(&pane, CORNERS), Some(over + 2));
         assert_eq!(key_pos(&pane, STARS), Some(over + 3));
-        assert_eq!(key_pos(&pane, MODE_KEYS), Some(over + 4));
+        assert!(under_show_active(&pane));
         for gone in [STYLE, POSITION, AUTO_HIDE] {
             assert!(key_pos(&pane, gone).is_none(), "{gone}");
         }
@@ -962,7 +977,7 @@ mod tests {
         assert_eq!(key_pos(&pane_and_bar, SURFACE), Some(over + 2));
         assert_eq!(key_pos(&pane_and_bar, CORNERS), Some(over + 3));
         assert_eq!(key_pos(&pane_and_bar, STARS), Some(over + 4));
-        assert_eq!(key_pos(&pane_and_bar, MODE_KEYS), Some(over + 5));
+        assert!(under_show_active(&pane_and_bar));
         assert!(
             key_pos(&pane_and_bar, POSITION).is_none(),
             "no card on a cover"

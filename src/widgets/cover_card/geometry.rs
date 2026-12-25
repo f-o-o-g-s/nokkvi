@@ -552,8 +552,7 @@ pub(super) fn card_halo() -> f32 {
 /// and its controls. Nothing here follows the modes that are on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Extras {
-    /// A mode key can stand on the card
-    /// ([`CardModeKeys::can_stand`](widgets::player_bar::CardModeKeys::can_stand)).
+    /// A mode key can stand on the card ([`CoverCardKeys::can_stand`]).
     pub(super) keys: bool,
     /// The three dots have a mode to list.
     pub(super) dots: bool,

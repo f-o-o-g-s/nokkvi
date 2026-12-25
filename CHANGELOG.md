@@ -17,7 +17,7 @@ All notable changes to this project will be documented in this file.
 - Group Albums, in the sort menu of the Queue's Albums layout, brings each album's scattered songs together without skipping any still to come.
 - Card Corners, beside Card Surface, keeps the Now Playing card square in a rounded app, or round in a square one.
 - The Now Playing card shows every mode the player bar has as a small key, lit while the mode is on.
-- All Mode Keys, a card setting, can be turned off so the card follows Queue Mode Buttons, Audio Mode Buttons and Show Active Mode Buttons.
+- Card Mode Keys sets which of those keys show: All, Only Active for the modes that are on, or None.
 - UI Sounds Volume, a Playback setting, sets how loud the app's own sounds are; scrolling over the card's UI Sounds key does too.
 - Restore Order, at the end of the Queue's sort menu after a sort, puts the songs back in the order they had before.
 - Single View Button, a setting under One Strip, replaces the tabs with one button that shows the current view and opens a menu of views.

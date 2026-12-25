@@ -396,11 +396,14 @@ keyword_table! {
             "card stars",
             "score",
         ],
-        "general.player_bar_card_mode_keys" => &[
+        "general.player_bar_card_keys" => &[
             "card buttons",
             "card modes",
             "mode buttons",
+            "show active mode buttons",
+            "active modes",
             "show every mode",
+            "hide mode keys",
             "three dots",
             "kebab",
             "consume",

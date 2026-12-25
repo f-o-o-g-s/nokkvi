@@ -473,20 +473,6 @@ impl Nokkvi {
         crate::widgets::player_bar::MenuModes::from_keys(&self.settings.player_bar_menu_modes)
     }
 
-    /// Which modes the Now Playing card gives a key: all of them with All
-    /// Mode Keys on, else what the player bar's own two settings say.
-    pub(crate) fn card_mode_keys(&self) -> crate::widgets::player_bar::CardModeKeys {
-        use crate::widgets::player_bar::CardModeKeys;
-        if self.settings.player_bar_card_mode_keys {
-            CardModeKeys::All
-        } else {
-            CardModeKeys::AsTheBar {
-                menu: self.bar_menu_modes(),
-                show_active: self.settings.player_bar_show_active_modes,
-            }
-        }
-    }
-
     /// Show one mode's button in the player bar, or keep it in the bar's
     /// overflow menu only, and persist the choice
     /// (`player_bar_menu_modes`): a badge of the two Mode Buttons rows.

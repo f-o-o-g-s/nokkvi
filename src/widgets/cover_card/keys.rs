@@ -2,7 +2,7 @@
 //! shuffle and repeat, which have toggles in the transport row. Two columns
 //! between the rows and the small cover, or small ones on the artist's line
 //! ([`KeySpot`]; their sizes are `geometry.rs`'s). Which modes have one is
-//! [`CardModeKeys`](widgets::player_bar::CardModeKeys)'s.
+//! the Card Mode Keys setting's ([`CoverCardKeys`]).
 
 use iced::widget::tooltip::Position;
 
@@ -100,8 +100,8 @@ fn mode_key(
 }
 
 /// The keys between the rows and the small cover, [`COLUMN_KEYS`] to a
-/// column, the first column next to the cover: the keys that always stand
-/// come first, so they keep their seats when a second one opens. Every
+/// column, the first column next to the cover, so its keys keep their seats
+/// when a second one opens. Every
 /// tooltip opens over the cover, past the keys at its right: nowhere else
 /// would it hide no star, heart or key.
 pub(super) fn side_keys(
@@ -128,8 +128,7 @@ pub(super) fn side_keys(
         .spacing(KEY_GAP)
         .boxed()
     };
-    let mut near = keys.always;
-    near.extend(keys.while_on);
+    let mut near = keys.standing;
     let far = near.split_off(near.len().min(COLUMN_KEYS));
     if far.is_empty() {
         column(near, over_the_cover)
@@ -144,8 +143,7 @@ pub(super) fn side_keys(
 }
 
 /// The small keys on the artist's line, each `width` wide, ending on the
-/// text's inset. The keys that always stand are the last ones there, so the
-/// others come and go left of them.
+/// text's inset.
 pub(super) fn small_keys_line(
     keys: CardKeys,
     width: f32,
@@ -157,9 +155,8 @@ pub(super) fn small_keys_line(
         radius: theme::ui_radius_xs_player(),
     };
     let keys = keys
-        .while_on
+        .standing
         .into_iter()
-        .chain(keys.always)
         .map(|key| mode_key(key, face, ink, (Position::Bottom, 4.0)));
     container(iced::widget::Row::with_children(keys).spacing(SMALL_KEY_GAP))
         .padding(iced::Padding::default().right(BUTTON_INSET))

@@ -160,6 +160,41 @@ define_labeled_enum! {
 }
 
 define_labeled_enum! {
+    /// Which playback modes have a small key of their own on the Now Playing
+    /// card (`player_bar_card_keys`), wherever the card is drawn. The card's
+    /// own choice: the player bar's mode buttons are the bar's. Shuffle and
+    /// Repeat have their toggles on the card whatever this says.
+    ///
+    /// Serializes to snake_case strings in `config.toml` and the redb-backed
+    /// `PersistedPlayerSettings`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum CoverCardKeys {
+        /// Every mode, lit while it is on.
+        #[default]
+        All { label: "All", wire: "all" },
+        /// A mode while it is on; the card's menu lists them all.
+        OnlyActive { label: "Only Active", wire: "only_active" },
+        /// None; they are in the card's menu.
+        None { label: "None", wire: "none" },
+    }
+}
+
+impl CoverCardKeys {
+    /// Whether a key can stand on the card at all, whatever is on right now.
+    pub const fn can_stand(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    /// Whether the card's menu lists the modes. By the setting alone, never
+    /// by what is on: a row stays under the pointer that ticks it, and the
+    /// menu's button never comes or goes with a mode.
+    pub const fn in_the_menu(self) -> bool {
+        !matches!(self, Self::All)
+    }
+}
+
+define_labeled_enum! {
     /// Strip click action — controls what happens when clicking the track info strip.
     ///
     /// Serializes to snake_case strings for redb storage.
@@ -344,6 +379,17 @@ mod tests {
                 corners
             );
             assert_eq!(CoverCardCorners::from_label(corners.as_label()), corners);
+        }
+        assert_eq!(CoverCardKeys::LABELS, ["All", "Only Active", "None"]);
+        assert_eq!(CoverCardKeys::default(), CoverCardKeys::All);
+        for (keys, wire) in [
+            (CoverCardKeys::All, "\"all\""),
+            (CoverCardKeys::OnlyActive, "\"only_active\""),
+            (CoverCardKeys::None, "\"none\""),
+        ] {
+            assert_eq!(serde_json::to_string(&keys).unwrap(), wire);
+            assert_eq!(serde_json::from_str::<CoverCardKeys>(wire).unwrap(), keys);
+            assert_eq!(CoverCardKeys::from_label(keys.as_label()), keys);
         }
         for (position, wire) in [
             (CoverCardPosition::Top, "\"top\""),

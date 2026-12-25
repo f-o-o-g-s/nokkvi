@@ -6,21 +6,12 @@ use iced::Point;
 use nokkvi_data::types::player_settings::RoundedMode;
 
 use super::*;
-use crate::{theme::RoundedModeGuard, widgets::player_bar::MenuModes};
+use crate::theme::RoundedModeGuard;
 
 const TINTED: CoverCardSurface = CoverCardSurface::Tinted;
 
-/// The card with no mode key: All Mode Keys off, every mode kept in the bar's
-/// menu and Show Active Mode Buttons off.
-fn no_keys() -> CardModeKeys {
-    let every_mode = widgets::player_bar::CULL_ORDER
-        .into_iter()
-        .fold(MenuModes::default(), |menu, mode| menu.with(mode, true));
-    CardModeKeys::AsTheBar {
-        menu: every_mode,
-        show_active: false,
-    }
-}
+/// The card with no mode key.
+const NO_KEYS: CoverCardKeys = CoverCardKeys::None;
 
 /// What that card has besides its controls.
 const DOTS_ALONE: Extras = Extras {
@@ -28,13 +19,13 @@ const DOTS_ALONE: Extras = Extras {
     dots: true,
     app_menu: false,
 };
-/// All Mode Keys on a card with room for shuffle and repeat.
+/// All of them, on a card with room for shuffle and repeat.
 const ALL_KEYS: Extras = Extras {
     keys: true,
     dots: false,
     app_menu: false,
 };
-/// Off, following a bar whose menu keeps some mode.
+/// Only Active.
 const KEYS_AND_DOTS: Extras = Extras {
     dots: true,
     ..ALL_KEYS
@@ -736,7 +727,7 @@ mod on_screen {
         mouse, touch, window,
     };
 
-    use super::{super::*, TINTED, no_keys};
+    use super::{super::*, NO_KEYS, TINTED};
     use crate::widgets::{
         player_bar::mode_descriptor_tests::sample_data, pointer_gate::PointerGate,
     };
@@ -855,7 +846,7 @@ mod on_screen {
             bar,
             song: starred.map(card_song),
             rating_stars,
-            mode_keys: no_keys(),
+            mode_keys: NO_KEYS,
             song_menu: (false, None),
             has_local_path: false,
             ground,
@@ -1056,14 +1047,14 @@ mod on_screen {
         };
         let frosted = CoverCardSurface::Frosted;
         let wide = Size::new(600.0, 172.0 + 2.0 * PANE_MARGIN);
-        let all = CardModeKeys::All;
+        let all = CoverCardKeys::All;
         for (pane, surface, keys) in [
-            (Size::new(420.0, 420.0), frosted, no_keys()),
-            (wide, TINTED, no_keys()),
+            (Size::new(420.0, 420.0), frosted, NO_KEYS),
+            (wide, TINTED, NO_KEYS),
             (wide, frosted, all),
             (Size::new(420.0, 420.0), frosted, all),
         ] {
-            let (mut before, room) = card(wide, frosted, no_keys());
+            let (mut before, room) = card(wide, frosted, NO_KEYS);
             let mut tree = Tree::new(&before);
             tree.diff(&mut before);
             let size = room.size();
@@ -1341,7 +1332,7 @@ mod on_screen {
     fn keyed(
         bar: &PlayerBarViewData,
         room: CardRoom,
-        mode_keys: CardModeKeys,
+        mode_keys: CoverCardKeys,
     ) -> CoverCardData<'_> {
         CoverCardData {
             bar,
@@ -1438,75 +1429,11 @@ mod on_screen {
         let bar = playing_bar();
         for room in key_rooms() {
             for (n, mode) in SEATS.into_iter().enumerate() {
-                let data = keyed(&bar, room, CardModeKeys::All);
+                let data = keyed(&bar, room, CoverCardKeys::All);
                 let (sent, _) = run(&renderer, data, true, &click(), seat(room, n));
                 assert_eq!(toggled(&sent), [mode], "seat {n} in {room:?}: {sent:?}");
                 assert_eq!(sent.len(), 1, "{sent:?}");
             }
-        }
-    }
-
-    /// A mode that always has a key keeps it under the pointer whatever other
-    /// mode goes on or off, in every shape of card: beside the small cover the
-    /// others open left of it, and on the artist's line too, where the keys
-    /// end at the right.
-    #[tokio::test]
-    async fn no_mode_moves_a_key_that_always_stands() {
-        let renderer = software_renderer().await;
-        let always = [
-            crate::widgets::player_bar::ModeId::Autoplay,
-            crate::widgets::player_bar::ModeId::Lyrics,
-        ];
-        let CardModeKeys::AsTheBar { menu, .. } = no_keys() else {
-            unreachable!("no_keys follows the bar");
-        };
-        let keys = CardModeKeys::AsTheBar {
-            menu: always
-                .into_iter()
-                .fold(menu, |menu, mode| menu.with(mode, false)),
-            show_active: true,
-        };
-        let quiet = playing_bar();
-        let mut one = playing_bar();
-        one.is_consume_mode = true;
-        let mut most = playing_bar();
-        most.is_consume_mode = true;
-        most.crossfade_enabled = true;
-        most.eq_enabled = true;
-        most.sound_effects_enabled = true;
-        most.bit_perfect_mode = nokkvi_data::types::player_settings::BitPerfectMode::Strict;
-        for room in key_rooms() {
-            // Every point of the card that presses one of the two with
-            // nothing else on presses the same one with the others on.
-            let size = match room {
-                CardRoom::Cover(cover) => card_size(cover),
-                CardRoom::Pane { size, .. } => size,
-            };
-            let body = card_body(room);
-            let rows_top = room.group_top(&body) + body.above_the_rows();
-            let y = match key_spot(&body, super::KEYS_AND_DOTS) {
-                KeySpot::Beside => rows_top + key_size(body.m).height / 2.0,
-                KeySpot::UnderStars | KeySpot::Nowhere => {
-                    let (title, artist) = song_lines_split(body.m);
-                    rows_top + title + artist / 2.0
-                }
-            };
-            let at = |bar: &PlayerBarViewData, x: f32| {
-                let data = keyed(bar, room, keys);
-                toggled(&run(&renderer, data, true, &click(), Point::new(x, y)).0)
-            };
-            let mut hit = 0;
-            for x in (0..size.width as usize).step_by(4) {
-                let x = x as f32 + 0.5;
-                let before = at(&quiet, x);
-                if before.is_empty() {
-                    continue;
-                }
-                hit += 1;
-                assert_eq!(at(&one, x), before, "{room:?} at {x}: Consume on");
-                assert_eq!(at(&most, x), before, "{room:?} at {x}: most on");
-            }
-            assert!(hit >= 3, "{room:?}: found no key");
         }
     }
 
@@ -1520,7 +1447,7 @@ mod on_screen {
         for room in key_rooms() {
             let working: Vec<_> = (0..8)
                 .flat_map(|n| {
-                    let data = keyed(&bar, room, CardModeKeys::All);
+                    let data = keyed(&bar, room, CoverCardKeys::All);
                     toggled(&run(&renderer, data, true, &click(), seat(room, n)).0)
                 })
                 .collect();
@@ -1541,7 +1468,7 @@ mod on_screen {
         let delta = mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 };
         for room in key_rooms() {
             let on_key = |event| {
-                let data = keyed(&bar, room, CardModeKeys::All);
+                let data = keyed(&bar, room, CoverCardKeys::All);
                 run(&renderer, data, true, &[event], seat(room, 1))
             };
             let (sent, _) = on_key(Event::Mouse(mouse::Event::WheelScrolled { delta }));
@@ -1569,7 +1496,7 @@ mod on_screen {
         for room in key_rooms() {
             for (seat_no, on) in (0..8).flat_map(|n| [(n, true), (n, false)]) {
                 bar.sound_effects_enabled = on;
-                let data = keyed(&bar, room, CardModeKeys::All);
+                let data = keyed(&bar, room, CoverCardKeys::All);
                 let wheel = [Event::Mouse(mouse::Event::WheelScrolled { delta })];
                 let (sent, _) = run(&renderer, data, true, &wheel, seat(room, seat_no));
                 let sounds = seat_no == sfx && on;
@@ -1592,8 +1519,11 @@ mod on_screen {
         let mut bar = playing_bar();
         for on in [true, false] {
             bar.sound_effects_enabled = on;
-            let keys = crate::widgets::player_bar::card_mode_keys(&bar, CardModeKeys::All);
-            let said = keys.always.iter().filter(|key| key.tip.contains("Scroll"));
+            let keys = crate::widgets::player_bar::card_mode_keys(&bar, CoverCardKeys::All);
+            let said = keys
+                .standing
+                .iter()
+                .filter(|key| key.tip.contains("Scroll"));
             assert_eq!(said.count(), usize::from(on), "sounds on: {on}");
         }
     }
@@ -1611,7 +1541,7 @@ mod on_screen {
                 - body.m.transport_row / 2.0;
             let play = left + body.rows() / 2.0;
             let step = body.m.play / 2.0 + TRANSPORT_GAP + body.m.skip / 2.0;
-            for keys in [no_keys(), CardModeKeys::All] {
+            for keys in [NO_KEYS, CoverCardKeys::All] {
                 let press = |x| {
                     let data = keyed(&bar, room, keys);
                     run(&renderer, data, true, &click(), Point::new(x, y)).0
@@ -1642,7 +1572,7 @@ mod on_screen {
                 CardRoom::Cover(cover) => card_size(cover),
                 CardRoom::Pane { .. } => size,
             };
-            let taken = if keys == CardModeKeys::All
+            let taken = if keys == CoverCardKeys::All
                 && key_spot(&body, super::ALL_KEYS) == KeySpot::Beside
             {
                 keys_width(2)
@@ -1666,13 +1596,13 @@ mod on_screen {
             })
         };
         for room in key_rooms() {
-            assert!(opened(room, no_keys()), "{room:?}");
-            assert_eq!(opened(room, CardModeKeys::All), room.narrow(), "{room:?}");
+            assert!(opened(room, NO_KEYS), "{room:?}");
+            assert_eq!(opened(room, CoverCardKeys::All), room.narrow(), "{room:?}");
             assert_eq!(
-                has_modes_menu(room, CardModeKeys::All, false),
+                has_modes_menu(room, CoverCardKeys::All, false),
                 room.narrow()
             );
-            assert!(!has_modes_menu(room, CardModeKeys::All, true), "a station");
+            assert!(!has_modes_menu(room, CoverCardKeys::All, true), "a station");
         }
     }
 

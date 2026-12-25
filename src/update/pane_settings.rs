@@ -144,9 +144,8 @@ pub enum PaneSetting {
     /// Whether the Now Playing card draws the playing song's stars. On the
     /// card's own menu and a Now Playing Card pane's, as Card Surface.
     CardRating,
-    /// Whether the Now Playing card always has a key for each playback mode
-    /// (All Mode Keys); off, it has the player bar's buttons. Beside Rating
-    /// Stars wherever that is listed.
+    /// Which playback modes have a key on the Now Playing card (All / Only
+    /// Active / None). Wherever Card Surface is listed.
     CardModeKeys,
     /// Where the navigation is: the top bar, the sidebar, or nowhere. On no
     /// pane's menu: the layout editor's banner lists it, so the navigation
@@ -194,7 +193,7 @@ impl PaneSetting {
             Self::CardCorners => Some("general.player_bar_card_corners"),
             Self::CardPosition => Some("general.player_bar_card_position"),
             Self::CardRating => Some("general.player_bar_card_rating"),
-            Self::CardModeKeys => Some("general.player_bar_card_mode_keys"),
+            Self::CardModeKeys => Some("general.player_bar_card_keys"),
             Self::NavLayout => Some("general.nav_layout"),
         }
     }
@@ -628,13 +627,14 @@ impl Nokkvi {
                 groups
             }
             // The card in a pane of its own: what it is drawn on, its
-            // corners, its stars, its mode keys and its seek bar's style.
+            // corners, its mode keys, its stars and its seek bar's style.
             // Where it sits and when it hides are the lifted card's.
             PanelKind::NowPlayingCard => {
                 let mut groups = vec![
                     PaneSettingGroup::Choices(PaneSetting::CardSurface),
                     PaneSettingGroup::Choices(PaneSetting::CardCorners),
-                    PaneSettingGroup::Checks(&[PaneSetting::CardRating, PaneSetting::CardModeKeys]),
+                    PaneSettingGroup::Choices(PaneSetting::CardModeKeys),
+                    PaneSettingGroup::Checks(&[PaneSetting::CardRating]),
                 ];
                 groups.extend(self.card_visualizer_groups());
                 groups.push(*Self::seek_style_in_force());
@@ -666,12 +666,11 @@ impl Nokkvi {
 
     /// The groups of the Now Playing card's own menu: the settings that
     /// shape the card and nothing of the docked bar's (its style, its mode
-    /// buttons and Show Active Mode Buttons: they are the bar's; the card
-    /// follows them while All Mode Keys is off). Over the Cover first (off
-    /// docks the bar: the way out), its style, the card's surface, its
-    /// corners and its position, its stars, its mode keys and Auto-Hide
-    /// (three checks, one group), then the seek style the card draws. The one
-    /// list the menu's rows and its Reset to Defaults read.
+    /// buttons and Show Active Mode Buttons: the card has its mode keys
+    /// instead). Over the Cover first (off docks the bar: the way out), its
+    /// style, the card's surface, its corners, its position and its mode
+    /// keys, its stars and Auto-Hide (two checks, one group), then the seek
+    /// style the card draws. The one list the menu's rows and its Reset to Defaults read.
     fn cover_card_setting_groups(&self) -> Vec<PaneSettingGroup> {
         use PaneSetting as S;
         use PaneSettingGroup::{Checks, Choices};
@@ -681,7 +680,8 @@ impl Nokkvi {
             Choices(S::CardSurface),
             Choices(S::CardCorners),
             Choices(S::CardPosition),
-            Checks(&[S::CardRating, S::CardModeKeys, S::BarOverCoverAutoHide]),
+            Choices(S::CardModeKeys),
+            Checks(&[S::CardRating, S::BarOverCoverAutoHide]),
         ];
         groups.extend(self.card_visualizer_groups());
         groups.push(*Self::seek_style_in_force());
@@ -987,7 +987,7 @@ impl Nokkvi {
             PaneSetting::CardCorners => Choice(self.settings.player_bar_card_corners.as_label()),
             PaneSetting::CardPosition => Choice(self.settings.player_bar_card_position.as_label()),
             PaneSetting::CardRating => Toggle(self.settings.player_bar_card_rating),
-            PaneSetting::CardModeKeys => Toggle(self.settings.player_bar_card_mode_keys),
+            PaneSetting::CardModeKeys => Choice(self.settings.player_bar_card_keys.as_label()),
             PaneSetting::NavLayout => Choice(crate::theme::nav_layout().as_label()),
         }
     }
