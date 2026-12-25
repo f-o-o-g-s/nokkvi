@@ -1457,7 +1457,9 @@ fn a_window_made_lower_between_two_picks_leaves_no_tall_bar() {
 }
 
 /// Round the three styles and back leaves the stored keys as they were, by the
-/// arrow keys either way: the card's way by the Mini Player too.
+/// arrow keys either way: the card's way by the Mini Player too. What comes
+/// back is the bar that stood under the card, not the last one passed: going
+/// from the card to Bar and back leaves a Mini Player's key as it was.
 #[test]
 fn round_the_styles_and_back_leaves_the_keys_as_they_were() {
     use PlayerStyle::{Bar, Card, MiniPlayer};
@@ -1465,6 +1467,7 @@ fn round_the_styles_and_back_leaves_the_keys_as_they_were() {
     for bar in [PlayerBarStyle::Standard, PlayerBarStyle::MiniPlayer] {
         for walk in [
             &[MiniPlayer, Card][..],
+            &[Bar, Card],
             &[Bar, MiniPlayer, Card],
             &[MiniPlayer, Bar, Card],
             &[Bar, Card, MiniPlayer, Card],
