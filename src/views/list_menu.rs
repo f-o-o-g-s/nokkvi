@@ -21,7 +21,7 @@ use crate::{
     app_message::OpenMenu,
     widgets::{
         checkbox_dropdown::{HeaderMenu, MenuCheck, MenuChoice, MenuRows},
-        view_header::HeaderButton,
+        view_header::{HeaderButton, ToolbarRoom},
     },
 };
 
@@ -87,6 +87,17 @@ impl ListToolbar {
             QueueLayout::Slots
         };
         HeaderButton::Layout(layout, wrap(ListMenuMessage::ShowAsList(!self.is_list)))
+    }
+
+    /// [`Self::button`] on a toolbar of the browsing panel: none on the Full
+    /// one, whose wide cells leave the count no room beside it. Settings' Show
+    /// as a List switches the view there.
+    pub(crate) fn panel_button<'a, C, M>(
+        &self,
+        room: ToolbarRoom,
+        wrap: impl Fn(ListMenuMessage<C>) -> M,
+    ) -> Option<HeaderButton<'a, M>> {
+        room.compact.then(|| self.button(wrap))
     }
 
     /// The view's columns menu: `slots` as it is in Slots, and in a list the

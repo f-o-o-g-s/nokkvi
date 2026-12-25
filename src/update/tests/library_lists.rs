@@ -3,7 +3,7 @@
 
 use nokkvi_data::types::{
     library_lists::LibraryList,
-    list_columns::{ListColumn as _, SongsListColumn},
+    list_columns::{ListColumn as _, SimilarListColumn, SongsListColumn},
     name_set::{NameSet, Named as _},
     player_settings::{ListRowHeight, ListSpacing, QueueLayout},
 };
@@ -11,9 +11,9 @@ use nokkvi_data::types::{
 use crate::{
     Nokkvi, View,
     app_message::{Message, OpenMenu, PlaybackMessage},
-    test_helpers::test_app,
+    test_helpers::{FullToolbar, test_app},
     views::{
-        self, SettingsMessage,
+        self, SettingsMessage, ToolbarData,
         list_menu::ListMenuMessage,
         settings::{
             SettingsTab,
@@ -178,6 +178,40 @@ fn the_layout_button_turns_its_own_view() {
         assert!(!app.settings.library_lists.has(view));
         if view != LibraryList::Similar {
             assert_eq!(toolbar(&app, view).layout, Some(QueueLayout::Slots));
+        }
+    }
+}
+
+/// The Full toolbar has no layout button in the browsing panel, where its wide
+/// cell cut the count short. The panel's Compact one has it, and so has every
+/// toolbar outside the panel.
+#[test]
+fn the_browsing_panels_full_toolbar_has_no_layout_button() {
+    let _style = crate::theme::THEME_MODE_LOCK.lock();
+    let app = test_app();
+    for full in [false, true] {
+        let _full = full.then(FullToolbar::under_held_lock);
+        for in_browsing_panel in [false, true] {
+            let at = format!("full {full}, in the panel {in_browsing_panel}");
+            let expected = !(full && in_browsing_panel);
+            let room = ToolbarRoom::header(400.0, false);
+            let data = ToolbarData {
+                in_browsing_panel,
+                ..app.songs_toolbar_data(room)
+            };
+            let songs = shown_in(app.songs_page.toolbar_config(&data).buttons);
+            let albums = shown_in(app.albums_page.toolbar_config(&data).buttons);
+            let artists = shown_in(app.artists_page.toolbar_config(&data).buttons);
+            let genres = shown_in(app.genres_page.toolbar_config(&data).buttons);
+            for toolbar in [songs, albums, artists, genres] {
+                assert_eq!(toolbar.layout.is_some(), expected, "{at}");
+                assert!(toolbar.menu.is_some(), "{at}");
+            }
+            // Similar is in the panel alone.
+            if in_browsing_panel {
+                let similar = data.list.panel_button::<SimilarListColumn, _>(room, |_| ());
+                assert_eq!(similar.is_some(), expected, "{at}");
+            }
         }
     }
 }

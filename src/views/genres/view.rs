@@ -93,7 +93,7 @@ impl GenresPage {
                         crate::widgets::SlotListPageMessage::CenterOnPlaying,
                     )));
                 }
-                btns.push(data.list.button(GenresMessage::List));
+                btns.extend(data.layout_button(GenresMessage::List));
                 btns.push(HeaderButton::Menu(columns));
                 btns
             },

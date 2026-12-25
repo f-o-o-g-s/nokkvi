@@ -101,7 +101,7 @@ impl ArtistsPage {
                         crate::widgets::SlotListPageMessage::CenterOnPlaying,
                     )));
                 }
-                btns.push(data.list.button(ArtistsMessage::List));
+                btns.extend(data.layout_button(ArtistsMessage::List));
                 btns.push(HeaderButton::Menu(columns));
                 btns
             },
