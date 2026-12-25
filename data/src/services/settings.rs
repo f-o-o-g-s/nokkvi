@@ -237,7 +237,13 @@ impl SettingsManager {
                     .to_owned(),
             ),
         };
-        let settings = read.unwrap_or_default();
+        // Whoever saved them has used nokkvi, so what is lost of their look
+        // means what leaving it out of config.toml does, not a new install's.
+        let look_lost = read.is_none() || rejected.iter().any(|path| path == "player");
+        let mut settings = read.unwrap_or_default();
+        if look_lost {
+            apply_toml_settings_to_internal(&TomlSettings::default(), &mut settings.player);
+        }
 
         let replaced = unreadable::set_aside(
             storage,
@@ -4907,9 +4913,15 @@ mod reload_tests {
                 live.pane_layout,
                 live.rounded_mode,
                 live.view_columns.queue_show_index,
+                live.library_lists,
             )
         };
-        let theirs = (String::new(), RoundedMode::On, true);
+        let theirs = (
+            String::new(),
+            RoundedMode::On,
+            true,
+            crate::types::name_set::NameSet::default(),
+        );
         for config in [
             "[settings]\nlight_mode = true\n",
             "config_format = 1\n\n[settings]\nlight_mode = true\n",
@@ -4933,7 +4945,12 @@ mod reload_tests {
             let storage = StateStorage::new(redb.clone()).expect("storage");
             let mut saved = serde_json::to_value(UserSettings::default()).expect("serialize");
             let player = saved["player"].as_object_mut().expect("player");
-            for key in ["pane_layout", "rounded_mode", "queue_show_index"] {
+            for key in [
+                "pane_layout",
+                "rounded_mode",
+                "queue_show_index",
+                "library_lists",
+            ] {
                 assert!(player.remove(key).is_some(), "{key}");
             }
             storage
@@ -4944,6 +4961,20 @@ mod reload_tests {
             look(&opened(&redb, &tmp.path().join("config.toml"))),
             theirs
         );
+
+        // app.redb alone, and nothing of the look in it can be read.
+        for saved in [
+            serde_json::json!("not settings"),
+            serde_json::json!({ "player": 3 }),
+        ] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let redb = tmp.path().join("a.redb");
+            StateStorage::new(redb.clone())
+                .and_then(|to| to.save(crate::services::storage_keys::USER_SETTINGS, &saved))
+                .expect("save");
+            let manager = opened(&redb, &tmp.path().join("config.toml"));
+            assert_eq!(look(&manager), theirs, "{saved}");
+        }
     }
 
     /// The Queue's list columns through both files and a restart: they follow
