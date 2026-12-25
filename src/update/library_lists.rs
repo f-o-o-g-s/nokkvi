@@ -13,6 +13,7 @@ use nokkvi_data::types::{
 };
 use tracing::debug;
 
+use super::components::expansion_child_album_ids;
 use crate::{
     Nokkvi, View,
     app_message::Message,
@@ -80,7 +81,7 @@ impl Nokkvi {
                 // An open menu would change its rows under the pointer.
                 self.open_menu = None;
                 self.show_as_list(C::LIST, list);
-                Task::none()
+                self.covers_for_slots(C::LIST)
             }
             ListMenuMessage::RowHeight(height) => self.pick_list_row_height(height),
             ListMenuMessage::Spacing(spacing) => self.pick_list_spacing(spacing),
@@ -89,6 +90,17 @@ impl Nokkvi {
                 column.flip(self)
             }
         }
+    }
+
+    /// What `view` still has to fetch once it is drawn in slots
+    /// ([`Self::show_as_list`]): they expect every cover of an open genre's
+    /// albums, and its list asked for those on show.
+    pub(crate) fn covers_for_slots(&mut self, view: LibraryList) -> Task<Message> {
+        if view != LibraryList::Genres || self.settings.library_lists.has(view) {
+            return Task::none();
+        }
+        let albums = expansion_child_album_ids(&self.genres_page.expansion.children);
+        self.append_expansion_album_prefetch(Task::none(), albums)
     }
 
     /// The columns `view`'s list shows now, `None` while it is in slots. The
