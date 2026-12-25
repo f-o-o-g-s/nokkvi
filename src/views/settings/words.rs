@@ -7,9 +7,11 @@ use std::borrow::Cow;
 
 use super::items::SettingValue;
 
-/// Whether `word` is one config.toml takes rather than a label.
+/// Whether `word` is one config.toml takes rather than a label. The app's own
+/// name (a choice of MilkDrop's presets) is written this way everywhere.
 fn is_config_word(word: &str) -> bool {
-    word.starts_with(|c: char| c.is_ascii_lowercase())
+    word != "nokkvi"
+        && word.starts_with(|c: char| c.is_ascii_lowercase())
         && word
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')

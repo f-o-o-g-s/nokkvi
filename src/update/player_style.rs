@@ -14,7 +14,7 @@ use nokkvi_data::types::{
 };
 
 use super::{bar_over_cover::CardSite, layout::LayoutSave};
-use crate::{Nokkvi, app_message::Message, theme};
+use crate::{Nokkvi, app_message::Message, state::PickedPanes, theme};
 
 /// The Player Style row of Settings. The key is the one the bar's own style
 /// has always had: the card's half is a second one, written with it.
@@ -100,25 +100,39 @@ impl Nokkvi {
             self.settings.player_bar_style,
         );
         let guard = self.pane_guard();
-        let (was_style, was) = (self.player_style(), self.player_pane_leasts());
-        self.settings.pick_player_style(style);
+        let (was_style, was) = (self.player_style(), self.player_pane_least());
+        let mut known = self.known_panes();
+        self.pick_keys(style);
         let now = self.layout.layout();
-        let mut swapped = now.with_player(panel_of(style));
+        // A style that was here before, with nothing else changed since: the
+        // panes and their text as they were. Else the player at its own height.
+        let back = known
+            .iter()
+            .find(|(known, _)| style != was_style && *known == style)
+            .map(|(_, panes)| panes.clone());
+        let mut swapped = back.as_ref().map_or_else(
+            || now.with_player(panel_of(style)),
+            |back| back.layout.clone(),
+        );
         if swapped != now {
             self.layout.set_layout(&swapped);
         }
-        // The least heights below are the new player's.
+        // The least height below is the new player's.
         self.sync_player_style();
-        if self.player_style() != was_style
-            && let (Some(was), Some([least, _])) = (was, self.player_pane_leasts())
+        if back.is_none()
+            && self.player_style() != was_style
+            && let (Some(was), Some(least)) = (was, self.player_pane_least())
         {
-            swapped = swapped.with_player_height(&was, least);
+            swapped = swapped.with_player_height(was, least);
         }
         let changed = swapped != now;
         if changed {
             self.layout.set_layout(&swapped);
         }
-        if guard.fitted && !self.layout_fits() {
+        // Whether a cover takes the new player says how much room it needs.
+        self.fit_panes();
+        // One view with nothing pinned has no panes to lose.
+        if guard.fitted && !self.layout.is_classic() && !self.layout_fits() {
             (
                 self.settings.player_bar_card,
                 self.settings.player_bar_style,
@@ -142,22 +156,71 @@ impl Nokkvi {
         } else {
             Task::none()
         };
-        Task::batch([panes, self.store_player_style(style, changed)])
+        let stored = self.store_player_style(changed, back);
+        if self.layout.bar_panel().is_some() {
+            known.retain(|(known, _)| *known != style);
+            known.push((style, self.panes_and_texts()));
+            self.layout.picked_panes = known;
+        }
+        Task::batch([panes, stored])
+    }
+
+    /// The two stored keys for a pick of `style`. A pick of the card leaves the
+    /// bar's own key as it is, and puts back what it was under the card if the
+    /// picks since then started there (the arrow keys go round by the Mini
+    /// Player), so back on the card nothing is left behind.
+    fn pick_keys(&mut self, style: PlayerStyle) {
+        let bar = self.settings.player_bar_style;
+        if style != PlayerStyle::Card {
+            if self.settings.player_bar_card {
+                self.layout.bar_under_card = Some(bar);
+            }
+        } else if let Some(under) = self.layout.bar_under_card.take() {
+            self.settings.player_bar_style = under;
+        }
+        self.settings.pick_player_style(style);
+    }
+
+    /// The panes right now, and what config.toml says of them.
+    fn panes_and_texts(&self) -> PickedPanes {
+        PickedPanes {
+            layout: self.layout.layout(),
+            spec: self.layout.saved_spec.clone(),
+            saved: self.settings.saved_layouts.clone(),
+        }
+    }
+
+    /// The panes each style had in this layout, the ones there now at the end.
+    /// Only those: once anything but a pick changed the panes or their texts,
+    /// what they were before is no way back.
+    fn known_panes(&self) -> Vec<(PlayerStyle, PickedPanes)> {
+        if self.layout.bar_panel().is_none() {
+            return Vec::new();
+        }
+        let now = (self.player_style(), self.panes_and_texts());
+        match self.layout.picked_panes.last() {
+            Some(last) if *last == now => self.layout.picked_panes.clone(),
+            Some(_) | None => vec![now],
+        }
     }
 
     /// Save a pick with the panes it changed, in one write under one lock, and
     /// take the settings that leaves. Two writes would let the load after the
     /// first bring the old panes back.
-    fn store_player_style(&mut self, style: PlayerStyle, changed: bool) -> Task<Message> {
-        let LayoutSave { saved, spec } = self.picked_layout_to_save(changed);
+    fn store_player_style(&mut self, changed: bool, back: Option<PickedPanes>) -> Task<Message> {
+        let LayoutSave { saved, spec } = self.picked_layout_to_save(changed, back);
         let Some(shell) = self.app_service.as_ref() else {
             return Task::none();
         };
+        let keys = (
+            self.settings.player_bar_card,
+            self.settings.player_bar_style,
+        );
         let manager = shell.settings().settings_manager();
         let stored = {
             let mut manager = manager.blocking_lock();
             manager
-                .set_player_style(style, spec, saved)
+                .set_player_keys(keys, spec, saved)
                 .map(|()| manager.get_player_settings())
         };
         match stored {

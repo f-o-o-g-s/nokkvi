@@ -150,7 +150,9 @@ fn a_pick_swaps_the_players_pane_and_back() {
     let _look = Look::take();
     for card in [
         SHIPPED_LAYOUT,
-        // At the card's own least, dragged taller, and a share of the window.
+        // At the card's own least, under it (as the owner's), dragged taller,
+        // and a share of the window.
+        "col(-24px, main, now-playing-card)",
         "col(-135px, main, now-playing-card)",
         "col(-260px, main, now-playing-card)",
         "col(70, main, now-playing-card)",
@@ -181,14 +183,131 @@ fn a_pick_swaps_the_players_pane_and_back() {
     }
 }
 
-/// A card pane as low as it goes is a bar's pane as low as that goes.
+/// The player picked comes at its own height, whatever height the other one's
+/// pane had: a bar is never blown up to fill a tall card's, and a card comes
+/// at its least. A pane the player shares, by a tab or side by side, keeps the
+/// height its neighbour has.
 #[test]
-fn a_pane_at_the_least_height_stays_at_it() {
+fn the_player_picked_comes_at_its_own_height() {
     let _look = Look::take();
-    let mut app = app_with("col(-135px, main, now-playing-card)", PlayerStyle::Card);
-    pick(&mut app, PlayerStyle::Bar);
     let bar = crate::widgets::player_bar::player_bar_height().round();
-    assert_eq!(spec(&app), format!("col(-{bar}px, main, player-bar)"));
+    for (card, want) in [
+        (
+            "col(-135px, main, now-playing-card)",
+            "col(-{bar}px, main, player-bar)",
+        ),
+        (
+            "col(-24px, main, now-playing-card)",
+            "col(-{bar}px, main, player-bar)",
+        ),
+        (
+            "col(-260px, main, now-playing-card)",
+            "col(-{bar}px, main, player-bar)",
+        ),
+        (
+            "col(70, main, now-playing-card, line)",
+            "col(-{bar}px, main, player-bar, line)",
+        ),
+        (
+            "col(200px, queue, now-playing-card)",
+            "col(-{bar}px, queue, player-bar)",
+        ),
+        (
+            "col(square, now-playing, now-playing-card)",
+            "col(square, now-playing, player-bar)",
+        ),
+        (
+            "col(-135px, main, row(50, now-playing-card, track-info))",
+            "col(-{bar}px, main, row(50, player-bar, track-info))",
+        ),
+        (
+            "col(60, main, row(50, now-playing-card, lyrics))",
+            "col(60, main, row(50, player-bar, lyrics))",
+        ),
+        (
+            "col(60, main, tabs(now-playing-card, *lyrics))",
+            "col(60, main, tabs(player-bar, *lyrics))",
+        ),
+    ] {
+        let mut app = app_with(card, PlayerStyle::Card);
+        pick(&mut app, PlayerStyle::Bar);
+        let want = want.replace("{bar}", &bar.to_string());
+        assert_eq!(spec(&app), want, "{card}");
+        // With the layout changed since, there is nothing to go back to.
+        let mut other = app_with(&want, PlayerStyle::Bar);
+        pick(&mut other, PlayerStyle::Card);
+        let back = spec(&other);
+        assert_eq!(
+            back,
+            want.replace(&format!("-{bar}px"), "-135px")
+                .replace("player-bar", "now-playing-card")
+        );
+    }
+}
+
+/// The way back is the text that was there, as it was typed, also with the
+/// bar over a cover meanwhile, and only while nothing else changed the panes.
+#[test]
+fn the_way_back_is_the_text_that_was_there() {
+    let _look = Look::take();
+    let typed =
+        "row( -square, col(-24px, over(main, nav), now-playing-card, line), browsing-art, line )";
+    let mut app = app_with(typed, PlayerStyle::Bar);
+    app.settings.player_bar_over_cover = true;
+    app.layout.saved_spec = typed.to_string();
+    app.settings.pane_layout = typed.to_string();
+    settle(&mut app);
+    for style in [PlayerStyle::Bar, PlayerStyle::MiniPlayer] {
+        pick(&mut app, style);
+        assert_ne!(app.settings.pane_layout, typed);
+        pick(&mut app, PlayerStyle::Card);
+        assert_eq!(app.settings.pane_layout, typed, "{style:?}");
+        assert_eq!(app.layout.saved_spec, typed, "{style:?}");
+    }
+    pick(&mut app, PlayerStyle::Bar);
+    let moved = "row(60, main, col(-72px, queue, player-bar))";
+    let _ = app.apply_pane_layout(&PaneLayout::parse(moved).expect("a spec"));
+    settle(&mut app);
+    pick(&mut app, PlayerStyle::Card);
+    assert_eq!(
+        spec(&app),
+        "row(60, main, col(-135px, queue, now-playing-card))"
+    );
+}
+
+/// The owner's layout: a bar picked on the card is on screen in the card's
+/// place at once and after a restart, in the wide window with no room for the
+/// cover and in a narrow tile.
+#[test]
+fn a_bar_picked_on_a_card_pane_is_on_screen() {
+    let _look = Look::take();
+    let own =
+        "row(-square, col(-24px, over(main, nav), now-playing-card, line), browsing-art, line)";
+    for (width, height) in [
+        (1280.0, 900.0),
+        (900.0, 900.0),
+        (564.0, 1000.0),
+        (1848.0, 1000.0),
+    ] {
+        let mut app = app_with(own, PlayerStyle::Card);
+        app.settings.player_bar_over_cover = true;
+        let _ = app.handle_window_resized(width, height);
+        settle(&mut app);
+        pick(&mut app, PlayerStyle::Bar);
+        let picked = spec(&app);
+        let mut again = app_with(&picked, PlayerStyle::Bar);
+        again.settings.player_bar_over_cover = true;
+        let _ = again.handle_window_resized(width, height);
+        settle(&mut again);
+        for app in [&app, &again] {
+            let lifted = app.lifted_bar_box().is_some();
+            let docked = app.chrome_rect(nokkvi_data::types::pane_layout::Chrome::PlayerBar);
+            assert!(
+                lifted || docked.height >= 71.0,
+                "{width} x {height}: {picked}, {docked:?}"
+            );
+        }
+    }
 }
 
 /// The choice that is lit already is stored too: a card pane shows the card
@@ -599,6 +718,188 @@ fn a_split_makes_the_docked_players_pane() {
                 spec(&app)
             );
             assert_eq!(app.player_style(), style);
+        }
+    }
+}
+
+/// In a layout with a pane for the player, both menus list Over the Cover
+/// where it would move the player and nowhere else: a pane of the layout has a
+/// cover for a bar, or one view fills the window with the player docked.
+#[test]
+fn both_menus_say_the_same_about_over_the_cover() {
+    use crate::update::pane_settings::PaneSetting;
+    let _look = Look::take();
+    let listed = |app: &Nokkvi| {
+        let panel = match app.player_style() {
+            PlayerStyle::Card => PanelKind::NowPlayingCard,
+            PlayerStyle::Bar | PlayerStyle::MiniPlayer => PanelKind::PlayerBar,
+        };
+        app.pane_menu_settings(panel)
+            .contains(&PaneSetting::BarOverCover)
+    };
+    for (panes, over) in [
+        ("main", true),
+        ("row(60, main, queue)", true),
+        ("col(70, main, tabs(*queue, now-playing-card))", false),
+        ("col(-135px, main, now-playing-card)", false),
+    ] {
+        let mut app = app_with(panes, PlayerStyle::Card);
+        for style in [PlayerStyle::Card, PlayerStyle::Bar, PlayerStyle::MiniPlayer] {
+            pick(&mut app, style);
+            assert_eq!(app.player_style(), style);
+            assert_eq!(listed(&app), over, "{panes}, {style:?}");
+            app.current_view = View::Settings;
+            settle(&mut app);
+            assert!(listed(&app), "{panes}, {style:?}, docked under Settings");
+            app.current_view = View::Albums;
+            settle(&mut app);
+        }
+    }
+}
+
+/// A few search results sit at the top of Settings, as high as they are: a
+/// player of another height picked there leaves the row under the pointer.
+#[tokio::test]
+async fn a_searched_row_stays_under_the_pointer() {
+    let _look = Look::take();
+    let mut app = app_with("main", PlayerStyle::Bar);
+    app.current_view = View::Settings;
+    let _ = app.handle_settings(crate::views::SettingsMessage::SearchChanged(
+        "player style".to_string(),
+    ));
+    let renderer = software_renderer().await;
+    // Where a press on the row's choices is taken, down the page.
+    let taken = |app: &Nokkvi, height: f32| -> Vec<u32> {
+        (0..height as u32)
+            .step_by(6)
+            .filter(|y| {
+                let page = app.settings_page.view(1600.0, 1600.0, 900.0);
+                let room = iced::Size::new(1600.0, height);
+                press(&renderer, page, room, (1500.0, *y as f32)).captured
+            })
+            .collect()
+    };
+    let (under_the_bar, under_the_card) = (taken(&app, 790.0), taken(&app, 723.0));
+    assert!(!under_the_bar.is_empty(), "the row is on the page");
+    assert_eq!(under_the_bar, under_the_card);
+}
+
+/// The plain view has no panes to lose: a pick is never refused there, however
+/// low the window is.
+#[test]
+fn a_pick_in_the_plain_view_is_never_refused() {
+    let _look = Look::take();
+    // Around where one player has room over a view and another has not.
+    for height in (264..300).step_by(6).chain([200, 420]) {
+        for from in STYLES {
+            for to in STYLES {
+                let mut app = app_with("main", from);
+                let _ = app.handle_window_resized(1600.0, height as f32);
+                settle(&mut app);
+                pick(&mut app, to);
+                assert_eq!(app.player_style(), to, "at {height}: {from:?} to {to:?}");
+            }
+        }
+    }
+}
+
+/// A control of the Mini Player taken away in a search takes its rows with it,
+/// also from above: the cursor stays on Visible Controls and the keys go on.
+#[test]
+fn the_cursor_stays_on_a_row_that_moved() {
+    use crate::views::{SettingsMessage, settings::items::SettingsEntry};
+    let _look = Look::take();
+    let shown = theme::mini_player_show_volume();
+    theme::set_mini_player_show_volume(true);
+    let mut app = app_with("main", PlayerStyle::MiniPlayer);
+    app.current_view = View::Settings;
+    let _ = app.handle_settings(SettingsMessage::SearchChanged("volume".to_string()));
+    let at = |app: &Nokkvi, key: &str| {
+        app.settings_page
+            .cached_entries
+            .iter()
+            .position(|entry| matches!(entry, SettingsEntry::Item(item) if item.key == key))
+    };
+    let controls = "__toggle_mini_player_controls";
+    let row = at(&app, controls).expect("the row");
+    assert!(at(&app, "general.horizontal_volume").expect("a row") < row);
+    app.settings_page.slot_list.viewport_offset = row;
+    app.settings_page.toggle_cursor = Some(1);
+
+    theme::set_mini_player_show_volume(false);
+    app.settings_page.config_dirty = true;
+    app.refresh_settings_entries_if_dirty();
+    let now = at(&app, controls).expect("the row");
+    assert_ne!(now, row, "a row above it went, and its section moved");
+    assert_eq!(app.settings_page.focused_detail_row(), Some(now));
+    assert_eq!(app.settings_page.toggle_cursor, Some(1));
+
+    // The row itself gone: nothing is held on to.
+    app.settings_page.search_query = "horizontal volume".to_string();
+    app.settings_page.config_dirty = true;
+    app.refresh_settings_entries_if_dirty();
+    if at(&app, controls).is_none() {
+        assert_eq!(app.settings_page.toggle_cursor, None);
+    }
+    theme::set_mini_player_show_volume(shown);
+}
+
+/// A window made lower between two picks: the bar comes at its own height all
+/// the same, in a pane of its own and in one it shares, and so does the Mini
+/// Player.
+#[test]
+fn a_window_made_lower_between_two_picks_leaves_no_tall_bar() {
+    let _look = Look::take();
+    for (start, height) in [
+        ("col(-72px, main, player-bar)", 520.0),
+        ("col(-72px, main, row(50, player-bar, track-info))", 520.0),
+        ("col(-72px, main, player-bar)", 900.0),
+    ] {
+        for (then, known) in [
+            (PlayerStyle::Bar, true),
+            (PlayerStyle::Bar, false),
+            (PlayerStyle::MiniPlayer, false),
+        ] {
+            let mut app = app_with(start, PlayerStyle::Bar);
+            pick(&mut app, PlayerStyle::Card);
+            assert!(spec(&app).contains("-135px"), "{}", spec(&app));
+            let _ = app.handle_window_resized(1000.0, height);
+            settle(&mut app);
+            if !known {
+                app.layout.picked_panes.clear();
+            }
+            pick(&mut app, then);
+            // The text that was there, or else the height the bar has now.
+            let bar = crate::widgets::player_bar::player_bar_height().round();
+            let new = start.replace("72", &bar.to_string());
+            let want = if known { start } else { &new };
+            assert_eq!(spec(&app), want, "{then:?}, known: {known}");
+        }
+    }
+}
+
+/// Round the three styles and back leaves the stored keys as they were, by the
+/// arrow keys either way: the card's way by the Mini Player too.
+#[test]
+fn round_the_styles_and_back_leaves_the_keys_as_they_were() {
+    use PlayerStyle::{Bar, Card, MiniPlayer};
+    let _look = Look::take();
+    for bar in [PlayerBarStyle::Standard, PlayerBarStyle::MiniPlayer] {
+        for walk in [
+            &[MiniPlayer, Card][..],
+            &[Bar, MiniPlayer, Card],
+            &[MiniPlayer, Bar, Card],
+            &[Bar, Card, MiniPlayer, Card],
+        ] {
+            let mut app = app_with("main", Card);
+            app.settings.player_bar_style = bar;
+            settle(&mut app);
+            for &style in walk {
+                pick(&mut app, style);
+                assert_eq!(app.settings.player_style(), style);
+            }
+            assert!(app.settings.player_bar_card);
+            assert_eq!(app.settings.player_bar_style, bar, "{walk:?}");
         }
     }
 }

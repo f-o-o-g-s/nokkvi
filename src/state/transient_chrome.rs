@@ -101,8 +101,7 @@ pub struct LiftedBarState {
     pub activity_until: Option<Instant>,
     /// Until when the pointer keeps the bar up: [`HIDE_DELAY`] after its
     /// last move over the host (the video-player rule), cut to
-    /// `LEAVE_DELAY` once it leaves the host; floating, `LEAVE_DELAY` after
-    /// the catch strip or the bar.
+    /// `LEAVE_DELAY` once it leaves the host.
     pub pointer_until: Option<Instant>,
     /// The pointer is on the bar itself, from the cursor position against
     /// the bar's rectangle (never a widget's enter / exit, which goes stale
@@ -125,12 +124,8 @@ pub struct LiftedBarState {
     /// Card Position) the pointer is not on the bar until its next move says
     /// so.
     pub last_box: Option<LiftedBox>,
-    /// Whether the lifted bar floated at the bottom edge (`true`) or sat
-    /// over a cover (`false`) at the last settle; `None` while docked. A
-    /// move between the two shows where the bar went, as the lift does.
-    pub last_floating: Option<bool>,
     /// The Card Position setting at the last settle while a card sat on a
-    /// cover; `None` otherwise (docked, floating, the Bar style, withheld).
+    /// cover; `None` otherwise (docked, the Bar style, withheld).
     /// A change between two recorded values shows the card where it went
     /// (`show_a_new_card_position`).
     pub last_card_position: Option<nokkvi_data::types::player_settings::CoverCardPosition>,
@@ -154,7 +149,7 @@ pub struct LiftedBarState {
 /// about the next, not even at the same size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CardSpot {
-    /// Lifted, on a cover or floating.
+    /// Lifted, on a cover.
     Cover,
     /// A Now Playing Card pane.
     Pane,
@@ -215,7 +210,6 @@ impl Default for LiftedBarState {
             face: None,
             visualizer: None,
             last_box: None,
-            last_floating: None,
             last_card_position: None,
             pointer: None,
             card_pressed: false,

@@ -227,8 +227,7 @@ impl Nokkvi {
     }
 
     /// Whether the card is what the player bar is right now: lifted in the
-    /// Card style, on a cover or floating (withheld by the layout editor
-    /// too, so its ground is ready when it comes back), a pane's own panel,
+    /// Card style, on a cover (withheld by the layout editor too, so its ground is ready when it comes back), a pane's own panel,
     /// or docked in the bar's place. The card's ground is read and made only
     /// then.
     fn cover_card_in_use(&self) -> bool {

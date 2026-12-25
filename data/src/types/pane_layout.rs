@@ -796,28 +796,32 @@ impl PaneNode {
         }
     }
 
-    /// Give every side kept at one of the heights `was` that holds `kind` the
-    /// height `now`. Returns whether this node holds it.
-    fn follow_least_height(&mut self, kind: PanelKind, was: &[f32], now: f32) -> bool {
+    /// Keep the pane of `kind` `now` pixels high: its own pane where a
+    /// horizontal divider sets the height of that pane alone, whatever height
+    /// it had, and a side it shares only where that is as low as it goes, at the
+    /// height `was` or under it. A neighbour kept square stays so. Returns whether this
+    /// node holds `kind`, and whether it is that pane and nothing else.
+    fn keep_height(&mut self, kind: PanelKind, was: f32, now: f32) -> Option<bool> {
         match self {
-            PaneNode::Leaf(leaf) => *leaf == kind,
-            PaneNode::Tabs { panels, .. } => panels.contains(&kind),
+            PaneNode::Leaf(leaf) => (*leaf == kind).then_some(true),
+            PaneNode::Tabs { panels, .. } => panels.contains(&kind).then_some(false),
             PaneNode::Split {
                 axis, fixed, a, b, ..
             } => {
-                let first = a.follow_least_height(kind, was, now);
-                let held = first || b.follow_least_height(kind, was, now);
-                if held
-                    && *axis == SplitAxis::Column
-                    && let Some(side) = fixed
-                    && side.first == first
-                    && side
-                        .pixels()
-                        .is_some_and(|px| was.iter().any(|was| (px - was).abs() < 1.0))
+                let (first, alone) = match a.keep_height(kind, was, now) {
+                    Some(alone) => (true, alone),
+                    None => (false, b.keep_height(kind, was, now)?),
+                };
+                let own = fixed.filter(|side| side.first == first);
+                let as_low_as_it_went = own
+                    .and_then(FixedSide::pixels)
+                    .is_some_and(|px| px < was + 1.0);
+                let beside_a_square = own.is_none() && fixed.is_some_and(FixedSide::is_square);
+                if *axis == SplitAxis::Column && (as_low_as_it_went || (alone && !beside_a_square))
                 {
-                    *side = FixedSide::px(first, now).clamped();
+                    *fixed = Some(FixedSide::px(first, now).clamped());
                 }
-                held
+                Some(false)
             }
         }
     }
@@ -1294,15 +1298,16 @@ impl PaneLayout {
         swapped.sanitized()
     }
 
-    /// This layout with the player's pane kept `now` pixels high where a split
-    /// keeps it at one of `was`, the least heights of the player that was
-    /// there (a card has two): a pane as low as it goes stays so under another
-    /// player. A size of the user's own is left alone.
+    /// This layout with the player's own pane kept `now` pixels high, so a
+    /// player put in the place of another comes at its own height. A pane it
+    /// shares (by a tab, or side by side) keeps the height its neighbour has,
+    /// unless a split keeps that at `was` or under it, the least height of
+    /// the player that was there.
     #[must_use]
-    pub fn with_player_height(&self, was: &[f32], now: f32) -> Self {
+    pub fn with_player_height(&self, was: f32, now: f32) -> Self {
         let mut resized = self.clone();
         if let Some(player) = self.leaves().into_iter().find(|leaf| leaf.is_player_bar()) {
-            resized.root.follow_least_height(player, was, now);
+            resized.root.keep_height(player, was, now);
         }
         resized
     }
