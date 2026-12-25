@@ -71,7 +71,10 @@ impl Nokkvi {
         let source = ListSource {
             revision: self.library.queue_songs.revision(),
             search: self.queue_page.common.search_query.clone(),
-            metrics: list_metrics(self.ui_scale() * self.window.scale_factor),
+            metrics: list_metrics(
+                self.ui_scale() * self.window.scale_factor,
+                self.settings.queue_row_height,
+            ),
             grouped,
         };
         let layout = if self.queue_page.common.slot_list.list_is_current(&source) {
@@ -85,6 +88,7 @@ impl Nokkvi {
                     album_id: &song.album_id,
                     disc: song.disc,
                     seconds: song.duration_seconds,
+                    plays: song.play_count.unwrap_or(0),
                 })
                 .collect();
             let layout = ListLayout::new(&items, source.metrics, grouped);

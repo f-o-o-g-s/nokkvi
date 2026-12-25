@@ -26,7 +26,7 @@ use crate::{
     app_message::{CrossPaneDragMessage, Message},
     state::CrossPaneDragState,
     views,
-    widgets::HoveredSlot,
+    widgets::{HoveredSlot, list_layout::ListLayout},
 };
 
 /// Minimum pixel distance before a press becomes a drag
@@ -62,6 +62,39 @@ impl<'a> WithinListDrag<'a> {
         self.source_entry_ids.len()
     }
 }
+
+/// Where a within-list drag's label of `size` sits in `window`: beside the
+/// pointer, or in a list, where the drop line can be `reach` px from the
+/// pointer either way, just past it below (above, at the window's foot), so the
+/// line shows.
+fn drag_label_place(
+    cursor: iced::Point,
+    size: iced::Size,
+    window: iced::Size,
+    reach: Option<f32>,
+) -> iced::Point {
+    let y = match reach {
+        None => cursor.y - size.height / 2.0,
+        Some(reach) => {
+            let clear = reach + DROP_LINE_CLEARANCE;
+            if cursor.y + clear + size.height <= window.height {
+                cursor.y + clear
+            } else {
+                cursor.y - clear - size.height
+            }
+        }
+    };
+    // `.max(0.0)` on the upper bounds: f32::clamp panics when min > max, which
+    // happens if the window is narrower/shorter than the label.
+    iced::Point::new(
+        (cursor.x + 12.0).clamp(0.0, (window.width - size.width - 20.0).max(0.0)),
+        y.clamp(0.0, (window.height - size.height).max(0.0)),
+    )
+}
+
+/// Space between the drop line's farthest place and a drag's label: the line's
+/// own 2 px and a little air.
+const DROP_LINE_CLEARANCE: f32 = 4.0;
 
 /// The dragged row as the cross-pane drag ghost shows it
 /// ([`Nokkvi::drag_preview_row`]).
@@ -592,17 +625,23 @@ impl Nokkvi {
             None => Self::drag_fallback_label(),
         };
 
-        Self::wrap_drag_preview_slot(slot_content, selection_count)
+        Self::wrap_drag_preview_slot(
+            slot_content,
+            selection_count,
+            iced::alignment::Vertical::Top,
+        )
     }
 
     /// Wrap a drag-preview row in the bold ghost style (loud accent fill, legible
     /// text, accent ring — not the quiet border-only in-list selection look),
-    /// overlaying a `×N` count badge for multi-selection drags. Shared by the
+    /// overlaying a `×N` count badge for multi-selection drags, at the top of
+    /// a slot-sized ghost or centred on a one-line one. Shared by the
     /// cross-pane ghost ([`Self::render_drag_slot`]) and the within-list reorder ghost
     /// ([`Self::render_within_list_drag_slot`]).
     pub(crate) fn wrap_drag_preview_slot(
         slot_content: iced::Element<'_, Message>,
         selection_count: usize,
+        badge_at: iced::alignment::Vertical,
     ) -> iced::Element<'_, Message> {
         use iced::Length;
 
@@ -646,9 +685,13 @@ impl Nokkvi {
                         .width(Length::Fill)
                         .height(Length::Fill)
                         .align_x(iced::alignment::Horizontal::Right)
-                        .align_y(iced::alignment::Vertical::Top)
+                        .align_y(badge_at)
                         .padding(iced::Padding {
-                            top: 4.0,
+                            top: if badge_at == iced::alignment::Vertical::Top {
+                                4.0
+                            } else {
+                                0.0
+                            },
                             right: 8.0,
                             ..Default::default()
                         })
@@ -717,6 +760,67 @@ impl Nokkvi {
         .boxed()
     }
 
+    /// The drag preview of a one-line song, as its row reads: a small cover, the
+    /// title and the artist after it. `letters` is the row height whose type it
+    /// takes, `height` its own.
+    fn build_one_line_drag_preview<'a>(
+        artwork: Option<&'a iced::widget::image::Handle>,
+        title: String,
+        artist: String,
+        letters: f32,
+        height: f32,
+        selection_count: usize,
+    ) -> iced::Element<'a, Message> {
+        use iced::{Alignment, Length, widget::row};
+
+        use crate::{
+            views::one_line_row::OneLineSizes,
+            widgets::slot_list::{
+                SLOT_LIST_SLOT_PADDING, SlotListRowMetrics, SlotListSlotStyle, SlotTextColumn,
+                slot_list_artwork_column, slot_list_text_beside,
+            },
+        };
+
+        let metrics = SlotListRowMetrics::from_row(letters);
+        row![
+            slot_list_artwork_column(
+                artwork,
+                OneLineSizes::cover(height, false),
+                true,
+                false,
+                1.0
+            ),
+            slot_list_text_beside(
+                SlotTextColumn {
+                    title,
+                    title_on_press: None,
+                    title_size: metrics.title_size_lg,
+                    subtitle: artist,
+                    subtitle_on_press: None,
+                    subtitle_size: metrics.subtitle_size,
+                    is_bold: true,
+                },
+                None,
+                SlotListSlotStyle::drag_preview(),
+                OneLineSizes::artist_least(metrics.subtitle_size),
+            ),
+        ]
+        .spacing(6.0)
+        .padding(iced::Padding {
+            left: SLOT_LIST_SLOT_PADDING,
+            // Clear of the count badge.
+            right: if selection_count > 1 {
+                48.0
+            } else {
+                SLOT_LIST_SLOT_PADDING
+            },
+            ..iced::Padding::ZERO
+        })
+        .align_y(Alignment::Center)
+        .height(Length::Fill)
+        .boxed()
+    }
+
     /// The active within-list reorder drag for the current surface (the playlist
     /// editor if mounted, else the play queue), gated on an accepted pick and no
     /// active search. `None` when nothing is being dragged in the current
@@ -769,24 +873,52 @@ impl Nokkvi {
         let art = song
             .cover_key(self.settings.track_artwork)
             .and_then(|key| self.artwork.album_art.snapshot.get(key));
-        let row = Self::build_drag_preview_row(
-            art,
-            song.title.clone(),
-            song.artist.clone(),
-            song.album.clone(),
-        );
-        let slot_element = Self::wrap_drag_preview_slot(row, selection_count);
+        // The list being dragged in, when the queue draws one (the editor, over
+        // the queue, has slots).
+        let list = self
+            .queue_page
+            .common
+            .slot_list
+            .list()
+            .filter(|_| self.playlist_editor.is_none())
+            .map(|list| list.viewport().layout());
+        let one_line = list
+            .map(|layout| layout.metrics())
+            .filter(|metrics| metrics.one_line);
+        let (row, slot_height, badge_at) = match one_line {
+            Some(metrics) => (
+                Self::build_one_line_drag_preview(
+                    art,
+                    song.title.clone(),
+                    song.artist.clone(),
+                    metrics.letters,
+                    metrics.song,
+                    selection_count,
+                ),
+                metrics.song,
+                iced::alignment::Vertical::Center,
+            ),
+            None => (
+                Self::build_drag_preview_row(
+                    art,
+                    song.title.clone(),
+                    song.artist.clone(),
+                    song.album.clone(),
+                ),
+                64.0,
+                iced::alignment::Vertical::Top,
+            ),
+        };
+        let slot_element = Self::wrap_drag_preview_slot(row, selection_count, badge_at);
 
-        // Position near the cursor, mirroring the cross-pane ghost.
         let slot_width = (self.window.width * 0.42).min(600.0);
-        let slot_height = 64.0_f32;
-        let offset_x = 12.0_f32;
-        let offset_y = -(slot_height / 2.0);
-        // `.max(0.0)` on the upper bound: f32::clamp panics when min > max, which
-        // happens if the window is narrower/shorter than the ghost (sub-64px).
-        let pad_left =
-            (cursor.x + offset_x).clamp(0.0, (self.window.width - slot_width - 20.0).max(0.0));
-        let pad_top = (cursor.y + offset_y).clamp(0.0, (self.window.height - slot_height).max(0.0));
+        let place = drag_label_place(
+            cursor,
+            iced::Size::new(slot_width, slot_height),
+            iced::Size::new(self.window.width, self.window.height),
+            list.map(|layout| ListLayout::drop_reach(layout)),
+        );
+        let (pad_left, pad_top) = (place.x, place.y);
 
         let overlay = container(
             container(slot_element)
@@ -891,5 +1023,39 @@ impl Nokkvi {
             }
             HoveredSlot::Empty { .. } => Some(current_len),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::{Point, Size};
+
+    use super::drag_label_place;
+
+    /// In a list the label never lies over the gap a release would use, at any
+    /// height of the pointer; beside slots it is centred on the pointer.
+    #[test]
+    fn a_drag_label_in_a_list_leaves_the_drop_line_in_sight() {
+        let window = Size::new(1000.0, 700.0);
+        for (height, reach) in [(28.0, 14.0), (28.0, 28.0), (56.0, 42.0), (64.0, 25.0)] {
+            let size = Size::new(420.0, height);
+            for y in 0..700 {
+                let cursor = Point::new(100.0, y as f32);
+                let place = drag_label_place(cursor, size, window, Some(reach));
+                assert_eq!(place.x, 112.0);
+                assert!(place.y >= 0.0 && place.y + height <= window.height);
+                let line = cursor.y - reach..=cursor.y + reach + 2.0;
+                assert!(
+                    place.y > *line.end() || place.y + height < *line.start(),
+                    "{y}: the label covers the line"
+                );
+            }
+        }
+        let size = Size::new(420.0, 64.0);
+        let place = drag_label_place(Point::new(100.0, 300.0), size, window, None);
+        assert_eq!(place, Point::new(112.0, 268.0));
+        // A window smaller than the label.
+        let place = drag_label_place(Point::new(9.0, 9.0), size, Size::new(80.0, 40.0), None);
+        assert_eq!(place, Point::ORIGIN);
     }
 }

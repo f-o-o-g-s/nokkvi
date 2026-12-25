@@ -11,6 +11,7 @@ pub(crate) mod expansion;
 pub(crate) mod genres;
 pub(crate) mod harbour;
 pub(crate) mod login;
+pub(crate) mod one_line_row;
 pub(crate) mod playlist_editor;
 pub(crate) mod playlists;
 pub(crate) mod queue;

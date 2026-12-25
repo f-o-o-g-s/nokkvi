@@ -9,10 +9,10 @@
 
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
-/// Heights of the four kinds of row, in logical pixels.
+/// Heights of the four kinds of row, in logical pixels, and how songs are drawn.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ListMetrics {
-    /// A song on its own: the user's Row Height, never stretched.
+    /// A song on its own: never stretched.
     pub song: f32,
     /// A song under an album header.
     pub grouped_song: f32,
@@ -23,6 +23,12 @@ pub struct ListMetrics {
     /// One screen pixel in these units: smaller than 1 on a scaled-up window.
     /// The scroll moves by whole ones.
     pub pixel: f32,
+    /// The row height whose letters every song is drawn in: a smaller row
+    /// keeps the type, so the list reads as one.
+    pub letters: f32,
+    /// Songs are one line each (Queue Row Height's One Line), under a header
+    /// or not.
+    pub one_line: bool,
 }
 
 /// What the layout needs to know of one item.
@@ -33,6 +39,7 @@ pub struct ListItem<'a> {
     pub album_id: &'a str,
     pub disc: Option<u32>,
     pub seconds: u32,
+    pub plays: u32,
 }
 
 /// One row of the list.
@@ -70,6 +77,8 @@ pub struct ListLayout {
     item_groups: Vec<Option<usize>>,
     keys: Vec<u64>,
     groups: Vec<ListGroup>,
+    longest: u32,
+    most_plays: u32,
 }
 
 impl ListLayout {
@@ -87,6 +96,8 @@ impl ListLayout {
             item_groups: Vec::with_capacity(items.len()),
             keys: items.iter().map(|item| item.key).collect(),
             groups: Vec::new(),
+            longest: items.iter().map(|item| item.seconds).max().unwrap_or(0),
+            most_plays: items.iter().map(|item| item.plays).max().unwrap_or(0),
         };
         let mut bottom = 0.0;
         let mut start = 0;
@@ -163,6 +174,27 @@ impl ListLayout {
 
     pub fn item_count(&self) -> usize {
         self.keys.len()
+    }
+
+    /// How far from the pointer a drag's drop line can be: it marks the gap
+    /// nearest the pointer, half the tallest row away at most.
+    pub fn drop_reach(&self) -> f32 {
+        let tallest = if self.groups.is_empty() {
+            self.metrics.song
+        } else {
+            self.metrics.header.max(self.metrics.song)
+        };
+        tallest / 2.0
+    }
+
+    /// Seconds of the longest song: what a time column has to have room for.
+    pub fn longest(&self) -> u32 {
+        self.longest
+    }
+
+    /// Plays of the most played song: the same for a plays column.
+    pub fn most_plays(&self) -> u32 {
+        self.most_plays
     }
 
     /// The group an item sits in, `None` for a song on its own.
@@ -542,6 +574,8 @@ mod tests {
         header: 60.0,
         disc: 20.0,
         pixel: 1.0,
+        letters: 50.0,
+        one_line: false,
     };
 
     fn items<'a>(spec: &[(u64, &'a str, Option<u32>)]) -> Vec<ListItem<'a>> {
@@ -551,6 +585,7 @@ mod tests {
                 album_id,
                 disc,
                 seconds: 60,
+                plays: 0,
             })
             .collect()
     }

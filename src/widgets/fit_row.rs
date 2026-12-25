@@ -6,6 +6,9 @@
 //! that no longer fits beside the full title is left out entirely, never
 //! squeezed, wrapped or cut in half. A plain `Row` can't do that, because it
 //! hands each child whatever width is left and draws it regardless.
+//!
+//! A one-line queue row ends in its artist instead, which may be cut:
+//! [`FitRow::rest`] takes the room the title leaves.
 
 use iced::{
     Event, Length, Rectangle, Size, Vector,
@@ -24,6 +27,17 @@ pub(crate) struct FitRow<W> {
     spacing: f32,
     /// The second child always shows too ([`Self::keep`]).
     keeps_second: bool,
+    /// The last child takes the room left ([`Self::rest`]).
+    rest: Option<Rest>,
+}
+
+/// How the child that takes the room left stands in it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Rest {
+    /// The least room it may be cut to.
+    least: f32,
+    /// The gap before it.
+    gap: f32,
 }
 
 impl<W> FitRow<W> {
@@ -33,6 +47,7 @@ impl<W> FitRow<W> {
             children: vec![lead],
             spacing: 0.0,
             keeps_second: false,
+            rest: None,
         }
     }
 
@@ -48,6 +63,15 @@ impl<W> FitRow<W> {
     /// Add a child that shows only while it fits whole after the ones before.
     pub(crate) fn push(mut self, child: W) -> Self {
         self.children.push(child);
+        self
+    }
+
+    /// Add the last child, which takes the room the others leave, `gap` px
+    /// after them: whole where it fits, cut by its own ellipsis down to
+    /// `least` px, and left out where even that is not to be had.
+    pub(crate) fn rest(mut self, child: W, least: f32, gap: f32) -> Self {
+        self.children.push(child);
+        self.rest = Some(Rest { least, gap });
         self
     }
 
@@ -88,6 +112,15 @@ fn placements(widths: &[f32], spacing: f32, available: f32) -> Vec<Option<f32>> 
         .collect()
 }
 
+impl Rest {
+    /// The most a child whose row is `used` px full of `available` may take,
+    /// and whether it may be cut to that. `None` when nothing is left for it.
+    fn room(self, used: f32, available: f32) -> Option<(f32, bool)> {
+        let room = available - used - self.gap;
+        (room > 0.0).then_some((room, room >= self.least))
+    }
+}
+
 /// Whether a child laid out by [`FitRow::layout`] is one that shows: hidden
 /// children are given no size.
 fn shows(tree: &Tree) -> bool {
@@ -125,7 +158,14 @@ where
         };
         let lead_max = Size::new((max.width - kept).max(0.0), max.height);
         let lead_limits = layout::Limits::new(Size::ZERO, lead_max);
-        for (i, (child, tree)) in self.children.iter_mut().zip(&mut tree.children).enumerate() {
+        let measured = self.children.len() - usize::from(self.rest.is_some());
+        for (i, (child, tree)) in self
+            .children
+            .iter_mut()
+            .zip(&mut tree.children)
+            .take(measured)
+            .enumerate()
+        {
             let child_limits = if i == 0 {
                 &lead_limits
             } else {
@@ -134,8 +174,27 @@ where
             child.layout(tree, renderer, child_limits);
         }
 
-        let widths: Vec<f32> = tree.children.iter().map(|child| child.size.width).collect();
-        let places = placements(&widths, self.spacing, max.width);
+        let widths: Vec<f32> = tree.children[..measured]
+            .iter()
+            .map(|child| child.size.width)
+            .collect();
+        let mut places = placements(&widths, self.spacing, max.width);
+        if let Some(rest) = self.rest {
+            let used = places
+                .iter()
+                .zip(&widths)
+                .filter_map(|(place, width)| place.map(|x| x + width))
+                .fold(0.0, f32::max);
+            let (child, tree) = (&mut self.children[measured], &mut tree.children[measured]);
+            places.push(rest.room(used, max.width).and_then(|(room, may_cut)| {
+                // One layout either way: at the room it may be cut to, or at
+                // its own width to see whether it fits whole.
+                let width = if may_cut { room } else { MEASURE_WIDTH };
+                let limits = layout::Limits::new(Size::ZERO, Size::new(width, max.height));
+                child.layout(tree, renderer, &limits);
+                (tree.size.width <= room + 0.5).then_some(used + rest.gap)
+            }));
+        }
         let height = tree
             .children
             .iter()
@@ -263,7 +322,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::placements;
+    use super::{Rest, placements};
 
     #[test]
     fn everything_shows_while_it_fits() {
@@ -295,6 +354,49 @@ mod tests {
         // The lead always shows, even alone.
         assert_eq!(placements(&[150.0], 6.0, 150.0), [Some(0.0)]);
         assert_eq!(placements(&[], 6.0, 150.0), []);
+    }
+
+    #[test]
+    fn the_rest_is_cut_down_to_its_least_and_then_left_out() {
+        let rest = Rest {
+            least: 56.0,
+            gap: 6.0,
+        };
+        assert_eq!(rest.room(100.0, 200.0), Some((94.0, true)));
+        assert_eq!(rest.room(138.0, 200.0), Some((56.0, true)));
+        // Too little to cut it to: whole or not at all.
+        assert_eq!(rest.room(139.0, 200.0), Some((55.0, false)));
+        assert_eq!(rest.room(194.0, 200.0), None);
+        assert_eq!(rest.room(200.0, 200.0), None);
+    }
+
+    /// The last child takes what the title and its mark leave: whole, cut, or
+    /// not at all, and a short one shows whole where a long one would go.
+    #[tokio::test]
+    async fn the_rest_takes_the_room_the_others_leave() {
+        use iced::{Length, Size, Widget as _, widget::Space};
+        let renderer = crate::test_helpers::software_renderer().await;
+        for (lead, rest, laid) in [
+            (60.0, 40.0, (79.0, 40.0)),
+            (60.0, 400.0, (79.0, 71.0)),
+            (100.0, 400.0, (0.0, 0.0)),
+            (100.0, 25.0, (119.0, 25.0)),
+            (400.0, 25.0, (0.0, 0.0)),
+        ] {
+            let cell = |width: f32| Space::new().width(Length::Fixed(width)).height(10.0);
+            let mut row: iced::Element<'_, ()> = super::FitRow::new(cell(lead))
+                .keep(cell(10.0))
+                .rest(cell(rest), 56.0, 3.0)
+                .spacing(6.0)
+                .boxed();
+            let tree = crate::test_helpers::mount(&renderer, &mut row, Size::new(150.0, 20.0));
+            let last = &tree.children[2];
+            assert_eq!(
+                (last.translation.x, last.size.width),
+                laid,
+                "{rest} after {lead}"
+            );
+        }
     }
 
     /// A kept child stands right after a short lead, and ends a long one early

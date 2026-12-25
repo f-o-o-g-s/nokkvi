@@ -399,34 +399,37 @@ impl Ui {
     }
 
     fn send(&mut self, event: Event, at: Point) -> Vec<String> {
-        static HEADLESS: window::Headless = window::Headless;
-        let size = Size::new(self.app.window.width, self.app.window.height);
-        let messages: Vec<Message> = {
-            let mut root = self.app.view(self.id);
-            let mut tree = self.tree.take().unwrap_or_else(|| Tree::new(&root));
-            tree.diff(&mut root);
-            root.layout(&mut tree, &self.renderer, &Limits::new(Size::ZERO, size));
-            let mut bus = Bus::new();
-            let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
-            let layout = Layout::new(tree.size);
-            root.update(
-                &mut tree,
-                &event,
-                layout,
-                mouse::Cursor::Available(at),
-                &self.renderer,
-                &mut shell,
-                &Rectangle::with_size(size),
-            );
-            drop(root);
-            self.tree = Some(tree);
-            bus.drain().map(|(message, _)| message).collect()
-        };
+        let messages = self.sent_by(&event, at);
         let sent = messages.iter().map(|m| format!("{m:?}")).collect();
         for message in messages {
             let _ = self.app.update(message);
         }
         sent
+    }
+
+    /// What the window sends for `event`, without acting on it.
+    fn sent_by(&mut self, event: &Event, at: Point) -> Vec<Message> {
+        static HEADLESS: window::Headless = window::Headless;
+        let size = Size::new(self.app.window.width, self.app.window.height);
+        let mut root = self.app.view(self.id);
+        let mut tree = self.tree.take().unwrap_or_else(|| Tree::new(&root));
+        tree.diff(&mut root);
+        root.layout(&mut tree, &self.renderer, &Limits::new(Size::ZERO, size));
+        let mut bus = Bus::new();
+        let mut shell = Shell::new(&HEADLESS, Waker::noop(), &mut bus);
+        let layout = Layout::new(tree.size);
+        root.update(
+            &mut tree,
+            event,
+            layout,
+            mouse::Cursor::Available(at),
+            &self.renderer,
+            &mut shell,
+            &Rectangle::with_size(size),
+        );
+        drop(root);
+        self.tree = Some(tree);
+        bus.drain().map(|(message, _)| message).collect()
     }
 
     fn move_to(&mut self, y: f32) {
@@ -683,6 +686,97 @@ async fn a_second_click_on_a_song_plays_it() {
         assert!(
             second.iter().any(|m| m.contains("ActivateCenter")),
             "{layout:?}: {second:?}"
+        );
+    }
+}
+
+fn one_line(app: &mut Nokkvi) {
+    app.settings.queue_row_height = QueueRowHeight::OneLine;
+    app.resync_slot_counts();
+}
+
+/// One Line makes every song one height, under a header or not, and leaves the
+/// header and the top song where they were. Two Lines comes back as it was.
+#[test]
+fn one_line_shortens_the_songs_and_keeps_the_place() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for layout in [QueueLayout::List, QueueLayout::Albums] {
+        let mut app = app_with(layout);
+        page(&mut app, SlotListPageMessage::ScrollListBy(1500.0));
+        let two = list(&app).viewport().layout().metrics();
+        let top = list(&app).viewport().visible_items().start;
+        one_line(&mut app);
+        let one = list(&app).viewport().layout().metrics();
+        assert!(one.song < two.song, "{layout:?}");
+        assert_eq!(one.song, one.grouped_song);
+        assert_eq!((one.header, one.disc), (two.header, two.disc));
+        assert_eq!(list(&app).viewport().visible_items().start, top);
+        app.settings.queue_row_height = QueueRowHeight::TwoLines;
+        app.resync_slot_counts();
+        assert_eq!(list(&app).viewport().layout().metrics(), two);
+    }
+}
+
+/// Along a one-line row with links on: the title opens the song's info, the
+/// artist right after it the artist's page, the stars and the heart do their
+/// own, and a press anywhere else is the row's.
+#[tokio::test]
+async fn a_one_line_row_takes_each_click_where_it_is_drawn() {
+    let links = crate::theme::is_slot_text_links();
+    for layout in [QueueLayout::List, QueueLayout::Albums] {
+        let mut app = app_with(layout);
+        // In Albums the songs name an artist who is not the header's.
+        let mut songs = rows();
+        for song in &mut songs {
+            song.album_artist = Some("The Band".to_string());
+        }
+        app.library.queue_songs = songs.into();
+        one_line(&mut app);
+        let mut ui = Ui::new(app).await;
+        crate::theme::set_slot_text_links(true);
+        let top = ui.top();
+        let y = {
+            let view = list(&ui.app).viewport();
+            let rows = view.layout().rows();
+            let row = rows.iter().position(|row| *row == ListRow::Song(3));
+            top + view.row_y(row.expect("a fourth song")) + 14.0
+        };
+        let mut along: Vec<&str> = Vec::new();
+        for x in (0..995).step_by(3) {
+            let at = Point::new(x as f32, y);
+            let left = mouse::Button::Left;
+            let mut sent = ui.sent_by(&Event::Mouse(mouse::Event::ButtonPressed(left)), at);
+            sent.extend(ui.sent_by(&Event::Mouse(mouse::Event::ButtonReleased(left)), at));
+            let text = format!("{sent:?}");
+            let kind = [
+                ("GetInfo", "title"),
+                ("NavigateAndExpandArtist", "artist"),
+                ("ClickSetRating", "stars"),
+                ("ClickToggleStar", "heart"),
+                ("SetOffset(3", "row"),
+            ]
+            .into_iter()
+            .find_map(|(part, kind)| text.contains(part).then_some(kind));
+            if let Some(kind) = kind
+                && along.last() != Some(&kind)
+            {
+                along.push(kind);
+            }
+        }
+        crate::theme::set_slot_text_links(links);
+        // The gaps between the stars are the row's.
+        along.retain({
+            let mut stars = 0;
+            move |kind| {
+                stars += usize::from(*kind == "stars");
+                stars == 0 || *kind != "row"
+            }
+        });
+        along.dedup();
+        assert_eq!(
+            along,
+            ["row", "title", "row", "artist", "row", "stars", "heart"],
+            "{layout:?}"
         );
     }
 }

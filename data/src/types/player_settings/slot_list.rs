@@ -175,6 +175,17 @@ impl SlotRowHeight {
             Self::Spacious => 110,
         }
     }
+
+    /// Pixel height of a one-line song at this density
+    /// ([`QueueRowHeight::OneLine`]).
+    pub fn one_line_pixels(self) -> u8 {
+        match self {
+            Self::Compact => 28,
+            Self::Default => 40,
+            Self::Comfortable => 50,
+            Self::Spacious => 56,
+        }
+    }
 }
 
 #[cfg(test)]

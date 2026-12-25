@@ -9,7 +9,7 @@ use iced::{
     mouse::ScrollDelta,
     widget::{Space, Stack, container, mouse_area, row, stack},
 };
-use nokkvi_data::types::player_settings::QueueLayout;
+use nokkvi_data::types::player_settings::{QueueLayout, QueueRowHeight};
 
 use super::{
     HoveredSlot, SlotListPageMessage, SlotListView,
@@ -26,22 +26,29 @@ use crate::theme;
 /// row a notch, and a list of small rows wants a few.
 const WHEEL_LINE_PIXELS: f32 = 90.0;
 
-/// Row heights at the user's Row Height setting, in a window drawn at `scale`
-/// screen pixels to one of its own. Each is a whole number of screen pixels, so
-/// rows of a kind are all drawn the same height.
-///
-/// These are the Two Lines heights. One Line (`queue_row_height`) is stored and
-/// picked already, and draws as Two Lines until it has heights of its own.
-pub(crate) fn list_metrics(scale: f32) -> ListMetrics {
+/// Row heights at the user's Row Density and Queue Row Height, in a window
+/// drawn at `scale` screen pixels to one of its own. Each is a whole number of
+/// screen pixels, so rows of a kind are all drawn the same height. One Line
+/// changes the songs alone: headers, disc lines and letters stay.
+pub(crate) fn list_metrics(scale: f32, row_height: QueueRowHeight) -> ListMetrics {
     let scale = if scale > 0.0 { scale } else { 1.0 };
     let whole = |height: f32| (height * scale).round() / scale;
-    let song = theme::slot_row_height();
+    let row = theme::slot_row_height();
+    let one_line = row_height == QueueRowHeight::OneLine;
+    let (song, grouped_song) = if one_line {
+        let song = theme::slot_row_height_variant().one_line_pixels() as f32;
+        (song, song)
+    } else {
+        (row, (row * 0.6).clamp(34.0, 56.0))
+    };
     ListMetrics {
         song: whole(song),
-        grouped_song: whole((song * 0.6).clamp(34.0, 56.0)),
-        header: whole((song * 0.9).clamp(56.0, 84.0)),
+        grouped_song: whole(grouped_song),
+        header: whole((row * 0.9).clamp(56.0, 84.0)),
         disc: whole(26.0),
         pixel: 1.0 / scale,
+        letters: whole(row),
+        one_line,
     }
 }
 
@@ -114,7 +121,7 @@ pub(crate) fn list_view_with_drag<'a, T, Message: Clone + 'a>(
                 });
                 ctx.group = layout.group_of(item_index);
                 // Smaller rows, the same type: the list reads as one.
-                ctx.metrics = RowChrome::new(config, metrics.song).metrics;
+                ctx.metrics = RowChrome::new(config, metrics.letters).metrics;
                 let flash = ctx.is_center.then_some(sl.flash_center_at).flatten();
                 (render_item(item, ctx), flash)
             }
@@ -255,6 +262,44 @@ fn disc_line<'a, Message: 'a>(disc: u32) -> Element<'a, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One Line's songs are one height, under a header or not, and follow Row
+    /// Density; the header, the disc line and the letters are Two Lines' own.
+    #[test]
+    fn one_line_changes_the_songs_alone() {
+        use nokkvi_data::types::player_settings::SlotRowHeight;
+        let _sizes = theme::THEME_MODE_LOCK.lock();
+        let prior = theme::slot_row_height_variant();
+        for (density, song) in [
+            (SlotRowHeight::Compact, 28.0),
+            (SlotRowHeight::Default, 40.0),
+            (SlotRowHeight::Comfortable, 50.0),
+            (SlotRowHeight::Spacious, 56.0),
+        ] {
+            theme::set_slot_row_height(density);
+            for scale in [0.8, 1.0, 1.25, 1.5, 2.0] {
+                let two = list_metrics(scale, QueueRowHeight::TwoLines);
+                let one = list_metrics(scale, QueueRowHeight::OneLine);
+                assert!(
+                    (one.song - song).abs() * scale <= 0.501,
+                    "{density:?} {scale}"
+                );
+                let pixels = one.song * scale;
+                assert!((pixels - pixels.round()).abs() < 1e-3, "whole pixels");
+                assert_eq!(
+                    one,
+                    ListMetrics {
+                        song: one.song,
+                        grouped_song: one.song,
+                        one_line: true,
+                        ..two
+                    }
+                );
+                assert_eq!(two.letters, two.song, "Two Lines draws as it always did");
+            }
+        }
+        theme::set_slot_row_height(prior);
+    }
 
     #[test]
     fn the_wheel_scrolls_down_when_turned_down_and_a_touchpad_moves_exactly() {

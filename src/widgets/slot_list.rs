@@ -2182,41 +2182,10 @@ fn text_column<'a, Message: Clone + 'a + 'static>(
         is_bold,
     } = text;
     // When slot text links are disabled, suppress click messages
-    let links_enabled = crate::theme::is_slot_text_links();
-    let title_on_press = if links_enabled { title_on_press } else { None };
-    let subtitle_on_press = if links_enabled {
-        subtitle_on_press
-    } else {
-        None
-    };
-    use iced::{
-        Alignment,
-        widget::text::{Ellipsis, Wrapping},
-    };
+    let subtitle_on_press = subtitle_on_press.filter(|_| crate::theme::is_slot_text_links());
+    use iced::Alignment;
 
-    let title_font = if is_bold {
-        theme::weighted_ui_font(iced::font::Weight::Bold)
-    } else {
-        theme::ui_font()
-    };
-
-    let title_widget: Element<'a, Message> = if let Some(msg) = title_on_press {
-        crate::widgets::link_text::LinkText::new(title)
-            .size(title_size)
-            .color(style.text_color)
-            .hover_color(style.hover_text_color)
-            .font(title_font)
-            .on_press(Some(msg))
-            .boxed()
-    } else {
-        iced::widget::text(title)
-            .size(title_size)
-            .color(style.text_color)
-            .font(title_font)
-            .wrapping(Wrapping::None)
-            .ellipsis(Ellipsis::End)
-            .boxed()
-    };
+    let title_widget = title_line(title, title_on_press, title_size, is_bold, style);
 
     let title_widget: Element<'a, Message> = if tags.is_empty() {
         title_widget
@@ -2258,6 +2227,108 @@ fn text_column<'a, Message: Clone + 'a + 'static>(
         .height(Length::Fill)
         .clip(true)
         .align_y(Alignment::Center)
+        .boxed()
+}
+
+/// A row's title: a link while slot text links are on, else plain text.
+fn title_line<'a, Message: Clone + 'a + 'static>(
+    title: String,
+    on_press: Option<Message>,
+    size: f32,
+    is_bold: bool,
+    style: SlotListSlotStyle,
+) -> Element<'a, Message> {
+    use iced::widget::text::{Ellipsis, Wrapping};
+
+    let font = if is_bold {
+        theme::weighted_ui_font(iced::font::Weight::Bold)
+    } else {
+        theme::ui_font()
+    };
+    match on_press.filter(|_| crate::theme::is_slot_text_links()) {
+        Some(msg) => crate::widgets::link_text::LinkText::new(title)
+            .size(size)
+            .color(style.text_color)
+            .hover_color(style.hover_text_color)
+            .font(font)
+            .on_press(Some(msg))
+            .boxed(),
+        None => iced::widget::text(title)
+            .size(size)
+            .color(style.text_color)
+            .font(font)
+            .wrapping(Wrapping::None)
+            .ellipsis(Ellipsis::End)
+            .boxed(),
+    }
+}
+
+/// A small text on the baseline of the bigger one beside it: both are centred
+/// on their line, which leaves the smaller one standing higher.
+pub(crate) fn on_baseline<'a, Message: 'a>(
+    text: impl iced::Widget<Message, iced::Theme, iced::Renderer> + 'a,
+    size: f32,
+    beside: f32,
+) -> Element<'a, Message> {
+    // Half of an ascent less a descent, in most faces.
+    let drop = ((beside - size) * 0.35).round().max(0.0);
+    container(text)
+        .padding(iced::Padding {
+            top: 2.0 * drop,
+            ..iced::Padding::ZERO
+        })
+        .boxed()
+}
+
+/// [`slot_list_text_column_marked`] on one line: the subtitle right after the
+/// title, cut down to `least` px where the title leaves it no more and left
+/// out under that. The mark stands between them and always shows.
+pub(crate) fn slot_list_text_beside<'a, Message: Clone + 'a + 'static>(
+    text: SlotTextColumn<Message>,
+    mark: Option<SubtitleMark>,
+    style: SlotListSlotStyle,
+    least: f32,
+) -> Element<'a, Message> {
+    let SlotTextColumn {
+        title,
+        title_on_press,
+        title_size,
+        subtitle,
+        subtitle_on_press,
+        subtitle_size,
+        is_bold,
+    } = text;
+    let gap = (title_size * 0.75).round();
+    let mut line = crate::widgets::fit_row::FitRow::new(title_line(
+        title,
+        title_on_press,
+        title_size,
+        is_bold,
+        style,
+    ))
+    .spacing(gap);
+    if let Some(mark) = mark {
+        line = line.keep(mark_glyph(mark, subtitle_size, style));
+    }
+    if !subtitle.is_empty() {
+        let on_press = subtitle_on_press.filter(|_| crate::theme::is_slot_text_links());
+        let subtitle = subtitle_line(subtitle, on_press, subtitle_size, None, style);
+        let after = if mark.is_some() {
+            (subtitle_size * 0.3).round()
+        } else {
+            gap
+        };
+        line = line.rest(
+            on_baseline(subtitle, subtitle_size, title_size),
+            least,
+            after,
+        );
+    }
+    container(line)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .clip(true)
+        .align_y(iced::Alignment::Center)
         .boxed()
 }
 
