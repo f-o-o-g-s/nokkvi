@@ -31,8 +31,8 @@ use crate::{
     state::{
         AUTO_LAYOUT_SETTLE, ArtSubject, Carried, EDIT_BANNER_HEIGHT, FOCUS_RING_LINGER, OnScreen,
         PANE_BODY_MIN, PANE_GRID_MIN, PANE_MIN_SIZE, PANE_SPACING, PANE_TITLE_HEIGHT, PaneBox,
-        STALE_LOAD_WINDOW, ScreenChange, TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE, pane_view_of,
-        view_of,
+        PickedPanes, STALE_LOAD_WINDOW, ScreenChange, TAB_STRIP_HEIGHT, WINDOW_EDGE_DROP_ZONE,
+        pane_view_of, view_of,
     },
     theme,
     views::BrowsingView,
@@ -602,10 +602,20 @@ impl Nokkvi {
     }
 
     /// The least height of the pane that holds the player, for the player it
-    /// holds; `None` where no pane does.
-    pub(super) fn player_pane_least(&self) -> Option<f32> {
-        let (pane, _) = self.layout.bar_panel()?;
-        Some(self.pane_min_size(pane, self.measure(false)).height)
+    /// holds: the tall card's in a low window too, which docks the short one. A
+    /// bar over a cover has one as well: its pane is where it docks once the
+    /// cover is gone. `None` where no pane holds the player.
+    pub(super) fn player_pane_least(&mut self) -> Option<f32> {
+        let lifted = std::mem::replace(&mut self.layout.cover_has_room, false);
+        let least = self.layout.bar_panel().map(|(pane, _)| {
+            let tall = Measure {
+                card: crate::widgets::cover_card::PANE_MIN_CARD.height,
+                ..self.measure(false)
+            };
+            self.pane_min_size(pane, tall).height
+        });
+        self.layout.cover_has_room = lifted;
+        least
     }
 
     /// The least size the panes under `node` need together.
@@ -673,8 +683,41 @@ impl Nokkvi {
     /// handler. It never touches what is saved: the saved ratios are the
     /// intent.
     ///
-    /// Returns whether a square pane stepped aside or came back.
+    /// The fit also says whether a cover on screen has room for the player Over
+    /// the Cover lifts (`LayoutState::cover_has_room`): the panes are fitted
+    /// with the player lifted first, and again with it docked where no cover
+    /// takes it. Asked of the lifted panes alone, so docking the player, which
+    /// makes the covers smaller, never changes the answer.
+    ///
+    /// Returns whether a square pane stepped aside or came back, or the player
+    /// left its dock or went back to it.
     pub(crate) fn fit_panes(&mut self) -> bool {
+        let was = (self.layout.cover_has_room, self.layout.collapsed.clone());
+        self.layout.cover_has_room = true;
+        self.fit_panes_once();
+        if self.grid_bar_lifted() && !self.a_pane_hosts_bar() {
+            self.layout.cover_has_room = false;
+            // The fit reads what the panes were: the player's pane, which
+            // stepped aside in the one above, is where it docks.
+            let player = self.layout.bar_panel().map(|(pane, _)| pane);
+            self.layout.collapsed.clone_from(&was.1);
+            self.layout.collapsed.retain(|pane| Some(*pane) != player);
+            self.fit_panes_once();
+        }
+        let now = (self.layout.cover_has_room, &self.layout.collapsed);
+        let moved = (was.0, &was.1) != now;
+        if moved {
+            debug!(
+                " [LAYOUT] {} pane(s) stepped aside, a cover with room for the player: {}",
+                now.1.len(),
+                now.0
+            );
+        }
+        moved
+    }
+
+    /// [`Self::fit_panes`] for the player where it is held to be.
+    fn fit_panes_once(&mut self) {
         let mut fit = Fit::default();
         self.fit_node(
             self.layout.grid.layout(),
@@ -685,15 +728,7 @@ impl Nokkvi {
         for (split, ratio) in fit.ratios {
             self.layout.grid.resize(split, ratio);
         }
-        let moved = fit.collapsed != self.layout.collapsed;
-        if moved {
-            debug!(
-                " [LAYOUT] {} square pane(s) without room stepped aside",
-                fit.collapsed.len()
-            );
-            self.layout.collapsed = fit.collapsed;
-        }
-        moved
+        self.layout.collapsed = fit.collapsed;
     }
 
     /// How low a side of a horizontal split goes with the tall card in it,
@@ -1618,7 +1653,7 @@ impl Nokkvi {
         if chrome == Chrome::PlayerBar {
             // Lifted over a cover: at home with no height
             // (`player_bar_reserve`), drawn in its own layer.
-            if self.bar_lift_eligible() {
+            if self.bar_is_lifted() {
                 return home;
             }
             // Its dock is kept and ignored while the grid would lift it;
@@ -4283,16 +4318,64 @@ impl Nokkvi {
         }
     }
 
+    /// The saved layouts' entries with an edit of the panes a size rule put up;
+    /// `None` when they stay as they are.
+    fn rule_layouts_to_save(&mut self) -> Option<Vec<String>> {
+        let name = self.layout.auto.active.clone()?;
+        let entries = self.keep_under_rule(&name)?.entries();
+        if entries == self.settings.saved_layouts {
+            return None;
+        }
+        self.settings.saved_layouts.clone_from(&entries);
+        Some(entries)
+    }
+
+    /// What a pick of the player saves of the panes, `changed` or not by it. A
+    /// `pane_layout` that can't be read stays as it is typed: the pick is no
+    /// edit of the layout, and the user was told to put it right. A pick that
+    /// went `back` to panes that were there saves the texts they had.
+    pub(super) fn picked_layout_to_save(
+        &mut self,
+        changed: bool,
+        back: Option<PickedPanes>,
+    ) -> LayoutSave {
+        let mut save = self.changed_layout_to_save(changed);
+        let Some(back) = back else {
+            return save;
+        };
+        if back.spec != self.layout.saved_spec {
+            self.layout.saved_spec.clone_from(&back.spec);
+            self.settings.pane_layout.clone_from(&back.spec);
+            save.spec = Some(back.spec);
+        }
+        if back.saved != self.settings.saved_layouts {
+            self.settings.saved_layouts.clone_from(&back.saved);
+            save.saved = Some(back.saved);
+        }
+        save
+    }
+
+    /// [`Self::picked_layout_to_save`] in the app's own words.
+    fn changed_layout_to_save(&mut self, changed: bool) -> LayoutSave {
+        if !changed {
+            LayoutSave {
+                saved: None,
+                spec: None,
+            }
+        } else if PaneLayout::parse(&self.layout.saved_spec).is_err() {
+            LayoutSave {
+                saved: self.rule_layouts_to_save(),
+                spec: None,
+            }
+        } else {
+            self.pane_layout_to_save()
+        }
+    }
+
     /// What [`Self::persist_pane_layout`] has to write, taken as written: the
     /// app's own copies hold it from here on.
     pub(super) fn pane_layout_to_save(&mut self) -> LayoutSave {
-        let saved = (self.layout.auto.active.clone())
-            .and_then(|name| self.keep_under_rule(&name))
-            .map(|saved| saved.entries())
-            .filter(|entries| *entries != self.settings.saved_layouts);
-        if let Some(entries) = &saved {
-            self.settings.saved_layouts.clone_from(entries);
-        }
+        let saved = self.rule_layouts_to_save();
         let spec = match (&self.layout.auto.active, &self.layout.auto.return_to) {
             (Some(_), Some(back)) => back.to_setting(),
             (Some(_) | None, Some(_) | None) => self.layout.layout().to_setting(),
@@ -4514,6 +4597,12 @@ impl Nokkvi {
             // Whether the panes are drawn read the panes that had stepped
             // aside before the fit, and the navigation's form follows that.
             hosts_changed |= self.sync_nav_line();
+            // So did where the player is, and the strip and the seek bar with
+            // it: they change the height the panes were fitted in.
+            if self.sync_pane_hosts() {
+                hosts_changed = true;
+                self.fit_panes();
+            }
         }
         if card_grew {
             self.resync_slot_counts_on_the_cursors();

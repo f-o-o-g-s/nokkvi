@@ -5,9 +5,13 @@
 
 use std::borrow::Cow;
 
-/// Whether `word` is one config.toml takes rather than a label.
+use super::items::SettingValue;
+
+/// Whether `word` is one config.toml takes rather than a label. The app's own
+/// name (a choice of MilkDrop's presets) is written this way everywhere.
 fn is_config_word(word: &str) -> bool {
-    word.starts_with(|c: char| c.is_ascii_lowercase())
+    word != "nokkvi"
+        && word.starts_with(|c: char| c.is_ascii_lowercase())
         && word
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
@@ -29,6 +33,16 @@ pub(super) fn choice_words(choice: &str) -> Cow<'_, str> {
         })
         .collect();
     Cow::Owned(words.join(" "))
+}
+
+/// The words the badges of a row with this value stand for, as a help text
+/// names them.
+pub(super) fn choices_of(value: &SettingValue) -> &[&'static str] {
+    match value {
+        SettingValue::Enum { options, .. } => options,
+        SettingValue::Bool(_) => &["on", "off"],
+        _ => &[],
+    }
 }
 
 /// A help text on screen: the config words in it as their badges read. Those
@@ -109,18 +123,26 @@ mod tests {
     /// or its help.
     #[test]
     fn no_row_shows_a_config_word() {
-        use crate::views::settings::items::SettingValue;
         for item in crate::views::settings::search_coverage_tests::all_rows() {
-            let options: &[&str] = match &item.value {
-                SettingValue::Enum { options, .. } => options,
-                _ => &[],
-            };
-            for option in options {
+            let options = choices_of(&item.value);
+            for option in options
+                .iter()
+                .filter(|_| !matches!(item.value, SettingValue::Bool(_)))
+            {
                 let shown = choice_words(option);
                 assert!(!is_config_word(&shown), "{}: {shown}", item.key);
             }
             let help = item.subtitle.as_deref().unwrap_or_default();
             let help = help_words(help, options);
+            for line in help.lines() {
+                let head = line.split_once(": ").map_or("", |(head, _)| head);
+                assert!(
+                    head.split(" / ")
+                        .all(|word| !(options.contains(&word) && is_config_word(word))),
+                    "{}: {line}",
+                    item.key
+                );
+            }
             for word in help.split([' ', '/', '\n']) {
                 let bare = word.trim_end_matches([':', '.', ',']);
                 assert!(

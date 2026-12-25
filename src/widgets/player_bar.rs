@@ -296,6 +296,13 @@ pub(crate) fn docked_player_bar_height() -> f32 {
     bar_height_with_strip(crate::theme::docked_player_bar_strip_edge().is_some())
 }
 
+/// The height [`player_bar_height`] answers for the bar lifted over a cover,
+/// whether or not it is: whether a cover has room for it never depends on where
+/// it is drawn.
+pub(crate) fn lifted_player_bar_height() -> f32 {
+    bar_height_with_strip(crate::theme::lifted_player_bar_strip_edge().is_some())
+}
+
 /// The room the player takes from the content area right now
 /// (`theme::player_dock`): the bar's height docked, the band of the Now
 /// Playing card docked in its place, none while it is lifted over a cover

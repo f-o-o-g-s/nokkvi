@@ -2,8 +2,8 @@
 //! Card panel (ui-cover-card-rows.md, ui-cover-card-geometry.md,
 //! ui-cover-card-ground.md).
 //!
-//! A panel inset over the playing cover (or floating where no cover has
-//! room), or filling a Now Playing Card pane, holding the song, the seek bar
+//! A panel inset over the playing cover, docked in the player bar's place or
+//! filling a Now Playing Card pane, holding the song, the seek bar
 //! with its times, the transport and the volume, and where it has room for
 //! one, the playing cover small and sharp beside or above those rows
 //! ([`CardCover`]). It is built from the player

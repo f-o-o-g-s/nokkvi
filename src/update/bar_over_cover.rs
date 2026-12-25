@@ -2,17 +2,17 @@
 //! its dock and shows over a cover that plays the song.
 //!
 //! [`Nokkvi::bar_place`] is the one answer to where the bar goes:
-//! [`BarPlace::Docked`] (today's behaviour, a Player Bar pane included),
-//! [`BarPlace::OverCover`] or [`BarPlace::Floating`]. Theater Mode keeps its
-//! own path and is never asked.
+//! [`BarPlace::Docked`] (as with the setting off, a Player Bar pane included)
+//! or [`BarPlace::OverCover`]. Theater Mode keeps its own path and is never
+//! asked.
 //!
-//! **Whether the bar is lifted never reads what is drawn**
-//! ([`Nokkvi::bar_lift_eligible`]): the setting, the screen, the layout's
-//! structure and, in the classic layout, the current view and the Artwork
-//! Column mode. The bar's own height can change none of them, so a lifted bar
-//! that gives its room back to the panes cannot dock itself again (a square
-//! pane's width follows the grid's height). What is drawn only picks between
-//! a host and floating.
+//! **The bar is lifted only onto a cover on screen with room for it**, and
+//! docked everywhere else, so the player is always in reach. The question
+//! never reads where the bar is now: the panes are fitted with it lifted and
+//! asked for a host then ([`Nokkvi::fit_panes`]), and the classic Queue's
+//! column has its place from the settings and the window's size. So a lifted
+//! bar that gives its room back to the panes cannot dock itself again (a
+//! square pane's width follows the grid's height).
 
 use std::time::{Duration, Instant};
 
@@ -38,7 +38,7 @@ use crate::{
 /// room to lay out the transport, a seek bar worth using, the modes' kebab,
 /// the app menu and the volume (`player_bar::PANE_SCALE_MIN_WIDTH`, measured
 /// by the mode-cull thresholds). Logical pixels, so Interface Scale keeps it.
-/// A narrower host is passed over (the next one, or floating).
+/// A narrower host is passed over (the next one, or the dock).
 pub(crate) const LIFTED_BAR_MIN_WIDTH: f32 = crate::widgets::player_bar::PANE_SCALE_MIN_WIDTH;
 
 /// The panels that can host the lifted bar, in host order. Each shows the
@@ -58,9 +58,6 @@ pub(crate) enum BarPlace {
     Docked,
     /// Lifted over a cover on screen.
     OverCover(BarHost),
-    /// Lifted, but no cover that could host it is drawn right now: the bar
-    /// floats over the bottom of the content area.
-    Floating,
 }
 
 impl BarPlace {
@@ -69,7 +66,6 @@ impl BarPlace {
         match self {
             Self::Docked => "docked",
             Self::OverCover(_) => "over-cover",
-            Self::Floating => "floating",
         }
     }
 }
@@ -96,15 +92,15 @@ impl BarHost {
 /// Where the Now Playing card is drawn ([`Nokkvi::cover_card_place`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct CardPlace {
-    /// The cover it sits on; `None` while it floats.
-    pub host: Option<BarHost>,
-    /// The box it sits on, in window coordinates: the host's cover (a
-    /// Native cover's centred square), or the floating box. Its size picks
-    /// the card's, and a move over it brings the card up.
+    /// What it sits on.
+    pub host: BarHost,
+    /// The host's cover in window coordinates (a Native cover's centred
+    /// square). Its size picks the card's, and a move over it brings the card
+    /// up.
     pub area: Rectangle,
     /// Where on `area` it sits, in force ([`Nokkvi::card_position_on`]):
     /// the Card Position setting, Bottom hung from the top edge on Browsing
-    /// Art following a view, Bottom while floating.
+    /// Art following a view.
     pub position: CoverCardPosition,
     /// What it is clipped to and takes the pointer inside
     /// ([`card_clip`](crate::widgets::cover_card::card_clip)): `area` on an
@@ -139,7 +135,7 @@ impl CardPlace {
 /// Where the Now Playing card is drawn right now ([`Nokkvi::card_site`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum CardSite {
-    /// Lifted in Over the Cover's Card style: on a cover, or floating
+    /// Lifted onto a cover in Over the Cover's Card style
     /// ([`Nokkvi::cover_card_place`]).
     Cover(CardPlace),
     /// A Now Playing Card pane's own panel: the card inside the pane's
@@ -187,7 +183,7 @@ impl CardSite {
 }
 
 /// The narrowest cover the Now Playing card sits on: under it the card
-/// floats ([`Nokkvi::cover_card_place`]). The card's song row keeps a title
+/// stays docked ([`Nokkvi::bar_place`]). The card's song row keeps a title
 /// worth reading beside its buttons down to here.
 pub(crate) const CARD_MIN_COVER_WIDTH: f32 = 260.0;
 
@@ -289,13 +285,13 @@ impl Nokkvi {
     }
 
     /// What the player does at its dock right now: lifted off it
-    /// ([`Self::bar_lift_eligible`]), or its face there. Theater Mode and the
+    /// ([`Self::bar_is_lifted`]), or its face there. Theater Mode and the
     /// login screen know the bar alone.
     fn player_dock(&self) -> PlayerDock {
         if self.screen != crate::Screen::Home || self.theater.active {
             return PlayerDock::Bar;
         }
-        if self.bar_lift_eligible() {
+        if self.bar_is_lifted() {
             return PlayerDock::Lifted;
         }
         match self.docked_face() {
@@ -314,43 +310,32 @@ impl Nokkvi {
         self.settings.player_bar_over_cover && self.layout_lifts_bar()
     }
 
-    /// Whether the layout takes the bar onto a cover: it HOLDS one of
-    /// [`COVER_HOSTS`] (behind a tab or a collapsed square counts) and no
-    /// Now Playing Card pane. That pane is a place the user chose for the
-    /// card, so the card stays in it beside any cover; a Player Bar pane is
-    /// the bar's dock and still gives the bar up to the cover.
+    /// Whether the layout takes the bar onto a cover: it can
+    /// ([`Self::layout_could_lift_bar`]), and one of its covers is on screen
+    /// with room for the player (`LayoutState::cover_has_room`). Without one
+    /// the player stays docked: lifted it would only come up from the window's
+    /// bottom edge, with no cover to say so.
     fn layout_lifts_bar(&self) -> bool {
+        self.layout.cover_has_room && self.layout_could_lift_bar()
+    }
+
+    /// Whether the player leaves its dock for a cover of the layout as the
+    /// panes are fitted now, for the fit itself ([`Self::fit_panes`]) to ask
+    /// of the panes with the player lifted.
+    pub(super) fn a_pane_hosts_bar(&self) -> bool {
+        self.host_pane().is_some()
+    }
+
+    /// Whether the layout HOLDS one of [`COVER_HOSTS`] (behind a tab or a
+    /// collapsed square counts) and no Now Playing Card pane. That pane is a
+    /// place the user chose for the card, so the card stays in it beside any
+    /// cover; a Player Bar pane is the bar's dock and still gives the bar up
+    /// to the cover.
+    pub(super) fn layout_could_lift_bar(&self) -> bool {
         !self.layout.holds_card()
             && COVER_HOSTS
                 .into_iter()
                 .any(|kind| self.layout.pane_of(kind).is_some())
-    }
-
-    /// Whether the bar is lifted right now: the setting is on, the screen is
-    /// Home outside Theater Mode, and the screen state holds a cover host.
-    /// With the panes drawn that is [`Self::grid_bar_lifted`]; where one view
-    /// fills the content area (the classic layout, a window too small for the
-    /// panes, a view zoomed over them) it is the Queue's artwork column,
-    /// with room for the player on it ([`Self::classic_queue_hosts`]).
-    ///
-    /// The classic Albums column does not host while a Browsing Art pane
-    /// following Albums does: a pane is a placement the user chose and it
-    /// stays put across views, while the classic column comes and goes with
-    /// its view, so the bar would dock and lift at every view switch.
-    pub(crate) fn bar_lift_eligible(&self) -> bool {
-        self.settings.player_bar_over_cover && self.screen_can_lift_bar()
-    }
-
-    /// [`Self::bar_lift_eligible`] less the setting: what the screen state
-    /// says, which [`Self::bar_would_host`] asks too.
-    fn screen_can_lift_bar(&self) -> bool {
-        if self.screen != crate::Screen::Home || self.theater.active {
-            return false;
-        }
-        if self.layout_active() {
-            return self.layout_lifts_bar();
-        }
-        self.classic_queue_hosts()
     }
 
     /// Whether the Queue fills the content area alone (not the Ctrl+E split)
@@ -369,18 +354,20 @@ impl Nokkvi {
 
     /// Where the player bar goes right now (module docs).
     pub(crate) fn bar_place(&self) -> BarPlace {
-        if !self.bar_lift_eligible() {
+        if !self.settings.player_bar_over_cover {
             return BarPlace::Docked;
         }
-        self.lifted_bar_host()
-            .map_or(BarPlace::Floating, BarPlace::OverCover)
+        self.bar_would_host()
+            .map_or(BarPlace::Docked, BarPlace::OverCover)
     }
 
-    /// The first cover drawn right now that is roomy enough for the bar.
-    fn lifted_bar_host(&self) -> Option<BarHost> {
-        if !self.layout_active() {
-            return self.classic_queue_hosts().then_some(BarHost::QueueArtwork);
-        }
+    /// Whether the bar is off its dock right now, on a cover.
+    pub(crate) fn bar_is_lifted(&self) -> bool {
+        self.bar_place() != BarPlace::Docked
+    }
+
+    /// The first pane with a cover up that is roomy enough for the bar.
+    fn host_pane(&self) -> Option<BarHost> {
         COVER_HOSTS.into_iter().find_map(|kind| {
             // Shown: its tab is up and it is not a square without room.
             if !self.layout.has(kind) {
@@ -419,13 +406,29 @@ impl Nokkvi {
     /// The cover the lifted bar sits on right now, or would sit on with
     /// Over the Cover turned on: the menus of that cover list the setting
     /// (a second door to the one global value, on the cover the user sees
-    /// the bar on). `None` where the bar would not be lifted, or would
-    /// float.
+    /// the bar on). `None` where the bar would stay docked: off the Home
+    /// screen, in Theater Mode, and where no cover on screen has room for it.
+    /// With the panes drawn the covers are theirs ([`Self::layout_lifts_bar`]);
+    /// where one view fills the content area (the classic layout, a window too
+    /// small for the panes, a view zoomed over them) it is the Queue's artwork
+    /// column ([`Self::classic_queue_hosts`]).
+    ///
+    /// The classic Albums column does not host while a Browsing Art pane
+    /// following Albums does: a pane is a placement the user chose and it
+    /// stays put across views, while the classic column comes and goes with
+    /// its view, so the bar would dock and lift at every view switch.
     pub(crate) fn bar_would_host(&self) -> Option<BarHost> {
-        if !self.screen_can_lift_bar() {
+        if self.screen != crate::Screen::Home || self.theater.active {
             return None;
         }
-        self.lifted_bar_host()
+        if !self.layout_active() {
+            return self.classic_queue_hosts().then_some(BarHost::QueueArtwork);
+        }
+        if self.layout_lifts_bar() {
+            self.host_pane()
+        } else {
+            None
+        }
     }
 
     /// Whether the pane showing `kind` is [`Self::bar_would_host`]'s cover.
@@ -443,7 +446,7 @@ impl Nokkvi {
     /// Whether `rect` has room for the lifted bar.
     fn roomy(rect: Rectangle) -> bool {
         rect.width >= LIFTED_BAR_MIN_WIDTH
-            && rect.height >= crate::widgets::player_bar::player_bar_height()
+            && rect.height >= crate::widgets::player_bar::lifted_player_bar_height()
     }
 
     /// The classic Queue's artwork column, where it is drawn beside the list
@@ -492,11 +495,10 @@ impl Nokkvi {
         }
     }
 
-    /// The box a floating bar sits at the bottom of: the content column,
-    /// down to the window's bottom edge, or to the top of a navigation bar
-    /// that runs along it (docked on the window's bottom edge, or on the
-    /// bottom of a pane that reaches it), so the navigation stays in reach.
-    pub(crate) fn floating_bar_rect(&self) -> Rectangle {
+    /// Where the content column ends, down the window: its bottom edge, or the
+    /// top of a navigation bar that runs along it (docked on the window's
+    /// bottom edge, or on the bottom of a pane that reaches it).
+    pub(crate) fn content_floor(&self) -> f32 {
         let span = self.bottom_chrome_span();
         let nav = self.chrome_rect(Chrome::NavBar);
         let nav_on_bottom = self.chrome_place(Chrome::NavBar).edge() == ChromeEdge::Bottom
@@ -504,17 +506,12 @@ impl Nokkvi {
             && nav.y + nav.height >= self.window.height - 0.5
             && nav.x < span.left + span.width
             && nav.x + nav.width > span.left;
-        let bottom = if nav_on_bottom {
+        let floor = if nav_on_bottom {
             nav.y - self.chrome_handle_height(Chrome::NavBar)
         } else {
             self.window.height
         };
-        Rectangle {
-            x: span.left,
-            y: 0.0,
-            width: span.width,
-            height: bottom.max(0.0),
-        }
+        floor.max(0.0)
     }
 
     /// Whether the lifted bar is drawn nowhere for now: in the layout
@@ -522,8 +519,8 @@ impl Nokkvi {
     /// (either can drop on the cover), or while the cover's own body is a
     /// panel picker (choosing another panel, adding a tab). The bar's
     /// preview would cover the drop and the choices, and its dock keeps no
-    /// room for it (the lift holds: `bar_place` is structural), so the view
-    /// draws it in neither place. A picker on another pane leaves the
+    /// room for it (the lift holds: `bar_place`), so the view draws it in
+    /// neither place. A picker on another pane leaves the
     /// preview on its cover.
     pub(crate) fn bar_withheld(&self) -> bool {
         if !self.layout.editing {
@@ -538,11 +535,7 @@ impl Nokkvi {
         }
         let picking = |pane: Option<Pane>| match place {
             BarPlace::OverCover(BarHost::Pane(host, _)) => pane == Some(host),
-            // No cover to cover: the floating bar shows only when brought
-            // up, as outside the editor.
-            BarPlace::OverCover(BarHost::QueueArtwork) | BarPlace::Floating | BarPlace::Docked => {
-                false
-            }
+            BarPlace::OverCover(BarHost::QueueArtwork) | BarPlace::Docked => false,
         };
         picking(self.layout.choosing_panel) || picking(self.layout.adding_tab)
     }
@@ -559,24 +552,20 @@ impl Nokkvi {
             BarPlace::OverCover(host) => {
                 Some((self.lifted_bar_host_rect(host), self.lifted_bar_edge(host)))
             }
-            BarPlace::Floating => Some((self.floating_bar_rect(), LiftEdge::Bottom)),
         }
     }
 
-    /// Where the Now Playing card is drawn (Over the Cover, style Card):
-    /// on its host's cover, or floating at the bottom centre of the content
-    /// column ([`Self::floating_bar_rect`]) where no cover has room for it.
-    /// `None` while the bar is docked or withheld, or the style is Bar.
+    /// Where the Now Playing card is drawn on a cover (Over the Cover, style
+    /// Card). `None` while the bar is docked or withheld, or the style is
+    /// Bar.
     pub(crate) fn cover_card_place(&self) -> Option<CardPlace> {
         if !self.cover_card_style() || self.bar_withheld() {
             return None;
         }
-        let (host, area) = match self.bar_place() {
-            BarPlace::Docked => return None,
-            BarPlace::OverCover(host) => (Some(host), self.host_cover_rect(host)),
-            BarPlace::Floating => (None, self.floating_bar_rect()),
-        };
-        Some(self.card_place_on(host, area))
+        match self.bar_place() {
+            BarPlace::Docked => None,
+            BarPlace::OverCover(host) => Some(self.card_place_on(host, self.host_cover_rect(host))),
+        }
     }
 
     /// Whether the card takes more off the pages than at the last settle, so
@@ -597,8 +586,8 @@ impl Nokkvi {
         docks || grows
     }
 
-    /// Where the Now Playing card is drawn right now: lifted on its cover or
-    /// floating, in a Now Playing Card pane, or docked in the bar's place;
+    /// Where the Now Playing card is drawn right now: lifted onto a cover, in
+    /// a Now Playing Card pane, or docked in the bar's place;
     /// `None` where the player bar is drawn, or nothing is (the editor
     /// withholding the card). The one answer the drawing, the work its ground
     /// needs, its shape and its menus read. No two hold at once: a lifted bar
@@ -671,11 +660,11 @@ impl Nokkvi {
         }
     }
 
-    /// The card on `area` over `host` (`None`: floating): the position in
-    /// force there and the clip it gives. What
+    /// The card on `area`, the cover of `host`: the position in force there and
+    /// the clip it gives. What
     /// [`Self::cover_card_place`] answers once it knows where the card goes,
     /// and what the theater icon measures against on a cover.
-    fn card_place_on(&self, host: Option<BarHost>, area: Rectangle) -> CardPlace {
+    fn card_place_on(&self, host: BarHost, area: Rectangle) -> CardPlace {
         let position = self.card_position_on(host);
         CardPlace {
             host,
@@ -685,16 +674,11 @@ impl Nokkvi {
         }
     }
 
-    /// Where the card sits on `host` (`None`: floating), in force: the Card
-    /// Position setting on a cover; Bottom hangs from the top edge on
-    /// Browsing Art following a view, whose info pill and links sit at the
-    /// bottom (Top and Middle stay clear of them); floating it keeps to the
-    /// bottom of the content column, where at the top it would sit on the
-    /// view's header and search field.
-    pub(crate) fn card_position_on(&self, host: Option<BarHost>) -> CoverCardPosition {
-        let Some(host) = host else {
-            return CoverCardPosition::Bottom;
-        };
+    /// Where the card sits on `host`, in force: the Card Position setting,
+    /// but Bottom hangs from the top edge on Browsing Art following a view,
+    /// whose info pill and links sit at the bottom (Top and Middle stay clear
+    /// of them).
+    pub(crate) fn card_position_on(&self, host: BarHost) -> CoverCardPosition {
         match (
             self.settings.player_bar_card_position,
             self.lifted_bar_edge(host),
@@ -740,8 +724,7 @@ impl Nokkvi {
     /// slides passed through the band and dragged the toast up and dropped
     /// it; then the toast follows the slide.
     pub(crate) fn lifted_bar_on_window_bottom(&self) -> f32 {
-        let floor = self.floating_bar_rect();
-        let floor = floor.y + floor.height;
+        let floor = self.content_floor();
         let card = self.cover_card_style().then(|| self.cover_card_place());
         let rest = match card {
             // At rest wherever its position puts it: a Top or Middle card
@@ -787,7 +770,6 @@ impl Nokkvi {
     /// bar never leaves its dock never writes the flag.
     pub(crate) fn sync_bar_host(&mut self) -> bool {
         self.forget_hover_on_a_new_box();
-        self.show_a_move_to_or_from_the_edge();
         self.show_a_new_card_position();
         self.close_the_cards_menus_once_it_goes();
         let (was, dock) = (self.layout.player_dock, self.player_dock());
@@ -928,26 +910,6 @@ impl Nokkvi {
         }
     }
 
-    /// The lifted bar moved between a cover and the bottom edge (the cover
-    /// went behind a tab or came back, the window narrowed past the bar's
-    /// width): show where it went for [`HIDE_DELAY`], as the lift does.
-    /// Floating, the bar is otherwise out of sight with nothing on screen to
-    /// say it is there. A move between two covers, or the Browsing Art edge
-    /// flipping with the view, is no such move: the user knows the cover.
-    fn show_a_move_to_or_from_the_edge(&mut self) {
-        let floating = match self.bar_place() {
-            BarPlace::Docked => None,
-            BarPlace::OverCover(_) => Some(false),
-            BarPlace::Floating => Some(true),
-        };
-        if let (Some(was), Some(now)) = (self.lifted_bar.last_floating, floating)
-            && was != now
-        {
-            self.stamp_lifted_bar_activity();
-        }
-        self.lifted_bar.last_floating = floating;
-    }
-
     /// The Card Position setting changed while the card sits on a cover, by
     /// any route (Settings, the card's own menu, whose pick closes the menu,
     /// a hand edit of config.toml): the card moves at once, and shows where
@@ -956,13 +918,12 @@ impl Nokkvi {
     /// change between two recorded values: the settle runs on the shipped
     /// settings before the user's load, so a first value would read Bottom
     /// and show a Top card at launch, and a change under the Bar style
-    /// would bring the bar up. The card coming back to a cover shows itself
-    /// (`show_a_move_to_or_from_the_edge`), and Browsing Art's edge
-    /// flipping with the view is no new setting.
+    /// would bring the bar up. The card lifted onto a cover shows itself
+    /// ([`Self::sync_bar_host`]), and Browsing Art's edge flipping with the
+    /// view is no new setting.
     fn show_a_new_card_position(&mut self) {
         let position = self
             .cover_card_place()
-            .and_then(|place| place.host)
             .map(|_| self.settings.player_bar_card_position);
         if let (Some(was), Some(now)) = (self.lifted_bar.last_card_position, position)
             && was != now
@@ -1009,19 +970,14 @@ impl Nokkvi {
     }
 }
 
-/// How long the lifted bar stays once the pointer leaves its host (floating:
-/// the catch strip and the bar). Short, so a bar over a list gives the rows
-/// back at once; a playback action's hold is never cut by it.
+/// How long the lifted bar stays once the pointer leaves its host. Short: a
+/// bar left up over the cover beside a list read as stuck. A playback
+/// action's hold is never cut by it.
 pub(crate) const LEAVE_DELAY: Duration = Duration::from_millis(400);
 
-/// The strip along the bottom of a floating bar's box that brings it up
-/// (logical px): the window's bottom edge, or the top of a navigation bar
-/// along it.
-pub(crate) const CATCH_STRIP: f32 = 6.0;
-
-/// The band the toast strip takes above the floor (`floating_bar_rect`'s
-/// bottom: its line at iced's 1.3 line height, its padding and border, with
-/// a little air): a card or bar whose bottom, at rest, reaches into it sits
+/// The band the toast strip takes above the floor
+/// ([`Nokkvi::content_floor`]: its line at iced's 1.3 line height, its padding
+/// and border, with a little air): a card or bar whose bottom, at rest, reaches into it sits
 /// under a toast.
 pub(crate) const TOAST_BAND: f32 = {
     use crate::app_view::{TOAST_BORDER, TOAST_PAD_Y, TOAST_TEXT_SIZE};
@@ -1090,17 +1046,13 @@ fn cut_to_rows(rect: Rectangle, within: Rectangle) -> Rectangle {
 impl Nokkvi {
     /// Whether the lifted bar should be on screen at `now`: never while the
     /// window is closed to the tray (no window draws it, and wanted up it
-    /// would ask for frames none sends); always over a
-    /// cover in the layout editor (its preview; a floating bar has no cover
-    /// to preview, and forced up it would sit over the bottom of the panes
-    /// being arranged) and with Auto-Hide off (whatever the focus, the
-    /// pointer or the holds: a window on a second monitor keeps showing it);
+    /// would ask for frames none sends); always in the layout editor (its
+    /// preview) and with Auto-Hide off (whatever the focus, the pointer or
+    /// the holds: a window on a second monitor keeps showing it);
     /// otherwise while the window has focus and the pointer is on the bar, a
     /// menu FROM the bar is open, the MilkDrop preset picker previews on the
     /// card, or an action or the pointer still holds it
-    /// ([`LiftedBarState::held`]). Floating, Auto-Hide off changes nothing:
-    /// always up, it would cover the bottom rows of a list that does not
-    /// know it is there.
+    /// ([`LiftedBarState::held`]).
     ///
     /// [`LiftedBarState::held`]: crate::state::LiftedBarState::held
     pub(crate) fn lifted_bar_target(&self, now: Instant) -> bool {
@@ -1108,7 +1060,7 @@ impl Nokkvi {
             return false;
         }
         if (self.layout.editing || !self.settings.player_bar_over_cover_auto_hide)
-            && matches!(self.bar_place(), BarPlace::OverCover(_))
+            && self.bar_is_lifted()
         {
             return true;
         }
@@ -1305,7 +1257,7 @@ impl Nokkvi {
             height: CORNER_BUTTON_SIZE,
         };
         if self
-            .card_place_on(Some(host), cover)
+            .card_place_on(host, cover)
             .rest()
             .intersection(&icon)
             .is_none()
@@ -1384,8 +1336,7 @@ impl Nokkvi {
     /// The pointer moved to `position` (the window's cursor stream, which
     /// the app already receives for the cross-pane drag). Over the cover it
     /// brings the bar up and holds it [`HIDE_DELAY`] past its last move;
-    /// leaving the cover cuts that to [`LEAVE_DELAY`]. Floating, the catch
-    /// strip and the bar hold it [`LEAVE_DELAY`]. On the bar it holds.
+    /// leaving the cover cuts that to [`LEAVE_DELAY`]. On the bar it holds.
     pub(crate) fn lifted_bar_pointer(&mut self, position: Point) {
         self.lifted_bar.pointer = Some(position);
         // This move's test answers for the captured ones before it.
@@ -1407,16 +1358,7 @@ impl Nokkvi {
                 .lifted_bar_rect(now)
                 .is_some_and(|bar| bar.contains(position));
         self.lifted_bar.bar_hovered = on_bar;
-        if self.bar_place() == BarPlace::Floating {
-            let floor = host.y + host.height;
-            let in_catch = position.x >= host.x
-                && position.x < host.x + host.width
-                && position.y >= floor - CATCH_STRIP
-                && position.y <= floor;
-            if in_catch || on_bar {
-                self.lifted_bar.stamp_pointer(now, LEAVE_DELAY);
-            }
-        } else if host.contains(position) {
+        if host.contains(position) {
             self.lifted_bar.stamp_pointer(now, HIDE_DELAY);
         } else {
             self.lifted_bar.cut_pointer(now, LEAVE_DELAY);

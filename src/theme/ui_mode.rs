@@ -311,8 +311,7 @@ pub(crate) enum PlayerDock {
     /// The short one is.
     ShortCard,
     /// Over the Cover lifted the player off its dock: it takes no room from
-    /// the content area and is drawn over a cover, or floating over the
-    /// window's bottom edge.
+    /// the content area and is drawn over a cover.
     Lifted,
 }
 
@@ -435,7 +434,7 @@ pub(crate) fn player_bar_strip_edge() -> Option<PlayerBarStripEdge> {
     match player_dock() {
         PlayerDock::Bar => docked_player_bar_strip_edge(),
         PlayerDock::Card | PlayerDock::ShortCard => None,
-        PlayerDock::Lifted => lifted_strip_edge(),
+        PlayerDock::Lifted => lifted_player_bar_strip_edge(),
     }
 }
 
@@ -451,7 +450,7 @@ pub(crate) fn docked_player_bar_strip_edge() -> Option<PlayerBarStripEdge> {
 
 /// The strip edge of a lifted bar (see [`player_bar_strip_edge`]).
 #[inline]
-fn lifted_strip_edge() -> Option<PlayerBarStripEdge> {
+pub(crate) fn lifted_player_bar_strip_edge() -> Option<PlayerBarStripEdge> {
     if strip_in_pane() || is_mini_player() {
         return None;
     }
@@ -472,7 +471,7 @@ fn lifted_strip_edge() -> Option<PlayerBarStripEdge> {
 /// that changes by itself brings the lifted bar up only then.
 #[inline]
 pub(crate) fn lifted_bar_names_song() -> bool {
-    is_mini_player() || lifted_strip_edge().is_some()
+    is_mini_player() || lifted_player_bar_strip_edge().is_some()
 }
 
 /// Whether the player bar carries the metadata strip, on either edge of its

@@ -1249,13 +1249,12 @@ fn status_json(app: &Nokkvi) -> serde_json::Value {
         // What the player is (`card`, `bar`, `mini-player`): the pane's that
         // holds it, or the Player Style.
         "player": app.player_style().to_string(),
-        // Over the Cover: where the player is (`docked`, `over-cover`,
-        // `floating`) and, over a cover, which one.
+        // Over the Cover: where the player is (`docked`, `over-cover`) and,
+        // over a cover, which one.
         "bar": app.bar_place().status_word(),
         "bar_host": match app.bar_place() {
             crate::update::bar_over_cover::BarPlace::OverCover(host) => Some(host.status_word()),
-            crate::update::bar_over_cover::BarPlace::Docked
-            | crate::update::bar_over_cover::BarPlace::Floating => None,
+            crate::update::bar_over_cover::BarPlace::Docked => None,
         },
         "visualizer": app.settings.visualization_mode.to_string(),
         "preset": app.milkdrop.on_screen,

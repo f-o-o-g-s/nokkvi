@@ -1156,7 +1156,7 @@ impl Nokkvi {
             build_top_strip(false)
         };
         // Over the Cover's Card style: the Now Playing card in the bar's
-        // place (on its cover, or floating), under its own right-click menu.
+        // place (on its cover), under its own right-click menu.
         let card_site = self.card_site();
         let player_bar = match card_site {
             Some(site @ CardSite::Cover(_)) => self.cover_card_with_menu(
@@ -1499,7 +1499,7 @@ impl Nokkvi {
 
     /// The Now Playing card at `site`, fitted to its room
     /// ([`CardSite::room`]), on the ground the Card Surface setting picks
-    /// over its cover (none floating or in a pane). In a pane of its own
+    /// over its cover (none in a pane or docked). In a pane of its own
     /// (`PanelKind::NowPlayingCard`) the caller draws it at its scale there
     /// (`player_bar_scale`), and its ⋯ opens below it in the window's top
     /// half.
@@ -1510,7 +1510,7 @@ impl Nokkvi {
     ) -> Element<'static, widgets::PlayerBarMessage> {
         use crate::widgets::cover_card::{self, CoverCardData};
         let (host, at_top) = match site {
-            CardSite::Cover(place) => (place.host, place.at_top()),
+            CardSite::Cover(place) => (Some(place.host), place.at_top()),
             CardSite::Pane(card) | CardSite::Dock(card) => {
                 (None, card.center_y() < self.window.height / 2.0)
             }
@@ -1570,7 +1570,7 @@ impl Nokkvi {
     /// is a picture, plainly of the playing cover. A Tinted card over a cover
     /// that is not the playing one (Browsing Art following a view) is Theme:
     /// a colour alone there reads as that cover's, and it would be another
-    /// album's. Floating or in a pane (`host` `None`) it keeps the setting:
+    /// album's. In a pane or docked (`host` `None`) it keeps the setting:
     /// the colour is the playing song's, which the card names, and no other
     /// picture sits under it to contradict it. Tinted is Theme until the
     /// cover's colour is read, then fades it in.

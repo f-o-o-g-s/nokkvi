@@ -46,13 +46,14 @@ All notable changes to this project will be documented in this file.
 - New installs start with every view as a list, the Now Playing card, the Gallery layout and wider, 3D visualizer bars; your setup stays.
 - In Settings, Slot List is now Lists, Row Density's Default is Medium (your choice stays) and Slot Text Links is Clickable Text Links.
 - The Player Bar section is now Player, its Player Bar Style is Player Style, and the style called Standard is Bar.
+- A few results in the Settings search now sit at the top, instead of spread out over the page.
 - The window opens at 1280x760 instead of 1024x768, on desktops that let it pick its size.
 
 ### Fixed
 
 - On some themes, or with a grey cover, the Now Playing card's seek bar hardly showed the played part; it now stands out.
 - On a light theme, the Frosted Now Playing card's seek bar and volume show how far along they are over any cover.
-- With Over the Cover on, the player no longer vanishes in a Queue without a cover beside it; it stays docked.
+- With Over the Cover on, the player no longer vanishes where no cover on screen has room for it; it stays docked.
 - With Consume on, Auto-Follow no longer misses the next song now and then.
 - With Consume on, Next on the last song takes it out of the list; it stayed there and played as "Not Playing".
 - After removing every song from the queue by hand, Play starts what you queue next instead of the removed song.

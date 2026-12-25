@@ -1190,7 +1190,20 @@ impl SettingsManager {
         pane_layout: Option<String>,
         saved_layouts: Option<Vec<String>>,
     ) -> Result<()> {
-        self.settings.player.pick_player_style(style);
+        let keys = style.keys(self.settings.player.player_bar_style);
+        self.set_player_keys(keys, pane_layout, saved_layouts)
+    }
+
+    /// [`Self::set_player_style`] for the two stored keys themselves
+    /// (`player_bar_card`, `player_bar_style`).
+    pub fn set_player_keys(
+        &mut self,
+        keys: (bool, crate::types::player_settings::PlayerBarStyle),
+        pane_layout: Option<String>,
+        saved_layouts: Option<Vec<String>>,
+    ) -> Result<()> {
+        let player = &mut self.settings.player;
+        (player.player_bar_card, player.player_bar_style) = keys;
         if let Some(spec) = pane_layout {
             self.settings.player.pane_layout = spec;
         }

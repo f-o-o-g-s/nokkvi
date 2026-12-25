@@ -620,18 +620,21 @@ impl Nokkvi {
             PanelKind::PlayerBar => {
                 let mut groups = Self::fixed_setting_groups(panel).to_vec();
                 if let Some(at) = groups.iter().position(|group| *group == BAR_OVER_COVER) {
-                    groups.splice(at + 1..at + 1, self.bar_over_cover_groups());
+                    if self.over_cover_moves_the_player() {
+                        groups.splice(at + 1..at + 1, self.bar_over_cover_groups());
+                    } else {
+                        groups.remove(at);
+                    }
                 }
                 groups
             }
             // The card standing, docked or in a pane of its own: the player's
             // style, what it is drawn on, its corners, its mode keys, its
             // stars and its seek bar's style. Where it sits and when it hides
-            // are the lifted card's, and Over the Cover is the docked one's:
-            // a card with a pane of its own stays in it.
+            // are the lifted card's.
             PanelKind::NowPlayingCard => {
                 let mut groups = vec![PaneSettingGroup::Choices(PaneSetting::BarStyle)];
-                if self.layout.bar_panel().is_none() {
+                if self.over_cover_moves_the_player() {
                     groups.push(BAR_OVER_COVER);
                     groups.extend(self.bar_over_cover_groups());
                 }
@@ -653,6 +656,15 @@ impl Nokkvi {
             | PanelKind::Navigation
             | PanelKind::Empty => Self::fixed_setting_groups(panel).to_vec(),
         }
+    }
+
+    /// Whether the menu of the player, the bar's and the card's alike, lists
+    /// Over the Cover: not where the player has a pane of its own among the
+    /// panes drawn and no cover of theirs would take it from there, which
+    /// leaves the setting nothing to change. One view over the panes has the
+    /// player docked, and the Queue's cover to lift it onto.
+    fn over_cover_moves_the_player(&self) -> bool {
+        self.layout.bar_panel().is_none() || !self.layout_active() || self.layout_could_lift_bar()
     }
 
     /// The Over the Cover style's choices (Card / Bar) while the player is a

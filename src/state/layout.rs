@@ -14,7 +14,7 @@ use nokkvi_data::types::{
         Chrome, ChromeDocks, FixedSide, PaneLayout, PaneNode, PaneView, PanelKind, PanelLayers,
         SplitAxis,
     },
-    player_settings::PlayerStyle,
+    player_settings::{PlayerBarStyle, PlayerStyle},
 };
 
 use crate::{View, views::BrowsingView};
@@ -122,6 +122,17 @@ pub(crate) const fn pane_view_of(view: View) -> Option<PaneView> {
         View::Harbour => Some(PaneView::Harbour),
         View::Settings | View::PlaylistEditor => None,
     }
+}
+
+/// The panes with one player in them, and the texts that say so in
+/// config.toml.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PickedPanes {
+    pub layout: PaneLayout,
+    /// `pane_layout` as it was, typed by hand or not.
+    pub spec: String,
+    /// The saved layouts' entries (a size rule's own is among them).
+    pub saved: Vec<String>,
 }
 
 /// What was on screen at one moment: the views drawn, and the panels that
@@ -307,6 +318,17 @@ pub(crate) struct LayoutState {
     /// of the layout: what is saved keeps the pane and its lock. [`Self::has`]
     /// leaves these panes out, so nothing treats their panels as on screen.
     pub collapsed: Vec<pane_grid::Pane>,
+    /// Whether a cover on screen has room for the player Over the Cover lifts,
+    /// as the last fit of the panes left it (`Nokkvi::fit_panes`): without one
+    /// it stays docked. `true` until a fit says otherwise.
+    pub cover_has_room: bool,
+    /// The panes as each Player Style picked in them left them, the last one's
+    /// at the end: a pick of a style that was there puts them back to the
+    /// letter while nothing else changed them (`Nokkvi::pick_player_style`).
+    pub picked_panes: Vec<(PlayerStyle, PickedPanes)>,
+    /// The bar's own stored style as it was under the card, while the picks
+    /// since then started there (`Nokkvi::pick_player_style`).
+    pub bar_under_card: Option<PlayerBarStyle>,
     /// What was on screen when the last message ended: the one record a
     /// change is measured against (`Nokkvi::settle_pane_layout` diffs it
     /// after every message and loads what came on screen, by whatever
@@ -417,6 +439,9 @@ impl Default for LayoutState {
             fixed: std::collections::HashMap::new(),
             lines: std::collections::HashSet::new(),
             collapsed: Vec::new(),
+            cover_has_room: true,
+            picked_panes: Vec::new(),
+            bar_under_card: None,
             shown: None,
             stacks: BTreeMap::new(),
             last_stack: None,
@@ -534,6 +559,8 @@ impl LayoutState {
     /// widget state inside the panes starts over.
     pub(crate) fn set_layout(&mut self, layout: &PaneLayout) {
         self.grid = grid_from(layout);
+        // Ids of the grid that went: a new pane can have the same one.
+        self.collapsed.clear();
         self.intent.clear();
         self.sync_intent();
         // The grid is the layout's own tree: walk the two together to give

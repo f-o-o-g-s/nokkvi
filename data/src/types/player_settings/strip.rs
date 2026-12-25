@@ -191,8 +191,6 @@ define_labeled_enum! {
 define_labeled_enum! {
     /// Where the Card style of Over the Cover sits on its cover
     /// (`player_bar_card_position`). Listed top to bottom, as the card sits.
-    /// A floating card (no cover has room) keeps to the bottom whatever this
-    /// says.
     ///
     /// Serializes to snake_case strings in `config.toml` and the redb-backed
     /// `PersistedPlayerSettings`.
