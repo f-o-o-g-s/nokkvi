@@ -13,7 +13,8 @@ use iced::{
 use nokkvi_data::{
     types::{
         list_columns::{ListColumn, QueueListColumn},
-        player_settings::{QueueLayout, QueueRowHeight},
+        name_set::Named as _,
+        player_settings::{ListRowHeight, QueueLayout},
     },
     utils::noun::Noun,
 };
@@ -1097,7 +1098,7 @@ impl QueuePage {
             .with_choice(
                 MenuChoice {
                     title: "Row Height",
-                    options: QueueRowHeight::ALL
+                    options: ListRowHeight::ALL
                         .into_iter()
                         .map(|height| {
                             (

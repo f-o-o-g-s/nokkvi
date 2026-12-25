@@ -27,7 +27,12 @@
   "slot_text_links": true,
   "scrollbar_visibility": "hidden",
   "queue_layout": "albums",
-  "queue_row_height": "one_line",
+  "list_row_height": "one_line",
+  "list_spacing": "roomy",
+  "library_lists": [
+    "songs",
+    "radios"
+  ],
   "queue_list_columns": [
     "stars",
     "artist"

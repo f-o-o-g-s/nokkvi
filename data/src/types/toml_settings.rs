@@ -9,19 +9,24 @@ use serde::{Deserialize, Serialize, Serializer};
 use crate::{
     audio::eq::{CustomEqPreset, EQ_BAND_COUNT, EqBand, EqMode, EqProfile},
     types::{
-        list_columns::ListColumns,
+        list_columns::{
+            AlbumsListColumn, ArtistsListColumn, GenresListColumn, LibraryListColumn,
+            PlaylistsListColumn, QueueListColumns, SimilarListColumn, SongsListColumn,
+        },
+        name_set::NameSet,
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
             CollapsedAppearance, CoverCardCorners, CoverCardPosition, CoverCardSurface,
             CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet, LibraryPageSize,
-            LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight,
-            NavDisplayMode, NavLayout, NormalizationLevel, OverCoverStyle, PlayerBarStyle,
-            QueueLayout, QueueRowHeight, RatingReminderTrigger, RoundedMode, ScrollbarVisibility,
-            SeekbarStyle, SkipLowRated, SlotRowHeight, SongChangeNotification, StreamFormat,
-            StreamMaxBitrate, StripClickAction, TheaterControls, ToolbarStyle, TrackArtwork,
-            TrackInfoDisplay, VerboseConfig, VisualizationMode, VolumeNormalizationMode,
-            deserialize_bit_perfect_with_bool_compat, deserialize_rounded_mode_with_bool_compat,
-            deserialize_string_list_lenient, deserialize_verbose_config_with_bool_compat,
+            ListRowHeight, ListSpacing, LyricsAlignment, LyricsBackdropBlur, LyricsMode,
+            LyricsOtherLines, LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel,
+            OverCoverStyle, PlayerBarStyle, QueueLayout, RatingReminderTrigger, RoundedMode,
+            ScrollbarVisibility, SeekbarStyle, SkipLowRated, SlotRowHeight, SongChangeNotification,
+            StreamFormat, StreamMaxBitrate, StripClickAction, TheaterControls, ToolbarStyle,
+            TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
+            VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
+            deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
+            deserialize_verbose_config_with_bool_compat,
         },
         view_columns::ViewColumns,
     },
@@ -148,18 +153,22 @@ pub struct TomlSettings {
     pub scrollbar_visibility: ScrollbarVisibility,
     /// How the Queue lays its rows out (default `Slots`).
     pub queue_layout: QueueLayout,
-    /// How many lines a song takes in the Queue's List and Albums layouts.
-    pub queue_row_height: QueueRowHeight,
+    /// How many lines a row takes in every list, the Queue's too.
+    pub list_row_height: ListRowHeight,
+    /// The room a row of a list has on top of what its letters need.
+    pub list_spacing: ListSpacing,
+    /// The views that draw a list instead of slots, by name (`LibraryList`).
+    pub library_lists: NameSet,
     /// The columns of the Queue's List and Albums layouts: a list of names, or
     /// `"same_as_slots"` (as a missing key).
-    pub queue_list_columns: ListColumns,
-    /// The columns of each library view's list, written as the Queue's.
-    pub songs_list_columns: ListColumns,
-    pub albums_list_columns: ListColumns,
-    pub artists_list_columns: ListColumns,
-    pub genres_list_columns: ListColumns,
-    pub playlists_list_columns: ListColumns,
-    pub similar_list_columns: ListColumns,
+    pub queue_list_columns: QueueListColumns,
+    /// The columns of each library view's list, a list of names.
+    pub songs_list_columns: NameSet,
+    pub albums_list_columns: NameSet,
+    pub artists_list_columns: NameSet,
+    pub genres_list_columns: NameSet,
+    pub playlists_list_columns: NameSet,
+    pub similar_list_columns: NameSet,
     /// Which icon family the UI renders (default `Phosphor`). Missing keys fill
     /// from the container `#[serde(default)]` -> `TomlSettings::default()`.
     pub icon_set: IconSet,
@@ -542,14 +551,16 @@ impl Default for TomlSettings {
             dynamic_visualizer: false,
             scrollbar_visibility: ScrollbarVisibility::default(),
             queue_layout: QueueLayout::default(),
-            queue_row_height: QueueRowHeight::default(),
-            queue_list_columns: ListColumns::default(),
-            songs_list_columns: ListColumns::default(),
-            albums_list_columns: ListColumns::default(),
-            artists_list_columns: ListColumns::default(),
-            genres_list_columns: ListColumns::default(),
-            playlists_list_columns: ListColumns::default(),
-            similar_list_columns: ListColumns::default(),
+            list_row_height: ListRowHeight::default(),
+            list_spacing: ListSpacing::default(),
+            library_lists: NameSet::default(),
+            queue_list_columns: QueueListColumns::default(),
+            songs_list_columns: SongsListColumn::starting(),
+            albums_list_columns: AlbumsListColumn::starting(),
+            artists_list_columns: ArtistsListColumn::starting(),
+            genres_list_columns: GenresListColumn::starting(),
+            playlists_list_columns: PlaylistsListColumn::starting(),
+            similar_list_columns: SimilarListColumn::starting(),
             icon_set: IconSet::default(),
             nav_tab_order: Vec::new(),
             nav_hidden_items: Vec::new(),

@@ -23,8 +23,9 @@ pub(crate) use nokkvi_data::types::queue_sort_mode::QueueSortMode;
 use nokkvi_data::{
     backend::queue::QueueSongUIViewData,
     types::{
-        list_columns::{ListColumn, ListColumns, QueueListColumn},
-        player_settings::{QueueLayout, QueueRowHeight},
+        list_columns::{QueueListColumn, QueueListColumns},
+        name_set::Named as _,
+        player_settings::{ListRowHeight, QueueLayout},
     },
 };
 
@@ -61,7 +62,7 @@ pub struct QueuePage {
     /// The columns of List and Albums, which follow `column_visibility` until
     /// the first tick made there ([`Self::columns_in`]). Persisted to
     /// config.toml.
-    pub list_columns: ListColumns,
+    pub list_columns: QueueListColumns,
     /// Cache of the last `(mode, ascending, queue_len)` that was applied. The
     /// queue sort short-circuits when this matches — covers the common
     /// "user toggles same sort mode again" case and most "queue length
@@ -229,7 +230,7 @@ pub struct QueueToolbarData<'a> {
     pub layout: QueueLayout,
     /// The Queue Row Height setting, which the columns menu shows and sets in
     /// List and Albums.
-    pub row_height: QueueRowHeight,
+    pub row_height: ListRowHeight,
 }
 
 /// The playlist the queue's toolbar names.
@@ -456,7 +457,7 @@ pub enum QueueMessage {
     /// The toolbar's layout button, with the layout to change to.
     SetLayout(QueueLayout),
     /// The columns menu's Row Height, in List and Albums.
-    SetRowHeight(QueueRowHeight),
+    SetRowHeight(ListRowHeight),
 
     // Drag-and-drop reordering
     DragReorder(DragEvent),
@@ -570,7 +571,7 @@ pub enum QueueAction {
     /// Change and save the Queue Layout setting.
     SetLayout(QueueLayout),
     /// Change and save the Queue Row Height setting.
-    SetRowHeight(QueueRowHeight),
+    SetRowHeight(ListRowHeight),
     /// Remove every later copy of a song from the WHOLE queue (the page only
     /// sees the filtered rows under a search). The backend picks the rows
     /// from the live play cursor, keeping its row as the song's copy, and
@@ -628,7 +629,7 @@ impl Default for QueuePage {
             queue_sort_mode: QueueSortMode::Album,
             queue_sorted: false,
             column_visibility: QueueColumnVisibility::default(),
-            list_columns: ListColumns::default(),
+            list_columns: QueueListColumns::default(),
             last_sort_signature: None,
             order_before_sort: None,
             told_scattered: false,

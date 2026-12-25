@@ -67,6 +67,7 @@ pub(crate) mod instant_mix;
 mod ipc;
 pub(crate) mod layout;
 mod library_filter;
+mod library_lists;
 mod library_refresh;
 mod loader_target;
 mod lyrics;

@@ -4,8 +4,9 @@
 
 use iced::Size;
 use nokkvi_data::types::{
-    list_columns::{ListColumn, ListColumns, QueueListColumn},
-    player_settings::{QueueLayout, QueueRowHeight},
+    list_columns::{ListColumn as _, QueueListColumn, QueueListColumns},
+    name_set::{NameSet, Named as _},
+    player_settings::{ListRowHeight, QueueLayout},
 };
 
 use crate::{
@@ -196,10 +197,10 @@ fn the_columns_menu_belongs_to_the_layout_on_screen() {
     for layout in LISTS {
         let mut app = app_with(layout);
         for (height, picks) in [
-            (QueueRowHeight::TwoLines, [false, true]),
-            (QueueRowHeight::OneLine, [true, false]),
+            (ListRowHeight::TwoLines, [false, true]),
+            (ListRowHeight::OneLine, [true, false]),
         ] {
-            app.settings.queue_row_height = height;
+            app.settings.list_row_height = height;
             let heights = vec![("One Line", picks[0]), ("Two Lines", picks[1])];
             assert_eq!(
                 menu(&app),
@@ -225,7 +226,7 @@ fn the_columns_menu_stays_open_on_a_pick() {
     };
     for message in [
         QueueMessage::ToggleListColumn(QueueListColumn::Artist),
-        QueueMessage::SetRowHeight(QueueRowHeight::OneLine),
+        QueueMessage::SetRowHeight(ListRowHeight::OneLine),
     ] {
         app.open_menu = Some(open.clone());
         app.settings_page.config_dirty = false;
@@ -258,10 +259,10 @@ fn the_select_all_bar_follows_the_layouts_own_columns() {
 #[test]
 fn a_settings_load_brings_the_lists_columns() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    let own = ListColumns::Own(vec!["stars".to_string()]);
+    let own = QueueListColumns::Own(NameSet(vec!["stars".to_string()]));
     let settings = nokkvi_data::types::player_settings::LivePlayerSettings {
         queue_list_columns: own.clone(),
-        queue_row_height: QueueRowHeight::OneLine,
+        list_row_height: ListRowHeight::OneLine,
         ..nokkvi_data::services::settings_tables::shipped_live_settings()
     };
     let mut loaded = test_app();
@@ -270,7 +271,7 @@ fn a_settings_load_brings_the_lists_columns() {
     launched.start_on_saved_look(&settings);
     for app in [loaded, launched] {
         assert_eq!(app.queue_page.list_columns, own);
-        assert_eq!(app.settings.queue_row_height, QueueRowHeight::OneLine);
+        assert_eq!(app.settings.list_row_height, ListRowHeight::OneLine);
     }
 }
 
@@ -414,7 +415,7 @@ async fn a_rounded_row_counts_its_card_not_its_cell() {
     let prior = crate::theme::rounded_mode();
     let list = || {
         let mut app = app_with(QueueLayout::List);
-        app.settings.queue_row_height = QueueRowHeight::OneLine;
+        app.settings.list_row_height = ListRowHeight::OneLine;
         app.queue_page.column_visibility.genre = true;
         app.resync_slot_counts();
         app

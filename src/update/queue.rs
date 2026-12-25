@@ -1061,9 +1061,9 @@ impl Nokkvi {
             // From the open menu, which stays up as it does for a tick.
             QueueAction::SetRowHeight(height) => {
                 return self.pick_queue_setting(
-                    "general.queue_row_height",
+                    "general.list_row_height",
                     height.as_label(),
-                    nokkvi_data::types::player_settings::QueueRowHeight::LABELS,
+                    nokkvi_data::types::player_settings::ListRowHeight::LABELS,
                 );
             }
             QueueAction::SetLayout(layout) => {

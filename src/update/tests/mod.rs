@@ -47,6 +47,7 @@ mod instant_mix;
 mod ipc;
 mod layout;
 mod library;
+mod library_lists;
 mod library_refresh;
 mod login_accounts;
 mod lyrics;

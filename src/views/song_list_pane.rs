@@ -36,7 +36,7 @@ use super::{
 use crate::widgets::{
     SlotListPageMessage, SlotListView,
     drag_column::DragEvent,
-    list_layout::ListGroup,
+    list_layout::{ListGroup, ListMetrics},
     slot_list::{
         RowChrome, SlotListConfig, SlotListRowContext, SlotListRowMetrics, SlotTextColumn,
     },
@@ -116,6 +116,12 @@ pub(crate) fn plays_column_visible(sort: Option<QueueSortMode>, user_visible: bo
 /// *applied* mode (`None` when unsorted).
 pub(crate) fn genre_column_visible(sort: Option<QueueSortMode>, user_visible: bool) -> bool {
     user_visible || sort == Some(QueueSortMode::Genre)
+}
+
+/// The cover of a two-line row in a list: the one its `letters` have in the
+/// slots, larger by what the spacing gives the row.
+pub(crate) fn two_line_cover(list: &ListMetrics, letters: &SlotListRowMetrics) -> f32 {
+    letters.artwork_size + (list.song - list.letters)
 }
 
 /// Neutral row-interaction vocabulary. Each caller maps these to its own
@@ -341,6 +347,7 @@ where
         |layout| layout.metrics().letters,
     );
     let chrome = RowChrome::new(list_config, letters);
+    let layout_metrics = layout.map(|layout| layout.metrics());
     let one_line = layout
         .filter(|layout| layout.metrics().one_line)
         .map(|layout| {
@@ -526,7 +533,8 @@ where
             }
 
             let m = ctx.metrics;
-            let artwork_size = m.artwork_size;
+            let artwork_size =
+                layout_metrics.map_or(m.artwork_size, |list| two_line_cover(&list, &m));
             let title_size = m.title_size_lg;
             let subtitle_size = m.subtitle_size;
             let index_size = m.metadata_size;
@@ -1077,7 +1085,8 @@ mod tests {
                 plays: 0,
             })
             .collect();
-        let metrics = crate::widgets::list_view::list_metrics(1.0, Default::default());
+        let metrics =
+            crate::widgets::list_view::list_metrics(1.0, Default::default(), Default::default());
         let layout = crate::widgets::list_layout::ListLayout::new(&songs, metrics, true);
         let chrome = RowChrome::new(&SlotListConfig::default(), 56.0);
         let group = &layout.groups()[0];

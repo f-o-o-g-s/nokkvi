@@ -2,52 +2,64 @@
 //!
 //! Slots keeps its `<view>_show_*` flags ([`ViewColumns`]). A view's list has a
 //! set of its own, with Artist among it where the view names one, stored under
-//! ONE key as the names of the columns that show (the Queue's List and Albums
-//! share theirs):
+//! ONE key as the names of the columns that show:
 //!
-//! - Left alone, the set is what Slots shows plus Artist, read live, so a
-//!   column ticked in Slots follows. That is what a missing key means, and
-//!   `"same_as_slots"` spelled out.
-//! - The first tick made in the list writes the whole set, and Slots stops
+//! - A library view's list starts with a fixed set ([`NameSet`],
+//!   [`LibraryListColumn::starts`]), whatever Slots shows. That set is what a
+//!   missing key means, so it never changes.
+//! - The Queue's List and Albums share theirs, and left alone it is what Slots
+//!   shows plus Artist, read live, so a column ticked in Slots follows. That is
+//!   what a missing key means there, and `"same_as_slots"` spelled out. The
+//!   first tick made in the list writes the whole set, and Slots stops
 //!   mattering to it. One key per column could not say this: config.toml
 //!   leaves out a key at its default, so a tick that happened to equal the
 //!   default would vanish.
-//! - An empty list is a choice too (titles alone).
+//! - An empty list is a choice too (names alone).
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::types::{
-    player_settings::LivePlayerSettings, settings::PersistedPlayerSettings,
+    name_set::{NameSet, Named, Written},
+    player_settings::LivePlayerSettings,
+    settings::PersistedPlayerSettings,
     view_columns::ViewColumns,
 };
 
-/// A column of a view's list. `define_list_columns!` writes the enums.
-pub trait ListColumn: Copy + PartialEq + std::fmt::Debug + Send + 'static {
-    /// Every column, in menu order.
-    const ALL: &'static [Self];
+/// A column of a view's list, [`Named`] as its `<view>_show_*` flag where Slots
+/// has one and in menu order. `define_list_columns!` writes the enums.
+pub trait ListColumn: Named + Send + 'static {
     /// The setting that holds the view's set, in `[settings]`.
     const SETTING: &'static str;
 
-    /// Its name in config.toml: that of its `<view>_show_*` flag. A wire key,
-    /// it never changes.
-    fn key(self) -> &'static str;
     /// Its name in the columns menu.
     fn label(self) -> &'static str;
-    /// Whether Slots shows it. Its rows always name the artist.
-    fn in_slots(self, columns: &ViewColumns) -> bool;
-    /// The view's set among the settings.
-    fn set_in(settings: &LivePlayerSettings) -> &ListColumns;
-    /// The view's set in the store.
-    fn stored_in(player: &mut PersistedPlayerSettings) -> &mut ListColumns;
+    /// Show or hide it in the store.
+    fn tick_in(self, player: &mut PersistedPlayerSettings, shown: bool);
 }
 
-/// One enum per view: `Variant("key", "Label") = flag` for a column of Slots,
-/// `= always` for the artist, which every Slots row names.
+/// A column of a library view's list.
+pub trait LibraryListColumn: ListColumn {
+    /// Whether a list nobody ticked anything in shows it. What a missing key
+    /// means, so it never changes.
+    fn starts(self) -> bool;
+    /// The view's set among the settings.
+    fn set_in(settings: &LivePlayerSettings) -> &NameSet;
+
+    /// The set a list starts with.
+    fn starting() -> NameSet {
+        NameSet::of(Self::ALL.iter().copied().filter(|column| column.starts()))
+    }
+}
+
+/// One enum per view: `Variant("key", "Label")`, and after it `= flag` for the
+/// Queue (the flag of Slots it follows, `always` for the artist, which every
+/// Slots row names), `= on` / `= off` for a library view (whether its list
+/// starts with it).
 macro_rules! define_list_columns {
     ($(
         $(#[$doc:meta])*
-        $name:ident @ $setting:ident {
-            $( $variant:ident ( $key:literal, $label:literal ) = $slots:ident ),* $(,)?
+        $kind:ident $name:ident @ $setting:ident {
+            $( $variant:ident ( $key:literal, $label:literal ) = $start:ident ),* $(,)?
         }
     )*) => {$(
         $(#[$doc])*
@@ -56,38 +68,68 @@ macro_rules! define_list_columns {
             $( $variant ),*
         }
 
-        impl ListColumn for $name {
+        impl Named for $name {
             const ALL: &'static [Self] = &[ $( Self::$variant ),* ];
-            const SETTING: &'static str = stringify!($setting);
 
             fn key(self) -> &'static str {
                 match self { $( Self::$variant => $key ),* }
             }
+        }
+
+        impl ListColumn for $name {
+            const SETTING: &'static str = stringify!($setting);
 
             fn label(self) -> &'static str {
                 match self { $( Self::$variant => $label ),* }
             }
 
-            fn in_slots(self, columns: &ViewColumns) -> bool {
-                match self { $( Self::$variant => define_list_columns!(@slots columns $slots) ),* }
-            }
-
-            fn set_in(settings: &LivePlayerSettings) -> &ListColumns {
-                &settings.$setting
-            }
-
-            fn stored_in(player: &mut PersistedPlayerSettings) -> &mut ListColumns {
-                &mut player.$setting
+            fn tick_in(self, player: &mut PersistedPlayerSettings, shown: bool) {
+                define_list_columns!(@tick $kind self player shown $setting);
             }
         }
+
+        define_list_columns!(@start $kind $name $setting $( $variant $start )*);
     )*};
+
+    (@tick queue $column:ident $player:ident $shown:ident $setting:ident) => {
+        let slots = &$player.view_columns;
+        $player.$setting.set($column, $shown, |each| each.in_slots(slots));
+    };
+    (@tick library $column:ident $player:ident $shown:ident $setting:ident) => {
+        $player.$setting.set($column, $shown);
+    };
+
+    (@start queue $name:ident $setting:ident $( $variant:ident $flag:ident )*) => {
+        impl $name {
+            /// Whether Slots shows it. Its rows always name the artist.
+            pub fn in_slots(self, columns: &ViewColumns) -> bool {
+                match self {
+                    $( Self::$variant => define_list_columns!(@slots columns $flag) ),*
+                }
+            }
+        }
+    };
+    (@start library $name:ident $setting:ident $( $variant:ident $start:ident )*) => {
+        impl LibraryListColumn for $name {
+            fn starts(self) -> bool {
+                match self { $( Self::$variant => define_list_columns!(@$start) ),* }
+            }
+
+            fn set_in(settings: &LivePlayerSettings) -> &NameSet {
+                &settings.$setting
+            }
+        }
+    };
+
     (@slots $columns:ident always) => { true };
     (@slots $columns:ident $flag:ident) => { $columns.$flag };
+    (@on) => { true };
+    (@off) => { false };
 }
 
 define_list_columns! {
     /// The Queue's List and Albums.
-    QueueListColumn @ queue_list_columns {
+    queue QueueListColumn @ queue_list_columns {
         Select("select", "Select") = queue_show_select,
         Index("index", "Index") = queue_show_index,
         Thumbnail("thumbnail", "Thumbnail") = queue_show_thumbnail,
@@ -100,166 +142,142 @@ define_list_columns! {
         Plays("plays", "Plays") = queue_show_plays,
     }
 
-    /// The Songs list.
-    SongsListColumn @ songs_list_columns {
-        Select("select", "Select") = songs_show_select,
-        Index("index", "Index") = songs_show_index,
-        Thumbnail("thumbnail", "Thumbnail") = songs_show_thumbnail,
-        Stars("stars", "Stars") = songs_show_stars,
-        Artist("artist", "Artist") = always,
-        Album("album", "Album") = songs_show_album,
-        Genre("genre", "Genre") = songs_show_genre,
-        Duration("duration", "Duration") = songs_show_duration,
-        Plays("plays", "Plays") = songs_show_plays,
-        Love("love", "Love") = songs_show_love,
+    /// The Songs list. Album Headers is no column: with it, songs stand under
+    /// their album's header where the sort keeps albums together.
+    library SongsListColumn @ songs_list_columns {
+        Select("select", "Select") = off,
+        Index("index", "Index") = off,
+        Thumbnail("thumbnail", "Thumbnail") = on,
+        Stars("stars", "Stars") = on,
+        Artist("artist", "Artist") = on,
+        Album("album", "Album") = off,
+        Genre("genre", "Genre") = off,
+        Duration("duration", "Duration") = on,
+        Plays("plays", "Plays") = off,
+        Love("love", "Love") = on,
+        AlbumHeaders("albumheaders", "Album Headers") = on,
     }
 
-    /// The Albums list.
-    AlbumsListColumn @ albums_list_columns {
-        Select("select", "Select") = albums_show_select,
-        Index("index", "Index") = albums_show_index,
-        Thumbnail("thumbnail", "Thumbnail") = albums_show_thumbnail,
-        Stars("stars", "Stars") = albums_show_stars,
-        Artist("artist", "Artist") = always,
-        SongCount("songcount", "Song Count") = albums_show_songcount,
-        Plays("plays", "Plays") = albums_show_plays,
-        Love("love", "Love") = albums_show_love,
+    /// The Albums list. Slots names the year and the length only in a sort by
+    /// them.
+    library AlbumsListColumn @ albums_list_columns {
+        Select("select", "Select") = off,
+        Index("index", "Index") = off,
+        Thumbnail("thumbnail", "Thumbnail") = on,
+        Stars("stars", "Stars") = on,
+        Artist("artist", "Artist") = on,
+        Year("year", "Year") = off,
+        SongCount("songcount", "Song Count") = off,
+        Duration("duration", "Duration") = on,
+        Plays("plays", "Plays") = off,
+        Love("love", "Love") = on,
     }
 
     /// The Artists list, whose rows are the artists.
-    ArtistsListColumn @ artists_list_columns {
-        Select("select", "Select") = artists_show_select,
-        Index("index", "Index") = artists_show_index,
-        Thumbnail("thumbnail", "Thumbnail") = artists_show_thumbnail,
-        Stars("stars", "Stars") = artists_show_stars,
-        AlbumCount("albumcount", "Album Count") = artists_show_albumcount,
-        SongCount("songcount", "Song Count") = artists_show_songcount,
-        Plays("plays", "Plays") = artists_show_plays,
-        Love("love", "Love") = artists_show_love,
+    library ArtistsListColumn @ artists_list_columns {
+        Select("select", "Select") = off,
+        Index("index", "Index") = off,
+        Thumbnail("thumbnail", "Thumbnail") = on,
+        Stars("stars", "Stars") = on,
+        AlbumCount("albumcount", "Album Count") = on,
+        SongCount("songcount", "Song Count") = on,
+        Plays("plays", "Plays") = off,
+        Love("love", "Love") = on,
     }
 
     /// The Genres list.
-    GenresListColumn @ genres_list_columns {
-        Select("select", "Select") = genres_show_select,
-        Index("index", "Index") = genres_show_index,
-        Thumbnail("thumbnail", "Thumbnail") = genres_show_thumbnail,
-        AlbumCount("albumcount", "Album count") = genres_show_albumcount,
-        SongCount("songcount", "Song count") = genres_show_songcount,
+    library GenresListColumn @ genres_list_columns {
+        Select("select", "Select") = off,
+        Index("index", "Index") = off,
+        Thumbnail("thumbnail", "Thumbnail") = off,
+        AlbumCount("albumcount", "Album count") = on,
+        SongCount("songcount", "Song count") = on,
     }
 
     /// The Playlists list.
-    PlaylistsListColumn @ playlists_list_columns {
-        Select("select", "Select") = playlists_show_select,
-        Index("index", "Index") = playlists_show_index,
-        Thumbnail("thumbnail", "Thumbnail") = playlists_show_thumbnail,
-        Stars("stars", "Stars") = playlists_show_stars,
-        SongCount("songcount", "Song count") = playlists_show_songcount,
-        Duration("duration", "Duration") = playlists_show_duration,
-        UpdatedAt("updatedat", "Updated at") = playlists_show_updatedat,
-        Love("love", "Love") = playlists_show_love,
+    library PlaylistsListColumn @ playlists_list_columns {
+        Select("select", "Select") = off,
+        Index("index", "Index") = off,
+        Thumbnail("thumbnail", "Thumbnail") = on,
+        Stars("stars", "Stars") = off,
+        SongCount("songcount", "Song count") = on,
+        Duration("duration", "Duration") = on,
+        UpdatedAt("updatedat", "Updated at") = off,
+        Love("love", "Love") = off,
     }
 
     /// The list of similar songs and of an artist's top songs.
-    SimilarListColumn @ similar_list_columns {
-        Select("select", "Select") = similar_show_select,
-        Index("index", "Index") = similar_show_index,
-        Thumbnail("thumbnail", "Thumbnail") = similar_show_thumbnail,
-        Artist("artist", "Artist") = always,
-        Album("album", "Album") = similar_show_album,
-        Duration("duration", "Duration") = similar_show_duration,
-        Love("love", "Love") = similar_show_love,
+    library SimilarListColumn @ similar_list_columns {
+        Select("select", "Select") = off,
+        Index("index", "Index") = off,
+        Thumbnail("thumbnail", "Thumbnail") = on,
+        Artist("artist", "Artist") = on,
+        Album("album", "Album") = off,
+        Duration("duration", "Duration") = on,
+        Love("love", "Love") = on,
     }
 }
 
-/// Which columns a view's list shows. See the module docs.
+/// The columns the Queue's List and Albums show. See the module docs.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum ListColumns {
+pub enum QueueListColumns {
     /// What Slots shows, plus Artist.
     #[default]
     SameAsSlots,
-    /// The names of the ones that show. A name this build doesn't know (a
-    /// newer one's column, a typo) shows nothing and stays in the list.
-    Own(Vec<String>),
+    /// The ones ticked in the list.
+    Own(NameSet),
 }
 
-impl ListColumns {
+impl QueueListColumns {
     /// [`Self::SameAsSlots`] in config.toml.
     const SAME_AS_SLOTS: &str = "same_as_slots";
 
     /// Whether `column` shows; `in_slots` says what Slots shows.
-    pub fn shows<C: ListColumn>(&self, column: C, in_slots: impl Fn(C) -> bool) -> bool {
+    pub fn shows(
+        &self,
+        column: QueueListColumn,
+        in_slots: impl Fn(QueueListColumn) -> bool,
+    ) -> bool {
         match self {
             Self::SameAsSlots => in_slots(column),
-            Self::Own(names) => names.iter().any(|name| name == column.key()),
+            Self::Own(set) => set.has(column),
         }
     }
 
-    /// Show or hide `column`. The first call takes over what Slots shows; the
-    /// names stay in menu order, the ones this build doesn't know after them.
-    pub fn set<C: ListColumn>(&mut self, column: C, shown: bool, in_slots: impl Fn(C) -> bool) {
-        let mut names: Vec<String> = C::ALL
-            .iter()
-            .copied()
-            .filter(|&each| {
-                if each == column {
-                    shown
-                } else {
-                    self.shows(each, &in_slots)
-                }
-            })
-            .map(|each| each.key().to_string())
-            .collect();
-        if let Self::Own(written) = self {
-            names.extend(
-                std::mem::take(written)
-                    .into_iter()
-                    .filter(|name| C::ALL.iter().all(|each| each.key() != name)),
-            );
+    /// Show or hide `column`. The first call takes over what Slots shows.
+    pub fn set(
+        &mut self,
+        column: QueueListColumn,
+        shown: bool,
+        in_slots: impl Fn(QueueListColumn) -> bool,
+    ) {
+        if matches!(self, Self::SameAsSlots) {
+            let shown = QueueListColumn::ALL.iter().copied();
+            *self = Self::Own(NameSet::of(shown.filter(|each| in_slots(*each))));
         }
-        *self = Self::Own(names);
+        if let Self::Own(set) = self {
+            set.set(column, shown);
+        }
     }
 }
 
-impl Serialize for ListColumns {
+impl Serialize for QueueListColumns {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::SameAsSlots => serializer.serialize_str(Self::SAME_AS_SLOTS),
-            Self::Own(names) => names.serialize(serializer),
+            Self::Own(set) => set.serialize(serializer),
         }
     }
 }
 
-/// An entry that is no name is skipped. A value that is neither a list nor the
-/// word is an error, which costs this key alone (`section_leniently`) and keeps
-/// the set in effect: read as an empty list it would hide every column.
-impl<'de> Deserialize<'de> for ListColumns {
+/// As [`NameSet`], and the word.
+impl<'de> Deserialize<'de> for QueueListColumns {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Item {
-            Name(String),
-            Other(serde::de::IgnoredAny),
-        }
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Written {
-            Word(String),
-            Names(Vec<Item>),
-            Other(serde::de::IgnoredAny),
-        }
         match Written::deserialize(deserializer)? {
             Written::Word(word) if word == Self::SAME_AS_SLOTS => Ok(Self::SameAsSlots),
-            Written::Names(items) => Ok(Self::Own(
-                items
-                    .into_iter()
-                    .filter_map(|item| match item {
-                        Item::Name(name) => Some(name),
-                        Item::Other(_) => None,
-                    })
-                    .collect(),
-            )),
+            Written::Names(set) => Ok(Self::Own(set)),
             // Another word, and any other type.
-            Written::Word(_) | Written::Other(_) => Err(serde::de::Error::custom(
+            Written::Word(_) | Written::Other => Err(serde::de::Error::custom(
                 "expected a list of column names or \"same_as_slots\"",
             )),
         }
@@ -270,7 +288,7 @@ impl<'de> Deserialize<'de> for ListColumns {
 mod tests {
     use super::*;
 
-    fn shown(columns: &ListColumns, slots: &ViewColumns) -> Vec<&'static str> {
+    fn shown(columns: &QueueListColumns, slots: &ViewColumns) -> Vec<&'static str> {
         QueueListColumn::ALL
             .iter()
             .copied()
@@ -279,15 +297,19 @@ mod tests {
             .collect()
     }
 
-    fn own(names: &[&str]) -> ListColumns {
-        ListColumns::Own(names.iter().map(ToString::to_string).collect())
+    fn set(names: &[&str]) -> NameSet {
+        NameSet(names.iter().map(ToString::to_string).collect())
+    }
+
+    fn own(names: &[&str]) -> QueueListColumns {
+        QueueListColumns::Own(set(names))
     }
 
     /// Left alone, the set is Slots' with the artist, whatever Slots shows at
     /// that moment.
     #[test]
     fn a_set_left_alone_follows_slots_live() {
-        let columns = ListColumns::default();
+        let columns = QueueListColumns::default();
         let mut slots = ViewColumns::shipped();
         assert_eq!(
             shown(&columns, &slots),
@@ -301,35 +323,50 @@ mod tests {
         );
     }
 
-    /// Each flag of Slots answers for the column of its name, and a list has a
-    /// column for every one of the view's flags.
-    fn each_column_reads_its_own_flag<C: ListColumn>() {
+    /// A list has a column for every flag of its view's Slots, and `beside` more.
+    fn covers_its_flags<C: ListColumn>(beside: &[&str]) {
         let view = C::SETTING
             .strip_suffix("_list_columns")
             .expect("a set's key");
-        let flag = |column: C| format!("{view}_show_{}", column.key());
+        let flags = serde_json::to_value(ViewColumns::default()).expect("serialize");
+        let flags = flags.as_object().expect("flat flags").keys();
+        let mut expected: Vec<_> = flags
+            .filter_map(|key| key.strip_prefix(&format!("{view}_show_")))
+            .chain(beside.iter().copied())
+            .collect();
+        let mut named: Vec<_> = C::ALL.iter().map(|column| column.key()).collect();
+        expected.sort_unstable();
+        named.sort_unstable();
+        assert_eq!(named, expected, "{view}");
+    }
+
+    #[test]
+    fn a_list_has_every_column_of_its_slots() {
+        covers_its_flags::<QueueListColumn>(&["artist"]);
+        covers_its_flags::<SongsListColumn>(&["artist", "albumheaders"]);
+        covers_its_flags::<AlbumsListColumn>(&["artist", "year", "duration"]);
+        covers_its_flags::<ArtistsListColumn>(&[]);
+        covers_its_flags::<GenresListColumn>(&[]);
+        covers_its_flags::<PlaylistsListColumn>(&[]);
+        covers_its_flags::<SimilarListColumn>(&["artist"]);
+    }
+
+    /// Each flag of the Queue's Slots answers for the column of its name.
+    #[test]
+    fn every_column_of_the_queue_but_the_artist_reads_its_own_flag() {
         let flags = serde_json::to_value(ViewColumns::default()).expect("serialize");
         let flags = flags.as_object().expect("flat flags");
-        let mut own: Vec<_> = flags
-            .keys()
-            .filter(|key| key.starts_with(&format!("{view}_show_")))
-            .collect();
-        let mut named: Vec<_> = C::ALL.iter().map(|column| flag(*column)).collect();
-        named.retain(|name| *name != format!("{view}_show_artist"));
-        own.sort();
-        named.sort();
-        assert_eq!(own, named.iter().collect::<Vec<_>>());
-
-        for &column in C::ALL {
-            let known = flags.contains_key(&flag(column));
-            assert_eq!(known, column.key() != "artist", "{column:?}");
+        for &column in QueueListColumn::ALL {
+            let flag = format!("queue_show_{}", column.key());
+            let known = flags.contains_key(&flag);
+            assert_eq!(known, column != QueueListColumn::Artist, "{column:?}");
             for on in [true, false] {
                 let mut wire: serde_json::Map<_, _> = flags
                     .keys()
                     .map(|key| (key.clone(), (!on).into()))
                     .collect();
                 if known {
-                    wire.insert(flag(column), on.into());
+                    wire.insert(flag.clone(), on.into());
                 }
                 let slots = serde_json::from_value(wire.into()).expect("read");
                 assert_eq!(column.in_slots(&slots), on || !known, "{column:?}");
@@ -337,22 +374,63 @@ mod tests {
         }
     }
 
+    /// What a missing key means. A config.toml says nothing while its list
+    /// looks like this, so a change here changes it for everyone who left it.
     #[test]
-    fn every_column_but_the_artist_reads_its_own_flag_of_slots() {
-        each_column_reads_its_own_flag::<QueueListColumn>();
-        each_column_reads_its_own_flag::<SongsListColumn>();
-        each_column_reads_its_own_flag::<AlbumsListColumn>();
-        each_column_reads_its_own_flag::<ArtistsListColumn>();
-        each_column_reads_its_own_flag::<GenresListColumn>();
-        each_column_reads_its_own_flag::<PlaylistsListColumn>();
-        each_column_reads_its_own_flag::<SimilarListColumn>();
+    fn the_sets_a_list_starts_with_are_pinned() {
+        assert_eq!(
+            SongsListColumn::starting(),
+            set(&[
+                "thumbnail",
+                "stars",
+                "artist",
+                "duration",
+                "love",
+                "albumheaders"
+            ])
+        );
+        assert_eq!(
+            AlbumsListColumn::starting(),
+            set(&["thumbnail", "stars", "artist", "duration", "love"])
+        );
+        assert_eq!(
+            ArtistsListColumn::starting(),
+            set(&["thumbnail", "stars", "albumcount", "songcount", "love"])
+        );
+        assert_eq!(
+            GenresListColumn::starting(),
+            set(&["albumcount", "songcount"])
+        );
+        assert_eq!(
+            PlaylistsListColumn::starting(),
+            set(&["thumbnail", "songcount", "duration"])
+        );
+        assert_eq!(
+            SimilarListColumn::starting(),
+            set(&["thumbnail", "artist", "duration", "love"])
+        );
+    }
+
+    /// A library list's tick changes that column and no other, in menu order.
+    #[test]
+    fn a_library_lists_tick_changes_its_own_column() {
+        let mut columns = AlbumsListColumn::starting();
+        columns.0.push("bpm".to_string());
+        columns.set(AlbumsListColumn::Year, true);
+        columns.set(AlbumsListColumn::Love, false);
+        assert_eq!(
+            columns,
+            set(&["thumbnail", "stars", "artist", "year", "duration", "bpm"])
+        );
+        assert!(columns.has(AlbumsListColumn::Year));
+        assert!(!columns.has(AlbumsListColumn::Love));
     }
 
     /// The first tick takes the whole set over, and Slots says nothing after.
     #[test]
     fn the_first_tick_copies_what_slots_shows() {
         let mut slots = ViewColumns::shipped();
-        let mut columns = ListColumns::default();
+        let mut columns = QueueListColumns::default();
         columns.set(QueueListColumn::Artist, false, |c| c.in_slots(&slots));
         assert_eq!(columns, own(&["thumbnail", "stars", "duration", "love"]));
 
@@ -374,7 +452,7 @@ mod tests {
     #[test]
     fn a_tick_that_changes_nothing_still_copies() {
         let slots = ViewColumns::shipped();
-        let mut columns = ListColumns::default();
+        let mut columns = QueueListColumns::default();
         columns.set(QueueListColumn::Artist, true, |c| c.in_slots(&slots));
         assert_eq!(
             columns,
@@ -403,13 +481,13 @@ mod tests {
     #[test]
     fn both_stores_read_back_what_they_wrote() {
         for columns in [
-            ListColumns::SameAsSlots,
+            QueueListColumns::SameAsSlots,
             own(&[]),
             own(&["thumbnail", "artist"]),
         ] {
             let json = serde_json::to_string(&columns).expect("serialize");
             assert_eq!(
-                serde_json::from_str::<ListColumns>(&json).expect("read"),
+                serde_json::from_str::<QueueListColumns>(&json).expect("read"),
                 columns
             );
             let table = toml::Table::from_iter([(
@@ -421,7 +499,7 @@ mod tests {
             assert_eq!(
                 read.remove("c")
                     .expect("c")
-                    .try_into::<ListColumns>()
+                    .try_into::<QueueListColumns>()
                     .expect("read"),
                 columns
             );
@@ -432,17 +510,21 @@ mod tests {
     fn a_value_written_by_hand_reads_or_is_refused_whole() {
         for (written, read) in [
             ("[\"stars\", 3, false]", Some(own(&["stars"]))),
-            ("\"same_as_slots\"", Some(ListColumns::SameAsSlots)),
+            ("\"same_as_slots\"", Some(QueueListColumns::SameAsSlots)),
             ("\"stars, artist\"", None),
             ("7", None),
             ("true", None),
         ] {
             let value: toml::Table = toml::from_str(&format!("c = {written}")).expect(written);
-            assert_eq!(
-                value["c"].clone().try_into::<ListColumns>().ok(),
-                read,
-                "{written}"
-            );
+            let queue = value["c"].clone().try_into::<QueueListColumns>().ok();
+            assert_eq!(queue, read, "{written}");
+            // A library view's list has no word for following Slots.
+            let library = value["c"].clone().try_into::<NameSet>().ok();
+            let names = read.and_then(|read| match read {
+                QueueListColumns::Own(set) => Some(set),
+                QueueListColumns::SameAsSlots => None,
+            });
+            assert_eq!(library, names, "{written}");
         }
     }
 }

@@ -16,8 +16,9 @@ use iced::{
 use nokkvi_data::{
     backend::queue::QueueSongUIViewData,
     types::{
-        list_columns::{ListColumn, QueueListColumn},
-        player_settings::{QueueLayout, QueueRowHeight},
+        list_columns::QueueListColumn,
+        name_set::Named as _,
+        player_settings::{ListRowHeight, QueueLayout},
         queue_sort_mode::QueueSortMode,
     },
 };
@@ -786,7 +787,7 @@ async fn a_drag_the_window_lost_leaves_no_row_pressed() {
 }
 
 fn one_line(app: &mut Nokkvi) {
-    app.settings.queue_row_height = QueueRowHeight::OneLine;
+    app.settings.list_row_height = ListRowHeight::OneLine;
     app.resync_slot_counts();
 }
 
@@ -806,7 +807,7 @@ fn one_line_shortens_the_songs_and_keeps_the_place() {
         assert_eq!(one.song, one.grouped_song);
         assert_eq!((one.header, one.disc), (two.header, two.disc));
         assert_eq!(list(&app).viewport().visible_items().start, top);
-        app.settings.queue_row_height = QueueRowHeight::TwoLines;
+        app.settings.list_row_height = ListRowHeight::TwoLines;
         app.resync_slot_counts();
         assert_eq!(list(&app).viewport().layout().metrics(), two);
     }
@@ -2187,9 +2188,9 @@ fn random_moves_never_leave_the_list_broken() {
                     let column = dice.pick(QueueListColumn::ALL);
                     let ticks = ticked(&app);
                     let _ = app.update(Message::Queue(QueueMessage::ToggleListColumn(column)));
-                    let height = dice.pick(&QueueRowHeight::ALL);
+                    let height = dice.pick(&ListRowHeight::ALL);
                     let _ = app.update(Message::Queue(QueueMessage::SetRowHeight(height)));
-                    app.settings.queue_row_height = height;
+                    app.settings.list_row_height = height;
                     app.resync_slot_counts();
                     assert_eq!(ticked(&app), ticks, "ticks after a column: {trail}");
                 }

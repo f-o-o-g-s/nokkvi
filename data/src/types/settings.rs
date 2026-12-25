@@ -4,17 +4,21 @@ use crate::{
     audio::eq::{EQ_BAND_COUNT, EqBand, EqMode},
     types::{
         hotkey_config::HotkeyConfig,
-        list_columns::ListColumns,
+        list_columns::{
+            AlbumsListColumn, ArtistsListColumn, GenresListColumn, LibraryListColumn,
+            PlaylistsListColumn, QueueListColumns, SimilarListColumn, SongsListColumn,
+        },
+        name_set::NameSet,
         player_settings::{
             ArtworkColumnMode, ArtworkCover, ArtworkResolution, ArtworkStretchFit, BitPerfectMode,
             CollapsedAppearance, CoverCardCorners, CoverCardPosition, CoverCardSurface,
             CoverPaneFit, CrossfadeCurve, EnterBehavior, FadeOnSkip, IconSet, LibraryPageSize,
-            LyricsAlignment, LyricsBackdropBlur, LyricsMode, LyricsOtherLines, LyricsWordHighlight,
-            NavDisplayMode, NavLayout, NormalizationLevel, OverCoverStyle, PlayerBarStyle,
-            QueueLayout, QueueRowHeight, RatingReminderTrigger, RoundedMode, ScrollbarVisibility,
-            SeekbarStyle, SkipLowRated, SlotRowHeight, SongChangeNotification, StreamFormat,
-            StreamMaxBitrate, StripClickAction, StripSeparator, TheaterControls, ToolbarStyle,
-            TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
+            ListRowHeight, ListSpacing, LyricsAlignment, LyricsBackdropBlur, LyricsMode,
+            LyricsOtherLines, LyricsWordHighlight, NavDisplayMode, NavLayout, NormalizationLevel,
+            OverCoverStyle, PlayerBarStyle, QueueLayout, RatingReminderTrigger, RoundedMode,
+            ScrollbarVisibility, SeekbarStyle, SkipLowRated, SlotRowHeight, SongChangeNotification,
+            StreamFormat, StreamMaxBitrate, StripClickAction, StripSeparator, TheaterControls,
+            ToolbarStyle, TrackArtwork, TrackInfoDisplay, VerboseConfig, VisualizationMode,
             VolumeNormalizationMode, deserialize_bit_perfect_with_bool_compat,
             deserialize_rounded_mode_with_bool_compat, deserialize_string_list_lenient,
             deserialize_verbose_config_with_bool_compat,
@@ -132,30 +136,35 @@ crate::player_settings_schema! {
     /// key was written under `Slots`).
     #[serde(default)]
     same queue_layout: QueueLayout = QueueLayout::Albums,
-    /// How many lines a song takes in the Queue's List and Albums layouts
-    /// (default `TwoLines`).
+    /// How many lines a row takes in every list, the Queue's too (default
+    /// `TwoLines`). It was the Queue's alone, and never released so.
+    #[serde(default, alias = "queue_row_height")]
+    same list_row_height: ListRowHeight = ListRowHeight::default(),
+    /// The room a row of a list has on top of what its letters need (default
+    /// `Tight`).
     #[serde(default)]
-    same queue_row_height: QueueRowHeight = QueueRowHeight::default(),
+    same list_spacing: ListSpacing = ListSpacing::default(),
+    /// The views that draw a list instead of slots, by name (default none).
+    #[serde(default)]
+    same library_lists: NameSet = NameSet::default(),
     /// The columns of the Queue's List and Albums layouts: Slots' plus the
     /// artist (the default) until the first tick made there, then a list of
     /// their own.
     #[serde(default)]
-    same queue_list_columns: ListColumns = ListColumns::default(),
-    /// The columns of each library view's list: Slots' plus the artist where the
-    /// view names one (the default) until the first tick made in the list, then
-    /// a list of their own.
-    #[serde(default)]
-    same songs_list_columns: ListColumns = ListColumns::default(),
-    #[serde(default)]
-    same albums_list_columns: ListColumns = ListColumns::default(),
-    #[serde(default)]
-    same artists_list_columns: ListColumns = ListColumns::default(),
-    #[serde(default)]
-    same genres_list_columns: ListColumns = ListColumns::default(),
-    #[serde(default)]
-    same playlists_list_columns: ListColumns = ListColumns::default(),
-    #[serde(default)]
-    same similar_list_columns: ListColumns = ListColumns::default(),
+    same queue_list_columns: QueueListColumns = QueueListColumns::default(),
+    /// The columns of each library view's list, whatever its Slots shows.
+    #[serde(default = "SongsListColumn::starting")]
+    same songs_list_columns: NameSet = SongsListColumn::starting(),
+    #[serde(default = "AlbumsListColumn::starting")]
+    same albums_list_columns: NameSet = AlbumsListColumn::starting(),
+    #[serde(default = "ArtistsListColumn::starting")]
+    same artists_list_columns: NameSet = ArtistsListColumn::starting(),
+    #[serde(default = "GenresListColumn::starting")]
+    same genres_list_columns: NameSet = GenresListColumn::starting(),
+    #[serde(default = "PlaylistsListColumn::starting")]
+    same playlists_list_columns: NameSet = PlaylistsListColumn::starting(),
+    #[serde(default = "SimilarListColumn::starting")]
+    same similar_list_columns: NameSet = SimilarListColumn::starting(),
     /// Which icon family the UI renders (default `Phosphor`). Missing keys fill
     /// from `IconSet::default()` (Phosphor), so configs without the key adopt
     /// Phosphor on upgrade; pick `Lucide` to keep the original outline set.

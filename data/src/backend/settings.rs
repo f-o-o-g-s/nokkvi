@@ -226,6 +226,21 @@ impl SettingsService {
         Vec<String>
     );
     delegate_setter!(
+        /// Set how many lines a row takes in every list
+        set_list_row_height,
+        crate::types::player_settings::ListRowHeight
+    );
+    delegate_setter!(
+        /// Set the room a row of a list has on top of what its letters need
+        set_list_spacing,
+        crate::types::player_settings::ListSpacing
+    );
+    delegate_setter!(
+        /// Set the views that draw a list instead of slots (`LibraryList`)
+        set_library_lists,
+        crate::types::name_set::NameSet
+    );
+    delegate_setter!(
         /// Set the nav items the bars leave out (tab keys, `harbour`,
         /// `libraries`)
         set_nav_hidden_items,

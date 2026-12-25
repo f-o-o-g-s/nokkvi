@@ -73,7 +73,8 @@ impl Nokkvi {
             search: self.queue_page.common.search_query.clone(),
             metrics: list_metrics(
                 self.ui_scale() * self.window.scale_factor,
-                self.settings.queue_row_height,
+                self.settings.list_row_height,
+                self.settings.list_spacing,
             ),
             grouped,
         };
