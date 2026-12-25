@@ -1165,6 +1165,18 @@ impl Nokkvi {
                     .boxed(),
             ),
         };
+        // The card in its pane or at a dock stands in one layer over the
+        // page (`standing_card_layer`); its place there is only kept free.
+        let (player_bar, standing_card) = match self.standing_card() {
+            Some(at) => (
+                iced::widget::Space::new()
+                    .width(Length::Fill)
+                    .height(Length::Fixed(at.card.height))
+                    .boxed(),
+                Some((player_bar, at)),
+            ),
+            None => (player_bar, None),
+        };
         // Each bar goes where the pane layout docks it (`chrome_place`): a
         // window edge, around the content, or an edge of one pane, inside
         // the grid. On a shared edge the navigation is the outer one. While
@@ -1206,6 +1218,8 @@ impl Nokkvi {
                 // The bar is a pane's own panel: the grid draws it there.
                 // The player bar there is drawn as large as the pane has
                 // room for.
+                // The card's layer draws it over its empty pane.
+                ChromePlace::Panel(_) if standing_card.is_some() => panel_bar = Some(bar),
                 ChromePlace::Panel(_) => {
                     let scaled = crate::widgets::scaled::Scaled::new(bar, player_bar_scale);
                     // The card keeps its pane's margin around it
@@ -1279,7 +1293,13 @@ impl Nokkvi {
         // its span: right of the side nav's full-height sidebar, or the
         // bars/lines bleed under the icons, and beside a lowered bar over the
         // list only, clear of the artwork column.
-        let stack = self.bottom_band_layers(Stack::new().push(base_layer));
+        // Under it the card, which a cover's Reflection spills over where it
+        // stands below that cover.
+        let stack = self.bottom_band_layers(
+            Stack::new()
+                .push(base_layer)
+                .push(self.standing_card_layer(standing_card, player_bar_scale)),
+        );
         // The lifted player bar: one layer at a fixed index, there or not.
         let stack = stack.push(match card_site {
             Some(CardSite::Cover(place)) => self.cover_card_layer(lifted_bar, place),
@@ -1287,6 +1307,7 @@ impl Nokkvi {
                 self.lifted_bar_layer(lifted_bar, lifted_box)
             }
         });
+        let stack = stack.push(self.gap_dots_layer());
         let stack = stack.push(self.library_popover());
         // Where a bar carried in the layout editor would land.
         let stack = match self.chrome_drop_highlight() {
@@ -1298,6 +1319,56 @@ impl Nokkvi {
             .into_iter()
             .fold(stack, Stack::push)
             .boxed()
+    }
+
+    /// The Now Playing card in its pane or at a dock, at the place it has
+    /// there (`standing_card`), or a placeholder, so the home stack keeps one
+    /// layer count. One layer for both, whatever the page: iced keeps a
+    /// widget's state by its place in the tree, so a card drawn inside the
+    /// pane grid here and beside the page there was built anew as Settings
+    /// opened (its title scrolled from the start, a held seek was lost).
+    ///
+    /// It is opaque to the pointer, so a press on the card reaches nothing
+    /// under it, the grid included: the card in its pane says itself that the
+    /// pane was pressed (`PaneClicked`), as `PressFirst` does for the other
+    /// panes.
+    fn standing_card_layer<'a>(
+        &self,
+        card: Option<(
+            Element<'a, Message>,
+            crate::update::bar_over_cover::StandingCard,
+        )>,
+        scale: f32,
+    ) -> Element<'a, Message> {
+        use nokkvi_data::types::pane_layout::PanelKind;
+
+        use crate::widgets::{overflow_pin::OverflowPin, press_first::PressFirst, scaled::Scaled};
+        let Some((card, at)) = card else {
+            return iced::widget::Space::new()
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .boxed();
+        };
+        let pane = matches!(self.card_site(), Some(CardSite::Pane(_)))
+            .then(|| self.layout.pane_of(PanelKind::NowPlayingCard))
+            .flatten();
+        let card = PressFirst::maybe(
+            iced::widget::opaque(Scaled::new(card, scale)),
+            pane.map(|pane| Message::Layout(crate::app_message::LayoutMessage::PaneClicked(pane))),
+        );
+        let crate::update::bar_over_cover::StandingCard { card: at, clip } = at;
+        // The inner pin's bounds are the clip, and its layer the scissor.
+        let in_clip = container(
+            OverflowPin::new(
+                container(card)
+                    .width(Length::Fixed(at.width))
+                    .height(Length::Fixed(at.height)),
+            )
+            .position(iced::Point::new(at.x - clip.x, at.y - clip.y)),
+        )
+        .width(Length::Fixed(clip.width))
+        .height(Length::Fixed(clip.height));
+        OverflowPin::new(in_clip).position(clip.position()).boxed()
     }
 
     /// The player bar lifted over a cover (Over the Cover), or a placeholder

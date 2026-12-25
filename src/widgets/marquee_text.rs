@@ -119,6 +119,19 @@ impl Default for State {
     }
 }
 
+/// When each overflowing marquee under `tree` started the loop it is in: the
+/// same instants after a change mean the same marquees went on scrolling.
+#[cfg(test)]
+pub(crate) fn loops_started(tree: &widget::Tree) -> Vec<Instant> {
+    let own = (tree.tag == widget::tree::Tag::of::<State>())
+        .then(|| tree.state.downcast_ref::<State>())
+        .filter(|state| state.was_overflowing)
+        .map(|state| state.cycle_start);
+    own.into_iter()
+        .chain(tree.children.iter().flat_map(loops_started))
+        .collect()
+}
+
 /// Simple FNV-1a hash for content change detection.
 fn hash_content(s: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;

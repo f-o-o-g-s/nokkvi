@@ -2641,7 +2641,13 @@ impl Nokkvi {
         if let Some(view) = self.pane_view(pane) {
             self.focus_view(view);
         }
-        self.show_focus_ring()
+        let ring = self.show_focus_ring();
+        // The card stands in a layer over the grid, so a search field under
+        // it never sees the press that takes the keyboard off it.
+        if self.layout.pane_of(PanelKind::NowPlayingCard) == Some(pane) {
+            return Task::batch([super::components::unfocus_all(), ring]);
+        }
+        ring
     }
 
     /// The pane held by its title bar, from the press on. `pane_grid` stops
@@ -4009,16 +4015,9 @@ impl Nokkvi {
         self.cancel_cross_pane_drag();
         // A list that stays on screen can have moved in the tree too.
         self.forget_hovered_rows();
-        // So can the Now Playing card in a pane, or docked beside or on one.
-        // The one on a cover is drawn over the panes and stays: no second
-        // enter would follow.
+        // The Now Playing card is drawn over the panes, wherever it is, and
+        // stays: no second enter would follow, so its hold does too.
         let was_docked = self.card_hold.at(CardSpot::Dock);
-        match self.card_hold.seat {
-            Some((CardSpot::Pane | CardSpot::Dock, _)) => {
-                self.card_hold = crate::state::CardHold::default();
-            }
-            Some((CardSpot::Cover, _)) | None => {}
-        }
         // A split the change made has the ratio it was made with.
         self.layout.sync_intent();
         // A bar docked on a panel that just left the panes goes back, and

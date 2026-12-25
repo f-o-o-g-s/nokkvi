@@ -172,7 +172,8 @@ pub struct CardHold {
     /// A left press that began on the card is held down.
     pub pressed: bool,
     /// Where the card was at the last settle and its room there: another
-    /// room seats its keys anew, another place is another widget.
+    /// room seats its keys anew, and a card lifted or put back is another
+    /// widget.
     pub(crate) seat: Option<(CardSpot, crate::widgets::cover_card::CardRoom)>,
     /// The keys held; `None` where nothing is.
     pub(crate) keys: Option<crate::widgets::player_bar::HeldKeys>,

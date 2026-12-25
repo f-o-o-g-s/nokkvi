@@ -765,14 +765,29 @@ pub(crate) struct Ui {
     renderer: iced::Renderer,
     id: window::Id,
     /// Bars and rows are measured across several events, and other tests change
-    /// their process-wide sizes.
-    _sizes: parking_lot::MutexGuard<'static, ()>,
+    /// their process-wide sizes. `None` where the test holds the lock itself.
+    _sizes: Option<parking_lot::MutexGuard<'static, ()>>,
 }
 
 impl Ui {
-    pub(crate) async fn new(mut app: Nokkvi, slot_list: fn(&Nokkvi) -> &SlotListView) -> Self {
+    pub(crate) async fn new(app: Nokkvi, slot_list: fn(&Nokkvi) -> &SlotListView) -> Self {
         let renderer = software_renderer().await;
         let sizes = crate::theme::THEME_MODE_LOCK.lock();
+        Self::with(app, slot_list, renderer, Some(sizes))
+    }
+
+    /// [`Self::new`] for a test that holds `THEME_MODE_LOCK` itself, over the
+    /// Queue's list, on a [`software_renderer`] of its own.
+    pub(crate) fn under_held_lock(app: Nokkvi, renderer: iced::Renderer) -> Self {
+        Self::with(app, |app| &app.queue_page.common.slot_list, renderer, None)
+    }
+
+    fn with(
+        mut app: Nokkvi,
+        slot_list: fn(&Nokkvi) -> &SlotListView,
+        renderer: iced::Renderer,
+        sizes: Option<parking_lot::MutexGuard<'static, ()>>,
+    ) -> Self {
         // The bars take their form as the app settles, which moves the list.
         settle(&mut app);
         app.resync_slot_counts();
@@ -784,6 +799,11 @@ impl Ui {
             id: window::Id::unique(),
             _sizes: sizes,
         }
+    }
+
+    /// The window's widget tree as the last event left it.
+    pub(crate) fn tree(&self) -> &Tree {
+        self.tree.as_ref().expect("an event was sent")
     }
 
     /// Send `event` with the pointer at `at`, act on what comes of it, and say
