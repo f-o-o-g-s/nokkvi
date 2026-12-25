@@ -521,6 +521,17 @@ impl CardRoom {
         }
     }
 
+    /// The low card of a low window, in rows or in columns.
+    pub(crate) fn is_low(self) -> bool {
+        matches!(
+            self,
+            Self::Pane {
+                form: PaneForm::Short(_) | PaneForm::ShortWide,
+                ..
+            }
+        )
+    }
+
     /// What the one line of a short card holds; `None` on every other card,
     /// the one in columns too.
     pub(super) fn short(self) -> Option<ShortLine> {
@@ -885,7 +896,7 @@ pub(super) fn in_pane_with(pane: Size, app_menu: bool) -> (CardRoom, f32) {
         if pane.width >= wide {
             return drawn(Size::new(wide, SHORT_CARD), PaneForm::ShortWide);
         }
-        let whole = Size::new(SHORT_FULL_WIDTH, SHORT_CARD);
+        let whole = Size::new(short_full_width(app_menu), SHORT_CARD);
         let (room, scale) = drawn(whole, PaneForm::Short(ShortLine::Least));
         let line = ShortLine::on(room.card_width(), app_menu);
         let CardRoom::Pane { size, .. } = room else {
@@ -951,8 +962,10 @@ pub(crate) fn rows_in_pane(pane: Size) -> RowsInPane {
 }
 
 /// The narrowest short card whose line holds all it can
-/// ([`ShortLine::Modes`]).
-const SHORT_FULL_WIDTH: f32 = 690.0;
+/// ([`ShortLine::Modes`]), with the app menu on it or without.
+pub(super) const fn short_full_width(app_menu: bool) -> f32 {
+    if app_menu { 742.0 } else { 690.0 }
+}
 /// The narrowest card in a pane whose rows draw every control beside the small
 /// cover.
 pub(super) const PANE_FULL_WIDTH: f32 = 550.0;

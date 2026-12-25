@@ -490,6 +490,121 @@ fn a_divider_pulled_up_in_a_low_window_goes_from_short_to_tall() {
     assert!(was > 200.0, "{was}");
 }
 
+/// Beside a small panel, too, a card's pane at or under the tall card's least
+/// is as low as the short card, or keeps the tall one where it was given more:
+/// never the short card in a taller pane, on either side of its divider.
+#[test]
+fn a_card_beside_a_panel_is_short_in_a_pane_as_low() {
+    let _guard = Look::shipped();
+    for (spec, tall) in [
+        (
+            "col(-100px, main, row(50, track-info, now-playing-card))",
+            false,
+        ),
+        (
+            "col(-135px, main, row(50, track-info, now-playing-card))",
+            false,
+        ),
+        (
+            "col(80, main, row(50, track-info, now-playing-card))",
+            false,
+        ),
+        (
+            "col(100px, row(50, track-info, now-playing-card), main)",
+            false,
+        ),
+        ("col(-24px, main, now-playing-card)", false),
+        ("col(24px, now-playing-card, main)", false),
+        (
+            "col(-180px, main, row(50, track-info, now-playing-card))",
+            true,
+        ),
+        (
+            "col(180px, row(50, track-info, now-playing-card), main)",
+            true,
+        ),
+    ] {
+        let mut app = at_home(View::Albums, spec);
+        for height in [589.0, 540.0, 500.0] {
+            sized(&mut app, 1000.0, height);
+            let card = pane_card(&app);
+            if tall {
+                assert!(card > 132.0, "{spec} at {height}: {card}");
+            } else {
+                assert_eq!(card, 72.0, "{spec} at {height}");
+            }
+        }
+    }
+}
+
+/// A list over the card in one side keeps the share it was given: the divider
+/// beside the card alone answers for the card's height.
+#[test]
+fn a_list_over_the_card_keeps_its_share_in_a_low_window() {
+    let _guard = Look::shipped();
+    let spec = "col(45, main, col(-24px, queue, now-playing-card))";
+    let mut app = at_home(View::Albums, spec);
+    sized(&mut app, 1000.0, 580.0);
+    assert_eq!(pane_card(&app), 72.0);
+    let main = app.layout.pane_of(PanelKind::Main).expect("its pane");
+    let grid = app.layout_grid_size();
+    let share = app.layout.regions(grid)[&main].height / grid.height;
+    assert!((share - 0.45).abs() < 0.01, "{share}");
+}
+
+/// Opening the layout editor in a low window turns no tall card into a short
+/// one: the title bar it puts on the pane is no part of what was asked for.
+#[test]
+fn the_editor_leaves_a_tall_card_tall_in_a_low_window() {
+    let _guard = Look::shipped();
+    for px in [136, 150, 166, 200] {
+        for spec in [
+            format!("col(-{px}px, main, now-playing-card)"),
+            format!("col({px}px, now-playing-card, main)"),
+        ] {
+            let mut app = at_home(View::Albums, &spec);
+            sized(&mut app, 700.0, 560.0);
+            let closed = pane_card(&app);
+            assert!(closed > 131.5, "{spec}: {closed}");
+            app.layout.editing = true;
+            let _ = app.settle_pane_layout();
+            assert!(pane_card(&app) > 131.5, "{spec}: {}", pane_card(&app));
+            app.layout.editing = false;
+            let _ = app.settle_pane_layout();
+            assert_eq!(pane_card(&app), closed, "{spec}: closed again");
+        }
+    }
+}
+
+/// The card grows from short to tall with the window as it was (the strip
+/// along the top turned off lowers the limit): the cursor's row stays in view
+/// at every height that happens at, and the counts are right at once.
+#[test]
+fn the_cursors_row_stays_in_view_as_the_short_card_grows() {
+    let _guard = Look::shipped();
+    for spec in [COVERED, "col(-24px, main, now-playing-card, line)"] {
+        let mut app = card_app(View::Queue, spec, false);
+        long_queue(&mut app, QueueLayout::List, 200);
+        theme::set_track_info_display(TrackInfoDisplay::TopBarUnder);
+        let height = limit(&mut app, 1000.0);
+        for under in 1..24_u8 {
+            let on = format!("{spec}, {under} px under the limit");
+            theme::set_track_info_display(TrackInfoDisplay::TopBarUnder);
+            sized(&mut app, 1000.0, height - f32::from(under));
+            assert_eq!(app.docked_face(), PlayerFace::ShortCard, "{on}");
+            let row = lowest_row_on_show(&mut app);
+            theme::set_track_info_display(TrackInfoDisplay::Off);
+            let _ = app.update(Message::NoOp);
+            assert_eq!(app.docked_face(), PlayerFace::Card, "{on}");
+            let shown = app.queue_page.common.slot_list.cursor_and_height();
+            assert_eq!(shown.map(|(row, _)| row), Some(row), "{on}");
+            let _ = app.update(Message::NoOp);
+            let after = app.queue_page.common.slot_list.cursor_and_height();
+            assert_eq!(after, shown, "{on}: a message late");
+        }
+    }
+}
+
 /// The panes never go as the window grows: the tall card comes only where
 /// they still fit beside it.
 #[test]

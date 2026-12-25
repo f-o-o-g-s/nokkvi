@@ -716,6 +716,28 @@ fn the_short_card_grows_a_part_at_a_time() {
     assert_eq!(line(1236.0, true), None);
 }
 
+/// A pane a little taller than the short card takes no part off its line: the
+/// card is drawn larger only with all of it (`short_full_width`).
+#[test]
+fn a_taller_pane_takes_nothing_off_the_short_card() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    for app_menu in [false, true] {
+        let full = (228..1140_u16)
+            .find(|width| short_room(f32::from(*width), app_menu).short() == Some(ShortLine::Modes))
+            .map(f32::from);
+        assert_eq!(full, Some(short_full_width(app_menu)), "{app_menu}");
+        for width in (228..1140_u16).step_by(3) {
+            let width = f32::from(width);
+            let least = short_room(width, app_menu).short();
+            for height in 72..132_u16 {
+                let pane = Size::new(width, f32::from(height));
+                let line = in_pane_with(pane, app_menu).0.short();
+                assert_eq!(line, least, "{pane:?}, {app_menu}");
+            }
+        }
+    }
+}
+
 /// The short card names the album once its line holds a usual one after the
 /// artist, and from there on at every width.
 #[test]
@@ -2515,6 +2537,84 @@ mod on_screen {
                 room.narrow()
             );
             assert!(!has_modes_menu(room, CoverCardKeys::All, true), "a station");
+        }
+    }
+
+    /// The seats of a short card with a song, and its size.
+    fn short_seats(width: f32) -> (CardRoom, Seats) {
+        let room = short_room(width, false);
+        let body = card_body(room);
+        let extras = Extras {
+            keys: false,
+            dots: true,
+            app_menu: false,
+        };
+        let holds = Holds {
+            stars: stars_fit(&body, extras, 0.0),
+            song: true,
+            extras,
+            small_keys: false,
+        };
+        (room, Seats::new(&body, room.group_top(&body), holds, 0.0))
+    }
+
+    /// With a key for every mode picked, a short card still has its three dots
+    /// at every width: they are the only way to the modes there.
+    #[tokio::test]
+    async fn a_short_cards_dots_open_the_modes_whatever_the_setting() {
+        let renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let bar = playing_bar();
+        for width in [234.0, 320.0, 500.0, 600.0, 700.0, 1100.0] {
+            let (room, seats) = short_seats(width);
+            for keys in [CoverCardKeys::All, CoverCardKeys::OnlyActive, NO_KEYS] {
+                let card = keyed(&bar, room, keys);
+                let (sent, _) = run(&renderer, card, true, &click(), seats.dots.center());
+                assert!(
+                    sent.iter().any(|message| matches!(
+                        message,
+                        PlayerBarMessage::SetOpenMenu(Some(OpenMenu::PlayerModes))
+                    )),
+                    "{width} on {keys}: {sent:?}"
+                );
+            }
+        }
+    }
+
+    /// The heart is on a short card from its own step on, and stars the song;
+    /// what a narrower card has no room for takes no press and no wheel
+    /// anywhere on it.
+    #[tokio::test]
+    async fn a_short_card_answers_for_what_it_shows_alone() {
+        let renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let bar = playing_bar();
+        for (width, heart, volume) in [
+            (320.0, false, false),
+            (384.0, true, false),
+            (500.0, true, false),
+            (600.0, true, true),
+            (1100.0, true, true),
+        ] {
+            let (room, seats) = short_seats(width);
+            assert_eq!(seats.heart.width > 0.0, heart, "{width}");
+            let (mut starred, mut volumes, mut rated) = (0, 0, 0);
+            for x in (4..width as u16).step_by(8) {
+                for y in (4..72_u16).step_by(8) {
+                    let at = Point::new(f32::from(x), f32::from(y));
+                    let card = keyed(&bar, room, NO_KEYS);
+                    let (sent, _) = run(&renderer, card, true, &click(), at);
+                    starred += stars(&sent);
+                    for message in &sent {
+                        let said = format!("{message:?}");
+                        volumes += usize::from(said.starts_with("Volume"));
+                        rated += usize::from(said.contains("Rat"));
+                    }
+                }
+            }
+            assert_eq!(starred > 0, heart, "{width}: the heart");
+            assert_eq!(volumes > 0, volume, "{width}: the volume");
+            assert_eq!(rated, 0, "{width}: the stars");
         }
     }
 

@@ -249,6 +249,17 @@ struct Measure {
     card: f32,
 }
 
+/// The least height of a side that is as high as its Now Playing Card pane,
+/// with the tall card in it (`Nokkvi::least_with_a_tall_card`).
+#[derive(Debug, Clone, Copy)]
+struct TallCardLeast {
+    /// As the side was asked for: the layout editor's title bar is no part
+    /// of the height a user gave it.
+    asked: f32,
+    /// As it is drawn now, that title bar counted while the editor is open.
+    drawn: f32,
+}
+
 /// What a fit of the panes comes to: each split's ratio, and the panes a
 /// square lock leaves no room for.
 #[derive(Default)]
@@ -669,27 +680,39 @@ impl Nokkvi {
         moved
     }
 
-    /// The least height of `node` with the tall card in it, where a horizontal
-    /// divider sets the height of a Now Playing Card's own pane.
+    /// How low a side of a horizontal split goes with the tall card in it,
+    /// where the split sets the height of a Now Playing Card pane: the pane is
+    /// that side, or stands beside others in it. `None` on every other side
+    /// (over or under a list, the card has a divider of its own in there), and
+    /// in a window whose least card is the tall one.
     fn least_with_a_tall_card(
         &self,
         node: &pane_grid::Node,
         axis: Axis,
         m: Measure,
-    ) -> Option<f32> {
-        let pane_grid::Node::Pane(pane) = node else {
-            return None;
-        };
-        if axis != Axis::Horizontal || self.layout.pane_of(PanelKind::NowPlayingCard) != Some(*pane)
-        {
+    ) -> Option<TallCardLeast> {
+        fn as_high_as(node: &pane_grid::Node, pane: Pane) -> bool {
+            match node {
+                pane_grid::Node::Pane(this) => *this == pane,
+                pane_grid::Node::Split { axis, a, b, .. } => {
+                    *axis == Axis::Vertical && (as_high_as(a, pane) || as_high_as(b, pane))
+                }
+            }
+        }
+        let card = crate::widgets::cover_card::PANE_MIN_CARD.height;
+        let pane = self.layout.pane_of(PanelKind::NowPlayingCard)?;
+        if axis != Axis::Horizontal || m.card >= card || !as_high_as(node, pane) {
             return None;
         }
-        let tall = Measure {
-            card: crate::widgets::cover_card::PANE_MIN_CARD.height,
-            ..m
+        let least = |editor| {
+            self.node_min_size(node, Measure { editor, card, ..m })
+                .height
         };
-        // Half a pixel of slack: the sides are rounded to whole pixels.
-        Some(self.pane_min_size(*pane, tall).height + 0.5)
+        Some(TallCardLeast {
+            // Half a pixel of slack: the sides are rounded to whole pixels.
+            asked: least(false) + 0.5,
+            drawn: least(m.editor),
+        })
     }
 
     fn fit_node(&self, node: &pane_grid::Node, size: Size, m: Measure, out: &mut Fit) {
@@ -768,21 +791,23 @@ impl Nokkvi {
                 },
                 (None, None) => length * wanted - PANE_SPACING / 2.0,
             };
-            let asked = asked.clamp(need_a, most);
-            let (a_least, b_least) = (
+            // A side no higher than the tall card's least, as it was asked for,
+            // is as low as it goes, however it came there: it has the least
+            // of the card this window has. Between the two it would be a
+            // short card in a taller pane. One asked for higher keeps the
+            // tall card, under the editor's title bar too.
+            let asked_b = length - PANE_SPACING - asked;
+            match (
                 self.least_with_a_tall_card(a, *axis, m),
                 self.least_with_a_tall_card(b, *axis, m),
-            );
-            // A Now Playing Card pane no taller than the tall card's least is
-            // as low as it goes, however it came there: it has the least of
-            // the card this window has. Between the two it would be a short
-            // card in a taller pane.
-            if a_least.is_some_and(|least| asked <= least) {
-                need_a
-            } else if b_least.is_some_and(|least| length - PANE_SPACING - asked <= least) {
-                most
-            } else {
-                asked
+            ) {
+                (Some(least), _) if asked <= least.asked => need_a,
+                (Some(least), _) => asked.max(least.drawn).clamp(need_a, most),
+                (None, Some(least)) if asked_b <= least.asked => most,
+                (None, Some(least)) => {
+                    (length - PANE_SPACING - asked_b.max(least.drawn)).clamp(need_a, most)
+                }
+                (None, None) => asked.clamp(need_a, most),
             }
         } else {
             // No room for both minimums (a cramped editor, a window being
@@ -4096,7 +4121,7 @@ impl Nokkvi {
         // The panes' sizes are read below: fit them to their minimums first.
         self.fit_panes();
         self.sync_main_view();
-        if self.card_comes_to_the_dock() {
+        if self.card_takes_more_room() {
             self.resync_slot_counts_on_the_cursors();
         } else {
             self.resync_slot_counts();
@@ -4422,7 +4447,7 @@ impl Nokkvi {
         // Over the Cover): read before it, they held for one message.
         let mut hosts_changed = self.sync_pane_hosts();
         // Before the hold below records where the card is now.
-        let card_docked = self.card_comes_to_the_dock();
+        let card_grew = self.card_takes_more_room();
         // A new song or station, a play, a pause or a mode brings the lifted
         // player bar up, whichever route changed it.
         self.note_bar_changes();
@@ -4436,7 +4461,7 @@ impl Nokkvi {
             // aside before the fit, and the navigation's form follows that.
             hosts_changed |= self.sync_nav_line();
         }
-        if card_docked {
+        if card_grew {
             self.resync_slot_counts_on_the_cursors();
         } else if hosts_changed || art_pane != self.artwork_pane_on_screen() {
             self.resync_slot_counts();

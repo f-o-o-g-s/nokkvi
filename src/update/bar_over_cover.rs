@@ -568,11 +568,22 @@ impl Nokkvi {
         Some(self.card_place_on(host, area))
     }
 
-    /// Whether the card is docked and was not at the last settle: it takes
-    /// its band from pages that had the bar's height, or none, off them, so
-    /// their lists keep their cursors' rows clear of it.
-    pub(crate) fn card_comes_to_the_dock(&self) -> bool {
-        !self.card_hold.at(CardSpot::Dock) && matches!(self.card_site(), Some(CardSite::Dock(_)))
+    /// Whether the card takes more off the pages than at the last settle, so
+    /// their lists keep their cursors' rows clear of it. It is docked and was
+    /// not: it has its band from pages that had the bar's height, or none, off
+    /// them. Or the short card, at its dock or in its pane, is the tall one: a
+    /// strip turned off leaves the window the room for it.
+    pub(crate) fn card_takes_more_room(&self) -> bool {
+        let docked = match self.card_site() {
+            Some(CardSite::Dock(_)) => true,
+            Some(CardSite::Pane(_)) => false,
+            Some(CardSite::Cover(_)) | None => return false,
+        };
+        // By the form the window has: a pane is fitted to it only later.
+        let grows = self.card_hold.seat.is_some_and(|(_, was)| was.is_low())
+            && matches!(self.player_form(), PlayerForm::Tall);
+        let docks = docked && !self.card_hold.at(CardSpot::Dock);
+        docks || grows
     }
 
     /// Where the Now Playing card is drawn right now: lifted on its cover or
