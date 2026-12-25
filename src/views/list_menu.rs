@@ -99,10 +99,23 @@ impl ListToolbar {
         idle: impl Fn(C) -> Option<&'static str>,
         wrap: impl Fn(ListMenuMessage<C>) -> M,
     ) -> HeaderMenu<'a, M> {
+        self.menu_of(C::ALL.iter().copied(), slots, columns, idle, wrap)
+    }
+
+    /// [`Self::menu`] with the `offered` ones of the view's columns alone: a
+    /// tick for what the server doesn't have would do nothing.
+    pub(crate) fn menu_of<'a, C: ListMenuTitle, M: Clone + 'a>(
+        &self,
+        offered: impl Iterator<Item = C>,
+        slots: HeaderMenu<'a, M>,
+        columns: &NameSet,
+        idle: impl Fn(C) -> Option<&'static str>,
+        wrap: impl Fn(ListMenuMessage<C>) -> M,
+    ) -> HeaderMenu<'a, M> {
         if !self.is_list {
             return slots;
         }
-        let checks = C::ALL.iter().map(|&column| MenuCheck {
+        let checks = offered.map(|column| MenuCheck {
             message: wrap(ListMenuMessage::Column(column)),
             label: ListColumn::label(column),
             checked: columns.has(column),

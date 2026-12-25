@@ -11,6 +11,7 @@ use iced::{
 };
 use nokkvi_data::{
     backend::{playlists::PlaylistUIViewData, songs::SongUIViewData},
+    types::{list_columns::PlaylistsListColumn, name_set::Named as _},
     utils::{formatters::format_date_concise, noun::Noun},
 };
 
@@ -270,7 +271,16 @@ impl PlaylistsPage {
             PlaylistsMessage::SetOpenMenu,
             data.base.columns_at,
         );
-        let columns = data.base.list.menu(
+        // The list's own two go the same way.
+        let offered = PlaylistsListColumn::ALL.iter().copied().filter(|column| {
+            self.annotations
+                || !matches!(
+                    column,
+                    PlaylistsListColumn::Stars | PlaylistsListColumn::Love
+                )
+        });
+        let columns = data.base.list.menu_of(
+            offered,
             columns,
             &self.list_columns,
             |_| None,

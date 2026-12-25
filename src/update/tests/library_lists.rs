@@ -244,6 +244,24 @@ fn the_columns_menu_is_the_layouts() {
     }
 }
 
+/// Playlists offer Stars and Love where the server rates and stars playlists
+/// (Navidrome 0.64+): elsewhere the ticks would do nothing, in either layout.
+#[test]
+fn playlists_offer_stars_and_love_where_the_server_has_them() {
+    let mut app = test_app();
+    for annotations in [false, true] {
+        app.playlists_page.set_annotations(annotations);
+        for list in [false, true] {
+            app.settings.library_lists.set(LibraryList::Playlists, list);
+            let ticks = toolbar(&app, LibraryList::Playlists).ticks;
+            let offers = |label: &str| ticks.iter().any(|(each, ..)| *each == label);
+            let shown = [offers("Stars"), offers("Love"), offers("Song count")];
+            let at = format!("list {list}, annotations {annotations}");
+            assert_eq!(shown, [annotations, annotations, true], "{at}");
+        }
+    }
+}
+
 /// Songs' Album Headers do nothing under a sort that parts the albums: the
 /// tick is dim and says so, and keeps what it was.
 #[test]
