@@ -648,3 +648,32 @@ fn a_similar_result_shows_its_folder_by_song_id() {
         click.action
     );
 }
+
+/// In a list, a row that opens says so in its menu, first of the entries that
+/// open something.
+#[test]
+fn a_list_s_menu_offers_what_a_row_holds() {
+    use crate::widgets::context_menu::{RowHolds, with_unfold};
+
+    fn place(entries: &[LibraryContextEntry]) -> (usize, usize) {
+        let groups: Vec<_> = entries
+            .split(|entry| matches!(entry, LibraryContextEntry::Separator))
+            .collect();
+        let found = groups.iter().enumerate().find_map(|(group, entries)| {
+            let at = entries
+                .iter()
+                .position(|entry| matches!(entry, LibraryContextEntry::Unfold { .. }))?;
+            Some((group, at))
+        });
+        assert!(groups.iter().all(|group| !group.is_empty()));
+        found.expect("the entry")
+    }
+    for menu in [AlbumsPage::parent_menu(), ArtistsPage::parent_menu()] {
+        let with = with_unfold(&menu, RowHolds::Songs, false);
+        assert_eq!(place(&with), (2, 0));
+        assert_eq!(with.len(), menu.len() + 1);
+    }
+    // A genre's has nothing that opens a panel: a group of its own, the last.
+    let genre = with_unfold(&GenresPage::parent_menu(), RowHolds::Albums, true);
+    assert_eq!(place(&genre), (2, 0));
+}
