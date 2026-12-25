@@ -3871,7 +3871,6 @@ q = 2
             "interface.layout_rules",
             "playback.visualization_mode",
             "playback.sound_effects_enabled",
-            "playback.sfx_volume",
             "playback.eq_enabled",
             "playback.eq_gains",
             "playback.custom_eq_presets",

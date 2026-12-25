@@ -84,12 +84,15 @@ fn mode_key(
         })
         .on_press_maybe(key.enabled.then_some(key.message));
     let (position, gap) = tip;
+    let face = HoverOverlay::new(button)
+        .border_radius(radius)
+        .on_accent_surface(lit)
+        .wash_enabled(key.enabled);
+    // Every key takes its own wheel, though only UI Sounds sets something
+    // else with it than the card: one kind of widget whatever the mode and
+    // its state.
     widgets::menu_chrome::tooltip_apart(
-        HoverOverlay::new(button)
-            .border_radius(radius)
-            .on_accent_surface(lit)
-            .wash_enabled(key.enabled)
-            .boxed(),
+        mouse_area(face).on_scroll(key.wheel).boxed(),
         key.tip,
         position,
         gap,

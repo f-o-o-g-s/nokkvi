@@ -500,6 +500,18 @@ fn sfx_volume_changed_sets_state_and_pushes_toast() {
     assert!(last.right_aligned, "sfx volume toast is right-aligned");
 }
 
+/// UI Sounds Volume is a Settings row, and the player bar's slider or the wheel
+/// over the Now Playing card's key can move it while Settings is open.
+#[test]
+fn sfx_volume_changed_refreshes_its_settings_row() {
+    let mut app = test_app();
+    app.settings_page.config_dirty = false;
+
+    let _ = app.handle_sfx_volume_changed(0.7);
+
+    assert!(app.settings_page.config_dirty);
+}
+
 #[test]
 fn volume_committed_sets_state_and_pushes_toast() {
     let mut app = test_app();

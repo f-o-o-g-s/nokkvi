@@ -1,12 +1,12 @@
 //! Playback tab setting entries.
 //!
-//! Contains ten sections: Transitions (crossfade), Fading (smooth track
+//! Contains eleven sections: Transitions (crossfade), Fading (smooth track
 //! starts + pause/resume/stop transport fades + the M8 content-aware overlap
 //! knobs — skip-silence, gap/overlap trim, bar-snap), Volume Normalization
 //! (mode dropdown + AGC target knob + ReplayGain knobs), Streaming Quality
 //! (stream format + max bitrate, then a read-only row for what nokkvi's
 //! player row on the server forces, only while it forces something),
-//! Scrobbling, Radio Scrobbling, Notifications (song change), Rating
+//! Scrobbling, Radio Scrobbling, UI Sounds (their volume), Notifications (song change), Rating
 //! Reminder (enable + conditional timing/percentage), Playlists, and Discord. Flat
 //! rows come from `define_settings!` via `build_playback_tab_settings_items`.
 //! The conditional AGC target-level knob, the four ReplayGain knobs (only
@@ -54,6 +54,7 @@ pub(crate) fn build_playback_items(data: &PlaybackSettingsData) -> Vec<SettingsE
     const CHECK: &str = "assets/icons/check.svg";
     const LOGOUT: &str = "assets/icons/log-out.svg";
     const BELL: &str = "assets/icons/bell.svg";
+    const SOUNDS: &str = "assets/icons/volume-2.svg";
     const REMIND: &str = "assets/icons/star.svg";
     const LIST: &str = "assets/icons/list-music.svg";
     const DISCORD: &str = "assets/icons/monitor.svg";
@@ -323,6 +324,12 @@ pub(crate) fn build_playback_items(data: &PlaybackSettingsData) -> Vec<SettingsE
             "",
             LOGOUT,
         ),
+        // --- UI Sounds ---
+        SettingsEntry::Header {
+            label: "UI Sounds",
+            icon: SOUNDS,
+        },
+        macro_rows.take("general.sfx_volume"),
         // --- Notifications ---
         SettingsEntry::Header {
             label: "Notifications",

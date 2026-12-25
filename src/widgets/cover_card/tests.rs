@@ -1556,6 +1556,48 @@ mod on_screen {
         }
     }
 
+    /// The wheel over the UI Sounds key sets the sounds' own volume while they
+    /// are on, once and not the music's too: the card has no second slider, as
+    /// the docked bar has. Off, as with the bar's slider gone, it is the card's.
+    #[tokio::test]
+    async fn the_wheel_over_ui_sounds_sets_their_volume_while_they_are_on() {
+        let renderer = software_renderer().await;
+        let delta = mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 };
+        let step = crate::widgets::volume_slider::wheel_step(delta);
+        let sfx = SEATS.iter().position(|mode| *mode == "sfx").unwrap();
+        let mut bar = playing_bar();
+        for room in key_rooms() {
+            for (seat_no, on) in (0..8).flat_map(|n| [(n, true), (n, false)]) {
+                bar.sound_effects_enabled = on;
+                let data = keyed(&bar, room, CardModeKeys::All);
+                let wheel = [Event::Mouse(mouse::Event::WheelScrolled { delta })];
+                let (sent, _) = run(&renderer, data, true, &wheel, seat(room, seat_no));
+                let sounds = seat_no == sfx && on;
+                assert!(
+                    match sent[..] {
+                        [PlayerBarMessage::ScrollSfxVolume(by)] => sounds && by == step,
+                        [PlayerBarMessage::ScrollVolume(by)] => !sounds && by == step,
+                        _ => false,
+                    },
+                    "seat {seat_no}, sounds on: {on}, {room:?}: {sent:?}"
+                );
+            }
+        }
+    }
+
+    /// Nothing else on the card says the wheel does it, so the key's tooltip
+    /// does, while it does.
+    #[test]
+    fn the_ui_sounds_key_says_that_the_wheel_sets_their_volume() {
+        let mut bar = playing_bar();
+        for on in [true, false] {
+            bar.sound_effects_enabled = on;
+            let keys = crate::widgets::player_bar::card_mode_keys(&bar, CardModeKeys::All);
+            let said = keys.always.iter().filter(|key| key.tip.contains("Scroll"));
+            assert_eq!(said.count(), usize::from(on), "sounds on: {on}");
+        }
+    }
+
     /// The transport stays under the pointer: a press where a card with no
     /// key has play, previous and next hits them beside eight keys too.
     #[tokio::test]

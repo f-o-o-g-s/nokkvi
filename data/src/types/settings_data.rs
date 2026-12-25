@@ -470,6 +470,8 @@ pub struct PlaybackSettingsData {
     /// the love hotkey or the `nokkvi love` IPC verb.
     pub love_change_notification_enabled: bool,
     /// Song change notification label ("Off" / "When Unfocused" / "Always").
+    /// The app's own sounds' volume (0..=1; the row shows it as a percent).
+    pub sfx_volume: f64,
     pub song_change_notification: Cow<'static, str>,
     /// Reminder trigger label ("On Scrobble" / "Percentage Played").
     pub rating_reminder_trigger: Cow<'static, str>,
@@ -539,6 +541,7 @@ impl PlaybackSettingsData {
             rating_reminder_enabled: live.rating_reminder_enabled,
             rating_change_notification_enabled: live.rating_change_notification_enabled,
             love_change_notification_enabled: live.love_change_notification_enabled,
+            sfx_volume: f64::from(live.sfx_volume),
             song_change_notification: live.song_change_notification.as_label().into(),
             rating_reminder_trigger: live.rating_reminder_trigger.as_label().into(),
             rating_reminder_percent: i64::from(live.rating_reminder_percent),
@@ -601,6 +604,7 @@ impl Default for PlaybackSettingsData {
             rating_reminder_enabled: false,
             rating_change_notification_enabled: false,
             love_change_notification_enabled: false,
+            sfx_volume: 0.0,
             song_change_notification: Cow::Borrowed("test-default"),
             rating_reminder_trigger: Cow::Borrowed("test-default"),
             rating_reminder_percent: 0,

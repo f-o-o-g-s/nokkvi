@@ -245,6 +245,13 @@ pub(crate) fn wheel_volume(delta: ScrollDelta) -> PlayerBarMessage {
     PlayerBarMessage::ScrollVolume(super::volume_slider::wheel_step(delta))
 }
 
+/// The wheel over the Now Playing card's UI Sounds key sets the sounds' own
+/// volume, by the same step: the docked bar has a second slider for it, the
+/// card has no room for one.
+fn wheel_sfx_volume(delta: ScrollDelta) -> PlayerBarMessage {
+    PlayerBarMessage::ScrollSfxVolume(super::volume_slider::wheel_step(delta))
+}
+
 /// Base player-bar height: 72 px in both modes (see
 /// `BASE_PLAYER_BAR_HEIGHT` rationale). Kept as a function so future
 /// mode-conditional changes don't need to chase call sites.
@@ -1041,6 +1048,10 @@ pub(crate) struct ModeKey {
     /// A press acts (not on a station, for a mode that needs the queue).
     pub enabled: bool,
     pub message: PlayerBarMessage,
+    /// What the wheel over the key sets: the card's volume, or the UI
+    /// sounds' over their own key while they are on, as the docked bar has
+    /// their slider only then.
+    pub wheel: fn(ScrollDelta) -> PlayerBarMessage,
 }
 
 /// The keys standing on the card now.
@@ -1069,14 +1080,19 @@ pub(crate) fn card_mode_keys(data: &PlayerBarViewData, keys: CardModeKeys) -> Ca
             icon: d.face.icon(),
             tip: match (mode, d.active) {
                 // The menu's words are wider than the small cover the key's
-                // are read over.
-                (ModeId::Sfx, true) => "UI Sounds: On",
+                // are read over. Nothing else says what the wheel does here.
+                (ModeId::Sfx, true) => "UI Sounds: On\nScroll for volume",
                 (ModeId::Sfx, false) => "UI Sounds: Off",
                 _ => d.kebab_label,
             },
             on: d.active,
             enabled: d.enabled,
             message: d.message,
+            wheel: if mode == ModeId::Sfx && d.active {
+                wheel_sfx_volume
+            } else {
+                wheel_volume
+            },
         }
     };
     let (kept, always): (Vec<_>, Vec<_>) = card_modes().partition(|mode| keys.keeps_in_menu(*mode));
@@ -3899,7 +3915,7 @@ pub(crate) mod mode_descriptor_tests {
                 "Bit-Perfect: Off",
                 "Equalizer: Off",
                 "Visualizer: Off",
-                "UI Sounds: On",
+                "UI Sounds: On\nScroll for volume",
                 "Lyrics: Off",
             ]
         );

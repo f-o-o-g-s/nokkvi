@@ -864,6 +864,16 @@ keyword_table! {
         // ── Playback · Scrobbling / Rating ───────────────────────────────────
         "general.scrobbling_enabled" => &["last.fm", "lastfm", "listenbrainz", "play history"],
         "general.scrobble_threshold" => &["last.fm", "lastfm", "play count", "submit point"],
+        "general.sfx_volume" => &[
+            "sfx",
+            "sound effects",
+            "sound effects volume",
+            "clicks",
+            "beeps",
+            "audio feedback",
+            "loudness",
+            "quieter",
+        ],
         "general.song_change_notification" => &[
             "now playing",
             "track change",

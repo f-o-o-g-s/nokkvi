@@ -2566,7 +2566,10 @@ impl Nokkvi {
         self.shell_spawn("persist_sfx_volume", move |shell| async move {
             shell.settings().set_sfx_volume(vol).await
         });
-
+        // The Playback tab's UI Sounds Volume row shows it, and Settings can
+        // be open beside the bar or the card that changed it.
+        self.settings_page.config_dirty = true;
+        self.refresh_settings_entries_if_dirty();
         Task::none()
     }
 

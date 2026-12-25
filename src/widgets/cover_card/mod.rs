@@ -330,7 +330,8 @@ pub(crate) fn cover_card(data: CoverCardData<'_>) -> Element<'static, PlayerBarM
         .into_iter()
         .chain([behind, rows.boxed(), small, mode_keys]);
     // The wheel anywhere on the card sets the volume, as anywhere on the
-    // docked bar (the same message; the slider takes its own wheel first).
+    // docked bar (the same message; the slider and the mode keys take their
+    // own wheel first).
     // A hidden card gets no cursor from its layer's gate, so the wheel there
     // reaches the cover.
     mouse_area(
