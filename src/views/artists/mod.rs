@@ -34,6 +34,7 @@ use crate::{
 };
 
 pub(crate) mod discography;
+mod list;
 mod update;
 mod view;
 
@@ -85,10 +86,11 @@ super::define_view_columns! {
 
 /// View data passed from root (read-only, borrows from app state to avoid allocations)
 pub struct ArtistsViewData<'a> {
-    /// The columns its rows and the rows under them show now as a list, `None`
-    /// while the view is in slots (`Nokkvi::list_ticks`).
-    #[expect(dead_code, reason = "read once the view draws its rows as a list")]
+    /// The columns its rows show now as a list, `None` while the view is in
+    /// slots (`Nokkvi::list_ticks`).
     pub(crate) columns: Option<super::library_row::RowTicks>,
+    /// Those of the albums under an open artist (`Nokkvi::child_album_ticks`).
+    pub(crate) album_columns: super::library_row::RowTicks,
     pub artists: &'a [ArtistUIViewData],
     pub artist_art: &'a HashMap<String, image::Handle>,
     /// Album artwork cache, keyed by album_id. Used by nested child album

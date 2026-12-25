@@ -126,13 +126,11 @@ impl Nokkvi {
 
     /// What a song under an open album or playlist shows in a list: the
     /// columns of Songs' own list, whether that view is one or not.
-    #[allow(dead_code, reason = "Albums' and Playlists' lists read it")]
     pub(crate) fn child_song_ticks(&self) -> RowTicks {
         RowTicks::of::<SongsListColumn>(&self.songs_page.list_columns, None)
     }
 
     /// The same for an album under an open artist or genre: Albums' columns.
-    #[allow(dead_code, reason = "Artists' and Genres' lists read it")]
     pub(crate) fn child_album_ticks(&self) -> RowTicks {
         RowTicks::of::<AlbumsListColumn>(&self.albums_page.list_columns, None)
     }

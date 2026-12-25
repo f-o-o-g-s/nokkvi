@@ -3,7 +3,10 @@
 use iced::{Task, widget::image};
 use nokkvi_data::{
     backend::albums::AlbumUIViewData,
-    types::{ItemKind, album::AlbumInfo, batch::BatchItem, paged_buffer::PageSlot},
+    types::{
+        ItemKind, album::AlbumInfo, batch::BatchItem, library_lists::LibraryList,
+        paged_buffer::PageSlot,
+    },
 };
 use tracing::debug;
 
@@ -47,8 +50,8 @@ impl ListTarget for AlbumsTarget {
         Some(&mut app.albums_page.common)
     }
 
-    fn shape(_app: &Nokkvi) -> Option<ListShape> {
-        None
+    fn shape(app: &Nokkvi) -> Option<ListShape> {
+        app.list_shape(LibraryList::Albums, false)
     }
 
     fn revision(app: &Nokkvi) -> (u64, u64) {

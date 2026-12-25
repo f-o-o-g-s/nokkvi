@@ -158,9 +158,8 @@ impl AlbumsPage {
             )
         };
 
-        use crate::widgets::slot_list::{SlotListConfig, slot_list_view_with_scroll};
+        use crate::widgets::slot_list::SlotListConfig;
 
-        let select_header_visible = data.chrome.select_visible;
         let slot_list_chrome = data.chrome.height();
 
         // Create layout config BEFORE empty checks to route empty states through
@@ -195,70 +194,10 @@ impl AlbumsPage {
             SlotListConfig::with_dynamic_slots(data.window_height, data.chrome.effective())
                 .with_modifiers(data.modifiers);
 
-        // Capture values needed in closure
-        let albums = data.albums; // Borrow slice to extend lifetime
-        let album_art = data.album_art;
-        let placeholders = data.placeholders;
-        let current_sort_mode = self.common.current_sort_mode;
-
-        // Build flattened list (albums + injected tracks when expanded)
-        let flattened = self.expansion.build_flattened_list(albums, |a| &a.id);
-
-        // Render slot list using generic component with item renderer closure
-        let slot_list_content = slot_list_view_with_scroll(
-            &self.common.slot_list,
-            &flattened,
-            &config,
-            AlbumsMessage::SlotList(crate::widgets::SlotListPageMessage::NavigateUp),
-            AlbumsMessage::SlotList(crate::widgets::SlotListPageMessage::NavigateDown),
-            crate::views::scroll_seek_msg(flattened.len(), AlbumsMessage::SlotList),
-            Some(crate::widgets::slot_list::SlotHoverCallback::for_slot_list(
-                AlbumsMessage::SlotList,
-            )),
-            |entry, ctx| match entry {
-                SlotListEntry::Parent(album) => {
-                    let row = self.render_album_row(
-                        album,
-                        &ctx,
-                        crate::views::RowCovers {
-                            minis: album_art,
-                            placeholders,
-                        },
-                        current_sort_mode,
-                        data.stable_viewport,
-                        data.open_menu,
-                    );
-                    crate::widgets::slot_list::wrap_with_select_column_for(
-                        select_header_visible,
-                        &ctx,
-                        AlbumsMessage::SlotList,
-                        row,
-                    )
-                }
-                SlotListEntry::Child(song, _parent_album_id) => {
-                    let sub_index_label =
-                        self.expansion
-                            .child_sub_index_label(ctx.item_index, albums, |a| &a.id);
-                    let row = Self::render_track_row(
-                        song,
-                        &ctx,
-                        &sub_index_label,
-                        data.stable_viewport,
-                        data.open_menu,
-                    );
-                    crate::widgets::slot_list::wrap_with_select_column_for(
-                        select_header_visible,
-                        &ctx,
-                        AlbumsMessage::SlotList,
-                        row,
-                    )
-                }
-            },
-        );
-
-        // Wrap slot list content with standard background (prevents color bleed-through)
-        use crate::widgets::slot_list::slot_list_background_container;
-        let slot_list_content = slot_list_background_container(slot_list_content);
+        let slot_list_content = match (data.columns, self.common.slot_list.list()) {
+            (Some(ticks), Some(list)) => self.list(&data, list.viewport(), config, ticks),
+            _ => self.slots(&data, &config),
+        };
 
         // The artwork column, unless the pane layout's Browsing Art pane draws
         // this panel in the view's place.
@@ -284,6 +223,79 @@ impl AlbumsPage {
             Some(AlbumsMessage::ArtworkColumnDrag),
             Some(AlbumsMessage::ArtworkColumnVerticalDrag),
         )
+    }
+
+    /// The view's rows as slots.
+    fn slots<'a>(
+        &'a self,
+        data: &AlbumsViewData<'a>,
+        config: &crate::widgets::slot_list::SlotListConfig,
+    ) -> Element<'a, AlbumsMessage> {
+        use crate::widgets::slot_list::slot_list_view_with_scroll;
+
+        // Capture values needed in closure
+        let albums = data.albums; // Borrow slice to extend lifetime
+        let album_art = data.album_art;
+        let placeholders = data.placeholders;
+        let current_sort_mode = self.common.current_sort_mode;
+
+        // Build flattened list (albums + injected tracks when expanded)
+        let flattened = self.expansion.build_flattened_list(albums, |a| &a.id);
+
+        // Render slot list using generic component with item renderer closure
+        let slot_list_content = slot_list_view_with_scroll(
+            &self.common.slot_list,
+            &flattened,
+            config,
+            AlbumsMessage::SlotList(crate::widgets::SlotListPageMessage::NavigateUp),
+            AlbumsMessage::SlotList(crate::widgets::SlotListPageMessage::NavigateDown),
+            crate::views::scroll_seek_msg(flattened.len(), AlbumsMessage::SlotList),
+            Some(crate::widgets::slot_list::SlotHoverCallback::for_slot_list(
+                AlbumsMessage::SlotList,
+            )),
+            |entry, ctx| match entry {
+                SlotListEntry::Parent(album) => {
+                    let row = self.render_album_row(
+                        album,
+                        &ctx,
+                        crate::views::RowCovers {
+                            minis: album_art,
+                            placeholders,
+                        },
+                        current_sort_mode,
+                        data.stable_viewport,
+                        data.open_menu,
+                    );
+                    crate::widgets::slot_list::wrap_with_select_column_for(
+                        data.chrome.select_visible,
+                        &ctx,
+                        AlbumsMessage::SlotList,
+                        row,
+                    )
+                }
+                SlotListEntry::Child(song, _parent_album_id) => {
+                    let sub_index_label =
+                        self.expansion
+                            .child_sub_index_label(ctx.item_index, albums, |a| &a.id);
+                    let row = Self::render_track_row(
+                        song,
+                        &ctx,
+                        &sub_index_label,
+                        data.stable_viewport,
+                        data.open_menu,
+                    );
+                    crate::widgets::slot_list::wrap_with_select_column_for(
+                        data.chrome.select_visible,
+                        &ctx,
+                        AlbumsMessage::SlotList,
+                        row,
+                    )
+                }
+            },
+        );
+
+        // Wrap slot list content with standard background (prevents color bleed-through)
+        crate::widgets::slot_list::slot_list_background_container(slot_list_content)
     }
 
     /// The view's artwork panel: the centred album's cover (its parent

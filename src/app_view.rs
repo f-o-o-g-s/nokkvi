@@ -2426,6 +2426,7 @@ impl Nokkvi {
         let chrome = self.library_page_chrome(LibraryPage::Albums);
         views::AlbumsViewData {
             columns: self.list_ticks(LibraryList::Albums),
+            song_columns: self.child_song_ticks(),
             albums: &self.library.albums,
             album_art: &self.artwork.album_art.snapshot,
             placeholders: &self.artwork.placeholders.snapshot,
@@ -2452,6 +2453,7 @@ impl Nokkvi {
         let chrome = self.library_page_chrome(LibraryPage::Artists);
         views::ArtistsViewData {
             columns: self.list_ticks(LibraryList::Artists),
+            album_columns: self.child_album_ticks(),
             artists: &self.library.artists,
             // Reuse album art cache for artist images.
             artist_art: &self.artwork.album_art.snapshot,

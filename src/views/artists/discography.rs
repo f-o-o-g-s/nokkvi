@@ -12,8 +12,10 @@ use std::collections::HashSet;
 
 use nokkvi_data::{
     backend::albums::AlbumUIViewData,
-    types::discography::{DiscographyGroup, group_albums, year_span},
+    types::discography::{DiscographyGroup, RowTagKind, group_albums, row_tags, year_span},
 };
+
+use crate::widgets::slot_list::TitleTag;
 
 /// A release-type section's header row.
 #[derive(Debug, Clone)]
@@ -184,6 +186,21 @@ pub(crate) fn section_of(rows: &[DiscographyRow], idx: usize) -> Option<Discogra
 pub(crate) fn album_ordinal(rows: &[DiscographyRow], idx: usize) -> usize {
     let before = rows.get(..idx).unwrap_or(rows);
     albums(before).count() + 1
+}
+
+/// What stands after `album`'s title under the header of `section`: the types
+/// it leaves out, the version, the explicit mark.
+pub(crate) fn title_tags(album: &AlbumUIViewData, section: DiscographyGroup) -> Vec<TitleTag> {
+    row_tags(album, section)
+        .into_iter()
+        .map(|tag| TitleTag {
+            accent: match tag.kind {
+                RowTagKind::Type => true,
+                RowTagKind::Version | RowTagKind::Explicit => false,
+            },
+            text: tag.text,
+        })
+        .collect()
 }
 
 /// Fold or unfold the section whose header sits at `header_idx`. Returns the

@@ -2,10 +2,6 @@
 //! what its rows say. The list is measured once, its rows' sizes and columns
 //! are worked out at that width, and each row becomes its button, with its menu
 //! and its Select box.
-#![allow(
-    dead_code,
-    reason = "the library views' lists take this up one view at a time; the first one removes this line"
-)]
 
 use iced::{Element, Widget as _, widget::responsive};
 

@@ -11,10 +11,7 @@ use iced::{
 };
 use nokkvi_data::{
     backend::{albums::AlbumUIViewData, artists::ArtistUIViewData},
-    types::{
-        artist_recs::ArtistRec,
-        discography::{DiscographyGroup, RowTagKind, row_tags},
-    },
+    types::{artist_recs::ArtistRec, discography::DiscographyGroup},
     utils::noun::Noun,
 };
 
@@ -167,9 +164,8 @@ impl ArtistsPage {
             )
         };
 
-        use crate::widgets::slot_list::{SlotListConfig, slot_list_view_with_scroll};
+        use crate::widgets::slot_list::SlotListConfig;
 
-        let select_header_visible = data.chrome.select_visible;
         let slot_list_chrome = data.chrome.height();
 
         // Create layout config BEFORE empty checks to route empty states through
@@ -203,83 +199,10 @@ impl ArtistsPage {
         let config =
             SlotListConfig::with_dynamic_slots(data.window_height, data.chrome.effective())
                 .with_modifiers(data.modifiers);
-        let artists = data.artists; // Borrow slice to extend lifetime
-        let artist_art = data.artist_art;
-        let placeholders = data.placeholders;
-        let open_menu_for_rows = data.open_menu;
-
-        // Build flattened list (artists + injected albums when expanded)
-        let flattened = self.expansion.build_flattened_list(artists, |a| &a.id);
-
-        // Render slot list using generic component with item renderer closure
-        let slot_list_content = slot_list_view_with_scroll(
-            &self.common.slot_list,
-            &flattened,
-            &config,
-            ArtistsMessage::SlotList(crate::widgets::SlotListPageMessage::NavigateUp),
-            ArtistsMessage::SlotList(crate::widgets::SlotListPageMessage::NavigateDown),
-            crate::views::scroll_seek_msg(flattened.len(), ArtistsMessage::SlotList),
-            Some(crate::widgets::slot_list::SlotHoverCallback::for_slot_list(
-                ArtistsMessage::SlotList,
-            )),
-            |entry, ctx| match entry {
-                SlotListEntry::Parent(artist) => {
-                    let row = self.render_artist_row(
-                        artist,
-                        &ctx,
-                        crate::views::RowCovers {
-                            minis: artist_art,
-                            placeholders,
-                        },
-                        data.stable_viewport,
-                        open_menu_for_rows,
-                    );
-                    crate::widgets::slot_list::wrap_with_select_column_for(
-                        select_header_visible,
-                        &ctx,
-                        ArtistsMessage::SlotList,
-                        row,
-                    )
-                }
-                SlotListEntry::Child(DiscographyRow::Section(header), _parent_artist_id) => {
-                    let row = Self::render_section_header_row(
-                        header,
-                        &ctx,
-                        data.stable_viewport,
-                        open_menu_for_rows,
-                    );
-                    crate::widgets::slot_list::wrap_with_select_column_for(
-                        select_header_visible,
-                        &ctx,
-                        ArtistsMessage::SlotList,
-                        row,
-                    )
-                }
-                SlotListEntry::Child(DiscographyRow::Album(album), _parent_artist_id) => {
-                    let row = self.render_album_child_row(
-                        album,
-                        artists,
-                        &ctx,
-                        crate::views::RowCovers {
-                            minis: data.album_art,
-                            placeholders,
-                        },
-                        data.stable_viewport,
-                        open_menu_for_rows,
-                    );
-                    crate::widgets::slot_list::wrap_with_select_column_for(
-                        select_header_visible,
-                        &ctx,
-                        ArtistsMessage::SlotList,
-                        row,
-                    )
-                }
-            },
-        );
-
-        // Wrap slot list content with standard background (prevents color bleed-through)
-        use crate::widgets::slot_list::slot_list_background_container;
-        let slot_list_content = slot_list_background_container(slot_list_content);
+        let slot_list_content = match (data.columns, self.common.slot_list.list()) {
+            (Some(ticks), Some(list)) => self.list(&data, list.viewport(), config, ticks),
+            _ => self.slots(&data, &config),
+        };
 
         // The artwork column, unless the pane layout's Browsing Art pane draws
         // this panel in the view's place.
@@ -299,6 +222,92 @@ impl ArtistsPage {
             Some(ArtistsMessage::ArtworkColumnDrag),
             Some(ArtistsMessage::ArtworkColumnVerticalDrag),
         )
+    }
+
+    /// The view's rows as slots.
+    fn slots<'a>(
+        &'a self,
+        data: &ArtistsViewData<'a>,
+        config: &crate::widgets::slot_list::SlotListConfig,
+    ) -> Element<'a, ArtistsMessage> {
+        use crate::widgets::slot_list::slot_list_view_with_scroll;
+
+        let artists = data.artists; // Borrow slice to extend lifetime
+        let artist_art = data.artist_art;
+        let placeholders = data.placeholders;
+        let open_menu_for_rows = data.open_menu;
+
+        // Build flattened list (artists + injected albums when expanded)
+        let flattened = self.expansion.build_flattened_list(artists, |a| &a.id);
+
+        // Render slot list using generic component with item renderer closure
+        let slot_list_content = slot_list_view_with_scroll(
+            &self.common.slot_list,
+            &flattened,
+            config,
+            ArtistsMessage::SlotList(crate::widgets::SlotListPageMessage::NavigateUp),
+            ArtistsMessage::SlotList(crate::widgets::SlotListPageMessage::NavigateDown),
+            crate::views::scroll_seek_msg(flattened.len(), ArtistsMessage::SlotList),
+            Some(crate::widgets::slot_list::SlotHoverCallback::for_slot_list(
+                ArtistsMessage::SlotList,
+            )),
+            |entry, ctx| match entry {
+                SlotListEntry::Parent(artist) => {
+                    let row = self.render_artist_row(
+                        artist,
+                        &ctx,
+                        crate::views::RowCovers {
+                            minis: artist_art,
+                            placeholders,
+                        },
+                        data.stable_viewport,
+                        open_menu_for_rows,
+                    );
+                    crate::widgets::slot_list::wrap_with_select_column_for(
+                        data.chrome.select_visible,
+                        &ctx,
+                        ArtistsMessage::SlotList,
+                        row,
+                    )
+                }
+                SlotListEntry::Child(DiscographyRow::Section(header), _parent_artist_id) => {
+                    let row = Self::render_section_header_row(
+                        header,
+                        &ctx,
+                        data.stable_viewport,
+                        open_menu_for_rows,
+                    );
+                    crate::widgets::slot_list::wrap_with_select_column_for(
+                        data.chrome.select_visible,
+                        &ctx,
+                        ArtistsMessage::SlotList,
+                        row,
+                    )
+                }
+                SlotListEntry::Child(DiscographyRow::Album(album), _parent_artist_id) => {
+                    let row = self.render_album_child_row(
+                        album,
+                        artists,
+                        &ctx,
+                        crate::views::RowCovers {
+                            minis: data.album_art,
+                            placeholders,
+                        },
+                        data.stable_viewport,
+                        open_menu_for_rows,
+                    );
+                    crate::widgets::slot_list::wrap_with_select_column_for(
+                        data.chrome.select_visible,
+                        &ctx,
+                        ArtistsMessage::SlotList,
+                        row,
+                    )
+                }
+            },
+        );
+
+        // Wrap slot list content with standard background (prevents color bleed-through)
+        crate::widgets::slot_list::slot_list_background_container(slot_list_content)
     }
 
     /// The view's artwork panel: the centred artist's picture (the parent
@@ -849,20 +858,8 @@ impl ArtistsPage {
         // Under a section header a row says what the header doesn't: the
         // types it leaves out, the version, the explicit mark. A flat list
         // (grouping off, or only plain albums) keeps its rows bare.
-        let title_tags = section
-            .map(|group| {
-                row_tags(album, group)
-                    .into_iter()
-                    .map(|tag| crate::widgets::slot_list::TitleTag {
-                        accent: match tag.kind {
-                            RowTagKind::Type => true,
-                            RowTagKind::Version | RowTagKind::Explicit => false,
-                        },
-                        text: tag.text,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let title_tags =
+            section.map_or_else(Vec::new, |group| discography::title_tags(album, group));
         // Appears On lists other artists' albums, so each row names its own.
         let guest_album = section == Some(DiscographyGroup::AppearsOn);
         let album_el = super::super::expansion::render_child_album_row(

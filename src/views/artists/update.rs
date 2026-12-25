@@ -322,6 +322,9 @@ impl ArtistsPage {
                         }
                     }
                 }
+                ArtistsMessage::ContextMenuAction(row, LibraryContextEntry::Unfold { .. }) => {
+                    self.update(ArtistsMessage::FocusAndExpand(row), total_items, artists)
+                }
                 ArtistsMessage::ContextMenuAction(clicked_idx, entry) => (
                     Task::none(),
                     self.context_menu_action(clicked_idx, entry, artists),

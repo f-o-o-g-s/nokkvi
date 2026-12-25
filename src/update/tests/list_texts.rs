@@ -1,5 +1,4 @@
 //! What a whole view draws, read back as its texts, for the views' lists.
-#![allow(dead_code, reason = "the tests of each view's list read them")]
 
 use iced::{Element, Rectangle};
 

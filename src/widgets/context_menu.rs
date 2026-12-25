@@ -171,7 +171,6 @@ pub(crate) fn library_entries_with_folder() -> Vec<LibraryContextEntry> {
 /// `entries`, the menu of a row that opens, with the one that shows or hides
 /// the rows it `holds`: the first of those that open something. For a list,
 /// where the count that opens a slot can have left a narrow row.
-#[allow(dead_code, reason = "the menu of each list whose rows open")]
 pub(crate) fn with_unfold(
     entries: &[LibraryContextEntry],
     holds: RowHolds,
