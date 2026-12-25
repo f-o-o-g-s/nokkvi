@@ -32,7 +32,7 @@ use crate::{
 /// (`SeekbarStyle::LABELS`) and copy, so the row reads the same whichever bar
 /// it is editing.
 const SEEKBAR_STYLE_SUBTITLE: &str = "Classic has a drag handle, Line shows it under the cursor, \
-     Capsule holds the times, Waveform draws the song's shape.";
+     Capsule holds the times, Cells is blocks, Waveform the song's shape.";
 
 define_settings! {
     tab: Tab::Interface,
@@ -481,7 +481,7 @@ define_settings! {
             ui_meta: {
                 label: "Over the Cover",
                 category: "Player",
-                subtitle: Some("The player leaves its edge and comes up over the cover when you point at it."),
+                subtitle: Some("The player sits on the cover instead of at its edge."),
                 read_field: |d| d.player_bar_over_cover,
             },
         },

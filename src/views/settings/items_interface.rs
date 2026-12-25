@@ -219,7 +219,7 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
         with_note(
             macro_rows.take("general.track_info_display"),
             (style != PlayerStyle::Bar).then_some(
-                "The player names the song itself, so the two Player Bar places show nothing now.",
+                "The player names the song itself, so the Player Bar places add nothing.",
             ),
         ),
         SettingItem::toggle_set(
@@ -442,8 +442,8 @@ fn player_rows(
     .map(|key| macro_rows.take(key));
     // The mode buttons, one badge each, in the two groups the bar's overflow
     // menu lists them in.
-    let bar_rows = [
-        macro_rows.take("general.horizontal_volume"),
+    let volume_row = macro_rows.take("general.horizontal_volume");
+    let mode_rows = [
         SettingItem::toggle_set(
             SettingMeta::new("__toggle_bar_modes_queue", "Queue Mode Buttons", "Player")
                 .with_subtitle("Off moves a button into the bar's ⋮ menu."),
@@ -487,7 +487,8 @@ fn player_rows(
     );
     let mut over_row = macro_rows.take("general.player_bar_over_cover");
     if card_pane && let SettingsEntry::Item(item) = &mut over_row {
-        item.subtitle = Some("Not used in this layout: the card has its own pane.".into());
+        item.subtitle =
+            Some("On, the card leaves its pane only while the Queue fills the window.".into());
     }
     let over_style = macro_rows.take("general.player_bar_over_cover_style");
     let position = macro_rows.take("general.player_bar_card_position");
@@ -508,10 +509,14 @@ fn player_rows(
     if card {
         rows.extend(card_rows.take().into_iter().flatten());
     } else {
-        rows.extend(bar_rows);
+        // What the Mini Player leaves out has no rows below it.
+        rows.extend(mini.then_some(mini_controls));
+        rows.extend((!mini || data.mini_player_show_volume).then_some(volume_row));
+        if !mini || data.mini_player_show_modes {
+            rows.extend(mode_rows);
+        }
     }
     rows.push(if mini { mini_seek } else { bar_seek });
-    rows.extend(mini.then_some(mini_controls));
     rows.push(over_row);
     if over && !card_pane {
         rows.extend((!card).then_some(over_style));
@@ -925,13 +930,11 @@ mod tests {
             rows(Bar, false, None),
             joined(&[&[STYLE], &BAR, &[SEEK, OVER]])
         );
-        let mini = [
-            "general.mini_player_seekbar_style",
-            "__toggle_mini_player_controls",
-        ];
+        let controls = "__toggle_mini_player_controls";
+        let mini_seek = "general.mini_player_seekbar_style";
         assert_eq!(
             rows(MiniPlayer, false, None),
-            joined(&[&[STYLE], &BAR, &mini, &[OVER]])
+            joined(&[&[STYLE, controls], &BAR, &[mini_seek, OVER]])
         );
         // Over the Cover: the card comes up as the card, whatever style is
         // stored for a bar.
@@ -986,7 +989,7 @@ mod tests {
         );
         assert_eq!(
             said(card, true, OVER),
-            "Not used in this layout: the card has its own pane."
+            "On, the card leaves its pane only while the Queue fills the window."
         );
         assert_ne!(said(card, false, OVER), said(card, true, OVER));
         assert_eq!(

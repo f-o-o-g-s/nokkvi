@@ -120,8 +120,8 @@ const fn panel_about(kind: PanelKind) -> &'static str {
         PanelKind::Visualizer => "The visualizer alone, filling the pane",
         PanelKind::Lyrics => "The playing song's lyrics alone",
         PanelKind::TrackInfo => "The playing song's title, artist, album and details",
-        PanelKind::MetadataStrip => "The one-line metadata strip, in place of a bar's",
-        PanelKind::SeekBar => "The seek bar, in place of the player's",
+        PanelKind::MetadataStrip => "The one-line metadata strip in a pane",
+        PanelKind::SeekBar => "The seek bar in a pane. A card keeps its own",
         PanelKind::PlayerBar => "The player as a bar, in place of the docked one",
         PanelKind::NowPlayingCard => {
             "The player as a card with the song on it, in place of the docked one"

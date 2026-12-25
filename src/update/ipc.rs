@@ -111,9 +111,9 @@
 //! | Verb          | Arm shape | `data` on success / notes                      |
 //! |---------------|-----------|------------------------------------------------|
 //! | `ping`        | respond   | `"pong"` (bare string).                        |
-//! | `status`      | act       | `{state,title,artist,album,position,duration,` |
-//! |               |           | `volume,random,repeat,consume,autoplay,`       |
-//! |               |           | `private,theater,player,bar,bar_host,`         |
+//! | `status`      | act       | `{state,title,artist,station,album,position,`  |
+//! |               |           | `duration,volume,random,repeat,consume,`       |
+//! |               |           | `autoplay,private,theater,player,bar,bar_host,`|
 //! |               |           | `visualizer,preset,codec,bitrate,sample_rate,` |
 //! |               |           | `delivery,origin,seekable,seek_kind,account}`  |
 //! |               |           | — pure read. Seven describe the stream that    |

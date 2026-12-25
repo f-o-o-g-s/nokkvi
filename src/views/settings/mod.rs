@@ -1425,11 +1425,19 @@ impl SettingsPage {
             return;
         }
         self.active_category = new_tab;
+        self.drop_hotkey_capture();
         self.slot_list = SlotListView::new();
         self.editing_index = None;
         self.toggle_cursor = None;
         self.hex_input.clear();
         self.refresh_entries(data);
+    }
+
+    /// Stop waiting for a hotkey's new key: its row is out of sight, and the
+    /// next key pressed would be bound to it.
+    fn drop_hotkey_capture(&mut self) {
+        self.capturing_hotkey = None;
+        self.conflict_label = None;
     }
 
     /// Open the page on the row `key` of `tab`, as a pick of the tab and a
@@ -1447,6 +1455,8 @@ impl SettingsPage {
         self.search_active = false;
         self.editing_index = None;
         self.toggle_cursor = None;
+        self.hex_input.clear();
+        self.drop_hotkey_capture();
         let index = SettingsTab::ALL.iter().position(|one| *one == tab);
         self.sidebar_set_index(index.unwrap_or_default(), data);
         self.refresh_entries(data);

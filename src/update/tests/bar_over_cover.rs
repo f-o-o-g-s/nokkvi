@@ -1761,7 +1761,7 @@ mod menus {
             let rows = rows(&app, panel);
             assert!(style_rows(&rows).is_empty(), "{panel:?}: {rows:?}");
             let auto_hide = rows.iter().any(|row| row.ends_with("Auto-Hide"));
-            assert_eq!(auto_hide, panel == PanelKind::NowPlaying, "{panel:?}");
+            assert!(auto_hide, "{panel:?}");
         }
         // Off, the style changes nothing on screen: no rows.
         let app = super::card::card_app(View::Albums, NOW_PLAYING_BESIDE, false);

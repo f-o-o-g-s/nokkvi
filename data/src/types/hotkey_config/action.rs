@@ -199,7 +199,7 @@ define_hotkey_actions! {
         },
         ToggleTheater {
             display: "Theater Mode",
-            description: "Show only the now-playing panel; the player bar slides in when the mouse moves",
+            description: "Show only the now-playing panel; the player slides in when the mouse moves",
             category: "Views",
             toml_key: "toggle_theater",
             settings_key: "hotkey.toggle_theater",

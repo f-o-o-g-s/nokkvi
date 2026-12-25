@@ -633,6 +633,7 @@ impl Nokkvi {
                 let mut groups = vec![PaneSettingGroup::Choices(PaneSetting::BarStyle)];
                 if self.layout.bar_panel().is_none() {
                     groups.push(BAR_OVER_COVER);
+                    groups.extend(self.bar_over_cover_groups());
                 }
                 groups.extend([
                     PaneSettingGroup::Choices(PaneSetting::CardSurface),

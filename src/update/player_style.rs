@@ -13,7 +13,7 @@ use nokkvi_data::types::{
     player_settings::{OverCoverStyle, PlayerStyle},
 };
 
-use super::layout::LayoutSave;
+use super::{bar_over_cover::CardSite, layout::LayoutSave};
 use crate::{Nokkvi, app_message::Message, theme};
 
 /// The Player Style row of Settings. The key is the one the bar's own style
@@ -169,9 +169,17 @@ impl Nokkvi {
         }
     }
 
-    /// The song menu's "Player Style…": Settings, open on that row.
+    /// The song menu's "Player Style…": Settings, open on that row. On a
+    /// player that is a bar and comes up over the cover as the card, the row
+    /// that says so: Player Style reads Bar already.
     pub(crate) fn show_player_style_row(&mut self) -> Task<Message> {
         self.open_menu = None;
+        let lifted = matches!(self.card_site(), Some(CardSite::Cover(_)));
+        let key = if lifted && self.player_style() != PlayerStyle::Card {
+            "general.player_bar_over_cover_style"
+        } else {
+            PLAYER_STYLE_KEY
+        };
         let open = if self.current_view == crate::View::Settings {
             Task::none()
         } else {
@@ -179,10 +187,7 @@ impl Nokkvi {
         };
         let data = self.build_settings_view_data();
         let interface = crate::views::settings::SettingsTab::Interface;
-        if !self
-            .settings_page
-            .show_row(interface, PLAYER_STYLE_KEY, &data)
-        {
+        if !self.settings_page.show_row(interface, key, &data) {
             tracing::warn!(" [SETTINGS] No Player Style row to open");
         }
         Task::batch([open, Self::detail_pane_scroll_task()])

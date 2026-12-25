@@ -440,6 +440,41 @@ fn the_song_menus_player_style_opens_its_row() {
     }
 }
 
+/// The same entry on a bar that comes up over the cover as the card opens the
+/// Over the Cover Style: Player Style says Bar there already.
+#[test]
+fn the_song_menus_player_style_on_a_bars_card_opens_the_style_over_the_cover() {
+    use nokkvi_data::types::player_settings::OverCoverStyle;
+
+    use crate::{views::settings::items::SettingsEntry, widgets::PlayerBarMessage};
+    let _look = Look::take();
+    let mut app = app_with("row(50, main, now-playing)", PlayerStyle::Bar);
+    app.settings.player_bar_over_cover = true;
+    app.settings.player_bar_over_cover_style = OverCoverStyle::Card;
+    settle(&mut app);
+    let _ = app.update(Message::PlayerBar(PlayerBarMessage::OpenPlayerStyle));
+    let row = app.settings_page.focused_detail_row().expect("a row");
+    assert!(
+        matches!(&app.settings_page.cached_entries[row], SettingsEntry::Item(item)
+            if item.key == "general.player_bar_over_cover_style"),
+        "row {row}"
+    );
+}
+
+/// A jump to the row lets go of a hotkey that waits for its new key: the next
+/// key pressed would have become it, with its row out of sight.
+#[test]
+fn a_jump_to_a_row_ends_a_hotkey_capture() {
+    use nokkvi_data::types::hotkey_config::HotkeyAction;
+
+    use crate::widgets::PlayerBarMessage;
+    let _look = Look::take();
+    let mut app = app_with("main", PlayerStyle::Card);
+    app.settings_page.capturing_hotkey = Some(HotkeyAction::ToggleTheater);
+    let _ = app.update(Message::PlayerBar(PlayerBarMessage::OpenPlayerStyle));
+    assert_eq!(app.settings_page.capturing_hotkey, None);
+}
+
 /// "Split right" and "Split down" on the docked player's handle make the pane
 /// of the player there is, the docked card's as high as it stood.
 #[test]
