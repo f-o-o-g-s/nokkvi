@@ -44,12 +44,14 @@ use crate::widgets::{
     text_measure::{TextFace, text_width},
 };
 
-/// Hide the queue stars column when the queue panel is narrower than this.
+/// Hide the stars of a two-line row when the queue panel is narrower than this
+/// (a one-line row goes by its title's room, [`OneLineColumns::of`]).
 /// Queue panel is measured (via `iced::widget::responsive`), so this fires
 /// correctly in split-view where the queue is roughly half the window.
 pub(crate) const BREAKPOINT_HIDE_QUEUE_STARS: f32 = 400.0;
 
-/// The glyph that leads the artist line of a row Autoplay added
+/// The glyph that leads the artist line of a row Autoplay added, or stands
+/// right after the title of one that leaves the artist out
 /// (`QueueSongUIViewData::autoplay`; the playlist editor's rows never carry
 /// it).
 pub(crate) const AUTOPLAY_ROW_MARK: crate::widgets::slot_list::SubtitleMark =
@@ -66,7 +68,7 @@ pub(crate) const SONG_ROW_COLUMN_SPACING: f32 = 6.0;
 /// under a header, the album of a song without one.
 const BESIDE_PORTION: u16 = 25;
 
-/// Pure decision: should the queue's stars rating column be rendered?
+/// Pure decision: should a two-line row's stars rating column be rendered?
 ///
 /// Two independent gates: the user toggle (always wins when off) and the
 /// responsive width gate (always wins when below the breakpoint).
@@ -415,6 +417,8 @@ where
         // queue panel is roughly half the window.
         let responsive_row = iced::widget::responsive(move |size| {
             let panel_width = size.width;
+            // The cell less a rounded card's inset.
+            let row_width = panel_width - ctx.card_padding.x();
 
             // Re-clone owned values each layout pass: the responsive
             // closure is `Fn`, so it borrows captured strings; the row
@@ -484,7 +488,7 @@ where
                 };
                 let content = one_line_row(
                     song,
-                    OneLineColumns::of(panel_width, sizes, &column_visibility, current_sort_mode),
+                    OneLineColumns::of(row_width, sizes, &column_visibility, current_sort_mode),
                     sizes,
                     style,
                     &ctx,
@@ -524,7 +528,7 @@ where
                     heart: (icon_size + 2.0 * HEART_PADDING) * f32::from(show_love_column),
                 }
                 .beside_a_title(
-                    panel_width - SLOT_LIST_SLOT_PADDING - row_right_padding - cover,
+                    row_width - SLOT_LIST_SLOT_PADDING - row_right_padding - cover,
                     subtitle_size * TITLE_LEFT_EM,
                 )
             };
@@ -889,8 +893,9 @@ fn song_row_button<'a, M: Clone + 'static>(
     crate::widgets::slot_list::glow_overlay(slot_button, style, ctx)
 }
 
-/// The room an album header's name and artist need before its count gives way:
-/// their own width, and no more than a one-line song's title gets.
+/// The room an album header's name and artist keep before its count gives way:
+/// the wider one's own width, or the least a one-line song's title gets where
+/// that is less.
 fn header_text_least(album: &str, artist: &str, sizes: &SlotListRowMetrics) -> f32 {
     let bold = crate::theme::weighted_ui_font(iced::font::Weight::Bold);
     let album = text_width(album, TextFace::new(sizes.title_size_lg, bold));

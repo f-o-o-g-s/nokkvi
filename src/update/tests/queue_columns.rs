@@ -368,6 +368,72 @@ async fn a_narrow_two_line_row_cuts_no_figures() {
     assert!(cut.is_empty(), "{cut:#?}");
 }
 
+/// A rounded row is a card inset in its cell, and its columns are those of the
+/// card's width: the title keeps its least room there too.
+#[tokio::test]
+async fn a_rounded_row_counts_its_card_not_its_cell() {
+    use nokkvi_data::types::player_settings::RoundedMode;
+
+    use crate::{
+        views::one_line_row::{OneLineColumns, OneLineSizes},
+        widgets::slot_list::{SlotListRowMetrics, slot_card_padding},
+    };
+    let mut renderer = software_renderer().await;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let prior = crate::theme::rounded_mode();
+    let list = || {
+        let mut app = app_with(QueueLayout::List);
+        app.settings.queue_row_height = QueueRowHeight::OneLine;
+        app.queue_page.column_visibility.genre = true;
+        app.resync_slot_counts();
+        app
+    };
+    let least = |has_room: &mut dyn FnMut(u32) -> bool| {
+        let (mut without, mut with) = (330, 1000);
+        assert!(!has_room(without) && has_room(with));
+        while with - without > 1 {
+            let width = u32::midpoint(without, with);
+            if has_room(width) {
+                with = width;
+            } else {
+                without = width;
+            }
+        }
+        with
+    };
+    // How much wider than the row's own columns the window is, both at the
+    // least that has the genre.
+    let mut around = |mode: RoundedMode| {
+        crate::theme::set_rounded_mode(mode);
+        let drawn_at = least(&mut |width| {
+            let mut by = |genre: &str| {
+                drawn_by(&mut renderer, list(), width, |song| {
+                    song.genre = genre.to_string();
+                })
+            };
+            by("Techno") != by("Ambient")
+        });
+        let app = list();
+        let view = app.queue_page.common.slot_list.list().expect("a list");
+        let layout = view.viewport().layout();
+        let card = slot_card_padding();
+        let metrics = SlotListRowMetrics::from_row(layout.metrics().letters - card.y());
+        let sizes = OneLineSizes::of(layout, &metrics, card.x() > 0.0);
+        let ticked = app.queue_page.column_visibility;
+        let row = least(&mut |width| {
+            OneLineColumns::of(width as f32, &sizes, &ticked, None)
+                .genre
+                .is_some()
+        });
+        (drawn_at - row, card.x() as u32)
+    };
+    let (flat, _) = around(RoundedMode::Off);
+    let (rounded, inset) = around(RoundedMode::On);
+    crate::theme::set_rounded_mode(prior);
+    assert!(inset > 0);
+    assert_eq!(rounded, flat + inset);
+}
+
 /// Off is off everywhere a song names its artist: a lone song, a song under a
 /// header with an artist of its own, a row of List. Slots names it regardless.
 #[tokio::test]
