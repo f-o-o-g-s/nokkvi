@@ -9,7 +9,11 @@ All notable changes to this project will be documented in this file.
 - Queue Layout, a new Queue toolbar button and Interface setting, can show the queue as a freely scrolling list instead of slots.
 - Its Albums layout groups the queue under album headers; click, right-click or drag a header to act on the whole album.
 - List and Albums have columns of their own in the columns menu, with a new Artist column you can turn off.
-- Row Height, in the List and Albums columns menu, can put each song on one line with the artist beside its title.
+- Albums, Artists, Songs, Genres, Playlists, Radios and Similar can be scrolling lists too, from a new toolbar button or Show as a List in Settings.
+- The playlist editor can be a list as well, with its badge under Show as a List.
+- In a list, an opened album, artist, genre or playlist stays at the top while you scroll through what's in it.
+- Songs as a list puts each album's songs under a header when you sort by Album or Artist.
+- Row Height and Spacing, in a list's columns menu, set every list at once: one or two lines a row, from tight to roomy.
 - Group Albums, in the sort menu of the Queue's Albums layout, brings each album's scattered songs together without skipping any still to come.
 - Card Corners, beside Card Surface, keeps the Now Playing card square in a rounded app, or round in a square one.
 - Restore Order, at the end of the Queue's sort menu after a sort, puts the songs back in the order they had before.
@@ -66,6 +70,11 @@ All notable changes to this project will be documented in this file.
 - Hiding a MilkDrop preset now tells you so even with Show Preset Names on; the next preset's name replaced the message.
 - If you build nokkvi yourself, About names the commit you built; after a rebuild it could still show an older one.
 - With the built-in font, the song title on the Now Playing card no longer comes out in a different typeface.
+- Dragging the scrollbar to the end of Albums, Artists or Songs no longer leaves the covers there grey until you scroll.
+- After a start, a smart playlist no longer shows one album's cover now and then instead of its four.
+- Ticked rows no longer turn into other rows when you close an opened album or playlist, or when Genres or Similar get new rows.
+- A new sort or search starts at the top even when your server's library changes while it loads.
+- Shift+C finds the playing station in a searched Radios list, and the playing genre with another genre open above it.
 - Starting nokkvi no longer flashes the Classic layout for a moment before your own appears.
 - Resetting Opacity Gradient in Settings now turns it off, the way nokkvi ships it; it turned it on.
 - Shuffle, Repeat and the ⋮ on the Now Playing card now say what they are when pointed at, like the player bar's buttons.
