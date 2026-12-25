@@ -311,6 +311,28 @@ pub(crate) const SPLIT_IN_PANE_MIN_WIDTH: f32 = 900.0;
 /// artwork is fetched for their new sizes.
 const RESIZE_SETTLE: Duration = Duration::from_millis(350);
 
+/// The most height the panes under `node` can ask for with the tall Now
+/// Playing card, whatever each holds, without the bars docked on them.
+fn most_panes_ask(node: &pane_grid::Node) -> f32 {
+    use crate::widgets::cover_card::{DOCK_BAND, PANE_MARGIN, PANE_MIN_CARD};
+    match node {
+        pane_grid::Node::Pane(_) => {
+            let panel = PANE_MIN_SIZE
+                .max(TRACK_INFO_MIN_HEIGHT)
+                .max(DOCK_BAND)
+                .max(PANE_MIN_CARD.height + 2.0 * PANE_MARGIN);
+            panel.max(theme::nav_strip_height()) + TAB_STRIP_HEIGHT
+        }
+        pane_grid::Node::Split { axis, a, b, .. } => {
+            let (a, b) = (most_panes_ask(a), most_panes_ask(b));
+            match axis {
+                Axis::Vertical => a.max(b),
+                Axis::Horizontal => a + b + PANE_SPACING,
+            }
+        }
+    }
+}
+
 impl Nokkvi {
     // =========================================================================
     // Geometry and visibility
@@ -469,14 +491,23 @@ impl Nokkvi {
             player_width: 0.0,
             card: crate::widgets::cover_card::PANE_MIN_CARD.height,
         };
-        let need = self.node_min_size(self.layout.grid.layout(), m).height;
-        need <= self.closed_grid_size(m).height + 0.5
+        let have = self.closed_grid_size(m).height + 0.5;
+        let grid = self.layout.grid.layout();
+        // Most windows have the room whatever the panes hold. That answers
+        // without their least sizes, which cost as much as the whole fit and
+        // are asked for several times a message.
+        let docked = m.player + self.grid_nav_height(false);
+        let roomy = most_panes_ask(grid) + docked <= have;
+        let fits = || self.node_min_size(grid, m).height <= have;
+        debug_assert!(!roomy || fits(), "the panes ask more than their most");
+        roomy || fits()
     }
 
     /// What the grid is measured with: the player's face at its dock, and the
     /// layout editor's chrome with `editor`.
     fn measure(&self, editor: bool) -> Measure {
-        let face = self.docked_face();
+        let form = self.card_form();
+        let face = self.docked_face_of(form);
         Measure {
             editor,
             player: self.grid_player_height(face),
@@ -486,7 +517,7 @@ impl Nokkvi {
                     super::bar_over_cover::CARD_BAND_MIN_WIDTH
                 }
             },
-            card: self.card_least_height(),
+            card: Self::card_least_height(form),
         }
     }
 
@@ -1264,7 +1295,11 @@ impl Nokkvi {
     /// Height of `chrome` while the pane grid is drawn, with the layout editor
     /// as it is now ([`Self::grid_chrome_height_under`]).
     pub(super) fn grid_chrome_height(&self, chrome: Chrome) -> f32 {
-        self.grid_chrome_height_under(chrome, self.measure(self.layout.editing))
+        match chrome {
+            Chrome::NavBar => self.grid_nav_height(self.layout.editing),
+            Chrome::PlayerBar if self.grid_bar_lifted() => 0.0,
+            Chrome::PlayerBar => self.grid_player_height(self.docked_face()),
+        }
     }
 
     /// Height of `chrome` while the pane grid is drawn. That is its height
@@ -1272,41 +1307,41 @@ impl Nokkvi {
     /// the panes are not what is drawn: the strip is then back on its bar
     /// ([`Self::sync_strip_host`]), and comes off it again with the grid.
     /// The grid's fit is measured with this one, so whether the panes fit
-    /// never depends on whether they are drawn. `m.editor` is the layout
-    /// editor open, which parts the one line the navigation may share with a
-    /// list's toolbar ([`Self::grid_line_pane`]); `m.player` is what a docked
+    /// never depends on whether they are drawn. `m.player` is what a docked
     /// player takes.
     fn grid_chrome_height_under(&self, chrome: Chrome, m: Measure) -> f32 {
-        // The top chrome is measured whole from the grid's own navigation
-        // and strip host: a Navigation pane replaces the top bar, and what
-        // is drawn right now (`chrome_height`) has the bar back wherever
-        // the panes are not.
-        if chrome == Chrome::NavBar {
-            let top_nav = self.grid_nav_layout() == NavLayout::Top;
-            let nav = if !top_nav {
-                0.0
-            } else if self.grid_line_pane(m.editor).is_some() {
-                theme::nav_line_height()
-            } else {
-                theme::nav_strip_height()
-            };
-            let strip = if theme::top_strip_row_mode(top_nav)
-                && !self.layout.has(PanelKind::MetadataStrip)
-            {
+        match chrome {
+            Chrome::NavBar => self.grid_nav_height(m.editor),
+            // A bar lifted over a cover takes no room from the grid. Measured
+            // from the layout's structure (`grid_bar_lifted`), never from where
+            // the bar is drawn right now.
+            Chrome::PlayerBar if self.grid_bar_lifted() => 0.0,
+            Chrome::PlayerBar => m.player,
+        }
+    }
+
+    /// Height of the top chrome while the pane grid is drawn, measured whole
+    /// from the grid's own navigation and strip host: a Navigation pane
+    /// replaces the top bar, and what is drawn right now (`chrome_height`) has
+    /// the bar back wherever the panes are not. `editor` is the layout editor
+    /// open, which parts the one line the navigation may share with a list's
+    /// toolbar ([`Self::grid_line_pane`]).
+    fn grid_nav_height(&self, editor: bool) -> f32 {
+        let top_nav = self.grid_nav_layout() == NavLayout::Top;
+        let nav = if !top_nav {
+            0.0
+        } else if self.grid_line_pane(editor).is_some() {
+            theme::nav_line_height()
+        } else {
+            theme::nav_strip_height()
+        };
+        let strip =
+            if theme::top_strip_row_mode(top_nav) && !self.layout.has(PanelKind::MetadataStrip) {
                 STRIP_HEIGHT_WITH_SEPARATOR
             } else {
                 0.0
             };
-            return nav + strip;
-        }
-        // A bar lifted over a cover takes no room from the grid. Measured
-        // from the layout's structure (`grid_bar_lifted`), never from where
-        // the bar is drawn right now.
-        if self.grid_bar_lifted() {
-            0.0
-        } else {
-            m.player
-        }
+        nav + strip
     }
 
     /// Height the player docked as `face` takes while the pane grid is
@@ -1582,7 +1617,16 @@ impl Nokkvi {
 
     /// Height of the bars docked on one edge of `pane`.
     fn grid_pane_chrome(&self, pane: Pane, edge: ChromeEdge) -> f32 {
-        self.grid_pane_chrome_under(pane, edge, self.measure(self.layout.editing))
+        self.docked_on(pane, edge)
+            .map(|chrome| self.grid_chrome_extent(chrome))
+            .sum()
+    }
+
+    /// The bars docked on one edge of `pane`.
+    fn docked_on(&self, pane: Pane, edge: ChromeEdge) -> impl Iterator<Item = Chrome> {
+        Chrome::ALL
+            .into_iter()
+            .filter(move |chrome| self.grid_chrome_place(*chrome) == ChromePlace::Pane(pane, edge))
     }
 
     /// [`Self::grid_pane_chrome`] beside a player as tall as `m` says, with
@@ -1592,9 +1636,7 @@ impl Nokkvi {
             editor: self.layout.editing,
             ..m
         };
-        Chrome::ALL
-            .into_iter()
-            .filter(|chrome| self.grid_chrome_place(*chrome) == ChromePlace::Pane(pane, edge))
+        self.docked_on(pane, edge)
             .map(|chrome| {
                 self.grid_chrome_height_under(chrome, now) + self.grid_chrome_handle(chrome)
             })
@@ -1940,18 +1982,19 @@ impl Nokkvi {
             .then(|| self.pane_body_rect(pane))
     }
 
-    /// Whether the card's pane stands along the page's top with something
-    /// under it. By the pane, never by the room over the card's rows: that
-    /// grows with the pane, and with the tabs or the bar on top of it.
-    fn card_pane_along_the_top(&self) -> bool {
+    /// Whether the player's pane, the card's or a bar's, stands along the
+    /// page's top with something under it. By the pane, never by the room over
+    /// the card's rows: that grows with the pane, and with the tabs or the bar
+    /// on top of it.
+    pub(crate) fn player_pane_along_the_top(&self) -> bool {
         let ChromePlace::Panel(pane) = self.chrome_place(Chrome::PlayerBar) else {
             return false;
         };
         let grid = self.layout_grid_size();
-        self.layout.has(PanelKind::NowPlayingCard)
-            && self.layout.regions(grid).get(&pane).is_some_and(|region| {
-                region.y < 1.0 && region.y + region.height < grid.height - 1.0
-            })
+        self.layout
+            .regions(grid)
+            .get(&pane)
+            .is_some_and(|region| region.y < 1.0 && region.y + region.height < grid.height - 1.0)
     }
 
     /// How many times its own size the player bar is drawn: 1 on an edge,
@@ -1990,16 +2033,17 @@ impl Nokkvi {
     /// edge, the window's or a pane's. With the bar on a top edge they ride
     /// on the window's bottom edge, over whatever is docked there.
     pub(crate) fn bottom_chrome_reserve(&self) -> f32 {
-        match self.chrome_place(Chrome::PlayerBar).edge() {
+        let place = self.chrome_place(Chrome::PlayerBar);
+        match place.edge() {
             ChromeEdge::Bottom => {
                 let bar_top = self.chrome_rect(Chrome::PlayerBar).y
                     - self.chrome_handle_height(Chrome::PlayerBar);
-                // Over a Now Playing Card pane along the page's top there is
-                // no place for them: the window's bottom, as under a player
+                // Over a pane of the player's along the page's top there is no
+                // place for them: the window's bottom, as under a player
                 // docked along the top.
                 let over_it = bar_top - self.layout_grid_origin().y;
-                if self.card_pane_along_the_top()
-                    || self.card_pane_rect().is_some()
+                if self.player_pane_along_the_top()
+                    || matches!(place, ChromePlace::Panel(_))
                         && over_it < super::bar_over_cover::TOAST_BAND
                 {
                     return self.window_chrome_height(ChromeEdge::Bottom);
@@ -3532,6 +3576,8 @@ impl Nokkvi {
         let settled = self.layout.layout();
         self.layout.chrome = settled.chrome();
         self.layout.layers = settled.layers();
+        // The least heights are read off the bar the new panes' player is.
+        self.sync_pane_hosts();
         if !guard.fitted || self.layout_fits() {
             return true;
         }
@@ -3552,9 +3598,11 @@ impl Nokkvi {
 
     /// Whether the panes of `layout` would all have their room in this
     /// window, without applying it.
-    fn layout_would_fit(&mut self, layout: &PaneLayout) -> bool {
+    pub(super) fn layout_would_fit(&mut self, layout: &PaneLayout) -> bool {
         let saved = self.layout.clone();
         self.layout.set_layout(layout);
+        // With the bar its own player is drawn as; back with the panes.
+        self.sync_pane_hosts();
         let fits = self.layout_fits();
         self.restore_layout(saved);
         fits
@@ -4146,7 +4194,7 @@ impl Nokkvi {
     /// `nokkvi layout <name>`): [`Self::apply_pane_layout`], and under a
     /// size rule in force the panes are that pick from here on, not the
     /// rule's layout being edited (`AutoLayout::picked`; picking the rule's
-    /// own layout ends it, in `persist_under_rule`).
+    /// own layout ends it, in `keep_under_rule`).
     pub(crate) fn pick_pane_layout(&mut self, layout: &PaneLayout) -> Task<Message> {
         if self.layout.auto.active.is_some() {
             self.layout.auto.picked = true;

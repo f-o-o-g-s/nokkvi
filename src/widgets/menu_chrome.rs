@@ -206,6 +206,8 @@ mod tests {
     #[tokio::test]
     async fn a_wrapped_tooltip_keeps_off_the_windows_edge() {
         let mut renderer = software_renderer().await;
+        // A tooltip is as high as the theme's font.
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let button = || {
             Space::new()
                 .width(Length::Fixed(20.0))

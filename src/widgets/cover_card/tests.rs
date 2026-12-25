@@ -1455,6 +1455,7 @@ mod on_screen {
             keys: CardKeys::default(),
             format_info: FormatPlace::Card,
             song_menu: (false, None),
+            menu_open: false,
             has_local_path: false,
             ground,
             cover: picture,
@@ -1694,6 +1695,17 @@ mod on_screen {
             "a stacked one"
         );
         assert_eq!(tall, grown(short_room(1844.0, false)), "a short one");
+        // A card without a small cover, and the volume's icon alone: the same
+        // controls, whose layer is over the ground's and the visualizer's.
+        let compact = super::super::in_pane(Size::new(380.0, 132.0)).0;
+        assert!(compact.compact() && !compact.narrow());
+        let controls = |room| {
+            let mut card = cover_card(keyed(&bar, room, NO_KEYS));
+            let mut tree = Tree::new(&card);
+            tree.diff(&mut card);
+            shape(&tree.children[0].children[GROUND_LAYERS + 1])
+        };
+        assert!(controls(compact) == controls(WIDE), "a compact one");
     }
 
     /// A drag of the volume outlives a pane that stacks the card under it,
@@ -1714,6 +1726,7 @@ mod on_screen {
                 keys: card_mode_keys(&bar, mode_keys, None),
                 format_info: FormatPlace::Card,
                 song_menu: (false, None),
+                menu_open: false,
                 has_local_path: false,
                 ground: CardGround::Theme,
                 cover: NO_PICTURE,
@@ -1743,6 +1756,10 @@ mod on_screen {
             (wide, short, frosted, NO_KEYS),
             (short, wide, frosted, NO_KEYS),
             (short, Size::new(320.0, short.height), frosted, NO_KEYS),
+            // To the volume's icon alone.
+            (wide, Size::new(300.0, columns.height), frosted, NO_KEYS),
+            (wide, PANE_MIN_CARD, frosted, NO_KEYS),
+            (wide, Size::new(300.0, 500.0), frosted, all),
             (columns, short_columns, frosted, all),
             (short_columns, columns, frosted, all),
         ] {
@@ -2052,6 +2069,7 @@ mod on_screen {
             keys: card_mode_keys(bar, mode_keys, None),
             format_info: FormatPlace::Card,
             song_menu: (false, None),
+            menu_open: false,
             has_local_path: false,
             ground: CardGround::Theme,
             cover: NO_PICTURE,
@@ -2163,14 +2181,18 @@ mod on_screen {
     }
 
     /// The elapsed time's tooltip has the whole line on every card that does
-    /// not draw it, and what the output device does to it where no key says so; the remaining time's
-    /// the song's length. A station and an empty card have neither.
+    /// not draw it whole, and what the output device does to it where no key
+    /// says so; the remaining time's the song's length. A station has the
+    /// first of its stream and no length, an empty card neither.
     #[test]
     fn the_times_say_what_the_card_has_no_room_for() {
         use quality::Shows;
         let bar = resampled_bar();
         let line = "FLAC 44.1kHz · 1411kbps";
-        let tip = |shown, status| quality::elapsed_tip(&bar, FormatPlace::Card, shown, status);
+        let tip = |shown: Option<Shows>, status| {
+            let whole = quality::is_whole(&bar, shown, 400.0);
+            quality::elapsed_tip(&bar, FormatPlace::Card, whole, status)
+        };
         assert_eq!(tip(None, false).as_deref(), Some(line));
         assert_eq!(tip(Some(Shows::Codec), false).as_deref(), Some(line));
         assert_eq!(tip(Some(Shows::CodecAndRate), false), None);
@@ -2186,16 +2208,47 @@ mod on_screen {
         );
         let empty = sample_data();
         assert_eq!(
-            quality::elapsed_tip(&empty, FormatPlace::Card, None, true),
+            quality::elapsed_tip(&empty, FormatPlace::Card, false, true),
             None
         );
         // A strip on screen says all of it, its badge's own tooltip why. With
         // Format Info off nothing on screen does, so the tooltip still can.
-        let beside_a_strip = quality::elapsed_tip(&bar, FormatPlace::Strip, None, true);
+        let beside_a_strip = quality::elapsed_tip(&bar, FormatPlace::Strip, false, true);
         assert_eq!(beside_a_strip, None);
-        let off = quality::elapsed_tip(&bar, FormatPlace::Nowhere, None, false);
+        let off = quality::elapsed_tip(&bar, FormatPlace::Nowhere, false, false);
         assert_eq!(off.as_deref(), Some(line));
         assert_eq!(quality::remaining_tip(&empty), None);
+        let mut station = resampled_bar();
+        station.is_radio = true;
+        station.radio_name = Some("A Station".to_owned());
+        let tip = quality::elapsed_tip(&station, FormatPlace::Card, false, false);
+        assert_eq!(tip.as_deref(), Some(line));
+        assert_eq!(quality::remaining_tip(&station), None);
+    }
+
+    /// What shows is picked by the longest the line usually gets. A song whose
+    /// own is longer is cut at the narrowest of those rooms, and then the
+    /// tooltip has it whole.
+    #[test]
+    fn a_line_longer_than_the_usual_ones_is_whole_in_the_tooltip() {
+        use quality::Shows;
+        let mut bar = resampled_bar();
+        for shows in [Shows::CodecAndRate, Shows::All] {
+            bar.sample_rate = 44_100;
+            bar.bitrate = 1411;
+            let narrowest = (0..600)
+                .map(|room| room as f32)
+                .find(|room| Shows::in_room(*room) == Some(shows))
+                .expect("a room that shows it");
+            assert!(quality::is_whole(&bar, Some(shows), narrowest));
+            bar.sample_rate = 352_800;
+            bar.bitrate = 11_290;
+            assert!(
+                !quality::is_whole(&bar, Some(shows), narrowest),
+                "{shows:?}"
+            );
+            assert!(quality::is_whole(&bar, Some(shows), narrowest + 80.0));
+        }
     }
 
     /// Bit-Perfect's key wears a dot while the sound is resampled all the
@@ -2280,6 +2333,90 @@ mod on_screen {
                     let after = Point::new(300.0, song.y);
                     assert_eq!(clicked(sent(&click(), after)), 0, "past the text");
                 }
+            }
+        }
+        crate::theme::set_strip_click_action(was);
+    }
+
+    /// The small mode keys stand on the artist's line, under a title that can
+    /// be as wide as the card: a press between two of them, or a hair beside
+    /// one, runs nothing.
+    #[tokio::test]
+    async fn a_slip_off_a_small_mode_key_runs_no_click_action() {
+        let renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let was = crate::theme::strip_click_action();
+        crate::theme::set_strip_click_action(
+            nokkvi_data::types::player_settings::StripClickAction::GoToQueue,
+        );
+        let mut bar = playing_bar();
+        bar.track_title = "A Title Long Enough To Run Under Every Key There Is".to_owned();
+        bar.track_artist = "An Artist With a Long Name As Well".to_owned();
+        for room in [
+            CardRoom::Cover(Size::new(420.0, 420.0)),
+            super::super::in_pane(Size::new(400.0, 132.0)).0,
+            super::super::in_pane(Size::new(300.0, 132.0)).0,
+        ] {
+            let [first, second] = [0, 1].map(|n| seat(room, n));
+            let half = (second.x - first.x - SMALL_KEY_GAP) / 2.0;
+            for at in [
+                Point::new(first.x + half + SMALL_KEY_GAP / 2.0, first.y),
+                Point::new(first.x - half - 2.0, first.y),
+                Point::new(first.x, first.y + SMALL_KEY.height / 2.0 + 1.0),
+                Point::new(first.x, first.y - SMALL_KEY.height / 2.0 - 1.0),
+            ] {
+                let data = keyed(&bar, room, CoverCardKeys::All);
+                let sent = run(&renderer, data, true, &click(), at).0;
+                assert!(sent.is_empty(), "{room:?} at {at:?}: {sent:?}");
+            }
+        }
+        crate::theme::set_strip_click_action(was);
+    }
+
+    /// Each of the song's lines is a button as wide as its own text: the blank
+    /// after a short artist under a long title is none, and a press while a
+    /// menu is open closes it and does nothing else. Also a menu that is open
+    /// in name only, whose row has left the list: the song would stay dead.
+    #[tokio::test]
+    async fn the_song_is_pressed_on_its_own_words() {
+        let renderer = software_renderer().await;
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
+        let was = crate::theme::strip_click_action();
+        crate::theme::set_strip_click_action(
+            nokkvi_data::types::player_settings::StripClickAction::GoToQueue,
+        );
+        let mut bar = playing_bar();
+        bar.track_title = "A Title Far Longer Than That".to_owned();
+        bar.track_artist = "Air".to_owned();
+        for room in key_rooms() {
+            let body = card_body(room);
+            let top = if room == WIDE {
+                52.0 - body.m.song_row / 2.0
+            } else {
+                room.group_top(&body) + body.above_the_rows()
+            };
+            let title = Point::new(body.padding + 90.0, top + 10.0);
+            let artist = Point::new(body.padding + 6.0, top + body.m.song_row - 8.0);
+            let blank = Point::new(body.padding + 90.0, artist.y);
+            for (at, menu_open, clicks) in [
+                (title, false, 1),
+                (artist, false, 1),
+                (blank, false, 0),
+                (title, true, 0),
+                (artist, true, 0),
+            ] {
+                let data = CoverCardData {
+                    menu_open,
+                    ..keyed(&bar, room, NO_KEYS)
+                };
+                let sent = run(&renderer, data, true, &click(), at).0;
+                let clicked = sent
+                    .iter()
+                    .filter(|message| matches!(message, PlayerBarMessage::StripClicked))
+                    .count();
+                assert_eq!(clicked, clicks, "{room:?} at {at:?}, menu {menu_open}");
+                let closed = matches!(sent[..], [PlayerBarMessage::SetOpenMenu(None)]);
+                assert_eq!(closed, menu_open, "{room:?} at {at:?}: {sent:?}");
             }
         }
         crate::theme::set_strip_click_action(was);
@@ -2727,9 +2864,12 @@ fn a_new_cover_fades_in_over_the_last_one() {
 #[test]
 fn the_small_text_is_brighter_on_a_picture() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
-    assert_eq!(Ink::on(TINTED).small, theme::fg2());
-    assert_eq!(Ink::on(CoverCardSurface::Theme).dimmed, theme::fg4());
-    let frosted = Ink::on(CoverCardSurface::Frosted);
+    assert_eq!(Ink::on(TINTED, CardGround::Theme).small, theme::fg2());
+    assert_eq!(
+        Ink::on(CoverCardSurface::Theme, CardGround::Theme).dimmed,
+        theme::fg4()
+    );
+    let frosted = Ink::on(CoverCardSurface::Frosted, CardGround::Frosted);
     assert_eq!(frosted.small, cover_frost::small_ink(theme::fg0()));
     assert_eq!(frosted.main, theme::fg0());
 }
@@ -2761,31 +2901,97 @@ fn the_played_part_shows_on_every_frost() {
 }
 
 /// ... and on the plain card, whose played part is the accent: with every
-/// shipped light palette, and on a dark card with the grey accent of a grey
-/// cover. A dark card keeps its usual track under an accent with a hue.
+/// shipped palette's own on the theme's surface and on a cover's tint, and with
+/// the grey one of a grey cover. The usual track stays wherever the accent
+/// stands clear of it.
 #[test]
 fn the_played_part_shows_on_every_plain_card() {
-    let mut light = 0;
+    let tint = |ink: Color, rgb: [u8; 3]| {
+        let cover = ::image::RgbImage::from_pixel(64, 64, ::image::Rgb(rgb));
+        crate::update::cover_card::frost_toward(&cover.into(), ink)
+    };
+    let (mut usual, mut fallback) = (0, 0);
     for (name, mode, theme) in crate::theme::tests::all_builtin_palettes() {
-        let on = |played: Color| {
-            let a = ground::plain_track(played, theme.fg0, theme.bg1);
-            let track = ground::drawn_on(theme.bg1, Color { a, ..theme.fg0 });
-            (a, theme::contrast_ratio(played, track))
-        };
-        if cover_frost::ink_is_light(theme.fg0) {
-            let red = Color::from_rgb8(237, 70, 70);
-            assert_eq!(on(red).0, 0.38, "{name}/{mode}");
-            if name == "svalbard" {
-                let (share, by) = on(Color::from_rgb8(132, 132, 132));
-                assert!(by >= 2.0, "a grey cover's accent: {by:.2} at {share}");
+        let on_dark = cover_frost::ink_is_light(theme.fg0);
+        // The least the played part has, on a dark card and on a light one.
+        let least = if on_dark { 1.5 } else { 1.25 };
+        let mut grounds = vec![("the theme's", theme.bg1)];
+        for (cover, rgb) in [
+            ("a grey cover's", [128, 128, 128]),
+            ("a muted green one's", [96, 110, 90]),
+            ("a teal one's", [30, 160, 150]),
+            ("a red one's", [200, 30, 40]),
+        ] {
+            grounds.push((cover, tint(theme.fg0, rgb)));
+        }
+        for (whose, ground) in grounds {
+            for played in [theme.accent_bright, Color::from_rgb8(132, 132, 132)] {
+                let a = ground::plain_track(played, theme.fg0, [ground; 2]);
+                let apart = |a: f32| {
+                    let track = ground::drawn_on(ground, Color { a, ..theme.fg0 });
+                    theme::contrast_ratio(played, track)
+                };
+                let at = format!("{name}/{mode} on {whose}: {:.2} at {a}", apart(a));
+                let first = if on_dark { 0.38 } else { 0.20 };
+                assert_eq!(
+                    a == first,
+                    apart(first) >= 1.5 || apart(a) == apart(first),
+                    "{at}"
+                );
+                if played == theme.accent_bright {
+                    assert!(apart(a) >= least, "{at}");
+                }
+                usual += usize::from(a == first);
+                fallback += usize::from(a != first);
             }
-        } else {
-            light += 1;
-            let (share, by) = on(theme.accent_bright);
-            assert!(by >= 1.35, "{name}/{mode}: {by:.2} at {share}");
         }
     }
-    assert!(light > 10, "{light} light palettes");
+    assert!(
+        usual > 100 && fallback > 20,
+        "{usual} usual, {fallback} not"
+    );
+}
+
+/// Between two covers a Tinted card is on the theme's surface for a moment: its
+/// track has one tone through a change of song, whatever the covers.
+#[test]
+fn the_track_keeps_its_tone_from_cover_to_cover() {
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let mut blinks = Vec::new();
+    for stem in nokkvi_data::services::theme_loader::builtin_theme_stems() {
+        crate::theme::wear_builtin_theme(stem);
+        let bare = Ink::on(TINTED, CardGround::Theme).unplayed.a;
+        for rgb in [
+            [128, 128, 128],
+            [30, 160, 150],
+            [200, 30, 40],
+            [220, 200, 40],
+            [180, 40, 200],
+            [40, 60, 200],
+            [250, 250, 250],
+            [5, 5, 5],
+        ] {
+            let cover = ::image::RgbImage::from_pixel(64, 64, ::image::Rgb(rgb));
+            let color = crate::update::cover_card::frost_toward(&cover.into(), theme::fg0());
+            let tinted = Ink::on(TINTED, CardGround::Tinted { color, shown: 1.0 });
+            if tinted.unplayed.a != bare {
+                blinks.push(format!("{stem} {rgb:?}"));
+            }
+        }
+    }
+    crate::theme::reload_theme();
+    assert!(blinks.is_empty(), "{blinks:#?}");
+}
+
+/// The usual track stays only where the played part shows on both grounds a
+/// card has: the theme's surface and the cover's tint.
+#[test]
+fn the_track_goes_by_both_grounds_of_a_card() {
+    let grey = |c: u8| Color::from_rgb8(c, c, c);
+    let track = |grounds| ground::plain_track(grey(132), Color::WHITE, grounds);
+    assert_eq!(track([grey(0), grey(0)]), 0.38);
+    assert_eq!(track([grey(0), grey(60)]), 0.20);
+    assert_eq!(track([grey(60), grey(0)]), 0.20);
 }
 
 /// A song's seek row counts down what is left; with nothing loaded it
@@ -2802,7 +3008,7 @@ fn the_remaining_time_counts_down_a_song_and_reads_0_00_with_none() {
 fn the_skip_buttons_are_lit_by_the_bars_rule() {
     let _guard = crate::theme::THEME_MODE_LOCK.lock();
     let mut bar = widgets::player_bar::mode_descriptor_tests::sample_data();
-    let ink = Ink::on(TINTED);
+    let ink = Ink::on(TINTED, CardGround::Theme);
     assert!(!widgets::player_bar::skip_buttons_lit(&bar));
     assert_eq!(skip_color(&bar, ink), theme::fg4(), "dimmed");
     bar.has_queue = true;

@@ -167,11 +167,11 @@ impl SongsPage {
             return widgets::base_slot_list_empty_state(header, "Loading...", &layout_config);
         }
 
-        // If no songs match search, show message but keep the header
+        // Nothing to show: say why, but keep the header
         if data.songs.is_empty() {
             return widgets::base_slot_list_empty_state(
                 header,
-                "No songs match your search.",
+                self.common.empty_message(Noun::SONG),
                 &layout_config,
             );
         }

@@ -290,7 +290,7 @@ pub(crate) fn set_seek_in_pane(in_pane: bool) {
 /// edge, or an edge of a pane, keeps room for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlayerFace {
-    /// The player bar, in its Player Bar Style.
+    /// The player bar, or the Mini Player.
     Bar,
     /// The Now Playing card, in a band of its own along the edge
     /// (`widgets::cover_card::DOCK_BAND`).
@@ -712,7 +712,7 @@ pub(crate) fn set_opacity_gradient(enabled: bool) {
 }
 
 // ============================================================================
-// Slot Text Links Control
+// Clickable Text Links Control
 // ============================================================================
 
 /// Returns true if clickable text links in slot list items are enabled
@@ -954,7 +954,7 @@ pub(crate) fn set_mini_player_show_artwork(shown: bool) {
 }
 
 // ============================================================================
-// Player Bar Style
+// Player Style: the bar's two
 // ============================================================================
 
 use nokkvi_data::types::player_settings::PlayerBarStyle;

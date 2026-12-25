@@ -262,6 +262,12 @@ fn synonyms_reach_rows_whose_text_lacks_the_word() {
         ("songs list", "Show as a List"),
         ("larger covers", "List Spacing"),
         ("queue row height", "List Row Height"),
+        // Names that were on the page before, and the look they stood for.
+        ("default", "Row Density"),
+        ("slot list", "Row Density"),
+        ("slot text links", "Clickable Text Links"),
+        ("big covers", "Show as a List"),
+        ("slots", "Queue Layout"),
     ] {
         let hits = search(query);
         assert!(
@@ -367,6 +373,53 @@ fn a_placement_is_found_by_its_mode() {
             "{mode}"
         );
     }
+}
+
+/// Which rows the Player section has depends on the player and on Over the
+/// Cover: one that is not there is found by its name all the same, or the row
+/// that brings it is. For the bar's Show Active Mode Buttons the card has a
+/// setting of its own.
+#[test]
+fn a_player_row_is_found_by_its_name_whatever_the_player() {
+    const BRINGS: [&str; 2] = ["general.player_bar_style", "general.player_bar_over_cover"];
+    let mut variants = Vec::new();
+    for style in ["Card", "Bar", "Mini Player"] {
+        for (over, over_style) in [(false, "Card"), (true, "Card"), (true, "Bar")] {
+            let interface = InterfaceSettingsData {
+                player_style: style.into(),
+                player_bar_over_cover: over,
+                player_bar_over_cover_style: over_style.into(),
+                ..Default::default()
+            };
+            let data = view_data(interface, PlaybackSettingsData::default());
+            variants.push((format!("{style}, {over}, {over_style}"), data));
+        }
+    }
+    let names: std::collections::BTreeSet<String> = variants
+        .iter()
+        .flat_map(|(_, data)| SettingsPage::build_tab_entries(SettingsTab::Interface, data))
+        .filter_map(|entry| match entry {
+            SettingsEntry::Item(item) if item.category == "Player" => Some(item.label),
+            SettingsEntry::Item(_) | SettingsEntry::Header { .. } => None,
+        })
+        .collect();
+    assert!(names.len() > 12, "{names:?}");
+    let mut lost = Vec::new();
+    for (player, data) in &variants {
+        for name in &names {
+            let found = SettingsPage::search_all_entries(data, &name.to_lowercase());
+            if !found.iter().any(|entry| {
+                matches!(entry, SettingsEntry::Item(item)
+                    if item.label == *name
+                        || BRINGS.contains(&item.key.as_ref())
+                        || (name == "Show Active Mode Buttons"
+                            && item.key == "general.player_bar_card_keys"))
+            }) {
+                lost.push(format!("{name} with {player}"));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
 }
 
 /// Show Active Mode Buttons does nothing on the Now Playing card: a search

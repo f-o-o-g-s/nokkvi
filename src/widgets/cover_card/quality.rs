@@ -41,11 +41,19 @@ fn badge_font() -> iced::Font {
     theme::weighted_ui_font(Weight::Bold)
 }
 
+fn line_face() -> TextFace {
+    TextFace::new(LINE_SIZE, theme::ui_font())
+}
+
+fn badge_face() -> TextFace {
+    TextFace::new(BADGE_SIZE, badge_font())
+}
+
 impl Shows {
     /// What fits in `room` px; `None` where not even the codec does.
     pub(super) fn in_room(room: f32) -> Option<Self> {
-        let line = |text| text_width(text, TextFace::new(LINE_SIZE, theme::ui_font()));
-        let badge = || BADGE_GAP + text_width(BADGE, TextFace::new(BADGE_SIZE, badge_font()));
+        let line = |text| text_width(text, line_face());
+        let badge = || BADGE_GAP + text_width(BADGE, badge_face());
         if room < line(CODEC) {
             None
         } else if room < line(CODEC_AND_RATE) {
@@ -74,10 +82,7 @@ pub(super) fn line(
     ink: Ink,
 ) -> Option<Element<'static, PlayerBarMessage>> {
     let (codec, rate) = format_of(bar)?;
-    let line = match rate.filter(|_| shows >= Shows::CodecAndRate) {
-        Some(rate) => format!("{codec} · {rate}"),
-        None => codec,
-    };
+    let line = joined(codec, rate.filter(|_| shows >= Shows::CodecAndRate));
     // The app that holds the device is the tooltip's.
     let badge = bit_perfect_badge(bar.bit_perfect_status, None)
         .filter(|_| shows == Shows::All)
@@ -107,26 +112,49 @@ pub(super) fn line(
     )
 }
 
-/// The elapsed time's tooltip, what the window does not already say: the whole
-/// line unless `shown` has it, and with `status` what the output device makes
+/// Whether the line drawn as much as `shown` in `room` px has all of the
+/// song's own. [`Shows`] goes by the longest it usually gets, so a rarer one
+/// (a bitrate of five figures) may end in an ellipsis there.
+pub(super) fn is_whole(bar: &PlayerBarViewData, shown: Option<Shows>, room: f32) -> bool {
+    let Some(shown) = shown.filter(|shown| *shown >= Shows::CodecAndRate) else {
+        return false;
+    };
+    let Some((codec, rate)) = format_of(bar) else {
+        return true;
+    };
+    let line = text_width(&joined(codec, rate), line_face());
+    let badge = bit_perfect_badge(bar.bit_perfect_status, None)
+        .filter(|_| shown == Shows::All)
+        .map_or(0.0, |(label, _)| {
+            BADGE_GAP + text_width(label.as_ref(), badge_face())
+        });
+    line + badge <= room
+}
+
+/// The codec and sample rate, and the bitrate after them where there is one.
+fn joined(codec: String, rate: Option<String>) -> String {
+    match rate {
+        Some(rate) => format!("{codec} · {rate}"),
+        None => codec,
+    }
+}
+
+/// The elapsed time's tooltip, what the window does not already say: the line
+/// unless the card has it `whole`, and with `status` what the output device makes
 /// of Bit-Perfect, in the strip's words. `None` with nothing to say, and while
 /// a strip on screen says both.
 pub(super) fn elapsed_tip(
     bar: &PlayerBarViewData,
     place: FormatPlace,
-    shown: Option<Shows>,
+    whole: bool,
     status: bool,
 ) -> Option<String> {
     if place == FormatPlace::Strip {
         return None;
     }
-    let whole = shown >= Some(Shows::CodecAndRate);
     let line = format_of(bar)
         .filter(|_| !whole)
-        .map(|(codec, rate)| match rate {
-            Some(rate) => format!("{codec} · {rate}"),
-            None => codec,
-        });
+        .map(|(codec, rate)| joined(codec, rate));
     let words = OutputStatus::of(bar)
         .filter(|_| status)
         .map(|status| status.words);

@@ -811,7 +811,7 @@ impl Nokkvi {
                 },
                 None,
                 SlotListSlotStyle::drag_preview(),
-                RowSizes::artist_least(metrics.subtitle_size),
+                RowSizes::shares(metrics.title_size_lg, metrics.subtitle_size),
             ),
         ]
         .spacing(6.0)

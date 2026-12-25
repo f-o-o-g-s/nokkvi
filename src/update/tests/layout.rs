@@ -4425,6 +4425,27 @@ fn a_nav_tab_opens_its_view_over_a_layout_without_a_main_pane() {
     assert!(app.views_on_screen().is_empty());
 }
 
+/// A click on the playing song opens its view and leaves it open: the second
+/// press of a double click is no nav tab pressed again.
+#[test]
+fn a_double_click_on_the_song_leaves_the_view_it_opened() {
+    use nokkvi_data::types::player_settings::StripClickAction;
+    let _guard = crate::theme::THEME_MODE_LOCK.lock();
+    let was = crate::theme::strip_click_action();
+    crate::theme::set_strip_click_action(StripClickAction::GoToQueue);
+    let mut app = app_with_layout(View::Albums, "row(50, now-playing, lyrics)");
+
+    for press in ["first", "second"] {
+        let _ = app.update(Message::StripClicked);
+        assert!(app.main_view_zoomed(), "{press}");
+        assert_eq!(app.views_on_screen(), vec![View::Queue], "{press}");
+    }
+    // Its tab still gives the panes back.
+    let _ = app.handle_switch_view(View::Queue);
+    assert!(app.layout_active());
+    crate::theme::set_strip_click_action(was);
+}
+
 #[test]
 fn a_pinned_view_takes_the_keyboard_from_a_view_opened_over_the_panes() {
     // The queue shares its pane with a tab, so that pane cannot become the
@@ -7631,6 +7652,9 @@ fn a_navigation_panes_names_hang_towards_the_middle() {
 #[test]
 fn a_launch_starts_on_the_look_config_toml_names() {
     use nokkvi_data::types::{
+        library_lists::LibraryList,
+        list_columns::{AlbumsListColumn, LibraryListColumn as _},
+        name_set::Named as _,
         pane_layout::SHIPPED_LAYOUT,
         player_settings::{CoverCardCorners, CoverCardSurface, QueueLayout},
     };
@@ -7667,6 +7691,12 @@ fn a_launch_starts_on_the_look_config_toml_names() {
     let mut fresh = test_app();
     fresh.start_on_saved_look(&nokkvi_data::services::settings_tables::shipped_live_settings());
     assert_eq!(fresh.layout.layout().to_spec(), SHIPPED_LAYOUT);
+    // Every view of a new install is a list from its first frame, on the
+    // columns it ships with.
+    for &view in LibraryList::ALL {
+        assert!(fresh.list_shape(view, false).is_some(), "{view:?}");
+    }
+    assert_eq!(fresh.albums_page.list_columns, AlbumsListColumn::shipped());
 }
 
 /// Every navigation and player bar setting is on the first frame: copied by

@@ -241,8 +241,8 @@ pub(super) struct Columns {
     pub(super) side: f32,
 }
 
-/// The middle column takes a third of the card, between these.
-const MIDDLE_MIN: f32 = 360.0;
+/// The middle column takes a third of the card, up to this. The narrowest wide
+/// card gives it 380 px ([`wide_step`]).
 const MIDDLE_MAX: f32 = 860.0;
 /// Between two columns.
 const COLUMN_GAP: f32 = 24.0;
@@ -277,7 +277,7 @@ pub(super) const fn wide_step(app_menu: bool) -> f32 {
 
 impl Columns {
     fn on(width: f32, lines: Lines) -> Self {
-        let middle = (width / 3.0).clamp(MIDDLE_MIN, MIDDLE_MAX);
+        let middle = (width / 3.0).min(MIDDLE_MAX);
         Self {
             lines,
             middle,
@@ -1301,6 +1301,32 @@ impl Volume {
             }
         };
         Self { icon, slider }
+    }
+
+    /// The boxes of the icon and of the slider in `seat`, which they end: the
+    /// slider at the text's edge, the icon before it, or alone at the end. The
+    /// slider has no width where the card has the icon alone, and neither has
+    /// any in a seat the card has not.
+    pub(super) fn seats(self, seat: Rectangle) -> [Rectangle; 2] {
+        if seat.width <= 0.0 {
+            return [Rectangle::default(); 2];
+        }
+        let end = seat.x + seat.width;
+        let (icon_end, slider) = match self.slider {
+            None => (end, Rectangle::default()),
+            Some(length) => {
+                let x = end - BUTTON_INSET - length;
+                let height = widgets::volume_slider::HORIZONTAL_THICKNESS;
+                (x - VOLUME_GAP, centred(x, seat.center_y(), length, height))
+            }
+        };
+        let icon = centred(
+            icon_end - self.icon,
+            seat.center_y(),
+            self.icon,
+            SMALL_BUTTON,
+        );
+        [icon, slider]
     }
 }
 

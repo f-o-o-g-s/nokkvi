@@ -1228,7 +1228,11 @@ fn the_players_reset_keeps_its_style() {
     set(&mut app, PaneSetting::SeekbarStyle, Choice("Line"));
     set(&mut app, PaneSetting::BarStyle, Choice("Mini Player"));
     assert_eq!(app.player_style(), PlayerStyle::MiniPlayer);
-    set(&mut app, PaneSetting::MiniSeekbarStyle, Choice("Scope"));
+    set(&mut app, PaneSetting::MiniSeekbarStyle, Choice("Cells"));
+    assert_eq!(
+        app.pane_setting_now(PaneSetting::MiniSeekbarStyle),
+        Choice("Cells")
+    );
     assert!(
         !app.pane_menu_settings(PanelKind::PlayerBar)
             .contains(&PaneSetting::SeekbarStyle),

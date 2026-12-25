@@ -322,9 +322,7 @@ pub(super) fn song(
 ) -> Element<'static, PlayerBarMessage> {
     let bar = data.bar;
     let (title, subtitle) = song_lines(bar, names_album(data.room, at));
-    // Alone where nothing plays, the title stands on the middle of the wide
-    // card, and of the short one's line beside the transport.
-    let no_second_line = subtitle.is_empty() && (data.room.wide() || data.room.short().is_some());
+    let no_second_line = stands_alone(data.room, &subtitle);
     let name_inset = small_keys.map_or(0.0, |keys| keys.artist_inset);
     let lines = column![
         widgets::marquee_text::marquee_text(title)
@@ -371,34 +369,63 @@ pub(super) fn song(
     container(lines).center_y(Length::Fill).boxed()
 }
 
-/// The box of the song's text on the card, no wider than the text: what a
-/// click on the song presses, so the empty stretch after a short title is
-/// not a button.
-pub(super) fn song_text_box(data: &CoverCardData<'_>, body: &Body, song: Rectangle) -> Rectangle {
+/// The boxes of the song's two lines on the card, each no wider than its own
+/// text: what a click on the song presses. The blank after a short line is no
+/// button, and the artist's stops where the name does, short of the small keys
+/// beside it.
+pub(super) fn song_text_boxes(
+    data: &CoverCardData<'_>,
+    body: &Body,
+    song: Rectangle,
+    small_keys: Option<SmallKeys>,
+) -> [Rectangle; 2] {
     let (title, subtitle) = song_lines(data.bar, names_album(data.room, song));
-    let title = text_width(
+    let title_width = text_width(
         &title,
         TextFace::new(body.m.title, theme::weighted_ui_font(Weight::Semibold)),
     );
-    let subtitle = text_width(&subtitle, TextFace::new(SUBTITLE_SIZE, theme::ui_font()));
-    Rectangle {
+    let room = song.width - BUTTON_INSET;
+    let line = |width: f32, room: f32, top: f32, height: f32| Rectangle {
         x: song.x + BUTTON_INSET,
-        width: title
-            .max(subtitle)
-            .min((song.width - BUTTON_INSET).max(0.0)),
-        ..song
+        y: song.y + top,
+        width: width.min(room).max(0.0),
+        height,
+    };
+    if stands_alone(data.room, &subtitle) {
+        let title = line(title_width, room, 0.0, song.height);
+        return [title, Rectangle::default()];
     }
+    let subtitle_width = text_width(&subtitle, TextFace::new(SUBTITLE_SIZE, theme::ui_font()));
+    let (title_line, artist_line) = song_lines_split(body.m);
+    let artist_room = room - small_keys.map_or(0.0, |keys| keys.artist_inset);
+    [
+        line(title_width, room, 0.0, title_line),
+        line(subtitle_width, artist_room, title_line, artist_line),
+    ]
+}
+
+/// Whether the title stands alone, on the middle of its row: where nothing
+/// plays, on the wide card and on the short one's line beside the transport.
+fn stands_alone(room: CardRoom, subtitle: &str) -> bool {
+    subtitle.is_empty() && (room.wide() || room.short().is_some())
 }
 
 /// A left click on the song: the metadata strip's Click Action. It lies under
-/// the song's texts, whose menu takes the right press before it.
-pub(super) fn song_press() -> Element<'static, PlayerBarMessage> {
+/// the song's texts, whose menu takes the right press before it. While a menu
+/// is open it closes that instead: the press that does so gets here as well,
+/// and a menu whose row has left its list is closed by no other.
+pub(super) fn song_press(menu_open: bool) -> Element<'static, PlayerBarMessage> {
     use nokkvi_data::types::player_settings::StripClickAction;
     if theme::strip_click_action() == StripClickAction::DoNothing {
         return Space::new().boxed();
     }
+    let press = if menu_open {
+        PlayerBarMessage::SetOpenMenu(None)
+    } else {
+        PlayerBarMessage::StripClicked
+    };
     mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
-        .on_press(PlayerBarMessage::StripClicked)
+        .on_press(press)
         .interaction(iced::mouse::Interaction::Pointer)
         .boxed()
 }
@@ -689,37 +716,25 @@ pub(super) fn transport(
     container(buttons).center_y(Length::Fill).boxed()
 }
 
-/// The volume's icon and, where the card has the width, its slider.
-pub(super) fn volume(
+/// The volume's icon, in its box ([`Volume::seats`]).
+pub(super) fn volume_icon(ink: Ink) -> Element<'static, PlayerBarMessage> {
+    container(svg_icon("assets/icons/volume-2.svg", SMALL_ICON, ink.small))
+        .center(Length::Fill)
+        .boxed()
+}
+
+/// The volume's slider, `length` px long.
+pub(super) fn volume_slider(
     bar: &PlayerBarViewData,
-    fits: Volume,
+    length: f32,
     ink: Ink,
 ) -> Element<'static, PlayerBarMessage> {
-    let icon = fixed_centered(
-        svg_icon("assets/icons/volume-2.svg", SMALL_ICON, ink.small).boxed(),
-        fits.icon,
-        SMALL_BUTTON,
-    );
-    let volume: Element<'static, PlayerBarMessage> = match fits.slider {
-        None => icon.boxed(),
-        Some(length) => row![
-            icon,
-            widgets::volume_slider(bar.volume, PlayerBarMessage::VolumeChanged)
-                .on_release(PlayerBarMessage::VolumeCommitted)
-                .on_scroll(PlayerBarMessage::ScrollVolume)
-                .horizontal(true)
-                .length(length)
-                .track_color(ink.rail)
-                .fill_color(ink.played),
-        ]
-        .spacing(VOLUME_GAP)
-        .padding(iced::Padding::default().right(BUTTON_INSET))
-        .align_y(Alignment::Center)
-        .boxed(),
-    };
-    container(volume)
-        .width(Length::Fill)
-        .align_x(Alignment::End)
-        .center_y(Length::Fill)
+    widgets::volume_slider(bar.volume, PlayerBarMessage::VolumeChanged)
+        .on_release(PlayerBarMessage::VolumeCommitted)
+        .on_scroll(PlayerBarMessage::ScrollVolume)
+        .horizontal(true)
+        .length(length)
+        .track_color(ink.rail)
+        .fill_color(ink.played)
         .boxed()
 }

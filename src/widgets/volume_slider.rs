@@ -50,6 +50,8 @@ const VERTICAL_HEIGHT: f32 = 44.0;
 pub(crate) const HORIZONTAL_LENGTH: f32 = 55.0;
 const HORIZONTAL_TRACK_THICKNESS: f32 = 6.0;
 const HORIZONTAL_HANDLE_SIZE: f32 = 14.0;
+/// The height a horizontal slider is laid out in; its handle reaches past it.
+pub(crate) const HORIZONTAL_THICKNESS: f32 = VERTICAL_WIDTH;
 
 /// Minimum volume change to trigger an update during dragging.
 /// This prevents flooding the audio system with redundant volume commands.
@@ -157,7 +159,7 @@ impl<'a, Message> VolumeSlider<'a, Message> {
         if horizontal {
             self.horizontal = true;
             self.width = HORIZONTAL_LENGTH;
-            self.height = VERTICAL_WIDTH;
+            self.height = HORIZONTAL_THICKNESS;
         }
         self
     }

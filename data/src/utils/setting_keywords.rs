@@ -267,7 +267,7 @@ keyword_table! {
         "general.username" => &["login", "account", "user", "credentials"],
         "__action_logout" => &["log out", "sign off", "switch account", "disconnect"],
 
-        // ── Interface · Navigation / Slot List / Player Bar / Font ───────────
+        // ── Interface · Navigation / Lists / Player / Font ─────────────────
         "general.nav_layout" => &["sidebar", "menu position", "tabs"],
         "general.nav_display_mode" => &["labels", "glyphs", "tab style"],
         "general.number_keys_follow_tab_order" => {
@@ -360,6 +360,7 @@ keyword_table! {
             "over the cover style",
             "card position",
             "auto hide",
+            "auto-hide",
             "overlay",
             "over cover",
             "float player bar",
@@ -478,7 +479,14 @@ keyword_table! {
             "blank canvas",
             "now playing",
         ],
-        "general.slot_row_height" => &["compact", "spacing", "list density"],
+        "general.slot_row_height" => &[
+            "compact",
+            "spacing",
+            "list density",
+            "default",
+            "medium",
+            "slot list",
+        ],
         "general.horizontal_volume" => &["volume layout", "slider orientation"],
         "general.player_bar_style" => &[
             "player bar style",
@@ -494,8 +502,12 @@ keyword_table! {
             "card surface",
             "card corners",
             "mode buttons",
+            "queue mode buttons",
+            "audio mode buttons",
+            "card mode keys",
+            "rating stars",
             "visible controls",
-            "horizontal volume",
+            "horizontal volume controls",
             "mini player",
             "miniplayer",
             "thumbnail",
@@ -568,6 +580,8 @@ keyword_table! {
             "songs list",
             "albums list",
             "one line",
+            "big covers",
+            "large covers",
         ],
         "general.icon_set" => &["phosphor", "lucide", "glyphs", "symbols", "iconography"],
         "general.ui_scale" => &[
@@ -652,6 +666,7 @@ keyword_table! {
             "visualizer only",
         ],
         "general.slot_text_links" => &[
+            "slot text links",
             "hyperlink",
             "clickable text",
             "jump to artist",

@@ -46,9 +46,9 @@ define_labeled_enum! {
     pub enum SlotRowHeight {
         /// Maximum density — smallest comfortable rows (50px target)
         Compact { label: "Compact", wire: "compact" },
-        /// Balanced (70px target)
+        /// Balanced (70px target). The variant keeps the name the files store.
         #[default]
-        Default { label: "Default", wire: "default" },
+        Default { label: "Medium", wire: "default" },
         /// Fewer, taller rows (90px target)
         Comfortable { label: "Comfortable", wire: "comfortable" },
         /// Maximum row height (110px target)
@@ -122,19 +122,19 @@ define_labeled_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
     pub enum QueueLayout {
-        /// The slot list every view uses: equal rows that fill the height,
-        /// scrolled a row at a time with the focused one in the middle.
-        #[default]
-        Slots { label: "Slots", wire: "slots" },
         /// A plain list: rows of the chosen List Row Height, scrolled freely.
         List { label: "List", wire: "list" },
         /// The list, with neighbouring songs of one album under a header.
         Albums { label: "Albums", wire: "albums" },
+        /// The slot list: equal rows that fill the height, scrolled a row at a
+        /// time with the focused one in the middle.
+        #[default]
+        Slots { label: "Slots", wire: "slots" },
     }
 }
 
 impl QueueLayout {
-    pub const ALL: [Self; 3] = [Self::Slots, Self::List, Self::Albums];
+    pub const ALL: [Self; 3] = [Self::List, Self::Albums, Self::Slots];
 
     /// The one after it, around to the first: the toolbar button's step.
     pub fn next(self) -> Self {
@@ -311,6 +311,17 @@ mod tests {
         // Settings row's reset both read this label.
         assert_eq!(ScrollbarVisibility::default(), ScrollbarVisibility::Always);
         assert_eq!(ScrollbarVisibility::Always.as_label(), "Always");
+    }
+
+    /// Its second step was called Default until new installs started on
+    /// Compact. The stored word stays, in files old and new.
+    #[test]
+    fn row_density_reads_the_stored_default_as_medium() {
+        let density: SlotRowHeight = serde_json::from_str("\"default\"").unwrap();
+        assert_eq!(density.as_label(), "Medium");
+        assert_eq!(density.to_pixels(), 70);
+        assert_eq!(SlotRowHeight::from_label("Medium"), density);
+        assert_eq!(serde_json::to_string(&density).unwrap(), "\"default\"");
     }
 
     #[test]

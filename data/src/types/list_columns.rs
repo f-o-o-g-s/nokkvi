@@ -6,7 +6,8 @@
 //!
 //! - A library view's list starts with a fixed set ([`NameSet`],
 //!   [`LibraryListColumn::starts`]), whatever Slots shows. That set is what a
-//!   missing key means, so it never changes.
+//!   missing key means, so it never changes. A new install's may differ
+//!   ([`LibraryListColumn::ships`]), and is written out.
 //! - The Queue's List and Albums share theirs, and left alone it is what Slots
 //!   shows plus Artist, read live, so a column ticked in Slots follows. That is
 //!   what a missing key means there, and `"same_as_slots"` spelled out. The
@@ -45,21 +46,29 @@ pub trait LibraryListColumn: ListColumn {
     /// The view's set among the settings.
     fn set_in(settings: &LivePlayerSettings) -> &NameSet;
 
-    /// The set a list starts with.
+    /// Whether a new install's list shows it, which it writes out.
+    fn ships(self) -> bool;
+
+    /// The set a missing key stands for.
     fn starting() -> NameSet {
         NameSet::of(Self::ALL.iter().copied().filter(|column| column.starts()))
+    }
+
+    /// The set a new install starts with.
+    fn shipped() -> NameSet {
+        NameSet::of(Self::ALL.iter().copied().filter(|column| column.ships()))
     }
 }
 
 /// One enum per view: `Variant("key", "Label")`, and after it `= flag` for the
 /// Queue (the flag of Slots it follows, `always` for the artist, which every
-/// Slots row names), `= on` / `= off` for a library view (whether its list
-/// starts with it).
+/// Slots row names), `= on` / `= off` for a library view (what a missing key
+/// means), with `=> on` / `=> off` after it where a new install's list differs.
 macro_rules! define_list_columns {
     ($(
         $(#[$doc:meta])*
         $kind:ident $name:ident @ $setting:ident {
-            $( $variant:ident ( $key:literal, $label:literal ) = $start:ident ),* $(,)?
+            $( $variant:ident ( $key:literal, $label:literal ) = $start:ident $( => $ship:ident )? ),* $(,)?
         }
     )*) => {$(
         $(#[$doc])*
@@ -88,7 +97,7 @@ macro_rules! define_list_columns {
             }
         }
 
-        define_list_columns!(@start $kind $name $setting $( $variant $start )*);
+        define_list_columns!(@start $kind $name $setting $( $variant $start [$( $ship )?] )*);
     )*};
 
     (@tick queue $column:ident $player:ident $shown:ident $setting:ident) => {
@@ -99,7 +108,7 @@ macro_rules! define_list_columns {
         $player.$setting.set($column, $shown);
     };
 
-    (@start queue $name:ident $setting:ident $( $variant:ident $flag:ident )*) => {
+    (@start queue $name:ident $setting:ident $( $variant:ident $flag:ident [] )*) => {
         impl $name {
             /// Whether Slots shows it. Its rows always name the artist.
             pub fn in_slots(self, columns: &ViewColumns) -> bool {
@@ -109,10 +118,16 @@ macro_rules! define_list_columns {
             }
         }
     };
-    (@start library $name:ident $setting:ident $( $variant:ident $start:ident )*) => {
+    (@start library $name:ident $setting:ident $( $variant:ident $start:ident [$( $ship:ident )?] )*) => {
         impl LibraryListColumn for $name {
             fn starts(self) -> bool {
                 match self { $( Self::$variant => define_list_columns!(@$start) ),* }
+            }
+
+            fn ships(self) -> bool {
+                match self {
+                    $( Self::$variant => define_list_columns!(@ship $start $( $ship )?) ),*
+                }
             }
 
             fn set_in(settings: &LivePlayerSettings) -> &NameSet {
@@ -123,6 +138,8 @@ macro_rules! define_list_columns {
 
     (@slots $columns:ident always) => { true };
     (@slots $columns:ident $flag:ident) => { $columns.$flag };
+    (@ship $start:ident) => { define_list_columns!(@$start) };
+    (@ship $start:ident $ship:ident) => { define_list_columns!(@$ship) };
     (@on) => { true };
     (@off) => { false };
 }
@@ -148,7 +165,7 @@ define_list_columns! {
         Select("select", "Select") = off,
         Index("index", "Index") = off,
         Thumbnail("thumbnail", "Thumbnail") = on,
-        Stars("stars", "Stars") = on,
+        Stars("stars", "Stars") = on => off,
         Artist("artist", "Artist") = on,
         Album("album", "Album") = off,
         Genre("genre", "Genre") = off,
@@ -164,11 +181,11 @@ define_list_columns! {
         Select("select", "Select") = off,
         Index("index", "Index") = off,
         Thumbnail("thumbnail", "Thumbnail") = on,
-        Stars("stars", "Stars") = on,
+        Stars("stars", "Stars") = on => off,
         Artist("artist", "Artist") = on,
-        Year("year", "Year") = off,
+        Year("year", "Year") = off => on,
         SongCount("songcount", "Song Count") = off,
-        Duration("duration", "Duration") = on,
+        Duration("duration", "Duration") = on => off,
         Plays("plays", "Plays") = off,
         Love("love", "Love") = on,
     }
@@ -178,7 +195,7 @@ define_list_columns! {
         Select("select", "Select") = off,
         Index("index", "Index") = off,
         Thumbnail("thumbnail", "Thumbnail") = on,
-        Stars("stars", "Stars") = on,
+        Stars("stars", "Stars") = on => off,
         AlbumCount("albumcount", "Album Count") = on,
         SongCount("songcount", "Song Count") = on,
         Plays("plays", "Plays") = off,
@@ -189,7 +206,7 @@ define_list_columns! {
     library GenresListColumn @ genres_list_columns {
         Select("select", "Select") = off,
         Index("index", "Index") = off,
-        Thumbnail("thumbnail", "Thumbnail") = off,
+        Thumbnail("thumbnail", "Thumbnail") = off => on,
         AlbumCount("albumcount", "Album count") = on,
         SongCount("songcount", "Song count") = on,
     }
@@ -372,6 +389,34 @@ mod tests {
                 assert_eq!(column.in_slots(&slots), on || !known, "{column:?}");
             }
         }
+    }
+
+    /// A new install's lists fit the ~500 px pane it opens on: no stars, as in
+    /// its Slots, or a long title pushes the artist off its row. Albums say
+    /// their year, and genres have a picture like every other view.
+    #[test]
+    fn a_new_installs_lists_have_room_for_the_names() {
+        assert_eq!(
+            SongsListColumn::shipped(),
+            set(&["thumbnail", "artist", "duration", "love", "albumheaders"])
+        );
+        assert_eq!(
+            AlbumsListColumn::shipped(),
+            set(&["thumbnail", "artist", "year", "love"])
+        );
+        assert_eq!(
+            ArtistsListColumn::shipped(),
+            set(&["thumbnail", "albumcount", "songcount", "love"])
+        );
+        assert_eq!(
+            GenresListColumn::shipped(),
+            set(&["thumbnail", "albumcount", "songcount"])
+        );
+        assert_eq!(
+            PlaylistsListColumn::shipped(),
+            PlaylistsListColumn::starting()
+        );
+        assert_eq!(SimilarListColumn::shipped(), SimilarListColumn::starting());
     }
 
     /// What a missing key means. A config.toml says nothing while its list

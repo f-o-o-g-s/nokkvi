@@ -16,6 +16,17 @@ pub(crate) enum CardGround {
     Theme,
 }
 
+impl CardGround {
+    /// The one colour the card's inks are judged on: the cover's, from the
+    /// start of its fade, or the theme's surface, which is under a frost too.
+    fn colour(self) -> Color {
+        match self {
+            Self::Tinted { color, .. } => color,
+            Self::Theme | Self::Frosted => theme::bg1(),
+        }
+    }
+}
+
 /// The playing cover as the card draws it: small and sharp beside the rows
 /// (above them in a stacked pane) on every surface, and blurred as Frosted's
 /// ground.
@@ -92,31 +103,29 @@ pub(super) fn drawn_on(ground: Color, ink: Color) -> Color {
     )
 }
 
-/// No hue to speak of.
-fn is_grey(color: Color) -> bool {
-    let most = color.r.max(color.g).max(color.b);
-    let least = color.r.min(color.g).min(color.b);
-    most - least < 0.08
-}
-
-/// The unplayed track on a plain card's `ground`: the usual share of `main`,
-/// the text's colour, unless `played` (the accent) is lost on it, then the
-/// share further from the accent. A light theme's accent can be a mid tone or
-/// a light one, and a grey cover's is as grey as the track of a dark card
-/// (1.3:1 on Svalbard), where any other accent stands out by its hue.
-pub(super) fn plain_track(played: Color, main: Color, ground: Color) -> f32 {
+/// The unplayed track on a plain card: the usual share of `main`, the text's
+/// colour, unless `played` (the accent) is lost on it, then the share further
+/// from the accent. By the contrast alone: a hue of its own does not make up
+/// for it (Dracula's accent on its own card had 1.07:1 at the usual share, a
+/// line with no playhead). It has to show on each of `grounds`: a Tinted card
+/// is on the theme's surface between two covers, and by the tint alone the
+/// track of six themes changed tone at every song.
+pub(super) fn plain_track(played: Color, main: Color, grounds: [Color; 2]) -> f32 {
     let apart = |a: f32| {
-        let track = drawn_on(ground, Color { a, ..main });
-        theme::contrast_ratio(played, track)
+        let [one, other] = grounds.map(|ground| {
+            let track = drawn_on(ground, Color { a, ..main });
+            theme::contrast_ratio(played, track)
+        });
+        one.min(other)
     };
     // By the text, never by the mode: a theme without light colours keeps its
     // dark card in light mode.
-    let ([usual, other], told_by_hue) = if cover_frost::ink_is_light(main) {
-        (TRACKS_ON_DARK, !is_grey(played))
+    let [usual, other] = if cover_frost::ink_is_light(main) {
+        TRACKS_ON_DARK
     } else {
-        (TRACKS_ON_LIGHT, false)
+        TRACKS_ON_LIGHT
     };
-    if told_by_hue || apart(usual) >= TRACK_APART.min(apart(other)) {
+    if apart(usual) >= TRACK_APART.min(apart(other)) {
         usual
     } else {
         other
@@ -144,12 +153,13 @@ pub(super) struct Ink {
 }
 
 impl Ink {
-    /// The theme's own tiers on Tinted and Theme. On Frosted they are too dim
+    /// The theme's own tiers on Tinted and Theme, the track by what is under
+    /// it. On Frosted they are too dim
     /// for a picture (the ground would have to go near black under them), so
     /// everything takes the theme's main text colour, at a share of it. The
     /// tracks take that colour everywhere, so they pick up the ground's hue
     /// (a fixed grey read dirty on a coloured card).
-    pub(super) fn on(surface: CoverCardSurface) -> Self {
+    pub(super) fn on(surface: CoverCardSurface, ground: CardGround) -> Self {
         let main = theme::fg0();
         let at = |a: f32| Color { a, ..main };
         match surface {
@@ -163,7 +173,11 @@ impl Ink {
                     small: theme::fg2(),
                     dimmed: theme::fg4(),
                     played: None,
-                    unplayed: at(plain_track(theme::accent_fill(), main, theme::bg1())),
+                    unplayed: at(plain_track(
+                        theme::accent_fill(),
+                        main,
+                        [theme::bg1(), ground.colour()],
+                    )),
                     rail: by_ground(0.18, 0.14),
                     line: at(0.20),
                 }
@@ -202,15 +216,13 @@ impl Ink {
     /// visualizer behind it ([`CardVisualizer`]): on a dim tier the bars
     /// would have to go nearly out of sight.
     pub(super) fn over_bars(self, ground: CardGround) -> Self {
-        let under = match ground {
-            CardGround::Tinted { color, .. } => color,
-            CardGround::Theme => theme::bg1(),
+        match ground {
+            CardGround::Tinted { .. } | CardGround::Theme => Self {
+                small: small_over_bars(self.small, self.main, ground.colour()),
+                ..self
+            },
             // `small` is the frost's own ink already.
-            CardGround::Frosted => return self,
-        };
-        Self {
-            small: small_over_bars(self.small, self.main, under),
-            ..self
+            CardGround::Frosted => self,
         }
     }
 }
@@ -449,7 +461,7 @@ pub(super) fn ground_layers<'a>(
 }
 
 /// How many layers [`ground_layers`] returns.
-const GROUND_LAYERS: usize = 4;
+pub(super) const GROUND_LAYERS: usize = 4;
 
 /// The sharp cover beside the rows, `side` px square: its shadow and the
 /// glyph that stands in for a missing picture, the pictures as the ground

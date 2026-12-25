@@ -5,6 +5,8 @@
 
 use std::collections::BTreeSet;
 
+use nokkvi_data::utils::noun::Noun;
+
 use crate::widgets::{SlotListView, slot_list_view::HoveredSlot, view_header::SortMode};
 
 /// Common state shared by all slot-list-based views
@@ -210,6 +212,17 @@ impl SelectAllState {
 
 /// Helper functions for common slot list page update logic
 impl SlotListPageState {
+    /// What a view with no rows says: that the search or the filter left none,
+    /// or that the library has none.
+    pub fn empty_message(&self, noun: Noun) -> String {
+        let what = noun.word(0);
+        if self.search_query.is_empty() && self.active_filter.is_none() {
+            format!("No {what} yet.")
+        } else {
+            format!("No {what} match your search.")
+        }
+    }
+
     /// Handle slot list navigation up
     pub fn handle_navigate_up(&mut self, total_items: usize) {
         self.slot_list.move_up(total_items);
@@ -848,6 +861,30 @@ impl SlotListPageState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A library with nothing in it was told that nothing matched a search
+    /// nobody had made.
+    #[test]
+    fn an_empty_library_does_not_speak_of_a_search() {
+        use nokkvi_data::types::filter::LibraryFilter;
+
+        let mut state = SlotListPageState::default();
+        assert_eq!(state.empty_message(Noun::PLAYLIST), "No playlists yet.");
+        state.search_query = "wa".to_string();
+        assert_eq!(
+            state.empty_message(Noun::PLAYLIST),
+            "No playlists match your search."
+        );
+        state.search_query.clear();
+        state.active_filter = Some(LibraryFilter::GenreId {
+            id: "g".to_string(),
+            name: "Ambient".to_string(),
+        });
+        assert_eq!(
+            state.empty_message(Noun::ALBUM),
+            "No albums match your search."
+        );
+    }
 
     #[test]
     fn test_slot_list_page_state_default() {

@@ -236,12 +236,19 @@ fn settings_moves_nothing_where_the_pane_is_the_windows_bottom() {
 fn only_a_layout_with_a_card_pane_docks_the_card() {
     let _guard = Look::shipped();
     for style in [PlayerBarStyle::Standard, PlayerBarStyle::MiniPlayer] {
-        theme::set_player_bar_style(style);
-        let mut app = at_home(View::Albums, SHIPPED_LAYOUT);
+        let at_home = |spec: &str| {
+            let mut app = at_home(View::Albums, spec);
+            app.settings.player_bar_style = style;
+            let _ = app.settle_pane_layout();
+            app
+        };
+        let mini = style == PlayerBarStyle::MiniPlayer;
+        let mut app = at_home(SHIPPED_LAYOUT);
         go(&mut app, View::Settings);
         assert_docked(&app, &format!("{style:?}"));
         for spec in ["main", "row(60, main, queue)", "col(80, main, player-bar)"] {
-            let mut app = at_home(View::Albums, spec);
+            let mut app = at_home(spec);
+            assert_eq!(theme::is_mini_player(), mini, "{style:?} {spec}");
             assert_bar(&app, &format!("{style:?} {spec}"));
             go(&mut app, View::Settings);
             assert_bar(&app, &format!("{style:?} {spec} in Settings"));
@@ -1059,18 +1066,59 @@ fn a_halved_window_brings_no_lifted_card_up() {
     }
 }
 
-/// With a card pane along the window's top there is no room over it: the
-/// toasts and the bottom band stand on the window's bottom, as under a player
-/// docked along the top.
+/// With a pane of the player's along the window's top, the card's or a bar's,
+/// there is no room over it: the toasts and the bottom band stand on the
+/// window's bottom, as wide as under a player docked along the top.
 #[test]
-fn a_card_pane_along_the_top_leaves_the_toasts_the_bottom() {
+fn a_player_pane_along_the_top_leaves_the_toasts_the_bottom() {
     let _guard = Look::shipped();
     for nav in [NavLayout::Top, NavLayout::Side, NavLayout::None] {
-        theme::set_nav_layout(nav);
-        let mut app = at_home(View::Albums, "col(30, now-playing-card, main)");
-        sized(&mut app, 1280.0, 900.0);
-        assert_eq!(app.bottom_chrome_reserve(), 0.0, "{nav:?}");
-        assert!(app.bottom_band_height(0.4) > 100.0, "{nav:?}");
+        for spec in [
+            "col(30, now-playing-card, main)",
+            "col(-24px, player-bar, main)",
+            "col(30, player-bar, main)",
+            "row(30, col(-24px, now-playing-card, queue), main)",
+            "row(50, col(-24px, player-bar, queue), main)",
+        ] {
+            theme::set_nav_layout(nav);
+            let mut app = at_home(View::Albums, spec);
+            sized(&mut app, 1280.0, 900.0);
+            assert!(app.layout.bar_panel().is_some() && app.layout_active());
+            assert_eq!(app.bottom_chrome_reserve(), 0.0, "{nav:?}, {spec}");
+            assert!(app.bottom_band_height(0.4) > 100.0, "{nav:?}, {spec}");
+            let (span, window) = (app.bottom_chrome_span(), app.window_bar_span());
+            assert_eq!(
+                (span.left, span.width),
+                (window.left, window.width),
+                "{nav:?}, {spec}"
+            );
+        }
+    }
+}
+
+/// Whether a layout fits is asked with the bar its own player is drawn as, not
+/// the one the player is now: the Mini Player is lower than the bar.
+#[test]
+fn a_layout_is_tried_with_its_own_player() {
+    let _guard = Look::shipped();
+    for strip in [TrackInfoDisplay::Off, TrackInfoDisplay::PlayerBar] {
+        theme::set_track_info_display(strip);
+        let mut answers = std::collections::BTreeSet::new();
+        for height in 230..330 {
+            let mini = |spec: &str| {
+                let mut app = at_home(View::Albums, spec);
+                app.settings.player_bar_style = PlayerBarStyle::MiniPlayer;
+                sized(&mut app, 1280.0, height as f32);
+                app
+            };
+            let wanted = "col(-24px, main, player-bar)";
+            let mut app = mini(SHIPPED_LAYOUT);
+            let tried = app.layout_would_fit(&PaneLayout::parse(wanted).unwrap());
+            let fits = mini(wanted).layout_fits();
+            assert_eq!(tried, fits, "{strip:?} at {height} px");
+            answers.insert(fits);
+        }
+        assert_eq!(answers.len(), 2, "{strip:?}: the sweep crosses the limit");
     }
 }
 
@@ -1214,7 +1262,6 @@ mod settings_page {
         let _guard = Look::shipped();
         for spec in ["main", SHIPPED_LAYOUT] {
             for style in [PlayerBarStyle::Standard, PlayerBarStyle::MiniPlayer] {
-                theme::set_player_bar_style(style);
                 for (width, height, narrow) in [
                     (1400.0, 714.0, false),
                     (1400.0, 713.0, true),
@@ -1223,7 +1270,10 @@ mod settings_page {
                     (1920.0, 1007.0, false),
                 ] {
                     let mut app = at_home(View::Settings, spec);
+                    app.settings.player_bar_style = style;
                     sized(&mut app, width, height);
+                    let mini = style == PlayerBarStyle::MiniPlayer && spec == "main";
+                    assert_eq!(theme::is_mini_player(), mini, "{style:?} {spec}");
                     for nav in [NavLayout::Top, NavLayout::Side, NavLayout::None] {
                         for rounded in [RoundedMode::Off, RoundedMode::On] {
                             theme::set_nav_layout(nav);

@@ -92,7 +92,7 @@ enum TintStep {
 /// toward (raised, under dark text): the Tinted ground's tone of that cover,
 /// so a white cover's card keeps its hue where black would leave a grey slab.
 /// Black (white) for a cover with no colour to read.
-fn frost_toward(cover: &image::DynamicImage, ink: Color) -> Color {
+pub(crate) fn frost_toward(cover: &image::DynamicImage, ink: Color) -> Color {
     let thumb = cover.thumbnail(64, 64).to_rgba8();
     let palette = crate::theme::palette_from_rgba(thumb.width(), thumb.height(), thumb.as_raw());
     match palette.as_ref().map(tones) {

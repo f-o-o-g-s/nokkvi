@@ -224,9 +224,9 @@ define_settings! {
             write: |ps, ts| ts.slot_row_height = ps.slot_row_height,
             ui_meta: {
                 label: "Row Density",
-                category: "Layout",
+                category: "Lists",
                 subtitle: Some(
-                    "Row height and letter size in every list · \
+                    "Row height and letter size, in lists and slots · \
                      Compact: small rows, more of them · \
                      Spacious: tall rows, large covers and letters",
                 ),
@@ -257,7 +257,7 @@ define_settings! {
             write: |ps, ts| ts.toolbar_style = ps.toolbar_style,
             ui_meta: {
                 label: "Toolbar Style",
-                category: "Slot List",
+                category: "Lists",
                 subtitle: Some(
                     "Full is the tall sort and search bar. Compact is a one-line strip with the same controls that never changes height, so the rows under it never move.",
                 ),
@@ -274,7 +274,7 @@ define_settings! {
             write: |ps, ts| ts.autohide_toolbar = ps.autohide_toolbar,
             ui_meta: {
                 label: "Auto-hide Toolbar",
-                category: "Slot List",
+                category: "Lists",
                 subtitle: Some(
                     "Collapse the sort & search bar to a thin line until you hover it or use a sort/search shortcut",
                 ),
@@ -290,7 +290,7 @@ define_settings! {
             write: |ps, ts| ts.autohide_toolbar_height = ps.autohide_toolbar_height,
             ui_meta: {
                 label: "Toolbar Hidden Height",
-                category: "Slot List",
+                category: "Lists",
                 subtitle: Some("Height of the collapsed toolbar's hover strip"),
                 min: i64::from(AUTOHIDE_TOOLBAR_HEIGHT_MIN),
                 max: i64::from(AUTOHIDE_TOOLBAR_HEIGHT_MAX),
@@ -308,7 +308,7 @@ define_settings! {
             write: |ps, ts| ts.autohide_toolbar_grip = ps.autohide_toolbar_grip,
             ui_meta: {
                 label: "Toolbar Grip Indicator",
-                category: "Slot List",
+                category: "Lists",
                 subtitle: Some(
                     "Show a centered accent bar on the collapsed toolbar as a hover hint",
                 ),
@@ -326,7 +326,7 @@ define_settings! {
             write: |ps, ts| ts.autohide_collapsed_appearance = ps.autohide_collapsed_appearance,
             ui_meta: {
                 label: "Collapsed Appearance",
-                category: "Slot List",
+                category: "Lists",
                 subtitle: Some("What stays on screen while the bar is hidden"),
                 options: CollapsedAppearance::LABELS,
                 read_field: |d| d.autohide_collapsed_appearance.as_ref(),
@@ -343,7 +343,7 @@ define_settings! {
             write: |ps, ts| ts.scrollbar_visibility = ps.scrollbar_visibility,
             ui_meta: {
                 label: "Scrollbar",
-                category: "Slot List",
+                category: "Lists",
                 subtitle: Some(
                     "On hover: the handle fades in only while you scroll · \
                      Always: a permanent track keeps a column reserved on the right · \
@@ -362,11 +362,11 @@ define_settings! {
             write: |ps, ts| ts.queue_layout = ps.queue_layout,
             ui_meta: {
                 label: "Queue Layout",
-                category: "Slot List",
+                category: "Lists",
                 subtitle: Some(
-                    "Slots: rows that fill the height, one step at a time · \
-                     List: rows at your List Row Height that scroll freely · \
-                     Albums: the list, with each album's songs under a header",
+                    "List: rows that scroll freely · \
+                     Albums: the list, with each album's songs under a header · \
+                     Slots: rows that fill the height, one at a time",
                 ),
                 options: QueueLayout::LABELS,
                 read_field: |d| d.queue_layout.as_ref(),
@@ -381,7 +381,7 @@ define_settings! {
             write: |ps, ts| ts.list_row_height = ps.list_row_height,
             ui_meta: {
                 label: "List Row Height",
-                category: "Slot List",
+                category: "Lists",
                 subtitle: Some(
                     "One Line: short rows, the artist beside the title · \
                      Two Lines: tall rows, the artist under it",
@@ -399,7 +399,7 @@ define_settings! {
             write: |ps, ts| ts.list_spacing = ps.list_spacing,
             ui_meta: {
                 label: "List Spacing",
-                category: "Slot List",
+                category: "Lists",
                 subtitle: Some(
                     "Every list, the Queue's too · the letters stay · \
                      Tight: the most rows · Roomy: larger covers and more room",
@@ -450,7 +450,7 @@ define_settings! {
             read: |src, out| out.mini_player_show_artwork = src.mini_player_show_artwork,
             write: |ps, ts| ts.mini_player_show_artwork = ps.mini_player_show_artwork,
         },
-        // The Player Bar section shows ONE "Seekbar Style" row: this one in
+        // The Player section shows ONE "Seekbar Style" row: this one in
         // every strip mode except MiniPlayer, the mini player's below it there.
         // The app writes a pick of this row itself (`Nokkvi::pick_player_style`):
         // it can change the pane layout too, in the same save.
@@ -624,8 +624,8 @@ define_settings! {
             read: |src, out| out.slot_text_links = src.slot_text_links,
             write: |ps, ts| ts.slot_text_links = ps.slot_text_links,
             ui_meta: {
-                label: "Slot Text Links",
-                category: "Views",
+                label: "Clickable Text Links",
+                category: "Lists",
                 subtitle: Some(
                     "Make title and artist text clickable to navigate to albums and artists",
                 ),
@@ -1136,7 +1136,7 @@ mod tests {
             nav_layout: "Top".into(),
             nav_display_mode: "Text Only".into(),
             track_info_display: "Off".into(),
-            slot_row_height: "Default".into(),
+            slot_row_height: "Medium".into(),
             horizontal_volume: false,
             autohide_toolbar: false,
             autohide_toolbar_height: 6,

@@ -7,8 +7,9 @@
 //! squeezed, wrapped or cut in half. A plain `Row` can't do that, because it
 //! hands each child whatever width is left and draws it regardless.
 //!
-//! A one-line queue row ends in its artist instead, which may be cut:
-//! [`FitRow::rest`] takes the room the title leaves.
+//! A one-line row ends in its artist instead, which may be cut:
+//! [`FitRow::rest`] takes the room the title leaves, and a title too long to
+//! leave it any ends early for it ([`FitRow::lead_least`]).
 
 use iced::{
     Event, Length, Rectangle, Size, Vector,
@@ -41,6 +42,8 @@ struct Rest {
     /// It outstays the children that show while they fit
     /// ([`FitRow::rest_first`]).
     first: bool,
+    /// What the lead may be cut to for it ([`FitRow::lead_least`]).
+    lead_least: Option<f32>,
 }
 
 impl<W> FitRow<W> {
@@ -78,7 +81,18 @@ impl<W> FitRow<W> {
             least,
             gap,
             first: false,
+            lead_least: None,
         });
+        self
+    }
+
+    /// Let a lead that leaves the [`Self::rest`] no room end early for it, in
+    /// its own ellipsis, but never under `least` px: there the rest goes. Of a
+    /// lead with pushed children showing after it nothing is cut.
+    pub(crate) fn lead_least(mut self, least: Option<f32>) -> Self {
+        if let Some(rest) = &mut self.rest {
+            rest.lead_least = least;
+        }
         self
     }
 
@@ -134,6 +148,50 @@ impl Rest {
     fn room(self, used: f32, available: f32) -> Option<(f32, bool)> {
         let room = available - used - self.gap;
         (room > 0.0).then_some((room, room >= self.least))
+    }
+}
+
+impl<W> FitRow<W> {
+    /// Lay the lead out short enough for `rest`, the last child, and that in
+    /// the room this leaves: where each child then goes, the pushed ones
+    /// nowhere. `None`, and nothing changed that shows, where the lead would
+    /// have to go under its own least. `kept` is what the kept child takes of
+    /// `max`, its gap with it.
+    fn lead_cut_for<Message, Theme, Renderer>(
+        &mut self,
+        rest: Rest,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        max: Size,
+        kept: f32,
+    ) -> Option<Vec<Option<f32>>>
+    where
+        W: Widget<Message, Theme, Renderer>,
+        Renderer: iced::advanced::Renderer,
+    {
+        let lead_least = rest.lead_least?;
+        let last = self.children.len() - 1;
+        let mut width_in = |child: usize, width: f32| {
+            let limits = layout::Limits::new(Size::ZERO, Size::new(width, max.height));
+            let tree = &mut tree.children[child];
+            self.children[child].layout(tree, renderer, &limits);
+            tree.size.width
+        };
+        let least = width_in(last, MEASURE_WIDTH).min(rest.least);
+        let room = max.width - kept - rest.gap - least;
+        if room < lead_least {
+            return None;
+        }
+        let lead = width_in(0, room);
+        // With what the lead's ellipsis left of its own room.
+        width_in(last, max.width - lead - kept - rest.gap);
+        let mut places = vec![None; self.children.len()];
+        places[0] = Some(0.0);
+        if self.keeps_second {
+            places[1] = Some(lead + self.spacing);
+        }
+        places[last] = Some(lead + kept + rest.gap);
+        Some(places)
     }
 }
 
@@ -212,15 +270,23 @@ where
                 .zip(&widths)
                 .filter_map(|(place, width)| place.map(|x| x + width))
                 .fold(0.0, f32::max);
-            let (child, tree) = (&mut self.children[measured], &mut tree.children[measured]);
+            let (child, last) = (&mut self.children[measured], &mut tree.children[measured]);
             places.push(rest.room(used, max.width).and_then(|(room, may_cut)| {
                 // One layout either way: at the room it may be cut to, or at
                 // its own width to see whether it fits whole.
                 let width = if may_cut { room } else { MEASURE_WIDTH };
                 let limits = layout::Limits::new(Size::ZERO, Size::new(width, max.height));
-                child.layout(tree, renderer, &limits);
-                (tree.size.width <= room + 0.5).then_some(used + rest.gap)
+                child.layout(last, renderer, &limits);
+                (last.size.width <= room + 0.5).then_some(used + rest.gap)
             }));
+            let hidden = |place: &Option<f32>| place.is_none();
+            if places[1 + usize::from(self.keeps_second)..]
+                .iter()
+                .all(hidden)
+                && let Some(cut) = self.lead_cut_for(rest, tree, renderer, limits.max, kept)
+            {
+                places = cut;
+            }
         }
         let height = tree
             .children
@@ -389,6 +455,7 @@ mod tests {
             least: 56.0,
             gap: 6.0,
             first: false,
+            lead_least: None,
         };
         assert_eq!(rest.room(100.0, 200.0), Some((94.0, true)));
         assert_eq!(rest.room(138.0, 200.0), Some((56.0, true)));
@@ -425,6 +492,92 @@ mod tests {
                 "{rest} after {lead}"
             );
         }
+    }
+
+    /// A lead too long to leave the rest any room ends early for it, by no
+    /// more than the rest's least room or its own width; a row too narrow for
+    /// both keeps the lead whole, and one that shows both as it is, or a tag
+    /// after the lead, is left alone.
+    #[tokio::test]
+    async fn a_long_lead_ends_early_for_the_rest() {
+        use iced::{Length, Size, Widget as _, widget::Space};
+        let renderer = crate::test_helpers::software_renderer().await;
+        for (lead, tag, rest, width, laid) in [
+            // Both show: nothing is cut that was not before.
+            (60.0, 200.0, 400.0, 150.0, [60.0, 0.0, 71.0]),
+            (100.0, 200.0, 25.0, 150.0, [100.0, 0.0, 25.0]),
+            // The lead gives the least there has to be, and no more.
+            (100.0, 200.0, 400.0, 150.0, [75.0, 0.0, 56.0]),
+            (400.0, 200.0, 400.0, 150.0, [75.0, 0.0, 56.0]),
+            (400.0, 200.0, 25.0, 150.0, [106.0, 0.0, 25.0]),
+            // A tag that would fit in the rest's room does not take it.
+            (400.0, 30.0, 400.0, 150.0, [75.0, 0.0, 56.0]),
+            (80.0, 30.0, 400.0, 150.0, [80.0, 30.0, 0.0]),
+            // Under the lead's own least the rest goes.
+            (400.0, 200.0, 400.0, 145.0, [70.0, 0.0, 56.0]),
+            (400.0, 200.0, 400.0, 144.0, [128.0, 0.0, 0.0]),
+        ] {
+            let cell = |width: f32| Space::new().width(Length::Fixed(width)).height(10.0);
+            let mut row: iced::Element<'_, ()> = super::FitRow::new(cell(lead))
+                .keep(cell(10.0))
+                .push(cell(tag))
+                .rest(cell(rest), 56.0, 3.0)
+                .lead_least(Some(70.0))
+                .spacing(6.0)
+                .boxed();
+            let tree = crate::test_helpers::mount(&renderer, &mut row, Size::new(width, 20.0));
+            let widths = [0, 2, 3].map(|child: usize| tree.children[child].size.width);
+            assert_eq!(widths, laid, "{lead}, {tag}, {rest} in {width}");
+            let mark = &tree.children[1];
+            assert_eq!(
+                (mark.translation.x, mark.size.width),
+                (widths[0] + 6.0, 10.0)
+            );
+            if widths[2] > 0.0 {
+                let after = widths[0] + 16.0 + 3.0;
+                assert_eq!(tree.children[3].translation.x, after);
+            }
+        }
+    }
+
+    /// ... and every row that showed its rest without that is laid out as it
+    /// was, to the pixel.
+    #[tokio::test]
+    async fn a_row_that_shows_its_rest_is_not_touched() {
+        use iced::{Length, Size, Widget as _, widget::Space};
+        let renderer = crate::test_helpers::software_renderer().await;
+        let laid = |lead: f32, tag: f32, rest: f32, width: f32, least: Option<f32>| {
+            let cell = |width: f32| Space::new().width(Length::Fixed(width)).height(10.0);
+            let mut row: iced::Element<'_, ()> = super::FitRow::new(cell(lead))
+                .push(cell(tag))
+                .rest(cell(rest), 56.0, 9.0)
+                .lead_least(least)
+                .spacing(6.0)
+                .boxed();
+            let tree = crate::test_helpers::mount(&renderer, &mut row, Size::new(width, 20.0));
+            let children = tree.children.iter();
+            children
+                .map(|child| (child.translation.x, child.size.width))
+                .collect::<Vec<_>>()
+        };
+        let (mut same, mut cut) = (0, 0);
+        for width in (60..400).step_by(7) {
+            for lead in (20..420).step_by(9) {
+                for (tag, rest) in [(30, 20), (30, 90), (500, 20), (500, 90), (500, 600)] {
+                    let [width, lead, tag, rest] = [width, lead, tag, rest].map(|px| px as f32);
+                    let before = laid(lead, tag, rest, width, None);
+                    let after = laid(lead, tag, rest, width, Some(100.0));
+                    if before[2].1 > 0.0 || before[1].1 > 0.0 {
+                        assert_eq!(before, after, "{lead}, {tag}, {rest} in {width}");
+                        same += 1;
+                    } else if before != after {
+                        assert!(after[0].1 >= 100.0 && after[2].1 >= rest.min(56.0));
+                        cut += 1;
+                    }
+                }
+            }
+        }
+        assert!(same > 1000 && cut > 1000, "{same} the same, {cut} cut");
     }
 
     /// A rest that comes first keeps its least room, or its own width where

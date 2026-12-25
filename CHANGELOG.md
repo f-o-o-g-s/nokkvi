@@ -24,7 +24,8 @@ All notable changes to this project will be documented in this file.
 - Every visualizer can now play inside the Now Playing card: with one on, right-click the card and pick Now Playing Card under Visualizer Placement.
 - Draw Over the Card's Cover puts Bars and Lines over a tall card's cover, or behind its cover and controls; Card Visualizer Height sizes them.
 - A Now Playing card pane as wide as the window spreads into three columns: the song, the controls, then the mode keys and volume.
-- A card pane with room shows the song's codec, bitrate and bit-perfect badge, and clicking the song's name runs your Click Action.
+- A card pane with room shows the song's codec, bitrate and bit-perfect badge.
+- Clicking the song's name on the Now Playing card runs your Click Action, as on the strip.
 - Gallery, a new built-in layout in Edit Layout, puts the list over the Now Playing card, beside a cover as tall as the window.
 - The Now Playing card can be your player everywhere: right-click the player and pick Card under Player Style. Pick Bar there to go back.
 - With the card as your player, Theater Mode shows it too, larger on a big screen; Up and Down set the volume there.
@@ -43,15 +44,18 @@ All notable changes to this project will be documented in this file.
 - Shift+Up/Down moves every selected song together, in the queue and the playlist editor.
 - Songs you drag together stay selected where you drop them, in the queue and the playlist editor.
 - Ctrl+D in the playlist editor removes the selected songs from the playlist you are editing.
-- New installs start with the Now Playing card, the Gallery layout, the Albums queue, fewer columns and wider, 3D visualizer bars; your setup stays.
+- New installs start with every view as a list, the Now Playing card, the Gallery layout and wider, 3D visualizer bars; your setup stays.
+- In Settings, Slot List is now Lists, Row Density's Default is Medium (your choice stays) and Slot Text Links is Clickable Text Links.
+- The Player Bar section is now Player, its Player Bar Style is Player Style, and the style called Standard is Bar.
 - A few results in the Settings search now sit at the top, instead of spread out over the page.
 - The window opens at 1280x760 instead of 1024x768, on desktops that let it pick its size.
 
 ### Fixed
 
-- On some light themes, or with a grey cover, the Now Playing card's seek bar hardly showed the played part; it now stands out.
+- On some themes, or with a grey cover, the Now Playing card's seek bar hardly showed the played part; it now stands out.
 - On a light theme, the Frosted Now Playing card's seek bar and volume show how far along they are over any cover.
 - With Over the Cover on, the player no longer vanishes where no cover on screen has room for it; it stays docked.
+- With a Player Bar pane along the top of a layout, messages show again, at the window's bottom; they were out of sight.
 - With Consume on, Auto-Follow no longer misses the next song now and then.
 - With Consume on, Next on the last song takes it out of the list; it stayed there and played as "Not Playing".
 - After removing every song from the queue by hand, Play starts what you queue next instead of the removed song.
