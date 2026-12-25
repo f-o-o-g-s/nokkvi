@@ -5537,6 +5537,7 @@ fn region(app: &crate::Nokkvi, kind: PanelKind) -> iced::Rectangle {
 
 #[test]
 fn a_fixed_side_keeps_its_pixels_whatever_the_windows_size() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with_layout(View::Albums, "row(300px, queue, main)");
     for width in [1600.0, 1200.0, 2400.0] {
         let _ = app.handle_window_resized(width, 900.0);
@@ -5557,6 +5558,7 @@ fn a_fixed_side_keeps_its_pixels_whatever_the_windows_size() {
 
 #[test]
 fn a_fixed_side_gives_way_to_the_panes_minimums() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with_layout(View::Albums, "row(900px, queue, main)");
     // 700 px of window: the main pane keeps its 160 px, the queue the rest.
     let _ = app.handle_window_resized(700.0, 900.0);
@@ -5571,6 +5573,7 @@ fn a_fixed_side_gives_way_to_the_panes_minimums() {
 
 #[test]
 fn keep_size_fixes_a_pane_at_the_size_it_has_and_lets_it_go_again() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with_layout(View::Albums, "row(25, queue, main)");
     let _ = app.handle_window_resized(1600.0, 900.0);
     let queue = pane(&app, QUEUE);
@@ -5631,6 +5634,7 @@ fn keep_size_on_the_second_pane_fixes_that_side() {
 
 #[test]
 fn dragging_the_gap_of_a_fixed_side_sets_its_new_size() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
     let mut app = app_with_layout(View::Albums, "row(300px, queue, main)");
     let _ = app.handle_window_resized(1600.0, 900.0);
     let split = *app.layout.grid.layout().splits().next().expect("one split");
