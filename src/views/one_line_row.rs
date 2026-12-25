@@ -26,8 +26,13 @@ use crate::widgets::{
     text_measure::{TextFace, text_width},
 };
 
-/// The title's room below which columns step aside for it.
-const TITLE_ROOM: f32 = 150.0;
+/// The title's room below which columns step aside for it, in its own letters:
+/// 150 px at Compact.
+const TITLE_LEAST_EM: f32 = 150.0 / 13.0;
+
+/// The same for the column the queue is sorted by, which stays longer: 100 px
+/// at Compact.
+const TITLE_LEAST_BESIDE_SORTED_EM: f32 = 100.0 / 13.0;
 
 /// The least room an artist is cut to, in its own letters: 56 px at Compact.
 const ARTIST_LEAST_EM: f32 = 5.1;
@@ -109,6 +114,17 @@ impl OneLineSizes {
         height - if cards { 10.0 } else { 6.0 }
     }
 
+    /// The room a title in letters of `size` has before a column steps aside
+    /// for it.
+    pub(crate) fn title_least(size: f32) -> f32 {
+        (size * TITLE_LEAST_EM).round()
+    }
+
+    /// The room it has before even the column the queue is sorted by does.
+    fn title_least_beside_sorted(size: f32) -> f32 {
+        (size * TITLE_LEAST_BESIDE_SORTED_EM).round()
+    }
+
     /// The least room an artist in letters of `size` is cut to; a shorter one
     /// shows whole in less.
     pub(crate) fn artist_least(size: f32) -> f32 {
@@ -126,6 +142,16 @@ enum Yielding {
 }
 
 impl Yielding {
+    #[cfg(test)]
+    fn name(self) -> &'static str {
+        match self {
+            Self::Plays => "plays",
+            Self::Genre => "genre",
+            Self::Album => "album",
+            Self::Stars => "stars",
+        }
+    }
+
     /// The first to go first.
     const ORDER: [Self; 4] = [Self::Plays, Self::Genre, Self::Album, Self::Stars];
 
@@ -164,9 +190,10 @@ pub(crate) struct OneLineColumns {
 
 impl OneLineColumns {
     /// The columns of a row `width` px wide, of those `ticked`. While the title
-    /// has less than [`TITLE_ROOM`], they step aside one by one: plays, genre,
-    /// album, stars, the one the queue is sorted by last. In a sliver the index
-    /// and the cover follow; the time and the heart never go.
+    /// has less than [`OneLineSizes::title_least`], they step aside one by one:
+    /// plays, genre, album, stars. The one the queue is sorted by goes last, and
+    /// stays with less room for the title. In a sliver the index and the cover
+    /// follow; the time and the heart never go.
     pub(crate) fn of(
         width: f32,
         sizes: &OneLineSizes,
@@ -204,7 +231,12 @@ impl OneLineColumns {
             .into_iter()
             .filter(|column| Some(*column) != sorted);
         for column in others.chain(sorted) {
-            if columns.title_room(width) >= TITLE_ROOM {
+            let least = if Some(column) == sorted {
+                OneLineSizes::title_least_beside_sorted(sizes.title)
+            } else {
+                OneLineSizes::title_least(sizes.title)
+            };
+            if columns.title_room(width) >= least {
                 break;
             }
             *match column {
@@ -538,7 +570,13 @@ mod tests {
                     if width >= 240.0 {
                         assert!(columns.title_room(width) >= 40.0, "{at}");
                     }
-                    if columns.title_room(width) < TITLE_ROOM {
+                    let sorted = sort.and_then(Yielding::sorted_by).map(Yielding::name);
+                    let room = columns.title_room(width);
+                    if room < OneLineSizes::title_least(sizes.title) {
+                        let left = shown(&columns);
+                        assert!(left.iter().all(|name| Some(*name) == sorted), "{at}");
+                    }
+                    if room < OneLineSizes::title_least_beside_sorted(sizes.title) {
                         assert!(shown(&columns).is_empty(), "{at}");
                     }
                     if columns.title_room(width) >= OneLineSizes::artist_least(sizes.artist)
@@ -549,6 +587,53 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// What a list is sorted by is what its owner is reading: it stays while
+    /// the title has 100 px at Compact, where the others go under 150.
+    #[test]
+    fn the_sorted_column_stays_in_a_narrow_list() {
+        let sizes = compact();
+        let ticks = QueueColumnVisibility::default();
+        for (sort, name) in [
+            (QueueSortMode::MostPlayed, "plays"),
+            (QueueSortMode::Rating, "stars"),
+        ] {
+            let sorted = OneLineColumns::of(330.0, &sizes, &ticks, Some(sort));
+            assert_eq!(shown(&sorted), [name]);
+            assert!(sorted.title_room(330.0) >= 100.0, "{sort:?}");
+        }
+        let unsorted = OneLineColumns::of(330.0, &sizes, &ticks, None);
+        assert!(unsorted.title_room(330.0) >= 150.0);
+        // Down to its own limit, and no further.
+        let sort = Some(QueueSortMode::MostPlayed);
+        let narrowest = (200..600)
+            .map(|width| width as f32)
+            .find(|width| !shown(&OneLineColumns::of(*width, &sizes, &ticks, sort)).is_empty());
+        let narrowest = narrowest.expect("a width that shows the plays");
+        let columns = OneLineColumns::of(narrowest, &sizes, &ticks, sort);
+        assert!((100.0..101.0).contains(&columns.title_room(narrowest)));
+    }
+
+    /// The title keeps the same number of letters at every density, not the
+    /// same number of pixels.
+    #[test]
+    fn the_titles_limits_grow_with_its_letters() {
+        assert_eq!(OneLineSizes::title_least(compact().title), 150.0);
+        assert_eq!(
+            OneLineSizes::title_least_beside_sorted(compact().title),
+            100.0
+        );
+        for sizes in every_size() {
+            let letters = OneLineSizes::title_least(sizes.title) / sizes.title;
+            assert!((letters - 150.0 / 13.0).abs() < 0.05, "{sizes:?}");
+        }
+        // The owner's Comfortable list: the stars make room there, and stay at
+        // Compact.
+        let ticks = QueueColumnVisibility::default();
+        let at = |sizes: &OneLineSizes| shown(&OneLineColumns::of(516.0, sizes, &ticks, None));
+        assert_eq!(at(&compact()), ["stars"]);
+        assert!(at(&every_size()[8]).is_empty());
     }
 
     /// An unticked column never shows, but for the two a sort brings in.
