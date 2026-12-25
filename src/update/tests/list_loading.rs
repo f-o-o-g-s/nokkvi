@@ -10,13 +10,15 @@ use nokkvi_data::{
     types::{
         paged_buffer::PageSlot,
         player_settings::{ListRowHeight, ListSpacing},
+        trawl::TrawlSeed,
     },
 };
 
 use crate::{
     Nokkvi, View,
     app_message::{
-        GenresLoaderMessage, HotkeyMessage, Message, SlotListMessage, SongsLoaderMessage,
+        GenresLoaderMessage, HotkeyMessage, InstantMixMessage, Message, MixOutcome, MixRequest,
+        SlotListMessage, SongsLoaderMessage,
     },
     state::{CrossPaneDragState, PendingExpand},
     test_helpers::*,
@@ -25,7 +27,7 @@ use crate::{
         list_loading::{RowsAsk, missing_rows},
         list_target::ListTarget,
     },
-    views::{AlbumsMessage, SongsMessage},
+    views::{AlbumsMessage, QueueMessage, SongsMessage},
     widgets::{
         HoveredSlot,
         SlotListPageMessage::{self, NavigateDown, ScrollListBy, ScrollListTo, SetOffset},
@@ -275,6 +277,83 @@ fn enter_on_a_missing_row_plays_that_row() {
     lands(&mut app, 0, 2 * PAGE);
     assert!(!app.active_playback.is_radio());
     assert_eq!(app.songs_page.common.slot_list.cursor(), 900);
+}
+
+fn mix_request() -> MixRequest {
+    let seed = TrawlSeed::from_album("al1", "Blue Train", "Coltrane");
+    MixRequest::from_seeds(vec![seed]).expect("one seed")
+}
+
+/// Enter waits for its row, and meanwhile the user plays something else in
+/// another pane. The row came, the Enter ran and took that queue away. A star
+/// given to the same row still waits.
+#[test]
+fn something_played_since_ends_the_wait_of_an_enter() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let enter = SlotListPageMessage::ActivateCenter(false);
+    let play = |app: &mut Nokkvi, what| match what {
+        "an album" => app.update(Message::Albums(AlbumsMessage::SlotList(enter.clone()))),
+        "a queued song" => app.update(Message::Queue(QueueMessage::SlotList(enter.clone()))),
+        "a station" => {
+            seed_radio_playback(app);
+            let station = app.active_playback.radio_station().expect("one").clone();
+            app.start_station(station, "play station")
+        }
+        _ => app.start_instant_mix(mix_request()),
+    };
+    for what in ["an album", "a queued song", "a station", "a mix"] {
+        let mut app = songs_list(TOTAL);
+        app.library.albums.set_first_page(albums_indexed(10), 10);
+        app.library.queue_songs = make_queue_songs_with_art(10).into();
+        send(&mut app, SetOffset(900, NONE));
+        send(&mut app, enter.clone());
+        let _ = app.update(Message::Hotkey(HotkeyMessage::InstantMix));
+        let _ = app.update(Message::Hotkey(HotkeyMessage::ToggleStar));
+        let _ = play(&mut app, what);
+        let since = app.playback.play_attempt.current();
+        let toasts = app.toast.toasts.len();
+        lands(&mut app, 0, PAGE);
+        assert_eq!(app.playback.play_attempt.current(), since, "after {what}");
+        assert_eq!(app.toast.toasts.len(), toasts + 1, "no star after {what}");
+    }
+}
+
+/// From the split view's library Enter adds to the queue: a song played there
+/// takes nothing from it.
+#[test]
+fn an_enter_that_adds_waits_on_through_a_play() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_beside_a_queue();
+    send(&mut app, SetOffset(900, NONE));
+    send(&mut app, SlotListPageMessage::ActivateCenter(false));
+    let enter = QueueMessage::SlotList(SlotListPageMessage::ActivateCenter(false));
+    let _ = app.update(Message::Queue(enter));
+    assert!(app.list_loading.awaited.is_some());
+}
+
+/// A mix is built for seconds. One that is done while an Enter pressed since
+/// waits for its row is outrun by it, as by one that did not have to wait.
+#[test]
+fn a_waiting_enter_outruns_the_mix_asked_for_before_it() {
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = songs_list(TOTAL);
+    seed_radio_playback(&mut app);
+    let ticket = app.mix_ticket(&mix_request());
+    let _ = app.start_instant_mix(mix_request());
+    send(&mut app, SetOffset(900, NONE));
+    send(&mut app, SlotListPageMessage::ActivateCenter(false));
+    let mix = MixOutcome::Songs {
+        lead: None,
+        songs: songs(0, 0..3).into_iter().map(Into::into).collect(),
+    };
+    let done = InstantMixMessage::Resolved {
+        ticket,
+        outcome: mix,
+    };
+    let _ = app.update(Message::InstantMix(done));
+    assert!(app.active_playback.is_radio(), "the mix plays");
+    lands(&mut app, 0, PAGE);
+    assert!(!app.active_playback.is_radio(), "the row does not");
 }
 
 #[test]

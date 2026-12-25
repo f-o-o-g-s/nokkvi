@@ -248,6 +248,7 @@ impl Nokkvi {
         // Every call is a new play attempt: a failure of an older one must
         // not hand radio mode back over it.
         self.playback.play_attempt.bump();
+        self.forget_waiting_plays();
         // A play the user started wins over a resume waiting for an Autoplay
         // batch.
         self.forget_autoplay_resume();

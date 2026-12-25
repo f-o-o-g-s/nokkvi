@@ -1979,6 +1979,7 @@ impl Nokkvi {
         station: nokkvi_data::types::radio_station::RadioStation,
         label: &'static str,
     ) -> Task<Message> {
+        self.forget_waiting_plays();
         let stream_url = station.stream_url.clone();
         self.active_playback =
             crate::state::ActivePlayback::Radio(crate::state::RadioPlaybackState {

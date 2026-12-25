@@ -204,6 +204,8 @@ impl Nokkvi {
             ticket.like, ticket.keeps_playing, ticket.resume
         );
         self.harbour.instant_mix_building = true;
+        // A play that waits for its row was wanted before this one.
+        self.forget_waiting_plays();
         self.toast.push(Toast {
             key: Some(BUILDING_TOAST_KEY.to_string()),
             ..Toast::new(
@@ -268,9 +270,11 @@ impl Nokkvi {
     }
 
     /// Whether the mix asked for with `ticket` is still what the user
-    /// wants: no play was started and no other station tuned in since.
+    /// wants: no play was started, not even one that waits for its row, and no
+    /// other station tuned in since.
     pub(crate) fn mix_still_wanted(&self, ticket: &MixTicket) -> bool {
         self.playback.play_attempt.accepts(ticket.play_attempt)
+            && !self.a_play_waits()
             && self.mix_station() == ticket.station
     }
 

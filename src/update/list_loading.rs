@@ -381,6 +381,39 @@ impl Nokkvi {
         }
     }
 
+    /// Whether `message`, done to a row of `view`, plays something else in place
+    /// of what plays.
+    fn takes_the_playback(&self, view: View, message: &Message) -> bool {
+        match message {
+            Message::Songs(SongsMessage::SlotList(SlotListPageMessage::ActivateCenter(_)))
+            | Message::Albums(AlbumsMessage::SlotList(SlotListPageMessage::ActivateCenter(_)))
+            | Message::Artists(ArtistsMessage::SlotList(SlotListPageMessage::ActivateCenter(_))) => {
+                !self.library_play_adds_to_queue(view)
+            }
+            Message::Hotkey(HotkeyMessage::InstantMix) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether a play waits for its row.
+    pub(crate) fn a_play_waits(&self) -> bool {
+        (self.list_loading.awaited.as_ref()).is_some_and(|waits| {
+            (waits.acts.iter()).any(|act| self.takes_the_playback(waits.view, &act.message))
+        })
+    }
+
+    /// The user plays something else: a play that still waits for its row would
+    /// take that away again. A star, a tick or an add waits on.
+    pub(crate) fn forget_waiting_plays(&mut self) {
+        // A play that waited is not among them while it runs
+        // (`settle_awaited_rows`).
+        if let Some(mut waits) = self.list_loading.awaited.take() {
+            let view = waits.view;
+            (waits.acts).retain(|act| !self.takes_the_playback(view, &act.message));
+            self.list_loading.awaited = Some(waits).filter(|waits| !waits.acts.is_empty());
+        }
+    }
+
     /// Run what waited for rows that are here now, in the order it was done,
     /// or forget it all: the cursor moved on, the view was left, or another
     /// list took this one's place.
