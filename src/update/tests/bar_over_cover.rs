@@ -293,6 +293,59 @@ fn a_cover_pane_narrower_than_the_bar_keeps_it_docked_with_its_handle() {
     assert!(app.chrome_movable(Chrome::PlayerBar));
 }
 
+/// The room the bar asks of a cover is one number, 560 px of its own to lay
+/// out in, in every layout: Gallery's square, a square under a Navigation pane
+/// with the bar docked on it, and a plain pane take it from the same width on.
+#[test]
+fn every_layout_lifts_the_bar_from_the_same_cover_width() {
+    use nokkvi_data::types::player_settings::OverCoverStyle;
+
+    let _guard = BarGuard::take();
+    crate::theme::set_nav_layout(nokkvi_data::types::player_settings::NavLayout::Top);
+    for (spec, cover, windows, high) in [
+        (
+            "row(-square, over(main, nav), browsing-art, line)",
+            PanelKind::Artwork,
+            // The square is as wide as the window is high.
+            (520..640).map(|high| (1700, high)).collect::<Vec<_>>(),
+            true,
+        ),
+        (
+            "row(37.1, col(-square, navigation, under(now-playing, player-bar), line), main, line)",
+            PanelKind::NowPlaying,
+            (1300..1700).step_by(2).map(|wide| (wide, 1000)).collect(),
+            false,
+        ),
+        (
+            NOW_PLAYING_BESIDE,
+            PanelKind::NowPlaying,
+            (1200..1600).step_by(2).map(|wide| (wide, 1000)).collect(),
+            false,
+        ),
+    ] {
+        let mut app = styled_app(View::Queue, spec, true, OverCoverStyle::Bar);
+        let mut lifted_at = Vec::new();
+        for (wide, tall) in windows {
+            let _ = app.handle_window_resized(wide as f32, tall as f32);
+            settle(&mut app);
+            if app.bar_is_lifted() {
+                let pane = app.layout.pane_of(cover).expect("a cover");
+                lifted_at.push(app.pane_body_rect(pane).width);
+            } else {
+                assert!(
+                    lifted_at.is_empty(),
+                    "{spec}: docked again at {wide} x {tall}"
+                );
+            }
+        }
+        let first = lifted_at.first().copied().expect("lifted at last");
+        assert!(
+            (LIFTED_BAR_MIN_WIDTH..LIFTED_BAR_MIN_WIDTH + 2.0).contains(&first),
+            "{spec} (by its height: {high}) lifts from {first} px"
+        );
+    }
+}
+
 #[test]
 fn a_layout_without_a_cover_pane_keeps_the_bar_docked_with_its_handle() {
     let _guard = BarGuard::take();
@@ -2123,6 +2176,35 @@ pub(super) mod auto_hide {
                 !app.lifted_bar_target(moved + HIDE_DELAY + EPS),
                 "{style:?}"
             );
+        }
+    }
+
+    /// A window resized until a cover has room for the player has it there in
+    /// the same frame: it was on its dock a moment ago, and slid in from under
+    /// the cover's edge it was missing for two or three frames (tester T4).
+    #[test]
+    fn a_resize_that_makes_room_shows_the_player_at_once() {
+        use crate::state::TransientChrome;
+
+        let _guard = BarGuard::take();
+        for style in [OverCoverStyle::Card, OverCoverStyle::Bar] {
+            for auto_hide in [true, false] {
+                let mut app = styled_app(View::Albums, NOW_PLAYING_BESIDE, true, style);
+                app.settings.player_bar_over_cover_auto_hide = auto_hide;
+                app.window.focused = true;
+                for _ in 0..2 {
+                    let _ = app.handle_window_resized(500.0, 700.0);
+                    settle(&mut app);
+                    assert!(!app.bar_is_lifted(), "{style:?}: no room");
+                    let _ = app.handle_window_resized(1600.0, 900.0);
+                    assert!(app.bar_is_lifted(), "{style:?}");
+                    let now = Instant::now();
+                    assert!(app.lifted_bar.offset(now).abs() < 1e-6, "{style:?}");
+                    settle(&mut app);
+                    assert!(app.lifted_bar.chrome.is_shown());
+                    assert!(app.lifted_bar_target(now), "{style:?}: it is held a while");
+                }
+            }
         }
     }
 

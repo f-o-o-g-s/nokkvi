@@ -827,12 +827,27 @@ impl Nokkvi {
         } else {
             // Docked, nothing steers the motion, so it rests hidden: the next
             // lift slides in, even one left up (Auto-Hide off) when it docked.
+            // One the window's size makes is up at once
+            // (`show_a_player_the_window_lifted`).
             self.lifted_bar.chrome = crate::state::ChromeMotion::Hidden {
                 since: Instant::now(),
                 from: 1.0,
             };
         }
         true
+    }
+
+    /// The window's size took the player from its dock (`was`) to a cover, as
+    /// it grew or by the layout a size rule brought up: it is there at once,
+    /// held as every lift is. It was in view a moment ago, and slid in from
+    /// under the cover's edge it was missing for two or three frames.
+    pub(crate) fn show_a_player_the_window_lifted(&mut self, was: PlayerDock) {
+        if was != PlayerDock::Lifted && self.layout.player_dock == PlayerDock::Lifted {
+            self.lifted_bar.chrome = crate::state::ChromeMotion::Shown {
+                since: Instant::now(),
+                from: 0.0,
+            };
+        }
     }
 
     /// The card's two menus close once no card is drawn, on a cover, in its

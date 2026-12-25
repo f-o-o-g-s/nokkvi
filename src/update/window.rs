@@ -31,7 +31,9 @@ impl Nokkvi {
         // which its hosts are read through (a cover pane kept at its width
         // read as too small for the lifted card, and brought it up).
         self.fit_panes();
+        let dock = self.layout.player_dock;
         self.sync_pane_hosts();
+        self.show_a_player_the_window_lifted(dock);
         // Anchored overlays (context menus, checkbox dropdowns) point at
         // pixel positions captured pre-resize; close them so they don't end
         // up in the wrong spot.
