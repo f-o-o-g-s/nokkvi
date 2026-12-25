@@ -9,9 +9,12 @@ use iced::{
     Rectangle, Size,
     widget::pane_grid::{self, Axis, Configuration, Node, Pane},
 };
-use nokkvi_data::types::pane_layout::{
-    Chrome, ChromeDocks, FixedSide, PaneLayout, PaneNode, PaneView, PanelKind, PanelLayers,
-    SplitAxis,
+use nokkvi_data::types::{
+    pane_layout::{
+        Chrome, ChromeDocks, FixedSide, PaneLayout, PaneNode, PaneView, PanelKind, PanelLayers,
+        SplitAxis,
+    },
+    player_settings::PlayerStyle,
 };
 
 use crate::{View, views::BrowsingView};
@@ -343,9 +346,11 @@ pub(crate) struct LayoutState {
     /// change is the edge that loads for the new subject. Not part of the
     /// layout.
     pub art_subject: Option<ArtSubject>,
-    /// Whether the panes held a Now Playing Card at the last settle: Settings
-    /// lists its Card Surface while they do.
-    pub held_card: bool,
+    /// What the player was when this app last told the theme
+    /// (`theme::player_bar_style`, `Nokkvi::sync_player_style`), and whether a
+    /// pane held it: Settings lists the rows of the style it is.
+    pub player_style: PlayerStyle,
+    pub player_in_pane: bool,
     /// Whether this app last told the bars that a pane draws the metadata
     /// strip (`theme::strip_in_pane`, `Nokkvi::sync_strip_host`). Not part
     /// of the layout: it is what was said, kept across a layout taken back.
@@ -430,7 +435,8 @@ impl Default for LayoutState {
             saved_spec: String::new(),
             superseded: None,
             art_subject: None,
-            held_card: false,
+            player_style: PlayerStyle::Bar,
+            player_in_pane: false,
             strip_drawn: false,
             seek_drawn: false,
             player_dock: crate::theme::PlayerDock::Bar,

@@ -26,10 +26,7 @@ use crate::{
     state::PlaylistEditorState,
     test_helpers::*,
     theme::{self, PlayerDock, PlayerFace},
-    update::{
-        bar_over_cover::{BarPlace, CardSite},
-        layout::ChromePlace,
-    },
+    update::{bar_over_cover::CardSite, layout::ChromePlace},
     widgets::{
         cover_card::{DOCK_BAND, PANE_MARGIN, PANE_MIN_CARD, SHORT_CARD, SHORT_DOCK_BAND},
         player_bar::{player_bar_height, player_bar_reserve},
@@ -271,18 +268,22 @@ fn theater_and_the_login_screen_never_dock_the_card() {
 
 /// Over the Cover with one view filling the window: the Queue lifts the card
 /// onto its cover, as the setting says, though the layout has a card pane.
-/// Every other view, and Settings, docks it.
+/// Every other view, and Settings, docks it, and so does a Queue in a window
+/// with no room for its cover: the card is never out of sight.
 #[test]
 fn over_the_cover_lifts_the_card_off_a_queue_that_fills_the_window() {
     let _guard = Look::shipped();
-    let spec = "row(33, col(-24px, main, now-playing-card), row(50, songs, albums))";
+    let spec = "col(-24px, songs, now-playing-card)";
     for style in [OverCoverStyle::Card, OverCoverStyle::Bar] {
-        let mut app = styled_app(View::Queue, spec, true, style);
+        let mut app = styled_app(View::Songs, spec, true, style);
         assert!(matches!(app.card_site(), Some(CardSite::Pane(_))));
-        sized(&mut app, 500.0, 900.0);
+        app.layout.main_zoomed = true;
+        go(&mut app, View::Queue);
         assert!(!app.layout_active(), "one view fills the window");
         assert_eq!(app.layout.player_dock, PlayerDock::Lifted, "{style:?}");
-        assert_ne!(app.bar_place(), BarPlace::Docked, "{style:?}");
+        assert!(matches!(app.card_site(), Some(CardSite::Cover(_))));
+        sized(&mut app, 500.0, 900.0);
+        assert_docked(&app, &format!("{style:?} on a Queue with no cover"));
         go(&mut app, View::Settings);
         assert_docked(&app, &format!("{style:?} in Settings"));
         go(&mut app, View::Genres);
@@ -303,7 +304,8 @@ fn a_card_on_any_dock_is_measured_the_same_from_everywhere() {
         (ChromeDock::Pane(PanelKind::Main, ChromeEdge::Bottom), true),
         (ChromeDock::Pane(PanelKind::Lyrics, ChromeEdge::Top), false),
     ] {
-        let mut app = at_home(View::Albums, COVERED);
+        let mut app = at_home(View::Albums, "row(60, main, lyrics)");
+        app.settings.player_bar_card = true;
         app.layout.chrome.player_bar = dock;
         for height in [420.0, 560.0, 700.0, 1000.0] {
             go(&mut app, View::Albums);

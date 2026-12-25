@@ -126,8 +126,9 @@ pub struct InterfaceSettingsData {
     pub mini_player_show_artwork: bool,
     /// Seek bar style label for the normal bar (Classic / Line / Capsule / Cells / Waveform).
     pub seekbar_style: Cow<'static, str>,
-    /// Player Bar Style label (Standard / Mini Player).
-    pub player_bar_style: Cow<'static, str>,
+    /// Player Style label (Card / Bar / Mini Player): what the player is now,
+    /// so what a pane of the layout holds comes before the pick.
+    pub player_style: Cow<'static, str>,
     /// Seek bar style label for the mini player.
     pub mini_player_seekbar_style: Cow<'static, str>,
     pub slot_text_links: bool,
@@ -159,9 +160,9 @@ pub struct InterfaceSettingsData {
     pub player_bar_card_keys: Cow<'static, str>,
     /// Over the Cover's Auto-Hide toggle.
     pub player_bar_over_cover_auto_hide: bool,
-    /// The pane layout holds a Now Playing Card pane, which draws on the Card
-    /// Surface with Over the Cover off too. No setting: which rows show.
-    pub layout_holds_card: bool,
+    /// A pane of the layout holds the player, so a pick of the Player Style
+    /// changes that pane. No setting: which rows show, and their words.
+    pub player_in_pane: bool,
     /// Lock Pane Sizes toggle.
     pub lock_pane_sizes: bool,
     /// One Strip toggle.
@@ -238,7 +239,7 @@ impl InterfaceSettingsData {
             mini_player_show_modes: live.mini_player_show_modes,
             mini_player_show_artwork: live.mini_player_show_artwork,
             seekbar_style: live.seekbar_style.as_label().into(),
-            player_bar_style: live.player_bar_style.as_label().into(),
+            player_style: live.player_style().as_label().into(),
             mini_player_seekbar_style: live.mini_player_seekbar_style.as_label().into(),
             slot_text_links: live.slot_text_links,
             number_keys_follow_tab_order: live.number_keys_follow_tab_order,
@@ -255,7 +256,7 @@ impl InterfaceSettingsData {
             player_bar_card_keys: live.player_bar_card_keys.as_label().into(),
             player_bar_over_cover_auto_hide: live.player_bar_over_cover_auto_hide,
             // The app's panes know; the settings hold only a layout's text.
-            layout_holds_card: false,
+            player_in_pane: false,
             lock_pane_sizes: live.lock_pane_sizes,
             nav_one_strip: live.nav_one_strip,
             nav_view_button: live.nav_view_button,
@@ -313,7 +314,7 @@ impl Default for InterfaceSettingsData {
             mini_player_show_modes: true,
             mini_player_show_artwork: true,
             seekbar_style: Cow::Borrowed("test-default"),
-            player_bar_style: Cow::Borrowed("test-default"),
+            player_style: Cow::Borrowed("Bar"),
             mini_player_seekbar_style: Cow::Borrowed("test-default"),
             slot_text_links: false,
             number_keys_follow_tab_order: false,
@@ -329,7 +330,7 @@ impl Default for InterfaceSettingsData {
             player_bar_card_rating: true,
             player_bar_card_keys: Cow::Borrowed("test-default"),
             player_bar_over_cover_auto_hide: true,
-            layout_holds_card: false,
+            player_in_pane: false,
             lock_pane_sizes: false,
             nav_one_strip: true,
             nav_view_button: false,

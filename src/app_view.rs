@@ -9,6 +9,7 @@ use iced::{
 use nokkvi_data::types::{
     library_lists::LibraryList,
     pane_layout::{Chrome, ChromeEdge, SideEdge},
+    player_settings::PlayerStyle,
     song::SongCover,
 };
 
@@ -702,20 +703,36 @@ impl Nokkvi {
     ///
     /// A list too narrow for a docked Now Playing card leaves it the whole
     /// content column.
+    pub(crate) fn lowered_player_bar_width(&self) -> Option<f32> {
+        let least = match crate::theme::player_dock() {
+            PlayerDock::Card | PlayerDock::ShortCard => {
+                crate::update::bar_over_cover::CARD_BAND_MIN_WIDTH
+            }
+            PlayerDock::Bar | PlayerDock::Lifted => 0.0,
+        };
+        // A bar the layout moved off its edge leaves no band beside the
+        // artwork column for the other to dock in.
+        if !self.chrome_is_home(Chrome::PlayerBar) {
+            return None;
+        }
+        self.lowered_list_width().filter(|list| *list >= least)
+    }
+
+    /// The slot list's width beside a lowered artwork column with the player
+    /// at home or lifted off its dock. It never asks which: what lifts the
+    /// player asks it (`bar_over_cover::queue_artwork_rect`).
     ///
     /// Applies when the view renders a Horizontal artwork column, resolved
     /// from the same config the view builds (raw `window.height`); never in
     /// split-view. `ViewPage::uses_horizontal_artwork_column` names the views
     /// that build one.
-    pub(crate) fn lowered_player_bar_width(&self) -> Option<f32> {
+    pub(crate) fn lowered_list_width(&self) -> Option<f32> {
         use crate::widgets::base_slot_list_layout::{
             ArtworkOrientation, BaseSlotListLayoutConfig, horizontal_artwork_side_width,
             resolve_artwork_layout,
         };
-        // A bar the layout moved off its edge leaves no band beside the
-        // artwork column for the other to dock in.
         if self.layout_active()
-            || !self.chrome_at_home()
+            || !self.chrome_is_home(Chrome::NavBar)
             || self.split_view_active()
             || !self
                 .view_page(self.current_view)
@@ -740,14 +757,7 @@ impl Nokkvi {
         // The column runs from the window's top edge to its bottom edge; the
         // top chrome and the player bar dock over the list beside it.
         let side = horizontal_artwork_side_width(&layout, pane_width, self.window.height);
-        let list = (pane_width - side).max(0.0);
-        let least = match crate::theme::player_dock() {
-            PlayerDock::Card | PlayerDock::ShortCard => {
-                crate::update::bar_over_cover::CARD_BAND_MIN_WIDTH
-            }
-            PlayerDock::Bar | PlayerDock::Lifted => 0.0,
-        };
-        (list >= least).then_some(list)
+        Some((pane_width - side).max(0.0))
     }
 
     /// This frame's [`ArtworkBleed`], which `home_view` threads into the
@@ -1587,8 +1597,8 @@ impl Nokkvi {
     }
 
     /// The player bar under its right-click menu: the settings that shape
-    /// the bar (`pane_setting_menu(PanelKind::PlayerBar)`: the seek bar's
-    /// style, the mode buttons it shows, Reset to Defaults), a second door
+    /// the bar (`pane_setting_menu(PanelKind::PlayerBar)`: the Player Style,
+    /// the seek bar's style, the mode buttons it shows, Reset to Defaults), a second door
     /// to its Settings section like a pane's menu. A menu inside the bar
     /// keeps its own right press (the metadata strip's song menu).
     fn player_bar_with_menu<'a>(&'a self, bar: Element<'a, Message>) -> Element<'a, Message> {
@@ -1616,8 +1626,9 @@ impl Nokkvi {
     }
 
     /// The Now Playing card in a pane of its own, or docked in the bar's
-    /// place, under that pane's menu (the card's surface and its seek bar's
-    /// style). It is the player bar there, so it opens under the bar's id.
+    /// place, under that pane's menu (the Player Style, the card's surface and
+    /// its seek bar's style). It is the player there, so it opens under the
+    /// bar's id.
     fn card_pane_with_menu<'a>(&'a self, card: Element<'a, Message>) -> Element<'a, Message> {
         use nokkvi_data::types::pane_layout::PanelKind;
         self.chrome_with_settings_menu(
@@ -3251,8 +3262,10 @@ impl Nokkvi {
             bar_over_cover_row: self
                 .queue_column_lists_bar_over_cover()
                 .then_some(self.settings.player_bar_over_cover),
+            // A player that is the card comes up as one, whatever is stored.
             bar_over_cover_style: (self.queue_column_lists_bar_over_cover()
-                && self.settings.player_bar_over_cover)
+                && self.settings.player_bar_over_cover
+                && self.player_style() != PlayerStyle::Card)
                 .then(|| self.settings.player_bar_over_cover_style.as_label()),
             bar_over_cover_auto_hide: (self.queue_column_lists_bar_over_cover()
                 && self.settings.player_bar_over_cover)

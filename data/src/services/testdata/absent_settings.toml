@@ -143,6 +143,7 @@ mini_player_show_volume = true
 mini_player_show_modes = true
 mini_player_show_artwork = true
 seekbar_style = "classic"
+player_bar_card = false
 player_bar_style = "standard"
 mini_player_seekbar_style = "capsule"
 font_family = ""

@@ -45,7 +45,8 @@ pub(crate) fn apply_settings_look(settings: &LivePlayerSettings) {
     super::set_mini_player_show_volume(settings.mini_player_show_volume);
     super::set_mini_player_show_modes(settings.mini_player_show_modes);
     super::set_mini_player_show_artwork(settings.mini_player_show_artwork);
-    super::set_player_bar_style(settings.player_bar_style);
+    // The player's style is the app's to say (`Nokkvi::sync_player_style`): a
+    // pane of the layout that holds the player comes before the pick.
     super::set_seekbar_style(settings.seekbar_style);
     super::set_mini_player_seekbar_style(settings.mini_player_seekbar_style);
 

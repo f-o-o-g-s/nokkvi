@@ -3392,6 +3392,7 @@ impl Nokkvi {
         // Every look flag the settings hold (rounded corners, nav, strip,
         // artwork column, fonts, ...), the one writer the launch uses too.
         crate::theme::apply_settings_look(&settings);
+        self.sync_player_style();
 
         // Vertical artwork modes (and Auto's portrait fallback) stack the
         // artwork above the slot list, shrinking the available height and

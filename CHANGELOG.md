@@ -27,6 +27,8 @@ All notable changes to this project will be documented in this file.
 - A card pane with room shows the song's codec, bitrate and bit-perfect badge, and clicking the song's name runs your Click Action.
 - Gallery, a new built-in layout in Edit Layout, puts the list over the Now Playing card, beside a cover as tall as the window.
 
+- The Now Playing card can be your player everywhere: right-click the player and pick Card under Player Style. Pick Bar there to go back.
+
 ### Changed
 
 - The app menu's button is now the nokkvi longship instead of three lines, and Harbour's icon is a house.
@@ -35,18 +37,20 @@ All notable changes to this project will be documented in this file.
 - Tabs shown as icons in the sidebar, a Navigation pane or a top bar without One Strip now name themselves when pointed at.
 - Sorting the queue by Album now puts each album's songs in disc and track order.
 - With a Now Playing Card pane in your layout, Settings and other full-window views keep the card along the bottom instead of the player bar.
+- With the Mini Player and a Now Playing Card pane, the card's seek bar follows Seekbar Style instead of the Mini Player's own.
 - In a low window the card is half as tall, with its controls on one line, so the page above it keeps its room.
 - With Rounded Corners on Player Only, the Now Playing card is square with round controls; Card Corners on Round brings the old look back.
 - Shift+Up/Down moves every selected song together, in the queue and the playlist editor.
 - Songs you drag together stay selected where you drop them, in the queue and the playlist editor.
 - Ctrl+D in the playlist editor removes the selected songs from the playlist you are editing.
-- New installs start with the Gallery layout, the Albums queue, fewer columns and wider, 3D visualizer bars; your own setup stays as it is.
+- New installs start with the Now Playing card, the Gallery layout, the Albums queue, fewer columns and wider, 3D visualizer bars; your setup stays.
 - The window opens at 1280x760 instead of 1024x768, on desktops that let it pick its size.
 
 ### Fixed
 
 - On some light themes, or with a grey cover, the Now Playing card's seek bar hardly showed the played part; it now stands out.
 - On a light theme, the Frosted Now Playing card's seek bar and volume show how far along they are over any cover.
+- With Over the Cover on, the player no longer vanishes in a Queue without a cover beside it; it stays docked.
 - With Consume on, Auto-Follow no longer misses the next song now and then.
 - With Consume on, Next on the last song takes it out of the list; it stayed there and played as "Not Playing".
 - After removing every song from the queue by hand, Play starts what you queue next instead of the removed song.

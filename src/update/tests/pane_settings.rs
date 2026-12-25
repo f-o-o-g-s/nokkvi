@@ -6,7 +6,7 @@ use nokkvi_data::types::{
     pane_layout::{PaneView, PanelKind, PlayingLayer},
     player_settings::{
         ArtworkCover, CoverPaneFit, LyricsAlignment, LyricsBackdropBlur, LyricsOtherLines,
-        LyricsWordHighlight, StripSeparator, VisualizationMode,
+        LyricsWordHighlight, PlayerStyle, StripSeparator, VisualizationMode,
     },
 };
 
@@ -396,7 +396,7 @@ fn over_the_cover(lyrics: Option<bool>, visualizer: Option<bool>) -> Vec<String>
 /// with Over the Cover on (off by default): its row follows the layers.
 fn np_over_the_cover(lyrics: Option<bool>, visualizer: Option<bool>) -> Vec<String> {
     let mut rows = over_the_cover(lyrics, visualizer);
-    rows.push("[ ] Player Bar".to_string());
+    rows.push("[ ] Player".to_string());
     rows
 }
 
@@ -1215,43 +1215,20 @@ fn the_extend_cover_edges_row_writes_the_setting_and_the_reset_restores_it() {
     leave_the_shipped_settings(&mut app);
 }
 
-/// A Mini Player bar's menu lists its own seek bar style. Its reset puts
-/// the bar back to Standard, whose menu lists the Standard bar's seek bar
-/// style, so the reset puts that back too, or the menu would show it off
-/// its default.
+/// A reset puts back what the player's menu lists and keeps the player: the
+/// Mini Player's own seek bar goes to its default, and it stays the Mini
+/// Player, with the bar's seek bar as it was.
 #[test]
-fn the_player_bars_reset_from_the_mini_player_restores_the_standard_seek_bar() {
+fn the_players_reset_keeps_its_style() {
     use PaneSettingValue::Choice;
     let _theme = ThemeGuard::take();
     let (mut app, runtime, _path) = app_with_backend();
     let _entered = runtime.enter();
     start_from_the_defaults(&mut app);
-    let default = |setting| {
-        crate::Nokkvi::pane_setting_default(setting)
-            .unwrap_or_else(|| panic!("{setting:?} has a default"))
-    };
-    let other = |setting| {
-        let Choice(now) = default(setting) else {
-            panic!("{setting:?} is a choice");
-        };
-        let other = crate::Nokkvi::pane_setting_choices(setting)
-            .iter()
-            .copied()
-            .find(|choice| *choice != now)
-            .unwrap_or_else(|| panic!("{setting:?} has another choice"));
-        Choice(other)
-    };
-    // Off its default under the Standard bar, then the Mini Player.
-    set(
-        &mut app,
-        PaneSetting::SeekbarStyle,
-        other(PaneSetting::SeekbarStyle),
-    );
-    set(
-        &mut app,
-        PaneSetting::BarStyle,
-        other(PaneSetting::BarStyle),
-    );
+    set(&mut app, PaneSetting::SeekbarStyle, Choice("Line"));
+    set(&mut app, PaneSetting::BarStyle, Choice("Mini Player"));
+    assert_eq!(app.player_style(), PlayerStyle::MiniPlayer);
+    set(&mut app, PaneSetting::MiniSeekbarStyle, Choice("Scope"));
     assert!(
         !app.pane_menu_settings(PanelKind::PlayerBar)
             .contains(&PaneSetting::SeekbarStyle),
@@ -1261,12 +1238,15 @@ fn the_player_bars_reset_from_the_mini_player_restores_the_standard_seek_bar() {
     reset(&mut app, PanelKind::PlayerBar);
     assert_eq!(
         app.pane_setting_now(PaneSetting::BarStyle),
-        default(PaneSetting::BarStyle)
+        Choice("Mini Player")
+    );
+    assert_eq!(
+        Some(app.pane_setting_now(PaneSetting::MiniSeekbarStyle)),
+        crate::Nokkvi::pane_setting_default(PaneSetting::MiniSeekbarStyle)
     );
     assert_eq!(
         app.pane_setting_now(PaneSetting::SeekbarStyle),
-        default(PaneSetting::SeekbarStyle),
-        "the Standard bar's seek bar, back on its menu, is back at its default"
+        Choice("Line")
     );
     drive(&runtime);
     leave_the_shipped_settings(&mut app);
@@ -1420,10 +1400,10 @@ fn the_player_bars_menu_lists_its_style_and_its_mode_buttons() {
     assert_eq!(
         shown,
         menu(&[
-            &text(&["# Player Bar Style", "[x] Standard", "[ ] Mini Player"]),
+            &text(&["# Player Style", "[ ] Card", "[x] Bar", "[ ] Mini Player"]),
             // Where the bar lives, beside what it looks like, in the
             // cover menus' words.
-            &text(&["---", "# Over the Cover", "[ ] Player Bar"]),
+            &text(&["---", "# Over the Cover", "[ ] Player"]),
             &text(&["---", "# Seekbar Style"]),
             &choices(SeekbarStyle::LABELS, "Line"),
             &text(&[
@@ -1479,7 +1459,8 @@ fn the_mini_players_menu_lists_its_visible_controls_and_its_own_style() {
     crate::theme::set_mini_player_show_artwork(false);
     crate::theme::set_mini_player_show_volume(true);
     crate::theme::set_mini_player_show_modes(true);
-    let app = test_app();
+    let mut app = test_app();
+    app.settings.pick_player_style(PlayerStyle::MiniPlayer);
     let shown = lines(&crate::widgets::context_menu::join_panel_groups(
         app.pane_setting_menu(PanelKind::PlayerBar),
     ));
@@ -1490,14 +1471,15 @@ fn the_mini_players_menu_lists_its_visible_controls_and_its_own_style() {
     crate::theme::set_mini_player_show_modes(saved.4);
 
     assert_eq!(
-        shown[..12],
+        shown[..13],
         text(&[
-            "# Player Bar Style",
-            "[ ] Standard",
+            "# Player Style",
+            "[ ] Card",
+            "[ ] Bar",
             "[x] Mini Player",
             "---",
             "# Over the Cover",
-            "[ ] Player Bar",
+            "[ ] Player",
             "---",
             "# Visible Controls",
             "[ ] Artwork",
@@ -1506,7 +1488,7 @@ fn the_mini_players_menu_lists_its_visible_controls_and_its_own_style() {
             "---",
         ])[..]
     );
-    assert_eq!(shown[12], "# Seekbar Style");
+    assert_eq!(shown[13], "# Seekbar Style");
     assert!(shown.contains(&"[x] Cells".to_string()));
     assert_eq!(shown.last().map(String::as_str), Some(RESET));
 }
@@ -1937,6 +1919,8 @@ fn the_card_menus_reset_restores_what_it_lists_and_only_that() {
     let (mut app, runtime, path) = app_with_backend();
     let _entered = runtime.enter();
     start_from_the_defaults(&mut app);
+    // A bar that comes up as the card: its menu has the Over the Cover Style.
+    set(&mut app, PaneSetting::BarStyle, Choice("Bar"));
 
     const CARD: [PaneSetting; 9] = [
         PaneSetting::BarOverCover,

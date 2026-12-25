@@ -120,12 +120,11 @@ const fn panel_about(kind: PanelKind) -> &'static str {
         PanelKind::Visualizer => "The visualizer alone, filling the pane",
         PanelKind::Lyrics => "The playing song's lyrics alone",
         PanelKind::TrackInfo => "The playing song's title, artist, album and details",
-        PanelKind::MetadataStrip => "The one-line metadata strip, in place of a bar's",
-        PanelKind::SeekBar => "The seek bar, in place of the player bar's",
-        PanelKind::PlayerBar => "The player bar, in place of the docked one",
+        PanelKind::MetadataStrip => "The one-line metadata strip in a pane",
+        PanelKind::SeekBar => "The seek bar in a pane. A card keeps its own",
+        PanelKind::PlayerBar => "The player as a bar, in place of the docked one",
         PanelKind::NowPlayingCard => {
-            "The song, the seek bar, the transport and the volume as one card, in place of the \
-             docked player bar"
+            "The player as a card with the song on it, in place of the docked one"
         }
         PanelKind::Navigation => "The navigation tabs, in place of the docked bar",
         PanelKind::Empty => "Nothing yet",
@@ -1411,7 +1410,7 @@ impl Nokkvi {
         let carried = self.layout.carrying == Some(Carried::Bar(chrome));
         let moved = self.layout.chrome.of(chrome) != ChromeDock::Default;
         column![
-            chrome_handle(chrome, carried, moved, self.chrome_handle_actions(chrome)),
+            chrome_handle(chrome, carried, moved, Self::chrome_handle_actions(chrome)),
             bar
         ]
         .boxed()
@@ -1419,25 +1418,24 @@ impl Nokkvi {
 
     /// What the handle over `chrome` offers beside the drag: the docked
     /// player bar splits into a pane of its own, with room beside it or
-    /// under it (while no pane holds the bar as its panel, whose title bar
-    /// then does that); the navigation hides.
-    fn chrome_handle_actions(&self, chrome: Chrome) -> Vec<HandleAction> {
+    /// under it (one that has a pane has no handle: `chrome_movable`); the
+    /// navigation hides.
+    fn chrome_handle_actions(chrome: Chrome) -> Vec<HandleAction> {
         match chrome {
-            Chrome::PlayerBar if self.layout.bar_panel().is_none() => vec![
+            Chrome::PlayerBar => vec![
                 HandleAction {
                     icon: "assets/icons/panel-right-open.svg",
                     quarter_turn: false,
-                    label: "Split right: the bar becomes a pane, with a new one beside it",
+                    label: "Split right: the player becomes a pane, with a new one beside it",
                     message: Message::Layout(LayoutMessage::SplitPlayerBar(SplitAxis::Row)),
                 },
                 HandleAction {
                     icon: "assets/icons/panel-right-open.svg",
                     quarter_turn: true,
-                    label: "Split down: the bar becomes a pane, with a new one under it",
+                    label: "Split down: the player becomes a pane, with a new one under it",
                     message: Message::Layout(LayoutMessage::SplitPlayerBar(SplitAxis::Column)),
                 },
             ],
-            Chrome::PlayerBar => Vec::new(),
             Chrome::NavBar => vec![HandleAction {
                 icon: "assets/icons/eye-off.svg",
                 quarter_turn: false,
@@ -1905,7 +1903,7 @@ fn player_bar_pane<'a>(bar: Option<Element<'a, Message>>, lifted: bool) -> Eleme
     let bar = bar.unwrap_or_else(|| {
         if lifted {
             container(
-                text("Over the Cover: the player bar leaves this pane")
+                text("Over the Cover: the player leaves this pane")
                     .size(12)
                     .font(theme::ui_font())
                     .color(theme::fg3()),

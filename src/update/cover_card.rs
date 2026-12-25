@@ -223,7 +223,7 @@ impl Nokkvi {
     /// Whether the lifted player bar is drawn as the Now Playing card.
     pub(crate) fn cover_card_style(&self) -> bool {
         self.settings.player_bar_over_cover
-            && self.settings.player_bar_over_cover_style == OverCoverStyle::Card
+            && self.effective_over_cover_style() == OverCoverStyle::Card
     }
 
     /// Whether the card is what the player bar is right now: lifted in the

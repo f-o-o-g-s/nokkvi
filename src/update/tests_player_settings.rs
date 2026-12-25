@@ -257,9 +257,9 @@ fn every_interface_field_is_applied_on_settings_load() {
 
     // `font_family` is a process-wide font other tests draw with, so both
     // loads carry the same value (it is also set on its own path,
-    // `SettingsAction::WriteFontFamily`). `layout_holds_card` is read off the
+    // `SettingsAction::WriteFontFamily`). `player_in_pane` is read off the
     // panes, not the settings.
-    const SAME_IN_BOTH: &[&str] = &["font_family", "layout_holds_card"];
+    const SAME_IN_BOTH: &[&str] = &["font_family", "player_in_pane"];
 
     // The shipped defaults, as a fresh install loads them.
     let shipped = nokkvi_data::services::settings_tables::shipped_live_settings();
@@ -268,6 +268,9 @@ fn every_interface_field_is_applied_on_settings_load() {
         nav_layout: NavLayout::Side,
         nav_display_mode: NavDisplayMode::IconsOnly,
         track_info_display: TrackInfoDisplay::TopBar,
+        player_bar_card: !shipped.player_bar_card,
+        // No pane says what the player is, so the two keys do.
+        pane_layout: "main".to_string(),
         player_bar_style: nokkvi_data::types::player_settings::PlayerBarStyle::MiniPlayer,
         slot_row_height: SlotRowHeight::Spacious,
         horizontal_volume: !shipped.horizontal_volume,
@@ -357,7 +360,7 @@ fn every_interface_field_is_applied_on_settings_load() {
         let stale: Vec<String> = built
             .into_iter()
             .zip(rows(live))
-            .filter(|((field, got), (_, want))| got != want && field != "layout_holds_card")
+            .filter(|((field, got), (_, want))| got != want && field != "player_in_pane")
             .map(|((field, _), _)| field)
             .collect();
         assert!(stale.is_empty(), "not applied on settings load: {stale:?}");
@@ -379,7 +382,7 @@ fn debug_fields(pretty: &str) -> Vec<(String, String)> {
 /// restored by hand.
 #[test]
 fn the_app_starts_from_the_shipped_settings() {
-    let app = test_app();
+    let app = crate::Nokkvi::default();
     let shipped = nokkvi_data::services::settings_tables::shipped_live_settings();
     assert_eq!(format!("{:?}", app.settings), format!("{shipped:?}"));
 }

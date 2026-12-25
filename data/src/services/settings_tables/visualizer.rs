@@ -268,7 +268,7 @@ define_settings! {
             ui_meta: {
                 label: "Placement",
                 category: "Bars",
-                subtitle: Some("Where the Bars visualizer is drawn\nbottom_band: a band above the player bar (every view)\nover_cover: on the now-playing cover art\nnow_playing_card: inside the Now Playing card, or on the cover art while no card is shown"),
+                subtitle: Some("Where the Bars visualizer is drawn\nbottom_band: a band above the player (every view)\nover_cover: on the now-playing cover art\nnow_playing_card: inside the Now Playing card, or on the cover art while no card is shown"),
                 options: VisualizerPlacement::all_wire_strs(),
                 read_field: |d| d.bars_placement.as_ref(),
             },
@@ -558,7 +558,7 @@ define_settings! {
             ui_meta: {
                 label: "Peak Fall Speed",
                 category: "Bars",
-                subtitle: Some("How fast peaks drop in fall/fall_accel modes. 1 = slow, 20 = fast. No effect in fade mode"),
+                subtitle: Some("How fast peaks drop in the falling modes. 1 = slow, 20 = fast. No effect in fade mode"),
                 min: 1,
                 max: 20,
                 step: 1, unit: "",
@@ -703,7 +703,7 @@ define_settings! {
             ui_meta: {
                 label: "Placement",
                 category: "Lines",
-                subtitle: Some("Where the Lines visualizer is drawn\nbottom_band: a band above the player bar (every view)\nover_cover: on the now-playing cover art\nnow_playing_card: inside the Now Playing card, or on the cover art while no card is shown"),
+                subtitle: Some("Where the Lines visualizer is drawn\nbottom_band: a band above the player (every view)\nover_cover: on the now-playing cover art\nnow_playing_card: inside the Now Playing card, or on the cover art while no card is shown"),
                 options: VisualizerPlacement::all_wire_strs(),
                 read_field: |d| d.lines_placement.as_ref(),
             },

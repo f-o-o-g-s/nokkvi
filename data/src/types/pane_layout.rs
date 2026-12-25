@@ -300,7 +300,7 @@ impl Chrome {
     /// The name the layout editor shows.
     pub const fn label(self) -> &'static str {
         match self {
-            Chrome::PlayerBar => "Player Bar",
+            Chrome::PlayerBar => "Player",
             Chrome::NavBar => "Navigation",
         }
     }
@@ -774,6 +774,52 @@ impl PaneNode {
         }
     }
 
+    /// Put `to` in the place of the panel `from`, behind a tab too. Returns
+    /// whether a pane held it.
+    fn swap_panel(&mut self, from: PanelKind, to: PanelKind) -> bool {
+        match self {
+            PaneNode::Leaf(leaf) => {
+                let held = *leaf == from;
+                if held {
+                    *leaf = to;
+                }
+                held
+            }
+            PaneNode::Tabs { panels, .. } => match panels.iter_mut().find(|kind| **kind == from) {
+                Some(kind) => {
+                    *kind = to;
+                    true
+                }
+                None => false,
+            },
+            PaneNode::Split { a, b, .. } => a.swap_panel(from, to) || b.swap_panel(from, to),
+        }
+    }
+
+    /// Give every side kept `was` pixels high that holds `kind` the height
+    /// `now`. Returns whether this node holds it.
+    fn follow_least_height(&mut self, kind: PanelKind, was: f32, now: f32) -> bool {
+        match self {
+            PaneNode::Leaf(leaf) => *leaf == kind,
+            PaneNode::Tabs { panels, .. } => panels.contains(&kind),
+            PaneNode::Split {
+                axis, fixed, a, b, ..
+            } => {
+                let first = a.follow_least_height(kind, was, now);
+                let held = first || b.follow_least_height(kind, was, now);
+                if held
+                    && *axis == SplitAxis::Column
+                    && let Some(side) = fixed
+                    && side.first == first
+                    && side.pixels().is_some_and(|px| (px - was).abs() < 1.0)
+                {
+                    *side = FixedSide::px(first, now).clamped();
+                }
+                held
+            }
+        }
+    }
+
     /// Put `to` into the pane whose own panel is `from` (a pane with tabs
     /// is left alone). Returns whether a pane took it.
     fn replace_pane(&mut self, from: PanelKind, to: PanelKind) -> bool {
@@ -1003,7 +1049,7 @@ impl fmt::Display for PlaceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             PlaceError::AlreadyShown => "That panel is already in the layout",
-            PlaceError::PlayerBarShown => "The player bar already has a pane in this layout",
+            PlaceError::PlayerBarShown => "The player already has a pane in this layout",
             PlaceError::LastUnpinnedView => "The main view needs one view left to show",
         })
     }
@@ -1224,10 +1270,40 @@ impl PaneLayout {
         self.sanitized()
     }
 
-    /// This layout with the player bar as a pane of its own, split in two
-    /// along `axis` (the bar first, an empty pane after it): what the
-    /// editor's split buttons on the docked bar do, so something can sit
-    /// beside the bar or under it without building its pane by hand.
+    /// This layout with the player's pane holding `player` (the bar or the
+    /// card) in the place of the other: the pane, its tab, its size and the
+    /// bars docked on it stay. The layout itself where no pane holds the
+    /// player.
+    #[must_use]
+    pub fn with_player(&self, player: PanelKind) -> Self {
+        let held = self.leaves().into_iter().find(|leaf| leaf.is_player_bar());
+        let Some(held) = held.filter(|held| *held != player && player.is_player_bar()) else {
+            return self.clone();
+        };
+        let mut swapped = self.clone();
+        swapped.root.swap_panel(held, player);
+        swapped.chrome.retarget(held, player);
+        swapped.sanitized()
+    }
+
+    /// This layout with the player's pane kept `now` pixels high where a split
+    /// keeps it `was`, the least the player that was there needed: a pane as
+    /// low as it goes stays so under another player. A size of the user's own
+    /// is left alone.
+    #[must_use]
+    pub fn with_player_height(&self, was: f32, now: f32) -> Self {
+        let mut resized = self.clone();
+        if let Some(player) = self.leaves().into_iter().find(|leaf| leaf.is_player_bar()) {
+            resized.root.follow_least_height(player, was, now);
+        }
+        resized
+    }
+
+    /// This layout with the player as a pane of its own, split in two
+    /// along `axis` (the player first, an empty pane after it): what the
+    /// editor's split buttons on the docked player do, so something can sit
+    /// beside it or under it without building its pane by hand. `player` is
+    /// the panel it is, the bar or the Now Playing card.
     ///
     /// The bar's pane takes the place of the dock: along the window edge the
     /// bar was docked on (the bottom one by default), or stacked on that
@@ -1237,11 +1313,17 @@ impl PaneLayout {
     /// between two panes. A layout that already holds the player bar as a
     /// panel ([`PanelKind::is_player_bar`]) is returned as it is.
     #[must_use]
-    pub fn with_player_bar_split(&self, axis: SplitAxis, bar_px: f32, gap_px: f32) -> Self {
+    pub fn with_player_bar_split(
+        &self,
+        player: PanelKind,
+        axis: SplitAxis,
+        bar_px: f32,
+        gap_px: f32,
+    ) -> Self {
         if self.leaves().iter().any(|leaf| leaf.is_player_bar()) {
             return self.clone();
         }
-        let bar = PaneNode::Leaf(PanelKind::PlayerBar);
+        let bar = PaneNode::Leaf(player);
         let empty = PaneNode::Leaf(PanelKind::Empty);
         // The bar and the pane the split adds, and the height the two take
         // from where the bar was docked.
@@ -2447,7 +2529,7 @@ mod tests {
         let split = |spec: &str, axis| {
             PaneLayout::parse(spec)
                 .unwrap()
-                .with_player_bar_split(axis, 72.0, 4.0)
+                .with_player_bar_split(PanelKind::PlayerBar, axis, 72.0, 4.0)
                 .to_spec()
         };
         // At home, along the window's bottom edge: a row under the panes,
@@ -3465,7 +3547,7 @@ mod tests {
             Ok(())
         );
         assert_eq!(
-            layout.with_player_bar_split(SplitAxis::Row, 56.0, 4.0),
+            layout.with_player_bar_split(PanelKind::PlayerBar, SplitAxis::Row, 56.0, 4.0),
             layout,
             "the bar has a pane already"
         );
@@ -3795,7 +3877,8 @@ mod tests {
         assert_eq!(turned.to_spec(), "row(50, queue, now-playing:cover)");
         assert!(turned.adopted_as(&with_main));
         // The player bar split off its dock keeps them too.
-        let split = with_main.with_player_bar_split(SplitAxis::Row, 72.0, 4.0);
+        let split =
+            with_main.with_player_bar_split(PanelKind::PlayerBar, SplitAxis::Row, 72.0, 4.0);
         assert!(split.to_spec().contains("now-playing:cover"));
         // Setting a panel that takes no layers changes nothing.
         let mut layers = PanelLayers::default();

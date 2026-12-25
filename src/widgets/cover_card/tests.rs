@@ -1646,7 +1646,7 @@ mod on_screen {
                 .map(|tree| format!("{:?}", shape(tree)));
             (tree.tag, below.collect())
         }
-        // The strip's Click Action adds a part, and other tests set it.
+        // The strip's Click Action adds a part; the mode keys and the seek bar read the theme.
         let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let bar = playing_bar();
         let grown = |room: CardRoom| {

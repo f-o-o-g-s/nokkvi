@@ -574,7 +574,7 @@ fn render_enum_pills<'a>(
     let chip_options: Vec<PillOption> = options
         .iter()
         .map(|&option| PillOption {
-            display: option.to_string(),
+            display: super::words::choice_words(option).into_owned(),
             key: option.to_string(),
             on: option == selected,
         })
@@ -1369,8 +1369,13 @@ pub(crate) fn render_detail_row<'a>(
 
     let mut label_col = column![label_row].spacing(2);
     if let Some(help) = item.subtitle.as_ref() {
+        let options: &[&str] = match &item.value {
+            SettingValue::Enum { options, .. } => options,
+            _ => &[],
+        };
+        let help = super::words::help_words(help, options);
         label_col = label_col.push(
-            text(help.to_string())
+            text(help.into_owned())
                 .size(help_size)
                 .color(theme::fg3())
                 .font(theme::ui_font())

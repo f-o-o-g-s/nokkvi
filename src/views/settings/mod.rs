@@ -37,6 +37,7 @@ mod sub_lists;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod view;
+mod words;
 
 use items::{ActivateKind, SettingValue, SettingsEntry};
 // Only named by the theme-picker handler tests; the render path reads
@@ -62,7 +63,7 @@ pub(crate) fn interface_and_playback_rows() -> Vec<items::SettingItem> {
     // its own Seekbar Style), after the rest: a key both hold is found in
     // the default rows first (the Over the Cover toggle's default stays off).
     let mini = items_interface::build_interface_items(&items_interface::InterfaceSettingsData {
-        player_bar_style: nokkvi_data::types::player_settings::PlayerBarStyle::MiniPlayer
+        player_style: nokkvi_data::types::player_settings::PlayerStyle::MiniPlayer
             .as_label()
             .into(),
         ..Default::default()
@@ -77,11 +78,19 @@ pub(crate) fn interface_and_playback_rows() -> Vec<items::SettingItem> {
                 .into(),
             ..Default::default()
         });
+    // The card's own rows, for a player that is the card.
+    let card = items_interface::build_interface_items(&items_interface::InterfaceSettingsData {
+        player_style: nokkvi_data::types::player_settings::PlayerStyle::Card
+            .as_label()
+            .into(),
+        ..Default::default()
+    });
     interface
         .into_iter()
         .chain(playback)
         .chain(mini)
         .chain(over_cover)
+        .chain(card)
         .filter_map(|entry| match entry {
             SettingsEntry::Item(item) => Some(item),
             SettingsEntry::Header { .. } => None,
@@ -1417,11 +1426,50 @@ impl SettingsPage {
             return;
         }
         self.active_category = new_tab;
+        self.drop_hotkey_capture();
         self.slot_list = SlotListView::new();
         self.editing_index = None;
         self.toggle_cursor = None;
         self.hex_input.clear();
         self.refresh_entries(data);
+    }
+
+    /// Stop waiting for a hotkey's new key: its row is out of sight, and the
+    /// next key pressed would be bound to it.
+    fn drop_hotkey_capture(&mut self) {
+        self.capturing_hotkey = None;
+        self.conflict_label = None;
+    }
+
+    /// Open the page on the row `key` of `tab`, as a pick of the tab and a
+    /// walk to the row would leave it. `false` with no such row.
+    pub(crate) fn show_row(
+        &mut self,
+        tab: SettingsTab,
+        key: &str,
+        data: &SettingsViewData,
+    ) -> bool {
+        self.sub_list = None;
+        self.font_sub_list = None;
+        self.theme_sub_list = None;
+        self.search_query.clear();
+        self.search_active = false;
+        self.editing_index = None;
+        self.toggle_cursor = None;
+        self.hex_input.clear();
+        self.drop_hotkey_capture();
+        let index = SettingsTab::ALL.iter().position(|one| *one == tab);
+        self.sidebar_set_index(index.unwrap_or_default(), data);
+        self.refresh_entries(data);
+        self.config_dirty = false;
+        let row = self
+            .cached_entries
+            .iter()
+            .position(|entry| matches!(entry, SettingsEntry::Item(item) if item.key == key));
+        self.slot_list
+            .set_offset(row.unwrap_or_default(), self.cached_entries.len().max(1));
+        self.focus = SettingsFocus::Detail;
+        row.is_some()
     }
 
     /// Route the two surviving reset sentinels to their confirmation dialogs.
