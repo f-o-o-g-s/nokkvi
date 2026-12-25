@@ -62,22 +62,25 @@ struct Tip {
 /// while the sound is resampled all the same. In the lit icon's ink, on the
 /// accent, with a ring of the accent that cuts it out of the icon beside it.
 fn fault_dot(key: Size, ink: Color, fill: Color) -> Element<'static, PlayerBarMessage> {
-    const RING: f32 = 1.5;
-    let dot = if key.height >= KEY_WIDTH { 5.0 } else { 4.0 };
-    let side = dot + 2.0 * RING;
+    // Tight in the corner of a small key, whose icon leaves no more room.
+    let (dot, ring, inset) = if key.height >= KEY_WIDTH {
+        (5.0, 1.5, 1.0)
+    } else {
+        (3.0, 1.0, 0.5)
+    };
+    let side = dot + 2.0 * ring;
     container(
         container(Space::new().width(side).height(side)).style(move |_: &Theme| container::Style {
             background: Some(ink.into()),
             border: Border {
                 radius: (side / 2.0).into(),
-                width: RING,
+                width: ring,
                 color: fill,
             },
             ..Default::default()
         }),
     )
-    // The ring runs over the key's edge, so the dot stands 2.5 px from it.
-    .padding(1.0)
+    .padding(inset)
     .width(Length::Fixed(key.width))
     .height(Length::Fixed(key.height))
     .align_x(Alignment::End)

@@ -2277,31 +2277,32 @@ fn the_played_part_shows_on_every_frost() {
     assert!(dark_text > 10, "{dark_text} palettes");
 }
 
-/// ... and on the plain light card, whose played part is the theme's accent:
-/// the unplayed track is the share of the text's colour that stands further
-/// from it, on every shipped light palette. (One fixed share lost it on some:
-/// 1.04:1 on Adwaita at 32 %.)
+/// ... and on the plain card, whose played part is the accent: with every
+/// shipped palette, and with the grey accent of a grey cover. The usual track
+/// stays wherever the accent stands off it.
 #[test]
-fn the_played_part_shows_on_every_light_card() {
-    let mut palettes = 0;
+fn the_played_part_shows_on_every_plain_card() {
+    let apart = |theme: &crate::theme_config::ResolvedTheme, played: Color| {
+        let share = ground::plain_track(played, theme.fg0, theme.bg1);
+        let track = Color {
+            a: share,
+            ..theme.fg0
+        };
+        let apart = theme::contrast_ratio(played, ground::drawn_on(theme.bg1, track));
+        (share, apart)
+    };
+    let mut usual_on_dark = 0;
     for (name, mode, theme) in crate::theme::tests::all_builtin_palettes() {
-        if cover_frost::ink_is_light(theme.fg0) {
-            continue;
+        let (share, by) = apart(&theme, theme.accent_bright);
+        assert!(by >= 1.35, "{name}/{mode}: {by:.2} at {share}");
+        usual_on_dark += usize::from(share == 0.38);
+        if (name.as_str(), mode) == ("svalbard", "dark") {
+            assert_eq!(share, 0.38, "the usual track");
+            let (_, by) = apart(&theme, Color::from_rgb8(132, 132, 132));
+            assert!(by >= 2.0, "a grey cover's accent: {by:.2}");
         }
-        palettes += 1;
-        let played = theme.accent_bright;
-        let share = ground::light_track(played, theme.fg0, theme.bg1);
-        let track = ground::drawn_on(
-            theme.bg1,
-            Color {
-                a: share,
-                ..theme.fg0
-            },
-        );
-        let apart = theme::contrast_ratio(played, track);
-        assert!(apart >= 1.35, "{name}/{mode}: {apart:.2} at {share}");
     }
-    assert!(palettes > 10, "{palettes} palettes");
+    assert!(usual_on_dark > 10, "{usual_on_dark} palettes");
 }
 
 /// A song's seek row counts down what is left; with nothing loaded it

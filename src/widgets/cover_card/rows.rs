@@ -143,9 +143,14 @@ fn song_lines(bar: &PlayerBarViewData, compact: bool) -> (String, String) {
 
 /// A menu trigger's icon in `color`, or in the accent pill's ink while its
 /// menu is open.
-fn menu_glyph(icon: &'static str, color: Color, open: bool) -> Element<'static, PlayerBarMessage> {
+fn menu_glyph(
+    icon: &'static str,
+    side: f32,
+    color: Color,
+    open: bool,
+) -> Element<'static, PlayerBarMessage> {
     let color = if open { theme::on_accent_fill() } else { color };
-    svg_icon(icon, SMALL_ICON, color).boxed()
+    svg_icon(icon, side, color).boxed()
 }
 
 /// A menu trigger's face: the glyph, on an accent pill while its menu is
@@ -204,6 +209,9 @@ pub(super) fn modes_menu(
     let bar = data.bar;
     let narrow = data.room.narrow();
     let open = bar.player_modes_open;
+    // At a small icon's size the dots are 1.5 px, faint among the keys and the
+    // skips of the wide card, which has the room for larger ones.
+    let dots = if data.room.wide() { 20.0 } else { SMALL_ICON };
     let trigger = PlayerModesMenu::new(
         card_mode_rows(bar, data.mode_keys, narrow),
         |open| PlayerBarMessage::SetOpenMenu(open.then_some(OpenMenu::PlayerModes)),
@@ -214,7 +222,7 @@ pub(super) fn modes_menu(
     .prefer_below(data.at_top);
     let button = menu_button(
         menu_face(
-            menu_glyph("assets/icons/ellipsis-vertical.svg", ink.small, open),
+            menu_glyph("assets/icons/ellipsis-vertical.svg", dots, ink.small, open),
             size,
             open,
         ),
@@ -238,7 +246,7 @@ pub(super) fn app_menu_button(
     let size = Size::new(SMALL_BUTTON, height);
     let open = bar.hamburger_open;
     let glyph = if bar.private_mode {
-        menu_glyph(PRIVATE_MODE_ICON, theme::accent(), open)
+        menu_glyph(PRIVATE_MODE_ICON, SMALL_ICON, theme::accent(), open)
     } else {
         app_logo::app_logo(app_logo::size_in(SMALL_BUTTON)).boxed()
     };
