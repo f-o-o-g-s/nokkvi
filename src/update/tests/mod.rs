@@ -55,6 +55,7 @@ mod library_lists;
 mod library_refresh;
 mod list_loading;
 mod list_target;
+mod list_texts;
 mod login_accounts;
 mod lyrics;
 mod menus;

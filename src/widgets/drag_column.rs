@@ -399,13 +399,21 @@ where
 
     fn operate(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         layout: Layout,
         viewport: &Rectangle,
-        _renderer: &Renderer,
+        renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
         operation.container(None, layout.bounds(), viewport);
+        operation.traverse(&mut |operation| {
+            self.children
+                .iter_mut()
+                .zip(layout.iter_mut(&mut tree.children))
+                .for_each(|(child, (layout, state))| {
+                    child.operate(state, layout, viewport, renderer, operation);
+                });
+        });
     }
 
     fn update(
@@ -688,7 +696,35 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::EdgeZone;
+    use super::{DragColumn, EdgeZone};
+    use crate::{test_helpers::software_renderer, views::header_row::shown::texts};
+
+    /// An operation reaches what a row says, its links and what is under its
+    /// menu among it, as it does in iced's own column.
+    #[tokio::test]
+    async fn an_operation_reaches_every_row() {
+        use iced::Widget as _;
+
+        use crate::widgets::{
+            context_menu::{LibraryContextEntry, wrap_library_row},
+            link_text::LinkText,
+        };
+        let renderer = software_renderer().await;
+        let menu = wrap_library_row(
+            crate::View::Albums,
+            0,
+            LinkText::new("two").size(12.0).boxed(),
+            vec![LibraryContextEntry::GetInfo],
+            None,
+            |_, _| (),
+            |_| (),
+        );
+        let rows = vec![iced::widget::text("one").boxed(), menu];
+        let column: DragColumn<'_, (), iced::Theme, iced::Renderer> = DragColumn::from_vec(rows);
+        let shown = texts(column.boxed(), 100.0, 100.0, &renderer);
+        let said: Vec<_> = shown.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(said, ["one", "two"]);
+    }
 
     // bounds: top = 100, height = 400 → bottom = 500, edge band = 48px.
     const TOP: f32 = 100.0;

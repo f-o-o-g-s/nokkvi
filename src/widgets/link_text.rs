@@ -113,6 +113,17 @@ impl<M: Clone + 'static> Widget<M, Theme, iced::Renderer> for LinkText<M> {
         });
     }
 
+    fn operate(
+        &mut self,
+        _tree: &mut Tree,
+        layout: Layout,
+        _viewport: &Rectangle,
+        _renderer: &iced::Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        operation.text(None, layout.bounds(), &mut self.content);
+    }
+
     fn update(
         &mut self,
         tree: &mut Tree,

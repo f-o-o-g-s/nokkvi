@@ -97,10 +97,6 @@ type Reorder<'a, Message> = (Box<dyn Fn(DragEvent) -> Message + 'a>, Option<usiz
     clippy::too_many_arguments,
     reason = "mirrors slot_list_view_with_scroll, its counterpart for the slots"
 )]
-#[expect(
-    dead_code,
-    reason = "the first library view with a list calls it; drop this line then"
-)]
 pub(crate) fn list_view<'a, T, Message: Clone + 'a>(
     sl: &SlotListView,
     view: &ListViewport,
@@ -384,6 +380,10 @@ fn missing_row<'a, Message: Clone + 'a>(
     primary_slot_button(row, ctx, true, on_list)
 }
 
+/// The letters of a line that names what comes under it: a disc, and in Artists
+/// a release type.
+pub(crate) const DISC_LINE_TEXT: f32 = 11.0;
+
 /// The line that opens a disc of an album.
 fn disc_line<'a, Message: 'a>(disc: u32) -> Element<'a, Message> {
     let rule = container(Space::new())
@@ -395,7 +395,7 @@ fn disc_line<'a, Message: 'a>(disc: u32) -> Element<'a, Message> {
         });
     container(
         row![
-            slot_list_text(format!("Disc {disc}"), 11.0, theme::fg4()),
+            slot_list_text(format!("Disc {disc}"), DISC_LINE_TEXT, theme::fg4()),
             rule
         ]
         .spacing(8)
