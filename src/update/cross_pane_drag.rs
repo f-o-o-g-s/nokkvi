@@ -138,7 +138,7 @@ impl Nokkvi {
             CrossPaneDragMessage::Moved(pos) => self.handle_cross_pane_drag_moved(pos),
             CrossPaneDragMessage::Released => {
                 self.lifted_bar_released();
-                self.card_hold.pressed = false;
+                self.docked_card_released();
                 self.handle_cross_pane_drag_released()
             }
             CrossPaneDragMessage::Cancel => {

@@ -682,8 +682,13 @@ impl Nokkvi {
     }
 
     /// Left and right insets of the toast strip, which rides just above the
-    /// player bar across its span (`bottom_chrome_span`).
+    /// player bar across its span (`bottom_chrome_span`). Under Theater Mode's
+    /// card it is as wide as the card, clear of the exit icon in the corner.
     pub(crate) fn toast_insets(&self) -> (f32, f32) {
+        if let Some(card) = self.theater_card() {
+            let card = card.rest();
+            return (card.x, (self.window.width - card.x - card.width).max(0.0));
+        }
         let span = self.bottom_chrome_span();
         (
             span.left,

@@ -220,6 +220,13 @@ fn a_toast_goes_under_the_card() {
     let app = tv();
     assert_eq!(card(&app).toast_reserve(0.0), 0.0);
     assert_eq!(card(&app).toast_reserve(1.0), 0.0);
+    // As wide as the card: across the window it cut the exit icon in half.
+    let (left, right) = app.toast_insets();
+    let rest = card(&app).rest();
+    assert!(close(left, rest.x), "{left}");
+    assert!(close(right, 1920.0 - rest.x - rest.width), "{right}");
+    let icon = card(&app).corner(0.0).expect("in the window");
+    assert!(1920.0 - right <= icon.x, "clear of the icon");
     // A window just high enough for a card, whose gap is the least one.
     let low = (100..400)
         .map(|height| theater(SHIPPED_LAYOUT, 700.0, height as f32))
@@ -287,6 +294,27 @@ fn a_drag_that_leaves_the_card_holds_it() {
     assert!(app.theater_chrome_target(later()), "held");
     let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Released));
     assert!(!app.theater_chrome_target(later()), "let go");
+}
+
+/// Let go after longer than the hide delay, it stays for a moment: what the
+/// drag set shows only once the button is up.
+#[test]
+fn a_long_drag_shows_what_it_set() {
+    let _guard = BarGuard::take();
+    let mut app = tv();
+    hover(&mut app, true);
+    let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Pressed));
+    hover(&mut app, false);
+    let long_ago = Instant::now() - HIDE_DELAY * 2;
+    app.theater.last_activity = Some(long_ago);
+    app.lifted_bar.activity_until = Some(long_ago);
+    let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Released));
+    assert!(app.theater_chrome_target(Instant::now()), "for a moment");
+    assert!(!app.theater_chrome_target(later()), "and no longer");
+    // A release that ends no press on the card brings none up.
+    app.lifted_bar.activity_until = Some(long_ago);
+    let _ = app.update(Message::CrossPaneDrag(CrossPaneDragMessage::Released));
+    assert!(!app.theater_chrome_target(Instant::now()));
 }
 
 /// An open menu of the card holds it; another window's focus lets all go.

@@ -143,6 +143,16 @@ impl Nokkvi {
                 .is_some_and(|until| now < until)
     }
 
+    /// The left button is up again. Theater Mode's card, held by a press that
+    /// began on it, stays for a moment however long that was: what a seek or
+    /// volume drag set shows only now.
+    pub(crate) fn docked_card_released(&mut self) {
+        let held = std::mem::take(&mut self.card_hold.pressed);
+        if held && self.theater_card().is_some() {
+            self.stamp_lifted_bar_activity();
+        }
+    }
+
     /// The wheel turned somewhere over Theater Mode. It keeps a card that is
     /// up where it is and brings none up: over the lyrics it scrolls them, and
     /// a card that slid in under the pointer would take the next notch for the
