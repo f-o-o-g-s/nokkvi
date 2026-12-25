@@ -33,7 +33,8 @@ use serde::{Deserialize, Serialize};
 pub struct ViewColumns {
     // -- Queue view column toggles --
     /// Whether the queue's stars rating column is visible (default: true).
-    /// Subject to a separate responsive width gate — see queue.rs.
+    /// Subject to a separate width gate: `song_list_pane.rs` for a two-line row,
+    /// `one_line_row.rs` for a one-line one.
     pub queue_show_stars: bool,
     /// Whether the queue's album column is visible (absent: true; new installs: false).
     pub queue_show_album: bool,

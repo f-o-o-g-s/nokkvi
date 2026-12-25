@@ -1,7 +1,6 @@
 //! The columns of the Queue's List and Albums layouts (`queue_list_columns`).
 //!
-//! Slots keeps the nine `queue_show_*` flags every view has
-//! ([`ViewColumns`]). List and Albums share a set of their own, with Artist
+//! Slots keeps its nine `queue_show_*` flags ([`ViewColumns`]). List and Albums share a set of their own, with Artist
 //! among it, stored under ONE key as the names of the columns that show:
 //!
 //! - Left alone, the set is what Slots shows plus Artist, read live, so a
@@ -10,7 +9,7 @@
 //! - The first tick made in List or Albums writes the whole list, and Slots
 //!   stops mattering to it. One key per column could not say this: config.toml
 //!   leaves out a key at its default, so a tick that happened to equal the
-//!   default would vanish, and an older nokkvi would drop it on its next save.
+//!   default would vanish.
 //! - An empty list is a choice too (titles alone).
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};

@@ -55,8 +55,8 @@ pub struct QueuePage {
     /// `apply_queue_sort` promotes this to true; `handle_queue_loaded` demotes
     /// it back the moment a reloaded order no longer matches the applied mode.
     pub queue_sorted: bool,
-    /// Per-column visibility toggles surfaced via the columns-3-cog dropdown
-    /// in the view header. Persisted to config.toml.
+    /// Slots' columns, ticked in the columns menu while Slots is on. Persisted
+    /// to config.toml.
     pub column_visibility: QueueColumnVisibility,
     /// The columns of List and Albums, which follow `column_visibility` until
     /// the first tick made there ([`Self::columns_in`]). Persisted to
@@ -119,9 +119,9 @@ pub struct QueuePage {
     pub dropped_at: Option<usize>,
 }
 
-// Toggleable queue columns, in columns-dropdown order (declaration order ==
-// dropdown order via `dropdown_entries`). The title/artist/artwork columns
-// stay always-on.
+// The columns Slots can hide, in columns-dropdown order (declaration order ==
+// dropdown order via `dropdown_entries`). The title and the artist always show
+// there; List and Albums have a set of their own (`QueueListColumns`).
 super::define_view_columns! {
     QueueColumn => QueueColumnVisibility {
         Select("Select"): select = false => set_queue_show_select @ queue_show_select,

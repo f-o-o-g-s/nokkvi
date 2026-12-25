@@ -8,8 +8,8 @@ All notable changes to this project will be documented in this file.
 
 - Queue Layout, a new Queue toolbar button and Interface setting, can show the queue as a freely scrolling list instead of slots.
 - Its Albums layout groups the queue under album headers; click, right-click or drag a header to act on the whole album.
-- List and Albums have columns of their own in the columns menu, and a new Artist tick there leaves each song's artist out.
-- Row Height, in the List and Albums columns menu, can put each song on one line with the artist beside its title, so more fit.
+- List and Albums have columns of their own in the columns menu, with a new Artist column you can turn off.
+- Row Height, in the List and Albums columns menu, can put each song on one line with the artist beside its title.
 - Group Albums, in the sort menu of the Queue's Albums layout, brings each album's scattered songs together without skipping any still to come.
 - Card Corners, beside Card Surface, keeps the Now Playing card square in a rounded app, or round in a square one.
 - Restore Order, at the end of the Queue's sort menu after a sort, puts the songs back in the order they had before.
@@ -40,7 +40,7 @@ All notable changes to this project will be documented in this file.
 - After Clear Queue, the highlight starts at the top of what you queue next.
 - Songs ticked in the queue stay ticked when the next song starts, so Ctrl+D no longer removes the playing song instead.
 - Ctrl+D keeps your place in the queue, so pressing it again removes the next song instead of one further up.
-- Letting go of a dragged song back where it was, in the queue or the playlist editor, no longer starts playing it.
+- Letting go of a dragged song back where it was in the queue no longer starts playing it.
 - After dragging a song you hadn't selected, Ctrl+D takes that song, not one from an earlier selection.
 - In a narrow queue with large letters, song times are no longer cut to "4:…" and hearts no longer shrink.
 - Pressing Play after the queue has ended shows the song it replays instead of "Not Playing".

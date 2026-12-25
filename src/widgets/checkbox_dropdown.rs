@@ -29,7 +29,7 @@
 //! (vs right-click) **anchored below the trigger** (vs at the cursor).
 //!
 //! A view header's menu button is data, a [`HeaderMenu`], until the toolbar
-//! draws it ([`HeaderMenu::button`]): an icon cell that opens either family.
+//! draws it ([`HeaderMenu::button`]): an icon cell that opens its rows.
 //! Two more doors onto the chassis take a trigger drawn elsewhere:
 //! [`action_menu`] (the queue's playlist name) and [`library_selector_popover`],
 //! whose **two-column rows** have an owned `String` name + right-aligned dim
@@ -704,7 +704,7 @@ fn dropdown_item<'a, Message: Clone + 'a>(
 }
 
 /// Width of the menu that shows `choice` on one line, and its title and the
-/// `group`'s whole.
+/// `group`'s whole; `MENU_MIN_WIDTH` at least.
 fn choice_menu_width<Message>(choice: &MenuChoice<Message>, group: &str) -> f32 {
     use crate::widgets::text_measure::{TextFace, text_width};
     let face = TextFace::new(

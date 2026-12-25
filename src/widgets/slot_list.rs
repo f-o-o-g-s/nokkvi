@@ -2140,8 +2140,8 @@ pub(crate) fn slot_list_text_column_tagged<'a, Message: Clone + 'a + 'static>(
     text_column(text, tags, None, style, portion)
 }
 
-/// A small glyph that leads a row's subtitle line, in the subtitle's ink,
-/// with a tooltip naming what it marks (the Queue's Autoplay rows).
+/// A small glyph that leads a row's subtitle line, or stands right after the
+/// title of a row without one, in the subtitle's ink, with a tooltip naming what it marks (the Queue's Autoplay rows).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SubtitleMark {
     /// The glyph's `assets/icons/*.svg` path.

@@ -667,7 +667,7 @@ mod tests {
         }
     }
 
-    /// The artist's limit is the plan's 56 px at Compact and grows with the
+    /// The artist's limit is 56 px at Compact and grows with the
     /// letters; a cover clears its row by whole pixels.
     #[test]
     fn sizes_follow_the_letters() {

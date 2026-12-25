@@ -147,7 +147,8 @@ impl QueueLayout {
 }
 
 define_labeled_enum! {
-    /// How many lines a song takes in the Queue's List and Albums layouts.
+    /// How many lines a song takes in the Queue's List and Albums layouts (one
+    /// under an album header, either way).
     ///
     /// Serializes to snake_case strings for redb storage.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
