@@ -719,6 +719,72 @@ async fn a_drop_is_no_click_on_the_row_under_it() {
     }
 }
 
+/// The drop line marks the gap nearest the pointer, over the row the drag
+/// began on as over any other, so the drag's label, hung half a row away, never
+/// covers it. Let go there, in either half, the song stays where it was and
+/// takes the highlight.
+#[tokio::test]
+async fn the_drop_line_is_nearest_the_pointer_over_the_dragged_row_too() {
+    for layout in QueueLayout::ALL {
+        let mut ui = Ui::new(app_with(layout)).await;
+        let top = ui.top();
+        let before = order(&ui.app);
+        ui.move_to(top + 200.0);
+        let row = ui.hovered().expect("a row").slot_index();
+        // The row's own edges, off the hover.
+        let mut own = (0..700).map(|y| y as f32).filter(|y| {
+            ui.move_to(*y);
+            ui.hovered().is_some_and(|slot| slot.slot_index() == row)
+        });
+        let first = own.next().expect("its top");
+        let last = own.last().expect("its foot");
+        for (y, target) in [(first + 3.0, row), (last - 3.0, row + 1)] {
+            ui.app.queue_page.common.slot_list.selected_offset = None;
+            ui.press(y);
+            ui.move_to(f32::midpoint(first, last) + 100.0);
+            ui.move_to(y);
+            assert_eq!(
+                ui.app.queue_page.drag_target_slot,
+                Some(target),
+                "{layout:?}"
+            );
+            let picked = ui.app.queue_page.drag_source.clone().expect("a drag");
+            ui.release(y);
+            assert_eq!(order(&ui.app), before, "{layout:?}: moved");
+            let at = before.iter().position(|entry| *entry == picked[0]);
+            let marked = ui.app.queue_page.common.slot_list.selected_offset;
+            assert_eq!(marked, at, "{layout:?}: not highlighted at {target}");
+        }
+    }
+}
+
+/// A window that loses the focus never hears the button go up: the drag ends
+/// there, and the next click is a click.
+#[tokio::test]
+async fn a_drag_the_window_lost_leaves_no_row_pressed() {
+    for layout in QueueLayout::ALL {
+        let mut ui = Ui::new(app_with(layout)).await;
+        let y = ui.top() + 100.0;
+        ui.press(y);
+        ui.move_to(y + 40.0);
+        assert!(ui.app.queue_page.drag_source.is_some(), "{layout:?}");
+        let sent = ui.send(
+            Event::Window(window::Event::Unfocused),
+            Point::new(150.0, y),
+        );
+        assert!(!sent.iter().any(|m| m.contains("SetOffset")), "{sent:?}");
+        let _ = ui.app.update(Message::WindowUnfocused);
+        assert!(ui.app.queue_page.drag_source.is_none(), "{layout:?}");
+        ui.move_to(y + 200.0);
+        ui.press(y + 200.0);
+        let sent = ui.release(y + 200.0);
+        assert!(
+            sent.iter().any(|m| m.contains("SetOffset")),
+            "{layout:?}: {sent:?}"
+        );
+    }
+}
+
 fn one_line(app: &mut Nokkvi) {
     app.settings.queue_row_height = QueueRowHeight::OneLine;
     app.resync_slot_counts();

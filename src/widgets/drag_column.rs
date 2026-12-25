@@ -252,7 +252,6 @@ where
         cursor_position: Point,
         layout: Layout,
         children: &[Tree],
-        dragged_index: usize,
     ) -> usize {
         let bounds = layout.bounds();
         let cursor_y = cursor_position.y;
@@ -279,9 +278,6 @@ where
             let middle = y + height / 2.0;
 
             if cursor_y >= y && cursor_y <= y + height {
-                if i == dragged_index {
-                    continue;
-                }
                 if cursor_y < middle {
                     return i;
                 }
@@ -295,18 +291,12 @@ where
     }
 
     /// The live end of a drag, as the app draws and scrolls by it.
-    fn dragged_event(
-        &self,
-        cursor: Point,
-        layout: Layout,
-        children: &[Tree],
-        dragged_index: usize,
-    ) -> DragEvent {
+    fn dragged_event(&self, cursor: Point, layout: Layout, children: &[Tree]) -> DragEvent {
         let bounds = layout.bounds();
         DragEvent::Dragged {
             cursor,
             edge: EdgeZone::from_cursor(cursor.y, bounds.y, bounds.height, DRAG_EDGE_ZONE_PX),
-            target_slot: self.compute_target_index(cursor, layout, children, dragged_index),
+            target_slot: self.compute_target_index(cursor, layout, children),
         }
     }
 }
@@ -430,6 +420,8 @@ where
     ) {
         // A release that drops a row is no click on what lies under it.
         let mut dropped = false;
+        // The window lost the focus with the button down.
+        let mut lost = false;
 
         // Only handle drag logic when on_drag is set
         if self.on_drag.is_some() {
@@ -487,12 +479,8 @@ where
                                 // event, so wheel-scroll-during-drag still reaches
                                 // the outer scroll `mouse_area`.
                                 if let Some(on_drag) = &self.on_drag {
-                                    let event = self.dragged_event(
-                                        cursor_position,
-                                        layout,
-                                        &tree.children,
-                                        index,
-                                    );
+                                    let event =
+                                        self.dragged_event(cursor_position, layout, &tree.children);
                                     if let DragEvent::Dragged { target_slot, .. } = event {
                                         state.target = Some(target_slot);
                                     }
@@ -510,12 +498,10 @@ where
                 Event::Window(iced::window::Event::RedrawRequested(_))
                     if self.first_y.is_some() =>
                 {
-                    if let DragState::Dragging {
-                        index, last_cursor, ..
-                    } = *action
+                    if let DragState::Dragging { last_cursor, .. } = *action
                         && let Some(on_drag) = &self.on_drag
                     {
-                        let event = self.dragged_event(last_cursor, layout, &tree.children, index);
+                        let event = self.dragged_event(last_cursor, layout, &tree.children);
                         if let DragEvent::Dragged { target_slot, .. } = event
                             && state.target.is_some_and(|target| target != target_slot)
                         {
@@ -529,12 +515,8 @@ where
                         DragState::Dragging {
                             index, last_cursor, ..
                         } => {
-                            let target_index = self.compute_target_index(
-                                last_cursor,
-                                layout,
-                                &tree.children,
-                                index,
-                            );
+                            let target_index =
+                                self.compute_target_index(last_cursor, layout, &tree.children);
                             debug!(
                                 "🖱️ [DRAG] Dropped child {} → target {}",
                                 index, target_index
@@ -555,6 +537,13 @@ where
                         DragState::Idle => {}
                     }
                 }
+                // An unfocused window may never hear the button go up.
+                Event::Window(iced::window::Event::Unfocused)
+                    if !matches!(action, DragState::Idle) =>
+                {
+                    *action = DragState::Idle;
+                    lost = true;
+                }
                 _ => {}
             }
 
@@ -571,8 +560,12 @@ where
         // Forward events to children (normal column behavior). The row the drag
         // began on hears the release that drops it too, and lets go of its
         // press, but with no pointer over it: let go where it was, or where an
-        // auto-scroll brought another row, it would count as a click there.
-        let cursor = if dropped {
+        // auto-scroll brought another row, it would count as a click there. A
+        // lost one is handed to it the same way, or it stays pressed and takes
+        // the next click's release from the row clicked.
+        let released = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let event = if lost { &released } else { event };
+        let cursor = if dropped || lost {
             mouse::Cursor::Unavailable
         } else {
             cursor

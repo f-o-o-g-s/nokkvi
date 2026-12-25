@@ -653,7 +653,13 @@ impl Nokkvi {
                 };
 
                 let len = self.library.queue_songs.len();
-                if to <= len && from != to {
+                if to == from || to == from + 1 {
+                    // Let go in its own place: nothing moves, and the song
+                    // takes the highlight as any dropped one does.
+                    let list = &mut self.queue_page.common.slot_list;
+                    list.set_selected(from, len);
+                    list.show_dropped(from..from + 1);
+                } else if to <= len {
                     // Capture the backend target by entry_id BEFORE the
                     // optimistic reorder shifts indices: insert above the row
                     // currently at `to`, or below the last one when `to` is past

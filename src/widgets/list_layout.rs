@@ -176,8 +176,10 @@ impl ListLayout {
         self.keys.len()
     }
 
-    /// How far from the pointer a drag's drop line can be: it marks the gap
-    /// nearest the pointer, half the tallest row away at most.
+    /// How far from a pointer over the rows a drag's drop line can be: it marks
+    /// the gap nearest the pointer, half the tallest row away at most. (Over
+    /// the held header it is at that header's top, and past the list's edge it
+    /// stays at the edge.)
     pub fn drop_reach(&self) -> f32 {
         let tallest = if self.groups.is_empty() {
             self.metrics.song

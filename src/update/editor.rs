@@ -269,9 +269,9 @@ impl Nokkvi {
                     Some(ids) => {
                         if let Some(&eid) = ids.first()
                             && let Some(f) = editor.songs.iter().position(|s| s.entry_id == eid)
-                            && f != to
                         {
                             let item = editor.songs.remove(f);
+                            // In its own place for a drop there (`f == to`).
                             let insert_at = if f < to { to - 1 } else { to };
                             editor.songs.insert(insert_at, item);
                             // Keep the highlight on the moved row at its new
