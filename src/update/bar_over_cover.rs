@@ -896,6 +896,7 @@ impl Nokkvi {
                 | ContextMenuId::LibraryRow { .. }
                 | ContextMenuId::QueueRow(_)
                 | ContextMenuId::QueueAlbum(_)
+                | ContextMenuId::SongsAlbum(_)
                 | ContextMenuId::EditorRow(_)
                 | ContextMenuId::RadioRow(_)
                 | ContextMenuId::SimilarRow(_)

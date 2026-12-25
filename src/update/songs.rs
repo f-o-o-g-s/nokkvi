@@ -4,8 +4,8 @@ use iced::Task;
 use nokkvi_data::{
     backend::songs::SongUIViewData,
     types::{
-        ItemKind, OneShotShuffle, batch::BatchItem, library_query::LibraryQuery,
-        paged_buffer::PageSlot,
+        ItemKind, OneShotShuffle, batch::BatchItem, library_lists::LibraryList,
+        library_query::LibraryQuery, paged_buffer::PageSlot,
     },
 };
 use tracing::debug;
@@ -38,8 +38,8 @@ impl ListTarget for SongsTarget {
         Some(&mut app.songs_page.common)
     }
 
-    fn shape(_app: &Nokkvi) -> Option<ListShape> {
-        None
+    fn shape(app: &Nokkvi) -> Option<ListShape> {
+        app.list_shape(LibraryList::Songs, app.songs_page.has_album_headers())
     }
 
     fn revision(app: &Nokkvi) -> (u64, u64) {

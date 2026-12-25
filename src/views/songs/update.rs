@@ -5,7 +5,10 @@
 //! View rendering lives in `view.rs`; types live in `mod.rs`.
 
 use iced::Task;
-use nokkvi_data::{backend::songs::SongUIViewData, types::batch::BatchItem};
+use nokkvi_data::{
+    backend::songs::SongUIViewData,
+    types::{batch::BatchItem, list_columns::SongsListColumn},
+};
 
 use super::{
     super::{
@@ -142,6 +145,24 @@ impl SongsPage {
                 self.context_menu_action(clicked_idx, entry, songs),
             ),
 
+            SongsMessage::AlbumMenuAction(items, entry) => {
+                // A row menu acts on the selection its row is in, so the album
+                // is ticked and the entry runs on its first song. Ticked
+                // whole already, with others or not, the ticks stay.
+                let ticked = &self.common.slot_list.selected_indices;
+                if !items.clone().all(|item| ticked.contains(&item)) {
+                    self.common.handle_range_click(
+                        items.clone(),
+                        total_items,
+                        iced::keyboard::Modifiers::empty(),
+                    );
+                }
+                (
+                    Task::none(),
+                    self.context_menu_action(items.start, entry, songs),
+                )
+            }
+
             // Routed up to root in `handle_songs` before this match runs;
             // arm exists only for exhaustiveness.
             SongsMessage::SetOpenMenu(_)
@@ -200,6 +221,20 @@ impl SongsPage {
 
     /// Convert SortMode to API string for ViewModel.
     /// Thin shim — the unified mapping lives in `views/sort_api.rs`.
+    /// Whether the songs of an album stand together in the sort now: what
+    /// Album Headers need.
+    pub(crate) fn sorted_by_album(&self) -> bool {
+        matches!(
+            self.common.current_sort_mode,
+            SortMode::Album | SortMode::Artist
+        )
+    }
+
+    /// Whether the list has a header over each album's songs.
+    pub(crate) fn has_album_headers(&self) -> bool {
+        self.list_columns.has(SongsListColumn::AlbumHeaders) && self.sorted_by_album()
+    }
+
     pub fn sort_mode_to_api_string(sort_mode: SortMode) -> &'static str {
         super::super::sort_api::sort_mode_to_api_string(crate::View::Songs, sort_mode)
     }

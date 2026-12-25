@@ -15,6 +15,7 @@
 //! - `view.rs`: `impl SongsPage { fn view }`. The Stars / Plays / Genre
 //!   auto-show-on-sort decisions are centralized in
 //!   `crate::views::auto_show_on_sort`.
+//! - `list.rs`: its rows as a scrolling list, under album headers or not
 
 use std::collections::HashMap;
 
@@ -33,6 +34,7 @@ use crate::{
     widgets::{SlotListPageState, view_header::SortMode},
 };
 
+mod list;
 mod update;
 mod view;
 
@@ -71,9 +73,8 @@ super::define_view_columns! {
 
 /// View data passed from root (read-only, borrows from app state to avoid allocations)
 pub struct SongsViewData<'a> {
-    /// The columns its rows and the rows under them show now as a list, `None`
-    /// while the view is in slots (`Nokkvi::list_ticks`).
-    #[expect(dead_code, reason = "read once the view draws its rows as a list")]
+    /// The columns its rows show now as a list, `None` while the view is in
+    /// slots (`Nokkvi::list_ticks`).
     pub(crate) columns: Option<super::library_row::RowTicks>,
     pub songs: &'a [SongUIViewData],
     pub album_art: &'a HashMap<String, image::Handle>, // album_id -> artwork
@@ -111,6 +112,11 @@ pub enum SongsMessage {
 
     // Context menu
     ContextMenuAction(usize, crate::widgets::context_menu::LibraryContextEntry),
+    /// An entry of an album header's menu, for the loaded songs under it.
+    AlbumMenuAction(
+        std::ops::Range<usize>,
+        crate::widgets::context_menu::LibraryContextEntry,
+    ),
 
     /// Sort dropdown's "Roulette" entry was selected — intercepted at the
     /// root handler before the page's `update` runs.

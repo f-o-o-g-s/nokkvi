@@ -2063,6 +2063,7 @@ impl OpenMenu {
                 ContextMenuId::LibraryRow { .. }
                 | ContextMenuId::QueueRow(_)
                 | ContextMenuId::QueueAlbum(_)
+                | ContextMenuId::SongsAlbum(_)
                 | ContextMenuId::EditorRow(_)
                 | ContextMenuId::RadioRow(_)
                 | ContextMenuId::SimilarRow(_)
@@ -2161,6 +2162,8 @@ pub enum ContextMenuId {
     QueueRow(usize),
     /// An album header in the queue's Albums layout, by its first row.
     QueueAlbum(usize),
+    /// The same over the Songs view's list.
+    SongsAlbum(usize),
     /// A row in the playlist-editor view (split-view left pane while editing).
     EditorRow(usize),
     /// A row in the radios view.
@@ -2206,6 +2209,7 @@ impl ContextMenuId {
             | Self::LibraryRow { .. }
             | Self::QueueRow(_)
             | Self::QueueAlbum(_)
+            | Self::SongsAlbum(_)
             | Self::EditorRow(_)
             | Self::RadioRow(_)
             | Self::SimilarRow(_)
