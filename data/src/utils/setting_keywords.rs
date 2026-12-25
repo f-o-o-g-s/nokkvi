@@ -478,7 +478,14 @@ keyword_table! {
             "blank canvas",
             "now playing",
         ],
-        "general.slot_row_height" => &["compact", "spacing", "list density"],
+        "general.slot_row_height" => &[
+            "compact",
+            "spacing",
+            "list density",
+            "default",
+            "medium",
+            "slot list",
+        ],
         "general.horizontal_volume" => &["volume layout", "slider orientation"],
         "general.player_bar_style" => &[
             "player bar style",
@@ -563,6 +570,8 @@ keyword_table! {
             "songs list",
             "albums list",
             "one line",
+            "big covers",
+            "large covers",
         ],
         "general.icon_set" => &["phosphor", "lucide", "glyphs", "symbols", "iconography"],
         "general.ui_scale" => &[
@@ -647,6 +656,7 @@ keyword_table! {
             "visualizer only",
         ],
         "general.slot_text_links" => &[
+            "slot text links",
             "hyperlink",
             "clickable text",
             "jump to artist",

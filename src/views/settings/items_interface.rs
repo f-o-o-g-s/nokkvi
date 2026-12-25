@@ -166,20 +166,17 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
             "Press Enter",
         ),
         macro_rows.take("general.lock_pane_sizes"),
-        // --- Slot List ---
+        // --- Lists: what a view is, the three that size its rows, the rest ---
         SettingsEntry::Header {
-            label: "Slot List",
+            label: "Lists",
             icon: SLOT_LIST,
         },
-        macro_rows.take("general.slot_row_height"),
-        macro_rows.take("general.slot_text_links"),
         macro_rows.take("general.queue_layout"),
         // One badge per view, lit where it is a list.
         SettingItem::toggle_set(
-            SettingMeta::new("__toggle_library_lists", "Show as a List", "Slot List")
-                .with_subtitle(
-                    "Lit views scroll freely, like the Queue's List · the others keep their slots",
-                ),
+            SettingMeta::new("__toggle_library_lists", "Show as a List", "Lists").with_subtitle(
+                "On: the view scrolls freely · Off: slots, rows that fill the height, one at a time",
+            ),
             LibraryList::ALL
                 .iter()
                 .map(|view| {
@@ -191,8 +188,10 @@ pub(crate) fn build_interface_items(data: &InterfaceSettingsData) -> Vec<Setting
                 })
                 .collect(),
         ),
+        macro_rows.take("general.slot_row_height"),
         macro_rows.take("general.list_row_height"),
         macro_rows.take("general.list_spacing"),
+        macro_rows.take("general.slot_text_links"),
         macro_rows.take("general.scrollbar_visibility"),
         macro_rows.take("general.toolbar_style"),
         // --- Font & Icons (font row theme-routed + hand-written; the

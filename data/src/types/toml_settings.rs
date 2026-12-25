@@ -934,7 +934,7 @@ mod tests {
 
     /// The settings a new install starts with that are not what leaving the
     /// key out means: the look it opens on.
-    const NEW_INSTALL_KEYS: [&str; 21] = [
+    const NEW_INSTALL_KEYS: [&str; 28] = [
         "pane_layout",
         "player_bar_card",
         "player_bar_card_surface",
@@ -943,6 +943,13 @@ mod tests {
         "nav_view_button",
         "nav_display_mode",
         "queue_layout",
+        "library_lists",
+        "list_row_height",
+        "list_spacing",
+        "songs_list_columns",
+        "albums_list_columns",
+        "artists_list_columns",
+        "genres_list_columns",
         "queue_show_index",
         "queue_show_album",
         "albums_show_index",
@@ -977,6 +984,22 @@ mod tests {
         let mut expected = NEW_INSTALL_KEYS;
         expected.sort_unstable();
         assert_eq!(differs, expected);
+    }
+
+    /// Every view of a new install is a list of short rows with a little air,
+    /// a view that becomes one later too.
+    #[test]
+    fn a_new_install_shows_every_view_as_a_list() {
+        use crate::types::{library_lists::LibraryList, name_set::Named as _};
+
+        let shipped = crate::services::settings_tables::shipped_live_settings();
+        for &view in LibraryList::ALL {
+            assert!(shipped.library_lists.has(view), "{view:?}");
+        }
+        assert_ne!(shipped.queue_layout, QueueLayout::Slots);
+        assert_eq!(shipped.list_row_height, ListRowHeight::OneLine);
+        assert_eq!(shipped.list_spacing, ListSpacing::Medium);
+        assert_eq!(shipped.slot_row_height, SlotRowHeight::Compact);
     }
 
     #[test]

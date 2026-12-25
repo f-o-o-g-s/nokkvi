@@ -43,7 +43,8 @@ All notable changes to this project will be documented in this file.
 - Shift+Up/Down moves every selected song together, in the queue and the playlist editor.
 - Songs you drag together stay selected where you drop them, in the queue and the playlist editor.
 - Ctrl+D in the playlist editor removes the selected songs from the playlist you are editing.
-- New installs start with the Now Playing card, the Gallery layout, the Albums queue, fewer columns and wider, 3D visualizer bars; your setup stays.
+- New installs start with every view as a list, the Now Playing card, the Gallery layout and wider, 3D visualizer bars; your setup stays.
+- In Settings, Slot List is now Lists, Row Density's Default is Medium (your choice stays) and Slot Text Links is Clickable Text Links.
 - The window opens at 1280x760 instead of 1024x768, on desktops that let it pick its size.
 
 ### Fixed

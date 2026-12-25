@@ -4,6 +4,7 @@ use crate::{
     audio::eq::{EQ_BAND_COUNT, EqBand, EqMode},
     types::{
         hotkey_config::HotkeyConfig,
+        library_lists::LibraryList,
         list_columns::{
             AlbumsListColumn, ArtistsListColumn, GenresListColumn, LibraryListColumn,
             PlaylistsListColumn, QueueListColumns, SimilarListColumn, SongsListColumn,
@@ -109,7 +110,7 @@ crate::player_settings_schema! {
     /// Track info display mode (off / player bar / top bar)
     #[serde(default)]
     same track_info_display: TrackInfoDisplay = TrackInfoDisplay::PlayerBarAbove,
-    /// Slot list row density (default: Default = 70px)
+    /// Slot list row density (default: Compact = 50px)
     #[serde(default)]
     same slot_row_height: SlotRowHeight = SlotRowHeight::Compact,
     /// Whether the opacity gradient on non-center slots is enabled (default: false)
@@ -137,34 +138,37 @@ crate::player_settings_schema! {
     #[serde(default)]
     same queue_layout: QueueLayout = QueueLayout::Albums,
     /// How many lines a row takes in every list, the Queue's too (default
-    /// `TwoLines`). It was the Queue's alone, and never released so.
+    /// `OneLine`; a store without the key was written under `TwoLines`). It was
+    /// the Queue's alone, and never released so.
     #[serde(default, alias = "queue_row_height")]
-    same list_row_height: ListRowHeight = ListRowHeight::default(),
+    same list_row_height: ListRowHeight = ListRowHeight::OneLine,
     /// The room a row of a list has on top of what its letters need (default
-    /// `Tight`).
+    /// `Medium`; a store without the key was written under `Tight`).
     #[serde(default)]
-    same list_spacing: ListSpacing = ListSpacing::default(),
-    /// The views that draw a list instead of slots, by name (default none).
+    same list_spacing: ListSpacing = ListSpacing::Medium,
+    /// The views that draw a list instead of slots, by name (default every
+    /// one; a store without the key was written under none).
     #[serde(default)]
-    same library_lists: NameSet = NameSet::default(),
+    same library_lists: NameSet = NameSet::all::<LibraryList>(),
     /// The columns of the Queue's List and Albums layouts: Slots' plus the
     /// artist (the default) until the first tick made there, then a list of
     /// their own.
     #[serde(default)]
     same queue_list_columns: QueueListColumns = QueueListColumns::default(),
-    /// The columns of each library view's list, whatever its Slots shows.
+    /// The columns of each library view's list, whatever its Slots shows. A
+    /// store without the key was written under `starting()`.
     #[serde(default = "SongsListColumn::starting")]
-    same songs_list_columns: NameSet = SongsListColumn::starting(),
+    same songs_list_columns: NameSet = SongsListColumn::shipped(),
     #[serde(default = "AlbumsListColumn::starting")]
-    same albums_list_columns: NameSet = AlbumsListColumn::starting(),
+    same albums_list_columns: NameSet = AlbumsListColumn::shipped(),
     #[serde(default = "ArtistsListColumn::starting")]
-    same artists_list_columns: NameSet = ArtistsListColumn::starting(),
+    same artists_list_columns: NameSet = ArtistsListColumn::shipped(),
     #[serde(default = "GenresListColumn::starting")]
-    same genres_list_columns: NameSet = GenresListColumn::starting(),
+    same genres_list_columns: NameSet = GenresListColumn::shipped(),
     #[serde(default = "PlaylistsListColumn::starting")]
-    same playlists_list_columns: NameSet = PlaylistsListColumn::starting(),
+    same playlists_list_columns: NameSet = PlaylistsListColumn::shipped(),
     #[serde(default = "SimilarListColumn::starting")]
-    same similar_list_columns: NameSet = SimilarListColumn::starting(),
+    same similar_list_columns: NameSet = SimilarListColumn::shipped(),
     /// Which icon family the UI renders (default `Phosphor`). Missing keys fill
     /// from `IconSet::default()` (Phosphor), so configs without the key adopt
     /// Phosphor on upgrade; pick `Lucide` to keep the original outline set.

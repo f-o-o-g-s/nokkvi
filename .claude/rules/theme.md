@@ -14,4 +14,4 @@ paths:
 - **The look flags (`UI_MODE`, `rounded_mode`) are written only by `theme::apply_settings_look`** (`src/theme/look.rs`): every settings load, and the launch before the window opens (gotchas/live-settings.md "Scalar settings"); the static initializers are only what a process holds before either.
 - **`rounded_mode` (AtomicU8)** → `RoundedMode` (tri-state, not a bool; `PlayerOnly` rounds only the player chrome). `is_rounded_mode()` is true only for `On`. New code takes radii from the `ui_radius_*` scale helpers (CLAUDE.md), whose `*_player` variants also round under `PlayerOnly`; `ui_border_radius()` / `_player()` are the legacy single-radius helpers.
 - **`opacity_gradient` (AtomicBool)**: non-center slot opacity fade.
-- **`slot_row_height` (AtomicU8)** → `SlotRowHeight` (the row-height presets live on the enum).
+- **`slot_row_height` (AtomicU8)** → `SlotRowHeight` (the row-height presets live on the enum). Its second step reads Medium in Settings and is stored as `default`; the shipped one is Compact. A choice may be called Default only where a new install starts on it (`a_choice_called_default_is_the_one_a_new_install_has`).
