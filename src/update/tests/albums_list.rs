@@ -188,6 +188,34 @@ async fn the_index_counts_the_albums_alone() {
     assert_eq!(first.map(|(text, _)| text.as_str()), Some("4"));
 }
 
+/// The discs of an open album are named over its songs' names, on the rows'
+/// own edge, whatever columns stand before them.
+#[tokio::test]
+async fn the_discs_of_an_open_album_stand_over_its_songs() {
+    let renderer = software_renderer().await;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    for bare in [true, false] {
+        let mut app = app(ListRowHeight::OneLine);
+        albums(&mut app, AlbumsMessage::FocusAndExpand(2));
+        let songs = (1..=4).map(|track| {
+            let mut song = make_song(&format!("s{track}"), &format!("Song {track}"), "Radiohead");
+            song.track = Some(track);
+            song.disc = Some(1 + track / 3);
+            song
+        });
+        let id = app.library.albums[2].id.clone();
+        albums(&mut app, AlbumsMessage::TracksLoaded(id, songs.collect()));
+        let columns = &mut app.albums_page.list_columns;
+        columns.set(AlbumsListColumn::Index, !bare);
+        columns.set(AlbumsListColumn::Select, !bare);
+        let shown = shown(&app, &renderer);
+        let song = at(&shown, "Song 1").expect("a song").x;
+        for disc in ["Disc 1", "Disc 2"] {
+            assert_eq!(at(&shown, disc).expect("its line").x, song, "{disc} {bare}");
+        }
+    }
+}
+
 /// A click on the row under the cursor plays, with several songs picked as with
 /// one. (Under an album's header in the Queue it takes the song: the header's
 /// click put the cursor there unseen.)

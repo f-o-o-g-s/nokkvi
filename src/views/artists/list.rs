@@ -3,7 +3,7 @@
 
 use iced::{
     Alignment, Element, Length, Widget as _,
-    widget::{Row, Space, container, mouse_area},
+    widget::{container, mouse_area},
 };
 use nokkvi_data::{
     backend::{albums::AlbumUIViewData, artists::ArtistUIViewData},
@@ -16,7 +16,7 @@ use super::{
         RowCovers,
         expansion::SlotListEntry,
         library_cells::{AlbumCells, BesideAlbum, ListChildAlbum, list_child_album_row},
-        library_list::{ChildRows, LibraryListView, ListLines},
+        library_list::{ChildRows, LibraryListView, ListLines, child_line},
         library_row::{LibraryCell, LibraryRow, Longest, RowForm, RowNames, RowTicks},
         one_line_row::{LineCell, NameLink, RowCover, RowLead},
         song_list_pane::SONG_ROW_COLUMN_SPACING,
@@ -29,8 +29,7 @@ use crate::{
         context_menu::{LibraryContextEntry, RowHolds, with_unfold, wrap_library_row},
         list_layout::ListViewport,
         slot_list::{
-            SLOT_LIST_SLOT_PADDING, SlotListConfig, SlotListRowContext,
-            slot_list_static_icon_color, slot_list_text,
+            SLOT_LIST_SLOT_PADDING, SlotListConfig, SlotListRowContext, slot_list_static_icon_color,
         },
     },
 };
@@ -240,11 +239,8 @@ fn section_line<'a>(
 ) -> Element<'a, ArtistsMessage> {
     let style = ctx.slot_style(false, false, 1);
     let ink = slot_list_static_icon_color(style, theme::fg4(), 1.0);
-    // The theme's border all but vanishes on a row's ground.
-    let line = slot_list_static_icon_color(style, theme::fg4(), 0.35);
     // It is as tall as the rows it leads, so its letters are their small ones.
     let small = ctx.metrics.metadata_size;
-    let text = |text: String| slot_list_text(text, small, ink);
     let arrow = (small * 1.25).round();
     let chevron = crate::embedded_svg::svg_widget(if header.is_collapsed() {
         "assets/icons/chevron-right.svg"
@@ -254,11 +250,7 @@ fn section_line<'a>(
     .width(Length::Fixed(arrow))
     .height(Length::Fixed(arrow))
     .style(move |_theme, _status| iced::widget::svg::Style { color: Some(ink) });
-    let columns = &lines.child_columns;
-    let index = columns
-        .index
-        .map_or(0.0, |width| width + SONG_ROW_COLUMN_SPACING);
-    let before = (index + columns.indent).max(arrow + SONG_ROW_COLUMN_SPACING);
+    let before = lines.child_start().max(arrow + SONG_ROW_COLUMN_SPACING);
     let fold = container(chevron)
         .width(Length::Fixed(SLOT_LIST_SLOT_PADDING + before))
         .height(Length::Fill)
@@ -271,37 +263,10 @@ fn section_line<'a>(
     let fold = mouse_area(fold)
         .on_press(ArtistsMessage::ToggleSection(ctx.item_index))
         .interaction(iced::mouse::Interaction::Pointer);
-    let rule = container(Space::new())
-        .width(Length::Fill)
-        .height(Length::Fixed(1.0))
-        .style(move |_| container::Style {
-            background: Some(line.into()),
-            ..Default::default()
-        });
     let mut note = header.group.count_label(header.count);
     if let Some(years) = header.years_label() {
         note = format!("{note} · {years}");
     }
-    let named = Row::<Element<'a, ArtistsMessage>>::new()
-        .push(text(header.group.label().to_string()).boxed())
-        .push(rule.boxed())
-        .push(text(note).boxed())
-        .spacing(8.0)
-        .align_y(Alignment::Center)
-        .width(Length::Fill)
-        .padding(iced::Padding {
-            // Where the hearts end.
-            right: SLOT_LIST_SLOT_PADDING,
-            ..iced::Padding::ZERO
-        });
-    container(
-        Row::<Element<'a, ArtistsMessage>>::new()
-            .push(fold.boxed())
-            .push(named.boxed())
-            .align_y(Alignment::Center)
-            .height(Length::Fill),
-    )
-    .style(move |_theme| style.to_container_style())
-    .width(Length::Fill)
-    .boxed()
+    let name = header.group.label().to_string();
+    child_line(fold.boxed(), name, Some(note), small, style)
 }
