@@ -636,11 +636,13 @@ impl Nokkvi {
     /// login screen draw no lowered bar.
     ///
     /// With the layout's player bar on a pane's bottom edge the span is that
-    /// pane's; with the bar on a top edge it is the content column's, along
-    /// the window's bottom edge (`bottom_chrome_reserve`).
+    /// pane's; with the bar on a top edge, or in a pane along the page's top,
+    /// it is the content column's, along the window's bottom edge
+    /// (`bottom_chrome_reserve`).
     pub(crate) fn bottom_chrome_span(&self) -> BottomChromeSpan {
         if let ChromePlace::Pane(_, ChromeEdge::Bottom) | ChromePlace::Panel(_) =
             self.chrome_place(Chrome::PlayerBar)
+            && !self.player_pane_along_the_top()
         {
             let bar = self.chrome_rect(Chrome::PlayerBar);
             return BottomChromeSpan {

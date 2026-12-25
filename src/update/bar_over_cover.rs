@@ -195,7 +195,7 @@ pub(crate) const CARD_BAND_MIN_WIDTH: f32 =
 /// Which Now Playing card a window has the height for
 /// ([`Nokkvi::player_form`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PlayerForm {
+pub(super) enum PlayerForm {
     Tall,
     Short,
 }
@@ -239,13 +239,23 @@ impl Nokkvi {
     /// takes no more height than the bar; the bar stands in for it only in a
     /// window too narrow for any card.
     pub(crate) fn docked_face(&self) -> PlayerFace {
-        if self.player_style() != PlayerStyle::Card || self.dock_width() < CARD_BAND_MIN_WIDTH {
-            return PlayerFace::Bar;
+        self.docked_face_of(self.card_form())
+    }
+
+    /// [`Self::docked_face`], from the [`Self::card_form`] a caller has.
+    pub(super) fn docked_face_of(&self, form: Option<PlayerForm>) -> PlayerFace {
+        match form.filter(|_| self.dock_width() >= CARD_BAND_MIN_WIDTH) {
+            Some(PlayerForm::Tall) => PlayerFace::Card,
+            Some(PlayerForm::Short) => PlayerFace::ShortCard,
+            None => PlayerFace::Bar,
         }
-        match self.player_form() {
-            PlayerForm::Tall => PlayerFace::Card,
-            PlayerForm::Short => PlayerFace::ShortCard,
-        }
+    }
+
+    /// The form of the player's card, `None` while the player is a bar (no
+    /// pane holds a card then). It walks every pane's least height: ask once
+    /// and hand it on, since the panes are measured dozens of times a message.
+    pub(super) fn card_form(&self) -> Option<PlayerForm> {
+        (self.player_style() == PlayerStyle::Card).then(|| self.player_form())
     }
 
     /// Whether the window has the height for the tall card, by its size
@@ -265,11 +275,12 @@ impl Nokkvi {
     }
 
     /// The least height of a Now Playing Card pane's card: the docked one's,
-    /// so a pane as low as it goes has the card Settings has.
-    pub(crate) fn card_least_height(&self) -> f32 {
-        match self.player_form() {
-            PlayerForm::Tall => crate::widgets::cover_card::PANE_MIN_CARD.height,
-            PlayerForm::Short => crate::widgets::cover_card::SHORT_CARD,
+    /// so a pane as low as it goes has the card Settings has. Of no
+    /// [`Self::card_form`] the tall one's, which no pane asks for.
+    pub(super) fn card_least_height(form: Option<PlayerForm>) -> f32 {
+        match form {
+            Some(PlayerForm::Tall) | None => crate::widgets::cover_card::PANE_MIN_CARD.height,
+            Some(PlayerForm::Short) => crate::widgets::cover_card::SHORT_CARD,
         }
     }
 
