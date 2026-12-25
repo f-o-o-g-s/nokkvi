@@ -15,7 +15,7 @@ use crate::{
     app_message::{ArtworkMessage, MiniArt},
     test_helpers::{
         make_album, make_artist, make_queue_song, make_song, seed_albums, seed_artists, seed_songs,
-        test_app,
+        songs_indexed, test_app,
     },
     update::{
         components::{passive_artwork_version, should_refetch},
@@ -415,6 +415,29 @@ async fn song_thumbnails_in_flight_are_not_requested_again() {
         1,
         "a settled fetch is planned again"
     );
+
+    drop(app);
+    let _ = std::fs::remove_file(&db_path);
+}
+
+/// A scrollbar dropped at the loaded end leaves empty slots below the last
+/// row and asks for the next page. The page asks for the covers of its rows as
+/// it lands: they stayed grey until the next wheel notch.
+#[tokio::test]
+async fn a_page_that_lands_asks_for_the_covers_of_its_rows() {
+    let (mut app, db_path) = test_app_with_shell().await;
+    let mut rows = songs_indexed(600);
+    let next = rows.split_off(500);
+    app.library.songs.set_first_page(rows, 600);
+    app.songs_page.common.slot_list.viewport_offset = 499;
+    let _ = SongsTarget::prefetch_artwork_tasks(&mut app);
+    let asked = |app: &crate::Nokkvi, id: &str| app.artwork.album_art_pending.contains(id);
+    assert!(asked(&app, "album_s499") && !asked(&app, "album_s500"));
+
+    let slot = app.library.songs.page_slot(500);
+    let _ = app.handle_songs_page_loaded(slot, Ok(next), 600);
+    assert!(asked(&app, "album_s500"), "the row under the last one");
+    assert!(!asked(&app, "album_s599"), "far off screen");
 
     drop(app);
     let _ = std::fs::remove_file(&db_path);

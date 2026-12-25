@@ -54,9 +54,10 @@ struct ScrollbarState {
     is_dragging: bool,
     /// Fraction (0.0–1.0) being dragged to — updated live during drag
     drag_fraction: f32,
-    /// The share of a list on show when its handle was taken
-    /// ([`ScrollbarOverlay::length_held`]).
-    grabbed_ratio: f32,
+    /// The share of a list on show when its handle was taken while rows were
+    /// still to come ([`ScrollbarOverlay::length_held`]). `None` for a list
+    /// that has them all, the Queue's among them, and for slots.
+    grabbed_ratio: Option<f32>,
 }
 
 /// Transparent overlay scrollbar widget.
@@ -81,10 +82,10 @@ struct ScrollbarOverlay<'a, Message> {
     /// Whether the list actually overflows the viewport. In `always` mode with
     /// no overflow the track is drawn but the handle is omitted.
     has_overflow: bool,
-    /// Whether the content keeps the length it was grabbed with while the
-    /// handle is held: a list, whose rows can land under the drag and change
-    /// it. Slots seek by the row.
-    holds_length: bool,
+    /// Whether rows of a list are still to come. They can land under a held
+    /// handle and change the list's length: it is then dragged by the one it
+    /// had when grabbed.
+    is_loading: bool,
     /// Callback mapping a fraction (0.0–1.0) to a Message
     on_seek: Box<dyn Fn(f32) -> Message + 'a>,
 }
@@ -106,34 +107,42 @@ impl<'a, Message> ScrollbarOverlay<'a, Message> {
             track_width,
             always,
             has_overflow,
-            holds_length: false,
+            is_loading: false,
             on_seek: Box::new(on_seek),
         }
     }
 
-    fn holding_length(mut self, holds: bool) -> Self {
-        self.holds_length = holds;
+    fn loading(mut self, is_loading: bool) -> Self {
+        self.is_loading = is_loading;
         self
+    }
+
+    /// The handle is taken, at `fraction` of the way down.
+    fn grab(&self, state: &mut ScrollbarState, fraction: f32) {
+        *state = ScrollbarState {
+            is_dragging: true,
+            drag_fraction: fraction,
+            grabbed_ratio: self.is_loading.then_some(self.viewport_ratio),
+        };
     }
 
     /// The share on show the handle is drawn and dragged by.
     fn ratio(&self, state: &ScrollbarState) -> f32 {
-        if state.is_dragging && self.holds_length {
-            state.grabbed_ratio
-        } else {
-            self.viewport_ratio
-        }
+        (state.grabbed_ratio)
+            .filter(|_| state.is_dragging)
+            .unwrap_or(self.viewport_ratio)
     }
 
     /// Where a drag to `fraction` of the list as it was when grabbed is in the
     /// list as it is: as far down as before, not as large a share of it. Rows
     /// that land under a held handle then move nothing.
     fn length_held(&self, state: &ScrollbarState, fraction: f32) -> f32 {
-        if !self.holds_length || state.grabbed_ratio <= 0.0 || self.viewport_ratio <= 0.0 {
+        let grabbed = state.grabbed_ratio.filter(|ratio| *ratio > 0.0);
+        let Some(grabbed) = grabbed.filter(|_| self.viewport_ratio > 0.0) else {
             return fraction;
-        }
+        };
         // The room to scroll, in windows.
-        let then = 1.0 / state.grabbed_ratio - 1.0;
+        let then = 1.0 / grabbed - 1.0;
         let now = 1.0 / self.viewport_ratio - 1.0;
         if now > 0.0 {
             (fraction * then / now).min(1.0)
@@ -245,9 +254,7 @@ impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for ScrollbarOverlay
                 if let Some(cursor_position) = cursor.position_over(track) {
                     let new_fraction =
                         Self::y_to_fraction(cursor_position.y, track, self.viewport_ratio);
-                    state.is_dragging = true;
-                    state.grabbed_ratio = self.viewport_ratio;
-                    state.drag_fraction = new_fraction;
+                    self.grab(state, new_fraction);
                     shell.publish((self.on_seek)(new_fraction));
                     shell.capture_event();
                     shell.request_redraw();
@@ -528,7 +535,7 @@ pub(crate) fn wrap_with_scroll_indicator<'a, Message: Clone + 'a>(
         has_overflow,
         on_seek,
     )
-    .holding_length(list.is_some())
+    .loading(list.is_some_and(|list| list.layout().missing() > 0))
     .boxed();
 
     let overlay = container(scrollbar)
@@ -565,16 +572,14 @@ pub(crate) fn wrap_with_scroll_indicator<'a, Message: Clone + 'a>(
 mod tests {
     use super::*;
 
-    fn bar<'a>(ratio: f32, list: bool) -> ScrollbarOverlay<'a, f32> {
-        ScrollbarOverlay::new(0.5, ratio, None, 8.0, true, true, |to| to).holding_length(list)
+    fn bar<'a>(ratio: f32, is_loading: bool) -> ScrollbarOverlay<'a, f32> {
+        ScrollbarOverlay::new(0.5, ratio, None, 8.0, true, true, |to| to).loading(is_loading)
     }
 
-    fn held_at(ratio: f32) -> ScrollbarState {
-        ScrollbarState {
-            is_dragging: true,
-            drag_fraction: 0.5,
-            grabbed_ratio: ratio,
-        }
+    fn grabbed(bar: &ScrollbarOverlay<'_, f32>) -> ScrollbarState {
+        let mut state = ScrollbarState::default();
+        bar.grab(&mut state, 0.5);
+        state
     }
 
     /// Rows that land under a held handle change how long a list is. The
@@ -582,25 +587,29 @@ mod tests {
     #[test]
     fn a_held_list_keeps_the_length_it_was_grabbed_with() {
         // Grabbed at 100 windows long, 200 now: half way down was row 49.5
-        // windows down, and is still.
-        let state = held_at(0.01);
-        let now = bar(1.0 / 200.0, true);
-        assert_eq!(now.ratio(&state), 0.01);
-        assert!((now.length_held(&state, 0.5) * 199.0 - 49.5).abs() < 0.01);
+        // windows down, and is still. The last rows may be here by then.
+        let state = grabbed(&bar(0.01, true));
+        for is_loading in [true, false] {
+            let now = bar(1.0 / 200.0, is_loading);
+            assert_eq!(now.ratio(&state), 0.01);
+            assert!((now.length_held(&state, 0.5) * 199.0 - 49.5).abs() < 0.01);
+        }
         // It got shorter: no further than its end.
         let short = bar(0.1, true);
         assert_eq!(short.length_held(&state, 1.0), 1.0);
         // Nothing landed: a drag is what it was.
         assert!((bar(0.01, true).length_held(&state, 0.3) - 0.3).abs() < 1e-6);
         let free = ScrollbarState::default();
-        assert_eq!(now.ratio(&free), 1.0 / 200.0);
+        assert_eq!(bar(0.005, true).ratio(&free), 0.005);
     }
 
+    /// Slots, and a list with all its rows: the Queue, which grows and shrinks
+    /// under a held handle too, is dragged by the length it has.
     #[test]
-    fn the_slots_seek_by_their_rows_as_ever() {
-        let state = held_at(0.01);
-        let slots = bar(0.05, false);
-        assert_eq!(slots.ratio(&state), 0.05);
-        assert_eq!(slots.length_held(&state, 0.3), 0.3);
+    fn a_list_with_nothing_to_come_seeks_by_its_length_as_ever() {
+        let state = grabbed(&bar(0.01, false));
+        let now = bar(0.05, false);
+        assert_eq!(now.ratio(&state), 0.05);
+        assert_eq!(now.length_held(&state, 0.3), 0.3);
     }
 }

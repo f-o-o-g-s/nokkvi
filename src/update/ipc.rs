@@ -641,7 +641,8 @@ define_commands! {
     // modal, else the centered row's name from the same pane-aware resolver
     // (a Similar row under browser focus, a playlist or genre parent, a
     // Harbour row), or null when nothing is added (an empty crate, or the
-    // "No item selected" toast). The actual enqueue and its toast run via
+    // "No item selected" toast) or not yet: a row a list shows and has not
+    // loaded is added once it is here. The actual enqueue and its toast run via
     // the real handler.
     "add-to-queue" => act      (|app: &mut Nokkvi| {
         if let Some(exited) =
@@ -668,7 +669,9 @@ define_commands! {
             return Ok(exited);
         }
         let was_building = app.harbour.instant_mix_building;
-        let task = app.handle_instant_mix_hotkey();
+        // The key's own way in, where a row that is not loaded yet waits.
+        let key = Message::Hotkey(crate::app_message::HotkeyMessage::InstantMix);
+        let task = (app.await_missing_row(&key)).unwrap_or_else(|| app.handle_instant_mix_hotkey());
         let building = !was_building && app.harbour.instant_mix_building;
         Ok((task, json!({ "building": building })))
     }), needs session, help ("", "Play a mix of songs like the focused list item");

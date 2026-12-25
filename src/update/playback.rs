@@ -3580,13 +3580,13 @@ impl Nokkvi {
                     );
                 }
                 if !stale_views.is_empty() {
+                    self.list_rows_timed_out(stale_timeout);
                     // Clear all stale buffers
                     self.library.albums.set_loading(false);
                     self.library.artists.set_loading(false);
                     self.library.songs.set_loading(false);
                     self.library.genres.set_loading(false);
                     self.library.playlists.set_loading(false);
-                    self.list_rows_timed_out();
                     self.toast_warn(format!(
                         "Loading timed out for: {}. Please retry.",
                         stale_views.join(", ")

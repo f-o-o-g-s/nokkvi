@@ -253,6 +253,7 @@ impl SlotListPageState {
         self.slot_list.selected_offset_pinned = false;
 
         if modifiers.control() {
+            self.drop_missing_marker(total_items);
             // Toggle selection for clicked item
             if self.slot_list.selected_indices.contains(&offset) {
                 self.slot_list.selected_indices.remove(&offset);
@@ -437,6 +438,7 @@ impl SlotListPageState {
             return;
         }
         self.slot_list.selected_offset = None;
+        self.drop_missing_marker(total_items);
         if self.slot_list.selected_indices.contains(&offset) {
             self.slot_list.selected_indices.remove(&offset);
             if self.slot_list.anchor_index == Some(offset) {
@@ -448,14 +450,25 @@ impl SlotListPageState {
         }
     }
 
+    /// A tick beside a plain click's marker makes that row a tick too, but not
+    /// one a list shows and has not loaded (`total_items` rows are): nothing
+    /// could be done with it.
+    fn drop_missing_marker(&mut self, total_items: usize) {
+        let list = &mut self.slot_list;
+        if list.reach(total_items) > total_items {
+            list.selected_indices.retain(|&row| row < total_items);
+        }
+    }
+
     /// Tri-state derived from `selected_indices` against the visible
-    /// (filtered) item count. Drives the column-header checkbox icon.
+    /// (filtered) item count. Drives the column-header checkbox icon. The rows
+    /// a list has not loaded are not ticked, so it is never `All` before they
+    /// are here.
     pub fn select_all_state(&self, total_items: usize) -> SelectAllState {
-        let count = self.slot_list.selected_indices.len();
-        if total_items == 0 || count == 0 {
+        if total_items == 0 || self.slot_list.selected_indices.is_empty() {
             SelectAllState::None
-        } else if count >= total_items
-            && (0..total_items).all(|i| self.slot_list.selected_indices.contains(&i))
+        } else if self.has_all_ticked(total_items)
+            && self.slot_list.reach(total_items) == total_items
         {
             SelectAllState::All
         } else {
@@ -463,26 +476,25 @@ impl SlotListPageState {
         }
     }
 
+    fn has_all_ticked(&self, total_items: usize) -> bool {
+        let ticked = &self.slot_list.selected_indices;
+        ticked.len() >= total_items && (0..total_items).all(|row| ticked.contains(&row))
+    }
+
     /// Header checkbox click. If every visible row is already selected, clear
     /// the selection; otherwise fill `selected_indices` with every visible
-    /// index. Anchor lands at index 0 so a subsequent shift+click extends from
+    /// index, the loaded ones in a list. Anchor lands at index 0 so a subsequent shift+click extends from
     /// the top; viewport offset is intentionally unchanged so toggling
     /// select-all does not jump the view.
     pub fn handle_select_all_toggle(&mut self, total_items: usize) {
         if total_items == 0 {
             return;
         }
-        match self.select_all_state(total_items) {
-            SelectAllState::All => {
-                self.clear_multi_selection();
-            }
-            SelectAllState::None | SelectAllState::Some => {
-                self.slot_list.selected_indices.clear();
-                for i in 0..total_items {
-                    self.slot_list.selected_indices.insert(i);
-                }
-                self.slot_list.anchor_index = Some(0);
-            }
+        if self.has_all_ticked(total_items) {
+            self.clear_multi_selection();
+        } else {
+            self.slot_list.selected_indices = (0..total_items).collect();
+            self.slot_list.anchor_index = Some(0);
         }
     }
 

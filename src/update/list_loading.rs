@@ -8,9 +8,10 @@
 //! ([`Nokkvi::await_missing_row`]). Slots load as they always did, by the
 //! centred row and a page at a time (`LoaderTarget`).
 
-use std::ops::Range;
+use std::{collections::VecDeque, ops::Range, time::Duration};
 
 use iced::{Task, keyboard::Modifiers};
+use nokkvi_data::types::paged_buffer::PageSlot;
 use tracing::debug;
 
 use super::{
@@ -21,9 +22,9 @@ use super::{
 use crate::{
     Nokkvi, View,
     app_message::{HotkeyMessage, Message},
-    state::{AwaitedRow, ListAsks, ListLoading},
+    state::{AwaitedAct, AwaitedRows, ListAsks, ListLoading, ListPlace},
     views::{AlbumsMessage, ArtistsMessage, SongsMessage},
-    widgets::{SlotListPageMessage, view_header::SortMode},
+    widgets::{SlotListPageMessage, list_layout::ListLayout, view_header::SortMode},
 };
 
 /// Rows a list keeps loaded below the last one on show, or three screens of
@@ -68,8 +69,9 @@ pub(crate) trait PagedTarget: LoaderTarget + ListTarget {
     /// Fetch rows after the loaded ones (`PagedLoad`'s page variants).
     fn load_rows(app: &mut Nokkvi, load: PagedLoad) -> Task<Message>;
 
-    /// Fetch the list again behind the user's back.
-    fn reload(app: &mut Nokkvi, reload: Reload) -> Task<Message>;
+    /// Fetch the list again: behind the user's back, or with `None` a fresh one
+    /// from its top.
+    fn load_list(app: &mut Nokkvi, reload: Option<Reload>) -> Task<Message>;
 }
 
 impl PagedTarget for SongsTarget {
@@ -83,8 +85,8 @@ impl PagedTarget for SongsTarget {
         app.load_songs_rows(load)
     }
 
-    fn reload(app: &mut Nokkvi, reload: Reload) -> Task<Message> {
-        app.handle_load_songs(Some(reload))
+    fn load_list(app: &mut Nokkvi, reload: Option<Reload>) -> Task<Message> {
+        app.handle_load_songs(reload)
     }
 }
 
@@ -99,8 +101,8 @@ impl PagedTarget for AlbumsTarget {
         app.load_albums_rows(load)
     }
 
-    fn reload(app: &mut Nokkvi, reload: Reload) -> Task<Message> {
-        app.handle_load_albums(Some(reload))
+    fn load_list(app: &mut Nokkvi, reload: Option<Reload>) -> Task<Message> {
+        app.handle_load_albums(reload)
     }
 }
 
@@ -115,8 +117,8 @@ impl PagedTarget for ArtistsTarget {
         app.load_artists_rows(load)
     }
 
-    fn reload(app: &mut Nokkvi, reload: Reload) -> Task<Message> {
-        app.handle_load_artists(Some(reload))
+    fn load_list(app: &mut Nokkvi, reload: Option<Reload>) -> Task<Message> {
+        app.handle_load_artists(reload)
     }
 }
 
@@ -166,6 +168,29 @@ enum RowAct {
     Header(Range<usize>, Modifiers),
     /// The one clicked, played by the click (Stable Viewport off).
     Play(usize),
+    /// The one whose box was clicked. Only a loaded row has a box.
+    Tick(usize),
+}
+
+impl RowAct {
+    /// Whether it adds one row to the ticked ones or takes it out.
+    fn ticks_one(&self) -> bool {
+        match self {
+            Self::Click(_, modifiers) => modifiers.control(),
+            Self::Tick(_) => true,
+            Self::Cursor | Self::Ticked | Self::Header(..) | Self::Play(_) => false,
+        }
+    }
+}
+
+fn place_of(layout: &ListLayout, item: usize) -> ListPlace {
+    let own = layout.own_row(item);
+    let under = item - layout.item_at_own_row(own);
+    ListPlace { own, under }
+}
+
+fn item_at(layout: &ListLayout, place: ListPlace) -> usize {
+    layout.item_at_own_row(place.own) + place.under
 }
 
 fn slot_list_act(message: &SlotListPageMessage) -> Option<RowAct> {
@@ -178,6 +203,7 @@ fn slot_list_act(message: &SlotListPageMessage) -> Option<RowAct> {
             Some(RowAct::Header(rows.clone(), *modifiers))
         }
         SlotListPageMessage::ClickPlay(row) => Some(RowAct::Play(*row)),
+        SlotListPageMessage::SelectionToggle(row) => Some(RowAct::Tick(*row)),
         _ => None,
     }
 }
@@ -225,7 +251,7 @@ impl Nokkvi {
     }
 
     /// Hold back a `message` that acts on a row the list shows but the app has
-    /// not loaded: it runs when the row is here ([`Self::settle_awaited_row`]).
+    /// not loaded: it runs when the row is here ([`Self::settle_awaited_rows`]).
     /// `None` for any other message, which is to be handled as always.
     ///
     /// Caught here once, so no view's handler ever sees a row it has no data
@@ -247,27 +273,38 @@ impl Nokkvi {
         // A plain click only moves the cursor, unless clicks play here.
         let clicks_play =
             !self.settings.stable_viewport && !self.browsing_tab_shows(Some(T::PAGED_VIEW));
-        let (row, plays) = match act {
-            RowAct::Cursor => (cursor, None),
-            RowAct::Ticked => (
-                list.selected_indices.last().copied().unwrap_or(cursor),
-                None,
-            ),
-            RowAct::Click(row, modifiers) if modifiers.shift() => (
-                list.anchor_index.map_or(row, |anchor| anchor.max(row)),
-                None,
-            ),
-            RowAct::Click(row, modifiers) if modifiers.control() => (row, None),
-            RowAct::Click(row, _) if clicks_play => (row, Some(row)),
-            RowAct::Click(..) => return None,
+        let plays = match act {
+            RowAct::Click(row, modifiers)
+                if clicks_play && !modifiers.shift() && !modifiers.control() =>
+            {
+                Some(row)
+            }
+            RowAct::Play(row) => Some(row),
+            _ => None,
+        };
+        let mut anchor = None;
+        let row = match &act {
+            RowAct::Cursor => cursor,
+            RowAct::Ticked => list.selected_indices.last().copied().unwrap_or(cursor),
+            RowAct::Click(row, _) | RowAct::Tick(row) if act.ticks_one() => *row,
+            RowAct::Click(row, modifiers) if modifiers.shift() => {
+                anchor = list.anchor_index;
+                anchor.map_or(*row, |anchor| anchor.max(*row))
+            }
+            RowAct::Click(row, _) | RowAct::Play(row) | RowAct::Tick(row) => {
+                plays.is_some().then_some(*row)?
+            }
             RowAct::Header(rows, modifiers) => {
                 let last = rows.end.checked_sub(1)?;
-                let anchor = list.anchor_index.filter(|_| modifiers.shift());
-                (anchor.map_or(last, |anchor| anchor.max(last)), None)
+                anchor = list.anchor_index.filter(|_| modifiers.shift());
+                anchor.map_or(last, |anchor| anchor.max(last))
             }
-            RowAct::Play(row) => (row, Some(row)),
         };
-        if row < loaded || row >= list.reach(loaded) {
+        if row < loaded {
+            self.tick_beside_waiting::<T>(&act);
+            return None;
+        }
+        if row >= list.reach(loaded) {
             return None;
         }
 
@@ -285,51 +322,146 @@ impl Nokkvi {
             " Row {row} of {:?} is not loaded yet: waiting for it",
             T::PAGED_VIEW
         );
-        self.list_loading.awaited = Some(AwaitedRow {
-            view: T::PAGED_VIEW,
+        let insert_at = match act {
+            RowAct::Ticked => self.cross_pane_drag.pending_queue_insert_position.take(),
+            _ => None,
+        };
+        let common = T::page_common(self);
+        let layout = common.slot_list.list()?.viewport().layout();
+        let clicked = match act {
+            RowAct::Click(row, _) if plays.is_none() => Some(place_of(layout, row)),
+            _ => None,
+        };
+        let act = AwaitedAct {
             message,
-            row,
-            cursor: T::page_common(self).slot_list.cursor(),
+            needs: place_of(layout, row),
+            clicked,
+            anchor,
+            insert_at,
+        };
+        let new = AwaitedRows {
+            view: T::PAGED_VIEW,
+            acts: VecDeque::new(),
+            cursor: place_of(layout, common.slot_list.cursor()),
+            ticks: common.activation_batch(),
+            settles: false,
             list: T::library(self).page_slot(0),
-        });
+        };
         // The user asks for it again, whatever failed before.
         T::asks(&mut self.list_loading).failed = None;
+        let mut waits = match self.list_loading.awaited.take() {
+            Some(waits) if self.still_awaited::<T>(&waits) => waits,
+            _ => new,
+        };
+        // Said twice while nothing happened, it is one wish. Messages have no
+        // `Eq`: some carry what has none.
+        let said = |act: &AwaitedAct| format!("{:?}{:?}", act.message, act.insert_at);
+        if !waits.acts.iter().any(|other| said(other) == said(&act)) {
+            waits.acts.push_back(act);
+        }
+        self.list_loading.awaited = Some(waits);
         Some(Task::none())
     }
 
-    /// Run what waited for a row that is here now, or forget it: the cursor
-    /// moved on, the view was left, or another list took this one's place.
-    fn settle_awaited_row(&mut self) -> Option<Task<Message>> {
-        let awaited = self.list_loading.awaited.take()?;
-        let view = awaited.view;
-        if with_paged_target!(view, T => self.is_awaited::<T>(&awaited), false) {
-            let loaded = with_paged_target!(view, T => T::flattened_len(self), 0);
-            if awaited.row < loaded {
-                return Some(self.update(awaited.message));
-            }
-            self.list_loading.awaited = Some(awaited);
-        } else {
-            debug!(
-                " Row {} of {view:?} is not waited for any more",
-                awaited.row
-            );
+    /// A loaded row ticked while nothing but ticks wait joins them: that is
+    /// picking rows, not moving on.
+    fn tick_beside_waiting<T: PagedTarget>(&mut self, act: &RowAct) {
+        let ticks = |act: &AwaitedAct| {
+            self.row_act(&act.message)
+                .is_some_and(|(_, act)| act.ticks_one())
+        };
+        let joins =
+            act.ticks_one()
+                && self.list_loading.awaited.as_ref().is_some_and(|waits| {
+                    waits.view == T::PAGED_VIEW && waits.acts.iter().all(ticks)
+                });
+        if joins && let Some(waits) = &mut self.list_loading.awaited {
+            waits.settles = true;
         }
-        None
     }
 
-    fn is_awaited<T: PagedTarget>(&mut self, awaited: &AwaitedRow) -> bool {
+    /// Run what waited for rows that are here now, in the order it was done,
+    /// or forget it all: the cursor moved on, the view was left, or another
+    /// list took this one's place.
+    fn settle_awaited_rows(&mut self) -> Vec<Task<Message>> {
+        let mut tasks = Vec::new();
+        while let Some(mut waits) = self.list_loading.awaited.take() {
+            let view = waits.view;
+            if !with_paged_target!(view, T => self.still_awaited::<T>(&waits), false) {
+                debug!(" The rows of {view:?} are not waited for any more");
+                break;
+            }
+            let act = with_paged_target!(view, T => self.next_arrived::<T>(&mut waits), None);
+            let ran = act.is_some();
+            if let Some(act) = act {
+                if act.insert_at.is_some() {
+                    self.cross_pane_drag.pending_queue_insert_position = act.insert_at;
+                }
+                tasks.push(self.update(act.message));
+                waits.settles = true;
+            }
+            if !waits.acts.is_empty() {
+                self.list_loading.awaited = Some(waits);
+            }
+            if !ran {
+                break;
+            }
+        }
+        tasks
+    }
+
+    /// The first thing that waits, when its rows are here. What it did to the
+    /// cursor and the ticks is where the rest goes on from.
+    fn next_arrived<T: PagedTarget>(&self, waits: &mut AwaitedRows) -> Option<AwaitedAct> {
+        let common = T::page_common(self);
+        let layout = common.slot_list.list()?.viewport().layout();
+        if waits.settles {
+            waits.settles = false;
+            waits.cursor = place_of(layout, common.slot_list.cursor());
+            waits.ticks = common.activation_batch();
+            for act in &mut waits.acts {
+                act.anchor = act.anchor.and(common.slot_list.anchor_index);
+            }
+        }
+        let needs = item_at(layout, waits.acts.front()?.needs);
+        if needs >= T::flattened_len(self) {
+            return None;
+        }
+        let mut act = waits.acts.pop_front()?;
+        if let Some(place) = act.clicked
+            && let Some((view, RowAct::Click(_, modifiers))) = self.row_act(&act.message)
+        {
+            let click = SlotListPageMessage::SetOffset(item_at(layout, place), modifiers);
+            act.message = self.view_page(view)?.slot_list_message(click);
+        }
+        Some(act)
+    }
+
+    fn still_awaited<T: PagedTarget>(&mut self, waits: &AwaitedRows) -> bool {
         let library = T::library(self);
-        let same_list = library.page_slot(0) == awaited.list && !library.shows_loading();
+        let same_list = waits.view == T::PAGED_VIEW
+            && library.page_slot(0) == waits.list
+            && !library.shows_loading();
         // A key acts on the view the keyboard is on when it runs.
+        let keys = (waits.acts.iter()).any(|act| matches!(act.message, Message::Hotkey(_)));
         let same_place = self.list_on_screen(Some(T::PAGED_VIEW))
-            && (!matches!(awaited.message, Message::Hotkey(_))
-                || self.current_target_view() == Some(T::PAGED_VIEW))
+            && (!keys || self.current_target_view() == Some(T::PAGED_VIEW))
             && self.top_modal().is_none();
-        let list = &T::page_common(self).slot_list;
-        let same_row = list.list().is_some()
-            && list.cursor() == awaited.cursor
-            && awaited.row < list.reach(T::flattened_len(self));
-        same_list && same_place && same_row && !self.failed_since_a_scroll::<T>()
+        let common = T::page_common(self);
+        let slots = &common.slot_list;
+        let Some(list) = slots.list() else {
+            return false;
+        };
+        let layout = list.viewport().layout();
+        let same_rows = waits.settles
+            || (place_of(layout, slots.cursor()) == waits.cursor
+                && common.activation_batch() == waits.ticks
+                && (waits.acts.iter())
+                    .all(|act| act.anchor.is_none() || act.anchor == slots.anchor_index));
+        // A list that ended sooner than it said.
+        let reach = slots.reach(T::flattened_len(self));
+        let there = (waits.acts.iter()).all(|act| item_at(layout, act.needs) < reach);
+        same_list && same_place && same_rows && there && !self.failed_since_a_scroll::<T>()
     }
 
     /// Whether the rows on show failed to load since the last scroll.
@@ -339,22 +471,63 @@ impl Nokkvi {
         T::asks(&mut self.list_loading).failed == Some((slot, at))
     }
 
+    /// Other rows took the place of those that were at `before`. The ones a
+    /// background reload brings are the same to the user: what waits for a row
+    /// goes on waiting.
+    pub(super) fn list_replaced<T: LoaderTarget + ListTarget>(
+        &mut self,
+        before: PageSlot,
+        background: bool,
+    ) {
+        let now = T::library(self).page_slot(0);
+        if background
+            && let Some(waits) = &mut self.list_loading.awaited
+            && T::VIEW == Some(waits.view)
+            && waits.list == before
+        {
+            waits.list = now;
+        }
+    }
+
+    /// The load that was to replace `T`'s rows with another list failed.
+    pub(super) fn list_replace_failed<T: LoaderTarget + ListTarget>(&mut self) {
+        let now = T::library(self).page_slot(0);
+        let slots = &T::page_common(self).slot_list;
+        let failed = (slots.list().is_some()).then_some((now, slots.scroll_generation_id));
+        if let Some(asks) = self.list_loading.asks_of(T::VIEW) {
+            asks.outdated = Some(now);
+            asks.failed = failed.or(asks.failed);
+        }
+    }
+
     /// `T`'s request for more rows failed: nobody asks again before the next
     /// scroll, or every update would.
     pub(super) fn rows_failed<T: PagedTarget>(&mut self) {
-        let failed = (
-            T::library(self).page_slot(0),
-            T::page_common(self).slot_list.scroll_generation_id,
-        );
-        T::asks(&mut self.list_loading).failed = Some(failed);
+        let slots = &T::page_common(self).slot_list;
+        if slots.list().is_some() {
+            let failed = (T::library(self).page_slot(0), slots.scroll_generation_id);
+            T::asks(&mut self.list_loading).failed = Some(failed);
+        }
     }
 
-    /// The watchdog gave up on the loads that are out (`PagedBuffer::
-    /// is_stale_loading`). A late answer still lands.
-    pub(crate) fn list_rows_timed_out(&mut self) {
-        self.rows_failed::<SongsTarget>();
-        self.rows_failed::<AlbumsTarget>();
-        self.rows_failed::<ArtistsTarget>();
+    /// The watchdog is about to give up on loads that are out for longer than
+    /// `after` (`PagedBuffer::is_stale_loading`). A late answer still lands.
+    pub(crate) fn list_rows_timed_out(&mut self, after: Duration) {
+        self.timed_out::<SongsTarget>(after);
+        self.timed_out::<AlbumsTarget>(after);
+        self.timed_out::<ArtistsTarget>(after);
+    }
+
+    fn timed_out<T: PagedTarget>(&mut self, after: Duration) {
+        let library = T::library(self);
+        if !library.is_stale_loading(after) {
+            return;
+        }
+        if library.shows_loading() {
+            self.list_replace_failed::<T>();
+        } else {
+            self.rows_failed::<T>();
+        }
     }
 
     /// The rows `T`'s list lacks for what it shows, and for the row something
@@ -375,10 +548,10 @@ impl Nokkvi {
             .list_loading
             .awaited
             .as_ref()
-            .filter(|awaited| awaited.view == T::PAGED_VIEW)
-            .map(|awaited| awaited.row)
-            .max(shown.end.checked_sub(1));
-        let through = last.map_or(0, |last| view.layout().own_row(last) + 1);
+            .filter(|waits| waits.view == T::PAGED_VIEW)
+            .and_then(|waits| waits.acts.iter().map(|act| act.needs.own).max())
+            .max((shown.end.checked_sub(1)).map(|last| view.layout().own_row(last)));
+        let through = last.map_or(0, |last| last + 1);
         let ask = rows_to_ask(
             through,
             shown.len(),
@@ -390,13 +563,17 @@ impl Nokkvi {
     }
 
     fn list_loads<T: PagedTarget>(&mut self) -> Option<Task<Message>> {
-        if let Some(ask) = self.list_ask::<T>() {
-            return Some(T::load_rows(self, PagedLoad::Rows(ask)));
-        }
         let library = T::library(self);
         let (busy, now) = (library.is_loading(), library.page_slot(0));
+        if let Some(ask) = self.list_ask::<T>() {
+            return Some(if T::asks(&mut self.list_loading).outdated == Some(now) {
+                T::load_list(self, None)
+            } else {
+                T::load_rows(self, PagedLoad::Rows(ask))
+            });
+        }
         let waits = T::asks(&mut self.list_loading).reload_waits;
-        if waits.is_none() || busy {
+        if waits.is_none() || busy || self.is_mid_gesture() {
             return None;
         }
         T::asks(&mut self.list_loading).reload_waits = None;
@@ -405,21 +582,17 @@ impl Nokkvi {
             return None;
         }
         let reload = self.background_reload::<T>()?;
-        Some(T::reload(self, reload))
+        Some(T::load_list(self, Some(reload)))
     }
 
     /// The end of every update: run what waited for a row, then ask the server
     /// for what each list lacks.
     pub(crate) fn lists_load(&mut self) -> Vec<Task<Message>> {
-        [
-            self.settle_awaited_row(),
-            self.list_loads::<SongsTarget>(),
-            self.list_loads::<AlbumsTarget>(),
-            self.list_loads::<ArtistsTarget>(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
+        let mut tasks = self.settle_awaited_rows();
+        tasks.extend(self.list_loads::<SongsTarget>());
+        tasks.extend(self.list_loads::<AlbumsTarget>());
+        tasks.extend(self.list_loads::<ArtistsTarget>());
+        tasks
     }
 
     /// Whether a background reload of `T` is to wait: rows its list asked for
@@ -440,17 +613,22 @@ impl Nokkvi {
 
     /// Ready `T`'s page for a find that goes on from the rows it has: a list
     /// that is not narrowed keeps them on show and loads on after them. `false`
-    /// for the slots and a list under a search, which start again from the top.
+    /// for the slots, a list under a search and one whose rows are outdated,
+    /// which start again from the top.
     /// `close` closes the open row, as a find always does.
     pub(crate) fn keep_rows_for_find<T: LoaderTarget + ListTarget>(
         &mut self,
         close: impl FnOnce(&mut Self),
     ) -> bool {
+        let now = T::library(self).page_slot(0);
+        let asks = self.list_loading.asks_of(T::VIEW);
+        let outdated = asks.is_some_and(|asks| asks.outdated == Some(now));
         let page = T::page_common(self);
         let Some(list) = page.slot_list.list() else {
             return false;
         };
-        if T::library(self).is_empty()
+        if outdated
+            || T::library(self).is_empty()
             || !page.search_query.is_empty()
             || page.active_filter.is_some()
         {
