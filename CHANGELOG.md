@@ -49,6 +49,7 @@ All notable changes to this project will be documented in this file.
 - The Player section lists only the settings your player uses, so the bar's mode buttons are not there while the player is the card.
 - The visualizer settings name their choices in words, such as Bottom Band, instead of the way config.toml spells them.
 - A few results in the Settings search now sit at the top, instead of spread out over the page.
+- In a window under 714 px high, Settings puts its categories along the top at any width, as it does in a narrow window.
 - The window opens at 1280x760 instead of 1024x768, on desktops that let it pick its size.
 
 ### Fixed
@@ -58,7 +59,7 @@ All notable changes to this project will be documented in this file.
 - With the player in a pane along the top of a layout, messages and the Bottom Band visualizer now show at the window's bottom.
 - Editing a saved layout in config.toml while a layout rule has it on screen changes the window at once; a divider drag wrote over it.
 - Saving a layout, or dragging a divider under a layout rule, no longer deletes saved layouts in config.toml that nokkvi can't read.
-- In Theater Mode the player bar no longer folds mode buttons it has the room for into its ⋮ menu.
+- In Theater Mode the player bar and the Mini Player no longer fold mode buttons they have the room for into the ⋮ menu.
 - Edit Layout in the player's app menu leaves Theater Mode first; the editor opened behind the cover, out of sight.
 - An empty library view, such as Playlists before your first one, no longer says that nothing matches your search.
 - With Consume on, Auto-Follow no longer misses the next song now and then.
