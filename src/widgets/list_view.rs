@@ -20,8 +20,9 @@ use super::{
         SlotRows, drop_indicator_line, interactive_slot, on_baseline, primary_slot_button,
         slot_list_index_column, slot_list_static_icon_color, slot_list_text,
     },
+    text_measure::TextFace,
 };
-use crate::{theme, views::one_line_row::RowSizes};
+use crate::{theme, views::one_line_row::figures_width};
 
 /// How far one notch of a mouse wheel scrolls, in pixels: the slots move one
 /// row a notch, and a list of small rows wants a few.
@@ -362,7 +363,8 @@ fn missing_row<'a, Message: Clone + 'a>(
     let place = layout.own_row(ctx.item_index);
     let number = if layout.metrics().one_line {
         let small = letters.metadata_size;
-        let width = RowSizes::new(ctx.row_height, &letters, false).index(layout.item_count());
+        let widest = layout.item_count().max(10).to_string();
+        let width = figures_width(&widest, TextFace::new(small, theme::ui_font()));
         let ink = slot_list_static_icon_color(style, theme::fg4(), ctx.opacity * 0.7);
         let text = slot_list_text((place + 1).to_string(), small, ink);
         container(on_baseline(text, small, letters.title_size_lg))
