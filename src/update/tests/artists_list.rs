@@ -102,6 +102,26 @@ fn artists_are_a_list_when_the_setting_says_so() {
     }
 }
 
+/// An artist who is only credited on songs has no album to show. Their open
+/// row is drawn as a header, so it takes a header's room.
+#[tokio::test]
+async fn an_artist_without_an_album_opens_all_the_same() {
+    let renderer = software_renderer().await;
+    let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = app(ListRowHeight::OneLine);
+    artists(&mut app, ArtistsMessage::FocusAndExpand(2));
+    artists(&mut app, ArtistsMessage::AlbumsLoaded("r2".into(), vec![]));
+    let shown = shown(&app, &renderer);
+    let y = |text| at(&shown, text).expect("a text of the list").y;
+    let row = y("Artist 4") - y("Artist 3");
+    let open = y("Artist 3") - y("Radiohead");
+    assert!(
+        open > row * 1.4,
+        "{open} for the open row, {row} for the others"
+    );
+    assert!(y("9 albums · 100 songs") > y("Radiohead"));
+}
+
 /// Closed, the counts are columns; open, they are the second line, and the
 /// room of the columns is the name's.
 #[tokio::test]
