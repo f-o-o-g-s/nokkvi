@@ -14,6 +14,7 @@ pub(crate) mod header_row;
 pub(crate) mod library_cells;
 pub(crate) mod library_row;
 pub(crate) mod line_columns;
+pub(crate) mod list_menu;
 pub(crate) mod login;
 pub(crate) mod one_line_row;
 pub(crate) mod playlist_editor;

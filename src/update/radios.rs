@@ -144,6 +144,9 @@ impl Nokkvi {
         if let Some(task) = crate::update::dispatch_view_chrome(self, &msg, crate::View::Radios) {
             return task;
         }
+        if let views::RadiosMessage::List(pick) = msg {
+            return self.handle_list_menu(pick);
+        }
 
         // Inline the filter call to decouple borrows.
         // `filtered_stations` borrows `self.library.radio_stations` immutably,

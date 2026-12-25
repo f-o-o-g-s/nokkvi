@@ -60,8 +60,9 @@ pub(crate) enum HeaderButton<'a, Message> {
     /// `(name, on_press)` — the pin opening the default-playlist picker, with
     /// the default playlist's name (empty when none is set).
     DefaultPlaylist(&'a str, Message),
-    /// The Queue's layout, stepping to the next one per press.
-    QueueLayout(QueueLayout, Message),
+    /// The layout the view is drawn in, stepping to the next one per press:
+    /// Slots and List, and Albums in the Queue alone.
+    Layout(QueueLayout, Message),
     /// A button that opens a menu of its own: the columns cog, the queue's
     /// server sync, the Playlists view's create menu.
     Menu(HeaderMenu<'a, Message>),
@@ -97,13 +98,13 @@ impl<'a, Message> HeaderButton<'a, Message> {
             Self::CenterOnPlaying(_) => ("assets/icons/locate.svg", "Center on Playing", None),
             Self::Add(label, _) => ("assets/icons/plus.svg", *label, None),
             Self::Trawl(_) => ("assets/icons/anchor.svg", "Trawl — build a mix", None),
-            Self::QueueLayout(layout, _) => {
+            Self::Layout(layout, _) => {
                 let icon = match layout {
                     QueueLayout::Slots => "assets/icons/rows-3.svg",
                     QueueLayout::List => "assets/icons/list.svg",
                     QueueLayout::Albums => "assets/icons/disc-3.svg",
                 };
-                (icon, "Queue Layout", Some(layout.as_label()))
+                (icon, "Layout", Some(layout.as_label()))
             }
             Self::DefaultPlaylist(name, _) => {
                 let detail = if name.is_empty() {
@@ -144,7 +145,7 @@ impl<'a, Message> HeaderButton<'a, Message> {
             | Self::Add(..)
             | Self::Trawl(_)
             | Self::DefaultPlaylist(..)
-            | Self::QueueLayout(..)
+            | Self::Layout(..)
             | Self::Menu(_) => self.face(sort_ascending),
         }
     }
@@ -155,10 +156,9 @@ impl<'a, Message> HeaderButton<'a, Message> {
     fn hinted(&self) -> bool {
         match self {
             Self::Refresh(_) | Self::CenterOnPlaying(_) | Self::Add(..) | Self::Trawl(_) => true,
-            Self::SortToggle(_)
-            | Self::DefaultPlaylist(..)
-            | Self::QueueLayout(..)
-            | Self::Menu(_) => false,
+            Self::SortToggle(_) | Self::DefaultPlaylist(..) | Self::Layout(..) | Self::Menu(_) => {
+                false
+            }
         }
     }
 }
@@ -1093,7 +1093,7 @@ fn header_button_cells<'a, Message: Clone + 'a>(
                 | HeaderButton::CenterOnPlaying(on_press)
                 | HeaderButton::Add(_, on_press)
                 | HeaderButton::Trawl(on_press)
-                | HeaderButton::QueueLayout(_, on_press)
+                | HeaderButton::Layout(_, on_press)
                 | HeaderButton::DefaultPlaylist(_, on_press) => {
                     header_icon_cell(cell, face.icon, &face.tooltip(), on_press)
                 }
@@ -1720,7 +1720,7 @@ fn more_cell<'a, Message: Clone + 'a>(
             | HeaderButton::CenterOnPlaying(message)
             | HeaderButton::Add(_, message)
             | HeaderButton::Trawl(message)
-            | HeaderButton::QueueLayout(_, message)
+            | HeaderButton::Layout(_, message)
             | HeaderButton::DefaultPlaylist(_, message) => message,
             HeaderButton::Menu(menu) => {
                 let message = (menu.on_open_change)(Some(at));
@@ -2204,7 +2204,7 @@ mod tests {
 
         // The Queue's tab beside it wears `list-video`.
         for layout in [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums] {
-            let icon = HeaderButton::QueueLayout(layout, m()).face(true).icon;
+            let icon = HeaderButton::Layout(layout, m()).face(true).icon;
             assert_ne!(icon, "assets/icons/list-video.svg", "{layout:?}");
         }
 

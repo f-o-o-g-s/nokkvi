@@ -25,7 +25,7 @@ use nokkvi_data::{
     types::{
         list_columns::{QueueListColumn, QueueListColumns},
         name_set::Named as _,
-        player_settings::{ListRowHeight, QueueLayout},
+        player_settings::{ListRowHeight, ListSpacing, QueueLayout},
     },
 };
 
@@ -228,9 +228,6 @@ pub struct QueueToolbarData<'a> {
     pub sync_at: Option<iced::Rectangle>,
     /// The Queue Layout setting, which the layout button shows and steps.
     pub layout: QueueLayout,
-    /// The Queue Row Height setting, which the columns menu shows and sets in
-    /// List and Albums.
-    pub row_height: ListRowHeight,
 }
 
 /// The playlist the queue's toolbar names.
@@ -456,8 +453,9 @@ pub enum QueueMessage {
     AlbumMenuAction(std::ops::Range<usize>, QueueContextEntry),
     /// The toolbar's layout button, with the layout to change to.
     SetLayout(QueueLayout),
-    /// The columns menu's Row Height, in List and Albums.
+    /// The columns menu's Row Height and Spacing, in List and Albums.
     SetRowHeight(ListRowHeight),
+    SetSpacing(ListSpacing),
 
     // Drag-and-drop reordering
     DragReorder(DragEvent),
@@ -570,8 +568,9 @@ pub enum QueueAction {
     RemoveFromQueue(Vec<u64>),
     /// Change and save the Queue Layout setting.
     SetLayout(QueueLayout),
-    /// Change and save the Queue Row Height setting.
+    /// Change and save the List Row Height setting, and the List Spacing.
     SetRowHeight(ListRowHeight),
+    SetSpacing(ListSpacing),
     /// Remove every later copy of a song from the WHOLE queue (the page only
     /// sees the filtered rows under a search). The backend picks the rows
     /// from the live play cursor, keeping its row as the song's copy, and

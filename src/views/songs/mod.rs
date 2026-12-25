@@ -19,8 +19,15 @@
 use std::collections::HashMap;
 
 use iced::widget::image;
-use nokkvi_data::backend::songs::SongUIViewData;
+use nokkvi_data::{
+    backend::songs::SongUIViewData,
+    types::{
+        list_columns::{LibraryListColumn as _, SongsListColumn},
+        name_set::NameSet,
+    },
+};
 
+use super::list_menu::ListMenuMessage;
 use crate::{
     app_message::Message,
     widgets::{SlotListPageState, view_header::SortMode},
@@ -35,6 +42,8 @@ pub struct SongsPage {
     pub common: SlotListPageState,
     /// Per-column visibility toggles surfaced via the columns-cog dropdown.
     pub column_visibility: SongsColumnVisibility,
+    /// The columns of the view drawn as a list, which are its own.
+    pub list_columns: NameSet,
 }
 
 // Toggleable songs columns, in columns-dropdown order (declaration order ==
@@ -62,6 +71,10 @@ super::define_view_columns! {
 
 /// View data passed from root (read-only, borrows from app state to avoid allocations)
 pub struct SongsViewData<'a> {
+    /// The columns its rows and the rows under them show now as a list, `None`
+    /// while the view is in slots (`Nokkvi::list_ticks`).
+    #[expect(dead_code, reason = "read once the view draws its rows as a list")]
+    pub(crate) columns: Option<super::library_row::RowTicks>,
     pub songs: &'a [SongUIViewData],
     pub album_art: &'a HashMap<String, image::Handle>, // album_id -> artwork
     /// Blurred stand-ins for album covers on their way, wherever nokkvi holds
@@ -114,6 +127,9 @@ pub enum SongsMessage {
     /// Navigate to Genres and auto-expand the genre with this id (no filter set).
     NavigateAndExpandGenre(String),
     ToggleColumnVisible(SongsColumn),
+    /// The layout button, or a pick in the list's menu: run at the root
+    /// (`Nokkvi::handle_list_menu`), the page never sees it.
+    List(ListMenuMessage<SongsListColumn>),
     /// Column-dropdown open/close request — bubbled to root
     /// `Message::SetOpenMenu`. Intercepted in `handle_songs` before the
     /// page's `update` runs.
@@ -154,6 +170,7 @@ impl Default for SongsPage {
                 false, // sort_ascending
             ),
             column_visibility: SongsColumnVisibility::default(),
+            list_columns: SongsListColumn::starting(),
         }
     }
 }

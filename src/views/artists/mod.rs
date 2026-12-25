@@ -19,10 +19,15 @@ use std::collections::{HashMap, HashSet};
 use iced::widget::image;
 use nokkvi_data::{
     backend::{albums::AlbumUIViewData, artists::ArtistUIViewData},
-    types::{ItemKind, discography::DiscographyGroup},
+    types::{
+        ItemKind,
+        discography::DiscographyGroup,
+        list_columns::{ArtistsListColumn, LibraryListColumn as _},
+        name_set::NameSet,
+    },
 };
 
-use super::expansion::ExpansionState;
+use super::{expansion::ExpansionState, list_menu::ListMenuMessage};
 use crate::{
     app_message::Message,
     widgets::{SlotListPageState, view_header::SortMode},
@@ -43,6 +48,8 @@ pub struct ArtistsPage {
     pub expansion: ExpansionState<DiscographyRow>,
     /// Per-column visibility toggles surfaced via the columns-cog dropdown.
     pub column_visibility: ArtistsColumnVisibility,
+    /// The columns of the view drawn as a list, which are its own.
+    pub list_columns: NameSet,
     /// Sort an expanded artist's albums into release-type sections (General →
     /// Group Artist Albums by Release Type). Off keeps the server's flat
     /// list. The root hands the setting in on every settings load
@@ -78,6 +85,10 @@ super::define_view_columns! {
 
 /// View data passed from root (read-only, borrows from app state to avoid allocations)
 pub struct ArtistsViewData<'a> {
+    /// The columns its rows and the rows under them show now as a list, `None`
+    /// while the view is in slots (`Nokkvi::list_ticks`).
+    #[expect(dead_code, reason = "read once the view draws its rows as a list")]
+    pub(crate) columns: Option<super::library_row::RowTicks>,
     pub artists: &'a [ArtistUIViewData],
     pub artist_art: &'a HashMap<String, image::Handle>,
     /// Album artwork cache, keyed by album_id. Used by nested child album
@@ -148,6 +159,9 @@ pub enum ArtistsMessage {
     SearchQueryChanged(String),
     SearchFocused(bool),
     ToggleColumnVisible(ArtistsColumn),
+    /// The layout button, or a pick in the list's menu: run at the root
+    /// (`Nokkvi::handle_list_menu`), the page never sees it.
+    List(ListMenuMessage<ArtistsListColumn>),
     /// Sort dropdown's "Roulette" entry was selected — intercepted at the
     /// root handler before the page's `update` runs.
     Roulette,
@@ -214,6 +228,7 @@ impl Default for ArtistsPage {
             ),
             expansion: ExpansionState::default(),
             column_visibility: ArtistsColumnVisibility::default(),
+            list_columns: ArtistsListColumn::starting(),
             group_by_release_type: true,
             collapsed_sections: HashSet::new(),
             server_order: Vec::new(),

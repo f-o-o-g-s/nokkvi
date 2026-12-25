@@ -6,7 +6,7 @@ use iced::Size;
 use nokkvi_data::types::{
     list_columns::{ListColumn as _, QueueListColumn, QueueListColumns},
     name_set::{NameSet, Named as _},
-    player_settings::{ListRowHeight, QueueLayout},
+    player_settings::{ListRowHeight, ListSpacing, QueueLayout},
 };
 
 use crate::{
@@ -62,10 +62,10 @@ fn shown(app: &Nokkvi, layout: QueueLayout) -> (QueueColumnVisibility, bool) {
     (shown.columns, shown.artist)
 }
 
-/// The menu's rows as the toolbar would draw them: the choice (title, label,
+/// The menu's rows as the toolbar would draw them: the choices (title, label,
 /// picked), the title over the ticks, and the ticks.
 type Menu = (
-    Option<(&'static str, Vec<(&'static str, bool)>)>,
+    Vec<(&'static str, Vec<(&'static str, bool)>)>,
     Option<&'static str>,
     Vec<(&'static str, bool)>,
 );
@@ -90,15 +90,19 @@ fn menu(app: &Nokkvi) -> Menu {
             .collect()
     };
     match menu.rows {
-        MenuRows::Checks(checks) => (None, None, ticks(checks)),
-        MenuRows::ChoiceAndChecks {
-            choice,
+        MenuRows::Checks(checks) => (vec![], None, ticks(checks)),
+        MenuRows::ChoicesAndChecks {
+            choices,
             group,
             checks,
         } => (
-            Some((choice.title, ticks(choice.options))),
+            (choices.into_iter())
+                .map(|choice| (choice.title, ticks(choice.options)))
+                .collect(),
             Some(group),
-            ticks(checks),
+            (checks.into_iter())
+                .map(|check| (check.label, check.checked))
+                .collect(),
         ),
         MenuRows::Actions(_) => panic!("a menu of commands"),
     }
@@ -177,7 +181,8 @@ fn each_list_tick_flips_its_own_column() {
 }
 
 /// In Slots the menu is the nine ticks it always was. In List and Albums the
-/// Row Height stands over the ten ticks those two share.
+/// Row Height and Spacing of every list stand over the ten ticks those two
+/// share.
 #[test]
 fn the_columns_menu_belongs_to_the_layout_on_screen() {
     let slots = QueueColumnVisibility::default();
@@ -188,7 +193,7 @@ fn the_columns_menu_belongs_to_the_layout_on_screen() {
         .collect();
     assert_eq!(
         menu(&app_with(QueueLayout::Slots)),
-        (None, None, nine.clone())
+        (vec![], None, nine.clone())
     );
 
     // The same names in the same order, the artist after the stars.
@@ -202,10 +207,14 @@ fn the_columns_menu_belongs_to_the_layout_on_screen() {
         ] {
             app.settings.list_row_height = height;
             let heights = vec![("One Line", picks[0]), ("Two Lines", picks[1])];
+            let spacings = vec![("Tight", true), ("Medium", false), ("Roomy", false)];
             assert_eq!(
                 menu(&app),
                 (
-                    Some(("Row Height", heights)),
+                    vec![
+                        ("Row Height in Every List", heights),
+                        ("Spacing in Every List", spacings)
+                    ],
                     Some("Columns in List and Albums"),
                     ten.clone()
                 ),
@@ -215,8 +224,8 @@ fn the_columns_menu_belongs_to_the_layout_on_screen() {
     }
 }
 
-/// A tick and a Row Height leave the menu open, and the Settings row that shows
-/// the height is built again on the next visit.
+/// A tick, a Row Height and a Spacing leave the menu open, and the Settings row
+/// that shows the choice is built again on the next visit.
 #[test]
 fn the_columns_menu_stays_open_on_a_pick() {
     let mut app = app_with(QueueLayout::List);
@@ -224,16 +233,19 @@ fn the_columns_menu_stays_open_on_a_pick() {
         view: View::Queue,
         trigger_bounds: iced::Rectangle::default(),
     };
-    for message in [
-        QueueMessage::ToggleListColumn(QueueListColumn::Artist),
-        QueueMessage::SetRowHeight(ListRowHeight::OneLine),
+    for (message, choice) in [
+        (
+            QueueMessage::ToggleListColumn(QueueListColumn::Artist),
+            false,
+        ),
+        (QueueMessage::SetRowHeight(ListRowHeight::OneLine), true),
+        (QueueMessage::SetSpacing(ListSpacing::Roomy), true),
     ] {
         app.open_menu = Some(open.clone());
         app.settings_page.config_dirty = false;
-        let height = matches!(message, QueueMessage::SetRowHeight(_));
         send(&mut app, message);
         assert_eq!(app.open_menu, Some(open.clone()));
-        assert_eq!(app.settings_page.config_dirty, height);
+        assert_eq!(app.settings_page.config_dirty, choice);
     }
 }
 

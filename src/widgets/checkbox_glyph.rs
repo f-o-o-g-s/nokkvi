@@ -105,8 +105,26 @@ fn palette(checked: bool) -> Palette {
 /// `Message` bound is intentionally just `'a` — the glyph is a leaf that emits
 /// nothing, so a `Clone` bound would be a gratuitous over-constraint.
 pub(crate) fn element<'a, Message: 'a>(checked: bool) -> Element<'a, Message> {
-    let p = palette(checked);
+    in_palette(checked, palette(checked))
+}
 
+/// [`element`] at less than half its strength, for a toggle that does nothing
+/// for now.
+pub(crate) fn faint<'a, Message: 'a>(checked: bool) -> Element<'a, Message> {
+    let p = palette(checked);
+    let faint = |color: Color| color.scale_alpha(0.45);
+    in_palette(
+        checked,
+        Palette {
+            fill: faint(p.fill),
+            border: faint(p.border),
+            check_tint: faint(p.check_tint),
+            ..p
+        },
+    )
+}
+
+fn in_palette<'a, Message: 'a>(checked: bool, p: Palette) -> Element<'a, Message> {
     let inner: Element<'a, Message> = if checked {
         crate::embedded_svg::svg_widget(CHECK_SVG_PATH)
             .width(Length::Fixed(INNER_CHECK_SIZE))

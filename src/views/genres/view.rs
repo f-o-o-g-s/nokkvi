@@ -57,6 +57,9 @@ impl GenresPage {
             GenresMessage::SetOpenMenu,
             data.columns_at,
         );
+        let columns = data
+            .list
+            .menu(columns, &self.list_columns, |_| None, GenresMessage::List);
 
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
@@ -90,6 +93,7 @@ impl GenresPage {
                         crate::widgets::SlotListPageMessage::CenterOnPlaying,
                     )));
                 }
+                btns.push(data.list.button(GenresMessage::List));
                 btns.push(HeaderButton::Menu(columns));
                 btns
             },

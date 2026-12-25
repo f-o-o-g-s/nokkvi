@@ -38,6 +38,20 @@ impl SongsPage {
             SongsMessage::SetOpenMenu,
             data.columns_at,
         );
+        let columns = data.list.menu(
+            columns,
+            &self.list_columns,
+            |column| {
+                let by_album = matches!(
+                    self.common.current_sort_mode,
+                    SortMode::Album | SortMode::Artist
+                );
+                (column == nokkvi_data::types::list_columns::SongsListColumn::AlbumHeaders
+                    && !by_album)
+                    .then_some("(sort by Album or Artist)")
+            },
+            SongsMessage::List,
+        );
 
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
@@ -77,6 +91,7 @@ impl SongsPage {
                         crate::widgets::SlotListPageMessage::CenterOnPlaying,
                     )));
                 }
+                btns.push(data.list.button(SongsMessage::List));
                 btns.push(HeaderButton::Menu(columns));
                 btns
             },

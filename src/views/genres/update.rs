@@ -174,6 +174,7 @@ impl GenresPage {
                 ),
                 // Routed up to root in `handle_genres` before this match runs.
                 GenresMessage::SetOpenMenu(_)
+ | GenresMessage::List(_)
                 | GenresMessage::Roulette
                 | GenresMessage::ArtworkColumnDrag(_)
                 | GenresMessage::ArtworkColumnVerticalDrag(_)

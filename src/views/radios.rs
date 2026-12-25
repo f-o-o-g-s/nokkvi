@@ -6,6 +6,7 @@
 use iced::{Alignment, Element, Length, Task, Widget as _, widget::container};
 use nokkvi_data::{types::radio_station::RadioStation, utils::noun::Noun};
 
+use super::list_menu::{ListMenuMessage, NoColumn};
 use crate::{
     app_message::Message,
     views::ToolbarData,
@@ -31,6 +32,9 @@ pub struct RadiosPage {
 
 /// View data passed from root (borrows from app state)
 pub struct RadiosViewData<'a> {
+    /// The view is drawn as a list, whose columns are fixed; `None` in slots.
+    #[expect(dead_code, reason = "read once the view draws its rows as a list")]
+    pub(crate) columns: Option<super::library_row::RowTicks>,
     pub stations: std::borrow::Cow<'a, [RadioStation]>,
     pub window_width: f32,
     pub window_height: f32,
@@ -119,6 +123,9 @@ pub enum RadiosMessage {
     /// `Message::SetOpenMenu`. Intercepted in `handle_radios` before the
     /// page's `update` runs.
     SetOpenMenu(Option<crate::app_message::OpenMenu>),
+    /// The layout button, or a pick in the list's menu: run at the root
+    /// (`Nokkvi::handle_list_menu`), the page never sees it.
+    List(ListMenuMessage<NoColumn>),
 }
 
 /// Actions that bubble up to root for global state mutation
@@ -247,6 +254,7 @@ impl RadiosPage {
             // Routed up to root in `handle_radios` before this match runs;
             // arm exists only for exhaustiveness.
             | RadiosMessage::SetOpenMenu(_)
+            | RadiosMessage::List(_)
             | RadiosMessage::Roulette => (Task::none(), RadiosAction::None),
         }
     }
@@ -272,6 +280,15 @@ impl RadiosPage {
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
         let autohide = crate::theme::is_autohide_toolbar();
+        // A station's row has no columns to pick, so only a list has a menu.
+        let rows_menu = data.list.is_list.then(|| {
+            HeaderButton::Menu(data.list.rows_menu(
+                crate::View::Radios,
+                RadiosMessage::List,
+                RadiosMessage::SetOpenMenu,
+                data.columns_at,
+            ))
+        });
 
         ViewHeaderConfig {
             room: data.room,
@@ -290,7 +307,7 @@ impl RadiosPage {
             on_search_change: Box::new(|q| {
                 RadiosMessage::SlotList(SlotListPageMessage::SearchQueryChanged(q))
             }),
-            buttons: vec![
+            buttons: [
                 HeaderButton::SortToggle(RadiosMessage::SlotList(
                     SlotListPageMessage::ToggleSortOrder,
                 )),
@@ -301,7 +318,11 @@ impl RadiosPage {
                     SlotListPageMessage::CenterOnPlaying,
                 )),
                 HeaderButton::Add("Add Station", RadiosMessage::AddRadioStation),
-            ],
+                data.list.button(RadiosMessage::List),
+            ]
+            .into_iter()
+            .chain(rows_menu)
+            .collect(),
             sort_actions: Vec::new(),
             on_roulette: Some(RadiosMessage::Roulette),
             on_hover_enter: autohide.then_some(RadiosMessage::SlotList(

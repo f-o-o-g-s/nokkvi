@@ -14,7 +14,7 @@ use nokkvi_data::{
     types::{
         list_columns::{ListColumn, QueueListColumn},
         name_set::Named as _,
-        player_settings::{ListRowHeight, QueueLayout},
+        player_settings::QueueLayout,
     },
     utils::noun::Noun,
 };
@@ -29,7 +29,7 @@ use crate::{
     views::song_list_pane::{SongListPaneParams, SongListRowEvent, SongRowLink, song_list_pane},
     widgets::{
         self,
-        checkbox_dropdown::{HeaderMenu, MenuChoice},
+        checkbox_dropdown::{HeaderMenu, MenuCheck, MenuRows},
         view_header::{HeaderButton, StripWidths, ToolbarRoom, ViewHeaderConfig},
     },
 };
@@ -563,7 +563,7 @@ impl QueuePage {
                     QueueMessage::FocusCurrentPlaying(entry_id, true),
                 ));
             }
-            btns.push(HeaderButton::QueueLayout(
+            btns.push(HeaderButton::Layout(
                 data.layout,
                 QueueMessage::SetLayout(data.layout.next()),
             ));
@@ -1074,43 +1074,32 @@ impl QueuePage {
         widgets::view_header::view_header_with_identity(header_config, identity)
     }
 
-    /// The columns menu: Slots' own toggles, or in List and Albums the Row
-    /// Height over the toggles those two share.
+    /// The columns menu: Slots' own toggles, or in List and Albums every
+    /// list's Row Height and Spacing over the toggles those two share.
     fn columns_menu(&self, data: &QueueToolbarData<'_>) -> HeaderMenu<'static, QueueMessage> {
+        let slots = HeaderMenu::view_columns(
+            crate::View::Queue,
+            self.column_visibility.dropdown_entries(),
+            QueueMessage::ToggleColumnVisible,
+            QueueMessage::SetOpenMenu,
+            data.base.columns_at,
+        );
         match data.layout {
-            QueueLayout::Slots => HeaderMenu::view_columns(
-                crate::View::Queue,
-                self.column_visibility.dropdown_entries(),
-                QueueMessage::ToggleColumnVisible,
-                QueueMessage::SetOpenMenu,
-                data.base.columns_at,
-            ),
-            QueueLayout::List | QueueLayout::Albums => HeaderMenu::view_columns(
-                crate::View::Queue,
-                QueueListColumn::ALL
-                    .iter()
-                    .map(|&column| (column, column.label(), self.list_column_shows(column)))
-                    .collect(),
-                QueueMessage::ToggleListColumn,
-                QueueMessage::SetOpenMenu,
-                data.base.columns_at,
-            )
-            .with_choice(
-                MenuChoice {
-                    title: "Row Height",
-                    options: ListRowHeight::ALL
-                        .into_iter()
-                        .map(|height| {
-                            (
-                                QueueMessage::SetRowHeight(height),
-                                height.as_label(),
-                                height == data.row_height,
-                            )
-                        })
-                        .collect(),
-                },
-                "Columns in List and Albums",
-            ),
+            QueueLayout::Slots => slots,
+            QueueLayout::List | QueueLayout::Albums => {
+                let checks = QueueListColumn::ALL.iter().map(|&column| MenuCheck {
+                    message: QueueMessage::ToggleListColumn(column),
+                    label: column.label(),
+                    checked: self.list_column_shows(column),
+                    idle: None,
+                });
+                slots.with_rows(MenuRows::ChoicesAndChecks {
+                    choices: (data.base.list)
+                        .choices(QueueMessage::SetRowHeight, QueueMessage::SetSpacing),
+                    group: "Columns in List and Albums",
+                    checks: checks.collect(),
+                })
+            }
         }
     }
 

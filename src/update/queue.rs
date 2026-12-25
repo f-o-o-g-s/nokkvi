@@ -91,9 +91,9 @@ impl Nokkvi {
             .position(|s| s.entry_id == entry_id)
     }
 
-    /// Save a setting picked in the Queue's own toolbar. Its Settings row shows
+    /// Save a setting picked in a view's own toolbar. Its Settings row shows
     /// the same value: rebuild it on the next visit.
-    fn pick_queue_setting(
+    pub(super) fn pick_toolbar_setting(
         &mut self,
         key: &str,
         label: &str,
@@ -529,6 +529,7 @@ impl Nokkvi {
             | QueueMessage::AlbumMenuAction(..)
             | QueueMessage::SetLayout(_)
             | QueueMessage::SetRowHeight(_)
+            | QueueMessage::SetSpacing(_)
             | QueueMessage::SortModeSelected(_)
             | QueueMessage::RestoreOrder
             | QueueMessage::GroupAlbums
@@ -1106,15 +1107,12 @@ impl Nokkvi {
             }
             // From the open menu, which stays up as it does for a tick.
             QueueAction::SetRowHeight(height) => {
-                return self.pick_queue_setting(
-                    "general.list_row_height",
-                    height.as_label(),
-                    nokkvi_data::types::player_settings::ListRowHeight::LABELS,
-                );
+                return self.pick_list_row_height(height);
             }
+            QueueAction::SetSpacing(spacing) => return self.pick_list_spacing(spacing),
             QueueAction::SetLayout(layout) => {
                 self.open_menu = None;
-                return self.pick_queue_setting(
+                return self.pick_toolbar_setting(
                     "general.queue_layout",
                     layout.as_label(),
                     nokkvi_data::types::player_settings::QueueLayout::LABELS,

@@ -19,10 +19,14 @@ use std::collections::HashMap;
 use iced::widget::image;
 use nokkvi_data::{
     backend::{albums::AlbumUIViewData, songs::SongUIViewData},
-    types::ItemKind,
+    types::{
+        ItemKind,
+        list_columns::{AlbumsListColumn, LibraryListColumn as _},
+        name_set::NameSet,
+    },
 };
 
-use super::expansion::ExpansionState;
+use super::{expansion::ExpansionState, list_menu::ListMenuMessage};
 use crate::{
     app_message::Message,
     widgets::{SlotListPageState, view_header::SortMode},
@@ -41,6 +45,8 @@ pub struct AlbumsPage {
     pub expansion: ExpansionState<SongUIViewData>,
     /// Per-column visibility toggles surfaced via the columns-cog dropdown.
     pub column_visibility: AlbumsColumnVisibility,
+    /// The columns of the view drawn as a list, which are its own.
+    pub list_columns: NameSet,
 }
 
 // Toggleable albums columns. Title+Artist are always shown.
@@ -66,6 +72,10 @@ super::define_view_columns! {
 
 /// View data passed from root (read-only, borrows from app state to avoid allocations)
 pub struct AlbumsViewData<'a> {
+    /// The columns its rows and the rows under them show now as a list, `None`
+    /// while the view is in slots (`Nokkvi::list_ticks`).
+    #[expect(dead_code, reason = "read once the view draws its rows as a list")]
+    pub(crate) columns: Option<super::library_row::RowTicks>,
     pub albums: &'a [AlbumUIViewData],
     pub album_art: &'a HashMap<String, image::Handle>,
     /// Blurred stand-ins for covers on their way (`ArtworkState::placeholders`).
@@ -140,6 +150,9 @@ pub enum AlbumsMessage {
     /// page for the album. Intercepted in `handle_albums`.
     OpenExternalUrl(String),
     ToggleColumnVisible(AlbumsColumn),
+    /// The layout button, or a pick in the list's menu: run at the root
+    /// (`Nokkvi::handle_list_menu`), the page never sees it.
+    List(ListMenuMessage<AlbumsListColumn>),
     /// Column-dropdown open/close request — bubbled to root
     /// `Message::SetOpenMenu`. Intercepted in `handle_albums` before the
     /// page's `update` runs.
@@ -187,6 +200,7 @@ impl Default for AlbumsPage {
             ),
             expansion: ExpansionState::default(),
             column_visibility: AlbumsColumnVisibility::default(),
+            list_columns: AlbumsListColumn::starting(),
         }
     }
 }

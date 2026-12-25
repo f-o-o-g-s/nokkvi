@@ -3141,16 +3141,22 @@ impl Nokkvi {
         self.queue_page.list_columns = settings.queue_list_columns.clone();
         self.artists_page.column_visibility =
             views::artists::ArtistsColumnVisibility::restore_from(settings);
+        self.artists_page.list_columns = settings.artists_list_columns.clone();
         self.genres_page.column_visibility =
             views::genres::GenresColumnVisibility::restore_from(settings);
+        self.genres_page.list_columns = settings.genres_list_columns.clone();
         self.playlists_page.column_visibility =
             views::playlists::PlaylistsColumnVisibility::restore_from(settings);
+        self.playlists_page.list_columns = settings.playlists_list_columns.clone();
         self.albums_page.column_visibility =
             views::albums::AlbumsColumnVisibility::restore_from(settings);
+        self.albums_page.list_columns = settings.albums_list_columns.clone();
         self.songs_page.column_visibility =
             views::songs::SongsColumnVisibility::restore_from(settings);
+        self.songs_page.list_columns = settings.songs_list_columns.clone();
         self.similar_page.column_visibility =
             views::similar::SimilarColumnVisibility::restore_from(settings);
+        self.similar_page.list_columns = settings.similar_list_columns.clone();
         // The rules preview has no persistent page; its column state lives here.
         self.rules_editor.preview_column_visibility =
             crate::state::PreviewColumnVisibility::restore_from(settings);

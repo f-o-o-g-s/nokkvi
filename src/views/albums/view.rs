@@ -58,6 +58,9 @@ impl AlbumsPage {
             AlbumsMessage::SetOpenMenu,
             data.columns_at,
         );
+        let columns = data
+            .list
+            .menu(columns, &self.list_columns, |_| None, AlbumsMessage::List);
 
         // Auto-hide toolbar: collapse to a hairline when enabled and not
         // currently revealed (hover / active search / hotkey window).
@@ -91,6 +94,7 @@ impl AlbumsPage {
                         crate::widgets::SlotListPageMessage::CenterOnPlaying,
                     )));
                 }
+                btns.push(data.list.button(AlbumsMessage::List));
                 btns.push(HeaderButton::Menu(columns));
                 btns
             },

@@ -82,6 +82,7 @@ impl Nokkvi {
             duration_secs: None,
             in_browsing_panel: false,
             columns_at: self.columns_menu_at(view),
+            list: self.list_toolbar_of(view),
             library_picker: self.library_picker(view),
             more_at: self.more_menu_at(view),
             search_in_use: self.search_in_use(view),
@@ -204,7 +205,6 @@ impl Nokkvi {
                 _ => None,
             },
             layout: self.settings.queue_layout,
-            row_height: self.settings.list_row_height,
         }
     }
 

@@ -13,10 +13,14 @@ use std::collections::HashMap;
 use iced::widget::image;
 use nokkvi_data::{
     backend::{albums::AlbumUIViewData, genres::GenreUIViewData},
-    types::ItemKind,
+    types::{
+        ItemKind,
+        list_columns::{GenresListColumn, LibraryListColumn as _},
+        name_set::NameSet,
+    },
 };
 
-use super::expansion::ExpansionState;
+use super::{expansion::ExpansionState, list_menu::ListMenuMessage};
 use crate::{
     app_message::Message,
     widgets::{self, SlotListPageState, view_header::SortMode},
@@ -33,6 +37,8 @@ pub struct GenresPage {
     pub expansion: ExpansionState<AlbumUIViewData>,
     /// Per-column visibility toggles surfaced via the columns-cog dropdown.
     pub column_visibility: GenresColumnVisibility,
+    /// The columns of the view drawn as a list, which are its own.
+    pub list_columns: NameSet,
 }
 
 // Toggleable genres columns. The genre name (title) is always shown; everything
@@ -51,6 +57,10 @@ super::define_view_columns! {
 
 /// View data passed from root (read-only, borrows from app state to avoid allocations)
 pub struct GenresViewData<'a> {
+    /// The columns its rows and the rows under them show now as a list, `None`
+    /// while the view is in slots (`Nokkvi::list_ticks`).
+    #[expect(dead_code, reason = "read once the view draws its rows as a list")]
+    pub(crate) columns: Option<super::library_row::RowTicks>,
     pub genres: &'a [GenreUIViewData],
     pub genre_artwork: &'a HashMap<String, image::Handle>,
     pub genre_collage_artwork: &'a HashMap<String, Vec<image::Handle>>,
@@ -126,6 +136,9 @@ pub enum GenresMessage {
     ArtworkColumnVerticalDrag(crate::widgets::artwork_split_handle::DragEvent),
     /// Toggle a genres column's visibility (currently only Thumbnail).
     ToggleColumnVisible(GenresColumn),
+    /// The layout button, or a pick in the list's menu: run at the root
+    /// (`Nokkvi::handle_list_menu`), the page never sees it.
+    List(ListMenuMessage<GenresListColumn>),
 }
 
 /// Actions that bubble up to root for global state mutation
@@ -162,6 +175,7 @@ impl Default for GenresPage {
             ),
             expansion: ExpansionState::default(),
             column_visibility: GenresColumnVisibility::default(),
+            list_columns: GenresListColumn::starting(),
         }
     }
 }

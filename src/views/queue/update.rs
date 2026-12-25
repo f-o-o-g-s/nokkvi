@@ -389,6 +389,7 @@ impl QueuePage {
             QueueMessage::SetRowHeight(height) => {
                 (Task::none(), QueueAction::SetRowHeight(height))
             }
+            QueueMessage::SetSpacing(spacing) => (Task::none(), QueueAction::SetSpacing(spacing)),
             QueueMessage::EditPlaylist => (Task::none(), QueueAction::EditPlaylist),
             QueueMessage::QuickSavePlaylist => (Task::none(), QueueAction::SaveAsPlaylist),
             QueueMessage::EnterTheater => (Task::none(), QueueAction::EnterTheater),

@@ -265,6 +265,9 @@ impl Nokkvi {
         if let Some(task) = crate::update::dispatch_view_chrome(self, &msg, View::Genres) {
             return task;
         }
+        if let views::GenresMessage::List(pick) = msg {
+            return self.handle_list_menu(pick);
+        }
         // Capture child album ids before consuming `msg` so we can fan out
         // mini-artwork fetches for the newly-loaded expansion children.
         // A late load (`ExpansionState::takes_children`) stores no rows, so it
