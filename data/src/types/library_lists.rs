@@ -4,7 +4,7 @@
 use crate::types::name_set::Named;
 
 macro_rules! define_library_lists {
-    ($( $(#[$doc:meta])* $variant:ident ( $key:literal, $label:literal, $setting:literal ) ),* $(,)?) => {
+    ($( $(#[$doc:meta])* $variant:ident ( $key:literal, $label:literal ) ),* $(,)?) => {
         /// A view that can be a list.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum LibraryList {
@@ -25,9 +25,12 @@ macro_rules! define_library_lists {
                 match self { $( Self::$variant => $label ),* }
             }
 
-            /// The key its badge in Settings writes through.
+            /// The key its badge in Settings writes through: a `general.` one,
+            /// or a click would be written to config.toml under this name.
             pub fn setting_key(self) -> &'static str {
-                match self { $( Self::$variant => $setting ),* }
+                match self {
+                    $( Self::$variant => concat!("general.library_lists.", $key) ),*
+                }
             }
 
             pub fn from_setting_key(key: &str) -> Option<Self> {
@@ -38,13 +41,13 @@ macro_rules! define_library_lists {
 }
 
 define_library_lists! {
-    Albums("albums", "Albums", "library_lists.albums"),
-    Artists("artists", "Artists", "library_lists.artists"),
-    Songs("songs", "Songs", "library_lists.songs"),
-    Genres("genres", "Genres", "library_lists.genres"),
-    Playlists("playlists", "Playlists", "library_lists.playlists"),
+    Albums("albums", "Albums"),
+    Artists("artists", "Artists"),
+    Songs("songs", "Songs"),
+    Genres("genres", "Genres"),
+    Playlists("playlists", "Playlists"),
     /// Similar songs, and an artist's top songs.
-    Similar("similar", "Similar", "library_lists.similar"),
-    Radios("radios", "Radios", "library_lists.radios"),
-    PlaylistEditor("playlist_editor", "Playlist Editor", "library_lists.playlist_editor"),
+    Similar("similar", "Similar"),
+    Radios("radios", "Radios"),
+    PlaylistEditor("playlist_editor", "Playlist Editor"),
 }

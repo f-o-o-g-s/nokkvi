@@ -87,7 +87,7 @@ impl SongsPage {
                         crate::widgets::SlotListPageMessage::CenterOnPlaying,
                     )));
                 }
-                btns.push(data.list.button(SongsMessage::List));
+                btns.extend(data.layout_button(SongsMessage::List));
                 btns.push(HeaderButton::Menu(columns));
                 btns
             },

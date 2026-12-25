@@ -94,7 +94,7 @@ impl AlbumsPage {
                         crate::widgets::SlotListPageMessage::CenterOnPlaying,
                     )));
                 }
-                btns.push(data.list.button(AlbumsMessage::List));
+                btns.extend(data.layout_button(AlbumsMessage::List));
                 btns.push(HeaderButton::Menu(columns));
                 btns
             },

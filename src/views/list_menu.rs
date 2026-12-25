@@ -21,7 +21,7 @@ use crate::{
     app_message::OpenMenu,
     widgets::{
         checkbox_dropdown::{HeaderMenu, MenuCheck, MenuChoice, MenuRows},
-        view_header::HeaderButton,
+        view_header::{HeaderButton, ToolbarRoom},
     },
 };
 
@@ -89,6 +89,17 @@ impl ListToolbar {
         HeaderButton::Layout(layout, wrap(ListMenuMessage::ShowAsList(!self.is_list)))
     }
 
+    /// [`Self::button`] on a toolbar of the browsing panel: none on the Full
+    /// one, whose wide cells leave the count no room beside it. Settings' Show
+    /// as a List switches the view there.
+    pub(crate) fn panel_button<'a, C, M>(
+        &self,
+        room: ToolbarRoom,
+        wrap: impl Fn(ListMenuMessage<C>) -> M,
+    ) -> Option<HeaderButton<'a, M>> {
+        room.compact.then(|| self.button(wrap))
+    }
+
     /// The view's columns menu: `slots` as it is in Slots, and in a list the
     /// same button over the list's choices and its own `columns`. `idle` says
     /// why a tick does nothing for now.
@@ -99,10 +110,23 @@ impl ListToolbar {
         idle: impl Fn(C) -> Option<&'static str>,
         wrap: impl Fn(ListMenuMessage<C>) -> M,
     ) -> HeaderMenu<'a, M> {
+        self.menu_of(C::ALL.iter().copied(), slots, columns, idle, wrap)
+    }
+
+    /// [`Self::menu`] with the `offered` ones of the view's columns alone: a
+    /// tick for what the server doesn't have would do nothing.
+    pub(crate) fn menu_of<'a, C: ListMenuTitle, M: Clone + 'a>(
+        &self,
+        offered: impl Iterator<Item = C>,
+        slots: HeaderMenu<'a, M>,
+        columns: &NameSet,
+        idle: impl Fn(C) -> Option<&'static str>,
+        wrap: impl Fn(ListMenuMessage<C>) -> M,
+    ) -> HeaderMenu<'a, M> {
         if !self.is_list {
             return slots;
         }
-        let checks = C::ALL.iter().map(|&column| MenuCheck {
+        let checks = offered.map(|column| MenuCheck {
             message: wrap(ListMenuMessage::Column(column)),
             label: ListColumn::label(column),
             checked: columns.has(column),

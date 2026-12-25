@@ -319,9 +319,10 @@ impl SimilarPage {
             data.columns_at,
         );
         let columns = (data.list).menu(columns, &self.list_columns, |_| None, SimilarMessage::List);
+        let room = ToolbarRoom::header(data.chrome.list_width(), data.chrome.toolbar_collapsed);
 
         let header = widgets::view_header::view_header(ViewHeaderConfig {
-            room: ToolbarRoom::header(data.chrome.list_width(), data.chrome.toolbar_collapsed),
+            room,
             current_view: header_prefix,
             view_options: empty_options,
             sort_ascending: true, // ascending dummy
@@ -333,11 +334,14 @@ impl SimilarPage {
             on_view_selected: Box::new(|_| SimilarMessage::NoOp),
             show_search: false, // Hide search
             on_search_change: Box::new(|_| SimilarMessage::NoOp),
-            // No sort/refresh/center/add buttons; only the columns-cog dropdown.
-            buttons: vec![
-                data.list.button(SimilarMessage::List),
-                HeaderButton::Menu(columns),
-            ],
+            // No sort/refresh/center/add buttons; only the layout and the
+            // columns-cog dropdown.
+            buttons: (data
+                .list
+                .panel_button(room, SimilarMessage::List)
+                .into_iter())
+            .chain([HeaderButton::Menu(columns)])
+            .collect(),
             sort_actions: Vec::new(),
             on_roulette: None, // Similar lives only in the browsing panel — no roulette
             // Similar's header is a static "Similar to: …" context label with no

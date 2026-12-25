@@ -4,6 +4,7 @@ use nokkvi_data::types::{
     ItemKind,
     library_lists::LibraryList,
     list_columns::{AlbumsListColumn, GenresListColumn},
+    name_set::NameSet,
     player_settings::ListRowHeight,
 };
 
@@ -345,6 +346,31 @@ async fn a_switch_to_slots_fetches_the_rest_of_the_covers() {
         drop(app);
         let _ = std::fs::remove_file(&db_path);
     }
+}
+
+/// The same by hand: a config.toml that no longer lists Genres is read again.
+/// A load that changes nothing here asks for nothing.
+#[tokio::test]
+async fn a_reload_to_slots_fetches_the_rest_of_the_covers() {
+    let (shelled, db_path) = test_app_with_shell().await;
+    let sizes = crate::theme::THEME_MODE_LOCK.lock();
+    let mut app = listed(shelled, ListRowHeight::OneLine);
+    app.start_view_applied = true;
+    open(&mut app, 300);
+    let load = |app: &mut Nokkvi, lists: &[LibraryList]| {
+        let mut settings = nokkvi_data::services::settings_tables::shipped_live_settings();
+        settings.list_row_height = ListRowHeight::OneLine;
+        settings.library_lists = NameSet::of(lists.iter().copied());
+        let _ = app.handle_player_settings_loaded(settings);
+        app.artwork.album_art_pending.len()
+    };
+    let before = app.artwork.album_art_pending.len();
+    assert!((20..150).contains(&before), "{before}");
+    assert_eq!(load(&mut app, &[LibraryList::Genres]), before);
+    assert!(load(&mut app, &[]) >= 300);
+    drop(sizes);
+    drop(app);
+    let _ = std::fs::remove_file(&db_path);
 }
 
 /// A genre of 690 albums asks for the covers of the rows on show, not for all.

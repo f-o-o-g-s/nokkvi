@@ -111,7 +111,8 @@ pub(super) fn normalize_hex(hex: &str) -> Option<String> {
 /// row also happens to be tagged as a theme-file key (the tag is dead in
 /// that case; see `items_theme.rs`). Non-`general.` keys route to
 /// `WriteConfig` with a `ConfigKey::theme_scalar` when `is_theme` is set, and
-/// `ConfigKey::app_scalar` otherwise.
+/// `ConfigKey::app_scalar` otherwise, which only a visualizer row should
+/// reach: any other key is logged, since nothing reads it back.
 ///
 /// `description` is only carried on the `WriteConfig` variant — the
 /// `WriteGeneralSetting` arm does not surface a TOML comment because the
@@ -128,6 +129,10 @@ pub(crate) fn route_write(
     let config_key = if is_theme {
         crate::config_writer::ConfigKey::theme_scalar(key)
     } else {
+        // Of the rows, only the visualizer's live in config.toml by their key.
+        if !key.starts_with("visualizer.") {
+            tracing::warn!(" [SETTINGS] {key} is no known setting, nothing reads what it writes");
+        }
         crate::config_writer::ConfigKey::app_scalar(key)
     };
     SettingsAction::WriteConfig {
@@ -276,6 +281,27 @@ mod route_write_tests {
             None,
         );
         assert_write_app(&action, "settings.queue.sort_mode");
+    }
+
+    // ── every row there is ──────────────────────────────────────────────
+
+    /// A badge is a setting whichever row it is on: under any other key a
+    /// click would only leave a line in config.toml that nothing reads.
+    #[test]
+    fn every_badge_is_written_as_a_setting() {
+        let mut badges = 0;
+        for row in super::search_coverage_tests::all_rows() {
+            let SettingValue::ToggleSet(set) = &row.value else {
+                continue;
+            };
+            for (_, key, on) in set {
+                let click = SettingValue::Bool(!on);
+                let action = route_write(key.clone(), row.is_theme_key, click, None);
+                assert_write_general(&action, key);
+                badges += 1;
+            }
+        }
+        assert!(badges > 0);
     }
 
     // ── HexInputSubmit-style forward protection ─────────────────────────
@@ -1173,9 +1199,8 @@ impl SettingsPage {
                     entry.2 = !entry.2;
                     let new_val = entry.2;
                     let is_theme = item.is_theme_key;
-                    // Route through `route_write` for forward protection: a
-                    // future non-`general.*` toggle badge would land in
-                    // config.toml instead of being silently written to redb.
+                    // Every badge's key is a `general.` one
+                    // (`every_badge_is_written_as_a_setting`).
                     return route_write(toggle_key, is_theme, SettingValue::Bool(new_val), None);
                 }
                 SettingsAction::None
