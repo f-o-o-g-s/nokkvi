@@ -35,6 +35,7 @@ use crate::{
         view_of,
     },
     theme,
+    views::BrowsingView,
     widgets::{
         side_nav_bar::side_nav_total_width,
         slot_list::top_chrome_height,
@@ -2019,14 +2020,19 @@ impl Nokkvi {
             || self.browsing_tab_shows(Some(view))
     }
 
+    /// The tab the browsing panel draws right now. The panel can wait behind
+    /// another view, with its tab's page drawn there instead.
+    pub(crate) fn browsing_tab_drawn(&self) -> Option<BrowsingView> {
+        (self.browsing_panel.as_ref())
+            .filter(|_| self.split_view_active())
+            .map(|panel| panel.active_view)
+    }
+
     /// Whether the browsing panel is up (the split view) on the tab of
     /// `view` (`None`: the Similar tab, which is no `View`).
     pub(crate) fn browsing_tab_shows(&self, view: Option<View>) -> bool {
-        self.split_view_active()
-            && self
-                .browsing_panel
-                .as_ref()
-                .is_some_and(|panel| panel.active_view.view() == view)
+        self.browsing_tab_drawn()
+            .is_some_and(|tab| tab.view() == view)
     }
 
     /// Whether a panel on screen needs the playing cover at full size: the
@@ -3915,6 +3921,8 @@ impl Nokkvi {
         self.clear_stranded_within_list_drag();
         // A drag between panes was aimed at the old ones.
         self.cancel_cross_pane_drag();
+        // A list that stays on screen can have moved in the tree too.
+        self.forget_hovered_rows();
         // A split the change made has the ratio it was made with.
         self.layout.sync_intent();
         // A bar docked on a panel that just left the panes goes back, and
@@ -3964,6 +3972,7 @@ impl Nokkvi {
             // `lyrics_surface_visible` less Theater Mode, whose entry asks
             // for the lyrics itself.
             lyrics_drawn: self.queue_artwork_on_screen() || self.lyrics_host().is_some(),
+            browsing_tab: self.browsing_tab_drawn(),
         }
     }
 
@@ -3980,10 +3989,15 @@ impl Nokkvi {
     /// [`LayoutState::shown`]: crate::state::LayoutState::shown
     fn take_screen_change(&mut self) -> Option<ScreenChange> {
         if self.screen != crate::Screen::Home {
-            self.layout.shown = None;
+            if self.layout.shown.take().is_some() {
+                self.forget_hovered_rows();
+            }
             return None;
         }
         let now = self.on_screen();
+        if (self.layout.shown.as_ref()).is_some_and(|before| !before.same_lists(&now)) {
+            self.forget_hovered_rows();
+        }
         let change = self
             .layout
             .shown
@@ -4169,6 +4183,7 @@ impl Nokkvi {
                 playing_panels: Vec::new(),
                 queue_panel: false,
                 lyrics_drawn: false,
+                browsing_tab: None,
             });
         }
         let rebuilt = self.rebuild_panes_if_news(spec);

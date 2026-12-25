@@ -824,3 +824,222 @@ fn a_drop_marks_an_expanded_row_past_the_parent_count() {
         "the dropped album row is the one the add-to-queue takes",
     );
 }
+
+// ============================================================================
+// A row left hovered by a list that went away
+// ============================================================================
+
+mod left_behind {
+    use iced::Point;
+    use nokkvi_data::types::pane_layout::PaneLayout;
+
+    use super::*;
+    use crate::{
+        Nokkvi, View,
+        app_message::{
+            CrossPaneDragMessage, EditorMessage, Message, NavigationMessage, SplitViewMessage,
+        },
+        test_helpers::{home_app, settle, songs_indexed},
+        views::{BrowsingPanelMessage, BrowsingView, SongsMessage},
+        widgets::drag_column::DragEvent,
+    };
+
+    /// `view` alone in the window over ten songs, and no row hovered yet.
+    fn app_on(view: View) -> Nokkvi {
+        let mut app = home_app();
+        app.current_view = view;
+        app.library.songs.set_from_vec(songs_indexed(10));
+        populate_queue(&mut app, 10);
+        settle(&mut app);
+        app
+    }
+
+    /// Row 4 of Songs says the pointer is on it. Nothing says it left when the
+    /// row goes away under a pointer at rest.
+    fn point_at_a_song(app: &mut Nokkvi) {
+        let row = SlotListPageMessage::HoverEnterSlot(songs_hover(app, 4, 4));
+        let _ = app.update(Message::Songs(SongsMessage::SlotList(row)));
+        assert!(app.songs_page.common.slot_list.hovered_slot.is_some());
+    }
+
+    fn switch(app: &mut Nokkvi, view: View) {
+        let _ = app.update(Message::Navigation(NavigationMessage::SwitchView(view)));
+    }
+
+    fn edit_a_playlist(app: &mut Nokkvi) {
+        let _ = app.update(Message::SplitView(SplitViewMessage::EnterEditMode {
+            playlist_id: "p1".into(),
+            playlist_name: "P".into(),
+            playlist_comment: String::new(),
+            playlist_public: false,
+        }));
+        let rows = ["a", "b", "c", "d"].map(|id| make_queue_song(id, id, "ar", "Al"));
+        let _ = app.update(Message::Editor(EditorMessage::SongsLoaded(rows.into())));
+    }
+
+    fn point_at_the_editor(app: &mut Nokkvi, row: usize) {
+        let row = SlotListPageMessage::HoverEnterSlot(HoveredSlot::Item {
+            slot_index: row,
+            item_index: row,
+            items_len: 4,
+        });
+        let _ = app.update(Message::Editor(EditorMessage::SlotList(row)));
+    }
+
+    fn lay_out(app: &mut Nokkvi, spec: &str) {
+        let layout = PaneLayout::parse(spec).expect("a layout");
+        let _ = app.apply_pane_layout(&layout);
+        settle(app);
+    }
+
+    /// The pointer rests on a song, a key goes to Playlists, and a playlist
+    /// opens in the editor beside the Songs tab. A drag in the editor then
+    /// moved its row and put that song into the playlist too.
+    #[test]
+    fn a_drag_in_the_editor_takes_the_picked_row_alone() {
+        let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+        let mut app = app_on(View::Songs);
+        point_at_a_song(&mut app);
+        switch(&mut app, View::Playlists);
+        edit_a_playlist(&mut app);
+        assert!(app.browsing_tab_shows(Some(View::Songs)));
+
+        let send = |app: &mut Nokkvi, message| drop(app.update(Message::CrossPaneDrag(message)));
+        let drag = |app: &mut Nokkvi, event| {
+            drop(app.update(Message::Editor(EditorMessage::DragReorder(event))));
+        };
+        send(
+            &mut app,
+            CrossPaneDragMessage::Moved(Point::new(200., 200.)),
+        );
+        point_at_the_editor(&mut app, 0);
+        send(&mut app, CrossPaneDragMessage::Pressed);
+        drag(&mut app, DragEvent::Picked { index: 0 });
+        send(
+            &mut app,
+            CrossPaneDragMessage::Moved(Point::new(200., 300.)),
+        );
+        point_at_the_editor(&mut app, 2);
+        assert!(app.cross_pane_drag.active.is_none(), "one row is carried");
+        let (index, target_index) = (0, 2);
+        drag(
+            &mut app,
+            DragEvent::Dropped {
+                index,
+                target_index,
+            },
+        );
+        send(&mut app, CrossPaneDragMessage::Released);
+
+        let editor = app.playlist_editor.as_ref().expect("an editor");
+        let order: Vec<_> = editor.songs.iter().map(|song| song.id.as_str()).collect();
+        assert_eq!(order, ["b", "a", "c", "d"]);
+        assert_eq!(app.cross_pane_drag.pending_queue_insert_position, None);
+        assert!(app.songs_page.common.slot_list.selected_indices.is_empty());
+    }
+
+    /// Whatever takes a list off the screen, or draws it anew in another
+    /// place, its rows can't say that the pointer left them.
+    #[test]
+    fn a_list_that_goes_away_forgets_the_row_under_the_pointer() {
+        let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+        let panel = |app: &mut Nokkvi| open_browsing_panel(app, BrowsingView::Songs);
+        let tab = |app: &mut Nokkvi, tab| {
+            let _ = app.update(Message::BrowsingPanel(BrowsingPanelMessage::SwitchView(
+                tab,
+            )));
+        };
+        type Step<'a> = &'a dyn Fn(&mut Nokkvi);
+        let cases: [(&str, View, Step<'_>, Step<'_>); 9] = [
+            ("another view", View::Songs, &|_| (), &|app| {
+                switch(app, View::Albums);
+            }),
+            ("Settings", View::Songs, &|_| (), &|app| {
+                switch(app, View::Settings);
+            }),
+            ("the panel's tab", View::Queue, &panel, &|app| {
+                tab(app, BrowsingView::Albums);
+            }),
+            ("the panel", View::Queue, &panel, &|app| {
+                let _ = app.update(Message::BrowsingPanel(BrowsingPanelMessage::Close));
+            }),
+            ("the panel with its queue", View::Queue, &panel, &|app| {
+                switch(app, View::Radios);
+            }),
+            // Songs is drawn before and after: alone, then in the panel.
+            ("the same list in the panel", View::Songs, &panel, &|app| {
+                switch(app, View::Queue);
+            }),
+            (
+                "its pane",
+                View::Harbour,
+                &|app| lay_out(app, "row(40, songs, row(50, main, queue))"),
+                &|app| lay_out(app, "row(50, main, queue)"),
+            ),
+            (
+                "its pane's place",
+                View::Harbour,
+                &|app| lay_out(app, "row(40, songs, row(50, main, queue))"),
+                &|app| lay_out(app, "row(40, row(50, main, queue), songs)"),
+            ),
+            ("the session", View::Songs, &|_| (), &|app| {
+                app.screen = crate::Screen::Login;
+                settle(app);
+            }),
+        ];
+        for (gone, view, before, leave) in cases {
+            let mut app = app_on(view);
+            before(&mut app);
+            settle(&mut app);
+            point_at_a_song(&mut app);
+            leave(&mut app);
+            let hovered = app.songs_page.common.slot_list.hovered_slot;
+            assert_eq!(hovered, None, "{gone} went away");
+        }
+    }
+
+    /// The targets of a drop are rows under the pointer as well: the queue's
+    /// and the editor's, whose session lives on behind another view.
+    #[test]
+    fn a_drop_never_lands_on_a_list_that_went_away() {
+        let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+        let mut app = app_on(View::Queue);
+        app.queue_page.common.slot_list.hovered_slot = Some(queue_hover(&app, 3, 3));
+        switch(&mut app, View::Songs);
+        assert_eq!(app.compute_queue_drop_slot(), None);
+
+        edit_a_playlist(&mut app);
+        point_at_the_editor(&mut app, 2);
+        assert_eq!(app.compute_editor_drop_slot(), Some(2));
+        switch(&mut app, View::Songs);
+        assert_eq!(app.compute_editor_drop_slot(), None);
+    }
+
+    /// The panel waits behind a view that fills the window, and a press there
+    /// has nothing to drop on.
+    #[test]
+    fn a_waiting_browsing_panel_starts_no_drag() {
+        let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+        let mut app = app_on(View::Songs);
+        open_browsing_panel(&mut app, BrowsingView::Songs);
+        point_at_a_song(&mut app);
+        let _ = app.handle_cross_pane_drag_pressed();
+        assert_eq!(app.cross_pane_drag.press_origin, None);
+    }
+
+    /// What goes on around a list that stays leaves its row hovered: a press
+    /// with no move before it still picks that row up.
+    #[test]
+    fn a_list_that_stays_keeps_the_row_under_the_pointer() {
+        let _sizes = crate::theme::THEME_MODE_LOCK.lock();
+        let mut app = app_on(View::Queue);
+        open_browsing_panel(&mut app, BrowsingView::Songs);
+        settle(&mut app);
+        point_at_a_song(&mut app);
+        let _ = app.update(Message::WindowUnfocused);
+        let _ = app.update(Message::WindowFocused);
+        let _ = app.update(Message::WindowResized(1500.0, 800.0));
+        let _ = app.handle_cross_pane_drag_pressed();
+        assert_eq!(app.cross_pane_drag.pressed_item, Some(4));
+    }
+}

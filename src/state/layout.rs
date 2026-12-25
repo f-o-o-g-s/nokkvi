@@ -14,7 +14,7 @@ use nokkvi_data::types::pane_layout::{
     SplitAxis,
 };
 
-use crate::View;
+use crate::{View, views::BrowsingView};
 
 /// The gap between two panes. It is also the whole grab strip of the divider
 /// between them (no leeway into the panes, whose edge holds a scrollbar).
@@ -140,9 +140,18 @@ pub(crate) struct OnScreen {
     /// Mode is left out: its entry loads what its panel needs, and counted
     /// here it would ask for the lyrics a second time.
     pub lyrics_drawn: bool,
+    /// The tab the browsing panel drew beside the queue or the editor.
+    pub browsing_tab: Option<BrowsingView>,
 }
 
 impl OnScreen {
+    /// Whether the lists drawn at this moment are the ones drawn `now`, each
+    /// where it was. Songs alone in the window and Songs in the browsing panel
+    /// share a page, not their rows.
+    pub(crate) fn same_lists(&self, now: &Self) -> bool {
+        self.views == now.views && self.browsing_tab == now.browsing_tab
+    }
+
     /// What changed between this moment and `now`: the views that came on
     /// screen, whether one left, and the surfaces showing the playing song
     /// that appeared. A pure function of the two records.

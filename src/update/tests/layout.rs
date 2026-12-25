@@ -1317,6 +1317,7 @@ fn what_is_on_screen_is_compared_once_against_the_last_message() {
         playing_panels: playing.to_vec(),
         queue_panel,
         lyrics_drawn: lyrics,
+        browsing_tab: None,
     };
     let before = shown(&[View::Albums, View::Queue], &[], false, false);
     assert!(before.change_to(&before).is_quiet());

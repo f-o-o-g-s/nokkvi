@@ -214,8 +214,7 @@ impl Nokkvi {
     /// pane of the layout. `None` over chrome, gaps, an empty area or the
     /// queue itself.
     fn hovered_drag_source(&self) -> Option<(views::BrowsingView, HoveredSlot)> {
-        let panel_tab = self.browsing_panel.as_ref().map(|panel| panel.active_view);
-        panel_tab
+        self.browsing_tab_drawn()
             .into_iter()
             .chain(self.library_pane_drag_sources())
             .find_map(|source| {

@@ -691,6 +691,23 @@ impl Nokkvi {
         }
     }
 
+    /// Forget the row under the pointer on every page. A row says that the
+    /// pointer left it (`on_exit`) only while it is drawn, so one that went
+    /// away under a pointer at rest (a view key, another browsing tab, a pane
+    /// closing) stayed hovered, and the next press or drop anywhere took it:
+    /// a drag in the playlist editor added a song pointed at in Songs before.
+    /// Runs in the settle after any message that changed which lists are drawn
+    /// or where (`take_screen_change`). A row that stays under the pointer
+    /// says so again at its next move.
+    pub(crate) fn forget_hovered_rows(&mut self) {
+        for common in self.all_slot_list_commons_mut() {
+            common.slot_list.hovered_slot = None;
+        }
+        if let Some(editor) = self.playlist_editor.as_mut() {
+            editor.common.slot_list.hovered_slot = None;
+        }
+    }
+
     /// Mark every slot-list page as OS-window-focused or not. The auto-hide
     /// toolbar's transient reveals (hover / open dropdown / hotkey timer /
     /// focused-but-empty search) are gated on this in `toolbar_revealed`, so

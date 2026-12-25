@@ -46,6 +46,7 @@ All notable changes to this project will be documented in this file.
 - Ctrl+D keeps your place in the queue, so pressing it again removes the next song instead of one further up.
 - Letting go of a dragged song back where it was in the queue no longer starts playing it.
 - After dragging a song you hadn't selected, Ctrl+D takes that song, not one from an earlier selection.
+- Dragging a song in the playlist editor no longer adds one you had pointed at in Songs before.
 - In a narrow queue, song times are no longer cut to "4:…" and hearts no longer shrink.
 - Pressing Play after the queue has ended shows the song it replays instead of "Not Playing".
 - With several panes, tapping one on a touchscreen gives it the keyboard, as a click does.
