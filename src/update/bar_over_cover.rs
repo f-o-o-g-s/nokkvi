@@ -309,7 +309,7 @@ impl Nokkvi {
     /// ([`Self::bar_is_lifted`]), or its face there. The login screen knows
     /// the bar alone, and so does Theater Mode unless it draws the card: the
     /// lists behind it keep the height the docked card leaves them then.
-    fn player_dock(&self) -> PlayerDock {
+    pub(super) fn player_dock(&self) -> PlayerDock {
         if self.screen != crate::Screen::Home
             || (self.theater.active && self.theater_card().is_none())
         {

@@ -832,6 +832,74 @@ fn a_flip_reads_the_slot_counts_after_the_fit() {
     }
 }
 
+/// One message settles where the player is and the panes with it: another one
+/// moves nothing. With Over the Cover switched, the first fit went by where the
+/// player had been: for one message its dock stood empty, or a divider stood off
+/// its place. A split view over the panes, opened and closed, is the same.
+#[test]
+fn where_the_player_goes_settles_in_one_message() {
+    use nokkvi_data::types::player_settings::{OverCoverStyle, PlayerStyle};
+
+    use crate::app_message::{Message, SplitViewMessage};
+    let _guard = BarGuard::take();
+    let as_drawn = |app: &crate::Nokkvi| {
+        (
+            app.bar_place(),
+            crate::theme::player_dock(),
+            app.layout.collapsed.clone(),
+            format!("{:?}", app.layout.grid.layout()),
+        )
+    };
+    let mut wrong = Vec::new();
+    let mut lifts = 0;
+    for spec in [
+        owners("player-bar"),
+        "row(square, now-playing, main)".to_string(),
+        "row(square, visualizer, main)".to_string(),
+        "col(28, queue, col(65, now-playing, navigation))".to_string(),
+        "col(90, row(60, main, now-playing), player-bar)".to_string(),
+        NOW_PLAYING_BESIDE.to_string(),
+    ] {
+        for (width, height) in [
+            (1920.0, 1080.0),
+            (1906.0, 1074.0),
+            (1280.0, 625.0),
+            (1078.0, 592.0),
+            (1000.0, 700.0),
+        ] {
+            for player in [PlayerStyle::Bar, PlayerStyle::Card] {
+                // Each app keeps its own record of what it told the bars.
+                crate::theme::set_player_dock(PlayerDock::Bar);
+                let mut app = styled_app(View::Queue, &spec, false, OverCoverStyle::Bar);
+                app.settings.pick_player_style(player);
+                let _ = app.handle_window_resized(width, height);
+                let _ = app.settle_pane_layout();
+                for step in ["on", "split", "no split", "off", "on", "off"] {
+                    match step {
+                        "on" | "off" => {
+                            app.settings.player_bar_over_cover = step == "on";
+                            let _ = app.settle_pane_layout();
+                        }
+                        _ => {
+                            let toggle = SplitViewMessage::ToggleBrowsingPanel;
+                            let _ = app.update(Message::SplitView(toggle));
+                        }
+                    }
+                    let settled = as_drawn(&app);
+                    let lifted = settled.0 != BarPlace::Docked;
+                    lifts += usize::from(lifted);
+                    let _ = app.settle_pane_layout();
+                    if as_drawn(&app) != settled || bar_lifted() != lifted {
+                        wrong.push(format!("{player:?} {step}: {spec} at {width} x {height}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(lifts > 60, "covers with room still take it: {lifts}");
+}
+
 #[test]
 fn a_player_bar_pane_carrying_the_navigation_stays_on_screen() {
     let _guard = BarGuard::take();

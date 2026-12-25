@@ -765,12 +765,15 @@ impl Nokkvi {
     pub(crate) fn fit_panes(&mut self) -> bool {
         let was = (self.layout.cover_has_room, self.layout.collapsed.clone());
         self.layout.cover_has_room = true;
+        // The fit reads what the panes were: the player's own pane, which only
+        // steps aside while a cover has the player, is where it docks.
+        let player = self.layout.bar_panel().map(|(pane, _)| pane);
+        if !self.grid_bar_lifted() {
+            self.layout.collapsed.retain(|pane| Some(*pane) != player);
+        }
         self.fit_panes_once();
         if self.grid_bar_lifted() && !self.a_pane_hosts_bar() {
             self.layout.cover_has_room = false;
-            // The fit reads what the panes were: the player's pane, which
-            // stepped aside in the one above, is where it docks.
-            let player = self.layout.bar_panel().map(|(pane, _)| pane);
             self.layout.collapsed.clone_from(&was.1);
             self.layout.collapsed.retain(|pane| Some(*pane) != player);
             self.fit_panes_once();
@@ -4794,7 +4797,9 @@ impl Nokkvi {
         // A fit can take a square Browsing Art pane off screen or bring it back,
         // and the views' own artwork columns with it.
         let art_pane = self.artwork_pane_on_screen();
-        if self.fit_panes() {
+        // The player can lift or dock with no pane stepping aside: a cover that
+        // had its room all along, asked again once the panes are fitted.
+        if self.fit_panes() || self.layout.player_dock != self.player_dock() {
             // Whether the panes are drawn read the panes that had stepped
             // aside before the fit, and the navigation's form follows that.
             hosts_changed |= self.sync_nav_line();
