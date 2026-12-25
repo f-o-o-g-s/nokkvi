@@ -7,12 +7,18 @@ use nokkvi_data::types::{
     player_settings::ListRowHeight,
 };
 
-use super::list_texts::{Shown, at, texts_of};
+use super::{
+    library::test_app_with_shell,
+    list_texts::{Shown, at, texts_of},
+};
 use crate::{
     Nokkvi, View,
     app_message::Message,
     test_helpers::*,
-    views::{GenresAction, GenresMessage, GenresPage, list_menu::ListMenuMessage},
+    views::{
+        GenresAction, GenresMessage, GenresPage, list_menu::ListMenuMessage,
+        settings::items::SettingValue,
+    },
     widgets::{
         SlotListPageMessage,
         base_slot_list_layout::ArtworkBleed,
@@ -22,7 +28,10 @@ use crate::{
 
 /// Genres as a list of 40, the third of them "Electronic".
 fn app(row_height: ListRowHeight) -> Nokkvi {
-    let mut app = home_app();
+    listed(home_app(), row_height)
+}
+
+fn listed(mut app: Nokkvi, row_height: ListRowHeight) -> Nokkvi {
     app.current_view = View::Genres;
     app.window.width = 1000.0;
     app.window.height = 800.0;
@@ -52,6 +61,7 @@ fn open(app: &mut Nokkvi, count: usize) {
             &format!("Band {n}"),
         );
         album.duration = Some(3_426.0);
+        album.artwork_url = format!("http://srv/art/a{n}");
         album
     });
     let id = app.library.genres[2].id.clone();
@@ -260,6 +270,36 @@ fn a_tick_in_albums_asks_for_the_covers_again() {
     assert!(!asks(&mut app));
     let _ = app.handle_list_menu(ListMenuMessage::Column(AlbumsListColumn::Thumbnail));
     assert!(asks(&mut app));
+}
+
+/// A list fetches the covers on show, and the slots expect all of an open
+/// genre's: a switch to them, by the button or in Settings, fetches the rest.
+#[tokio::test]
+async fn a_switch_to_slots_fetches_the_rest_of_the_covers() {
+    for by_button in [true, false] {
+        let (shelled, db_path) = test_app_with_shell().await;
+        let sizes = crate::theme::THEME_MODE_LOCK.lock();
+        let mut app = listed(shelled, ListRowHeight::OneLine);
+        app.current_view = View::Genres;
+        open(&mut app, 300);
+        let asked = |app: &Nokkvi| {
+            let pending = &app.artwork.album_art_pending;
+            (1..=300)
+                .filter(|n| pending.contains(&format!("a{n}")))
+                .count()
+        };
+        assert!((20..150).contains(&asked(&app)), "{}", asked(&app));
+        let _ = if by_button {
+            app.handle_list_menu(ListMenuMessage::<GenresListColumn>::ShowAsList(false))
+        } else {
+            let badge = LibraryList::Genres.setting_key().to_string();
+            app.handle_settings_general(badge, SettingValue::Bool(false))
+        };
+        assert_eq!(asked(&app), 300, "by the button: {by_button}");
+        drop(sizes);
+        drop(app);
+        let _ = std::fs::remove_file(&db_path);
+    }
 }
 
 /// A genre of 690 albums asks for the covers of the rows on show, not for all.

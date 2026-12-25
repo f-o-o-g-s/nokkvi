@@ -844,6 +844,7 @@ impl Nokkvi {
             match value {
                 crate::views::settings::items::SettingValue::Bool(list) => {
                     self.show_as_list(view, list);
+                    return self.covers_for_slots(view);
                 }
                 other => {
                     tracing::warn!(" [SETTINGS] {key} takes on or off, got {other:?}");
