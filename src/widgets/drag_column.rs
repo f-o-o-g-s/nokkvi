@@ -4,7 +4,8 @@
 // Key differences from flowsurface:
 // - Whole-row drag (no handle) with 5px movement threshold for click-vs-drag
 // - Below threshold, press+release passes through to children (stars, hearts)
-// - During active drag, events are NOT forwarded to children
+// - During active drag, events are NOT forwarded to children, and the release
+//   that ends it reaches them with no pointer over them (a drop is no click)
 
 use iced::{
     Element, Length, Padding, Pixels, Point, Rectangle, Size, Theme, Vector,
@@ -427,6 +428,9 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        // A release that drops a row is no click on what lies under it.
+        let mut dropped = false;
+
         // Only handle drag logic when on_drag is set
         if self.on_drag.is_some() {
             let state = tree.state.downcast_mut::<State>();
@@ -542,6 +546,7 @@ where
                                 }));
                             }
                             *action = DragState::Idle;
+                            dropped = true;
                         }
                         DragState::Picking { .. } => {
                             // Released without exceeding threshold — treat as a click.
@@ -563,7 +568,15 @@ where
             }
         }
 
-        // Forward events to children (normal column behavior)
+        // Forward events to children (normal column behavior). The row the drag
+        // began on hears the release that drops it too, and lets go of its
+        // press, but with no pointer over it: let go where it was, or where an
+        // auto-scroll brought another row, it would count as a click there.
+        let cursor = if dropped {
+            mouse::Cursor::Unavailable
+        } else {
+            cursor
+        };
         let (held, rows) = self.child_cursors(cursor, layout, &tree.children);
         let lead = self.lead();
         self.children

@@ -690,6 +690,35 @@ async fn a_second_click_on_a_song_plays_it() {
     }
 }
 
+/// A drag that ends where it began is a drop, not a click: the highlighted
+/// song, let go on itself, would play. So would the row an auto-scroll brought
+/// under the pointer.
+#[tokio::test]
+async fn a_drop_is_no_click_on_the_row_under_it() {
+    for layout in [QueueLayout::Slots, QueueLayout::List, QueueLayout::Albums] {
+        let mut ui = Ui::new(app_with(layout)).await;
+        let y = ui.top() + 150.0;
+        ui.press(y);
+        ui.release(y);
+        for scrolled in [0.0, 300.0] {
+            ui.press(y);
+            ui.move_to(y + 40.0);
+            assert!(ui.app.queue_page.drag_source.is_some(), "{layout:?}");
+            page(&mut ui.app, SlotListPageMessage::ScrollListBy(scrolled));
+            ui.move_to(y);
+            let sent = ui.release(y);
+            assert!(
+                sent.iter()
+                    .all(|m| m.contains("DragReorder(Dropped") || m.contains("SlotList(Hover")),
+                "{layout:?}: {sent:?}"
+            );
+        }
+        // The row is let go of too: the next click is one.
+        ui.press(y);
+        assert!(!ui.release(y).is_empty(), "{layout:?}");
+    }
+}
+
 fn one_line(app: &mut Nokkvi) {
     app.settings.queue_row_height = QueueRowHeight::OneLine;
     app.resync_slot_counts();
