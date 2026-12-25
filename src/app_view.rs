@@ -1344,7 +1344,10 @@ impl Nokkvi {
     ) -> Element<'a, Message> {
         use nokkvi_data::types::pane_layout::PanelKind;
 
-        use crate::widgets::{overflow_pin::OverflowPin, press_first::PressFirst, scaled::Scaled};
+        use crate::widgets::{
+            overflow_pin::OverflowPin, pointer_gate::PointerGate, press_first::PressFirst,
+            scaled::Scaled,
+        };
         let Some((card, at)) = card else {
             return iced::widget::Space::new()
                 .width(Length::Fill)
@@ -1362,7 +1365,9 @@ impl Nokkvi {
         // The inner pin's bounds are the clip, and its layer the scissor.
         let in_clip = container(
             OverflowPin::new(
-                container(card)
+                // The divider over the card is pulled down onto it: the gate
+                // leaves the grid the pointer of a drag begun beside the card.
+                container(PointerGate::new(card, true))
                     .width(Length::Fixed(at.width))
                     .height(Length::Fixed(at.height)),
             )

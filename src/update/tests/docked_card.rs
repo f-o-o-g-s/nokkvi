@@ -1374,6 +1374,45 @@ mod one_card {
         );
     }
 
+    /// The divider over the card's pane follows the pointer down over the
+    /// card, slowly or in one leap: the card's layer lies over the panes, and
+    /// kept the pointer from the drag they held, so a pane once made taller
+    /// could not be made smaller again.
+    #[tokio::test]
+    async fn a_divider_is_pulled_down_over_the_card() {
+        let renderers = [software_renderer().await, software_renderer().await];
+        let _guard = Look::shipped();
+        for (step, renderer) in [5.0, 100.0].into_iter().zip(renderers) {
+            let mut app = playing("col(-300px, main, now-playing-card, line)", 1000.0, 700.0);
+            let (_, _, gap) = app.pane_gaps(app.layout_grid_size())[0];
+            let start = app.layout_grid_origin().y + gap.center().y;
+            let _ = app.settle_pane_layout();
+            let was = pane_card(&app);
+            let mut ui = Ui::under_held_lock(app, renderer);
+            let at = |y: f32| Point::new(500.0, y);
+            let moved = |y: f32| Event::Mouse(mouse::Event::CursorMoved { position: at(y) });
+            let left = mouse::Button::Left;
+            ui.send(moved(start), at(start));
+            ui.send(Event::Mouse(mouse::Event::ButtonPressed(left)), at(start));
+            let mut y = start;
+            while y < start + 100.0 {
+                y += step;
+                ui.send(moved(y), at(y));
+                assert!(
+                    !ui.app.card_hold.pressed,
+                    "{step}: the drag is not the card's"
+                );
+            }
+            let now = pane_card(&ui.app);
+            assert!((was - now - 100.0).abs() < 1.5, "{step}: {was} to {now}");
+            // Let go over the card, which has its pointer back.
+            ui.send(Event::Mouse(mouse::Event::ButtonReleased(left)), at(y));
+            ui.send(moved(y + 40.0), at(y + 40.0));
+            assert!(ui.app.card_hold.over, "{step}: on the card");
+            assert_eq!(pane_card(&ui.app), now, "{step}: the drag is over");
+        }
+    }
+
     /// The card is drawn inside its own place, wherever it stands: its shadow
     /// ends past the gap beside its pane, and at the dock on the same lines,
     /// so it falls on no list and changes nothing as Settings opens.

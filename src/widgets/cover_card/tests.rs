@@ -1608,6 +1608,8 @@ mod on_screen {
                 .map(|tree| format!("{:?}", shape(tree)));
             (tree.tag, below.collect())
         }
+        // The strip's Click Action adds a part, and other tests set it.
+        let _guard = crate::theme::THEME_MODE_LOCK.lock();
         let bar = playing_bar();
         let grown = |room: CardRoom| {
             let mut card = cover_card(keyed(&bar, room, NO_KEYS));
